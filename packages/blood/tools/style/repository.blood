@@ -1,0 +1,85 @@
+/// Which package a file is of, and what that package is.
+namespace tools.style
+
+const CLIENT: str = "apps/client"
+priv const SHARED: str = "packages/blood"
+/// What of packages/blood follows others.
+@derive(std.Json) struct Upstream { packages: Vec<str> }
+
+/// All that the rules look at. Paths and folders are as from the root.
+struct Repo {
+    /// The text of our files, and what `split` leaves of it.
+    texts: Map<str, str> = Map.new()
+    sources: Map<str, str> = Map.new()
+    prose: Map<str, Set<u64>> = Map.new()
+    /// The code that follows others, without its tests.
+    followed: Map<str, str> = Map.new()
+    /// The package.blood of each package, ours and the others.
+    manifests: Map<str, str> = Map.new()
+    /// The folder of a package by its name.
+    where_is: Map<str, str> = Map.new()
+    /// The files in apps/client that aren't Blood.
+    others: Vec<str> = []
+    upstream: Upstream
+}
+fn Repo.read(root: str) -> Option<Repo> needs { std.sys.Fs } {
+    let said = tools.common.read_text("$root/$SHARED/upstream.json") ?? return .None
+    let upstream = std.json.decode<Upstream>(said) ?? return .None
+    let files: Vec<(str, str)> = []
+    let others: Vec<str> = []
+    for top in [CLIENT, SHARED] {
+        for file in tools.common.files("$root/$top", "") {
+            let path = file[root.len() + 1..].clone()
+            if path.ends_with(".blood") {
+                files.push((path, tools.common.read_text(file) ?? continue))
+            } else if top == CLIENT { others.push(path) }
+        }
+    }
+    .Some(Repo.new(files, others, upstream))
+}
+fn Repo.new(move files: Vec<(str, str)>, move others: Vec<str>, move upstream: Upstream) -> Repo {
+    let r = Repo { others, upstream }
+    files.sort_by { (a: (str, str), b: (str, str)) -> Ordering => a.0.cmp(b.0) }
+    for (path, text) in files {
+        if path.ends_with("/package.blood") {
+            let where = path[..path.len() - "/package.blood".len()].clone()
+            r.where_is.insert(tools.style.shape.package_name(text), where.clone())
+            r.manifests.insert(where, text.clone())
+        }
+        let Split { code, prose } = split(text)
+        if r.is_followed(path) {
+            if !is_tests(path) { r.followed.insert(path.clone(), code) }
+            continue
+        }
+        r.sources.insert(path.clone(), code)
+        r.prose.insert(path.clone(), prose)
+        r.texts.insert(path.clone(), text.clone())
+    }
+    r
+}
+priv fn Repo.is_followed(r: Repo, path: str) -> bool {
+    r.upstream.packages.any { name => path.starts_with("$SHARED/$name/") }
+}
+fn Repo.is_ours(r: Repo, where: str) -> bool { !r.is_followed("$where/") }
+fn is_tests(path: str) -> bool { path.ends_with("_tests.blood") }
+fn in_client(path: str) -> bool { path == CLIENT || path.starts_with("$CLIENT/") }
+
+/// The package that a path belongs to: the nearest folder above it with a package.blood.
+fn Repo.package(r: Repo, path: str) -> str {
+    let where = path.clone()
+    while true {
+        let at = where.rfind("/") ?? break
+        where = where[..at].clone()
+        if r.manifests.contains(where) { break }
+    }
+    where
+}
+/// What the first line of its package.blood says.
+fn Repo.kind(r: Repo, where: str) -> str {
+    tools.style.shape.kind(r.manifests.get_view(where) ?? return "") ?? ""
+}
+/// The name that a package has by its path.
+fn expected_name(where: str) -> str {
+    let above = if in_client(where) { "apps/" } else { "$SHARED/" }
+    where[above.len()..].clone().replace("/", ".").replace("-", "_")
+}

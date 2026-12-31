@@ -1,0 +1,141 @@
+/// One tagged box moving between containers, and content that waits its turn to appear.
+namespace ui.shared_tests
+
+const MS: u64 = 1_000_000u64
+const FINE: u64 = 250_000u64
+const SPRING: motion.Spring = motion.Spring { duration: 0.4, bounce: 0.0 }
+
+@derive(Copy)
+enum Msg { To(u64), Push(bool), Reveal(bool) }
+
+struct App { at: u64 = 0, pushed: bool = false, open: bool = false }
+
+priv fn moving() -> ui.Style { ui.Style { animate: true, transition: .Curve(SPRING) } }
+
+priv fn width_of(i: u64) -> f32 { if i == 2u64 { 240.0 } else { 60.0 + 30.0 * i.to_f32() } }
+
+priv fn cell(s: App, i: u64, mut v: ui.View<Msg>) {
+    let g = v.open_stack_ix(i, ui.Box { w: .Fixed(240.0), h: .Fixed(if i == 2u64 { 120.0 } else { 40.0 }), style: v.style(moving()) })
+    if s.at == i {
+        let st = v.style(ui.Style { resize: .Both, radius: 6.0 + 6.0 * i.to_f32(), bg: .Some(ui.Color.srgb(60u8, 90u8, 200u8, 1.0)), ..moving() })
+        v.stack("pill", ui.Box { style: st, w: .Fixed(width_of(i)), h: .Fixed(if i == 2u64 { 100.0 } else { 24.0 }) }, |mut v| {
+            let fades = v.style(ui.Style { fade_enter: true, fade_exit: true, enter_after: 0.05 })
+            v.text("name", if i == 0u64 { "Zero" } else if i == 1u64 { "One" } else { "Two" }, fades)
+        })
+        v.shared("pill")
+    }
+    v.end(move g)
+}
+
+priv fn draw(s: App, mut v: ui.View<Msg>) {
+    let drop = v.style(moving())
+    v.col("root", ui.Box { gap: 8.0 }, |mut v| {
+        if s.pushed { v.spacer("push", .Fixed(10.0), .Fixed(80.0)) }
+        v.col("all", ui.Box { style: drop, gap: 8.0 }, |mut v| { for i in 0u64..3u64 { cell(s, i, mut v) } })
+        if s.open {
+            v.col("panel", ui.Box {}, |mut v| {
+                for i in 0u64..3u64 {
+                    let st = v.style(ui.Style { fade_enter: true, enter_dy: 6.0, enter_after: 0.1 * i.to_f32() + 0.001, ..moving() })
+                    let g = v.open_col_ix(i, ui.Box { style: st, h: .Fixed(20.0) })
+                    v.end(move g)
+                }
+            })
+        }
+    })
+}
+
+priv fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg { .To(i) => { s.at = i }, .Push(yes) => { s.pushed = yes }, .Reveal(yes) => { s.open = yes } }
+    cmds
+}
+
+struct Rig { w: ui.Scene<Msg>, sh: ui.Window, app: App, now: u64 }
+
+priv fn rig() -> Rig {
+    let r = Rig { w: ui.Scene.open<Msg>(128u64, 400.0, 600.0), sh: ui.Window.headless(.Dark), app: App {}, now: 1000u64 * MS }
+    r.frame(0u64)
+    r
+}
+
+priv fn Rig.frame(mut r: Rig, later: u64) {
+    r.now += later
+    r.w.input_with(mut r.app, .Tick { now_ns: r.now }, draw, on)
+    let _ = r.w.step_with(r.app, mut r.sh, ui.OutlineText {}, draw)
+}
+
+priv fn Rig.send(mut r: Rig, msg: Msg) {
+    ui.dispatch_with(mut r.w, mut r.app, msg, draw, on)
+    r.frame(0u64)
+}
+
+/// The pill's box, radius and fill, wherever it lives now.
+priv fn Rig.pill(r: Rig) -> [f32; 5] {
+    let id = ui.key("root").child("all").index(r.app.at).child("pill")
+    let i = r.w.slab.shown.find(id) ?? 0u64
+    let b = r.w.slab.shown.presented[i]
+    [b.x, b.y, b.w, b.h, r.w.slab.shown.style[i].radius]
+}
+
+test "a shared box keeps its place, size, corner and speed however often it is sent elsewhere" {
+    let r = rig()
+    r.frame(600u64 * MS)
+    let steps: [Msg; 9] = [.To(2u64), .To(1u64), .Push(true), .To(0u64), .To(2u64), .Push(false), .To(1u64), .To(2u64), .To(0u64)]
+    for k in 0u64..9u64 {
+        let a = r.pill()
+        r.frame(FINE)
+        let b = r.pill()
+        r.send(steps[k])
+        let c = r.pill()
+        r.frame(FINE)
+        let d = r.pill()
+        for q in 0u64..5u64 {
+            assert (c[q] - b[q]).abs() < 0.02
+            assert (((d[q] - c[q]) - (b[q] - a[q])) * 4000.0).abs() < 40.0
+        }
+        r.frame((40u64 + 13u64 * k) * MS)
+    }
+    for _ in 0..60 { r.frame(16u64 * MS) }
+    assert r.pill() == [0.0, 0.0, 60.0, 24.0, 6.0]
+    assert !r.w.wants_frame()
+}
+
+test "what a shared box held fades out riding on it" {
+    let r = rig()
+    r.frame(600u64 * MS)
+    r.send(.To(2u64))
+    r.frame(50u64 * MS)
+    let old = ui.key("root").child("all").index(0u64).child("pill").child("name")
+    let .Some(g) = r.w.slab.shown.find(old) else { assert false; return }
+    assert g >= r.w.slab.shown.exiting_from.to_u64()
+    let box = r.pill()
+    assert box[1u64] > 4.0
+    assert r.w.slab.shown.presented[g].y == box[1u64]
+    assert r.w.slab.shown.alpha[g] > 0.0 && r.w.slab.shown.alpha[g] < 1.0
+    for _ in 0..60 { r.frame(16u64 * MS) }
+    assert r.w.slab.shown.find(old) is .None
+}
+
+test "a staggered reveal starts one after another, inside a container that is new" {
+    let r = rig()
+    r.frame(600u64 * MS)
+    r.send(.Reveal(true))
+    let seen: Vec<u64> = [0u64, 0u64, 0u64]
+    for f in 1u64..120u64 {
+        r.frame(10u64 * MS)
+        for i in 0u64..3u64 {
+            let .Some(j) = r.w.slab.shown.find(ui.key("root").child("panel").index(i)) else { assert false; return }
+            if seen[i] == 0u64 && r.w.slab.shown.alpha[j] > 0.02 { seen[i] = f }
+        }
+    }
+    assert seen[0u64] < 6u64 && seen[1u64] >= seen[0u64] + 9u64 && seen[2u64] >= seen[1u64] + 9u64
+    assert !r.w.wants_frame()
+}
+
+test "with less motion a shared box is where it belongs at once" {
+    let r = rig()
+    r.w.prefer(.Reduced)
+    r.frame(600u64 * MS)
+    r.send(.To(2u64))
+    let box = r.pill()
+    assert box[1u64] == 96.0 && box[2u64] == 240.0 && box[3u64] == 100.0
+}

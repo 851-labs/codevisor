@@ -1,0 +1,254 @@
+/// `Effect<Msg>` and `Cmds<Msg>`: a reusable command sink passed to `ui.App.on`, the command
+/// vocabulary every UI app and engine (`ui.step`) shares.
+///
+/// Covers [[Effect]], [[Effect.map]], [[Cmds]], [[Cmds.new]], [[Cmds.len]], [[Cmds.is_empty]],
+/// [[Cmds.push]], [[Cmds.pop]], [[Cmds.send]], [[Cmds.after]], [[Cmds.focus]], [[Cmds.animate]],
+/// [[Cmds.quit]], [[Cmds.fullscreen]], [[Cmds.scope]], [[Cmds.set_enabled]], [[Cmds.revoke]],
+/// [[Cmds.retire]].
+namespace ui
+
+/// One effect requested by `update`.
+@derive(Copy)
+pub enum Effect<Msg> {
+    /// Immediately feed `msg` into `update` before rendering the frame.
+    Send { msg: Msg },
+    /// Deliver `msg` after `delay_ns` nanoseconds via a one-shot runner timer.
+    After { delay_ns: u64, msg: Msg },
+    /// Move keyboard focus to `key` (`NO_KEY` clears focus).
+    Focus { key: ui.Id },
+    /// Gives the keyboard back to `key`, which had it before.
+    FocusBack { key: ui.Id },
+    FocusCaret { key: ui.Id },
+    Animate { key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token },
+    /// Move a scroll view, or the ones around a node, as `to` says.
+    Scroll { key: ui.Id, to: ui.ScrollGoal, animated: bool },
+    /// Exit the runner loop cleanly.
+    Quit,
+    /// Take the window into full screen, or back out of it.
+    Fullscreen,
+    Authority { change: ui.engine.AuthorityChange },
+}
+
+/// Where `Cmds.scroll` takes a scroll view.
+@derive(Copy, Eq)
+pub enum ScrollGoal {
+    Start
+    End
+    /// This offset in points, and `x` across.
+    To { y: f32, x: f32 = 0.0 }
+    /// The key is any node: every scroll view around it moves just enough to show it whole,
+    /// inside the padding of that scroll view.
+    Reveal
+    /// The top of `node`, which scrolls in the view, comes to stand `below` points under the view's top.
+    Node { node: ui.Id, below: f32 }
+}
+
+/// Transform the message carried by `Send` or `After` through `wrap`, preserving all other effects.
+@inline
+pub fn Effect.map<Msg, Out>(move e: ui.Effect<Msg>, wrap: |move Msg| -> Out) -> ui.Effect<Out> {
+    let (is_after, delay_ns, payload): (bool, u64, Msg) = match move e {
+        .Send { msg } => (false, 0u64, move msg)
+        .After { delay_ns, msg } => (true, delay_ns, move msg)
+        .Focus { key } => return .Focus { key }
+        .FocusBack { key } => return .FocusBack { key }
+        .FocusCaret { key } => return .FocusCaret { key }
+        .Animate { key, prop, to, token } => return .Animate { key, prop, to, token }
+        .Scroll { key, to, animated } => return .Scroll { key, to, animated }
+        .Quit => return .Quit
+        .Fullscreen => return .Fullscreen
+        .Authority { change } => return .Authority { change }
+    }
+    let mapped = wrap(move payload)
+    if is_after { .After { delay_ns, msg: move mapped } } else { .Send { msg: move mapped } }
+}
+
+/// Reusable command sink passed to `ui.App.on(mut s, msg, mut cmds)`.
+/// Matches `draw(s, mut v)` symmetry, stays pure (`from {}`), and supports
+/// zero-allocation steady-state frames for single and multi-effect batches.
+pub struct Cmds<Msg> {
+    priv items: Vec<ui.Effect<Msg>> = []
+    /// Menus and dialogs for the host (`menu_host.blood`).
+    asks: Vec<ui.HostAsk> = []
+    /// What the choices in `asks` send, in the same order.
+    ask_msgs: Vec<Msg> = []
+    /// The paths of the file panel that sent the current message.
+    answers: Vec<str> = []
+    /// What is known of each of them, if the panel was asked to look.
+    looked: Vec<ui.Parcel> = []
+    /// Text for the clipboard. Internal: set it with `Cmds.copy_text`.
+    copied: str = ""
+    /// What to send once the clipboard has `copied`, or nothing. Internal: set it with `Cmds.cut_text`.
+    taken: Vec<Msg> = []
+    /// What to send once the clipboard was read, and what was in it then. Internal: `Cmds.read_clipboard` asks, and
+    /// `Cmds.clipboard_text` answers.
+    wanted: Vec<Msg> = []
+    pasted: str = ""
+    /// When this turn runs. Internal: read it with `Cmds.now`.
+    now_ns: u64 = 0u64
+}
+
+/// Create an empty command sink without allocating.
+pub fn Cmds.new<Msg>() -> ui.Cmds<Msg> {
+    ui.Cmds<Msg> {}
+}
+
+/// Number of effects pushed in the current `App.on` frame.
+pub fn Cmds.len<Msg>(c: ui.Cmds<Msg>) -> u64 {
+    c.items.len()
+}
+
+/// Whether the current `App.on` frame has pushed no effects.
+pub fn Cmds.is_empty<Msg>(c: ui.Cmds<Msg>) -> bool {
+    c.items.is_empty() && c.asks.is_empty() && c.taken.is_empty() && c.wanted.is_empty()
+}
+
+/// Append `effect` to the current event turn.
+pub fn Cmds.push<Msg>(mut c: ui.Cmds<Msg>, move effect: ui.Effect<Msg>) {
+    c.items.push(move effect)
+}
+
+/// Remove and return the most recently pushed effect, or `.None` when empty.
+pub fn Cmds.pop<Msg>(mut c: ui.Cmds<Msg>) -> Option<ui.Effect<Msg>> {
+    try { .Some(c.items.pop()?) } catch { NotFound {} => .None }
+}
+
+/// Remove every queued effect and pass each to `visit` in exact FIFO push order.
+/// Reverses and pops in place so `c`'s backing buffer capacity is preserved across steady-state
+/// frames without allocating a temporary `Vec`. If `visit` unwinds via failure, remaining unvisited
+/// effects are cleared so `c` is never left partially reversed.
+@inline
+pub fn Cmds.drain<Msg>(mut c: ui.Cmds<Msg>, visit: |move ui.Effect<Msg>| -> ()) {
+    let n = c.items.len()
+    if n == 0u64 { return }
+    c.items.reverse()
+    defer { c.items.clear() }
+    for _i in 0..n {
+        let e = c.items.pop() catch { NotFound {} => break }
+        visit(move e)
+    }
+}
+
+/// Dispatch `msg` immediately in the current event turn.
+pub fn Cmds.send<Msg>(mut c: ui.Cmds<Msg>, move msg: Msg) {
+    c.items.push(ui.Effect<Msg>.Send { msg: move msg })
+}
+
+/// Schedule `msg` after `delay` (negative durations clamp to zero).
+pub fn Cmds.after<Msg>(mut c: ui.Cmds<Msg>, delay: std.time.Duration, move msg: Msg) {
+    let delay_ns: u64 = if delay.ns <= 0i64 { 0u64 } else { delay.ns.to_u64() }
+    c.items.push(ui.Effect<Msg>.After { delay_ns, msg: move msg })
+}
+
+/// Move keyboard focus to `key` (`ui.Id.none()` clears focus). The text of a one-line field is selected, unless the
+/// app gives it a selection of its own.
+pub fn Cmds.focus<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id) {
+    c.items.push(ui.Effect<Msg>.Focus { key })
+}
+
+/// Give the keyboard back to `key` when what took it closes. A one-line field has the selection it had.
+pub fn Cmds.focus_back<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id) {
+    c.items.push(ui.Effect<Msg>.FocusBack { key })
+}
+
+/// Give the keyboard to a one-line field that somebody already types in. Its caret stays where the app has it.
+pub fn Cmds.focus_caret<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id) {
+    c.items.push(ui.Effect<Msg>.FocusCaret { key })
+}
+
+/// Send the animated property `prop` of `key` to `to` using `token`.
+pub fn Cmds.animate<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, prop: ui.Prop, to: f32, token: motion.Token) {
+    c.items.push(ui.Effect<Msg>.Animate { key, prop, to, token })
+}
+
+/// Moves the scroll view `key` as `to` says, or shows the node `key` with `.Reveal`.
+pub fn Cmds.scroll<Msg>(mut c: ui.Cmds<Msg>, key: ui.Id, to: ui.ScrollGoal, animated: bool) {
+    c.push(ui.Effect.Scroll { key, to, animated })
+}
+
+/// Exit the runner loop cleanly.
+pub fn Cmds.quit<Msg>(mut c: ui.Cmds<Msg>) {
+    c.items.push(ui.Effect<Msg>.Quit)
+}
+
+/// Take the window into full screen, or back out of it.
+pub fn Cmds.fullscreen<Msg>(mut c: ui.Cmds<Msg>) {
+    c.items.push(ui.Effect<Msg>.Fullscreen)
+}
+
+/// Run `body` with a child command sink and append its effects to `c` in exact FIFO order,
+/// mapping `Send` and `After` payloads through `wrap`. Allocates nothing when `body` emits
+/// no commands. Returns whatever `body` returns (in non-tail positions without an expected type
+/// annotation, annotate `body` or bind `let _: () = ...`).
+@inline
+pub fn Cmds.scope<Msg, Child, R>(mut c: ui.Cmds<Msg>, wrap: |move Child| -> Msg, body: |mut ui.Cmds<Child>| -> R) -> R {
+    let child = ui.Cmds.new<Child>()
+    child.answers = std.mem.replace(mut c.answers, [])
+    child.looked = std.mem.replace(mut c.looked, [])
+    child.now_ns = c.now_ns
+    child.pasted = std.mem.replace(mut c.pasted, "")
+    let out = body(mut child)
+    c.pasted = std.mem.replace(mut child.pasted, "")
+    c.answers = std.mem.replace(mut child.answers, [])
+    c.looked = std.mem.replace(mut child.looked, [])
+    if !child.copied.is_empty() {
+        c.copied = std.mem.replace(mut child.copied, "")
+        c.taken.clear()
+    }
+    if !child.is_empty() {
+        let base_len = c.items.len()
+        let done = false
+        defer {
+            if !done && c.items.len() > base_len { c.items.truncate(base_len) }
+        }
+        c.items.reserve(child.items.len())
+        c.asks.append_move(move child.asks)
+        // The messages of menus and dialogs line up behind the effects, behind them that of a cut, and then those that
+        // wait for the clipboard, so one loop maps them all.
+        let effects = child.items.len()
+        for msg in move child.ask_msgs { child.items.push(.Send { msg: move msg }) }
+        let asked = child.items.len()
+        for msg in move child.taken { child.items.push(.Send { msg: move msg }) }
+        let cut = child.items.len()
+        for msg in move child.wanted { child.items.push(.Send { msg: move msg }) }
+        let at: u64 = 0u64
+        for e in move child.items {
+            at += 1u64
+            let (is_after, delay_ns, payload): (bool, u64, Child) = match move e {
+                .Send { msg } => (false, 0u64, move msg)
+                .After { delay_ns, msg } => (true, delay_ns, move msg)
+                .Focus { key } => { c.items.push(.Focus { key }); continue }
+                .FocusBack { key } => { c.items.push(.FocusBack { key }); continue }
+                .FocusCaret { key } => { c.items.push(.FocusCaret { key }); continue }
+                .Animate { key, prop, to, token } => { c.items.push(.Animate { key, prop, to, token }); continue }
+                .Quit => { c.items.push(.Quit); continue }
+                .Fullscreen => { c.items.push(.Fullscreen); continue }
+                .Scroll { key, to, animated } => { c.items.push(.Scroll { key, to, animated }); continue }
+                .Authority { change } => { c.items.push(.Authority { change }); continue }
+            }
+            let mapped = wrap(move payload)
+            if at > cut { c.wanted.push(move mapped) }
+            else if at > asked { c.taken.push(move mapped) }
+            else if at > effects { c.ask_msgs.push(move mapped) }
+            else if is_after { c.items.push(.After { delay_ns, msg: move mapped }) }
+            else { c.items.push(.Send { msg: move mapped }) }
+        }
+        done = true
+    }
+    out
+}
+
+/// Enables or disables a control by stable identity in the current update turn.
+pub fn Cmds.set_enabled<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id, enabled: bool) {
+    c.items.push(ui.Effect<Msg>.Authority { change: ui.engine.AuthorityChange.Enable { id, enabled } })
+}
+
+/// Revokes outstanding input routes for a control's subtree while preserving enablement. A press that it holds goes on
+/// without it, and what takes input where the button comes up hears that.
+pub fn Cmds.revoke<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id) {
+    c.items.push(ui.Effect<Msg>.Authority { change: ui.engine.AuthorityChange.Revoke { id } })
+}
+
+/// Retires a control's subtree and cancels its outstanding work in the current update turn.
+pub fn Cmds.retire<Msg>(mut c: ui.Cmds<Msg>, id: ui.Id) {
+    c.items.push(ui.Effect<Msg>.Authority { change: ui.engine.AuthorityChange.Retire { id } })
+}

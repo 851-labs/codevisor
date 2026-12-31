@@ -1,0 +1,39 @@
+/// The page of an empty tab: a button for each thing that it can become.
+namespace client.new_tab
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Choice { Chat, Terminal, Browser, Changes }
+fn Choice.title(c: Choice) -> str {
+    match c { .Chat => "New Chat", .Terminal => "Terminal", .Browser => "Browser", .Changes => "Changes" }
+}
+fn Choice.content(c: Choice) -> client.workspaces.TabContent {
+    match c {
+        .Chat => .Chat { attention: .None }, .Terminal => .Terminal, .Browser => .Browser { address: "" }
+        .Changes => .Changes
+    }
+}
+
+@derive(Copy, Eq) pub enum Msg { Choose(Choice) }
+@derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
+/// It remembers nothing: a choice ends it.
+@derive(Copy, Eq) pub struct State {}
+
+pub fn State.on(_s: State, m: Msg) -> Out {
+    let .Choose(choice) = m
+    .Chosen { title: choice.title(), content: choice.content() }
+}
+priv const BUTTONS_WIDTH: f32 = 220.0
+pub fn State.draw(_s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_L }) { mut v =>
+        let title = ui.Style { font: p.centered(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+        v.text("title", "Open in This Tab", v.style(title))
+        v.describe_heading(2)
+        v.col("choices", ui.Box { w: .Fixed(BUTTONS_WIDTH), gap: kit.SPACE_S }) { mut v =>
+            for c in Choice.values() {
+                let look = kit.Button {
+                    symbol: client.icons.for_tab(c.content()).symbol(), w: BUTTONS_WIDTH, size: .Large
+                }
+                kit.button(mut v, c.title(), c.title(), look, p, .Choose(c))
+            }
+        }
+    }
+}

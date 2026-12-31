@@ -1,0 +1,36 @@
+/// A name that is edited in its place, for a view that keeps the field: a grid, or columns.
+namespace kit
+
+pub struct RenameState {
+    pub field: ui.TextField
+    /// The field had the keyboard, so losing it ends the editing.
+    pub had_focus: bool = false
+    /// Why it can't be the name, or "".
+    pub error: str = ""
+}
+
+/// All of the name is selected but its ending, or all of it if it is `selects_extension`.
+pub fn RenameState.new(name: str, selects_extension: bool) -> RenameState {
+    let field = ui.TextField {}
+    field.set(name)
+    field.select(0, if selects_extension { name.len() } else { stem_len(name) })
+    RenameState { field: move field }
+}
+/// The new name, if there is one that can be. `was` is the old one.
+pub fn RenameState.result(r: RenameState, was: str) -> Option<str> {
+    let name = r.field.value
+    if !r.error.is_empty() || name.trim().is_empty() || name == was { .None } else { .Some(name.clone()) }
+}
+/// What a key means for the field that hasn't the keyboard yet. Until then what is typed comes to the view.
+pub fn RenameState.key_before_focus(r: RenameState, key: ui.KeyIn) -> Option<FieldEvent> {
+    match key {
+        .Enter => .Some(.Enter), .Escape => .Some(.Escape)
+        .Space => .Some(r.text_before_focus(" "))
+        .Backspace => .Some(.Edit(ui.FieldChange { operation: .Backspace, selection: r.field.selection, text: "" }))
+        .Delete => .Some(.Edit(ui.FieldChange { operation: .ForwardDelete, selection: r.field.selection, text: "" }))
+        _ => .None
+    }
+}
+pub fn RenameState.text_before_focus(r: RenameState, text: str) -> FieldEvent {
+    .Edit(ui.FieldChange { operation: .Type, selection: r.field.selection, text: text.clone() })
+}

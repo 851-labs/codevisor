@@ -1,0 +1,149 @@
+/// Numbers, texts of several lines and copies, through a real window.
+namespace kit.entry_tests
+
+priv enum Msg { Size(kit.NumberMsg), Notes(ui.AreaMsg), Copy(kit.CopyMsg), Away, Escape }
+
+priv struct Page {
+    size: kit.NumberState = kit.NumberState.new(13.0)
+    notes: ui.TextArea = ui.TextArea.of("One")
+    copies: kit.CopyFeedback = kit.CopyFeedback.new()
+    changes: u64 = 0
+    escaped: u64 = 0
+}
+
+priv fn look() -> kit.NumberField { kit.NumberField { min: 8.0, max: 32.0, step: 0.5, decimals: 1, drag_label: "S" } }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.key(.Escape, ui.Mods {}, Msg.Escape)
+        v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0), gap: 20.0 }) { mut v =>
+            kit.number_field(mut v, "size", "Size", s.size, look(), p) { move m => .Size(move m) }
+            v.scope("notes", Msg.Notes) { mut v =>
+                kit.text_area(mut v, "notes", "Notes", s.notes, kit.TextArea { max_height: 120.0 }, p)
+            }
+            kit.copy_button(mut v, "copy", "Copy it", "words", s.copies, kit.IconButton {}, p) { move m => .Copy(move m) }
+            kit.button(mut v, "away", "Away", kit.Button {}, p, .Away)
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Size(m) => if s.size.on(move m, look(), mut cmds, { move m => .Size(move m) }) { s.changes += 1 }
+        .Notes(m) => { let _ = cmds.scope(Msg.Notes) { mut c => kit.text_area_on(mut s.notes, move m, mut c) } }
+        .Copy(m) => s.copies.on(move m, mut cmds) { move m => .Copy(move m) }
+        .Away => {}
+        .Escape => s.escaped += 1
+    }
+}
+priv fn page() -> kit.testing.TestWindow<Page, Msg> { kit.testing.TestWindow.open(400.0, 400.0, Page {}) }
+
+test "Up and Down step a number, Shift by ten, and it stops at its limits" {
+    let d = page()
+    assert d.tab_to("Size")
+    d.key(.Up)
+    assert d.page.size.value() == 13.5
+    d.key(.Down, ui.Mods { shift: true })
+    assert d.page.size.value() == 8.5
+    d.key(.PageDown)
+    d.key(.Down)
+    assert d.page.size.value() == 8.0 && d.page.changes == 3
+}
+
+test "A typed number counts when it is allowed, and is put right when the keyboard leaves" {
+    let d = page()
+    assert d.tab_to("Size")
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text("2")
+    assert d.page.size.value() == 13.0
+    d.type_text("4,25")
+    assert d.page.size.value() == 24.3
+    d.key(.Escape)
+    assert d.page.size.value() == 13.0
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text("90")
+    d.key(.Tab)
+    d.draw_frames(2)
+    assert d.page.size.value() == 32.0
+}
+
+test "An arrow goes on while it is held, and stops when it is let go" {
+    let d = page()
+    // The size field is 96 wide and 24 high.
+    d.send_input(.Move { x: 108.0, y: 26.0 })
+    d.send_input(.Down { x: 108.0, y: 26.0 })
+    assert d.page.size.value() == 13.5
+    d.advance_ms(700)
+    let now = d.page.size.value()
+    assert now >= 14.5
+    d.send_input(.Up { x: 108.0, y: 26.0 })
+    d.advance_ms(500)
+    assert d.page.size.value() == now
+}
+
+test "A drag on the name in front changes the number" {
+    let d = page()
+    d.send_input(.Move { x: 28.0, y: 32.0 })
+    d.send_input(.Down { x: 28.0, y: 32.0 })
+    d.send_input(.Move { x: 48.0, y: 32.0 })
+    d.send_input(.Up { x: 48.0, y: 32.0 })
+    assert d.page.size.value() == 15.5
+}
+
+test "Return starts a new line in a text area, it grows, and Tab leaves it" {
+    let d = page()
+    assert d.tab_to("Notes")
+    let low = d.rect_of("Away").y
+    d.key(.End)
+    for _ in 0..6 { d.key(.Enter) }
+    d.type_text("two")
+    d.advance_ms(800)
+    assert d.page.notes.text.contains("\n\n") && d.page.notes.text.contains("two") && d.rect_of("Away").y > low
+    d.key(.Tab)
+    assert d.focused_name() == "Copy it, button"
+}
+
+test "A copy button copies its text and rests again" {
+    let d = page()
+    d.click("Copy it")
+    let on = d.page.copies.is_showing()
+    d.advance_ms(1600)
+    assert on && !d.page.copies.is_showing()
+}
+
+test "A field that was emptied has the number it had, and commas can stand between thousands" {
+    let c = ui.Cmds.new<kit.NumberMsg>()
+    let o = kit.NumberField {}
+    let n = kit.NumberState.new(12.0)
+    for text in ["1", ""] { let _ = n.on(.Edit(text.clone()), o, mut c) { move m => m } }
+    let _ = n.on(.Commit, o, mut c) { move m => m }
+    assert n.value() == 12.0
+    for (text, value) in [("1,000", 1000.0f64), ("1,234,567", 1234567.0), ("4,2", 4.0)] {
+        let _ = n.on(.Edit(text.clone()), o, mut c) { move m => m }
+        let _ = n.on(.Commit, o, mut c) { move m => m }
+        assert n.value() == value
+    }
+}
+
+test "Escape and Return are the window's while nothing is typed" {
+    let d = page()
+    assert d.tab_to("Size")
+    d.key(.Escape)
+    assert d.page.escaped == 1
+    d.type_text("9")
+    d.key(.Escape)
+    assert d.page.escaped == 1
+    d.key(.Escape)
+    assert d.page.escaped == 2
+}
+
+test "text that can be edited has the I-beam, the name of a number an arrow to both sides, and a button the arrow" {
+    let d = page()
+    let size = d.rect_of("Size")
+    assert d.cursor_at(size.x + 8.0, size.y + size.h / 2.0) is .ResizeEW
+    assert d.cursor_at(size.right() - 40.0, size.y + size.h / 2.0) is .Text
+    assert d.cursor_at(size.right() - 5.0, size.y + size.h / 2.0) is .Default
+    assert d.cursor_over("Notes") is .Text
+    assert d.cursor_over("Copy it") is .Default && d.cursor_over("Away") is .Default
+}

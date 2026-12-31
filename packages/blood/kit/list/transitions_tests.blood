@@ -1,0 +1,141 @@
+/// Rows that come, go and change places, in the middle of it.
+namespace kit.list
+
+priv const TALL: f32 = 24.0
+priv fn page(ids: [str]) -> kit.testing.TestWindow<Page, Msg> {
+    let s = State.new("Letters", allows_multiple: true)
+    s.set_items([Item.new(i, "Row $i") for i in ids])
+    let d = kit.testing.TestWindow.open(W, H, Page { list: move s })
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d
+}
+priv fn show(mut d: kit.testing.TestWindow<Page, Msg>, ids: [str]) {
+    d.page.list.set_items([Item.new(i, "Row $i") for i in ids], d.scene.now_ns)
+    d.redraw()
+}
+priv fn row(d: kit.testing.TestWindow<Page, Msg>, id: str) -> ui.Rect {
+    d.scene.rect_of(d.page.list.rows.row_id(id.hash())) ?? ui.Rect.new(0.0, -1.0, 0.0, 0.0)
+}
+priv fn rest(mut d: kit.testing.TestWindow<Page, Msg>) {
+    d.advance_ms(1000)
+    assert !d.scene.wants_frame_now()
+    assert d.page.list.rows.expansions().is_empty() && d.page.list.closing_items.is_empty()
+}
+
+test "the rows below one that goes close the gap bit by bit, and rest exactly" {
+    let d = page(["a", "b", "c", "d"])
+    let (b, c) = (row(d, "b").y, row(d, "c").y)
+    show(mut d, ["a", "c", "d"])
+    assert row(d, "c").y < c && row(d, "c").y > c - 10.0 && d.page.list.closing_items.len() == 1
+    let (last, steps): (f32, u64) = (c, 0)
+    while !d.page.list.rows.expansions().is_empty() {
+        d.draw_frames(1)
+        let y = row(d, "c").y
+        assert y <= last && last - y < 10.0 && y >= b && row(d, "d").y == y + TALL
+        last = y
+        steps += 1
+    }
+    assert steps > 8 && last == b
+    rest(mut d)
+}
+
+test "what is left of a row takes no clicks and isn't read out" {
+    let d = page(["a", "b", "c"])
+    let b = row(d, "b")
+    show(mut d, ["a", "c"])
+    d.draw_frames(2)
+    assert !d.shows("Row b")
+    d.click_at(b.x + 40.0, b.y + 3.0)
+    assert d.page.list.selected_ids() == []
+}
+
+test "a row that comes back turns around where it is" {
+    let d = page(["a", "b", "c"])
+    let c = row(d, "c").y
+    show(mut d, ["a", "c"])
+    d.draw_frames(6)
+    let mid = row(d, "c").y
+    assert mid < c - 4.0 && mid > c - TALL + 1.0
+    show(mut d, ["a", "b", "c"])
+    let last = row(d, "c").y
+    assert (last - mid).abs() < 4.0
+    for _ in 0..80 {
+        d.draw_frames(1)
+        assert (row(d, "c").y - last).abs() < 4.0
+        last = row(d, "c").y
+    }
+    assert last == c && row(d, "b").h == TALL
+    rest(mut d)
+}
+
+test "a row that moves closes at its old place and opens at the new one, and the others glide" {
+    let d = page(["a", "b", "c", "d"])
+    let at = [row(d, id).y for id in ["a", "b", "c", "d"]]
+    d.click("Row a")
+    d.advance_ms(500)
+    show(mut d, ["b", "c", "a", "d"])
+    // The row that opens is faint in what is drawn, too.
+    assert d.page.list.rows.visible_runs(0.0, H, 0.0, d.scene.now_ns).any({ r => r.fades && r.from == 2 })
+    let last = at[1]
+    for _ in 0..60 {
+        d.draw_frames(1)
+        let b = row(d, "b").y
+        assert b <= last && last - b < 10.0 && (row(d, "d").y - at[3]).abs() < 0.6
+        last = b
+    }
+    assert row(d, "b").y == at[0] && row(d, "a").y == at[2] && d.page.list.selected_ids() == ["a"]
+    rest(mut d)
+}
+
+test "another change on the way goes on from there, with neighbors that come and go" {
+    let d = page(["a", "b", "c", "d", "e"])
+    show(mut d, ["a", "x", "c", "d", "e"])
+    d.draw_frames(4)
+    let e = row(d, "e").y
+    // `x` is still opening, and what follows it goes.
+    show(mut d, ["a", "x", "d", "y", "e"])
+    let last = row(d, "e").y
+    assert (last - e).abs() < 6.0
+    for _ in 0..80 {
+        d.draw_frames(1)
+        assert (row(d, "e").y - last).abs() < 10.0
+        last = row(d, "e").y
+    }
+    assert last == row(d, "a").y + TALL * 4.0
+    rest(mut d)
+}
+
+test "of a long list only the rows in sight are kept, and with less motion nothing moves" {
+    let d = page(["$i" for i in 0..20_000])
+    show(mut d, ["0", "19999"])
+    assert d.page.list.closing_items.len() < 12 && d.page.list.rows.expansions().len() == 1
+    d.draw_frames(70)
+    assert row(d, "19999").y == row(d, "0").y + TALL
+    rest(mut d)
+    // Too many places at once.
+    show(mut d, ["$i" for i in 0..20_000])
+    rest(mut d)
+    d.page.list.rows.is_motion_reduced = true
+    d.page.list.set_items([Item.new("1", "Row 1")], d.scene.now_ns)
+    assert d.page.list.rows.expansions().is_empty() && d.page.list.closing_items.is_empty()
+}
+
+/// The heap allocations and bytes of a frame of a list with `n` rows, at rest or after one of them went.
+priv fn frame_cost(n: u64, moves: bool) -> (u64, u64) {
+    let d = page(["$i" for i in 0..n])
+    d.draw_frames(4)
+    if moves { show(mut d, ["$i" for i in 0..n if i != 3]) }
+    d.draw_frames(4)
+    assert d.page.list.rows.expansions().is_empty() != moves
+    let (allocs, bytes) = (std.perf.heap_allocs(), std.perf.heap_bytes())
+    d.scene.invalidate()
+    d.draw_frames(1)
+    (std.perf.heap_allocs() - allocs, std.perf.heap_bytes() - bytes)
+}
+test "a frame allocates as much for 10,000 rows as for 100, at rest and while they move" {
+    for moves in [false, true] {
+        let (few, many) = (frame_cost(100, moves), frame_cost(10_000, moves))
+        assert many.0 <= few.0
+        assert many.1 <= few.1 + 1000
+    }
+}

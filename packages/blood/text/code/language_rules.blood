@@ -1,0 +1,275 @@
+/// What sets the languages apart, in one place. A new language gets its line here, for which the compiler asks, and
+/// whatever goes by language reads it. A habit that only one language has stays where the code for it is.
+namespace text
+
+/// What is known of a language. Nothing has a default, so that a new one doesn't lack something by accident.
+@derive(Copy) struct LanguageRules {
+    /// For `lex_code`. The other lexers know their languages by themselves.
+    grammar: Option<Grammar>
+    host: HostSyntax
+    nesting: Nesting
+    symbols: Symbols
+}
+@derive(Copy) struct Grammar {
+    /// Words that belong to the grammar.
+    keywords: Words
+    /// Types of the language that are written small, unlike those of a library.
+    types: Words
+    constants: Constants
+    comments: Comments
+    quotes: Quotes
+    heredoc: HeredocStyle
+}
+/// A list in `words.blood`.
+@derive(Copy, Eq) enum Words {
+    None
+    BloodWords, KotlinWords, JavaScriptWords, SwiftWords, GoWords, JavaWords, CSharpWords, RubyWords, PhpWords
+    DartWords, LuaWords, ScalaWords, ZigWords, ProtobufWords, GraphQlWords
+    BloodTypes, GoTypes, JavaTypes, CSharpTypes, PhpTypes, DartTypes, ZigTypes, ProtobufTypes
+}
+/// Values with a name of their own.
+@derive(Copy, Eq) enum Constants {
+    /// `CONSTANTS`
+    Default
+    /// The same, also as `TRUE`.
+    AnyCase
+    /// Only `nil`, as Xcode shows Swift's `true` as a keyword.
+    Nil
+}
+@derive(Copy, Eq) enum Comments {
+    /// `//` and `/* */`
+    Slashes
+    /// The same, where one `/* */` can hold another.
+    NestedSlashes
+    /// `//` alone.
+    LineSlashes
+    /// `#`
+    Number
+    /// `//`, `/* */` and `#`, but not `#[`, which begins an attribute.
+    SlashesOrNumber
+    /// `--` and `--[[ ]]`
+    Dashes
+}
+/// How strings are written, by the language that does it so.
+@derive(Copy, Eq) enum Quotes {
+    /// `"` and `'`, up to the end of the line.
+    Plain
+    /// Also three `"`, over many lines.
+    Triple
+    Blood, CSharp, Dart, Go, Json, Kotlin, Lua, Php, Ruby, Scala, Script, Swift, Zig
+}
+/// A text that begins on the next line, as after `<<~WORD`.
+@derive(Copy, Eq) enum HeredocStyle { None, Ruby, Php }
+/// What stands around the code.
+@derive(Copy, Eq) enum HostSyntax {
+    Nothing
+    Markup
+    /// Markup in a file, but a snippet often leaves out the tag.
+    Snippet
+    Build
+}
+/// What begins and ends a block, beside brackets.
+@derive(Copy, Eq) enum Nesting {
+    Brackets
+    /// A colon at the end of the line.
+    Colon
+    /// The same, and `else` ends one.
+    Python
+    /// `name: files`
+    Rules
+    Shell, Lua, Ruby
+}
+/// What a line has to look like to declare something.
+@derive(Copy, Eq) enum Symbols {
+    Nothing
+    /// A keyword before the name.
+    Keywords
+    /// The same, or a type before the name and parentheses after it.
+    Typed
+    /// The same as in `Typed`, or an arrow function.
+    Script
+    /// `name() {`
+    Shell
+    /// `# Title`
+    Headings
+    /// `[name]`
+    Tables
+    /// `name:` at the start of the line.
+    Keys
+    /// `name: files`
+    Targets
+    /// `FROM name`
+    Stages
+    /// `name {`
+    Selectors
+    /// `CREATE TABLE name`
+    Created
+}
+fn Language.rules(l: Language) -> LanguageRules {
+    match l {
+        .Plain | .Diff => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Nothing
+        }
+        .Html | .Xml => LanguageRules {
+            grammar: .None
+            host: .Markup, nesting: .Brackets, symbols: .Nothing
+        }
+        .Markdown => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Headings
+        }
+        .Dockerfile => LanguageRules {
+            grammar: .None
+            host: .Build, nesting: .Brackets, symbols: .Stages
+        }
+        .Make => LanguageRules {
+            grammar: .None
+            host: .Build, nesting: .Rules, symbols: .Targets
+        }
+        .Css | .Scss => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Selectors
+        }
+        .Ini | .Toml => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Tables
+        }
+        .Yaml => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Colon, symbols: .Keys
+        }
+        .Shell => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Shell, symbols: .Shell
+        }
+        .Sql => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Created
+        }
+        .Python => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Python, symbols: .Keywords
+        }
+        .Rust => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .C | .Cpp | .ObjectiveC => LanguageRules {
+            grammar: .None
+            host: .Nothing, nesting: .Brackets, symbols: .Typed
+        }
+        .Json => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .None, types: .None, constants: .Default
+                comments: .Slashes, quotes: .Json, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Nothing
+        }
+        .Blood => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .BloodWords, types: .BloodTypes, constants: .Default
+                comments: .LineSlashes, quotes: .Blood, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .CSharp => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .CSharpWords, types: .CSharpTypes, constants: .Default
+                comments: .Slashes, quotes: .CSharp, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Typed
+        }
+        .Dart => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .DartWords, types: .DartTypes, constants: .Default
+                comments: .NestedSlashes, quotes: .Dart, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Typed
+        }
+        .Go => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .GoWords, types: .GoTypes, constants: .Default
+                comments: .Slashes, quotes: .Go, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .GraphQl => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .GraphQlWords, types: .None, constants: .Default
+                comments: .Number, quotes: .Triple, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .Java => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .JavaWords, types: .JavaTypes, constants: .Default
+                comments: .Slashes, quotes: .Triple, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Typed
+        }
+        .JavaScript | .Jsx | .Tsx | .TypeScript => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .JavaScriptWords, types: .None, constants: .Default
+                comments: .Slashes, quotes: .Script, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Script
+        }
+        .Kotlin => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .KotlinWords, types: .None, constants: .Default
+                comments: .NestedSlashes, quotes: .Kotlin, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .Lua => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .LuaWords, types: .None, constants: .Default
+                comments: .Dashes, quotes: .Lua, heredoc: .None
+            })
+            host: .Nothing, nesting: .Lua, symbols: .Keywords
+        }
+        .Php => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .PhpWords, types: .PhpTypes, constants: .AnyCase
+                comments: .SlashesOrNumber, quotes: .Php, heredoc: .Php
+            })
+            host: .Snippet, nesting: .Brackets, symbols: .Keywords
+        }
+        .Protobuf => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .ProtobufWords, types: .ProtobufTypes, constants: .Default
+                comments: .Slashes, quotes: .Plain, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .Ruby => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .RubyWords, types: .None, constants: .Default
+                comments: .Number, quotes: .Ruby, heredoc: .Ruby
+            })
+            host: .Nothing, nesting: .Ruby, symbols: .Keywords
+        }
+        .Scala => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .ScalaWords, types: .None, constants: .Default
+                comments: .NestedSlashes, quotes: .Scala, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .Swift => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .SwiftWords, types: .None, constants: .Nil
+                comments: .NestedSlashes, quotes: .Swift, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+        .Zig => LanguageRules {
+            grammar: .Some(Grammar {
+                keywords: .ZigWords, types: .ZigTypes, constants: .Default
+                comments: .LineSlashes, quotes: .Zig, heredoc: .None
+            })
+            host: .Nothing, nesting: .Brackets, symbols: .Keywords
+        }
+    }
+}

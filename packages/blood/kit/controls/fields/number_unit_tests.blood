@@ -1,0 +1,73 @@
+/// The unit of a number field: after the number, out of its text, and gone when there is no room.
+namespace kit.number_unit_tests
+
+priv enum Msg { Size(kit.NumberMsg) }
+
+priv struct Page { size: kit.NumberState = kit.NumberState.new(9.0), w: f32 = 96.0 }
+
+priv fn look(w: f32) -> kit.NumberField { kit.NumberField { min: 0.0, max: 1_000_000_000_000.0, unit: "pt", w } }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v =>
+            kit.number_field(mut v, "size", "Size", s.size, look(s.w), p) { move m => .Size(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg.clone() {
+            .Size(m) => { let _ = s.size.on(move m, look(s.w), mut cmds, { move m => .Size(move m) }) }
+        }
+    }
+}
+priv fn page() -> kit.testing.TestWindow<Page, Msg> { kit.testing.TestWindow.open(400.0, 200.0, Page {}) }
+priv fn field_id() -> ui.Id { ui.Id.root().child("page").child("size") }
+priv fn unit_at(d: kit.testing.TestWindow<Page, Msg>) -> Option<ui.Rect> {
+    d.scene.rect_of(field_id().child("unit").child("at"))
+}
+
+test "The unit stands after the number and moves along as it is stepped and typed" {
+    let d = page()
+    let box = d.scene.rect_of(field_id()) ?? return assert false
+    let nine = unit_at(d) ?? return assert false
+    // Behind the digit and a space, and clear of the arrows.
+    assert nine.x > box.x + 12.0 && nine.x < box.x + 30.0
+    assert d.tab_to("Size")
+    d.key(.Up)
+    let ten = unit_at(d) ?? return assert false
+    assert ten.x > nine.x && ten.y == nine.y
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.type_text("1234")
+    let typed = unit_at(d) ?? return assert false
+    assert typed.x > ten.x
+    d.key(.Backspace)
+    let fewer = unit_at(d) ?? return assert false
+    assert fewer.x < typed.x && fewer.x > ten.x
+}
+
+test "A click on the unit puts the caret after the number, and a copy has the number alone" {
+    let d = page()
+    let unit = unit_at(d) ?? return assert false
+    d.click_at(unit.x + unit.w / 2.0, unit.y + unit.h / 2.0)
+    assert d.scene.eph.caret is .Some(c) && c.at == 1
+    d.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+    d.key(.Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert d.scene.clipboard == "9"
+}
+
+test "VoiceOver says the unit with the name" {
+    let d = page()
+    assert d.tab_to("Size")
+    assert d.focused_name().contains("Size, pt")
+}
+
+test "An empty field has no unit, and a number that fills the field loses it" {
+    let d = page()
+    assert d.tab_to("Size")
+    d.key(.Backspace)
+    assert unit_at(d) is .None
+    d.type_text("123456789")
+    assert unit_at(d) is .None
+    d.key(.Escape)
+    assert unit_at(d) is .Some(_)
+}

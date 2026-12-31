@@ -1,0 +1,245 @@
+/// How the Mac looks right now: appearance, accent, accessibility options, scroll bars, whether the
+/// window is in front, and the system's colors resolved for it. `View.look` gives it to `draw`. The
+/// run loop reads it again when anything in it changes and draws everything anew.
+/// The host side is `mac/look_mac.inc`.
+namespace ui.engine
+
+/// Something in `ui.Look` changed (`UI_EV_LOOK`).
+pub const EV_LOOK: u32 = 1024
+const LOOK_READ: u64 = 1 << 31
+
+namespace ui
+
+/// The double-click time of a new Mac, for tests and windows without a host.
+pub const DOUBLE_CLICK_NS: u64 = 500_000_000
+
+/// Which appearance a window has. `System` follows the Mac, live.
+@derive(Copy, Eq, Show) pub enum Appearance { System, Light, Dark }
+
+/// The system's colors by their AppKit names, as linear color with straight alpha.
+/// The order is the order the host writes them in.
+@derive(Copy, Eq)
+pub struct SystemColors {
+    label: ui.Color
+    secondary_label: ui.Color
+    tertiary_label: ui.Color
+    quaternary_label: ui.Color
+    text: ui.Color
+    placeholder_text: ui.Color
+    disabled_control_text: ui.Color
+    link: ui.Color
+    separator: ui.Color
+    window_background: ui.Color
+    text_background: ui.Color
+    under_page_background: ui.Color
+    control_background: ui.Color
+    control: ui.Color
+    system_fill: ui.Color
+    secondary_system_fill: ui.Color
+    tertiary_system_fill: ui.Color
+    quaternary_system_fill: ui.Color
+    quinary_system_fill: ui.Color
+    accent: ui.Color
+    selected_content_background: ui.Color
+    unemphasized_selected_content_background: ui.Color
+    alternate_selected_control_text: ui.Color
+    selected_text_background: ui.Color
+    unemphasized_selected_text_background: ui.Color
+    keyboard_focus_indicator: ui.Color
+    find_highlight: ui.Color
+    red: ui.Color
+    orange: ui.Color
+    yellow: ui.Color
+    green: ui.Color
+    blue: ui.Color
+}
+
+/// What an app's theme changes of the colors that the engine uses by itself. `.None` keeps the system's.
+@derive(Copy, Eq)
+pub struct DressInks {
+    /// Words without a color of their own. They stay as strong as the system's label.
+    text: Option<ui.Color> = .None
+    /// The focus ring.
+    focus: Option<ui.Color> = .None
+    /// Behind the selected text of a field, and behind it in a window without the keyboard.
+    selection: Option<ui.Color> = .None
+    selection_quiet: Option<ui.Color> = .None
+    /// What is opaque instead of clear with Reduce Transparency.
+    window: Option<ui.Color> = .None
+    /// The sidebar and the inspector.
+    pane: Option<ui.Color> = .None
+}
+
+/// The same for both appearances, and how wide the focus ring is: 3 points at most. See `Scene.set_dress`.
+@derive(Copy, Eq)
+pub struct Dress {
+    /// A number for the theme. With another one everything is drawn anew.
+    name: u64 = 0
+    light: ui.DressInks = ui.DressInks {}
+    dark: ui.DressInks = ui.DressInks {}
+    ring_w: f32 = 3.0
+}
+
+@derive(Copy, Eq)
+pub struct Look {
+    dark: bool
+    /// Increase Contrast. The colors already include it.
+    contrast: bool = false
+    /// Reduce Motion. The engine already swaps movement for a jump and keeps fades.
+    reduce_motion: bool = false
+    /// Reduce Transparency. macOS makes its own materials and glass opaque.
+    reduce_transparency: bool = false
+    /// Differentiate Without Color: what a color says needs a shape or a sign too.
+    differentiate: bool = false
+    /// Scroll bars float over the content and fade. Otherwise they are always there, with a track.
+    overlay_scrollers: bool = true
+    /// A click in the track jumps to that spot instead of moving by a page.
+    scroller_jumps: bool = false
+    /// The window has the keyboard: focus rings show and selections use the accent color.
+    key: bool = true
+    /// The window looks active, as its title bar does.
+    active: bool = true
+    /// Keyboard Navigation: Tab goes through every control, and not only through text and lists.
+    keyboard_navigation: bool = true
+    /// The close, minimize and zoom buttons lie in the corner of the content. A window that fills its screen has none,
+    /// and neither has an app in a pane of another's window.
+    window_buttons: bool = true
+    /// How soon a second press has to come to make a double click.
+    double_click_ns: u64 = ui.DOUBLE_CLICK_NS
+    colors: ui.SystemColors
+    /// What the app's theme changes. The host doesn't know of it, and `Scene.set_dress` sets it.
+    dress: ui.Dress = ui.Dress {}
+}
+
+/// Encoded sRGB bytes and alpha, as the values below were read from `NSColor`.
+priv fn sys(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+/// What a plain Mac has on macOS 27 with the blue accent, for tests and windows without a host.
+pub fn Look.standard(dark: bool) -> ui.Look {
+    let ink: u32 = if dark { 0xFFFFFF } else { 0x000000 }
+    let paper: u32 = if dark { 0x1E1E1E } else { 0xFFFFFF }
+    let quiet: u32 = if dark { 0x464646 } else { 0xDCDCDC }
+    let secondary: f32 = if dark { 140.0 / 255.0 } else { 127.0 / 255.0 }
+    ui.Look {
+        dark
+        colors: ui.SystemColors {
+            label: sys(ink, 216.0 / 255.0), secondary_label: sys(ink, secondary)
+            tertiary_label: sys(ink, if dark { 63.0 / 255.0 } else { 66.0 / 255.0 }), quaternary_label: sys(ink, 25.0 / 255.0)
+            text: sys(ink, 1.0), placeholder_text: sys(ink, secondary), disabled_control_text: sys(ink, 63.0 / 255.0)
+            link: sys(if dark { 0x419CFF } else { 0x0068DA }, 1.0), separator: sys(ink, if dark { 0.12 } else { 0.1 })
+            window_background: sys(paper, 1.0), text_background: sys(paper, 1.0), control_background: sys(paper, 1.0)
+            under_page_background: sys(if dark { 0x282828 } else { 0xF6F6F6 }, 1.0)
+            control: sys(0xFFFFFF, if dark { 63.0 / 255.0 } else { 1.0 })
+            system_fill: sys(ink, 25.0 / 255.0), secondary_system_fill: sys(ink, 20.0 / 255.0), tertiary_system_fill: sys(ink, 12.0 / 255.0)
+            quaternary_system_fill: sys(ink, 7.0 / 255.0), quinary_system_fill: sys(ink, 2.0 / 255.0)
+            accent: sys(0x007AFF, 1.0)
+            selected_content_background: sys(if dark { 0x0059D1 } else { 0x0064E1 }, 1.0)
+            unemphasized_selected_content_background: sys(quiet, 1.0), alternate_selected_control_text: sys(0xFFFFFF, 1.0)
+            selected_text_background: sys(if dark { 0x3F638B } else { 0xB3D7FF }, 1.0), unemphasized_selected_text_background: sys(quiet, 1.0)
+            keyboard_focus_indicator: sys(if dark { 0x1AA9FF } else { 0x0067F4 }, 127.0 / 255.0), find_highlight: sys(0xFFFF00, 1.0)
+            red: sys(if dark { 0xFF4245 } else { 0xFF383C }, 1.0), orange: sys(if dark { 0xFF9230 } else { 0xFF8D28 }, 1.0)
+            yellow: sys(if dark { 0xFFD600 } else { 0xFFCC00 }, 1.0), green: sys(if dark { 0x30D158 } else { 0x34C759 }, 1.0)
+            blue: sys(if dark { 0x0091FF } else { 0x0088FF }, 1.0)
+        }
+    }
+}
+
+priv fn nth(c: [f32], i: u64) -> ui.Color { ui.Color { r: c[i * 4], g: c[i * 4 + 1], b: c[i * 4 + 2], a: c[i * 4 + 3] } }
+
+/// The bits that `Look.from_host` reads.
+priv const LOOK_DARK: u64 = 1
+priv const LOOK_CONTRAST: u64 = 2
+priv const LOOK_REDUCE_MOTION: u64 = 4
+priv const LOOK_REDUCE_TRANSPARENCY: u64 = 8
+priv const LOOK_OVERLAY_SCROLLERS: u64 = 16
+priv const LOOK_SCROLLER_JUMPS: u64 = 32
+priv const LOOK_KEY: u64 = 64
+priv const LOOK_ACTIVE: u64 = 128
+priv const LOOK_KEYBOARD_NAVIGATION: u64 = 256
+priv const LOOK_DIFFERENTIATE: u64 = 512
+priv const LOOK_NO_BUTTONS: u64 = 1024
+
+/// The look a host reported: `flags` as `blood_ui_look` returned them, with the double-click time in
+/// milliseconds above them, and its colors in order.
+fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
+    ui.Look {
+        dark: (flags & LOOK_DARK) != 0, contrast: (flags & LOOK_CONTRAST) != 0
+        reduce_motion: (flags & LOOK_REDUCE_MOTION) != 0, reduce_transparency: (flags & LOOK_REDUCE_TRANSPARENCY) != 0
+        overlay_scrollers: (flags & LOOK_OVERLAY_SCROLLERS) != 0, scroller_jumps: (flags & LOOK_SCROLLER_JUMPS) != 0
+        key: (flags & LOOK_KEY) != 0, active: (flags & LOOK_ACTIVE) != 0
+        differentiate: (flags & LOOK_DIFFERENTIATE) != 0, keyboard_navigation: (flags & LOOK_KEYBOARD_NAVIGATION) != 0
+        window_buttons: (flags & LOOK_NO_BUTTONS) == 0, double_click_ns: (flags >> 32) * 1_000_000
+        colors: ui.SystemColors {
+            label: nth(c, 0), secondary_label: nth(c, 1), tertiary_label: nth(c, 2), quaternary_label: nth(c, 3), text: nth(c, 4), placeholder_text: nth(c, 5)
+            disabled_control_text: nth(c, 6), link: nth(c, 7), separator: nth(c, 8), window_background: nth(c, 9), text_background: nth(c, 10)
+            under_page_background: nth(c, 11), control_background: nth(c, 12), control: nth(c, 13), system_fill: nth(c, 14), secondary_system_fill: nth(c, 15)
+            tertiary_system_fill: nth(c, 16), quaternary_system_fill: nth(c, 17), quinary_system_fill: nth(c, 18), accent: nth(c, 19)
+            selected_content_background: nth(c, 20), unemphasized_selected_content_background: nth(c, 21), alternate_selected_control_text: nth(c, 22)
+            selected_text_background: nth(c, 23), unemphasized_selected_text_background: nth(c, 24), keyboard_focus_indicator: nth(c, 25)
+            find_highlight: nth(c, 26), red: nth(c, 27), orange: nth(c, 28), yellow: nth(c, 29), green: nth(c, 30), blue: nth(c, 31)
+        }
+    }
+}
+
+/// How the Mac looks right now, asked from the host. In `draw`, use `View.look`.
+pub fn Window.look(sh: ui.Window) -> ui.Look needs { ui.WindowHost } {
+    let host = sh.core.host_handle()
+    if host != 0 {
+        let colors: [f32; 128] = [0.0; 128]
+        let flags = ui.WindowHost.look(host, mut colors)
+        if (flags & ui.engine.LOOK_READ) != 0 { return ui.Look.from_host(flags, colors) }
+    }
+    ui.Look.standard(!(sh.core.theme is ui.tokens.Theme.Light))
+}
+
+/// Follows the system's appearance or keeps one. The window's chrome, materials, glass and menus
+/// change with it, and the next frame draws with the new `View.look`.
+pub fn Window.set_appearance(mut sh: ui.Window, a: ui.Appearance) -> bool needs { ui.WindowHost } {
+    let host = sh.core.host_handle()
+    if host == 0 { return false }
+    let mode: u64 = match a { .System => 0, .Light => 1, .Dark => 2 }
+    ui.WindowHost.set_appearance(host, mode) == 1
+}
+
+/// How the Mac looks, for `draw`. A change to any of it runs `draw` again.
+@budget(max_heap_allocs: 0)
+pub fn View.look<Msg>(v: ui.View<Msg>) -> ui.Look { v.look }
+
+/// Gives the scene a look, as the run loop does. Tests use it to draw light, inactive and so on.
+/// Everything is drawn anew, cached rows included, and Reduce Motion takes effect.
+pub fn Scene.set_look<Msg>(mut w: ui.Scene<Msg>, look: ui.Look) {
+    if look == w.slab.v.look && look == w.draft.look && w.slab.v.decl.ink is .Some(_) { return }
+    if look.reduce_motion != w.slab.v.look.reduce_motion { w.prefer(if look.reduce_motion { .Reduced } else { .Full }) }
+    if look.dark != w.slab.v.look.dark {
+        w.slab.v.springs.ask_again()
+        w.draft.springs.ask_again()
+    }
+    w.slab.v.look = look
+    w.draft.look = look
+    w.eph.input_clicks.within_ns = look.double_click_ns
+    w.eph.field_clicks.within_ns = look.double_click_ns
+    let ink = ui.engine.LookInk.of(look)
+    w.slab.v.decl.ink = .Some(ink)
+    w.draft.decl.ink = .Some(ink)
+    // A row reused by revision holds the old colors.
+    w.slab.v.drop_memos()
+    w.draft.drop_memos()
+    w.invalidate()
+}
+
+/// Gives the scene the colors of an app's theme for what the engine draws by itself. They stay when the Mac's look
+/// changes. Everything is drawn anew.
+pub fn Scene.set_dress<Msg>(mut w: ui.Scene<Msg>, dress: ui.Dress) {
+    let look = ui.Look { dress, ..w.slab.v.look }
+    w.set_look(look)
+}
+
+namespace ui.engine
+
+/// Reads the host's look into the scene. The run loop calls it at the start and on `EV_LOOK`.
+fn sync_look<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let look = sh.look()
+    sh.core.theme = if look.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    w.set_look(ui.Look { dress: w.slab.v.look.dress, ..look })
+    w.prefer_scrollers(!look.overlay_scrollers, look.scroller_jumps)
+}

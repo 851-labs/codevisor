@@ -1,0 +1,257 @@
+/// Which keys run which command, and where: the usual ones, and those a person chose instead.
+namespace kit.commands
+
+/// Where a rule holds, see `Binding.context`.
+@derive(Eq) struct KeyContext { required: Vec<str> = [], excluded: Vec<str> = [] }
+priv fn KeyContext.of(text: str) -> KeyContext {
+    let p = KeyContext {}
+    for word in std.text.split_whitespace(text) {
+        if (try word.strip_prefix("!")) is .Ok(name) { p.excluded.push(name) } else { p.required.push(word.clone()) }
+    }
+    p
+}
+priv fn has(words: [str], word: str) -> bool { words.any({ one => one == word }) }
+priv fn KeyContext.matches(p: KeyContext, contexts: [str]) -> bool {
+    p.required.all { word => has(contexts, word) } && !p.excluded.any { word => has(contexts, word) }
+}
+/// Whether every place of `other` is one of these too.
+priv fn KeyContext.covers(p: KeyContext, other: KeyContext) -> bool {
+    p.required.all { word =>
+        other.required.contains(word)
+    } && p.excluded.all { word => other.excluded.contains(word) }
+}
+
+struct KeyRule {
+    command: str
+    title: str
+    keys: kit.Shortcut
+    label: str
+    context: KeyContext
+    /// Which of the keys of its command, from 0.
+    key_index: u64
+    /// The person chose it.
+    is_custom: bool = false
+    is_display_only: bool = false
+}
+/// Of two rules for the same keys the higher one counts: the one for a closer place, then the person's own.
+priv fn KeyRule.weight(r: KeyRule) -> u64 {
+    r.context.required.len() * 4 + (if r.is_custom { 2 } else { 0 }) + (
+        if r.context.excluded.is_empty() { 0 } else { 1 }
+    )
+}
+
+/// The commands with their keys. Build it once, and again when commands come or go.
+pub struct Keymap {
+    /// In the order of the commands.
+    priv rules: Vec<KeyRule> = []
+    priv default_rules: Vec<KeyRule> = []
+    /// The titles by command, for those without keys too.
+    priv names: Vec<(str, str)> = []
+    priv custom: Vec<CustomKeys> = []
+}
+/// The keys that a person gave a command. None of them takes the usual ones away.
+priv struct CustomKeys { command: str, keys: Vec<kit.Shortcut> }
+
+/// With the usual keys. Then give it those that the person chose, with `set`.
+pub fn Keymap.new(all: [Command]) -> Keymap {
+    let map = Keymap {}
+    for c in all {
+        map.names.push((c.id.clone(), c.title.clone()))
+        for i in 0..c.default_bindings.len() {
+            let b = c.default_bindings[i]
+            map.default_rules.push(KeyRule {
+                command: c.id.clone(), title: c.title.clone(), keys: b.keys.clone(), label: b.keys.label()
+                context: KeyContext.of(b.context), key_index: i, is_display_only: b.is_display_only
+            })
+        }
+    }
+    map.build()
+    map
+}
+
+fn Keymap.all(m: Keymap) -> [KeyRule] { m.rules.view_of() }
+
+priv fn Keymap.build(mut m: Keymap) {
+    m.rules.clear()
+    for (id, title) in m.names {
+        if m.custom.find({ c => c.command == id }) is .Some(choice) {
+            let places = m.contexts(id)
+            for i in 0..choice.keys.len() {
+                // A usual one that stays holds where it did, and counts no more than it did.
+                let stays = false
+                for r in m.default_rules {
+                    if r.command != id || r.keys != choice.keys[i] { continue }
+                    m.rules.push(KeyRule { key_index: i, ..r.clone() })
+                    stays = true
+                }
+                if stays { continue }
+                for place in places {
+                    let keys = choice.keys[i].clone()
+                    m.rules.push(KeyRule {
+                        command: id.clone(), title: title.clone(), label: keys.label(), keys: move keys
+                        context: place.clone(), key_index: i, is_custom: true
+                    })
+                }
+            }
+        } else {
+            for r in m.default_rules { if r.command == id { m.rules.push(r.clone()) } }
+        }
+    }
+}
+
+/// Everywhere the usual keys of a command hold, which is where chosen ones do. Without any that is the whole app.
+priv fn Keymap.contexts(m: Keymap, command: str) -> Vec<KeyContext> {
+    let out: Vec<KeyContext> = []
+    for r in m.default_rules {
+        if r.command == command && !out.any({ p => p == r.context }) { out.push(r.context.clone()) }
+    }
+    if out.is_empty() { out.push(KeyContext {}) }
+    out
+}
+
+/// Gives a command these keys and no others.
+pub fn Keymap.set(mut m: Keymap, command: str, move keys: Vec<kit.Shortcut>) {
+    m.custom.retain({ c => c.command != command })
+    m.custom.push(CustomKeys { command: command.clone(), keys: move keys })
+    m.build()
+}
+/// Gives it the usual ones back.
+fn Keymap.reset(mut m: Keymap, command: str) {
+    m.custom.retain({ c => c.command != command })
+    m.build()
+}
+/// Gives every command its usual keys back, for a button in the settings.
+pub fn Keymap.reset_all(mut m: Keymap) {
+    m.custom.clear()
+    m.build()
+}
+/// Whether a person chose its keys. Only these need to be saved, and can be reset.
+pub fn Keymap.is_customized(m: Keymap, command: str) -> bool { m.custom.any({ c => c.command == command }) }
+
+/// All its keys.
+pub fn Keymap.keys_of(m: Keymap, command: str) -> Vec<kit.Shortcut> {
+    let out: Vec<kit.Shortcut> = []
+    for r in m.rules { if r.command == command && !out.any({ k => k == r.keys }) { out.push(r.keys.clone()) } }
+    out
+}
+/// The keys it has unless a person chooses others.
+pub fn Keymap.default_keys(m: Keymap, command: str) -> Vec<kit.Shortcut> {
+    let out: Vec<kit.Shortcut> = []
+    for r in m.default_rules { if r.command == command && !out.any({ k => k == r.keys }) { out.push(r.keys.clone()) } }
+    out
+}
+/// The keys to show for it.
+pub fn Keymap.primary_keys(m: Keymap, command: str) -> Option<kit.Shortcut> {
+    for r in m.rules { if r.command == command { return .Some(r.keys.clone()) } }
+    .None
+}
+/// The same, written as "⌘K ⌘S", or nothing.
+pub fn Keymap.label(m: Keymap, command: str) -> str {
+    for r in m.rules { if r.command == command { return r.label.clone() } }
+    ""
+}
+/// A tooltip for a control that runs it: the control's name with the keys.
+pub fn Keymap.tooltip(m: Keymap, command: str, name: str) -> str { kit.tooltip_text(name, m.label(command)) }
+
+/// How keys get in the way of others.
+@derive(Copy, Eq, Show) pub enum ConflictKind {
+    /// They are the same.
+    Same
+    /// They begin the others, so they only run once the wait for the next key is over.
+    Prefix
+    /// The others begin them.
+    Extends
+}
+pub struct Conflict {
+    pub command: str, pub title: str, pub keys: kit.Shortcut, pub kind: ConflictKind
+    /// Whether the same keys run the command that was asked about, and not this one. Nothing if it depends on where.
+    pub takes_precedence: Option<bool> = .None
+}
+
+/// What else `keys` run, if `command` gets them. Commands for places that have nothing to do with each other can
+/// share keys.
+pub fn Keymap.conflicts(m: Keymap, command: str, keys: kit.Shortcut) -> Vec<Conflict> {
+    let places = m.contexts(command)
+    let out: Vec<Conflict> = []
+    for r in m.rules {
+        if r.command == command || !places.any({ p => p.covers(r.context) || r.context.covers(p) }) { continue }
+        if out.any({ c => c.command == r.command && c.keys == r.keys }) { continue }
+        let clash = if r.keys == keys { ConflictKind.Same } else if r.keys.begins_with(keys.chords()) {
+            ConflictKind.Prefix
+        } else if
+            keys.begins_with(r.keys.chords()) { ConflictKind.Extends } else { continue }
+        let wins = if clash is .Same { m.takes_precedence(command, r) } else { Option<bool>.None }
+        out.push(
+            Conflict {
+                command: r.command.clone(), title: r.title.clone(), keys: r.keys.clone(), kind: clash
+                takes_precedence: wins
+            }
+        )
+    }
+    out
+}
+/// Whether `command` has the keys of `other` in its stead. In one place a person's choice counts more than a usual one.
+priv fn Keymap.takes_precedence(m: Keymap, command: str, other: KeyRule) -> Option<bool> {
+    for r in m.rules {
+        if r.command != command || r.keys != other.keys || r.context != other.context { continue }
+        if r.is_display_only || other.is_display_only || r.is_custom == other.is_custom { return .None }
+        return .Some(r.is_custom)
+    }
+    .None
+}
+
+/// What a person chose, a line for each command: "file.save = cmd+s or cmd+k s". Nothing after the sign is a
+/// command without keys.
+pub fn Keymap.to_text(m: Keymap) -> str {
+    let out = ""
+    for c in m.custom {
+        let keys = std.text.join([k.to_config() for k in c.keys], " or ")
+        out.push(if keys.is_empty() { "${c.command} =\n" } else { "${c.command} = $keys\n" })
+    }
+    out
+}
+/// Takes what `to_text` wrote, in place of what was chosen before. Gives back the lines it can't use, with a command or
+/// keys that it doesn't know. Empty lines and those that start with "#" are for people.
+fn Keymap.from_text(mut m: Keymap, text: str) -> Vec<str> {
+    m.custom.clear()
+    let wrong: Vec<str> = []
+    for line in text.split("\n") {
+        let words = line.trim()
+        if words.is_empty() || words.starts_with("#") { continue }
+        if m.parse_custom_keys(words) is .Some(choice) {
+            m.custom.retain({ c => c.command != choice.command })
+            m.custom.push(move choice)
+        } else { wrong.push(words) }
+    }
+    m.build()
+    wrong
+}
+priv fn Keymap.parse_custom_keys(m: Keymap, line: str) -> Option<CustomKeys> {
+    let at = line.find("=") ?? 0
+    let command = line[..at].trim()
+    if !m.names.any({ n => n.0 == command }) { return .None }
+    let keys: Vec<kit.Shortcut> = []
+    let rest = line[at + 1..].trim()
+    if !rest.is_empty() { for one in rest.split(" or ") { keys.push(kit.Shortcut.parse(one)?) } }
+    .Some(CustomKeys { command, keys })
+}
+
+/// The rule that `typed` completes here, if there is one.
+fn Keymap.match_rule(m: Keymap, typed: [kit.Chord], contexts: [str]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..m.rules.len() {
+        let r = m.rules[i]
+        if r.is_display_only || r.keys.chords().len != typed.len || !r.keys.begins_with(typed) { continue }
+        if !r.context.matches(contexts) { continue }
+        if best is .Some(b) && m.rules[b].weight() >= r.weight() { continue }
+        best = .Some(i)
+    }
+    best
+}
+/// Whether some keys go on after `typed`.
+fn Keymap.has_continuation(m: Keymap, typed: [kit.Chord], contexts: [str]) -> bool {
+    m.rules.any({ r => r.could_continue(typed, contexts) })
+}
+fn KeyRule.could_continue(r: KeyRule, typed: [kit.Chord], contexts: [str]) -> bool {
+    !r.is_display_only && r.keys.chords().len > typed.len && r.keys.begins_with(typed) && r.context.matches(contexts)
+}

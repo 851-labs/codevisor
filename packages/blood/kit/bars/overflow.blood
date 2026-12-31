@@ -1,0 +1,48 @@
+/// Which parts of a bar show when there isn't room for all, without drawing.
+namespace kit.bars
+
+/// Which of the parts, each as long as it wants, show in `room` points. Those with the lowest `priorities` go first,
+/// and of equals the last. `more` is what the button for the hidden ones takes, with its gap.
+fn visible_items(widths: [f32], priorities: [u8], gap: f32, room: f32, more: f32) -> Vec<bool> {
+    let shows = [true for _ in widths]
+    let all: f32 = 0.0 - gap
+    for w in widths { all += w + gap }
+    if all <= room { return shows }
+    all += more
+    while all > room {
+        let worst: Option<u64> = .None
+        for i in 0..widths.len() {
+            if !shows[i] { continue }
+            if worst is .Some(k) && priorities[k] < priorities[i] { continue }
+            worst = .Some(i)
+        }
+        let .Some(i) = worst else { break }
+        shows[i] = false
+        all -= widths[i] + gap
+    }
+    shows
+}
+
+/// The steps of a path that hide behind a "…", from `from` up to `to`.
+@derive(Copy, Eq, Show) pub struct CollapsedSteps { pub from: u64, pub to: u64 }
+
+/// The last step always shows, then the first, then those nearest to the last. `sep` is what goes between two
+/// steps, and `more` how long the "…" is.
+fn collapse_steps(widths: [f32], sep: f32, room: f32, more: f32) -> CollapsedSteps {
+    let n = widths.len()
+    let all: f32 = 0.0 - sep
+    for w in widths { all += w + sep }
+    if n < 2 || all <= room { return CollapsedSteps { from: 0, to: 0 } }
+    let used = widths[n - 1] + sep + more
+    let from: u64 = 0
+    if n > 2 && used + sep + widths[0] <= room {
+        from = 1
+        used += sep + widths[0]
+    }
+    let to = n - 1
+    while to > from + 1 && used + sep + widths[to - 1] <= room {
+        to -= 1
+        used += sep + widths[to]
+    }
+    CollapsedSteps { from, to }
+}

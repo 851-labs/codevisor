@@ -1,0 +1,24 @@
+/// Where things that are placed by the point end up.
+namespace kit.place_tests
+
+fn draw(_s: u64, mut v: ui.View<u64>) {
+    let font = kit.TextStyle.Body.font()
+    v.stack("page", ui.Box { h: .Fill }) { mut v =>
+        kit.place(mut v, "box", ui.Rect.new(10.0, 20.0, 30.0, 40.0)) { mut _v => }
+        kit.place(mut v, "out", ui.Rect.new(-5.0, -5.0, -1.0, 40.0)) { mut _v => }
+        kit.place_text(mut v, "words", "Hello", ui.Rect.new(50.0, 60.0, 80.0, 16.0), font, ui.Color.clear())
+        kit.place_text(mut v, "none", "Hello", ui.Rect.new(50.0, 100.0, 0.5, 16.0), font, ui.Color.clear())
+    }
+}
+
+fn frame(w: ui.Scene<u64>, key: str) -> Option<ui.Rect> { w.rect_of(ui.Id.root().child("page").child(key).child("at")) }
+
+test "Things go where they are put, and never outside the stack" {
+    let w = ui.Scene.headless<u64>(200.0, 200.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(0, mut sh, ui.OutlineText {}, draw)
+    assert frame(w, "box") == .Some(ui.Rect.new(10.0, 20.0, 30.0, 40.0))
+    assert frame(w, "out") == .Some(ui.Rect.new(0.0, 0.0, 0.0, 40.0))
+    assert frame(w, "words") == .Some(ui.Rect.new(50.0, 60.0, 80.0, 16.0))
+    assert frame(w, "none") is .None
+}

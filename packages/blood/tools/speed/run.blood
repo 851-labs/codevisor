@@ -1,0 +1,205 @@
+/// Starts the client without a window and reads what it reports.
+namespace tools.speed
+
+/// A client that takes longer has got stuck.
+priv const RUN_TIMEOUT_NS: u64 = 40_000_000_000
+/// What the graphics driver takes for the start, some 200 MB, it gives back after a few seconds.
+priv const REST_MS: i64 = 8000
+/// After its report the client has this long to end.
+priv const EXIT_TIMEOUT_NS: u64 = 300_000_000
+priv const POLL_MS: i64 = 20
+/// Plays nothing, so the report only has the start.
+priv const START_SCRIPT: str = "0 settle\n"
+/// Starts that are timed. One before them is not: macOS checks a new program when it first runs.
+priv const STARTS: u64 = 5
+
+/// Measures while three threads keep a core busy each. On a Mac with nothing to do the cores run slowly, and the same
+/// frame took four times as long there as beside a compiler.
+fn measure_at_full_clock(root: str, runs: u64) -> Vec<Samples>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem } {
+    let stop = std.sync.Atomic.new(false)
+    let samples: Result<Vec<Samples>, Problem> = .Ok([])
+    scope {
+        let one = fork { spin(stop) }
+        let two = fork { spin(stop) }
+        let three = fork { spin(stop) }
+        samples = try measure(root, runs)
+        stop.store(true, .Relaxed)
+        std.tasks.Task.join_ok(move one)
+        std.tasks.Task.join_ok(move two)
+        std.tasks.Task.join_ok(move three)
+    }
+    let _ = std.sync.Atomic.into_inner(move stop)
+    (move samples)?
+}
+priv fn spin(stop: std.sync.Atomic<bool>) { while !stop.load(.Relaxed) {} }
+
+/// Everything, each number as often as it was measured.
+fn measure(root: str, runs: u64) -> Vec<Samples>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
+    // The path of a socket in it can't be long, and that of the usual folder for temporary files is.
+    let folder = "/tmp/codevisor-speed-${std.sys.Process.pid()}"
+    // Only this user can open it, and one that is there already belongs to somebody else.
+    std.sys.Fs.create_dir_mode(folder, 0o700) catch { e =>
+        fail Problem { reason: "can't make a folder for the trial: $e" }
+    }
+    // What stays of it is in a folder that the system clears.
+    defer { let _ = try std.sys.Fs.remove_tree(folder) }
+    let t = Trial { root: root.clone(), folder: folder.clone() }
+    let all = [Samples { metric: m.clone(), values: [] } for m in metrics()]
+    try {
+        std.sys.Fs.make_dir_all("$folder/home")?
+        std.sys.write_text("$folder/start.txt", START_SCRIPT)?
+    } catch { std.sys.IoError { kind, .. } => fail Problem { reason: "can't write into $folder: $kind" } }
+    let _ = t.play("$folder/start.txt")?
+    for _ in 0..STARTS { t.play("$folder/start.txt")?.add_start(mut all) }
+    for _ in 0..runs { t.play(speed_file(root, "script.txt"))?.add_script(mut all)? }
+    t.add_memory(mut all)?
+    add(mut all, "size_mb", program_bytes(root)?.to_f64() / 1_000_000.0)
+    for s in all { if s.values.is_empty() { fail Problem { reason: "nothing measured ${s.metric.name}" } } }
+    all
+}
+
+struct Trial { root: str, folder: str }
+
+/// Nothing of the person gets to the app: no home, no shell of theirs, no settings of the terminal.
+priv fn Trial.environment(t: Trial) -> Vec<str> {
+    [
+        "HOME=${t.folder}/home", "MISO_PERSON_HOME=${t.folder}/home", "TMPDIR=${t.folder}", "SHELL=/bin/sh"
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "MISO_BACKGROUND=1", "MISO_ROOT=${t.root}"
+    ]
+}
+/// Runs the app with a script, from its start to its report.
+priv fn Trial.play(t: Trial, script: str) -> Report
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let (out, err) = ("${t.folder}/report.json", "${t.folder}/errors.txt")
+    let c = std.sys.command("${t.root}/build/client")
+    c.args = ["--many", "--light", "--headless", "--bench", "--script", script.clone()]
+    c.env = .Some(t.environment())
+    // The app says when its first frame was there, and only this clock is the same in two programs.
+    let started = std.sys.Clock.wall().ns
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: out.clone() }, stderr: .File { path: err.clone() }
+        own_group: false, reset_sigpipe: true
+    }) catch { e => fail Problem { reason: "the client can't run: $e" } }
+    let deadline_ns = std.sys.Clock.now() + RUN_TIMEOUT_NS
+    let report: Option<std.json.Value> = .None
+    while report is .None && std.sys.Clock.now() < deadline_ns {
+        // An app that has ended has written all that it will.
+        let ended = (child.try_wait() ?? .None) is .Some(_)
+        // Half of a report is no JSON yet.
+        report = try std.json.Value.parse(tools.common.read_text(out) ?? "")
+        if ended { break }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+    // Whether it has ended or not, it does after this.
+    let _ = try child.wait_within(EXIT_TIMEOUT_NS)
+    std.sys.IoChild.abort(move child)
+    let said = (tools.common.read_text(err) ?? "").trim()
+    let .Some(json) = report else { fail Problem { reason: "the client gave no report. $said" } }
+    // A step that found nothing to press would make everything look fast.
+    if said.contains("replay:") { fail Problem { reason: "the script doesn't fit anymore. $said" } }
+    if json.get_view("cut_short") is .Some(cut) && cut.as_bool() == .Some(true) {
+        fail Problem { reason: "the client didn't get to the end of its script" }
+    }
+    Report { json, started }
+}
+
+struct Report { json: std.json.Value, started: i64 }
+/// A number in an object of the report.
+priv fn number(v: std.json.Value, names: [str]) -> f64 fails { Problem } {
+    if names.is_empty() { return v.as_f64() ?? fail Problem { reason: "the report has a word for a number" } }
+    number(v.get_view(names[0]) ?? fail Problem { reason: "the report has no ${names[0]}" }, names[1..])?
+}
+priv fn Report.add_start(r: Report, mut all: Vec<Samples>) {
+    let appeared = (r.json.get_view("first_frame_at_ns") ?? return).as_i64() ?? return
+    add(mut all, "first_frame_ms", (appeared - r.started).to_f64() / 1_000_000.0)
+}
+priv fn Report.add_script(r: Report, mut all: Vec<Samples>) fails { Problem } {
+    add(mut all, "idle_frames", number(r.json, ["idle", "frames"])?)
+    let parts = r.json.get_view("parts") ?? fail Problem { reason: "the report has no parts" }
+    for i in 0..parts.len() {
+        let part = parts.at_view(i) ?? break
+        let name = (part.get_view("name") ?? continue).as_str() ?? continue
+        if part.get_view("came_to_rest") is .Some(b) && b.as_bool() == .Some(false) {
+            fail Problem { reason: "something still moved long after \"$name\", so its numbers mean nothing" }
+        }
+        add(mut all, "${name}_ms", number(part, ["ms"])?)
+        let ran = number(part, ["million_instructions"])?
+        add(mut all, "${name}_minstr", ran)
+        // A busy Mac leaves frames out of a motion, and then the whole is less.
+        add(mut all, "${name}_frame_minstr", ran / std.num.max(number(part, ["frames"])?, 1.0))
+        add(mut all, "${name}_cpu_ms", number(part, ["cpu_sum"])?)
+        add(mut all, "${name}_p50_ms", number(part, ["cpu_ms", "p50"])?)
+        add(mut all, "${name}_p95_ms", number(part, ["cpu_ms", "p95"])?)
+    }
+}
+
+/// Runs a program to its end, and gives what it printed.
+priv fn Trial.run(t: Trial, program: str, args: [str]) -> str needs { std.sys.Process } fails { Problem } {
+    let c = std.sys.command(program)
+    for a in args { c.args.push(a.clone()) }
+    c.env = .Some(t.environment())
+    let o = std.sys.Process.run_status(c) catch { e => fail Problem { reason: "$program can't run: $e" } }
+    if !(o.status is .Code(0)) { fail Problem { reason: "$program failed: ${o.stderr.trim()}" } }
+    o.stdout
+}
+/// The memory at rest after the start, with a few workspaces and with very many.
+priv fn Trial.add_memory(t: Trial, mut all: Vec<Samples>)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let drive = "${t.root}/build/tools/drive"
+    // They end by themselves later when nobody asks them for anything.
+    defer { let _ = try t.run(drive, ["stop", FEW, MANY]) }
+    let _ = t.run(drive, ["start", "--samples", "--light", "--name", FEW.clone()])?
+    let _ = t.run(drive, ["start", "--many", "--light", "--name", MANY.clone()])?
+    std.sys.Clock.sleep(std.time.millis(REST_MS))
+    add(mut all, "memory_mb", t.memory(FEW)?)
+    add(mut all, "memory_many_mb", t.memory(MANY)?)
+}
+priv const FEW: str = "speed-few"
+priv const MANY: str = "speed-many"
+/// In MB, as Activity Monitor counts it.
+priv fn Trial.memory(t: Trial, name: str) -> f64 needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let lock = tools.common.read_text("${t.folder}/miso-drive/$name.lock") ?? fail Problem {
+        reason: "the app has ended"
+    }
+    let first = std.num.parse_u64(lock.trim()) ?? fail Problem { reason: "the app has no number" }
+    let sum = 0.0
+    for pid in family(t.run("ps", ["-axo", "pid=,ppid="])?, first) {
+        let bytes = footprint_bytes(t.run("footprint", ["-f", "bytes", "--noCategories", "$pid"]) ?? "")
+        // What the app only ran for a moment can be gone by now.
+        if bytes is .None && pid == first { fail Problem { reason: "footprint says nothing of the app" } }
+        sum += (bytes ?? 0).to_f64()
+    }
+    sum / 1_000_000.0
+}
+/// The program `first` and all that it started, from lines with a number and that of the parent.
+priv fn family(lines: str, first: u64) -> Vec<u64> {
+    let pairs: Vec<(u64, u64)> = []
+    for line in lines.lines() {
+        let words = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        if words.len() == 2 { pairs.push((std.num.parse_u64(words[0]) ?? 0, std.num.parse_u64(words[1]) ?? 0)) }
+    }
+    let out: Vec<u64> = [first]
+    let i = 0
+    while i < out.len() {
+        for p in pairs { if p.1 == out[i] && !out.contains(p.0) { out.push(p.0) } }
+        i += 1
+    }
+    out
+}
+priv fn footprint_bytes(said: str) -> Option<u64> {
+    let after = said.split("Footprint: ").get_cloned(1)?
+    let bytes: Option<u64> = try std.num.parse_u64(after.split(" ")[0])
+    bytes
+}
+priv fn program_bytes(root: str) -> u64 needs { std.sys.Fs } fails { Problem } {
+    let info = std.sys.Fs.stat("$root/build/client") catch { e => fail Problem { reason: "it isn't built: $e" } }
+    info.len
+}
+
+test "a family is a program and all that it started" {
+    assert family("  1     0\n 10     1\n 11    10\n 12    11\n 20     1\n", 10) == [10, 11, 12]
+    assert footprint_bytes("sleep [9]: 64-bit    Footprint: 1130760 B (16384 bytes per page)") == .Some(1130760)
+    assert footprint_bytes("nothing") is .None
+}

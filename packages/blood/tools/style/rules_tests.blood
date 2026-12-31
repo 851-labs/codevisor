@@ -1,0 +1,77 @@
+/// A small client that keeps every rule, and one offence against each of them.
+namespace tools.style
+
+priv fn good() -> Vec<(str, str)> {
+    [
+        ("apps/client/package.blood", "/// Composition: all.\nPackage { name: \"client\", caps: [.Fs], deps: [Dep { name: \"client.list\" }] }\n")
+        ("apps/client/main.blood", "namespace client\n\npub fn main() { provide { std.sys.SystemFs } { list.State.new() } }\n")
+        ("apps/client/list/package.blood", "/// Part: a list.\nPackage { name: \"client.list\", caps: [], deps: [Dep { name: \"client.words\" }] }\n")
+        ("apps/client/list/list.blood", LIST), ("apps/client/list/list_tests.blood", LIST_TESTS)
+        ("apps/client/words/package.blood", "/// Words: what is said.\nPackage { name: \"client.words\", caps: [] }\n")
+        ("apps/client/words/words.blood", "namespace client.words\n\npub enum Tone { Calm, Loud, Odd }\n")
+        // What follows others may do as it likes.
+        ("packages/blood/kit/package.blood", "Package { name: \"wrong\" }\n")
+        ("packages/blood/kit/kit.blood", "namespace kit\n\nfn alone(a: |u8| -> u8) {}\nlet _ = try f()\n")
+    ]
+}
+priv const LIST: str = """
+namespace client.list
+
+/// Independent: how it looks has nothing to do with what is in it.
+pub struct Look { pub is_wide: bool, pub is_dark: bool }
+pub struct State { pub is_open: bool, pub tone: client.words.Tone }
+pub fn State.on(mut s: State, move m: Msg, a: u8, mut cmds: Cmds) {}
+pub fn State.weight(s: State) -> u64 { match s.tone { .Calm => 1, .Loud | .Odd => 2 } }
+"""
+priv const LIST_TESTS: str = """
+namespace client.list
+
+fn helper() -> u64 { 1 }
+test "it opens" { assert helper() == 1 }
+@tag("live") test "it reads" { provide { std.sys.Host } { assert helper() == 1 } }
+"""
+/// What ./b style says when a file has more in it, or is new.
+priv fn said(path: str, more: str) -> Vec<str> {
+    let files = good()
+    let at = files.find_index({ f => f.0 == path })
+    match at { .Some(i) => files[i].1.push("\n$more"), .None => files.push((path.clone(), more.clone())) }
+    let repo = Repo.new(files, ["apps/client/disk/mac/disk.m"], Upstream { packages: ["kit"] })
+    ["$rule ${v.message}" for (rule, v) in repo.findings()]
+}
+
+test "a client that keeps the rules hears nothing" { assert said("apps/client/main.blood", "") == [] }
+
+test "each rule finds its offence" {
+    for (rule, path, more) in [
+        ("states", "apps/client/list/list.blood", "pub struct Load { pub is_loading: bool, pub has_failed: bool }\n")
+        ("states", "apps/client/list/list.blood", "pub struct Load { pub is_loading: bool, pub answer: Option<str> }\n")
+        ("icons", "apps/client/list/list.blood", "pub fn icon() -> kit.Symbol { kit.Symbol.Gear }\n")
+        ("icons", "apps/client/list/list.blood", "pub fn icon() -> kit.Item { kit.Item { symbol: .Gear } }\n")
+        ("kinds", "apps/client/bare/package.blood", "Package { name: \"client.bare\", caps: [] }\n")
+        ("kinds", "apps/client/list/list.blood", "pub fn State.on(s: State, a: u8, b: u8, c: u8, d: u8) {}\n")
+        ("kinds", "apps/client/words/words.blood", "pub fn State.on(s: State) {}\n")
+        ("layers", "apps/client/list/list.blood", "pub fn ask() -> str { std.sys.Fs.read(\"a\")? }\n")
+        ("layout", "apps/client/side/package.blood", "/// Part: x.\nPackage { name: \"client.aside\", caps: [] }\n")
+        ("room", "apps/client/list/list.blood", "// more\n".repeat(400)), ("near", "apps/client/args.blood", "namespace client\n\npub fn args() { client.list.f() }\n")
+        ("live", "apps/client/words/words_tests.blood", "test \"a\" { provide { std.sys.Host } {} }\n")
+        ("caps", "apps/client/side/package.blood", "/// Part: x.\nPackage { name: \"client.side\", caps: [.Net] }\n")
+        ("caps", "apps/client/side/package.blood", "/// Part: x.\nPackage { name: \"client.side\" }\n")
+        ("cases", "apps/client/list/list.blood", "pub fn calm(t: Tone) -> bool { match t { .Calm => true, _ => false } }\n")
+        ("cases", "apps/client/list/list.blood", "pub fn tones() -> Vec<Tone> { [.Calm, .Loud, .Odd] }\n")
+        ("dropped", "apps/client/main.blood", "\n\n\npub fn f() { let _ = try std.sys.Fs.remove(\"a\") }\n")
+        ("marks", "apps/client/list/list.blood", "fn alone() {}\n"), ("marks", "apps/client/list/list.blood", "pub struct Open { a: u64 }\n")
+        ("tests", "apps/client/list/list.blood", "pub fn wrong() -> u64 { helper() }\n")
+        ("long", "apps/client/list/list.blood", "// ${"a".repeat(120)}\n"), ("worded", "apps/client/list/list.blood", "pub fn f() -> Result<u64, str> { .Ok(1) }\n")
+        ("params", "apps/client/list/list.blood", "pub fn f(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8, i: u8) {}\n")
+        ("pipes", "apps/client/list/list.blood", "pub fn f(a: |u8| -> u8) {}\n")
+    ] {
+        let found = said(path, more)
+        // The text of the offence is there to say which one it was.
+        assert "$more${found.len()} ${found[0].split(" ")[0]}" == "${more}1 $rule"
+    }
+}
+test "native code is in the folder of its platform" {
+    let all = check_platform_code(["apps/client/a/b.m", "apps/client/a/mac/b.m", "apps/client/a/b.png"])
+    assert all.len() == 1
+    assert all[0].message == "apps/client/a/b.m belongs into a folder called mac, linux or windows"
+}

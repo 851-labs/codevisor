@@ -1,0 +1,27 @@
+/// Text that keeps its lines, such as a file or a patch.
+namespace kit.markdown
+
+/// Lines of code in the colors of a language, or with the color `color` gives each.
+pub fn Doc.lines(value: str, language: Option<str>, font: ui.Font, color: fn(str) -> TextColor) -> Doc {
+    let d = Doc { text: value.clone() }
+    let all: Vec<ui.RichSpan> = if language is .Some(name) { code_spans(value, name) } else { [] }
+    let start: u64 = 0
+    let next: u64 = 0
+    for line in value.split("\n") {
+        let end = start + line.len()
+        let spans: Vec<ui.RichSpan> = []
+        if language is .Some(_) {
+            while next < all.len() && all[next].end.to_u64() <= start { next += 1 }
+            let i = next
+            while i < all.len() && (i == next || all[i - 1].end.to_u64() < end) {
+                spans.push(ui.RichSpan { end: (std.num.min(end, all[i].end.to_u64()) - start).to_u32(), ..all[i] })
+                i += 1
+            }
+        }
+        if spans.is_empty() { spans.push(ui.RichSpan { end: line.len().to_u32(), font, mark: color(line).code() }) }
+        d.push_piece(start, end, move spans)
+        d.blocks.push(Block { kind: .CodeLine, first: d.pieces.len() - 1, last: d.pieces.len() })
+        start = end + 1
+    }
+    move d
+}

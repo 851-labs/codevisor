@@ -1,0 +1,263 @@
+/// A video with the controls of a player over it on glass, as in QuickTime Player: play, where it is, the time gone
+/// and left, the sound and the whole window. The controls go while it plays and the pointer rests.
+namespace kit.video
+
+/// The glass bar at the bottom, and how far it stays from the edges.
+priv const BAR_HEIGHT: f32 = 40.0
+priv const BAR_MAX_WIDTH: f32 = 600.0
+priv const BAR_INSET: f32 = kit.SPACE_M
+priv const BAR_PADDING: f32 = kit.SPACE_XS
+priv const BUTTON_SIDE: f32 = 32.0
+priv const BUTTON_SYMBOL: f32 = 15.0
+priv const PLAY_SIDE: f32 = 56.0
+/// The bar to scrub: the room to grab it, and its track at rest and under the hand.
+priv const SCRUB_HEIGHT: f32 = 24.0
+priv const TRACK_HEIGHT: f32 = 4.0
+priv const HELD_TRACK_HEIGHT: f32 = 7.0
+/// Without the times, a narrow video still has room to scrub.
+priv const MIN_WIDTH_WITH_TIME: f32 = 300.0
+/// A move of the pointer shows the controls again, but only this often does it say so.
+priv const MOVE_NOTE_NS: u64 = 250_000_000
+/// The shape of most videos, for one whose size nobody knows.
+priv const USUAL_SHAPE: f32 = 9.0 / 16.0
+/// A failure says why, and offers to try again, only where it has room for that.
+priv const MIN_HEIGHT_FOR_REASON: f32 = 200.0
+priv const MIN_HEIGHT_FOR_RETRY: f32 = 240.0
+
+/// How large it shows in `room`. It is never larger than its own pixels on a Retina display would be sharp.
+pub fn Video.fit(video: Video, room: ui.Size) -> ui.Size {
+    let own = video.own_size()
+    let scale = std.num.min(std.num.min(room.w / own.w, room.h / own.h), 1.0)
+    ui.Size { w: std.f32.round(own.w * scale), h: std.f32.round(own.h * scale) }
+}
+fn Video.own_size(video: Video) -> ui.Size {
+    if video.width == 0 || video.height == 0 { return ui.Size { w: 1280.0, h: 1280.0 * USUAL_SHAPE } }
+    ui.Size { w: video.width.to_f32(), h: video.height.to_f32() }
+}
+/// The place of a picture of `own` size in `room`, as large as it fits and in the middle, so that it keeps its shape.
+@budget(max_heap_allocs: 0)
+fn fit_inside(own: ui.Size, room: ui.Size) -> ui.Rect {
+    if own.w <= 0.0 || own.h <= 0.0 { return ui.Rect.new(0.0, 0.0, room.w, room.h) }
+    let scale = std.num.min(room.w / own.w, room.h / own.h)
+    let (w, h) = (std.f32.round(own.w * scale), std.f32.round(own.h * scale))
+    ui.Rect.new(std.f32.round((room.w - w) / 2.0), std.f32.round((room.h - h) / 2.0), w, h)
+}
+
+/// How the player is drawn.
+@derive(Copy) pub struct PlayerLook {
+    pub size: ui.Size
+    pub radius: f32 = 10.5
+    /// It fills the window already, so its last button makes it smaller.
+    pub is_enlarged: bool = false
+    pub can_resize: bool = true
+}
+
+/// The video in a box of `look.size`. `player` is what the window has open, which may be another one. A click plays
+/// it and gives it the keyboard: the space bar plays and pauses, and the arrow keys skip.
+pub fn video_player<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, video: Video, player: Player, look: PlayerLook, p: kit.Palette,
+    send: (move VideoMsg) -> Msg,
+) {
+    let me = v.scope_id().child(key)
+    let size = look.size
+    let phase = player.phase_of(video.path)
+    let is_open = player.is_open(video.path)
+    let p = p.over_video()
+    let picture = kit.hit_id(me)
+    let is_awake = !player.is_resting && (v.hover_within(me) || v.focused_id() == picture)
+    let shows_bar = is_open && !(phase is .Failed)
+        && (!(phase is .Playing) || player.is_scrubbing || is_awake || v.focus_within(me.child("controls")))
+    let bar = v.spring("bar $key", if shows_bar { 1.0f32 } else { 0.0 }, p.scaled_motion(motion.SNAP))
+    let radius = p.clamped_radius(look.radius)
+    let box = ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }
+    let own = if is_open && player.film_size.w > 0.0 { player.film_size } else { video.own_size() }
+    let film = fit_inside(own, size)
+    let style = v.style(ui.Style { radius, clip_children: true, bg: .Some(kit.black(1.0)), focus_for: picture })
+    v.stack(key, ui.Box { style, ..box }) { mut v =>
+        let poster = if video.poster.is_empty() { "video:${video.path}" } else { video.poster.clone() }
+        kit.place(mut v, "film", film) { mut v =>
+            v.picture("poster", ui.Size { w: film.w, h: film.h }, ui.Picture { name: poster }, v.style(ui.Style {}))
+            v.decorative()
+            if is_open && player.has_frame() && ui.ExternalSlot.new(FRAME_SLOT) is .Some(slot) {
+                v.image("frame", ui.Size { w: film.w, h: film.h }, ui.ImageId.external(slot))
+                v.decorative()
+            }
+        }
+        if phase is .Failed {
+            draw_failure(mut v, video, size, p, send(.TogglePlay(video.path.clone(), me)))
+        } else {
+            let action = if phase is .Playing { "Pause" } else { "Play" }
+            let state = kit.ControlState { takes_focus: true }
+            kit.hit_area(mut v, "$action ${video.name}", state, send(.TogglePlay(video.path.clone(), me)))
+            if is_open {
+                for (k, by) in [(ui.KeyIn.Left, -SKIP_SECONDS), (ui.KeyIn.Right, SKIP_SECONDS)] {
+                    v.on_key(k, ui.Mods {}, send(.Skip(by)))
+                }
+            }
+            if !is_open { draw_play_mark(mut v, size, p) }
+            else if phase is .Loading && !player.has_frame() { draw_loading(mut v, size, p) }
+        }
+        if bar > 0.01 {
+            let fade = v.style(ui.Style { opacity: bar })
+            v.stack("controls", ui.Box { style: fade, ..box }) { mut v =>
+                draw_bar(mut v, video, me, player, look, p, send)
+            }
+        }
+        if radius > 0.0 {
+            let edge = v.style(ui.Style { radius, border: .Some(p.separator), border_w: 1.0 })
+            v.rect("edge", ui.Box { style: edge, ..box })
+            v.decorative()
+        }
+    }
+    v.describe_name(video.name)
+    // A move of the pointer brings the controls back. It listens before it opens too, so that the click that opens it
+    // keeps the keyboard.
+    let (moved_ns, is_resting) = (player.moved_ns, player.is_resting)
+    v.on_input_masked(ui.InputMask.of(.Move), { (move e: ui.InputEvent) -> ui.Reply<Msg> =>
+        let is_new = is_resting || e.time_ns >= moved_ns + MOVE_NOTE_NS
+        if is_open && is_new { .Send(send(.PointerMoved(e.time_ns))) } else { .Pass }
+    })
+}
+/// The colors for what lies on a video, which are the dark ones in both looks.
+priv fn kit.Palette.over_video(p: kit.Palette) -> kit.Palette {
+    let dark = if p.dark { p } else { p.for_opposite_glass() }
+    kit.Palette { label: kit.white(0.95), secondary: kit.white(0.75), ..dark }
+}
+/// Glass on a video is the dark one in both looks, as in QuickTime Player.
+priv fn kit.Palette.video_glass(p: kit.Palette, radius: f32) -> ui.GlassLook {
+    ui.GlassLook { night: .Some(1.0), ..p.glass(radius) }
+}
+
+/// A round glass button in the middle, which the whole video belongs to.
+priv fn draw_play_mark<Msg>(mut v: ui.View<Msg>, size: ui.Size, p: kit.Palette) {
+    let side = std.num.min(PLAY_SIDE, size.h * 0.6)
+    let at = ui.Rect.new((size.w - side) / 2.0, (size.h - side) / 2.0, side, side)
+    kit.decoration(mut v, "play mark", at, ui.Style {}) { mut v =>
+        v.glass("glass", p.video_glass(side / 2.0), .Fixed(side), .Fixed(side))
+        // A triangle looks centered a little to the right.
+        kit.draw_symbol(mut v, "symbol", .PlayFill, side / 2.0 + side * 0.03, side * 0.36, ui.SYMBOL_REGULAR, p.label)
+    }
+}
+priv fn draw_loading<Msg>(mut v: ui.View<Msg>, size: ui.Size, p: kit.Palette) {
+    let side: f32 = 20.0
+    let at = ui.Rect.new((size.w - side) / 2.0, (size.h - side) / 2.0, side, side)
+    kit.place(mut v, "loading", at) { mut v => kit.spinner(mut v, "spinner", "Loading", side, p) }
+}
+/// Says that it can't be played, as an empty page does: why, if there is room, and a button to try again.
+priv fn draw_failure<Msg: std.Clone>(
+    mut v: ui.View<Msg>, video: Video, size: ui.Size, p: kit.Palette, move retry: Msg
+) {
+    let whole = ui.Rect.new(0.0, 0.0, size.w, size.h)
+    kit.place_styled(mut v, "failure", whole, ui.Style { bg: .Some(kit.black(0.7)) }) { mut v =>
+        let text = if size.h >= MIN_HEIGHT_FOR_REASON { "It may be damaged, or in a format that macOS can’t play." } else {
+            ""
+        }
+        let can_retry = size.h >= MIN_HEIGHT_FOR_RETRY
+        let e = kit.EmptyState {
+            symbol: .ExclamationmarkTriangle, title: "Can’t Play “${video.name}”", text
+            action: if can_retry { "Try Again" } else { "" }
+        }
+        kit.empty_state(mut v, "why", e, p, if can_retry { .Some(retry) } else { .None }, .None)
+    }
+}
+
+priv fn draw_bar<Msg: std.Clone>(
+    mut v: ui.View<Msg>, video: Video, me: ui.Id, player: Player, look: PlayerLook, p: kit.Palette,
+    send: (move VideoMsg) -> Msg,
+) {
+    let size = look.size
+    let w = std.num.min(size.w - BAR_INSET * 2.0, BAR_MAX_WIDTH)
+    let at = ui.Rect.new(std.f32.round((size.w - w) / 2.0), size.h - BAR_INSET - BAR_HEIGHT, w, BAR_HEIGHT)
+    kit.place(mut v, "bar", at) { mut v =>
+        let round = p.capsule_radius(BAR_HEIGHT)
+        v.glass("glass", ui.GlassLook { lift: 0.5, ..p.video_glass(round) }, .Fixed(w), .Fixed(BAR_HEIGHT))
+        // A click between the buttons only keeps the controls, and doesn't play or pause what is under them.
+        kit.hit_area(mut v, "", kit.ControlState { is_tab_stop: false }, send(.ShowControls))
+        v.decorative()
+        let pad = ui.Insets { left: BAR_PADDING, right: BAR_PADDING }
+        v.row("row", ui.Box { w: .Fill, h: .Fill, gap: kit.SPACE_XS, align: .Center, pad }) { mut v =>
+            let b = kit.IconButton { role: .Ghost, side: BUTTON_SIDE, symbol_size: BUTTON_SYMBOL }
+            let (action, symbol) = if player.phase is .Playing { ("Pause", kit.Symbol.PauseFill) } else {
+                ("Play", kit.Symbol.PlayFill)
+            }
+            kit.icon_button(mut v, "play", action, symbol, b, p, send(.TogglePlay(video.path.clone(), me)))
+            let buttons: f32 = if look.can_resize { 3.0 } else { 2.0 }
+            let used = BAR_PADDING * 2.0 + BUTTON_SIDE * buttons + kit.SPACE_XS * buttons
+            let shows_time = w >= MIN_WIDTH_WITH_TIME
+            let font = p.font_with_face(.Callout, ui.FACE_TABULAR_MONO)
+            // As wide as it gets, so that the bar doesn't move with each second.
+            let widest = std.f32.ceil(v.measure_text(widest_time(player.remaining_label()), font))
+            if shows_time {
+                used += (widest + kit.SPACE_XS) * 2.0
+                draw_time(mut v, "elapsed", player.elapsed_label(), widest, .Right, p)
+            }
+            draw_scrubber(mut v, std.num.max(w - used, 40.0), video, me, player, p, send)
+            if shows_time { draw_time(mut v, "remaining", player.remaining_label(), widest, .Left, p) }
+            let (sound, speaker) = if player.is_muted { ("Turn Sound On", kit.Symbol.SpeakerSlashFill) } else {
+                ("Mute", kit.Symbol.SpeakerWave2Fill)
+            }
+            kit.icon_button(mut v, "sound", sound, speaker, b, p, send(.ToggleSound))
+            if look.can_resize {
+                let (name, arrows) = if look.is_enlarged {
+                    ("Exit Whole Window", kit.Symbol.ArrowDownRightAndArrowUpLeft)
+                } else { ("Whole Window", kit.Symbol.ArrowUpLeftAndArrowDownRight) }
+                kit.icon_button(mut v, "size", name, arrows, b, p, send(.ToggleSize(video.path.clone(), me)))
+            }
+        }
+    }
+}
+priv fn draw_time<Msg>(mut v: ui.View<Msg>, key: str, text: str, w: f32, align: ui.TextAlign, p: kit.Palette) {
+    let font = ui.Font.aligned(p.size(.Callout), ui.FACE_TABULAR_MONO, align)
+    let style = v.style(ui.Style { color: .Some(p.secondary), font })
+    v.text_box(key, text, .Fixed(w), .Fixed(p.line_height(.Callout)), style)
+    v.decorative()
+}
+/// The same text with the widest digit in every place.
+priv fn widest_time(label: str) -> str {
+    let out = ""
+    let bytes: [u8] = label
+    for b in bytes {
+        out.push(if std.text.is_ascii_digit(b) { "0" } else if b == ':' { ":" } else if b == '-' { "-" } else { " " })
+    }
+    out
+}
+
+/// The bar that follows the hand while it is dragged, and shows each frame on the way. VoiceOver hears the time.
+priv fn draw_scrubber<Msg: std.Clone>(
+    mut v: ui.View<Msg>, w: f32, video: Video, me: ui.Id, player: Player, p: kit.Palette,
+    send: (move VideoMsg) -> Msg,
+) {
+    let id = kit.hit_id(v.scope_id().child("position"))
+    let now = player.progress()
+    let held = v.spring("held", if v.is_hovered(id) || player.is_scrubbing { 1.0f32 } else { 0.0 }, p.scaled_motion(
+        motion.SNAP
+    ))
+    v.stack("position", ui.Box { w: .Fixed(w), h: .Fixed(SCRUB_HEIGHT), style: v.style(ui.Style { focus_for: id }) }) {
+        mut v =>
+        let track_h = TRACK_HEIGHT + (HELD_TRACK_HEIGHT - TRACK_HEIGHT) * ui.clamp01(held)
+        let y = (SCRUB_HEIGHT - track_h) / 2.0
+        let radius = p.capsule_radius(track_h)
+        let track = ui.Rect.new(0.0, y, w, track_h)
+        kit.decoration(mut v, "track", track, ui.Style { radius, bg: .Some(kit.white(0.28)) }) { mut _v => }
+        if now > 0.0 {
+            let fill = ui.Rect.new(0.0, y, std.num.max(w * now, track_h), track_h)
+            kit.decoration(mut v, "fill", fill, ui.Style { radius, bg: .Some(kit.white(0.9)) }) { mut _v => }
+        }
+        // Only the keys and a drag move it. A press by VoiceOver must not.
+        kit.hit_area(mut v, "Position", kit.ControlState {}, send(.ShowControls))
+        v.describe_role(.Slider)
+        v.describe(0, player.position_text())
+        let keys = [(ui.KeyIn.Left, -SKIP_SECONDS), (.Down, -SKIP_SECONDS), (.Right, SKIP_SECONDS), (.Up, SKIP_SECONDS)]
+        for (k, by) in keys { v.on_key(k, ui.Mods {}, send(.Skip(by))) }
+        v.on_key(.Home, ui.Mods {}, send(.Seek(0.0)))
+        v.on_key(.End, ui.Mods {}, send(.Seek(1.0)))
+        v.on_key(.Space, ui.Mods {}, send(.TogglePlay(video.path.clone(), me)))
+        v.drag_from(now)
+        v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
+            match ev.kind {
+                .Start | .Move => .Some(send(.Scrub(ui.clamp01((ev.x - ev.rect.x) / w))))
+                .End | .Cancel => .Some(send(.EndScrub))
+            }
+        })
+    }
+}

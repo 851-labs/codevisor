@@ -1,0 +1,28 @@
+/// What the window hears about an editor that the app draws itself.
+namespace ui.text_input_tests
+
+@derive(Eq, Show) priv enum Msg { Nothing }
+@derive(Copy) priv struct Page { locked: bool, commands: bool }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v => () }
+    v.on_input { move _e => .Take }
+    v.text_input(ui.Rect.zero(), 0u32, 0u32, std.bytes.of_str("").view_of(), 0u32)
+    if s.locked { v.text_read_only() } else { v.text_history(true, false) }
+    if s.commands { v.text_commands() }
+}
+priv fn told(page: Page) -> u32 {
+    let scene = ui.Scene.open<Msg>(64u64, 300.0, 200.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(page, mut shell, ui.OutlineText {}, draw)
+    let app = page
+    scene.input_with(mut app, .Focus { id: ui.key("root") }, draw) { mut _s, move _m, move cmds => cmds }
+    let _ = scene.step_with(page, mut shell, ui.OutlineText {}, draw)
+    scene.slab.shown.ime_cursor.active
+}
+
+test "letters that are commands are said beside what else holds" {
+    assert told(Page { locked: false, commands: false }) == ui.IME_ON | ui.IME_CAN_UNDO
+    assert told(Page { locked: false, commands: true }) == ui.IME_ON | ui.IME_CAN_UNDO | ui.IME_COMMANDS
+    assert told(Page { locked: true, commands: true }) == ui.IME_ON | ui.IME_READ_ONLY | ui.IME_COMMANDS
+}

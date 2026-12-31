@@ -1,0 +1,88 @@
+/// The buttons in the title of a panel, which come and go as it opens and closes.
+namespace kit.panels.panels_tests
+
+priv enum Msg { Side(kit.panels.PanelMsg) }
+priv struct Page { side: kit.panels.Panels, parts: Vec<kit.panels.Panel>, pressed: u64 = 0 }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let side = kit.panels.PanelGroup { label: "Side Bar", panels: s.parts, w: 260.0, h: 340.0 }
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            kit.panels.draw(mut v, "side", s.side, side, kit.standard_palette(false), { move m => .Side(move m) }) {
+                mut v, i, _ => v.text("line", "Row ${i}", ui.StyleId.none())
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg { .Side(m) => if s.side.on(move m, mut cmds) is .Some(_) { s.pressed += 1 } }
+}
+
+priv fn desk() -> kit.testing.TestWindow<Page, Msg> {
+    let page = Page {
+        side: kit.panels.Panels.new(["files", "outline"])
+        parts: [
+            kit.panels.Panel {
+                id: "files", title: "Files"
+                actions: [kit.panels.Action { id: "new", label: "New File", symbol: .Plus }]
+            }
+            kit.panels.Panel { id: "outline", title: "Outline" }
+        ]
+    }
+    kit.testing.TestWindow.open(300.0, 400.0, move page, kit.testing.FRAME_120HZ_NS)
+}
+/// How much of the button shows.
+priv fn opacity(d: kit.testing.TestWindow<Page, Msg>) -> f32 {
+    let id = ui.key("page").child("side").child("panels").child("head files").child("at new").child("fade")
+    let shown: view ui.engine.Shown = d.scene.slab.shown
+    for i in 0..shown.id.len() { if shown.id[i] == id { return shown.alpha[i] } }
+    0.0
+}
+priv fn toggle(mut d: kit.testing.TestWindow<Page, Msg>) { d.send_msg(.Side(.Toggle("files"))) }
+
+test "the buttons of a title fade as its panel closes and opens, and turn around without a jump" {
+    let d = desk()
+    let last = opacity(d)
+    assert last == 1.0 && !d.scene.wants_frame_now()
+    toggle(mut d)
+    for _ in 0..10 {
+        let now = opacity(d)
+        assert now <= last && last - now < 0.2
+        last = now
+        d.draw_frames(1)
+    }
+    last = opacity(d)
+    assert last > 0.0 && last < 1.0
+    toggle(mut d)
+    for _ in 0..120 {
+        let now = opacity(d)
+        assert (now - last).abs() < 0.2
+        last = now
+        d.draw_frames(1)
+    }
+    assert last == 1.0 && !d.scene.wants_frame_now()
+    toggle(mut d)
+    d.advance_ms(1000)
+    assert opacity(d) == 0.0 && !d.shows("New File") && !d.scene.wants_frame_now()
+}
+
+test "a button of a title does nothing more on its way out, and the keyboard reaches it on its way in" {
+    let d = desk()
+    let r = d.rect_of("New File")
+    toggle(mut d)
+    d.draw_frames(4)
+    d.click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    assert opacity(d) > 0.0 && d.page.pressed == 0 && !d.shows("New File")
+    d.advance_ms(1000)
+    toggle(mut d)
+    assert opacity(d) < 0.2
+    d.press_with_keyboard("New File")
+    assert d.page.pressed == 1
+    // Closed while the keyboard is on the button.
+    toggle(mut d)
+    d.draw_frames(4)
+    d.key(.Space)
+    d.key(.Enter)
+    assert d.page.pressed == 1
+}

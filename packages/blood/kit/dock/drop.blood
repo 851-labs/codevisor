@@ -1,0 +1,105 @@
+/// Panes that are dragged by their header, and the preview of where one would be dropped.
+namespace kit.dock
+
+/// The name of a pane in a `kit.reorder.DragSession`, unlike that of anything else in the window.
+priv fn State.drag_id(s: State, pane: PaneId) -> str { "dock ${s.dock_id.hash()} ${pane.key()}" }
+/// The pane with this name.
+priv fn State.pane_with(s: State, id: str) -> Option<PaneId> {
+    s.tree.panes().find({ pane => s.drag_id(pane) == id })
+}
+/// The pane that is dragged.
+fn State.dragged(s: State, drag: kit.reorder.DragSession) -> Option<PaneId> { s.pane_with(drag.item()?.id) }
+
+/// Lets a pane be dragged by `node`, which was just closed: its header. Buttons in it still work.
+/// `press` is the dock's own `.Press(pane)`, which the drag would keep from the pane.
+pub fn State.make_draggable<M: std.Clone>(
+    s: State, mut v: ui.View<M>, node: ui.Id, pane: PaneId, drag: kit.reorder.DragSession, move press: M
+    send: (move kit.reorder.DragMsg) -> M
+) {
+    // The last pane has nowhere to go, and hears of the press itself.
+    if s.tree.panes().len() < 2 { return }
+    kit.reorder.draggable(mut v, node, drag, s.drag_id(pane), .Press(move press), send)
+    // Only a pointer drags it. The keys of `command_for_key` move a pane too, so Tab doesn't stop here.
+    v.describe_role(.Group)
+    v.describe_name("Pane header")
+    v.skip_tab()
+}
+
+/// Where a dragged pane would be dropped: beside another, along a side of the dock, or in the middle of another, with
+/// which it trades places. Draw it right after `panes`, over them in one stack. `key` and `dock_style` are those of
+/// `panes`.
+pub fn State.draw_drop_preview<M>(
+    s: State, mut v: ui.View<M>, key: str, drag: kit.reorder.DragSession, style: DockStyle, p: kit.Palette
+    send: (move DropPosition) -> M
+) {
+    let at = v.scope_id().child(key)
+    let .Some(own) = s.dragged(drag) else { return }
+    let .Some(to) = s.drop_target(mut v, at, drag, style) else { return }
+    drag.on_drop(mut v, send(DropPosition { pane: to.pane, zone: to.zone }))
+    if to.pane != own || to.zone is .DockEdge(_) { draw_preview(mut v, to.rect, style, p) }
+}
+/// Moves the pane that was dropped there. For the message of `draw_drop_preview`.
+pub fn State.drop_pane<Msg2>(
+    mut s: State, mut drag: kit.reorder.DragSession, to: DropPosition, mut cmds: ui.Cmds<Msg2>
+) -> Option<Out> {
+    let .Some(own) = s.dragged(drag) else { return .None }
+    let _ = drag.take_dropped()
+    let (pane, zone) = (to.pane, to.zone)
+    let done = s.change(cmds.now()) { mut t =>
+        match zone {
+            .Join => t.swap(own, pane) && t.focus_on(own)
+            .Split(side) => t.move_to(own, .Beside(pane, side))
+            .DockEdge(side) => t.move_to(own, .Edge(side))
+        }
+    }
+    if done { s.focus_changed(mut cmds) } else { .None }
+}
+/// The pane that is dragged, over the whole window.
+pub fn State.draw_dragged<M>(
+    s: State, mut v: ui.View<M>, drag: kit.reorder.DragSession, p: kit.Palette, name: PaneId -> str
+) {
+    if s.dragged(drag) is .Some(pane) { kit.list.draw_drag_badge(mut v, p, drag, name(pane), .None, 1) }
+}
+
+@derive(Copy) struct DropTarget { pane: PaneId, zone: DropZone, rect: ui.Rect }
+
+/// The pane and zone under the pointer.
+fn State.drop_target<M>(
+    s: State, mut v: ui.View<M>, at: ui.Id, drag: kit.reorder.DragSession, style: DockStyle
+) -> Option<DropTarget> {
+    let origin = drag.hover_rect(mut v, at)?
+    let item = drag.item()?
+    let (x, y) = (item.x - origin.x, item.y - origin.y)
+    let whole = ui.Rect.new(0.0, 0.0, style.w, style.h)
+    let (pane, r) = match s.tree.zoomed() {
+        .Some(z) => (z, whole)
+        .None => {
+            let frames = s.tree.layout(DockArea { rect: whole, gap: style.gap })
+            let id = frames.pane_at(x, y)?
+            (id, frames.pane_rect(id)?)
+        }
+    }
+    let zone = zone_at(x, y, r, whole, s.tree.min_size_of(pane) ?? MIN_PANE_SIZE)
+    .Some(DropTarget { pane, zone, rect: zone.rect(r, whole) })
+}
+
+/// How strongly the place where a pane would be dropped is colored.
+priv const PREVIEW_ALPHA: f32 = 0.18
+priv const PREVIEW_INSET: f32 = 3.0
+
+/// Goes from one place to the next, so the eye can follow.
+fn draw_preview<M>(mut v: ui.View<M>, to: ui.Rect, dock_style: DockStyle, p: kit.Palette) {
+    let motion = p.motion()
+    let token = motion.token()
+    let x = v.spring("land-x", to.x + PREVIEW_INSET, token, dock_style.w)
+    let y = v.spring("land-y", to.y + PREVIEW_INSET, token, dock_style.h)
+    let w = v.spring("land-w", to.w - PREVIEW_INSET * 2.0, token, dock_style.w)
+    let h = v.spring("land-h", to.h - PREVIEW_INSET * 2.0, token, dock_style.h)
+    let look = motion.fade(ui.Style {
+        bg: .Some(
+            p.accent.with_alpha(PREVIEW_ALPHA)
+        ), border: .Some(p.accent), border_w: 1.0, radius: p.metrics.radii.control
+        blocks_input: false
+    })
+    kit.decoration(mut v, "land", ui.Rect.new(x, y, std.num.max(w, 0.0), std.num.max(h, 0.0)), look) { mut _v => }
+}

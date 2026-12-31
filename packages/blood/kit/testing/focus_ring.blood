@@ -1,0 +1,29 @@
+/// Whether what has the keyboard shows it.
+namespace kit.testing
+
+/// How far the ring reaches out of a control.
+priv const RING: f32 = 3.0
+
+/// What is wrong with the focus ring after a Tab, if anything: nothing draws it, or something cuts it off on
+/// every side.
+pub fn focus_ring_error<Msg>(w: ui.Scene<Msg>) -> Option<str> {
+    let id = w.focused()
+    if id.is_none() { return .None }
+    let .Some(node) = w.a11y.node(id) else {
+        let r = w.rect_of(id) ?? ui.Rect.zero()
+        return .Some("${r.w} by ${r.h} at ${r.x}, ${r.y}: has the keyboard and says nothing")
+    }
+    let shown: view ui.engine.Shown = w.slab.shown
+    let says = w.a11y.speak(id)
+    if shown.focus_anchor == ui.NO_NODE {
+        return if shows_itself(node.role) { .None } else { .Some("$says: no ring") }
+    }
+    let i = shown.focus_anchor.to_u64()
+    let (at, clip) = (shown.presented[i].inset(-RING), shown.clip[i])
+    let across = clip.x <= at.x || clip.right() >= at.right()
+    let down = clip.y <= at.y || clip.bottom() >= at.bottom()
+    if across || down { .None } else { .Some("$says: its ring is cut off") }
+}
+
+/// AppKit gives no ring to a list, which marks its selection, or to text, which has a caret or a selection.
+priv fn shows_itself(role: ui.engine.Role) -> bool { role is .List | .Group | .TextArea }

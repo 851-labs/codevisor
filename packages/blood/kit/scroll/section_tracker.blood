@@ -1,0 +1,38 @@
+/// Which section of a page is the selected one in a list beside it while the page scrolls.
+///
+///     sync.select(3)                       // selected in the list, then `Cmds.scroll` there
+///     let now = sync.update(position)      // after every frame, with a `ScrollPosition`
+namespace kit.scroll
+
+/// A scroll to a section, and the offset where it will stop, once the engine has worked that out.
+@derive(Copy, Eq) pub struct PendingScroll { pub to: u64, priv target_offset: Option<f32> = .None }
+
+/// The selection. It follows the page, except on the way to a section that was asked for: then that one
+/// is selected from the start, and those the page passes are not.
+@derive(Copy, Eq) pub struct SectionTracker { pub current: u64 = 0, pub pending_scroll: Option<PendingScroll> = .None }
+
+/// How the page scrolls in this frame: the section at its top, where the scroll will come to rest, and
+/// whether it is still on its way.
+@derive(Copy, Eq) pub struct ScrollPosition { pub section: u64, pub target_offset: f32, pub is_moving: bool }
+
+/// For a section that was selected in the list. Scroll the page there as well.
+pub fn SectionTracker.select(mut s: SectionTracker, to: u64) {
+    s = SectionTracker { current: to, pending_scroll: .Some(PendingScroll { to }) }
+}
+
+/// The selection after a frame. Another target than that of `pending_scroll` means that a person has scrolled.
+pub fn SectionTracker.update(s: SectionTracker, r: ScrollPosition) -> SectionTracker {
+    let .Some(g) = s.pending_scroll else { return SectionTracker { current: r.section } }
+    let taken = g.target_offset is .Some(y) && (y - r.target_offset).abs() > 0.5
+    if taken || !r.is_moving { return SectionTracker { current: r.section } }
+    SectionTracker {
+        current: g.to, pending_scroll: .Some(PendingScroll { to: g.to, target_offset: .Some(r.target_offset) })
+    }
+}
+
+/// The last of the sections whose top has reached the line at `line`.
+pub fn section_at(tops: [f32], line: f32) -> u64 {
+    let at: u64 = 0
+    for i in 0..tops.len() { if tops[i] <= line + 0.5 { at = i } }
+    at
+}

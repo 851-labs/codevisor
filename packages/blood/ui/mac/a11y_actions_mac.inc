@@ -1,0 +1,144 @@
+// What VoiceOver can do with an element: steps, the actions of a row, rotors and the shortcut menu. Included by
+// a11y_mac.m.
+
+@implementation UiA11yElement (Actions)
+
+- (BOOL)isRange { return self.roleRaw == UI_A11Y_ROLE_SLIDER || self.roleRaw == UI_A11Y_ROLE_PROGRESS; }
+- (id)accessibilityMinValue { return [self isRange] ? @0 : nil; }
+- (id)accessibilityMaxValue { return [self isRange] ? @100 : nil; }
+
+// A slider's value, or a splitter to the right and to the left.
+- (BOOL)steps { return self.roleRaw == UI_A11Y_ROLE_SLIDER || self.roleRaw == UI_A11Y_ROLE_SPLITTER; }
+- (BOOL)step:(uint32_t)action {
+    if (!self.steps || !self.isAccessibilityEnabled || !self.store) return NO;
+    [self.store emitAction:action nodeId:self.nodeId];
+    return YES;
+}
+- (BOOL)accessibilityPerformIncrement { return [self step:UI_A11Y_ACT_MORE]; }
+- (BOOL)accessibilityPerformDecrement { return [self step:UI_A11Y_ACT_LESS]; }
+
+// The buttons that a row shows under the pointer, such as Pin and Archive, as actions of the row itself.
+- (void)addActionsTo:(NSMutableArray<NSAccessibilityCustomAction *> *)out {
+    for (UiA11yElement *child in self.childList) {
+        if (child.roleRaw == UI_A11Y_ROLE_LIST_ITEM || child.roleRaw == UI_A11Y_ROLE_LIST) continue;
+        if (child.roleRaw != UI_A11Y_ROLE_BUTTON || child.labelText.length == 0 || !child.isAccessibilityEnabled) {
+            [child addActionsTo:out];
+            continue;
+        }
+        __weak UiA11yElement *button = child;
+        [out addObject:[[NSAccessibilityCustomAction alloc] initWithName:child.labelText handler:^BOOL {
+            return [button accessibilityPerformPress];
+        }]];
+    }
+}
+- (NSArray<NSAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (self.roleRaw != UI_A11Y_ROLE_LIST_ITEM) return nil;
+    NSMutableArray<NSAccessibilityCustomAction *> *out = [NSMutableArray array];
+    [self addActionsTo:out];
+    return out.count > 0 ? out : nil;
+}
+
+// A list with stops has a rotor for them and one for the headings inside it. Rows out of sight are not in the
+// tree, so both end at the rows that are drawn.
+- (void)addStopsTo:(NSMutableArray<UiA11yElement *> *)out role:(uint8_t)role {
+    for (UiA11yElement *child in self.childList) {
+        if (child.roleRaw == role && child.headingLevel > 0u) [out addObject:child];
+        [child addStopsTo:out role:role];
+    }
+}
+- (NSArray<UiA11yElement *> *)stopsOfRole:(uint8_t)role {
+    NSMutableArray<UiA11yElement *> *out = [NSMutableArray array];
+    [self addStopsTo:out role:role];
+    return out;
+}
+- (NSArray<NSAccessibilityCustomRotor *> *)accessibilityCustomRotors {
+    if (self.roleRaw != UI_A11Y_ROLE_LIST || [self stopsOfRole:UI_A11Y_ROLE_LIST_ITEM].count == 0) return @[];
+    return @[
+        [[NSAccessibilityCustomRotor alloc] initWithLabel:self.labelText itemSearchDelegate:self],
+        [[NSAccessibilityCustomRotor alloc] initWithRotorType:NSAccessibilityCustomRotorTypeHeading itemSearchDelegate:self],
+    ];
+}
+- (NSAccessibilityCustomRotorItemResult *)rotor:(NSAccessibilityCustomRotor *)rotor
+                      resultForSearchParameters:(NSAccessibilityCustomRotorSearchParameters *)search {
+    bool headings = rotor.type == NSAccessibilityCustomRotorTypeHeading;
+    NSArray<UiA11yElement *> *stops = [self stopsOfRole:headings ? UI_A11Y_ROLE_HEADING : UI_A11Y_ROLE_LIST_ITEM];
+    bool down = search.searchDirection == NSAccessibilityCustomRotorSearchDirectionNext;
+    id at = search.currentItem.targetElement;
+    UiA11yElement *from = [at isKindOfClass:UiA11yPart.class] ? ((UiA11yPart *)at).owner : at;
+    // From something between two stops the search goes by the order of the tree.
+    bool known = [from isKindOfClass:UiA11yElement.class] && from.store == self.store;
+    UiA11yElement *hit = nil;
+    for (UiA11yElement *stop in down ? stops : stops.reverseObjectEnumerator.allObjects) {
+        if (known && (down ? stop.orderIndex <= from.orderIndex : stop.orderIndex >= from.orderIndex)) continue;
+        NSString *said = headings ? stop.labelText : stop.valueText;
+        if (search.filterString.length > 0 && ![said localizedCaseInsensitiveContainsString:search.filterString]) continue;
+        hit = stop;
+        break;
+    }
+    if (!hit) return nil;
+    id target = hit.isItemRow ? (id)[hit part:UI_A11Y_PART_CELL] : (id)hit;
+    return [[NSAccessibilityCustomRotorItemResult alloc] initWithTargetElement:target];
+}
+
+// Whether a right click here opens a menu: this element's own, or that of one around it.
+- (BOOL)hasMenu {
+    UiA11yElement *el = self;
+    for (uint32_t depth = 0u; el && depth < A11Y_MAX_PARENT_DEPTH; depth++) {
+        if ((el.flagsRaw & UI_A11Y_FLAG_DISABLED) != 0u) return NO;
+        if ((el.flagsRaw & (UI_A11Y_FLAG_HAS_MENU | UI_A11Y_FLAG_MENU_BUTTON)) != 0u) return YES;
+        el = el.parentId != 0uLL ? el.store.byId[@(el.parentId)] : nil;
+    }
+    return NO;
+}
+
+// A slider and a group of radio buttons have a click, but a press of the whole says nothing. Text takes the
+// keyboard.
+- (BOOL)presses {
+    if (self.isText) return YES;
+    return self.canPress && self.roleRaw != UI_A11Y_ROLE_SLIDER && self.roleRaw != UI_A11Y_ROLE_RADIO_GROUP;
+}
+
+- (BOOL)isAccessibilityModal { return self.roleRaw == UI_A11Y_ROLE_DIALOG; }
+
+// VoiceOver offers the actions and reads the states that are allowed here, so each kind has only its own.
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress)) return self.presses;
+    if (selector == @selector(accessibilityPerformIncrement) || selector == @selector(accessibilityPerformDecrement)) return self.steps;
+    if (selector == @selector(isAccessibilityModal)) return self.roleRaw == UI_A11Y_ROLE_DIALOG;
+    if (selector == @selector(isAccessibilitySelected)) {
+        return self.roleRaw == UI_A11Y_ROLE_LIST_ITEM || self.hasPlace || self.isAccessibilitySelected;
+    }
+    if (selector == @selector(accessibilitySelectedChildren)) return self.roleRaw == UI_A11Y_ROLE_LIST && !self.isTable;
+    if (selector == @selector(accessibilityRows) || selector == @selector(accessibilityVisibleRows) ||
+        selector == @selector(accessibilitySelectedRows) || selector == @selector(accessibilityColumns) ||
+        selector == @selector(accessibilityVisibleColumns) || selector == @selector(accessibilitySelectedColumns) ||
+        selector == @selector(accessibilitySelectedCells) ||
+        selector == @selector(accessibilityCellForColumn:row:)) return self.isTable;
+    if (selector == @selector(isAccessibilityEnabled)) return !self.isItemRow;
+    if (selector == @selector(accessibilityVisibleChildren)) return self.isItemRow;
+    // Of a cell.
+    if (selector == @selector(accessibilityRowIndexRange) ||
+        selector == @selector(accessibilityColumnIndexRange)) return NO;
+    if (selector == @selector(accessibilityNumberOfCharacters) || selector == @selector(accessibilitySelectedText) ||
+        selector == @selector(accessibilitySelectedTextRange) || selector == @selector(accessibilityVisibleCharacterRange) ||
+        selector == @selector(accessibilityInsertionPointLineNumber)) return self.isText;
+    if (selector == @selector(accessibilityPerformShowMenu)) return self.hasMenu;
+    if (selector == @selector(isAccessibilityExpanded)) return self.opens;
+    if (selector == @selector(accessibilityIndex)) {
+        return self.hasPlace && self.roleRaw != UI_A11Y_ROLE_BUTTON && (!self.isRow || self.isItemRow);
+    }
+    if (selector == @selector(accessibilityRowCount)) return self.roleRaw == UI_A11Y_ROLE_LIST;
+    if (selector == @selector(setAccessibilityValue:) || selector == @selector(setAccessibilitySelectedText:) ||
+        selector == @selector(setAccessibilitySelectedTextRange:)) return self.editor != nil;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+
+// VoiceOver's "open the shortcut menu".
+- (BOOL)accessibilityPerformShowMenu {
+    UiA11yStore *st = self.store;
+    if (!st || !self.hasMenu) return NO;
+    [st emitAction:UI_A11Y_ACT_MENU nodeId:self.nodeId];
+    return YES;
+}
+
+@end

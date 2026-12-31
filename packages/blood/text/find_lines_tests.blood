@@ -1,0 +1,39 @@
+/// The lines of a file that have a word.
+namespace text
+
+test "each match has its line, and the place in it" {
+    let found = find_lines("one\n    two One\r\none one", Query { text: "one" }, 9)
+    assert [(m.line, m.start, m.end) for m in found] == [(0, 0, 3), (1, 8, 11), (2, 0, 3), (2, 4, 7)]
+    assert [m.excerpt.clone() for m in found] == ["one", "two One", "one one", "one one"]
+    assert [(m.excerpt_start, m.excerpt_end) for m in found] == [(0, 3), (4, 7), (0, 3), (4, 7)]
+    assert find_lines("one one one", Query { text: "one" }, 2).len() == 2
+    assert find_lines("one", Query { text: "" }, 9).is_empty() && find_lines("", Query { text: "a" }, 9).is_empty()
+    assert find_lines("one\ntwo", Query { text: "one\ntwo" }, 9).is_empty()
+    assert find_lines("ones one", Query { text: "one", is_whole_word: true }, 9).len() == 1
+}
+test "a long line is cut around the match, never inside a letter" {
+    let line = "${"é".repeat(5000)}needle${"日".repeat(5000)}"
+    let found = find_lines(line, Query { text: "needle" }, 9)
+    assert found.len() == 1 && found[0].start == 10_000 && found[0].excerpt.len() <= 240
+    assert found[0].excerpt[found[0].excerpt_start..found[0].excerpt_end] == "needle"
+    // A match can be longer than an excerpt.
+    let long = "a".repeat(1000)
+    let found = find_lines(long, Query { text: long.clone() }, 9)
+    assert found.len() == 1 && found[0].end == 1000 && found[0].excerpt_end == found[0].excerpt.len()
+}
+test "lines have the same matches as a buffer" (seed: u64) {
+    let parts = ["ab", "AB", "é", "É", "\n", " ", "_", "日", "\r\n", "b"]
+    let source = ""
+    for i in 0u64..400 { source.push(parts[roll(seed, i) % parts.len()]) }
+    let b = Buffer.of(source)
+    for i in 0..parts.len() {
+        if parts[i].contains("\n") { continue }
+        let q = Query {
+            text: parts[i].clone(), is_case_sensitive: roll(seed, 900 + i) % 2 == 0
+            is_whole_word: roll(seed, 950 + i) % 2 == 0
+        }
+        let places = [Match { lo: b.line_start(m.line) + m.start, hi: b.line_start(m.line) + m.end }
+            for m in find_lines(source, q, 1000)]
+        assert places == b.find(q, 0, 1000)
+    }
+}

@@ -1,0 +1,79 @@
+namespace tools.regex
+
+/// Every match with its groups, as `whole|one|two`.
+fn told(pattern: str, text: str) -> str {
+    let p = Regex.new(pattern)
+    let all = [std.text.join([m.group(text, n).to_owned() for n in 0..p.groups], "|") for m in p.find_all(text)]
+    std.text.join(all, " ")
+}
+
+test "a pattern finds what Python's finds" {
+    for (pattern, text, all) in [
+        (r"\w+", "ab, c_1 é2", "ab c_1 é2")
+        (r"[^\s,]+", "ab, ü c", "ab ü c")
+        (r"\bfn\b", "fn fns a.fn _fn", "fn fn")
+        (r"\Bb", "ab b", "b")
+        (r"a|ab|b", "ab b", "a b b")
+        (r"(a|ab)(c|bcd)(d*)", "abcd", "abcd|a|bcd|")
+        (r"<.+>", "<a><b>", "<a><b>")
+        (r"<.+?>", "<a><b>", "<a> <b>")
+        (r"<.*?>x", "<a><b>x <>x", "<a><b>x <>x")
+        (r"a{2}", "aaaaa", "aa aa")
+        (r"a{2,}?b|a{1,2}", "aaab a", "aaab a")
+        (r"(?:ab){2,3}", "abababab ab", "ababab")
+        (r"(\w)(\d)?", "a1b", "a1|a|1 b|b|")
+        (r"x{y}", "x{y}", "x{y}")
+        (r"a(?=b)", "ab ac", "a")
+        (r"a(?!b)\w", "ab ac", "ac")
+        (r"(?<=[.!?]) (?=[A-Z])", "A. B c. d", " ")
+        (r"(?<![\w.])s\.\w+", "s.a x.s.b ü.s.c (s.d", "s.a s.d")
+        (r"(?<!ab|cd)e", "abe cde e", "e")
+        (r"(?<=é)a", "éa ea", "a")
+        (r"\b(\w+)\.(?=(\w+))", "a.b.c", "a.|a|b b.|b|c")
+        (r"(?m)^(?:pub )?fn (\w+)", "fn a\n fn b\npub fn c", "fn a|a pub fn c|c")
+        (r"(?m)^\w+$", "ab\nc d\ne\n", "ab e")
+        (r"^\w+$", "ab\n", "ab")
+        (r"^b", "a\nb", "")
+        (r"(?s)a.b", "a\nb", "a\nb")
+        (r"a.b", "a\nb aüb", "aüb")
+        (r"(?ms)^\{(.*?)^\}", "{a\nb}\n}", "{a\nb}\n}|a\nb}\n")
+        (r"[]a-]+", "]-a b", "]-a")
+        (r"[^]]+", "a]b", "a b")
+        (r"[\w.-]+", "a-b.c d", "a-b.c d")
+        (r"(?:a*)*b", "aab", "aab")
+        (r"(a*)+", "b", "| |")
+        (r"a*", "baac", " aa  ")
+        (r"a*?", "aa", " a  a ")
+        (r"'(\\u\{[0-9A-Fa-f]+\}|\\.|[^\\'\n])'", r"'a' '\'' 'é' '\u{1F}' 'ab'", r"'a'|a '\''|\' 'é'|é '\u{1F}'|\u{1F}")
+    ] {
+        let found = told(pattern, text)
+        assert "$pattern finds $found" == "$pattern finds $all"
+    }
+}
+test "a group of a way that led nowhere is empty" {
+    assert told(r"(?:(a)b|a)c", "ac") == "ac|"
+    assert told(r"(?:(?=(a))ab|a)c", "ac") == "ac|"
+    let m = Regex.new(r"(a)?b").find("b")
+    assert m is .Some(_)
+    if m is .Some(one) { assert !one.has_group(1) }
+}
+test "a match can be asked at one place, or of the whole text" {
+    let p = Regex.new(r"b+")
+    assert p.match_at("abb", 0) is .None
+    assert (p.match_at("abb", 1) ?? return).end == 3
+    assert p.find_from("bab", 1) == .Some(Match { start: 2, end: 3, slots: [] })
+    assert !p.matches_whole("bbc")
+    // Python goes back for the whole text too.
+    assert Regex.new(r"a|ab").matches_whole("ab")
+    assert Regex.new(r"(?=ab)a.").matches_whole("ab")
+}
+test "matches can be replaced, listed and cut out" {
+    assert Regex.new(r"//.*").replace("a // b\nc//d", "") == "a \nc"
+    assert Regex.new(r"(\w)(\w)").replace("ab cd", r"\2-\1!") == "b-a! d-c!"
+    assert Regex.new(r"\d").replace_with("1a2") { m => "<${m.start}>" } == "<0>a<2>"
+    assert Regex.new(r"`(\w+)`").find_groups("`a` b `c`", 1) == ["a", "c"]
+    assert Regex.new(r"[-_]").split("a-b_c") == ["a", "b", "c"]
+    let odd = "a.b(c)[*]\\ü"
+    assert Regex.new(escape(odd)).matches_whole(odd)
+}
+test "lines are counted from one" { assert [line_number("a\nb\n", n) for n in 0..5] == [1, 1, 2, 2, 3] }

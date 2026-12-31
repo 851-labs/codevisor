@@ -1,0 +1,15 @@
+/// What only captures may contain.
+namespace dev_tools.capture_tests
+
+@tag("live") test "the toolkit itself overrides none of AppKit's private methods for captures" {
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        for name in ["hasKeyAppearance", "hasMainAppearance", "_hasActiveAppearance"] {
+            assert std.sys.Fs.read_text("packages/blood/dev_tools/capture.m")?.contains(name)
+            for entry in std.sys.Fs.list("packages/blood/ui/mac")? {
+                let file = entry.name
+                if !(file.ends_with(".m") || file.ends_with(".inc")) { continue }
+                assert !std.sys.Fs.read_text("packages/blood/ui/mac/$file")?.contains(name)
+            }
+        }
+    }
+}

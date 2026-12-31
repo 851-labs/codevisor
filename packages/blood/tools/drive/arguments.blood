@@ -1,0 +1,72 @@
+namespace tools.drive
+
+/// What a command takes besides its options. The text says what is missing without it, and is empty when nothing is.
+/// `Kept` is for `start`: all that this doesn't know is for the client.
+enum ArgumentRule { None, One(str), Some(str), Kept }
+
+struct Arguments { name: Option<str> = .None, more: str = "0", flags: Vec<str> = [], rest: Vec<str> = [] }
+
+priv fn usage_error(reason: str) -> DriveError { DriveError { reason: "$reason, see ./b drive help", status: 2 } }
+
+/// `--name` can stand anywhere. A line like `-1 pt` with a space in it is no option.
+fn parse(words: [str], flags: [str], rest: ArgumentRule) -> Arguments fails { DriveError } {
+    let (out, i, only_words) = (Arguments {}, 0u64, false)
+    while i < words.len() {
+        let w = words[i].clone()
+        i += 1
+        if only_words || !w.starts_with("-") || w.len() == 1 || w.contains(" ") && !w.starts_with("--name=") {
+            out.rest.push(w)
+        } else if w is "--name" | "-n" {
+            if i == words.len() || words[i].starts_with("-") { fail usage_error("$w needs a name") }
+            out.name = .Some(words[i].clone())
+            i += 1
+        } else if w == "--more" && flags.any({ f => f == w }) {
+            if i == words.len() { fail usage_error("$w needs a number of seconds") }
+            out.more = words[i].clone()
+            i += 1
+        } else if (try w.strip_prefix("--name=")) is .Ok(name) {
+            out.name = .Some(name)
+        } else if rest is .Kept { out.rest.push(w)
+        } else if w == "--" { only_words = true
+        } else if flags.any({ f => f == w }) { out.flags.push(w)
+        } else { fail usage_error("$w is no option of this") }
+    }
+    let n = out.rest.len()
+    match rest {
+        .None => if n > 0 { fail usage_error("${out.rest[0]} is too much") }
+        .One(what) => if n != 1 {
+            fail usage_error(if n == 0 { "$what is missing" } else { "${out.rest[1]} is too much" })
+        }
+        .Some(what) => if n == 0 && !what.is_empty() { fail usage_error("$what is missing") }
+        .Kept => {}
+    }
+    out
+}
+
+test "the name can stand anywhere, and what the client gets stays in its order" {
+    let w = parse(["/lamp", "--light", "--name", "a", "--size", "9x9"], [], .Kept)?
+    assert w.name == .Some("a")
+    assert w.rest == ["/lamp", "--light", "--size", "9x9"]
+    let w = parse(["--json", "-n", "b"], ["--json", "--full"], .None)?
+    assert w.name == .Some("b") && w.flags == ["--json"]
+    assert parse(["press #1", "--name=c", "--", "-x"], [], .Some("a line"))?.rest == ["press #1", "-x"]
+    assert parse(["-1 pt"], [], .Some("a line"))?.rest == ["-1 pt"]
+    let w = parse(["a.mp4", "--more", "2", "press #1"], ["--more"], .Some("a file"))?
+    assert w.more == "2" && w.rest == ["a.mp4", "press #1"]
+}
+priv fn status(words: [str], rest: ArgumentRule) -> u8 {
+    match try parse(words, ["--all"], rest) {
+        .Ok(_) => 0
+        .Err(p) => p.status
+    }
+}
+test "what a command can't use ends with status 2" {
+    assert status(["--name"], .None) == 2
+    assert status(["--name", "--all"], .None) == 2
+    assert status(["--al"], .Some("")) == 2
+    assert status(["a"], .None) == 2
+    assert status([], .One("a file")) == 2
+    assert status(["a", "b"], .One("a file")) == 2
+    assert status([], .Some("a line")) == 2
+    assert status([], .Some("")) == 0
+}

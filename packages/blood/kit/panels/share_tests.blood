@@ -1,0 +1,22 @@
+/// Who gets how much of a side bar.
+namespace kit.panels
+
+test "open panels split the height by their shares, and closed ones take none" {
+    assert body_heights([true, false, true], [1.0, 1.0, 3.0], 400.0) == [100.0f32, 0.0, 300.0]
+    // One that was just opened gets what the others have on average.
+    assert body_heights([true, true], [200.0, 0.0], 300.0) == [150.0f32, 150.0]
+    assert body_heights([false, false], [1.0, 1.0], 300.0) == [0.0f32, 0.0]
+}
+
+test "no open panel is too small while there is room" {
+    assert body_heights([true, true], [1.0, 99.0], 400.0) == [MIN_BODY_HEIGHT, 400.0 - MIN_BODY_HEIGHT]
+    assert body_heights([true, true], [1.0, 99.0], 80.0) == [40.0f32, 40.0]
+}
+
+test "a title takes from one neighbor what it gives the other" {
+    let open: [bool; 4] = [true, false, true, true]
+    assert resized_pair(open, 0) is .None
+    assert resized_pair(open, 1) == .Some((0, 2)) && resized_pair(open, 3) == .Some((2, 3))
+    assert resize_pair([100.0, 0.0, 100.0, 100.0], (0, 2), 30.0) == [130.0f32, 0.0, 70.0, 100.0]
+    assert resize_pair([100.0, 0.0, 100.0, 100.0], (0, 2), 500.0) == [140.0f32, 0.0, MIN_BODY_HEIGHT, 100.0]
+}

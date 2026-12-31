@@ -1,0 +1,34 @@
+/// The search of a pane that has a list, as in System Settings: a capsule of glass at the top. The rows pass under it
+/// and blur away.
+///
+///     list: kit.navigation.State.new("Sections", top: kit.navigation.SEARCH_HEADER_HEIGHT)
+///
+///     v.scope("list", ..) { mut v => s.list.draw(p.on_pane(), mut v, w, h) }
+///     s.list.draw_search(mut v, s.query, "Search sections", w, p) { move words => .Filter(move words) }
+namespace kit.navigation
+
+/// Beside the field, and how far it is under the buttons of the window.
+priv const SEARCH_MARGIN: f32 = 10.0
+priv const SEARCH_TOP: f32 = 9.0
+priv const SEARCH_HEIGHT: f32 = 28.0
+/// Where the rows of a list with a search begin: its `State.top`.
+pub const SEARCH_HEADER_HEIGHT: f32 = kit.TOOLBAR_HEIGHT + SEARCH_TOP + SEARCH_HEIGHT + kit.SPACE_S
+
+/// Draws it over the list, in the same open stack, `w` wide. `name` is what VoiceOver calls it. Take `p` as the page
+/// has it. Escape is left to the owner, which knows where the keyboard goes.
+pub fn State.draw_search<Msg: std.Clone>(
+    s: State, mut v: ui.View<Msg>, value: str, name: str, w: f32, p: kit.Palette, send: (move str) -> Msg
+) {
+    kit.scroll.pane_edge_effect(mut v, "edge", SEARCH_HEADER_HEIGHT, s.offset(v.now_ns), p.on_pane(), false)
+    v.stack("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        let wide = std.num.max(1.0, w - SEARCH_MARGIN * 2.0)
+        kit.place(
+            mut v, "search", ui.Rect.new(SEARCH_MARGIN, kit.TOOLBAR_HEIGHT + SEARCH_TOP, wide, SEARCH_HEIGHT)
+        ) { mut v =>
+            let look = kit.SearchField { w: wide, accessibility_label: name.clone(), clears_on_escape: false }
+            kit.toolbar_search(mut v, "find", value, look, SEARCH_HEIGHT, p, send)
+        }
+    }
+}
+/// The field in the stack `pane`, for the focus.
+pub fn search_id(pane: ui.Id) -> ui.Id { pane.child("over").child("search").child("at").child("find").child("field") }

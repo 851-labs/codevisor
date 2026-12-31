@@ -1,0 +1,370 @@
+/// A compact list for flat results and folders, drawn by Metal. The owner supplies the visible rows in
+/// order and keeps what is folded; the list keeps the selection, the scroll position and the motion.
+///
+/// ```blood
+/// s.list = kit.navigation.State.new("Chats", top: 52.0)
+/// s.list.apply(rows, .Some("chat-1"), .None, cmds.now())          // from `on`, whenever the rows change
+/// v.scope("chats", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+///     s.list.draw(p, mut v, 255.0, h)
+/// }
+/// // At the end of the window's root, if rows can be dragged:
+/// v.scope("dragged", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+///     s.list.draw_dragged(p, mut v)
+/// }
+/// ```
+namespace kit.navigation
+
+/// Content of a row that changes is mixed over this time.
+const CONTENT_FADE_NS: u64 = 140_000_000
+/// Letters typed within this time make one prefix.
+const TYPE_AHEAD_TIMEOUT_NS: u64 = 700_000_000
+
+pub struct State {
+    /// What VoiceOver calls the list.
+    pub name: str = ""
+    pub style: Style = .Sidebar
+    /// Rows start below something this tall, such as a toolbar, and scroll under it.
+    pub top: f32 = 0.0
+    /// Rows can be dragged to another place.
+    pub can_drag_rows: bool = false
+    /// A Command-click on a row asks for `Event.OpenedBeside`, such as a tab.
+    pub opens_beside: bool = false
+    /// Whether rows offer their buttons.
+    pub row_actions: bool = true
+    /// The buttons are beside the detail of their row, which stays. The selected row shows them too while the list
+    /// has the keyboard.
+    pub shows_actions_beside_detail: bool = false
+    /// What is typed goes to the owner as `Event.Typed`, and not to a title that starts so.
+    pub forwards_typing: bool = false
+    /// The arrow keys also stop at headings that fold.
+    pub focuses_headings: bool = false
+    /// As in the Finder: symbols, words and headings stand closer to the edge, headings lower, and the title of the
+    /// selected row is heavier.
+    pub is_compact: bool = false
+    /// Changes show at once.
+    pub is_static: bool = false
+    /// Something dragged over this row would be dropped on it. Empty for none.
+    pub drop_target: str = ""
+    /// Something dragged between two rows would be dropped there. A line shows where.
+    pub insertion_point: Option<InsertionPoint> = .None
+    /// The corner of the panel under a `Menu` list, for the highlight of its last row.
+    pub corner: f32 = 0.0
+    priv items: Vec<Item> = []
+    priv layout: Layout = Layout {}
+    priv selection: Option<str> = .None
+    /// A folder that has the keyboard while another row is selected.
+    priv focus_group: Option<str> = .None
+    /// A fold, a move and the scroll that keeps rows in place, from 0 to 1.
+    priv transition: Option<ui.motion.Track> = .None
+    /// The scroll that goes with the fold.
+    priv slide: Option<(f32, f32)> = .None
+    priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
+    /// A row to show once the list knows its size.
+    priv pending: Option<str> = .None
+    priv typed: str = ""
+    priv typed_at_ns: u64 = 0
+    /// The old content of rows that changed, until the new one has faded in.
+    priv fading_items: Vec<Item> = []
+    priv fade_start_ns: u64 = 0
+    priv drag: Option<DragState> = .None
+    /// Escape ended a drag, and the button is still down.
+    priv is_drag_cancelled: bool = false
+    priv rename: Option<Rename> = .None
+    /// The node around everything.
+    priv box: ui.Id = ui.Id.none()
+    priv is_motion_reduced: bool = false
+    /// How long the theme takes for what moves.
+    priv duration_scale: f32 = 1.0
+}
+/// What a list starts with. See the fields of `State`.
+@derive(Copy) pub struct Options {
+    pub top: f32 = 0.0, pub can_drag_rows: bool = false, pub focuses_headings: bool = false
+}
+pub fn State.new(name: str, options: Options = Options {}) -> State {
+    State {
+        name: name.clone(), top: options.top, can_drag_rows: options.can_drag_rows
+        focuses_headings: options.focuses_headings
+    }
+}
+/// A place between two rows, from the row on one side of it.
+@derive(Eq, Show) pub enum InsertionPoint { Before(str), After(str) }
+/// A title being edited in its row.
+struct Rename { id: str, text: str, had_focus: bool = false }
+
+/// What the list asks its owner to do.
+@derive(Eq, Show) pub enum Event {
+    /// A row was selected, with the keyboard or not. The list already shows it selected.
+    Selected { id: str, keys: bool }
+    /// A Command-click on a row, with `State.opens_beside`. The selection stays where it is.
+    OpenedBeside(str)
+    /// The pointer moved the selection of a `Menu` list, without selecting.
+    Highlighted(str)
+    /// Fold or unfold this row: change its `is_expanded` and what is under it, and `apply`.
+    Toggled(str)
+    /// The button with the label `action` of a row.
+    ActionPressed { id: str, action: str }
+    /// A right click on a row, or beside all of them. Answer with
+    /// `Cmds.context_menu_at` and `State.menu_id`: a menu from the keyboard opens at the row.
+    Menu(Option<str>)
+    /// A row was dropped in `group`, or at the top of the list, in front of `before`, or at the end.
+    Dropped { id: str, group: Option<str>, before: Option<str> }
+    Renamed { id: str, title: str }
+    /// Typed while the list has the keyboard, with `State.forwards_typing`.
+    Typed(str)
+}
+
+@budget(max_heap_allocs: 0)
+fn State.padding(s: State) -> f32 { s.style.inset() }
+/// How far the fold is by the clock, and as drawn: with Reduce Motion it is over at once.
+@budget(max_heap_allocs: 0)
+fn State.transition_progress(s: State, now: u64) -> f32 {
+    match s.transition { .Some(t) => ui.clamp01(t.sample(now).x), .None => 1.0 }
+}
+priv const SPEED_NS: u64 = 1_000_000
+/// How fast the end of the list moves, in points a second.
+@budget(max_heap_allocs: 0)
+priv fn State.speed(s: State, now: u64) -> f32 {
+    if s.transition is .None { return 0.0 }
+    let before = s.layout.height_at(s.progress(now.saturating_sub(SPEED_NS)))
+    (s.layout.height_at(s.progress(now)) - before) / (SPEED_NS.to_f32() / 1.0e9)
+}
+/// Starts a fold to the layout that was just set. One that goes the same way as the last goes on as fast.
+priv fn State.start_transition(mut s: State, speed: f32, now: u64) {
+    let left = s.layout.target_origin(s.layout.slots.len()) - s.layout.height()
+    let v = if left.abs() > 1.0 { std.num.max(speed / left, 0.0) } else { 0.0 }
+    // Faster than this it would swing past the end.
+    let most = motion.TAU / (kit.EXPAND.enter.duration * s.duration_scale)
+    s.transition = .Some(
+        kit.expand_track(motion.Pose { x: 0.0, v: std.num.min(v, most) }, 1.0, s.duration_scale, now, 0.002)
+    )
+}
+@budget(max_heap_allocs: 0)
+fn State.progress(s: State, now: u64) -> f32 { if s.is_motion_reduced { 1.0 } else { s.transition_progress(now) } }
+
+/// How tall the list is drawn.
+@budget(max_heap_allocs: 0)
+pub fn State.height(s: State) -> f32 { s.scroll.viewport_len }
+
+/// Everything the list scrolls over, in this moment.
+@budget(max_heap_allocs: 0)
+fn State.content_height_now(s: State, now: u64) -> f32 {
+    let rows = if s.transition.is_some() { s.layout.height_at(s.progress(now)) } else { s.layout.height() }
+    s.top + std.f32.ceil(rows) + s.padding()
+}
+/// How far the rows are scrolled up in a window `h` tall.
+@budget(max_heap_allocs: 0)
+fn State.offset_in(s: State, now: u64, h: f32) -> f32 {
+    let most = std.num.max(0.0, s.content_height_now(now) - h)
+    if s.slide is .Some((from, to)) && s.transition.is_some() {
+        return std.num.clamp(mix(from, to, s.progress(now)), 0.0, most)
+    }
+    s.scroll.offset_within(now, most)
+}
+/// How far the rows are scrolled up now, for the edge or the line of what lies over the list.
+@budget(max_heap_allocs: 0)
+pub fn State.offset(s: State, now: u64) -> f32 { s.offset_in(now, s.scroll.viewport_len) }
+
+/// All rows as the owner gave them, also those that are folded away.
+pub fn State.items(s: State) -> [Item] { s.items.view_of() }
+/// The selected row, unless it is folded away.
+pub fn State.selected(s: State) -> Option<view str> {
+    let .Some(id) = s.selection else { return .None }
+    if s.layout.index.contains(id) { .Some(id[0..]) } else { .None }
+}
+/// The row the keyboard is on.
+pub fn State.focused_id(s: State) -> Option<view str> {
+    match s.focus_group { .Some(id) => .Some(id[0..]), .None => s.selected() }
+}
+fn State.is_focused(s: State, item: Item) -> bool {
+    match s.focused_id() { .Some(id) => id == item.id, .None => false }
+}
+/// The row with this id, unless it is folded away.
+pub fn State.item(s: State, id: str) -> Option<view Item> {
+    let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
+    .Some(s.layout.slots[i].item)
+}
+/// Where a row is in the list's own box, for something that points at it.
+@budget(max_heap_allocs: 0)
+pub fn State.rect(s: State, id: str, now: u64) -> Option<ui.Rect> {
+    let .Some(i) = s.layout.index.get_cloned(id) else { return .None }
+    let p = s.progress(now)
+    let y: f32 = 0.0
+    for k in 0..i { y += s.layout.slots[k].metrics_at(p).height }
+    .Some(ui.Rect.new(0.0, y + s.top - s.offset(now), 0.0, s.layout.slots[i].metrics_at(p).height))
+}
+
+/// Shows `items`, with `is_selected` selected and `reveal` scrolled into view. Rows fold, move and
+/// grow to their new places from wherever they are.
+pub fn State.apply(
+    mut s: State, move items: Vec<Item>, move selected: Option<str>, move reveal: Option<str>, now: u64,
+) {
+    s.change(move items, move selected, move reveal, now, if s.is_static { .Instant } else { .Animated })
+}
+/// The same at once.
+pub fn State.apply_now(
+    mut s: State, move items: Vec<Item>, move selected: Option<str>, move reveal: Option<str>, now: u64,
+) {
+    s.change(move items, move selected, move reveal, now, .Instant)
+}
+
+/// How rows get to their new places.
+@derive(Copy) priv enum Animation { Animated, Instant }
+priv fn State.change(
+    mut s: State, move items: Vec<Item>, move selected: Option<str>, move reveal: Option<str>, now: u64, pace: Animation
+    
+) {
+    s.settle(now)
+    let animated = pace is .Animated && !s.items.is_empty() && !items.is_empty() && s.scroll.viewport_len > 0.0
+    if s.selection != selected { s.focus_group = .None }
+    if items != s.items {
+        let at = s.offset(now)
+        let view = std.num.max(0.0, s.scroll.viewport_len - s.top)
+        let speed = s.speed(now)
+        s.layout.advance(s.progress(now))
+        let anchor = s.anchor(at, view)
+        if animated { s.remember_old_items(items, now) } else { s.fading_items = [] }
+        s.items = move items
+        s.layout.dragged_id = s.dragged_id()
+        s.layout.set(s.items, animated, at, view)
+        s.transition = .None
+        if animated && s.layout.is_moving() { s.start_transition(speed, now) }
+        s.slide = .None
+        s.scroll.content_len = s.content_height()
+        if s.transition.is_some() && at > 0.0 && anchor is .Some((id, key, origin))
+            && s.layout.index.get_cloned(id) is .Some(next) && s.layout.slots[next].key == key {
+            let by = s.layout.target_origin(next) - origin
+            if by != 0.0 {
+                s.scroll.hold_at(at)
+                s.slide = .Some((at, at + by))
+            }
+        }
+        if s.transition is .None && s.scroll.is_at_rest(now) { s.scroll.jump_to(at) }
+        if s.drag is .Some(d) && !s.layout.index.contains(d.id) { s.drag = .None }
+        if s.rename is .Some(r) && !s.layout.index.contains(r.id) { s.rename = .None }
+    } else if pace is .Instant { s.finish() }
+    s.selection = move selected
+    if s.focus_group is .Some(id) && !s.layout.index.contains(id) { s.focus_group = .None }
+    if reveal is .Some(id) { s.reveal(id, now) }
+}
+/// The first row in sight that stays: its id, slot and place.
+priv fn State.anchor(s: State, top: f32, view: f32) -> Option<(str, u64, f32)> {
+    let r = s.layout.visible(top, top + view)
+    for i in r.start..r.end {
+        if !s.layout.slots[i].is_removing() {
+            return .Some((s.layout.slots[i].item.id.clone(), s.layout.slots[i].key, s.layout.slots[i].origin))
+        }
+    }
+    .None
+}
+/// The scrolled height once everything has settled.
+@budget(max_heap_allocs: 0)
+pub fn State.content_height(s: State) -> f32 {
+    s.top + std.f32.ceil(s.layout.target_origin(s.layout.slots.len())) + s.padding()
+}
+
+/// Remembers rows whose content changes, so that `draw` can mix the two.
+priv fn State.remember_old_items(mut s: State, items: Vec<Item>, now: u64) {
+    if now >= s.fade_start_ns + CONTENT_FADE_NS { s.fading_items = [] }
+    let old: Vec<Item> = []
+    for item in items {
+        let .Some(i) = s.layout.index.get_cloned(item.id) else { continue }
+        let was = s.layout.slots[i].item
+        let same = was.title == item.title && was.subtitle == item.subtitle && was.detail == item.detail
+            && was.symbol == item.symbol && was.trailing_symbol == item.trailing_symbol
+            && was.indicator == item.indicator
+        if !same { old.push(was.clone()) }
+    }
+    if !old.is_empty() {
+        s.fading_items = move old
+        s.fade_start_ns = now
+    }
+}
+
+/// Ends a fold that has run out. Call it before anything that reads the layout.
+fn State.settle(mut s: State, now: u64) {
+    if s.transition.is_some() && s.transition_progress(now) >= 1.0 { s.finish() }
+}
+/// Puts every row in its place at once.
+fn State.finish(mut s: State) {
+    if s.transition is .None { return }
+    s.transition = .None
+    s.layout.advance(1.0)
+    s.scroll.content_len = s.content_height()
+    if s.slide is .Some((_, to)) {
+        s.scroll.jump_to(to)
+        s.slide = .None
+    } else if s.scroll.roll is .Rest { at } {
+        s.scroll.jump_to(at)
+    }
+}
+
+/// The theme makes every row this much taller. What was in the middle of a long list stays near it.
+fn State.set_extra_height(mut s: State, more: f32) {
+    s.finish()
+    let was = s.content_height()
+    let at = s.scroll.target()
+    s.layout.extra_height = more
+    s.layout.set(s.items, false, 0.0, 0.0)
+    s.scroll.content_len = s.content_height()
+    s.scroll.jump_to(at * s.scroll.content_len / was)
+}
+/// Scrolls to the first row, at once.
+pub fn State.scroll_to_top(mut s: State) {
+    s.finish()
+    s.scroll.jump_to(0.0)
+}
+/// Scrolls just far enough to show a row.
+pub fn State.reveal(mut s: State, id: str, now: u64) {
+    let .Some(i) = s.layout.index.get_cloned(id) else { return }
+    if s.scroll.viewport_len <= s.top {
+        s.pending = .Some(id.clone())
+        return
+    }
+    s.pending = .None
+    let from = s.offset(now)
+    let desired = if s.slide is .Some((_, to)) { to } else { from }
+    let to = s.shown_at(i, desired, s.scroll.viewport_len)
+    if s.transition is .None {
+        if to != from { s.scroll.jump_to(to) }
+        return
+    }
+    // The scroll joins the fold where it is.
+    let p = s.progress(now)
+    s.slide = if to == from { .None } else { .Some((if p < 0.99 { (from - to * p) / (1.0 - p) } else { from }, to)) }
+}
+/// The offset closest to `from` that shows slot `i` in a window `h` tall.
+@budget(max_heap_allocs: 0)
+fn State.shown_at(s: State, i: u64, from: f32, h: f32) -> f32 {
+    let top = s.layout.target_origin(i)
+    let bottom = top + s.layout.slots[i].target.height + s.padding()
+    std.num.max(0.0, std.num.min(top, std.num.max(from, bottom - (h - s.top))))
+}
+
+/// Whether it was drawn, so that it can have the keyboard.
+pub fn State.was_drawn(s: State) -> bool { !s.box.is_none() }
+/// The node that has the keyboard, for `Cmds.focus`. Known after the first draw.
+pub fn State.focus_id(s: State) -> ui.Id { s.box.child("rows") }
+/// A row's node, or the whole list when it isn't in it.
+pub fn State.row_id(s: State, id: str) -> ui.Id {
+    match s.layout.index.get_cloned(id) {
+        .Some(i) => s.focus_id().child("row${s.layout.slots[i].key}")
+        .None => s.focus_id()
+    }
+}
+/// Where the menu for `Event.Menu` opens.
+pub fn State.menu_id(s: State, row: Option<str>) -> ui.Id {
+    match row { .Some(id) => s.row_id(id), .None => s.focus_id() }
+}
+/// The rows in sight that have a tooltip, and what it says. The owner shows them.
+pub fn State.tooltips(s: State, now: u64) -> Vec<(ui.Id, str)> {
+    let out: Vec<(ui.Id, str)> = []
+    let from = s.offset(now)
+    let r = s.layout.visible(from, from + s.scroll.viewport_len - s.top)
+    for i in r.start..r.end {
+        let item = s.layout.slots[i].item
+        if !item.tooltip.is_empty() && !s.layout.slots[i].is_removing() {
+            out.push((s.row_id(item.id), item.tooltip.clone()))
+        }
+    }
+    out
+}

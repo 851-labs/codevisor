@@ -1,0 +1,24 @@
+/// How a divider shares its width with its words.
+namespace kit.divider_tests
+
+priv struct Page { label: str, at: kit.DividerLabelPosition }
+priv fn draw(s: Page, mut v: ui.View<u8>) {
+    v.row("page", ui.Box { h: .Fill }) { mut v =>
+        kit.labelled_divider(mut v, "line", s.label, 200.0, s.at, kit.standard_palette(false))
+    }
+}
+test "words leave some of the line on their sides, however long they are" {
+    let long = "Everything that happened before the summer of that year and a little of what came after"
+    for (label, at) in [("or", kit.DividerLabelPosition.Center), (long.clone(), .Center), (long, .Start)] {
+        let (w, shell) = (ui.Scene.headless<u8>(300.0, 100.0), ui.FakeShell {})
+        let _ = w.step_with(Page { label: label.clone(), at }, mut shell, ui.OutlineText {}, draw)
+        let line = ui.key("page").child("line")
+        let words = w.rect_of(line.child("words")).get()?
+        let after = w.rect_of(line.child("after")).get()?
+        assert after.w >= 16.0 && after.right() == 200.0 && after.x >= words.right()
+        if at is .Center {
+            let before = w.rect_of(line.child("before")).get()?
+            assert (before.w - after.w).abs() < 0.01 && before.x == 0.0
+        } else { assert words.x == 0.0 }
+    }
+}

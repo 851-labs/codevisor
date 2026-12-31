@@ -1,0 +1,10 @@
+/// Charts: lines, areas and bars on an axis, sparklines, and a history of thin bars that new ones push along.
+Package {
+    name: "charts"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }, Dep { name: "motion", source: .Blood }
+    ]
+    // For `ui.WindowHost`, with which a test draws real pixels. There is no C here.
+    ffi: Ffi {}
+}

@@ -1,0 +1,113 @@
+/// What a terminal has, written as a program would write it.
+namespace terminal
+
+priv struct Writer {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How the next letter looks.
+    style_cell: Cell = Cell {}
+}
+priv const RESET: str = "\u{1b}[0m"
+priv const PLAIN_SETS: str = "\u{1b}(B\u{1b})B\u{f}"
+
+priv fn Writer.write(mut w: Writer, words: str) { w.out.push_str(words) }
+priv fn Writer.set_style(mut w: Writer, look: Cell, pool: CellPool) {
+    if look == w.style_cell { return }
+    w.write("\u{1b}[${pool.style(look).sgr_codes()}m")
+    if pool.link(look) != pool.link(w.style_cell) { w.write("\u{1b}]8;;${pool.link(look)}\u{1b}\\") }
+    w.style_cell = look
+}
+priv fn Writer.write_letter(mut w: Writer, c: Cell, pool: CellPool) {
+    let text = ""
+    pool.push_letter(c, mut text)
+    w.set_style(c.style_only(), pool)
+    w.write(text)
+}
+/// All rows of `grid`, from the first row of an empty screen on.
+priv fn Writer.write_rows(mut w: Writer, grid: Grid, cols: u64, pool: CellPool) {
+    for i in 0..grid.len() {
+        let row = grid.row(i)
+        let n = row.cells.len()
+        while n > 0 && row.cells[n - 1] == (Cell {}) { n -= 1 }
+        let goes_on = row.is_wrapped && i + 1 < grid.len() && starts_after(grid.row(i + 1).cells, row.cells.len(), cols)
+        if goes_on { n = row.cells.len() }
+        for k in 0..n { if !row.cells[k].is_tail() { w.write_letter(row.cells[k], pool) } }
+        // The next letter goes to the next row by itself.
+        if goes_on { continue }
+        w.set_style(Cell {}, pool)
+        // A row that the last one went on in has the background of its first letter everywhere.
+        if n < cols { w.write("\u{1b}[K") }
+        if i + 1 < grid.len() { w.write("\r\n") }
+    }
+}
+/// Whether the first letter of `next` comes there by itself after a row with `cols_used` cells.
+priv fn starts_after(next: [Cell], cols_used: u64, cols: u64) -> bool {
+    !next.is_empty() && (cols_used == cols || cols_used + 1 == cols && next[0].is_wide())
+}
+priv fn Writer.write_charsets(mut w: Writer, sets: [Charset; 2], shifted: bool) {
+    if sets[0] == .LineDrawing { w.write("\u{1b}(0") }
+    if sets[1] == .LineDrawing { w.write("\u{1b})0") }
+    if shifted { w.write("\u{e}") }
+}
+priv fn Writer.move_to(mut w: Writer, x: u64, y: u64) { w.write("\u{1b}[${y + 1};${x + 1}H") }
+/// What `ESC 7` keeps, set for a moment. `then` makes it be kept.
+priv fn Writer.write_saved_cursor(mut w: Writer, saved: SavedCursor, at: Point, then: str) {
+    w.move_to(at.x, at.y)
+    w.write("\u{1b}[${saved.style.sgr_codes()}m")
+    w.write_charsets(saved.charsets, saved.uses_second_charset)
+    w.write(then)
+    w.write("$RESET$PLAIN_SETS")
+}
+
+/// `unfinished_input` comes last: what the parser took and didn't hand over yet.
+fn serialize(s: Screen, unfinished_input: std.bytes.Bytes) -> std.bytes.Bytes {
+    let w = Writer {}
+    if s.main_screen is .Some(main) {
+        w.write_rows(main.grid, s.cols, s.pool)
+        w.write_saved_cursor(main.saved, main.cursor, "\u{1b}[?1049h")
+        w.write("\u{1b}[H")
+    }
+    w.write_rows(s.grid, s.cols, s.pool)
+    w.write_saved_cursor(s.saved, s.saved.at, "\u{1b}7")
+    if !s.title.is_empty() { w.write("\u{1b}]2;${s.title}\u{1b}\\") }
+    if s.tabs != tab_stops(s.cols) {
+        w.write("\u{1b}[3g")
+        for x in 0..s.cols {
+            if !s.tabs[x] { continue }
+            w.move_to(x, 0)
+            w.write("\u{1b}H")
+        }
+    }
+    w.write_modes(s)
+    // The cursor waits after the last letter of a full row only where that was written.
+    let y = if s.modes.origin { s.y.saturating_sub(s.top) } else { s.y }
+    let row = s.grid.row(s.grid.history_len() + s.y)
+    if s.is_wrap_pending && s.x < row.cells.len() {
+        let x = if row.cells[s.x].is_tail() && s.x > 0 { s.x - 1 } else { s.x }
+        w.move_to(x, y)
+        w.write_letter(row.cells[x], s.pool)
+    } else { w.move_to(s.x, y) }
+    w.set_style(Cell {}, s.pool)
+    w.write("\u{1b}[${s.style.sgr_codes()}m")
+    if !s.link.is_empty() { w.write("\u{1b}]8;;${s.link}\u{1b}\\") }
+    w.write_charsets(s.charsets, s.uses_second_charset)
+    if s.modes.insert { w.write("\u{1b}[4h") }
+    if s.modes.line_feed { w.write("\u{1b}[20h") }
+    w.out.push_bytes(unfinished_input.view_of())
+    let Writer { out, .. } = move w
+    move out
+}
+/// All but those that change what a letter does.
+priv fn Writer.write_modes(mut w: Writer, s: Screen) {
+    let (m, usual) = (s.modes, Modes {})
+    let mouse: u64 = match m.mouse { .None => 0, .Presses => 9, .Buttons => 1000, .Drags => 1002, .Moves => 1003 }
+    if mouse > 0 { w.write("\u{1b}[?${mouse}h") }
+    for (number, on, before) in [
+        (1u64, m.app_cursor, usual.app_cursor), (5, m.inverse, usual.inverse), (7, m.wrap, usual.wrap)
+        (25, m.cursor_shown, usual.cursor_shown), (1004, m.focus, usual.focus)
+        (1006, m.mouse_sgr, usual.mouse_sgr), (1007, m.wheel_keys, usual.wheel_keys)
+        (2004, m.bracketed_paste, usual.bracketed_paste)
+    ] { if on != before { w.write("\u{1b}[?$number${if on { "h" } else { "l" }}") } }
+    w.write("\u{1b}[${s.cursor_number()} q")
+    if s.top > 0 || s.bottom + 1 < s.height() { w.write("\u{1b}[${s.top + 1};${s.bottom + 1}r") }
+    if m.origin { w.write("\u{1b}[?6h") }
+}

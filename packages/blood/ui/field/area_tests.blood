@@ -1,0 +1,1125 @@
+/// Every key, click and undo step of `TextArea`, through a scene with no window. The stand-in
+/// font is 7.8 points a letter, so a line of 80 points holds ten.
+namespace ui.area_tests
+
+struct S { a: ui.TextArea, sent: u64 = 0u64, h: f32 = 64.0, read_only: bool = false, command: bool = false }
+
+fn look() -> ui.AreaLook {
+    let c = ui.Color.srgb(0u8, 0u8, 0u8, 1.0)
+    ui.AreaLook { color: c, selection: c, caret: c, bar: c, label: "Message", hint: "Ask" }
+}
+
+fn draw(s: S, mut v: ui.View<ui.AreaMsg>) {
+    let flow = s.a.flow(look(), 80.0, mut v)
+    s.a.draw("t", flow, ui.AreaLook { read_only: s.read_only, sends_with_command: s.command, ..look() }, s.h, s.h, mut v)
+}
+
+fn on(mut s: S, move m: ui.AreaMsg, move c: ui.Cmds<ui.AreaMsg>) -> ui.Cmds<ui.AreaMsg> {
+    if s.a.on(move m, mut c) is .Submit { s.sent += 1u64 }
+    move c
+}
+
+struct Rig { w: ui.Scene<ui.AreaMsg>, sh: ui.FakeShell, s: S }
+
+fn rig(text: str) -> Rig {
+    let r = Rig { w: ui.Scene.open<ui.AreaMsg>(64, 200.0, 200.0), sh: ui.FakeShell {}, s: S { a: ui.TextArea.of(text) } }
+    r.frame()
+    r.input(.Focus { id: ui.Id.root().child("t") })
+    r.frame()
+    move r
+}
+
+fn Rig.frame(mut r: Rig) { let _ = r.w.step_with(r.s, mut r.sh, ui.OutlineText {}, draw) }
+fn Rig.input(mut r: Rig, ev: ui.Input) { r.w.input_with(mut r.s, ev, draw, on); r.frame() }
+fn Rig.key(mut r: Rig, key: ui.KeyIn, mods: ui.Mods) { r.input(.Key { key, mods }) }
+fn Rig.ch(mut r: Rig, ch: u32, mods: ui.Mods) { r.key(.Char { ch }, mods) }
+fn Rig.kind(mut r: Rig, text: str) { r.input(.Commit { text: text.clone() }) }
+fn Rig.at(mut r: Rig, lo: u64, hi: u64) { r.s.a.anchor = lo; r.s.a.head = hi; r.w.invalidate(); r.frame() }
+fn Rig.now(r: Rig) -> (u64, u64) { (r.s.a.anchor, r.s.a.head) }
+fn Rig.press(mut r: Rig, x: f32, y: f32) { r.input(.Down { x, y }) }
+fn Rig.click(mut r: Rig, x: f32, y: f32) { r.input(.Down { x, y }); r.input(.Up { x, y }) }
+
+fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+const NO: ui.Mods = ui.Mods {}
+const SHIFT: ui.Mods = ui.Mods { shift: true }
+const CMD: ui.Mods = ui.Mods { cmd: true }
+const OPT: ui.Mods = ui.Mods { opt: true }
+const CTRL: ui.Mods = ui.Mods { ctrl: true }
+const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+
+// "hello big " wraps before "world"; the second paragraph is "two words".
+const TEXT: str = "hello big world\ntwo words"
+
+/// One key from `at` leaves the caret at `want`, and with Shift selects from `at` to it.
+fn moves(key: ui.KeyIn, mods: ui.Mods, at: u64, want: u64) {
+    let r = rig(TEXT)
+    r.at(at, at)
+    r.key(key, mods)
+    assert r.now() == (want, want)
+    r.at(at, at)
+    r.key(key, ui.Mods { shift: true, ..mods })
+    assert r.now() == (at, want)
+}
+
+fn erases(key: ui.KeyIn, mods: ui.Mods, at: u64, want: str) {
+    let r = rig(TEXT)
+    r.at(at, at)
+    r.key(key, mods)
+    assert r.s.a.text == want
+    r.ch('z', CMD)
+    assert r.s.a.text == TEXT
+    assert r.now() == (at, at)
+}
+
+test "arrows move by letter, word, line and document" {
+    moves(.Left, NO, 5, 4)
+    moves(.Right, NO, 5, 6)
+    moves(.Left, NO, 0, 0)
+    moves(.Right, NO, 25, 25)
+    moves(.Left, OPT, 8, 6)
+    moves(.Right, OPT, 6, 9)
+    moves(.Left, CMD, 13, 10)
+    moves(.Right, CMD, 11, 15)
+    moves(.Up, CMD, 13, 0)
+    moves(.Down, CMD, 3, 25)
+}
+
+test "up and down keep their column" {
+    moves(.Down, NO, 3, 13)
+    moves(.Up, NO, 13, 3)
+    moves(.Up, NO, 3, 0)
+    moves(.Down, NO, 20, 25)
+    let r = rig("abcdefgh\nab\nabcdefgh")
+    r.at(7, 7)
+    r.key(.Down, NO)
+    assert r.now() == (11, 11)
+    r.key(.Down, NO)
+    assert r.now() == (19, 19)
+    r.key(.Left, NO)
+    r.key(.Up, NO)
+    assert r.now() == (11, 11)
+}
+
+test "option up and down go by paragraph" {
+    moves(.Up, OPT, 13, 0)
+    moves(.Up, OPT, 16, 0)
+    moves(.Down, OPT, 3, 15)
+    moves(.Down, OPT, 15, 25)
+}
+
+test "control letters move" {
+    moves(.Char { ch: 'a' }, CTRL, 13, 0)
+    moves(.Char { ch: 'e' }, CTRL, 3, 15)
+    moves(.Char { ch: 'b' }, CTRL, 5, 4)
+    moves(.Char { ch: 'f' }, CTRL, 5, 6)
+    moves(.Char { ch: 'n' }, CTRL, 3, 13)
+    moves(.Char { ch: 'p' }, CTRL, 13, 3)
+    moves(.Char { ch: 'v' }, CTRL, 3, 19)
+    moves(.Char { ch: 'b' }, ui.Mods { ctrl: true, opt: true }, 8, 6)
+    moves(.Char { ch: 'f' }, ui.Mods { ctrl: true, opt: true }, 6, 9)
+}
+
+test "the end of a wrapped line stays on that line" {
+    let r = rig(TEXT)
+    r.at(2, 2)
+    r.key(.Right, CMD)
+    assert r.now() == (10, 10)
+    assert r.s.a.up
+    r.key(.Left, CMD)
+    assert r.now() == (0, 0)
+    r.at(10, 10)
+    r.s.a.up = false
+    r.frame()
+    r.key(.Left, CMD)
+    assert r.now() == (10, 10)
+}
+
+test "home and end scroll, and select with shift" {
+    let r = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    r.at(4, 4)
+    r.key(.End, NO)
+    assert r.now() == (4, 4)
+    assert near(r.s.a.scroll, 64.0)
+    r.key(.Home, NO)
+    assert near(r.s.a.scroll, 0.0)
+    r.key(.PageDown, NO)
+    assert near(r.s.a.scroll, 48.0)
+    r.key(.PageUp, NO)
+    assert near(r.s.a.scroll, 0.0)
+    assert r.now() == (4, 4)
+    r.key(.End, SHIFT)
+    assert r.now() == (4, 15)
+    r.at(4, 4)
+    r.key(.Home, SHIFT)
+    assert r.now() == (4, 0)
+    r.at(0, 0)
+    r.key(.PageDown, OPT)
+    assert r.now() == (6, 6)
+    r.key(.PageUp, OPT)
+    assert r.now() == (0, 0)
+    r.key(.PageDown, SHIFT)
+    assert r.now() == (0, 6)
+    r.key(.PageUp, SHIFT)
+    assert r.now() == (0, 0)
+}
+
+test "control-l centres the caret's line" {
+    let r = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    r.at(8, 8)
+    r.ch('l', CTRL)
+    assert near(r.s.a.scroll, 40.0)
+}
+
+test "a selection collapses to the side it is left by" {
+    let r = rig(TEXT)
+    r.at(2, 5)
+    r.key(.Left, NO)
+    assert r.now() == (2, 2)
+    r.at(5, 2)
+    r.key(.Right, NO)
+    assert r.now() == (5, 5)
+}
+
+test "extending to an edge keeps what was selected" {
+    let r = rig(TEXT)
+    r.at(2, 5)
+    r.key(.Left, CMD_SHIFT)
+    assert r.now() == (5, 0)
+    r.at(5, 2)
+    r.key(.Down, CMD_SHIFT)
+    assert r.now() == (2, 25)
+}
+
+test "deleting by letter, word, line and paragraph" {
+    erases(.Backspace, NO, 5, "hell big world\ntwo words")
+    erases(.Delete, NO, 5, "hellobig world\ntwo words")
+    erases(.Backspace, SHIFT, 5, "hell big world\ntwo words")
+    erases(.Backspace, CTRL, 5, "hell big world\ntwo words")
+    erases(.Backspace, OPT, 9, "hello  world\ntwo words")
+    erases(.Delete, OPT, 6, "hello  world\ntwo words")
+    erases(.Backspace, CMD, 13, "hello big ld\ntwo words")
+    erases(.Delete, CMD, 11, "hello big w\ntwo words")
+    erases(.Char { ch: 'h' }, CTRL, 5, "hell big world\ntwo words")
+    erases(.Char { ch: 'd' }, CTRL, 5, "hellobig world\ntwo words")
+    erases(.Char { ch: 'k' }, CTRL, 6, "hello \ntwo words")
+    erases(.Char { ch: 'k' }, CTRL, 15, "hello big worldtwo words")
+    erases(.Backspace, CMD, 16, "hello big worldtwo words")
+}
+
+test "deleting a selection takes only the selection" {
+    for key in [ui.KeyIn.Backspace, ui.KeyIn.Delete] {
+        for mods in [NO, OPT, CMD] {
+            let r = rig(TEXT)
+            r.at(6, 10)
+            r.key(key, mods)
+            assert r.s.a.text == "hello world\ntwo words"
+            assert r.now() == (6, 6)
+        }
+    }
+}
+
+test "control-k then control-y moves text, and repeats add up" {
+    let r = rig("one\ntwo")
+    r.at(0, 0)
+    r.ch('k', CTRL)
+    r.ch('k', CTRL)
+    assert r.s.a.text == "two"
+    r.at(3, 3)
+    r.ch('y', CTRL)
+    assert r.s.a.text == "twoone\n"
+}
+
+test "control-t swaps letters and control-o opens a line" {
+    let r = rig("abc")
+    r.at(1, 1)
+    r.ch('t', CTRL)
+    assert r.s.a.text == "bac"
+    assert r.now() == (2, 2)
+    r.at(3, 3)
+    r.ch('t', CTRL)
+    assert r.s.a.text == "bca"
+    r.at(1, 1)
+    r.ch('o', CTRL)
+    assert r.s.a.text == "b\nca"
+    assert r.now() == (1, 1)
+}
+
+test "return sends, shift-return and option-return break" {
+    let r = rig("a")
+    r.key(.Enter, NO)
+    assert r.s.sent == 1
+    assert r.s.a.text == "a"
+    r.key(.Enter, SHIFT)
+    r.key(.Enter, OPT)
+    assert r.s.a.text == "a\n\n"
+    assert r.s.sent == 1
+}
+
+test "typing, space and tab insert over the selection" {
+    let r = rig("abc")
+    r.at(1, 2)
+    r.kind("x")
+    r.key(.Space, NO)
+    r.key(.Tab, NO)
+    assert r.s.a.text == "ax \tc"
+    r.at(0, 5)
+    r.ch('q', NO)
+    assert r.s.a.text == "q"
+}
+
+test "typing undoes as one step until the caret moves" {
+    let r = rig("")
+    r.kind("a")
+    r.kind("b")
+    r.key(.Left, NO)
+    r.kind("c")
+    assert r.s.a.text == "acb"
+    r.ch('z', CMD)
+    assert r.s.a.text == "ab"
+    assert r.now() == (1, 1)
+    r.ch('z', CMD)
+    assert r.s.a.text == ""
+    r.ch('z', CMD)
+    r.ch('z', CMD_SHIFT)
+    assert r.s.a.text == "ab"
+    r.ch('z', CMD_SHIFT)
+    assert r.s.a.text == "acb"
+    r.ch('z', CMD)
+    r.kind("!")
+    r.ch('z', CMD_SHIFT)
+    assert r.s.a.text == "a!b"
+}
+
+test "typing and deleting undo apart, and typing over a selection brings it back" {
+    let r = rig("")
+    r.kind("a")
+    r.kind("b")
+    r.key(.Backspace, NO)
+    r.key(.Backspace, NO)
+    r.ch('z', CMD)
+    assert r.s.a.text == "ab"
+    r.ch('a', CMD)
+    r.kind("x")
+    r.kind("y")
+    r.ch('z', CMD)
+    assert r.s.a.text == "ab"
+    assert r.now() == (0, 2)
+}
+
+test "undo keeps eighty steps" {
+    let r = rig("")
+    for _ in 0u64..100u64 { r.key(.Enter, SHIFT); r.key(.Left, NO) }
+    for _ in 0u64..100u64 { r.ch('z', CMD) }
+    assert r.s.a.text.len == 20
+}
+
+test "select all, copy, cut and paste" {
+    let r = rig("one two")
+    r.ch('a', CMD)
+    assert r.now() == (0, 7)
+    r.ch('c', CMD)
+    assert r.s.a.text == "one two"
+    r.at(3, 7)
+    r.ch('x', CMD)
+    assert r.s.a.text == "one"
+    r.at(0, 0)
+    r.ch('v', CMD)
+    assert r.s.a.text == " twoone"
+    assert r.now() == (4, 4)
+    r.ch('z', CMD)
+    assert r.s.a.text == "one"
+}
+
+test "copy with nothing selected keeps the clipboard" {
+    let r = rig("one")
+    r.at(0, 1)
+    r.ch('c', CMD)
+    r.at(2, 2)
+    r.ch('c', CMD)
+    r.ch('x', CMD)
+    assert r.s.a.text == "one"
+    r.ch('v', CMD)
+    assert r.s.a.text == "onoe"
+}
+
+test "pasted line breaks become one kind" {
+    let r = rig("")
+    r.w.clipboard = "a\r\nb\rc"
+    r.ch('v', CMD)
+    assert r.s.a.text == "a\nb\nc"
+}
+
+test "a click places the caret and shift-click extends" {
+    let r = rig(TEXT)
+    r.click(24.0, 8.0)
+    assert r.now() == (3, 3)
+    r.input(.Key { key: .Right, mods: NO })
+    r.click(24.0, 20.0)
+    assert r.now() == (13, 13)
+    r.click(200.0, 300.0)
+    r.press(76.0, 8.0)
+    r.input(.Up { x: 76.0, y: 8.0 })
+    assert r.now() == (10, 10)
+    assert r.s.a.up
+}
+
+test "dragging selects, and a selection keeps its end while the pointer is away" {
+    let r = rig(TEXT)
+    r.press(8.0, 8.0)
+    r.input(.Move { x: 24.0, y: 20.0 })
+    r.input(.Up { x: 24.0, y: 20.0 })
+    assert r.now() == (1, 13)
+    r.input(.Move { x: 40.0, y: 8.0 })
+    assert r.now() == (1, 13)
+}
+
+test "a double click takes a word and a third the paragraph" {
+    let r = rig(TEXT)
+    r.click(55.0, 8.0)
+    r.click(55.0, 8.0)
+    assert r.now() == (6, 9)
+    r.click(55.0, 8.0)
+    assert r.now() == (0, 16)
+}
+
+test "dragging after a double click goes word by word both ways" {
+    let r = rig("aa bb cc")
+    r.click(27.0, 8.0)
+    r.press(27.0, 8.0)
+    r.input(.Move { x: 50.0, y: 8.0 })
+    r.input(.Move { x: 52.0, y: 8.0 })
+    r.input(.Up { x: 52.0, y: 8.0 })
+    assert r.now() == (3, 8)
+    let q = rig("aa bb cc")
+    q.click(27.0, 8.0)
+    q.press(27.0, 8.0)
+    q.input(.Move { x: 5.0, y: 8.0 })
+    q.input(.Up { x: 5.0, y: 8.0 })
+    assert q.now() == (5, 0)
+}
+
+test "holding a drag past the edge keeps scrolling" {
+    let r = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    r.key(.Up, CMD)
+    r.press(2.0, 8.0)
+    r.input(.Move { x: 2.0, y: 80.0 })
+    let now: u64 = 1000000000u64
+    for _ in 0u64..60u64 { now += 17000000u64; r.input(.Tick { now_ns: now }) }
+    assert near(r.s.a.scroll, 64.0)
+    r.input(.Up { x: 2.0, y: 80.0 })
+    assert r.now() == (0, 15)
+}
+
+test "the wheel scrolls and an edit brings the caret back" {
+    let r = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    assert near(r.s.a.offset(shape(mut r), 64.0), 64.0)
+    r.input(.Wheel { x: 10.0, y: 10.0, dy: -40.0 })
+    assert near(r.s.a.scroll, 24.0)
+    r.input(.Wheel { x: 10.0, y: 10.0, dy: -400.0 })
+    assert near(r.s.a.scroll, 0.0)
+    r.kind("!")
+    assert near(r.s.a.offset(shape(mut r), 64.0), 64.0)
+}
+
+fn shape(mut r: Rig) -> ui.TextFlow { r.s.a.flow(look(), 80.0, mut r.w.slab.v) }
+
+test "marked text shows in place, then commits as one undo step" {
+    let r = rig("ab")
+    r.at(1, 1)
+    r.input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+    assert r.s.a.text == "ab"
+    assert r.s.a.shown() == "aにb"
+    assert r.w.slab.shown.ime_cursor.active == 1
+    assert r.w.slab.shown.ime_cursor.sel_start == 1
+    r.key(.Enter, NO)
+    assert r.s.sent == 0
+    r.input(.Preedit { text: "日本", cursor_start: 0, cursor_end: 6 })
+    assert r.s.a.shown() == "a日本b"
+    r.input(.Commit { text: "日本", composed: true })
+    assert r.s.a.text == "a日本b"
+    assert !r.s.a.composing()
+    assert r.now() == (7, 7)
+    r.ch('z', CMD)
+    assert r.s.a.text == "ab"
+}
+
+test "marked text can be cancelled, and replaces a selection" {
+    let r = rig("abc")
+    r.at(1, 2)
+    r.input(.Preedit { text: "x" })
+    assert r.s.a.shown() == "axc"
+    r.input(.Preedit { text: "" })
+    assert r.s.a.shown() == "ac"
+}
+
+test "a click keeps the marked text and tells the input method to let go" {
+    let r = rig("ab")
+    r.input(.Preedit { text: "´" })
+    let before = r.w.slab.shown.ime_cursor.pad
+    r.click(1.0, 8.0)
+    assert r.s.a.text == "ab´"
+    assert r.now() == (0, 0)
+    assert r.w.slab.shown.ime_cursor.pad == before + 1
+}
+
+test "the input method is told the caret's place and selection in UTF-16" {
+    let r = rig("a😀bcdefgh ij")
+    r.at(5, 6)
+    let c = r.w.slab.shown.ime_cursor
+    assert (c.sel_start, c.sel_end) == (3, 4)
+    r.at(14, 14)
+    assert near(r.w.slab.shown.ime_cursor.y, 16.0)
+    assert near(r.w.slab.shown.ime_cursor.x, 7.8)
+}
+
+test "clusters move and delete whole" {
+    let family = "👩‍👩‍👧"
+    let r = rig("a${family}é")
+    r.key(.Backspace, NO)
+    assert r.s.a.text == "a${family}"
+    r.key(.Left, NO)
+    assert r.now() == (1, 1)
+    r.key(.Delete, NO)
+    assert r.s.a.text == "a"
+}
+
+/// The beat of the caret that is drawn, if one is.
+fn Rig.caret(r: Rig) -> Option<u64> {
+    for p in r.w.slab.v.decl.paints { if p.mark.beat > 0u64 { return .Some(p.mark.beat) } }
+    .None
+}
+
+test "every key starts the caret's blink over, also one that moves nothing" {
+    let r = rig("a")
+    let first = r.caret()
+    assert first is .Some(_)
+    r.at(0, 0)
+    assert r.caret() == first
+    r.key(.Left, NO)
+    let second = r.caret()
+    assert second is .Some(_) && second != first
+    r.kind("b")
+    assert r.caret() != second
+}
+
+test "a selection and a lost focus leave no caret" {
+    let r = rig("ab")
+    r.at(0, 2)
+    assert r.caret() is .None
+    r.at(1, 1)
+    assert r.caret() is .Some(_)
+    r.input(.Focus { id: ui.Id.none() })
+    assert r.caret() is .None
+}
+
+test "long words, spaces and wide letters wrap where the system wraps them" {
+    let r = rig("abcdefghijklmno")
+    let f = shape(mut r)
+    assert f.lines.len() == 2
+    assert f.lines[0].end == 10
+    let r2 = rig("abcdefghij     k")
+    let f2 = shape(mut r2)
+    assert f2.lines.len() == 2
+    assert f2.lines[1].start == 15
+    let r3 = rig("日本語日本語日本語日。本")
+    let f3 = shape(mut r3)
+    assert f3.lines[0].end == 27
+    let r4 = rig("a\n")
+    assert shape(mut r4).lines.len() == 2
+}
+
+/// A host whose letters are 10 points wide, and which lays a line starting with Hebrew out backwards.
+layer TenPoints: ui.engine.MeasureTextHost {
+    fn measure(handle: u64, text: [u8], size_pt: f32, face: u32) -> f32 { text.len.to_f32() * 10.0 }
+    fn offsets(handle: u64, text: Vec<u8>, size_pt: f32, face: u32, at: Vec<u64>, mut out: Vec<f32>) -> u64 {
+        let back = text.len() > 0u64 && text[0] >= 0xD6u8 && text[0] <= 0xD7u8
+        let n = at.len()
+        for i in 0u64..n { out.push((if back { n - 1u64 - i } else { i }).to_f32() * 10.0) }
+        n
+    }
+}
+
+fn hosted(text: str, width: f32) -> ui.TextFlow {
+    let v = ui.Scene.open<ui.AreaMsg>(8, 100.0, 100.0)
+    v.slab.v.sync_measure_host(ui.engine.HostText { handle: 1u64 })
+    for _ in 0u64..3u64 {
+        let _ = v.slab.v.text_flow(text, ui.Font {}, 16.0, width)
+        provide { TenPoints } { let _ = v.slab.v.resolve_pending_measure() }
+    }
+    assert !v.slab.v.has_pending_measure()
+    v.slab.v.text_flow(text, ui.Font {}, 16.0, width)
+}
+
+test "the host's own positions replace the guess" {
+    let f = hosted("abc de", 45.0)
+    assert f.lines.len() == 2
+    assert near(f.x_on(0u64, 2u64), 20.0)
+    assert near(f.x_on(1u64, 5u64), 10.0)
+}
+
+test "right-to-left lines hang from the right, and wrap line by line" {
+    let f = hosted("אבג דה", 45.0)
+    assert f.lines.len() == 2
+    assert near(f.caret(ui.FlowSpot { at: 0u64 }).0, 45.0)
+    assert near(f.caret(ui.FlowSpot { at: 2u64 }).0, 35.0)
+    assert near(f.caret(ui.FlowSpot { at: 7u64 }).0, 45.0)
+    assert f.hit(44.0, 4.0).at == 0
+    assert f.hit(0.0, 20.0).at == 11
+}
+
+test "deleting, pasting, undoing or composing during a held double or triple click is safe" {
+    for clicks in [1u64, 2u64, 3u64] {
+        for what in 0u64..7u64 {
+            let r = rig("alpha beta")
+            r.kind("s")
+            for _ in 1u64..clicks { r.click(50.0, 24.0) }
+            r.press(50.0, 24.0)
+            r.w.clipboard = "x"
+            if what == 0u64 { r.key(.Backspace, NO) }
+            if what == 1u64 { r.ch('v', CMD) }
+            if what == 2u64 { r.ch('z', CMD) }
+            if what == 3u64 { r.input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 }) }
+            if what == 4u64 { r.key(.Left, CMD) }
+            if what == 5u64 { r.ch('x', CMD) }
+            if what == 6u64 { r.key(.Enter, SHIFT) }
+            // Cut with nothing selected leaves the press alone.
+            assert r.s.a.press is .None || (what == 5u64 && clicks == 1u64)
+            let kept = r.s.a.text.clone()
+            r.input(.Move { x: 5.0, y: 8.0 })
+            r.input(.Up { x: 5.0, y: 8.0 })
+            r.frame()
+            assert r.s.a.text == kept
+            assert r.s.a.hi() <= r.s.a.text.len
+        }
+    }
+}
+
+test "a key during a drag acts on what the drag has selected" {
+    let r = rig("abcdef")
+    r.press(8.0, 8.0)
+    r.input(.Move { x: 32.0, y: 8.0 })
+    r.key(.Backspace, NO)
+    assert r.s.a.text == "aef"
+    r.input(.Up { x: 32.0, y: 8.0 })
+    assert r.now() == (1, 1)
+    let q = rig("aa bb cc")
+    q.click(27.0, 8.0)
+    q.press(27.0, 8.0)
+    q.kind("x")
+    q.input(.Up { x: 27.0, y: 8.0 })
+    assert q.s.a.text == "aa x cc"
+}
+
+test "a stale offset lands on a whole letter inside the text" {
+    let r = rig("a👩‍👩‍👧")
+    let c = ui.Cmds.new<ui.AreaMsg>()
+    let _ = r.s.a.on(ui.AreaMsg { act: .Settle { anchor: 3u64, head: 900u64, up: false } }, mut c)
+    r.frame()
+    assert r.now() == (1, 19)
+}
+
+test "control keys follow the system's own table" {
+    moves(.Left, CTRL, 13, 10)
+    moves(.Right, CTRL, 11, 15)
+    erases(.Backspace, ui.Mods { ctrl: true, opt: true }, 9, "hello  world\ntwo words")
+    erases(.Char { ch: 'h' }, ui.Mods { ctrl: true, opt: true }, 9, "hello  world\ntwo words")
+    let r = rig("cafe\u{301}")
+    r.key(.Backspace, CTRL)
+    assert r.s.a.text == "cafe"
+    r.ch('u', CTRL)
+    assert r.s.a.text == "cafe"
+    r.key(.Tab, OPT)
+    r.ch(39u32, CTRL)
+    r.ch(34u32, CTRL)
+    assert r.s.a.text == "cafe\t'\""
+    let q = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    q.key(.Up, CTRL)
+    assert near(q.s.a.scroll, 16.0) && q.now() == (15, 15)
+    q.key(.Down, CTRL)
+    assert near(q.s.a.scroll, 64.0) && q.now() == (15, 15)
+}
+
+/// Every stop of Option-Right from the start and Option-Left from the end.
+fn words(text: str) -> (Vec<u64>, Vec<u64>) {
+    let right: Vec<u64> = []
+    let left: Vec<u64> = []
+    let p: u64 = 0u64
+    while p < text.len { p = ui.edit_step(text, 0u64, text.len, p, true, .Word); right.push(p) }
+    while p > 0u64 { p = ui.edit_step(text, 0u64, text.len, p, false, .Word); left.push(p) }
+    (move right, move left)
+}
+
+// Read from an NSTextView. Offsets are bytes, so a kana or kanji counts three.
+/// A text command from `lo..hi` leaves this text and selection. The numbers are NSTextView's.
+fn commands(does: ui.TextCommand, lo: u64, hi: u64, want: str, sel: (u64, u64)) {
+    let r = rig("foo bar\nsome Words here and more")
+    r.at(lo, hi)
+    r.key(.Command { does }, NO)
+    assert r.s.a.text == want
+    assert r.now() == sel
+}
+
+test "commands without a key of their own do what they do in the Mac's text view" {
+    let same = "foo bar\nsome Words here and more"
+    commands(.SelectWord, 0, 0, same, (0, 3))
+    commands(.SelectWord, 3, 3, same, (0, 3))
+    commands(.SelectWord, 4, 4, same, (3, 4))
+    commands(.SelectWord, 8, 8, same, (8, 12))
+    commands(.SelectWord, 32, 32, same, (28, 32))
+    commands(.SelectWord, 1, 5, same, (0, 7))
+    commands(.SelectLine, 1, 1, same, (0, 8))
+    commands(.SelectLine, 10, 10, same, (8, 19))
+    commands(.SelectLine, 5, 11, same, (0, 8))
+    commands(.SelectLine, 32, 32, same, (28, 32))
+    commands(.SelectParagraph, 1, 1, same, (0, 8))
+    commands(.SelectParagraph, 5, 11, same, (0, 32))
+    commands(.DeleteToParagraphStart, 20, 20, "foo bar\nere and more", (8, 8))
+    commands(.DeleteToParagraphStart, 13, 16, "foo bar\nsome ds here and more", (13, 13))
+    commands(.DeleteToParagraphStart, 8, 8, same, (8, 8))
+    commands(.Uppercase, 1, 1, "FOO bar\nsome Words here and more", (0, 3))
+    commands(.Uppercase, 8, 20, "foo bar\nSOME WORDS HERE and more", (8, 23))
+    commands(.Lowercase, 15, 15, "foo bar\nsome words here and more", (13, 18))
+    commands(.Capitalize, 1, 5, "Foo Bar\nsome Words here and more", (0, 7))
+    let r = rig("don't éCOLE straße")
+    r.ch('a', CMD)
+    r.key(.Command { does: .Capitalize }, NO)
+    assert r.s.a.text == "Don't École Straße"
+    r.ch('z', CMD)
+    assert r.s.a.text == "don't éCOLE straße"
+    // One that changes nothing is no step to undo.
+    r.key(.Command { does: .Lowercase }, NO)
+    r.key(.Command { does: .Lowercase }, NO)
+    r.ch('z', CMD)
+    assert r.s.a.text == "don't éCOLE straße"
+}
+
+test "option arrows stop where the Mac's text view stops" {
+    assert words("foo.bar baz") == ([7, 11], [8, 0])
+    assert words("3.14 x") == ([4, 6], [5, 0])
+    assert words("1,000 x") == ([5, 7], [6, 0])
+    assert words("don't, stop") == ([5, 11], [7, 0])
+    assert words("foo:bar baz") == ([3, 7, 11], [8, 4, 0])
+    assert words("www.x.com/y z") == ([9, 11, 13], [12, 10, 0])
+    assert words("a.1 b") == ([1, 3, 5], [4, 2, 0]) || words("a.1 b") == ([1, 3, 5], [4, 1, 0])
+    assert words("foo..bar x") == ([3, 8, 10], [9, 5, 0])
+    assert words("v1.2.3 x") == ([6, 8], [7, 0])
+    assert words("1.5kg x") == ([5, 7], [6, 0])
+    assert words("x += y") == ([1, 3, 4, 6], [5, 3, 2, 0])
+    assert words("$5 x") == ([1, 2, 4], [3, 1, 0])
+    assert words("@foo #bar") == ([4, 9], [6, 1, 0])
+    assert words("a & b * c") == ([1, 5, 9], [8, 4, 0])
+    assert words("--flag x") == ([6, 8], [7, 2, 0])
+    assert words("foo.") == ([3, 4], [0])
+    assert words("日本語のテキストを編集する") == ([9, 12, 24, 27, 33, 39], [33, 27, 24, 12, 9, 0])
+    assert words("a日本b") == ([1, 7, 8], [7, 1, 0])
+    assert words("a한b") == ([1, 4, 5], [4, 1, 0])
+    assert words("日한") == ([3, 6], [3, 0])
+    assert words("x → y") == ([1, 5, 7], [6, 2, 0])
+    assert words("x 👍🏽 y") == ([1, 10, 12], [11, 2, 0])
+    assert words("snake_case b") == ([10, 12], [11, 0])
+    assert words("foo-bar b") == ([3, 7, 9], [8, 4, 0])
+    assert words("https://a.b/c") == ([5, 11, 13], [12, 8, 0])
+    assert words("path/to/file.txt") == ([4, 7, 16], [8, 5, 0])
+}
+
+test "a double click takes one word, one sign or a run of spaces" {
+    assert ui.edit_run("foo.bar baz", 0u64, 11u64, 3u64) == (0, 7)
+    assert ui.edit_run("a   b", 0u64, 5u64, 2u64) == (1, 4)
+    assert ui.edit_run("x ... y", 0u64, 7u64, 3u64) == (3, 4)
+    assert ui.edit_run("x += y", 0u64, 6u64, 2u64) == (2, 3)
+    assert ui.edit_run("👍👍", 0u64, 8u64, 0u64) == (0, 4)
+    assert ui.edit_run("ab한국어", 0u64, 11u64, 3u64) == (2, 11)
+}
+
+fn tabbed(text: str, width: f32) -> ui.TextFlow { let r = rig(text); r.s.a.flow(look(), width, mut r.w.slab.v) }
+
+test "tabs stop every 28 points, and past the last stop they start a line" {
+    let f = tabbed("a\tb\tc", 668.0)
+    assert near(f.x_on(0u64, 2u64), 28.0) && near(f.x_on(0u64, 4u64), 56.0)
+    // 7.8 points a letter: fifty of them end at 390, past the last stop at 336.
+    let g = tabbed("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tand\tthen", 668.0)
+    assert g.lines.len() == 2
+    assert g.lines[0].end == 50 && g.lines[1].tabs
+    assert near(g.x_on(1u64, 51u64), 28.0) && near(g.x_on(1u64, 55u64), 56.0)
+    let many = tabbed("a\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\ta\tz", 668.0)
+    assert many.lines.len() == 2 && many.lines[0].end == 25
+    assert near(many.x_on(0u64, 24u64), 336.0) && near(many.x_on(1u64, 26u64), 28.0)
+    // A stop beyond the edge starts a line too, and a line too narrow for one still ends.
+    let thin = tabbed("aaaaaaaaaaaaaaaaaaaaaaaaa\t\tx", 200.0)
+    assert thin.lines.len() == 2 && near(thin.x_on(0u64, 26u64), 196.0) && near(thin.x_on(1u64, 27u64), 28.0)
+    assert tabbed("\t\t\t", 10.0).lines.len() == 3
+}
+
+test "tabs never lose their width" {
+    for lead in 0u64..60u64 {
+        let text = ""
+        for _ in 0u64..lead { text.push("w") }
+        text.push("\tand\tthen")
+        let f = tabbed(text, 400.0)
+        for l in f.lines { for i in l.first..l.first + l.count - 1u64 { assert f.xs[i + 1u64] > f.xs[i] } }
+    }
+}
+
+test "VoiceOver finds a named text area with its text" {
+    let r = rig("hi")
+    assert r.w.spoken(.TextArea, "Message\nAsk") == .Some("hi")
+    r.kind("!")
+    assert r.w.spoken(.TextArea, "Message\nAsk") == .Some("hi!")
+}
+
+fn Rig.host(mut r: Rig, kind: u32, mods: u32, a: i32, b: i32) {
+    let _ = ui.engine.dispatch_host_event_with(ui.engine.HostEvent { kind, mods, a, b, t_ns: 0u64 }, mut r.w, mut r.s, draw, on)
+    r.frame()
+}
+fn Rig.right(mut r: Rig, x: i32, y: i32) { r.host(ui.engine.EV_DOWN, 1u32 << ui.engine.BUTTON_SHIFT, x * 16, y * 16) }
+
+/// The commands of the menu that is waiting to open, and whether it opens at the pointer.
+fn menu_of(r: Rig) -> (Vec<ui.MenuNode>, bool) {
+    if r.w.menus.errands.len() != 1u64 { return ([], false) }
+    match r.w.menus.errands[0] {
+        .Popup { wire, pointer, .. } => (ui.decode_menu(wire.view_of()) catch { _ => [] }, pointer is .Some(_))
+        _ => ([], false)
+    }
+}
+
+test "a right click selects the word under it and opens Cut, Copy and Paste there" {
+    let r = rig("hello big")
+    r.right(60, 8)
+    assert r.now() == (6, 9)
+    let (items, there) = menu_of(r)
+    assert there && items == [ui.MenuNode.Standard { command: .Cut }, ui.MenuNode.Standard { command: .Copy }, ui.MenuNode.Standard { command: .Paste }]
+    // The command comes back as the key it stands for.
+    r.host(ui.engine.EV_MENU, ui.engine.ANSWER_POPUP, 0, r.w.menus.popup_token.to_i32())
+    r.ch('x', CMD)
+    assert r.s.a.text == "hello " && r.w.clipboard == "big"
+}
+
+test "a right click on the selection keeps it, and one from elsewhere takes the keyboard" {
+    let r = rig("hello big")
+    r.at(2, 8)
+    r.right(30, 8)
+    assert r.now() == (2, 8)
+    let q = rig("hello big")
+    q.input(.Focus { id: ui.Id.none() })
+    q.right(10, 8)
+    assert q.w.eph.focus == ui.Id.root().child("t") && q.s.a.focused
+    let (items, there) = menu_of(q)
+    assert items.len() == 3 && there
+}
+
+test "the menu keys open the menu on the selection" {
+    for (key, mods) in [(ui.KeyIn.F { n: 10u8 }, SHIFT), (ui.KeyIn.Enter, CTRL)] {
+        let r = rig("hello big")
+        r.at(1, 4)
+        r.key(key, mods)
+        assert r.now() == (1, 4) && r.s.a.text == "hello big"
+        let (items, there) = menu_of(r)
+        assert items.len() == 3 && !there
+    }
+}
+
+test "the system selects by UTF-16 units and types over it" {
+    let r = rig("a😀bc")
+    r.input(.Select { lo: 1u32, hi: 3u32 })
+    assert r.now() == (1, 5)
+    r.kind("é")
+    assert r.s.a.text == "aébc"
+    r.input(.Select { lo: 0u32, hi: 99u32 })
+    assert r.now() == (0, 5)
+}
+
+test "every letter in sight tells the system where it is" {
+    let r = rig(TEXT)
+    r.at(0, 0)
+    let spots = r.w.slab.v.decl.text_spots.view_of()
+    // "hello big " is ten letters and its end, "world" is the next line.
+    assert spots[0].at == 0u32 && near(spots[0].x, 0.0) && near(spots[0].y, 0.0)
+    assert spots[1].at == 1u32 && near(spots[1].x, 7.8)
+    assert spots[11].at == 10u32 && near(spots[11].x, 0.0) && near(spots[11].y, 16.0)
+    r.at(1, 1)
+    assert near(r.w.slab.v.decl.text_spots[0].x, -7.8)
+    let shown = r.w.slab.shown
+    assert shown.spots_to.to_u64() == r.w.slab.v.decl.text_spots.len()
+}
+
+test "the letters of marked text have places too, from the start of its clause and over wrapped lines" {
+    let r = rig("hello big")
+    r.at(9, 9)
+    r.input(.Preedit { text: "日本 word", cursor_start: 11, cursor_end: 11 })
+    let shown = r.w.slab.shown
+    let spots = r.w.slab.v.decl.text_spots.view_of()
+    assert shown.spots_to.to_u64() == spots.len && spots.len > 16
+    // Counted in letters, with the marked text among them.
+    assert spots[spots.len - 1].at == 16u32
+    // The caret of the input method is the zero of all places.
+    let at = r.w.slab.shown.ime_cursor
+    let first = spots[0]
+    let box = r.w.rect_of(ui.Id.root().child("t")) ?? ui.Rect.zero()
+    assert near(at.x + first.x, box.x) && near(at.y + first.y, box.y)
+    let lines: u64 = 1
+    for i in 1..spots.len { if spots[i].y > spots[i - 1].y { lines += 1 } }
+    assert lines == 2
+}
+
+test "a focused field at rest asks for no frames and no clock" {
+    let r = rig("a")
+    let t: u64 = 1000000000u64
+    r.input(.Tick { now_ns: t })
+    r.key(.Left, NO)
+    r.input(.Tick { now_ns: t + 20000000u64 })
+    let quiet = r.sh.presented
+    assert r.caret() is .Some(_)
+    for i in 1u64..200u64 { r.input(.Tick { now_ns: t + 20000000u64 * (i + 1u64) }) }
+    assert r.sh.presented == quiet
+    assert !r.w.wants_frame_now() && r.w.next_deadline_ns() is .None
+}
+
+test "the Edit menu hears whether there is something to undo and to redo" {
+    let r = rig("ab")
+    r.at(1, 1)
+    assert r.w.slab.shown.ime_cursor.active == ui.IME_ON
+    r.ch('x', NO)
+    assert r.w.slab.shown.ime_cursor.active == ui.IME_ON | ui.IME_CAN_UNDO
+    r.ch('z', CMD)
+    assert r.s.a.text == "ab"
+    assert r.w.slab.shown.ime_cursor.active == ui.IME_ON | ui.IME_CAN_REDO
+}
+
+/// Text dragged over the editor, whose top left corner is that of the window.
+fn Rig.drag(mut r: Rig, phase: u32, text: str, x: i32, y: i32) -> bool {
+    r.w.carry([ui.Parcel { kind: .Words, source: text.clone(), bytes: text.len }])
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: phase, a: x * 16, b: y * 16, t_ns: 0u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut r.w, mut r.s, draw, on)
+    r.frame()
+    !r.w.drops.over.is_none()
+}
+
+test "dropped text goes where the pointer is, selected, and undoes as one step" {
+    let r = rig(TEXT)
+    r.at(3, 3)
+    assert r.drag(ui.engine.DROP_OVER, "new\r\nline ", 48, 8)
+    let carets = r.w.slab.v.decl.paints.len()
+    assert r.w.slab.v.decl.paints[carets - 1].mark.at.x == 45.8f32
+    let _ = r.drag(ui.engine.DROP_LAND, "new\r\nline ", 48, 8)
+    assert r.s.a.text == "hello new\nline big world\ntwo words"
+    assert r.now() == (6, 15)
+    r.ch('z', CMD)
+    assert r.s.a.text == TEXT && r.now() == (3, 3)
+    assert r.s.a.drop is .None
+}
+
+test "a drop gives the editor the keyboard, and one that leaves changes nothing" {
+    let r = rig("ab")
+    r.input(.Focus { id: ui.Id.none() })
+    assert !r.s.a.focused
+    assert r.drag(ui.engine.DROP_OVER, "x", 20, 8)
+    assert r.s.a.drop is .Some(_)
+    let _ = r.drag(ui.engine.DROP_LEAVE, "x", 0, 0)
+    assert r.s.a.drop is .None && r.s.a.text == "ab" && !r.s.a.focused
+    let _ = r.drag(ui.engine.DROP_OVER, "x", 20, 8)
+    let _ = r.drag(ui.engine.DROP_LAND, "x", 20, 8)
+    assert r.s.a.text == "abx" && r.s.a.focused
+}
+
+test "text held near the bottom scrolls the editor" {
+    let r = rig("a\nb\nc\nd\ne\nf\ng\nh")
+    r.at(0, 0)
+    assert r.drag(ui.engine.DROP_OVER, "x", 20, 60)
+    for i in 1..80 { r.input(.Tick { now_ns: i * 20_000_000u64 }) }
+    assert near(r.s.a.scroll, 64.0)
+    let _ = r.drag(ui.engine.DROP_LAND, "x", 20, 60)
+    assert r.s.a.text == "a\nb\nc\nd\ne\nf\ng\nhx"
+}
+
+test "files over the editor are for whoever is behind it" {
+    let r = rig("ab")
+    r.w.carry([ui.Parcel { kind: .Image, source: "file:/a.png" }])
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_DROP, mods: ui.engine.DROP_OVER, a: 320, b: 128, t_ns: 0u64 }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut r.w, mut r.s, draw, on)
+    assert r.w.drops.over.is_none() && r.s.a.drop is .None
+}
+
+fn the_node() -> ui.Id { ui.Id.root().child("t") }
+
+/// Whether the window was asked to drag text out, since the last time.
+fn Rig.lifted(mut r: Rig) -> bool {
+    let errands = std.mem.replace(mut r.w.menus.errands, [])
+    if errands.is_empty() { return false }
+    errands[0] is .DragOut { at, .. } && at == the_node()
+}
+
+/// Drops the selection of the editor back on it.
+fn Rig.put_down(mut r: Rig, text: str, x: i32, y: i32, keys: u32) {
+    r.w.drops.lent = the_node()
+    assert r.drag(ui.engine.DROP_OVER | ui.engine.DROP_OWN | keys, text, x, y)
+    let _ = r.drag(ui.engine.DROP_LAND | ui.engine.DROP_OWN | keys, text, x, y)
+}
+
+test "a press on the selection keeps it until the button is up, and then places the caret" {
+    let r = rig(TEXT)
+    r.at(0, 5)
+    r.press(17.0, 8.0)
+    assert r.now() == (0, 5) && r.s.a.press is .Some(p) && p.grip is .Lift
+    r.input(.Move { x: 19.0, y: 8.0 })
+    assert r.now() == (0, 5) && !r.lifted()
+    r.input(.Up { x: 17.0, y: 8.0 })
+    assert r.now() == (2, 2)
+    // The clock of that press comes too late to lift anything.
+    r.input(.Tick { now_ns: 400_000_000 })
+    assert !r.lifted()
+}
+
+test "the selection is dragged by moving, or by holding still" {
+    let r = rig(TEXT)
+    r.at(0, 5)
+    r.press(17.0, 8.0)
+    r.input(.Move { x: 23.0, y: 8.0 })
+    assert r.lifted() && r.now() == (0, 5) && r.s.a.press is .None
+    let q = rig(TEXT)
+    q.at(0, 5)
+    q.press(17.0, 8.0)
+    q.input(.Tick { now_ns: 200_000_000 })
+    assert !q.lifted()
+    q.input(.Tick { now_ns: 400_000_000 })
+    assert q.lifted() && q.now() == (0, 5)
+}
+
+test "a press beside the selection, with Shift, or a second one selects as before" {
+    let r = rig(TEXT)
+    r.at(0, 5)
+    r.press(60.0, 8.0)
+    r.input(.Move { x: 80.0, y: 8.0 })
+    assert !r.lifted() && r.now().0 == 8
+    let q = rig(TEXT)
+    q.at(0, 5)
+    q.click(17.0, 8.0)
+    q.click(17.0, 8.0)
+    assert q.now() == (0, 5) && !q.lifted()
+}
+
+test "dragged text moves within its editor in one step" {
+    let r = rig(TEXT)
+    r.at(0, 6)
+    r.put_down("hello ", 78, 8, 0)
+    assert r.s.a.text == "big hello world\ntwo words" && r.now() == (4, 10)
+    r.ch('z', CMD)
+    assert r.s.a.text == TEXT && r.now() == (0, 6)
+    r.at(16, 20)
+    r.put_down("two ", 0, 8, 0)
+    assert r.s.a.text == "two hello big world\nwords" && r.now() == (0, 4)
+}
+
+test "with Option the text is copied" {
+    let r = rig(TEXT)
+    r.at(0, 6)
+    r.put_down("hello ", 78, 8, ui.engine.DROP_COPY)
+    assert r.s.a.text == "hello big hello world\ntwo words" && r.now() == (10, 16)
+}
+
+test "text that is let go on itself stays, and a slow click places the caret" {
+    let r = rig(TEXT)
+    r.at(0, 5)
+    r.press(10.0, 8.0)
+    r.input(.Move { x: 30.0, y: 8.0 })
+    r.put_down("hello", 30, 8, 0)
+    assert r.s.a.text == TEXT && r.now() == (0, 5) && r.s.a.past.is_empty()
+    r.press(16.0, 8.0)
+    r.input(.Tick { now_ns: 900_000_000 })
+    r.put_down("hello", 16, 8, 0)
+    assert r.s.a.text == TEXT && r.now() == (2, 2)
+}
+
+/// An editor with something to undo that can't be changed any more.
+fn locked() -> Rig {
+    let r = rig("hello big")
+    r.at(9, 9)
+    r.kind(" world")
+    r.s.read_only = true
+    r.w.invalidate()
+    r.frame()
+    move r
+}
+
+test "a read-only editor refuses every edit and keeps its selection and history" {
+    let r = locked()
+    r.at(0, 5)
+    r.w.clipboard = "pasted"
+    r.kind("x")
+    let keys: [(ui.KeyIn, ui.Mods); 9] = [
+        (.Backspace, NO), (.Delete, OPT), (.Space, NO), (.Tab, NO), (.Enter, SHIFT)
+        (.Char { ch: 'z' }, CMD), (.Char { ch: 'v' }, CMD), (.Char { ch: 'k' }, CTRL), (.Char { ch: 'y' }, CTRL)
+    ]
+    for (key, mods) in keys { r.key(key, mods) }
+    r.key(.Command { does: .Uppercase }, NO)
+    assert !r.drag(ui.engine.DROP_OVER, "x", 20, 8)
+    let _ = r.drag(ui.engine.DROP_LAND, "x", 20, 8)
+    assert r.s.a.text == "hello big world" && r.now() == (0, 5)
+    assert r.w.slab.shown.ime_cursor.active == ui.IME_ON | ui.IME_READ_ONLY
+    r.s.read_only = false
+    r.w.invalidate()
+    r.frame()
+    r.ch('z', CMD)
+    assert r.s.a.text == "hello big"
+}
+
+test "a read-only editor still selects, copies, drags out and hears Return" {
+    let r = locked()
+    r.w.clipboard = "before"
+    r.ch('a', CMD)
+    assert r.now() == (0, 15)
+    r.ch('x', CMD)
+    assert r.w.clipboard == "before"
+    r.ch('c', CMD)
+    assert r.w.clipboard == "hello big world"
+    r.click(17.0, 8.0)
+    r.key(.Right, SHIFT)
+    assert r.now() == (2, 3)
+    r.at(0, 5)
+    // Too late for a double-click.
+    r.w.now_ns += 1_000_000_000
+    r.press(17.0, 8.0)
+    r.input(.Move { x: 23.0, y: 8.0 })
+    assert r.lifted()
+    r.key(.Enter, NO)
+    assert r.s.sent == 1
+}
+
+test "the context menu of a read-only editor only copies" {
+    let r = locked()
+    r.right(17, 8)
+    let (nodes, _) = menu_of(r)
+    assert nodes == [ui.MenuNode.Standard { command: .Copy }] && r.now() == (0, 5)
+}
+
+test "text of an input method stays as it was when its editor stops taking edits" {
+    let r = rig("ab")
+    r.input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+    assert r.s.a.composing()
+    let epoch = r.s.a.epoch
+    r.s.read_only = true
+    r.w.invalidate()
+    r.frame()
+    r.input(.Preedit { text: "にほ", cursor_start: 6, cursor_end: 6 })
+    assert r.s.a.text == "abに" && !r.s.a.composing() && r.s.a.epoch == epoch + 1
+    r.input(.Preedit { text: "", cursor_start: 0, cursor_end: 0 })
+    assert r.s.a.epoch == epoch + 1
+}
+
+test "Command-Return submits where Return alone breaks the line" {
+    let r = rig("one")
+    r.at(3, 3)
+    r.key(.Enter, CMD)
+    assert r.s.sent == 0
+    r.s.command = true
+    r.w.invalidate()
+    r.frame()
+    r.key(.Enter, NO)
+    r.key(.Enter, SHIFT)
+    assert r.s.sent == 0 && r.s.a.text == "one\n\n"
+    r.key(.Enter, CMD)
+    assert r.s.sent == 1 && r.s.a.text == "one\n\n"
+    // This one is left for the app.
+    r.key(.Enter, ui.Mods { cmd: true, shift: true })
+    assert r.s.sent == 1 && r.s.a.text == "one\n\n"
+}

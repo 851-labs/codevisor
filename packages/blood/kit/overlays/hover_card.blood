@@ -1,0 +1,127 @@
+/// A panel with more about what the pointer rests on: what a symbol is, a person, a commit. The pointer can move
+/// onto the panel, to press or scroll what is in it. Unlike a tooltip it isn't only text, so nothing may be only there:
+/// give what it shows another way for the keyboard, such as a command that calls `HoverCardState.open`.
+///
+/// ```blood
+/// // after a control, name what brings the panel
+/// kit.hover_card_for(mut v, "commit", s.card, 7) { m => .Card(m) }
+/// // at the end of the window's root
+/// kit.hover_card(mut v, "card", s.card, size, look, p, { (m: kit.HoverCardMsg) -> Msg => .Card(m) }) {
+///     mut v, w, h => …
+/// }
+/// // and in `on`
+/// .Card(m) => s.card.on(m, mut cmds) { m => .Card(m) }
+/// ```
+namespace kit
+
+@derive(Copy, Eq)
+pub enum HoverCardMsg {
+    Enter { id: ui.Id, about: u64 }
+    /// The pointer is on neither the control nor the panel.
+    Leave
+    /// And came back in time.
+    Return
+    DelayElapsed(u64)
+    Dismiss
+}
+
+/// `Dismissed` is one that was closed while the pointer is still on its control. It stays away until the pointer comes
+/// back.
+@derive(Copy, Eq) priv enum HoverCardStage { Hidden, Waiting, Shown, Leaving, Pinned, Dismissed }
+
+/// What the pointer rests on and whether its panel shows.
+@derive(Copy, Eq)
+pub struct HoverCardState {
+    priv hovered_id: ui.Id = ui.Id.none()
+    priv item_id: u64 = 0
+    priv stage: HoverCardStage = .Hidden
+    priv generation: u64 = 0
+}
+/// One is enough for all controls of a window that open the same kind of panel.
+pub fn HoverCardState.new() -> HoverCardState { HoverCardState {} }
+/// What the panel is about: the number that `hover_card_for` or `open` got.
+pub fn HoverCardState.item_id(s: HoverCardState) -> u64 { s.item_id }
+priv fn HoverCardState.is_open(s: HoverCardState) -> bool { s.stage is .Shown | .Leaving | .Pinned }
+
+/// Opens it beside this control without the pointer, for a command. Escape or a press elsewhere closes it.
+fn HoverCardState.open(mut s: HoverCardState, id: ui.Id, about: u64) {
+    s = HoverCardState { hovered_id: id, item_id: about, stage: .Pinned, generation: s.generation + 1 }
+}
+
+priv const HOVER_DELAY_MS: i64 = 500
+/// The time to get from the control to the panel.
+priv const HOVER_GRACE_MS: i64 = 250
+
+/// Waits before it opens, and before it closes, so that the pointer can get to the panel.
+pub fn HoverCardState.on<Msg>(mut s: HoverCardState, m: HoverCardMsg, mut c: ui.Cmds<Msg>, send: HoverCardMsg -> Msg) {
+    match m {
+        .Enter { id, about } => {
+            if s.hovered_id == id && !(s.stage is .Hidden) || s.stage is .Pinned { return }
+            // From one to the next there is no wait.
+            let next: HoverCardStage = if s.is_open() { .Shown } else { .Waiting }
+            s = HoverCardState { hovered_id: id, item_id: about, stage: next, generation: s.generation + 1 }
+            if next is .Waiting { c.after(std.time.millis(HOVER_DELAY_MS), send(.DelayElapsed(s.generation))) }
+        }
+        .Leave => {
+            if s.stage is .Waiting | .Dismissed { s = HoverCardState { generation: s.generation + 1 } }
+            if s.stage is .Shown {
+                s = HoverCardState { stage: .Leaving, generation: s.generation + 1, ..s }
+                c.after(std.time.millis(HOVER_GRACE_MS), send(.DelayElapsed(s.generation)))
+            }
+        }
+        .Return => {
+            if s.stage is .Leaving { s = HoverCardState { stage: .Shown, generation: s.generation + 1, ..s } }
+        }
+        .DelayElapsed(turn) => {
+            if turn != s.generation { return }
+            if s.stage is .Waiting { s.stage = .Shown }
+            if s.stage is .Leaving { s = HoverCardState { generation: s.generation + 1 } }
+        }
+        .Dismiss => { s = HoverCardState { stage: .Dismissed, generation: s.generation + 1, ..s } }
+    }
+}
+
+/// The control just declared as `key` has a panel. `item_id` says which: the place of its data in a list, for one.
+pub fn hover_card_for<Msg>(mut v: ui.View<Msg>, key: str, s: HoverCardState, item_id: u64, send: HoverCardMsg -> Msg) {
+    let id = v.scope_id().child(key)
+    // As with tooltips, a window behind others shows none.
+    let free = s.hovered_id != id && !(s.stage is .Pinned) && v.look().key
+    if free && v.hover_within(id) { v.tell(send(.Enter { id, about: item_id })) }
+}
+
+/// Draws the panel, as `popover` does: a height of 0 is as tall as what `body` draws.
+@inline
+pub fn hover_card<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: HoverCardState, size: ui.Size, o: PopoverStyle, p: Palette
+    send: HoverCardMsg -> Msg,
+    body: (mut ui.View<Msg>, f32, f32) -> ()
+) {
+    let on = popover_id(v, key)
+    let pop = hover_card_popover(mut v, s)
+    let a = place_popover(mut v, key, pop, size, o)
+    let g = open_popover(mut v, key, pop, a, o, p)
+    if a.rect is .Some(r) {
+        let fits = open_measured(mut v, size, r)
+        body(mut v, r.w, r.h)
+        close_measured(mut v, move fits, p)
+    }
+    let says: Vec<Msg> = []
+    for m in [HoverCardMsg.Dismiss, .Leave, .Return] { says.push(send(m)) }
+    watch_hover_card(mut v, on, s, says)
+    // It goes with its control and when the window is left.
+    let gone = pop.is_open() && (a.rect is .None || !p.is_key)
+    close_popover(mut v, pop, a, move g, if gone { [says[0].clone(), says[0].clone()] } else { [says[0].clone()] })
+}
+
+/// `popover` keeps the keyboard's last owner. This panel never takes it.
+priv fn hover_card_popover<Msg>(mut v: ui.View<Msg>, s: HoverCardState) -> PopoverState {
+    if s.is_open() { .Shown { anchor: s.hovered_id, back: v.focused_id() } } else { .Closed }
+}
+
+/// `says` are the messages for `.Dismiss`, `.Leave` and `.Return`.
+priv fn watch_hover_card<Msg: std.Clone>(mut v: ui.View<Msg>, on: ui.Id, s: HoverCardState, says: [Msg]) {
+    if s.stage is .Hidden | .Pinned { return }
+    let over = v.hover_within(s.hovered_id) || !(s.stage is .Dismissed) && v.hover_within(on)
+    if !over && !(s.stage is .Leaving) { v.tell(says[1].clone()) }
+    if over && s.stage is .Leaving { v.tell(says[2].clone()) }
+}

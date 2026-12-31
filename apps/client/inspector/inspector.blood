@@ -1,0 +1,57 @@
+/// The pane on the right: a few sections, one at a time.
+namespace client.inspector
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Section { Info, Media, Links, Files }
+priv fn Section.title(s: Section) -> str {
+    match s { .Info => "Info", .Media => "Media", .Links => "Links", .Files => "Files" }
+}
+@derive(Copy, Eq) pub enum Msg { Show(Section) }
+@derive(Copy, Eq) pub struct State { priv section: Section = .Info }
+pub fn State.new() -> State { State {} }
+pub fn State.on(mut s: State, m: Msg) {
+    let .Show(section) = m
+    s.section = section
+}
+
+/// The workspace in the window and the machine it is on, which can be gone from the list.
+@derive(Copy) pub struct Subject {
+    pub workspace: view client.workspaces.Workspace, pub machine: Option<view client.workspaces.Machine>
+}
+/// The pane, `w` wide.
+pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.View<Msg>) {
+    let p = page.on_pane()
+    let room = std.num.max(w - kit.SPACE_L * 2.0, 1.0)
+    let pad = ui.Insets { left: kit.SPACE_L, right: kit.SPACE_L, top: kit.TOOLBAR_HEIGHT + kit.SPACE_XS }
+    v.col("all", ui.Box { h: .Fill, gap: kit.SPACE_L, pad }) { mut v =>
+        let titles = kit.title_segments([one.title() for one in Section.values()])
+        let selected = Section.values().find_index({ one => one == s.section }) ?? 0
+        let look = kit.Segmented { w: room }
+        kit.segmented_control(mut v, "sections", "Inspector sections", titles, [selected], look, p) { i =>
+            .Show(Section.values()[i])
+        }
+        match s.section {
+            .Info => draw_info(of, room, p, mut v)
+            .Media => draw_nothing("No Media", p, mut v)
+            .Links => draw_nothing("No Links", p, mut v)
+            .Files => draw_nothing("No Files", p, mut v)
+        }
+    }
+}
+priv fn draw_nothing(title: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.empty_state(mut v, "nothing", kit.EmptyState { title: title.clone() }, p, .None, .None)
+}
+priv fn draw_info(of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let facts: Vec<kit.Description> = []
+    if !of.workspace.project.is_empty() {
+        facts.push(kit.Description { term: "Project", value: of.workspace.project.clone() })
+    }
+    if of.machine is .Some(m) {
+        facts.push(kit.Description { term: "Machine", value: m.name.clone() })
+        facts.push(kit.Description { term: "Connection", value: reach_text(m.reach) })
+    }
+    facts.push(kit.Description { term: "Tabs", value: "${of.workspace.tabs.len()}" })
+    kit.description_list(mut v, "facts", "Details", facts, w, kit.DescriptionList { has_dividers: true }, p)
+}
+priv fn reach_text(r: client.workspaces.Reach) -> str {
+    match r { .Online => "Connected", .Connecting => "Connecting…", .Offline { reason } => reason.clone() }
+}

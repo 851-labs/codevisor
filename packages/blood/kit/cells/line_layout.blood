@@ -1,0 +1,111 @@
+/// A line that was gone through once, so that any part of it is laid out without what is before it. A minified file
+/// is a single line of a megabyte, of which a window shows a few hundred letters.
+namespace kit.cells
+
+/// In a line longer than this only the part in sight is laid out.
+pub const LONG_LINE_BYTES: u64 = text.LONG_LINE_BYTES
+/// How many bytes apart the places are where the column of a long line is known.
+priv const MARK_INTERVAL_BYTES: u64 = 1024
+/// A row of a long line is laid out from a column that is a multiple of this, so that scrolling a little lays out
+/// the same letters.
+priv const LAYOUT_CHUNK_COLUMNS: u64 = 256
+
+pub struct LineLayout {
+    pub rows: LineWrap
+    /// The bytes of the line.
+    pub len: u64
+    /// The columns of a long line.
+    pub columns: u64 = 0
+    priv tab_width: u64
+    /// None in a line that isn't long.
+    pub stops: Vec<ColumnMark> = []
+}
+/// Goes through a line that wraps at `cols`, if it does.
+pub fn LineLayout.of(line: [u8], cols: Option<u64>, tab: u64) -> LineLayout {
+    let m = LineLayout { rows: wrap(line, cols, tab), len: line.len(), tab_width: tab }
+    if line.len() <= LONG_LINE_BYTES { return move m }
+    let c = CharCell { at: 0, end: 0, col: 0, wide: 0 }
+    let next = MARK_INTERVAL_BYTES
+    while c.end < line.len() {
+        c = cell(line, c.end, c.col + c.wide, tab)
+        if c.end >= next {
+            m.stops.push(ColumnMark { byte: c.end, column: c.col + c.wide })
+            next = c.end + MARK_INTERVAL_BYTES
+        }
+    }
+    m.columns = c.col + c.wide
+    move m
+}
+/// The last place at or before byte `at` whose column is known.
+pub fn LineLayout.mark_before(m: LineLayout, at: u64) -> ColumnMark {
+    let n = std.slice.partition_point(m.stops, { s => s.byte <= at })
+    if n > 0 { m.stops[n - 1] } else { ColumnMark { byte: 0, column: 0 } }
+}
+/// The column of byte `at` of the line, whose bytes from `from` on, a place from `mark_before`, are `words`.
+pub fn LineLayout.column(m: LineLayout, words: [u8], from: ColumnMark, at: u64) -> u64 {
+    column_from(words, 0, from.column, at - from.byte, m.tab_width)
+}
+
+/// What it takes to lay out a part of a row: the bytes `from.at..to` of the line.
+@derive(Copy) pub struct RowSlice {
+    pub from: ColumnMark
+    pub to: u64
+    /// The row starts and ends here.
+    priv row: ColumnMark
+    priv end: u64
+    priv indent: u64
+    priv target_column: u64 = 0
+}
+/// The part that shows of row `i`.
+pub fn LineLayout.visible_part(m: LineLayout, i: u64, seen: Viewport) -> RowSlice {
+    let (lo, count) = seen.columns()
+    m.part_in_columns(i, lo, lo + count)
+}
+/// The part around column `col` of row `i`.
+fn LineLayout.part_around_column(m: LineLayout, i: u64, col: u64) -> RowSlice {
+    RowSlice { target_column: col, ..m.part_in_columns(i, col, col) }
+}
+/// The byte nearest that column. `words` are the bytes of the part.
+pub fn LineLayout.byte_near(m: LineLayout, words: [u8], p: RowSlice) -> u64 {
+    p.from.byte + stop_near(
+        words, ColumnMark { byte: 0, column: p.from.column }, words.len(), p.row.column + p.target_column, m.tab_width
+    ).byte
+}
+/// The part of row `i` with its columns `lo..hi`.
+priv fn LineLayout.part_in_columns(m: LineLayout, i: u64, lo: u64, hi: u64) -> RowSlice {
+    let row = m.rows.starts[i]
+    let end = m.rows.end(i, m.len)
+    let part = RowSlice { from: row, to: end, row, end, indent: m.rows.indent(i) }
+    if end - row.byte <= LONG_LINE_BYTES { return part }
+    let first = std.slice.partition_point(m.stops, { s => s.byte < end && s.column <= row.column + lo })
+    if first > 0 && m.stops[first - 1].byte > row.byte { part.from = m.stops[first - 1] }
+    // The letter at the edge may be a wide one, and the one before it too.
+    let last = std.slice.partition_point(m.stops, { s => s.column <= row.column + hi + 4 * m.tab_width + 8 })
+    if last < m.stops.len() { part.to = std.num.min(end, m.stops[last].byte) }
+    part
+}
+/// From which column on the letters of a long row are laid out, and how many of them.
+priv fn Viewport.columns(w: Viewport) -> (u64, u64) {
+    ((
+        w.scroll_x / w.char_width
+    ).to_u64() / LAYOUT_CHUNK_COLUMNS * LAYOUT_CHUNK_COLUMNS, (w.w / w.char_width).to_u64() + 2 * LAYOUT_CHUNK_COLUMNS)
+}
+
+/// The bytes `lo..hi` of a line as they are drawn, `x` from the left of what scrolls.
+struct VisibleSlice { lo: u64, hi: u64, x: f32, drawn: DisplayText }
+/// Cuts what shows out of `words`, the bytes of `p`.
+fn VisibleSlice.of(words: str, p: RowSlice, seen: Viewport) -> VisibleSlice {
+    let bytes: [u8] = words
+    let base = p.from.byte
+    let a = ColumnMark { byte: 0, column: p.from.column }
+    let hi = bytes.len()
+    if p.end - p.row.byte > LONG_LINE_BYTES {
+        let (from, room) = seen.columns()
+        a = stop_near(bytes, a, hi, p.row.column + from, seen.tab_width)
+        hi = stop_near(bytes, a, hi, a.column + room, seen.tab_width).byte
+    }
+    let x = (p.indent + a.column - p.row.column).to_f32() * seen.char_width
+    VisibleSlice {
+        lo: base + a.byte, hi: base + hi, x, drawn: display_text(words, a.byte, hi, a.column, seen.tab_width)
+    }
+}

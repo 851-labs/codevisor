@@ -1,0 +1,117 @@
+/// A slider over 0 to 1. `range_slider` beside it has two thumbs and goes by the same rules.
+namespace kit
+
+@derive(Copy) pub struct Slider {
+    pub w: f32 = 180.0
+    /// How far an arrow key or VoiceOver moves it.
+    pub step: f32 = 0.05
+    pub state: ControlState = ControlState {}
+}
+
+/// How wide the thumb is.
+@budget(max_heap_allocs: 0)
+fn Metrics.slider_thumb_width(m: Metrics) -> f32 { m.slider_height + 4.0 }
+@budget(max_heap_allocs: 0)
+priv fn Metrics.slider_track_height(m: Metrics) -> f32 { std.f32.round(m.slider_height * 0.375) }
+/// Page Up and Page Down move a thumb this many steps.
+priv const PAGE_STEPS: f32 = 4.0
+
+/// The filled part when it is off, and in a window behind others.
+priv const SLIDER_TRACK_DISABLED: InkStrength = InkStrength {
+    normal: 0.145, high_contrast_light: 0.145, high_contrast_dark: 0.145
+}
+priv const SLIDER_TRACK_INACTIVE: InkStrength = InkStrength {
+    normal: 0.227, high_contrast_light: 0.227, high_contrast_dark: 0.227
+}
+
+/// The ends of the track aren't quite half circles.
+priv const SLIDER_TRACK_ROUNDNESS: f32 = 0.87
+/// The fill is a little stronger than the accent already.
+priv const SLIDER_FILL_SHADE: f32 = 0.24
+
+/// Where the thumb's middle is for `value`.
+@budget(max_heap_allocs: 0)
+fn thumb_center_x(value: f32, w: f32, thumb_w: f32) -> f32 { ui.clamp01(value) * (w - thumb_w) + thumb_w / 2.0 }
+
+/// Whether the pointer says where the thumb goes. Letting go leaves it there.
+fn is_moving(k: ui.DragKind) -> bool { match k { .Start | .Move => true, .End | .Cancel => false } }
+
+/// The value a drag has reached on a slider whose track starts at `left` in the window. One that began on the
+/// thumb keeps hold of it where it was grabbed.
+@budget(max_heap_allocs: 0)
+fn slider_drag(ev: ui.DragEvent, left: f32, w: f32, thumb_w: f32) -> f32 {
+    let off = ev.start_x - left - thumb_center_x(ev.from, w, thumb_w)
+    slider_value(ev.x - left - if off.abs() <= thumb_w / 2.0 { off } else { 0.0 }, w, thumb_w)
+}
+
+/// The value for a pointer at `x` along a slider `w` wide: the thumb's middle goes there.
+@budget(max_heap_allocs: 0)
+priv fn slider_value(x: f32, w: f32, thumb_w: f32) -> f32 {
+    let room = w - thumb_w
+    if room > 0.0 { ui.clamp01((x - thumb_w / 2.0) / room) } else { 0.0 }
+}
+
+/// `send` gets the new value. Pressing the track moves the thumb there and holds it.
+pub fn slider<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: f32, s: Slider, p: Palette, send: f32 -> Msg) {
+    let thumb_w = p.metrics.slider_thumb_width()
+    let w = std.num.max(s.w, thumb_w * 2.0)
+    let u = s.state
+    let now = ui.clamp01(value)
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(p.metrics.slider_height) }) { mut v =>
+        let t = slider_thumb_motion(mut v, "pos", now, w - thumb_w, id, f, p)
+        slider_track(
+            mut v, w, 0.0, if now > 0.0 || t.x > 0.01 { t.x + thumb_w / 2.0 } else { 0.0 }, t.press_progress, f, u, p
+        )
+        // Only the arrows and a drag change it. A press by key or by VoiceOver must not.
+        hit_area(mut v, label, u, send(now))
+        describe_slider(mut v, now)
+        if u.is_enabled {
+            for (k, to) in slider_keys(now, s.step) { v.on_key(k, ui.Mods {}, send(to)) }
+            v.drag_from(now)
+            v.on_drag({ (ev: ui.DragEvent) -> Option<Msg> =>
+                if !is_moving(ev.kind) { return .None }
+                let to = slider_drag(ev, ev.rect.x, w, thumb_w)
+                if to == now { .None } else { .Some(send(to)) }
+            })
+        }
+        slider_thumb(mut v, w, t, id, f, u, p)
+    }
+}
+
+/// The track, `w` wide, filled between the two places. The fill is stronger while a thumb is `held`.
+fn slider_track<Msg>(
+    mut v: ui.View<Msg>, w: f32, from: f32, to: f32, held: f32, f: Interaction, u: ControlState, p: Palette
+) {
+    let track_h = p.metrics.slider_track_height()
+    let y = (p.metrics.slider_height - track_h) / 2.0
+    let radius = p.capsule_radius(track_h) * SLIDER_TRACK_ROUNDNESS
+    let track = p.shade(if u.is_enabled { TRACK_FILL } else { TRACK_FILL_DISABLED })
+    decoration(mut v, "track", ui.Rect.new(0.0, y, w, track_h), ui.Style { radius, bg: .Some(track) }) { mut _v => }
+    let fill = if !u.is_enabled {
+        p.shade(SLIDER_TRACK_DISABLED)
+    } else if !f.is_window_active { p.shade(SLIDER_TRACK_INACTIVE) } else {
+        p.pressed_fill(p.pressed_fill(p.accent, SLIDER_FILL_SHADE), held * (0.6 + 0.4 * held))
+    }
+    if to <= from { return }
+    decoration(
+        mut v, "fill", ui.Rect.new(from, y, to - from, track_h), ui.Style { radius, bg: .Some(fill) }
+    ) { mut _v => }
+}
+
+/// What VoiceOver hears of the `touch` just drawn.
+fn describe_slider<Msg>(mut v: ui.View<Msg>, now: f32) {
+    v.describe_role(.Slider)
+    v.describe_u64(0, percent(now))
+}
+
+/// Where each key takes a thumb that is at `now`.
+fn slider_keys(now: f32, step: f32) -> [(ui.KeyIn, f32); 8] {
+    let (less, more) = (ui.clamp01(now - step), ui.clamp01(now + step))
+    let (page_less, page_more) = (ui.clamp01(now - step * PAGE_STEPS), ui.clamp01(now + step * PAGE_STEPS))
+    [
+        (.Left, less), (.Down, less), (.Right, more), (.Up, more), (.PageDown, page_less), (.PageUp, page_more)
+        (.Home, 0.0), (.End, 1.0)
+    ]
+}

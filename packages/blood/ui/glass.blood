@@ -1,0 +1,235 @@
+/// Glass and materials, drawn by Metal like everything else (`mac/glass_mac.inc`). Glass shows what was drawn
+/// before it, on its own layer and on the base layer, and what is on it comes after it in the tree.
+namespace ui
+
+/// What a part of the window is made of: the materials of `NSVisualEffectView`, and `Inspector`, which is a
+/// sidebar on the other side. Popovers, menus and toolbars of today are made of glass instead (`View.glass`).
+@derive(Copy, Eq, Show)
+pub enum Material {
+    Sidebar, Inspector, Titlebar, HeaderView, Menu, Popover, ToolTip, HudWindow, FullScreenUi, Sheet
+    WindowBackground, ContentBackground, UnderWindowBackground, UnderPageBackground
+    /// What is selected in a list without the keyboard, and in one that has it.
+    Selection, SelectionEmphasized
+}
+
+/// How a material lets through what is under it: with its color `saturation` times as strong, then `opacity` of
+/// `fill` over it, and nothing lighter (in light) or darker (in dark) than `tone`.
+@derive(Copy) priv struct Recipe { saturation: f32, fill: u32, opacity: f32, tone: f32 }
+
+/// How a material looks. The numbers were read from AppKit's own layers on macOS 27.2.
+@derive(Copy)
+priv struct MaterialLook {
+    /// In an active window. Without one it is a plain color.
+    through: Option<Recipe>
+    /// In a window that isn't active, and with Reduce Transparency.
+    quiet: u32
+    solid: u32
+    solid_quiet: u32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn blurred(saturation: f32, fill: u32, opacity: f32, tone: f32, quiet: u32, solid: u32, solid_quiet: u32) -> MaterialLook {
+    MaterialLook { through: .Some(Recipe { saturation, fill, opacity, tone }), quiet, solid, solid_quiet }
+}
+@budget(max_heap_allocs: 0)
+priv fn plain(color: u32) -> MaterialLook { MaterialLook { through: .None, quiet: color, solid: color, solid_quiet: color } }
+
+/// All materials, one a line, light and then dark.
+@budget(max_heap_allocs: 0)
+priv fn Material.look(m: ui.Material, dark: bool) -> MaterialLook {
+    let (day, night) = match m {
+        .Sidebar | .Inspector | .ToolTip | .UnderWindowBackground => (
+            blurred(2.2, 0xF6F6F6, 0.84, 0.915, 0xF0F0F0, 0xF6F6F6, 0xECECEC), blurred(2.4, 0x282828, 0.8, 0.14, 0x282828, 0x383838, 0x141414)
+        )
+        .Titlebar => (
+            blurred(1.0, 0xFDFDFD, 0.8, 1.0, 0xF0F0F0, 0xFFFFFF, 0xECECEC), blurred(1.0, 0x3C3C3C, 0.8, 0.0, 0x282828, 0x262626, 0x141414)
+        )
+        .HeaderView => (
+            blurred(1.0, 0xFFFFFF, 0.8, 1.0, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF), blurred(1.0, 0x1E1E1E, 0.8, 0.0, 0x1E1E1E, 0x1E1E1E, 0x1E1E1E)
+        )
+        .Menu => (
+            blurred(2.1, 0xF6F6F6, 0.72, 0.93, 0xF0F0F0, 0xECECEC, 0xF6F6F6), blurred(2.2, 0x282828, 0.7, 0.125, 0x282828, 0x323232, 0x141414)
+        )
+        .Popover => (
+            blurred(2.0, 0xF6F6F6, 0.6, 0.945, 0xF0F0F0, 0xEAEAEA, 0xECECEC), blurred(2.0, 0x282828, 0.6, 0.11, 0x282828, 0x2C2C2C, 0x141414)
+        )
+        .HudWindow => (
+            blurred(1.9, 0xF6F6F6, 0.48, 0.96, 0xF0F0F0, 0xE4E4E4, 0xF0F0F0), blurred(1.6, 0x282828, 0.4, 0.08, 0x282828, 0x262626, 0x282828)
+        )
+        .FullScreenUi => (
+            blurred(1.9, 0xF6F6F6, 0.48, 0.96, 0xF0F0F0, 0xE4E4E4, 0xF0F0F0), blurred(1.8, 0x282828, 0.5, 0.095, 0x282828, 0x262626, 0x282828)
+        )
+        .UnderPageBackground => (plain(0xF6F6F6), plain(0x141414))
+        // Selections have the system's colors (`Look.material`).
+        .Sheet | .WindowBackground | .ContentBackground | .Selection | .SelectionEmphasized => (plain(0xFFFFFF), plain(0x1E1E1E))
+    }
+    if dark { night } else { day }
+}
+
+/// The opaque color of a material. That is all there is of one that would show the desktop behind the window, which
+/// Metal can't see: AppKit's own color for it without transparency, and for a pane what macOS shows over a gray desktop.
+@budget(max_heap_allocs: 0)
+pub fn Look.material(k: ui.Look, m: ui.Material) -> ui.Color {
+    if m is .Sidebar || m is .Inspector {
+        let own = if k.dark { k.dress.dark } else { k.dress.light }
+        if own.pane is .Some(c) { return c }
+        if k.reduce_transparency { return k.colors.under_page_background }
+        return ui.Color.from_rgb(if k.dark { 0x28282A } else { 0xEDEDEE }, 1.0)
+    }
+    match m {
+        .Sheet | .WindowBackground | .ContentBackground => k.colors.window_background
+        .Selection => k.colors.unemphasized_selected_content_background
+        .SelectionEmphasized => k.colors.accent
+        _ => {
+            let look = m.look(k.dark)
+            ui.Color.from_rgb(if k.active { look.solid } else { look.solid_quiet }, 1.0)
+        }
+    }
+}
+
+/// How a material looks that shows what the window drew under it. In a window that isn't active it is a plain color,
+/// and so it is with Reduce Transparency.
+@budget(max_heap_allocs: 0)
+pub fn Look.material_within(k: ui.Look, m: ui.Material) -> ui.Style {
+    if m is .Selection {
+        // The blend isn't Apple's own, whose name nobody can use, but measured: `keep` of what is there, and `add`.
+        let (keep, add): (f32, f32) = match (k.dark, k.active) {
+            (true, true) => (0.9055, 0.1291), (true, false) => (0.9541, 0.0629)
+            (false, true) => (0.9329, -0.0247), (false, false) => (0.9675, -0.0115)
+        }
+        return ui.Style { frost: 1.0, veil: .Vibrant { keep, add } }
+    }
+    let look = m.look(k.dark)
+    let .Some(r) = look.through else { return ui.Style { bg: .Some(k.material(m)) } }
+    if k.reduce_transparency { return ui.Style { bg: .Some(k.material(m)) } }
+    if !k.active { return ui.Style { bg: .Some(ui.Color.from_rgb(look.quiet, 1.0)) } }
+    let tone = if k.dark { r.tone } else { -r.tone }
+    ui.Style { bg: .Some(ui.Color.from_rgb(r.fill, r.opacity)), frost: 1.0, veil: .Material { saturation: r.saturation - 1.0, tone } }
+}
+
+/// Fills the open container with a material as it is for a part of the window, opaque. `radii` are its own corners.
+pub fn View.material<Msg>(mut v: ui.View<Msg>, key: str, m: ui.Material, radii: ui.CornerRadii) {
+    let color = v.look().material(m)
+    v.rect(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(color), radii: .Some(radii) }) })
+    v.decorative()
+}
+
+/// The same with what the window drew before it showing through, blurred: `NSVisualEffectView` with
+/// `.withinWindow`. What is on it comes after it in the tree.
+pub fn View.material_within<Msg>(mut v: ui.View<Msg>, key: str, m: ui.Material, radii: ui.CornerRadii) {
+    let style = v.look().material_within(m)
+    v.rect(key, ui.Box { h: .Fill, style: v.style(ui.Style { radii: .Some(radii), ..style }) })
+    v.decorative()
+}
+
+/// What a lens does. `Whole` is a drop over a thing without words, such as a switch: all of what is under it looks
+/// smaller, and its rim bends and parts the light. The tabs of the Mac have words, which would be squashed, so they
+/// have two: `Under` the words, one that only draws in the track, by 0 to 1 of the way, and over them only the `Rim`.
+/// The thumb of a slider is `Clear`, by 0 to 1 of the way: only its rim bends, and the track goes straight through.
+/// `Sharp` is usual glass without the blur, as the chosen one of the tabs of the Mac at rest. It costs less than glass
+/// that blurs.
+@derive(Copy, Eq) pub enum Lens { Whole, Under(f32), Rim, Clear(f32), Sharp }
+
+/// The look of a piece of glass. Its opacity is the opacity of the node it is on.
+@derive(Copy, Eq)
+pub struct GlassLook {
+    radius: f32 = 0.0
+    /// 1 blurs what is under the glass, and 0 lets it be read.
+    frost: f32 = 1.0
+    /// Mixed into the glass. Use a low opacity, or none.
+    tint: Option<ui.Color> = .None
+    /// Glass with the same `group`, 1 to 255, flows together when it comes near.
+    group: u32 = 0
+    /// 0 to 1: how far it is held down, and how far it floats over what is under it.
+    press: f32 = 0.0
+    lift: f32 = 0.0
+    /// How strong its shadow and the light along its rim are, 1 as usual.
+    shadow: f32 = 1.0
+    rim: f32 = 1.0
+    /// Makes it a lens: clear glass that bends what is under it. It has no frost, and only `Sharp` has a tint.
+    lens: Option<ui.Lens> = .None
+    /// Keeps words on frosted glass readable: dark glass gets darker over bright things, and light glass that is less
+    /// frosted gets lighter over dark ones. Without it, glass looks as Apple's does.
+    legible: bool = false
+    ripple: Option<ui.Ripple> = .None
+    /// The look of the glass itself, from light at 0 to dark at 1, if it isn't the window's.
+    night: Option<f32> = .None
+    /// See `View.glass_watch`.
+    watch: ui.GlassWatch = ui.GlassWatch {}
+}
+
+@budget(max_heap_allocs: 0)
+priv fn GlassLook.style(g: ui.GlassLook) -> ui.Style {
+    ui.Style { radius: g.radius, squircle: true, bg: g.tint, glass: .Liquid(g.pack()) }
+}
+
+@budget(max_heap_allocs: 0)
+fn GlassLook.pack(g: ui.GlassLook) -> ui.Liquid {
+    let wave = g.ripple ?? ui.Ripple { x: 0.0, y: 0.0, age: 0.0 }
+    let known = match g.watch.over_dark {
+        .Some(dark) if !g.watch.stale => if dark { 2 } else { 1 }
+        _ => 0
+    }
+    let kinds = ((g.watch.slot & 63) << 5) | (if g.lens is .Some(_) { ui.engine.LIQUID_LENS } else { 0 })
+        | (if g.ripple is .Some(_) { ui.engine.LIQUID_RIPPLE } else { 0 })
+    // A lens has no frost. It says there which part of one it is.
+    let frost = match g.lens {
+        .None => ui.clamp01(g.frost), .Some(.Whole) => 0.0, .Some(.Rim) => 1.0, .Some(.Under(by)) => 2.0 + ui.clamp01(by)
+        .Some(.Clear(by)) => 4.0 + ui.clamp01(by), .Some(.Sharp) => 6.0
+    }
+    ui.Liquid {
+        frost: ui.Half.of(frost), press: ui.Half.of(ui.clamp01(g.press))
+        lift: ui.Half.of(ui.clamp01(g.lift))
+        shadow: ui.Half.of(ui.nonneg_f32(g.shadow)), rim: ui.Half.of(ui.nonneg_f32(g.rim))
+        night: ui.Half.of(match g.night { .Some(n) => ui.clamp01(n), .None => -1.0 })
+        x: ui.Half.of(wave.x), y: ui.Half.of(wave.y), age: ui.Half.of(wave.age)
+        kinds: kinds.to_u16(), ground: ((g.group & 0xFF) | (known << 8) | (if g.legible { 0 } else { ui.engine.LIQUID_PLAIN })).to_u16()
+    }
+}
+
+/// What lies under the glass `id`, for `GlassLook.watch`: the renderer looks at it each time it blurs it, and `draw`
+/// runs again when it turned from dark to bright or back. In between the two, it stays what it was.
+pub fn View.glass_watch<Msg>(mut v: ui.View<Msg>, id: ui.Id) -> ui.GlassWatch {
+    v.stop_memo()
+    v.springs.watch(id)
+}
+
+/// A leaf of glass.
+pub fn View.glass<Msg>(mut v: ui.View<Msg>, key: str, g: ui.GlassLook, w: ui.Sizing, h: ui.Sizing) {
+    v.rect(key, ui.Box { w, h, style: v.style(g.style()) })
+    v.decorative()
+}
+
+/// A panel of glass with `body` on it. Give `b` its size. Fade the whole panel with the opacity of `b`'s
+/// style, and lay it over other things with `overlay` there.
+@inline
+pub fn View.glass_box<Msg>(mut v: ui.View<Msg>, key: str, look: ui.GlassLook, b: ui.Box, body: |mut ui.View<Msg>| -> ()) {
+    let g = v.open_stack(key, b)
+    v.glass("glass", look, .Fill, .Fill)
+    let on = v.open_col("on", ui.Box { h: .Fill, style: v.style(ui.Style { blocks_input: false }) })
+    body(mut v)
+    v.end(move on)
+    v.end(move g)
+}
+
+/// `glass_box` with the regular look, floating a little over what is under it.
+@inline
+pub fn View.glass_panel<Msg>(mut v: ui.View<Msg>, key: str, b: ui.Box, radius: f32, body: |mut ui.View<Msg>| -> ()) {
+    let g = v.open_stack(key, b)
+    v.glass("glass", ui.GlassLook { radius, lift: 0.5 }, .Fill, .Fill)
+    let on = v.open_col("on", ui.Box { h: .Fill, style: v.style(ui.Style { blocks_input: false }) })
+    body(mut v)
+    v.end(move on)
+    v.end(move g)
+}
+
+/// The renderer saw what lies under the watched glass in `slot`. The run loop calls it on `EV_GLASS`.
+pub fn Scene.glass_seen<Msg>(mut w: ui.Scene<Msg>, slot: u32, over_dark: bool) {
+    // The book is with the view that drew last (`View.take_springs`).
+    let turned = if w.draft.springs.draw > w.slab.v.springs.draw {
+        w.draft.springs.glass_seen(slot, over_dark)
+    } else {
+        w.slab.v.springs.glass_seen(slot, over_dark)
+    }
+    if turned { w.invalidate() }
+}

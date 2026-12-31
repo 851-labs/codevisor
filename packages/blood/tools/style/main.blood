@@ -1,0 +1,63 @@
+/// Checks what the compiler doesn't: ./b style. It takes a second or two, and lets nothing pass. The packages that
+/// packages/blood/upstream.json names follow Miso and Blood, so no rule counts there.
+///
+///   states     in apps/client, a struct with several bools, or with a bool beside an optional value. What excludes
+///              each other is one enum whose cases carry their data. Where they really have nothing to do with each
+///              other, the comment above the struct says why: `// Independent: …`.
+///   icons      a case of kit.Symbol outside of apps/client/icons, which can switch the whole set.
+///   platform   C, Objective-C or C++ in apps/client that isn't in a folder called mac, linux or windows.
+///   kinds      a package in apps/client whose package.blood doesn't begin with its kind, as in `/// Part: …`, or that
+///              uses one that its kind may not use. Words that ask the system or have an `on`, and an `on` that takes
+///              more than three things beside its message and `cmds`.
+///   layers     files, processes, the network, the clock or the environment in anything but an adapter or a
+///              composition. The rest asks a service.
+///   layout     a package whose name isn't its path, or files of Blood in apps/client outside of any package.
+///   room       a folder with more than 10 files side by side, a file of more than 400 lines, or more than three files
+///              of tests in a full folder.
+///   parts      a composition with more than three flows beside the files that each one has, with more than 30 fields
+///              in its State, or that writes into the state of a part.
+///   near       a package below that a file names in full: in `client` it is `window.State`. Once for each file.
+///   live       a test with real files, processes, sockets, clocks, threads or windows, without `@tag("live")`.
+///   caps       a package.blood without `caps`, or with one that nothing in the package names.
+///   cases      a place that hides a new case of one of our enums: `!(x is .A | .B)`, a `_ =>` beside cases, or a list
+///              of all the cases: derive `std.Variants` and use `values()`.
+///   dropped    a failure that turns into nothing: `let _ = try`, `?? ()` and the like. A comment that says why nothing
+///              is lost, on the line or the two above, is fine.
+///   marks      a function or constant that only its file uses without `priv`, or that another package names without
+///              `pub`. A field of a `pub struct` with neither.
+///   tests      a name that only _tests.blood files have, used elsewhere: the app is built without those.
+///   long       a line of over 120 characters. The words inside strings don't count.
+///   params     a function with more than 8 parameters.
+///   worded     an error that is only a sentence, `Result<_, str>`: an enum says what happened.
+///   pipes      a closure between pipes. Write it with an arrow: `{ m => .Pop(m) }`.
+namespace tools.style
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let root = tools.common.root()
+        if tools.common.args().contains("--help") { return print_rules(root) }
+        let repo = Repo.read(root) ?? return tools.common.print_error("style: packages/blood/upstream.json can't be read")
+        let lines = [
+            "${v.message}  [$rule]" for (rule, v) in repo.findings()
+        ]
+        if lines.is_empty() {
+            print_line("ok: style")
+            return 0
+        }
+        std.sys.Stdio.eprintln("${std.text.join(lines, "\n")}\nstyle: ${lines.len()} to correct, ./b style --help says what is meant")
+        1
+    }
+}
+/// Whoever closed the other end wants no more of it.
+priv fn print_line(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+/// The rules are only told once, at the start of this file.
+priv fn print_rules(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let text = tools.common.read_text("$root/packages/blood/tools/style/main.blood") ?? return tools.common.print_error(
+        "style: its code isn't here"
+    )
+    for line in text.lines() {
+        if !line.starts_with("///") { break }
+        print_line(if line.len() > 4 { line[4..].clone() } else { "" })
+    }
+    0
+}

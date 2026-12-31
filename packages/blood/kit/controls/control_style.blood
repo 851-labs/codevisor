@@ -1,0 +1,265 @@
+/// What the controls share: the colors macOS 27 uses and the states a control can be in.
+namespace kit
+
+/// The state to draw a control in. Apps leave it `.None`; the gallery sets the others.
+@derive(Copy, Eq) pub enum PreviewState { None, Normal, Hovered, Pressed, Focused, Inactive }
+
+/// Every control is called the same way: the view, its key, what it says and holds, how it looks, the palette,
+/// and the message it sends. How it looks is a struct with a `state` in it, or only this for a control that
+/// has one size and one look.
+@derive(Copy) pub struct ControlState {
+    pub is_enabled: bool = true
+    pub preview: PreviewState = .None
+    /// Tab stops here. Not for a control inside a list that has the keyboard.
+    pub is_tab_stop: bool = true
+    /// What the control opens and closes is open. VoiceOver says so.
+    pub is_expanded: bool = false
+    /// A click gives it the keyboard, for a control that answers keys itself, such as a video.
+    pub takes_focus: bool = false
+    /// It fades out with what it is on: it looks as before, but does nothing more.
+    pub is_leaving: bool = false
+}
+
+@derive(Copy, Eq) pub enum Size { Mini, Small, Regular, Large, ExtraLarge }
+
+/// The theme's number for a control of `size`: `p.metrics.heights.of(.Small)`.
+@budget(max_heap_allocs: 0)
+pub fn SizeScale.of(s: SizeScale, size: Size) -> f32 {
+    match size {
+        .Mini => s.mini, .Small => s.small, .Regular => s.regular, .Large => s.large, .ExtraLarge => s.extra_large
+    }
+}
+/// For what stands beside a control and should be as tall.
+@budget(max_heap_allocs: 0)
+pub fn Palette.height(p: Palette, s: Size) -> f32 { p.metrics.heights.of(s) }
+/// The type of a push button. Pop-up buttons and segments are 13 points in every size.
+@budget(max_heap_allocs: 0)
+fn Metrics.title_size(m: Metrics, s: Size) -> f32 {
+    match s {
+        .Mini => m.type.body - 4.0, .Small => m.type.subheadline, .Regular | .Large | .ExtraLarge => m.type.body
+    }
+}
+fn Metrics.title_font(m: Metrics, s: Size) -> ui.Font { ui.Font.sized(m.title_size(s), m.type.regular) }
+/// AppKit rounds the larger ones all the way.
+@budget(max_heap_allocs: 0)
+fn Size.is_round(s: Size) -> bool { s is .Large | .ExtraLarge }
+/// AppKit rounds the width of a title up to half a point.
+@budget(max_heap_allocs: 0)
+fn half_up(w: f32) -> f32 { std.f32.ceil(w * 2.0) / 2.0 }
+
+/// How strong the fill of a control is: usually, and with Increase Contrast on light and on dark. AppKit draws no
+/// outlines then. It makes the fills themselves stronger.
+@derive(Copy) struct InkStrength { normal: f32, high_contrast_light: f32, high_contrast_dark: f32 }
+
+@budget(max_heap_allocs: 0)
+fn Palette.ink_alpha(p: Palette, s: InkStrength) -> f32 {
+    let a = if !p.has_increased_contrast { s.normal } else if p.dark { s.high_contrast_dark } else {
+        s.high_contrast_light
+    }
+    std.num.min(a * p.metrics.fill_strength, 1.0)
+}
+@budget(max_heap_allocs: 0)
+pub fn Palette.shade(p: Palette, s: InkStrength) -> ui.Color { p.ink(p.ink_alpha(s)) }
+/// On the way from one strength to another.
+@budget(max_heap_allocs: 0)
+fn Palette.shade_between(p: Palette, a: InkStrength, b: InkStrength, t: f32) -> ui.Color {
+    p.ink(lerp(p.ink_alpha(a), p.ink_alpha(b), t))
+}
+
+// Measured from AppKit on macOS 27.
+pub const CONTROL_FILL: InkStrength = InkStrength {
+    normal: 0.078, high_contrast_light: 0.176, high_contrast_dark: 0.178
+}
+pub const CONTROL_FILL_PRESSED: InkStrength = InkStrength {
+    normal: 0.169, high_contrast_light: 0.463, high_contrast_dark: 0.422
+}
+pub const CONTROL_FILL_DISABLED: InkStrength = InkStrength {
+    normal: 0.039, high_contrast_light: 0.09, high_contrast_dark: 0.089
+}
+const TRACK_FILL: InkStrength = InkStrength { normal: 0.098, high_contrast_light: 0.349, high_contrast_dark: 0.298 }
+const TRACK_FILL_PRESSED: InkStrength = InkStrength {
+    normal: 0.188, high_contrast_light: 0.576, high_contrast_dark: 0.507
+}
+const TRACK_FILL_DISABLED: InkStrength = InkStrength {
+    normal: 0.051, high_contrast_light: 0.176, high_contrast_dark: 0.151
+}
+/// Selected, in a window behind others.
+const TRACK_FILL_INACTIVE: InkStrength = InkStrength {
+    normal: 0.141, high_contrast_light: 0.447, high_contrast_dark: 0.404
+}
+/// The text of a control that is off.
+const DISABLED_LABEL: InkStrength = InkStrength { normal: 0.25, high_contrast_light: 0.556, high_contrast_dark: 0.498 }
+/// An accent fill that is disabled.
+priv const DISABLED_ACCENT_ALPHA: f32 = 0.68
+/// How much darker, or lighter in dark mode, an accent fill is on a track.
+priv const TRACK_ACCENT_SHADE: InkStrength = InkStrength {
+    normal: 0.024, high_contrast_light: 0.086, high_contrast_dark: 0.073
+}
+/// And under a press.
+priv const PRESSED_SHADE: InkStrength = InkStrength { normal: 0.1, high_contrast_light: 0.35, high_contrast_dark: 0.3 }
+/// The accent, or red, of a control that is off. AppKit fades it in the screen's own colors, which
+/// leaves more red in the blue than sRGB can say.
+@budget(max_heap_allocs: 0)
+fn disabled_accent(c: ui.Color) -> ui.Color {
+    ui.Color { r: std.num.max(c.r, 0.01), ..c }.with_alpha(c.alpha() * DISABLED_ACCENT_ALPHA)
+}
+/// The accent of a chosen segment or a switch that is on.
+@budget(max_heap_allocs: 0)
+fn Palette.tinted(p: Palette, c: ui.Color) -> ui.Color {
+    ui.Color { a: c.alpha(), ..ui.Color.over_srgb(c, p.ink(1.0), p.ink_alpha(TRACK_ACCENT_SHADE)) }
+}
+
+/// The color of a control's text, for a control of your own.
+@budget(max_heap_allocs: 0)
+pub fn Palette.control_label(p: Palette, enabled: bool) -> ui.Color {
+    if enabled { p.label } else { p.shade(DISABLED_LABEL) }
+}
+/// A colored fill under the pointer: darker on light, lighter on dark.
+@budget(max_heap_allocs: 0)
+fn Palette.pressed_fill(p: Palette, c: ui.Color, press: f32) -> ui.Color {
+    let to = ui.Color.over_srgb(c, p.ink(1.0), p.ink_alpha(PRESSED_SHADE))
+    ui.Color.mix_srgb(c, ui.Color { a: c.alpha(), ..to }, press)
+}
+
+/// What the person is doing to one control.
+@derive(Copy) struct Interaction {
+    is_hovered: bool, is_pressed: bool, is_held: bool, has_focus_ring: bool, is_window_active: bool
+}
+
+fn interaction<Msg>(mut v: ui.View<Msg>, id: ui.Id, u: ControlState, p: Palette) -> Interaction {
+    if !(u.preview is .None) {
+        return Interaction {
+            is_hovered: u.preview is .Hovered | .Pressed, is_pressed: u.preview is .Pressed
+            is_held: u.preview is .Pressed,
+            has_focus_ring: u.preview is .Focused, is_window_active: !(u.preview is .Inactive)
+        }
+    }
+    if !u.is_enabled { return Interaction {
+        is_hovered: false, is_pressed: false, is_held: false, has_focus_ring: false, is_window_active: p.is_key
+    } }
+    Interaction {
+        is_hovered: v.is_hovered(id), is_pressed: v.is_pressed(id), is_held: v.is_held(id), has_focus_ring: false
+        is_window_active: p.is_key
+    }
+}
+
+@budget(max_heap_allocs: 0)
+fn bool_to_f32(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+/// What is drawn mixes this way everywhere. `std.f32.lerp` rounds the last bit another way, and pictures would change.
+@budget(max_heap_allocs: 0)
+fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// How tall `text` is in lines of `line`, no wider than `w`.
+fn text_height<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, line: f32, w: f32) -> f32 {
+    let lines = v.wrap_rich(text, [ui.RichSpan { end: text.len().to_u32(), font }], w).lines.len()
+    std.num.max(lines, 1).to_f32() * line
+}
+
+/// Paints a rounded rect on the open group. Any radius above half the height is a capsule.
+pub fn fill_rounded<Msg>(mut v: ui.View<Msg>, at: ui.Rect, radius: f32, fill: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill, radius: std.num.min(radius, std.num.min(at.w, at.h) / 2.0)
+    })
+}
+
+fn stroke<Msg>(mut v: ui.View<Msg>, at: ui.Rect, radius: f32, w: f32, color: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at, fill: ui.Color.clear(), radius: std.num.min(radius, std.num.min(at.w, at.h) / 2.0), border_w: w,
+        border_color: color
+    })
+}
+
+/// The line around a control that has a fill, in a theme that wants one.
+fn outline<Msg>(mut v: ui.View<Msg>, at: ui.Rect, radius: f32, p: Palette) {
+    if p.metrics.outline_width > 0.0 {
+        stroke(mut v, at, radius, p.metrics.outline_width, p.ink(if p.has_increased_contrast { 0.5 } else { 0.2 }))
+    }
+}
+
+/// The focus ring, for a preview. The engine draws the live one.
+fn preview_focus_ring<Msg>(mut v: ui.View<Msg>, f: Interaction, at: ui.Rect, radius: f32, p: Palette) {
+    let w = std.num.min(p.metrics.focus_ring_width, 3.0)
+    if f.has_focus_ring { stroke(mut v, at.inset(-w), std.num.min(radius, at.h / 2.0) + w, w, p.focus) }
+}
+
+/// Paints one line of text, centered on the open group's height.
+fn paint_line<Msg>(mut v: ui.View<Msg>, text: str, x: f32, w: f32, font: ui.Font, color: ui.Color) {
+    let _ = v.paint_text(
+        text, ui.PaintText { at: ui.Rect.new(x, 0.0, w, font.size_pt * 16.0 / 13.0), color, font, pin_y: .Center }
+    )
+}
+
+/// The part of a control that owns its name, its clicks and its focus. It draws nothing. With a `tooltip_text` as
+/// its `label` the name is only what it does, and VoiceOver says the shortcut as help.
+pub fn hit_area<Msg>(mut v: ui.View<Msg>, label: str, u: ControlState, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), font: HIDDEN_FONT, pad: ui.Insets.zero()
+    })
+    let hears = u.is_enabled && !u.is_leaving
+    // It comes first, so that what the control says next goes to the button.
+    if !hears { disabled_area(mut v) }
+    let (name, keys) = split_tooltip(label)
+    v.button_box("touch", name, .Fill, .Fill, st, move msg)
+    if !keys.is_empty() { v.describe_help(name, keys) }
+    // As on the Mac, a click on a control leaves the caret in the text field it was in.
+    if !u.takes_focus { v.keep_focus() }
+    if !u.is_tab_stop { v.skip_tab() }
+    if !hears || u.is_expanded {
+        v.describe((if hears { 0 } else { ui.DISABLED }) | (if u.is_expanded { ui.EXPANDED } else { 0 }), "")
+    }
+}
+
+/// A control that is off doesn't hear the pointer, but its tip still shows. This part only knows that
+/// the pointer is over it.
+priv fn disabled_area<Msg>(mut v: ui.View<Msg>) {
+    v.scope("touch", { (move m: Msg) -> Msg => move m }) { mut v =>
+        v.col(DISABLED_KEY, ui.Box { h: .Fill, style: v.style(ui.Style {}) }) { mut _v => () }
+        v.on_input({ (move _e: ui.InputEvent) -> ui.Reply<Msg> => .Pass })
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+    }
+}
+/// Its key under the control's own.
+const DISABLED_KEY: str = "rest"
+
+/// How far a pointer can slip and still click.
+const CLICK_SLOP: f32 = 6.0
+
+/// Something drawn on a control at `r`, such as a thumb. VoiceOver doesn't hear of it.
+@inline
+pub fn decoration<Msg>(mut v: ui.View<Msg>, key: str, r: ui.Rect, st: ui.Style, body: (mut ui.View<Msg>) -> ()) {
+    let g = open_place(mut v, key, r, v.style(st))
+    body(mut v)
+    close_place(mut v, move g)
+    v.decorative()
+}
+
+/// Two strokes that meet at `tip`. A clear color would show twice where they overlap, so the second
+/// starts a little later.
+fn stroke_corner(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, tip: ui.canvas.Pt, b: ui.canvas.Pt, st: ui.canvas.StrokeStyle) {
+    c.line(a, tip, st)
+    let len = tip.dist(b)
+    let skip = if st.ink.alpha() < 0.99 { st.width * 0.7 } else { 0.0 }
+    if len > skip { c.line(ui.canvas.Pt.new(lerp(tip.x, b.x, skip / len), lerp(tip.y, b.y, skip / len)), b, st) }
+}
+
+/// A white thumb with the two soft shadows of a macOS thumb. The wide one is weaker than AppKit's 0.1, since the
+/// engine's shadow of something that small is stronger than a true blur.
+fn draw_thumb<Msg>(mut v: ui.View<Msg>, r: ui.Rect, enabled: bool, p: Palette) {
+    let s: f32 = if enabled { 1.0 } else { 0.4 }
+    decoration(
+        mut v, "glow", r,
+        ui.Style {
+            radius: p.capsule_radius(r.h), bg: .Some(ui.Color.clear()), shadow_blur: 24.0, shadow_dy: 3.0
+            shadow_alpha: p.shadow(0.058 * s)
+        }
+    ) { mut _v => }
+    decoration(
+        mut v, "knob", r,
+        ui.Style {
+            radius: p.capsule_radius(r.h), bg: .Some(white(1.0)), shadow_blur: 4.0, shadow_dy: 1.0
+            shadow_alpha: p.shadow(0.09 * s)
+        }
+    ) { mut v => outline(mut v, ui.Rect.new(0.0, 0.0, r.w, r.h), p.capsule_radius(r.h), p) }
+}

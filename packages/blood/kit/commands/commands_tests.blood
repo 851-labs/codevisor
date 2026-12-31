@@ -1,0 +1,301 @@
+/// The keys of commands: which one counts where, what gets in the way, and how sequences run in a window.
+namespace kit.commands
+
+priv fn sample() -> Vec<Command> {
+    [
+        Command.new("save", "Save").keys("cmd+s")
+        Command.new("find", "Find in Files").keys("cmd+f")
+        Command.new("find.here", "Find").keys_in("editor", "cmd+f")
+        Command.new("keys", "Show Keys").keys("cmd+k cmd+s").keys("f1")
+        Command.new("close.all", "Close All").keys("cmd+k w")
+        Command.new("split", "Split Pane").keys_in("terminal !dialog", "ctrl+b %")
+        Command.new("detach", "Detach").keys_in("terminal !dialog", "ctrl+b d")
+        Command.new("fold", "Fold")
+    ]
+}
+priv fn keys(text: str) -> kit.Shortcut { kit.Shortcut.parse(text) ?? kit.Shortcut.new([]) }
+priv fn meant(m: Keymap, text: str, now: [str]) -> str {
+    if m.match_rule(keys(text).chords(), now) is .Some(i) { m.rules[i].command.clone() } else { "" }
+}
+
+test "the keys for the closest place count, and those of a person before the usual ones" {
+    let m = Keymap.new(sample())
+    assert meant(m, "cmd+f", []) == "find" && meant(m, "cmd+f", ["editor"]) == "find.here"
+    assert meant(m, "ctrl+b %", ["terminal"]) == "split" && meant(m, "ctrl+b %", ["terminal", "dialog"]) == ""
+    m.set("fold", [keys("cmd+s")])
+    assert meant(m, "cmd+s", []) == "fold"
+    m.reset("fold")
+    assert meant(m, "cmd+s", []) == "save"
+}
+
+test "other keys take the place of the usual ones, which come back" {
+    let m = Keymap.new(sample())
+    m.set("save", [keys("cmd+k s"), keys("f2")])
+    assert m.label("save") == "⌘K S" && m.tooltip("save", "Save it") == "Save it  ⌘K S"
+    assert meant(m, "cmd+s", []) == "" && meant(m, "f2", []) == "save" && m.is_customized("save")
+    m.set("save", [])
+    assert m.label("save") == "" && m.primary_keys("save") is .None
+    m.reset_all()
+    assert m.label("save") == "⌘S" && !m.is_customized("save")
+}
+
+priv fn found(m: Keymap, command: str, text: str) -> str {
+    std.text.join(["${c.title} ${c.kind}" for c in m.conflicts(command, keys(text))], ", ")
+}
+
+test "chosen keys hold everywhere the usual ones did, and get in the way there" {
+    let all = sample()
+    all.push(Command.new("both", "Both").keys_in("terminal", "ctrl+b x").keys_in("editor", "cmd+d"))
+    let m = Keymap.new(all)
+    m.set("both", [keys("cmd+e")])
+    assert meant(m, "cmd+e", ["terminal"]) == "both" && meant(m, "cmd+e", ["editor"]) == "both"
+    assert meant(m, "cmd+e", []) == "" && m.keys_of("both") == [keys("cmd+e")]
+    assert found(m, "both", "ctrl+b d") == "Detach ConflictKind.Same"
+    assert found(m, "both", "cmd+f").contains("Find ConflictKind.Same")
+}
+
+test "a person hears what their keys get in the way of" {
+    let m = Keymap.new(sample())
+    assert found(m, "fold", "cmd+s") == "Save ConflictKind.Same"
+    assert found(m, "fold", "cmd+k") == "Show Keys ConflictKind.Prefix, Close All ConflictKind.Prefix"
+    assert found(m, "fold", "cmd+s x") == "Save ConflictKind.Extends"
+    // The editor's own is closer and stays, but the person should know.
+    assert found(m, "fold", "cmd+f") == "Find in Files ConflictKind.Same, Find ConflictKind.Same"
+    // An editor is no terminal.
+    assert found(m, "find.here", "ctrl+b d") == ""
+    assert found(m, "save", "cmd+s") == ""
+}
+
+test "a usual one that stays beside a chosen one holds where it did, and counts no more than before" {
+    let all = sample()
+    all.push(Command.new("both", "Both").keys_in("terminal", "ctrl+b x").keys_in("editor", "cmd+d"))
+    let m = Keymap.new(all)
+    m.set("both", [keys("cmd+d"), keys("cmd+e")])
+    assert meant(m, "cmd+d", ["editor"]) == "both" && meant(m, "cmd+d", ["terminal"]) == ""
+    assert meant(m, "cmd+e", ["terminal"]) == "both" && meant(m, "ctrl+b x", ["terminal"]) == ""
+    assert m.default_keys("both") == [keys("ctrl+b x"), keys("cmd+d")] && m.is_customized("both")
+    // Another command that a person gives a key of Save has it, also when Save got more.
+    m.set("save", [keys("cmd+s"), keys("cmd+j")])
+    m.set("fold", [keys("cmd+s")])
+    assert meant(m, "cmd+s", []) == "fold" && meant(m, "cmd+j", []) == "save"
+}
+
+test "it is known which of two commands with the same keys has them" {
+    let m = Keymap.new(sample())
+    m.set("fold", [keys("cmd+s")])
+    assert m.conflicts("fold", keys("cmd+s"))[0].takes_precedence == .Some(true)
+    assert m.conflicts("save", keys("cmd+s"))[0].takes_precedence == .Some(false)
+    // It depends on the place, or both were chosen.
+    m.set("fold", [keys("cmd+f")])
+    assert m.conflicts("fold", keys("cmd+f")).any({ c => c.command == "find.here" && c.takes_precedence is .None })
+    m.set("save", [keys("f5")])
+    m.set("fold", [keys("f5")])
+    assert m.conflicts("fold", keys("f5"))[0].takes_precedence is .None
+}
+
+test "what a person chose is saved as text and read back" {
+    let m = Keymap.new(sample())
+    m.set("save", [keys("cmd+k s"), keys("cmd+=")])
+    m.set("find", [])
+    let text = m.to_text()
+    assert text == "save = cmd+k s or cmd+=\nfind =\n"
+    let other = Keymap.new(sample())
+    assert other.from_text("# mine\n\n$text") == []
+    assert other.to_text() == text && meant(other, "cmd+=", []) == "save" && meant(other, "cmd+f", []) == ""
+    // A mistake costs only its own line.
+    assert other.from_text(
+        "nope = cmd+j\nsave = hyper+s\nfold = cmd+j\nword"
+    ) == ["nope = cmd+j", "save = hyper+s", "word"]
+    assert other.to_text() == "fold = cmd+j\n" && meant(other, "cmd+s", []) == "save"
+}
+
+test "menus and the palette say the same as the keymap" {
+    let m = Keymap.new(sample())
+    let all = sample()
+    all[0].is_checked = true
+    all[1].is_available = false
+    let menu = ui.Menu.new<u64>()
+    for i in 0..4u64 { all[i].add_to_menu(mut menu, m, i) }
+    let said = ""
+    for node in menu.nodes() {
+        if node is .Item { label, enabled, checked, chord, .. } {
+            said.push("$label $enabled $checked ${chord is .Some(_)}|")
+        }
+    }
+    assert said == "Save true true true|Find in Files false false true|Find true false true|Show Keys  ⌘K ⌘S true false false|"
+    let actions = palette_items(all, m)
+    assert actions.len() == 7 && actions[2].id == "keys" && actions[2].hint == "⌘K ⌘S"
+}
+
+/// A window with a field, or with a dialog's place in it.
+priv enum Msg { Stroke(KeySequenceMsg), Text(str) }
+priv struct Page {
+    map: Keymap, strokes: KeySequenceState = KeySequenceState.new(), now: Vec<str> = [], ran: str = "", text: str = ""
+    is_reduced: bool = false
+}
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        s.strokes.bind(mut v, s.map, s.now.view_of()) { m => .Stroke(m) }
+        v.field("field", "Field", s.text, ui.FieldSpec {}) { move t => .Text(move t) }
+        let p = kit.standard_palette(false)
+        p.reduce_motion = s.is_reduced
+        s.strokes.draw_hint(mut v, "hint", s.map, s.now.view_of(), p)
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Stroke(m) => {
+            let now = s.now
+            let run = s.strokes.on(m, s.map, now.view_of(), mut cmds) { move m => .Stroke(m) }
+            if run is .Some(r) { s.ran.push("${r.command}:${r.key_index} ") }
+        }
+        .Text(t) => { s.text = move t }
+    }
+}
+priv fn desk(now: Vec<str>, wait_ms: i64) -> kit.testing.TestWindow<Page, Msg> {
+    let page = Page { map: Keymap.new(sample()), now: now.clone(), strokes: KeySequenceState.with_timeout(wait_ms) }
+    let d = kit.testing.TestWindow.open(500.0, 400.0, move page)
+    d.key(.Tab)
+    move d
+}
+priv fn press(mut d: kit.testing.TestWindow<Page, Msg>, text: str) {
+    for c in keys(text).chords() { d.key(c.key, c.mods) }
+}
+
+test "a sequence runs its command and types nothing, and its hint lists the ways to go on" {
+    let d = desk(["terminal"], 5000)
+    d.key(.Char { ch: 'b' }, ui.Mods { ctrl: true })
+    assert d.shows("Split Pane") && d.shows("Detach") && !d.shows("Close All")
+    d.key(.Char { ch: '%' }, ui.Mods { shift: true })
+    assert d.page.ran == "split:0 " && d.page.text == ""
+    d.draw_frames(30)
+    assert !d.shows("Split Pane")
+    press(mut d, "cmd+k cmd+s f1 cmd+s")
+    assert d.page.ran == "split:0 keys:0 keys:1 save:0 "
+    d.type_text("%")
+    assert d.page.text == "%"
+}
+
+test "another key, Escape or a long wait ends a sequence" {
+    let d = desk([], 300)
+    for end in [ui.KeyIn.Escape, .Char { ch: 'q' }, .Down] {
+        press(mut d, "cmd+k")
+        assert d.page.strokes.is_pending()
+        d.key(end)
+        assert !d.page.strokes.is_pending()
+    }
+    press(mut d, "cmd+k")
+    d.advance_ms(200)
+    assert d.page.strokes.is_pending()
+    d.advance_ms(200)
+    assert !d.page.strokes.is_pending()
+    assert d.page.ran == "" && d.page.text == ""
+}
+
+test "keys that also begin a sequence run once nothing followed" {
+    let d = desk([], 300)
+    d.page.map.set("fold", [keys("cmd+k")])
+    d.redraw()
+    press(mut d, "cmd+k")
+    assert d.page.ran == ""
+    d.advance_ms(400)
+    assert d.page.ran == "fold:0 "
+    press(mut d, "cmd+k w")
+    d.advance_ms(400)
+    assert d.page.ran == "fold:0 close.all:0 "
+}
+
+/// Where the panel of the hint shows and how strong it is, also while it leaves.
+priv fn hint_panel(d: kit.testing.TestWindow<Page, Msg>) -> (ui.Rect, f32) {
+    let shown = d.scene.slab.shown
+    for i in 0..shown.id.len() {
+        if shown.style[i].shadow_blur == 16.0 { return (shown.presented[i], shown.alpha[i]) }
+    }
+    (ui.Rect.zero(), 0.0)
+}
+/// Draws `n` frames in which the hint goes on from where it was, and answers if its opacity went only `up` or down.
+priv fn moves_smoothly(mut d: kit.testing.TestWindow<Page, Msg>, n: u64, up: bool) -> bool {
+    let (at, alpha) = hint_panel(d)
+    for _ in 0..n {
+        d.draw_frames(1)
+        let (r, a) = hint_panel(d)
+        let ordered = if up { a >= alpha } else { a <= alpha }
+        let far = a > 0.0 && ((r.y - at.y).abs() > 12.0 || (r.h - at.h).abs() > 12.0)
+        if !ordered || (a - alpha).abs() > 0.2 || far { return false }
+        at = r
+        alpha = a
+    }
+    true
+}
+
+test "the hint fades in and out, turns around without a jump, and never holds up the next key" {
+    let d = desk(["terminal"], 60000)
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    let ctrl_b = ui.Input.Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } }
+    d.send_input(ctrl_b.clone())
+    assert hint_panel(d).1 < 0.2 && moves_smoothly(mut d, 8, true)
+    let half = hint_panel(d).1
+    assert half > 0.05 && half < 0.95
+    d.send_input(.Key { key: .Escape, mods: ui.Mods {} })
+    assert (hint_panel(d).1 - half).abs() < 0.2
+    d.draw_frames(3)
+    let low = hint_panel(d).1
+    assert low > 0.0
+    d.send_input(ctrl_b.clone())
+    assert (hint_panel(d).1 - low).abs() < 0.2
+    d.advance_ms(1000)
+    let (rest, alpha) = hint_panel(d)
+    assert alpha == 1.0 && rest.bottom() == 400.0 - kit.SPACE_L && !d.scene.wants_frame_now()
+    // The key counts at once, and what is leaving takes none.
+    d.send_input(.Key { key: .Char { ch: '%' }, mods: ui.Mods { shift: true } })
+    assert d.page.ran == "split:0 " && hint_panel(d).1 > 0.5
+    assert moves_smoothly(mut d, 6, false) && hint_panel(d).1 > 0.0
+    d.send_input(.Key { key: .Char { ch: 'd' }, mods: ui.Mods {} })
+    assert d.page.ran == "split:0 "
+    d.advance_ms(1000)
+    assert hint_panel(d).1 == 0.0 && !d.scene.wants_frame_now()
+}
+
+test "the hint grows and shrinks from its bottom edge when more keys follow" {
+    let d = desk([], 60000)
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d.page.map = Keymap.new([
+        Command.new("a", "First").keys("ctrl+b w a"), Command.new("b", "Second").keys("ctrl+b x")
+        Command.new("c", "Third").keys("ctrl+b y")
+    ])
+    d.redraw()
+    press(mut d, "ctrl+b")
+    d.advance_ms(1000)
+    let (tall, _) = hint_panel(d)
+    d.send_input(.Key { key: .Char { ch: 'w' }, mods: ui.Mods {} })
+    let last = hint_panel(d).0.h
+    assert last > tall.h - 12.0 && !d.shows("Second")
+    for _ in 0..120 {
+        d.draw_frames(1)
+        let (r, a) = hint_panel(d)
+        assert r.h <= last && last - r.h < 12.0 && (r.bottom() - tall.bottom()).abs() < 0.1 && a == 1.0
+        last = r.h
+    }
+    assert last == tall.h - 48.0 && !d.scene.wants_frame_now()
+    // The lines of other keys take the place of those that are still leaving.
+    d.send_input(.Key { key: .Escape, mods: ui.Mods {} })
+    d.draw_frames(4)
+    assert hint_panel(d).1 > 0.2 && !d.shows("First")
+    d.send_input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+    assert d.shows("Second") && hint_panel(d).0.h < tall.h && hint_panel(d).1 > 0.2
+    assert !d.scene.slab.shown.id[d.scene.slab.shown.exiting_from.to_u64()..].any({ _ => true })
+}
+
+test "with Reduce Motion the hint fades where it is" {
+    let d = desk(["terminal"], 60000)
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d.page.is_reduced = true
+    d.redraw()
+    d.send_input(.Key { key: .Char { ch: 'b' }, mods: ui.Mods { ctrl: true } })
+    d.draw_frames(6)
+    let (at, alpha) = hint_panel(d)
+    assert at.bottom() == 400.0 - kit.SPACE_L && alpha > 0.0 && alpha < 1.0
+    d.advance_ms(1000)
+    assert hint_panel(d) == (at, 1.0) && !d.scene.wants_frame_now()
+}

@@ -1,0 +1,299 @@
+/// The menus of a path, as over the editor of Xcode. A press on a step or a right click shows what lies beside it,
+/// with the step itself over its name, and each folder in there opens a submenu, to any depth.
+///
+/// Nothing is read ahead but the folders of the path, once the pointer comes near. The rest is read when its submenu
+/// opens. The owner reads for it:
+///
+/// ```blood
+/// s.menus.draw(mut v, "bar", path, p) { move m => .Path(move m) }     // in place of `kit.bars.path_bar`
+/// s.menus.draw_overlays(mut v, "path menu", steps, icons, p) { move m => .Path(move m) }  // at the end of the root
+/// // in `on`:
+/// let out = cmds.scope({ (move m: kit.bars.BarMsg) -> Msg => .Path(move m) }) { mut c =>
+///     s.menus.on(move m, steps, icons, mut c)
+/// }
+/// match move out {
+///     .Some(.Open(file)) => …
+///     .Some(.Show(folder)) => …   // it has too much for a menu
+///     .None => {}
+/// }
+/// for folder in s.menus.take_requests() { … }
+/// // once it is read, in the same scope:
+/// s.menus.set_children(folder, nodes, steps, icons, mut c)
+/// ```
+namespace kit.bars
+
+/// What the owner has to do. Both are ids of `kit.tree.Node`.
+@derive(Eq) pub enum PathMenusOut { Open(str), Show(str) }
+
+@derive(Eq) pub enum PathMenusMsg {
+    /// The pointer or the keyboard came to the bar, or left it.
+    Hovered(bool)
+    Press(StepPress)
+    /// The submenu of this folder opens.
+    OpenSubmenu(str)
+    Choose(str), All(str)
+    Menu(kit.MenuMsg)
+    /// The Mac's menu is gone.
+    Closed
+}
+/// The step that was pressed, or the button for `hidden` ones.
+@derive(Eq) pub struct StepPress {
+    pub step: str
+    pub hidden: Vec<str> = []
+    pub at: ui.Id
+    /// Where its text starts.
+    pub text_x: f32
+    /// Whether the kit draws the menu.
+    pub is_custom_menu: bool
+    pub is_dark: bool
+}
+
+pub struct PathMenus {
+    priv is_near: bool = false
+    priv listings: Vec<FolderListing> = []
+    priv requested: Vec<str> = []
+    priv to_request: Vec<str> = []
+    /// Folders to ask for again once whoever reads has room.
+    priv deferred: Vec<str> = []
+    priv open: Option<OpenMenu> = .None
+    priv menu: kit.MenuState = kit.MenuState.new()
+}
+/// What is in a folder, in the order of the tree. `has_failed` if it couldn't be read.
+priv struct FolderListing { folder: str, nodes: Vec<kit.tree.Node> = [], has_failed: bool = false }
+/// The menu that is open. `opened_folders` are the folders whose submenus were, and `loading_folders` those that show
+/// "Loading…".
+priv struct OpenMenu { press: StepPress, opened_folders: Vec<str> = [], loading_folders: Vec<str> = [] }
+
+/// More would be slow to look through, and too long for one message to the window around an app in a pane.
+priv const MAX_MENU_ITEMS: u64 = 400
+priv const MAX_MENU_BYTES: u64 = 24_000
+
+pub fn PathMenus.new() -> PathMenus { PathMenus {} }
+/// Whether a menu is open that the kit draws.
+pub fn PathMenus.is_open(j: PathMenus) -> bool { j.menu.is_open() }
+
+/// The folders to read now. Each comes once, until `set_children` or `set_failed` answers.
+pub fn PathMenus.take_requests(mut j: PathMenus) -> Vec<str> { std.mem.take(mut j.to_request) }
+/// Whoever reads has too much to do. The folder is wanted again after `retry`.
+pub fn PathMenus.defer(mut j: PathMenus, folder: str) {
+    if !j.deferred.contains(folder) { j.deferred.push(folder.clone()) }
+}
+/// Something else was answered, so there is room for one more.
+pub fn PathMenus.retry(mut j: PathMenus) {
+    if j.deferred.try_remove(0) is .Some(folder) { j.to_request.push(move folder) }
+}
+priv fn PathMenus.request(mut j: PathMenus, folder: str) {
+    if j.requested.contains(folder) { return }
+    j.requested.push(folder.clone())
+    j.to_request.push(folder.clone())
+}
+priv fn PathMenus.find(j: PathMenus, folder: str) -> Option<u64> { j.listings.find_index({ k => k.folder == folder }) }
+
+/// What is in `folder`, in any order.
+pub fn PathMenus.set_children(
+    mut j: PathMenus, folder: str, move nodes: Vec<kit.tree.Node>, steps: [PathStep], icons: kit.tree.IconProvider
+    mut c: ui.Cmds<BarMsg>
+) {
+    kit.tree.sort_nodes(mut nodes)
+    j.store(FolderListing { folder: folder.clone(), nodes: move nodes }, steps, icons, mut c)
+}
+/// It can't be read. What was known of it stays.
+pub fn PathMenus.set_failed(
+    mut j: PathMenus, folder: str, steps: [PathStep], icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
+) {
+    if j.find(folder) is .Some(_) {
+        j.requested.retain({ f => f != folder })
+        return
+    }
+    j.store(FolderListing { folder: folder.clone(), has_failed: true }, steps, icons, mut c)
+}
+priv fn PathMenus.store(
+    mut j: PathMenus, move stock: FolderListing, steps: [PathStep], icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
+) {
+    let folder = stock.folder.clone()
+    j.requested.retain({ f => f != folder })
+    j.listings.retain({ k => k.folder != folder })
+    j.listings.push(move stock)
+    let waits = match j.open {
+        .Some(o) => !o.press.is_custom_menu && o.loading_folders.contains(folder), .None => false
+    }
+    if !waits { return }
+    let .Some(o) = move std.mem.take(mut j.open) else { return }
+    o.loading_folders.retain({ f => f != folder })
+    j.open = .Some(move o)
+    if !j.shows_first(folder, steps) { j.fill_submenu(folder, icons, mut c); return }
+    let (menu, _) = j.menu_of(steps, icons)
+    c.fill_menu("", move menu)
+}
+/// Whether the menu itself lists `folder`, and not one of its submenus.
+priv fn PathMenus.shows_first(j: PathMenus, folder: str, steps: [PathStep]) -> bool {
+    match j.open { .Some(o) => o.press.hidden.is_empty() && parent_step(steps, o.press.step) == folder, .None => false }
+}
+priv fn PathMenus.fill_submenu(
+    j: PathMenus, folder: str, icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
+) {
+    let menu = ui.Menu.new<BarMsg>()
+    j.list(mut menu, folder, "", icons)
+    c.fill_menu(key_of(folder), move menu)
+}
+
+/// What the menu calls the submenu of a folder. The folder of a project may be "", which is the menu itself there.
+priv fn key_of(folder: str) -> str { "in $folder" }
+/// The folder that the menu of a step lists.
+priv fn parent_step(steps: [PathStep], id: str) -> str {
+    match steps.find_index({ s => s.id == id }) { .Some(i) => steps[i].menu_folder.clone(), .None => "" }
+}
+
+pub fn PathMenus.on(
+    mut j: PathMenus, move m: BarMsg, steps: [PathStep], icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
+) -> Option<PathMenusOut> {
+    let what = match move m {
+        .Jump(what) => move what
+        .Action(_) => return .None
+    }
+    match move what {
+        .Hovered(on) => {
+            j.is_near = on
+            if !on { return .None }
+            // They are read again each time, and what is known shows until then.
+            j.listings.retain({ k => j.open is .Some(_) || steps.any({ s => s.menu_folder == k.folder }) })
+            for s in steps { j.request(s.menu_folder) }
+        }
+        .Press(by) => j.press(move by, steps, icons, mut c)
+        .OpenSubmenu(folder) => {
+            let .Some(o) = move std.mem.take(mut j.open) else { return .None }
+            let drawn = o.press.is_custom_menu
+            let has = j.find(folder) is .Some(_)
+            if !o.opened_folders.contains(folder) { o.opened_folders.push(folder.clone()) }
+            if !has && !o.loading_folders.contains(folder) { o.loading_folders.push(folder.clone()) }
+            j.open = .Some(move o)
+            if !has { j.request(folder) } else if !drawn { j.fill_submenu(folder, icons, mut c) }
+        }
+        .Choose(id) => {
+            j.open = .None
+            return .Some(.Open(move id))
+        }
+        .All(folder) => {
+            j.open = .None
+            return .Some(.Show(move folder))
+        }
+        .Menu(m) => {
+            let (menu, _) = j.menu_of(steps, icons)
+            let picked = j.menu.on(m, menu.nodes(), mut c) { m => .Jump(.Menu(m)) }
+            if picked is .Some(id) && menu.take(id) is .Some(msg) {
+                return j.on(move msg, steps, icons, mut c)
+            }
+            if !j.menu.is_open() { j.open = .None }
+        }
+        .Closed => if !j.menu.is_open() { j.open = .None }
+    }
+    .None
+}
+priv fn PathMenus.press(
+    mut j: PathMenus, move by: StepPress, steps: [PathStep], icons: kit.tree.IconProvider, mut c: ui.Cmds<BarMsg>
+) {
+    let (drawn, at, lead) = (by.is_custom_menu, by.at, by.text_x)
+    let folder = if by.hidden.is_empty() { parent_step(steps, by.step) } else { "" }
+    let waits: Vec<str> = []
+    if by.hidden.is_empty() && j.find(folder) is .None {
+        j.request(folder)
+        waits.push(folder)
+    }
+    j.open = .Some(OpenMenu { press: move by, loading_folders: move waits })
+    let (menu, over) = j.menu_of(steps, icons)
+    if drawn {
+        j.menu.on(.OpenOver { id: at, lead, row: over }, menu.nodes(), mut c) { m => .Jump(.Menu(m)) }
+        return
+    }
+    if over == 0 { c.pull_down(move menu) } else { c.menu_over(over, lead, move menu) }
+}
+
+/// The menu that is open, and the number of the item for the step. What the kit draws has its submenus in it as far as
+/// they were opened. The Mac's gets them one at a time.
+priv fn PathMenus.menu_of(j: PathMenus, steps: [PathStep], icons: kit.tree.IconProvider) -> (ui.Menu<BarMsg>, u32) {
+    let m = ui.Menu.new<BarMsg>()
+    let .Some(o) = j.open else { return (move m, 0) }
+    if !o.press.hidden.is_empty() {
+        for s in steps {
+            if o.press.hidden.contains(s.id) { j.folder(mut m, kit.tree.Node.folder(s.id, s.title), icons) }
+        }
+        return (move m, 0)
+    }
+    let .Some(i) = steps.find_index({ s => s.id == o.press.step }) else { return (move m, 0) }
+    let step: view PathStep = steps[i]
+    // The menu opens at once, with the only thing that is sure.
+    if j.find(step.menu_folder) is .None && step.menu_folder != step.id {
+        let last = i + 1 == steps.len()
+        j.node(mut m, kit.tree.Node { id: step.id.clone(), name: step.title.clone(), is_folder: !last }, icons)
+    }
+    let over = j.list(mut m, step.menu_folder, step.id, icons)
+    (move m, if over == 0 && step.menu_folder != step.id && !m.is_empty() { 1 } else { over })
+}
+
+/// Adds what is in `folder`. Gives the number of the item for `mine`, or 0. That one is there in any case.
+priv fn PathMenus.list(
+    j: PathMenus, mut m: ui.Menu<BarMsg>, folder: str, mine: str, icons: kit.tree.IconProvider
+) -> u32 {
+    let .Some(k) = j.find(folder) else {
+        disabled_item(mut m, "Loading…")
+        return 0
+    }
+    let nodes: view Vec<kit.tree.Node> = j.listings[k].nodes
+    if nodes.is_empty() { disabled_item(mut m, if j.listings[k].has_failed { "Couldn’t Be Read" } else { "Empty" }) }
+    let over: u32 = 0
+    let (rows, bytes): (u64, u64) = (0, 0)
+    for n in nodes {
+        let own = !mine.is_empty() && n.id == mine
+        let fits = rows < MAX_MENU_ITEMS && bytes < MAX_MENU_BYTES
+        if !fits && !own { continue }
+        if own { over = m.next_id() ?? 0 }
+        j.node(mut m, n, icons)
+        rows += 1
+        bytes += n.name.len()
+    }
+    if rows < nodes.len() {
+        m.line()
+        m.item("Show All ${kit.format_thousands(nodes.len().to_i64())} Items", .Jump(.All(folder.clone())))
+    }
+    over
+}
+priv fn PathMenus.node(j: PathMenus, mut m: ui.Menu<BarMsg>, n: kit.tree.Node, icons: kit.tree.IconProvider) {
+    if n.is_folder {
+        j.folder(mut m, n, icons)
+        return
+    }
+    m.item(n.name, .Jump(.Choose(n.id.clone())))
+    m.icon(icons.of(n, false).menu_icon(j.is_dark()))
+}
+priv fn PathMenus.folder(j: PathMenus, mut m: ui.Menu<BarMsg>, n: kit.tree.Node, icons: kit.tree.IconProvider) {
+    let shows = match j.open { .Some(o) => o.press.is_custom_menu && o.opened_folders.contains(n.id), .None => false }
+    let icon = icons.of(n, false).menu_icon(j.is_dark())
+    if !m.open_later(key_of(n.id), n.name, icon, .Jump(.OpenSubmenu(n.id.clone()))) { return }
+    if shows { let _ = j.list(mut m, n.id, "", icons) } else { disabled_item(mut m, "Loading…") }
+    m.close_later()
+}
+priv fn PathMenus.is_dark(j: PathMenus) -> bool { match j.open { .Some(o) => o.press.is_dark, .None => false } }
+priv fn disabled_item(mut m: ui.Menu<BarMsg>, words: str) {
+    m.item(words, .Jump(.Closed))
+    m.enabled(false)
+}
+
+/// `path_bar` with these menus.
+pub fn PathMenus.draw<Msg: std.Clone>(
+    j: PathMenus, mut v: ui.View<Msg>, key: str, b: PathBar, p: kit.Palette, send: (move BarMsg) -> Msg
+) {
+    let look = PathMenuStyle { is_custom_menu: p.metrics.has_custom_menus, is_dark: p.dark, open: j.menu.anchor() }
+    let near = draw_path(mut v, key, b, p, .Some(look), send)
+    if near != j.is_near { v.tell(send(.Jump(.Hovered(near)))) }
+    if j.open is .Some(o) && !o.press.is_custom_menu && !v.menu_open(o.press.at) { v.tell(send(.Jump(.Closed))) }
+}
+/// The menu that the kit draws, over the window and at the end of its root.
+pub fn PathMenus.draw_overlays<Msg: std.Clone>(
+    j: PathMenus, mut v: ui.View<Msg>, key: str, steps: [PathStep], icons: kit.tree.IconProvider, p: kit.Palette
+    send: (move BarMsg) -> Msg
+) {
+    if !p.metrics.has_custom_menus && !j.menu.is_open() { return }
+    let (menu, _) = j.menu_of(steps, icons)
+    let look = kit.CustomMenuStyle { name: "Path", top_inset: 0.0 }
+    kit.custom_menu(mut v, key, j.menu, menu.nodes(), look, p) { m => send(.Jump(.Menu(m))) }
+}

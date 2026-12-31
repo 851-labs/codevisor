@@ -1,0 +1,56 @@
+/// Finding words, also across the pieces of a buffer.
+namespace text
+
+priv fn places(b: Buffer, q: Query) -> Vec<u64> { [m.lo for m in b.find(q, 0, 1000)] }
+
+test "words are found in either case, whole or not" {
+    let b = Buffer.of("Row row rows ÉCOLE école _row")
+    assert places(b, Query { text: "row" }) == [0, 4, 8, 28]
+    assert places(b, Query { text: "row", is_case_sensitive: true }) == [4, 8, 28]
+    assert places(b, Query { text: "ROW", is_whole_word: true }) == [0, 4]
+    assert places(b, Query { text: "école" }).len() == 2 && places(
+        b, Query { text: "École", is_case_sensitive: true }
+    ).is_empty()
+    assert places(b, Query { text: "" }).is_empty()
+    assert Buffer.of("aaaa").find(Query { text: "aa" }, 1, 9) == [Match { lo: 1, hi: 3 }]
+}
+test "a match can lie across pieces and lines" {
+    let source = std.text.repeat("x", 9000)
+    source.push("needle\nneedle")
+    source.push(std.text.repeat("y", 9000))
+    for shift in 0u64..12 {
+        let b = Buffer.of(source)
+        let _ = b.edit(0, 0, std.text.repeat("é", shift * 400))
+        let q = Query { text: "Needle\nneedle" }
+        assert b.pieces.len() > 3
+        assert places(b, q) == [9000 + shift * 800]
+        assert b.find(q, 9001 + shift * 800, 9).is_empty()
+        assert places(b, Query { text: "needle" }).len() == 2
+    }
+}
+test "a search doesn't copy the text" {
+    let b = Buffer.of(std.text.repeat("one two\n", 125_000))
+    let before = std.perf.heap_bytes()
+    assert b.find(Query { text: "three" }, 0, 9).is_empty()
+    assert std.perf.heap_bytes() - before < 100_000
+}
+priv fn roll(seed: u64, n: u64) -> u64 { std.hash.mix64(seed % 1000003 * 4294967296 + n) }
+test "a search finds the same wherever the pieces end" (seed: u64) {
+    let words = ["ab", "AB", "é", "É", "日", "a", "b", " ", "_", "\n", "👩🏾‍💻"]
+    // Many small edits leave many pieces, and seams everywhere.
+    let b = Buffer.of(std.text.repeat("ab É日 ", 600))
+    for i in 0u64..60 {
+        let at = b.floor(roll(seed, 3 * i) % b.len())
+        let _ = b.edit(at, at, std.text.repeat(words[roll(seed, 3 * i + 1) % words.len()], roll(seed, 3 * i + 2) % 300))
+    }
+    let other = Buffer.of(b.to_str())
+    assert other.pieces.len() != b.pieces.len()
+    for i in 200u64..230 {
+        let needle = "${words[roll(seed, i) % words.len()]}${words[roll(seed, 2 * i) % words.len()]}"
+        let q = Query {
+            text: needle, is_case_sensitive: roll(seed, 3 * i) % 2 == 0, is_whole_word: roll(seed, 5 * i) % 3 == 0
+        }
+        let from = b.floor(roll(seed, 7 * i) % b.len())
+        assert b.find(q, from, 1000) == other.find(q, from, 1000)
+    }
+}

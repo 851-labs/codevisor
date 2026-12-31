@@ -1,0 +1,106 @@
+/// The numbers and colors of a text.
+namespace kit.markdown
+
+/// How far in a long line of a patch goes on.
+const WRAP_INDENT: f32 = 24.0
+/// AppKit's metrics for San Francisco, per point of size.
+const CAP_HEIGHT: f32 = 0.704_589_84
+const X_HEIGHT: f32 = 0.526_367_2
+pub const SEPARATOR_ALPHA: f32 = 0.1
+pub const FILL_ALPHA: f32 = 0.05
+/// The Mac's, for guesses before anything is laid out.
+pub const CODE_LINE_HEIGHT: f32 = 20.0
+/// A line of code in an alert: 11 points without extra space.
+const COMPACT_LINE_HEIGHT: f32 = 13.0
+const COMPACT_BASELINE: f32 = 11.0
+/// What a stretch of text is drawn as. It travels in `RichSpan.mark` with the flags and link below.
+@derive(Copy, Eq, std.arena.Ordinal)
+pub enum TextColor { Label, Secondary, Link, Keyword, String, Number, Type, Function, Added, Removed }
+const MARK_CHIP: u32 = 16
+/// How far the chip under code in a text goes beyond it.
+const CHIP_PADDING: f32 = 5.0
+const MARK_STRIKE: u32 = 32
+const MARK_LINK: u32 = 256
+fn TextColor.code(i: TextColor) -> u32 { std.arena.Ordinal.index(i).to_u32() }
+pub fn text_color_of(mark: u32) -> TextColor { std.arena.Ordinal.of((mark & 15).to_u64()) }
+/// The link in `mark`, as an index into the document's links.
+fn link_of(mark: u32) -> Option<u32> { if mark >= MARK_LINK { .Some((mark >> 8) - 1) } else { .None } }
+@budget(max_heap_allocs: 0)
+pub fn TextColor.color(i: TextColor, p: kit.Palette) -> ui.Color {
+    match i {
+        // Reading text is the full text color, a little stronger than labels.
+        .Label => p.ink(1.0)
+        .Secondary => p.mixed_ink(if p.dark { 0.55 } else { 0.5 })
+        .Link => p.link
+        .Keyword => p.code.keyword
+        .String => p.code.string
+        .Number => p.code.number
+        .Type => p.code.type_name
+        .Function => p.code.function
+        .Added => p.green
+        .Removed => p.red
+    }
+}
+
+fn plain_font() -> ui.Font { ui.Font.sized(kit.BODY_FONT_SIZE, ui.FACE_REGULAR) }
+/// A point smaller than the text around it: its letters are as tall as those of San Francisco and a third wider, so at
+/// the same size it looks larger.
+pub fn code_font() -> ui.Font { ui.Font.sized(kit.CODE_FONT_SIZE, ui.FACE_MONO) }
+@budget(max_heap_allocs: 0)
+fn heading_size(level: u64) -> f32 {
+    kit.BODY_FONT_SIZE + (match level { 1 => 6.0, 2 => 3.0, 3 => 2.0, 4 => 1.0, _ => 0.0 })
+}
+
+/// The theme's type for a text. A document is made before anything draws it, so its spans have the Mac's fonts, and
+/// the layout puts the theme's in their place.
+@derive(Copy) pub struct TextTheme {
+    pub metrics: kit.Metrics
+    /// The theme has type of its own.
+    pub has_custom_fonts: bool
+}
+pub fn TextTheme.from_metrics(m: kit.Metrics) -> TextTheme {
+    TextTheme { metrics: m, has_custom_fonts: m.type != kit.Typography {} }
+}
+/// How much larger than the Mac's the text is.
+@budget(max_heap_allocs: 0)
+pub fn TextTheme.size_offset(t: TextTheme) -> f32 { t.metrics.type.body - kit.BODY_FONT_SIZE }
+/// What is `mac` points large on the Mac.
+@budget(max_heap_allocs: 0)
+pub fn TextTheme.size(t: TextTheme, mac: f32) -> f32 { mac + t.size_offset() }
+/// The theme's spans, or none where the document's own will do.
+pub fn TextTheme.theme_spans(t: TextTheme, spans: [ui.RichSpan]) -> Vec<ui.RichSpan> {
+    if !t.has_custom_fonts { return [] }
+    [ui.RichSpan {
+        font: ui.Font.aligned(t.size(s.font.size_pt), t.metrics.type.face(s.font.face), s.font.align), ..s
+    } for s in spans]
+}
+/// Tells its layouts from those of another theme.
+fn TextTheme.key(t: TextTheme, key: u64) -> u64 {
+    if !t.has_custom_fonts { return key }
+    let y = t.metrics.type
+    let faces = y.regular.to_u64() | y.semibold.to_u64() << 8 | y.bold.to_u64() << 16 | y.mono.to_u64() << 24
+    let sizes = y.body.to_bits().to_u64() | y.leading.to_bits().to_u64() << 32
+    mix(mix(key, faces | y.medium.to_u64() << 32), sizes)
+}
+
+/// How tall a line of prose is, and where its baseline sits from the top.
+@budget(max_heap_allocs: 0)
+pub fn TextTheme.line(t: TextTheme, size: f32) -> f32 { size * (kit.ASCENT + kit.DESCENT) + t.metrics.type.leading }
+@budget(max_heap_allocs: 0)
+pub fn TextTheme.baseline(t: TextTheme, size: f32) -> f32 { t.line(size) / 2.0 + size * (CAP_HEIGHT + X_HEIGHT) / 4.0 }
+/// How much taller TextKit makes a line with the code font or a heading's font in it: those come without
+/// a leading of their own, and it rounds their height to whole points.
+@budget(max_heap_allocs: 0)
+fn rounding_height(size: f32) -> f32 {
+    let (up, down) = (size * kit.ASCENT, size * kit.DESCENT)
+    std.num.max(0.0, std.f32.round(up) + std.f32.round(down) - (up + down))
+}
+/// The letters of code are in the middle of their line, so a selection has as much room above them as below.
+@budget(max_heap_allocs: 0)
+fn TextTheme.code_baseline(t: TextTheme) -> f32 {
+    std.f32.round(t.metrics.type.code_line / 2.0 + t.size(kit.CODE_FONT_SIZE) * (CAP_HEIGHT + X_HEIGHT) / 4.0)
+}
+/// How much lower lines of code begin than what is around them asks for. It puts the letters 3 points above the end
+/// of a line that begins there.
+@budget(max_heap_allocs: 0)
+fn TextTheme.code_drop(t: TextTheme) -> f32 { t.metrics.type.code_line - 3.0 - t.code_baseline() }

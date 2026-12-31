@@ -1,0 +1,50 @@
+// Control keys while an input method composes, as when Japanese input turns the text into katakana with Control-K.
+#include "harness.h"
+#import <objc/runtime.h>
+
+static int g_asked;
+
+// Stands in for the input method: it takes Control-K, and leaves other keys to the app.
+@interface NSView (Harness) @end
+@implementation NSView (Harness)
+- (void)take:(NSArray<NSEvent *> *)events {
+    g_asked++;
+    id<NSTextInputClient> client = (id)self;
+    NSRange all = NSMakeRange(NSNotFound, 0);
+    if (events.firstObject.keyCode == kVK_ANSI_K) [client setMarkedText:@"カ" selectedRange:NSMakeRange(1, 0) replacementRange:all];
+    else [client doCommandBySelector:@selector(moveToBeginningOfParagraph:)];
+}
+@end
+
+int main(void) {
+    @autoreleasepool {
+        start();
+        NSView<NSTextInputClient> *view = (id)g_window.firstResponder;
+        CHECK([view conformsToProtocol:@protocol(NSTextInputClient)]);
+        method_setImplementation(class_getInstanceMethod(view.class, @selector(interpretKeyEvents:)),
+                                 [NSView instanceMethodForSelector:@selector(take:)]);
+        UiImeCursor caret = { .w = 1.0f, .h = 16.0f, .active = 1u };
+        CHECK(blood_ui_set_ime_cursor(g_host, &caret, 1u) == 1u);
+
+        press(@"e", kVK_ANSI_E, CTRL);
+        CHECK(g_asked == 1 && g_count == 1u && g_got[0].a == 'e' && g_got[0].mods == CTRL);
+        g_asked = 0;
+
+        [view setMarkedText:@"か" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        take(GOT_KEY);
+        press(@"k", kVK_ANSI_K, CTRL);
+        CHECK(g_asked == 1 && g_count == 0u, "%d %llu", g_asked, g_count);
+        uint8_t text[16] = { 0 };
+        CHECK(blood_ui_ime_preedit(g_host, text, sizeof text) == 3u && strcmp((char *)text, "カ") == 0);
+
+        // What the input method has no use for still arrives.
+        press(@"a", kVK_ANSI_A, CTRL);
+        CHECK(g_asked == 2 && g_count == 1u && g_got[0].a == 'a' && g_got[0].mods == CTRL);
+        // Command chords belong to the menu bar and the app.
+        press(@"y", kVK_ANSI_Y, CMD);
+        CHECK(g_asked == 2 && g_count == 1u && g_got[0].a == 'y');
+        blood_ui_close(g_host);
+        puts("ok");
+    }
+    return 0;
+}

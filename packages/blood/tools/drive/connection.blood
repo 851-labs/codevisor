@@ -1,0 +1,72 @@
+namespace tools.drive
+
+/// An app answers late when a test in it does.
+priv const ANSWER_TIMEOUT_S: u64 = 60
+priv const READ_CHUNK_BYTES: u64 = 65536
+
+/// A connection to an app.
+linear struct Connection { name: str, socket: std.os.Fd, poll: std.sys.Poller, received: std.bytes.Bytes }
+
+fn DriveFolder.connect(p: DriveFolder, name: str) -> Connection
+    needs { std.sys.Net, std.sys.Poll, std.sys.Unix } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    let socket = std.sys.Unix.connect(p.file(name, "sock"))?
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Poll.register_fd(mut poll, socket.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    Connection { name: name.clone(), socket, poll, received: std.bytes.Bytes.new() }
+}
+fn Connection.close(move l: Connection) needs { std.sys.Net, std.sys.Poll } {
+    let Connection { socket, poll, .. } = move l
+    // Both end with this program at the latest.
+    let _ = try std.sys.Poll.close(mut poll)
+    std.sys.Net.close_quiet(move socket)
+}
+fn DriveFolder.connect_to(p: DriveFolder, name: Option<str>) -> Connection
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Unix } fails { DriveError } {
+    let name = p.choose_app(name)?
+    p.connect(name) catch { std.sys.IoError { kind, .. } => fail DriveError { reason: "can't reach $name: $kind" } }
+}
+/// The answer to one request, as the app gives it when all is well.
+fn Connection.send_request(
+    mut l: Connection, request: str
+) -> std.json.Value needs { std.sys.Net, std.sys.Poll } fails { DriveError } {
+    if request.contains("\n") { fail DriveError { reason: "one line at a time" } }
+    let line = l.exchange("$request\n") catch {
+        std.sys.IoError { .. } => fail l.ended_error()
+        _ => ?
+    }
+    read_answer(line)?
+}
+priv fn Connection.ended_error(l: Connection) -> DriveError { DriveError { reason: "${l.name} has ended, see logs" } }
+/// One line there and one back.
+priv fn Connection.exchange(mut l: Connection, request: str) -> str
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError, DriveError } {
+    std.sys.Net.send(l.socket, std.bytes.of_str(request))?
+    l.received.clear()
+    while l.received.is_empty() || l.received.view_of()[l.received.len() - 1] != '\n' {
+        let ready: Vec<std.sys.PollEvent> = []
+        let _ = std.sys.Poll.wait(mut l.poll, mut ready, .Some(ANSWER_TIMEOUT_S * 1_000_000_000))?
+        if ready.is_empty() { fail DriveError { reason: "${l.name} didn't answer in $ANSWER_TIMEOUT_S s, see logs" } }
+        if std.sys.Net.recv_upto(l.socket, mut l.received, READ_CHUNK_BYTES)? == 0 { fail l.ended_error() }
+    }
+    std.text.from_utf8_lossy(l.received.view_of())
+}
+priv fn read_answer(line: str) -> std.json.Value fails { DriveError } {
+    let answer = std.json.Value.parse(line) ?? fail DriveError { reason: "the app's answer is no JSON" }
+    let is_ok = (answer.get_view("ok") ?? return answer).as_bool() ?? false
+    if !is_ok { fail DriveError { reason: member(answer, "error") } }
+    answer
+}
+priv fn member(answer: std.json.Value, name: str) -> str {
+    let value = answer.get_view(name) ?? return ""
+    value.as_str() ?? ""
+}
+fn text_of(answer: std.json.Value) -> str { member(answer, "text") }
+
+test "an answer that isn't ok is a problem with its words" {
+    assert text_of(read_answer("{\"ok\": true, \"text\": \"a\\nb\"}\n")?) == "a\nb"
+    assert (
+        try read_answer("{\"ok\": false, \"error\": \"no such control\"}\n")
+    ) is .Err(p) && p.reason == "no such control"
+    assert (try read_answer("nonsense\n")) is .Err(_)
+}

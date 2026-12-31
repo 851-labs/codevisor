@@ -1,0 +1,77 @@
+/// How the panels of a side bar share its height, without drawing.
+namespace kit.panels
+
+/// How tall a title is.
+pub const HEADER_HEIGHT: f32 = 26.0
+/// An open panel shows at least this much, if there is room at all.
+const MIN_BODY_HEIGHT: f32 = 60.0
+
+/// How tall the body of each panel is, in `room` points for all of them. The open ones split it by their `shares`.
+/// One with a share of 0 was just opened and gets as much as the others have on average.
+fn body_heights(open: [bool], shares: [f32], room: f32) -> Vec<f32> {
+    let n: f32 = 0.0
+    let known: f32 = 0.0
+    let sum: f32 = 0.0
+    for i in 0..open.len() {
+        if !open[i] { continue }
+        n += 1.0
+        if shares[i] > 0.0 { known += 1.0; sum += shares[i] }
+    }
+    let out: Vec<f32> = [0.0f32 for _ in open]
+    if n == 0.0 || room <= 0.0 { return out }
+    let usual = if known > 0.0 { sum / known } else { 1.0 }
+    let wants = [if !open[i] { 0.0 } else if shares[i] > 0.0 { shares[i] } else { usual } for i in 0..open.len()]
+    let least = std.num.min(MIN_BODY_HEIGHT, room / n)
+    // Those that would get too little get the least, and the others split the rest.
+    let small = [false for _ in open]
+    loop {
+        let left = room
+        let all: f32 = 0.0
+        for i in 0..open.len() { if open[i] { if small[i] { left -= least } else { all += wants[i] } } }
+        let more = false
+        for i in 0..open.len() {
+            if !open[i] { continue }
+            out[i] = if small[i] || all <= 0.0 { least } else { left * wants[i] / all }
+            if !small[i] && out[i] < least - 0.01 {
+                small[i] = true
+                more = true
+            }
+        }
+        if !more { break }
+    }
+    round_heights(mut out, open, room)
+    out
+}
+
+/// On whole points, with what is left over in the last open one.
+priv fn round_heights(mut out: Vec<f32>, open: [bool], room: f32) {
+    let left = room
+    let last: Option<u64> = .None
+    for i in 0..open.len() {
+        if !open[i] { continue }
+        out[i] = std.f32.floor(out[i])
+        left -= out[i]
+        last = .Some(i)
+    }
+    if last is .Some(i) { out[i] += left }
+}
+
+/// The two open panels that the title of panel `i` moves between: the nearest over it, and it or the nearest under it.
+fn resized_pair(open: [bool], i: u64) -> Option<(u64, u64)> {
+    let above: Option<u64> = .None
+    for k in 0..i { if open[k] { above = .Some(k) } }
+    let under: Option<u64> = .None
+    for k in i..open.len() { if open[k] && under is .None { under = .Some(k) } }
+    match (above, under) { (.Some(a), .Some(b)) => .Some((a, b)), _ => .None }
+}
+
+/// The bodies after the title between `pair` was moved down by `by`.
+fn resize_pair(bodies: [f32], pair: (u64, u64), by: f32) -> Vec<f32> {
+    let out: Vec<f32> = [b for b in bodies]
+    let (a, b) = pair
+    let least = std.num.min(MIN_BODY_HEIGHT, std.num.min(out[a], out[b]))
+    let by = std.num.clamp(by, least - out[a], out[b] - least)
+    out[a] += by
+    out[b] -= by
+    out
+}

@@ -1,0 +1,460 @@
+/// A tab bar with more tabs than it has room for, as a person uses it.
+namespace kit.tab_bar
+
+priv const W: f32 = 420.0
+priv const NAMES: [str; 9] = [
+    "window.blood", "sidebar_layout_tests.blood", "README.md", "tokens.blood", "divider.blood", "a.c", "history.blood"
+    "keyboard_shortcuts.blood", "scrolling.blood"
+]
+
+@derive(Eq) priv enum PageMsg { Strip(TabMsg), Carry(kit.reorder.DragMsg) }
+priv struct Page {
+    strip: TabBarState = TabBarState.new()
+    carry: kit.reorder.DragSession = kit.reorder.DragSession.new()
+    tabs: Vec<Tab>
+    selected: str
+    w: f32 = W
+    max_tab_width_pt: Option<f32> = .None
+    /// One of `kit.THEMES`, or the standard look.
+    theme: Option<u64> = .None
+}
+impl ui.App<PageMsg> for Page {
+    fn draw(s: Page, mut v: ui.View<PageMsg>) {
+        let p = match s.theme {
+            .Some(t) => kit.THEMES[t].palette(ui.Look.standard(false))
+            .None => kit.standard_palette(false)
+        }
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let bar = TabBar {
+                label: "Editors", tabs: s.tabs, selected: s.selected, w: s.w, max_tab_width_pt: s.max_tab_width_pt
+            }
+            draw(mut v, "tabs", s.strip, s.carry, bar, p) { move m => .Strip(move m) }
+            s.strip.draw_dragged(mut v, s.carry, s.tabs, p)
+            s.carry.on_drop_outside(mut v, .Carry(.Cancel)) { move m => .Carry(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: PageMsg, mut c: ui.Cmds<PageMsg>) {
+        match msg.clone() {
+            .Carry(m) => s.carry.on(m.clone(), mut c)
+            .Strip(m) => match s.strip.on(mut s.carry, m.clone(), mut c) {
+                .Some(.Select(id)) => s.selected = id
+                .Some(.Close(id)) => {
+                    let i = s.tabs.find_index({ t => t.id == id }) ?? 0
+                    s.tabs.retain({ t => t.id != id })
+                    if s.selected == id && !s.tabs.is_empty() {
+                        s.selected = s.tabs[std.num.min(i, s.tabs.len() - 1)].id.clone()
+                    }
+                }
+                .Some(.Move { id, to }) => {
+                    let i = s.tabs.find_index({ t => t.id == id }) ?? 0
+                    kit.reorder.move_item(mut s.tabs, i, to)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+priv fn page() -> kit.testing.TestWindow<Page, PageMsg> {
+    let tabs = [Tab { id: name.clone(), title: name.clone(), symbol: .DocText } for name in NAMES]
+    let d = kit.testing.TestWindow.open(900.0, 200.0, Page { tabs: move tabs, selected: NAMES[0].clone() })
+    d.draw_frames(60)
+    move d
+}
+priv fn place(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> ui.Rect {
+    d.scene.rect_of(tab_id(ui.key("page").child("tabs"), id)) ?? ui.Rect.zero()
+}
+/// It shows all of itself, and no fade lies on it.
+priv fn clear(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> bool {
+    let r = place(d, id)
+    let (left, right) = (if id == d.page.tabs[0].id { 0.0 } else { FADE_WIDTH }, d.page.w - FADE_WIDTH)
+    let last = id == d.page.tabs[d.page.tabs.len() - 1].id
+    r.w > 0.0 && r.x >= left - 0.5 && r.right() <= if last { d.page.w } else { right } + 0.5
+}
+priv fn ids(d: kit.testing.TestWindow<Page, PageMsg>) -> Vec<str> { [t.id.clone() for t in d.page.tabs] }
+
+test "eight letters of a title stay readable in a narrow tab bar, and a short one takes no more than it needs" {
+    let d = page()
+    for w in [420.0f32, 300.0, 200.0] {
+        d.page.w = w
+        d.redraw()
+        d.draw_frames(60)
+        for name in NAMES {
+            let r = place(d, name)
+            let room = r.w - 10.0 - 16.0 - 4.0 - CLOSE_BUTTON_SIZE - 5.0 - 4.0
+            if name == "a.c" { assert r.w == MIN_TAB_WIDTH } else { assert room >= 55.0 && r.w < 140.0 }
+        }
+    }
+}
+
+test "the selected tab is in sight and clear of the fades, however it was selected and when the tab bar gets narrower" {
+    let d = page()
+    for id in ["history.blood", "README.md", "scrolling.blood", "window.blood", "divider.blood"] {
+        d.page.selected = id.clone()
+        d.redraw()
+        d.draw_frames(90)
+        assert clear(d, id)
+    }
+    d.page.w = 260.0
+    d.redraw()
+    d.draw_frames(90)
+    assert clear(d, "divider.blood")
+}
+
+test "pills are equally wide whatever they say, narrower together, and close under the pointer" {
+    let d = page()
+    d.page.strip = TabBarState.pills()
+    d.page.tabs.truncate(3)
+    d.page.w = 900.0
+    d.redraw()
+    d.draw_frames(60)
+    for name in NAMES[0..3] { assert place(d, name).w == IDEAL_PILL_WIDTH && place(d, name).h == HEIGHT }
+    d.page.w = 500.0
+    d.redraw()
+    d.draw_frames(60)
+    let r = place(d, NAMES[1])
+    assert r.w < IDEAL_PILL_WIDTH && (
+        place(d, NAMES[0]).w - r.w
+    ).abs() <= 1.0 && (place(d, NAMES[2]).w - r.w).abs() <= 1.0
+    d.send_input(.Move { x: r.x + 40.0, y: r.y + 18.0 })
+    d.draw_frames(4)
+    d.click_at(r.right() - 19.0, r.y + 18.0)
+    d.draw_frames(60)
+    assert d.page.tabs.len() == 2 && d.page.selected == NAMES[0]
+}
+
+test "tabs of glass share the whole tab bar, and close before the title" {
+    let d = page()
+    d.page.strip = TabBarState.glass()
+    d.page.tabs.truncate(3)
+    d.page.w = 600.0
+    d.redraw()
+    d.draw_frames(60)
+    let (first, last) = (place(d, NAMES[0]), place(d, NAMES[2]))
+    assert first.x == glass_inset(kit.TAB_ROW_HEIGHT) && (first.w - last.w).abs() <= 1.0 && (
+        last.right() + glass_inset(kit.TAB_ROW_HEIGHT) - 600.0
+    ).abs() < 0.5
+    d.send_input(.Move { x: last.x + 40.0, y: last.y + 12.0 })
+    d.draw_frames(4)
+    let close = d.rect_of("Close ${NAMES[2]}")
+    assert close.x - last.x < 6.0
+    d.click_at(close.x + close.w / 2.0, close.y + close.h / 2.0)
+    d.draw_frames(60)
+    assert d.page.tabs.len() == 2 && place(d, NAMES[0]).w > first.w
+}
+
+test "tabs of glass in a toolbar are as tall as its buttons in every theme, with one tab, many and none" {
+    for t in 0..kit.THEMES.len {
+        let high = kit.THEMES[t].metrics.toolbar_control_height
+        let inset = glass_inset(high)
+        for n in [0u64, 1, 3] {
+            let d = page()
+            d.page.strip = TabBarState.glass_in_toolbar()
+            d.page.theme = .Some(t)
+            d.page.tabs.truncate(n)
+            d.page.w = 600.0
+            d.redraw()
+            d.draw_frames(60)
+            let bar = d.scene.rect_of(ui.key("page").child("tabs")) ?? ui.Rect.zero()
+            assert bar.h == high && d.page.strip.height(kit.THEMES[t].metrics) == high
+            for i in 0..n {
+                let r = place(d, NAMES[i])
+                assert r.y - bar.y == inset && r.h == high - inset * 2.0
+            }
+        }
+    }
+}
+
+test "a row of glass under a toolbar stays as tall as it was" {
+    for t in 0..kit.THEMES.len {
+        assert TabBarState.glass().height(kit.THEMES[t].metrics) == kit.TAB_ROW_HEIGHT
+        assert TabBarState.glass().tab_height(kit.THEMES[t].metrics) == kit.TAB_ROW_HEIGHT - 4.0
+    }
+}
+
+test "tabs of glass that go on past the ends get transparent there, inside of their round capsule" {
+    let d = page()
+    d.page.strip = TabBarState.glass()
+    d.page.selected = NAMES[4].clone()
+    d.redraw()
+    d.draw_frames(60)
+    let row = (d.scene.slab.v.decl.find(row_id(ui.key("page").child("tabs"))) ?? 0).to_u64()
+    let clip = d.scene.slab.shown.clip_radii[row]
+    assert clip.fade == [0.0f32, FADE_WIDTH, W, FADE_WIDTH]
+    for r in clip.radii { assert r == kit.TAB_ROW_HEIGHT / 2.0 }
+    // Nothing is painted over the ends of the capsule.
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    for q in window.core.fb.quads { assert std.simd.f32x4.to_array(q.rect)[2] != FADE_WIDTH }
+    // The first tab has nothing before it, so it shows whole.
+    d.page.selected = NAMES[0].clone()
+    d.redraw()
+    d.draw_frames(120)
+    let clip = d.scene.slab.shown.clip_radii[row]
+    assert clip.fade[1] == 0.0 && clip.fade[3] == FADE_WIDTH
+}
+
+test "the corner of a container is as far from that of the tab bar as its sides are, in every theme" {
+    for t in 0..kit.THEMES.len {
+        let (m, p) = (kit.THEMES[t].metrics, kit.THEMES[t].palette(ui.Look.standard(false)))
+        assert TabBarState.new().container_radius(4.0, m) == m.radii.control + 4.0
+        assert TabBarState.pills().container_radius(4.0, m) == std.num.min(m.radii.max_capsule, HEIGHT / 2.0) + 4.0
+        for s in [TabBarState.glass(), TabBarState.glass_in_toolbar()] {
+            assert s.container_radius(6.0, m) == p.capsule_radius(s.height(m)) + 6.0
+        }
+    }
+    assert TabBarState.glass().container_radius(6.0, kit.MAC.metrics) == 20.0
+}
+
+test "the arrow keys select and move tabs through all of the tab bar, and Delete closes on the way" {
+    let d = page()
+    assert d.tab_to("window.blood")
+    for i in 1..NAMES.len {
+        d.key(.Right)
+        d.draw_frames(90)
+        assert d.page.selected == NAMES[i] && clear(d, NAMES[i]) && d.focused_name().starts_with(NAMES[i])
+    }
+    for _ in 0..3 { d.key(.Left, ui.Mods { opt: true }) }
+    d.draw_frames(90)
+    assert ids(d)[5] == "scrolling.blood" && clear(d, "scrolling.blood")
+    d.key(.Delete)
+    d.draw_frames(90)
+    assert d.page.tabs.len() == 8 && d.focused_name().starts_with("a.c") && clear(d, d.page.selected)
+}
+
+test "tabs close one after the other under a pointer that stays where it is" {
+    let d = page()
+    let r = d.rect_of("Close window.blood")
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    for left in [8u64, 7, 6, 5] {
+        d.click_at(x, y)
+        d.advance_ms(600)
+        assert d.page.tabs.len() == left
+        // The next one is as wide, so its button came to the same place.
+        assert d.shows("Close ${d.page.tabs[0].title}")
+    }
+}
+
+test "a tab is dragged past the end, and the tab bar scrolls along under it" {
+    let d = page()
+    let r = place(d, "window.blood")
+    let (x, y) = (r.x + 30.0, r.y + r.h / 2.0)
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x + 10.0, y })
+    d.draw_frames(2)
+    d.send_input(.Move { x: W - 6.0, y })
+    d.advance_ms(4000)
+    d.send_input(.Up { x: W - 6.0, y })
+    d.draw_frames(90)
+    let last = ids(d)
+    assert last[last.len() - 1] == "window.blood" && clear(d, "window.blood")
+    assert d.page.carry.item() is .None
+}
+
+test "a tab that stays in its tab bar moves along it wherever the pointer is, and is dropped there" {
+    for area in [DragArea.TabBar, .Window] {
+        let d = page()
+        d.page.strip.drag_area = area
+        d.draw_frames(2)
+        let (r, other) = (place(d, "window.blood"), place(d, "sidebar_layout_tests.blood"))
+        let (x, y) = (r.x + 30.0, r.y + r.h / 2.0)
+        d.send_input(.Down { x, y })
+        d.send_input(.Move { x: x + 10.0, y })
+        d.draw_frames(2)
+        // Far under the tab bar, and past the next tab.
+        d.send_input(.Move { x: x + other.w, y: 150.0 })
+        d.draw_frames(30)
+        if area is .TabBar {
+            let now = place(d, "window.blood")
+            assert now.y == r.y && now.x > r.x + other.w / 2.0
+        }
+        d.send_input(.Up { x: x + other.w, y: 150.0 })
+        d.draw_frames(60)
+        assert d.page.carry.item() is .None
+        assert ids(d)[if area is .TabBar { 1 } else { 0 }] == "window.blood"
+    }
+}
+
+priv fn narrower(mut d: kit.testing.TestWindow<Page, PageMsg>, w: f32) {
+    d.page.w = w
+    d.redraw()
+}
+priv fn chosen(look: TabStyle, id: str) -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = page()
+    d.page.strip.style = look
+    d.page.selected = id.clone()
+    d.redraw()
+    d.advance_ms(1000)
+    d
+}
+
+test "however the tab bar is resized, every tab is at its place in the same frame" {
+    let sizes: [f32; 12] = [416.0, 401.0, 380.0, 330.5, 260.0, 200.0, 290.0, 420.0, 700.0, 900.0, 640.0, 300.0]
+    for look in [TabStyle.Plain, .Pills, .Glass] {
+        for id in ["window.blood", "divider.blood", "scrolling.blood"] {
+            kit.testing.check_follows_resize({ => chosen(look, id) }, sizes, narrower)
+        }
+    }
+}
+
+test "a tab bar that is resized while a tab closes goes on closing, and one at rest starts nothing" {
+    let d = chosen(.Plain, "window.blood")
+    let r = d.rect_of("Close window.blood")
+    d.click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.draw_frames(2)
+    let next = d.page.tabs[1].id.clone()
+    let moving = place(d, next).x
+    narrower(mut d, d.page.w - 1.0)
+    assert (place(d, next).x - moving).abs() < 4.0 && d.scene.wants_frame_now()
+    d.advance_ms(1000)
+    assert place(d, next).x < moving
+}
+
+/// The widest that a tab of the tab bars below may be.
+priv const MOST_PT: f32 = 240.0
+/// Glass whose tabs are at most `MOST_PT` wide, with the first `n` of them, in a tab bar `w` wide.
+priv fn narrow(n: u64, w: f32 = 900.0) -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = page()
+    d.page.strip = TabBarState.glass()
+    d.page.max_tab_width_pt = .Some(MOST_PT)
+    d.page.tabs.truncate(n)
+    d.page.w = w
+    d.redraw()
+    d.advance_ms(1000)
+    d
+}
+priv fn capsule(d: kit.testing.TestWindow<Page, PageMsg>) -> ui.Rect {
+    d.scene.rect_of(ui.key("page").child("tabs").child("capsule")) ?? ui.Rect.zero()
+}
+/// Where the tabs on the screen end, also those that close, but not `away` and none with nothing left of it.
+priv fn reach(d: kit.testing.TestWindow<Page, PageMsg>, away: str) -> f32 {
+    let out: f32 = 0.0
+    for e in merge_tabs(d.page.strip.shown_tabs, d.page.tabs) {
+        if e.tab.id == away { continue }
+        if d.scene.rect_of(content_id(row_id(ui.key("page").child("tabs")), e.tab.id)) is .Some(r) && r.w > 0.0 {
+            out = std.num.max(out, r.right())
+        }
+    }
+    out
+}
+/// What went wrong while the capsule went its `way`, now and in the frames up to rest: a tab past it, a hole after
+/// the last one, or a step back or one too long. It was at `was`. `away` is a tab dragged out.
+priv fn follow(mut d: kit.testing.TestWindow<Page, PageMsg>, from: f32, way: f32, away: str = "") -> str {
+    let was = from
+    let inset = glass_inset(kit.TAB_ROW_HEIGHT)
+    for frame in 0u64..90 {
+        let (edge, end) = (capsule(d).right(), reach(d, away))
+        if end > edge - inset + 0.6 { return "frame $frame: a tab ends at $end, past the capsule at $edge" }
+        if away.is_empty() && edge - inset - end > TAB_GAP + 0.6 { return "frame $frame: a hole from $end to $edge" }
+        if (edge - was) * way < -0.01 { return "frame $frame: the capsule went back from $was to $edge" }
+        // The spring is fastest at about an eighth of the way in a frame.
+        if (edge - was).abs() > 0.16 * MOST_PT { return "frame $frame: a jump from $was to $edge" }
+        if edge > d.page.w + 0.01 { return "frame $frame: the capsule is past the tab bar at $edge" }
+        was = edge
+        d.draw_frames(1)
+    }
+    if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+}
+
+test "tabs no wider than asked have a capsule as wide as they are, and from where they fill it all is as before" {
+    let inset = glass_inset(kit.TAB_ROW_HEIGHT)
+    // Five fill the tab bar, and nine scroll.
+    for n in [1u64, 2, 3, 5, 9] {
+        let d = narrow(n)
+        let (c, first, last) = (capsule(d), place(d, NAMES[0]), place(d, NAMES[n - 1]))
+        assert c.x == 0.0 && first.x == inset
+        for i in 0..n { assert place(d, NAMES[i]).w <= MOST_PT + 0.5 }
+        if n < 9 { assert (c.right() - last.right() - inset).abs() < 0.5 }
+        if n >= 5 {
+            assert c.w == 900.0 && first.w < MOST_PT - 1.0
+            let all = narrow(n)
+            all.page.max_tab_width_pt = .None
+            all.redraw()
+            all.advance_ms(1000)
+            for i in 0..n { assert place(all, NAMES[i]) == place(d, NAMES[i]) }
+            assert capsule(all) == c
+        } else {
+            assert (first.w - MOST_PT).abs() < 0.5 && c.w < 900.0
+        }
+    }
+}
+
+test "beside the tabs a press moves the window and selects none, and a tab dropped there goes last" {
+    let d = narrow(2)
+    let c = capsule(d)
+    let (x, y) = (c.right() + 30.0, c.y + c.h / 2.0)
+    let press = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+    }
+    assert ui.engine.press_is_free(d.scene, press)
+    d.click_at(x, y)
+    d.draw_frames(4)
+    assert d.page.selected == NAMES[0]
+    let r = place(d, NAMES[0])
+    d.send_input(.Down { x: r.x + 30.0, y })
+    d.send_input(.Move { x: r.x + 40.0, y })
+    d.draw_frames(2)
+    d.send_input(.Move { x, y })
+    d.draw_frames(30)
+    // Held at the end of the tabs, and no further.
+    assert (capsule(d).w - c.w).abs() < 0.5
+    d.send_input(.Up { x, y })
+    d.draw_frames(60)
+    assert ids(d) == [NAMES[1].clone(), NAMES[0].clone()] && d.page.carry.item() is .None
+    assert (capsule(d).w - c.w).abs() < 0.5
+}
+
+test "the capsule grows and shrinks with its tabs in every frame, as they open, close, are dragged out and come back" {
+    let d = narrow(2, 800.0)
+    let was = capsule(d).right()
+    d.page.tabs.push(Tab { id: "new", title: "new", symbol: .DocText })
+    d.page.selected = "new"
+    d.redraw()
+    assert follow(mut d, was, 1.0) == ""
+    // A fourth one fills the tab bar.
+    let was = capsule(d).right()
+    d.page.tabs.push(Tab { id: "fourth", title: "fourth", symbol: .DocText })
+    d.redraw()
+    assert follow(mut d, was, 1.0) == "" && capsule(d).w == 800.0
+    d.page.tabs.retain({ t => t.id != "fourth" })
+    let was = capsule(d).right()
+    d.redraw()
+    assert follow(mut d, was, -1.0) == ""
+    // One closes under the pointer, and then the one in the middle.
+    let new = place(d, "new")
+    d.send_input(.Move { x: new.x + 40.0, y: new.y + new.h / 2.0 })
+    d.draw_frames(4)
+    let r = d.rect_of("Close new")
+    let was = capsule(d).right()
+    d.click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    assert follow(mut d, was, -1.0) == "" && ids(d).len() == 2
+    kit.reorder.insert_item(mut d.page.tabs, 1, Tab { id: "middle", title: "middle", symbol: .DocText })
+    d.redraw()
+    d.advance_ms(1000)
+    let was = capsule(d).right()
+    d.page.tabs.retain({ t => t.id != "middle" })
+    d.redraw()
+    assert follow(mut d, was, -1.0) == ""
+    // The last one is dragged out, and comes back.
+    let last = place(d, NAMES[1])
+    let (x, y) = (last.x + 30.0, last.y + last.h / 2.0)
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x + 10.0, y })
+    d.draw_frames(2)
+    let was = capsule(d).right()
+    d.send_input(.Move { x, y: 150.0 })
+    assert follow(mut d, was, -1.0, NAMES[1]) == ""
+    assert (capsule(d).right() - place(d, NAMES[0]).right() - glass_inset(kit.TAB_ROW_HEIGHT)).abs() < 0.5
+    let was = capsule(d).right()
+    // Back in the hand over the tab bar, it may lie past the capsule while that makes room for it.
+    d.send_input(.Move { x, y })
+    assert follow(mut d, was, 1.0, NAMES[1]) == ""
+    let was = capsule(d).right()
+    d.send_input(.Up { x, y })
+    assert follow(mut d, was, 0.0) == "" && ids(d) == [NAMES[0].clone(), NAMES[1].clone()]
+}
+
+test "a tab bar whose tabs are no wider than asked is at its place in the same frame however it is resized" {
+    let sizes: [f32; 9] = [900.0, 760.0, 731.0, 700.0, 420.0, 728.0, 740.0, 1000.0, 600.0]
+    kit.testing.check_follows_resize({ => narrow(3) }, sizes, narrower)
+}

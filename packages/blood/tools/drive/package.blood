@@ -1,0 +1,9 @@
+/// Composition: runs the client without a window and drives it from the command line. `./b drive help` says how.
+Package {
+    name: "tools.drive"
+    entry: "tools.drive.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+    deps: [
+        Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }
+    ]
+}

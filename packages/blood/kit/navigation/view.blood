@@ -1,0 +1,176 @@
+/// Draws the rows in sight and turns input into messages.
+namespace kit.navigation
+
+/// Rows are ready this far beyond the edges.
+priv const OVERSCAN: f32 = 60.0
+
+/// Draws the list, `w` by `h`, in the open container. Over a sidebar's material, give it `p.on_pane()`.
+/// `folder_animation` is the folder of a `Group` with this title between closed, 0, and open, 1, for a set of icons
+/// that can draw one.
+pub fn State.draw(
+    s: State, p: kit.Palette, mut v: ui.View<Msg>, w: f32, h: f32, turning: Option<fn(str, f32) -> kit.Symbol> = .None
+) {
+    let now = v.now_ns
+    let calm = p.reduce_motion || !(v.springs.pref is .Full)
+    let box = v.scope_id().child("list")
+    let more = p.metrics.nav_row_height - kit.SIDEBAR_ROW_HEIGHT
+    if s.box != box || s.scroll.viewport_len != h || s.is_motion_reduced != calm
+        || s.layout.extra_height != more
+        || s.duration_scale != p.metrics.duration_scale {
+        v.tell_first(
+            .Sized { box, h, is_motion_reduced: calm, extra_height: more, duration_scale: p.metrics.duration_scale }
+        )
+    }
+    if s.transition.is_some() { if s.transition_progress(now) >= 1.0 { v.tell(.Settled) } else { v.keep_moving() } }
+    if s.drag is .Some(d) && d.return_start_ns is .Some(since) {
+        if now >= since + RETURN_DURATION_NS { v.tell(.ReturnEnded) } else { v.keep_moving() }
+    }
+    if s.scroll.is_animating(now) || !s.fading_items.is_empty() && now < s.fade_start_ns + CONTENT_FADE_NS {
+        v.keep_moving()
+    }
+    let raw = if s.pending is .Some(id) && s.layout.index.get_cloned(id) is .Some(i) {
+        s.shown_at(i, 0.0, h)
+    } else {
+        s.offset_in(now, h)
+    }
+    let at = ui.engine.on_pixels(raw)
+    let low = at - s.top - OVERSCAN
+    let high = at - s.top + h + OVERSCAN
+    let rows = if s.transition.is_some() {
+        s.layout.placed(if calm { 1.0 } else { s.transition_progress(now) }, low, high)
+    } else {
+        s.layout.resting(low, high)
+    }
+    let f = FrameContext {
+        w, now, is_motion_reduced: calm, is_list_focused: v.is_focused(s.focus_id()), folder_animation: turning
+    }
+    let g = v.open_stack(
+        "list", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) },
+    )
+    let first = if rows.is_empty() { 0 } else { rows[0].slot }
+    let y0 = if rows.is_empty() { 0.0 } else { ui.engine.on_pixels(rows[0].y) }
+    // The row under the pointer stays, however far the list scrolls: the engine ends a drag whose node goes.
+    let far = s.dragged_row_outside(rows, now)
+    let sticky: Option<ui.Sticky> = match far {
+        .Some(row) => .Some(ui.Sticky { row: row.slot, y: row.y - at + s.top }), .None => .None
+    }
+    let shown = ui.ListAt {
+        first, end: first + rows.len(), anchor: first, top: y0 - at + s.top, sticky, count: s.layout.slots.len()
+    }
+    v.list("rows", ui.Box { w: .Fill, h: .Fill }, shown) { mut v =>
+        for row in rows { s.draw_row(mut v, p, row, f) }
+        if far is .Some(row) { s.draw_row(mut v, p, row, f) }
+    }
+    v.describe_name(s.name)
+    v.on_input { move e => s.reply(move e, now) }
+    v.always_tab()
+    if s.style is .Menu {
+        v.skip_tab()
+        v.keep_focus()
+    }
+    s.draw_editor(mut v, p, w, now)
+    if s.top > 0.0 {
+        // What has scrolled under the toolbar can't be pressed there.
+        let cover = v.open_stack("cover", ui.Box { w: .Fill, h: .Fixed(s.top) })
+        v.end(move cover)
+        v.on_input { move _e => .Take }
+        v.moves_window()
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+    }
+    s.draw_insertion_line(mut v, p, w)
+    if s.scroll.vertical_scroller(
+        ui.Rect.new(0.0, s.top, w, h - s.top), s.content_height_now(now), at, now, v.scrollers_take_room
+    ) is .Some(k) {
+        s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> Msg => .Scroll(m) })
+    }
+    v.end(move g)
+}
+
+/// The row under the pointer, when it isn't one of `rows`.
+priv fn State.dragged_row_outside(s: State, rows: [PlacedRow], now: u64) -> Option<PlacedRow> {
+    if !s.is_dragging() { return .None }
+    let .Some(d) = s.drag else { return .None }
+    let slot = s.layout.index.get_cloned(d.id)?
+    if rows.any({ row => row.slot == slot }) { return .None }
+    let r = s.rect(d.id, now)?
+    .Some(PlacedRow { slot, y: r.y - s.top + s.offset(now), metrics: s.layout.slots[slot].metrics_at(s.progress(now)) })
+}
+
+/// So close to the edge of a row something is dragged between two of them.
+priv const INSERTION_MARGIN: f32 = 7.0
+/// The place between two rows under `y` of the list's box, unless `y` is well inside a row. Nothing goes in front of
+/// a heading.
+pub fn State.insertion_point_at(s: State, y: f32, now: u64) -> Option<InsertionPoint> {
+    let id = s.row_at(y, now)?
+    let r = s.rect(id, now)?
+    let heading = s.item(id) is .Some(i) && i.role is .Heading
+    if y > r.bottom() - INSERTION_MARGIN { return .Some(.After(id)) }
+    if y < r.y + INSERTION_MARGIN && !heading { .Some(.Before(id)) } else { .None }
+}
+/// The row under `y` of the list's box that isn't on its way out.
+pub fn State.row_at(s: State, y: f32, now: u64) -> Option<str> {
+    if y < s.top { return .None }
+    let to = y - s.top + s.offset(now)
+    let rows = if s.transition.is_some() {
+        s.layout.placed(s.progress(now), to, to + 0.01)
+    } else {
+        s.layout.resting(to, to + 0.01)
+    }
+    if rows.is_empty() || s.layout.slots[rows[0].slot].is_removing() {
+        .None
+    } else {
+        .Some(s.layout.slots[rows[0].slot].item.id.clone())
+    }
+}
+
+priv fn State.reply(s: State, move e: ui.InputEvent, now: u64) -> ui.Reply<Msg> {
+    if s.scroll.input(e) is .Some(r) {
+        return match r { .Send(m) => .Send(.Scroll(m)), .Menu(m) => .Menu(.Scroll(m)), .Take => .Take, .Pass => .Pass }
+    }
+    match e.kind {
+        .Down { button, .. } => {
+            if kit.opens_menu(button, e.mods) {
+                return .Menu(.Menu { id: s.row_at(e.y, now), keys: false })
+            }
+            if s.style is .Menu { .Pass } else { .Take }
+        }
+        .Move => {
+            if !(s.style is .Menu) { return .Pass }
+            let .Some(id) = s.row_at(e.y, now) else { return .Pass }
+            if s.selection is .Some(chosen) && chosen == id { return .Pass }
+            // A few points of a row can lie past the edge. Its middle has to show.
+            if s.rect(id, now) is .Some(r) {
+                let mid = r.y + r.h / 2.0
+                if mid < s.top || mid > s.scroll.viewport_len { return .Pass }
+            }
+            let chooses = match s.item(id) { .Some(item) => item.role is .Item, .None => false }
+            if chooses { .Send(.Hover(move id)) } else { .Pass }
+        }
+        .Key { key, .. } => {
+            if s.style is .Menu { return .Pass }
+            if key is .F { n } && n == 10 && e.mods.shift || key is .Enter && e.mods.ctrl {
+                return .Menu(.Menu { id: s.focused_id().map({ move id => id }), keys: true })
+            }
+            if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+            match key {
+                .Down | .Up | .Home | .End | .PageUp | .PageDown | .Left | .Right | .Enter | .Space => .Send(.Key(key))
+                .Escape => if s.is_dragging() { .Send(.CancelDrag { keys: true }) } else { .Pass }
+                _ => .Pass
+            }
+        }
+        .Text { text } => {
+            if s.style is .Menu || text.is_empty() { return .Pass }
+            // The Mac doesn't bring control characters as text.
+            if s.forwards_typing || starts_word(text) { .Send(.Type(move text)) } else { .Pass }
+        }
+        .Blur => if s.focus_group is .None { .Pass } else { .Send(.Blur) }
+        _ => .Pass
+    }
+}
+
+/// Whether typing `text` can start a search by title.
+priv fn starts_word(text: str) -> bool {
+    match std.text.Char.check(std.text.scalar_at(text, 0)) { .Some(c) => std.text.is_alphanumeric(c), .None => false }
+}

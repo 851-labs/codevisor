@@ -1,0 +1,10 @@
+/// What the services of every app share: the numbers of requests, and how long quitting waits.
+/// It is not in `packages/blood/worker`, because models and screens hold these numbers, and they may not use a live package.
+namespace core
+
+/// Ties an answer of a service to its request. The service counts them.
+@derive(Copy, Eq, bind.Pack) pub struct RequestId { pub number: u64 }
+pub fn RequestId.new(number: u64) -> RequestId { RequestId { number } }
+
+/// How long an app that quits waits for the last saves.
+pub const QUIT_TIMEOUT_MS: u64 = 2000

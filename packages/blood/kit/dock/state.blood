@@ -1,0 +1,216 @@
+/// A window of panes: its layout, what moves, and what a person does to it.
+///
+/// ```blood
+/// // The window's state holds a `kit.dock.State`, and what is in each pane under its `PaneId`.
+/// let dock_style = kit.dock.DockStyle { w, h }
+/// kit.dock.panes(mut v, "panes", s.dock, dock_style, p, { (move m) -> Msg => .Dock(m) }, { (id) -> str => s.name(id)
+/// }) {
+///     mut v, move one => s.draw_pane(one, p, mut v)
+/// }
+/// // In `on`:
+/// match s.dock.on(m, mut cmds) { .Some(.Closed(id)) => s.forget(id), _ => {} }
+/// // Any other change to the layout, with its motion:
+/// s.dock.change(cmds.now()) { mut t => t.swap(a, b) }
+/// ```
+namespace kit.dock
+
+/// What a person asks of the pane with the keyboard, from a key, a menu or a button.
+@derive(Copy, Eq, Show) pub enum PaneCommand {
+    Split(Side)
+    Close
+    /// Lets it cover all the others, or brings them back.
+    Zoom
+    Focus(Side), Next, Previous
+    /// Moves its divider that way.
+    MoveDivider(Side)
+    /// Trades places with the pane on that side.
+    Swap(Side)
+    Equalize
+}
+
+@derive(Copy, Eq) pub enum Msg {
+    /// Draw saw a new size or setting.
+    Sized { dock_id: ui.Id, area: DockArea, is_motion_reduced: bool, takes_keys: bool }
+    Command(PaneCommand)
+    Press(PaneId)
+    /// The keyboard went into something in a pane, or out of all of them.
+    FocusWithin(Option<PaneId>)
+    /// A press on a divider at `at` along its axis, when the part before it shows `before_len` long.
+    StartResize { divider: DividerId, at: f32, before_len: f32 }
+    Resize { at: f32 }
+    EndResize
+    SetDivider { divider: DividerId, to: f32 }
+    ResetDivider(DividerId)
+}
+
+/// What the owner does after a message.
+@derive(Copy, Eq, Show) pub enum Out {
+    /// A pane opened and has the keyboard. Fill it.
+    Opened(PaneId)
+    /// A pane is gone, and what the owner keeps for it can go too. `is_focused()` says where the keyboard went.
+    Closed(PaneId)
+    /// Somebody chose a pane. Give the keyboard to what is in it.
+    Focused(PaneId)
+    /// The last pane doesn't close by itself. An app may close its window, or empty the pane.
+    CloseLast(PaneId)
+}
+
+@derive(Copy) struct DividerDrag { divider: DividerId, pointer_start: f32, before_len: f32 }
+
+pub struct State {
+    pub tree: Tree
+    priv transition: PaneTransition = PaneTransition {}
+    priv area: DockArea = DockArea { rect: ui.Rect.zero() }
+    /// The dock's own box, whose panes take keys when `takes_keys` is on.
+    priv dock_id: ui.Id = ui.Id.none()
+    priv takes_keys: bool = false
+    priv is_motion_reduced: bool = false
+    priv divider_drag: Option<DividerDrag> = .None
+    priv focused_within: Option<PaneId> = .None
+    /// The pane that lies over the others while it moves.
+    priv raised_pane: Option<PaneId> = .None
+}
+pub fn State.new(move tree: Tree) -> State { State { tree: move tree } }
+/// The pane that commands such as "split" and "close" are for.
+pub fn State.focused(s: State) -> PaneId { s.tree.focused() }
+
+/// How far one key press moves a divider, and with Shift.
+const DIVIDER_STEP: f32 = 10.0
+const DIVIDER_LARGE_STEP: f32 = 50.0
+
+/// The panes as they rest, with the zoomed one over everything.
+fn State.snapshot(s: State, area: DockArea) -> PaneSnapshot {
+    let panes = s.tree.layout(area).panes
+    if s.tree.zoomed() is .Some(z) { for one in mut panes { if one.pane == z { one.rect = area.rect } } }
+    PaneSnapshot { panes: move panes, focus: s.tree.focused() }
+}
+
+/// Changes the layout, and lets the panes move from where they show to where they belong. All changes go through
+/// here, also those that nobody asked for, as when a shell exits.
+pub fn State.change<R>(mut s: State, now: u64, work: (mut Tree) -> R) -> R {
+    let was = s.snapshot(s.area)
+    let zoomed = s.tree.zoomed()
+    let out = work(mut s.tree)
+    // The divider that is dragged can be another one now, or none, and then nothing hears the button go up.
+    let to = s.snapshot(s.area)
+    let same = [one.pane for one in was.panes] == [one.pane for one in to.panes]
+    if !same || s.tree.zoomed() is .Some(_) { s.divider_drag = .None }
+    if s.is_motion_reduced || s.area.rect.w <= 0.0 {
+        s.transition = PaneTransition {}
+        return out
+    }
+    s.transition = s.transition.retarget(was, to, s.area, now)
+    s.raised_pane = .Some(zoomed ?? s.tree.focused())
+    out
+}
+
+/// For all messages of the panes. Says what the owner has to do.
+pub fn State.on<Msg2>(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg2>) -> Option<Out> {
+    let now = cmds.now()
+    let area = s.area
+    match m {
+        .Sized { dock_id: at, area, is_motion_reduced: calm, takes_keys: keys } => {
+            s.dock_id = at
+            s.area = area
+            s.is_motion_reduced = calm
+            s.takes_keys = keys
+            if calm { s.transition = PaneTransition {} }
+        }
+        .Command(command) => return s.run_command(command, mut cmds)
+        .Press(id) => {
+            if id != s.focused() { let _ = s.change(now) { mut t => t.focus_on(id) } }
+            return s.focus_changed(mut cmds)
+        }
+        .FocusWithin(id) => {
+            s.focused_within = id
+            if id is .Some(id) && id != s.focused() { let _ = s.change(now) { mut t => t.focus_on(id) } }
+        }
+        .StartResize { divider: grip, at, before_len: before } => {
+            s.divider_drag = .Some(DividerDrag { divider: grip, pointer_start: at, before_len: before })
+            // Caught on its way, the divider stays under the pointer.
+            if s.transition.is_animating(now) { let _ = s.change(now) { mut t => t.resize(grip, before, area) } }
+        }
+        .Resize { at } => if s.divider_drag is .Some(h) {
+            let _ = s.tree.resize(h.divider, h.before_len + at - h.pointer_start, area)
+        }
+        .EndResize => s.divider_drag = .None
+        .SetDivider { divider: grip, to } => { let _ = s.change(now) { mut t => t.resize(grip, to, area) } }
+        .ResetDivider(grip) => {
+            s.divider_drag = .None
+            let _ = s.change(now) { mut t => t.reset(grip) }
+        }
+    }
+    .None
+}
+
+/// Tells the owner who has the keyboard, and moves it when the panes themselves take keys.
+fn State.focus_changed<Msg2>(s: State, mut cmds: ui.Cmds<Msg2>) -> Option<Out> {
+    let id = s.focused()
+    if s.takes_keys { cmds.focus(s.pane_id(id)) }
+    .Some(.Focused(id))
+}
+/// The box of a pane, with everything in it: its children are what `body` draws.
+pub fn State.pane_id(s: State, id: PaneId) -> ui.Id { s.dock_id.child(id.key()).child("box") }
+fn PaneId.key(id: PaneId) -> str { "pane-${id.n}" }
+fn DividerId.key(g: DividerId) -> str { "grip-${g.split}-${g.index}" }
+
+priv fn State.run_command<Msg2>(mut s: State, command: PaneCommand, mut cmds: ui.Cmds<Msg2>) -> Option<Out> {
+    let now = cmds.now()
+    let area = s.area
+    let own = s.focused()
+    match command {
+        .Split(side) => {
+            let .Some(new) = s.change(now) { mut t => t.split(own, side) } else { return .None }
+            let _ = s.focus_changed(mut cmds)
+            return .Some(.Opened(new))
+        }
+        .Close => {
+            if !s.change(now, { mut t => t.close(own) }) { return .Some(.CloseLast(own)) }
+            let _ = s.focus_changed(mut cmds)
+            return .Some(.Closed(own))
+        }
+        .Zoom => s.change(now) { mut t => t.toggle_zoom(own) }
+        .Focus(side) => if s.change(now, { mut t => t.focus_toward(side, area) }) { return s.focus_changed(mut cmds) }
+        .Next | .Previous => {
+            s.change(now) { mut t => t.focus_next(command is .Previous) }
+            return s.focus_changed(mut cmds)
+        }
+        .MoveDivider(side) => { let _ = s.change(now) { mut t => t.move_divider(own, side, DIVIDER_STEP, area) } }
+        .Swap(side) => if s.tree.layout(area).neighbor(own, side) is .Some(other) {
+            let _ = s.change(now) { mut t => t.swap(own, other) }
+            return s.focus_changed(mut cmds)
+        }
+        .Equalize => s.change(now) { mut t => t.equalize() }
+    }
+    .None
+}
+
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+priv const CMD_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+priv const CMD_OPT: ui.Mods = ui.Mods { cmd: true, opt: true }
+priv const CMD_CTRL: ui.Mods = ui.Mods { cmd: true, ctrl: true }
+priv const CMD_OPT_SHIFT: ui.Mods = ui.Mods { cmd: true, opt: true, shift: true }
+/// The keys that Mac terminals and editors use for panes.
+priv const KEYS: [(ui.KeyIn, ui.Mods, PaneCommand); 19] = [
+    (.Char { ch: 'd' }, CMD, .Split(.Right)), (.Char { ch: 'd' }, CMD_SHIFT, .Split(.Bottom))
+    (.Char { ch: 'w' }, CMD, .Close), (.Enter, CMD_SHIFT, .Zoom), (.Char { ch: '=' }, CMD_CTRL, .Equalize)
+    (.Char { ch: ']' }, CMD, .Next), (.Char { ch: '[' }, CMD, .Previous)
+    (.Left, CMD_OPT, .Focus(.Left)), (.Right, CMD_OPT, .Focus(.Right))
+    (.Up, CMD_OPT, .Focus(.Top)), (.Down, CMD_OPT, .Focus(.Bottom))
+    (.Left, CMD_CTRL, .MoveDivider(.Left)), (.Right, CMD_CTRL, .MoveDivider(.Right))
+    (.Up, CMD_CTRL, .MoveDivider(.Top)), (.Down, CMD_CTRL, .MoveDivider(.Bottom))
+    (.Left, CMD_OPT_SHIFT, .Swap(.Left)), (.Right, CMD_OPT_SHIFT, .Swap(.Right))
+    (.Up, CMD_OPT_SHIFT, .Swap(.Top)), (.Down, CMD_OPT_SHIFT, .Swap(.Bottom))
+]
+
+/// What a key asks of a pane. An app can ask this where its own keys arrive, or put the same ones into its menus.
+fn command_for_key(key: ui.KeyIn, mods: ui.Mods) -> Option<PaneCommand> {
+    let key: ui.KeyIn = if key is .Char { ch: 'D' } { .Char { ch: 'd' } } else { key }
+    for (k, m, command) in KEYS { if k == key && m == mods { return .Some(command) } }
+    .None
+}
+/// The same keys while an editor or a terminal in a pane has the keyboard. That one hears them first.
+pub fn State.bind_keys<Msg2>(s: State, mut v: ui.View<Msg2>, send: PaneCommand -> Msg2) {
+    if s.focused_within is .None { return }
+    for (key, mods, command) in KEYS { v.key(key, mods, send(command)) }
+}

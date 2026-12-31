@@ -1,0 +1,71 @@
+/// A workspace as it is open in this window. Its tabs come from the server, and how each is split is up to the person.
+namespace client.pages
+
+/// What a person does with tabs and panes, from a key, a menu or a button.
+@derive(Copy, Eq, Show, std.Variants) pub enum Action {
+    NewTab, NextTab, PreviousTab, SplitRight, SplitDown, NextPane, PreviousPane
+    /// The pane with the keyboard, or its tab when it is the only one there.
+    Close
+}
+pub enum Msg {
+    TabBar(kit.tab_bar.TabMsg), Drag(kit.reorder.DragMsg), Panes(kit.dock.Msg)
+    Content { pane: kit.dock.PaneId, msg: client.contents.Msg }
+}
+/// The last pane of the last tab was closed. What becomes of the page is for the window to say.
+@derive(Copy, Eq, Show) pub enum Out { ClosedLast }
+
+/// What is in one pane.
+struct Leaf { pane: kit.dock.PaneId, title: str, content: client.contents.State }
+struct Tab { id: client.workspaces.TabId, panes: kit.dock.State, leaves: Vec<Leaf> }
+
+pub struct State {
+    priv id: client.workspaces.WorkspaceId
+    /// There is always one.
+    priv tabs: Vec<Tab>
+    priv selected: u64 = 0
+    /// The tabs as the bar shows them, made again when one changes.
+    priv strip: Vec<kit.tab_bar.Tab> = []
+    priv bar: kit.tab_bar.TabBarState = kit.tab_bar.TabBarState.glass_in_toolbar()
+    priv drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
+    /// How many tabs were opened here, for their names.
+    priv opened: u64 = 0
+}
+/// A dock starts with one pane, which has the first number.
+priv fn Tab.new(id: client.workspaces.TabId, title: str, content: client.workspaces.TabContent) -> Tab {
+    let panes = kit.dock.State.new(kit.dock.Tree.new(kit.dock.MIN_PANE_SIZE))
+    let first = Leaf { pane: panes.focused(), title: title.clone(), content: client.contents.State.new(content) }
+    Tab { id: id.clone(), panes, leaves: [first] }
+}
+pub fn State.new(w: client.workspaces.Workspace) -> State {
+    let s = State { id: w.id.clone(), tabs: [Tab.new(t.id, t.title, t.content) for t in w.tabs] }
+    if s.tabs.is_empty() { s.open_tab() }
+    s.refresh_strip()
+    s
+}
+pub fn State.id(s: State) -> view client.workspaces.WorkspaceId { s.id }
+priv const NEW_TAB_TITLE: str = "New Tab"
+/// Opens one after the selected tab and selects it.
+fn State.open_tab(mut s: State) {
+    s.opened += 1
+    let tab = Tab.new(client.workspaces.TabId { text: "new-${s.opened}" }, NEW_TAB_TITLE, .Empty)
+    let at = if s.tabs.is_empty() { 0 } else { s.selected + 1 }
+    kit.reorder.insert_item(mut s.tabs, at, tab)
+    s.selected = at
+}
+priv fn Tab.focused_leaf(t: Tab) -> u64 {
+    let own = t.panes.focused()
+    t.leaves.find_index({ l => l.pane == own }) ?? 0
+}
+fn State.refresh_strip(mut s: State) {
+    let can_close = s.tabs.len() > 1
+    s.strip = [{
+        let leaf = t.leaves[t.focused_leaf()]
+        kit.tab_bar.Tab { id: t.id.text.clone(), title: leaf.title.clone(), symbol: leaf.content.symbol(), can_close }
+    } for t in s.tabs]
+}
+/// For the tests of the window: the tabs as they show.
+pub fn State.strip_for_tests(s: State) -> view Vec<kit.tab_bar.Tab> { s.strip }
+/// What the page is called: the title of the pane with the keyboard.
+pub fn State.title(s: State) -> view str { s.strip[s.selected].title }
+/// With one tab its title is enough.
+pub fn State.has_tab_bar(s: State) -> bool { s.tabs.len() > 1 }

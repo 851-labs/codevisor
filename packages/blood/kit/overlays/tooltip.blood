@@ -1,0 +1,199 @@
+/// Tooltips: the name of what is under the pointer, once it has rested there. Pressing hides one, and so does going to
+/// another app.
+/// As on the Mac, the keyboard's focus doesn't show them.
+///
+/// After a control, name it. At the end of the window's root, draw the one that is due:
+///
+/// ```blood
+/// kit.icon_button(mut v, "new", "New thread", "square.and.pencil", kit.IconButton {}, p, .New)
+/// kit.tooltip(mut v, "new", s.tips, kit.tooltip_text("New thread", "⌘N")) { move m => .Tip(move m) }
+/// // at the end of the root
+/// kit.tooltip_layer(mut v, s.tips, p) { move m => .Tip(move m) }
+/// // and in `on`
+/// .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
+/// ```
+namespace kit
+
+pub enum TooltipMsg {
+    Enter { id: ui.Id, text: str }
+    Leave(ui.Id)
+    /// The control was pressed. Its tooltip stays away until the pointer comes back.
+    Hide(ui.Id)
+    DelayElapsed(u64)
+    Place { x: f32, y: f32 }
+}
+
+/// The control under the pointer and whether its tooltip shows.
+pub struct TooltipState {
+    priv hovered_id: ui.Id = ui.Id.none()
+    priv text: str = ""
+    priv generation: u64 = 0
+    priv is_due: bool = false
+    /// Where the pointer was when it was due.
+    priv pointer: Option<(f32, f32)> = .None
+    priv is_hidden: bool = false
+}
+/// One is enough for all tooltips of a window.
+pub fn TooltipState.new() -> TooltipState { TooltipState {} }
+/// The control under the pointer.
+pub fn TooltipState.hovered_id(s: TooltipState) -> ui.Id { s.hovered_id }
+/// The text of the tooltip while it shows, or nothing.
+pub fn TooltipState.visible_text(s: TooltipState) -> str { if s.is_due && !s.is_hidden { s.text.clone() } else { "" } }
+/// Its text once the pointer has rested long enough.
+pub fn TooltipState.pending_text(s: TooltipState) -> str { s.text.clone() }
+
+/// What `NSToolTipManager` waits on macOS 27.
+priv const TOOLTIP_DELAY_MS: i64 = 1500
+priv const TOOLTIP_PADDING_X: f32 = 6.0
+priv const TOOLTIP_PADDING_Y: f32 = SPACE_XXS
+/// Below the pointer's arrow.
+priv const TOOLTIP_OFFSET_Y: f32 = 18.0
+priv const MAX_TOOLTIP_WIDTH: f32 = 300.0
+priv const TOOLTIP_LINE_HEIGHT: f32 = 14.0
+
+/// Waits until the pointer has rested, then shows the tooltip in `tooltip_layer`.
+pub fn TooltipState.on<Msg>(
+    mut s: TooltipState, move m: TooltipMsg, mut c: ui.Cmds<Msg>, send: (move TooltipMsg) -> Msg
+) {
+    match move m {
+        .Enter { id, text } => {
+            // Another text doesn't bring back the tooltip of a control that was pressed.
+            if s.hovered_id == id && s.is_hidden { s.text = move text; return }
+            s = TooltipState { hovered_id: id, text: move text, generation: s.generation + 1 }
+            c.after(std.time.millis(TOOLTIP_DELAY_MS), send(.DelayElapsed(s.generation)))
+        }
+        .Leave(id) => { if s.hovered_id == id { s = TooltipState { generation: s.generation + 1 } } }
+        .Hide(id) => { if s.hovered_id == id { s.is_hidden = true } }
+        .DelayElapsed(turn) => { if turn == s.generation && !s.is_hidden { s.is_due = true } }
+        .Place { x, y } => { if s.is_due && s.pointer is .None { s.pointer = .Some((x, y)) } }
+    }
+}
+
+/// Gives the control just declared as `key` a tooltip, whatever kind it is.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, key: str, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg) {
+    let id = v.scope_id().child(key)
+    tooltip_around(mut v, id, s, text, send)
+}
+
+/// Gives any control a tooltip, by the id that takes its clicks. One that is off has a tooltip as well.
+pub fn tooltip_for<Msg>(mut v: ui.View<Msg>, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg) {
+    let over = v.is_hovered(id) || v.is_hovered(id.child(DISABLED_KEY))
+    update_tooltip(mut v, over, id, s, text, send)
+}
+
+/// The same for something with parts of its own, such as a field with a button in it.
+pub fn tooltip_around<Msg>(mut v: ui.View<Msg>, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg) {
+    let over = v.hover_within(id)
+    update_tooltip(mut v, over, id, s, text, send)
+}
+
+/// Tips for the actions of the `toolbar_group` or `toolbar_history` just declared as `key`.
+pub fn group_tooltips<Msg>(
+    mut v: ui.View<Msg>, key: str, s: TooltipState, texts: [str], send: (move TooltipMsg) -> Msg
+) {
+    let group = v.scope_id().child(key)
+    for i in 0..texts.len() {
+        let id = action_id(group, i)
+        let over = v.is_hovered(id) || v.is_hovered(id.child(DISABLED_KEY))
+        update_tooltip(mut v, over, id, s, texts[i], send)
+    }
+}
+
+/// Fills the open box with nothing but a tooltip: the whole text where it doesn't fit. `none` is a message that
+/// does nothing, for a click.
+pub fn tooltip_area<Msg>(
+    mut v: ui.View<Msg>, s: TooltipState, text: str, move none: Msg, send: (move TooltipMsg) -> Msg
+) {
+    v.button_box("touch", "", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()) }), move none)
+    v.skip_tab()
+    v.keep_focus()
+    v.decorative()
+    let id = hit_id(v.scope_id())
+    tooltip_for(mut v, id, s, text, send)
+}
+
+priv fn update_tooltip<Msg>(
+    mut v: ui.View<Msg>, over: bool, id: ui.Id, s: TooltipState, text: str, send: (move TooltipMsg) -> Msg
+) {
+    if over && (s.hovered_id != id || s.text != text) { v.tell(send(.Enter { id, text: text.clone() })) }
+    if !over && s.hovered_id == id { v.tell(send(.Leave(id))) }
+    if !over || s.hovered_id != id || s.is_hidden { return }
+    // What is held may be a part of it.
+    let under = v.hovered()
+    if v.is_held(under) { v.tell(send(.Hide(id))) }
+}
+
+/// Where a tooltip of `size` goes for a pointer at (`x`, `y`): under it, or over it at the bottom of the
+/// window, and always inside the window.
+@budget(max_heap_allocs: 0)
+fn tooltip_frame(x: f32, y: f32, size: ui.Size, window: ui.Size) -> ui.Rect {
+    let edge = SPACE_XS
+    let left = std.num.max(edge, std.num.min(x, window.w - size.w - edge))
+    let under = y + TOOLTIP_OFFSET_Y
+    let top = if under + size.h > window.h - edge { std.num.max(edge, y - size.h - SPACE_XS) } else { under }
+    ui.Rect.new(std.f32.round(left), std.f32.round(top), size.w, size.h)
+}
+
+/// Draws the tooltip that is due.
+pub fn tooltip_layer<Msg>(mut v: ui.View<Msg>, s: TooltipState, p: Palette, send: (move TooltipMsg) -> Msg) {
+    let holder = v.open_stack(
+        "tips", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }
+    )
+    let is_visible = s.is_due && !s.is_hidden && p.is_active
+    if is_visible && s.pointer is .Some(pointer) { draw_tooltip(mut v, s.text, pointer, p) }
+    v.decorative()
+    v.end(move holder)
+    if s.is_due && s.pointer is .None {
+        let (x, y) = v.pointer_now()
+        v.tell(send(.Place { x, y }))
+    }
+    let id = s.hovered_id
+    if id.is_none() { return }
+    // A control that is gone can't say that the pointer left it.
+    if !v.hover_within(id) && !v.is_hovered(id.child(DISABLED_KEY)) { v.tell(send(.Leave(id))) }
+    // As on the Mac, none stays when the person goes to another app.
+    if !p.is_active && !s.is_hidden { v.tell(send(.Hide(id))) }
+}
+
+priv fn draw_tooltip<Msg>(mut v: ui.View<Msg>, text: str, pointer: (f32, f32), p: Palette) {
+    let font = p.font(.Subheadline)
+    let window = ui.Size { w: v.width(), h: v.height() }
+    let room = std.num.min(MAX_TOOLTIP_WIDTH, window.w - SPACE_S - TOOLTIP_PADDING_X * 2.0)
+    let flow = v.wrap_rich(text, [ui.RichSpan { end: text.len().to_u32(), font }], room)
+    let size = ui.Size {
+        w: std.f32.ceil(
+            flow.width
+        ) + TOOLTIP_PADDING_X * 2.0, h: flow.lines.len().to_f32() * TOOLTIP_LINE_HEIGHT + TOOLTIP_PADDING_Y * 2.0
+    }
+    let r = tooltip_frame(pointer.0, pointer.1, size, window)
+    // The tip fades out when its layer goes too.
+    let hold = v.style(ui.Style {
+        overlay: true, blocks_input: false, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }
+        fade_exit: true
+    })
+    let look = v.style(ui.Style {
+        bg: .Some(p.tooltip_background), border_w: 0.5,
+        border: .Some(p.ink(if p.dark { 0.2 } else { 0.16 })), radius: p.metrics.radii.field, squircle: true
+        shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.2)
+        fade_exit: true, transition: .Curve(FADE), blocks_input: false
+    })
+    v.col("place", ui.Box { h: .Fill, style: hold }) { mut v =>
+        v.col(
+            "tip",
+            ui.Box {
+                w: .Fixed(r.w), h: .Fixed(r.h),
+                pad: ui.Insets { left: TOOLTIP_PADDING_X, top: TOOLTIP_PADDING_Y, right: 0.0, bottom: 0.0 }, style: look
+            }
+        ) { mut v =>
+            let ink = v.style(ui.Style { font, color: .Some(p.label) })
+            for i in 0..flow.lines.len() {
+                let l = flow.lines[i]
+                v.text_box(
+                    "$i", text[
+                        l.start.to_u64()..l.end.to_u64()
+                    ], .Fixed(std.f32.ceil(l.w) + 1.0), .Fixed(TOOLTIP_LINE_HEIGHT), ink
+                )
+            }
+        }
+    }
+}

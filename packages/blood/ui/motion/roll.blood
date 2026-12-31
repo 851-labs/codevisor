@@ -1,0 +1,125 @@
+/// How a scroll view moves by itself, with macOS's own numbers. They were measured on an
+/// `NSScrollView` in macOS 27 and match AppKit's `_NSElasticDeltaForTimeDelta`.
+namespace ui.engine
+
+/// The content comes back from past an end as `(x0 + v t PUSH) e^(-RATE t)`.
+pub const BOUNCE_RATE: f32 = 12.5
+pub const BOUNCE_PUSH: f32 = 0.31
+/// A page, Home, End or a reveal takes this long, as `NSScrollView`'s animated scrolling does.
+pub const GLIDE_NS: u64 = 200_000_000
+/// One step of a mouse wheel.
+pub const NOTCH_NS: u64 = 110_000_000
+/// Closer than this to the end, the content is there.
+const BOUNCE_DONE: f32 = 0.25
+
+/// One axis of a scroll view: where its content is and where it is going.
+@derive(Copy, Eq)
+pub enum Roll {
+    Rest { at: f32 }
+    /// Fingers hold the content at `at`, past the end `end`.
+    Held { at: f32, end: f32 }
+    /// Eases from `from`, moving at `v`, to a stop at `to`.
+    Glide { from: f32, v: f32, to: f32, start_ns: u64, dur_ns: u64 }
+    /// `out` past `end` and moving at `v`, on its way back.
+    Bounce { end: f32, out: f32, v: f32, start_ns: u64 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn since(start_ns: u64, now: u64) -> f32 {
+    if now <= start_ns { 0.0 } else { ((now - start_ns).to_f64() / 1_000_000_000.0).to_f32() }
+}
+
+/// Where the content comes to rest.
+@budget(max_heap_allocs: 0)
+pub fn Roll.target(r: Roll) -> f32 {
+    match r { .Rest { at } => at, .Held { end, .. } => end, .Glide { to, .. } => to, .Bounce { end, .. } => end }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn bounce_at(out: f32, v: f32, t: f32) -> motion.Pose {
+    let fade = std.f32.exp(0.0 - BOUNCE_RATE * t)
+    let x = out + v * BOUNCE_PUSH * t
+    motion.Pose { x: x * fade, v: (v * BOUNCE_PUSH - BOUNCE_RATE * x) * fade }
+}
+
+/// Whether it rests at the start, as a view that was never scrolled does.
+@budget(max_heap_allocs: 0)
+pub fn Roll.home(r: Roll) -> bool { r is .Rest { at } && at == 0.0 }
+
+/// Whether it still moves on its own at `now`. A finger resting on it does not count.
+@budget(max_heap_allocs: 0)
+pub fn Roll.busy(r: Roll, now: u64) -> bool {
+    match r {
+        .Rest { .. } | .Held { .. } => false
+        .Glide { start_ns, dur_ns, .. } => now < start_ns || now - start_ns < dur_ns
+        .Bounce { out, v, start_ns, .. } => {
+            let t = since(start_ns, now)
+            // Past the farthest point the distance only shrinks.
+            t < 0.08 || (t < 2.0 && bounce_at(out, v, t).x.abs() > BOUNCE_DONE)
+        }
+    }
+}
+
+/// The offset and its speed in points a second at `now`.
+@budget(max_heap_allocs: 0)
+pub fn Roll.at(r: Roll, now: u64) -> motion.Pose {
+    match r {
+        .Rest { at } | .Held { at, .. } => motion.Pose { x: at, v: 0.0 }
+        .Glide { from, v, to, start_ns, dur_ns } => {
+            if !r.busy(now) { return motion.Pose { x: to, v: 0.0 } }
+            // A cubic that starts at `from` with speed `v` and arrives with none.
+            let d = since(0, dur_ns)
+            let s = since(start_ns, now) / d
+            let way = to - from
+            let run = v * d
+            let x = from + run * s + (3.0 * way - 2.0 * run) * s * s + (run - 2.0 * way) * s * s * s
+            let dx = run + 2.0 * (3.0 * way - 2.0 * run) * s + 3.0 * (run - 2.0 * way) * s * s
+            motion.Pose { x, v: dx / d }
+        }
+        .Bounce { end, out, v, start_ns } => {
+            if !r.busy(now) { return motion.Pose { x: end, v: 0.0 } }
+            let p = bounce_at(out, v, since(start_ns, now))
+            motion.Pose { x: end + p.x, v: p.v }
+        }
+    }
+}
+
+/// Moves on from wherever it is at `now` to `to`, keeping its speed. The speed is cut to what
+/// still arrives without passing `to`.
+@budget(max_heap_allocs: 0)
+pub fn Roll.glide(r: Roll, to: f32, now: u64, dur_ns: u64) -> Roll {
+    let p = r.at(now)
+    if p.x == to || dur_ns == 0 { return .Rest { at: to } }
+    let most = 3.0 * (to - p.x).abs() / since(0, dur_ns)
+    let v = std.f32.clamp(p.v, 0.0 - most, most)
+    .Glide { from: p.x, v, to, start_ns: now, dur_ns }
+}
+
+/// Comes to rest at `most` instead of past it, as the content got shorter. What is still on its way there arrives when
+/// it would have.
+@budget(max_heap_allocs: 0)
+pub fn Roll.shortened(r: Roll, most: f32, now: u64) -> Roll {
+    let .Glide { start_ns, dur_ns, .. } = r else { return .Rest { at: most } }
+    if !r.busy(now) || r.at(now).x > most { return .Rest { at: most } }
+    r.glide(most, now, dur_ns - std.u64.saturating_sub(now, start_ns))
+}
+
+/// Lets go of content that is at `x` in a view that scrolls `0..most`, with the hand moving at `v`.
+@budget(max_heap_allocs: 0)
+pub fn let_go(x: f32, v: f32, most: f32, now: u64) -> Roll {
+    let end = clamp(x, most)
+    if x == end { return .Rest { at: x } }
+    // Only a push further out carries on. A hand already on its way back just lets go.
+    let out = x - end
+    .Bounce { end, out, v: if out * v > 0.0 { v } else { 0.0 }, start_ns: now }
+}
+
+/// The same motion, begun at `now` if it began before the clock did.
+@budget(max_heap_allocs: 0)
+fn Roll.rebased(r: Roll, now: u64) -> Roll {
+    match r {
+        .Glide { from, v, to, start_ns, dur_ns } => .Glide { from, v, to, start_ns: if start_ns == 0 { now } else { start_ns }, dur_ns }
+        .Bounce { end, out, v, start_ns } => .Bounce { end, out, v, start_ns: if start_ns == 0 { now } else { start_ns } }
+        _ => r
+    }
+}

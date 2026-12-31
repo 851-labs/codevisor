@@ -1,0 +1,44 @@
+[
+  {
+    "date": "2026-12-31",
+    "commit": "aaf8a0c65+",
+    "chip": "Apple M4 Max, 14 cores",
+    "macos": "27.0.1",
+    "blood": "0.0.28",
+    "load": 0.48,
+    "values": [
+      {
+        "name": "scroll_frame_minstr",
+        "value": 4.201
+      },
+      {
+        "name": "switch_frame_minstr",
+        "value": 16.223
+      },
+      {
+        "name": "drag_frame_minstr",
+        "value": 4.883
+      },
+      {
+        "name": "type_frame_minstr",
+        "value": 5.177
+      },
+      {
+        "name": "idle_frames",
+        "value": 0.0
+      },
+      {
+        "name": "memory_mb",
+        "value": 48.874
+      },
+      {
+        "name": "memory_many_mb",
+        "value": 52.118
+      },
+      {
+        "name": "size_mb",
+        "value": 3.642
+      }
+    ]
+  }
+]

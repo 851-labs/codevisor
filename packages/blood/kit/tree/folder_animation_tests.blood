@@ -1,0 +1,107 @@
+/// Icons of folders that open together with the arrow beside them.
+namespace kit.tree
+
+/// Its folder says how open it is.
+priv fn lively() -> IconProvider {
+    IconProvider { icon_for: default_icons().icon_for, folder_animation: .Some(
+        { _, open => .Custom { name: "$open", width: 16.0 } }
+    ) }
+}
+priv fn lively_project() -> kit.testing.TestWindow<Page, PageMsg> {
+    let d = project(Options {})
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d.page.icons = lively()
+    d.redraw()
+    d
+}
+priv fn row_of(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> ui.Id { d.page.tree.rows.row_id(id.hash()) }
+/// The name of the symbol in a row that shows whole.
+priv fn icon_in(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> str {
+    let all = d.scene.slab.v.decl
+    let .Some(node) = all.find(row_of(d, id).child("symbol").child("image")) else { return "" }
+    let from = all.text_at[node.to_u64()].to_u64()
+    std.text.from_utf8_lossy(all.bytes.view_range(from, from + all.text_len[node.to_u64()].to_u64()))
+}
+priv fn open_in(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> f32 {
+    let open: f64 = std.num.parse_f64(icon_in(d, id)) catch { std.Malformed { .. } => -1.0 }
+    open.to_f32()
+}
+/// How far the arrow of a row has turned, from the line that it draws first.
+priv fn arrow_in(d: kit.testing.TestWindow<Page, PageMsg>, id: str) -> f32 {
+    let all = d.scene.slab.v.decl
+    let .Some(row) = all.find(row_of(d, id)) else { return -1.0 }
+    for c in all.canvases {
+        if c.node <= row || c.node >= all.end[row.to_u64()] { continue }
+        let start = all.strokes[c.from.to_u64()].ctrl.to_array()
+        let (x, y) = (start[0] - ARROW_WIDTH / 2.0, start[1] - ARROW_WIDTH / 2.0)
+        // Its start is 1.6 to the left and 3.3 up before it turns.
+        return (std.f32.atan2(y, x) - std.f32.atan2(-3.3, -1.6)) * 4.0 / motion.TAU
+    }
+    -1.0
+}
+priv fn toggle(mut d: kit.testing.TestWindow<Page, PageMsg>, id: str, open: bool) {
+    d.page.tree.set_open(id, open, d.scene.now_ns)
+    d.redraw()
+}
+
+test "the icon of a folder opens as far as its arrow has turned, also when it turns around halfway" {
+    let d = lively_project()
+    d.draw_frames(2)
+    assert open_in(d, "src/") == 0.0 && arrow_in(d, "src/").abs() < 0.01
+    let between: u64 = 0
+    // The third one comes while the second is under way.
+    for (open, frames) in [(true, 60u64), (false, 8), (true, 60), (false, 60)] {
+        let was = open_in(d, "src/")
+        toggle(mut d, "src/", open)
+        // The frame that answers shows no end that it isn't at.
+        assert (open_in(d, "src/") - was).abs() < 0.3
+        let last = open_in(d, "src/")
+        for _ in 0..frames {
+            d.draw_frames(1)
+            let now = open_in(d, "src/")
+            assert (now - arrow_in(d, "src/")).abs() < 0.01 && (now - last).abs() < 0.3
+            if now > 0.0 && now < 1.0 { between += 1 }
+            last = now
+        }
+        if frames == 60 { assert last == if open { 1.0 } else { 0.0 } }
+    }
+    assert between > 20
+    d.advance_ms(1200)
+    assert !d.scene.wants_frame()
+}
+
+test "a folder that comes into sight or was open before shows its state at once" {
+    let s = State.new("Files")
+    s.set_children(.None, files(["src/"]))
+    s.set_children(.Some("src/"), files(["lib/"]))
+    s.set_open("src/", true)
+    let d = kit.testing.TestWindow.open(W, H, Page { tree: move s, icons: lively() }, kit.testing.FRAME_120HZ_NS)
+    assert open_in(d, "src/") == 1.0 && open_in(d, "lib/") == 0.0
+}
+
+test "with less motion the icon switches with the arrow" {
+    let d = lively_project()
+    d.scene.prefer(.Reduced)
+    d.redraw()
+    d.draw_frames(3)
+    for open in [true, false] {
+        toggle(mut d, "src/", open)
+        assert open_in(d, "src/") == if open { 1.0 } else { 0.0 }
+    }
+}
+
+test "a set that can't draw folders between open and closed switches at once, and a symbol of a node's own stays" {
+    let d = project(Options {})
+    d.frame_ns = kit.testing.FRAME_120HZ_NS
+    d.page.icons = IconProvider { icon_for: { _, kind =>
+        let name = if kind is .OpenFolder { "open" } else { "shut" }
+        .Custom { name, width: 16.0 }
+    } }
+    d.redraw()
+    assert icon_in(d, "src/") == "shut"
+    toggle(mut d, "src/", true)
+    assert icon_in(d, "src/") == "open"
+    let own = Node { symbol: .Tray, ..Node.folder("own", "own") }
+    assert lively().of_row(own, true, 0.5) == .Tray
+    assert lively().of_row(Node.file("a.ts", "a.ts"), false, 0.0) == file_symbol("a.ts")
+}

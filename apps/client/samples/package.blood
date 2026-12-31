@@ -1,0 +1,6 @@
+/// Words: made-up machines and workspaces, for pictures, tests and `./b client --samples`.
+Package {
+    name: "client.samples"
+    caps: []
+    deps: [Dep { name: "client.workspaces" }]
+}

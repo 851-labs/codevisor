@@ -1,0 +1,20 @@
+/// What was dragged from a view of many things.
+namespace kit.list
+
+pub struct DraggedItems {
+    /// The one under the pointer.
+    pub id: str = ""
+    pub name: str = ""
+    priv ids: Vec<str> = []
+    /// The same: every row in sight asks in every frame whether it is here.
+    priv id_set: std.BTreeSet<str> = std.BTreeSet.new<str>()
+}
+pub fn DraggedItems.new() -> DraggedItems { DraggedItems {} }
+pub fn DraggedItems.of(id: str, name: str, move ids: Vec<str>) -> DraggedItems {
+    let held = std.BTreeSet.new<str>()
+    for one in ids { let _ = held.insert(one.clone()) }
+    DraggedItems { id: id.clone(), name: name.clone(), ids: move ids, id_set: move held }
+}
+/// In the order they had in the view.
+pub fn DraggedItems.ids(h: DraggedItems) -> [str] { h.ids.view_of() }
+pub fn DraggedItems.contains(h: DraggedItems, id: str) -> bool { h.id_set.contains(id) }

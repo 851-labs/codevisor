@@ -2,9 +2,28 @@
   "versions": {
     "mac": "0.0.26",
     "portable": "0.0.24",
-    "server": "0.0.26"
+    "server": "0.0.26",
+    "client": "0.0.28"
   },
   "archives": {
+    "0.0.28": {
+      "darwin-arm64": {
+        "suffix": "macos-arm64.tar.gz",
+        "sha256": "67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1"
+      },
+      "linux-arm64": {
+        "suffix": "linux-arm64.tar.gz",
+        "sha256": "657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce"
+      },
+      "linux-x64": {
+        "suffix": "linux-x86_64.tar.gz",
+        "sha256": "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b"
+      },
+      "win32-x64": {
+        "suffix": "windows-x86_64.zip",
+        "sha256": "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
+      }
+    },
     "0.0.26": {
       "darwin-arm64": {
         "suffix": "macos-arm64.tar.gz",

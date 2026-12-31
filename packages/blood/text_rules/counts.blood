@@ -1,0 +1,20 @@
+/// Small text rules that several models share.
+namespace text_rules
+
+/// "1 file", "2 files".
+pub fn count_text(n: u64, noun: str) -> str { if n == 1 { "1 $noun" } else { "$n ${noun}s" } }
+
+/// The first `count` characters.
+pub fn first_chars(text: str, count: u64) -> str {
+    let at: u64 = 0
+    let left = count
+    for c in text.chars() {
+        if left == 0 { break }
+        at += char_width(c)
+        left -= 1
+    }
+    text[..at].clone()
+}
+
+/// Bytes of a character in UTF-8.
+pub fn char_width(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }

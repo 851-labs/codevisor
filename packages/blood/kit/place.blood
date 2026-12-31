@@ -1,0 +1,83 @@
+/// Putting things at a point. Prefer rows, columns and padding. These are for what has its place from a
+/// measurement: text beside text, a panel beside its control, a thumb that moves.
+namespace kit
+
+/// The space an AppKit text field keeps on both sides of its text.
+pub const TEXT_FIELD_INSET: f32 = SPACE_XXS
+
+/// The part of `r` at its right edge, `w` wide. `Rect.split_left` cuts from the other side.
+@budget(max_heap_allocs: 0)
+pub fn right_strip(r: ui.Rect, w: f32) -> ui.Rect { ui.Rect { x: r.right() - w, w, ..r } }
+/// The part of `r` at its bottom, `h` high.
+@budget(max_heap_allocs: 0)
+pub fn bottom_strip(r: ui.Rect, h: f32) -> ui.Rect { ui.Rect { y: r.bottom() - h, h, ..r } }
+/// Whether they have a part in common. Rects that only touch have none.
+pub fn rects_overlap(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// Puts `body` in a box at `r` of the open stack. The box is the child "at" of `key`.
+@inline
+pub fn place<Msg>(mut v: ui.View<Msg>, key: str, r: ui.Rect, body: (mut ui.View<Msg>) -> ()) {
+    let g = open_place(mut v, key, r, .none())
+    body(mut v)
+    close_place(mut v, move g)
+}
+
+/// The same with a style for the box.
+@inline
+pub fn place_styled<Msg>(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.Style, body: (mut ui.View<Msg>) -> ()) {
+    let g = open_place(mut v, key, r, v.style(style))
+    body(mut v)
+    close_place(mut v, move g)
+}
+
+/// What `open_place` opened. A helper that takes a body of its own needs the two halves.
+struct PlacedBox { outer: ui.Group, inner: ui.Group }
+
+fn open_place<Msg>(mut v: ui.View<Msg>, key: str, r: ui.Rect, style: ui.StyleId) -> PlacedBox {
+    let outer = open_place_at(mut v, key, r.x, r.y)
+    let box = ui.Box { w: .Fixed(std.num.max(r.w, 0.0)), h: .Fixed(std.num.max(r.h, 0.0)), style }
+    PlacedBox { outer: move outer, inner: v.open_stack("at", box) }
+}
+
+fn close_place<Msg>(mut v: ui.View<Msg>, move g: PlacedBox) {
+    let PlacedBox { outer, inner } = move g
+    v.end(move inner)
+    v.end(move outer)
+}
+
+/// Puts `body`, which has a size of its own, at `x` and `y` of the open stack.
+@inline
+pub fn place_at<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: (mut ui.View<Msg>) -> ()) {
+    let outer = open_place_at(mut v, key, x, y)
+    body(mut v)
+    v.end(move outer)
+}
+
+/// `place_at` for a body that doesn't fit a closure. End the group.
+pub fn open_place_at<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
+    // Padding can't be negative: what starts left of the stack or over it goes to its edge.
+    let pad = ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0), right: 0.0, bottom: 0.0 }
+    v.open_stack(key, ui.Box { h: .Fill, pad })
+}
+
+/// One line of text, or as many as fit, from the top left of `r`. What is wider than `r` is cut off:
+/// give it `kit.truncate(…)` for an ellipsis. `heading` makes it one of that level, from 1.
+pub fn place_text<Msg>(
+    mut v: ui.View<Msg>, key: str, text: str, r: ui.Rect, font: ui.Font, color: ui.Color, heading: u8 = 0,
+) {
+    if r.w < 1.0 || text.is_empty() { return }
+    place(mut v, key, r) { mut v =>
+        v.text_box("t", text, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
+        if heading > 0 { v.describe_heading(heading) }
+    }
+}
+/// The same for text that a control's name already says. VoiceOver doesn't hear them twice.
+pub fn place_decorative_text<Msg>(
+    mut v: ui.View<Msg>, key: str, text: str, r: ui.Rect, font: ui.Font, color: ui.Color
+) {
+    if r.w < 1.0 || text.is_empty() { return }
+    place_text(mut v, key, text, r, font, color)
+    v.decorative()
+}

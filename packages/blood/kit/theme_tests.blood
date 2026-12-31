@@ -1,0 +1,203 @@
+/// That every theme can be read, in both appearances and with Increase Contrast, and that the Mac's changes nothing.
+namespace kit.theme_tests
+
+/// `ink` as it looks on `ground`.
+priv fn on(ink: ui.Color, ground: ui.Color) -> f32 { kit.contrast(ui.Color.over_srgb(ground, ink, ink.a), ground) }
+
+/// Nothing, or what can't be read.
+priv fn unreadable(name: str, ink: ui.Color, ground: ui.Color, least: f32) -> str {
+    let has = on(ink, ground)
+    if has >= least { "" } else { "$name has ${(has * 100.0).round() / 100.0} of $least" }
+}
+
+priv fn palettes(t: kit.Theme) -> Vec<(str, kit.Palette)> {
+    let out: Vec<(str, kit.Palette)> = []
+    for dark in [false, true] {
+        for strong in [false, true] {
+            let look = ui.Look { contrast: strong, ..ui.Look.standard(dark) }
+            out.push(("${t.name} dark $dark contrast $strong", t.palette(look)))
+        }
+    }
+    move out
+}
+
+/// The Mac's own colors miss 4.5 for secondary text, so its theme is held to what the Mac does.
+priv fn problems(name: str, p: kit.Palette, mac: bool) -> Vec<str> {
+    let quiet: f32 = if mac { 3.0 } else { 4.5 }
+    let hue: f32 = if mac { 1.5 } else { 4.5 }
+    let found: Vec<str> = []
+    for (ground, under) in [
+        ("content", p.content_background), ("window", p.window_background), (
+            "under page", p.under_page_background
+        ), ("field", p.field_background), ("tip", p.tooltip_background)
+    ] {
+        found.push(unreadable("label on $ground", p.label, under, 7.0))
+        found.push(unreadable("full ink on $ground", p.ink(1.0), under, 7.0))
+        found.push(unreadable("secondary on $ground", p.secondary, under, quiet))
+    }
+    // The title of a button lies on its fill.
+    let button = ui.Color.over_srgb(p.content_background, p.ink(1.0), p.shade(kit.CONTROL_FILL).a)
+    found.push(unreadable("label on a button", p.label, button, 4.5))
+    found.push(unreadable("label on a quiet selection", p.label, p.selected_inactive, 4.5))
+    found.push(unreadable("words on a selection", p.on_selected, p.selected, 4.5))
+    found.push(unreadable("words on red", p.on_red, p.red, if mac { 3.0 } else { 4.5 }))
+    if !mac {
+        // The system's accent is the person's choice. One that the theme sets has words that can be read, and its
+        // shapes, such as a check box, stand out from the page.
+        if p.accent != kit.standard_palette(p.dark).accent {
+            found.push(unreadable("words on the accent", p.on_accent, p.accent, 4.5))
+            found.push(unreadable("the accent", p.accent, p.content_background, 3.0))
+        }
+        for (what, on, c) in [("accent", p.on_accent, p.accent), ("red", p.on_red, p.red)] {
+            let fill = kit.disabled_accent(c)
+            let ground = ui.Color.over_srgb(p.content_background, fill, fill.a)
+            found.push(unreadable("words on $what that is off", p.disabled_label(on, fill, 0.15), ground, 3.0))
+        }
+    }
+    found.push(unreadable("link", p.link, p.content_background, 4.5))
+    for (what, ink) in [("red", p.red), ("orange", p.orange), ("yellow", p.yellow), ("green", p.green)] {
+        found.push(unreadable(what, ink, p.content_background, std.num.min(hue, 4.0)))
+    }
+    let k = p.code
+    for (what, ink) in [
+        ("keyword", k.keyword), ("string", k.string), ("number", k.number), ("type", k.type_name), ("call", k.function)
+        ("comment", k.comment)
+    ] { found.push(unreadable(what, ink, p.content_background, hue)) }
+    // Black, white and their bright ones are also backgrounds.
+    for i in [1u64, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14] {
+        found.push(unreadable("terminal color $i", p.ansi_color(i), p.content_background, 3.0))
+    }
+    ["$name: $f" for f in found if !f.is_empty()]
+}
+
+test "Text can be read on its background in every theme" {
+    let all = ""
+    for t in kit.THEMES {
+        for (name, p) in palettes(t) { for f in problems(name, p, t.name == "Mac") { all.push("$f\n") } }
+    }
+    assert all == ""
+}
+
+test "The title of a main button that is off can be read in every theme" {
+    let all = ""
+    for t in kit.THEMES {
+        for (name, p) in palettes(t) {
+            for role in [kit.ButtonRole.Primary, .Destructive] {
+                for front in [true, false] {
+                    // Behind other windows a theme's button is as quiet as any other.
+                    if !front && t.name != "Mac" { continue }
+                    let f = kit.Interaction {
+                        is_hovered: false, is_pressed: false, is_held: false, has_focus_ring: false
+                        is_window_active: front
+                    }
+                    let fill = kit.button_fill(role, f, 0.0, false, p)
+                    let ground = ui.Color.over_srgb(p.content_background, fill, fill.a)
+                    let bad = unreadable(
+                        "$name", kit.button_label_color(role, f, false, p), ground, kit.MIN_DISABLED_TITLE_CONTRAST
+                    )
+                    if !bad.is_empty() { all.push("$bad\n") }
+                }
+            }
+        }
+    }
+    assert all == ""
+}
+test "On the Mac a main button that is off loses its color, as AppKit's default button does" {
+    for dark in [false, true] {
+        let p = kit.standard_palette(dark)
+        let f = kit.Interaction {
+            is_hovered: false, is_pressed: false, is_held: false, has_focus_ring: false, is_window_active: true
+        }
+        for role in [kit.ButtonRole.Primary, .Destructive] {
+            assert kit.button_fill(role, f, 0.0, false, p) == kit.button_fill(.Plain, f, 0.0, false, p)
+            assert kit.button_fill(role, f, 0.0, true, p) != kit.button_fill(.Plain, f, 0.0, true, p)
+        }
+    }
+}
+
+priv fn draw_save(p: kit.Palette, mut v: ui.View<u8>) {
+    v.col("page", ui.Box { h: .Fill }) { mut v => kit.button(mut v, "save", "Save", kit.Button {}, p, 1) }
+}
+test "A control has the sizes and corners of its theme" {
+    for t in kit.THEMES {
+        let (w, shell) = (ui.Scene.headless<u8>(200.0, 100.0), ui.FakeShell {})
+        let _ = w.step_with(t.palette(ui.Look.standard(false)), mut shell, ui.OutlineText {}, draw_save)
+        assert w.place_named("Save") is .Some(r) && r.h == t.metrics.heights.regular
+    }
+    assert kit.GRID.palette(ui.Look.standard(false)).capsule_radius(24.0) < 6.0
+    assert kit.MAC.palette(ui.Look.standard(false)).capsule_radius(24.0) == 12.0
+}
+
+test "Increase Contrast and the person's accent reach every theme" {
+    for t in kit.THEMES {
+        for dark in [false, true] {
+            let look = ui.Look.standard(dark)
+            let usual = t.palette(look)
+            let strong = t.palette(ui.Look { contrast: true, ..look })
+            assert strong.shade(kit.CONTROL_FILL).a > usual.shade(kit.CONTROL_FILL).a * 1.8
+            let green = ui.Color.from_rgb(0x34C759, 1.0)
+            let other = t.palette(ui.Look { colors: ui.SystemColors { accent: green, ..look.colors }, ..look })
+            let own = if dark { t.dark.accent } else { t.light.accent }
+            assert other.accent == if own is .Some(c) { ui.Color.from_rgb(c, 1.0) } else { green }
+            let solid = t.palette(ui.Look { reduce_transparency: true, ..look })
+            assert solid.on_pane().secondary == solid.secondary
+        }
+    }
+}
+
+test "places in the side bar are in the system's blue on a dark Mac, and in the accent that a person chose" {
+    let plain = ui.Look.standard(true)
+    let green = ui.Color.from_rgb(0x30D158, 1.0)
+    let chosen = ui.Look { colors: ui.SystemColors { accent: green, ..plain.colors }, ..plain }
+    assert kit.MAC.palette(plain).sidebar_symbol == plain.colors.blue && kit.MAC.palette(chosen).sidebar_symbol == green
+    let light = kit.MAC.palette(ui.Look.standard(false))
+    assert light.sidebar_symbol == light.accent
+}
+test "A theme's own accent colors what the system would color" {
+    let t = kit.Theme { name: "Own", light: kit.Colors { accent: .Some(0x7A3FF2) } }
+    let p = t.palette(ui.Look.standard(false))
+    assert p.accent == ui.Color.from_rgb(0x7A3FF2, 1.0) && p.selected == p.accent && p.link == p.accent
+    assert p.focus == p.accent.with_alpha(p.focus.a)
+    // Nothing else changed.
+    assert p.label == kit.standard_palette(
+        false
+    ).label && p.content_background == kit.standard_palette(false).content_background
+}
+
+test "The Mac's theme has the Mac's sizes" {
+    let p = kit.standard_palette(true)
+    let steps: [(kit.TextStyle, f32, f32); 9] = [
+        (kit.TextStyle.LargeTitle, 26.0, 30.0), (.Title, 22.0, 26.0), (.Title2, 17.0, 20.0), (.Title3, 15.0, 18.0)
+        (.Large, 14.0, 17.0), (.Headline, 13.0, 16.0), (.Callout, 12.0, 15.0), (.Subheadline, 11.0, 13.0)
+        (.Caption, 10.0, 12.0)
+    ]
+    for (t, size, line) in steps {
+        assert p.size(t) == size && p.line_height(t) == line && p.font(t) == t.font()
+    }
+    let heights: [(kit.Size, f32); 5] = [
+        (.Mini, 16.0), (.Small, 20.0), (.Regular, 24.0), (.Large, 28.0), (.ExtraLarge, 36.0)
+    ]
+    for (s, h) in heights { assert p.height(s) == h }
+    assert p.capsule_radius(24.0) == 12.0 && p.scaled_motion(kit.PRESS) == kit.PRESS
+}
+
+test "The engine takes a theme's ring and selection, and keeps them when the Mac's look changes" {
+    let own = kit.Theme {
+        name: "Own", dark: kit.Colors {
+            accent: .Some(0xFF8800), foreground: .Some(0xFFEEDD)
+        }, metrics: kit.Metrics { focus_ring_width: 2.0 }
+    }
+    let w = ui.Scene.headless<bool>(100.0, 100.0)
+    w.set_look(ui.Look.standard(true))
+    w.set_dress(own.engine_colors())
+    let p = own.palette(ui.Look.standard(true))
+    for key in [true, false] {
+        let look = ui.Look { key, dress: w.slab.v.look.dress, ..ui.Look.standard(true) }
+        w.set_look(look)
+        let ink = ui.engine.LookInk.of(w.slab.v.look)
+        assert ink.ring_w == 2.0 && ink.focus == if key { p.focus } else { ui.Color.clear() }
+        assert ink.selection == if key { p.text_selection } else { p.text_selection_inactive }
+        assert ink.text == p.label
+    }
+    assert kit.MAC.engine_colors() != kit.GRID.engine_colors()
+}

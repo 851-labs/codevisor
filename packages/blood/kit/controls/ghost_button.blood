@@ -1,0 +1,107 @@
+/// Buttons that are only a title until the pointer brings their capsule out, as in a Mac toolbar: the
+/// composer's pickers, the bar over it, New Thread. `button` with `.Ghost` is the one with AppKit's own metrics.
+namespace kit
+
+/// The colors of a ghost button. One that is off keeps `disabled_label` and hears nothing.
+@derive(Copy) pub struct GhostColors {
+    pub is_enabled: bool = true
+    pub label: ui.Color
+    /// Under the pointer.
+    pub hover_label: ui.Color
+    pub disabled_label: ui.Color
+    pub hover_fill: ui.Color
+    pub pressed_fill: ui.Color
+    /// The capsule before the pointer comes.
+    pub fill: ui.Color = ui.Color.clear()
+    /// The theme's sizes and radii.
+    pub metrics: Metrics
+}
+
+/// On the window and its sidebar.
+pub fn Palette.ghost_colors(p: Palette, on: bool) -> GhostColors {
+    GhostColors {
+        is_enabled: on, label: p.secondary, hover_label: p.label, disabled_label: p.tertiary, hover_fill: p.hover
+        pressed_fill: p.press, metrics: p.metrics
+    }
+}
+
+/// Draws the capsule and gives `body` the style its title and symbol take. `body` says what the button
+/// does: with `ghost_button_action`, or with `make_combo_button`.
+@inline
+pub fn ghost_button<Msg>(
+    mut v: ui.View<Msg>, key: str, w: f32, h: f32, q: GhostColors, body: (mut ui.View<Msg>, ui.StyleId) -> ()
+) {
+    let color = if q.is_enabled { q.label } else { q.disabled_label }
+    let lit = if q.is_enabled { q.hover_label } else { q.disabled_label }
+    let label_style = v.style(ui.Style {
+        font: q.metrics.font(.Body), color: .Some(color), hover_color: .Some(lit), pressed_color: .Some(lit)
+        inherit_hover: true
+    })
+    let look = v.style(ui.Style {
+        radius: std.num.min(
+            q.metrics.radii.max_capsule, h / 2.0
+        ), clip_children: true, animate: false, bg: .Some(q.fill)
+        focus_for: v.scope_id().child(key)
+        hover_bg: if q.is_enabled { .Some(q.hover_fill) } else { .None }, pressed_bg: if q.is_enabled {
+            .Some(q.pressed_fill)
+        } else { .None }
+    })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v => body(mut v, label_style) }
+}
+
+/// Makes the open ghost button one to press.
+pub fn ghost_button_action<Msg>(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
+    if on { v.on_click(move msg) }
+    v.describe_role(.Button)
+    v.describe_name(name)
+    if !on { v.describe(ui.DISABLED, "") }
+}
+
+/// What a ghost button shows: a symbol in `icon_width` points of room, or in none, and a title.
+@derive(Copy) pub struct GhostLabel {
+    pub icon_width: f32
+    /// Before the symbol, and after the title.
+    pub leading: f32 = 13.0
+    pub trailing: f32 = 13.0
+    /// For a symbol with colors of its own, which stay under the pointer.
+    pub tint: Option<ui.IconTint> = .None
+    /// The theme's type.
+    pub metrics: Metrics
+}
+
+priv const GHOST_ICON_GAP: f32 = 3.5
+
+@budget(max_heap_allocs: 0)
+priv fn GhostLabel.title_x(l: GhostLabel) -> f32 {
+    l.leading + l.icon_width + if l.icon_width > 0.0 { GHOST_ICON_GAP } else { 0.0 }
+}
+
+/// The room its title has in a button `w` wide.
+@budget(max_heap_allocs: 0)
+pub fn GhostLabel.title_width(l: GhostLabel, w: f32) -> f32 { w - l.title_x() - l.trailing }
+
+/// How wide the button is with all of `title`.
+pub fn GhostLabel.width<Msg>(l: GhostLabel, mut v: ui.View<Msg>, title: str) -> f32 {
+    std.f32.ceil(l.title_x() + v.measure_text(title, l.metrics.font(.Body)) + l.trailing)
+}
+
+/// Draws it in the open ghost button of `w` by `h`.
+pub fn GhostLabel.draw<Msg>(
+    l: GhostLabel, mut v: ui.View<Msg>, symbol: Symbol, title: str, w: f32, h: f32, words: ui.StyleId
+) {
+    if l.icon_width > 0.0 {
+        // In a box as tall as the button, which even a laptop fits at its full size.
+        place(mut v, "icon", ui.Rect.new(l.leading + (l.icon_width - h) / 2.0, 0.0, h, h)) { mut v =>
+            if l.tint is .Some(tint) {
+                v.system_symbol("s", symbol.name(), h, l.metrics.type.body, 0, tint)
+            } else { v.system_symbol_styled("s", symbol.name(), h, l.metrics.type.body, 0, .StyleInk, words) }
+        }
+    }
+    // Two points more than it measures, so that rounding never cuts its last letter.
+    let line: f32 = 16.0
+    place(mut v, "title", ui.Rect.new(l.title_x(), h / 2.0 - line / 2.0, l.title_width(w) + 2.0, line)) { mut v =>
+        v.text_box("t", title, .Fill, .Fixed(line), words)
+    }
+    // The button's name or value says it.
+    v.decorative()
+}

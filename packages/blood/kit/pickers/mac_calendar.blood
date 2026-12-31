@@ -1,0 +1,69 @@
+/// How this Mac writes dates and times, and what day it is.
+namespace kit
+
+extern service MacCalendar {
+    fn facts(mut out: [u8]) -> u64 = "kit_calendar_facts"
+    fn is_24h() -> bool = "kit_clock_is_24h"
+    /// How many it has filled in, the oldest first.
+    fn utc_offsets(mut out: [UtcOffset]) -> u64 = "kit_utc_offsets"
+}
+
+/// Asks the Mac. Do it when a window opens or comes to the front, not in a draw: the day and the settings change.
+pub fn mac_calendar() -> CalendarFormat needs { MacCalendar } {
+    let b: [u8; 4096] = [0; 4096]
+    let n = MacCalendar.facts(mut b)
+    calendar_from(std.text.from_utf8_lossy(b[0..n]))
+}
+
+/// The settings are lines, in the order that `mac_calendar.m` writes them. Without them it is the usual calendar.
+priv fn calendar_from(facts: str) -> CalendarFormat {
+    let all = [line.clone() for line in facts.split("\n")]
+    if all.len() != 50 { return CalendarFormat {} }
+    CalendarFormat {
+        months: some(all, 0, 12), month_names: some(
+            all, 12, 12
+        ), weekdays: some(all, 24, 7), weekday_letters: some(all, 31, 7)
+        first_weekday: number(
+            all[38]
+        ), short_date: all[39].clone(), long_date: all[40].clone(), heading: all[41].clone()
+        time: all[42].clone(), am: all[43].clone(), pm: all[44].clone()
+        today: Date.of(number(all[45]), number(all[46]), number(all[47])) ?? (CalendarFormat {}).today
+        now: TimeOfDay { hour: number(all[48]), minute: number(all[49]) }
+    }
+}
+priv fn some(all: [str], from: u64, n: u64) -> Vec<str> { [all[i].clone() for i in from..from + n] }
+priv fn number(text: str) -> i64 {
+    try { std.num.parse_u64(text)?.to_i64() } catch { std.Overflow { .. } | std.Malformed { .. } => 0 }
+}
+
+/// From `since` on, in seconds since 1970, a place is so far ahead of UTC.
+@repr(C, nopad) @derive(abi.C, Copy, Eq) pub struct UtcOffset { pub since: i64, pub seconds: i64 }
+/// `records_gen.h`: what C calls it. `./b headers` writes it.
+pub fn records_c_header() -> str {
+    let offset: Option<UtcOffset> = .None
+    let out = "// Generated from mac_calendar.blood: ./b headers writes it.\n"
+    out.push(abi.c_header("KIT_RECORDS_GEN_H", [abi.C.c_decl(offset)]))
+    out
+}
+/// How the person's clock shows a time. Without `local_clock` it shows UTC.
+@derive(Eq) pub struct LocalClock {
+    /// In order. Summer time makes two of them each year.
+    pub utc_offsets: Vec<UtcOffset> = []
+    pub is_24h: bool = true
+}
+/// How far the place was ahead of UTC at `time`, in seconds since 1970.
+pub fn LocalClock.utc_offset_seconds(c: LocalClock, time: i64) -> i64 {
+    let seconds: i64 = 0
+    for i in 0..c.utc_offsets.len() {
+        // What was before the first one is as it was then.
+        if i == 0 || c.utc_offsets[i].since <= time { seconds = c.utc_offsets[i].seconds }
+    }
+    seconds
+}
+/// Asks the Mac. The person may travel or change the settings, so ask again now and then.
+pub fn local_clock() -> LocalClock needs { MacCalendar } {
+    let utc_offsets: Vec<UtcOffset> = Vec.filled(31, UtcOffset { since: 0, seconds: 0 })
+    let n = MacCalendar.utc_offsets(mut utc_offsets)
+    utc_offsets.truncate(n)
+    LocalClock { utc_offsets: move utc_offsets, is_24h: MacCalendar.is_24h() }
+}

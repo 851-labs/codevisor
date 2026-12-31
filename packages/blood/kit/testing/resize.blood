@@ -1,0 +1,82 @@
+/// Whether a page follows the size of its window. Motion is for what a person or the app changes. A divider or the
+/// window's edge that is dragged moves everything in the same frame, so nothing may lag behind it.
+///
+///     kit.testing.check_follows_resize(open, [500.0, 460.0, 380.0, 520.0]) { d, w =>
+///         d.send_input(.Resize { width: w, height: 400.0 })
+///     }
+namespace kit.testing
+
+/// One thing on the screen: a box of the layout, or what is painted on one.
+@derive(Copy) priv struct DrawnItem { id: ui.Id, kind: ItemKind, r: ui.Rect, alpha: f32 }
+@derive(Copy, Eq, Show) priv enum ItemKind { Box, Fill, Text }
+
+/// Two of the same page get the same sizes, one after the other. One rests after each and is drawn anew, and the other
+/// never does. All that they show has to be at the same places in every frame. `resize` sends what the Mac would,
+/// and ends with the frame that answers it.
+pub fn check_follows_resize<Page: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    open: () -> TestWindow<Page, Msg>, sizes: [f32], resize: (mut TestWindow<Page, Msg>, f32) -> ()
+) needs { std.test.Asserts } {
+    let (drags, rests) = (open(), open())
+    for i in 0..sizes.len() {
+        resize(mut drags, sizes[i])
+        resize(mut rests, sizes[i])
+        rests.advance_ms(1000)
+        // A page that doesn't hear of the new size would be wrong in both.
+        rests.redraw()
+        let (now, still) = (drawn_items(drags), drawn_items(rests))
+        if differs(now, still) is .Some(why) {
+            std.test.fail_msg("at ${sizes[i]}, step $i: $why")
+            return
+        }
+        // What this frame told, and the time until the next one.
+        drags.advance_ns(FRAME_120HZ_NS)
+        if differs(drawn_items(drags), still) is .Some(why) {
+            std.test.fail_msg("at ${sizes[i]}, a frame after step $i: $why")
+            return
+        }
+    }
+}
+
+priv fn drawn_items<Page, Msg>(d: TestWindow<Page, Msg>) -> Vec<DrawnItem> {
+    let decl = d.scene.slab.v.decl
+    let shown = d.scene.slab.shown
+    let out: Vec<DrawnItem> = []
+    for i in 0..shown.id.len() {
+        out.push(DrawnItem { id: shown.id[i], kind: .Box, r: shown.presented[i], alpha: shown.alpha[i] })
+    }
+    for p in decl.paints {
+        let i = p.node.to_u64()
+        let (on, at) = (shown.presented[i], p.mark.at)
+        out.push(DrawnItem {
+            id: shown.id[i], kind: .Fill, r: at.offset(on.x, on.y), alpha: shown.alpha[i]
+        })
+    }
+    for p in decl.paint_texts {
+        let i = p.node.to_u64()
+        let on = shown.presented[i]
+        let r = ui.Rect.new(on.x + p.x + p.shift_x, on.y + p.y + p.shift_y, p.w, p.h)
+        out.push(DrawnItem { id: shown.id[i], kind: .Text, r, alpha: shown.alpha[i] })
+    }
+    out
+}
+
+priv fn differs(now: [DrawnItem], still: [DrawnItem]) -> Option<str> {
+    for i in 0..std.num.min(now.len(), still.len()) {
+        let (a, b) = (now[i], still[i])
+        if a.id != b.id || a.kind != b.kind { return .Some("another ${b.kind} is there, number $i") }
+        let far = std.num.max((a.r.x - b.r.x).abs(), (a.r.y - b.r.y).abs())
+        let off = std.num.max((a.r.w - b.r.w).abs(), (a.r.h - b.r.h).abs())
+        // Nobody sees where something is that doesn't show.
+        if a.alpha == 0.0 && b.alpha == 0.0 { continue }
+        if far > POSITION_TOLERANCE || off > POSITION_TOLERANCE {
+            return .Some("${a.kind} $i is at ${format_rect(a.r)} and belongs at ${format_rect(b.r)}")
+        }
+        if (a.alpha - b.alpha).abs() > POSITION_TOLERANCE {
+            return .Some("${a.kind} $i at ${format_rect(b.r)} shows ${a.alpha}, not ${b.alpha}")
+        }
+    }
+    if now.len() == still.len() { .None } else { .Some("${now.len()} things are there and not ${still.len()}") }
+}
+/// Rounding, and no more.
+priv const POSITION_TOLERANCE: f32 = 0.01
+priv fn format_rect(r: ui.Rect) -> str { "${r.x},${r.y} ${r.w}x${r.h}" }

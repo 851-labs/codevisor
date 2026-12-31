@@ -1,0 +1,61 @@
+/// What a held press selects, for the editor of many lines and for fields of one line.
+namespace ui
+
+/// What a press selects while the pointer moves.
+@derive(Eq, Show, Copy) pub enum TextGrip {
+    Letter, Word, Paragraph
+    /// The press is on the selection. Moved it drags the text, and let go it places the caret.
+    Lift
+}
+
+/// A held press: what it took first, from `lo` to `hi`, and where the pointer is now.
+@derive(Copy) struct TextPress { grip: TextGrip, lo: u64 = 0, hi: u64 = 0, x: f32, y: f32 }
+
+/// The pointer goes this far before a press on a selection drags it.
+priv const LIFT_FROM: f32 = 4.0
+
+@budget(max_heap_allocs: 0)
+fn TextGrip.of(clicks: u32) -> TextGrip { if clicks >= 3 { .Paragraph } else if clicks == 2 { .Word } else { .Letter } }
+
+/// The held press if it selects, and doesn't just hold the selection.
+@budget(max_heap_allocs: 0)
+fn TextPress.selecting(p: Option<TextPress>) -> Option<TextPress> {
+    if p is .Some(held) && !(held.grip is .Lift) { .Some(held) } else { .None }
+}
+
+/// The anchor and head of what the press selects in a text of `len` bytes. The pointer is nearest to the
+/// caret place `at`, and on the word or paragraph `unit`.
+@budget(max_heap_allocs: 0)
+fn TextPress.reach(p: TextPress, at: u64, unit: (u64, u64), len: u64) -> (u64, u64) {
+    let from_hi = std.num.min<u64>(p.hi, len)
+    let from_lo = std.num.min<u64>(p.lo, from_hi)
+    if p.grip is .Letter { return (from_lo, at) }
+    if unit.0 < p.lo { return (from_hi, unit.0) }
+    (from_lo, std.num.max<u64>(unit.1, from_hi))
+}
+
+/// What a Shift-click at `at` leaves in place: the far end of the selection from `lo` to `hi`.
+@budget(max_heap_allocs: 0)
+fn shift_anchor(anchor: u64, lo: u64, hi: u64, at: u64) -> u64 { if at < lo { hi } else if at > hi { lo } else { anchor } }
+
+/// Whether the pointer went far enough from where it was pressed to drag what is there.
+@budget(max_heap_allocs: 0)
+fn strayed(from_x: f32, from_y: f32, x: f32, y: f32) -> bool {
+    (x - from_x).abs() >= LIFT_FROM || (y - from_y).abs() >= LIFT_FROM
+}
+
+/// How far text scrolls each time while the pointer is held `past` an edge: down or right above zero.
+@budget(max_heap_allocs: 0)
+fn scroll_step(past: f32) -> f32 {
+    let step = std.num.min<f32>(std.num.max<f32>(past.abs() / 4.0, 1.5), 20.0)
+    if past < 0.0 { 0.0 - step } else if past > 0.0 { step } else { 0.0 }
+}
+
+/// The context menu of a text. One that is `read_only` can only be copied.
+fn text_menu<Msg>(read_only: bool) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    if !read_only { menu.standard(.Cut) }
+    menu.standard(.Copy)
+    if !read_only { menu.standard(.Paste) }
+    menu
+}

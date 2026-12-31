@@ -1,0 +1,79 @@
+namespace ui
+
+fn wrapped(value: str, spans: [ui.RichSpan], width: f32) -> ui.RichText {
+    let w = ui.Scene.new<u32>(400.0, 300.0)
+    w.slab.v.wrap_rich(value, spans, width)
+}
+fn one(value: str) -> Vec<ui.RichSpan> { [ui.RichSpan { end: value.len().to_u32(), font: ui.Font.sized(13.0, ui.FACE_REGULAR) }] }
+
+test "rich text breaks between words and covers every byte" {
+    let value = "one two three four five six seven\nnext"
+    let t = wrapped(value, one(value), 80.0)
+    assert t.lines.len() > 2
+    assert t.lines[0].start == 0 && t.lines[t.lines.len() - 1].end == value.len().to_u32()
+    for i in 1..t.lines.len() { assert t.lines[i].start >= t.lines[i - 1].end }
+    for l in t.lines { assert l.w <= 80.01 }
+}
+
+test "an opening bracket goes to the next line with the word after it" {
+    let value = "aaaa { bbbb }"
+    let t = wrapped(value, one(value), 60.0)
+    assert t.lines[1].start == 5
+}
+
+test "a line never ends between the hyphens of a flag and its name" {
+    let value = "aaaa --bbbb-cccc -d"
+    // From the width of its longest part on. In less room a word breaks anywhere.
+    let least = wrapped("--bbbb-", one("--bbbb-"), 400.0).width.to_u64() + 1
+    for w in least..200u64 {
+        for l in wrapped(value, one(value), w.to_f32()).lines { assert l.start == 0 || l.start == 5 || l.start == 12 || l.start == 17 }
+    }
+}
+
+test "a word that is too long breaks anywhere" {
+    let value = "abcdefghijklmnopqrstuvwxyz"
+    let t = wrapped(value, one(value), 40.0)
+    assert t.lines.len() > 2
+    for l in t.lines { assert l.w <= 40.01 }
+}
+
+test "a word across two fonts stays whole" {
+    let spans = [ui.RichSpan { end: 6, font: ui.Font.sized(13.0, ui.FACE_REGULAR) }, ui.RichSpan { end: 10, font: ui.Font.sized(13.0, ui.FACE_BOLD) }]
+    let t = wrapped("aaa bbcccc", spans, 60.0)
+    assert t.lines[t.lines.len() - 1].start == 4
+}
+
+test "empty text has one line" { assert wrapped("", one(""), 100.0).lines.len() == 1 }
+
+test "a line never ends inside an emoji" {
+    let value = "ab\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{2764}\u{FE0F}cd"
+    for w in 1..12u64 {
+        let t = wrapped(value, one(value), w.to_f32() * 10.0)
+        for l in t.lines { assert l.start <= 2 || l.start == 20 || l.start >= 26 }
+    }
+}
+
+test "a span with room around it keeps that on both sides of each part where it breaks" {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let bare = [ui.RichSpan { end: 3, font }, ui.RichSpan { end: 8, font, mark: 1u32 }, ui.RichSpan { end: 10, font }]
+    let roomy = [bare[0], ui.RichSpan { pad: 5.0, ..bare[1] }, bare[2]]
+    let (a, b) = (wrapped("aa bb cc d", bare, 400.0), wrapped("aa bb cc d", roomy, 400.0))
+    assert b.runs[1].x == a.runs[1].x + 5.0 && b.runs[1].w == a.runs[1].w && b.runs[2].x == a.runs[2].x + 10.0
+    assert b.lines[0].w == a.lines[0].w + 10.0
+    // Broken at its space, both parts have all of it, within the width.
+    let two = wrapped("aa bb cc d", roomy, a.runs[1].x + a.runs[1].w)
+    assert two.lines.len() == 2 && two.runs[2].x == 5.0
+    assert two.lines[0].w == two.runs[1].x + two.runs[1].w + 5.0
+    for l in two.lines { assert l.w <= a.runs[1].x + a.runs[1].w }
+}
+
+test "each part of a long word with room around it has that room, within the width" {
+    let value = "abcdefghijklmnopqrstuvwxyz"
+    let spans = [ui.RichSpan { pad: 5.0, ..one(value)[0] }]
+    let t = wrapped(value, spans, 60.0)
+    assert t.lines.len() > 2
+    for i in 0..t.lines.len() {
+        let run = t.runs[t.lines[i].first.to_u64()]
+        assert run.x == 5.0 && t.lines[i].w == run.w + 10.0 && t.lines[i].w <= 60.01
+    }
+}

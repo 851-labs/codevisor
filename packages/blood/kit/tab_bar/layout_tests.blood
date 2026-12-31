@@ -1,0 +1,33 @@
+/// How tabs share the room, and where they may go.
+namespace kit.tab_bar
+
+priv fn some(pinned: [bool]) -> Vec<Tab> {
+    [Tab { id: "$i", title: "$i", is_pinned: pinned[i] } for i in 0..pinned.len()]
+}
+
+test "tabs are as wide as they want while there is room, then the wide ones shrink alike" {
+    let tabs = some([false, false, false])
+    let wants: [f32; 3] = [90.0, 150.0, 400.0]
+    assert widths(tabs, wants, 100.0, 600.0) == [90.0f32, 150.0, MAX_TAB_WIDTH]
+    // The narrow one keeps what it wants, and the two others share the rest.
+    assert widths(tabs, wants, 100.0, 374.0) == [90.0f32, 140.0, 140.0]
+    // From some point on they stay as they are, and the tab bar scrolls.
+    assert widths(tabs, wants, 100.0, 120.0) == [90.0f32, 100.0, 100.0]
+    assert widths(some([true, false]), [300.0, 100.0], 100.0, 600.0) == [PINNED_WIDTH, 100.0]
+    assert widths([], [], 100.0, 100.0).is_empty()
+}
+
+test "the last tab ends where the room does" {
+    for room in [500.0f32, 501.0, 502.0, 503.5] {
+        let slots = tab_spans(widths(some([false, false, false]), [900.0, 900.0, 900.0], 100.0, room, 900.0))
+        assert slots[2].end() == room
+        assert (slots[0].len - slots[2].len).abs() <= 0.5
+    }
+}
+
+test "pinned tabs stay before the others" {
+    let tabs = some([true, true, false, false])
+    assert allowed_index(tabs, .Some(0), 3) == 1 && allowed_index(tabs, .Some(1), 0) == 0
+    assert allowed_index(tabs, .Some(3), 0) == 2 && allowed_index(tabs, .Some(2), 3) == 3
+    assert allowed_index(tabs, .None, 0) == 2 && allowed_index(tabs, .None, 4) == 4
+}

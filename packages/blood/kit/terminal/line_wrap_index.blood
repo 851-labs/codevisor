@@ -1,0 +1,56 @@
+/// Where the lines of a log are when they wrap: how many rows there are above each.
+namespace kit.terminal
+
+struct LineWrapIndex {
+    /// Cells in a row.
+    priv columns: u64 = 80
+    /// The number of the first line it knows.
+    priv first: u64 = 0
+    /// For each finished line, how many rows it and those above it take.
+    priv row_ends: Vec<u64> = []
+    /// The rows of the line that is still being written.
+    priv last_line_rows: u64 = 0
+}
+
+priv fn rows_for(cols: u64, width: u64) -> u64 { std.num.max(1, (cols + width - 1) / width) }
+
+/// Takes in what is new in `log`. Answers how many rows went at the top, with lines the log dropped.
+fn LineWrapIndex.update(mut f: LineWrapIndex, log: terminal.Log, width: u64) -> u64 {
+    let gone: u64 = 0
+    if log.first() > f.first {
+        let lines = std.num.min(log.first() - f.first, f.row_ends.len())
+        if lines > 0 { gone = f.row_ends[lines - 1] }
+    }
+    if width != f.columns || log.first() != f.first {
+        f.columns = width
+        f.first = log.first()
+        f.row_ends.clear()
+    }
+    let above = f.rows_before(f.row_ends.len())
+    for line in f.first + f.row_ends.len()..log.finished() {
+        above += rows_for(log.cols(line), width)
+        f.row_ends.push(above)
+    }
+    f.last_line_rows = if log.end() > log.finished() { rows_for(log.cols(log.finished()), width) } else { 0 }
+    gone
+}
+
+/// How many rows the first `i` lines take. The one that is still being written counts as the last.
+@budget(max_heap_allocs: 0)
+priv fn LineWrapIndex.rows_before(f: LineWrapIndex, i: u64) -> u64 {
+    let n = std.num.min(i, f.row_ends.len())
+    let finished = if n == 0 { 0 } else { f.row_ends[n - 1] }
+    if i > n { finished + f.last_line_rows } else { finished }
+}
+
+@budget(max_heap_allocs: 0)
+fn LineWrapIndex.rows(f: LineWrapIndex) -> u64 { f.rows_before(f.row_ends.len()) + f.last_line_rows }
+/// The first row of line `line`.
+@budget(max_heap_allocs: 0)
+fn LineWrapIndex.row_of(f: LineWrapIndex, line: u64) -> u64 { f.rows_before(line.saturating_sub(f.first)) }
+/// The line that row `row` is part of, and which of its rows that is.
+@budget(max_heap_allocs: 0)
+fn LineWrapIndex.line_at(f: LineWrapIndex, row: u64) -> (u64, u64) {
+    let i = std.slice.partition_point(f.row_ends, { end => end <= row })
+    (f.first + i, row - f.rows_before(i))
+}

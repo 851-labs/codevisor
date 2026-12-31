@@ -1,0 +1,452 @@
+/// Which blocks a line of code is in, and the line each of them starts with.
+///
+/// It goes by brackets where a language has them, and else by how far lines are indented or by headings. Each line
+/// says what it does to the blocks around it, and totals of many lines make a far start as quick to find as a near one.
+/// It's no parser: a statement over several lines is found by how its lines start and end.
+namespace text
+
+/// How a language makes its blocks: with brackets, by indentation, or by headings that rank above other lines.
+@derive(Copy, Eq) enum Layout { Brackets, Indents, Ranks }
+/// What a line starts with.
+@derive(Copy, Eq) enum Start {
+    /// It has no code: it's blank or a comment.
+    Nothing
+    Code
+    /// A keyword, which starts a statement, and one that goes on with the line before, such as `where`.
+    Keyword, Joint
+    Round, Square, Curly
+    /// `{`, for what the lines before it say.
+    Open
+    /// `else` and what is like it. It belongs to a block before it.
+    Branch
+}
+/// Whether the next line can go on with the same statement.
+@derive(Copy, Eq) enum StatementEnd { More, Comma, Done }
+
+/// What a line does to the blocks around it.
+@derive(Copy, Eq) struct LineShape {
+    /// The `}` and `]` of blocks that started before it, and the `{` and `[` that it leaves open.
+    closed_blocks: u16 = 0
+    open_blocks: u16 = 0
+    /// The same for `(`. One that is forgotten must not hold the rest of the file.
+    closed_parens: u8 = 0
+    open_parens: u8 = 0
+    /// Its indentation, or its rank.
+    depth: u16 = NO_DEPTH
+    start: Start = .Nothing
+    end: StatementEnd = .More
+}
+/// Of a line without code, and of one that no heading is under.
+priv const NO_DEPTH: u16 = 0xffff
+priv const BODY_DEPTH: u16 = 0xfffe
+
+priv const LINES_PER_SPAN: u64 = 256
+/// What `LINES_PER_SPAN` lines do together.
+@derive(Copy) priv struct SpanTotals { closed_blocks: u64 = 0, open_blocks: u64 = 0, min_depth: u16 = NO_DEPTH }
+
+/// How many lines the start of one statement can take, and how far back its first bracket is looked for.
+pub const MAX_STATEMENT_LINES: u64 = 64
+priv const MAX_BRACKET_LINES: u64 = 512
+
+pub struct Blocks {
+    priv language: Language
+    priv layout: Layout
+    priv lines: Vec<LineShape>
+    priv sums: Vec<SpanTotals> = []
+    /// The totals from `lo` up to `hi` are of old lines.
+    priv lo: u64 = 0
+    priv hi: u64 = 0
+}
+/// A block that a line is in. It starts with line `first_line`.
+@derive(Copy, Eq, Show) pub struct Block {
+    pub first_line: u64
+    /// From here on `left` brackets have to close, or a line has to be no deeper than that.
+    priv from: u64
+    priv left: u64
+}
+
+pub fn Blocks.start(language: str, lines: u64) -> Blocks {
+    let language = Language.named(language)
+    let b = Blocks { language, layout: layout_of(language), lines: Vec.filled(lines, LineShape {}) }
+    b.hi = b.span_count()
+    b.add_up()
+    move b
+}
+priv fn layout_of(l: Language) -> Layout {
+    match l {
+        .Blood | .C | .Cpp | .CSharp | .Css | .Dart | .Go | .GraphQl | .Java | .JavaScript | .Json | .Jsx | .Kotlin
+        | .ObjectiveC | .Php | .Protobuf | .Rust | .Scss | .Swift | .Tsx | .TypeScript | .Zig => .Brackets
+        .Diff | .Ini | .Markdown | .Toml => .Ranks
+        .Plain | .Dockerfile | .Html | .Lua | .Make | .Python | .Ruby | .Scala | .Shell | .Sql | .Xml
+        | .Yaml => .Indents
+    }
+}
+priv fn Blocks.span_count(b: Blocks) -> u64 { (b.lines.len() + LINES_PER_SPAN - 1) / LINES_PER_SPAN }
+
+/// Reads on toward line `to` as `LineColors.read` does, and takes in what the lines do to the blocks.
+pub fn Blocks.read(
+    mut b: Blocks, mut c: LineColors, buffer: Buffer, to: u64, budget: u64, visit: (u64, Vec<LineSpan>) -> (),
+) -> bool {
+    let done = c.read(buffer, to, budget) { line, text, spans =>
+        b.set(line, text, spans)
+        visit(line, spans)
+    }
+    b.add_up()
+    done
+}
+/// Line `line` has this text and these colors.
+priv fn Blocks.set(mut b: Blocks, line: u64, text: str, spans: [LineSpan]) {
+    let shape = shape_of(b.language, b.layout, text, spans)
+    if b.lines[line] == shape { return }
+    b.lines[line] = shape
+    b.touch(line / LINES_PER_SPAN, line / LINES_PER_SPAN + 1)
+}
+priv fn Blocks.touch(mut b: Blocks, lo: u64, hi: u64) {
+    if b.lo >= b.hi { b.lo = lo }
+    b.lo = std.num.min(b.lo, lo)
+    b.hi = std.num.max(b.hi, hi)
+}
+/// The buffer was edited. The lines of the edit have to be `set` again.
+pub fn Blocks.edited(mut b: Blocks, e: LineEdit) {
+    if e.added_lines == e.removed_lines { return }
+    let len = b.lines.len()
+    let tail = e.line + 1 + e.removed_lines
+    if e.added_lines > e.removed_lines { for _ in e.removed_lines..e.added_lines { b.lines.push(LineShape {}) } }
+    b.lines.copy_within(e.line + 1 + e.added_lines, tail, len - tail)
+    if e.removed_lines > e.added_lines { b.lines.truncate(len - (e.removed_lines - e.added_lines)) }
+    b.touch(e.line / LINES_PER_SPAN, b.span_count())
+}
+/// Adds up what changed. The questions below need it.
+priv fn Blocks.add_up(mut b: Blocks) {
+    let count = b.span_count()
+    b.sums.truncate(std.num.min(count, b.sums.len()))
+    while b.sums.len() < count { b.sums.push(SpanTotals {}) }
+    for i in b.lo..std.num.min(b.hi, count) {
+        let sum = SpanTotals {}
+        for line in i * LINES_PER_SPAN..std.num.min((i + 1) * LINES_PER_SPAN, b.lines.len()) {
+            let x = b.lines[line]
+            let (closes, opens) = (x.closed_blocks.to_u64(), x.open_blocks.to_u64())
+            if closes > sum.open_blocks {
+                sum.closed_blocks += closes - sum.open_blocks
+                sum.open_blocks = opens
+            } else {
+                sum.open_blocks = sum.open_blocks - closes + opens
+            }
+            sum.min_depth = std.num.min(sum.min_depth, x.depth)
+        }
+        b.sums[i] = sum
+    }
+    b.lo = 0
+    b.hi = 0
+}
+
+priv fn shape_of(language: Language, layout: Layout, text: str, spans: [LineSpan]) -> LineShape {
+    let s: [u8] = text
+    let at = skip_blank(s, 0)
+    let end = code_end(s, spans)
+    // What only a comment stands before is code.
+    let i: u64 = 0
+    while i < spans.len() && spans[i].role == .Comment && spans[i].start <= at {
+        at = skip_blank(s, std.num.max(at, spans[i].end))
+        i += 1
+    }
+    if at >= end { return LineShape {} }
+    let x = LineShape { depth: std.num.min(indent_of(text) ?? 0, BODY_DEPTH.to_u32() - 1).to_u16() }
+    let first = if i < spans.len() && spans[i].start <= at { spans[i].role } else { HighlightRole.Plain }
+    // The words of a long string can be anywhere.
+    if language == .Python && first is .String | .Escape { return LineShape {} }
+    if layout == .Ranks {
+        x.start = .Code
+        x.depth = rank_of(language, text, spans)
+        return x
+    }
+    each_bracket(s, spans) { _, mark =>
+        match mark {
+            '(' => { x.open_parens = x.open_parens.saturating_add(1) }
+            ')' => if x.open_parens > 0 { x.open_parens -= 1 } else {
+                x.closed_parens = x.closed_parens.saturating_add(1)
+            }
+            '{' | '[' => { x.open_blocks = x.open_blocks.saturating_add(1) }
+            _ => if x.open_blocks > 0 { x.open_blocks -= 1 } else {
+                x.closed_blocks = x.closed_blocks.saturating_add(1)
+            }
+        }
+    }
+    x.start = start_of(language, text, at, first)
+    x.end = match s[end - 1] {
+        ';' | ':' | '{' | '}' | '[' | '(' => .Done
+        ',' => .Comma
+        _ => .More
+    }
+    x
+}
+priv fn start_of(language: Language, text: str, at: u64, role: HighlightRole) -> Start {
+    let s: [u8] = text
+    match s[at] {
+        ')' if role.is_code() => return .Round
+        ']' if role.is_code() => return .Square
+        '}' if role.is_code() => return .Curly
+        '{' if role.is_code() => return .Open
+        '>' if language is .Html | .Xml => return .Round
+        _ => {}
+    }
+    let word = s[at..skip_name(s, at)]
+    if language.closes_block(text) || role.is_code() && contains_word(["catch", "else", "finally"], word) {
+        return .Branch
+    }
+    if contains_word(["extends", "implements", "throws", "where"], word) { return .Joint }
+    if role == .Keyword { .Keyword } else { .Code }
+}
+priv fn rank_of(language: Language, text: str, spans: [LineSpan]) -> u16 {
+    let s: [u8] = text
+    if language == .Diff {
+        return if std.bytes.starts_with(s, b"diff ") { 1 } else if std.bytes.starts_with(s, b"@@") { 2 } else {
+            BODY_DEPTH
+        }
+    }
+    if declared_in(language, text, spans) is .None { return BODY_DEPTH }
+    if language == .Markdown { count_of(s, spans[0].start, '#', 7).to_u16() } else { 1 }
+}
+
+/// The blocks that line `line` is in, the outermost first. The one that starts with it is one of them.
+pub fn Blocks.around(b: Blocks, line: u64) -> Vec<Block> {
+    let found = if b.layout == .Brackets { b.brackets_around(line) } else { b.depths_around(line) }
+    found.sort_by { x, y => std.Ord.cmp(x.first_line, y.first_line) }
+    // Two brackets of one statement are one block, the first of them.
+    let last: Option<u64> = .None
+    found.retain { x =>
+        if last == .Some(x.first_line) || b.end_of(x, line) is .Some(_) { return false }
+        last = .Some(x.first_line)
+        true
+    }
+    move found
+}
+/// The first line after a block, if it's `last` or one before that.
+pub fn Blocks.end_of(b: Blocks, x: Block, last: u64) -> Option<u64> {
+    let end = if b.layout == .Brackets { b.brackets_end(x, last) } else { b.depth_end(x, last) }
+    match end { .Some(e) if e <= last => .Some(e), _ => .None }
+}
+
+/// The last line with code before `line`.
+priv fn Blocks.code_before(b: Blocks, line: u64) -> Option<u64> { b.shallow_before(line, BODY_DEPTH) }
+/// The last line before `line` that is no deeper than `depth`.
+priv fn Blocks.shallow_before(b: Blocks, line: u64, depth: u16) -> Option<u64> {
+    let i = line
+    while i > 0 {
+        if i % LINES_PER_SPAN == 0 && b.sums[i / LINES_PER_SPAN - 1].min_depth > depth {
+            i -= LINES_PER_SPAN
+            continue
+        }
+        i -= 1
+        if b.lines[i].depth <= depth { return .Some(i) }
+    }
+    .None
+}
+/// The first line from `line` on, up to `last`, that is no deeper than `depth`.
+priv fn Blocks.shallow_after(b: Blocks, line: u64, depth: u16, last: u64) -> Option<u64> {
+    let i = line
+    while i < b.lines.len() && i <= last {
+        if i % LINES_PER_SPAN == 0 && b.sums[i / LINES_PER_SPAN].min_depth > depth {
+            i += LINES_PER_SPAN
+            continue
+        }
+        if b.lines[i].depth <= depth { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Of blocks with the same first line the outermost comes first.
+priv fn Blocks.brackets_around(b: Blocks, line: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    b.each_later_open(line) { i, first_line =>
+        out.push(Block { first_line, from: i + 1, left: b.lines[i].open_blocks.to_u64() })
+    }
+    // Going back, `shut` brackets are closed before `line`, and `open` are not.
+    let shut: u64 = 0
+    let open: u64 = 0
+    let i = line
+    while i > 0 {
+        if i % LINES_PER_SPAN == 0 {
+            let sum = b.sums[i / LINES_PER_SPAN - 1]
+            if sum.open_blocks <= shut {
+                shut = shut - sum.open_blocks + sum.closed_blocks
+                i -= LINES_PER_SPAN
+                continue
+            }
+        }
+        i -= 1
+        let x = b.lines[i]
+        let opens = x.open_blocks.to_u64()
+        if opens > shut {
+            open += opens - shut
+            shut = 0
+            if b.first_line_of(i) is .Some(first_line) { out.push(Block { first_line, from: line, left: open }) }
+        } else {
+            shut -= opens
+        }
+        shut += x.closed_blocks.to_u64()
+    }
+    out.reverse()
+    move out
+}
+priv fn Blocks.brackets_end(b: Blocks, block: Block, last: u64) -> Option<u64> {
+    let left = block.left
+    let i = block.from
+    while i < b.lines.len() && i <= last {
+        if i % LINES_PER_SPAN == 0 {
+            let sum = b.sums[i / LINES_PER_SPAN]
+            if sum.closed_blocks < left {
+                left = left - sum.closed_blocks + sum.open_blocks
+                i += LINES_PER_SPAN
+                continue
+            }
+        }
+        let x = b.lines[i]
+        let closes = x.closed_blocks.to_u64()
+        if closes < left {
+            left = left - closes + x.open_blocks.to_u64()
+            i += 1
+            continue
+        }
+        // `], b: [` goes on with the statement that the block starts with.
+        if b.goes_on(i, block.first_line) is .Some(next) {
+            left = b.lines[next].open_blocks.to_u64()
+            i = next + 1
+            continue
+        }
+        return .Some(if x.start is .Round | .Square | .Curly { i } else { i + 1 })
+    }
+    if i >= b.lines.len() { .Some(b.lines.len()) } else { .None }
+}
+/// The line that opens the next bracket of the statement which starts at `first_line`, and closes one at `line`.
+fn Blocks.goes_on(b: Blocks, line: u64, first_line: u64) -> Option<u64> {
+    let x = b.lines[line]
+    if x.start is .Round | .Square || x.start == .Curly && x.closed_parens > 0 {
+        let found: Option<u64> = .None
+        b.each_later_open(line) { i, starts_at =>
+            if found is .None && starts_at == first_line { found = .Some(i) }
+        }
+        return found
+    }
+    .None
+}
+/// Calls `visit` with the lines that open the blocks of statements which are under way at `line`, each with the line
+/// where that starts.
+priv fn Blocks.each_later_open(b: Blocks, line: u64, visit: (u64, u64) -> ()) {
+    for i in line..std.num.min(line + MAX_STATEMENT_LINES, b.lines.len()) {
+        if b.lines[i].open_blocks > 0 && b.first_line_of(i) is .Some(first_line) && first_line <= line {
+            visit(i, first_line)
+        }
+    }
+}
+/// The first line of the statement that opens a bracket on `line`. `} else {` has none.
+fn Blocks.first_line_of(b: Blocks, line: u64) -> Option<u64> {
+    let i = line
+    loop {
+        let x = b.lines[i]
+        if x.start is .Branch | .Nothing { return .None }
+        if x.closed_parens > 0 {
+            i = b.round_before(i) ?? return .None
+            continue
+        }
+        if x.start == .Curly { return .None }
+        if x.start == .Square {
+            i = b.square_before(i) ?? return .None
+            continue
+        }
+        if x.start == .Keyword { return .Some(i) }
+        let .Some(before) = b.code_before(i) else { return if x.start == .Open { .None } else { .Some(i) } }
+        let y = b.lines[before]
+        let goes_on = y.end != .Done && y.open_blocks == 0
+        match x.start {
+            .Open => {
+                if !goes_on || y.end == .Comma && y.depth <= x.depth { return .None }
+                i = b.shallow_before(i, x.depth) ?? return .None
+            }
+            .Joint => { i = b.shallow_before(i, x.depth) ?? return .Some(i) }
+            .Nothing | .Code | .Keyword | .Round | .Square | .Curly | .Branch => {
+                // An argument on a line of its own stands for itself.
+                if !goes_on || y.depth >= x.depth || y.end == .Comma && y.open_parens > 0 { return .Some(i) }
+                i = before
+            }
+        }
+    }
+}
+/// The line that opens the last of the `(` that `line` closes, if that is in the same block.
+priv fn Blocks.round_before(b: Blocks, line: u64) -> Option<u64> {
+    let i = line
+    let left = b.lines[line].closed_parens.to_u64()
+    let blocks: u64 = 0
+    while i > 0 && line - i < MAX_BRACKET_LINES {
+        i -= 1
+        let x = b.lines[i]
+        let starts = x.open_parens.to_u64()
+        if starts >= left { return if x.open_blocks.to_u64() < blocks { .None } else { .Some(i) } }
+        left = left - starts + x.closed_parens.to_u64()
+        if x.open_blocks.to_u64() > blocks { return .None }
+        blocks = blocks - x.open_blocks.to_u64() + x.closed_blocks.to_u64()
+    }
+    .None
+}
+/// The line that opens the last `[` that `line` closes.
+priv fn Blocks.square_before(b: Blocks, line: u64) -> Option<u64> {
+    let i = line
+    let left = b.lines[line].closed_blocks.to_u64()
+    while i > 0 && line - i < MAX_BRACKET_LINES {
+        i -= 1
+        let x = b.lines[i]
+        let opens = x.open_blocks.to_u64()
+        if opens >= left { return .Some(i) }
+        left = left - opens + x.closed_blocks.to_u64()
+    }
+    .None
+}
+
+priv fn Blocks.depths_around(b: Blocks, line: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let at = line
+    if b.lines[at].depth == NO_DEPTH { at = b.code_before(at) ?? return move out }
+    if b.is_above(at) {
+        b.add_depth(mut out, at, line)
+    } else if b.shallow_after(at + 1, BODY_DEPTH, std.u64.MAX) is .Some(next) {
+        if b.is_above(next) && b.top_of(next) == .Some(at) { b.add_depth(mut out, next, line) }
+    }
+    while b.lines[at].depth > 0 {
+        at = b.shallow_before(at, b.lines[at].depth - 1) ?? break
+        b.add_depth(mut out, at, line)
+    }
+    move out
+}
+priv fn Blocks.add_depth(b: Blocks, mut out: Vec<Block>, at: u64, line: u64) {
+    if b.top_of(at) is .Some(first_line) {
+        out.push(Block { first_line, from: line + 1, left: b.lines[at].depth.to_u64() })
+    }
+}
+/// Whether the next line with code is deeper.
+priv fn Blocks.is_above(b: Blocks, line: u64) -> bool {
+    let next = b.shallow_after(line + 1, BODY_DEPTH, std.u64.MAX)
+    next is .Some(next) && b.lines[next].depth > b.lines[line].depth
+}
+/// The first line of the statement whose last line is above deeper ones, as `):` is in Python.
+fn Blocks.top_of(b: Blocks, line: u64) -> Option<u64> {
+    let x = b.lines[line]
+    match x.start {
+        .Curly | .Branch | .Nothing => .None
+        .Round | .Square | .Open => {
+            let first_line = b.shallow_before(line, x.depth) ?? return .None
+            let y = b.lines[first_line]
+            if y.depth == x.depth && y.start is .Code | .Keyword { .Some(first_line) } else { .None }
+        }
+        .Code | .Keyword | .Joint => .Some(line)
+    }
+}
+priv fn Blocks.depth_end(b: Blocks, block: Block, last: u64) -> Option<u64> {
+    let i = block.from
+    loop {
+        i = b.shallow_after(i, block.left.to_u16(), last) ?? break
+        if !(b.is_above(i) && b.top_of(i) == .Some(block.first_line)) { return .Some(i) }
+        i += 1
+    }
+    .Some(b.lines.len())
+}

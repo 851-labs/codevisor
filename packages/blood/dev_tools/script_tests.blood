@@ -1,0 +1,116 @@
+/// The format of scripts.
+namespace dev_tools.script
+
+fn steps(text: str) -> Vec<dev_tools.script.Step> { match dev_tools.script.parse(text) { .Ok(s) => s, .Err(_) => [] } }
+fn wrong_line(text: str) -> u64 { match dev_tools.script.parse(text) { .Ok(_) => 0, .Err(n) => n } }
+
+test "a click is a move, a press and a release" {
+    let s = steps("0.5 click 10 20")
+    assert s.len() == 3
+    assert s[0].at_ms == 500 && s[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_MOVE, mods: 0, a: 160, b: 320
+    }
+    assert s[1].action == dev_tools.script.Action.Event { kind: ui.engine.EV_DOWN, mods: 0, a: 160, b: 320 }
+    assert s[2].action == dev_tools.script.Action.Event { kind: ui.engine.EV_UP, mods: 0, a: 160, b: 320 }
+}
+
+test "a wheel adds up to its distance, whatever the rounding" {
+    let sum: i32 = 0
+    for s in steps("0 wheel 0 -333 0.5") { match s.action { .Event { b, .. } => { sum += b }, _ => {} } }
+    assert sum == -333 * 16
+}
+
+test "a glide ends on its target" {
+    let s = steps("0 glide 0 0 100 50 0.1")
+    assert s[s.len() - 1].action == dev_tools.script.Action.Event { kind: ui.engine.EV_MOVE, mods: 0, a: 1600, b: 800 }
+    assert s[s.len() - 1].at_ms == 100
+}
+
+test "a movement without a length still arrives" {
+    let s = steps("0 glide 0 0 100 50 0")
+    assert s.len() == 1 && s[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_MOVE, mods: 0, a: 1600, b: 800
+    }
+}
+
+test "chords and names" {
+    assert steps("0 key cmd+shift+p")[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_KEY, mods: 3, a: 112, b: 0
+    }
+    assert steps("0 press Two words")[0].action == dev_tools.script.Action.PressLabel { label: "Two words", down: true }
+    assert steps("0 type hé").len() == 2
+    assert steps("1 mark open a chat")[0].action == dev_tools.script.Action.Mark { name: "open a chat" }
+    assert wrong_line("0 mark") == 1 && wrong_line("0 side mark a") == 1
+}
+
+test "keys that are held go with the pointer" {
+    let s = steps("0 with cmd+shift click 10 20")
+    assert s.len() == 3
+    assert s[1].action == dev_tools.script.Action.Event { kind: ui.engine.EV_DOWN, mods: 3, a: 160, b: 320 }
+    // Also with the wheel, which zooms then.
+    assert steps("0 with cmd wheel 0 90 0.1")[3].action is .Event { mods, .. } && mods & 1 == 1
+    assert steps("0 hold cmd")[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_MODS, mods: 1, a: 0, b: 0
+    }
+    assert steps("0 hold none")[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_MODS, mods: 0, a: 0, b: 0
+    }
+    assert steps("0 key f12")[0].action == dev_tools.script.Action.Event {
+        kind: ui.engine.EV_KEY, mods: 0, a: ui.engine.HOST_KEY_F12, b: 0
+    }
+    for line in ["with 10 click 1 2", "with cmd key a", "with cmd", "hold", "hold x", "key f13", "key f"] {
+        assert (wrong_line("0 $line") == 1) == (line != "key f")
+    }
+}
+
+test "steps are sorted by time and comments are skipped" {
+    let s = steps("# first\n\n2 quit\n1 shot a\n1 settle\n")
+    assert s.len() == 3 && s[0].action == dev_tools.script.Action.Screenshot {
+        name: "a"
+    } && s[1].action == dev_tools.script.Action.Settle
+}
+
+test "a line that makes no sense is named" {
+    assert wrong_line("0 quit\n0 dance") == 2
+    assert wrong_line("soon quit") == 1
+    assert wrong_line("0 move 10") == 1
+    assert wrong_line("0 shot") == 1
+    assert wrong_line("0 key cmd+nothing") == 1
+    assert wrong_line("-1 quit") == 1
+    assert wrong_line("1e300 quit") == 1
+    assert wrong_line("nan quit") == 1
+    assert wrong_line("0 move 1e12 0") == 1
+    assert wrong_line("0 glide 0 0 9 9 -1") == 1
+    assert steps(dev_tools.script.DEFAULT_BENCH_SCRIPT).len() > 100
+}
+
+test "a step can be for the window beside the main one" {
+    let s = steps("1 side press Accounts\n2 size 800 600\n3 side size 700 500")
+    assert s[0].is_side_window && s[0].action == dev_tools.script.Action.PressLabel {
+        label: "Accounts", down: true
+    } && s[0].at_ms == 1000
+    assert s[1].is_side_window && !s[2].is_side_window && s[2].action == dev_tools.script.Action.ResizeWindow {
+        w: 800, h: 600
+    }
+    assert s[3].is_side_window && s[3].at_ms == 3000
+    assert wrong_line("0 side") == 1 && wrong_line("0 side quit") == 1 && wrong_line("0 side side press A") == 1
+        && wrong_line("0 size 2 2") == 1
+}
+
+test "an item of a menu is picked by its number" {
+    assert steps("1 pick 2")[0].action == dev_tools.script.Action.PickMenuItem { item: 2 }
+    assert wrong_line("1 pick") == 1 && wrong_line("1 pick -1") == 1
+}
+
+test "a line without a time starts now, with the same verbs" {
+    let .Some(all) = parse_line("press Save") else {
+        assert false
+        return
+    }
+    assert all == steps("0 press Save")
+    assert parse_line("type hello") is .Some(typed) && typed.len() == 5 && typed[4].at_ms < 5
+    assert parse_line("choose /Projects/my lamp") is .Some(all) && all[0].action == Action.ChooseFile {
+        path: "/Projects/my lamp"
+    }
+    assert parse_line("0.5 press Save") is .None && parse_line("") is .None
+}

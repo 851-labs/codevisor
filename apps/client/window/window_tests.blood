@@ -1,0 +1,114 @@
+/// The window as somebody uses it: by the names that a screen reader says.
+namespace client.window
+
+struct Page { state: State }
+impl ui.App<Msg> for Page {
+    fn draw(page: Page, mut v: ui.View<Msg>) { draw_window(.Main, page.state, mut v) }
+    fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
+}
+fn open_window(w: f32, known: client.workspaces.Snapshot) -> kit.testing.TestWindow<Page, Msg> {
+    let d = kit.testing.TestWindow.open(w, 820.0, Page { state: State.new(known.clone()) })
+    d.send_msg(.Start)
+    d
+}
+/// The row of a workspace says after its title what it waits for.
+fn open_workspace(mut d: kit.testing.TestWindow<Page, Msg>, title: str) {
+    let names: Vec<str> = [title.clone(), "$title, working", "$title, unread", "$title, waits for your answer"]
+    names.retain { name => d.shows(name) }
+    assert "$title ${names.len()}" == "$title 1"
+    d.click(names[0])
+}
+fn rest(mut d: kit.testing.TestWindow<Page, Msg>) { d.advance_ms(1500) }
+priv fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
+    let i = d.page.state.page_index() ?? return []
+    [t.title.clone() for t in d.page.state.pages[i].strip_for_tests()]
+}
+
+test "a click in the sidebar opens a workspace, and it stays as it was left" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert d.page.state.title() == "Codevisor" && d.shows("What should we work on?")
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    assert tabs(d) == ["Add skin tones to the picker", "Terminal", "localhost:3000"]
+    d.key(.Char('t'), ui.Mods { cmd: true })
+    rest(mut d)
+    assert tabs(d).len() == 4 && d.shows("Open in This Tab")
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    assert tabs(d) == ["Chart token spend per model"]
+    open_workspace(mut d, "Add skin tones to the picker")
+    rest(mut d)
+    assert tabs(d).len() == 4 && d.page.state.title() == "New Tab"
+    d.click("New Chat")
+    rest(mut d)
+    assert d.page.state.title() == "Codevisor"
+}
+test "a pane splits, becomes something, and closes before its tab does" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    d.key(.Char('d'), ui.Mods { cmd: true })
+    rest(mut d)
+    assert d.shows("Open in This Tab") && d.shows("Chart token spend per model")
+    d.click("Terminal")
+    rest(mut d)
+    assert d.page.state.title() == "Terminal" && !d.shows("Open in This Tab")
+    d.key(.Char('w'), ui.Mods { cmd: true })
+    rest(mut d)
+    assert tabs(d) == ["Chart token spend per model"]
+}
+test "the keys and the buttons do the same to the panes" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    let wide = d.rect_of("Page").w
+    d.key(.Char('b'), ui.Mods { cmd: true })
+    rest(mut d)
+    let without = d.rect_of("Page").w
+    assert without > wide
+    d.send_msg(.Run("sidebar"))
+    rest(mut d)
+    assert d.rect_of("Page").w == wide
+}
+test "in a narrow window the sidebar is a drawer, and what is chosen there closes it" {
+    let d = open_window(600.0, client.samples.snapshot())
+    rest(mut d)
+    assert d.rect_of("Page").w == 600.0
+    d.send_msg(.Run("sidebar"))
+    rest(mut d)
+    open_workspace(mut d, "Fix search for flag emoji")
+    rest(mut d)
+    assert d.page.state.title() == "Fix search for flag emoji" && !d.shows("Chart token spend per model")
+    // The drawer has its own button, which closes it as Escape does.
+    for closes in ["button", "escape"] {
+        d.click("Toggle Sidebar")
+        rest(mut d)
+        assert (closes.clone(), d.shows("Chart token spend per model")) == (closes.clone(), true)
+        if closes == "button" { d.click("Toggle Sidebar") } else { d.key(.Escape) }
+        rest(mut d)
+        assert (closes.clone(), d.shows("Chart token spend per model")) == (closes.clone(), false)
+    }
+}
+test "the palette runs what can be done now" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.key(.Char('k'), ui.Mods { cmd: true })
+    d.type_text("split")
+    rest(mut d)
+    // There is nothing to split.
+    assert !d.shows("Split Right")
+    d.key(.Escape)
+    open_workspace(mut d, "Chart token spend per model")
+    d.key(.Char('k'), ui.Mods { cmd: true })
+    d.type_text("split right")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.shows("Open in This Tab")
+}
+test "each command has a name and a key of its own" {
+    let (ids, keys): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    let keymap = Commands.new().keymap
+    for c in Command.values() {
+        assert ids.insert(c.id()) && command_named(c.id()) == .Some(c)
+        assert keys.insert(keymap.tooltip(c.id(), ""))
+    }
+}

@@ -1,0 +1,58 @@
+/// What the window does with each message.
+namespace client.window
+
+pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    s.handle(move m, mut cmds)
+    s.refresh_menu_bar(mut cmds)
+}
+priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    let now = cmds.now()
+    match move m {
+        .Start => {}
+        .Known(known) => {
+            s.known = move known
+            s.sidebar.show(s.known, s.shown, now)
+        }
+        .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
+        .Keys(m) => {
+            let ran = s.commands.strokes.on(m, s.commands.keymap, [], mut cmds) { move m => .Keys(m) }
+            if ran is .Some(r) && command_named(r.command) is .Some(c) { s.run(c, mut cmds) }
+        }
+        .Palette(m) => {
+            let ran = s.commands.palette.on(move m, s.commands.items, mut cmds) { move m => .Palette(move m) }
+            if ran is .Some(id) && command_named(id) is .Some(c) { s.run(c, mut cmds) }
+        }
+        .Sidebar(m) => {
+            let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
+                s.sidebar.on(move m, s.known, s.shown, mut c)
+            }
+            match move out {
+                .Some(.NewChat) => s.show(.NewChat, now), .Some(.Open(id)) => s.open(id, now), .None => return
+            }
+            // What was chosen in a drawer shows under it.
+            if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
+        }
+        .Inspector(m) => s.inspector.on(m)
+        .Panes(m) => s.panes.on(m, now)
+        .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
+            let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+                s.pages[i].on(move m, mut c)
+            }
+            s.on_page_out(out, mut cmds)
+        }
+        .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
+        .Resized(w) => s.panes.resize(w)
+        .SetAppearance(look) => s.appearance = look
+        .ToggleHud => s.tools.toggle_hud()
+    }
+}
+fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds: ui.Cmds<Msg>) {
+    let id = s.pages[i].id().to_owned()
+    let out = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut c =>
+        s.pages[i].run(action, mut c)
+    }
+    s.on_page_out(out, mut cmds)
+}
+priv fn State.on_page_out(s: State, out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
+    match out { .Some(.ClosedLast) => cmds.quit(), .None => {} }
+}

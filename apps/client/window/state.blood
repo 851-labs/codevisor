@@ -1,0 +1,79 @@
+/// The window: what is known, what shows, and the parts around it.
+namespace client.window
+
+@derive(Copy, Eq) pub enum WindowId { Main }
+
+pub enum Msg {
+    /// The window is there.
+    Start
+    /// Something is different on the machines.
+    Known(client.workspaces.Snapshot)
+    /// A command of the menu bar, by its name.
+    Run(str), Keys(kit.commands.KeySequenceMsg), Palette(kit.CommandPaletteMsg)
+    Sidebar(client.sidebar.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
+    /// For the page of a workspace, which may not show any more.
+    Page(client.workspaces.WorkspaceId, client.pages.Msg)
+    Tooltip(kit.TooltipMsg)
+    /// How wide the window is drawn.
+    Resized(f32)
+    SetAppearance(ui.Appearance), ToggleHud
+}
+/// As a click on its row in the sidebar.
+pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
+
+pub struct State {
+    /// Follows the system unless told otherwise.
+    pub appearance: ui.Appearance = .System
+    pub tools: dev_tools.tools.DevTools = dev_tools.tools.DevTools.new()
+    priv known: client.workspaces.Snapshot
+    /// What the page shows. The sidebar has it selected.
+    priv shown: client.sidebar.Selection = .NewChat
+    /// The pages of the workspaces that were open in this window. They keep their tabs and panes.
+    priv pages: Vec<client.pages.State> = []
+    priv panes: client.panes.State = client.panes.State.new(DEFAULT_WIDTH)
+    priv sidebar: client.sidebar.State = client.sidebar.State.new()
+    priv inspector: client.inspector.State = client.inspector.State.new()
+    priv commands: Commands = Commands.new()
+    priv tooltips: kit.TooltipState = kit.TooltipState.new()
+}
+/// `known` is what was seen last, so that the first frame has it.
+pub fn State.new(move known: client.workspaces.Snapshot) -> State {
+    let s = State { known }
+    s.show(.NewChat, 0)
+    s
+}
+
+/// The page that shows, when a workspace is open.
+fn State.page_index(s: State) -> Option<u64> {
+    let .Workspace(id) = s.shown else { return .None }
+    s.pages.find_index({ page => page.id() == id })
+}
+/// What the window is called.
+pub fn State.title(s: State) -> str {
+    if s.page_index() is .Some(i) { s.pages[i].title().to_owned() } else { "Codevisor" }
+}
+/// Shows a workspace, with the tabs as they were left.
+fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
+    let .Some(workspace) = s.known.workspace(id) else { return }
+    if !s.pages.any({ page => page.id() == id }) { s.pages.push(client.pages.State.new(workspace)) }
+    s.show(.Workspace(id.clone()), now)
+}
+fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
+    s.shown = move what
+    s.panes.show_page(s.shown is .Workspace(_))
+    s.sidebar.show(s.known, s.shown, now)
+}
+/// Opens the workspace after this one in the order of the sidebar, or the one before. At the ends it goes around.
+fn State.step_workspace(mut s: State, back: bool, now: u64) {
+    let ids: Vec<client.workspaces.WorkspaceId> = []
+    for m in s.known.machines {
+        for w in s.known.workspaces { if w.machine == m.id { ids.push(w.id.clone()) } }
+    }
+    if ids.is_empty() { return }
+    let at: Option<u64> = if s.shown is .Workspace(id) { ids.find_index({ one => one == id }) } else { .None }
+    let next = match at {
+        .Some(i) => (i + if back { ids.len() - 1 } else { 1 }) % ids.len()
+        .None => if back { ids.len() - 1 } else { 0 }
+    }
+    s.open(ids[next], now)
+}

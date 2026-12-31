@@ -1,0 +1,126 @@
+/// The rules `marks` and `tests`: `pub` and `priv`, and names that only tests have.
+namespace tools.style
+
+/// The namespace that a file begins with, or nothing.
+priv fn namespace_of(code: str) -> str {
+    let m = tools.regex.Regex.new(r"(?m)^namespace ([\w.]+)").find(code) ?? return ""
+    m.group(code, 1)
+}
+priv fn last_name_part(name: str) -> str {
+    let parts = name.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+/// An item with neither `pub` nor `priv`. `full` has its namespace before its name.
+struct Item { path: str, place: u64, name: str, full: str, is_value: bool }
+
+/// The items with neither `pub` nor `priv` that should have one.
+fn Repo.check_visibility(r: Repo) -> Vec<tools.common.Violation> {
+    let p = tools.regex.Regex.new(
+        r"(?m)^(?:@\w+(?:\([^)\n]*\))? )*(?:linear )?(fn|struct|enum|const|type|trait) ([\w.]+)"
+    )
+    let items: Vec<Item> = []
+    // In how many files a word is, and the packages that name an item in full: only for words of these items.
+    let files = Map.new<str, u64>()
+    let users = Map.new<str, Set<str>>()
+    for path in r.sources.keys_view() {
+        if is_tests(path) { continue }
+        let code = r.sources.get_view(path) ?? continue
+        let space = namespace_of(code)
+        for m in p.find_all(code) {
+            let name = m.group(code, 2).to_owned()
+            if name == "main" { continue }
+            let full = "$space.$name"
+            files.insert(last_name_part(name), 0)
+            users.insert(full.clone(), Set.new())
+            let is_value = m.group(code, 1) == "fn" || m.group(code, 1) == "const"
+            items.push(Item { path: path.clone(), place: m.start, name, full, is_value })
+        }
+    }
+    let word = tools.regex.Regex.new(r"\w+")
+    let dotted = tools.regex.Regex.new(r"\w+(?:\.\w+)+")
+    let near = tools.style.shape.expand_names(r.sources, r.where_is.keys())
+    for path in near.keys_view() {
+        let code = near.get_view(path) ?? continue
+        let seen = Set.new<u64>()
+        for m in word.find_all(code) {
+            let i = files.index_of_str_opt(m.group(code, 0)) ?? continue
+            if seen.insert(i) { files.with_value_mut(i) { mut n => { n += 1 } } }
+        }
+        let home = r.package(path)
+        for m in dotted.find_all(code) {
+            let name = m.group(code, 0)
+            for end in 1..name.len() + 1 {
+                if end < name.len() && name.byte(end) != '.' { continue }
+                let i = users.index_of_str_opt(name[..end]) ?? continue
+                users.with_value_mut(i) { mut all => let _ = all.insert(home.clone()) }
+            }
+        }
+    }
+    let out: Vec<tools.common.Violation> = []
+    for one in items {
+        let home = r.package(one.path)
+        let code = r.sources.get_view(one.path) ?? continue
+        let is_abroad = (users.get_view(one.full) ?? continue).items_view().any { user => user != home }
+        let says = if is_abroad { "${one.name} is used by another package: make it `pub`" }
+            else if one.is_value && files.get_cloned(last_name_part(one.name)) == .Some(1) {
+                "${one.name} is used only in its file: make it `priv`"
+            } else { continue }
+        out.push(.{ package: home, message: line_message(one.path, code, one.place, says) })
+    }
+    out
+}
+
+/// The names that an app's code takes from files that its build leaves out.
+fn Repo.check_test_items(r: Repo) -> Vec<tools.common.Violation> {
+    let item = tools.regex.Regex.new(
+        r"(?m)^(?:@\w+(?:\([^)\n]*\))? )*(?:pub )?(?:linear )?(fn|struct|enum|const) (\w+)\b(?!\.)"
+    )
+    let tests = Map.new<str, Map<str, str>>()
+    let kept = Map.new<str, Set<str>>()
+    let spaces = Map.new<str, str>()
+    for path in r.sources.keys_view() {
+        let code = r.sources.get_view(path) ?? continue
+        let space = namespace_of(code)
+        for m in item.find_all(code) {
+            let name = m.group(code, 2).to_owned()
+            if is_tests(path) {
+                let i = tests.ensure(space.clone(), Map.new())
+                let kind = m.group(code, 1).to_owned()
+                tests.with_value_mut(i) { mut all => all.insert(name.clone(), kind.clone()) }
+            } else {
+                let i = kept.ensure(space.clone(), Set.new())
+                kept.with_value_mut(i) { mut all => let _ = all.insert(name.clone()) }
+            }
+        }
+        spaces.insert(path.clone(), space)
+    }
+    let out: Vec<tools.common.Violation> = []
+    for path in r.sources.keys_view() {
+        if is_tests(path) { continue }
+        let code = r.sources.get_view(path) ?? continue
+        let space = spaces.get_view(path) ?? continue
+        let only = tests.get_view(space) ?? continue
+        let names = only.keys()
+        names.sort()
+        for name in names {
+            if !code.contains(name) || (kept.get_view(space) is .Some(all) && all.contains(name)) { continue }
+            // The file's own parameter or local value of that name.
+            let own = tools.regex.Regex.new("(?<![\\w.])$name: |\\blet (?:mut )?$name\\b")
+            if own.matches(code) { continue }
+            // A bare word can be a local value, or a case of an enum.
+            let after = match only.get_cloned(name) ?? "" {
+                "fn" => r"\("
+                "const" => r"\b"
+                "struct" => r"(?:\.| \{)"
+                _ => r"\."
+            }
+            for m in tools.regex.Regex.new("(?<![\\w.])$name$after").find_all(code) {
+                out.push(tools.common.violation(
+                    r.package(path), line_message(path, code, m.start, "only a _tests.blood file has $name")
+                ))
+            }
+        }
+    }
+    out
+}

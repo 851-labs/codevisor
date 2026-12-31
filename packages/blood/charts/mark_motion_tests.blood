@@ -1,0 +1,133 @@
+/// Charts whose values change: nothing in them jumps.
+namespace charts.mark_motion_tests
+
+priv enum Msg { Show(Vec<f64>), Open }
+priv struct Page { kind: charts.ChartKind, values: Vec<f64>, is_open: bool = true }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.row("page", ui.Box { h: .Fill }) { mut v =>
+            if !s.is_open { return }
+            let c = charts.Chart {
+                kind: s.kind, series: [charts.Series { name: "A", values: s.values.clone() }]
+            }
+            charts.chart(mut v, "chart", "Builds", c, 400.0, .None, p) { _ => .Show([]) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Show(values) => s.values = values.clone(), .Open => s.is_open = true }
+    }
+}
+priv fn desk(kind: charts.ChartKind, values: Vec<f64>) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(500.0, 300.0, Page { kind, values: values.clone() }, kit.testing.FRAME_120HZ_NS)
+}
+
+/// The bars in the window from left to right: where each ends at the top, and how tall it is.
+priv fn bars(mut d: kit.testing.TestWindow<Page, Msg>) -> Vec<ui.Rect> {
+    let window = ui.Window.headless(.Light)
+    d.scene.invalidate()
+    let _ = d.scene.step(d.page, mut window, ui.OutlineText {})
+    let out: Vec<ui.Rect> = []
+    for q in window.core.fb.quads {
+        let r = charts.bar_edges_tests.visible_rect(q)
+        if r.w == 24.0 { out.push(r) }
+    }
+    out
+}
+
+/// How far down the tick at `value` is.
+priv fn tick(d: kit.testing.TestWindow<Page, Msg>, value: f64) -> f32 {
+    let ink = ui.key("page").child("chart").child("plot").child("ink")
+    (d.scene.rect_of(ink.child("tick $value").child("at")) ?? ui.Rect.zero()).y
+}
+
+test "a bar grows to its new value without a jump, also when it turns around" {
+    for kind in [charts.ChartKind.Bar, .Stacked] {
+        let d = desk(kind, [10.0, 2.0])
+        let low = bars(mut d)[1].h
+        let first = bars(mut d)[0].h
+        d.send_msg(.Show([10.0, 10.0]))
+        let last = bars(mut d)[1].h
+        assert last < low + 20.0
+        for _ in 0..10 {
+            d.draw_frames(1)
+            let now = bars(mut d)[1].h
+            assert now >= last && now - last < 20.0
+            last = now
+        }
+        assert last > low + 20.0 && last < first - 5.0
+        d.send_msg(.Show([10.0, 2.0]))
+        for _ in 0..120 {
+            d.draw_frames(1)
+            let now = bars(mut d)[1].h
+            assert (now - last).abs() < 20.0
+            last = now
+        }
+        assert last == low && bars(mut d)[0].h == first
+        d.draw_frames(2)
+        assert !d.scene.wants_frame_now()
+    }
+}
+test "a bar without a value any more shrinks to nothing" {
+    let d = desk(.Bar, [10.0, 10.0])
+    d.send_msg(.Show([10.0, std.f64.NAN]))
+    d.draw_frames(4)
+    assert bars(mut d).len() == 2
+    d.advance_ms(800)
+    assert bars(mut d).len() == 1
+}
+test "a tick that both axes have goes from one place to the other" {
+    let d = desk(.Bar, [10.0, 10.0])
+    let from = tick(d, 10.0)
+    d.send_msg(.Show([20.0, 10.0]))
+    let last = tick(d, 10.0)
+    assert last == from
+    for _ in 0..120 {
+        d.draw_frames(1)
+        let now = tick(d, 10.0)
+        assert now >= last && now - last < 20.0
+        last = now
+    }
+    assert last > from + 40.0
+    assert !d.scene.wants_frame_now()
+}
+test "with another number of places the bars of before fade out over the new ones, and can come back" {
+    let d = desk(.Bar, [10.0, 10.0])
+    let two = bars(mut d)
+    d.send_msg(.Show([10.0, 10.0, 10.0]))
+    d.draw_frames(3)
+    assert bars(mut d).len() == 5
+    d.send_msg(.Show([10.0, 10.0]))
+    d.draw_frames(1)
+    assert bars(mut d).len() == 5
+    d.advance_ms(800)
+    assert bars(mut d) == two
+    d.send_msg(.Show([]))
+    d.draw_frames(3)
+    assert bars(mut d) .len() == 2
+    d.advance_ms(800)
+    assert bars(mut d).is_empty()
+    d.draw_frames(2)
+    assert !d.scene.wants_frame_now()
+}
+test "a line that gets other values, more of them or none comes to rest" {
+    for kind in [charts.ChartKind.Line, .Area] {
+        let d = desk(kind, [1.0, 5.0, std.f64.NAN, 2.0])
+        let next: Vec<Vec<f64>> = [[-3.0, 5.0, 4.0, 2.0], [1.0, 2.0], [7.0 for _ in 0..500], [], [1.0]]
+        for values in next {
+            d.send_msg(.Show(values.clone()))
+            assert d.scene.wants_frame_now()
+            d.draw_frames(5)
+            d.advance_ms(800)
+            assert !d.scene.wants_frame_now()
+        }
+    }
+}
+test "a new chart is all there at once" {
+    let d = kit.testing.TestWindow.open(500.0, 300.0, Page { kind: .Bar, values: [10.0, 2.0], is_open: false })
+    d.send_msg(.Open)
+    let ink = ui.key("page").child("chart").child("plot").child("ink")
+    let i = d.scene.slab.shown.find(ink.child("tick 10.0").child("at")) ?? 0
+    assert i > 0 && d.scene.slab.shown.alpha[i] == 1.0
+}

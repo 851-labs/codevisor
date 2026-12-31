@@ -1,0 +1,195 @@
+/// Parts of a page that scroll sideways by themselves, such as long lines of code, wide tables and strips of images in
+/// a text. Each is a `ScrollState`, so it stretches and bounces like every other scroll view.
+///
+/// Keep `HorizontalAreas` in the state of the page, draw each area `offset` along, and give it the wheel events that
+/// `takes` says are for one, or all of them if the page scrolls itself.
+namespace kit.scroll
+
+pub struct HorizontalAreas {
+    /// The areas that ever moved, by their keys.
+    priv states: Map<u64, ScrollState> = Map.new()
+    /// Areas that were removed, on their way back to the start, for what still shows them as it fades.
+    priv returning: Map<u64, ScrollState> = Map.new()
+    priv gesture: WheelGesture = WheelGesture {}
+}
+/// An area as it was laid out: `viewport_len` of it shows, and `max_offset` more is out of sight.
+@derive(Copy) pub struct HorizontalArea { pub key: u64, pub viewport_len: f32, pub max_offset: f32 }
+
+/// What a wheel event moves. `Nothing` is for one that goes sideways where nothing does.
+@derive(Copy, Eq, Show) pub enum WheelTarget { Nothing, Page, Area(u64) }
+
+/// A gesture of the trackpad with the momentum after it. It stays with what it moves, as in the engine's scroll views.
+@derive(Copy) priv struct WheelGesture {
+    target: WheelTarget = .Nothing
+    has_fingers: bool = false
+    /// How far it went after its first movement. Until that is `LOCK_WAY` every movement picks the target anew.
+    distance: f32 = 0.0
+    at_ns: u64 = 0
+}
+/// A wheel event on a page with such areas.
+@derive(Copy) pub struct AreaWheel {
+    pub dx: f32
+    pub dy: f32
+    pub precise: bool
+    pub phase: ui.ScrollPhase
+    pub momentum: ui.ScrollPhase
+    pub at_ns: u64
+    /// The area under the pointer that has anything to scroll.
+    pub under: Option<HorizontalArea>
+    /// The area with the key `gesture_area`, wherever the pointer is.
+    pub moving: Option<HorizontalArea>
+    /// A scroll view of the engine around has the gesture.
+    pub is_swipe_locked: bool = false
+}
+/// `.None` for events that aren't about scrolling.
+pub fn AreaWheel.from_event(
+    e: ui.InputEvent, under: Option<HorizontalArea>, moving: Option<HorizontalArea>
+) -> Option<AreaWheel> {
+    let .Wheel { dx, dy, precise, phase, momentum } = e.kind else { return .None }
+    .Some(AreaWheel {
+        dx, dy, precise, phase, momentum, at_ns: e.time_ns, under, moving, is_swipe_locked: e.is_swipe_locked
+    })
+}
+/// Down and up win a tie.
+priv fn AreaWheel.is_sideways(e: AreaWheel) -> bool { e.dx.abs() > e.dy.abs() }
+/// Whether it comes from a mouse, which has no gestures.
+priv fn AreaWheel.is_step(e: AreaWheel) -> bool { e.phase is .None && e.momentum is .None }
+priv fn AreaWheel.target(e: AreaWheel) -> WheelTarget {
+    if !e.is_sideways() { return .Page }
+    match e.under { .Some(area) => .Area(area.key), .None => .Nothing }
+}
+
+pub fn HorizontalAreas.new() -> HorizontalAreas { HorizontalAreas {} }
+/// How far along an area is that can go to `max_offset`, on whole pixels. Past an end it is stretched.
+pub fn HorizontalAreas.offset(s: HorizontalAreas, key: u64, max_offset: f32, now: u64) -> f32 {
+    // Lines that wrap have nowhere to come back from.
+    let returning: Option<ScrollState> = if max_offset > 0.0 { s.returning.lookup(key) } else { .None }
+    let state = s.states.lookup(key) ?? returning ?? return 0.0
+    ui.engine.on_pixels(state.offset_within(now, max_offset))
+}
+/// Whether the area or its scroller moves by itself.
+pub fn HorizontalAreas.is_animating(s: HorizontalAreas, key: u64, now: u64) -> bool {
+    if s.states.lookup(key) is .Some(state) { return state.is_animating(now) }
+    match s.returning.lookup(key) { .Some(state) => state.is_moving(now), .None => false }
+}
+/// How much of the scroller shows, from 0 to 1.
+pub fn HorizontalAreas.scroller_alpha(s: HorizontalAreas, key: u64, now: u64) -> f32 {
+    let .Some(state) = s.states.lookup(key) else { return 0.0 }
+    match state.bar { .Some(bar) => if bar.gone(now) { 0.0 } else { bar.alpha(now) }, .None => 0.0 }
+}
+/// Puts an area at `x` at once.
+pub fn HorizontalAreas.jump_to(mut s: HorizontalAreas, area: HorizontalArea, x: f32, now: u64) {
+    let state = s.state_of(area, now)
+    state.jump_to(x)
+    s.states.insert(area.key, state)
+}
+/// Lets go of an area, which glides back to its start, as when its lines wrap.
+pub fn HorizontalAreas.remove(mut s: HorizontalAreas, key: u64, now: u64) {
+    let .Some(state) = s.states.lookup(key) else { return }
+    let _ = s.states.remove(key)
+    state.roll = state.roll.glide(0.0, now, ui.engine.GLIDE_NS)
+    s.returning.insert(key, state)
+}
+/// The same areas where they come to rest, without the gesture.
+pub fn HorizontalAreas.at_rest(s: HorizontalAreas) -> HorizontalAreas {
+    let out = HorizontalAreas {}
+    for (key, state) in s.states.entries() {
+        let still = ScrollState { viewport_len: state.viewport_len, content_len: state.content_len }
+        still.jump_to(state.target())
+        out.states.insert(key, still)
+    }
+    out
+}
+
+/// The area that the gesture moves.
+pub fn HorizontalAreas.gesture_area(s: HorizontalAreas) -> Option<u64> {
+    if s.gesture.target is .Area(key) { .Some(key) } else { .None }
+}
+/// Momentum follows the fingers within this time.
+priv const MOMENTUM_DELAY_NS: u64 = 100_000_000
+/// Whether an event is for an area, on a page that something else scrolls. Give those to `on_wheel_of_area`.
+pub fn HorizontalAreas.takes(s: HorizontalAreas, e: AreaWheel) -> bool {
+    if e.is_step() { return e.target() is .Area(_) }
+    if s.gesture.target is .Area(_) {
+        if s.gesture.has_fingers { return true }
+        // What went to the page since then isn't known here.
+        if !(e.momentum is .None) && e.at_ns <= s.gesture.at_ns + MOMENTUM_DELAY_NS { return true }
+    }
+    if !(e.momentum is .None) || e.phase is .Ended | .Cancelled || e.is_swipe_locked { return false }
+    s.gesture_after(e).target is .Area(_)
+}
+/// An event that `takes` took.
+pub fn HorizontalAreas.on_wheel_of_area(mut s: HorizontalAreas, e: AreaWheel, now: u64) {
+    // The page gets the rest of a gesture that turned, and nobody sees it here.
+    if !(s.on_wheel(e, now) is .Area(_)) { s.gesture = WheelGesture {} }
+}
+/// Every wheel event of a page that scrolls itself. Moves the area that it is for, and says what it is for.
+pub fn HorizontalAreas.on_wheel(mut s: HorizontalAreas, e: AreaWheel, now: u64) -> WheelTarget {
+    if e.is_step() {
+        if e.target() is .Area(key) { s.scroll(key, e.under, e, .None, now) }
+        return e.target()
+    }
+    let old = s.gesture
+    s.gesture = s.gesture_after(e)
+    let target = s.gesture.target
+    if old.target is .Area(key) && target != old.target { s.release(key, e, now) }
+    if target is .Area(key) {
+        let joins = target != old.target || !old.has_fingers && s.gesture.has_fingers
+        let area = if e.under is .Some(area) && area.key == key { e.under } else { e.moving }
+        // One that was removed under the fingers stays where it is.
+        if joins || s.states.contains(key) {
+            s.scroll(key, area, e, if joins && s.gesture.has_fingers { .Began } else { e.phase }, now)
+        }
+    }
+    if e.momentum is .Ended | .Cancelled { s.gesture = WheelGesture {} }
+    target
+}
+
+/// The gesture once `e` is a part of it.
+priv fn HorizontalAreas.gesture_after(s: HorizontalAreas, e: AreaWheel) -> WheelGesture {
+    let g = s.gesture
+    let begins = e.phase is .MayBegin | .Began
+    let has_fingers = begins || e.phase is .Changed | .Stationary
+    if begins || has_fingers && !g.has_fingers {
+        g = WheelGesture { at_ns: e.at_ns }
+        // Fingers that land on an area on its way catch it.
+        if e.under is .Some(area) && s.states.lookup(area.key) is .Some(state) && state.is_moving(e.at_ns) {
+            g.target = .Area(area.key)
+        }
+    }
+    g.has_fingers = has_fingers
+    if e.dx == 0.0 && e.dy == 0.0 { return g }
+    if has_fingers && e.at_ns > g.at_ns + ui.engine.UNLOCK_NS { g.distance = 0.0 }
+    // The first points of a gesture often lean the wrong way.
+    if g.target is .Nothing || has_fingers && g.distance < ui.engine.LOCK_WAY {
+        g.target = e.target()
+        if !begins { g.distance += std.num.max(e.dx.abs(), e.dy.abs()) }
+    }
+    g.at_ns = e.at_ns
+    g
+}
+/// Lets go of an area that the fingers have left for something else.
+priv fn HorizontalAreas.release(mut s: HorizontalAreas, key: u64, e: AreaWheel, now: u64) {
+    if s.states.lookup(key) is .Some(state) && state.swipe.down {
+        s.scroll(key, .None, AreaWheel { dx: 0.0, dy: 0.0, momentum: .None, ..e }, .Cancelled, now)
+    }
+}
+priv fn HorizontalAreas.scroll(
+    mut s: HorizontalAreas, key: u64, area: Option<HorizontalArea>, e: AreaWheel, phase: ui.ScrollPhase, now: u64
+) {
+    let state = match area {
+        .Some(area) => s.state_of(area, now), .None => s.states.lookup(key) ?? ScrollState.new()
+    }
+    let AreaWheel { dx: by, precise, momentum, at_ns, .. } = e
+    state.on(.Wheel { by, precise, phase, momentum, at_ns }, now)
+    s.states.insert(key, state)
+}
+/// The state of an area with the size that it has now.
+priv fn HorizontalAreas.state_of(s: HorizontalAreas, area: HorizontalArea, now: u64) -> ScrollState {
+    let state = s.states.lookup(area.key) ?? ScrollState.new()
+    let content_len = area.viewport_len + area.max_offset
+    if state.viewport_len != area.viewport_len || state.content_len != content_len {
+        state.on(.Sized { viewport_len: area.viewport_len, content_len }, now)
+    }
+    state
+}

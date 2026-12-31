@@ -1,0 +1,89 @@
+/// What one row of a navigation list shows.
+namespace kit.navigation
+
+/// A button that a row shows under the pointer. Its label says what it does and names it in messages.
+@derive(Eq) pub struct Action { pub symbol: kit.Symbol, pub label: str }
+
+/// Rows with children either fold on a click (`Group` and `Heading`) or are selected by it and have
+/// a chevron of their own (`Item`).
+@derive(Copy, Eq) pub enum Role { Item, Heading, Group }
+
+/// Where a dragged row can be dropped in a group: nowhere, at a place among its rows, or only somewhere in it.
+@derive(Copy, Eq) pub enum DropPolicy { None, Reorder, Into }
+
+/// The color of a symbol or an indicator, in whatever look the list is drawn.
+@derive(Copy, Eq) pub enum Tint { Secondary, Tertiary, Accent, Orange, Red, Yellow, Green, Blue, Purple }
+
+/// What says at the end of a row how things stand: a small dot, or a symbol.
+@derive(Eq) pub enum Indicator { None, Dot(Tint), Symbol { symbol: kit.Symbol, tint: Tint } }
+fn Indicator.tint(i: Indicator) -> Tint {
+    match i { .None => .Secondary, .Dot(ink) => ink, .Symbol { tint: ink, .. } => ink }
+}
+@budget(max_heap_allocs: 0)
+fn Indicator.size(i: Indicator) -> f32 { if i is .Dot(_) { 7.0 } else { 12.0 } }
+/// The symbol it is drawn with, a filled circle for a dot. `.None` leaves out the room for it.
+pub fn Indicator.symbol(i: Indicator) -> kit.Symbol {
+    match i { .None => .None, .Dot(_) => .CircleFill, .Symbol { symbol, .. } => symbol.clone() }
+}
+@budget(max_heap_allocs: 0)
+fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
+    match k {
+        .Secondary => p.secondary, .Tertiary => p.label.scale_alpha(0.7), .Accent => p.accent, .Orange => p.orange
+        .Red => p.red, .Yellow => p.yellow
+        .Green => p.green, .Blue => p.blue, .Purple => p.purple
+    }
+}
+
+/// Fields left out keep the plain look. An `is_expanded` of `.None` means the row can't be opened.
+@derive(Eq) pub struct Item {
+    pub id: str
+    pub title: str
+    pub symbol: kit.Symbol = .None
+    pub role: Role = Role.Item
+    pub height: f32 = kit.SIDEBAR_ROW_HEIGHT
+    pub subtitle: str = ""
+    pub detail: str = ""
+    pub trailing_symbol: kit.Symbol = .None
+    pub indicator: Indicator = .None
+    /// What a tooltip says after a moment over the row. See `State.tooltips`.
+    pub tooltip: str = ""
+    /// Spoken name. Falls back to `title`.
+    pub accessibility_label: str = ""
+    pub is_expanded: Option<bool> = .None
+    /// The group or folder it is in. `.None` is the top of the list.
+    pub parent: Option<str> = .None
+    pub indentation: f32 = 0.0
+    pub is_secondary: bool = false
+    pub truncates_middle: bool = false
+    pub symbol_tint: Tint = .Secondary
+    /// A color that is the same in every look, instead of `symbol_tint`.
+    pub symbol_color: Option<ui.Color> = .None
+    pub symbol_size: f32 = kit.BODY_FONT_SIZE
+    pub actions: Vec<Action> = []
+    /// For a group: what a row dragged onto it does.
+    pub drop_policy: DropPolicy = DropPolicy.Reorder
+    /// A row that stays where it is in a list whose rows can be dragged.
+    pub is_fixed: bool = false
+    /// For a heading or a group at the top of the list: it is dragged among the others that say so, with the rows in
+    /// it. `Event.Dropped` says which of them it goes before.
+    pub can_move: bool = false
+}
+/// A row with a symbol. Set the other fields after it.
+pub fn Item.new(id: str, title: str, move symbol: kit.Symbol) -> Item {
+    Item { id: id.clone(), title: title.clone(), symbol }
+}
+/// The title of a group of rows, which name it as their `parent`.
+pub fn Item.heading(id: str, title: str) -> Item { Item { id: id.clone(), title: title.clone(), role: .Heading } }
+fn Item.spoken(i: Item) -> view str {
+    if i.accessibility_label.is_empty() { i.title[0..] } else { i.accessibility_label[0..] }
+}
+
+/// A row with its own chevron.
+fn Item.is_branch(i: Item) -> bool { i.role is .Item && i.is_expanded.is_some() }
+/// A heading that can't be opened is only a label.
+fn Item.is_label(i: Item) -> bool { i.role is .Heading && i.is_expanded.is_none() }
+
+/// `Menu` is for choices in a panel: the pointer moves the selection, and a field above has the keyboard.
+@derive(Copy, Eq) pub enum Style { Sidebar, Menu }
+@budget(max_heap_allocs: 0)
+fn Style.inset(s: Style) -> f32 { if s is .Menu { 6.0 } else { 10.0 } }

@@ -1,0 +1,96 @@
+namespace kit.panes
+
+/// A divider beside a pane `wide` points wide.
+struct Page { grip: DividerDrag = DividerDrag {}, wide: f32 = 255.0, edge: PaneEdge = .Leading }
+
+impl ui.App<DividerMsg> for Page {
+    fn draw(m: Page, mut v: ui.View<DividerMsg>) {
+        v.row("panes", ui.Box { h: .Fill, pad: ui.Insets { left: m.wide - 4.0 } }) { mut v =>
+            divider(
+                mut v, "grip", m.grip, DividerSpec {
+                    edge: m.edge, w: m.wide, min: 210.0, max: 344.0
+                }, kit.standard_palette(true),
+                { (m: DividerMsg) -> DividerMsg => m }
+            )
+        }
+    }
+    fn on(mut m: Page, msg: DividerMsg, mut _c: ui.Cmds<DividerMsg>) {
+        match m.grip.on(msg) {
+            .Some(.To(w)) => m.wide = w
+            .Some(.Reset) => m.wide = 255.0
+            .None => {}
+        }
+    }
+}
+priv fn grip() -> ui.Id { ui.key("panes").child("grip") }
+fn desk() -> kit.testing.TestWindow<Page, DividerMsg> { kit.testing.TestWindow.open(500.0, 200.0, Page {}) }
+
+test "the divider follows the pointer, stops at its limits, and a double-click resets it" {
+    let d = desk()
+    d.send_input(.Down { x: 256.0, y: 150.0 })
+    d.send_input(.Move { x: 296.0, y: 150.0 })
+    assert d.page.wide == 295.0 && d.page.grip.is_dragging()
+    d.send_input(.Move { x: 900.0, y: 150.0 })
+    assert d.page.wide == 344.0
+    d.send_input(.Move { x: 271.0, y: 150.0 })
+    d.send_input(.Up { x: 271.0, y: 150.0 })
+    assert d.page.wide == 270.0 && !d.page.grip.is_dragging()
+    // A press leaves the keyboard where it was.
+    assert d.scene.focused().is_none()
+    d.send_input(.Focus { id: grip() })
+    d.send_input(.Key { key: .Right })
+    assert d.page.wide == 280.0
+    d.send_input(.Key { key: .End })
+    assert d.page.wide == 344.0
+    d.send_input(.Key { key: .Enter })
+    assert d.page.wide == 255.0
+    d.send_input(.Key { key: .Home })
+    assert d.page.wide == 210.0
+    d.draw_frames(60)
+    d.click_at(210.0, 150.0)
+    d.click_at(210.0, 150.0)
+    assert d.page.wide == 255.0
+}
+
+test "Up widens the pane of a divider and Down narrows it, on either side" {
+    for (edge, right) in [(PaneEdge.Leading, 265.0f32), (PaneEdge.Trailing, 245.0)] {
+        let d = desk()
+        d.page.edge = edge
+        d.send_input(.Focus { id: grip() })
+        d.send_input(.Key { key: .Right })
+        assert d.page.wide == right
+        d.send_input(.Key { key: .Up })
+        d.send_input(.Key { key: .Up })
+        assert d.page.wide == right + 20.0
+        d.send_input(.Key { key: .Down })
+        assert d.page.wide == right + 10.0
+    }
+}
+
+test "both panes share one timeline, and turning around starts from what shows" {
+    let s = WidthTransition.at_rest(PaneWidths { left: 255.0, right: 0.0 })
+    s.animate_to(PaneWidths { left: 0.0, right: 260.0 }, 1_000_000_000)
+    let a = s.widths_at(1_050_000_000)
+    assert a.left < 255.0 && a.right > 0.0
+    assert (a.left / 255.0 + a.right / 260.0 - 1.0).abs() < 0.001
+    s.animate_to(PaneWidths { left: 255.0, right: 0.0 }, 1_050_000_000)
+    assert (s.widths_at(1_050_000_000 - FIRST_FRAME_NS).left - a.left).abs() < 0.01
+    assert s.is_animating(1_060_000_000) && !s.is_animating(1_400_000_000)
+    assert s.widths_at(1_400_000_000) == PaneWidths { left: 255.0, right: 0.0 }
+}
+
+test "the cursor over a divider says which ways it goes, and stays while it is held" {
+    let d = desk()
+    assert d.cursor_at(100.0, 150.0) is .Default && d.cursor_at(256.0, 150.0) is .ResizeEW
+    d.send_input(.Down { x: 256.0, y: 150.0 })
+    assert d.cursor_at(900.0, 150.0) is .ResizeLeft
+    d.draw_frames(1)
+    assert d.cursor() is .ResizeLeft && d.cursor_at(0.0, 0.0) is .ResizeRight
+    d.send_input(.Up { x: 0.0, y: 0.0 })
+    assert d.cursor() is .Default
+    let right = desk()
+    right.page.edge = .Trailing
+    right.page.wide = 344.0
+    right.redraw()
+    assert right.cursor_at(344.0, 150.0) is .ResizeRight
+}

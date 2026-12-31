@@ -1,0 +1,34 @@
+/// How every app starts: it helps, says why it doesn't start, or gets its windows. What an app runs on, real or
+/// made up, is for its own `main`.
+namespace dev_tools.start
+
+/// Every app calls it first. Prints `usage` if the words ask for it. Then the app is done, with status 0.
+pub fn print_help(args: [str], usage: str) -> bool needs { std.sys.Stdio } {
+    let asks = args.any({ a => a == "--help" || a == "-h" })
+    if asks { dev_tools.tools.print(usage) }
+    asks
+}
+/// Says in the terminal why `app` doesn't start, and gives the status to end with.
+pub fn print_start_error(app: str, reason: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("$app: $reason")
+    1
+}
+/// Why a plugin of Miso Blocks doesn't start, or nothing. `in_pane` is what `ui.PaneArrival` said. Out of sight it does
+/// without a pane, for tests and pictures.
+pub fn without_pane(in_pane: bool, k: dev_tools.tools.DevTools) -> Option<str> needs { std.sys.Env } {
+    if in_pane || k.headless.is_on || std.sys.Env.var("MISO_BACKGROUND") is .Some(_) { return .None }
+    .Some("this is a plugin, which shows in a pane of Miso Blocks. ./b blocks opens that")
+}
+/// What runs the windows of an app. Those of `--headless` and `--pictures` have no screen.
+pub fn runner<WindowId, Msg>(k: dev_tools.tools.DevTools) -> ui.app.Runner<WindowId, Msg> {
+    if k.headless.is_on || k.pictures.is_on {
+        ui.app.Runner.headless<WindowId, Msg>(k.headless.scale)
+    } else { ui.app.Runner.new<WindowId, Msg>() }
+}
+/// The folder for temporary files.
+pub fn temp_folder() -> str needs { std.sys.Env } { std.sys.Env.var("TMPDIR") ?? "/tmp" }
+/// The person's home, also under `./b`, which has another `HOME` for the compiler.
+pub fn real_home() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("MISO_PERSON_HOME") is .Some(home) { return .Some(home) }
+    std.sys.Env.var("HOME")
+}

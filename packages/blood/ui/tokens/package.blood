@@ -1,0 +1,7 @@
+/// Zero-C, zero-FFI shared UI tokens, key vocabulary, cell-lane layout constants, whole-cell
+/// `Area`, and grapheme-aware text wrapping/truncation shared by `packages/blood/ui`, `packages/blood/terminal`, and
+/// `pkg/tui` (`namespace ui.tokens`).
+Package {
+    name: "ui.tokens"
+    caps: []
+}

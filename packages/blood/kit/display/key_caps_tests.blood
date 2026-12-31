@@ -1,0 +1,33 @@
+/// How a shortcut is taken apart and read aloud.
+namespace kit.key_caps_tests
+
+priv fn shown(shortcut: str) -> str {
+    std.text.join([
+        match one { .Cap(key) => "[$key]", .Word(word) => word.clone() } for one in kit.key_parts(shortcut)
+    ], "")
+}
+test "a shortcut is one cap for each key" {
+    assert shown("⇧⌘N") == "[⇧][⌘][N]"
+    assert shown("⌘Space") == "[⌘][Space]"
+    assert shown("Esc") == "[Esc]"
+    assert shown("⌘K ⌘S") == "[⌘][K][⌘][S]"
+    assert shown("⌘W   or   Esc") == "[⌘][W]or[Esc]"
+    assert shown("⌘1–⌘9") == "[⌘][1]–[⌘][9]"
+    assert shown("⌘–") == "[⌘][–]"
+    assert shown("⌘") == "[⌘]"
+    assert shown("") == ""
+}
+test "VoiceOver says the names of the keys" {
+    assert kit.spoken_keys("⇧⌘N") == "Shift Command N"
+    assert kit.spoken_keys("⌥↑ or ⌫") == "Option Up Arrow or Delete"
+    assert kit.spoken_keys("⌘1–⌘9") == "Command 1 to Command 9"
+    assert kit.spoken_keys("⌘K S") == "Command K then S"
+}
+
+test "the signs of keys within a text are spoken as words" {
+    assert kit.spoken_shortcuts("With ⌘↩, ↩ alone") == "With Command-Return, Return alone"
+    assert kit.spoken_shortcuts("Saves without ⌘S.") == "Saves without Command-S."
+    assert kit.spoken_shortcuts("⌃⌥⌫") == "Control-Option-Delete"
+    assert kit.spoken_shortcuts("a → b, Größe") == "a → b, Größe"
+    assert kit.key_symbols("cmd+enter") == "⌘↩" && kit.key_symbols("hyper+x") == ""
+}

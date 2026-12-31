@@ -1,0 +1,53 @@
+/// What is left of a text that doesn't fit.
+namespace kit.truncation_tests
+
+struct Try { text: str, w: f32, cut: kit.Truncation }
+
+fn draw(t: Try, mut v: ui.View<u64>) {
+    let words = kit.truncate(mut v, t.text, kit.TextStyle.Body.font(), t.w, t.cut)
+    v.col("page", ui.Box { h: .Fill }) { mut v =>
+        v.text_box("words", words, .Fill, .Hug, v.style(ui.Style { font: kit.TextStyle.Body.font() }))
+        v.describe(ui.READ_ONLY, words)
+    }
+}
+
+fn shown(text: str, w: f32, cut: kit.Truncation) -> str {
+    let scene = ui.Scene.headless<u64>(400.0, 100.0)
+    let sh = ui.FakeShell {}
+    let t = Try { text: text.clone(), w, cut }
+    for _ in 0..3 {
+        scene.invalidate()
+        let _ = scene.step_with(t, mut sh, ui.OutlineText {}, draw)
+    }
+    std.text.join(scene.read_aloud(), "|")
+}
+
+test "What fits stays, and the rest ends in an ellipsis" {
+    assert shown("Fix it", 300.0, .Tail) == "Fix it"
+    let cut = shown("Keep pinned threads first", 100.0, .Tail)
+    assert cut.ends_with("…") && "Keep pinned threads first".starts_with(cut.replace("…", ""))
+    assert shown("Keep pinned threads first", 1.0, .Tail) == "…"
+    assert shown("Keep pinned threads first", 1.0, .Middle) == "…"
+}
+
+test "Both ends of a path stay" {
+    let cut = shown("~/Projects/miso/Tests/SidebarTests.swift", 140.0, .Middle)
+    assert cut.starts_with("~/Pro") && cut.ends_with(".swift") && cut.contains("…")
+}
+
+test "A letter of several parts is never split" {
+    let family = "👨‍👩‍👧‍👦"
+    for w in 10..120 {
+        for cut in [kit.Truncation.Tail, kit.Truncation.Middle] {
+            let left = shown(
+                "$family$family$family$family$family$family", w.to_f32(), cut
+            ).replace("…", "").replace(family, "")
+            assert left.is_empty()
+        }
+    }
+}
+
+test "The start goes when the end is what counts" {
+    let cut = shown("Keep pinned threads first", 100.0, .Head)
+    assert cut.starts_with("…") && "Keep pinned threads first".ends_with(cut.replace("…", ""))
+}

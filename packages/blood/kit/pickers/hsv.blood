@@ -1,0 +1,65 @@
+/// A color the way it is picked: by hue, saturation and brightness.
+namespace kit
+
+/// All from 0 to 1, in sRGB. A gray keeps the hue it came from, which its red, green and blue can't say.
+@derive(Copy, Eq, Show) pub struct Hsv {
+    pub hue: f32 = 0.0
+    pub saturation: f32 = 0.0
+    pub brightness: f32 = 0.0
+    pub alpha: f32 = 1.0
+}
+
+/// 0xRRGGBB. What it doesn't say, the hue of a gray and the saturation of black, stays as in `was`.
+pub fn Hsv.from_rgb(rgb: u32, alpha: f32, was: Hsv = Hsv {}) -> Hsv {
+    let bytes = ui.rgb_bytes(rgb)
+    let (r, g, b) = (bytes[0].to_f32() / 255.0, bytes[1].to_f32() / 255.0, bytes[2].to_f32() / 255.0)
+    let most = std.num.max(r, std.num.max(g, b))
+    let span = most - std.num.min(r, std.num.min(g, b))
+    if most <= 0.0 { return Hsv { brightness: 0.0, alpha, ..was } }
+    if span <= 0.0 { return Hsv { saturation: 0.0, brightness: most, alpha, ..was } }
+    let sixth = if most == r { (g - b) / span } else if most == g { (b - r) / span + 2.0 } else { (r - g) / span + 4.0 }
+    Hsv { hue: (if sixth < 0.0 { sixth + 6.0 } else { sixth }) / 6.0, saturation: span / most, brightness: most, alpha }
+}
+
+/// 0xRRGGBB, without the opacity.
+@budget(max_heap_allocs: 0)
+fn Hsv.rgb(c: Hsv) -> u32 {
+    // Red is at both ends of the hues.
+    let sixth = (c.hue - std.f32.floor(c.hue)) * 6.0
+    c.channel(5.0 + sixth) << 16 | c.channel(3.0 + sixth) << 8 | c.channel(1.0 + sixth)
+}
+/// Red, green or blue, from how far around the circle of hues it is, in sixths.
+@budget(max_heap_allocs: 0)
+priv fn Hsv.channel(c: Hsv, around: f32) -> u32 {
+    let at = if around >= 6.0 { around - 6.0 } else { around }
+    let off = ui.clamp01(std.num.min(at, 4.0 - at))
+    std.f32.round(ui.clamp01(c.brightness - c.brightness * c.saturation * off) * 255.0).to_u32()
+}
+@budget(max_heap_allocs: 0)
+fn Hsv.color(c: Hsv) -> ui.Color { ui.Color.from_rgb(c.rgb(), c.alpha) }
+/// Whether both are drawn the same.
+fn Hsv.is_same_color(c: Hsv, other: Hsv) -> bool { c.hex() == other.hex() }
+
+/// "#3478F6", with two more digits when it isn't opaque.
+pub fn Hsv.hex(c: Hsv) -> str {
+    let alpha = std.f32.round(ui.clamp01(c.alpha) * 255.0).to_u32()
+    if alpha == 255 { "#${hex_digits(c.rgb(), 6)}" } else { "#${hex_digits(c.rgb(), 6)}${hex_digits(alpha, 2)}" }
+}
+priv fn hex_digits(x: u32, n: u64) -> str { std.text.fmt_hex_u64_upper(x.to_u64(), n) }
+
+/// Reads "#3478F6", "3478f6", "#38F", and either with its opacity behind it. Without one it has `was`'s, and it
+/// keeps from `was` what a gray doesn't say.
+fn Hsv.parse(text: str, was: Hsv) -> Option<Hsv> {
+    let trimmed = std.text.trim(text)
+    let digits = trimmed.strip_prefix("#") ?? trimmed
+    let long = digits.len()
+    let x: u32 = 0
+    let short = long == 3 || long == 4
+    if !short && long != 6 && long != 8 { return .None }
+    for b in std.bytes.of_str(digits) {
+        let one = (std.enc.hex_nibble(b) ?? return .None).to_u32()
+        x = if short { x << 8 | one * 17 } else { x << 4 | one }
+    }
+    if long == 4 || long == 8 { return .Some(Hsv.from_rgb(x >> 8, (x & 255).to_f32() / 255.0, was)) }
+    .Some(Hsv.from_rgb(x, was.alpha, was))
+}

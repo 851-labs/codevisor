@@ -1,0 +1,110 @@
+/// Hears the keys of commands in a window, one after the other. After the first of a sequence every key belongs to it:
+/// one that doesn't go on ends it, and so does waiting for too long.
+namespace kit.commands
+
+@derive(Copy, Eq) pub enum KeySequenceMsg {
+    Press(kit.Chord)
+    /// A key that no sequence goes on with.
+    Other
+    /// The wait that began with this turn is over.
+    Timeout(u64)
+}
+/// Whether a person pressed a key.
+pub fn KeySequenceMsg.is_by_person(m: KeySequenceMsg) -> bool {
+    match m { .Press(_) | .Other => true, .Timeout(_) => false }
+}
+
+/// A command to run. `key_index` says which of its keys were pressed, for one such as "go to tab 1 to 9".
+@derive(Eq, Show) pub struct CommandRun { pub command: str, pub key_index: u64 }
+
+/// How long the next key can take.
+priv const SEQUENCE_TIMEOUT_MS: i64 = 5000
+
+/// The keys of a sequence so far.
+pub struct KeySequenceState {
+    priv typed: Vec<kit.Chord> = []
+    priv generation: u64 = 0
+    priv timeout_ms: i64 = SEQUENCE_TIMEOUT_MS
+}
+/// One for each window, since each hears its own keys.
+pub fn KeySequenceState.new() -> KeySequenceState { KeySequenceState {} }
+/// With another limit. Keys that also begin a sequence run only when it is over, so an app with many of them wants
+/// a short one.
+fn KeySequenceState.with_timeout(ms: i64) -> KeySequenceState { KeySequenceState { timeout_ms: ms } }
+/// Whether a sequence has begun, for a line that shows its keys so far.
+pub fn KeySequenceState.is_pending(s: KeySequenceState) -> bool { !s.typed.is_empty() }
+/// Forgets the keys so far, for a window that loses the keyboard.
+pub fn KeySequenceState.cancel(mut s: KeySequenceState) {
+    s.typed.clear()
+    s.generation += 1
+}
+
+/// Binds the keys that count in the places `now`. Call it in every draw at the root of the window. Keys with Command
+/// come after what has the keyboard, so a field keeps those for text. The others come before it, as do sequences and
+/// keys that a person chose.
+pub fn KeySequenceState.bind<Msg>(
+    s: KeySequenceState, mut v: ui.View<Msg>, map: Keymap, now: [str], send: KeySequenceMsg -> Msg
+) {
+    let waits = s.is_pending()
+    let typed = s.typed.view_of()
+    for r in map.all() {
+        if !r.could_continue(typed, now) { continue }
+        let chord = r.keys.chords()[typed.len]
+        let early = waits || r.is_custom || r.keys.is_sequence() || !chord.mods.cmd
+        for (key, mods) in chord.equivalent_presses() {
+            if early { v.key_first(key, mods, send(.Press(chord))) } else { v.key(key, mods, send(.Press(chord))) }
+        }
+    }
+    if waits { v.any_key(send(.Other)) }
+}
+
+/// Answers the command to run. `now` are the same places as in `bind`.
+pub fn KeySequenceState.on<Msg>(
+    mut s: KeySequenceState, m: KeySequenceMsg, map: Keymap, now: [str], mut cmds: ui.Cmds<Msg>, send: (
+        move KeySequenceMsg
+    ) -> Msg
+) -> Option<CommandRun> {
+    match m {
+        .Press(chord) => {
+            s.typed.push(chord)
+            s.generation += 1
+            if map.has_continuation(s.typed.view_of(), now) {
+                cmds.after(std.time.millis(s.timeout_ms), send(.Timeout(s.generation)))
+                return .None
+            }
+        }
+        .Other => {
+            s.cancel()
+            return .None
+        }
+        .Timeout(turn) => if turn != s.generation || !s.is_pending() { return .None }
+    }
+    let run = if map.match_rule(s.typed.view_of(), now) is .Some(i) {
+        let r = map.all()[i]
+        Option<CommandRun>.Some { value: CommandRun { command: r.command.clone(), key_index: r.key_index } }
+    } else { .None }
+    s.cancel()
+    run
+}
+
+/// The keys so far, such as "⌃B".
+pub fn KeySequenceState.label(s: KeySequenceState) -> str { kit.Shortcut.new(s.typed.view_of()).label() }
+
+/// A way to go on: the keys that are left, and what they do.
+@derive(Eq, Show) pub struct Continuation { pub keys: str, pub title: str }
+
+/// The ways to go on from here, as `KeySequenceState.draw_hint` lists them.
+fn KeySequenceState.continuations(s: KeySequenceState, map: Keymap, now: [str]) -> Vec<Continuation> {
+    let out: Vec<Continuation> = []
+    if !s.is_pending() { return out }
+    let typed = s.typed.view_of()
+    for r in map.all() {
+        if !r.could_continue(typed, now) { continue }
+        // Another rule may have the same keys and count more.
+        if map.match_rule(r.keys.chords(), now) is .Some(i) && map.all()[i].command != r.command { continue }
+        let keys = kit.Shortcut.new(r.keys.chords()[typed.len..]).label()
+        if out.any({ n => n.keys == keys }) { continue }
+        out.push(Continuation { keys, title: r.title.clone() })
+    }
+    out
+}

@@ -1,0 +1,52 @@
+/// A row of thin bars that new ones push along: what a frame, a request or a second took lately. The newest is at
+/// the right. A part of each bar has a color of its own.
+namespace charts
+
+@derive(Copy) pub struct HistoryBar { pub total: f64, pub accent_value: f64 = 0.0, pub color: ui.Color }
+
+pub struct HistoryChart {
+    pub size: ui.Size
+    /// How many bars there is room for, `MAX_HISTORY_BARS` at most.
+    pub max_bars: u64
+    /// The value of a bar as tall as the chart. A higher one is cut off.
+    pub max_value: f64
+    /// Lines across at these values, for what a bar should stay under.
+    pub guides: Vec<f64> = []
+    pub accent_color: ui.Color
+    pub guide_color: ui.Color
+}
+
+/// What one canvas holds, with room for guides.
+priv const MAX_HISTORY_BARS: u64 = 120
+priv const HISTORY_BAR_GAP: f32 = 0.5
+
+@budget(max_heap_allocs: 0)
+priv fn HistoryChart.bar_height(s: HistoryChart, value: f64) -> f32 {
+    ui.clamp01((std.num.max(value, 0.0) / s.max_value).to_f32()) * s.size.h
+}
+
+/// Says nothing to VoiceOver: name it, or write the numbers beside it.
+pub fn history_chart<Msg>(mut v: ui.View<Msg>, key: str, bars: Vec<HistoryBar>, s: HistoryChart) {
+    let slots = std.num.clamp(s.max_bars, 1, MAX_HISTORY_BARS)
+    let from = bars.len().saturating_sub(slots)
+    let step = s.size.w / slots.to_f32()
+    v.canvas(key, s.size) { mut c, _t =>
+        let x = s.size.w - (bars.len() - from).to_f32() * step + step / 2.0
+        for i in from..bars.len() {
+            for (value, ink) in [(bars[i].total, bars[i].color), (bars[i].accent_value, s.accent_color)] {
+                c.line(
+                    ui.canvas.Pt { x, y: s.size.h }, ui.canvas.Pt { x, y: s.size.h - s.bar_height(value) }
+                    ui.canvas.StrokeStyle { width: step - HISTORY_BAR_GAP, ink }
+                )
+            }
+            x += step
+        }
+        for value in s.guides {
+            let y = s.size.h - s.bar_height(value)
+            c.line(
+                ui.canvas.Pt { x: 0.0, y }, ui.canvas.Pt { x: s.size.w, y }
+                ui.canvas.StrokeStyle { width: 0.5, ink: s.guide_color }
+            )
+        }
+    }
+}

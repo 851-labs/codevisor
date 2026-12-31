@@ -1,0 +1,6 @@
+/// A queue to a worker in the background, and what comes back from it to the thread that draws.
+Package {
+    name: "worker"
+    caps: [.Clock]
+    test_caps: [.Scheduler]
+}

@@ -1,0 +1,253 @@
+/// What a window knows of the one video that is open in it. Starting another one closes it, so that two never talk at
+/// once. `video.VideoOutput` does what it says, and brings the frames.
+///
+/// ```blood
+/// kit.video.video_player(mut v, "film", film, s.player, kit.video.PlayerLook { size }, p) { move m => .Video(move m) }
+/// .Video(m) => s.player.on(move m, mut cmds) { move m => .Video(move m) }
+/// ```
+namespace kit.video
+
+/// The slot of the renderer for the frames. Miso Blocks has the ones below for its panes.
+pub const FRAME_SLOT: u32 = 40
+/// How far an arrow key goes, in seconds.
+pub const SKIP_SECONDS: f64 = 5.0
+/// How long the controls stay while it plays and the pointer rests on it, as in QuickTime Player.
+priv const CONTROLS_REST_MS: i64 = 2500
+/// After a seek, how many rounds of the window the frame of the new place may take to come.
+priv const SEEK_FRAME_ROUNDS: u64 = 40
+
+/// A video in a file. The size is that of its picture, in pixels, or 0 while nobody knows it.
+@derive(Eq, Show) pub struct Video {
+    pub path: str, pub name: str, pub width: u64 = 0, pub height: u64 = 0
+    /// The name of a picture that shows until it plays. Without one it is the first picture of the video.
+    pub poster: str = ""
+}
+
+@derive(Copy, Eq, Show) pub enum Phase { Loading, Paused, Playing, Ended, Failed }
+
+/// What the person does with a video.
+@derive(Eq, Show) pub enum VideoMsg {
+    /// The one at `path`, which the view `view` shows. It opens if another one is.
+    TogglePlay(str, ui.Id)
+    /// Goes to a place between 0 and 1 in the open one.
+    Seek(f32)
+    /// The bar's thumb is dragged to a place between 0 and 1. It plays on with `EndScrub`.
+    Scrub(f32)
+    EndScrub
+    /// Goes on by so many seconds, or back if it is less than 0.
+    Skip(f64)
+    ToggleSound
+    /// The owner shows it over the whole window, or as it was. `view` is the one that asked, for `Cmds.focus_back` with
+    /// `kit.hit_id(view)`.
+    ToggleSize(str, ui.Id)
+    /// The pointer moved over it, at this time of the input clock in nanoseconds.
+    PointerMoved(u64)
+    /// A press on the bar between its buttons, which only keeps the controls.
+    ShowControls
+    /// A while has gone by since the time the controls were shown for the last time, numbered so.
+    PointerRested(u64)
+}
+
+pub struct Player {
+    priv path: str = ""
+    /// The view that opened it. The video closes when the window no longer has that one.
+    priv view: ui.Id = ui.Id.none()
+    priv phase: Phase = .Paused
+    priv seconds: f64 = 0.0
+    priv duration: f64 = 0.0
+    priv is_muted: bool = false
+    priv has_frame: bool = false
+    /// The size of its picture as the Mac has it, 0 until it knows.
+    priv film_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    /// The newest place that was asked for, and how many that were so far.
+    priv seek: Option<(u64, f64)> = .None
+    priv seek_count: u64 = 0
+    /// Asked for before the video said how long it is.
+    priv early_seek: Option<f32> = .None
+    /// The Mac is on its way to a place.
+    priv is_seeking: bool = false
+    /// The window looks for the frame of a new place for so many rounds more.
+    priv frame_rounds: u64 = 0
+    /// A thumb is held, and whether it played before.
+    priv is_scrubbing: bool = false
+    priv plays_after_scrub: bool = false
+    /// When the pointer moved for the last time, and how often the controls were shown.
+    priv moved_ns: u64 = 0
+    priv wake_count: u64 = 0
+    /// Nothing happened for a while, so the controls go while it plays.
+    priv is_resting: bool = false
+}
+/// What the Mac says of the video.
+@derive(Copy) pub struct PlayerStatus {
+    pub is_ready: bool = false, pub has_failed: bool = false, pub is_seeking: bool = false
+    pub seconds: f64 = 0.0, pub duration: f64 = 0.0
+    /// The size of its picture, 0 until it is known.
+    pub width: f64 = 0.0, pub height: f64 = 0.0
+}
+
+pub fn Player.new() -> Player { Player {} }
+/// A player that could not play the video at `path`, for a gallery.
+pub fn Player.with_failure(path: str) -> Player { Player { path: path.clone(), phase: .Failed } }
+/// Empty while none is open.
+pub fn Player.path(s: Player) -> str { s.path.clone() }
+pub fn Player.is_open(s: Player, path: str) -> bool { !s.path.is_empty() && s.path == path }
+/// How far the video at `path` is.
+pub fn Player.phase_of(s: Player, path: str) -> Phase { if s.is_open(path) { s.phase } else { .Paused } }
+pub fn Player.is_muted(s: Player) -> bool { s.is_muted }
+pub fn Player.has_frame(s: Player) -> bool { s.has_frame }
+pub fn Player.should_play(s: Player) -> bool { s.phase is .Playing | .Loading }
+pub fn Player.requested_seek(s: Player) -> Option<(u64, f64)> { s.seek }
+/// Whether the window has to look again soon: while it plays, loads or goes to another place. A paused video costs
+/// nothing.
+pub fn Player.is_busy(s: Player) -> bool {
+    !s.path.is_empty() && (s.phase is .Playing | .Loading || s.is_seeking || s.frame_rounds > 0)
+}
+
+/// Closes the video, such as when the page that shows it goes away.
+pub fn Player.close(mut s: Player) {
+    s = Player { is_muted: s.is_muted, seek_count: s.seek_count, wake_count: s.wake_count }
+}
+/// Closes it when `w` no longer has the view that opened it, and pauses it while that is out of sight. The loop of the
+/// window asks after each frame.
+pub fn Player.stop_if_hidden<Msg>(mut s: Player, w: ui.Scene<Msg>) {
+    if s.path.is_empty() || s.view.is_none() { return }
+    let .Some(r) = w.rect_of(s.view) else { return s.close() }
+    let vp = w.vp()
+    let is_seen = r.right() > 0.0 && r.bottom() > 0.0 && r.x < vp.w && r.y < vp.h
+    if !is_seen && s.phase is .Playing | .Loading { s.phase = .Paused }
+}
+priv fn Player.open(mut s: Player, path: str, view: ui.Id) {
+    if s.is_open(path) { return }
+    s.close()
+    s.path = path.clone()
+    s.view = view
+    s.phase = .Loading
+}
+/// What the person asked for. `send` wraps what comes back later.
+pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (move VideoMsg) -> Msg) {
+    if msg is .PointerRested(count) {
+        if count == s.wake_count { s.is_resting = true }
+        return
+    }
+    // Whatever the person does shows the controls for a while.
+    s.is_resting = false
+    s.wake_count += 1
+    c.after(std.time.millis(CONTROLS_REST_MS), send(.PointerRested(s.wake_count)))
+    match msg {
+        .TogglePlay(path, view) => {
+            if !s.is_open(path) { return s.open(path, view) }
+            match s.phase {
+                .Playing | .Loading => { s.phase = .Paused }
+                .Paused => { s.phase = .Playing }
+                .Ended => {
+                    s.seek_to(0.0)
+                    s.phase = .Playing
+                }
+                // The file may be there by now.
+                .Failed => {
+                    s.close()
+                    s.open(path, view)
+                }
+            }
+        }
+        .Seek(to) => s.seek_to_part(to)
+        .Scrub(to) => {
+            if !s.is_scrubbing {
+                s.is_scrubbing = true
+                s.plays_after_scrub = s.phase is .Playing
+                if s.phase is .Playing { s.phase = .Paused }
+            }
+            s.seek_to_part(to)
+        }
+        .EndScrub => {
+            if !s.is_scrubbing { return }
+            s.is_scrubbing = false
+            if s.plays_after_scrub && s.phase is .Paused { s.phase = .Playing }
+        }
+        .Skip(seconds) => if s.duration > 0.0 { s.seek_to(s.seconds + seconds) }
+        .ToggleSound => { s.is_muted = !s.is_muted }
+        .ToggleSize(_, _) => {}
+        .PointerMoved(at_ns) => { s.moved_ns = at_ns }
+        .ShowControls | .PointerRested(_) => {}
+    }
+}
+priv fn Player.seek_to_part(mut s: Player, to: f32) {
+    if s.duration > 0.0 { s.seek_to(to.to_f64() * s.duration) } else { s.early_seek = .Some(to) }
+}
+priv fn Player.seek_to(mut s: Player, seconds: f64) {
+    let to = std.num.clamp(seconds, 0.0, s.duration)
+    s.seek_count += 1
+    s.seek = .Some((s.seek_count, to))
+    s.seconds = to
+    s.frame_rounds = SEEK_FRAME_ROUNDS
+    if s.phase is .Ended && to < s.duration { s.phase = .Paused }
+}
+
+/// True if something of it shows.
+pub fn Player.receive_status(mut s: Player, t: PlayerStatus) -> bool {
+    if s.path.is_empty() || s.phase is .Failed { return false }
+    if t.has_failed {
+        s.fail()
+        return true
+    }
+    if !t.is_ready { return false }
+    // The frames draw it again while it plays. Without them, the time does each second.
+    let before = (s.phase, s.seconds.to_u64(), s.duration, s.film_size)
+    s.duration = t.duration
+    s.is_seeking = t.is_seeking
+    if t.width > 0.0 && t.height > 0.0 { s.film_size = ui.Size { w: t.width.to_f32(), h: t.height.to_f32() } }
+    if s.phase is .Loading { s.phase = .Playing }
+    if std.mem.replace(mut s.early_seek, .None) is .Some(to) {
+        s.seek_to(to.to_f64() * s.duration)
+    } else if !t.is_seeking {
+        if s.frame_rounds > 0 { s.frame_rounds -= 1 }
+        // While a thumb is held, it stays where the person put it.
+        if !s.is_scrubbing { s.seconds = std.num.clamp(t.seconds, 0.0, s.duration) }
+        if s.phase is .Playing && s.duration > 0.0 && s.seconds >= s.duration - END_SECONDS {
+            s.phase = .Ended
+            s.seconds = s.duration
+        }
+    }
+    before != (s.phase, s.seconds.to_u64(), s.duration, s.film_size)
+}
+/// The player stops a little before the length that the file has.
+priv const END_SECONDS: f64 = 0.02
+/// The window has a new frame of it.
+pub fn Player.receive_frame(mut s: Player) {
+    s.has_frame = true
+    if !s.is_seeking { s.frame_rounds = 0 }
+}
+/// It can't be played.
+pub fn Player.fail(mut s: Player) {
+    s.phase = .Failed
+    s.has_frame = false
+    s.is_seeking = false
+    s.frame_rounds = 0
+}
+
+/// How far along it is, between 0 and 1.
+@budget(max_heap_allocs: 0)
+pub fn Player.progress(s: Player) -> f32 {
+    if s.duration > 0.0 { ui.clamp01((s.seconds / s.duration).to_f32()) } else { 0.0 }
+}
+/// The time gone, "0:04".
+fn Player.elapsed_label(s: Player) -> str { clock_text(s.seconds) }
+/// The time left, "-0:17". With the time gone it makes the whole length, as in QuickTime Player.
+fn Player.remaining_label(s: Player) -> str {
+    let whole = (std.num.max(s.duration, 0.0) + 0.5).to_u64()
+    let gone = std.num.max(s.seconds, 0.0).to_u64()
+    "-${clock_text((whole - std.num.min(gone, whole)).to_f64())}"
+}
+/// What VoiceOver says of the bar: "0:04 of 0:21".
+fn Player.position_text(s: Player) -> str { "${clock_text(s.seconds)} of ${clock_text(s.duration)}" }
+priv fn clock_text(seconds: f64) -> str {
+    let all = std.num.max(seconds, 0.0).to_u64()
+    let (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)
+    if hours > 0 { "$hours:${two_digits(minutes)}:${two_digits(rest)}" } else { "$minutes:${two_digits(rest)}" }
+}
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+test "Times read like a clock" {
+    assert clock_text(0.0) == "0:00" && clock_text(4.9) == "0:04" && clock_text(61.0) == "1:01"
+    assert clock_text(3_725.0) == "1:02:05"
+}

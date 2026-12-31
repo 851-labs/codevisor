@@ -1,0 +1,263 @@
+/// The menus of a path, the Mac's and the ones that the kit draws, over a made-up disk that answers when told to.
+namespace kit.bars.path_menus_tests
+
+priv enum Msg { Path(kit.bars.BarMsg), Filled, Failed }
+priv struct Page {
+    jump: kit.bars.PathMenus = kit.bars.PathMenus.new()
+    drawn: bool = false
+    /// The folders that were asked for and have no answer yet.
+    asked: Vec<str> = []
+    /// Every folder that was asked for.
+    read: Vec<str> = []
+    did: Vec<str> = []
+    many: u64 = 0
+}
+priv fn Page.on_disk(s: Page, folder: str) -> Vec<kit.tree.Node> {
+    let names: Vec<str> = match folder {
+        "/p" => ["zoo.md", "src/", "docs/", "a.md"]
+        "/p/src" => ["kit/", "main.c"]
+        "/p/src/kit" => ["bar.c", "row.c", "deep/"]
+        "/p/docs" => ["old/"]
+        _ => []
+    }
+    for i in 0..s.many { names.push("file $i.c") }
+    [if (try n.strip_suffix("/")) is .Ok(name) {
+        kit.tree.Node.folder("$folder/$name", name)
+    } else { kit.tree.Node.file("$folder/$n", n) } for n in names]
+}
+priv fn steps() -> Vec<kit.bars.PathStep> {
+    [
+        kit.bars.PathStep { id: "/p", title: "p", menu_folder: "/p" }
+        kit.bars.PathStep { id: "/p/src", title: "src", menu_folder: "/p" }
+        kit.bars.PathStep { id: "/p/src/kit", title: "kit", menu_folder: "/p/src" }
+        kit.bars.PathStep { id: "/p/src/kit/row.c", title: "row.c", symbol: .DocText, menu_folder: "/p/src/kit" }
+    ]
+}
+priv fn icons() -> kit.tree.IconProvider { kit.tree.IconProvider { icon_for: { _name, _kind => kit.Symbol.DocText } } }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.THEMES[if s.drawn { 1 } else { 0 }].palette(v.look())
+        let w = v.width()
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            kit.place(mut v, "path", ui.Rect.new(0.0, 100.0, w, kit.bars.PATH_BAR_HEIGHT)) { mut v =>
+                s.jump.draw(mut v, "bar", kit.bars.PathBar { label: "Path", steps: steps(), w }, p) { move m =>
+                    .Path(move m)
+                }
+            }
+            s.jump.draw_overlays(mut v, "menu", steps(), icons(), p) { move m => .Path(move m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Path(m) => {
+                let out = cmds.scope({ (move m: kit.bars.BarMsg) -> Msg => .Path(move m) }) { mut c =>
+                    s.jump.on(m.clone(), steps(), icons(), mut c)
+                }
+                match out {
+                    .Some(.Open(id)) => s.did.push("open $id")
+                    .Some(.Show(id)) => s.did.push("show $id")
+                    .None => {}
+                }
+            }
+            .Filled => for folder in std.mem.take(mut s.asked) {
+                let nodes = s.on_disk(folder)
+                cmds.scope({ (move m: kit.bars.BarMsg) -> Msg => .Path(move m) }) { mut c =>
+                    s.jump.set_children(folder, move nodes, steps(), icons(), mut c)
+                }
+            }
+            .Failed => for folder in std.mem.take(mut s.asked) {
+                cmds.scope({ (move m: kit.bars.BarMsg) -> Msg => .Path(move m) }) { mut c =>
+                    s.jump.set_failed(folder, steps(), icons(), mut c)
+                }
+            }
+        }
+        for folder in s.jump.take_requests() {
+            s.asked.push(folder.clone())
+            s.read.push(folder.clone())
+        }
+    }
+}
+priv fn page(drawn: bool, many: u64 = 0) -> kit.testing.TestWindow<Page, Msg> {
+    kit.testing.TestWindow.open(700.0, 500.0, Page { drawn, many })
+}
+priv fn over(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
+    let r = d.rect_of(name)
+    d.send_input(.Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    d.draw_frames(2)
+}
+priv fn down(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
+    over(mut d, name)
+    let r = d.rect_of(name)
+    d.send_input(.Down { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    d.draw_frames(3)
+}
+/// What the Mac was given last: the style, or the submenu that is filled, and what is in it.
+priv fn given(mut d: kit.testing.TestWindow<Page, Msg>) -> (ui.MenuStyle, u32, Vec<ui.MenuNode>)
+    fails { ui.MenuDecodeError } {
+    let errands = std.mem.take(mut d.scene.menus.errands)
+    assert errands.len() == 1
+    match errands[0] {
+        .Popup { style, wire, .. } => (style, 0, ui.decode_menu(wire.view_of())?)
+        .Ask { wire, .. } => {
+            let all = wire.view_of()
+            (.Context, std.bytes.load_u32_le(all, 0), ui.decode_menu(all[4..all.len()])?)
+        }
+        _ => (.Context, 9, [])
+    }
+}
+priv fn words(nodes: Vec<ui.MenuNode>) -> str {
+    let out: Vec<str> = []
+    for n in nodes {
+        match n {
+            .Item { label, enabled, .. } => out.push(if enabled { label.clone() } else { "($label)" })
+            .SubmenuStart { label, .. } => out.push("$label[")
+            .SubmenuEnd => out.push("]")
+            .Line => out.push("-")
+            _ => {}
+        }
+    }
+    std.text.join(out, " ")
+}
+priv fn answer(mut d: kit.testing.TestWindow<Page, Msg>, kind: u32, id: u32) {
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_MENU, mods: kind, a: id.to_i32(), b: d.scene.menus.popup_token.to_i32(), t_ns: 0
+    })
+    d.draw_frames(2)
+}
+
+test "the pointer near the path reads the folders of the path and nothing else" {
+    let d = page(false)
+    assert d.page.read.is_empty()
+    over(mut d, "kit")
+    assert d.page.read == ["/p", "/p/src", "/p/src/kit"]
+    over(mut d, "src")
+    assert d.page.read.len() == 3
+}
+
+test "a press opens what lies beside the step, with the step over its name" {
+    let d = page(false)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    down(mut d, "src")
+    let (style, _, nodes) = given(mut d)?
+    assert words(nodes) == "docs[ (Loading…) ] src[ (Loading…) ] a.md zoo.md"
+    let mine: u32 = 0
+    for n in nodes { if n is .SubmenuStart { label, later, .. } && label == "src" { mine = later } }
+    assert style is .Over { id, lead } && id == mine && lead > 0.0
+    // It is open for as long as the menu is.
+    d.draw_frames(4)
+    assert d.scene.menus.popup is .Some(_)
+}
+
+test "a right click opens the same menu, and the first step lists what is in the project" {
+    let d = page(false)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    let r = d.rect_of("row.c")
+    d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    let (style, _, nodes) = given(mut d)?
+    assert style is .Over { .. } && words(nodes) == "deep[ (Loading…) ] bar.c row.c"
+    answer(mut d, ui.engine.ANSWER_POPUP, 0)
+    down(mut d, "p")
+    let (style, _, nodes) = given(mut d)?
+    assert style is .PullDown && words(nodes).starts_with("docs[")
+}
+
+test "a submenu is read when it opens, to any depth, and a file in it opens" {
+    let d = page(false)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    down(mut d, "src")
+    let (_, _, nodes) = given(mut d)?
+    let docs: u32 = if nodes[0] is .SubmenuStart { later, .. } { later } else { 0 }
+    answer(mut d, ui.engine.ANSWER_LATER, docs)
+    assert d.page.read.len() == 4 && d.page.read[3] == "/p/docs" && d.scene.menus.errands.is_empty()
+    d.send_msg(.Filled)
+    let (_, at, nodes) = given(mut d)?
+    assert at == docs && words(nodes) == "old[ (Loading…) ]"
+    let old: u32 = if nodes[0] is .SubmenuStart { later, .. } { later } else { 0 }
+    answer(mut d, ui.engine.ANSWER_LATER, old)
+    d.send_msg(.Filled)
+    let (_, at, nodes) = given(mut d)?
+    assert at == old && words(nodes) == "(Empty)"
+    answer(mut d, ui.engine.ANSWER_POPUP, 5)
+    assert d.page.did == ["open /p/a.md"]
+}
+
+test "before the answer the menu has the step alone, and then the rest" {
+    let d = page(false)
+    down(mut d, "row.c")
+    let (style, _, nodes) = given(mut d)?
+    assert style is .Over { id: 1, .. } && words(nodes) == "row.c (Loading…)"
+    d.send_msg(.Filled)
+    let (_, at, nodes) = given(mut d)?
+    assert at == 0 && words(nodes) == "deep[ (Loading…) ] bar.c row.c"
+}
+
+test "a folder that can't be read says so" {
+    let d = page(false)
+    down(mut d, "row.c")
+    let _ = given(mut d)?
+    d.send_msg(.Failed)
+    let (_, _, nodes) = given(mut d)?
+    assert words(nodes) == "(Couldn’t Be Read)"
+}
+
+test "a huge folder shows its first rows, the step itself and a way to all of it" {
+    let d = page(false, 5000)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    down(mut d, "row.c")
+    let (_, _, nodes) = given(mut d)?
+    assert nodes.len() < 420 && nodes.any({ n => n is .Item { label, .. } && label == "row.c" })
+    let all: u32 = if nodes[nodes.len() - 1] is .Item { id, label, .. } && label == "Show All 5,003 Items" { id } else { 0 }
+    answer(mut d, ui.engine.ANSWER_POPUP, all)
+    assert d.page.did == ["show /p/src/kit"]
+}
+
+test "the kit's own menu has the row over the step, and reads a submenu when it opens" {
+    let d = page(true)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    let step = d.rect_of("src")
+    down(mut d, "src")
+    assert d.scene.menus.errands.is_empty() && d.shows("docs") && d.shows("zoo.md")
+    // The menu comes last in the outline, and its row has the same middle and starts its words at the same place.
+    let row = d.rect_of("zoo.md")
+    assert row.y > step.y
+    d.send_input(.Up { x: step.x + 5.0, y: step.y + 5.0 })
+    d.draw_frames(2)
+    assert d.page.jump.is_open()
+    over(mut d, "docs")
+    d.advance_ms(300)
+    assert d.page.read[d.page.read.len() - 1] == "/p/docs" && d.shows("Loading…")
+    d.send_msg(.Filled)
+    d.draw_frames(2)
+    assert d.shows("old") && !d.shows("Loading…")
+    d.click("a.md")
+    d.draw_frames(4)
+    assert d.page.did == ["open /p/a.md"] && !d.page.jump.is_open()
+}
+
+test "press, drag and release choose in the kit's own menu" {
+    let d = page(true)
+    over(mut d, "kit")
+    d.send_msg(.Filled)
+    down(mut d, "row.c")
+    let r = d.rect_of("bar.c")
+    d.send_input(.Move { x: r.x + 10.0, y: r.y + r.h / 2.0 })
+    d.draw_frames(1)
+    d.send_input(.Up { x: r.x + 10.0, y: r.y + r.h / 2.0 })
+    d.draw_frames(3)
+    assert d.page.did == ["open /p/src/kit/bar.c"] && !d.page.jump.is_open()
+}
+
+test "a step is a menu button for a screen reader, and the keyboard opens it" {
+    let d = page(false)
+    assert d.tab_to("row.c")
+    d.key(.Left)
+    assert d.focused_name().starts_with("kit") && d.focused_name().contains("pull-down") && d.page.read.len() == 3
+    d.send_msg(.Filled)
+    d.key(.Space)
+    assert d.scene.menus.popup is .Some(_)
+}

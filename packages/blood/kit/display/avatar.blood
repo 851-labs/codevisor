@@ -1,0 +1,186 @@
+/// People and what stands for them: a picture or initials in a circle, alone or several in a stack.
+namespace kit
+
+/// A person, or anything with a name.
+pub struct Person {
+    pub name: str
+    /// What `ui.Picture` calls the picture. Empty for initials.
+    pub picture: str = ""
+}
+
+@derive(Copy) pub struct Avatar {
+    pub side: f32 = 24.0
+    /// Off for whoever isn't here.
+    pub is_present: bool = true
+}
+
+/// The first letters of the first and the last word: "Ada King Lovelace" is AL. One letter for a single word, and
+/// none where there is no word. Of a mail address only the name counts.
+pub fn initials(name: str) -> str {
+    let at = name.find_from("@", 0) ?? 0
+    let whole = if at == 0 { name.clone() } else { name[..at].clone().replace(".", " ").clone().replace("_", " ").clone() }
+    let first = ""
+    let last = ""
+    for word in whole.split_whitespace() {
+        let bytes: [u8] = word
+        // "(Ops)" and "&" don't count, and neither do dashes and curly quotes, which start with E2 80 in UTF-8.
+        // A letter past ASCII and an emoji do.
+        if bytes[0] < 128 && !std.text.is_ascii_alnum(bytes[0]) { continue }
+        if bytes[0] == 0xE2 && bytes[1] == 0x80 { continue }
+        let letter = std.text.upper(word[..std.text.next_grapheme(word, 0)])
+        if first.is_empty() { first = move letter } else { last = move letter }
+    }
+    "$first$last"
+}
+
+/// The part of the circle that the letters are tall.
+priv const INITIALS_SCALE: f32 = 0.42
+priv const ABSENT_ALPHA: f32 = 0.45
+
+/// The background of the initials and their color. Both are opaque, so that one avatar can lie over another.
+@budget(max_heap_allocs: 0)
+fn Hue.soft_colors(h: Hue, p: Palette) -> (ui.Color, ui.Color) {
+    let c = h.color(p)
+    if p.dark { (ui.Color.mix_srgb(c, black(1.0), 0.6), ui.Color.mix_srgb(c, white(1.0), 0.6)) } else {
+        (ui.Color.mix_srgb(c, white(1.0), 0.78), ui.Color.mix_srgb(c, black(1.0), 0.55))
+    }
+}
+
+/// What VoiceOver says for someone without a name.
+priv const NO_NAME: str = "Unknown person"
+priv fn Person.spoken(who: Person) -> str { if who.name.is_empty() { NO_NAME.clone() } else { who.name.clone() } }
+
+/// VoiceOver says the name.
+pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, who: Person, a: Avatar, p: Palette) {
+    let (background, color) = Hue.of(who.name).soft_colors(p)
+    let size = ui.Size { w: a.side, h: a.side }
+    let want: f32 = if a.is_present { 1.0 } else { ABSENT_ALPHA }
+    let opacity = ui.clamp01(v.spring("$key present", want, p.scaled_motion(motion.SNAP)))
+    let look = v.style(ui.Style { corners: .Circle, clip_children: true, bg: .Some(background), opacity })
+    v.stack(key, ui.Box { w: .Fixed(a.side), h: .Fixed(a.side), style: look }) { mut v =>
+        v.describe_role(.Image)
+        v.describe_name(who.spoken())
+        let letters = initials(who.name)
+        if !who.picture.is_empty() {
+            v.picture("picture", size, ui.Picture { name: who.picture.clone() }, ui.StyleId.none())
+        } else if letters.is_empty() {
+            draw_symbol(mut v, "nobody", .PersonFill, a.side / 2.0, a.side * 0.5, ui.SYMBOL_REGULAR, color)
+        } else {
+            v.col("middle", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                let tall = std.f32.round(a.side * INITIALS_SCALE)
+                let font = ui.Font.aligned(tall, p.metrics.type.face(ui.FACE_SEMIBOLD), .Center)
+                v.text_box("letters", letters, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// How many of `n` people a stack with room for `max` shows, and how many are left for the number at its end. The
+/// number takes a place too, so it is never 1.
+fn visible_and_hidden(n: u64, max: u64) -> (u64, u64) {
+    let max = std.num.max(max, 1)
+    if n <= max { (n, 0) } else { (max - 1, n - (max - 1)) }
+}
+
+/// "Ada, Grace and 3 more", as VoiceOver says a stack.
+fn spoken_people(people: Vec<Person>, max: u64) -> str {
+    let (shown, rest) = visible_and_hidden(people.len(), max)
+    let names = [people[i].spoken() for i in 0..shown]
+    if rest > 0 { names.push(if shown == 0 { "$rest people" } else { "$rest more" }) }
+    let n = names.len()
+    if n == 0 { return "Nobody" }
+    if n == 1 { return names[0].clone() }
+    "${std.text.join(names.slice(0, n - 1), ", ")} and ${names[n - 1]}"
+}
+
+/// The part of an avatar that the next one covers, no more than two letters leave free, and the gap around the one
+/// on top.
+priv const STACK_OVERLAP: f32 = 0.15
+priv const STACK_GAP: f32 = SPACE_XXS
+
+/// How wide `avatars` comes out.
+@budget(max_heap_allocs: 0)
+priv fn avatars_width(n: u64, max: u64, side: f32) -> f32 {
+    let shown = std.num.min(n, std.num.max(max, 1))
+    if shown == 0 { 0.0 } else { side + (shown - 1).to_f32() * std.f32.round(side * (1.0 - STACK_OVERLAP)) }
+}
+
+/// People over one another, and how many more there are. `background` is what they lie on: it shows between them. Who
+/// comes and goes fades, and the others close up or make room.
+pub fn avatars<Msg>(
+    mut v: ui.View<Msg>, key: str, people: Vec<Person>, max: u64, a: Avatar, background: ui.Color, p: Palette
+) {
+    let (shown, rest) = visible_and_hidden(people.len(), max)
+    let step = std.f32.round(a.side * (1.0 - STACK_OVERLAP))
+    let is_new = v.spring_state("$key w") is .None
+    let w = v.spring("$key w", avatars_width(people.len(), max, a.side), p.motion().token(), a.side)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(a.side) }) { mut v =>
+        v.describe_role(.Image)
+        v.describe_name(spoken_people(people, max))
+        v.stack("all", ui.Box { h: .Fill }) { mut v =>
+            // By name, so that all others stay who they are when one leaves. Two may share a name.
+            let keys: Vec<str> = []
+            for i in 0..shown {
+                let same: u64 = 0
+                for k in 0..i { if people[k].name == people[i].name { same += 1 } }
+                keys.push("${people[i].name} $same")
+            }
+            // Who is new at the end comes out from where the last circle is, and in the middle people appear in place.
+            let end = std.num.max(w - a.side, 0.0)
+            let tail = shown
+            while !is_new && tail > 0 && v.spring_state("${keys[tail - 1]} x") is .None { tail -= 1 }
+            for i in 0..shown {
+                let x = i.to_f32() * step
+                let start = if !is_new && i >= tail { end } else { std.num.min(x, end) }
+                let g = open_stacked(mut v, keys[i], x, start, a.side, background, p)
+                avatar(mut v, "one", people[i], a, p)
+                close_place(mut v, move g)
+            }
+            if rest > 0 {
+                let x = shown.to_f32() * step
+                let g = open_stacked(mut v, "rest", x, std.num.min(x, end), a.side, background, p)
+                overflow_count(mut v, rest, a.side, background, p)
+                close_place(mut v, move g)
+            }
+        }
+        v.decorative()
+    }
+}
+
+/// Quicker than other fades: the next one is soon where the letters of the one that leaves are.
+priv const STACK_FADE: motion.Spring = motion.Spring { duration: 0.12, bounce: 0.0 }
+priv const SLIDE_OUT_WAIT_S: f32 = 0.08
+
+/// One circle of a stack on its way to `x`, with the gap around it. A new one sets out from `start`. `close_place` ends
+/// it.
+priv fn open_stacked<Msg>(
+    mut v: ui.View<Msg>, key: str, x: f32, start: f32, side: f32, background: ui.Color, p: Palette
+) -> PlacedBox {
+    // One that slides out over the last circle waits until it has left the letters there.
+    let wait: f32 = if start < x && !p.reduce_motion { p.metrics.duration_scale * SLIDE_OUT_WAIT_S } else { 0.0 }
+    let from: Option<motion.Pose> = .None
+    if v.spring_state("$key x") is .None { from = .Some(motion.Pose { x: start, v: 0.0 }) }
+    let at = v.spring_held("$key x", x, .None, p.motion().token(), side, from)
+    let left = std.num.max(at - STACK_GAP, 0.0)
+    let fade: ui.Transition = .Curve(p.motion().spring(STACK_FADE))
+    let look = v.style(ui.Style { fade_enter: true, fade_exit: true, transition: fade, enter_after: wait })
+    let pad = ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 }
+    let outer = v.open_stack(key, ui.Box { h: .Fill, pad, style: look })
+    // A node, because what is painted on the stack itself lies under all avatars. The first circle has it too, without
+    // a color: if it went when a circle gets there, it would fade out over that.
+    let ring = ui.Style { corners: .Circle, bg: if at > 0.0 { .Some(background) } else { .None } }
+    place_styled(mut v, "ring", ui.Rect.new(0.0, 0.0, side, side), ring) { mut _v => }
+    PlacedBox { outer: move outer, inner: open_place_at(mut v, "circle", at - left, 0.0) }
+}
+
+priv fn overflow_count<Msg>(mut v: ui.View<Msg>, n: u64, side: f32, background: ui.Color, p: Palette) {
+    let fill = ui.Color.over_srgb(background, p.ink(1.0), 0.1)
+    let look = v.style(ui.Style { corners: .Circle, bg: .Some(fill) })
+    v.col("more", ui.Box { w: .Fixed(side), h: .Fixed(side), justify: .Center, style: look }) { mut v =>
+        let pt = std.f32.round(side * if n > 9 { 0.33 } else { 0.4 })
+        let font = ui.Font.aligned(pt, p.metrics.type.face(ui.FACE_SEMIBOLD), .Center)
+        let count = RollingCount { n, sign: "+", font, color: p.secondary }
+        rolling_count(mut v, "n", count, ui.Size { w: side, h: side }, p)
+    }
+}

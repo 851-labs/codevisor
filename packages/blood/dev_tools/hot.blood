@@ -1,0 +1,78 @@
+/// Loading newer builds of a gallery into its open window, for `./b hot`.
+///
+/// Each image runs the window's loop until a newer one exists, then hands over the window and the state
+/// and returns to `run` in the first image, which starts the newer one. Images are never unloaded.
+///
+/// An app has an `@export("NAME_hot") fn hot_reload(kept: u64) -> u64`, which starts with `resume` and ends
+/// with `hand_over`, as its `main` does.
+namespace dev_tools.hot
+
+pub extern service Images {
+    fn open(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen"
+    fn find(image: u64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn enter(fp: u64, kept: u64) -> u64
+}
+/// `RTLD_NOW`
+priv const RTLD_NOW: i32 = 2
+
+/// What one image leaves for the next. Its shape must not change while the app runs.
+struct Handover {
+    window: u64
+    /// A `std.hot` box with the app's state, unreadable once a newer image gave it another shape.
+    state: u64
+    page: str
+    look: ui.Appearance
+    folder: str
+    image: u64
+}
+
+/// After the window's loop: closes the window, or keeps it with the state for a newer image. `page` and `look`
+/// are what the next image starts at when it can't read the state. Gives what `run` and `enter` pass on, or 0.
+pub fn hand_over<S: std.Storable>(
+    move sh: ui.Window, k: dev_tools.tools.DevTools, page: str, look: ui.Appearance, move s: S
+) -> u64 needs { ui.WindowHost } {
+    let sh = move sh
+    if !k.should_reload {
+        sh.close()
+        return 0
+    }
+    let state = std.hot.box_new<S>(move s)
+    std.hot.box_new<Handover>(Handover {
+        window: sh.detach(), state, page: page.clone(), look, folder: k.hot_folder.clone()
+        image: k.next_image + 1
+    })
+}
+
+/// What a newer image starts with. `state` is missing when it has another shape now.
+pub struct ReloadedState<S: std.Storable> {
+    pub window: u64, pub state: Option<S>, pub page: str, pub look: ui.Appearance, priv folder: str, priv image: u64
+}
+
+pub fn resume<S: std.Storable>(kept: u64) -> ReloadedState<S> {
+    let Handover { window, state, page, look, folder, image } = std.hot.box_into_inner<Handover>(kept)
+    ReloadedState {
+        window, state: std.hot.try_box_into_inner<S>(state), page: move page, look, folder: move folder, image
+    }
+}
+
+/// Has the tools of this image watch for the next one.
+pub fn ReloadedState.watch<S: std.Storable>(t: ReloadedState<S>, mut k: dev_tools.tools.DevTools) {
+    k.should_reload = false
+    k.hot_folder = t.folder.clone()
+    k.next_image = t.image
+}
+
+/// Runs newer images as they appear in `folder`. `entry` is the name of the app's export.
+pub fn run(folder: str, entry: std.ffi.CStr, first: u64) needs { Images, std.mem.Arena } {
+    let kept = first
+    let n: u64 = 1
+    while kept != 0 {
+        // A path from the command line can't have the zero byte that this refuses.
+        let path = std.ffi.CStr.from_str("$folder/$n.dylib") ?? return
+        let image = Images.open(path, RTLD_NOW)
+        let start = if image == 0 { 0 } else { Images.find(image, entry) }
+        if start == 0 { return }
+        kept = Images.enter(start, kept)
+        n += 1
+    }
+}

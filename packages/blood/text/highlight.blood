@@ -1,0 +1,36 @@
+/// Colors for a whole snippet, for what shows code without editing it.
+namespace text
+
+/// A colored stretch in UTF-16 units. It never crosses a line.
+@derive(Copy, Eq, Show) pub struct Highlight { pub range: Range, pub role: HighlightRole }
+
+const MAX_SOURCE_BYTES: u64 = 1024 * 1024
+
+/// Colors a whole snippet, also one that is still being written. `language` is what a fence says. A language we
+/// don't know, or source over the limit, gets no colors. Plain stretches are left out.
+pub fn highlight(source: str, language: str) -> Vec<Highlight> {
+    let out: Vec<Highlight> = []
+    let lexer = LineLexer.start(language)
+    if source.len() > MAX_SOURCE_BYTES || lexer.is_plain() { return move out }
+    let bytes: [u8] = source
+    let spans: Vec<LineSpan> = []
+    let start: u64 = 0
+    let unit: u64 = 0
+    while start < bytes.len() {
+        let end = std.bytes.find_byte(bytes, start, bytes.len(), '\n')
+        lexer.line(source[start..end], mut spans)
+        let at = start
+        for s in spans {
+            let from = start + s.start
+            let to = start + s.end
+            unit += utf16_length(bytes[at..from])
+            let length = utf16_length(bytes[from..to])
+            out.push(Highlight { range: Range { start: unit, length }, role: s.role })
+            unit += length
+            at = to
+        }
+        unit += utf16_length(bytes[at..end]) + 1
+        start = end + 1
+    }
+    move out
+}

@@ -1,0 +1,123 @@
+/// The path to what is open: its folders, its file, and the place in it. Each step can be pressed, and those in the
+/// middle go behind a "…" when there isn't room.
+namespace kit.bars
+
+pub const PATH_BAR_HEIGHT: f32 = 26.0
+priv const PATH_ITEM_HEIGHT: f32 = 22.0
+priv const PATH_SEPARATOR_WIDTH: f32 = 12.0
+priv const PATH_OVERFLOW_WIDTH: f32 = 26.0
+
+pub struct PathStep {
+    pub id: str
+    pub title: str
+    pub symbol: kit.Symbol = .None
+    /// The folder that its menu lists, for `PathMenus`: the one that it is in. The first step can list what is in
+    /// itself.
+    pub menu_folder: str = ""
+}
+
+/// The last step is where the person is.
+pub struct PathBar {
+    pub label: view str
+    pub steps: view Vec<PathStep>
+    pub w: f32
+    /// The step that would take what is dragged over it. Empty for none.
+    pub drop_target: str = ""
+    /// Each step has a context menu.
+    pub has_context_menus: bool = false
+}
+/// The box of a step in the bar `bar`, for `kit.reorder.DragSession.hover_rect`. One behind the "…" has none.
+pub fn step_id(bar: ui.Id, id: str) -> ui.Id { bar.child(item_key(id)) }
+
+/// For where something is, such as a file in its folders. What doesn't fit folds into a "…" in the middle.
+pub fn path_bar<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, b: PathBar, p: kit.Palette, send: (move BarMsg) -> Msg
+) { let _ = draw_path(mut v, key, b, p, .None, send) }
+
+/// How the steps open menus. `open` is the node of the one whose menu the kit draws now.
+@derive(Copy) struct PathMenuStyle { is_custom_menu: bool, is_dark: bool, open: ui.Id }
+/// Says whether the pointer or the keyboard is on one of its steps.
+fn draw_path<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, b: PathBar, p: kit.Palette, jump: Option<PathMenuStyle>, send: (move BarMsg) -> Msg
+) -> bool {
+    let bar = v.scope_id().child(key)
+    let steps = b.steps.view_of()
+    let font = p.font(.Callout)
+    let wants = [item_width(mut v, s.symbol, s.title, font) for s in steps]
+    let room = b.w - ITEM_PADDING * 2.0
+    let gone = collapse_steps(wants, PATH_SEPARATOR_WIDTH, room, PATH_OVERFLOW_WIDTH)
+    let folds = gone.to > gone.from
+    let keys: Vec<str> = []
+    let hidden: Vec<str> = []
+    for i in 0..steps.len() {
+        if i == gone.from && folds { keys.push(OVERFLOW_KEY.clone()) }
+        if i >= gone.from && i < gone.to { hidden.push(steps[i].id.clone()) } else { keys.push(item_key(steps[i].id)) }
+    }
+    let last = steps.len().saturating_sub(1)
+    let stop = tab_stop(mut v, bar, keys, if steps.is_empty() { "" } else { item_key(steps[last].id) })
+    let on_more = stop == OVERFLOW_KEY
+    let near = false
+    for k in keys {
+        let id = kit.hit_id(bar.child(k))
+        if v.is_hovered(id) || v.is_focused(id) { near = true }
+    }
+    let pad = ui.Insets { left: ITEM_PADDING, right: ITEM_PADDING }
+    let row = v.open_row(key, ui.Box { w: .Fixed(b.w), h: .Fixed(PATH_BAR_HEIGHT), pad, align: .Center })
+    for i in 0..steps.len() {
+        if i > gone.from && i < gone.to { continue }
+        if i > 0 {
+            arrow(mut v, i, p)
+        }
+        if i == gone.from && folds {
+            let size = ui.Size { w: PATH_OVERFLOW_WIDTH, h: PATH_ITEM_HEIGHT }
+            let press = pressed(jump, bar, OVERFLOW_KEY, "", hidden.clone(), 0.0)
+            overflow_button(mut v, bar, size, on_more, p, hidden.clone(), move press, send)
+            continue
+        }
+        let step: view PathStep = steps[i]
+        let own = item_key(step.id)
+        // Alone behind the "…", the last one gets shorter.
+        let most = if gone.from == 0 && folds { room - PATH_OVERFLOW_WIDTH - PATH_SEPARATOR_WIDTH } else { room }
+        let f = BarItem {
+            name: step.title, help: "", symbol: step.symbol, text: step.title, font, symbol_size: font.size_pt
+            w: std.num.max(std.num.min(wants[i], most), PATH_ITEM_HEIGHT), h: PATH_ITEM_HEIGHT, is_tab_stop: own == stop
+            color: if i == last { p.label } else { p.secondary }, is_on: !step.id.is_empty() && step.id == b.drop_target
+            menu: if b.has_context_menus { .Some(step.id.clone()) } else { .None }
+            menu_press: pressed(jump, bar, own, step.id, [], text_inset(step.symbol, font.size_pt))
+            open_menu_id: if jump is .Some(j) { j.open } else { ui.Id.none() }
+        }
+        draw_item(mut v, bar, own, f, p, .Item(step.id.clone()), send)
+    }
+    v.end(move row)
+    v.describe_role(.Group)
+    v.describe_name(b.label)
+    near
+}
+priv fn pressed(
+    jump: Option<PathMenuStyle>, bar: ui.Id, key: str, step: str, move hidden: Vec<str>, lead: f32
+) -> Option<StepPress> {
+    let .Some(j) = jump else { return .None }
+    let at = kit.hit_id(bar.child(key))
+    .Some(StepPress {
+        step: step.clone(), hidden: move hidden, at, text_x: lead, is_custom_menu: j.is_custom_menu, is_dark: j.is_dark
+    })
+}
+
+/// Between two steps.
+priv fn arrow<Msg>(mut v: ui.View<Msg>, i: u64, p: kit.Palette) {
+    let box = v.open_stack("arrow $i", ui.Box { w: .Fixed(PATH_SEPARATOR_WIDTH), h: .Fixed(PATH_ITEM_HEIGHT) })
+    kit.draw_symbol(mut v, "arrow", .ChevronRight, PATH_SEPARATOR_WIDTH / 2.0, 8.0, ui.SYMBOL_SEMIBOLD, p.tertiary)
+    v.end(move box)
+    v.decorative()
+}
+
+/// The menu of the steps behind the "…", the outermost first.
+pub fn steps_overflow_menu<Msg>(steps: [PathStep], hidden: Vec<str>, send: (move str) -> Msg) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    for s in steps {
+        if !hidden.contains(s.id) { continue }
+        m.item(s.title, send(s.id.clone()))
+        if !s.symbol.is_none() { m.symbol("${s.symbol.name()}") }
+    }
+    m
+}

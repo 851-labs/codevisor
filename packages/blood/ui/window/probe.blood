@@ -1,0 +1,170 @@
+/// A window loop that times every frame, for the HUD, the bench and scripted replays.
+/// Until `ui.ProbeHost.enable` is called it does what `Window.run_with` does.
+namespace ui
+
+/// One frame as Metal and the display report it.
+/// Times are nanoseconds on `ui.ProbeHost.clock`.
+@repr(C, nopad) @derive(abi.C, Copy, Eq)
+pub struct FrameReceipt {
+    /// Counts from 1.
+    seq: u64
+    submit_ns: u64
+    /// When the display showed it, or 0 if it never did.
+    shown_ns: u64
+    /// Time blocked on a free buffer or drawable. It isn't work.
+    wait_ns: u64
+    gpu_ns: u64
+    draws: u64
+}
+
+pub fn FrameReceipt.empty() -> ui.FrameReceipt { ui.FrameReceipt { seq: 0, submit_ns: 0, shown_ns: 0, wait_ns: 0, gpu_ns: 0, draws: 0 } }
+
+pub extern service ProbeHost {
+    fn enable(on: u64) = "blood_ui_probe_enable"
+    /// Frames handed to the GPU since the first `enable`.
+    fn count() -> u64 = "blood_ui_probe_count"
+    /// Takes the finished receipts, oldest first.
+    fn read(mut out: [ui.FrameReceipt]) -> u64 = "blood_ui_probe_read"
+    fn clock() -> u64 = "blood_ui_probe_clock"
+    /// The instructions that all threads of this program ran so far. Unlike a time, they stay the same when the Mac is
+    /// busy or slows its cores down.
+    fn instructions() -> u64 = "blood_ui_probe_instructions"
+    /// Hides time that just passed from the app, so that motion goes on where it stopped.
+    fn hide_time(ns: u64) = "blood_ui_hide_time"
+    /// Stops every clock of the app at `ns`, until the next call. 0 lets them go on.
+    fn stop_clock(ns: u64) = "blood_ui_stop_clock"
+    /// Whether pictures may come after their frame in a window without a screen, as they do in any other. Such a
+    /// window waits for them otherwise. Say it before the window opens.
+    fn late_pictures(on: u64) = "blood_ui_late_pictures"
+    /// The number that `screencapture -l` takes.
+    fn window_number(host: u64) -> u64 = "blood_ui_window_number"
+    fn refresh_hz(host: u64) -> u64 = "blood_ui_refresh_hz"
+    /// The room inside the window now, in points: its width times 2^32 and its height.
+    fn content_size(host: u64) -> u64 = "blood_ui_content_size"
+}
+
+/// One turn of the loop: the events since the last one, then the frame that they asked for.
+@derive(Copy)
+pub struct Turn {
+    /// The receipt that belongs to it, or 0 if it presented nothing.
+    seq: u64 = 0
+    /// Something still moves, so another frame should follow within one refresh.
+    moving: bool = false
+    /// The view was built again, not only moved or painted.
+    rebuilt: bool = false
+    /// Events that this turn answers.
+    events: u64 = 0
+    /// How long the loop had nothing to do before it, and when it woke up.
+    slept_ns: u64 = 0
+    woke_ns: u64 = 0
+    input_ns: u64 = 0
+    draw_ns: u64 = 0
+    /// Layout, motion and turning nodes into GPU instances.
+    layout_ns: u64 = 0
+    /// Shaping text and encoding. Includes `FrameReceipt.wait_ns`.
+    present_ns: u64 = 0
+}
+
+/// The turn that `d` just finished. `before` is how many frames there were at the end of the last one.
+fn turn_of<Msg>(d: ui.engine.RunDriver, w: ui.Scene<Msg>, before: u64) -> ui.Turn needs { ui.WindowHost, ui.ProbeHost } {
+    let m = d.marks
+    let after = ui.ProbeHost.count()
+    let t = ui.Turn { seq: if after > before { after } else { 0 }, moving: w.wants_frame_now(), rebuilt: m.rebuilt, events: d.poll_n }
+    // A turn that began before the timing did has no beginning.
+    if m.laid == 0 { return t }
+    let now = ui.WindowHost.now_ns()
+    t.draw_ns = m.drawn - m.step
+    t.layout_ns = m.laid - m.drawn
+    t.present_ns = now - m.laid
+    if m.woke != 0 {
+        t.slept_ns = m.woke - m.rest
+        t.input_ns = m.step - m.woke
+        // The window's clock leaves out the time that captures took. Receipts don't.
+        t.woke_ns = ui.ProbeHost.clock() - (now - m.woke)
+    }
+    t
+}
+
+/// Runs the window like `run_with`. After every turn it calls `turn`, which says whether to time the
+/// next turn and how many milliseconds it may sleep if nothing happens.
+@inline
+pub fn Window.run_probed<S, Msg: std.Clone + std.Storable>(
+    mut sh: ui.Window,
+    mut w: ui.Scene<Msg>,
+    mut state: S,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { w, on, turn },
+    turn: |mut S, mut ui.Window, mut ui.Scene<Msg>, move ui.Turn| -> (bool, u64) from {},
+) needs { ui.WindowHost, ui.ProbeHost } {
+    if !sh.is_open() { return }
+    let wait_ms: u64 = 0
+    let frames: u64 = 0
+    let (drv, pump) = ui.engine.RunDriver.begin(mut sh, mut w, wait_ms)
+    drv.stops = true
+    let done = false
+    defer { if !done { drv.abort(mut w) } }
+    loop {
+        match move pump {
+            .Done => break
+            .Draw => {
+                if drv.at_turn() {
+                    let t = if drv.timed { turn_of(drv, w, frames) } else { ui.Turn {} }
+                    let (keep_timing, wait) = turn(mut state, mut sh, mut w, move t)
+                    if keep_timing != drv.timed { ui.ProbeHost.enable(if keep_timing { 1 } else { 0 }) }
+                    drv.timed = keep_timing
+                    wait_ms = wait
+                    if keep_timing { frames = ui.ProbeHost.count() }
+                } else {
+                    draw(state, mut w.draft)
+                }
+                let (next_d, next_p) = ui.engine.RunDriver.after_draw(move drv, mut sh, mut w, wait_ms)
+                drv = move next_d
+                pump = move next_p
+            }
+            .On { msg } => {
+                let sink = dispatch_prepare(mut w)
+                let sink2 = on(mut state, move msg, move sink)
+                dispatch_enqueue(mut w, move sink2)
+                pump = drv.after_on(mut w)
+            }
+        }
+    }
+    done = true
+}
+
+/// The text of everything a screen reader finds in the last frame, in the order it goes through it.
+pub fn Scene.read_aloud<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    let all: Vec<str> = []
+    for n in nodes { if n.value_len > 0 { all.push(std.text.from_utf8_lossy(bytes.view_of()[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])) } }
+    all
+}
+
+/// Where the control or text that a screen reader calls `label` is, in the last frame.
+pub fn Scene.place_named<Msg>(w: ui.Scene<Msg>, label: str) -> Option<ui.Rect> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let gone: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    let _ = w.a11y.pack_full(mut nodes, mut gone, mut bytes)
+    for n in nodes {
+        let at = n.label_at.to_u64()
+        let long = n.label_len.to_u64()
+        // Its help or its placeholder, if it has any, comes after its name.
+        if long < label.len || long > label.len && !(bytes[at + label.len] is 0x1F | '\n') { continue }
+        if bytes.view_of()[at..at + label.len] != std.bytes.of_str(label).view_of() { continue }
+        let r = ui.Rect.new(n.x, n.y, n.w, n.h)
+        let parent = n.parent
+        // Bounds are relative to the parent. A tree has no loops, but a bound costs nothing.
+        for _ in 0..64 {
+            if parent == 0 { break }
+            let found = false
+            for m in nodes { if m.id == parent { r.x += m.x; r.y += m.y; parent = m.parent; found = true; break } }
+            if !found { break }
+        }
+        return .Some(r)
+    }
+    .None
+}

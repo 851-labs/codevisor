@@ -1,0 +1,143 @@
+/// Markdown as it's written, for an editor. `MarkdownDocument` reads it for showing.
+namespace text
+
+/// The marks that opened a block of code. `mark` is 0 outside of one.
+@derive(Copy, Eq) struct Fence { mark: u8 = 0, count: u8 = 0 }
+
+fn fence_of(text: [u8]) -> Option<Fence> {
+    let start = skip_blank(text, 0)
+    let mark = byte_at(text, start)
+    if mark != '`' && mark != '~' { return .None }
+    let count = count_of(text, start, mark, 255)
+    if count < 3 { return .None }
+    // `a` in three marks on one line is a word, not a block.
+    if mark == '`' && std.bytes.find_byte(text, start + count, text.len(), '`') < text.len() { return .None }
+    .Some(Fence { mark, count: count.to_u8() })
+}
+/// Where the marks end, and the name of the language starts.
+fn Fence.end_of(f: Fence, text: [u8]) -> u64 { skip_blank(text, 0) + f.count.to_u64() }
+fn Fence.closes(f: Fence, text: [u8]) -> bool {
+    let start = skip_blank(text, 0)
+    let count = count_of(text, start, f.mark, text.len())
+    count >= f.count.to_u64() && skip_blank(text, start + count) == text.len()
+}
+
+fn lex_markdown(s: [u8], mut out: Vec<LineSpan>) {
+    let at = skip_blank(s, 0)
+    while byte_at(s, at) == '>' {
+        paint(mut out, at, at + 1, .Punctuation)
+        at = skip_blank(s, at + 1)
+    }
+    let signs = count_of(s, at, '#', 7)
+    if signs > 0 && signs < 7 && (at + signs == s.len() || is_blank(s[at + signs])) {
+        paint(mut out, at, s.len(), .Heading)
+        return
+    }
+    let marks = list_mark(s, at)
+    if marks > at {
+        paint(mut out, at, marks, .Keyword)
+        at = marks
+        let box = skip_blank(s, at)
+        if byte_at(s, box) == '[' && byte_at(s, box + 2) == ']' {
+            paint(mut out, box, box + 3, .Constant)
+            at = box + 3
+        }
+    }
+    let next_marks = NextMarks {}
+    while at < s.len() {
+        let (end, role) = inline(s, at, mut next_marks)
+        let last = std.num.clamp(end, at + 1, s.len())
+        paint(mut out, at, last, role)
+        at = last
+    }
+}
+/// Past `-`, `+`, `*` or `12.` with a space after it.
+priv fn list_mark(s: [u8], at: u64) -> u64 {
+    let end = at
+    match byte_at(s, at) {
+        '-' | '+' | '*' => { end += 1 }
+        _ => {
+            while std.text.is_ascii_digit(byte_at(s, end)) { end += 1 }
+            if end == at || (byte_at(s, end) != '.' && byte_at(s, end) != ')') { return at }
+            end += 1
+        }
+    }
+    if is_blank(byte_at(s, end)) { end } else { at }
+}
+
+/// Where the next closing marks are, found once for many openings, so a long line stays cheap. Each is the end of
+/// the line if there are none.
+priv struct NextMarks { bracket: u64 = 0, parenthesis: u64 = 0, ticks: [u64; 4] = [0; 4], stars: [u64; 6] = [0; 6] }
+
+priv fn inline(s: [u8], at: u64, mut next_marks: NextMarks) -> (u64, HighlightRole) {
+    let b = s[at]
+    match b {
+        '\\' => if at + 1 < s.len() { (end_of_character(s, at + 2), .Escape) } else { (at + 1, .Plain) }
+        '`' => {
+            let count = count_of(s, at, '`', s.len())
+            if count > 3 { return (at + count, .Plain) }
+            let from = at + count
+            if next_marks.ticks[count] < from { next_marks.ticks[count] = find_run(s, from, '`', count) }
+            let end = next_marks.ticks[count]
+            if end < s.len() { (end + count, .String) } else { (from, .Plain) }
+        }
+        '*' | '_' | '~' => {
+            let count = count_of(s, at, b, s.len())
+            let from = at + count
+            // Words such as snake_case keep their lines.
+            let is_inside = b == '_' && at > 0 && is_name(s[at - 1])
+            let opens = !is_blank(byte_at(s, from)) && from < s.len() && !is_inside
+            if count > 2 || !opens || (b == '~' && count == 1) { return (from, .Plain) }
+            let kind = (match b { '*' => 0, '_' => 2, _ => 4 }) + count - 1
+            if next_marks.stars[kind] < from { next_marks.stars[kind] = find_run(s, from, b, count) }
+            let end = next_marks.stars[kind]
+            if end >= s.len() { return (from, .Plain) }
+            (end + count, if b != '~' && count == 2 { .Strong } else { .Emphasis })
+        }
+        '[' => {
+            if next_marks.bracket < at { next_marks.bracket = std.bytes.find_byte(s, at, s.len(), ']') }
+            let close = next_marks.bracket
+            if close + 1 >= s.len() || s[close + 1] != '(' { return (at + 1, .Plain) }
+            if next_marks.parenthesis < close { next_marks.parenthesis = std.bytes.find_byte(s, close, s.len(), ')') }
+            if next_marks.parenthesis < s.len() { (next_marks.parenthesis + 1, .Link) } else { (at + 1, .Plain) }
+        }
+        '<' => {
+            if std.bytes.starts_with(s[at..], b"<!--") { return (std.bytes.find(s, at, s.len(), b"-->") + 3, .Comment) }
+            let is_link = std.bytes.starts_with(s[at..], b"<http")
+            let name = at + 1 + count_of(s, at + 1, '/', 1)
+            if is_link || !is_name(byte_at(s, name)) { return (at + 1, .Plain) }
+            (skip_word(s, name), .Tag)
+        }
+        'h' if is_link_start(s, at) => {
+            let end = at
+            while end < s.len() && !is_blank(s[end]) && !(s[end] is ')' | '>' | '"') { end += 1 }
+            (end, .Link)
+        }
+        _ => {
+            let end = at + 1
+            while end < s.len() && !is_inline_mark(s, end) { end += 1 }
+            (end, .Plain)
+        }
+    }
+}
+priv fn is_inline_mark(s: [u8], at: u64) -> bool {
+    match s[at] {
+        '\\' | '`' | '*' | '_' | '~' | '[' | '<' => true
+        'h' => is_link_start(s, at)
+        _ => false
+    }
+}
+priv fn is_link_start(s: [u8], at: u64) -> bool {
+    let rest = s[at..]
+    std.bytes.starts_with(rest, b"https://") || std.bytes.starts_with(rest, b"http://")
+}
+/// Where exactly `count` of `mark` follow each other, from `from` on, or the end of the line.
+priv fn find_run(s: [u8], from: u64, mark: u8, count: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        let run = count_of(s, at, mark, s.len())
+        if run == count { return at }
+        at += run + 1
+    }
+    s.len()
+}

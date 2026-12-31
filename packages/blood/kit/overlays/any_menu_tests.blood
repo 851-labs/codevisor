@@ -1,0 +1,103 @@
+/// The menu that the kit draws, over a list that changes while it is open.
+namespace kit.any_menu_tests
+
+priv enum Msg { Menu(kit.MenuMsg), Did(str) }
+/// A row's number gives its name, its kind, and what is in it if it opens a menu.
+priv struct Page {
+    menu: kit.MenuState = kit.MenuState.new(), rows: Vec<u64> = [], did: Vec<str> = [], wrong: bool = false
+}
+
+priv const NAMES: [str; 5] = ["Apple", "Banana", "apricot", "Élan", ""]
+priv fn items(s: Page) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    for one in s.rows {
+        if is_menu(one) { m.menu(NAMES[one % 5]) { mut m => add_more(mut m, one / 30) } } else { add(mut m, one) }
+    }
+    move m
+}
+priv fn is_menu(one: u64) -> bool { one / 5 % 6 == 5 }
+priv fn add_more(mut m: ui.Menu<Msg>, rest: u64) {
+    let left = rest
+    while left > 0 {
+        let one = left % 30
+        left = left / 30
+        if is_menu(one) { m.menu(NAMES[one % 5]) { mut m => add(mut m, left % 30) } } else { add(mut m, one) }
+    }
+}
+priv fn add(mut m: ui.Menu<Msg>, one: u64) {
+    let name = NAMES[one % 5]
+    match one / 5 % 6 {
+        3 => {
+            m.item(name, .Did("off"))
+            m.enabled(false)
+        }
+        4 => m.line()
+        _ => m.item(name, .Did(name.clone()))
+    }
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        let list = items(s)
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            v.col("page", ui.Box { h: .Fill, pad: ui.Insets.all(60.0) }) { mut v =>
+                kit.button(mut v, "open", "Open", kit.Button { w: 80.0 }, p, .Menu(.Toggle(kit.anchor(v, "open"))))
+            }
+            kit.custom_menu(mut v, "menu", s.menu, list.nodes(), kit.CustomMenuStyle {}, p) { m => .Menu(m) }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) { answer(mut s, msg.clone(), mut cmds) }
+}
+priv fn answer(mut s: Page, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Did(what) => s.did.push(move what)
+        .Menu(m) => {
+            let list = items(s)
+            let picked = s.menu.on(m, list.nodes(), mut cmds) { m => .Menu(m) }
+            if picked is .Some(id) {
+                if s.menu.is_open() { s.wrong = true }
+                if list.take(id) is .Some(msg) { answer(mut s, move msg, mut cmds) } else { s.wrong = true }
+            }
+        }
+    }
+}
+
+test "an open menu follows its list, and never does what is off or gone" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "menu", seed: 63, trials: 200) { mut t =>
+            let d = kit.testing.TestWindow.open(600.0, 400.0, Page {})
+            d.page.rows = [t.pick(810_000) for _ in 0..t.pick(7)]
+            d.redraw()
+            let _ = d.tab_to("Open")
+            let wrong = random_tests.run_steps(mut t, 24) { mut t =>
+                if !d.page.menu.is_open() && t.pick(3) > 0 { d.click("Open") }
+                let done = d.page.did.len()
+                let does = t.pick(8)
+                t.show("did", "${["other items", "key", "key", "key", "type", "move", "click", "wait"][does]}")
+                match does {
+                    0 => { d.page.rows = [t.pick(810_000) for _ in 0..t.pick(7)] }
+                    1 | 2 | 3 => {
+                        let keys: [ui.KeyIn; 9] = [.Up, .Down, .Left, .Right, .Enter, .Home, .End, .Escape, .Space]
+                        d.key(keys[t.pick(9)])
+                    }
+                    4 => { d.type_text(["a", "b", "é", "x", " "][t.pick(5)]) }
+                    5 => { d.send_input(.Move { x: 60.0 + t.pick(300).to_f32(), y: 60.0 + t.pick(200).to_f32() }) }
+                    6 => {
+                        let (x, y) = (60.0 + t.pick(150).to_f32(), 80.0 + t.pick(150).to_f32())
+                        d.click_at(x, y)
+                    }
+                    _ => { d.advance_ms(t.pick(400)) }
+                }
+                if t.bool() { d.redraw() }
+                if d.page.wrong || d.page.did.len() > done + 1 { return "it did too much" }
+                if d.page.did.len() > done && d.page.did[done] == "off" { return "it did what is off" }
+                ""
+            }
+            if !wrong.is_empty() { return wrong }
+            d.key(.Escape)
+            d.advance_ms(1000)
+            if d.page.menu.is_open() { "it stays open" } else if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+        }
+    }
+}

@@ -1,0 +1,50 @@
+/// `./b pictures`: the window as it looks with made-up work, compared with the approved pictures in
+/// apps/client/pictures. A new state of the window that has a look of its own gets a case here.
+namespace client
+
+@derive(Copy, Eq, Show, std.Variants) enum Picture { NewChat, Tabs, Split, Drawer, Palette }
+priv fn Picture.name(p: Picture) -> str {
+    match p {
+        .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
+    }
+}
+fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
+/// What somebody does to get there.
+priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
+    let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
+    match p {
+        .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
+        .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
+    }
+}
+/// Only the drawer is of a narrow window.
+priv fn Picture.width(p: Picture) -> f32 {
+    match p { .Drawer => 600.0, .NewChat | .Tabs | .Split | .Palette => window.DEFAULT_SIZE.w }
+}
+
+fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { ArgumentError } {
+    for name in names {
+        if !picture_names().contains(name) { fail ArgumentError { reason: "there is no picture called $name" } }
+    }
+    for look in [ui.Appearance.Light, ui.Appearance.Dark] {
+        for p in Picture.values() { if names.is_empty() || names.contains(p.name()) { a.pictures.push((p, look)) } }
+    }
+    // The next one is taken from the end.
+    a.pictures.reverse()
+    let pages: dev_tools.pictures.Pages = if names.is_empty() { .Every } else { .Named }
+    a.window.tools.pictures = dev_tools.pictures.PictureCheck.new("client", pages, approve)
+}
+/// Goes on to the next picture when one is taken. False after the last.
+fn App.next_picture(mut a: App, sh: ui.Window) -> bool needs { ui.WindowHost, ui.ProbeHost } {
+    if !a.window.tools.is_picture_done() { return true }
+    let (picture, look) = a.pictures.pop() ?? return false
+    let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
+    a.window = window.State.new(samples.snapshot())
+    a.window.tools = move tools
+    dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
+    // They come with the next turn, when the window has its size.
+    a.first = [.SetAppearance(look)]
+    for m in move picture.steps() { a.first.push(move m) }
+    a.window.tools.take_picture("${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", ui.key("window"))
+    true
+}

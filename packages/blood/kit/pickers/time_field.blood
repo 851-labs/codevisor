@@ -1,0 +1,182 @@
+/// A time of the day, typed or stepped part by part, with 12 or 24 hours as the Mac has it.
+///
+/// ```blood
+/// kit.time_field(mut v, "at", "Starts at", s.at, s.calendar, kit.ControlState {}, p) { m => .At(m) }
+/// // and in `on`:
+/// .At(m) => s.at.on(m, mut cmds)
+/// ```
+namespace kit
+
+/// The time, and what was typed of a number that can go on.
+@derive(Copy) pub struct TimePicker { pub time: TimeOfDay = TimeOfDay {}, pub typed: Option<(TimePart, i64)> = .None }
+
+@derive(Copy, Eq) pub enum TimePart { Hour, Minute, DayPeriod }
+
+@derive(Copy, Eq) pub enum TimeMsg {
+    /// The keyboard goes to this part.
+    Focus(ui.Id)
+    Step { part: TimePart, by: i64 }
+    /// `next` takes the keyboard when no other digit can follow.
+    Digit { part: TimePart, digit: i64, is_24h: bool, next: ui.Id }
+    /// Before noon, or after.
+    Period { after: bool }
+    /// This part lost the keyboard, so its next digit starts a new number.
+    EndTyping(TimePart)
+}
+
+/// The new time is in `time` afterwards, also while it is typed.
+pub fn TimePicker.on<Msg>(mut s: TimePicker, m: TimeMsg, mut cmds: ui.Cmds<Msg>) {
+    let before = std.mem.replace(mut s.typed, .None)
+    match m {
+        .Focus(id) => cmds.focus(id)
+        .EndTyping(part) => { if !(before is .Some((at, _)) && at == part) { s.typed = before } }
+        .Step { part, by } => s.time = s.time.step(part, by)
+        .Period { after } => { if (s.time.hour >= 12) != after { s.time = s.time.step(.DayPeriod, 1) } }
+        .Digit { part, digit, is_24h, next } => {
+            let most = match part { .Hour => if is_24h { 23 } else { 12 }, .Minute => 59, .DayPeriod => return }
+            let first = !(before is .Some((at, _)) && at == part)
+            let tens = if before is .Some((_, x)) && !first { x * 10 } else { 0 }
+            let x = if tens + digit <= most { tens + digit } else { digit }
+            s.time = s.time.with(part, x, is_24h)
+            let goes_on = first && x * 10 <= most
+            if goes_on { s.typed = .Some((part, x)) } else if !next.is_none() { cmds.focus(next) }
+        }
+    }
+}
+
+/// `by` on, around the clock. The other parts stay.
+priv fn TimeOfDay.step(t: TimeOfDay, part: TimePart, by: i64) -> TimeOfDay {
+    match part {
+        .Hour => TimeOfDay { hour: std.i64.rem_floor(t.hour + by, 24), ..t }
+        .Minute => TimeOfDay { minute: std.i64.rem_floor(t.minute + by, 60), ..t }
+        .DayPeriod => TimeOfDay { hour: (t.hour + 12) % 24, ..t }
+    }
+}
+/// With a number as it is typed. With 12 hours it stays before or after noon, and 0 is 12.
+priv fn TimeOfDay.with(t: TimeOfDay, part: TimePart, x: i64, is_24h: bool) -> TimeOfDay {
+    match part {
+        .Hour => TimeOfDay { hour: if is_24h { x } else { x % 12 + t.hour / 12 * 12 }, ..t }
+        .Minute => TimeOfDay { minute: x, ..t }
+        .DayPeriod => t
+    }
+}
+
+priv fn part_of(letter: u32) -> TimePart {
+    match letter { 'm' => .Minute, 'a' | 'b' | 'B' => .DayPeriod, _ => .Hour }
+}
+priv fn TimePart.name(part: TimePart) -> str {
+    match part { .Hour => "hour", .Minute => "minute", .DayPeriod => "AM or PM" }
+}
+
+priv const TIME_FIELD_HEIGHT: f32 = 24.0
+
+/// Each part is a Tab stop: digits set it, Up and Down step it, Left and Right go to the one beside it.
+pub fn time_field<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, s: TimePicker, c: CalendarFormat, use: ControlState, p: Palette,
+    send: TimeMsg -> Msg
+) {
+    let parts = format_parts(c.time)
+    let font = p.centered(.Body)
+    let h = TIME_FIELD_HEIGHT
+    // Every number has the same room, so nothing moves as it changes.
+    let widths: Vec<f32> = []
+    let w: f32 = FIELD_PAD * 2.0
+    for part in parts {
+        let one = match part {
+            .Literal(text) => v.measure_text(text, font)
+            .Field { letter, .. } => PART_PAD * 2.0 + if part_of(letter) is .DayPeriod {
+                std.num.max(v.measure_text(c.am, font), v.measure_text(c.pm, font))
+            } else { v.measure_text("00", font) }
+        }
+        widths.push(std.f32.ceil(one))
+        w += std.f32.ceil(one)
+    }
+    let at = v.scope_id().child(key)
+    let ids = [hit_id(at.child("part $i")) for i in 0..parts.len() if parts[i] is .Field { .. }]
+    let now = v.focused_id()
+    // One ring, around the field, for whichever part has the keyboard.
+    let ring = if ids.contains(now) { now } else { ids[0] }
+    v.row(
+        key, ui.Box {
+            w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: FIELD_PAD, top: 0.0, right: FIELD_PAD, bottom: 0.0 }
+            style: v.style(ui.Style { radius: p.metrics.radii.field, focus_for: ring })
+        }
+    ) { mut v =>
+        field_background(mut v, interaction(mut v, ring, use, p), w, h, p)
+        let ink = p.control_label(use.is_enabled)
+        let fields: u64 = 0
+        for i in 0..parts.len() {
+            // Counted out here, because an input looks at the body of its own part only.
+            let n = fields
+            if parts[i] is .Field { .. } { fields += 1 }
+            v.stack("part $i", ui.Box { w: .Fixed(widths[i]), h: .Fill }) { mut v =>
+                match parts[i] {
+                    .Literal(text) => paint_line(mut v, text, 0.0, widths[i] + 1.0, font, ink)
+                    .Field { letter, n: long } => {
+                        let part = part_of(letter)
+                        let look = TimeSegment {
+                            part, w: widths[i], is_24h: c.is_24h(), use, focused: now == ids[n]
+                            before: if n > 0 { ids[n - 1] } else { ui.Id.none() }
+                            after: if n + 1 < ids.len() { ids[n + 1] } else { ui.Id.none() }
+                        }
+                        let words = c.time_part(s.time, letter, long)
+                        time_segment(mut v, "$label, ${part.name()}", words, look, p, send)
+                    }
+                }
+            }
+        }
+    }
+}
+/// Beside the text of a part, and inside the field.
+priv const FIELD_PAD: f32 = SPACE_XS
+priv const PART_PAD: f32 = SPACE_XXS
+
+/// `before` and `after` are its neighbors, if it has them.
+@derive(Copy) priv struct TimeSegment {
+    part: TimePart, w: f32, is_24h: bool, use: ControlState, focused: bool, before: ui.Id, after: ui.Id
+}
+
+priv fn time_segment<Msg>(
+    mut v: ui.View<Msg>, name: str, words: str, o: TimeSegment, p: Palette, send: TimeMsg -> Msg
+) {
+    let part = o.part
+    let marked = o.focused && p.is_key
+    if marked { fill_rounded(mut v, ui.Rect.new(0.0, 3.0, o.w, 18.0), p.metrics.radii.small, p.accent) }
+    hit_area(mut v, name, o.use, send(.Focus(hit_id(v.scope_id()))))
+    v.describe_role(.Slider)
+    v.describe(if o.use.is_enabled { 0 } else { ui.DISABLED }, words)
+    if o.use.is_enabled {
+        v.on_key(.Up, ui.Mods {}, send(.Step { part, by: 1 }))
+        v.on_key(.Down, ui.Mods {}, send(.Step { part, by: -1 }))
+        if !o.before.is_none() { v.on_key(.Left, ui.Mods {}, send(.Focus(o.before))) }
+        if !o.after.is_none() { v.on_key(.Right, ui.Mods {}, send(.Focus(o.after))) }
+        v.on_input() { move e =>
+            match e.kind {
+                .Text { text } => match o.typed(text) { .Some(m) => .Send(send(m)), .None => .Take }
+                .Blur => .Send(send(.EndTyping(part)))
+                _ => .Pass
+            }
+        }
+    }
+    let ink = if marked { p.on_accent } else { p.control_label(o.use.is_enabled) }
+    // A number ends beside what follows it, also when it has one digit.
+    let font = p.font(.Body)
+    let left = std.num.max(o.w - PART_PAD - v.measure_text(words, font), 0.0)
+    let line = p.line_height(.Body)
+    let room = ui.Rect.new(left, (TIME_FIELD_HEIGHT - line) / 2.0, o.w - left + 1.0, line)
+    place_decorative_text(mut v, "words", words, room, font, ink)
+}
+
+/// A digit, or the first letter of AM and PM.
+priv fn TimeSegment.typed(o: TimeSegment, text: str) -> Option<TimeMsg> {
+    if text.is_empty() { return .None }
+    let c = std.text.decode_char(text, 0).c
+    if o.part is .DayPeriod {
+        return match c {
+            'a' | 'A' => .Some(.Period { after: false }), 'p' | 'P' => .Some(.Period { after: true }), _ => .None
+        }
+    }
+    if c == ':' && !o.after.is_none() { return .Some(.Focus(o.after)) }
+    if c < '0' || c > '9' { return .None }
+    .Some(.Digit { part: o.part, digit: (c - '0').to_i64(), is_24h: o.is_24h, next: o.after })
+}

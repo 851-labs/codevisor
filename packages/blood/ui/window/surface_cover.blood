@@ -1,0 +1,92 @@
+/// Whether something that the window draws lies over a native surface (`View.surface`). A native view lies over the
+/// Metal layer, so it would hide that: the shell hides it instead while it is covered, and what the app drew in its
+/// place under it shows, such as a picture of it.
+namespace ui.engine
+
+/// Whether a row that paints after the surface of node `i`, or one of the overlay layer outside it, reaches into
+/// `area`, the part of the surface on screen. Rows that only lay out others paint nothing and don't count.
+@budget(max_heap_allocs: 0)
+fn surface_is_covered(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64, area: ui.Rect) -> bool {
+    if !(area.w > 0.0 && area.h > 0.0) { return false }
+    let n = std.num.min(shown.presented.len(), std.num.min(shown.style.len(), shown.alpha.len()))
+    let live = std.num.min(shown.live_row_len(), decl.len())
+    let own_end = end_of(decl, i)
+    let in_overlay = is_in_overlay(decl, shown, i)
+    // The overlay layer that rows before `i` are in, up to where it ends.
+    let overlay_end: u64 = 0
+    for j in 0..n {
+        if j >= i && j < own_end { continue }
+        if j < live && shown.style[j].overlay { overlay_end = std.num.max(overlay_end, end_of(decl, j)) }
+        if j < i {
+            let is_ancestor = end_of(decl, j) > i
+            if is_ancestor || in_overlay || j >= overlay_end { continue }
+        }
+        if !row_paints(decl, shown, j, live) { continue }
+        if reaches(shown, j, area) { return true }
+    }
+    // Pictures and drawings belong to rows that paint nothing of their own.
+    for at in decl.images {
+        let j = at.node.to_u64()
+        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+    }
+    for at in decl.tris {
+        let j = at.node.to_u64()
+        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+    }
+    for rec in decl.canvases {
+        let j = rec.node.to_u64()
+        if is_above(decl, i, own_end, j, in_overlay, shown, live) && reaches(shown, j, area) { return true }
+    }
+    false
+}
+
+/// Whether node `i` or one of its ancestors lies in the overlay layer.
+@budget(max_heap_allocs: 0)
+priv fn is_in_overlay(decl: ui.engine.Decl, shown: ui.engine.Shown, i: u64) -> bool {
+    let at = i
+    loop {
+        if at < shown.style.len() && shown.style[at].overlay { return true }
+        if at >= decl.parent.len() { return false }
+        let up = decl.parent[at]
+        if up == ui.NO_NODE || up.to_u64() >= at { return false }
+        at = up.to_u64()
+    }
+}
+
+/// Whether row `j` paints over the surface of node `i`, whose own rows end at `own_end`.
+@budget(max_heap_allocs: 0)
+priv fn is_above(
+    decl: ui.engine.Decl, i: u64, own_end: u64, j: u64, in_overlay: bool, shown: ui.engine.Shown, live: u64
+) -> bool {
+    if j >= shown.presented.len() || (j >= i && j < own_end) { return false }
+    if j > i { return true }
+    if in_overlay || end_of(decl, j) > i { return false }
+    is_in_overlay(decl, shown, j)
+}
+
+/// Whether row `j` puts something on screen: a fill, an edge, a shadow, glass, a blur, words or a symbol. A row that
+/// fades out after it went (`j >= live`) paints what it had.
+@budget(max_heap_allocs: 0)
+priv fn row_paints(decl: ui.engine.Decl, shown: ui.engine.Shown, j: u64, live: u64) -> bool {
+    let st = shown.style[j]
+    if st.bg is .Some(c) && c.alpha() > 0.0 { return true }
+    if st.border_w > 0.0 && !(st.border is .Some(c) && !(c.alpha() > 0.0)) { return true }
+    if st.shadow_alpha > 0.0 || st.frost > 0.0 || st.lift > 0.0 || st.gradient is .Some(_) { return true }
+    if !(st.glass is .Flat) { return true }
+    if j < live { return j < decl.kind.len() && decl.kind[j] is .Text | .Button | .Icon }
+    let from = shown.exiting_from.to_u64()
+    j >= from && j - from < shown.ghost_payload.len() && shown.ghost_payload[j - from] != ui.NO_NODE
+}
+
+/// Whether what row `j` shows of itself reaches into `area`.
+@budget(max_heap_allocs: 0)
+priv fn reaches(shown: ui.engine.Shown, j: u64, area: ui.Rect) -> bool {
+    if !(shown.alpha[j] > 0.0) { return false }
+    let r = ui.engine.clip_to(shown.clip[j], shown.presented[j])
+    r.w > 0.0 && r.h > 0.0 && r.x < area.x + area.w && area.x < r.x + r.w && r.y < area.y + area.h
+        && area.y < r.y + r.h
+}
+
+/// Where the rows of node `j` end. A row that the declaration doesn't have, such as one that fades out, has only itself.
+@budget(max_heap_allocs: 0)
+priv fn end_of(decl: ui.engine.Decl, j: u64) -> u64 { if j < decl.end.len() { decl.end[j].to_u64() } else { j + 1 } }

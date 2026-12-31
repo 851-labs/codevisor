@@ -1,0 +1,190 @@
+/// Messages in the corner of the window that go away by themselves. A new one comes in at the bottom and pushes the
+/// others up. The newest few show, and the older ones come back when there is room. The pointer over them, or the
+/// keyboard in them, stops the clock, and a swipe to the right takes one away. VoiceOver says each as it comes.
+///
+/// This is what they do. `toast_cards.blood` draws and moves them.
+///
+/// ```blood
+/// // at the end of the window's root
+/// kit.toast_layer(mut v, "toasts", s.toasts, p) { m => .Toast(m) }
+/// // to show one, from `on`
+/// s.toasts.show(kit.Toast { text: "Moved to the Trash", action: "Undo", id: "trash" }, mut cmds) { m => .Toast(m) }
+/// // and in `on`: the id of the toast whose button was pressed
+/// .Toast(m) => if s.toasts.on(m, mut cmds, { m => .Toast(m) }) is .Some(id) { … }
+/// ```
+namespace kit
+
+/// What the news is about, which decides its symbol, its color and how long it stays.
+@derive(Copy, Eq) pub enum ToastKind { Info, Success, Warning, Error }
+
+pub struct Toast {
+    pub text: str
+    /// Smaller, under the text.
+    pub detail: str = ""
+    pub kind: ToastKind = .Info
+    /// The title of its button.
+    pub action: str = ""
+    /// Names it for `ToastState.on`, and a new one takes the place of one with the same id.
+    pub id: str = ""
+    /// It waits for the person to close it.
+    pub is_persistent: bool = false
+}
+
+priv fn Toast.is_same(a: Toast, b: Toast) -> bool {
+    a.text == b.text && a.detail == b.detail && a.action == b.action && a.kind == b.kind
+}
+
+@derive(Copy, Eq)
+pub enum ToastMsg {
+    /// Its time is over, unless the clock was stopped since.
+    Expired { post: u64, turn: u64 }
+    Close(u64)
+    PressAction(u64)
+    /// The pointer or the keyboard came to them or left.
+    Pause(bool)
+    /// All up to this one were drawn once, so they can move in.
+    Appeared(u64)
+    /// It has moved out.
+    Removed(u64)
+    /// A swipe has it `x` points right of its place, or has ended.
+    Swipe { post: u64, x: f32 }
+    EndSwipe
+}
+/// Whether a person pressed something or took a toast away.
+pub fn ToastMsg.is_by_person(m: ToastMsg) -> bool {
+    match m {
+        .Close(_) | .PressAction(_) => true
+        .Expired { .. } | .Pause(_) | .Appeared(_) | .Removed(_) | .Swipe { .. } | .EndSwipe => false
+    }
+}
+
+/// `timer_generation` counts its clocks. 0 is one whose clock stands still. One that `is_leaving` is only there to move
+/// out.
+struct ToastEntry { id: u64, toast: Toast, timer_generation: u64 = 0, is_leaving: bool = false }
+
+pub struct ToastState {
+    /// The oldest first.
+    priv entries: Vec<ToastEntry> = []
+    priv last_id: u64 = 0
+    priv last_generation: u64 = 0
+    /// The newest that was drawn. A later one still has to move in.
+    priv last_appeared: u64 = 0
+    priv is_paused: bool = false
+    /// The one that is swiped, and how far right of its place that is.
+    priv swiped: Option<(u64, f32)> = .None
+}
+/// One for each window, drawn by `toast_layer`.
+pub fn ToastState.new() -> ToastState { ToastState {} }
+
+/// How many show at once.
+const MAX_VISIBLE_TOASTS: u64 = 3
+/// How many there are at most, with those that wait.
+priv const MAX_TOASTS: u64 = 20
+priv const TOAST_DURATION_MS: i64 = 5000
+/// For one with a button or bad news.
+priv const LONG_TOAST_DURATION_MS: i64 = 9000
+
+/// For messages about something that is done. What needs an answer is a `dialog`.
+pub fn ToastState.show<Msg>(mut s: ToastState, move t: Toast, mut c: ui.Cmds<Msg>, send: ToastMsg -> Msg) {
+    if t.detail.is_empty() { c.announce(t.text) } else { c.announce("${t.text}. ${t.detail}") }
+    // News that repeats, such as an error at every try, shows once.
+    let at = s.entries.find_index { o =>
+        !o.is_leaving && o.toast.id == t.id && (!t.id.is_empty() || o.toast.is_same(t))
+    }
+    if at is .Some(i) {
+        // It stays where it is, with its whole time again.
+        s.entries[i].toast = move t
+        s.entries[i].timer_generation = 0
+    } else {
+        s.last_id += 1
+        s.entries.push(ToastEntry { id: s.last_id, toast: move t })
+    }
+    if s.count() > MAX_TOASTS {
+        // The oldest goes, but one that waits for the person only if all of them do.
+        let lost = s.entries.find_index { o => !o.is_leaving && !o.toast.is_persistent } ?? 0
+        let post = s.entries[lost].id
+        s.entries.retain { o => o.id != post }
+    }
+    s.restart_timers(mut c, send)
+}
+
+/// Takes the one with this id away.
+pub fn ToastState.dismiss<Msg>(mut s: ToastState, id: str, mut c: ui.Cmds<Msg>, send: ToastMsg -> Msg) {
+    for o in mut s.entries { if o.toast.id == id { o.is_leaving = true } }
+    s.restart_timers(mut c, send)
+}
+
+/// Gives the `id` of a toast whose button was pressed. The toast is on its way out by then.
+pub fn ToastState.on<Msg>(mut s: ToastState, m: ToastMsg, mut c: ui.Cmds<Msg>, send: ToastMsg -> Msg) -> Option<str> {
+    let pressed: Option<str> = .None
+    match m {
+        .Expired { post, turn } => {
+            if s.is_paused { return .None }
+            for o in mut s.entries { if o.id == post && o.timer_generation == turn { o.is_leaving = true } }
+        }
+        .Close(post) => s.start_leaving(post)
+        .PressAction(post) => {
+            // It can't be pressed twice while it leaves.
+            for o in s.entries { if o.id == post && !o.is_leaving { pressed = .Some(o.toast.id.clone()) } }
+            s.start_leaving(post)
+        }
+        .Pause(on) => {
+            s.is_paused = on
+            // All of them get their whole time again.
+            for o in mut s.entries { o.timer_generation = 0 }
+        }
+        .Appeared(post) => { s.last_appeared = std.num.max(s.last_appeared, post); return .None }
+        .Removed(post) => { s.entries.retain { o => o.id != post || !o.is_leaving }; return .None }
+        .Swipe { post, x } => { s.swiped = .Some((post, x)); return .None }
+        .EndSwipe => { s.swiped = .None; return .None }
+    }
+    s.restart_timers(mut c, send)
+    pressed
+}
+priv fn ToastState.start_leaving(mut s: ToastState, post: u64) {
+    for o in mut s.entries { if o.id == post { o.is_leaving = true } }
+}
+
+/// How far right of its place a swipe has this one.
+@budget(max_heap_allocs: 0)
+fn ToastState.swipe_offset(s: ToastState, post: u64) -> Option<f32> {
+    match s.swiped { .Some((held, x)) if held == post => .Some(x), _ => .None }
+}
+
+/// How many there are, with those that wait and without those that leave.
+fn ToastState.count(s: ToastState) -> u64 { s.entries.count({ o => !o.is_leaving }) }
+/// The ones that show are among the newest. Says for each whether it does.
+fn ToastState.visible(s: ToastState) -> Vec<bool> {
+    let newer = s.count()
+    let out: Vec<bool> = []
+    for o in s.entries {
+        if !o.is_leaving { newer -= 1 }
+        out.push(!o.is_leaving && newer < MAX_VISIBLE_TOASTS)
+    }
+    out
+}
+/// Whether the toast with this id shows now.
+pub fn ToastState.is_visible(s: ToastState, id: str) -> bool {
+    let shows = s.visible()
+    for i in 0..s.entries.len() { if shows[i] && s.entries[i].toast.id == id { return true } }
+    false
+}
+
+/// Starts the clocks of those that came on screen, and stops those of the ones that were pushed off it.
+priv fn ToastState.restart_timers<Msg>(mut s: ToastState, mut c: ui.Cmds<Msg>, send: ToastMsg -> Msg) {
+    let shows = s.visible()
+    // One that left or was pushed off the screen is in no hand.
+    for i in 0..s.entries.len() { if !shows[i] && s.swipe_offset(s.entries[i].id) is .Some(_) { s.swiped = .None } }
+    // The last one can close under the pointer, and nobody says that it left then.
+    if s.count() == 0 { s.is_paused = false }
+    if s.is_paused { return }
+    for i in 0..s.entries.len() {
+        if !shows[i] { s.entries[i].timer_generation = 0 }
+        if !shows[i] || s.entries[i].timer_generation != 0 || s.entries[i].toast.is_persistent { continue }
+        s.last_generation += 1
+        s.entries[i].timer_generation = s.last_generation
+        let long = !s.entries[i].toast.action.is_empty() || s.entries[i].toast.kind is .Warning | .Error
+        let ms = if long { LONG_TOAST_DURATION_MS } else { TOAST_DURATION_MS }
+        c.after(std.time.millis(ms), send(.Expired { post: s.entries[i].id, turn: s.last_generation }))
+    }
+}

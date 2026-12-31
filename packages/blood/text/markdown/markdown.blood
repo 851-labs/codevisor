@@ -1,0 +1,71 @@
+/// Markdown replies as display text, with blocks and inline styles as ranges.
+namespace text
+
+/// One Markdown reply. Every range addresses UTF-16 units of `text`.
+@derive(Eq) pub struct MarkdownDocument {
+    /// Plain display text, with one newline between adjacent blocks.
+    pub text: str
+    pub blocks: Vec<MarkdownBlock>
+    /// Inline spans in opening order. Nested styles can overlap.
+    pub inlines: Vec<MarkdownInline>
+}
+@derive(Eq) pub struct MarkdownBlock {
+    pub kind: BlockKind
+    /// Leaves out the separator between blocks and the last newline of code.
+    pub range: Range
+    pub quote_depth: u64 = 0
+    pub list_depth: u64 = 0
+    /// On the first block of a list item. Markers and checkboxes are not in the text.
+    pub list_marker: ListMarker = .None
+    pub task_checked: Option<bool> = .None
+}
+/// What stands in front of a list item. A number keeps its "." or ")".
+@derive(Eq, Show) pub enum ListMarker { None, Bullet, Number(str) }
+
+/// What to draw in front of the block, or "": a checkbox takes the place of the marker.
+pub fn MarkdownBlock.marker(b: MarkdownBlock) -> str {
+    if b.list_marker is .None { return "" }
+    if b.task_checked is .Some(done) { return if done { "☑" } else { "☐" } }
+    match b.list_marker {
+        .None => ""
+        .Bullet => "•"
+        .Number(label) => label.clone()
+    }
+}
+@derive(Eq, Show) pub enum BlockKind {
+    Paragraph
+    Heading { level: u64 }
+    /// The first word of the fence's info string, and all of it. Indented blocks have neither.
+    Code { language: str, info: str }
+    /// Cells are separated by a tab in the display text.
+    TableRow { header: bool, cells: Vec<MarkdownCell> }
+    ThematicBreak
+}
+@derive(Copy, Eq, Show) pub enum CellAlignment { Unspecified, Left, Center, Right }
+@derive(Copy, Eq, Show) pub struct MarkdownCell { pub range: Range, pub alignment: CellAlignment }
+
+@derive(Eq) pub struct MarkdownInline { pub kind: InlineKind, pub range: Range }
+@derive(Eq, Show) pub enum InlineKind {
+    Emphasis
+    Strong
+    Code
+    Strikethrough
+    /// Untrusted. The parser never opens or loads a destination.
+    Link { destination: str }
+    /// Its range is the description, which can be empty. Untrusted like a link.
+    Image { source: str }
+}
+
+priv const MAX_MARKDOWN_BYTES: u64 = 16 * 1024 * 1024
+
+/// Parses a snapshot of one reply, including an unfinished last block. While a reply streams, call
+/// it again with all the text so far.
+pub fn MarkdownDocument.parse(source: str) -> MarkdownDocument {
+    if source.is_empty() { return MarkdownDocument { text: "", blocks: [], inlines: [] } }
+    if source.len() > MAX_MARKDOWN_BYTES { return plain(source) }
+    build_document(source)
+}
+priv fn plain(source: str) -> MarkdownDocument {
+    let paragraph = MarkdownBlock { kind: .Paragraph, range: Range { start: 0, length: utf16_length(source) } }
+    MarkdownDocument { text: source.clone(), blocks: [paragraph], inlines: [] }
+}

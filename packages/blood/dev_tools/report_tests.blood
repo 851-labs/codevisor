@@ -1,0 +1,22 @@
+/// What the report says of the parts of a script.
+namespace dev_tools.report
+
+test "a part has the frames after its mark, up to the next one" {
+    let l = dev_tools.hud.FrameLog.new(0, 120)
+    for seq in 1..5 {
+        l.add_turn(ui.Turn { seq, draw_ns: seq * 1_000_000 })
+        l.add_receipt(ui.FrameReceipt { seq, submit_ns: seq * 9_000_000, shown_ns: 0, wait_ns: 0, gpu_ns: 0, draws: 1 })
+    }
+    let said = parts([
+        Part { name: "open", from: 1, began: 5_000_000, rested: 45_500_000 }
+        Part { name: "a \"b\"", from: 3, began: 50_000_000, rested: 50_000_000 }
+    ], l)
+    let all = std.json.Value.parse("[$said]")?
+    let one = all.at(0)?
+    assert one.get("name")?.as_str() == .Some("open") && one.get("ms")?.as_f64() == .Some(40.5)
+    assert one.get("frames")?.as_u64() == .Some(2) && one.get("cpu_sum")?.as_f64() == .Some(5.0)
+    assert one.get("cpu_ms")?.get("max")?.as_f64() == .Some(3.0)
+    let two = all.at(1)?
+    assert two.get("name")?.as_str() == .Some("a \"b\"") && two.get("frames")?.as_u64() == .Some(1)
+    assert parts([], l) == ""
+}

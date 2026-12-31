@@ -1,0 +1,132 @@
+/// Navigation and change application for a single-line TextField. Caret
+/// steps, word runs and the shortcut table live in the shared `packages/blood/ui/text/edit_core.blood`.
+namespace ui
+
+/// `TextField`'s caret step over its whole value, through the shared `ui.edit_step` core.
+@budget(max_heap_allocs: 0)
+priv fn field_step(s: str, from: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+    ui.edit_step(s, 0, s.len, from, right, unit)
+}
+
+priv fn field_move(mut f: TextField, right: bool, extend: bool, unit: ui.CaretUnit) -> FieldAction {
+    let s = f.selection
+    let to = if !extend && unit is .Grapheme && !s.is_empty() {
+        if right { s.end() } else { s.start() }
+    } else { field_step(f.value, s.caret, right, unit) }
+    field_place(mut f, if extend { s.anchor } else { to }, to)
+    .Handled
+}
+
+priv fn field_delete(mut f: TextField, right: bool, unit: ui.CaretUnit, ns: u64) -> FieldAction {
+    let range = f.selection
+    if !range.is_empty() { return f.cut() }
+    let to = field_step(f.value, range.caret, right, unit)
+    let kind = if !(unit is .Grapheme) { FieldEdit.Separate } else if right { FieldEdit.Delete } else { FieldEdit.Backspace }
+    let span = ui.doc.Selection { anchor: range.caret, caret: to }
+    field_edit(mut f, span.start(), span.end(), "", kind, ns)
+}
+
+priv fn field_command(mut f: TextField, does: ui.TextCommand, ns: u64) -> FieldAction {
+    match does {
+        .SelectLine | .SelectParagraph => { f.select_all(); return .Handled }
+        .DeleteToParagraphStart => return field_delete(mut f, false, .Line, ns)
+        _ => ()
+    }
+    let (lo, hi) = ui.edit_words(f.value, 0u64, f.value.len, f.selection.start(), f.selection.end())
+    let done: FieldAction = .Handled
+    let end = hi
+    if !(does is .SelectWord) && !f.read_only {
+        let cased = ui.edit_cased(f.value[lo..hi].clone(), does)
+        end = lo + cased.len
+        done = field_edit(mut f, lo, hi, cased, .Separate, ns)
+    }
+    field_place(mut f, lo, end)
+    done
+}
+
+/// HostEvent's primary bit is Command on macOS and Control on Linux/Windows.
+/// Let the containing form decide what Return, Tab, Escape and vertical arrows do.
+pub fn TextField.key(mut f: TextField, ev: ui.engine.HostEvent) -> FieldAction {
+    let mods = ui.engine.mac_mods(ev.mods)
+    if ev.kind == ui.engine.EV_TEXT {
+        if mods.cmd || mods.ctrl || ev.b < 32 || ev.b == 127 || ev.b > 0x10ffff
+            || (ev.b >= 0xd800 && ev.b <= 0xdfff) { return .Pass }
+        return f.commit(std.text.from_scalar(ev.b.to_u32()), ev.t_ns)
+    }
+    if ev.kind != ui.engine.EV_KEY { return .Pass }
+    let key = ui.engine.mac_key(ev.a)
+    match ui.edit_key(key, mods) {
+        ui.EditKey.Pass => if key is ui.KeyIn.Space && !mods.cmd && !mods.ctrl { f.commit(" ", ev.t_ns) } else { .Pass }
+        ui.EditKey.SelectAll => { f.select_all(); .Handled }
+        ui.EditKey.Copy => if f.selection.is_empty() { .Pass } else { .Copy }
+        ui.EditKey.Cut => if f.read_only || f.selection.is_empty() { .Handled } else { .Cut }
+        ui.EditKey.Paste => if f.read_only { .Handled } else { .Paste }
+        ui.EditKey.Undo => field_history(mut f, false)
+        ui.EditKey.Redo => field_history(mut f, true)
+        ui.EditKey.Move { unit, right, extend } => field_move(mut f, right, extend, unit)
+        ui.EditKey.Delete { unit, right } => field_delete(mut f, right, unit, ev.t_ns)
+        .Command { does } => field_command(mut f, does, ev.t_ns)
+    }
+}
+
+/// Positions are UTF-8 bytes in the last committed value. The platform owns
+/// transient composition. A committed replacement is one undoable edit.
+@derive(Copy)
+pub enum FieldOperation { Select, Type, Commit, Paste, Backspace, ForwardDelete, Cut, Undo, Redo
+    /// Text that was dragged to byte `to`. With `moves` it is the selection, which leaves its old place.
+    Drop { to: u64, moves: bool }
+}
+
+pub struct FieldChange {
+    operation: FieldOperation
+    selection: ui.doc.Selection
+    text: str = ""
+    time_ns: u64 = 0
+    /// Set for offsets derived from a specific text snapshot. An unstamped
+    /// continuation after a write must use the editor's live selection.
+    basis: Option<u64> = .None
+}
+
+/// One step for Undo, even when the text leaves another place. What was dropped stays selected.
+priv fn field_drop(mut f: TextField, text: str, to: u64, moves: bool) -> FieldAction {
+    let clean = field_single_line(text)
+    let at = field_boundary(f.value, to, false)
+    let s = f.selection
+    if f.read_only || clean.len == 0u64 || (moves && at >= s.start() && at <= s.end()) { return .Handled }
+    if moves {
+        let rest = field_splice(f.value, s.start(), s.end(), "")
+        if at >= s.end() { at -= s.end() - s.start() }
+        let all = f.value.len
+        let _ = field_edit(mut f, 0u64, all, field_splice(rest, at, at, clean), .Separate, 0u64)
+    } else {
+        let _ = field_edit(mut f, at, at, clean, .Separate, 0u64)
+    }
+    f.select(at, at + clean.len)
+    .Changed
+}
+
+@budget(max_heap_allocs: 0)
+pub fn TextField.accepts(f: TextField, displayed_rev: u64, change: FieldChange) -> bool {
+    if change.basis is .Some(rev) { return rev == f.rev }
+    displayed_rev == f.rev || (change.selection.anchor == f.selection.anchor && change.selection.caret == f.selection.caret)
+}
+
+pub fn TextField.apply_change(mut f: TextField, change: FieldChange) -> FieldAction {
+    if change.basis is .Some(rev) && rev != f.rev { return .Pass }
+    let s = change.selection
+    if s.anchor != f.selection.anchor || s.caret != f.selection.caret {
+        f.select(s.anchor, s.caret)
+    }
+    match change.operation {
+        FieldOperation.Select => .Handled
+        FieldOperation.Type => f.commit(change.text, change.time_ns)
+        FieldOperation.Commit => f.commit_ime(change.text, change.time_ns)
+        FieldOperation.Paste => f.paste(change.text)
+        FieldOperation.Backspace => field_delete(mut f, false, .Grapheme, change.time_ns)
+        FieldOperation.ForwardDelete => field_delete(mut f, true, .Grapheme, change.time_ns)
+        FieldOperation.Cut => f.cut()
+        FieldOperation.Drop { to, moves } => field_drop(mut f, change.text, to, moves)
+        FieldOperation.Undo => field_history(mut f, false)
+        FieldOperation.Redo => field_history(mut f, true)
+    }
+}

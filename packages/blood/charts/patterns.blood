@@ -1,0 +1,106 @@
+/// How series differ without their colors, for Differentiate Without Color: lines by their dashes, bars by what is
+/// cut out of them. A series keeps its own in the legend and beside its value.
+namespace charts
+
+/// Dashes and the gaps after them, one row for each series. A dash of 0 is a dot. All ends are round, so a dash
+/// comes out longer by the line's width and a gap shorter. The first is a whole line; the last is for all series
+/// past those with a color.
+priv const DASHES: [[f32; 4]; 9] = [
+    [0.0, 0.0, 0.0, 0.0], [7.0, 5.0, 7.0, 5.0], [0.0, 5.0, 0.0, 5.0], [10.0, 5.0, 0.0, 5.0], [16.0, 6.0, 16.0, 6.0]
+    [3.0, 5.0, 3.0, 5.0], [16.0, 5.0, 3.0, 5.0], [0.0, 5.0, 4.0, 5.0], [0.0, 10.0, 0.0, 10.0]
+]
+/// How many patterns there are.
+const PATTERN_COUNT: u64 = 9
+priv fn pattern_of(series: u64) -> u64 { std.num.min(series, PATTERN_COUNT - 1) }
+
+/// The dashes of a line, each as the stretch of points it covers. They go around corners, and count on over all of
+/// the line, so that one with many short segments keeps its pattern.
+fn dashed(run: Vec<ui.canvas.Pt>, mark: u64) -> Vec<Vec<ui.canvas.Pt>> {
+    if mark == 0 || run.len() < 2 { return [run.clone()] }
+    let rhythm = DASHES[pattern_of(mark)]
+    let out: Vec<Vec<ui.canvas.Pt>> = [[run[0]]]
+    let part: u64 = 0
+    let left = rhythm[0]
+    for i in 1..run.len() {
+        let (a, b) = (run[i - 1], run[i])
+        let long = a.dist(b)
+        let at: f32 = 0.0
+        while long - at > left {
+            at += left
+            let p = ui.canvas.Pt { x: a.x + (b.x - a.x) * at / long, y: a.y + (b.y - a.y) * at / long }
+            if part % 2 == 0 { out[out.len() - 1].push(p) } else { out.push([p]) }
+            part = (part + 1) % 4
+            left = rhythm[part]
+        }
+        left -= long - at
+        if part % 2 == 0 { out[out.len() - 1].push(b) }
+    }
+    out
+}
+
+/// The edge that stays around what is cut out of a bar.
+priv const PATTERN_BORDER_WIDTH: f32 = 1.5
+/// Narrower bars have no room for a pattern.
+priv const MIN_PATTERN_BAR_WIDTH: f32 = 5.0
+
+/// What to cut out of a bar at `r`, for the look of `mark`. Rows count from the top or the bottom of the bar,
+/// whichever is its base, so that bars side by side line up.
+fn pattern_cutouts(r: ui.Rect, mark: u64, from_top: bool) -> Vec<ui.Rect> {
+    let inner = r.inset(PATTERN_BORDER_WIDTH)
+    if mark == 0 || r.w < MIN_PATTERN_BAR_WIDTH || inner.h <= 0.0 { return [] }
+    let third = std.f32.round(inner.w * 2.0 / 3.0) / 2.0
+    let middle = inner.offset((inner.w - third) / 2.0, 0.0).with_w(third)
+    match pattern_of(mark) {
+        // Hollow, and hollow with rungs.
+        1 => [inner]
+        2 => rows(inner, 2.0, 4.0, from_top)
+        3 => [middle]
+        4 => rows(inner, 6.0, 12.0, from_top)
+        5 => rows(middle, 2.0, 5.0, from_top)
+        6 => rows(inner, 8.0, 10.0, from_top)
+        7 => rows(middle, 8.0, 12.0, from_top)
+        _ => rows(inner, 1.0, 8.0, from_top)
+    }
+}
+/// Bands of `r`, each `tall` and `step` apart.
+priv fn rows(r: ui.Rect, tall: f32, step: f32, from_top: bool) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let at: f32 = 0.0
+    while at < r.h {
+        let h = std.num.min(tall, r.h - at)
+        out.push(r.offset(0.0, if from_top { at } else { r.h - at - h }).with_h(h))
+        at += step
+    }
+    out
+}
+
+/// The swatch of a series in the legend and beside its value: its color, and its dashes or its pattern too where
+/// color isn't enough.
+@derive(Copy) struct LegendSwatch { bars: bool, has_pattern: bool }
+fn Chart.legend_swatch(c: Chart, p: kit.Palette) -> LegendSwatch {
+    LegendSwatch { bars: c.kind is .Bar | .Stacked, has_pattern: p.differentiate_without_color && c.series.len() > 1 }
+}
+/// Long enough for every pattern of dashes to show.
+@budget(max_heap_allocs: 0)
+fn LegendSwatch.size(s: LegendSwatch) -> ui.Size {
+    if !s.has_pattern { ui.Size { w: 8.0, h: 8.0 } } else if s.bars { ui.Size { w: 12.0, h: 12.0 } } else {
+        ui.Size { w: 32.0, h: 8.0 }
+    }
+}
+fn swatch<Msg>(mut v: ui.View<Msg>, series: u64, s: LegendSwatch, ground: ui.Color, p: kit.Palette) {
+    let ink = series_color(series, p)
+    let size = s.size()
+    let whole = ui.Rect.new(0.0, 0.0, size.w, size.h)
+    v.stack("swatch", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        if s.has_pattern && !s.bars {
+            let y = size.h / 2.0
+            let line: Vec<ui.canvas.Pt> = [ui.canvas.Pt { x: 1.0, y }, ui.canvas.Pt { x: size.w - 1.0, y }]
+            strokes(mut v, "line", dashed(line, series), size, ink)
+        } else {
+            kit.fill_rounded(mut v, whole, p.clamped_radius(2.0), ink)
+            if s.has_pattern {
+                for r in pattern_cutouts(whole, series, false) { kit.fill_rounded(mut v, r, 0.0, ground) }
+            }
+        }
+    }
+}

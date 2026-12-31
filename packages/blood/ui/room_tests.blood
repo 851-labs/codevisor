@@ -1,0 +1,229 @@
+/// Motion is for what a person or the app changes. What another room moves is at its place in the same frame:
+/// `View.spring` with a `room`, `Style.animate`, and `Style.stays_in_sight`.
+namespace ui.room_tests
+
+const MS: u64 = 1_000_000
+
+@derive(Eq, Show, Copy) enum Say { Choose(u64), Reach, Add }
+
+/// A thumb under one of four parts of a bar as wide as the window.
+@derive(Copy) struct Bar { chosen: u64 = 1, cards: u64 = 0 }
+
+fn draw_bar(s: Bar, mut v: ui.View<Say>) {
+    let w = v.width()
+    let x = v.spring("x", w / 4.0 * s.chosen.to_f32(), motion.SETTLE, w)
+    let moves = v.style(ui.Style { animate: true })
+    v.col("page", ui.Box { h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { h: .Fixed(20.0) }) { mut v =>
+            v.spacer("before", .Fixed(x), .Fixed(20.0))
+            v.spacer("thumb", .Fixed(w / 4.0), .Fixed(20.0))
+        }
+        v.row("cards", ui.Box { w: .Fill, h: .Fixed(20.0), justify: .End }) { mut v =>
+            for i in 0..s.cards {
+                v.stack("card $i", ui.Box { w: .Fixed(30.0), h: .Fixed(20.0), style: moves }) { mut _v => }
+            }
+        }
+    }
+}
+fn update_bar(mut s: Bar, move msg: Say, move cmds: ui.Cmds<Say>) -> ui.Cmds<Say> {
+    match msg { .Choose(i) => s.chosen = i, .Add => s.cards += 1, .Reach => {} }
+    move cmds
+}
+
+fn at(mut w: ui.Scene<Say>, mut s: Bar, ms: u64) {
+    let sh = ui.FakeShell {}
+    w.input_with(mut s, .Tick { now_ns: ms * MS }, draw_bar, update_bar)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_bar)
+}
+fn widen(mut w: ui.Scene<Say>, mut s: Bar, to: f32) {
+    let sh = ui.FakeShell {}
+    w.input_with(mut s, .Resize { width: to, height: 100.0 }, draw_bar, update_bar)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_bar)
+}
+fn thumb(w: ui.Scene<Say>) -> f32 { shown_x(w, ui.key("page").child("bar").child("thumb")) }
+fn shown_x(w: ui.Scene<Say>, id: ui.Id) -> f32 {
+    let .Some(i) = w.slab.shown.find(id) else { assert false; return 0.0 }
+    w.slab.shown.presented[i].x
+}
+
+test "a number at rest is at its new place in the frame that has another room, and asks for no other" {
+    let (w, s) = (ui.Scene.open<Say>(16, 400.0, 100.0), Bar {})
+    at(mut w, mut s, 1)
+    for to in [396.0f32, 200.0, 201.0, 800.0] {
+        widen(mut w, mut s, to)
+        assert thumb(w) == to / 4.0 && !w.wants_frame_now()
+    }
+    // What a person changes still moves.
+    ui.dispatch_with(mut w, mut s, .Choose(3), draw_bar, update_bar)
+    at(mut w, mut s, 1)
+    assert thumb(w) == 200.0 && w.wants_frame_now()
+    at(mut w, mut s, 80)
+    assert thumb(w) > 200.0 && thumb(w) < 600.0
+    at(mut w, mut s, 4000)
+    assert thumb(w) == 600.0
+}
+
+test "a number under way keeps its part of the way and its speed in another room" {
+    let (w, s) = (ui.Scene.open<Say>(16, 400.0, 100.0), Bar { chosen: 0 })
+    let (same, t) = (ui.Scene.open<Say>(16, 400.0, 100.0), Bar { chosen: 0 })
+    for scene in [0u64, 1] {
+        if scene == 0 {
+            at(mut w, mut s, 1)
+            ui.dispatch_with(mut w, mut s, .Choose(3), draw_bar, update_bar)
+            at(mut w, mut s, 1)
+            at(mut w, mut s, 61)
+        } else {
+            at(mut same, mut t, 1)
+            ui.dispatch_with(mut same, mut t, .Choose(3), draw_bar, update_bar)
+            at(mut same, mut t, 1)
+            at(mut same, mut t, 61)
+        }
+    }
+    let before = thumb(w)
+    assert before == thumb(same) && before > 0.0 && before < 300.0
+    // Each step of the divider, and time that goes by between them.
+    for (i, to) in [(0u64, 380.0f32), (1, 300.0), (2, 420.0), (3, 800.0)] {
+        widen(mut w, mut s, to)
+        assert (thumb(w) / to - thumb(same) / 400.0).abs() < 0.01
+        at(mut w, mut s, 70 + i * 8)
+        at(mut same, mut t, 70 + i * 8)
+        assert (thumb(w) / to - thumb(same) / 400.0).abs() < 0.03
+    }
+    at(mut w, mut s, 5000)
+    assert thumb(w) == 600.0 && !w.wants_frame_now()
+}
+
+test "with less motion nothing moves, whatever the room" {
+    let (w, s) = (ui.Scene.open<Say>(16, 400.0, 100.0), Bar {})
+    w.prefer(.Reduced)
+    at(mut w, mut s, 1)
+    ui.dispatch_with(mut w, mut s, .Choose(2), draw_bar, update_bar)
+    widen(mut w, mut s, 300.0)
+    assert thumb(w) == 150.0 && !w.wants_frame_now()
+}
+
+test "a draw that is taken back gives a spring its room back" {
+    let b = ui.engine.SpringBook {}
+    let id = ui.key("x")
+    b.begin()
+    assert b.at_held(id, 100.0, .None, motion.SETTLE, MS, 400.0) == 100.0
+    b.commit(MS)
+    b.begin()
+    assert b.at_held(id, 50.0, .None, motion.SETTLE, 2 * MS, 200.0) == 50.0
+    b.undo()
+    // In the room it had, another target is a change to animate.
+    b.begin()
+    assert b.at_held(id, 50.0, .None, motion.SETTLE, 3 * MS, 400.0) == 100.0
+}
+
+test "what glides in a row that got another width is at its place at once" {
+    let (w, s) = (ui.Scene.open<Say>(16, 400.0, 100.0), Bar { cards: 2 })
+    at(mut w, mut s, 1)
+    let card = ui.key("page").child("cards").child("card 0")
+    assert shown_x(w, card) == 340.0
+    // A message and a drag of the edge, both before the next frame.
+    ui.dispatch_with(mut w, mut s, .Reach, draw_bar, update_bar)
+    widen(mut w, mut s, 300.0)
+    assert shown_x(w, card) == 240.0
+    ui.dispatch_with(mut w, mut s, .Add, draw_bar, update_bar)
+    at(mut w, mut s, 1)
+    assert shown_x(w, card) == 240.0
+    at(mut w, mut s, 4000)
+    assert shown_x(w, card) == 210.0
+}
+
+@derive(Copy) struct Shelf { w: f32, mark: u64 = 3 }
+fn draw_shelf(s: Shelf, mut v: ui.View<Say>) {
+    let mark = v.style(ui.Style { stays_in_sight: true })
+    let tall: f32 = if s.w < 100.0 { 40.0 } else { 30.0 }
+    v.col("page", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("shelf", ui.Box { w: .Fixed(s.w), h: .Fixed(200.0) }) { mut v =>
+            for i in 0..10u64 {
+                let style = if i == s.mark { mark } else { ui.StyleId.none() }
+                v.stack("row $i", ui.Box { w: .Fill, h: .Fixed(tall), style }) { mut _v => }
+            }
+        }
+    }
+}
+fn keep(mut _s: Shelf, move _m: Say, move cmds: ui.Cmds<Say>) -> ui.Cmds<Say> { move cmds }
+
+test "what a person looks at stays in sight in the frame that makes its view smaller" {
+    for (mark, offset, to) in [(5u64, 0.0f32, 40.0f32), (0, 0.0, 0.0), (8, 0.0, 0.0)] {
+        let (w, s) = (ui.Scene.open<Say>(16, 400.0, 400.0), Shelf { w: 200.0, mark })
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_shelf)
+        assert w.scroll_of(ui.key("page").child("shelf")) == offset
+        s.w = 80.0
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_shelf)
+        // Row 5 ends at 240 now. Row 8 was out of sight, and someone had scrolled there.
+        assert w.scroll_of(ui.key("page").child("shelf")) == to
+        assert !w.wants_frame_now()
+    }
+}
+
+/// A page that keeps in its state how many letters fit in a line, as an editor does. It fills the window.
+@derive(Copy) struct Lines { fits: u64 = 0, heard: u64 = 0, part: f32 = 1.0, never: bool = false }
+@derive(Copy) enum Said { Fits(u64), Part(f32) }
+impl ui.App<Said> for Lines {
+    fn draw(s: Lines, mut v: ui.View<Said>) {
+        // A divider gives it a part of the window.
+        let w = v.width() * s.part
+        let fits = (w / 10.0).to_u64()
+        let x = v.spring("x", s.fits.to_f32() * 10.0, motion.SETTLE, w)
+        if fits != s.fits || s.never { v.scope("in", { (move n: u64) -> Said => .Fits(n) }) { mut v => v.tell_first(fits) } }
+        v.col("page", ui.Box { h: .Fill }) { mut v => v.spacer("line", .Fixed(x), .Fixed(10.0)) }
+    }
+    fn on(mut s: Lines, msg: Said, mut _cmds: ui.Cmds<Said>) {
+        match msg {
+            .Fits(n) => {
+                s.fits = n
+                s.heard += 1
+            }
+            .Part(x) => s.part = x
+        }
+    }
+}
+fn line_w(w: ui.Scene<Said>) -> f32 {
+    let .Some(i) = w.slab.shown.find(ui.key("page").child("line")) else { assert false; return 0.0 }
+    w.slab.shown.presented[i].w
+}
+
+test "what a draw tells first is answered before it shows, and moves nothing" {
+    let (w, sh) = (ui.Scene.open<Said>(16, 400.0, 100.0), ui.FakeShell {})
+    let s = Lines {}
+    let _ = w.show(mut s, mut sh, ui.OutlineText {})
+    assert line_w(w) == 400.0 && s.heard == 1
+    for (i, to) in [(2u64, 390.0f32), (3, 200.0), (4, 800.0)] {
+        w.input(mut s, .Resize { width: to, height: 100.0 })
+        assert w.show(mut s, mut sh, ui.OutlineText {}) is .Rebuild(_)
+        assert line_w(w) == to && s.heard == i && !w.wants_frame_now()
+    }
+    // The same for a room that a message changes.
+    for part in [0.5f32, 0.45, 1.0] {
+        ui.dispatch(mut w, mut s, .Part(part))
+        let _ = w.show(mut s, mut sh, ui.OutlineText {})
+        assert line_w(w) == 800.0 * part && !w.wants_frame_now()
+    }
+}
+test "a page that never stops telling still gets its frames" {
+    let (w, sh) = (ui.Scene.open<Said>(16, 400.0, 100.0), ui.FakeShell {})
+    let s = Lines { never: true }
+    for i in 1..4u64 {
+        w.input(mut s, .Tick { now_ns: i * 8 * MS })
+        let _ = w.show(mut s, mut sh, ui.OutlineText {})
+        assert line_w(w) == 400.0
+    }
+    // Once for each time that a frame may ask, and once more for what it still told as it showed.
+    assert s.heard <= 3 * (ui.MOST_FIRST.to_u64() + 1)
+}
+test "a step that has no app to tell sends it with the next frame" {
+    let (w, sh) = (ui.Scene.open<Said>(16, 400.0, 100.0), ui.FakeShell {})
+    let s = Lines {}
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    assert line_w(w) == 0.0
+    w.input(mut s, .Tick { now_ns: 8 * MS })
+    let _ = w.step(s, mut sh, ui.OutlineText {})
+    assert s.heard == 1
+}

@@ -1,0 +1,133 @@
+/// The folders around the first rows in sight, which stay at the top while what they hold scrolls by.
+namespace kit.tree
+
+/// So many stay, in at most this part of the tree.
+priv const MAX_STICKY_ROWS: f32 = 7.0
+priv const MAX_STICKY_SHARE: f32 = 0.4
+
+/// A row that is kept in view, and where its top is.
+@derive(Copy, Eq) struct StickyRow { row: u64, y: f32 }
+
+@budget(max_heap_allocs: 0)
+priv fn State.max_sticky_rows(s: State) -> u64 {
+    if !s.options.has_sticky_folders { return 0 }
+    std.num.min(MAX_STICKY_ROWS, std.f32.floor(s.rows.viewport_height() * MAX_STICKY_SHARE / s.row_height())).to_u64()
+}
+/// The rows that are kept, from the top. Each has its own place, and the last is pushed up where its folder ends.
+fn State.sticky_rows(s: State, now: u64) -> Vec<StickyRow> {
+    let out: Vec<StickyRow> = []
+    for depth in 0..s.max_sticky_rows() {
+        let .Some((k, is_last)) = s.sticky_row(depth, now) else { break }
+        out.push(k)
+        if is_last { break }
+    }
+    out
+}
+/// The one at `depth`, if those above it are kept too, and whether none comes after it.
+@budget(max_heap_allocs: 0)
+priv fn State.sticky_row(s: State, depth: u64, now: u64) -> Option<(StickyRow, bool)> {
+    let place = s.row_height() * depth.to_f32()
+    // The first row that isn't under those before.
+    let first = s.rows.row_at(place, now)?
+    let row = s.nodes.ancestor_at(first, depth)?
+    if s.rows.top(row, now) >= place { return .None }
+    let next = s.rows.next_visible_row(first, now)
+    let ends = next >= s.nodes.rows.len() || s.nodes.rows[next].depth <= depth
+    let room = s.rows.top(next, now) - (place + s.row_height())
+    let is_last = ends && room < 0.0
+    .Some((StickyRow { row, y: if is_last { place + room } else { place } }, is_last))
+}
+/// The folder at `depth` that `row` is in, or is, and that has rows.
+@budget(max_heap_allocs: 0)
+priv fn NodeStore.ancestor_at(s: NodeStore, row: u64, depth: u64) -> Option<u64> {
+    let at = row
+    while s.rows[at].depth > depth { at = s.parent_row(at)? }
+    let l = s.rows[at]
+    let holds = at + 1 < s.rows.len() && s.rows[at + 1].depth > depth
+    if l.depth == depth && holds { .Some(at) } else { .None }
+}
+
+/// Scrolls until the row shows below the folders that stay above it.
+fn State.reveal(mut s: State, row: u64, now: u64) {
+    if row >= s.nodes.rows.len() { return }
+    let above = std.num.min(s.nodes.rows[row].depth, s.max_sticky_rows())
+    s.rows.reveal(row, now, s.row_height() * above.to_f32())
+}
+/// Whether a row lies under the folders that stay above it, or further up.
+fn State.is_under(s: State, row: u64, now: u64) -> bool {
+    s.rows.top(row, now) < s.row_height() * std.num.min(s.nodes.rows[row].depth, s.max_sticky_rows()).to_f32()
+}
+/// The row at `y` of the tree as it looks, and where that is.
+@budget(max_heap_allocs: 0)
+fn State.row_at(s: State, y: f32, now: u64) -> Option<u64> {
+    for depth in 0..s.max_sticky_rows() {
+        let .Some((k, is_last)) = s.sticky_row(depth, now) else { break }
+        if y >= k.y && y < k.y + s.row_height() { return .Some(k.row) }
+        if is_last { break }
+    }
+    s.rows.row_at(y, now)
+}
+@budget(max_heap_allocs: 0)
+fn State.top_of(s: State, row: u64, now: u64) -> f32 {
+    for depth in 0..s.max_sticky_rows() {
+        let .Some((k, is_last)) = s.sticky_row(depth, now) else { break }
+        if k.row == row { return k.y }
+        if is_last { break }
+    }
+    s.rows.top(row, now)
+}
+
+/// How far the rows are scrolled.
+@budget(max_heap_allocs: 0)
+fn State.above(s: State, now: u64) -> f32 { s.rows.padding - s.rows.top(0, now) }
+
+fn State.draw_sticky_rows(s: State, mut v: ui.View<Msg>, all: Vec<StickyRow>, f: FrameContext, w: f32) {
+    if all.is_empty() { return }
+    let front = v.is_focused(s.rows.focus_id()) && f.p.is_key
+    let clip = v.style(ui.Style { clip_children: true })
+    for i in 0..all.len() {
+        let k = all[all.len() - 1 - i]
+        // One that is pushed up goes behind the one above it.
+        let place = s.row_height() * (all.len() - 1 - i).to_f32()
+        let node = s.nodes.rows[k.row].node
+        let hold = kit.open_place_at(mut v, "kept ${all.len() - 1 - i}", 0.0, f.top_inset + place)
+        let left = std.num.max(s.row_height() - (place - k.y), 0.0)
+        let part = v.open_col("part", ui.Box { w: .Fixed(w), h: .Fixed(left), justify: .End, style: clip })
+        let id = v.scope_id().child("row")
+        let r = kit.list.RowView {
+            row: k.row, w, h: s.row_height(), y: k.y, is_selected: s.rows.selection.contains(
+                k.row
+            ), is_list_focused: front, is_hovered: v.hover_within(id)
+            has_focus_ring: false, joins_above: false, joins_below: false
+        }
+        // Under bars they are over the blur, which has a line of its own.
+        let blurred = f.top_inset > 0.0
+        let look = v.style(ui.Style { bg: if blurred { .None } else { .Some(f.p.background) } })
+        let g = v.open_stack("row", ui.Box { w: .Fixed(w), h: .Fixed(s.row_height()), style: look })
+        if i == 0 && !blurred {
+            let _ = v.paint_rect(
+                ui.PaintRect { at: ui.Rect.new(0.0, s.row_height() - 1.0, w, 1.0), fill: f.p.separator }
+            )
+        }
+        s.draw_row(mut v, f, r)
+        v.end(move g)
+        v.describe_role(.Button)
+        v.on_click(.ScrollToFolder(s.nodes.ref(node)))
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button, .. } => if kit.opens_menu(button, e.mods) {
+                    .Menu(.Rows(.Menu { row: .Some(k.row), source: .Pointer }))
+                } else { .Pass }
+                .Wheel { .. } => match s.rows.wheel(e, f.space) ?? .Pass {
+                    .Send(a) => .Send(.Rows(move a)), .Menu(a) => .Menu(.Rows(move a)), .Take => .Take, .Pass => .Pass
+                }
+                _ => .Pass
+            }
+        }
+        // The keyboard goes through the rows themselves.
+        v.skip_tab()
+        v.keep_focus()
+        v.end(move part)
+        v.end(move hold)
+    }
+}

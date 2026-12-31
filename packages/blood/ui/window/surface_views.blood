@@ -1,0 +1,69 @@
+/// Native views in the places of `View.surface` on macOS, such as a web page. The shell keeps each in a box of its own
+/// over the Metal view, cut to the part of the surface on screen, and moves it in the transaction of the frame that has
+/// it there, so it never lags behind what Metal draws. While the window draws something over a surface
+/// (`SurfacePlacement.covered`) its view is hidden, and what the app drew in its place under the surface shows.
+namespace ui
+
+/// How many numbers `WindowHost.place_surfaces` has for each surface.
+pub const SURFACE_GEOMETRY_LEN: u64 = 13
+
+/// What the shell does with the views. It takes raw `NSView *`, so only the loop of a window and packages that wrap a
+/// part of macOS need it. All of it runs on the main thread. A slot is a `slot_id` of `View.surface`, from 1 on.
+pub extern service MacViewHost {
+    /// Puts `view` in the place of surface `slot`, or takes away the one there for 0. The shell holds the view until
+    /// then. 1 if it could.
+    fn attach(host: u64, slot: u64, view: u64) -> u64 = "blood_mac_surface_view"
+    /// The slot whose view has the keyboard, or 0 if none does.
+    fn keyboard_slot(host: u64) -> u64 = "blood_mac_surface_keyboard"
+    /// Gives the keyboard to the view of `slot`, or back to the window's own view for 0.
+    fn give_keyboard(host: u64, slot: u64) -> u64 = "blood_mac_surface_give_keyboard"
+}
+
+/// Puts `view`, an `NSView *`, where surface `slot` is in the last frame of `w`. False without a window on screen.
+pub fn Window.attach_view<Msg>(sh: ui.Window, w: ui.Scene<Msg>, slot: u32, view: u64) -> bool
+    needs { ui.WindowHost, ui.MacViewHost } {
+    let host = sh.host_handle()
+    if slot == 0 || view == 0 || host == 0 || ui.MacViewHost.attach(host, slot.to_u64(), view) != 1 { return false }
+    // The frame that brought the surface is over, and one in which no surface changes places none.
+    sh.place_surfaces(w)
+    true
+}
+/// Takes away the view of `slot`, and lets go of it.
+pub fn Window.detach_view(sh: ui.Window, slot: u32) needs { ui.MacViewHost } {
+    let host = sh.host_handle()
+    if host != 0 && slot > 0 { let _ = ui.MacViewHost.attach(host, slot.to_u64(), 0) }
+}
+/// The surface whose view has the keyboard, if one does.
+pub fn Window.view_with_keyboard(sh: ui.Window) -> Option<u32> needs { ui.MacViewHost } {
+    let host = sh.host_handle()
+    if host == 0 { return .None }
+    let slot = ui.MacViewHost.keyboard_slot(host)
+    if slot == 0 { .None } else { .Some(slot.to_u32()) }
+}
+/// Gives the keyboard to the view of `slot`.
+pub fn Window.focus_view(sh: ui.Window, slot: u32) needs { ui.MacViewHost } {
+    let host = sh.host_handle()
+    if host != 0 && slot > 0 { let _ = ui.MacViewHost.give_keyboard(host, slot.to_u64()) }
+}
+/// Gives the keyboard back to what the window draws itself, from a view that had it.
+pub fn Window.unfocus_views(sh: ui.Window) needs { ui.MacViewHost } {
+    let host = sh.host_handle()
+    if host != 0 { let _ = ui.MacViewHost.give_keyboard(host, 0) }
+}
+
+/// Tells the shell where the surfaces of the frame about to be presented are, and which of them show.
+fn Window.place_surfaces<Msg>(sh: ui.Window, w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let host = sh.host_handle()
+    if host == 0 || sh.mode is ui.SurfaceMode.Headless { return }
+    let all = w.surfaces()
+    let slots: Vec<u32> = Vec.with_capacity(all.len)
+    let geometry: Vec<f32> = Vec.with_capacity(all.len * SURFACE_GEOMETRY_LEN)
+    for p in all {
+        let part = ui.engine.clip_to(p.clip, p.rect)
+        let shows = p.visible && !p.covered && part.w > 0.0 && part.h > 0.0
+        slots.push(p.slot_id)
+        for n in [p.rect.x, p.rect.y, p.rect.w, p.rect.h, part.x, part.y, part.w, part.h] { geometry.push(n) }
+        for n in [p.radii.tl, p.radii.tr, p.radii.br, p.radii.bl, if shows { 1.0f32 } else { 0.0 }] { geometry.push(n) }
+    }
+    let _ = ui.WindowHost.place_surfaces(host, slots, geometry)
+}

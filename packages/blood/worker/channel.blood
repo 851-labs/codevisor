@@ -1,0 +1,368 @@
+/// The queue from an app to a worker, and the worker's events back. Each feature has one of its own, so that a slow job
+/// holds back nobody else:
+///
+///     let (client_end, worker_end) = worker.open<Job, Event>()
+///     scope {
+///         let work = fork { run_worker(worker_end, config) }
+///         defer std.tasks.Task.cancel(move work)
+///         ..
+///     }
+///     client_end.close(move worker_end)
+///
+/// A `ClientEnd` is a plain number, so any callback can keep it. Use it only on the thread that made it, and not after
+/// `close`. Copying it takes a `clone`. The worker takes its `WorkerEnd` out of the channel, answers each job with
+/// `post`, and calls `release` when `next` has nothing more. A worker of several tasks calls `split` first.
+///
+/// The app's thread never waits, except in `flush`. A job that finds no room is answered at once as refused, and what
+/// must arrive without an answer goes with `send_latest` and waits on the app's side.
+namespace worker
+
+/// So many jobs wait for a worker. A person doesn't get there. An app that lists every open folder again can.
+pub const MAX_QUEUED_JOBS: u64 = 1000
+/// How often `flush` looks whether a full queue has room again.
+priv const FULL_QUEUE_POLL_MS: u64 = 10
+
+/// What the worker has for the app. The answers are no more than the app has asked for, and while it doesn't take them
+/// it doesn't ask either. Other events join those that still wait, with `post_merged`.
+priv struct Inbox<Event: std.Storable> {
+    events: Vec<Event> = []
+    /// The last flush that the worker got to.
+    flushed_id: u64 = 0
+    /// The last flush that the app waits for.
+    awaited_flush_id: u64 = 0
+}
+
+pub struct ClientEnd<Job: std.Storable, Event: std.Storable> { priv ends: u64 }
+/// The app's end. `ClientEnd` is its handle for callbacks. A test under a clock of its own uses it directly, because a
+/// `ClientEnd` needs the native engine.
+pub linear struct ClientEndState<Job: std.Storable, Event: std.Storable> {
+    priv jobs: std.sync.Sink<Job>
+    /// Jobs of `send_latest` that found no room, in their order. A later one takes the place of those that it replaces,
+    /// so there is one at most for each thing that they are about.
+    priv overflow: Vec<Job>
+    priv inbox: Shared<Mutex<Inbox<Event>>>
+    /// Rings when `Inbox.flushed_id` changes.
+    priv flushed_signal: std.sync.Channel<()>
+    /// How often `flush` was called.
+    priv last_flush_id: u64
+}
+/// The worker's end.
+pub linear struct WorkerEnd<Job: std.Storable, Event: std.Storable> {
+    priv jobs: std.sync.Channel<Job>
+    priv inbox: Shared<Mutex<Inbox<Event>>>
+    priv flushed_signal: std.sync.Sink<()>
+}
+/// The worker's end when several of its tasks have something to say: it takes the jobs, and the `SharedState` speaks.
+pub linear struct JobReceiver<Job: std.Storable, Event: std.Storable> { priv worker_end: WorkerEnd<Job, Event> }
+/// What the tasks of a worker know together, and their only way to speak to the app. It lives in a lock, so whoever
+/// makes an event of the state posts it before anybody else can change the state. The app hears things in the order in
+/// which they happened, and nothing old overtakes what is newer.
+pub linear struct SharedState<State: std.Portable, Event: std.Storable> {
+    pub state: State
+    priv inbox: Shared<Mutex<Inbox<Event>>>
+    priv flushed_signal: std.sync.Sink<()>
+}
+
+pub fn open<Job: std.Storable, Event: std.Storable>() -> (
+    ClientEnd<Job, Event>, std.sync.Channel<WorkerEnd<Job, Event>>
+) {
+    let (near, worker_end) = open_ends<Job, Event>()
+    match std.hot.try_box_new<ClientEndState<Job, Event>>(move near) {
+        .Ok(raw) => (ClientEnd<Job, Event> { ends: raw }, move worker_end)
+        .Err(back) => {
+            ClientEndState.release<Job, Event>(move back)
+            (ClientEnd<Job, Event> { ends: 0 }, move worker_end)
+        }
+    }
+}
+pub fn open_ends<Job: std.Storable, Event: std.Storable>() -> (
+    ClientEndState<Job, Event>, std.sync.Channel<WorkerEnd<Job, Event>>
+) {
+    let jobs = std.sync.Channel.new<Job>(MAX_QUEUED_JOBS)
+    let inbox: Shared<Mutex<Inbox<Event>>> = Shared.new_mutex<Inbox<Event>>(Inbox<Event> {})
+    // One signal is enough for whoever looks at the inbox after it.
+    let flushed_signal = std.sync.Channel.new<()>(1)
+    let flushed_sink = flushed_signal.sink()
+    let near = ClientEndState<Job, Event> {
+        jobs: jobs.sink(), overflow: [], inbox: inbox.share(), flushed_signal: move flushed_signal, last_flush_id: 0
+    }
+    // It hands over this one thing.
+    let worker_end = std.sync.Channel.new<WorkerEnd<Job, Event>>(1)
+    match worker_end.try_send(
+        WorkerEnd<Job, Event> { jobs: move jobs, inbox: move inbox, flushed_signal: move flushed_sink }
+    ) {
+        .Ok(_) => ()
+        .Err(.Full { item } | .Closed { item }) => WorkerEnd.release<Job, Event>(move item)
+    }
+    (move near, move worker_end)
+}
+pub fn ClientEndState.release<Job: std.Storable, Event: std.Storable>(move near: ClientEndState<Job, Event>) {
+    let ClientEndState { jobs, overflow: _, inbox, flushed_signal, last_flush_id: _ } = move near
+    std.sync.Sink.release(move jobs)
+    std.sync.Channel.release(move flushed_signal)
+    Shared.release_mutex(move inbox)
+}
+/// What waits on this side goes first, as far as there is room.
+priv fn ClientEndState.send_overflow<Job: std.Storable, Event: std.Storable>(mut n: ClientEndState<Job, Event>) {
+    while move n.overflow.try_remove(0) is .Some(job) {
+        match move n.jobs.try_send(move job) {
+            .Ok(_) => ()
+            .Err(.Full { item }) => {
+                // The start of a list is always a place in it.
+                let _ = try n.overflow.insert(0, move item)
+                return
+            }
+            // The worker is gone, and so is whatever this was about.
+            .Err(.Closed { .. }) => n.overflow.clear()
+        }
+    }
+}
+pub fn ClientEndState.send<Job: std.Storable, Event: std.Storable>(
+    mut n: ClientEndState<Job, Event>, move job: Job, on_refused: Job -> Event
+) {
+    n.send_overflow()
+    // It must not overtake those.
+    let back: Option<Job> = if n.overflow.is_empty() {
+        match move n.jobs.try_send(move job) {
+            .Ok(_) => .None
+            .Err(.Full { item } | .Closed { item }) => .Some(move item)
+        }
+    } else { .Some(move job) }
+    if move back is .Some(job) { n.inbox.with_mutex() { q => q.events.push(on_refused(job)) } }
+}
+pub fn ClientEndState.send_latest<Job: std.Storable, Event: std.Storable>(
+    mut n: ClientEndState<Job, Event>, move job: Job, replaces: Job -> bool
+) {
+    n.overflow.retain { old => !replaces(old) }
+    n.overflow.push(move job)
+    n.send_overflow()
+}
+pub fn ClientEndState.take_events_if<Job: std.Storable, Event: std.Storable>(
+    mut n: ClientEndState<Job, Event>, matches: Event -> bool
+) -> Vec<Event> {
+    n.send_overflow()
+    n.inbox.with_mutex() { q =>
+        let own: Vec<Event> = []
+        for e in move std.mem.take(mut q.events) { if matches(e) { own.push(move e) } else { q.events.push(move e) } }
+        own
+    }
+}
+/// For another task that brings jobs in from somewhere and may wait: `Sink.send` waits for room.
+pub fn ClientEndState.job_sender<Job: std.Storable, Event: std.Storable>(
+    n: ClientEndState<Job, Event>
+) -> std.sync.Sink<Job> { n.jobs.share() }
+pub fn ClientEndState.flush<Job: std.Storable, Event: std.Storable>(
+    mut n: ClientEndState<Job, Event>
+    deadline_ms: u64
+    last: u64 -> Job
+) -> bool needs { std.sys.Clock } {
+    n.last_flush_id += 1
+    n.overflow.push(last(n.last_flush_id))
+    n.inbox.with_mutex() { q => q.awaited_flush_id = n.last_flush_id }
+    loop {
+        n.send_overflow()
+        // An earlier flush that was given up on can still come in.
+        if n.inbox.with_mutex({ q => q.flushed_id }) >= n.last_flush_id { return true }
+        let now = now_ms()
+        if now >= deadline_ms { return false }
+        let wait = if n.overflow.is_empty() { deadline_ms - now } else {
+            std.num.min(deadline_ms - now, FULL_QUEUE_POLL_MS)
+        }
+        if n.flushed_signal.recv_timeout(wait * 1_000_000) is .Err(.Closed) { return false }
+    }
+}
+
+/// The last flush that the worker got to, for a task that tells it to whoever is far away.
+pub fn ClientEndState.flushed_id<Job: std.Storable, Event: std.Storable>(n: ClientEndState<Job, Event>) -> u64 {
+    n.inbox.with_mutex() { q => q.flushed_id }
+}
+
+/// Queues a job. Without room for it nothing begins, and `take_events` gives what `on_refused` makes of it.
+pub fn ClientEnd.send<Job: std.Storable, Event: std.Storable>(
+    l: ClientEnd<Job, Event>, move job: Job, on_refused: Job -> Event
+) {
+    std.hot.with_box_mut<ClientEndState<Job, Event>, ()>(l.ends) { near => near.send(move job, { j => on_refused(j) }) }
+}
+/// Queues what has no answer and must not get lost. Without room it waits, in place of the earlier ones that `replaces`
+/// picks: those that say nothing more after this.
+pub fn ClientEnd.send_latest<Job: std.Storable, Event: std.Storable>(
+    l: ClientEnd<Job, Event>, move job: Job, replaces: Job -> bool
+) {
+    std.hot.with_box_mut<ClientEndState<Job, Event>, ()>(l.ends) { near =>
+        near.send_latest(move job, { old => replaces(old) })
+    }
+}
+/// Every event since the last call that `matches` picks. The others stay.
+pub fn ClientEnd.take_events_if<Job: std.Storable, Event: std.Storable>(
+    l: ClientEnd<Job, Event>
+    matches: Event -> bool
+) -> Vec<Event> {
+    std.hot.with_box_mut<ClientEndState<Job, Event>, Vec<Event>>(l.ends) { near =>
+        near.take_events_if({ e => matches(e) })
+    }
+}
+pub fn ClientEnd.take_events<Job: std.Storable, Event: std.Storable>(l: ClientEnd<Job, Event>) -> Vec<Event> {
+    l.take_events_if({ _ => true })
+}
+/// Sends the job that `last` makes of a number and waits until the worker passes that number to `mark_flushed`, but not
+/// after `deadline_ms`, in the clock's milliseconds. Returns whether it did.
+pub fn ClientEnd.flush<Job: std.Storable, Event: std.Storable>(
+    l: ClientEnd<Job, Event>
+    deadline_ms: u64
+    last: u64 -> Job
+) -> bool needs { std.sys.Clock } {
+    std.hot.with_box_mut<ClientEndState<Job, Event>, bool>(l.ends) { near =>
+        near.flush(deadline_ms, { id => last(id) })
+    }
+}
+/// Ends it, after the worker was cancelled. The app's end traps from then on.
+pub fn ClientEnd.close<Job: std.Storable, Event: std.Storable>(
+    l: ClientEnd<Job, Event>
+    move worker_end: std.sync.Channel<WorkerEnd<Job, Event>>
+) {
+    l.release()
+    close_worker_end<Job, Event>(move worker_end)
+}
+/// The app's side of `close`, for one that ends together with others.
+pub fn ClientEnd.release<Job: std.Storable, Event: std.Storable>(l: ClientEnd<Job, Event>) {
+    ClientEndState.release<Job, Event>(std.hot.box_into_inner<ClientEndState<Job, Event>>(l.ends))
+}
+/// The worker's side of it.
+pub fn close_worker_end<Job: std.Storable, Event: std.Storable>(
+    move worker_end: std.sync.Channel<WorkerEnd<Job, Event>>
+) {
+    std.sync.Channel.close_drain(move worker_end) { move far => WorkerEnd.release<Job, Event>(move far) }
+}
+
+/// Waits for a job. Nothing means that the app is done with this worker.
+pub fn WorkerEnd.next<Job: std.Storable, Event: std.Storable>(f: WorkerEnd<Job, Event>) -> Option<Job> {
+    if move (try f.jobs.recv()) is .Ok(job) { .Some(move job) } else { .None }
+}
+/// What came of waiting for a job.
+pub enum NextJob<Job: std.Storable> { Job(Job), TimedOut, Closed }
+/// The same for a worker that also does things by itself: it waits for `ms` at most.
+pub fn WorkerEnd.next_within<Job: std.Storable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>, ms: u64
+) -> NextJob<Job> {
+    let got = f.jobs.recv_timeout(ms * 1_000_000)
+    match move got {
+        .Ok(job) => .Job(move job)
+        .Err(e) => if e is .Closed { .Closed } else { .TimedOut }
+    }
+}
+/// A job that is there already. Jobs taken before their turn have no bound, so say what keeps them few.
+pub fn WorkerEnd.try_next<Job: std.Storable, Event: std.Storable>(f: WorkerEnd<Job, Event>) -> Option<Job> {
+    if move f.jobs.try_recv() is .Ok(job) { .Some(move job) } else { .None }
+}
+pub fn WorkerEnd.post<Job: std.Storable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>, move event: Event
+) needs { Wake } {
+    f.inbox.with_mutex() { q => q.events.push(move event) }
+    Wake.notify()
+}
+pub fn WorkerEnd.mark_flushed<Job: std.Storable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>, flush_id: u64
+) needs { Wake } {
+    f.inbox.with_mutex() { q => q.flushed_id = flush_id }
+    // Full means that it rings already.
+    let _ = f.flushed_signal.try_send(())
+    // The app can be in another process, and then a task has to tell it.
+    Wake.notify()
+}
+pub fn WorkerEnd.release<Job: std.Storable, Event: std.Storable>(move f: WorkerEnd<Job, Event>) {
+    let WorkerEnd { jobs, inbox, flushed_signal } = move f
+    std.sync.Channel.release(move jobs)
+    std.sync.Sink.release(move flushed_signal)
+    Shared.release_mutex(move inbox)
+}
+
+/// For a worker of several tasks. Each may borrow the lock with the state. `release_state` ends it after them.
+pub fn WorkerEnd.split<Job: std.Storable, Event: std.Storable, State: std.Portable>(
+    move f: WorkerEnd<Job, Event>, move state: State
+) -> (JobReceiver<Job, Event>, std.sync.Mutex<SharedState<State, Event>>) {
+    let shared = std.sync.Mutex.new(SharedState<State, Event> {
+        state: move state, inbox: f.inbox.share(), flushed_signal: f.flushed_signal.share()
+    })
+    (JobReceiver<Job, Event> { worker_end: move f }, move shared)
+}
+pub fn JobReceiver.next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<Job, Event>) -> Option<Job> {
+    q.worker_end.next()
+}
+pub fn JobReceiver.try_next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<Job, Event>) -> Option<Job> {
+    q.worker_end.try_next()
+}
+/// Posts what the shared state doesn't know of, for a worker that only passes events on.
+pub fn JobReceiver.post<Job: std.Storable, Event: std.Storable>(
+    q: JobReceiver<Job, Event>, move event: Event
+) needs { Wake } {
+    q.worker_end.post(move event)
+}
+pub fn JobReceiver.mark_flushed<Job: std.Storable, Event: std.Storable>(
+    q: JobReceiver<Job, Event>, flush_id: u64
+) needs { Wake } {
+    q.worker_end.mark_flushed(flush_id)
+}
+pub fn JobReceiver.release<Job: std.Storable, Event: std.Storable>(move q: JobReceiver<Job, Event>) {
+    let JobReceiver { worker_end: far } = move q
+    WorkerEnd.release<Job, Event>(move far)
+}
+/// The shared state for one turn: `worker.shared_lock(state).with { mut l => .. }`. Whatever is made of the state has
+/// to be posted before the turn ends, as in the next one the state can be another.
+pub fn shared_lock<State: std.Portable, Event: std.Storable>(
+    state: view std.sync.Mutex<SharedState<State, Event>>
+) -> view std.sync.Mutex<SharedState<State, Event>> from { state } needs { Wake } {
+    Wake.before_lock()
+    state
+}
+pub fn SharedState.post<State: std.Portable, Event: std.Storable>(
+    l: SharedState<State, Event>, move event: Event
+) needs { Wake } {
+    l.push_event(move event)
+    Wake.notify()
+}
+/// `post` for whoever calls `Wake.notify` itself after its turn.
+pub fn SharedState.push_event<State: std.Portable, Event: std.Storable>(
+    l: SharedState<State, Event>, move event: Event
+) {
+    l.inbox.with_mutex() { q => q.events.push(move event) }
+}
+/// `WorkerEnd.mark_flushed` for a task that only has the shared state, because it hears from far away what the worker
+/// got to.
+pub fn SharedState.mark_flushed<State: std.Portable, Event: std.Storable>(l: SharedState<State, Event>, flush_id: u64) {
+    l.inbox.with_mutex() { q => q.flushed_id = flush_id }
+    let _ = l.flushed_signal.try_send(())
+}
+/// How many events the app hasn't taken yet, for a worker that can hold back. None while the app is in `flush`: it
+/// takes nothing then, and would wait for a worker that waits for it.
+pub fn SharedState.unread_count<State: std.Portable, Event: std.Storable>(l: SharedState<State, Event>) -> u64 {
+    l.inbox.with_mutex() { q => if q.flushed_id < q.awaited_flush_id { 0 } else { q.events.len() } }
+}
+/// Posts an event that nobody asked for. Each event that still waits goes through `merge`, which can put it into the
+/// new one and says whether it did. So an app that is busy finds one event, however long it took.
+pub fn SharedState.post_merged<State: std.Portable, Event: std.Storable>(
+    l: SharedState<State, Event>, move event: Event, merge: (Event, mut Event) -> bool
+) needs { Wake } {
+    l.inbox.with_mutex() { q =>
+        let news = move event
+        for old in move std.mem.take(mut q.events) { if !merge(old, mut news) { q.events.push(move old) } }
+        q.events.push(move news)
+    }
+    Wake.notify()
+}
+/// One whose events nobody hears, for the test of a task.
+pub fn new_test_state<State: std.Portable, Event: std.Storable>(
+    move state: State
+) -> std.sync.Mutex<SharedState<State, Event>> {
+    let flushed_signal = std.sync.Channel.new<()>(1)
+    let flushed_sink = flushed_signal.sink()
+    std.sync.Channel.release(move flushed_signal)
+    let inbox = Shared.new_mutex<Inbox<Event>>(Inbox<Event> {})
+    std.sync.Mutex.new(
+        SharedState<State, Event> { state: move state, inbox: move inbox, flushed_signal: move flushed_sink }
+    )
+}
+pub fn release_state<State: std.Portable, Event: std.Storable>(move state: std.sync.Mutex<SharedState<State, Event>>) {
+    let SharedState { state: _, inbox, flushed_signal } = std.sync.Mutex.into_inner(move state)
+    std.sync.Sink.release(move flushed_signal)
+    Shared.release_mutex(move inbox)
+}

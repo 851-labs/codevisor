@@ -1,0 +1,171 @@
+/// The command line that every gallery shares. docs/TOOLS.md lists the options.
+namespace dev_tools.options
+
+pub struct Options {
+    pub look: ui.Appearance = .System
+    /// What was named without an option or with `--page`: stories or sections.
+    pub names: Vec<str> = []
+    pub bench: bool = false
+    /// `--pictures` and `--approve`.
+    pub pictures: bool = false
+    pub approve: bool = false
+    priv script: str = ""
+}
+
+/// What an app's own option is: a flag, or one with a value, which is `InvalidValue` if it makes no sense.
+@derive(Copy, Eq) pub enum AppOption { Unknown, Flag, Value, InvalidValue }
+
+pub enum OptionError {
+    Unknown(str), Missing(str), InvalidValue { option: str, value: str }
+    Theme(str), Unreadable(str), Script(str), Size(str), Name(str), NotHeadless
+}
+pub fn OptionError.message(p: OptionError) -> str {
+    match p {
+        .Unknown(option) => "no option is called $option"
+        .Missing(option) => "$option needs something after it"
+        .InvalidValue { option, value } => "$option can't be $value"
+        .Theme(name) => "no theme is called $name"
+        .Unreadable(path) => "can't read $path"
+        .Script(why) => why.clone()
+        .Size(size) => "$size is no size like 1240x820, or no scale like 1 or 2"
+        .Name(name) => "\"$name\" is no name of letters, digits and dashes, 32 at most"
+        .NotHeadless => "--listen, --size and --scale need --headless"
+    }
+}
+
+/// What follows the option at `i`. Another option there means that it was forgotten, and so does an empty text: that is
+/// what a shell makes of a variable that isn't set.
+priv fn value_of(args: [str], i: u64) -> str fails { OptionError } {
+    if i + 1 == args.len() || args[i + 1].is_empty() || args[i + 1].starts_with("-") { fail .Missing(args[i].clone()) }
+    args[i + 1].clone()
+}
+/// Reads the arguments. `own` gets each option that is not a shared one, with what follows it.
+@inline
+pub fn parse(mut k: dev_tools.tools.DevTools, args: [str], own: (str, str) -> AppOption) -> Options
+    needs { std.sys.Fs } fails { OptionError } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        // Most options are followed by a value.
+        let used: u64 = 2
+        match args[i] {
+            "--light" => {
+                o.look = .Light
+                used = 1
+            }
+            "--dark" => {
+                o.look = .Dark
+                used = 1
+            }
+            "--hud" => {
+                k.is_hud_on = true
+                used = 1
+            }
+            "--slow" => {
+                k.is_slow = true
+                used = 1
+            }
+            "--calm" => {
+                k.has_reduced_motion = true
+                used = 1
+            }
+            "--bench" => {
+                o.bench = true
+                used = 1
+            }
+            "--pictures" => {
+                o.pictures = true
+                used = 1
+            }
+            "--approve" => {
+                o.approve = true
+                used = 1
+            }
+            "--headless" => {
+                k.headless.is_on = true
+                used = 1
+            }
+            "--listen" => {
+                let value = value_of(args, i)?
+                if !dev_tools.drive.is_name(value) { fail .Name(value) }
+                k.drive_name = move value
+            }
+            "--size" => {
+                let value = value_of(args, i)?
+                k.headless.size = .Some(size_of(value) ?? fail .Size(value))
+            }
+            "--scale" => {
+                let value = value_of(args, i)?
+                k.headless.scale = match value { "1" => .Scale1x, "2" => .Retina2x, _ => fail .Size(value) }
+            }
+            "--page" => o.names.push(value_of(args, i)?)
+            "--theme" => {
+                let value = value_of(args, i)?
+                k.theme = theme_called(value) ?? fail .Theme(value)
+            }
+            "--hot" => k.hot_folder = value_of(args, i)?
+            "--session" => k.session_file = value_of(args, i)?
+            "--out" => k.folder = value_of(args, i)?
+            "--shot" => o.script = "0 settle\n0 shot ${value_of(args, i)?}\n0 quit\n"
+            "--script" => {
+                let value = value_of(args, i)?
+                o.script = std.sys.Fs.read_text(value) catch {
+                    std.sys.IoError { .. } | std.Malformed { .. } => fail .Unreadable(value)
+                }
+            }
+            _ => match own(args[i], if i + 1 < args.len() { args[i + 1].clone() } else { "" }) {
+                .Flag => used = 1
+                .Value => {
+                    // The app has it already, and ends with this problem.
+                    let _ = value_of(args, i)?
+                }
+                .InvalidValue => fail .InvalidValue { option: args[i].clone(), value: value_of(args, i)? }
+                .Unknown => {
+                    if args[i].starts_with("-") { fail .Unknown(args[i].clone()) }
+                    o.names.push(args[i].clone())
+                    used = 1
+                }
+            }
+        }
+        i += used
+    }
+    let alone = args.any({ a => a == "--scale" })
+    if !k.headless.is_on && (alone || !k.drive_name.is_empty() || k.headless.size is .Some(_)) { fail .NotHeadless }
+    move o
+}
+
+/// A number without a sign, if `word` is one.
+fn parse_whole_number(word: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(word)
+    n
+}
+
+/// `1240x820`.
+priv fn size_of(text: str) -> Option<ui.Size> {
+    let words = text.split("x")
+    if words.len() != 2 { return .None }
+    let (w, h) = (parse_whole_number(words[0])?, parse_whole_number(words[1])?)
+    if w < 200 || h < 200 || w > 8000 || h > 8000 { return .None }
+    .Some(ui.Size { w: w.to_f32(), h: h.to_f32() })
+}
+
+priv fn theme_called(name: str) -> Option<u64> {
+    kit.THEMES.find_index({ one => std.text.lower(one.name) == std.text.lower(name) })
+}
+
+/// Starts the script, if there is one. A bench without one plays `bench`, the text of its own, and calls
+/// itself `name` in the report.
+pub fn Options.start_script(o: Options, mut k: dev_tools.tools.DevTools, name: str, bench: str) fails { OptionError } {
+    let script = o.script.clone()
+    if o.bench {
+        k.bench = name.clone()
+        k.is_hud_on = false
+        if script.is_empty() { script = bench.clone() }
+    }
+    if script.is_empty() { return }
+    match dev_tools.script.parse(script) {
+        .Ok(steps) => k.steps = move steps
+        .Err(line) => fail .Script("line $line of the script makes no sense")
+    }
+    if k.start_script() is .Some(wrong) { fail .Script(wrong) }
+}

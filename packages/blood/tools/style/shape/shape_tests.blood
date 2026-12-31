@@ -1,0 +1,100 @@
+namespace tools.style.shape
+
+priv fn of(files: Vec<(str, str)>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for (path, text) in files { out.insert(path.clone(), text.clone()) }
+    out
+}
+priv fn says(all: Vec<tools.common.Violation>) -> Vec<str> { [w.message.clone() for w in all] }
+/// A client with a part, words and a shared package, and what else a test needs.
+priv fn manifests() -> Map<str, str> {
+    of([
+        ("apps/client", "/// Composition: all\nPackage { name: \"client\" }")
+        ("apps/client/side", "/// Part: a side\nPackage {\n    // name: \"no\"\n    name: \"client.side\" }")
+        ("apps/client/words", "/// Words: some\nPackage { name: \"client.words\" }")
+        ("packages/blood/core", "Package { name: \"core\" }")
+    ])
+}
+
+test "a package.blood says its kind and its name" {
+    assert kind("/// Part: a side\n") == .Some("Part")
+    for none in ["/// Part:", "/// Part: ", "/// Part:  x", "/// part: x", "/// Thing: x", "", "Part: x"] { assert kind(none) == .None }
+    assert package_name(manifests().get_cloned("apps/client/side") ?? "") == "client.side"
+}
+test "a package uses only what its kind may, and has a kind" {
+    let all = manifests()
+    all.insert("apps/client/plain", "Package { name: \"client.plain\" }")
+    let uses = Map.new<str, Vec<str>>()
+    uses.insert("apps/client", ["apps/client/side", "packages/blood/core"])
+    uses.insert("apps/client/side", ["apps/client/words", "apps/client"])
+    uses.insert("apps/client/words", ["apps/client/side"])
+    assert says(check_kinds(all, uses)) == [
+        "apps/client/side is a Part and uses apps/client, a Composition"
+        "apps/client/words is a Words and uses apps/client/side, a Part"
+        "apps/client/plain/package.blood begins without its kind: `/// Part: …`, or Adapter, Composition, Model, Part, Subject, Tool, Words"
+    ]
+}
+test "a package of an app doesn’t hide a shared one" {
+    let all = manifests()
+    assert check_hidden_packages(all).is_empty()
+    all.insert("apps/client/side/core", "/// Tool: x\nPackage { name: \"client.side.core\" }")
+    assert says(check_hidden_packages(all)) == [
+        "apps/client/side/core hides the package `core` from the code in the folder above it"
+    ]
+}
+test "words don’t act, and an `on` takes little" {
+    let sources = of([
+        ("apps/client/words/w.blood", "namespace client.words\nfn x() { std.sys.Fs.read(p) }")
+        ("apps/client/words/samples/w.blood", "fn x() { std.sys.Fs.read(p) }")
+        ("apps/client/side/s.blood", "pub fn State.on(\n    mut s: State, move m: Msg, a: A, b: B,\n    c: C, d: D, mut cmds: Cmds\n) {\n}")
+        ("apps/client/side/t_tests.blood", "fn State.on(a: A, b: B, c: C, d: D) {}")
+    ])
+    let place = "apps/client/side/s.blood:1: `on` takes 4 things (a, b, c, d)"
+    assert says(check_arguments(sources, manifests())) == [
+        "$place: make them one struct, or it is no part"
+        "apps/client/words/w.blood:2: `std.sys.Fs` in Words: it is a Tool, a Model or a Part"
+    ]
+}
+test "a State is counted with the structs that it holds, and flows have their place" {
+    let many = std.text.join(["    pub f$i: u64\n" for i in 0..31], "")
+    let more = std.text.join(["    f$i: u64\n" for i in 0..28], "")
+    let sources = of([
+        ("apps/client/state.blood", "pub struct State {\n$many    held: Vec<More>\n    side: side.State\n}\n")
+        ("apps/client/more.blood", "struct More {\n$more}\n"), ("apps/client/one.blood", ""), ("apps/client/two.blood", "")
+        ("apps/client/three.blood", ""), ("apps/client/side.blood", ""), ("apps/client/four_tests.blood", "")
+    ])
+    assert says(check_compositions(sources, manifests())) == [
+        "apps/client has 4 flows beside its own files: put them in flows/ (more.blood, one.blood, three.blood, two.blood)"
+        "apps/client/state.blood: State has 33 fields, more than 30"
+        "apps/client/state.blood: State holds 61 fields with those of its own structs, more than 60"
+    ]
+}
+test "only a part writes into its own state" {
+    let sources = of([
+        ("apps/client/state.blood", "pub struct State {\n    pub left: side.State\n}\n")
+        ("apps/client/update.blood", "s.left.open = true\ns.left.open = false\ns.left.n += 1\nx.s.left.no = 1\nif s.left.n == 1 {}")
+    ])
+    let why = "a part changes its own state, so give it a method that says what is meant"
+    assert says(check_part_writes(sources, manifests())) == [
+        "apps/client/update.blood writes `left.n`: $why", "apps/client/update.blood writes `left.open`: $why"
+    ]
+}
+test "a folder and a file have room, and tests are counted apart" {
+    let files = [("apps/client/f$i.blood", "") for i in 0..11]
+    for i in 0..7 { files.push(("apps/b/f$i.blood", "")) }
+    for i in 0..4 { files.push(("apps/b/f${i}_tests.blood", "")) }
+    files.push(("apps/c/long.blood", "\n".repeat(401)))
+    assert says(check_sizes(of(files), { p => p.clone() })) == [
+        "apps/c/long.blood has 401 lines, more than 400"
+        "apps/b has 4 files of tests among the others: put them in tests/"
+        "apps/client has 11 files side by side, more than 10"
+    ]
+}
+test "a package below is called by its near name" {
+    let sources = of([("apps/client/a.blood", "namespace client\n\nlet x = client.side.State.new()\nlet y = side.z(b.side.w)\n")])
+    assert says(
+        check_full_names(sources, manifests(), { p => p.clone() })
+    ) == ["apps/client/a.blood:3: `client.side` is `side` here"]
+    let full = expand_names(sources, ["client", "client.side"])
+    assert full.values() == ["namespace client\n\nlet x = client.side.State.new()\nlet y = client.side.z(b.side.w)\n"]
+}

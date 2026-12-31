@@ -1,0 +1,446 @@
+/// Draws the rows in sight and turns input into what happened to them.
+namespace kit.list
+
+/// Where the rows go and what they are for.
+pub struct RowsView {
+    pub w: f32
+    pub h: f32
+    /// What VoiceOver calls them.
+    pub name: str
+    /// Rows light up under the pointer.
+    pub has_hover: bool = false
+    /// What it takes besides Up, Down, pages, Return and letters.
+    pub keys: Keys = .Vertical
+    /// There is more to see at the sides, so fingers that go sideways are for the owner.
+    pub scrolls_sideways: bool = false
+    /// The owner has a grid of cells in the rows. See `CellGrid`.
+    pub cells: Option<CellGrid> = .None
+    /// A field in a row is open, and hasn't the keyboard before all of it shows. What is typed until then comes
+    /// here, with Backspace and Escape.
+    pub is_editing: bool = false
+    /// So much more room above, for bars that lie there: the rows scroll on under them. Draw the bars after it.
+    pub top_inset: f32 = 0.0
+}
+@derive(Copy, Eq) pub enum Keys {
+    Vertical
+    /// Left and Right, as `RowsOut.Key`. Space is left to the window, unless it is part of a name that is typed.
+    Horizontal
+    /// Left, Right, F2, and Command with Delete, Up and Down.
+    All
+}
+/// What a grid of cells takes: Tab, Command-A, Backspace, and the clipboard, which come as `RowsMsg.Key` and
+/// `RowsMsg.Paste`.
+pub struct CellGrid {
+    /// What Command-C copies, and Command-X.
+    pub copied_text: str
+    /// There is a cell before and one after this one. At the ends Tab leaves the grid.
+    pub has_previous: bool
+    pub has_next: bool
+}
+
+/// A row as it is drawn.
+@derive(Copy) pub struct RowView {
+    pub row: u64
+    pub w: f32
+    pub h: f32
+    /// Its top in the list's box.
+    pub y: f32
+    /// Only a part of it shows, so its box is lower than `h`.
+    pub is_clipped: bool = false
+    pub is_selected: bool
+    /// The list has the keyboard, so a selected row has the accent.
+    pub is_list_focused: bool
+    pub is_hovered: bool
+    /// The keyboard is on this row, which isn't selected.
+    pub has_focus_ring: bool
+    /// The row above or below is selected too, and their fills make one shape.
+    pub joins_above: bool
+    pub joins_below: bool
+}
+/// The color for words on the row, which is `rest` unless the row is selected.
+@budget(max_heap_allocs: 0)
+pub fn RowView.color(s: RowView, p: kit.Palette, rest: ui.Color) -> ui.Color {
+    if s.is_selected { p.selected_color(s.is_list_focused, rest) } else { rest }
+}
+/// The color for the symbol beside the name of the row.
+@budget(max_heap_allocs: 0)
+pub fn RowView.symbol_color(s: RowView, p: kit.Palette, rest: ui.Color) -> ui.Color {
+    if s.is_selected { p.selected_symbol_color(s.is_list_focused, rest) } else { rest }
+}
+/// Says what the open row is, and with `value` what more there is to it. It comes before anything is drawn in it.
+pub fn RowView.describe<M>(s: RowView, mut v: ui.View<M>, name: str, value: str, flags: u8 = 0) {
+    v.describe_name(name)
+    v.describe(flags | if s.is_selected { ui.SELECTED } else { 0 }, value)
+}
+/// The fill of a selected row, or of one under the pointer. With an `inset` it keeps away from the sides and has
+/// round corners, and with 0 it goes from edge to edge.
+pub fn RowView.draw_background<M>(s: RowView, mut v: ui.View<M>, p: kit.Palette, inset: f32) {
+    if !s.is_selected && !s.is_hovered && !s.has_focus_ring { return }
+    let round = if inset > 0.0 { p.metrics.radii.control } else { 0.0 }
+    let top = if s.joins_above { 0.0 } else { round }
+    let bottom = if s.joins_below { 0.0 } else { round }
+    let fill = if s.is_selected {
+        p.selection(s.is_list_focused).fill
+    } else if s.is_hovered { p.fill_weak } else { ui.Color.clear() }
+    let look = ui.Style {
+        bg: .Some(fill), radii: .Some(ui.CornerRadii.new(top, top, bottom, bottom))
+        border_w: if s.has_focus_ring { 2.0 } else { 0.0 }, border: if s.has_focus_ring {
+            .Some(p.focus)
+        } else { .None }
+    }
+    kit.decoration(mut v, "fill", ui.Rect.new(inset, 0.0, s.w - inset * 2.0, s.h), look) { mut _v => }
+}
+
+/// What is drawn up to `close_whole` goes by the middle of the whole row, also while only a part of it shows.
+fn RowView.open_whole<M>(s: RowView, mut v: ui.View<M>) -> Option<ui.Group> {
+    if !s.is_clipped { return .None }
+    .Some(v.open_stack("whole", ui.Box { w: .Fixed(s.w), h: .Fixed(s.h) }))
+}
+fn close_whole<M>(mut v: ui.View<M>, move whole: Option<ui.Group>) { if move whole is .Some(g) { v.end(move g) } }
+
+/// Draws them in the open container. `send` makes the owner's message, `row_info` says what a row is, and `draw`
+/// fills one in: it begins with `RowView.describe`.
+pub fn Rows.draw<M: std.Storable>(
+    r: Rows, mut v: ui.View<M>, p: kit.Palette, rows_view: RowsView, send: (
+        move RowsMsg
+    ) -> M from {}, row_info: u64 -> Row,
+    draw: (mut ui.View<M>, move RowView) -> (),
+) {
+    let o = r.open(mut v, p, rows_view, send)
+    for i in o.first..o.end {
+        let (s, own) = r.open_row(mut v, o, rows_view, i, row_info)
+        draw(mut v, s)
+        r.close_row(mut v, move own, s, rows_view, row_info(i), send)
+    }
+    r.close(mut v, move o, p, rows_view, send)
+}
+
+/// The list while it is drawn, for an owner that goes through the rows itself: from `first` up to `end`,
+/// `open_row`, what is in it, and `close_row`.
+pub struct OpenRows {
+    pub first: u64
+    pub end: u64
+    /// The same with what opens and closes, for an owner with `Rows.set_layout_animated`. It draws what is left of a
+    /// expansion that closes, in a box as tall as the run, among the rows.
+    pub runs: Vec<VisibleRun>
+    priv has_expansions: bool
+    priv offset: f32
+    priv is_list_focused: bool
+    priv box: ui.Group
+    priv list: ui.Group
+}
+/// Begins the list. `Rows.draw` does all of this for an owner that needs nothing else between the rows.
+pub fn Rows.open<M>(
+    r: Rows, mut v: ui.View<M>, p: kit.Palette, rows_view: RowsView, send: (move RowsMsg) -> M from {}
+) -> OpenRows {
+    let now = v.now_ns
+    let is_motion_reduced = p.reduce_motion || !(v.springs.pref is .Full)
+    let box = v.scope_id().child("box")
+    let extra_height = p.metrics.list_row_height - kit.LIST_ROW_HEIGHT
+    let is_animating = r.expansions.any { f => f.progress.is_active(now) }
+    // The last one also ends the expansions.
+    let is_finished = !r.expansions.is_empty() && !is_animating
+    if r.box != box || r.scroll.viewport_len != rows_view.h
+        || r.is_motion_reduced != is_motion_reduced || r.extra_height != extra_height
+        || r.duration_scale != p.metrics.duration_scale
+        || is_finished {
+        v.tell_first(send(
+            .Sized { box, h: rows_view.h, is_motion_reduced, extra_height, duration_scale: p.metrics.duration_scale }
+        ))
+    }
+    if r.press is .Some(g) && g.is_removed { v.tell(send(.Cancel)) }
+    if is_animating || r.scroll.is_animating(now) { v.keep_moving() }
+    let offset = ui.engine.on_pixels(r.offset(now, rows_view.h))
+    let runs = r.runs_to_draw(offset - rows_view.top_inset, rows_view.h + rows_view.top_inset, now)
+    let first = if runs.is_empty() { 0 } else { runs[0].from }
+    let end: u64 = 0
+    for p in runs { end = std.num.max(end, p.to) }
+    let is_list_focused = v.is_focused(box.child("rows")) && p.is_key
+    let g = v.open_stack(
+        "box", ui.Box { w: .Fixed(rows_view.w), h: .Fixed(
+            rows_view.h + rows_view.top_inset
+        ), style: v.style(ui.Style { clip_children: true }) },
+    )
+    let top = if runs.is_empty() { r.padding - offset + rows_view.top_inset } else { runs[0].y }
+    let shown = ui.ListAt { first, end, anchor: first, top, sticky: .None, count: r.count() }
+    let list = v.open_list("rows", ui.Box { w: .Fill, h: .Fill }, shown)
+    OpenRows {
+        first, end, runs: move runs, has_expansions: !r.expansions.is_empty(), offset, is_list_focused, box: move g
+        list: move list
+    }
+}
+pub fn Rows.open_row<M>(
+    r: Rows, mut v: ui.View<M>, o: OpenRows, rows_view: RowsView, i: u64, row_info: u64 -> Row,
+) -> (RowView, ui.Group) {
+    let row = row_info(i)
+    let h = r.heights.height(i)
+    let id = v.id_at("row", row.key)
+    let is_selected = row.is_selectable && r.selection.contains(i)
+    let is_hovered = rows_view.has_hover && row.is_selectable && r.press is .None && v.hover_within(id)
+    let y = r.padding + r.heights.top(i) - o.offset
+    let visible_h = h
+    let fades = false
+    if o.has_expansions && o.runs.find({ p => i >= p.from && i < p.to }) is .Some(p) {
+        // A run is where it is in the box, and `y` is below the bars.
+        let from = p.y - rows_view.top_inset
+        y = from + r.heights.top(i) - r.heights.top(p.from)
+        visible_h = std.num.clamp(from + p.h - y, 0.0, h)
+        fades = p.fades
+    }
+    let s = RowView {
+        row: i, w: rows_view.w, h, y
+        is_clipped: visible_h < h, is_selected, is_list_focused: o.is_list_focused, is_hovered
+        has_focus_ring: o.is_list_focused && !is_selected && r.selection.focused_row() == .Some(i)
+        joins_above: is_selected && i > 0 && r.selection.contains(i - 1) && row_info(i - 1).is_selectable
+        joins_below: is_selected && i + 1 < r.count() && r.selection.contains(i + 1) && row_info(i + 1).is_selectable
+    }
+    // The end of what opens cuts off the row it is in.
+    let style = if visible_h < h {
+        v.style(ui.Style { clip_children: true, opacity: if fades { visible_h / h } else { 1.0 } })
+    } else { ui.StyleId.none() }
+    (s, v.open_stack_at("row", row.key, ui.Box { w: .Fixed(rows_view.w), h: .Fixed(visible_h), style }))
+}
+pub fn Rows.close_row<M>(
+    r: Rows, mut v: ui.View<M>, move own: ui.Group, s: RowView, rows_view: RowsView, row: Row, send: (
+        move RowsMsg
+    ) -> M from {},
+) {
+    v.end(move own)
+    // Rows are left out on the way, so counting them would say the wrong number.
+    if !r.expansions.is_empty() { v.describe_place(s.row + 1, r.count()) }
+    if !row.is_selectable || row.is_editing { return }
+    v.on_click(send(.AccessibilityPress(s.row)))
+    v.on_input { move e => with_send(r.row_reply(e, s, rows_view), send) }
+    v.skip_tab()
+    v.keep_focus()
+}
+pub fn Rows.close<M>(
+    r: Rows, mut v: ui.View<M>, move o: OpenRows, p: kit.Palette, rows_view: RowsView, send: (
+        move RowsMsg
+    ) -> M from {},
+) {
+    let now = v.now_ns
+    let OpenRows { offset, box, list, .. } = move o
+    v.end(move list)
+    v.describe_name(rows_view.name)
+    v.on_input { move e =>
+        with_send(r.reply(ui.InputEvent { y: e.y - rows_view.top_inset, ..e }, rows_view, now), send)
+    }
+    if rows_view.cells is .Some(c) { v.text_input(ui.Rect.zero(), 0, 0, c.copied_text, 0) }
+    v.always_tab()
+    let shows = ui.Rect.new(0.0, rows_view.top_inset, rows_view.w, rows_view.h)
+    if r.scroll.vertical_scroller(shows, r.current_height(now), offset, now, v.scrollers_take_room) is .Some(k) {
+        r.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> M => send(.Scroll(m)) })
+    }
+    v.end(move box)
+}
+
+/// Lies over what is left of rows that close: nothing of it can be pressed any more, but the list still scrolls.
+pub fn Rows.draw_closing_cover<M>(r: Rows, mut v: ui.View<M>, rows_view: RowsView, send: (move RowsMsg) -> M from {}) {
+    let cover = v.open_stack("cover", ui.Box { w: .Fill, h: .Fill })
+    v.end(move cover)
+    v.on_input { move e =>
+        if e.kind is .Wheel { .. } { with_send(r.wheel(e, rows_view) ?? .Pass, send) } else { .Take }
+    }
+    v.skip_tab()
+    v.keep_focus()
+}
+
+/// What to draw. While something opens or closes, the row under the pointer comes last if it is out of sight: it takes
+/// no room, and only holds the pointer.
+priv fn Rows.runs_to_draw(r: Rows, offset: f32, h: f32, now: u64) -> Vec<VisibleRun> {
+    if r.expansions.is_empty() {
+        let (from, to) = r.rows_to_draw(offset, h)
+        if from == to { return [] }
+        let y = r.padding + r.heights.top(from) - offset
+        return [VisibleRun { from, to, y, h: r.heights.top(to) - r.heights.top(from) }]
+    }
+    let out = r.visible_runs(-OVERSCAN, h + OVERSCAN, offset, now)
+    if r.press is .Some(g) && !g.is_removed && !out.any({ p => g.row >= p.from && g.row < p.to }) {
+        out.push(VisibleRun { from: g.row, to: g.row + 1, y: h + OVERSCAN, h: 0.0 })
+    }
+    out
+}
+/// The rows to draw at rest: those that show, some beyond, and the way to the row under the pointer.
+priv fn Rows.rows_to_draw(r: Rows, offset: f32, h: f32) -> (u64, u64) {
+    let n = r.count()
+    if n == 0 { return (0, 0) }
+    let first = r.heights.row_at(offset - r.padding - OVERSCAN)
+    let end = std.num.min(r.heights.row_at(offset - r.padding + h + OVERSCAN) + 1, n)
+    if r.press is .Some(g) && !g.is_removed {
+        if g.row < first && first - g.row < MAX_DRAGGED_ROW_DISTANCE { return (g.row, end) }
+        if g.row >= end && g.row - end < MAX_DRAGGED_ROW_DISTANCE { return (first, g.row + 1) }
+    }
+    (first, end)
+}
+
+/// How far down the list's box something dragged is, if it is over the list. Near an end the list scrolls.
+pub fn Rows.drag_y<M>(
+    r: Rows, mut v: ui.View<M>, c: kit.reorder.DragSession, send: (move RowsMsg) -> M from {}, over: f32 = 0.0
+) -> Option<f32> {
+    let (y, scroll) = r.drag_over(mut v, c, over)?
+    if move scroll is .Some(act) { v.tell(send(move act)) }
+    .Some(y)
+}
+/// The same for an owner that sends the `RowsMsg` itself.
+pub fn Rows.drag_over<M>(
+    r: Rows, mut v: ui.View<M>, c: kit.reorder.DragSession, over: f32 = 0.0
+) -> Option<(f32, Option<RowsMsg>)> {
+    let box = c.hover_rect(mut v, r.box)?
+    let at = box.split_top(over, 0.0).1
+    // Nothing is dropped under the bars.
+    if c.item() is .Some(h) && h.y < at.y { return .None }
+    let y = c.item()?.y
+    let speed = kit.reorder.autoscroll_speed(y, at.y, at.bottom())
+    let now = r.scroll.offset(v.now_ns)
+    let scrolls = speed < 0.0 && now > 0.0 || speed > 0.0 && now < r.scroll.max_offset()
+    if scrolls { v.keep_moving() }
+    .Some((y - at.y, if scrolls { .Some(.AutoScroll { speed, now: v.now_ns }) } else { .None }))
+}
+/// The row that something dropped at `y` goes before, up to `count`, and the line there.
+fn Rows.drop_gap(r: Rows, y: f32, now: u64) -> (u64, f32) {
+    if r.count() == 0 { return (0, r.padding) }
+    let to = y - r.top(0, now)
+    let i = r.heights.row_at(to)
+    let row = if to > r.heights.top(i) + r.heights.height(i) / 2.0 { i + 1 } else { i }
+    (row, r.top(row, now))
+}
+/// The line where something would be dropped, with a dot at its start.
+fn draw_drop_line<M>(mut v: ui.View<M>, p: kit.Palette, x: f32, y: f32, w: f32) {
+    let look = ui.Style { bg: .Some(p.accent), radius: 1.0 }
+    kit.decoration(mut v, "landing", ui.Rect.new(x, std.num.max(y - 1.0, 0.0), w, 2.0), look) { mut _v => }
+}
+
+/// What is dragged, beside the pointer: a title, and how many when there are more. Draw it at the end of
+/// the window's root.
+pub fn draw_drag_badge<M>(
+    mut v: ui.View<M>, p: kit.Palette, c: kit.reorder.DragSession, title: str, move symbol: kit.Symbol, count: u64,
+) {
+    let .Some(h) = c.item() else { return }
+    let overlay = v.open_stack(
+        "hand", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) },
+    )
+    let font = p.font(.Body)
+    let icon = if symbol.is_none() { 0.0 } else { DRAG_BADGE_ICON_SIZE }
+    let words = kit.truncate(mut v, title, font, MAX_DRAG_BADGE_WIDTH, .Middle)
+    let wide = std.f32.ceil(v.measure_text(words, font))
+    let many = "$count"
+    let badge = if count > 1 { std.f32.ceil(v.measure_text(many, font)) + kit.SPACE_M } else { 0.0 }
+    let w = kit.SPACE_S * 2.0 + icon + wide + if count > 1 { badge + kit.SPACE_S } else { 0.0 }
+    let look = ui.Style {
+        bg: .Some(p.content_background), radius: p.metrics.radii.control, border_w: 1.0, border: .Some(p.separator)
+        shadow_blur: 12.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.25)
+    }
+    // Below the pointer and to its right, so that the target stays in sight.
+    kit.decoration(mut v, "card", ui.Rect.new(h.x + 10.0, h.y + 8.0, w, DRAG_BADGE_HEIGHT), look) { mut v =>
+        kit.paint_line(mut v, words, kit.SPACE_S + icon, wide + 2.0, font, p.label)
+        if count > 1 {
+            let at = ui.Rect.new(w - badge - kit.SPACE_XS, kit.SPACE_XS, badge, DRAG_BADGE_HEIGHT - kit.SPACE_S)
+            kit.place_styled(mut v, "count", at, ui.Style { bg: .Some(p.accent), corners: .Capsule }) { mut v =>
+                kit.paint_line(mut v, many, kit.SPACE_M / 2.0, badge, font, p.on_accent)
+            }
+        }
+        if icon > 0.0 {
+            let look = kit.IconStyle { x: kit.SPACE_S + icon / 2.0 - 2.0, color: p.secondary }
+            kit.draw_icon(mut v, "symbol", symbol, look, p)
+        }
+    }
+    v.end(move overlay)
+    v.decorative()
+}
+priv const DRAG_BADGE_ICON_SIZE: f32 = 22.0
+priv const MAX_DRAG_BADGE_WIDTH: f32 = 220.0
+priv const DRAG_BADGE_HEIGHT: f32 = 26.0
+
+/// What the pointer does to a row.
+priv fn Rows.row_reply(r: Rows, e: ui.InputEvent, s: RowView, rows_view: RowsView) -> ui.Reply<RowsMsg> {
+    let is_pressed = r.press is .Some(g) && g.row == s.row && !g.is_removed
+    match e.kind {
+        .Down { button, clicks } => {
+            if kit.opens_menu(button, e.mods) {
+                return .Menu(.Menu { row: .Some(s.row), source: .Pointer })
+            }
+            if !(button is .Left) { return .Pass }
+            .Send(.Press { row: s.row, clicks, mods: e.mods, x: e.rect.x + e.x, y: e.rect.y + e.y, inside: e.x })
+        }
+        .Move => {
+            if !is_pressed { return .Pass }
+            .Send(.Drag { x: e.rect.x + e.x, y: e.rect.y + e.y, row: e.rect, list: s.y + e.y })
+        }
+        .Up { .. } => if is_pressed { .Send(.Release { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+        .Cancel => if is_pressed { .Send(.Cancel) } else { .Pass }
+        // The engine asks only what is in front, and that is the row.
+        .Wheel { .. } => r.wheel(e, rows_view) ?? .Pass
+        _ => .Pass
+    }
+}
+
+/// The reply to a wheel, also for something that an owner draws over the rows.
+pub fn Rows.wheel(r: Rows, e: ui.InputEvent, rows_view: RowsView) -> Option<ui.Reply<RowsMsg>> {
+    if e.kind is .Wheel { dx, dy, precise, phase, momentum } && rows_view.scrolls_sideways
+        && (dx.abs() > dy.abs() || is_scroll_end(phase, momentum)) {
+        return .Some(.Send(.ScrollSideways(.Wheel { by: dx, precise, phase, momentum, at_ns: e.time_ns })))
+    }
+    .Some(match r.scroll.input(e)? {
+        .Send(m) => .Send(.Scroll(m)), .Menu(m) => .Menu(.Scroll(m)), .Take => .Take, .Pass => .Pass
+    })
+}
+
+/// What everything else does, and the pointer beside the rows.
+priv fn Rows.reply(r: Rows, move e: ui.InputEvent, rows_view: RowsView, now: u64) -> ui.Reply<RowsMsg> {
+    if r.wheel(e, rows_view) is .Some(reply) { return move reply }
+    match e.kind {
+        .Down { button, .. } => {
+            if kit.opens_menu(button, e.mods) {
+                return .Menu(.Menu { row: r.row_at(e.y, now), source: .Pointer })
+            }
+            if button is .Left { .Send(.PressEmpty) } else { .Pass }
+        }
+        .Key { key, .. } => {
+            if key is .F { n } && n == 10 && e.mods.shift || key is .Enter && e.mods.ctrl {
+                return .Menu(.Menu { row: r.selection.focused_row(), source: .Keyboard })
+            }
+            if r.takes_key(key, e.mods, rows_view, now) { .Send(.Key { key, mods: e.mods }) } else { .Pass }
+        }
+        .Paste { text } => if rows_view.cells is .Some(_) { .Send(.Paste(move text)) } else { .Pass }
+        .Text { text } => if text.is_empty() { .Pass } else { .Send(.Type(move text)) }
+        _ => .Pass
+    }
+}
+priv fn Rows.takes_key(r: Rows, key: ui.KeyIn, mods: ui.Mods, rows_view: RowsView, now: u64) -> bool {
+    // The field takes Tab too, also in the last cell.
+    if rows_view.is_editing && rows_view.cells is .Some(_) && key is .Tab {
+        return !mods.cmd && !mods.ctrl && !mods.opt
+    }
+    if rows_view.cells is .Some(c) && c.takes_key(key, mods) { return true }
+    if rows_view.is_editing && key is .Backspace | .Delete | .Escape { return !mods.cmd && !mods.ctrl && !mods.opt }
+    let all = rows_view.keys is .All
+    let sides = !(rows_view.keys is .Vertical) && key is .Left | .Right
+    if mods.ctrl || mods.opt && !sides { return false }
+    match key {
+        .Down | .Up => all || !mods.cmd
+        .Home | .End | .PageUp | .PageDown | .Enter => !mods.cmd
+        .Space => !mods.cmd && (!(rows_view.keys is .Horizontal) || rows_view.is_editing || r.type_ahead.is_active(now))
+        .Left | .Right => sides && !mods.cmd
+        .F { n } => all && n == 2
+        .Backspace => all && mods.cmd
+        .Escape => r.press is .Some(_)
+        .Char { ch } => ch == SELECT_ALL && mods.cmd && r.selection.allows_multiple
+        _ => false
+    }
+}
+
+priv fn CellGrid.takes_key(c: CellGrid, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.ctrl || mods.opt { return false }
+    match key {
+        .Tab => !mods.cmd && if mods.shift { c.has_previous } else { c.has_next }
+        .Backspace | .Delete => !mods.cmd
+        .Char { ch } => mods.cmd && !mods.shift && (ch == 'a' || ch == 'c' || ch == 'x')
+        _ => false
+    }
+}
+
+/// The reply with the owner's message.
+priv fn with_send<M>(move r: ui.Reply<RowsMsg>, send: (move RowsMsg) -> M from {}) -> ui.Reply<M> from {} {
+    match move r { .Send(a) => .Send(send(move a)), .Menu(a) => .Menu(send(move a)), .Take => .Take, .Pass => .Pass }
+}

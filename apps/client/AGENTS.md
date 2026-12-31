@@ -1,0 +1,99 @@
+# The Codevisor client
+
+The desktop client of Codevisor, in Blood, for macOS and soon Linux and Windows. It replaces the Swift app in `apps/macos`. Look things up there and in `docs/blood/features`, but don't translate it: take what it does, and build it the way it should have been built. The same goes for `apps/blood`, which goes away.
+
+No Node and no JavaScript run in this client.
+
+## Commands
+
+Run them from the root of the repository. They wait in the repository's queue for the cores of this Mac by themselves.
+
+```sh
+./b check                      # type-check the client and the tools. --all: the engine too
+./b test apps/client/panes     # the tests of a folder. --live: those that use the real Mac
+./b style                      # the rules below that a program can check. --help lists them
+./b client --samples           # build it and open its window, with made-up machines and workspaces
+./b drive start --samples      # run it without a window, then: ./b drive tree, do 'press New Chat', shot a.png,
+                               # film a.mp4 'key cmd+b', stop
+./b pictures                   # compare the window with the approved pictures. --approve keeps the new ones
+./b speed                      # compare its speed, memory and size with the baseline
+./b tree                       # every package with what it is
+```
+
+`packages/blood/docs/TOOLS.md` has the rest. Everything they make is in `build/`, so several worktrees can build and run the client at the same time. Never open a window to check something: `./b drive` shows the same.
+
+## Where things are
+
+| Folder                                       | What it is                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `main.blood`, `args.blood`, `pictures.blood` | The program: its layers, its options, the pictures to compare                    |
+| `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus |
+| `pages`                                      | An open workspace: its tabs, and the panes of each                               |
+| `contents`                                   | What can be in a pane. One case for each kind of tab                             |
+| `new_tab`, `sidebar`, `inspector`, `panes`   | What a person sees and would name                                                |
+| `workspaces`                                 | The words for machines, workspaces and tabs                                      |
+| `icons`                                      | Every icon, by what it means                                                     |
+| `samples`                                    | The made-up world for tests, pictures and speed                                  |
+
+What the server could use too, or a second program, goes to `packages/blood`. Its `README.md` says how.
+
+## Adding a feature without being in anyone's way
+
+1. **Give it a folder of its own.** `apps/client/transcript` is the package `client.transcript`. The first line of its `package.blood` says its kind and what it is, as in `/// Part: the messages of a chat.` No list needs a line for it.
+2. **Join it in one place, with one line in each list:**
+
+   | You add                                     | Where it joins                                                                                                  |
+   | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+   | A kind of tab, such as a terminal           | A case in `State`, `Msg` and `State.new` of `contents/state.blood`, and in `TabContent` of `workspaces`         |
+   | A section of the inspector                  | A case of `Section` in `inspector`                                                                              |
+   | A command, with its key and menu item       | A line in `Command` and `for_kit` in `window/commands.blood`. The menu bar, the palette and the tooltips follow |
+   | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                         |
+   | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                         |
+   | An option of the command line               | `args.blood`                                                                                                    |
+
+3. **Keep what you change elsewhere small.** Someone else is in the same file. If your feature needs more than a few lines in `window` or `pages`, the way they join parts is wrong: say so before you work around it.
+4. **Show it in `samples`,** so that it can be seen without a server, and add a case to `Picture` if it has a look of its own.
+
+The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`. In short, a part never names a composition, and says with `Out` what others should do.
+
+## Rules
+
+- **No implicit state machines.** What excludes each other is one enum with named cases that carry their data: `Load { Waiting(since), Failed(reason), Ready(items) }`, never `is_loading` with `error: Option<str>`. The only bools in a `State` are answers that have nothing to do with each other.
+- **`State`, `Msg`, `Out`, `on`, `draw`.** Only `on` changes the state. `draw` reads it, and does no work that `on` could have done once.
+- **Everything outside goes through a service:** the server, files, processes, the clock. `on` asks and never waits, and the answer comes back as a message. The live layer is given in `main.blood`, the mock is in `samples`. See `packages/blood/docs/SERVICES.md`.
+- **Platform code has its own files.** Native code is in a folder called `mac`, `linux` or `windows` of a package that wraps just that one thing, behind a service. Nothing else asks which platform it is on.
+- **Icons by meaning.** `icons.Icon.Terminal.symbol()`, never `kit.Symbol.…`. The whole set will be switched there.
+- **Look and controls come from `packages/blood/kit`.** Colors, sizes and springs are its tokens. A control that two parts need goes there.
+- **Every control has a name** for screen readers, works with the keyboard, and is told by the same name in tests.
+
+## Speed
+
+It is a feature of every change, not a later step.
+
+- A key or click shows in the next frame. Work that takes longer than a millisecond doesn't belong in `on` or `draw`: a worker does it.
+- `draw` runs for every frame while something moves, up to 120 times a second. It draws only what can be seen, and copies no text or list. Lists that can be long use `kit.list`, `kit.tree` or `kit.navigation`, which do.
+- An idle window draws nothing. No timer runs to look whether something has changed.
+- What was seen last is kept, so that the first frame is full.
+
+`apps/client/window/speed_tests.blood` fails when an idle window draws or a long list costs more than a short one. `./b speed` measures the rest. Run it after a change to what scrolls, streams or starts.
+
+## Before you ship
+
+1. `./b check`, `./b style`, and `./b test` for the folders you changed.
+2. `./b pictures`, and look at each difference in `build/pictures`. Approve only what you meant to change.
+3. Use what you changed with `./b drive`, and look at a picture of it. If something moves, film it and look at the frames.
+4. `./b speed` when it could have become slower.
+5. `bun run ship`.
+
+## Writing Blood
+
+Follow the [Blood style guide](https://github.com/anomalyco/blood/blob/HEAD/docs/style.md), and what is around you. What is easy to get wrong:
+
+- Name things with the word that a developer would search for: a noun for a type, a verb for a function, a unit in a constant (`EXIT_TIMEOUT_MS`), one word for one idea.
+- `pub` is for other packages. A function that only its file uses is `priv`, and one that the rest of the package uses has neither. A field of a `pub struct` is `pub` or `priv`, and `priv` lets the whole package use it.
+- Parameters borrow. `move` passes something on, `.clone()` makes a second owner.
+- A closure that is kept can't capture. Pass a function.
+- A default of a field must be a constant, not a field of one.
+- `std` first: `std.num.clamp`, `std.Vec.sort_by`, `std.enc.*`, `std.text.*`.
+- An ordinary test uses only made-up layers. One with real files, processes, sockets, windows or clocks gets `@tag("live")`.
+- Comments say what the code can't, in plain English.

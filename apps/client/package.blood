@@ -1,0 +1,13 @@
+/// Composition: Codevisor, the window on your agents, projects and machines.
+Package {
+    name: "client"
+    entry: "client.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }
+        Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples" }
+        Dep { name: "client.workspaces" }
+    ]
+    // For `std.os.Libc`, which `./b drive` listens with. There is no C here.
+    ffi: Ffi {}
+}

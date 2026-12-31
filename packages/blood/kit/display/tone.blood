@@ -1,0 +1,41 @@
+/// What a color says about something. Badges, dots and callouts share these.
+namespace kit
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Tone { Neutral, Accent, Success, Warning, Error }
+
+/// The full color, for a fill, a dot or a symbol.
+@budget(max_heap_allocs: 0)
+pub fn Tone.color(t: Tone, p: Palette) -> ui.Color {
+    match t {
+        .Neutral => p.secondary, .Accent => p.accent, .Success => p.green, .Warning => p.orange, .Error => p.red
+    }
+}
+/// A pale form of the color, for a surface with text on it.
+@budget(max_heap_allocs: 0)
+pub fn Tone.background(t: Tone, p: Palette) -> ui.Color {
+    if t is .Neutral { p.ink(0.08) } else { t.color(p).with_alpha(if p.dark { 0.2 } else { 0.13 }) }
+}
+/// The color of text that can be read on its `background`. The system's own colors are too light for that in light
+/// mode.
+@budget(max_heap_allocs: 0)
+fn Tone.text_color(t: Tone, p: Palette) -> ui.Color {
+    if t is .Neutral { return p.secondary }
+    let share: f32 = match t { .Success | .Warning => 0.55, .Neutral | .Accent | .Error => 0.35 }
+    ui.Color.mix_srgb(t.color(p), p.ink(1.0), if p.dark { 0.35 } else { share })
+}
+/// White or black, whichever reads better on the opaque color `c`.
+@budget(max_heap_allocs: 0)
+fn label_color_on(c: ui.Color) -> ui.Color {
+    let light = luminance(c)
+    if (light + 0.05) * (light + 0.05) < 0.05 * 1.05 * WHITE_LABEL_BIAS { white(1.0) } else { black(0.85) }
+}
+/// The Mac writes white on its red and its blue, where black would read a little better.
+priv const WHITE_LABEL_BIAS: f32 = 1.8
+
+/// Says the same with a shape, for people who don't tell the colors apart.
+fn Tone.symbol(t: Tone) -> Symbol {
+    match t {
+        .Neutral => .MinusCircleFill, .Accent => .InfoCircleFill, .Success => .CheckmarkCircleFill
+        .Warning => .ExclamationmarkTriangleFill, .Error => .XmarkCircleFill
+    }
+}

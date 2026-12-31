@@ -1,0 +1,107 @@
+/// `--headless --listen NAME`: another program asks the running app for its tree and its pictures, and gives it input.
+/// `tools/drive` is that program, and docs/TOOLS.md says how to use it. A request is one line, and so is its
+/// answer, as JSON with `ok` and `text` or `error`:
+///
+///     wait                  when everything rests, `busy` says whether it gave up
+///     tree [json] [full]    what a screen reader finds, with a number for each
+///     do LINE               a line of `dev_tools.script` without its time
+///     shot PATH             a picture of the window at rest
+///     film PATH             begins a film of what the window draws, and a sheet of its frames beside it
+///     cut SECONDS           ends the film, after this much more of it
+///     stop
+namespace dev_tools.drive
+
+pub extern service Socket {
+    /// Sleeps for up to `ms`, or until there is a request. Gives whether there is one.
+    fn wait_for_request(ms: u64) -> u64 = "dev_tools_socket_wait"
+    fn read_request(mut out: [u8]) -> u64 = "dev_tools_socket_take"
+    /// For the client of the last request.
+    fn answer(text: [u8]) = "dev_tools_socket_answer"
+    fn open(folder: [u8], name: [u8], idle_s: u64) -> u64 = "dev_tools_socket_open"
+    fn close() = "dev_tools_socket_close"
+}
+
+/// In the person's own folder for temporary files, because the path of a socket has 104 bytes at most.
+priv const FOLDER: str = "miso-drive"
+/// An app that everybody forgot ends after this.
+priv const IDLE_TIMEOUT_S: u64 = 30 * 60
+priv const MAX_REQUEST_BYTES: u64 = 65536
+priv const MAX_NAME_BYTES: u64 = 32
+
+/// Letters, digits and dashes.
+fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len > MAX_NAME_BYTES || name.starts_with("-") { return false }
+    let bytes: [u8] = name
+    bytes.all({ c => std.text.is_ascii_alnum(c) || c == '-' })
+}
+
+priv const OPENED: u64 = 0
+priv const IN_USE: u64 = 1
+priv const TOO_LONG: u64 = 2
+priv const NOT_PRIVATE: u64 = 3
+priv const FAILED: u64 = 4
+
+/// Starts to listen in `parent`. Gives what is wrong, if anything is.
+fn listen(name: str, parent: str) -> Option<str> needs { Socket } {
+    let folder = std.path.join(parent, FOLDER)
+    match Socket.open(folder, name, IDLE_TIMEOUT_S) {
+        OPENED => .None
+        IN_USE => .Some("an app called $name is running already")
+        TOO_LONG => .Some("the path of a socket can't be as long as $folder/$name.sock")
+        NOT_PRIVATE => .Some("$folder must be a folder that only you can open")
+        FAILED => .Some("can't open a socket in $folder")
+        n => .Some("can't open a socket in $folder, and nobody knows why: $n")
+    }
+}
+
+/// How the tree of a window is written: as lines, as lines with whole texts, or as JSON, which always has them whole.
+@derive(Copy, Eq) enum TreeForm { Lines, Full, Json }
+@derive(Eq) enum Request { Wait, Tree(TreeForm), Run(str), Screenshot(str), Film(str), Cut(f64), Stop }
+
+/// What is wrong with a line goes back to whoever wrote it, as it is. No code tells one failure from another.
+priv fn parse_request(line: str) -> Result<Request, str> {
+    let line = line.trim()
+    let space = std.text.find(line, " ") catch { std.NotFound {} => line.len }
+    let rest = line[space..line.len].trim()
+    let words = rest.split(" ")
+    match line[0..space] {
+        "wait" if rest.is_empty() => .Ok(.Wait)
+        "stop" if rest.is_empty() => .Ok(.Stop)
+        "tree" => {
+            for w in words { if !(w is "" | "json" | "full") { return .Err("a tree is json or full, not $w") } }
+            .Ok(.Tree(if words.contains("json") { .Json } else if words.contains("full") { .Full } else { .Lines }))
+        }
+        "do" if !rest.is_empty() => .Ok(.Run(rest))
+        "shot" if rest.starts_with("/") => .Ok(.Screenshot(rest))
+        "shot" => .Err("a shot needs the whole path of its file")
+        "film" if rest.starts_with("/") && rest.ends_with(".mp4") => .Ok(.Film(rest))
+        "film" => .Err("a film needs the whole path of its .mp4 file")
+        "cut" => {
+            let seconds: Option<f64> = try std.num.parse_f64(rest)
+            match seconds {
+                .Some(s) if s >= 0.0 && s <= 60.0 => .Ok(.Cut(s)), _ => .Err("a film goes on for 0 to 60 seconds")
+            }
+        }
+        _ => .Err("a request is wait, tree, do LINE, shot PATH, film PATH, cut SECONDS or stop")
+    }
+}
+
+/// The request that came in, or none.
+fn next_request() -> Option<Result<Request, str>> needs { Socket } {
+    if Socket.wait_for_request(0) == 0 { return .None }
+    let bytes = std.buf.filled<u8>(MAX_REQUEST_BYTES, 0)
+    let n = {
+        let into: [u8] = std.buf.slice_u8_mut(mut bytes, 0, MAX_REQUEST_BYTES)
+        Socket.read_request(mut into)
+    }
+    if n == 0 { return .None }
+    .Some(parse_request(std.text.from_utf8_lossy(std.buf.slice_u8(bytes, 0, n))))
+}
+
+/// `more` are other members of the answer, each after a comma.
+fn send_text(text: str, more: str = "") needs { Socket } {
+    Socket.answer("{\"ok\": true, \"text\": ${std.json.encode<str>(text)}$more}")
+}
+fn send_error(reason: str) needs { Socket } {
+    Socket.answer("{\"ok\": false, \"error\": ${std.json.encode<str>(reason)}}")
+}

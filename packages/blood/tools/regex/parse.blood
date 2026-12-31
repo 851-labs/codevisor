@@ -1,0 +1,248 @@
+/// From the text of a pattern to a tree.
+namespace tools.regex
+
+/// Characters, by the bits of those below 128. The others go by what they are.
+struct CharSet {
+    low: u64 = 0
+    high: u64 = 0
+    ranges: Vec<(u32, u32)> = []
+    words: bool = false
+    spaces: bool = false
+    /// What isn't a word, a space or a digit: so nearly everything above 128.
+    not_words: bool = false
+    not_spaces: bool = false
+    not_digits: bool = false
+    negated: bool = false
+}
+@derive(Copy) enum Assertion { LineStart, LineEnd, TextStart, TextEnd, LastLineEnd, WordBoundary, NotWordBoundary }
+enum Node {
+    Set(u64)
+    Sequence(Vec<Node>)
+    Alternatives(Vec<Node>)
+    Repeat { what: Node, min: u64, max: u64, is_greedy: bool }
+    Group { what: Node, n: u64 }
+    Assertion(Assertion)
+    Lookaround { what: Node, is_ahead: bool, holds: bool }
+}
+
+fn is_word(c: std.text.Char) -> bool {
+    if c < 128 { return std.text.is_ascii_alnum(c.to_u8()) || c == '_' }
+    std.text.is_alphanumeric(c)
+}
+priv fn CharSet.add(mut s: CharSet, from: u32, to: u32) {
+    for c in from..std.num.min(to + 1, 128) {
+        if c < 64 { s.low |= 1 << c.to_u64() } else { s.high |= 1 << (c - 64).to_u64() }
+    }
+    if to >= 128 { s.ranges.push((from, to)) }
+}
+/// Whether a character below 128 is what `\w` and the like stand for, by their letter.
+priv fn is_in_class(c: std.text.Char, letter: u32) -> bool {
+    match letter {
+        'w' => is_word(c)
+        'W' => !is_word(c)
+        's' => std.text.is_whitespace(c)
+        'S' => !std.text.is_whitespace(c)
+        'd' => std.text.is_ascii_digit(c.to_u8())
+        'D' => !std.text.is_ascii_digit(c.to_u8())
+        _ => false
+    }
+}
+/// Adds what `\w` and the like stand for, and says whether it is one of them.
+priv fn CharSet.add_class(mut s: CharSet, letter: u32) -> bool {
+    for c in 0u32..128 { if is_in_class(std.text.Char(c), letter) { s.add(c, c) } }
+    match letter {
+        'w' => { s.words = true }
+        'W' => { s.not_words = true }
+        's' => { s.spaces = true }
+        'S' => { s.not_spaces = true }
+        'D' => { s.not_digits = true }
+        'd' => {}
+        _ => return false
+    }
+    true
+}
+/// Whether a character from 128 on is in it.
+fn CharSet.has_non_ascii(s: CharSet, c: std.text.Char) -> bool {
+    let is_in = s.not_digits || s.words && is_word(c) || s.not_words && !is_word(c)
+        || s.spaces && std.text.is_whitespace(c) || s.not_spaces && !std.text.is_whitespace(c)
+    (is_in || s.ranges.any({ r => c >= r.0 && c <= r.1 })) != s.negated
+}
+fn CharSet.may_have_non_ascii(s: CharSet) -> bool {
+    s.negated || s.words || s.not_words || s.spaces || s.not_spaces || s.not_digits || !s.ranges.is_empty()
+}
+
+/// `groups` counts the whole match too. `starts_at_line` and `dot_all` are what `(?m)` and `(?s)` say.
+struct Parser { text: Vec<u32>, at: u64, sets: Vec<CharSet>, groups: u64, by_line: bool, dot_all: bool }
+
+fn Parser.new(text: str) -> Parser {
+    let r = Parser { text: [], at: 0, sets: [], groups: 1, by_line: false, dot_all: false }
+    for c in text.chars() { r.text.push(c.to_u64().to_u32()) }
+    for (words, by_line, dot_all) in [("(?m)", true, false), ("(?s)", false, true), ("(?ms)", true, true)] {
+        if text.starts_with(words) { r.at = words.len(); r.by_line = by_line; r.dot_all = dot_all }
+    }
+    r
+}
+priv fn Parser.peek(r: Parser) -> Option<u32> { r.text.get_cloned(r.at) }
+/// Goes past these words when they are next.
+priv fn Parser.skip_if(mut r: Parser, words: str) -> bool {
+    let at = r.at
+    for c in words.chars() {
+        if at >= r.text.len() || r.text[at] != c { return false }
+        at += 1
+    }
+    r.at = at
+    true
+}
+priv fn Parser.next(mut r: Parser) -> u32 {
+    r.at += 1
+    r.text[r.at - 1]
+}
+priv fn Parser.add_set(mut r: Parser, move s: CharSet) -> Node {
+    r.sets.push(move s)
+    .Set(r.sets.len() - 1)
+}
+fn Parser.parse_alternatives(mut r: Parser) -> Node {
+    let all: Vec<Node> = [r.parse_sequence()]
+    while r.skip_if("|") { all.push(r.parse_sequence()) }
+    if all.len() == 1 { all.pop() ?? .Sequence([]) } else { .Alternatives(move all) }
+}
+priv fn Parser.parse_sequence(mut r: Parser) -> Node {
+    let all: Vec<Node> = []
+    while true {
+        let c = r.peek() ?? break
+        if c == '|' || c == ')' { break }
+        let one = r.parse_atom()
+        all.push(r.parse_repeat(move one))
+    }
+    .Sequence(move all)
+}
+/// What stands after a piece: how often it comes.
+priv fn Parser.parse_repeat(mut r: Parser, move one: Node) -> Node {
+    let (min, max): (u64, u64) = (1, 1)
+    if r.skip_if("*") { min = 0; max = NO_INDEX }
+    else if r.skip_if("+") { max = NO_INDEX }
+    else if r.skip_if("?") { min = 0 }
+    else {
+        let (from, to) = r.parse_counts() ?? return one
+        min = from
+        max = to
+    }
+    let is_greedy = !r.skip_if("?")
+    .Repeat { what: move one, min, max, is_greedy }
+}
+/// `{2}`, `{2,}` or `{2,5}`. Any other brace is only a brace.
+priv fn Parser.parse_counts(mut r: Parser) -> Option<(u64, u64)> {
+    let start = r.at
+    if !r.skip_if("{") { return .None }
+    let min = r.parse_number()
+    let max = if r.skip_if(",") { r.parse_number() ?? NO_INDEX } else { min ?? 0 }
+    if min is .None || !r.skip_if("}") {
+        r.at = start
+        return .None
+    }
+    .Some((min ?? 0, max))
+}
+priv fn Parser.parse_number(mut r: Parser) -> Option<u64> {
+    let n: Option<u64> = .None
+    while true {
+        let c = r.peek() ?? break
+        if c < '0' || c > '9' { break }
+        n = .Some((n ?? 0) * 10 + (c - '0').to_u64())
+        r.at += 1
+    }
+    n
+}
+priv fn Parser.parse_atom(mut r: Parser) -> Node {
+    if r.skip_if("(?:") { return r.parse_group_body() }
+    for (words, is_ahead, holds) in [
+        ("(?=", true, true), ("(?!", true, false), ("(?<=", false, true), ("(?<!", false, false)
+    ] {
+        if r.skip_if(words) { return .Lookaround { what: r.parse_group_body(), is_ahead, holds } }
+    }
+    let c = r.next()
+    match c {
+        '(' => {
+            // Names and flags inside aren't known here.
+            assert r.peek() != .Some('?')
+            let n = r.groups
+            r.groups += 1
+            .Group { what: r.parse_group_body(), n }
+        }
+        '[' => r.parse_class()
+        '^' => .Assertion(if r.by_line { .LineStart } else { .TextStart })
+        '$' => .Assertion(if r.by_line { .LineEnd } else { .LastLineEnd })
+        '.' => {
+            let s = CharSet { negated: true }
+            s.low = if r.dot_all { std.u64.MAX } else { std.u64.MAX ^ (1 << 10) }
+            s.high = std.u64.MAX
+            r.add_set(move s)
+        }
+        '\\' => {
+            let letter = r.next()
+            match letter {
+                'b' => return .Assertion(.WordBoundary)
+                'B' => return .Assertion(.NotWordBoundary)
+                'A' => return .Assertion(.TextStart)
+                'Z' => return .Assertion(.TextEnd)
+                _ => {}
+            }
+            let s = CharSet {}
+            if !s.add_class(letter) {
+                let plain = escaped_char(letter)
+                s.add(plain, plain)
+            }
+            r.add_set(move s)
+        }
+        _ => {
+            assert c != '*' && c != '+' && c != '?'
+            let s = CharSet {}
+            s.add(c, c)
+            r.add_set(move s)
+        }
+    }
+}
+priv fn Parser.parse_group_body(mut r: Parser) -> Node {
+    let inside = r.parse_alternatives()
+    assert r.skip_if(")")
+    inside
+}
+/// What a backslash makes of a letter that is no class.
+priv fn escaped_char(letter: u32) -> u32 {
+    match letter {
+        'n' => '\n'
+        't' => '\t'
+        'r' => '\r'
+        _ => {
+            // `\1` and other letters mean something that isn't known here.
+            assert letter >= 128 || letter == '_' || !std.text.is_ascii_alnum(letter.to_u8())
+            letter
+        }
+    }
+}
+priv fn Parser.parse_class(mut r: Parser) -> Node {
+    let s = CharSet {}
+    let is_negated = r.skip_if("^")
+    let start = r.at
+    while r.at == start || r.peek() != .Some(']') {
+        let c = r.next()
+        if c == '\\' {
+            let letter = r.next()
+            if s.add_class(letter) { continue }
+            c = escaped_char(letter)
+        }
+        let to = c
+        if r.peek() == .Some('-') && r.text[r.at + 1] != ']' {
+            r.at += 1
+            to = r.next()
+            if to == '\\' { to = escaped_char(r.next()) }
+        }
+        s.add(c, to)
+    }
+    r.at += 1
+    if is_negated {
+        s.negated = true
+        s.low = s.low ^ std.u64.MAX
+        s.high = s.high ^ std.u64.MAX
+    }
+    r.add_set(move s)
+}

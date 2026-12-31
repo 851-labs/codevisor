@@ -1,0 +1,94 @@
+/// The row of small images, in a window nobody sees.
+namespace kit.images
+
+priv const ROOM: f32 = 600.0
+priv enum FilmPageMsg { Film(FilmMsg) }
+priv struct FilmPage { film: Filmstrip = Filmstrip.new(), images: Vec<Image>, at: u64 = 0 }
+impl ui.App<FilmPageMsg> for FilmPage {
+    fn draw(a: FilmPage, mut v: ui.View<FilmPageMsg>) {
+        a.film.draw(mut v, "film", a.images, a.at, ROOM, kit.palette_of(v.look()), { (m) -> FilmPageMsg => .Film(m) })
+    }
+    fn on(mut a: FilmPage, m: FilmPageMsg, mut cmds: ui.Cmds<FilmPageMsg>) {
+        match m { .Film(m) => if a.film.on(m, mut cmds) is .Some(i) { a.at = i } }
+    }
+}
+/// `n` images of the same shape.
+priv fn film_desk(n: u64, at: u64) -> kit.testing.TestWindow<FilmPage, FilmPageMsg> {
+    let images = [Image { source: "ridge-$i", name: "Lake ${i + 1}", width: 600, height: 400 } for i in 0..n]
+    let d = kit.testing.TestWindow.open(ROOM, FILM_HEIGHT, FilmPage { images, at }, kit.testing.FRAME_120HZ_NS)
+    d.advance_ms(50)
+    d
+}
+priv fn spot(d: kit.testing.TestWindow<FilmPage, FilmPageMsg>, i: u64) -> ui.Rect {
+    d.rect_of("Lake ${i + 1}, ${i + 1} of ${d.page.images.len()}")
+}
+priv fn middle(d: kit.testing.TestWindow<FilmPage, FilmPageMsg>, i: u64) -> f32 {
+    let r = spot(d, i)
+    r.x + r.w / 2.0
+}
+priv fn drawn(d: kit.testing.TestWindow<FilmPage, FilmPageMsg>) -> u64 {
+    let n = d.page.images.len()
+    let count: u64 = 0
+    for i in 0..n { if d.shows("Lake ${i + 1}, ${i + 1} of $n") { count += 1 } }
+    count
+}
+priv fn wheel(mut d: kit.testing.TestWindow<FilmPage, FilmPageMsg>, dx: f32, dy: f32) {
+    d.send_input(.Wheel { x: ROOM / 2.0, y: 20.0, dx, dy, precise: true })
+    d.advance_ms(20)
+}
+
+test "a few images are in the middle, and the wheel leaves them there" {
+    let d = film_desk(3, 0)
+    assert (middle(d, 1) - ROOM / 2.0).abs() <= 1.0
+    let before = spot(d, 0)
+    wheel(mut d, 80.0, 0.0)
+    assert spot(d, 0) == before
+}
+test "of hundreds only those in sight are drawn, with the one that shows in the middle" {
+    let d = film_desk(400, 200)
+    assert (middle(d, 200) - ROOM / 2.0).abs() <= 1.0 && drawn(d) < 20
+    // It moves to the next one, and rests there.
+    d.click("Lake 203, 203 of 400")
+    d.advance_ms(1500)
+    assert d.page.at == 202 && (middle(d, 202) - ROOM / 2.0).abs() <= 1.0
+    let frames = d.shell.presented
+    d.advance_ms(500)
+    assert d.shell.presented == frames
+}
+test "the ends stay at the ends" {
+    let d = film_desk(40, 0)
+    assert spot(d, 0).x == FILM_PADDING
+    d.page.at = 39
+    d.redraw()
+    d.advance_ms(1500)
+    assert (spot(d, 39).right() - (ROOM - FILM_PADDING)).abs() <= 0.5
+}
+test "the wheel scrolls either way, and another image brings the row back" {
+    let d = film_desk(400, 200)
+    let before = middle(d, 200)
+    wheel(mut d, 100.0, 0.0)
+    assert (middle(d, 200) - (before - 100.0)).abs() <= 0.5
+    wheel(mut d, 0.0, 50.0)
+    assert (middle(d, 200) - (before - 150.0)).abs() <= 0.5 && d.page.at == 200
+    d.page.at = 201
+    d.redraw()
+    d.advance_ms(1500)
+    assert (middle(d, 201) - ROOM / 2.0).abs() <= 1.0
+}
+test "Tab stops at the image that shows, and the arrow keys take the keyboard along" {
+    let d = film_desk(400, 200)
+    assert d.tab_to("Lake 201, 201 of 400") && d.focused_name().contains("selected")
+    for _ in 0..12 {
+        d.key(.Right)
+        d.advance_ms(100)
+    }
+    assert d.page.at == 212 && d.focused_name().starts_with("Lake 213, 213 of 400")
+    d.key(.Left)
+    assert d.page.at == 211
+}
+test "very wide and very tall images are cut, and keep their shape" {
+    let wide = Image { source: "a", name: "A", width: 4000, height: 400 }
+    assert wide.tile_width(FILM_TILES) == FILM_TILES.max_width
+    assert wide.cover(ui.Size { w: FILM_TILES.max_width, h: FILM_TILES.h }) == ui.Size { w: 440.0, h: 44.0 }
+    assert Image { source: "a", name: "A", width: 100, height: 4000 }.tile_width(FILM_TILES) == FILM_TILES.min_width
+}

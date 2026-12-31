@@ -1,0 +1,14 @@
+/// What takes the clicks and the keyboard in a control, for `cmds.focus`, `tooltip_for` and tests. `at` is the
+/// control itself: `v.scope_id().child(key)` where it is drawn. A tip by its key needs none of these.
+namespace kit
+
+/// Buttons, switches, sliders and whatever else has one place to click.
+pub fn hit_id(at: ui.Id) -> ui.Id { at.child("touch") }
+/// The same on a piece of glass: `glass_button`, `glass_icon_button`, `toolbar_button` and `toolbar_picker`.
+pub fn glass_id(at: ui.Id) -> ui.Id { hit_id(at.child("on")) }
+/// Where the text goes in `field`, `search_field` and `secure_field`.
+pub fn field_id(at: ui.Id) -> ui.Id { at.child("field") }
+/// The segment numbered `i` of `segmented_control`.
+fn segment_id(at: ui.Id, i: u64) -> ui.Id { hit_id(at.child("segment-$i").child("face")) }
+/// The action numbered `i` of `toolbar_group` and `toolbar_history`.
+fn action_id(at: ui.Id, i: u64) -> ui.Id { hit_id(at.child("on").child("actions").child("action-$i")) }

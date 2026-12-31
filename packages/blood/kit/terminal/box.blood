@@ -1,0 +1,154 @@
+/// Lines, boxes and blocks, drawn as rectangles. A font leaves gaps between them from one row to the next.
+namespace kit.terminal
+
+/// What goes from the middle of a cell to its edges, for U+2500 to U+257F. Two bits for each of left, right, up and
+/// down, from the lowest on: 1 is a light line, 2 a heavy one and 3 a double one. 0 stands for dashes and arcs,
+/// which are drawn below, and for diagonals, which the font draws.
+priv const BOX_ARMS: [u8; 128] = [
+    0x05, 0x0A, 0x50, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x48, 0x84, 0x88,
+    0x41, 0x42, 0x81, 0x82, 0x14, 0x18, 0x24, 0x28, 0x11, 0x12, 0x21, 0x22, 0x54, 0x58, 0x64, 0x94,
+    0xA4, 0x68, 0x98, 0xA8, 0x51, 0x52, 0x61, 0x91, 0xA1, 0x62, 0x92, 0xA2, 0x45, 0x46, 0x49, 0x4A,
+    0x85, 0x86, 0x89, 0x8A, 0x15, 0x16, 0x19, 0x1A, 0x25, 0x26, 0x29, 0x2A, 0x55, 0x56, 0x59, 0x5A,
+    0x65, 0x95, 0xA5, 0x66, 0x69, 0x96, 0x99, 0x6A, 0x9A, 0xA6, 0xA9, 0xAA, 0x00, 0x00, 0x00, 0x00,
+    0x0F, 0xF0, 0x4C, 0xC4, 0xCC, 0x43, 0xC1, 0xC3, 0x1C, 0x34, 0x3C, 0x13, 0x31, 0x33, 0x5C, 0xF4,
+    0xFC, 0x53, 0xF1, 0xF3, 0x4F, 0xC5, 0xCF, 0x1F, 0x35, 0x3F, 0x5F, 0xF5, 0xFF, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x10, 0x04, 0x40, 0x02, 0x20, 0x08, 0x80, 0x09, 0x90, 0x06, 0x60
+]
+/// Which quarters U+2596 to U+259F fill: 1 is the upper left, 2 the upper right, 4 the lower left, 8 the lower right.
+priv const QUARTERS: [u8; 10] = [4, 8, 1, 13, 9, 7, 11, 2, 6, 14]
+
+/// Draws `c` over `cell_width` if it is one of them.
+fn paint_box<Msg>(mut v: ui.View<Msg>, c: u32, cell: ui.Rect, fill: ui.Color) -> bool {
+    if c >= 0x2500 && c <= 0x257F {
+        let arms = BOX_ARMS[(c - 0x2500).to_u64()]
+        if arms != 0 {
+            paint_arms(mut v, arms, cell, fill)
+            return true
+        }
+        match c {
+            d if d >= 0x2504 && d <= 0x2507 => paint_dashes(mut v, c - 0x2504, 3, cell, fill)
+            d if d >= 0x2508 && d <= 0x250B => paint_dashes(mut v, c - 0x2508, 4, cell, fill)
+            d if d >= 0x254C && d <= 0x254F => paint_dashes(mut v, c - 0x254C, 2, cell, fill)
+            0x256D => paint_arc(mut v, cell, true, true, fill)
+            0x256E => paint_arc(mut v, cell, false, true, fill)
+            0x256F => paint_arc(mut v, cell, false, false, fill)
+            0x2570 => paint_arc(mut v, cell, true, false, fill)
+            _ => return false
+        }
+        return true
+    }
+    if c < 0x2580 || c > 0x259F { return false }
+    if c >= 0x2591 && c <= 0x2593 {
+        let share: f32 = match c { 0x2591 => 0.25, 0x2592 => 0.5, _ => 0.75 }
+        let _ = v.paint_rect(ui.PaintRect { at: cell, fill: fill.scale_alpha(share) })
+        return true
+    }
+    if c >= 0x2596 {
+        let on = QUARTERS[(c - 0x2596).to_u64()]
+        for (bit, x, y) in [(1u8, 0.0f32, 0.0f32), (2, 0.5, 0.0), (4, 0.0, 0.5), (8, 0.5, 0.5)] {
+            if on & bit != 0 { fill_part(mut v, cell, ui.Rect.new(x, y, 0.5, 0.5), fill) }
+        }
+        return true
+    }
+    let share = match c {
+        0x2580 => ui.Rect.new(0.0, 0.0, 1.0, 0.5)
+        0x2590 => ui.Rect.new(0.5, 0.0, 0.5, 1.0)
+        0x2594 => ui.Rect.new(0.0, 0.0, 1.0, 0.125)
+        0x2595 => ui.Rect.new(0.875, 0.0, 0.125, 1.0)
+        _ => if c <= 0x2588 {
+            let h = (c - 0x2580).to_f32() / 8.0
+            ui.Rect.new(0.0, 1.0 - h, 1.0, h)
+        } else {
+            ui.Rect.new(0.0, 0.0, (0x2590 - c).to_f32() / 8.0, 1.0)
+        }
+    }
+    fill_part(mut v, cell, share, fill)
+    true
+}
+
+/// Fills a share of the cell, with its edges on pixels.
+priv fn fill_part<Msg>(mut v: ui.View<Msg>, cell: ui.Rect, share: ui.Rect, fill: ui.Color) {
+    let x = ui.engine.on_pixels(cell.x + share.x * cell.w)
+    let y = ui.engine.on_pixels(cell.y + share.y * cell.h)
+    let w = ui.engine.on_pixels(cell.x + share.right() * cell.w) - x
+    let h = ui.engine.on_pixels(cell.y + share.bottom() * cell.h) - y
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill })
+}
+
+/// Half the distance between the two lines of a double one.
+priv const DOUBLE_LINE_OFFSET: f32 = 1.0
+
+priv fn paint_arms<Msg>(mut v: ui.View<Msg>, arms: u8, cell: ui.Rect, fill: ui.Color) {
+    let (x, y) = (ui.engine.on_pixels(cell.x + cell.w / 2.0), ui.engine.on_pixels(cell.y + cell.h / 2.0))
+    for side in 0..4u8 {
+        let kind = (arms >> (side * 2)) & 3
+        if kind == 0 { continue }
+        let thick: f32 = if kind == 2 { 2.0 } else { 1.0 }
+        let shifts: [f32; 2] = if kind == 3 { [0.0 - DOUBLE_LINE_OFFSET, DOUBLE_LINE_OFFSET] } else { [0.0, 0.0] }
+        // Each goes a little past the middle, where it meets the others.
+        let past = if kind == 3 { DOUBLE_LINE_OFFSET + 0.5 } else { thick / 2.0 }
+        let lines: u64 = if kind == 3 { 2 } else { 1 }
+        for i in 0..lines {
+            let at = shifts[i] - thick / 2.0
+            let rect = match side {
+                0 => ui.Rect.new(cell.x, y + at, x + past - cell.x, thick)
+                1 => ui.Rect.new(x - past, y + at, cell.right() - x + past, thick)
+                2 => ui.Rect.new(x + at, cell.y, thick, y + past - cell.y)
+                _ => ui.Rect.new(x + at, y - past, thick, cell.bottom() - y + past)
+            }
+            let _ = v.paint_rect(ui.PaintRect { at: rect, fill })
+        }
+    }
+}
+
+/// Dashes through the middle of the cell, `n` of them. `kind` is 0 for light ones, 1 for heavy ones, and 2 more for
+/// those that go down.
+priv fn paint_dashes<Msg>(mut v: ui.View<Msg>, kind: u32, n: u64, cell: ui.Rect, fill: ui.Color) {
+    let thick: f32 = if kind & 1 == 1 { 2.0 } else { 1.0 }
+    let down = kind >= 2
+    let (start, long) = if down { (cell.y, cell.h) } else { (cell.x, cell.w) }
+    let step = long / n.to_f32()
+    let gap = std.num.max(ui.engine.on_pixels(step * 0.35), 0.5)
+    let across = ui.engine.on_pixels(if down { cell.x + cell.w / 2.0 } else { cell.y + cell.h / 2.0 }) - thick / 2.0
+    for i in 0..n {
+        let from = ui.engine.on_pixels(start + step * i.to_f32())
+        let len = ui.engine.on_pixels(start + step * (i + 1).to_f32()) - gap - from
+        let at = if down { ui.Rect.new(across, from, thick, len) } else { ui.Rect.new(from, across, len, thick) }
+        let _ = v.paint_rect(ui.PaintRect { at, fill })
+    }
+}
+
+/// The middle of a cell, and where a line goes from there.
+@derive(Copy) priv struct ArcCorner { x: f32, y: f32, right: bool, down: bool }
+
+/// From `from` to `to` sideways and `top` to `end` up or down, both counted from the middle the way the line goes.
+@budget(max_heap_allocs: 0)
+priv fn ArcCorner.part(t: ArcCorner, from: f32, to: f32, top: f32, end: f32) -> ui.Rect {
+    let x = if t.right { t.x + from } else { t.x - to }
+    ui.Rect.new(x, if t.down { t.y + top } else { t.y - end }, to - from, end - top)
+}
+
+/// A light line that comes from the right or the left and turns down or up. It leaves the cell where the straight
+/// lines of its neighbors begin, so its curve is made of pixels: the font's is beside them.
+priv fn paint_arc<Msg>(mut v: ui.View<Msg>, cell: ui.Rect, right: bool, down: bool, fill: ui.Color) {
+    let (x, y) = (ui.engine.on_pixels(cell.x + cell.w / 2.0), ui.engine.on_pixels(cell.y + cell.h / 2.0))
+    let across = if right { cell.right() - x } else { x - cell.x }
+    let along = if down { cell.bottom() - y } else { y - cell.y }
+    // Pixels are half a point.
+    let n = (std.num.min(cell.right() - x, x - cell.x) * 2.0).to_u64()
+    let r = n.to_f32() / 2.0
+    let t = ArcCorner { x, y, right, down }
+    for at in [t.part(r, across, -0.5, 0.5), t.part(-0.5, 0.5, r, along)] {
+        let _ = v.paint_rect(ui.PaintRect { at, fill })
+    }
+    for i in 0..n + 1 {
+        for j in 0..n + 1 {
+            let (a, b) = (i.to_f32() / 2.0 - 0.5, j.to_f32() / 2.0 - 0.5)
+            let (from_x, from_y) = (r - a - 0.25, r - b - 0.25)
+            let off = ((from_x * from_x + from_y * from_y).sqrt() - r).abs()
+            let cover = std.num.min(1.5 - off * 2.0, 1.0)
+            if cover < 0.02 { continue }
+            let _ = v.paint_rect(ui.PaintRect { at: t.part(a, a + 0.5, b, b + 0.5), fill: fill.scale_alpha(cover) })
+        }
+    }
+}

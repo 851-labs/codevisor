@@ -1,0 +1,158 @@
+/// How cells look: the colors of a terminal in ours, and the letters on their grid.
+namespace kit.terminal
+
+/// Code in a dense place. Both views use it.
+priv const TEXT_STYLE: kit.TextStyle = .MonoSmall
+/// One letter is measured in many, so the rounding of a width hardly counts.
+priv const WIDTH_SAMPLE: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+/// The grid in points. The first cell is at (`x`, `y`) of the open container.
+@derive(Copy) struct CellGrid { cell_width: f32, line_height: f32, x: f32, y: f32 }
+
+fn CellGrid.new<Msg>(mut v: ui.View<Msg>, x: f32, y: f32) -> CellGrid {
+    let wide = v.measure_text(WIDTH_SAMPLE, TEXT_STYLE.font()) / WIDTH_SAMPLE.len().to_f32()
+    CellGrid { cell_width: std.num.max(wide, 1.0), line_height: TEXT_STYLE.line_height(), x, y }
+}
+@budget(max_heap_allocs: 0)
+fn CellGrid.left(g: CellGrid, col: u64) -> f32 { g.x + col.to_f32() * g.cell_width }
+/// Cells `from..to` of the row at `y`. Its edges are on pixels, so that neighbors meet without a seam.
+@budget(max_heap_allocs: 0)
+fn CellGrid.rect(g: CellGrid, y: f32, from: u64, to: u64) -> ui.Rect {
+    let left = ui.engine.on_pixels(g.left(from))
+    ui.Rect.new(left, y, ui.engine.on_pixels(g.left(to)) - left, g.line_height)
+}
+/// The cell under `x`, from the left edge on.
+fn CellGrid.col(g: CellGrid, x: f32) -> u64 { std.num.max(0.0, (x - g.x) / g.cell_width).to_u64() }
+
+@budget(max_heap_allocs: 0)
+priv fn color_of(p: kit.Palette, ink: terminal.Color, plain: ui.Color) -> ui.Color {
+    match ink {
+        .Default => plain
+        .Indexed(n) => if n < 16 {
+            p.ansi_color(n.to_u64())
+        } else {
+            let (r, g, b) = terminal.cube_color(n)
+            ui.Color.srgb(r, g, b, 1.0)
+        }
+        .Rgb(r, g, b) => ui.Color.srgb(r, g, b, 1.0)
+    }
+}
+
+/// What letters of one style are drawn with.
+@derive(Copy) struct CellPaint { color: ui.Color, background: Option<ui.Color>, underline_color: ui.Color }
+
+priv fn paint_of(p: kit.Palette, style: terminal.Style) -> CellPaint {
+    // A theme's black can be read on its content. On a color that the program chose it has to be a real one, and so
+    // does its white.
+    let ink = match style.foreground {
+        .Indexed(0) if style.background != .Default => kit.black(1.0)
+        .Indexed(15) if style.background != .Default => kit.white(1.0)
+        .Default | .Indexed(_) | .Rgb(_, _, _) => color_of(p, style.foreground, p.label)
+    }
+    let ground: Option<ui.Color> = if style.background == .Default { .None } else {
+        .Some(color_of(p, style.background, p.content_background))
+    }
+    if style.has(terminal.INVERSE) {
+        let under = ground ?? p.content_background
+        // The label color is see-through, and a ground has to cover.
+        ground = .Some(if style.foreground == .Default { p.mixed_ink(0.85) } else { ink })
+        ink = under
+    }
+    // Faint text keeps its color and loses some of its weight.
+    if style.has(terminal.FAINT) { ink = ink.scale_alpha(0.6) }
+    CellPaint { color: ink, background: ground, underline_color: color_of(p, style.underline_color, ink) }
+}
+
+/// What a row of cells is drawn from.
+struct RowPainter { strip: view terminal.StyledLine, pool: view terminal.CellPool, p: kit.Palette, grid: CellGrid }
+
+/// Where in a strip a row of the view starts and ends, and its top.
+@derive(Copy) struct RowSlice { from: u64, to: u64, y: f32 }
+
+/// Paints the grounds, which lie under the selection.
+fn RowPainter.paint_backgrounds<Msg>(a: RowPainter, mut v: ui.View<Msg>, at: RowSlice) {
+    for piece in a.strip.runs {
+        let (from, to) = (std.num.max(piece.col, at.from), std.num.min(piece.col + piece.cols, at.to))
+        if from >= to { continue }
+        if paint_of(a.p, a.pool.style(piece.style)).background is .Some(fill) {
+            let _ = v.paint_rect(ui.PaintRect { at: a.grid.rect(at.y, from - at.from, to - at.from), fill })
+        }
+    }
+}
+
+priv fn is_blank(letters: str) -> bool {
+    let b: [u8] = letters
+    b.all({ c => c == ' ' })
+}
+
+/// Paints the letters and the lines at them.
+fn RowPainter.paint_text<Msg>(a: RowPainter, mut v: ui.View<Msg>, at: RowSlice) {
+    for piece in a.strip.runs {
+        let (from, to) = (std.num.max(piece.col, at.from), std.num.min(piece.col + piece.cols, at.to))
+        // Of a wide letter at the end of a row, half is beside it, where there is room.
+        if from >= to || !piece.is_ascii && piece.col < at.from { continue }
+        let style = a.pool.style(piece.style)
+        let paint = paint_of(a.p, style)
+        if style.has(terminal.HIDDEN) { continue }
+        let letters: view str = if piece.is_ascii {
+            a.strip.text[piece.from + (from - piece.col)..piece.from + (to - piece.col)]
+        } else {
+            a.strip.text[piece.from..piece.to]
+        }
+        let under = a.grid.rect(at.y, from - at.from, to - at.from)
+        // Lines overlap where they meet, which would show with a see-through color.
+        let solid = ui.Color.over_srgb(
+            paint.background ?? a.p.content_background, paint.color.with_alpha(1.0), paint.color.alpha()
+        )
+        let drawn = !piece.is_ascii && paint_box(mut v, std.text.scalar_at(letters, 0), under, solid)
+        if !drawn && !is_blank(letters) {
+            let face = if style.has(terminal.BOLD) { kit.FACE_CODE_SEMIBOLD } else { ui.FACE_MONO }
+            // A little more room than it needs, so that a rounded width never cuts it.
+            let room = (to - from + 1).to_f32() * a.grid.cell_width
+            let _ = v.paint_text(letters, ui.PaintText {
+                at: ui.Rect.new(a.grid.left(from - at.from), at.y, room, a.grid.line_height), color: paint.color
+                font: TEXT_STYLE.font_with_face(face)
+            })
+        }
+        paint_underline(mut v, under, style.underline, paint.underline_color)
+        if style.has(terminal.STRUCK) { bar(mut v, under, a.grid.line_height * 0.55, paint.color) }
+        if style.has(terminal.OVERLINE) { bar(mut v, under, 0.0, paint.color) }
+    }
+}
+
+/// From the top of a line to the underline: just below the letters.
+priv const UNDERLINE_OFFSET: f32 = 12.5
+
+priv fn bar<Msg>(mut v: ui.View<Msg>, row: ui.Rect, down: f32, fill: ui.Color) {
+    let at = row.offset(0.0, ui.engine.on_pixels(down)).with_h(1.0)
+    let _ = v.paint_rect(ui.PaintRect { at, fill })
+}
+/// The underline of a link under the pointer.
+fn underline<Msg>(mut v: ui.View<Msg>, row: ui.Rect, fill: ui.Color) { bar(mut v, row, UNDERLINE_OFFSET, fill) }
+
+priv fn paint_underline<Msg>(mut v: ui.View<Msg>, row: ui.Rect, kind: terminal.Underline, fill: ui.Color) {
+    match kind {
+        .None => {}
+        .Single => bar(mut v, row, UNDERLINE_OFFSET, fill)
+        .Double => {
+            bar(mut v, row, UNDERLINE_OFFSET - 0.5, fill)
+            bar(mut v, row, UNDERLINE_OFFSET + 1.5, fill)
+        }
+        .Dotted => dashes(mut v, row, Dash { len: 1.0, step: 2.0, drop: 0.0 }, fill)
+        .Dashed => dashes(mut v, row, Dash { len: 3.0, step: 5.0, drop: 0.0 }, fill)
+        // Steps up and down read as a wave at this size.
+        .Curly => dashes(mut v, row, Dash { len: 2.0, step: 2.0, drop: 1.0 }, fill)
+    }
+}
+/// Every other dash is `drop` lower.
+@derive(Copy) priv struct Dash { len: f32, step: f32, drop: f32 }
+
+priv fn dashes<Msg>(mut v: ui.View<Msg>, row: ui.Rect, d: Dash, fill: ui.Color) {
+    let n = (row.w / d.step).ceil().to_u64()
+    for i in 0..n {
+        let x = i.to_f32() * d.step
+        let y = row.y + UNDERLINE_OFFSET + if i % 2 == 1 { d.drop } else { 0.0 }
+        let at = ui.Rect.new(row.x + x, y, std.num.min(d.len, row.w - x), 1.0)
+        let _ = v.paint_rect(ui.PaintRect { at, fill })
+    }
+}

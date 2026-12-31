@@ -1,0 +1,132 @@
+/// Regular expressions for the tools, with the syntax and the choices of Python's `re`: classes, `\b \w \s \d`, groups,
+/// `|`, greedy and lazy repeats, `^` and `$`, and a look ahead or behind. `(?m)` and `(?s)` stand at the start.
+/// It has no names for groups and no `\1` in a pattern, and `\d` is only 0 to 9.
+///
+/// It tries one way after the other, like Python. So a pattern of repeats inside repeats can take very long.
+/// Places are in bytes, and a match never begins or ends inside a character.
+namespace tools.regex
+
+pub struct Regex {
+    priv ops: Vec<Instruction>
+    priv sets: Vec<CharSet>
+    /// How many groups there are, with the whole match.
+    priv groups: u64
+    priv slots: u64
+    /// What every match begins with, or nothing when that differs.
+    priv prefix: str
+    /// Which bytes a match can begin with, or none when it can be empty.
+    priv first_bytes: Vec<bool>
+    /// Whether a match only begins where a line does.
+    priv starts_at_line: bool
+}
+/// A place where a pattern matches.
+@derive(Eq, Show) pub struct Match { pub start: u64, pub end: u64, priv slots: Vec<u64> }
+
+priv const NO_INDEX: u64 = std.u64.MAX
+
+pub fn Match.has_group(m: Match, group: u64) -> bool { group == 0 || m.slots[group * 2] != NO_INDEX }
+pub fn Match.group_start(m: Match, group: u64) -> u64 { if group == 0 { m.start } else { m.slots[group * 2] } }
+pub fn Match.group_end(m: Match, group: u64) -> u64 { if group == 0 { m.end } else { m.slots[group * 2 + 1] } }
+/// The text of a group, which is empty when the group took no part. 0 is the whole match.
+pub fn Match.group(m: Match, text: str, group: u64) -> view str {
+    if !m.has_group(group) { return text[0..0] }
+    text[m.group_start(group)..m.group_end(group)]
+}
+
+/// Reads a pattern. One that is wrong is a mistake in the code that has it, so it ends the program.
+pub fn Regex.new(text: str) -> Regex {
+    let r = Parser.new(text)
+    let tree = r.parse_alternatives()
+    assert r.at == r.text.len()
+    let out = Compiler { ops: [], slots: r.groups * 2 }
+    out.compile(tree, r.sets)
+    out.ops.push(.Found)
+    let first = Vec.filled<bool>(256, false)
+    if first_bytes(tree, r.sets, mut first) { first.clear() }
+    let prefix = literal_prefix(out.ops)
+    let by_line = out.ops[0] is .Assertion(.LineStart)
+    let Parser { sets, groups, .. } = move r
+    let Compiler { ops, slots } = move out
+    Regex { ops, sets, groups, slots, prefix, first_bytes: first, starts_at_line: by_line }
+}
+
+/// The first match at or after `from`.
+pub fn Regex.find_from(p: Regex, text: str, from: u64) -> Option<Match> {
+    let w = SearchState.new(p)
+    p.find_next(text, from, false, mut w)
+}
+pub fn Regex.find(p: Regex, text: str) -> Option<Match> { p.find_from(text, 0) }
+pub fn Regex.matches(p: Regex, text: str) -> bool { p.find(text) is .Some(_) }
+/// The match that begins right at `at`.
+pub fn Regex.match_at(p: Regex, text: str, at: u64) -> Option<Match> {
+    let w = SearchState.new(p)
+    let end = p.run(text, 0, at, NO_INDEX, mut w) ?? return .None
+    .Some(p.to_match(at, end, w))
+}
+/// Whether the whole text is one match.
+pub fn Regex.matches_whole(p: Regex, text: str) -> bool {
+    let w = SearchState.new(p)
+    w.must_match_whole = true
+    p.run(text, 0, 0, NO_INDEX, mut w) is .Some(_)
+}
+/// Every match, one after the other.
+pub fn Regex.find_all(p: Regex, text: str) -> Vec<Match> {
+    let (out, w): (Vec<Match>, SearchState) = ([], SearchState.new(p))
+    let (at, moves): (u64, bool) = (0, false)
+    while true {
+        let m = p.find_next(text, at, moves, mut w) ?? break
+        at = m.end
+        // The next one may begin here too, but not be empty as well.
+        moves = m.start == m.end
+        out.push(move m)
+    }
+    out
+}
+/// The text of one group in every match.
+pub fn Regex.find_groups(p: Regex, text: str, group: u64) -> Vec<str> {
+    [m.group(text, group).to_owned() for m in p.find_all(text)]
+}
+/// The text with something else for each match.
+pub fn Regex.replace_with(p: Regex, text: str, other: Match -> str) -> str {
+    let (out, at): (str, u64) = ("", 0)
+    for m in p.find_all(text) {
+        out.push(text[at..m.start])
+        out.push(other(m))
+        at = m.end
+    }
+    out.push(text[at..])
+    out
+}
+/// The text with `with` for each match, where `\1` is its first group.
+pub fn Regex.replace(p: Regex, text: str, with: str) -> str {
+    let parts = with.split("\\")
+    p.replace_with(text) { m =>
+        let out = parts[0].clone()
+        for i in 1..parts.len() {
+            out.push(m.group(text, (parts[i].byte(0) - '0').to_u64()))
+            out.push(parts[i][1..])
+        }
+        out
+    }
+}
+/// What is between the matches.
+pub fn Regex.split(p: Regex, text: str) -> Vec<str> {
+    let (out, at): (Vec<str>, u64) = ([], 0)
+    for m in p.find_all(text) {
+        out.push(text[at..m.start].clone())
+        at = m.end
+    }
+    out.push(text[at..].clone())
+    out
+}
+/// A pattern for just this text.
+pub fn escape(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c < 128 && !is_word(c) { out.push("\\") }
+        out.push_char(c)
+    }
+    out
+}
+/// The number of the line that a place is in, from 1.
+pub fn line_number(text: str, at: u64) -> u64 { std.bytes.count_byte(text[..at], '\n') + 1 }

@@ -1,0 +1,49 @@
+/// What can't be seen in code has a mark, and what is ordinary has none.
+namespace kit.cells
+
+priv fn shown(line: str) -> str { display_text(line, 0, line.len(), 0, 4).text }
+
+test "a character that hides or turns text around has its number in its place" {
+    assert shown("a\u{202e}b\u{2066}") == "aU+202EbU+2066"
+    assert shown("x\u{200b}y\u{ad}z\u{3164}") == "xU+200ByU+00ADzU+3164"
+    assert shown("\0\u{7f}\u{9b}") == "␀␡U+009B"
+    assert shown("a\u{200d}b\u{200c}\u{200d}") == "aU+200DbU+200CU+200D"
+    assert shown("a\u{e0041}") == "aU+E0041" && shown("a\u{feff}") == "aU+FEFF"
+}
+test "what text needs has no mark" {
+    for line in [
+        "👩🏾‍💻 ❤️‍🔥", "می\u{200c}خواهم", "क्\u{200d}ष", "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}", "\u{feff}let a", "é e\u{301} 日本 “x” – … €"
+    ] { assert shown(line) == line }
+    assert shown("a\tb") == "a   b"
+}
+test "a mark takes the columns that it is wide" {
+    assert column_of("a\u{202e}b", 4, 4) == 7 && column_of("a\u{200d}b", 4, 4) == 7
+    assert column_of("\u{e0041}", 4, 4) == 7 && column_of("\u{1}\u{1}", 2, 4) == 2
+    assert wrap("\u{202e}\u{202e}\u{202e}", .Some(12), 4).starts.len() == 2
+}
+test "a line has as many columns as letters that are drawn, and a place in it comes back from where it is drawn" {
+    let bits: [str; 8] = ["a", "\t", " ", "\u{202e}", "\u{200d}", "\u{1}", "\u{feff}", "\u{e0041}"]
+    verify.property(seed: 5105, trials: 400) { mut t =>
+        let line = ""
+        for _ in 0..t.pick(12) { line.push(bits[t.pick(bits.len)]) }
+        let bytes: [u8] = line
+        let n = bytes.len()
+        let d = display_text(line, 0, n, 0, 4)
+        let cols = column_of(bytes, n, 4)
+        if cols != std.text.char_count(d.text) || cols > max_columns(bytes, 4) { return false }
+        let at: u64 = 0
+        while at < n {
+            let next = ui.next_utf8_cluster(bytes, at, n)
+            if d.from_source(d.to_source(at)) != at { return false }
+            // Anywhere in a letter leads to one of its sides.
+            if !line[at..next].starts_with("\u{feff}") {
+                for i in d.to_source(at)..d.to_source(next) {
+                    let back = d.from_source(i)
+                    if back != at && back != next { return false }
+                }
+            }
+            at = next
+        }
+        true
+    }
+}

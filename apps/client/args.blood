@@ -1,0 +1,28 @@
+/// The command line.
+namespace client
+
+struct ArgumentError { reason: str }
+
+fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError } {
+    let known = if args.any({ a => a == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
+    let a = App { window: window.State.new(move known) }
+    let open: Option<str> = .None
+    let o = dev_tools.options.parse(mut a.window.tools, args) { option, value =>
+        match option {
+            "--samples" | "--many" => .Flag
+            "--open" => { open = .Some(value.clone()); .Value }
+            _ => .Unknown
+        }
+    } catch { problem => fail ArgumentError { reason: problem.message() } }
+    a.window.appearance = o.look
+    if open is .Some(id) { a.first.push(window.Msg.open(workspaces.WorkspaceId { text: id })) }
+    if o.pictures {
+        a.start_pictures(o.names, o.approve)?
+    } else if !o.names.is_empty() { fail ArgumentError { reason: "it takes no ${o.names[0]}, see --help" } }
+    o.start_script(mut a.window.tools, "client", "") catch {
+        problem => fail ArgumentError { reason: problem.message() }
+    }
+    a
+}
+/// More workspaces than anybody has seen in one list so far.
+priv const MANY: u64 = 2000

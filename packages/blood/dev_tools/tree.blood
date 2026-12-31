@@ -1,0 +1,224 @@
+/// What a screen reader finds in a window, as text for people and agents, and finding a control in it.
+///
+///     #12 button "Save" (disabled) 640,12 52x28
+/// Hint, value and state are there only if there are any. The children of a control stand further in.
+///
+/// A number belongs to its control for as long as that is there, and is not given to another one.
+namespace dev_tools.tree
+
+/// Longer texts are cut unless somebody wants them whole.
+priv const MAX_TEXT_CHARS: u64 = 160
+
+/// The numbers given so far.
+pub struct ControlNumbers { priv numbers: std.Map<u64, u64> }
+pub fn ControlNumbers.new() -> ControlNumbers { ControlNumbers { numbers: std.Map.new<u64, u64>() } }
+fn ControlNumbers.of(mut n: ControlNumbers, id: u64) -> u64 {
+    if n.numbers.lookup(id) is .Some(number) { return number }
+    let number = n.numbers.len() + 1
+    let _ = n.numbers.insert(id, number)
+    number
+}
+
+/// The words for `flags`, in the order a screen reader says them.
+priv const STATES: [(u8, str); 6] = [
+    (ui.CHECKED, "checked"), (ui.EXPANDED, "expanded"), (ui.COLLAPSED, "collapsed"), (ui.SELECTED, "selected")
+    (ui.DISABLED, "disabled"), (ui.READ_ONLY, "read only")
+]
+priv fn states(f: ui.Found) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.focused { out.push("focused") }
+    for (flag, word) in STATES { if f.has(flag) { out.push(word.clone()) } }
+    out
+}
+/// Groups that say nothing only cost lines.
+priv fn is_unnamed_group(f: ui.Found) -> bool {
+    f.name.is_empty() && f.value.is_empty() && f.hint.is_empty() && states(f).is_empty()
+        && f.role is .Group | .Grid | .ScrollView | .List | .ListItem
+}
+/// What somebody types in secret never leaves the app, not even as dots, which tell how long it is.
+priv fn value_of(f: ui.Found) -> str {
+    if f.role is .SecretField && !f.value.is_empty() { "hidden" } else { f.value.clone() }
+}
+
+priv fn quoted(text: str, full: bool) -> str {
+    if full || text.len <= MAX_TEXT_CHARS { return std.json.encode<str>(text) }
+    "${std.json.encode<str>(text[0..text.floor_char_boundary(MAX_TEXT_CHARS)])}… (${text.len} bytes)"
+}
+priv fn whole(x: f32) -> str { "${x.round().to_i64()}" }
+
+/// Each control with how far in it stands once the silent ones are gone.
+priv fn shown(all: Vec<ui.Found>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    // For every depth, how many of the ones around it are left.
+    let left: Vec<u64> = [0]
+    for i in 0..all.len() {
+        left.truncate(all[i].depth + 1)
+        let at = left[left.len() - 1]
+        let silent = is_unnamed_group(all[i])
+        if !silent { out.push((i, at)) }
+        left.push(if silent { at } else { at + 1 })
+    }
+    out
+}
+
+fn text(all: Vec<ui.Found>, mut n: ControlNumbers, full: bool) -> str {
+    let out = ""
+    for (i, depth) in shown(all) {
+        let f = all[i]
+        out.push("  ".repeat(depth))
+        out.push("#${n.of(f.id)} ${f.role.name()}")
+        if !f.name.is_empty() { out.push(" ${quoted(f.name, full)}") }
+        let value = value_of(f)
+        if !value.is_empty() { out.push(" = ${quoted(value, full)}") }
+        if !f.hint.is_empty() { out.push(" hint ${quoted(f.hint, full)}") }
+        let all = states(f)
+        if !all.is_empty() { out.push(" (${std.text.join(all, ", ")})") }
+        out.push(" ${whole(f.place.x)},${whole(f.place.y)} ${whole(f.place.w)}x${whole(f.place.h)}\n")
+    }
+    out
+}
+
+/// The same as a list in JSON, with all texts whole. `depth` says how they nest.
+fn json(all: Vec<ui.Found>, mut n: ControlNumbers) -> str {
+    let rows: Vec<str> = []
+    for (i, depth) in shown(all) {
+        let f = all[i]
+        let states = std.text.join([std.json.encode<str>(s) for s in states(f)], ", ")
+        let words = [
+            ("role", f.role.name().clone()), ("name", f.name.clone()), ("value", value_of(f)), ("hint", f.hint.clone())
+        ]
+        let row = "{\"id\": ${n.of(f.id)}, \"depth\": $depth"
+        for (key, word) in words { row.push(", \"$key\": ${std.json.encode<str>(word)}") }
+        let r = f.place
+        row.push(", \"state\": [$states], \"frame\": [${whole(r.x)}, ${whole(r.y)}, ${whole(r.w)}, ${whole(r.h)}]}")
+        rows.push(move row)
+    }
+    "[${std.text.join(rows, ", ")}]"
+}
+
+/// The menu or dialog that waits for an answer.
+fn dialog_text(all: ui.Native) -> str {
+    match all {
+        .Menu { items } => {
+            let out = "menu, waits for `pick N`, or `pick 0` to close it\n"
+            let depth: u64 = 1
+            for item in items {
+                if item is .SubmenuEnd { depth -= 1; continue }
+                out.push("  ".repeat(depth))
+                match item {
+                    .Item { id, label, enabled, checked, .. } => {
+                        out.push("$id ${std.json.encode<str>(label)}")
+                        if checked { out.push(" (checked)") }
+                        if !enabled { out.push(" (disabled)") }
+                    }
+                    .Line => out.push("--")
+                    .SubmenuStart { label, later, .. } => {
+                        if later != 0 { out.push("$later ") }
+                        out.push(label)
+                        if later != 0 { out.push(" (opens)") }
+                        depth += 1
+                    }
+                    .SubmenuEnd => {}
+                    .Header { label } => out.push(label)
+                    .Standard { command } => out.push("$command, which macOS does itself")
+                }
+                out.push("\n")
+            }
+            out
+        }
+        .Alert { title, text, buttons } => {
+            let out = "alert ${std.json.encode<str>(title)}, waits for `pick N`, or `pick 0` for Escape\n"
+            if !text.is_empty() { out.push("  ${std.json.encode<str>(text)}\n") }
+            for i in 0..buttons.len() { out.push("  ${i + 1} ${std.json.encode<str>(buttons[i])}\n") }
+            out
+        }
+        .Photos { most } => {
+            let many = if most == 0 { "photos" } else { "up to $most photos" }
+            "photo picker for $many, waits for `choose PATH` with an image, or `pick 0` to cancel it\n"
+        }
+        .Files { save, message, folder, name, folders, files, .. } => {
+            let what = if save { "save" } else if folders && !files { "open a folder" } else { "open" }
+            let out = "file dialog to $what, waits for `choose PATH`, or `pick 0` to cancel it\n"
+            if !message.is_empty() { out.push("  ${std.json.encode<str>(message)}\n") }
+            if !folder.is_empty() { out.push("  starts in $folder\n") }
+            if !name.is_empty() { out.push("  suggests $name\n") }
+            out
+        }
+    }
+}
+/// Whether `n` can be picked there. A file dialog can only be cancelled that way.
+fn can_pick(all: ui.Native, n: u32) -> bool {
+    if n == 0 { return true }
+    match all {
+        .Menu { items } => items.any({ i => match i {
+            .Item { id, enabled, .. } => id == n && enabled, .SubmenuStart { later, .. } => later == n, _ => false
+        } })
+        .Alert { buttons, .. } => n.to_u64() <= buttons.len()
+        .Files { .. } | .Photos { .. } => false
+    }
+}
+
+/// The control that `press` means: a number from the tree after `#`, or the first with this name. Without one it gives
+/// words for the person whose script it is.
+fn find_control(all: Vec<ui.Found>, n: ControlNumbers, wanted: str) -> Result<ui.Found, str> {
+    if number_of(wanted) is .Some(number) {
+        for f in all { if n.numbers.lookup(f.id) == .Some(number) { return .Ok(f.clone()) } }
+        return .Err(if number > 0 && number <= n.numbers.len() {
+            "$wanted is gone or can't be seen now, ask for the tree again"
+        } else { "the tree never had a $wanted" })
+    }
+    for f in all { if f.name == wanted { return .Ok(f.clone()) } }
+    let near = suggestions(all, wanted)
+    .Err("nothing is called \"$wanted\"${if near.is_empty() { "" } else {
+        ", but there is ${std.text.join(near, ", ")}"
+    }}")
+}
+priv fn number_of(word: str) -> Option<u64> {
+    if !word.starts_with("#") { return .None }
+    dev_tools.options.parse_whole_number(word[1..word.len])
+}
+/// Whether the middle of `f` is scrolled out of sight or outside the window, so a click would reach something else.
+fn is_out_of_sight(all: Vec<ui.Found>, f: ui.Found, wide: f32, high: f32) -> bool {
+    let (x, y) = (f.place.x + f.place.w / 2.0, f.place.y + f.place.h / 2.0)
+    if !ui.Rect.new(0.0, 0.0, wide, high).contains(x, y) { return true }
+    let i = [o.id for o in all].index_of(f.id) ?? return false
+    let depth = f.depth
+    while i > 0 && depth > 0 {
+        i -= 1
+        let o = all[i]
+        if o.depth >= depth { continue }
+        depth = o.depth
+        match o.role { .List | .ScrollView | .Grid => {}, _ => continue }
+        if !o.place.contains(x, y) { return true }
+    }
+    false
+}
+/// The others with the name of `f`.
+fn same_name_ids(all: Vec<ui.Found>, f: ui.Found) -> Vec<u64> {
+    [o.id for o in all if o.name == f.name && o.id != f.id]
+}
+
+/// Up to three names that somebody could have meant, the best first.
+priv fn suggestions(all: Vec<ui.Found>, wanted: str) -> Vec<str> {
+    let found: Vec<(u64, str)> = []
+    for f in all {
+        if f.name.is_empty() || f.name.len > MAX_TEXT_CHARS || found.any({ one => one.1 == f.name }) { continue }
+        let score = similarity(std.text.lower(f.name), std.text.lower(wanted))
+        if score >= 30 { found.push((score, f.name.clone())) }
+    }
+    found.sort_by { a, b => b.0.cmp(a.0) }
+    found.truncate(3)
+    [std.json.encode<str>(name) for (_, name) in found]
+}
+/// 100 for the same text, and nothing for texts that share no pair of letters.
+priv fn similarity(a: str, b: str) -> u64 {
+    if a.len < 2 || b.len < 2 { return if a == b { 100 } else { 0 } }
+    if a.contains(b) || b.contains(a) {
+        return 60 + 40 * std.num.min<u64>(a.len, b.len) / std.num.max<u64>(a.len, b.len)
+    }
+    let same: u64 = 0
+    for i in 0..a.len - 1 {
+        if b.contains(std.text.from_utf8_lossy(std.bytes.of_str(a)[i..i + 2])) { same += 1 }
+    }
+    std.num.min<u64>(100, same * 200 / (a.len + b.len - 2))
+}

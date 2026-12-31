@@ -1,0 +1,52 @@
+/// The order of names.
+namespace text_rules
+
+/// Names as the Finder orders them: small and capital letters alike, and numbers by their value, so that `9` is
+/// before `10`. Names that are alike that way go by their bytes.
+pub fn compare_names(a: str, b: str) -> std.Ordering { compare_lowered(a, b, std.text.lower(a), std.text.lower(b)) }
+/// The same for a long list, which has lowered each name only once: `low_a` is `std.text.lower(a)`.
+pub fn compare_lowered(a: str, b: str, low_a: str, low_b: str) -> std.Ordering {
+    let p: [u8] = low_a
+    let q: [u8] = low_b
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < p.len() && j < q.len() {
+        if std.text.is_ascii_digit(p[i]) && std.text.is_ascii_digit(q[j]) {
+            let (from, to) = number_at(p, i)
+            let (other, end) = number_at(q, j)
+            // Without the zeros in front, the longer number is the larger one.
+            if to - from != end - other { return std.Ord.cmp(to - from, end - other) }
+            for k in 0..to - from {
+                if p[from + k] != q[other + k] { return std.Ord.cmp(p[from + k], q[other + k]) }
+            }
+            i = to
+            j = end
+            continue
+        }
+        if p[i] != q[j] { return std.Ord.cmp(sort_key(p[i]), sort_key(q[j])) }
+        i += 1
+        j += 1
+    }
+    let left = std.Ord.cmp(p.len() - i, q.len() - j)
+    if left == .Equal { std.Ord.cmp(a, b) } else { left }
+}
+/// Marks go before digits, and those before letters.
+priv fn sort_key(b: u8) -> u32 {
+    let class: u32 = if std.text.is_ascii_digit(b) { 1 }
+        else if std.text.is_ascii_lower(b) || b >= 0x80 { 2 } else { 0 }
+    class * 256 + b.to_u32()
+}
+/// The number at `at`, from its first digit that isn't 0 to its end.
+priv fn number_at(s: [u8], at: u64) -> (u64, u64) {
+    let end = at
+    while end < s.len() && std.text.is_ascii_digit(s[end]) { end += 1 }
+    let from = at
+    while from < end && s[from] == '0' { from += 1 }
+    (from, end)
+}
+
+test "names are in the Finder's order" {
+    let names = ["b", "File 10", "file 9", "_x", "2", "a", "B", "File 010", ".env", "10", "é", "file"]
+    names.sort_by { a, b => compare_names(a, b) }
+    assert names == [".env", "_x", "2", "10", "a", "B", "b", "file", "file 9", "File 010", "File 10", "é"]
+}

@@ -1,0 +1,128 @@
+/// What is measured, how the runs become one number, and when a number is clearly worse.
+namespace tools.speed
+
+/// Which run counts.
+@derive(Copy, Eq) enum Pick { Best, Median }
+/// A number is worse when it is over that of the baseline by more than `limit`, a share of it, and by more than
+/// `least`. One that isn't `steady` says nothing while other programs are busy, and then it is only shown.
+@derive(Eq) struct Metric { name: str, pick: Pick, limit: f64, least: f64, steady: bool = false }
+
+// Instructions, memory and size hardly change with what else the Mac does. Miso measured that over a day of builds:
+// memory and size stayed within 2%, and the instructions of a frame within 15% where the same frames are drawn. Times
+// doubled on a busy Mac, so they only count on a quiet one.
+priv fn time(name: str, least: f64) -> Metric { Metric { name: name.clone(), pick: .Best, limit: 0.5, least } }
+/// Millions of instructions.
+priv fn work(name: str, limit: f64) -> Metric {
+    Metric { name: name.clone(), pick: .Best, limit, least: 0.1, steady: true }
+}
+priv fn size(name: str, limit: f64, least: f64) -> Metric {
+    Metric { name: name.clone(), pick: .Median, limit, least, steady: true }
+}
+/// The parts are those of apps/client/speed/script.txt.
+fn metrics() -> Vec<Metric> {
+    let all: Vec<Metric> = [time("first_frame_ms", 20.0)]
+    for part in ["scroll", "switch", "drag", "type"] {
+        all.push(work("${part}_frame_minstr", 0.2))
+        all.push(time("${part}_p50_ms", 0.1))
+        all.push(time("${part}_p95_ms", 0.2))
+    }
+    all.push(Metric { name: "idle_frames", pick: .Median, limit: 0.0, least: 0.0, steady: true })
+    all.append_move([size("memory_mb", 0.05, 5.0), size("memory_many_mb", 0.05, 5.0), size("size_mb", 0.03, 0.2)])
+    all
+}
+
+/// A metric with the number of every run.
+struct Samples { metric: Metric, values: Vec<f64> }
+/// A number that no metric is about is left out.
+fn add(mut all: Vec<Samples>, name: str, value: f64) {
+    for s in mut all { if s.metric.name == name { s.values.push(value) } }
+}
+priv fn Samples.sorted(s: Samples) -> Vec<f64> {
+    let all = s.values.clone()
+    all.sort()
+    all
+}
+/// The number that counts, with three digits after the point.
+fn Samples.result(s: Samples) -> f64 {
+    let all = s.sorted()
+    if all.is_empty() { return 0.0 }
+    let x = if s.metric.pick is .Best { all[0] } else { (all[(all.len() - 1) / 2] + all[all.len() / 2]) / 2.0 }
+    (x * 1000.0).round() / 1000.0
+}
+
+priv fn is_worse(m: Metric, now: f64, before: f64) -> bool { now - before > std.num.max(before * m.limit, m.least) }
+/// Whether both were measured while little else ran.
+priv fn both_quiet(now: Record, before: Record) -> bool { now.load <= MOST_LOAD && before.load <= MOST_LOAD }
+/// A line for everything that is clearly worse than before.
+fn compare(now: Record, before: Record) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in metrics() {
+        let (.Some(a), .Some(b)) = (now.value(m.name), before.value(m.name)) else { continue }
+        if (m.steady || both_quiet(now, before)) && is_worse(m, a, b) {
+            let over = if b > 0.0 { "${percent(a / b - 1.0)} over the ${short(b)}" } else { "and it was 0 in" }
+            out.push("${m.name} is ${short(a)}, $over ${if b > 0.0 { "of the baseline" } else { "the baseline" }}")
+        }
+    }
+    out
+}
+
+fn percent(share: f64) -> str { "${std.text.fmt_f64_fixed(share * 100.0, 0)}%" }
+priv fn short(x: f64) -> str { std.text.fmt_f64_fixed(x, if x < 10.0 { 3 } else { 1 }) }
+priv fn padded(text: str, width: u64) -> str {
+    let out = ""
+    std.text.push_pad_start(mut out, text, width, std.text.Char(' '))
+    out
+}
+
+/// What was measured, beside the baseline.
+fn table(samples: Vec<Samples>, now: Record, before: Option<Record>, all_runs: bool) -> str {
+    let out = "The client on ${now.chip}, macOS ${now.macos}, Blood ${now.blood}, ${now.commit}\n"
+    let head = "${padded("now", 29)}${padded("spread", 9)}"
+    if before is .Some(b) { head.push("${padded("baseline", 10)}${padded("change", 8)}  from ${b.commit}, ${b.date}") }
+    out.push("$head\n")
+    for s in samples {
+        let (all, x) = (s.sorted(), s.result())
+        std.text.push_pad_end(mut out, s.metric.name, 20, std.text.Char(' '))
+        out.push(padded(short(x), 9))
+        // From the best run to the worst one.
+        out.push(padded(if all[0] > 0.0 { percent(all[all.len() - 1] / all[0] - 1.0) } else { "" }, 9))
+        if before is .Some(b) {
+            if b.value(s.metric.name) is .Some(was) && was > 0.0 {
+                out.push("${padded(short(was), 10)}${padded(percent(x / was - 1.0), 8)}")
+                if !s.metric.steady && !both_quiet(now, b) {
+                    out.push("  too busy to say")
+                } else if is_worse(s.metric, x, was) { out.push("  worse") }
+            }
+        }
+        if all_runs { out.push("   ${std.text.join([short(v) for v in s.values], " ")}") }
+        out.push("\n")
+    }
+    if before is .None { out.push("Nothing to compare with: the baseline has nothing from a Mac with this chip.\n") }
+    out
+}
+
+test "the best run counts, or the one in the middle" {
+    let s = Samples { metric: time("a", 0.0), values: [3.0, 1.0, 2.00049] }
+    assert s.result() == 1.0
+    s.metric.pick = .Median
+    assert s.result() == 2.0
+}
+test "a number is worse when it is over both limits" {
+    let m = time("a", 1.0)
+    assert !is_worse(m, 14.0, 10.0) && is_worse(m, 15.1, 10.0) && !is_worse(m, 5.0, 10.0)
+    // Twice of almost nothing is still almost nothing.
+    assert !is_worse(m, 0.4, 0.2)
+}
+test "what is worse is named, and what the baseline doesn’t know isn’t" {
+    let before = Record { values: [Value { name: "size_mb", value: 10.0 }] }
+    let now = Record { values: [Value { name: "size_mb", value: 11.0 }, Value { name: "first_frame_ms", value: 900.0 }] }
+    assert compare(now, before) == ["size_mb is 11.0, 10% over the 10.0 of the baseline"]
+    assert compare(before, now).is_empty()
+}
+test "a time says nothing when the Mac was busy, and a size still does" {
+    let before = Record { values: [Value { name: "size_mb", value: 10.0 }, Value { name: "first_frame_ms", value: 300.0 }] }
+    let now = Record { values: [Value { name: "size_mb", value: 11.0 }, Value { name: "first_frame_ms", value: 900.0 }] }
+    assert compare(now, before).len() == 2
+    now.load = 0.9
+    assert compare(now, before) == ["size_mb is 11.0, 10% over the 10.0 of the baseline"]
+}

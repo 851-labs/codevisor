@@ -1,0 +1,259 @@
+/// Days and times without a time zone, for the pickers. Days count in the Gregorian calendar.
+namespace kit
+
+/// `month` and `day` count from 1.
+@derive(Copy, Eq, Show) pub struct Date { pub year: i64, pub month: i64, pub day: i64 }
+
+/// The years a picker goes to. Four digits are the most that a date is typed with.
+priv const LAST_YEAR: i64 = 9999
+const MIN_DATE: Date = Date { year: 1, month: 1, day: 1 }
+const MAX_DATE: Date = Date { year: LAST_YEAR, month: 12, day: 31 }
+
+/// `.None` for a day that isn't in the calendar, such as 30 February.
+fn Date.of(year: i64, month: i64, day: i64) -> Option<Date> {
+    if year < 1 || year > LAST_YEAR || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let day = try std.time.date(year.to_i32(), std.time.Month(month.to_u8()), std.time.Day(day.to_u8()))
+    if day is .Ok(d) { .Some(Date.from_civil(d)) } else { .None }
+}
+priv fn Date.civil(d: Date) -> std.time.Date {
+    std.time.Date {
+        year: d.year.to_i32(), month: std.time.Month(d.month.to_u8()), day: std.time.Day(d.day.to_u8())
+    }
+}
+priv fn Date.from_civil(d: std.time.Date) -> Date {
+    Date { year: d.year.to_i64(), month: d.month.to_i64(), day: d.day.to_i64() }
+}
+
+/// The days from `MIN_DATE` to 1 January 1970, where the days of the system begin.
+priv const DAYS_TO_UNIX_EPOCH: i64 = 719_162
+/// The days since `MIN_DATE`, which was a Monday.
+fn Date.day_number(d: Date) -> i64 { std.time.days_from_civil(d.civil()) + DAYS_TO_UNIX_EPOCH }
+fn Date.from_number(n: i64) -> Date {
+    if n <= 0 { return MIN_DATE }
+    if n >= MAX_DATE.day_number() { return MAX_DATE }
+    Date.from_civil(std.time.civil_from_days(n - DAYS_TO_UNIX_EPOCH))
+}
+
+fn Date.add_days(d: Date, n: i64) -> Date { Date.from_number(d.day_number() + n) }
+/// The same day `n` months on, or the last one of a shorter month.
+pub fn Date.add_months(d: Date, n: i64) -> Date {
+    let all = d.year * 12 + d.month - 1 + n
+    if all < 12 { return MIN_DATE }
+    if all / 12 > LAST_YEAR { return MAX_DATE }
+    Date.from_civil(std.time.add_months(d.civil(), n))
+}
+/// 0 is Sunday.
+fn Date.weekday(d: Date) -> i64 { (d.day_number() + 1) % 7 }
+fn Date.is_before(d: Date, other: Date) -> bool { d.day_number() < other.day_number() }
+fn Date.is_in_month(d: Date, of: Date) -> bool { d.year == of.year && d.month == of.month }
+/// The first day of its week, when weeks start on `first`.
+fn Date.week_start(d: Date, first: i64) -> Date { d.add_days(-d.days_into_week(first)) }
+fn Date.days_into_week(d: Date, first: i64) -> i64 { (d.weekday() + 7 - first) % 7 }
+
+/// `hour` goes from 0 to 23.
+@derive(Copy, Eq, Show) pub struct TimeOfDay { pub hour: i64 = 0, pub minute: i64 = 0 }
+
+/// How a person writes dates and times: names, order, and the day a week starts on. It is American without
+/// `mac_calendar`. The formats are Unicode's, such as "EEEE, d MMMM y" or "HH:mm".
+pub struct CalendarFormat {
+    /// As in "25 December", and alone over a month. Some languages have two forms.
+    pub months: Vec<str> = split_words(MONTHS)
+    pub month_names: Vec<str> = split_words(MONTHS)
+    /// From Sunday on, and the same in a letter or two.
+    pub weekdays: Vec<str> = split_words("Sunday Monday Tuesday Wednesday Thursday Friday Saturday")
+    pub weekday_letters: Vec<str> = split_words("S M T W T F S")
+    /// The day a week starts on. 0 is Sunday.
+    pub first_weekday: i64 = 0
+    pub short_date: str = "M/d/y"
+    pub long_date: str = "EEEE, MMMM d, y"
+    pub heading: str = "LLLL y"
+    pub time: str = "h:mm a"
+    pub am: str = "AM"
+    pub pm: str = "PM"
+    pub today: Date = Date { year: 2026, month: 1, day: 1 }
+    pub now: TimeOfDay = TimeOfDay {}
+}
+priv const MONTHS: str =
+    "January February March April May June July August September October November December"
+priv fn split_words(all: str) -> Vec<str> { [one.clone() for one in all.split(" ")] }
+
+/// A piece of a format: a letter that stands for a number or a name, `n` times, or words as they are.
+@derive(Eq) enum FormatPart { Field { letter: u32, n: u64 }, Literal(str) }
+
+/// Takes a Unicode date format apart.
+fn format_parts(format: str) -> Vec<FormatPart> {
+    let out: Vec<FormatPart> = []
+    let words = ""
+    let quoted = false
+    let i: u64 = 0
+    while i < format.len() {
+        let c = std.text.decode_char(format, i)
+        if c.c == '\'' {
+            // Two in a row are one apostrophe.
+            if format[i + 1..].starts_with("'") {
+                words.push("'")
+                i += 1
+            } else { quoted = !quoted }
+            i += 1
+            continue
+        }
+        let is_field = !quoted && (c.c >= 'a' && c.c <= 'z' || c.c >= 'A' && c.c <= 'Z')
+        if !is_field {
+            words.push(format[i..i + c.len])
+            i += c.len
+            continue
+        }
+        if !words.is_empty() { out.push(.Literal(std.mem.replace(mut words, ""))) }
+        let n: u64 = 0
+        while i < format.len() && std.text.decode_char(format, i).c == c.c {
+            n += 1
+            i += 1
+        }
+        out.push(.Field { letter: c.c, n })
+    }
+    if !words.is_empty() { out.push(.Literal(words)) }
+    out
+}
+
+/// At least `n` digits.
+priv fn digits(x: i64, n: u64) -> str {
+    let out = ""
+    std.text.push_pad_start(mut out, "$x", n, std.text.Char('0'))
+    out
+}
+
+/// `d` as `format` says, such as `c.long_date`.
+pub fn CalendarFormat.format(c: CalendarFormat, d: Date, format: str) -> str {
+    let out = ""
+    for part in format_parts(format) {
+        match part {
+            .Literal(w) => out.push(w)
+            .Field { letter, n } => match letter {
+                'd' => out.push(digits(d.day, n))
+                'M' | 'L' if n < 3 => out.push(digits(d.month, n))
+                'M' => out.push(c.months[(d.month - 1).to_u64()])
+                'L' => out.push(c.month_names[(d.month - 1).to_u64()])
+                'E' => out.push(c.weekdays[d.weekday().to_u64()])
+                // A year of two digits says too little in a field.
+                'y' => out.push(digits(d.year, if n == 2 { 4 } else { n }))
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+/// What a person typed: "25.12.2026", "25/12", "2026-12-25" or "25 Dec". A missing year is this one, and two
+/// digits are the year closest to now.
+fn CalendarFormat.parse_date(c: CalendarFormat, text: str) -> Option<Date> {
+    let numbers: Vec<(i64, u64)> = []
+    let named: Option<i64> = .None
+    let other = false
+    let i: u64 = 0
+    while i < text.len() {
+        let from = i
+        let first = std.text.decode_char(text, i)
+        if first.c >= '0' && first.c <= '9' {
+            let x: i64 = 0
+            while i < text.len() {
+                let one = std.text.decode_char(text, i).c
+                if one < '0' || one > '9' { break }
+                if i - from >= 4 { return .None }
+                x = x * 10 + (one - '0').to_i64()
+                i += 1
+            }
+            numbers.push((x, i - from))
+            continue
+        }
+        while i < text.len() {
+            let one = std.text.decode_char(text, i)
+            if one.c < 0x80 && !std.text.is_ascii_alpha(one.c.to_u8()) { break }
+            i += one.len
+        }
+        if i == from {
+            i += first.len
+            continue
+        }
+        if c.month_from_name(text[from..i]) is .Some(m) {
+            named = .Some(m)
+        } else if !c.is_in_short(text[from..i]) { other = true }
+    }
+    // Other words belong to a date in words only, as in "5 de marzo".
+    if other && named is .None { return .None }
+    c.resolve_date(numbers, named)
+}
+
+/// Whether the short format has this word in it, as in "d.MM.y 'г'.".
+priv fn CalendarFormat.is_in_short(c: CalendarFormat, word: str) -> bool {
+    format_parts(c.short_date).any({ part => part is .Literal(w) && w.contains(word) })
+}
+
+/// The number of the month whose name starts with `word`, in at least three letters.
+priv fn CalendarFormat.month_from_name(c: CalendarFormat, word: str) -> Option<i64> {
+    let small = std.text.lower(word)
+    if std.text.grapheme_count(small) < 3 { return .None }
+    for i in 0..c.months.len() {
+        let (one, other) = (std.text.lower(c.months[i]), std.text.lower(c.month_names[i]))
+        if one.starts_with(small) || other.starts_with(small) { return .Some(i.to_i64() + 1) }
+    }
+    .None
+}
+
+/// Says which number is which, and checks that there is such a day.
+priv fn CalendarFormat.resolve_date(c: CalendarFormat, numbers: Vec<(i64, u64)>, named: Option<i64>) -> Option<Date> {
+    let order = ""
+    for part in format_parts(c.short_date) {
+        if part is .Field { letter, .. } {
+            match letter { 'd' => order.push("d"), 'M' | 'L' => order.push("m"), 'y' => order.push("y"), _ => () }
+        }
+    }
+    let n = numbers.len()
+    // A long number that comes first is the year, as in "2026-12-25", in every country.
+    let year_first = n > 1 && numbers[0].1 > 2
+    if named is .Some(_) {
+        order = if n == 1 { "d" } else if year_first { "yd" } else { "dy" }
+    } else if year_first { order = "ymd" } else if n == 2 { order = std.text.replace(order, "y", "") }
+    if order.len() != n { return .None }
+    let (year, month) = (c.today.year, named ?? 0)
+    let day: i64 = 0
+    for i in 0..n {
+        let (x, len) = numbers[i]
+        match order[i..i + 1] {
+            "d" => { day = x }
+            "m" => { month = x }
+            _ => { year = if len <= 2 { expand_two_digit_year(x, c.today.year) } else { x } }
+        }
+    }
+    Date.of(year, month, day)
+}
+
+/// The year ending in these two digits that is less than 50 years from `now`, or 50 ahead of it.
+priv fn expand_two_digit_year(two: i64, now: i64) -> i64 {
+    let year = now - now % 100 + two
+    if year > now + 50 { year - 100 } else if year <= now - 50 { year + 100 } else { year }
+}
+
+/// Whether the clock has 24 hours.
+fn CalendarFormat.is_24h(c: CalendarFormat) -> bool {
+    !format_parts(c.time).any({ part => part is .Field { letter, .. } && (letter == 'h' || letter == 'K') })
+}
+
+fn CalendarFormat.format_time(c: CalendarFormat, t: TimeOfDay) -> str {
+    let out = ""
+    for part in format_parts(c.time) {
+        match part { .Literal(w) => out.push(w), .Field { letter, n } => out.push(c.time_part(t, letter, n)) }
+    }
+    out
+}
+/// One field of `CalendarFormat.time`.
+fn CalendarFormat.time_part(c: CalendarFormat, t: TimeOfDay, letter: u32, n: u64) -> str {
+    match letter {
+        'H' => digits(t.hour, n)
+        'k' => digits(if t.hour == 0 { 24 } else { t.hour }, n)
+        'K' => digits(t.hour % 12, n)
+        'h' => digits((t.hour + 11) % 12 + 1, n)
+        'm' => digits(t.minute, n)
+        'a' | 'b' | 'B' => if t.hour < 12 { c.am.clone() } else { c.pm.clone() }
+        _ => ""
+    }
+}

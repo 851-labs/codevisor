@@ -1,0 +1,196 @@
+/// How folders open and close. The rows are those of afterwards at once, so what is selected, pressed or dragged is
+/// always the right one. What was in a folder that closes stays as a picture until the rows below have covered it.
+namespace kit.tree
+
+/// A row that went with its folder, for as long as something of it shows.
+struct ClosingRow {
+    /// The folder that closed.
+    folder: u64
+    line: TreeRow
+    /// The node, which may be gone too.
+    node: NodeRef
+    name: str
+    /// Its top below the row of that folder.
+    y: f32
+    /// It stayed at the top while what it holds scrolled by, and lies over that.
+    is_sticky: bool
+}
+
+/// A folder that opens or closes, as it looked before.
+@derive(Copy) priv struct FolderTransition {
+    node: u64
+    /// Where the rows in it begin in the tree's box: below its own row, which may stay at the top.
+    top: f32
+    /// How much of what it holds shows below that, and how fast that changes.
+    progress: motion.Pose
+    /// How much of it has scrolled up under the row, and what had before it began to close.
+    scrolled_by: f32
+    back: f32
+    /// All of it was above the tree's box.
+    above: bool
+    rows: u64
+}
+priv fn State.transition_of(s: State, node: u64, now: u64) -> Option<FolderTransition> {
+    let row = s.nodes.row_of(node)?
+    let (first, end) = s.nodes.below(row)
+    let under = s.rows.top(row, now) + s.row_height()
+    let top = std.num.max(s.top_of(row, now) + s.row_height(), 0.0)
+    let bottom = s.rows.top(end, now)
+    let (v, back): (f32, f32) = match s.rows.expansion_of(node) {
+        .Some(f) => (f.progress.sample(now).v, if f.is_closing { f.scrolled_by } else { 0.0 }), .None => (0.0, 0.0)
+    }
+    let slid = top - under
+    let open = motion.Pose { x: std.num.max(bottom - under - slid, 0.0), v }
+    .Some(
+        FolderTransition { node, top, progress: open, scrolled_by: slid, back, above: bottom <= 0.0, rows: end - first }
+    )
+}
+
+struct RelayoutOptions {
+    /// The folders that opened or closed.
+    turned: Vec<u64> = []
+    /// Without a time, or before the tree was drawn, it is done at once.
+    now: u64 = 0
+    /// The first of these that is still there stays where it was.
+    anchors: Vec<RowAnchor> = []
+}
+/// Lays the rows out again, and lets them slide there. If the row of the keyboard is gone, `fallback` takes its place.
+fn State.relayout(mut s: State, fallback: Option<u64>, move o: RelayoutOptions = RelayoutOptions {}) {
+    let RelayoutOptions { turned, now, anchors } = move o
+    let view = s.rows.viewport_height()
+    let turns: Vec<FolderTransition> = []
+    if now > 0 && view > 0.0 { for node in turned { if s.transition_of(node, now) is .Some(t) { turns.push(t) } } }
+    if s.rows.can_animate() {
+        for t in turns {
+            if !s.nodes.entries[t.node].is_open && t.top < view && !t.above { s.add_closing_rows(t, now) }
+        }
+    }
+    let at = s.rows.offset(now, view)
+    let was = s.rows.selection.focused_row()
+    let old = s.nodes.rows.clone()
+    s.nodes.update_rows()
+    let folds: Vec<kit.list.RowExpansion> = []
+    for f in s.rows.expansions() {
+        // Those that are on their way go on wherever their folder is now.
+        if turns.any({ t => t.node == f.key }) { continue }
+        if s.fold_at(f.key) is .Some((row, count)) && s.nodes.entries[f.key].is_open != f.is_closing {
+            folds.push(kit.list.RowExpansion { first_row: row, count, ..f })
+        }
+    }
+    let place = s.anchored_offset(anchors)
+    let grown: f32 = 0.0
+    for t in turns {
+        let .Some((row, count)) = s.fold_at(t.node) else { continue }
+        if t.above {
+            // What is in sight stays there.
+            grown += (count.to_f32() - t.rows.to_f32()) * s.row_height()
+            continue
+        }
+        if t.top >= view { continue }
+        let sight = view - t.top + s.row_height()
+        let opens = s.nodes.entries[t.node].is_open
+        if !opens && t.scrolled_by > 0.0 { place = .Some(s.rows.padding() + s.row_height() * row.to_f32() - t.top) }
+        if opens && t.back > 0.0 { place = .Some(at + t.back) }
+        if !s.rows.can_animate() { continue }
+        let from = if opens { t.progress.x + t.back } else { std.num.min(t.progress.x, sight) }
+        let to = if opens { std.num.min(s.row_height() * count.to_f32(), t.back + sight) } else { 0.0 }
+        if from == to || opens && from > to { continue }
+        let open = s.rows.expansion_track(motion.Pose { x: from, v: t.progress.v }, to, now)
+        folds.push(
+            kit.list.RowExpansion {
+                key: t.node, first_row: row, count, is_closing: !opens, scrolled_by: t.scrolled_by, progress: open
+                start_height: from
+            }
+        )
+    }
+    if place is .None && grown != 0.0 { place = .Some(at + grown) }
+    folds.sort_by({ a, b => a.first_row.cmp(b.first_row) })
+    let nodes: view NodeStore = s.nodes
+    s.rows.set_layout_animated(.Uniform { h: ROW_HEIGHT, count: nodes.rows.len() }, move folds, place, now) { i =>
+        nodes.row_of(old[i].node)
+    }
+    let rows: view kit.list.Rows = s.rows
+    s.closing_rows.retain { g => rows.expansion_of(g.folder) is .Some(f) && f.is_closing }
+    if was is .Some(row) && s.rows.selection.focused_row() is .None {
+        let n = s.nodes.rows.len()
+        if fallback is .Some(f) && s.nodes.visible_row_near(f) is .Some(to) {
+            s.rows.selection.select_only(to)
+        } else if n > 0 {
+            s.rows.selection.focus_row(std.num.min(row, n - 1))
+        }
+    }
+    // A name whose row went away can't be finished.
+    if s.edit is .Some(e) && s.nodes.row_of(e.node()) is .None {
+        s.edit = .None
+        s.nodes.new_item_folder = .None
+    }
+    s.nodes.free_removed()
+}
+/// The first row in a folder that shows, and how many it has.
+priv fn State.fold_at(s: State, node: u64) -> Option<(u64, u64)> {
+    if !s.nodes.entries[node].is_live { return .None }
+    let row = s.nodes.row_of(node)?
+    // In a chain of folders the last one speaks for the row.
+    if s.nodes.rows[row].node != node { return .None }
+    let (first, end) = s.nodes.below(row)
+    .Some((first, end - first))
+}
+/// Remembers the rows in sight that a folder takes along as it closes.
+priv fn State.add_closing_rows(mut s: State, t: FolderTransition, now: u64) {
+    let .Some(row) = s.nodes.row_of(t.node) else { return }
+    let (first, end) = s.nodes.below(row)
+    let view = s.rows.viewport_height()
+    let tall = s.row_height()
+    let new: Vec<ClosingRow> = []
+    let first_top = s.rows.top(0, now)
+    for p in s.rows.visible_runs(t.top, view, s.rows.padding() - first_top, now) {
+        if p.closing_key is .Some(key) {
+            if p.from <= first || p.from > end { continue }
+            for g in s.closing_rows {
+                if g.folder == key { new.push(ClosingRow { folder: t.node, y: g.y + p.y - t.top, ..g.clone() }) }
+            }
+            continue
+        }
+        for i in std.num.max(p.from, first)..std.num.min(p.to, end) {
+            new.push(s.closing_row(t, i, p.y + tall * (i - p.from).to_f32() - t.top, false))
+        }
+    }
+    for k in s.sticky_rows(now) {
+        if k.row >= first && k.row < end { new.push(s.closing_row(t, k.row, k.y - t.top, true)) }
+    }
+    s.closing_rows.retain { g => g.folder != t.node }
+    s.closing_rows.append_move(move new)
+}
+priv fn State.closing_row(s: State, t: FolderTransition, row: u64, y: f32, over: bool) -> ClosingRow {
+    let line = s.nodes.rows[row]
+    if line.node == NEW_NODE { return ClosingRow {
+        folder: t.node, line, node: NodeRef { node: ROOT, generation: 1 }, name: "", y, is_sticky: over
+    } }
+    ClosingRow { folder: t.node, line, node: s.nodes.ref(line.node), name: s.nodes.name(line), y, is_sticky: over }
+}
+
+/// What is left of a folder that closes, cut off where the rows below it are.
+fn State.draw_closing_rows(s: State, mut v: ui.View<Msg>, f: FrameContext, key: u64, h: f32) {
+    let w = f.space.w
+    let box = v.open_stack("gone $key", ui.Box {
+        w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true })
+    })
+    for over in [false, true] {
+        for i in 0..s.closing_rows.len() {
+            let g: view ClosingRow = s.closing_rows[i]
+            if g.folder != key || g.is_sticky != over || g.y >= h || s.nodes.at(g.node) is .None { continue }
+            let look = ui.Style { bg: if over { .Some(f.p.background) } else { .None } }
+            kit.place_styled(mut v, "row $i", ui.Rect.new(0.0, g.y, w, s.row_height()), look) { mut v =>
+                let r = kit.list.RowView {
+                    row: 0, w, h: s.row_height(), y: g.y, is_selected: false, is_list_focused: false, is_hovered: false
+                    has_focus_ring: false
+                    joins_above: false, joins_below: false
+                }
+                s.draw_node(mut v, f, r, g.line, g.name)
+            }
+        }
+    }
+    s.rows.draw_closing_cover(mut v, f.space) { move a => .Rows(move a) }
+    v.end(move box)
+    v.decorative()
+}

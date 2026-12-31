@@ -22,6 +22,7 @@ export interface BloodOptions {
 type Environment = Readonly<Record<string, string | undefined>>
 
 const cacheLimitGigabytes = 10
+const pinnedCompiler = { BLOOD_TOOLCHAIN: "local" }
 const run = promisify(execFile)
 
 export async function ensureBlood(
@@ -34,6 +35,7 @@ export async function ensureBlood(
   return {
     tool,
     environment: {
+      ...pinnedCompiler,
       BLOOD_BIN: tool,
       BLOOD_CACHE_DIR: cache,
       BLOOD_CACHE_MAX_GB: environment.BLOOD_CACHE_MAX_GB || String(cacheLimitGigabytes)
@@ -79,6 +81,6 @@ async function sharedCache(root: string, tool: string): Promise<string> {
 async function dropStaleEntries(tool: string, cache: string): Promise<void> {
   const limit = ["--max-gb", String(cacheLimitGigabytes)]
   await run(tool, ["cache", "prune", ...limit], {
-    env: { ...process.env, BLOOD_CACHE_DIR: cache }
+    env: { ...process.env, ...pinnedCompiler, BLOOD_CACHE_DIR: cache }
   }).catch((error: unknown) => console.error(`Could not trim the Blood cache: ${String(error)}`))
 }

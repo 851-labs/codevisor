@@ -1,0 +1,99 @@
+/// Links as elements of their own, over the text they are drawn in.
+namespace kit.markdown
+
+/// Makes the links of text `index` elements, so that the keyboard and a screen reader can follow them.
+/// One that wraps has its element on its first line, and the pointer finds the rest of it.
+/// `root` is the container that the parts of the text are in.
+pub fn draw_links<M>(
+    mut v: ui.View<M>, a: DocPainter, root: ui.Id, index: u64, x: f32, y: f32, send: (move DocAction) -> M,
+) {
+    let b: view LaidText = a.layout.texts[index]
+    let piece: view Piece = a.doc.pieces[b.piece]
+    let seen: Option<u32> = .None
+    for l in 0..b.visible_lines {
+        let line = b.text.lines[l]
+        let top = y + b.line_top(l)
+        let i = line.first.to_u64()
+        while i < line.last.to_u64() {
+            let first = b.text.runs[i]
+            let end = first.x + first.w
+            i += 1
+            let .Some(link) = link_of(piece.spans[first.span.to_u64()].mark) else { continue }
+            while i < line.last.to_u64() {
+                let next = b.text.runs[i]
+                if link_of(piece.spans[next.span.to_u64()].mark) != .Some(link) { break }
+                end = next.x + next.w
+                i += 1
+            }
+            if seen == .Some(link) { continue }
+            seen = .Some(link)
+            if top + b.line_height_at(l) < a.visible_top || top > a.visible_bottom { continue }
+            let words = link_words(a.doc, piece, link)
+            let at = kit.open_place_at(mut v, "link$index-$link", x + b.line_inset(l) + first.x, top)
+            if is_image_link(a.doc.links[link.to_u64()]) {
+                draw_image_icon(mut v, -0.4, b.line_baseline(l) - b.line_top(l) - 11.0, a.p)
+            }
+            let to = a.doc.links[link.to_u64()].clone()
+            let button = v.scope_id().child("button")
+            let note = a.doc.note_at(to)
+            let me = if note > 0 { note_id(root, note) } else { button }
+            kit.invisible_button(
+                mut v, words, end - first.x, b.line_height_at(l), a.p, send(.OpenLink { to, source_id: me })
+            )
+            v.describe_role(.Link)
+            if note > 0 {
+                v.describe_name("Note ${a.doc.notes[note - 1].number}")
+                let says = a.doc.piece_text(a.doc.pieces[a.doc.notes[note - 1].piece]).to_owned()
+                kit.tooltip_for(mut v, button, a.tooltips, says) { move m => send(.Tip(move m)) }
+            } else {
+                v.describe_name(words)
+                kit.tooltip_for(mut v, button, a.tooltips, a.doc.links[link.to_u64()]) { move m => send(.Tip(move m)) }
+            }
+            v.end(move at)
+        }
+    }
+}
+/// The number of the note that a link of this text goes to, or 0.
+pub fn Doc.note_at(d: Doc, link: str) -> u64 {
+    let n = note_number(link) ?? 0
+    if n <= d.notes.len() { n } else { 0 }
+}
+/// The words of a link, without the text around them.
+fn link_words(doc: Doc, piece: Piece, link: u32) -> view str {
+    let from: u32 = 0
+    let start: u32 = std.u32.MAX
+    let end: u32 = 0
+    for span in piece.spans {
+        if link_of(span.mark) == .Some(link) {
+            start = std.num.min(start, from)
+            end = span.end
+        }
+        from = span.end
+    }
+    if start >= end { return "" }
+    let from_byte = (piece.start + start).to_u64()
+    let to_byte = (piece.start + end).to_u64()
+    if doc.text[from_byte..to_byte].starts_with(LINK_ICON_SPACE) { from_byte += LINK_ICON_SPACE.len() }
+    doc.text[from_byte..to_byte]
+}
+
+/// The symbol "photo" stretched to a square of 12 points, as a text attachment shows it.
+priv fn draw_image_icon<M>(mut v: ui.View<M>, x: f32, y: f32, p: kit.Palette) {
+    let color = p.link
+    let at = kit.open_place_at(mut v, "icon", x, y)
+    let square = v.open_stack("square", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0) })
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(1.25, 0.85, 9.5, 9.7), fill: ui.Color.clear(), radius: 1.5, border_w: 0.75, border_color: color
+    })
+    kit.fill_rect(mut v, ui.Rect.new(3.3, 3.4, 1.9, 2.65), color, 0.95)
+    kit.fill_rect(mut v, ui.Rect.new(1.25, 8.6, 9.5, 1.95), color, 1.1)
+    v.canvas_static("ridges", ui.Size { w: 12.0, h: 12.0 }) { mut c =>
+        for (left, top, right, high) in [(1.5f32, 3.6f32, 5.3f32, 6.9f32), (4.3f32, 7.3f32, 10.3f32, 5.5f32)] {
+            let (a, b, z) = (ui.canvas.Pt.new(left, 9.4), ui.canvas.Pt.new(top, high), ui.canvas.Pt.new(right, 9.4))
+            c.tri_solid(a, b, z, color, 0)
+        }
+    }
+    v.end(move square)
+    v.decorative()
+    v.end(move at)
+}

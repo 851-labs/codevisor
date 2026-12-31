@@ -1,0 +1,113 @@
+/// A stretch of a line of code, laid out, colored, and asked where its letters are. The editor and the diff draw
+/// code with it.
+namespace kit.cells
+
+/// The code font at its usual size, for what is measured or drawn beside code. Another size comes from a `CodeFont`.
+pub fn font() -> ui.Font { CodeFont {}.font() }
+/// The usual height of a row.
+pub const CODE_LINE_HEIGHT: f32 = 20.0
+/// How large the letters are, and how high a row is.
+@derive(Copy, Eq) pub struct CodeFont { pub size: f32 = kit.CODE_FONT_SIZE, pub line_height: f32 = CODE_LINE_HEIGHT }
+pub fn CodeFont.font(f: CodeFont) -> ui.Font { ui.Font.sized(f.size, ui.FACE_MONO) }
+pub fn CodeFont.char_width<Msg>(f: CodeFont, mut v: ui.View<Msg>) -> f32 {
+    v.measure_text("0000000000", f.font()) / 10.0
+}
+
+/// What shows of the rows: from `scroll_x` on, `w` wide. A tab is `tab_width` columns.
+@derive(Copy) pub struct Viewport {
+    pub scroll_x: f32, pub w: f32, pub char_width: f32, pub tab_width: u64, pub face: CodeFont = CodeFont {}
+}
+
+/// Bytes `lo..hi` of a line. `x` is where they start, from the left of what scrolls.
+pub struct TextRun {
+    pub lo: u64
+    pub hi: u64
+    pub x: f32
+    pub face: CodeFont
+    priv drawn: DisplayText
+    priv flow: ui.TextFlow
+    /// The colors of these bytes, in bytes of the line.
+    priv spans: Vec<text.LineSpan>
+}
+
+/// Lays out a part of a row. `words` are its bytes, and `spans` the colors of the whole line.
+pub fn TextRun.layout<Msg>(
+    mut v: ui.View<Msg>, words: str, p: RowSlice, spans: [text.LineSpan], seen: Viewport
+) -> TextRun {
+    let VisibleSlice { lo, hi, x, drawn } = VisibleSlice.of(words, p, seen)
+    let flow = v.text_flow(drawn.text, seen.face.font(), seen.face.line_height, 1_000_000.0)
+    let from = std.slice.partition_point(spans, { t => t.end <= lo })
+    let to = std.slice.partition_point(spans, { t => t.start < hi })
+    let spans = spans[from..std.num.max(from, to)].to_vec()
+    TextRun { lo, hi, x, face: seen.face, drawn: move drawn, flow: move flow, spans: move spans }
+}
+
+/// The x of a byte of the line.
+@budget(max_heap_allocs: 0)
+pub fn TextRun.x_of(r: TextRun, at: u64) -> f32 {
+    r.x + r.flow.x_on(0, r.drawn.to_source(std.num.clamp(at, r.lo, r.hi) - r.lo))
+}
+/// The byte nearest `x`, where a caret goes.
+pub fn TextRun.caret_at(r: TextRun, x: f32) -> u64 {
+    r.lo + r.drawn.from_source(r.flow.hit(x - r.x, r.face.line_height / 2.0).at)
+}
+/// The byte of the letter under `x`, for a double-click.
+pub fn TextRun.byte_at(r: TextRun, x: f32) -> u64 {
+    r.lo + r.drawn.from_source(r.flow.under(x - r.x, r.face.line_height / 2.0))
+}
+
+/// Paints the letters, a stretch of one color at a time, with what scrolls starting at (`left`, `y`).
+pub fn TextRun.paint<Msg>(r: TextRun, mut v: ui.View<Msg>, p: kit.Palette, left: f32, y: f32) {
+    let done: u64 = 0
+    for j in r.drawn.jumps {
+        if !j.is_hidden_mark { continue }
+        let (a, b) = (r.flow.x_on(0, j.text_from), r.flow.x_on(0, j.text_to))
+        // A little apart from the mark beside it.
+        let at = ui.Rect.new(
+            left + r.x + std.num.min(a, b) + 0.5, y + 2.0, std.num.max(
+                (b - a).abs() - 1.0, 0.0
+            ), r.face.line_height - 4.0
+        )
+        let _ = v.paint_rect(ui.PaintRect { at, fill: p.orange.scale_alpha(0.16), radius: p.clamped_radius(3.0) })
+    }
+    for t in r.spans {
+        let a = r.drawn.to_source(t.start.saturating_sub(r.lo))
+        let b = r.drawn.to_source(std.num.min(t.end, r.hi) - r.lo)
+        r.paint_part(mut v, p, left, y, done, a, .Plain)
+        r.paint_part(mut v, p, left, y, a, b, t.role)
+        done = b
+    }
+    r.paint_part(mut v, p, left, y, done, r.drawn.text.len(), .Plain)
+}
+/// Paints `a..b` of what is drawn in the color of `role`, but for the marks in it.
+priv fn TextRun.paint_part<Msg>(
+    r: TextRun, mut v: ui.View<Msg>, p: kit.Palette, left: f32, y: f32, a: u64, b: u64, role: text.HighlightRole,
+) {
+    let from = a
+    let jumps: [Replacement] = r.drawn.jumps
+    for i in std.slice.partition_point(jumps, { j => j.text_to <= a })..jumps.len() {
+        let j = jumps[i]
+        if j.text_from >= b { break }
+        if !j.is_hidden_mark { continue }
+        r.paint_letters(mut v, left, y, from, j.text_from, kit.code_color(role, p))
+        r.paint_letters(mut v, left, y, j.text_from, j.text_to, p.orange)
+        from = j.text_to
+    }
+    r.paint_letters(mut v, left, y, from, b, kit.code_color(role, p))
+}
+priv fn TextRun.paint_letters<Msg>(
+    r: TextRun, mut v: ui.View<Msg>, left: f32, y: f32, a: u64, b: u64, color: ui.Color
+) {
+    if a >= b { return }
+    let x = r.flow.x_on(0, a)
+    let at = ui.Rect.new(left + r.x + x, y, r.flow.x_on(0, b) - x + 80.0, r.face.line_height)
+    let _ = v.paint_text(r.drawn.text[a..b], ui.PaintText { at, color, font: r.face.font() })
+}
+
+/// How far a press at `at`, held past `lo..hi`, scrolls in a 60th of a second: more the farther it is.
+@budget(max_heap_allocs: 0)
+pub fn autoscroll_speed(at: f32, lo: f32, hi: f32) -> f32 {
+    let past = if at < lo { at - lo } else if at > hi { at - hi } else { return 0.0 }
+    let step = std.num.clamp(past.abs() / 4.0, 1.5, 20.0)
+    if past < 0.0 { 0.0 - step } else { step }
+}

@@ -1,0 +1,15 @@
+/// Public accessibility state flag bits for `View.describe` (`Sem.flags`).
+namespace ui
+
+/// Bits of `Sem.flags`, which `View.describe` sets on a node.
+pub const CHECKED: u8 = 1u8
+pub const EXPANDED: u8 = 2u8
+pub const SELECTED: u8 = 4u8
+pub const DISABLED: u8 = 8u8
+/// It opens, and is closed. Without this or `EXPANDED` a node has nothing to open.
+pub const COLLAPSED: u8 = 16u8
+pub const READ_ONLY: u8 = 32u8
+/// Set by `View.on_menu` and `View.opens_menu`: a context menu, a pull-down button, and with both bits
+/// a pop-up button.
+const HAS_MENU: u8 = 64u8
+const MENU_BUTTON: u8 = 128u8

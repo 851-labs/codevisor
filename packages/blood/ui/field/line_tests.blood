@@ -1,0 +1,555 @@
+/// Where the caret, the selection and a press are on a line of one-line text, against the letters as
+/// macOS shapes them.
+namespace ui.field_line_tests
+
+@derive(Eq, Show)
+priv enum Msg { Typed(str) }
+
+priv struct Page { text: str = "", w: f32 = 460.0, font: ui.Font = ui.Font.body() }
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { w: .Fixed(480.0), h: .Fixed(60.0), pad: ui.Insets.all(8.0) }) { mut v =>
+        let style = v.style(ui.Style { font: s.font, pad: ui.Insets { left: 6.0, top: 4.0, right: 6.0, bottom: 4.0 } })
+        v.field("f", "Name", s.text, ui.FieldSpec { w: .Fixed(s.w), h: .Fixed(28.0), style }) { move t => .Typed(move t) }
+    }
+}
+
+priv fn on(mut s: Page, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move m { .Typed(t) => { s.text = move t } }
+    cmds
+}
+
+priv fn field() -> ui.Id { ui.key("root").child("f") }
+
+priv struct Rig { page: Page, scene: ui.Scene<Msg>, window: ui.Window }
+
+priv fn rig(move page: Page) -> Rig needs { ui.WindowHost } {
+    let scene = ui.Scene.open<Msg>(64u64, 480.0, 60.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.open(480.0, 60.0, "field-line", .Dark, .Headless {})
+    let r = Rig { page: move page, scene: move scene, window: move window }
+    r.step()
+    r.send(.Focus { id: field() })
+    r.send(.Key { key: .End })
+    r
+}
+
+priv fn Rig.step(mut r: Rig) needs { ui.WindowHost } { let _ = r.scene.step_host_with(r.page, mut r.window, draw) }
+
+priv fn Rig.send(mut r: Rig, move i: ui.Input) needs { ui.WindowHost } {
+    r.scene.input_with(mut r.page, i, draw, on)
+    r.step()
+}
+
+priv fn Rig.select(mut r: Rig, anchor: u64, caret: u64) needs { ui.WindowHost } {
+    let change = ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor, caret } }
+    let _ = r.scene.edit_field_with(mut r.page, field(), change, draw, on)
+    r.step()
+}
+
+priv fn Rig.caret(r: Rig) -> u64 {
+    let .Some(c) = r.scene.eph.caret else { return std.u64.MAX }
+    c.at.to_u64()
+}
+
+/// Where the text begins in the window, before it scrolls.
+priv fn Rig.left(r: Rig) -> f32 {
+    let i = r.node()
+    ui.engine.button_text_rect(r.scene.slab.shown.presented[i], r.scene.slab.shown.style[i].pad).x
+}
+
+priv fn Rig.node(r: Rig) -> u64 { (r.scene.slab.v.decl.find(field()) ?? 0u32).to_u64() }
+
+/// What is painted over the field, from the left edge of its text.
+priv fn Rig.marks(r: Rig) -> Vec<ui.Rect> {
+    let inset = r.left() - r.scene.slab.shown.presented[r.node()].x
+    let out: Vec<ui.Rect> = []
+    for p in r.scene.slab.shown.field_paints {
+        out.push(ui.Rect.new(p.mark.at.x - inset, p.mark.at.y, p.mark.at.w, p.mark.at.h))
+    }
+    out
+}
+
+/// The caret places of `text`, asked of macOS and not of the scene.
+priv fn Rig.shaped(r: Rig, text: str) -> (Vec<u64>, Vec<f32>) needs { ui.WindowHost } {
+    let at: Vec<u64> = [0u64]
+    let p: u64 = 0u64
+    while p < text.len {
+        p = text.next_grapheme(p)
+        at.push(p)
+    }
+    let xs: Vec<f32> = []
+    let font = r.page.font
+    let n = ui.host_field_offsets(r.window.core.host_handle(), std.bytes.of_str(text), font.effective_pt(), font.measure_key().to_u64(), at, mut xs)
+    assert n == at.len()
+    (move at, move xs)
+}
+
+priv fn Rig.width(r: Rig, text: str) -> f32 needs { ui.WindowHost } {
+    let bytes: [u8] = text
+    let font = r.page.font
+    ui.WindowHost.measure_text(r.window.core.host_handle(), bytes, font.effective_pt(), font.measure_key().to_u64(), bytes[0u64..0u64])
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.6 }
+
+priv fn texts() -> Vec<str> {
+    [
+        "iiiiWWWW", "Mac mini in the hall", "To AVA, 1:1 fi ff", "a👩‍💻b🇫🇷c👍🏽", "你好世界，再见", "e\u{301}ne\u{308}w",
+        "שלום עולם", "مرحبا بالعالم", "abc שלום def", "你好 café مرحبا", "שלום abc 123"
+    ]
+}
+
+@tag("live") test "the caret is beside the letter it belongs to, painted and for an input method" {
+    provide { ui.WindowHost } {
+        for text in texts() {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (at, xs) = r.shaped(text)
+            for i in 0u64..at.len() {
+                r.select(at[i], at[i])
+                let marks = r.marks()
+                assert r.caret() == at[i] && marks.len() == 1u64
+                assert near(marks[0u64].x, xs[i])
+                assert near(r.window.core.ime_cursor.x - r.left(), xs[i])
+            }
+        }
+    }
+}
+
+@tag("live") test "the caret in left-to-right text comes after the width of what is before it" {
+    provide { ui.WindowHost } {
+        for text in ["iiiiWWWW", "Mac mini in the hall", "a👩‍💻b", "你好世界"] {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (at, _) = r.shaped(text)
+            for i in 1u64..at.len() {
+                r.select(at[i], at[i])
+                assert near(r.marks()[0u64].x, r.width(std.text.from_utf8_lossy(std.bytes.of_str(text)[0u64..at[i]])))
+            }
+        }
+    }
+}
+
+@tag("live") test "a press puts the caret where the letters are" {
+    provide { ui.WindowHost } {
+        for text in texts() {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (at, xs) = r.shaped(text)
+            let left = r.left()
+            for i in 0u64..at.len() {
+                let x = left + xs[i] + 0.2
+                r.scene.now_ns += 1_000_000_000u64
+                r.send(.Down { x, y: 22.0 })
+                r.send(.Up { x, y: 22.0 })
+                assert r.caret() == at[i]
+            }
+        }
+    }
+}
+
+@tag("live") test "a selection covers its letters and no others, in text of two directions too" {
+    provide { ui.WindowHost } {
+        // Every letter alone. Together they fill the line once, and none is on another.
+        for text in texts() {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (at, xs) = r.shaped(text)
+            let wide: f32 = 0.0
+            for x in xs { wide = std.num.max<f32>(wide, x) }
+            let sum: f32 = 0.0
+            let seen: Vec<ui.Rect> = []
+            for i in 1u64..at.len() {
+                r.select(at[i - 1u64], at[i])
+                let marks = r.marks()
+                assert marks.len() == 1u64
+                // No caret is drawn at its end, but the input method still hears where that is.
+                assert near(r.window.core.ime_cursor.x - r.left(), xs[i])
+                let m = marks[0u64]
+                for other in seen { assert m.x >= other.x + other.w - 0.1 || m.x + m.w <= other.x + 0.1 }
+                sum += m.w
+                seen.push(m)
+            }
+            assert near(sum, wide)
+        }
+        // The first Hebrew letter is at the right end of its word.
+        let mixed = rig(Page { text: "abc שלום def" })
+        defer mixed.window.close()
+        let word = mixed.width("abc ")
+        let hebrew = mixed.width("שלום")
+        mixed.select(4u64, 6u64)
+        let first = mixed.marks()[0u64]
+        assert near(first.x + first.w, word + hebrew) && first.w < hebrew / 2.0
+        // From inside one direction to inside the other it is two pieces.
+        mixed.select(2u64, 6u64)
+        let marks = mixed.marks()
+        assert marks.len() == 2u64
+        assert near(marks[0u64].x, mixed.width("ab")) && near(marks[0u64].x + marks[0u64].w, word)
+        assert near(marks[1u64].x + marks[1u64].w, word + hebrew)
+    }
+}
+
+@tag("live") test "text longer than its field scrolls by its real width" {
+    provide { ui.WindowHost } {
+        let text = "iiiiiiiiiiiiiiiiiiiiWWWWWWWWWWWWWWWWWWWW"
+        let r = rig(Page { text: text.clone(), w: 132.0 })
+        defer r.window.close()
+        let wide = r.width(text)
+        r.select(40u64, 40u64)
+        assert near(r.scene.slab.shown.field_slides[0u64].dx, 120.0 - 1.5 - wide)
+        assert near(r.marks()[0u64].x, 118.5)
+        // A press goes by what shows.
+        let x = r.left() + 118.5 - r.width("WW")
+        r.send(.Down { x, y: 22.0 })
+        r.send(.Up { x, y: 22.0 })
+        assert r.caret() == 38u64
+        // The narrow half fits, so with the caret there nothing scrolls.
+        r.select(4u64, 4u64)
+        assert r.scene.slab.shown.field_slides[0u64].dx == 0.0 && near(r.marks()[0u64].x, r.width("iiii"))
+    }
+}
+
+@tag("live") test "an input method's text is measured in its line" {
+    provide { ui.WindowHost } {
+        for (before, marked, after) in [("iiii", "WW", "iiii"), ("你好", "せかい", "吗"), ("של", "ום", " עולם"), ("abc ", "שלום", " def")] {
+            let all = "$before$marked$after"
+            let r = rig(Page { text: "$before$after" })
+            defer r.window.close()
+            let (at, xs) = r.shaped(all)
+            r.select(before.len, before.len)
+            let n = marked.len.to_u32()
+            r.send(.Preedit { text: marked.clone(), cursor_start: n, cursor_end: n })
+            let end = before.len + marked.len
+            let lo: f32 = 10000.0
+            let hi: f32 = 0.0
+            let caret: f32 = -1.0
+            for i in 0u64..at.len() {
+                if at[i] == end { caret = xs[i] }
+            }
+            let marks = r.marks()
+            for m in marks { if m.w > 1.6 { lo = std.num.min<f32>(lo, m.x); hi = std.num.max<f32>(hi, m.x + m.w) } }
+            assert near(marks[marks.len() - 1u64].x, caret)
+            assert near(r.window.core.ime_cursor.x - r.left(), caret)
+            assert (hi - lo - r.width(marked)).abs() < 2.0
+            // The whole text as one clause is marked over the same letters.
+            r.send(.Preedit { text: marked.clone(), cursor_start: 0u32, cursor_end: n })
+            let clause = r.marks()
+            assert clause.len() == 2u64 && near(clause[0u64].x, lo) && near(clause[0u64].x + clause[0u64].w, hi)
+            r.send(.Commit { text: marked.clone(), composed: true })
+            assert r.page.text == all && r.caret() == end && near(r.marks()[0u64].x, caret)
+        }
+    }
+}
+
+@tag("live") test "dragged text shows where it would go between the letters" {
+    provide { ui.WindowHost } {
+        for text in texts() {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (_, xs) = r.shaped(text)
+            for x in xs {
+                r.scene.eph.drop = .Some(ui.engine.FieldDrop { field: field(), x: r.left() + x + 0.2, slide: 0.0 })
+                r.scene.invalidate()
+                r.step()
+                let marks = r.marks()
+                assert marks.len() == 1u64 && near(marks[0u64].x, x)
+            }
+        }
+    }
+}
+
+@tag("live") test "a frame that changes nothing about a field measures and allocates nothing" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "Mac mini in the hall مرحبا" })
+        defer r.window.close()
+        for _ in 0u64..3u64 { r.scene.invalidate(); r.step() }
+        r.scene.invalidate()
+        let before = std.perf.heap_allocs()
+        r.step()
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+priv const SHIFT: u32 = 2u32
+priv const CTRL: u32 = 8u32
+priv const RIGHT: u32 = 1u32 << ui.engine.BUTTON_SHIFT
+/// Apart by less than a double-click, and by more.
+priv const SOON: u64 = 50_000_000u64
+priv const LATER: u64 = 2_000_000_000u64
+
+/// What the host says of the pointer, `x` points into the text, `after` the last time.
+priv fn Rig.point(mut r: Rig, kind: u32, x: f32, mods: u32, after: u64) needs { ui.WindowHost } {
+    r.scene.now_ns += after
+    let a = ((r.left() + x) * 16.0).to_i32()
+    let ev = ui.engine.HostEvent { kind, mods, a, b: 22 * 16, t_ns: r.scene.now_ns }
+    let _ = ui.engine.dispatch_host_event_with(ev, mut r.scene, mut r.page, draw, on)
+    r.step()
+}
+
+priv fn Rig.click(mut r: Rig, x: f32, mods: u32, times: u32) needs { ui.WindowHost } {
+    for i in 0u32..times {
+        r.point(ui.engine.EV_DOWN, x, mods, if i == 0u32 { LATER } else { SOON })
+        r.point(ui.engine.EV_UP, x, mods, SOON)
+    }
+}
+
+/// The selection as anchor and head.
+priv fn Rig.chosen(r: Rig) -> (u64, u64) {
+    if r.scene.eph.selection is .Some(s) { return (s.anchor.to_u64(), s.head.to_u64()) }
+    (r.caret(), r.caret())
+}
+
+priv fn Rig.scrolled(r: Rig) -> f32 { 0.0 - r.scene.slab.shown.field_slides[0u64].dx }
+
+priv const WORDS: str = "Mac mini in the hall"
+
+@tag("live") test "a double-click takes a word, a triple-click all, and Shift-click what is between" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: WORDS.clone() })
+        defer r.window.close()
+        // In the left half of the first letter and in the right half of the last one.
+        for x in [r.width("Mac ") + 1.0, r.width("Mac mini") - 1.0] {
+            r.click(x, 0u32, 2u32)
+            assert r.chosen() == (4u64, 8u64)
+            assert near(r.marks()[0u64].x, r.width("Mac ")) && near(r.marks()[0u64].w, r.width("mini"))
+        }
+        r.click(r.width("Mac mi"), 0u32, 3u32)
+        assert r.chosen() == (0u64, WORDS.len)
+        r.click(r.width("Mac mini in"), 0u32, 1u32)
+        assert r.chosen() == (11u64, 11u64)
+        r.click(r.width("Mac mini in the"), SHIFT, 1u32)
+        assert r.chosen() == (11u64, 15u64)
+        // Before the selection it goes on from the far end.
+        r.click(r.width("Mac"), SHIFT, 1u32)
+        assert r.chosen() == (15u64, 3u64)
+    }
+}
+
+@tag("live") test "dragging selects letters, and whole words after a double-click, both ways" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: WORDS.clone() })
+        defer r.window.close()
+        r.point(ui.engine.EV_DOWN, r.width("Mac mi"), 0u32, LATER)
+        r.point(ui.engine.EV_MOVE, r.width("Mac mini in"), 0u32, SOON)
+        assert r.chosen() == (6u64, 11u64)
+        r.point(ui.engine.EV_MOVE, r.width("M"), 0u32, SOON)
+        assert r.chosen() == (6u64, 1u64)
+        r.point(ui.engine.EV_UP, r.width("M"), 0u32, SOON)
+        r.point(ui.engine.EV_MOVE, r.width("Mac mini"), 0u32, SOON)
+        assert r.chosen() == (6u64, 1u64)
+
+        r.click(r.width("Mac mini i"), 0u32, 1u32)
+        r.point(ui.engine.EV_DOWN, r.width("Mac mini i"), 0u32, SOON)
+        assert r.chosen() == (9u64, 11u64)
+        r.point(ui.engine.EV_MOVE, r.width("Mac mini in th"), 0u32, SOON)
+        assert r.chosen() == (9u64, 15u64)
+        r.point(ui.engine.EV_MOVE, r.width("Mac m"), 0u32, SOON)
+        assert r.chosen() == (11u64, 4u64)
+        r.point(ui.engine.EV_UP, r.width("Mac m"), 0u32, SOON)
+        assert r.chosen() == (11u64, 4u64)
+    }
+}
+
+@tag("live") test "a word in text of two directions is taken by its letters" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "abc שלום def" })
+        defer r.window.close()
+        r.click(r.width("abc ") + 3.0, 0u32, 2u32)
+        assert r.chosen() == (4u64, 12u64)
+        assert near(r.marks()[0u64].x, r.width("abc ")) && near(r.marks()[0u64].w, r.width("שלום"))
+    }
+}
+
+@tag("live") test "a press held past an end scrolls the field and selects on the way" {
+    provide { ui.WindowHost } {
+        let text = "iiiiiiiiiiiiiiiiiiiiWWWWWWWWWWWWWWWWWWWW"
+        let r = rig(Page { text: text.clone(), w: 132.0 })
+        defer r.window.close()
+        r.select(0u64, 0u64)
+        r.point(ui.engine.EV_DOWN, r.width("iiii"), 0u32, LATER)
+        r.point(ui.engine.EV_MOVE, 160.0, 0u32, SOON)
+        assert r.scene.wants_frame_now()
+        let before = r.scrolled()
+        for _ in 0u32..5u32 { r.step() }
+        assert r.scrolled() > before && r.chosen().0 == 4u64
+        for _ in 0u32..200u32 { r.step() }
+        assert r.chosen() == (4u64, 40u64) && !r.scene.wants_frame_now()
+        r.point(ui.engine.EV_MOVE, -40.0, 0u32, SOON)
+        for _ in 0u32..200u32 { r.step() }
+        assert r.chosen() == (4u64, 0u64) && r.scrolled() == 0.0
+        r.point(ui.engine.EV_UP, -40.0, 0u32, SOON)
+        assert r.chosen() == (4u64, 0u64) && !r.scene.wants_frame_now()
+    }
+}
+
+@tag("live") test "a click in a scrolled field leaves the text where it is" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "iiiiiiiiiiiiiiiiiiiiWWWWWWWWWWWWWWWWWWWW", w: 132.0 })
+        defer r.window.close()
+        r.select(40u64, 40u64)
+        let was = r.scrolled()
+        r.click(118.5 - r.width("WWW"), 0u32, 1u32)
+        assert r.caret() == 37u64 && near(r.scrolled(), was)
+        // The caret leaves by the left, and the text follows.
+        r.select(0u64, 0u64)
+        assert r.scrolled() == 0.0
+    }
+}
+
+@tag("live") test "a press on the selection drags its text out, and let go there places the caret" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: WORDS.clone() })
+        defer r.window.close()
+        let x = r.width("Mac mi")
+        r.click(x, 0u32, 2u32)
+        r.click(x, 0u32, 1u32)
+        assert r.chosen() == (6u64, 6u64)
+        r.click(x, 0u32, 2u32)
+        r.point(ui.engine.EV_DOWN, x, 0u32, LATER)
+        r.point(ui.engine.EV_MOVE, x + 2.0, 0u32, SOON)
+        assert r.chosen() == (4u64, 8u64) && r.scene.menus.errands.is_empty()
+        r.point(ui.engine.EV_MOVE, x + 6.0, 0u32, SOON)
+        assert r.scene.menus.errands.len() == 1u64 && r.chosen() == (4u64, 8u64)
+        let .DragOut { at, wire, .. } = r.scene.menus.errands[0u64] else { assert false; return }
+        assert at == field() && std.text.from_utf8_lossy(wire.view_of()).contains("mini")
+        // The Mac has the pointer now.
+        r.point(ui.engine.EV_MOVE, 0.0, 0u32, SOON)
+        assert r.chosen() == (4u64, 8u64)
+    }
+}
+
+priv fn Rig.drop(mut r: Rig, text: str, x: f32, whose: u32) needs { ui.WindowHost } {
+    r.scene.carry([ui.Parcel { kind: .Words, source: text.clone(), bytes: text.len }])
+    r.scene.drops.lent = field()
+    r.point(ui.engine.EV_DROP, x, ui.engine.DROP_OVER | whose, SOON)
+    r.point(ui.engine.EV_DROP, x, ui.engine.DROP_LAND | whose, SOON)
+}
+
+@tag("live") test "text dragged inside its field moves, or is copied with Option, and stays selected" {
+    provide { ui.WindowHost } {
+        for (from, to, x, want, lo) in [
+            (4u64, 8u64, "Mac mini in ", "Mac  in minithe hall", 8u64),
+            (9u64, 11u64, "Mac ", "Mac inmini  the hall", 4u64),
+        ] {
+            let r = rig(Page { text: WORDS.clone() })
+            defer r.window.close()
+            r.click(r.width(std.text.from_utf8_lossy(std.bytes.of_str(WORDS)[0u64..from])) + 2.0, 0u32, 2u32)
+            assert r.chosen() == (from, to)
+            r.drop(std.text.from_utf8_lossy(std.bytes.of_str(WORDS)[from..to]), r.width(x), ui.engine.DROP_OWN)
+            assert r.page.text == want && r.chosen() == (lo, lo + to - from)
+            let _ = r.scene.edit_field_with(mut r.page, field(), ui.FieldChange { operation: .Undo, selection: ui.doc.Selection {} }, draw, on)
+            r.step()
+            assert r.page.text == WORDS
+        }
+        let r = rig(Page { text: "ab" })
+        defer r.window.close()
+        r.select(0u64, 1u64)
+        r.drop("a", r.width("ab"), ui.engine.DROP_OWN | ui.engine.DROP_COPY)
+        assert r.page.text == "aba" && r.chosen() == (2u64, 3u64)
+        // On itself nothing happens.
+        r.drop("a", r.width("ab") + 1.0, ui.engine.DROP_OWN)
+        assert r.page.text == "aba" && r.chosen() == (2u64, 3u64)
+    }
+}
+
+@tag("live") test "a right click takes the word it is on, and leaves a selection it is in" {
+    provide { ui.WindowHost } {
+        for mods in [RIGHT, CTRL] {
+            let r = rig(Page { text: WORDS.clone() })
+            defer r.window.close()
+            r.point(ui.engine.EV_DOWN, r.width("Mac mi"), mods, LATER)
+            assert r.chosen() == (4u64, 8u64)
+            assert r.scene.menus.errands.len() == 1u64 && r.scene.menus.errands[0u64] is .Popup { .. }
+            assert r.scene.eph.press.is_none()
+            r.scene.menus.popup = .None
+            r.select(0u64, 11u64)
+            r.point(ui.engine.EV_DOWN, r.width("Mac mi"), mods, LATER)
+            assert r.chosen() == (0u64, 11u64) && r.scene.menus.errands.len() == 2u64
+        }
+    }
+}
+
+@tag("live") test "typing ends a held press" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: WORDS.clone() })
+        defer r.window.close()
+        r.point(ui.engine.EV_DOWN, r.width("Mac"), 0u32, LATER)
+        r.send(.Key { key: .Char { ch: '!' } })
+        assert r.page.text == "Mac! mini in the hall"
+        r.point(ui.engine.EV_MOVE, r.width("Mac! mini in"), 0u32, SOON)
+        assert r.chosen() == (4u64, 4u64)
+    }
+}
+
+@tag("live") test "the pointer is an I-beam over a field, and while it selects past the end of one" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "abc", w: 132.0 })
+        defer r.window.close()
+        r.point(ui.engine.EV_MOVE, 300.0, 0u32, SOON)
+        assert r.scene.cursor() is .Default
+        r.point(ui.engine.EV_MOVE, 10.0, 0u32, SOON)
+        assert r.scene.cursor() is .Text
+        r.point(ui.engine.EV_DOWN, 10.0, 0u32, LATER)
+        r.point(ui.engine.EV_MOVE, 300.0, 0u32, SOON)
+        assert r.scene.cursor() is .Text
+        r.point(ui.engine.EV_UP, 300.0, 0u32, SOON)
+        assert r.scene.cursor() is .Default
+    }
+}
+
+@tag("live") test "input methods and assistive apps hear where every letter in sight is" {
+    provide { ui.WindowHost } {
+        for text in texts() {
+            let r = rig(Page { text: text.clone() })
+            defer r.window.close()
+            let (at, xs) = r.shaped(text)
+            let spots = r.window.core.text_spots
+            assert spots.len() == at.len()
+            for i in 0u64..at.len() {
+                assert spots[i].at == ui.edit_utf16(std.bytes.of_str(text), 0u64, text.len, at[i]) && spots[i].y == 0.0
+                assert near(spots[i].x + r.window.core.ime_cursor.x - r.left(), xs[i])
+            }
+        }
+        // Of text that is longer than its field only what shows.
+        let long = rig(Page { text: "The quick brown fox jumps over the lazy dog", w: 100.0 })
+        defer long.window.close()
+        let spots = long.window.core.text_spots
+        assert spots.len() > 5u64 && spots.len() < 25u64 && spots[spots.len() - 1u64].at == 43u32
+        long.send(.Focus { id: ui.Id.none() })
+        assert long.window.core.text_spots.is_empty()
+    }
+}
+
+@tag("live") test "marked text is among the letters that an input method hears of" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "a👍b" })
+        defer r.window.close()
+        r.select(5u64, 5u64)
+        r.send(.Preedit { text: "にほ", cursor_start: 3, cursor_end: 6 })
+        let (_, xs) = r.shaped("a👍にほb")
+        let spots = r.window.core.text_spots
+        let want: [u32; 6] = [0u32, 1u32, 3u32, 4u32, 5u32, 6u32]
+        assert spots.len() == 6u64 && r.window.core.ime_cursor.sel_start == 3u32
+        for i in 0u64..6u64 {
+            assert spots[i].at == want[i] && near(spots[i].x + r.window.core.ime_cursor.x - r.left(), xs[i])
+        }
+    }
+}
+
+@tag("live") test "an assistive app or an input method selects by UTF-16 units, but not in marked text" {
+    provide { ui.WindowHost } {
+        let r = rig(Page { text: "a👍bc" })
+        defer r.window.close()
+        r.send(.Select { lo: 1, hi: 4 })
+        assert r.scene.eph.selection is .Some(s) && s.anchor == 1u32 && s.head == 6u32
+        r.send(.Commit { text: "é" })
+        assert r.page.text == "aéc" && r.caret() == 3u64
+        r.send(.Select { lo: 0, hi: 900 })
+        assert r.scene.eph.selection is .Some(s) && s.anchor == 0u32 && s.head == 4u32
+        r.send(.Key { key: .End })
+        r.send(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+        r.send(.Select { lo: 0, hi: 1 })
+        assert r.scene.eph.selection is .None && r.scene.eph.preedit is .Some(_)
+    }
+}

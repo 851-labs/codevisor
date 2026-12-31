@@ -1,0 +1,236 @@
+/// Draws one tab, and says what it does with the pointer and with keys.
+namespace kit.tab_bar
+
+/// A tab in this frame, number `i` of `n`.
+@derive(Copy) struct TabFrame {
+    i: u64, n: u64, place: TabPlace, is_selected: bool, is_tab_stop: bool, is_hidden: bool, is_lifted: bool
+    metrics: TabMetrics
+}
+/// How wide its content is laid out.
+@budget(max_heap_allocs: 0)
+priv fn TabFrame.w(s: TabFrame) -> f32 { s.place.content_width }
+/// A tab that comes or goes can be seen well once so much of it is there.
+priv const FULL_OPACITY_SHARE: f32 = 0.6
+
+/// `b` tells what the tab is among, in the tab bar `strip`. One that is closing is no longer in it.
+fn draw_tab<Msg: std.Clone>(
+    mut v: ui.View<Msg>, b: TabBar, t: Tab, drag: kit.reorder.DragSession, strip: ui.Id, s: TabFrame, p: kit.Palette
+    send: (move TabMsg) -> Msg
+) {
+    let row = row_id(strip)
+    let face = content_id(row, t.id)
+    let is_leaving = s.place.is_leaving
+    let over = !is_leaving && v.hover_within(face) && drag.item() is .None
+    let hold = kit.open_place_at(mut v, t.id, s.place.x, s.metrics.top)
+    let opacity: f32 = if s.is_hidden { 0.0 } else { std.f32.smoothstep(0.0, FULL_OPACITY_SHARE, s.place.share()) }
+    let look = v.style(ui.Style { radius: s.metrics.radius, focus_for: kit.hit_id(face), opacity })
+    let box = v.open_stack("face", ui.Box { w: .Fixed(s.place.w), h: .Fixed(s.metrics.h), style: look })
+    let r = ui.Rect.new(0.0, 0.0, s.place.w, s.metrics.h)
+    let selected = ui.clamp01(v.spring("selected", if s.is_selected { 1.0 } else { 0.0 }, p.scaled_motion(kit.HIGHLIGHT)))
+    let is_glass = s.metrics.style is .Glass
+    if s.is_lifted { kit.fill_rounded(mut v, r, s.metrics.radius, kit.elevated_fill(p, p.content_background)) }
+    if t.id == b.drop_target {
+        kit.fill_rounded(mut v, r, s.metrics.radius, p.accent.with_alpha(0.35))
+    } else {
+        let light = if s.is_lifted { 1.0 } else { selected }
+        if over && light < 1.0 { kit.fill_rounded(mut v, r, s.metrics.radius, p.hover) }
+        if light > 0.0 && !is_glass {
+            kit.fill_rounded(mut v, r, s.metrics.radius, p.fill_strong.with_alpha(p.fill_strong.a * light))
+        } else if light > 0.0 {
+            kit.decoration(mut v, "light", r, ui.Style { opacity: light }) { mut v =>
+                v.glass("glass", kit.thumb_glass(s.metrics.radius, p), .Fixed(r.w), .Fixed(r.h))
+            }
+        }
+    }
+    if !is_leaving {
+        kit.hit_area(
+            mut v, t.spoken(), kit.ControlState { is_tab_stop: s.is_tab_stop }
+            send(.Press { id: t.id.clone(), strip })
+        )
+        if !t.help.is_empty() { v.describe_help(t.spoken(), t.help) }
+        v.describe_role(.Radio)
+        if s.is_selected { v.describe(ui.CHECKED, "") }
+        v.describe_place(s.i + 1, s.n)
+        tab_input(mut v, b.tabs.view_of(), drag, row, strip, s, send)
+    }
+    // It is laid out as wide as the tab is once it is there, so nothing in it moves as the tab uncovers it.
+    let clip = v.open_col("clip", ui.Box {
+        w: .Fixed(r.w), h: .Fixed(r.h), align: if is_glass { .Center } else { .Start }
+        style: v.style(ui.Style { clip_children: s.place.is_clipped() })
+    })
+    let content = v.open_stack("content", ui.Box { w: .Fixed(s.w()), h: .Fixed(r.h) })
+    paint(mut v, t, s, p, over)
+    draw_symbol(mut v, t, s, p, over)
+    let has_close_button = over || s.is_selected && t.status is .None && s.metrics.style is .Plain
+    if t.can_close && !t.is_pinned && !is_leaving && has_close_button {
+        // As round as the ends of its tab.
+        let corner = if s.metrics.style is .Plain { p.metrics.radii.small } else { CLOSE_BUTTON_SIZE / 2.0 }
+        kit.place(mut v, "close", close_rect(s)) { mut v =>
+            kit.icon_button(
+                mut v, "button", "Close ${t.title}", .Xmark,
+                kit.IconButton {
+                    role: .Ghost, side: CLOSE_BUTTON_SIZE, symbol_size: 9.0, symbol_weight: ui.SYMBOL_BOLD
+                    radius: corner, is_tab_stop: false
+                }, p,
+                send(.Close { id: t.id.clone(), next: ui.NO_KEY })
+            )
+        }
+    }
+    v.end(move content)
+    v.end(move clip)
+    v.end(move box)
+    if is_leaving { v.decorative() }
+    v.end(move hold)
+}
+
+/// On glass it is before the title, as the Mac has it.
+@budget(max_heap_allocs: 0)
+priv fn close_rect(s: TabFrame) -> ui.Rect {
+    let x = if s.metrics.style is .Glass { (s.metrics.h - CLOSE_BUTTON_SIZE) / 2.0 } else {
+        s.w() - s.metrics.close_padding - CLOSE_BUTTON_SIZE
+    }
+    ui.Rect.new(x, (s.metrics.h - CLOSE_BUTTON_SIZE) / 2.0, CLOSE_BUTTON_SIZE, CLOSE_BUTTON_SIZE)
+}
+
+/// What the tab just declared does with the pointer and with keys.
+priv fn tab_input<Msg: std.Clone>(
+    mut v: ui.View<Msg>, tabs: [Tab], drag: kit.reorder.DragSession, row: ui.Id, strip: ui.Id, s: TabFrame,
+    send: (move TabMsg) -> Msg
+) {
+    let t: view Tab = tabs[s.i]
+    let node = focus_id(row, t.id)
+    kit.reorder.draggable(mut v, node, drag, t.id, .Press(send(.Press { id: t.id.clone(), strip }))) { move m =>
+        send(.Drag(move m))
+    }
+    let last = s.n - 1
+    let (before, after) = (if s.i == 0 { last } else { s.i - 1 }, if s.i == last { 0 } else { s.i + 1 })
+    for (key, to) in [(ui.KeyIn.Left, before), (ui.KeyIn.Right, after), (ui.KeyIn.Home, 0), (ui.KeyIn.End, last)] {
+        let id = tabs[to].id
+        v.on_key(key, ui.Mods {}, send(.MoveFocus { id: id.clone(), at: focus_id(row, id) }))
+    }
+    for (key, to) in [(ui.KeyIn.Left, s.i.saturating_sub(1)), (ui.KeyIn.Right, std.num.min(s.i + 1, last))] {
+        let to = allowed_index(tabs, .Some(s.i), to)
+        if to != s.i { v.on_key(key, ui.Mods { opt: true }, send(.MoveTab { id: t.id.clone(), to })) }
+    }
+    if t.can_close {
+        let beside = if s.i == last { s.i.saturating_sub(1) } else { s.i + 1 }
+        let next = if s.n == 1 { ui.NO_KEY } else { focus_id(row, tabs[beside].id) }
+        for key in [ui.KeyIn.Delete, ui.KeyIn.Backspace] {
+            v.on_key(key, ui.Mods {}, send(.Close { id: t.id.clone(), next }))
+        }
+    }
+    v.on_input { move e =>
+        if ui.engine.asks_for_menu(e, false) { return .Menu(send(.Menu(t.id.clone()))) }
+        match e.kind {
+            .Down { button: .Middle, .. } => .Take
+            // Like a click, it counts where the button goes up.
+            .Up {
+                button: .Middle
+            } => if t.can_close && ui.Rect.new(0.0, 0.0, e.rect.w, e.rect.h).contains(e.x, e.y) {
+                .Send(send(.Close { id: t.id.clone(), next: ui.NO_KEY }))
+            } else { .Take }
+            _ => .Pass
+        }
+    }
+    // The first handler answers. This one tells VoiceOver that there is a menu.
+    v.on_menu(send(.Menu(t.id.clone())))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn TabFrame.color(s: TabFrame, p: kit.Palette) -> ui.Color { if s.is_selected { p.label } else { p.secondary } }
+
+/// Where the status goes, if it shows. The close button takes its place under the pointer.
+@budget(max_heap_allocs: 0)
+priv fn status_rect(t: Tab, s: TabFrame, over: bool) -> Option<ui.Rect> {
+    if t.status is .None || over && t.can_close && !t.is_pinned && !(s.metrics.style is .Glass) { return .None }
+    if t.is_pinned { return .Some(ui.Rect.new(s.w() - 11.0, 5.0, 6.0, 6.0)) }
+    let side: f32 = if t.status is .Busy { 12.0 } else { 7.0 }
+    .Some(ui.Rect.new(
+        s.w() - s.metrics.close_padding - (CLOSE_BUTTON_SIZE + side) / 2.0, (s.metrics.h - side) / 2.0, side, side
+    ))
+}
+
+/// The title and the dot, on the tab itself: before anything lies on it.
+fn paint<Msg>(mut v: ui.View<Msg>, t: Tab, s: TabFrame, p: kit.Palette, over: bool) {
+    if status_rect(t, s, over) is .Some(r) && !(t.status is .Busy) {
+        let fill = match t.status {
+            .Attention => p.accent, .Failed => p.red, .None | .Unsaved | .Busy => p.secondary
+        }
+        kit.fill_rounded(mut v, r, r.w, fill)
+    }
+    if t.is_pinned { return }
+    if s.metrics.style is .Glass {
+        let (x, _) = centered_title(mut v, t, s, p)
+        let room = s.w() - TITLE_SIDE_PADDING * 2.0 - title_inset(t, s.metrics) + s.metrics.padding
+        kit.paint_line(
+            mut v, kit.truncate(
+            mut v, t.title, t.font(p.metrics), room, .Middle
+        ), x, room + 2.0, t.font(p.metrics), s.color(p)
+        )
+        return
+    }
+    let x = title_inset(t, s.metrics)
+    // Without a button or a status the title has all the room.
+    let slot = t.can_close && (over || s.is_selected && s.metrics.style is .Plain) || !(t.status is .None)
+    let taken = if slot { CLOSE_BUTTON_SIZE + s.metrics.close_padding + kit.SPACE_XS } else { s.metrics.padding }
+    let room = s.w() - x - taken
+    let font = if s.metrics.style is .Pills { p.font_with_face(.Body, ui.FACE_SEMIBOLD) } else { t.font(p.metrics) }
+    let title = kit.truncate(mut v, t.title, font, room, .Middle)
+    kit.paint_line(mut v, title, x, room + 2.0, font, s.color(p))
+    if s.metrics.style is .Plain || t.detail.is_empty() { return }
+    let from = v.measure_text(title, font).ceil() + 6.0
+    if room - from < 16.0 { return }
+    let quiet = p.font(.Body)
+    let short = kit.truncate(mut v, t.detail, quiet, room - from, .Middle)
+    kit.paint_line(mut v, short, x + from, room - from + 2.0, quiet, p.secondary)
+}
+
+/// Where a title in the middle of its tab begins, and the middle of the symbol before it.
+priv fn centered_title<Msg>(mut v: ui.View<Msg>, t: Tab, s: TabFrame, p: kit.Palette) -> (f32, f32) {
+    let lead = title_inset(t, s.metrics) - s.metrics.padding
+    let text = std.num.min(v.measure_text(t.title, t.font(p.metrics)).ceil(), s.w() - TITLE_SIDE_PADDING * 2.0 - lead)
+    let start = (s.w() - lead - text) / 2.0
+    // Only at rest, or it would go on in steps while its tab grows.
+    let x = if s.place.has_settled { start.round() } else { start }
+    (x + lead, x + s.metrics.icon / 2.0)
+}
+
+/// The symbol, and the spinner of a busy tab.
+fn draw_symbol<Msg>(mut v: ui.View<Msg>, t: Tab, s: TabFrame, p: kit.Palette, over: bool) {
+    if !t.symbol.is_none() {
+        let mid = if t.is_pinned { s.w() / 2.0 } else if s.metrics.style is .Glass {
+            let (_, symbol) = centered_title(mut v, t, s, p)
+            symbol
+        } else { s.metrics.padding + s.metrics.icon / 2.0 }
+        if s.metrics.style is .Pills {
+            let side = s.metrics.icon
+            draw_tile(
+                mut v, "symbol", t.symbol, ui.Rect.new(s.metrics.padding, (s.metrics.h - side) / 2.0, side, side), p
+            )
+            return draw_spinner(mut v, t, s, p, over)
+        }
+        let pt = t.symbol.tab_size()
+        kit.draw_icon(mut v, "symbol", t.symbol, kit.IconStyle { x: mid, pt, color: s.color(p) }, p)
+    }
+    draw_spinner(mut v, t, s, p, over)
+}
+/// A symbol on a small rounded tile, as the icon of an app.
+priv fn draw_tile<Msg>(mut v: ui.View<Msg>, key: str, symbol: kit.Symbol, r: ui.Rect, p: kit.Palette) {
+    let look = ui.Style {
+        bg: .Some(
+            kit.elevated_fill(p, p.content_background)
+        ), radius: p.clamped_radius(r.w * 0.27), border: .Some(p.separator), border_w: 0.5
+    }
+    kit.decoration(mut v, key, r, look) { mut v =>
+        kit.draw_icon(
+            mut v, "symbol", symbol, kit.IconStyle { x: r.w / 2.0, pt: (r.w * 0.5).round(), color: p.label }, p
+        )
+    }
+}
+priv fn draw_spinner<Msg>(mut v: ui.View<Msg>, t: Tab, s: TabFrame, p: kit.Palette, over: bool) {
+    if t.status is .Busy && status_rect(t, s, over) is .Some(r) {
+        kit.place(mut v, "mark", r) { mut v => kit.spinner(mut v, "spinner", "Busy", r.w, p) }
+        v.decorative()
+    }
+}
+

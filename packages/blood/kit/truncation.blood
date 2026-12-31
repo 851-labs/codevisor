@@ -1,0 +1,70 @@
+/// Text that doesn't fit, with an ellipsis where some of it is left out.
+namespace kit
+
+/// What `truncate` leaves out: what comes last, the middle, or what comes first. Both ends of a path say more than its
+/// middle.
+@derive(Copy, Eq, Show) pub enum Truncation { Tail, Middle, Head }
+
+priv const ELLIPSIS: str = "…"
+
+/// `text`, or as many of its whole letters as fit in `w` points with an ellipsis.
+pub fn truncate<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32, truncation: Truncation) -> str {
+    if v.measure_text(text, font) <= w { return text.clone() }
+    // Letter by letter, because a window measures letters once and every new text again.
+    let room = w - v.measure_text(ELLIPSIS, font)
+    let kept = TruncatedRange { head: 0, tail: text.len() }
+    loop {
+        let grown = kept.grow(text, truncation)
+        let .Some(step) = grown else { break }
+        room -= v.measure_text(step.added_letter(text, kept), font)
+        if room < 0.0 { break }
+        kept = step
+    }
+    // Kerning makes a word a little narrower than its letters, and rarely wider.
+    if kept.grow(text, truncation) is .Some(step) && v.measure_text(step.text(text), font) <= w {
+        return step.text(text)
+    }
+    let short = kept.text(text)
+    while kept.letters > 0 && v.measure_text(short, font) > w {
+        kept = kept.shrink(text, truncation)
+        short = kept.text(text)
+    }
+    move short
+}
+
+/// How much of a name comes before its ending: 5 of "notes.txt". ".gitignore" is all name.
+fn stem_len(name: str) -> u64 {
+    let at: u64 = 0
+    for i in 1..name.len() { if name.byte(i) == '.' { at = i } }
+    if at == 0 { name.len() } else { at }
+}
+
+/// The bytes that stay: up to `head`, and from `tail`.
+@derive(Copy, Eq) priv struct TruncatedRange { head: u64, tail: u64, letters: u64 = 0 }
+
+/// Whether the letter after so many comes from the end of the text.
+priv fn Truncation.is_at_end(t: Truncation, letters: u64) -> bool { t is .Head || t is .Middle && letters % 2 == 0 }
+
+/// One letter more, or `.None` when nothing would be left out. The end gets the first one, as in AppKit.
+priv fn TruncatedRange.grow(k: TruncatedRange, text: str, truncation: Truncation) -> Option<TruncatedRange> {
+    let next = TruncatedRange { letters: k.letters + 1, ..k }
+    if truncation.is_at_end(k.letters) {
+        if k.tail > 0 { next.tail = std.text.prev_grapheme(text, k.tail) }
+    } else if k.head < text.len() { next.head = std.text.next_grapheme(text, k.head) }
+    if next.head < next.tail { .Some(next) } else { .None }
+}
+priv fn TruncatedRange.shrink(k: TruncatedRange, text: str, truncation: Truncation) -> TruncatedRange {
+    let last = TruncatedRange { letters: k.letters.saturating_sub(1), ..k }
+    if truncation.is_at_end(last.letters) {
+        if k.tail < text.len() { last.tail = std.text.next_grapheme(text, k.tail) }
+    } else if k.head > 0 { last.head = std.text.prev_grapheme(text, k.head) }
+    last
+}
+/// The letter that `k` has and `before` doesn't.
+priv fn TruncatedRange.added_letter(k: TruncatedRange, text: str, before: TruncatedRange) -> view str from { text } {
+    if k.head > before.head { text[before.head..k.head] } else { text[k.tail..before.tail] }
+}
+/// No space is left hanging beside the ellipsis.
+priv fn TruncatedRange.text(k: TruncatedRange, text: str) -> str {
+    "${std.text.trim_end(text[0..k.head])}$ELLIPSIS${std.text.trim_start(text[k.tail..])}"
+}

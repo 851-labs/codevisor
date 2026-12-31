@@ -1,0 +1,80 @@
+/// The rules behind the kit's springs.
+namespace kit.motion_tests
+
+const MS: u64 = 1_000_000
+
+test "the slowest spring still rests in time across a whole window" {
+    for m in [kit.Motion {}, kit.Motion { is_slow: true }] {
+        for s in [kit.LAYOUT, kit.MORPH, kit.FADE] {
+            assert motion.settle_after(motion.segment(m.spring(s), 0.0, 0.0, 1400.0), 0.01) < motion.MAX_SETTLE
+        }
+    }
+}
+
+test "layout moves in and out on one spring" {
+    let t = kit.Motion {}.token()
+    assert t.enter == t.exit
+}
+
+test "with less motion rows only fade" {
+    let s = kit.Motion { is_reduced: true }.row(ui.Style {})
+    assert s.fade_enter && s.fade_exit && !s.fold && !s.animate && s.resize is .None && s.lift == 0.0
+    let box = kit.Motion { is_reduced: true }.shared(ui.Style {})
+    assert box.fade_enter && box.fade_exit && box.enter_after > 0.0 && !box.animate && box.resize is .None
+}
+
+@derive(Copy) enum Msg { Open(bool), Hold(Option<f32>), Size(f32) }
+struct App { open: bool = true, held: Option<f32> = .None, size: f32 = 260.0 }
+
+impl ui.App<Msg> for App {
+    fn draw(s: App, mut v: ui.View<Msg>) {
+        let w = v.spring_held("w", if s.open { s.size } else { 0.0 }, s.held, kit.Motion {}.token())
+        v.row("root", ui.Box { h: .Fill }) { mut v => v.spacer("pane", .Fixed(w), .Fill) }
+    }
+    fn on(mut s: App, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Open(yes) => { s.open = yes }, .Hold(x) => { s.held = x }, .Size(x) => { s.size = x } }
+    }
+}
+
+priv fn rig() -> kit.testing.TestWindow<App, Msg> { kit.testing.TestWindow.open(900.0, 600.0, App {}) }
+priv fn frame(mut r: kit.testing.TestWindow<App, Msg>, later: u64) -> f32 {
+    r.advance_ns(later)
+    (r.scene.rect_of(ui.key("root").child("pane")) ?? ui.Rect.zero()).w
+}
+priv fn say(mut r: kit.testing.TestWindow<App, Msg>, msg: Msg) -> f32 {
+    r.send_msg(msg)
+    frame(mut r, 0)
+}
+
+test "a pane turned around halfway keeps its place and speed" {
+    let r = rig()
+    let _ = frame(mut r, 500 * MS)
+    let open = false
+    for _ in 0..7 {
+        let a = frame(mut r, 0)
+        let b = frame(mut r, 250_000)
+        let c = say(mut r, .Open(open))
+        let d = frame(mut r, 250_000)
+        assert (c - b).abs() < 0.01
+        assert (((d - c) - (b - a)) * 4000.0).abs() < 60.0
+        open = !open
+        let _ = frame(mut r, 70 * MS)
+    }
+}
+
+test "a pane let go moves on at the speed of the pointer, and one held still starts at rest" {
+    let r = rig()
+    let _ = frame(mut r, 500 * MS)
+    let x: f32 = 260.0
+    for _ in 0..12 { x += 8.0; let _ = frame(mut r, 8 * MS); assert (say(mut r, .Hold(.Some(x))) - x).abs() < 0.01 }
+    let _ = frame(mut r, 8 * MS)
+    let from = say(mut r, .Hold(.None))
+    let speed = (frame(mut r, 250_000) - from) * 4000.0
+    // 8 pt every 8 ms.
+    assert (from - x).abs() < 0.01 && speed > 600.0 && speed < 1050.0
+    let _ = frame(mut r, 900 * MS)
+    let _ = say(mut r, .Hold(.Some(300.0)))
+    let _ = frame(mut r, 200 * MS)
+    let at = say(mut r, .Hold(.None))
+    assert at == 300.0 && ((frame(mut r, 250_000) - at) * 4000.0).abs() < 60.0
+}

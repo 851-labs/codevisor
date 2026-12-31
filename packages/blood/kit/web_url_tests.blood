@@ -1,0 +1,16 @@
+namespace kit
+
+test "a link to the web says openly where it leads" {
+    for link in [
+        "https://example.com", "HTTPS://example.com/a?b#c", "http://localhost:8080", "https://example.com/@me", "https://例え.jp/ü"
+    ] {
+        assert is_web_url(link)
+    }
+    for link in [
+        "file:///etc/hosts", "javascript:alert(1)", "https://", "https://:80", "https://me@example.com"
+        "https://a:b@example.com/", "https://exa mple.com", "https://example.com/\n", "https://example.com/\u{202e}moc.live"
+        "https://example.com/\u{61c}a", "example.com", ""
+    ] {
+        assert !is_web_url(link)
+    }
+}

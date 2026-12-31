@@ -1,0 +1,165 @@
+namespace terminal
+
+priv fn log_of(bytes: [u8]) -> Log {
+    let l = Log.new()
+    l.feed(bytes)
+    l
+}
+
+priv fn lines_of(l: Log) -> Vec<str> {
+    let out: Vec<str> = []
+    let strip = StyledLine {}
+    for i in l.first()..l.end() {
+        l.read(i, mut strip)
+        assert strip.cols == l.cols(i)
+        out.push(strip.text.clone())
+    }
+    out
+}
+
+test "output becomes lines, with the last one still open" {
+    let l = log_of(b"one\r\ntwo\n\nthr")
+    assert lines_of(l) == ["one", "two", "", "thr"] && l.finished() == 3
+    l.feed(b"ee\n")
+    assert lines_of(l) == ["one", "two", "", "three"] && l.finished() == 4
+}
+
+test "a progress bar writes over itself" {
+    assert lines_of(log_of(b"10%\r20%\r100%\n")) == ["100%"]
+    assert lines_of(log_of(b"working...\r\x1b[Kdone\n")) == ["done"]
+    assert lines_of(log_of(b"abc\x08\x08X\n")) == ["aXc"]
+    assert lines_of(log_of(b"abcdef\x1b[3GX\x1b[1K\n")) == ["    ef"]
+    assert lines_of(log_of(b"a\tb\n")) == ["a       b"]
+}
+
+test "colors start and end where the program said" {
+    let l = log_of(b"\x1b[31mred\x1b[0m plain \x1b[1;4mloud\x1b[m\n")
+    let strip = StyledLine {}
+    l.read(0, mut strip)
+    let looks = [l.pool().style(p.style) for p in strip.runs]
+    assert looks == [
+        Style { foreground: .Indexed(1) }, Style {}, Style { underline: .Single, attributes: BOLD },
+    ]
+    assert [p.cols for p in strip.runs] == [3, 7, 4]
+}
+
+test "wide letters and joined ones keep their cells, open or finished" {
+    for end in ["", "\n"] {
+        let l = log_of("日本e\u{301}👩🏾‍💻🇫🇷a❤\u{fe0f}b$end")
+        let strip = StyledLine {}
+        l.read(0, mut strip)
+        assert strip.cols == 13
+        assert strip.text_in(0, 4) == "日本" && strip.text_in(4, 5) == "e\u{301}" && strip.text_in(5, 7) == "👩🏾‍💻"
+        assert strip.text_in(7, 9) == "🇫🇷" && strip.text_in(9, 10) == "a" && strip.text_in(10, 12) == "❤\u{fe0f}"
+        // Half of a wide letter: it counts where it starts.
+        assert strip.text_in(1, 3) == "本" && strip.letter_at(3) == ColRange { from: 2, to: 4 }
+    }
+}
+
+test "writing over half of a wide letter leaves none of it" {
+    assert lines_of(log_of("日本\r\u{1b}[CX\n")) == [" X本"]
+    assert lines_of(log_of("日本\rX\n")) == ["X 本"]
+}
+
+test "a line without an end is cut, and copied whole" {
+    let long: Vec<u8> = Vec.filled(MAX_LINE_COLS + 10, 'x')
+    let l = log_of(long)
+    assert l.end() == 2 && l.cols(0) == MAX_LINE_COLS && l.cols(1) == 10
+    l.feed(b"\nnext")
+    let all = l.text_between(Place { line: 0, col: 0 }, Place { line: 2, col: 4 })
+    assert all.len() == MAX_LINE_COLS + 10 + 5 && all.ends_with("x\nnext")
+}
+
+test "copies part of the lines, without colors" {
+    let l = log_of(b"\x1b[32mfirst\x1b[m line\nsecond\nthird")
+    assert l.text_between(Place { line: 0, col: 6 }, Place { line: 2, col: 2 }) == "line\nsecond\nth"
+    assert l.text_between(Place { line: 1, col: 1 }, Place { line: 1, col: 3 }) == "ec"
+    // A place that was dropped, or that never was, gives nothing.
+    assert l.text_between(Place { line: 9, col: 0 }, Place { line: 12, col: 0 }).is_empty()
+}
+
+test "old lines go when there is too much, and the others keep their number" {
+    let l = Log.new(10_000)
+    for i in 0..1000 { l.feed("\u{1b}[3${i % 8}mline $i\u{1b}[m\n") }
+    assert l.end() == 1000 && l.first() > 700 && l.first() < 900
+    let strip = StyledLine {}
+    for i in l.first()..l.end() {
+        l.read(i, mut strip)
+        assert strip.text == "line $i"
+        assert l.pool().style(strip.runs[0].style).foreground == .Indexed((i % 8).to_u8())
+    }
+}
+
+test "colors count for the limit as letters do" {
+    let l = Log.new(100_000)
+    for i in 0..400 {
+        for k in 0..50 { l.feed("\u{1b}[3${k % 8}mx") }
+        l.feed(b"\n")
+    }
+    // Each line has 50 colors, which take more room than its letters.
+    assert l.end() == 400 && l.end() - l.first() < 100
+}
+
+test "links stop being kept when they take too much room" {
+    let l = Log.new()
+    let long: Vec<u8> = Vec.filled(4000, 'x')
+    let address = std.text.from_utf8_lossy(long)
+    for i in 0..1100 { l.feed("\u{1b}]8;;$i$address\u{7}a\u{1b}]8;;\u{7}\n") }
+    let strip = StyledLine {}
+    l.read(0, mut strip)
+    assert strip.link_at(l.pool(), 0) is .Some(_)
+    l.read(1099, mut strip)
+    assert strip.text == "a" && strip.link_at(l.pool(), 0) is .None
+}
+
+test "finds words in any case, and only that case with a capital" {
+    let l = log_of("日 Error: no error here\n")
+    let strip = StyledLine {}
+    l.read(0, mut strip)
+    assert strip.find("error") == [ColRange { from: 3, to: 8 }, ColRange { from: 13, to: 18 }]
+    assert strip.find("Error") == [ColRange { from: 3, to: 8 }]
+    assert strip.find("日") == [ColRange { from: 0, to: 2 }] && strip.find("").is_empty()
+}
+
+test "a double click takes a path, and not what stands around it" {
+    let l = log_of("in src/main.rs: (see a日b).\n")
+    let strip = StyledLine {}
+    l.read(0, mut strip)
+    let words: Vec<str> = []
+    for col in [5u64, 0, 2, 16, 22] {
+        let at = strip.word_at(col)
+        words.push(strip.text_in(at.from, at.to))
+    }
+    assert words == ["src/main.rs", "in", " ", "(", "a日b"]
+    let wide = log_of("a日本 日本: x\n")
+    wide.read(0, mut strip)
+    assert strip.word_at(0) == ColRange { from: 0, to: 5 } && strip.word_at(7) == ColRange { from: 6, to: 10 }
+    assert strip.word_at(99) == ColRange { from: 99, to: 99 }
+}
+
+test "finds addresses in the text and links that the program made" {
+    let l = log_of(b"see (https://a.b/c_(d)), \x1b]8;id=1;https://x.y\x07the \x1b[1mdocs\x1b[m\x1b]8;;\x07 now\n")
+    let strip = StyledLine {}
+    l.read(0, mut strip)
+    let .Some(plain) = strip.link_at(l.pool(), 10) else {
+        assert false
+        return
+    }
+    assert plain.to == "https://a.b/c_(d)" && plain.at == ColRange { from: 5, to: 22 }
+    let .Some(made) = strip.link_at(l.pool(), 26) else {
+        assert false
+        return
+    }
+    assert made.to == "https://x.y" && strip.text_in(made.at.from, made.at.to) == "the docs"
+    assert strip.link_at(l.pool(), 1) is .None && strip.link_at(l.pool(), 35) is .None
+}
+
+test "any bytes give lines that can be read, the same however they are cut" {
+    verify.property(seed: 862, trials: 1000) { mut t =>
+        let bytes = jumble(mut t)
+        let whole = log_of(bytes)
+        let pieces = Log.new()
+        for i in 0..bytes.len() { pieces.feed(bytes.view_range(i, i + 1)) }
+        lines_of(whole) == lines_of(pieces)
+    }
+}

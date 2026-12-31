@@ -1,0 +1,250 @@
+/// Only what left by itself fades out. When a page is replaced, the topmost node that left decides for all that is
+/// in it: with `fade_exit` everything fades along with it, without it everything goes in the same frame.
+namespace ui.page_exit_tests
+
+priv const FRAME_NS: u64 = 16_000_000
+
+/// Two pages on a stage that stays, and what can be on them.
+@derive(Copy, Eq)
+struct Page {
+    /// 0 shows the first page, 1 the second, and 2 none.
+    page: u8 = 0
+    /// Whether the first page fades out as a whole.
+    page_fades: bool = false
+    /// A text that fades in and out by itself, right on the first page.
+    has_note: bool = true
+    /// A menu over the first page, which fades out.
+    has_menu: bool = false
+    /// The first page draws in a scope of the stage, without a box of its own.
+    is_scoped: bool = false
+    /// A box on each page with the same shared tag.
+    is_shared: bool = false
+    /// Rows of a list on the first page: from the first to the end.
+    first_row: u64 = 0
+    end_row: u64 = 0
+    /// The field of the second page fades in after a moment, also in its new page.
+    waits: bool = false
+    /// The box that moves from the first page into the bar over the stage.
+    is_moved: bool = false
+}
+@derive(Copy, Eq)
+enum Msg { Set(Page) }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Self, mut v: ui.View<Msg>) {
+        v.col("root", ui.Box { w: .Fixed(400.0), h: .Fixed(600.0) }) { mut v =>
+            v.col("bar", ui.Box { h: .Hug }) { mut v =>
+                v.text("title", "Always", ui.StyleId.none())
+                if s.is_moved { mover(mut v) }
+            }
+            v.stack("stage", ui.Box { w: .Fill, h: .Fixed(500.0) }) { mut v =>
+                if s.page == 0 {
+                    if s.is_scoped {
+                        v.scope("first", { (move m: Msg) -> Msg => m }) { mut v => first_page(s, mut v) }
+                    } else {
+                        let look = v.style(ui.Style { fade_exit: s.page_fades })
+                        v.col("first", ui.Box { style: look }) { mut v => first_page(s, mut v) }
+                    }
+                } else if s.page == 1 {
+                    v.col("second", ui.Box {}) { mut v => second_page(s, mut v) }
+                }
+            }
+        }
+    }
+    fn on(mut s: Self, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        let Msg.Set(next) = msg
+        s = next
+    }
+}
+
+priv fn fades(mut v: ui.View<Msg>) -> ui.StyleId { v.style(ui.Style { fade_enter: true, fade_exit: true }) }
+
+/// Like a shortcut in a row of the settings: the field fades when only it goes.
+priv fn first_page(s: Page, mut v: ui.View<Msg>) {
+    v.col("row", ui.Box {}) { mut v => v.text("field", "⌘N", fades(mut v)) }
+    if s.has_note { v.text("note", "Note", fades(mut v)) }
+    if s.has_menu {
+        let look = v.style(ui.Style { overlay: true, fade_exit: true, bg: .Some(ui.Color.srgb(30, 30, 30, 1.0)) })
+        v.col("menu", ui.Box { w: .Fixed(120.0), h: .Fixed(60.0), style: look }) { mut v =>
+            v.text("item", "Item", ui.StyleId.none())
+        }
+    }
+    if !s.is_moved { mover(mut v) }
+    if s.is_shared {
+        let look = v.style(ui.Style { animate: true, resize: .Both, bg: .Some(ui.Color.srgb(40, 40, 40, 1.0)) })
+        v.col("small card", ui.Box { w: .Fixed(100.0), h: .Fixed(40.0), style: look }) { mut v =>
+            v.text("label", "Card", fades(mut v))
+        }
+        v.shared("card")
+    }
+    if s.end_row > s.first_row {
+        let rows = v.style(ui.Style { fold: true, animate: true, bg: .Some(ui.Color.srgb(50, 50, 50, 1.0)) })
+        v.col("list", ui.Box {}) { mut v =>
+            for i in s.first_row..s.end_row {
+                v.col_ix(i, ui.Box { h: .Fixed(20.0), style: rows }) { mut v => v.text("name", "Row $i", fades(mut v)) }
+            }
+        }
+    }
+}
+
+priv fn second_page(s: Page, mut v: ui.View<Msg>) {
+    let look = if s.waits { v.style(ui.Style { fade_enter: true, enter_after: 0.05 }) } else { fades(mut v) }
+    v.col("row", ui.Box {}) { mut v => v.text("field", "⌘B", look) }
+    if s.is_shared {
+        let look = v.style(ui.Style { animate: true, resize: .Both, bg: .Some(ui.Color.srgb(40, 40, 40, 1.0)) })
+        v.col("big card", ui.Box { w: .Fixed(200.0), h: .Fixed(80.0), style: look }) { mut v => }
+        v.shared("card")
+    }
+}
+
+/// One identity under either parent, so only its parent changes.
+priv fn mover(mut v: ui.View<Msg>) {
+    v.text("mover", "Mover", fades(mut v))
+    let n = v.decl.len()
+    v.decl.id[n - 1] = ui.key("mover")
+}
+
+priv struct Trial { scene: ui.Scene<Msg>, page: Page, shell: ui.FakeShell = ui.FakeShell {} }
+
+priv fn open(page: Page) -> Trial {
+    let d = Trial { scene: ui.Scene.headless<Msg>(400.0, 600.0), page }
+    d.wait_ms(1000)
+    d
+}
+priv fn Trial.show(mut d: Trial) { let _ = d.scene.show(mut d.page, mut d.shell, ui.OutlineText {}) }
+priv fn Trial.set(mut d: Trial, next: Page) {
+    ui.dispatch(mut d.scene, mut d.page, Msg.Set(next))
+    d.show()
+}
+priv fn Trial.wait_ms(mut d: Trial, ms: u64) {
+    for _ in 0..(ms * 1_000_000 / FRAME_NS) {
+        d.scene.input(mut d.page, .Tick { now_ns: d.scene.now_ns + FRAME_NS })
+        d.show()
+    }
+}
+priv fn Trial.ghosts(d: Trial) -> u64 { d.scene.slab.shown.id.len() - d.scene.slab.shown.exiting_from.to_u64() }
+/// Whether `id` is on its way out.
+priv fn Trial.leaves(d: Trial, id: ui.Id) -> bool {
+    let .Some(i) = d.scene.slab.shown.find(id) else { return false }
+    i >= d.scene.slab.shown.exiting_from.to_u64()
+}
+/// How much of `id` shows, which is 0 for what isn't there.
+priv fn Trial.alpha(d: Trial, id: ui.Id) -> f32 {
+    let .Some(i) = d.scene.slab.shown.find(id) else { return 0.0 }
+    d.scene.slab.shown.alpha[i]
+}
+
+priv fn first() -> ui.Id { ui.key("root").child("stage").child("first") }
+priv fn second() -> ui.Id { ui.key("root").child("stage").child("second") }
+
+test "a field that goes alone fades out, and with its page it goes at once" {
+    let d = open(Page {})
+    d.set(Page { has_note: false })
+    assert d.leaves(first().child("note")) && d.ghosts() == 1
+    d.wait_ms(600)
+    assert d.ghosts() == 0
+    d.set(Page { page: 1, has_note: false })
+    assert d.ghosts() == 0 && d.scene.slab.shown.find(first().child("row").child("field")) is .None
+}
+test "a page that fades takes all of its content along" {
+    let d = open(Page { page_fades: true })
+    d.set(Page { page: 1, page_fades: true })
+    for id in [first(), first().child("row"), first().child("row").child("field"), first().child("note")] {
+        assert d.leaves(id)
+    }
+    d.wait_ms(48)
+    let a = d.alpha(first())
+    assert a > 0.0 && a < 1.0 && (d.alpha(first().child("row").child("field")) - a).abs() < 0.001
+    d.wait_ms(600)
+    assert d.ghosts() == 0
+}
+test "what is new in a new page shows at once, unless it waits on purpose" {
+    let d = open(Page {})
+    d.set(Page { page: 1 })
+    assert d.alpha(second().child("row").child("field")) == 1.0
+    // Alone in a page that stays, it fades in.
+    d.set(Page { has_note: false })
+    d.wait_ms(600)
+    d.set(Page {})
+    let a = d.alpha(first().child("note"))
+    assert a < 1.0
+    d.set(Page { page: 1, waits: true })
+    assert d.alpha(second().child("row").child("field")) == 0.0
+    d.wait_ms(600)
+    assert d.alpha(second().child("row").child("field")) == 1.0
+}
+test "a menu over a page that goes closes as it always does" {
+    let d = open(Page { has_menu: true })
+    d.set(Page { page: 1, has_menu: true })
+    let menu = first().child("menu")
+    assert d.leaves(menu) && d.leaves(menu.child("item")) && !d.leaves(first().child("note"))
+    d.wait_ms(600)
+    assert d.ghosts() == 0
+}
+test "a shared box flies to the next page with what is in it, and the rest of the page goes at once" {
+    let d = open(Page { is_shared: true })
+    let from = d.scene.slab.shown.presented[d.scene.slab.shown.find(first().child("small card")) ?? 0]
+    d.set(Page { page: 1, is_shared: true })
+    assert d.leaves(first().child("small card").child("label")) && !d.leaves(first().child("note"))
+    let big = d.scene.slab.shown.presented[d.scene.slab.shown.find(second().child("big card")) ?? 0]
+    assert big.w < 150.0 && (big.x - from.x).abs() < 10.0
+    d.wait_ms(1000)
+    assert d.ghosts() == 0 && d.scene.slab.shown.presented[d.scene.slab.shown.find(second().child("big card")) ?? 0].w == 200.0
+}
+test "a row taken out of a list closes, and rows of a list that goes don't" {
+    let d = open(Page { end_row: 4 })
+    let row = first().child("list").index(2)
+    d.set(Page { end_row: 4, first_row: 1 })
+    assert d.ghosts() > 0 && d.leaves(first().child("list").index(0))
+    d.wait_ms(1000)
+    assert d.ghosts() == 0 && d.alpha(row) == 1.0
+    // A window of a long list moves on: those that left by themselves fade, as they do in a list that stays.
+    d.set(Page { first_row: 2, end_row: 5 })
+    assert d.leaves(first().child("list").index(1))
+    d.wait_ms(1000)
+    d.set(Page { page: 1, first_row: 2, end_row: 5 })
+    assert d.ghosts() == 0
+}
+test "a scope is no node: what it drew leaves by itself when the box around it stays" {
+    let d = open(Page { is_scoped: true })
+    d.set(Page { page: 1, is_scoped: true })
+    // The note was right in the stage, and the field in a row that went at once.
+    let scope = ui.key("root").child("stage").child("first")
+    assert d.leaves(scope.child("note")) && !d.leaves(scope.child("row").child("field"))
+}
+test "a node that moves to another parent stays, and its old page goes at once" {
+    let d = open(Page {})
+    d.set(Page { page: 1, is_moved: true })
+    assert d.ghosts() == 0 && d.alpha(ui.key("mover")) == 1.0
+}
+test "a fading row goes too when its page goes, and so does a field that was coming in" {
+    let d = open(Page {})
+    d.set(Page { has_note: false })
+    d.wait_ms(50)
+    assert d.leaves(first().child("note"))
+    d.set(Page { page: 1, has_note: false })
+    assert d.ghosts() == 0
+    d.set(Page {})
+    d.wait_ms(50)
+    assert d.alpha(first().child("note")) == 1.0
+    d.set(Page { has_note: false })
+    d.wait_ms(30)
+    d.set(Page {})
+    assert d.alpha(first().child("note")) < 1.0
+    d.set(Page { page: 1 })
+    assert d.ghosts() == 0
+}
+test "a page that comes back while it fades goes on from where it was" {
+    let d = open(Page { page_fades: true })
+    d.set(Page { page: 1, page_fades: true })
+    d.wait_ms(60)
+    let was = d.alpha(first())
+    d.set(Page { page_fades: true })
+    assert !d.leaves(first()) && !d.leaves(first().child("row").child("field"))
+    let now = d.alpha(first())
+    assert now > 0.0 && (now - was).abs() < 0.25
+    // The second page didn't fade, so it is gone at once.
+    assert d.ghosts() == 0
+    d.wait_ms(1000)
+    assert d.alpha(first()) == 1.0
+}

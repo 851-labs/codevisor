@@ -1,0 +1,74 @@
+/// Ticks and scales, also for values that are missing, equal or below zero.
+namespace charts.scale_tests
+
+priv fn axis(values: Vec<f64>, zero: bool) -> str {
+    let s = charts.Scale.of(values, zero, 5)
+    std.text.join([s.tick(x, charts.Unit {}) for x in s.ticks()], " ")
+}
+test "ticks are round numbers around the values" {
+    assert axis([3.0, 47.0], true) == "0 10 20 30 40 50"
+    assert axis([0.0, 100.0], true) == "0 20 40 60 80 100"
+    assert axis([101.0, 104.0], false) == "101 102 103 104"
+    assert axis([0.0, 0.3], true) == "0 0.1 0.2 0.3"
+    assert axis([0.0, 0.000_4], true) == "0 0.0001 0.0002 0.0003 0.0004"
+    assert axis([0.0, 23000.0], true) == "0 5K 10K 15K 20K 25K"
+    assert axis([0.0, 2400000.0], true) == "0 0.5M 1.0M 1.5M 2.0M 2.5M"
+}
+test "an axis reaches zero only where it has to" {
+    assert axis([40.0, 47.0], true) == "0 10 20 30 40 50"
+    assert axis([-12.0, 30.0], true) == "−20 −10 0 10 20 30"
+    assert axis([-47.0, -40.0], true) == "−50 −40 −30 −20 −10 0"
+    assert axis([-47.0, -40.0], false) == "−48 −46 −44 −42 −40"
+}
+test "no values, equal ones and ones that aren't numbers still make an axis" {
+    assert axis([], true) == "0 0.2 0.4 0.6 0.8 1.0"
+    assert axis([std.f64.NAN], false) == "0 0.2 0.4 0.6 0.8 1.0"
+    assert axis([0.0, 0.0], true) == "0 0.2 0.4 0.6 0.8 1.0"
+    assert axis([7.0, 7.0], true) == "0 2 4 6 8"
+    assert axis([std.f64.INFINITY, 5.0, std.f64.NAN, 1.0], true) == "0 1 2 3 4 5"
+    for x in [7.0f64, -7.0, 1.0e-9, 1.0e15, -3.5e300] {
+        let s = charts.Scale.of([x, x], false, 5)
+        assert s.low() < x && x < s.high()
+        assert s.fraction(x) > 0.2 && s.fraction(x) < 0.8
+    }
+}
+test "every axis covers its values with a sensible number of ticks" {
+    for lo in [-1234.5f64, -1.0, -0.001, 0.0, 0.7, 99.9, 1.0e6] {
+        for size in [0.000_3f64, 0.1, 1.0, 9.99, 10.0, 10.01, 5000.0, 7.0e9] {
+            let s = charts.Scale.of([lo, lo + size], false, 5)
+            assert s.low() <= lo + size * 0.000_01 && s.high() >= lo + size * 0.999_99
+            assert s.ticks().len() >= 2 && s.ticks().len() <= 7
+        }
+    }
+}
+test "a value is written in full, with its unit" {
+    let ms = charts.Unit { after: " ms" }
+    let usd = charts.Unit { before: "$" }
+    assert charts.value_text(8.25, ms) == "8.25 ms"
+    assert charts.value_text(-1204.0, usd) == "−$1,204"
+    assert charts.value_text(0.123_4, ms) == "0.123 ms"
+    assert charts.value_text(-0.000_01, ms) == "0 ms"
+    assert charts.value_text(std.f64.NAN, ms) == "no value"
+}
+test "labels keep their distance, and the pointer finds its place" {
+    assert charts.label_stride(20.0, 8.0, 40.0) == 1
+    assert charts.label_stride(50.0, 8.0, 20.0) == 3
+    assert charts.category_at(0.0, 100.0, 4) == .Some(0)
+    assert charts.category_at(100.0, 100.0, 4) == .Some(3)
+    assert charts.category_at(-1.0, 100.0, 4) is .None
+    assert charts.category_at(5.0, 100.0, 0) is .None
+}
+test "thinning keeps peaks and gaps" {
+    let values = [0.0f64 for _ in 0..1000]
+    values[333] = 9.0
+    values[700] = -9.0
+    values[850] = std.f64.NAN
+    let kept = charts.downsample(values, 40)
+    assert kept.len() <= 61
+    for i in [333u64, 700, 850] { assert kept.contains(i) }
+    assert charts.downsample([1.0, 2.0], 40) == [0, 1]
+}
+test "what is below zero stacks downwards" {
+    assert charts.stack_values([2.0, -1.0, 3.0, std.f64.NAN, -2.0])
+        == [(0.0f64, 2.0f64), (0.0, -1.0), (2.0, 5.0), (5.0, 5.0), (-1.0, -3.0)]
+}

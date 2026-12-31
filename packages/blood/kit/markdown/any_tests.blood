@@ -1,0 +1,69 @@
+/// Answers that nobody would write, as they arrive piece by piece.
+namespace kit.markdown
+
+priv const PARTS: [str; 44] = [
+    "a", " ", "\n", "\n\n", "    ", "\t", "é", "👩🏾‍💻", "e\u{301}", "**", "*", "_", "~~", "`", "```", "```sh\n", "~~~", "# ", "> "
+    "- ", "1. ", "- [ ] ", "- [x] ", "---", "|", "|---|", "| a | b |\n|--|:-:|\n", "[", "]", "(", ")", "[a](https://a.b)"
+    "![b](a.png)", "[^1]", "[^1]: ", "[x]: http://a.b", "<", "<br>", "&amp;", "\\", "$", "$$\n", "https://a.b/c", "word word"
+]
+
+priv fn place(at: u32) -> Pos { Pos { text_index: 0, byte: at } }
+priv fn fault(s: State) -> str {
+    let d: view Doc = s.doc
+    let last: u32 = 0
+    for p in d.pieces {
+        if p.start < last || p.end < p.start || p.end.to_u64() > d.text.len() { return "piece" }
+        let _ = d.piece_text(p)
+        let at: u32 = 0
+        for one in p.spans {
+            if one.end < at || one.end > p.end - p.start { return "span" }
+            if !d.piece_text(p).is_char_boundary(one.end.to_u64()) { return "span in a letter" }
+            at = one.end
+        }
+        last = p.end
+    }
+    let next: u64 = 0
+    for b in d.blocks {
+        if b.first < next || b.last < b.first || b.last > d.pieces.len() { return "block" }
+        next = b.last
+    }
+    ""
+}
+
+test "any answer draws and copies as it grows, and what is selected in it stays the same words" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "markdown", seed: 61, trials: 400) { mut t =>
+            let source = std.text.join(t.vec(23) { mut t => PARTS[t.pick(PARTS.len())].clone() }, "")
+            t.show("source", source)
+            let d = desk_of(State.new(""))
+            let end: u64 = 0
+            while end < source.len() {
+                end = std.num.min(source.len(), source.floor_char_boundary(end + 4 + t.pick(12)))
+                let old = d.page.view.doc.text
+                d.page.view = State.new(source[0..end].clone())
+                let new = d.page.view.doc.text
+                let wrong = fault(d.page.view)
+                if !wrong.is_empty() { return wrong }
+                let moves = TextDiffMap.from_texts(old, new)
+                let births = remap_reveals([TextReveal { end: old.len().to_u32(), time_ns: 5 }], moves)
+                schedule_reveals(mut births, new, moves.kept_len, 9)
+                for i in 0..births.len() {
+                    if births[i].end.to_u64() > new.len() || i > 0 && births[i].end <= births[i - 1].end { return "births" }
+                }
+                let at = [old.floor_char_boundary(t.pick(old.len() + 1)).to_u32() for _ in 0..2]
+                let (a, b) = (place(std.num.min(at[0], at[1])), place(std.num.max(at[0], at[1])))
+                let head = if t.bool() { a } else { b }
+                let kept = Selection { from: a, to: b, head, ..Selection.from_click(old, a, 1) }
+                if kept.remapped(0, moves, old, new) is .Some(now) {
+                    let (from, to) = now.bytes(0) ?? (0, 0)
+                    if from > to || to.to_u64() > new.len() { return "selection" }
+                    let _ = new[from.to_u64()..to.to_u64()]
+                }
+                d.redraw()
+                d.send_msg(.SelectAll)
+                d.send_msg(.Copy(.Markdown))
+            }
+            ""
+        }
+    }
+}

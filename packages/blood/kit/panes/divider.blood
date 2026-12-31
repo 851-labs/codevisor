@@ -1,0 +1,123 @@
+/// The divider between a pane and what is beside it.
+///
+/// ```blood
+/// // The divider lies over the pane's edge: 4 points on either side of it.
+/// let spec = kit.panes.DividerSpec { edge: .Leading, w: width, min: 210.0, max: 344.0 }
+/// kit.panes.divider(mut v, "divider", s.divider, spec, p) { m => .Divider(m) }
+/// // and in `on`:
+/// match s.divider.on(m) { .Some(.To(w)) => s.width = w, .Some(.Reset) => s.width = 255.0, .None => {} }
+/// ```
+namespace kit.panes
+
+pub const DIVIDER_HIT_WIDTH: f32 = 8.0
+/// One press of an arrow key.
+priv const KEY_RESIZE_STEP: f32 = 10.0
+
+/// A pane at the leading edge is a sidebar, one at the trailing edge an inspector. One at the bottom has a height where
+/// the others have a width.
+@derive(Copy, Eq) pub enum PaneEdge { Leading, Trailing, Bottom }
+priv fn PaneEdge.pane_name(e: PaneEdge) -> str {
+    match e { .Leading => "sidebar", .Trailing => "inspector", .Bottom => "panel" }
+}
+/// The words of the divider's tooltip.
+pub fn PaneEdge.tooltip(e: PaneEdge) -> str { "Drag to resize the ${e.pane_name()}. Double-click to restore its ${
+    if e is .Bottom { "height" } else { "width" }}." }
+
+/// The pointer that drags the divider: where it was pressed in the window, and how wide the pane was.
+@derive(Copy, Eq) pub struct DividerDrag { priv drag_start: Option<(f32, f32)> = .None }
+pub fn DividerDrag.new() -> DividerDrag { DividerDrag {} }
+@derive(Copy, Eq) pub enum DividerMsg {
+    StartDrag { x: f32, w: f32 }, Drag { x: f32, dir: f32, min: f32, max: f32 }, Drop, Set(f32), Reset
+}
+@derive(Copy, Eq, Show) pub enum DividerOut { To(f32), Reset }
+
+/// Whether it is dragged. The pane follows at once then, without a slide.
+pub fn DividerDrag.is_dragging(d: DividerDrag) -> bool { d.drag_start is .Some(_) }
+
+/// Says how wide the pane should be. The owner keeps the width.
+pub fn DividerDrag.on(mut d: DividerDrag, m: DividerMsg) -> Option<DividerOut> {
+    match m {
+        .StartDrag { x, w } => d.drag_start = .Some((x, w))
+        .Drag { x, dir, min, max } => if d.drag_start is .Some((from, w)) {
+            return .Some(.To(std.num.clamp((w + dir * (x - from)).round(), min, max)))
+        }
+        .Drop => d.drag_start = .None
+        .Set(w) => return .Some(.To(w))
+        .Reset => { d.drag_start = .None; return .Some(.Reset) }
+    }
+    .None
+}
+
+/// The pane a divider resizes: which side it is on, how wide it is now, and how narrow and wide it gets.
+@derive(Copy) pub struct DividerSpec {
+    pub edge: PaneEdge, pub w: f32, pub min: f32, pub max: f32
+    /// A sidebar is called so at either edge.
+    pub is_sidebar: bool = false
+}
+
+/// The cursor over a line that can still go `can_shrink`, which is left or up, and `on`, which is right or down.
+pub fn resize_cursor(is_vertical: bool, can_shrink: bool, can_grow: bool) -> ui.PointerCursor {
+    if can_shrink == can_grow { return if is_vertical { .ResizeNS } else { .ResizeEW } }
+    if is_vertical {
+        if can_shrink { .ResizeUp } else { .ResizeDown }
+    } else if can_shrink { .ResizeLeft } else { .ResizeRight }
+}
+
+/// The divider, `DIVIDER_HIT_WIDTH` thick and as long as the open container, with a hairline in its middle. A
+/// double-click brings the default width back; so does Return.
+pub fn divider<Msg>(
+    mut v: ui.View<Msg>, key: str, d: DividerDrag, s: DividerSpec, p: kit.Palette, send: DividerMsg -> Msg
+) {
+    let DividerSpec { edge, w, min, max, is_sidebar: sidebar } = s
+    let id = v.scope_id().child(key)
+    let dir: f32 = if edge is .Leading { 1.0 } else { -1.0 }
+    let lies = edge is .Bottom
+    let g = v.open_stack(key, if lies { ui.Box { h: .Fixed(DIVIDER_HIT_WIDTH) } } else {
+        ui.Box { w: .Fixed(DIVIDER_HIT_WIDTH), h: .Fill }
+    })
+    let before = DIVIDER_HIT_WIDTH / 2.0 - 0.5
+    let pad = if lies { ui.Insets { top: before } } else { ui.Insets { left: before } }
+    let hold = v.open_row("line", ui.Box { w: .Fill, h: .Fill, pad })
+    // A window's separator is one pixel of the display, against the content.
+    // With the keyboard on the divider, the focus ring is around the line.
+    let ink = v.style(ui.Style { bg: .Some(p.separator), focus_for: id })
+    let thin = if lies { ui.Box { h: .Fixed(0.5) } } else { ui.Box { w: .Fixed(0.5), h: .Fill } }
+    v.rect("ink", ui.Box { style: ink, ..thin })
+    v.end(move hold)
+    v.decorative()
+    v.end(move g)
+    v.describe_role(.Splitter)
+    v.describe_name("Resize ${if sidebar { "sidebar" } else { edge.pane_name() }}")
+    v.describe_u64(0, std.f32.round(w).to_u64())
+    // Which way the line can still go. A sidebar gets wider to the right, the others to the left and up.
+    let (less, more) = (w > min, w < max)
+    v.cursor(if dir > 0.0 { resize_cursor(lies, less, more) } else { resize_cursor(lies, more, less) })
+    v.on_input { move e =>
+        let x = if lies { e.rect.y + e.y } else { e.rect.x + e.x }
+        match e.kind {
+            .Down { button, clicks } => if !(button is .Left) { .Pass } else if clicks == 2 {
+                .Send(send(.Reset))
+            } else {
+                .Send(send(.StartDrag { x, w }))
+            }
+            .Move => if d.is_dragging() { .Send(send(.Drag { x, dir, min, max })) } else { .Pass }
+            .Up { .. } | .Cancel => if d.is_dragging() { .Send(send(.Drop)) } else { .Pass }
+            .Key { key, .. } => {
+                if e.mods.cmd || e.mods.ctrl || e.mods.opt { return .Pass }
+                match key {
+                    .Left => .Send(send(.Set(std.num.clamp(w - dir * KEY_RESIZE_STEP, min, max))))
+                    .Right => .Send(send(.Set(std.num.clamp(w + dir * KEY_RESIZE_STEP, min, max))))
+                    // VoiceOver's more and less, whichever side the pane is on.
+                    .Up => .Send(send(.Set(std.num.clamp(w + KEY_RESIZE_STEP, min, max))))
+                    .Down => .Send(send(.Set(std.num.clamp(w - KEY_RESIZE_STEP, min, max))))
+                    .Home => .Send(send(.Set(min)))
+                    .End => .Send(send(.Set(max)))
+                    .Enter | .Space => .Send(send(.Reset))
+                    _ => .Pass
+                }
+            }
+            _ => .Pass
+        }
+    }
+    v.keep_focus()
+}

@@ -1,0 +1,21 @@
+/// Eight colors that tell things apart: people, and the series of a chart. Neighbors in this order also stay apart
+/// for people who don't see all colors, and all of them can be seen in light and dark. What has more than eight
+/// kinds puts the rest under one gray "Other"; the colors don't start over.
+namespace kit
+
+@derive(Copy, Eq, Show, std.Variants, std.arena.Ordinal)
+pub enum Hue { Blue, Orange, Aqua, Yellow, Magenta, Green, Violet, Red }
+
+/// The hue as the theme has it, in light or dark. For a person or a series, not for news: those have a `Tone`.
+@budget(max_heap_allocs: 0)
+pub fn Hue.color(h: Hue, p: Palette) -> ui.Color {
+    ui.Color.from_rgb(p.hues[std.arena.Ordinal.index(h)], 1.0)
+}
+/// The same hue for the same name in every run, on every Mac.
+@budget(max_heap_allocs: 0)
+fn Hue.of(name: str) -> Hue {
+    let code: u64 = 5381
+    let bytes: [u8] = name
+    for b in bytes { code = code.wrapping_mul(33).wrapping_add(b.to_u64()) }
+    std.arena.Ordinal.of(code % Hue.count())
+}

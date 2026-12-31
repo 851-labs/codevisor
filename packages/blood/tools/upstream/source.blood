@@ -1,0 +1,108 @@
+/// The repositories that we follow, and a version of theirs with our paths in it.
+namespace tools.upstream
+
+@derive(Eq, Show) struct UpstreamError { reason: str }
+
+/// packages/blood/upstream.json: the versions that our copies have all of.
+@derive(std.Json) struct Versions { repository: str, commit: str, blood: str, packages: Vec<str> }
+priv const VERSIONS_FILE: str = "packages/blood/upstream.json"
+fn read_versions(root: str) -> Versions needs { std.sys.Fs } fails { UpstreamError } {
+    let text = tools.common.read_text("$root/$VERSIONS_FILE") ?? fail UpstreamError { reason: "no $VERSIONS_FILE" }
+    std.json.decode<Versions>(text) ?? fail UpstreamError { reason: "$VERSIONS_FILE isn't as this tool writes it" }
+}
+fn write_versions(root: str, v: Versions) needs { std.sys.Fs } fails { UpstreamError } {
+    let text = std.json.encode_pretty_with(v, std.json.PrettyOptions { indent: 2 })
+    std.sys.write_text("$root/$VERSIONS_FILE", "$text\n") catch { e => fail UpstreamError { reason: "$e" } }
+}
+
+@derive(Copy, Eq) enum Origin { Miso, Blood }
+/// Where the packages are in their repository.
+fn Origin.folder(o: Origin) -> str { match o { .Miso => "blood/pkg", .Blood => "pkg" } }
+
+/// A clone in build/, which is only read. `current` is the version of it that we have.
+struct Source { origin: Origin, clone: str, packages: Vec<str>, current: str }
+fn Source.open(root: str, origin: Origin, known: Versions) -> Source
+    needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
+    let (name, address, packages, current): (str, str, Vec<str>, str) = match origin {
+        .Miso => ("miso", known.repository.clone(), known.packages.clone(), known.commit.clone())
+        .Blood => ("blood", "https://github.com/anomalyco/blood", ["abi", "ui"], known.blood.clone())
+    }
+    let s = Source { origin, clone: "$root/build/upstream/$name.git", packages, current }
+    // Where nobody can look, git clones again and says what is wrong.
+    if std.sys.Fs.exists(s.clone) ?? false {
+        s.git(["fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/heads/*"])?
+    } else {
+        output_of(tools.common.run("git", ["clone", "--quiet", "--bare", address, s.clone.clone()]))?
+    }
+    s
+}
+fn Source.git(s: Source, words: Vec<str>) -> str needs { std.sys.Process } fails { UpstreamError } {
+    let args: Vec<str> = ["-C", s.clone.clone()]
+    args.append_cloned(words)
+    output_of(tools.common.run("git", args))?
+}
+fn output_of(r: tools.common.ProcessResult) -> str fails { UpstreamError } {
+    if !r.is_success { fail UpstreamError { reason: r.stderr.trim() } }
+    r.stdout.clone()
+}
+fn Source.commit_of(s: Source, version: str) -> str needs { std.sys.Process } fails { UpstreamError } {
+    s.git(["rev-parse", "--short=8", "$version^{commit}"])?.trim()
+}
+
+/// Packages of one version, with our paths, in a folder of their own.
+struct Exported { folder: str, paths: Vec<str> }
+/// Writes these packages as they were at a version. A package that wasn't there then has no files.
+fn Source.export(s: Source, version: str, packages: Vec<str>, folder: str) -> Exported
+    needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
+    let above = s.origin.folder()
+    let there = s.git(["ls-tree", "--name-only", version.clone(), "$above/"])?.lines()
+    let names = [path[above.len() + 1..].clone() for path in there]
+    let args: Vec<str> = ["archive", "--format=tar", "-o", "$folder.tar", version.clone()]
+    for name in packages { if names.contains(name) { args.push("$above/$name") } }
+    let out = Exported { folder: folder.clone(), paths: [] }
+    if args.len() == 5 { return out }
+    let _ = s.git(args)?
+    let raw = "$folder.raw"
+    std.sys.Fs.make_dir_all(raw) catch { e => fail UpstreamError { reason: "$e" } }
+    let _ = output_of(tools.common.run("tar", ["-xf", "$folder.tar", "-C", raw.clone()]))?
+    let ours = path_pattern(names)
+    for file in tools.common.files("$raw/$above", "") {
+        let path = "packages/blood/${file[raw.len() + above.len() + 2..]}"
+        let bytes = std.sys.Fs.read(file) catch { e => fail UpstreamError { reason: "$e" } }
+        write("$folder/$path", with_our_paths(bytes, ours))?
+        out.paths.push(path)
+    }
+    out.paths.sort()
+    out
+}
+/// Finds the packages of upstream by their paths. The longest name comes first, so that `text_rules` isn't `text`.
+priv fn path_pattern(names: Vec<str>) -> tools.regex.Regex {
+    let all = names.clone()
+    all.sort_by { (a: str, b: str) -> Ordering => b.len().cmp(a.len()) }
+    tools.regex.Regex.new("${r"\bpkg/("}${std.text.join(all, "|")}${r")\b"}")
+}
+priv fn with_our_paths(bytes: Vec<u8>, ours: tools.regex.Regex) -> Vec<u8> {
+    // What has a zero in it is no text.
+    if bytes.contains(0) { return bytes.clone() }
+    let text = std.text.from_utf8(bytes) ?? return bytes.clone()
+    std.bytes.of_str(ours.replace_with(text, { m => "packages/blood/${m.group(text, 1)}" }))
+}
+fn write(path: str, bytes: [u8]) needs { std.sys.Fs } fails { UpstreamError } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        // It keeps the mode of a file that is there.
+        tools.common.write_without_sync(path, bytes)?
+    } catch { std.sys.IoError { kind, path } => fail UpstreamError { reason: "$path: $kind" } }
+}
+fn copy(from: str, to: str) needs { std.sys.Fs } fails { UpstreamError } {
+    write(to, std.sys.Fs.read(from) catch { e => fail UpstreamError { reason: "$e" } })?
+}
+
+test "the paths of upstream's packages become ours, and nothing else does" {
+    let ours = path_pattern(["text", "text_rules", "ui"])
+    for (text, said) in [
+        ("see pkg/ui/mac and `pkg/text_rules`.", "see packages/blood/ui/mac and `packages/blood/text_rules`.")
+        ("pkg/other, apkg/ui and pkg/uix", "pkg/other, apkg/ui and pkg/uix")
+    ] { assert with_our_paths(std.bytes.of_str(text), ours) == std.bytes.of_str(said) }
+    assert with_our_paths([0, 112, 107, 103, 47, 117, 105], ours) == [0, 112, 107, 103, 47, 117, 105]
+}

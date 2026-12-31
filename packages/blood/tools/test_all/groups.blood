@@ -1,0 +1,63 @@
+namespace tools.test_all
+
+/// Tests that run together.
+@derive(Eq, Show) struct Group { name: str, paths: Vec<str> }
+
+/// The folders whose packages are a group. One that has a line of its own doesn't count for the folder that it is in.
+priv const FOLDERS: [(str, str); 4] = [
+    // The one that compiles most comes first, for the longest to begin soonest.
+    ("ui", "packages/blood/ui"), ("client", "apps/client"), ("packages", "packages/blood"), ("tools", "packages/blood/tools")
+]
+
+fn groups(root: str) -> Vec<Group> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Group> = []
+    for (name, folder) in FOLDERS {
+        let paths: Vec<str> = []
+        if name == "ui" {
+            if has_tests("$root/$folder") { paths.push(folder.clone()) }
+        } else { paths = tested_paths(root, folder)? }
+        if !paths.is_empty() { out.push(Group { name: name.clone(), paths }) }
+    }
+    out
+}
+/// What is right in `folder` and has tests, as paths of the workspace.
+priv fn tested_paths(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("$root/$folder")? {
+        let path = "$folder/${e.name}"
+        if FOLDERS.any({ f => f.1 == path }) { continue }
+        let has_some = if e.kind is .Dir { has_tests("$root/$path") } else { path.ends_with(".blood") && is_test_file("$root/$path") }
+        if has_some { out.push(path) }
+    }
+    out.sort()
+    out
+}
+/// Any file can have some, not only those that end in _tests.
+priv fn is_test_file(file: str) -> bool needs { std.sys.Fs } {
+    (tools.common.read_text(file) ?? "").lines().any { l =>
+        let line = l.trim()
+        line.starts_with("test \"") || line.starts_with("@") && line.contains(") test \"")
+    }
+}
+priv fn has_tests(folder: str) -> bool needs { std.sys.Fs } {
+    tools.common.files(folder, ".blood").any({ file => is_test_file(file) })
+}
+
+test "each path with tests is in one group" {
+    provide { std.sys.MemFs } {
+        for (file, text) in [
+            ("packages/blood/ui/a_tests.blood", "test \"a\" {}"), ("packages/blood/kit/in/a.blood", "\n    test \"a\" {}")
+            ("packages/blood/none/a.blood", "// test \"a\""), ("packages/blood/tools/t/a.blood", "@tag(\"live\") test \"a\" {}")
+            ("apps/client/a.blood", "test \"a\" {}"), ("apps/client/b.blood", ""), ("apps/client/c/a.blood", "test \"a\" {}")
+        ] {
+            std.sys.Fs.make_dir_all(std.path.parent("/$file")?)?
+            std.sys.write_text("/$file", text)?
+        }
+        assert groups("")? == [
+            Group { name: "ui", paths: ["packages/blood/ui"] }
+            Group { name: "client", paths: ["apps/client/a.blood", "apps/client/c"] }
+            Group { name: "packages", paths: ["packages/blood/kit"] }
+            Group { name: "tools", paths: ["packages/blood/tools/t"] }
+        ]
+    }
+}

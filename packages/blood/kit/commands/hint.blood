@@ -1,0 +1,54 @@
+/// What a window shows while it waits for the next key of a sequence.
+namespace kit.commands
+
+priv const HINT_WIDTH: f32 = 280.0
+priv const HINT_ROW_HEIGHT: f32 = 24.0
+priv const MAX_HINT_ROWS: u64 = 8
+priv const HINT_PADDING: f32 = kit.SPACE_S
+/// Its `ui.Style.exit_group`: old lines go at once when there are new ones, and don't fade over them.
+priv const HINT_GROUP: u8 = 2
+
+/// Draws the keys so far and the ways to go on, at the bottom of the window. Call it at the end of the root.
+pub fn KeySequenceState.draw_hint<Msg>(
+    s: KeySequenceState, mut v: ui.View<Msg>, key: str, map: Keymap, now: [str], p: kit.Palette
+) {
+    if !s.is_pending() { return }
+    let next = s.continuations(map, now)
+    let more = next.len() > MAX_HINT_ROWS
+    let shown = if more { MAX_HINT_ROWS - 1 } else { next.len() }
+    let rows = shown + 1 + if more { 1 } else { 0 }
+    let (w, h) = (
+        std.num.min(HINT_WIDTH, v.width() - HINT_PADDING * 2.0), rows.to_f32() * HINT_ROW_HEIGHT + HINT_PADDING * 2.0
+    )
+    let at = ui.Insets {
+        left: std.f32.round((v.width() - w) / 2.0), top: std.num.max(HINT_PADDING, v.height() - h - kit.SPACE_L)
+        right: 0.0, bottom: 0.0
+    }
+    // It fades and rises in, and fades out where it is. In another size it grows or shrinks from its bottom edge.
+    let m = p.motion()
+    let look = v.style(m.reveal(0, ui.Style {
+        bg: .Some(p.tooltip_background), border_w: 0.5
+        border: .Some(p.ink(if p.dark { 0.2 } else { 0.16 })), radius: p.metrics.radii.group, squircle: true
+        shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: p.shadow(0.24), pad: ui.Insets.all(HINT_PADDING)
+        blocks_input: false, clip_children: true, exit_group: HINT_GROUP
+        resize: if m.is_reduced { .None } else { .Both }
+    }))
+    // The panel fades out when its layer goes too.
+    let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: at, fade_exit: true })
+    v.col(key, ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.col("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+            line(mut v, "typed ${s.label()}", s.label(), "then…", p)
+            for i in 0..shown { line(mut v, next[i].keys, next[i].keys, next[i].title, p) }
+            if more { line(mut v, "more", "", "${next.len() - shown} more", p) }
+        }
+    }
+}
+
+priv fn line<Msg>(mut v: ui.View<Msg>, key: str, keys: str, title: str, p: kit.Palette) {
+    let ink = if keys.is_empty() { p.secondary } else { p.label }
+    let words = v.style(ui.Style { font: p.font(.Body), color: .Some(ink) })
+    v.row(key, ui.Box { h: .Fixed(HINT_ROW_HEIGHT), gap: kit.SPACE_S, align: .Center }) { mut v =>
+        if !keys.is_empty() { kit.key_caps(mut v, "keys", keys, kit.KeyCaps { size: .Small }, p) }
+        v.text_box("title", title, .Fill, .Fixed(p.line_height(.Body)), words)
+    }
+}

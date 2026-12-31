@@ -1,0 +1,72 @@
+/// Progress as a ring. The bar and the spinner are in progress_bar.blood.
+namespace kit
+
+@derive(Copy) pub struct ProgressRing {
+    pub side: f32 = 32.0
+    /// How thick the ring is. 0 goes by its size.
+    pub line_width: f32 = 0.0
+    /// Shows the percentage in the middle, from 32 points on.
+    pub shows_percent: bool = false
+    pub state: ControlState = ControlState {}
+}
+
+/// A ring needs this much room for a label in it.
+priv const MIN_RING_LABEL_SIZE: f32 = 32.0
+/// How much of the ring turns when there is no telling.
+priv const RING_ARC_FRACTION: f32 = 0.28
+/// A turn takes 1.1 s.
+priv const RING_RAD_PER_S: f32 = motion.TAU / 1.1
+/// The slow fade that stands for movement, with Reduce Motion.
+const PULSE_NS: u64 = 1_600_000_000
+
+/// A ring filled clockwise from the top to `value`, or a part of it that goes round when there is no telling.
+pub fn progress_ring<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: Option<f32>, o: ProgressRing, p: Palette) {
+    let (side, u) = (o.side, o.state)
+    let ink = progress_color(mut v, u, p)
+    let line = if o.line_width > 0.0 { o.line_width } else { std.num.max(2.0, std.f32.round(side / 5.0) / 2.0) }
+    let share = ui.clamp01(value ?? 0.0)
+    v.stack(key, ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
+        v.describe_role(.Progress)
+        v.describe_name(label)
+        if value is .Some(_) { v.describe_u64(0, percent(share)) }
+        let t = ui.clamp01(v.spring("value", share, p.scaled_motion(motion.REFLOW)))
+        v.canvas("ring", ui.Size { w: side, h: side }) { mut c, _ =>
+            let middle = ui.canvas.Pt.new(side / 2.0, side / 2.0)
+            let radius = (side - line) / 2.0
+            let top = 0.0 - motion.TAU / 4.0
+            let st = ui.canvas.StrokeStyle { width: line, ink, caps: ui.CAP_ROUND }
+            c.arc(
+                middle, radius, top, top + motion.TAU, ui.canvas.StrokeStyle { width: line, ink: p.shade(TRACK_FILL) }
+            )
+            if value is .None {
+                let drift: ui.canvas.Drift = if p.reduce_motion {
+                    .Breathe { period_ns: PULSE_NS, low: 0.3 }
+                } else {
+                    .Spin { rad_per_s: RING_RAD_PER_S }
+                }
+                c.arc(middle, radius, top, top + motion.TAU * RING_ARC_FRACTION, ui.canvas.StrokeStyle { drift, ..st })
+            } else if t > 0.0 {
+                c.ring(middle, radius, top, top + motion.TAU, t, st)
+            }
+        }
+        v.decorative()
+        if o.shows_percent && value is .Some(_) && side >= MIN_RING_LABEL_SIZE {
+            let font = ui.Font.aligned(std.f32.round(side * 0.27), p.metrics.type.face(ui.FACE_MEDIUM), .Center)
+            let middle = ui.Box { h: .Fill, align: .Center, justify: .Center }
+            v.col("middle", middle) { mut v =>
+                v.text_box(
+                    "words", "${percent(share)}%", .Fill, .Hug,
+                    v.style(ui.Style { font, color: .Some(p.control_label(u.is_enabled)) })
+                )
+            }
+            v.decorative()
+        }
+    }
+}
+
+fn percent(share: f32) -> u64 { std.f32.round(share * 100.0).to_u64() }
+
+/// What fills a bar or a ring. It is gray in a window behind others.
+fn progress_color<Msg>(mut v: ui.View<Msg>, u: ControlState, p: Palette) -> ui.Color {
+    if interaction(mut v, ui.Id.none(), u, p).is_window_active && u.is_enabled { p.accent } else { p.inactive_progress }
+}

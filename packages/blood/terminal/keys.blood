@@ -1,0 +1,146 @@
+/// What a terminal sends to its program for a key, a click or a paste.
+namespace terminal
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Up, Down, Left, Right, Home, End, PageUp, PageDown, Insert, Delete, Backspace, Tab, Enter, Escape, Space
+    F(u8)
+    /// A character with Control or Option. Plain ones are text.
+    Letter(u32)
+}
+
+@derive(Copy, Eq, Show)
+pub struct KeyMods {
+    pub shift: bool = false
+    pub alt: bool = false
+    pub ctrl: bool = false
+}
+priv fn KeyMods.is_none(m: KeyMods) -> bool { !m.shift && !m.alt && !m.ctrl }
+/// As xterm counts them.
+priv fn KeyMods.number(m: KeyMods) -> u64 {
+    1 + if m.shift { 1 } else { 0 } + if m.alt { 2 } else { 0 } + if m.ctrl { 4 } else { 0 }
+}
+
+/// The bytes for a key. None for a key that no program knows.
+pub fn Terminal.key(t: Terminal, key: Key, mods: KeyMods) -> str {
+    let modes = t.screen.modes
+    let esc = if mods.alt { "\u{1b}" } else { "" }
+    match key {
+        .Up => arrow("A", modes, mods)
+        .Down => arrow("B", modes, mods)
+        .Right => arrow("C", modes, mods)
+        .Left => arrow("D", modes, mods)
+        .Home => arrow("H", modes, mods)
+        .End => arrow("F", modes, mods)
+        .Insert => numbered(2, mods)
+        .Delete => numbered(3, mods)
+        .PageUp => numbered(5, mods)
+        .PageDown => numbered(6, mods)
+        .Backspace => "$esc${if mods.ctrl { "\u{8}" } else { "\u{7f}" }}"
+        .Tab => if mods.shift { "\u{1b}[Z" } else { "$esc\t" }
+        .Enter => if modes.line_feed { "$esc\r\n" } else { "$esc\r" }
+        .Escape => "$esc\u{1b}"
+        .Space => "$esc${if mods.ctrl { "\u{0}" } else { " " }}"
+        .F(n) => function_key(n, mods)
+        .Letter(c) => "$esc${letter(c, mods)}"
+    }
+}
+
+priv fn arrow(last: str, modes: Modes, mods: KeyMods) -> str {
+    if !mods.is_none() { return "\u{1b}[1;${mods.number()}$last" }
+    if modes.app_cursor { "\u{1b}O$last" } else { "\u{1b}[$last" }
+}
+priv fn numbered(n: u64, mods: KeyMods) -> str {
+    if mods.is_none() { "\u{1b}[$n~" } else { "\u{1b}[$n;${mods.number()}~" }
+}
+/// F5 to F20. The gaps are the DEC keyboard's.
+priv const FUNCTION_KEY_CODES: [u64; 16] = [15, 17, 18, 19, 20, 21, 23, 24, 25, 26, 28, 29, 31, 32, 33, 34]
+priv fn function_key(n: u8, mods: KeyMods) -> str {
+    if n == 0 || n > 20 { return "" }
+    if n > 4 { return numbered(FUNCTION_KEY_CODES[n.to_u64() - 5], mods) }
+    let last = std.text.from_scalar('P' + n.to_u32() - 1)
+    if mods.is_none() { "\u{1b}O$last" } else { "\u{1b}[1;${mods.number()}$last" }
+}
+/// With Control, a letter becomes the control character it stands for.
+priv fn letter(c: u32, mods: KeyMods) -> str {
+    if !mods.ctrl { return std.text.from_scalar(c) }
+    let code: Option<u32> = match c {
+        '2' | '@' => .Some(0)
+        '3' | '[' => .Some(27)
+        '4' | '\\' => .Some(28)
+        '5' | ']' => .Some(29)
+        '6' | '^' => .Some(30)
+        '7' | '/' | '_' | '-' => .Some(31)
+        '8' | '?' => .Some(127)
+        _ => if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' { .Some(c & 0x1F) } else { .None }
+    }
+    std.text.from_scalar(code ?? c)
+}
+
+/// The bytes for a paste. What could end it early or press a key by itself is left out.
+pub fn Terminal.paste(t: Terminal, text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let marked = t.screen.modes.bracketed_paste
+    if marked { out.push_str("\u{1b}[200~") }
+    let b: [u8] = text
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '\n' {
+            if i == 0 || b[i - 1] != '\r' { out.push_byte('\r') }
+        } else if c >= ' ' && c != '\u{7f}' || c == '\t' || c == '\r' {
+            out.push_byte(c)
+        }
+    }
+    if marked { out.push_str("\u{1b}[201~") }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The bytes that say whether the terminal has the keyboard, if the program wants to know.
+pub fn Terminal.focus(t: Terminal, on: bool) -> str {
+    if !t.screen.modes.focus { return "" }
+    if on { "\u{1b}[I" } else { "\u{1b}[O" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum MouseButton { Left, Middle, Right }
+
+@derive(Copy, Eq, Show)
+pub enum MouseKind {
+    Press(MouseButton)
+    Release(MouseButton)
+    /// With the button that is down.
+    Move(Option<MouseButton>)
+    WheelUp
+    WheelDown
+}
+
+/// The bytes for the mouse over a cell of the screen, both counted from 0. None if the program doesn't want them.
+pub fn Terminal.mouse(t: Terminal, kind: MouseKind, col: u64, row: u64, mods: KeyMods) -> str {
+    let modes = t.screen.modes
+    let wanted = match kind {
+        .Press(_) => modes.mouse != .None
+        .Release(_) | .WheelUp | .WheelDown => modes.mouse == .Buttons || modes.mouse == .Drags || modes.mouse == .Moves
+        .Move(.Some(_)) => modes.mouse == .Drags || modes.mouse == .Moves
+        .Move(.None) => modes.mouse == .Moves
+    }
+    if !wanted { return "" }
+    let button: u64 = match kind {
+        .Press(b) => b.number()
+        // The old form can't say which button was let go.
+        .Release(b) => if modes.mouse_sgr { b.number() } else { 3 }
+        .Move(.Some(b)) => 32 + b.number()
+        .Move(.None) => 35
+        .WheelUp => 64
+        .WheelDown => 65
+    }
+    let held = if modes.mouse == .Presses { 0 } else { (mods.number() - 1) * 4 }
+    let (x, y) = (std.num.min(col, t.cols() - 1) + 1, std.num.min(row, t.rows() - 1) + 1)
+    if modes.mouse_sgr {
+        return "\u{1b}[<${button + held};$x;$y${if kind is .Release(_) { "m" } else { "M" }}"
+    }
+    // One byte each, and they have to stay plain characters for the text they travel in.
+    if x > 95 || y > 95 { return "" }
+    let place = "${std.text.from_scalar((x + 32).to_u32())}${std.text.from_scalar((y + 32).to_u32())}"
+    "\u{1b}[M${std.text.from_scalar((button + held + 32).to_u32())}$place"
+}
+priv fn MouseButton.number(b: MouseButton) -> u64 { match b { .Left => 0, .Middle => 1, .Right => 2 } }

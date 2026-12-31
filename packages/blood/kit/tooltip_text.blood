@@ -1,0 +1,17 @@
+/// The text of a tooltip: a control's name and its shortcut. A control takes them apart for VoiceOver.
+namespace kit
+
+/// A control's name with its shortcut, two spaces apart.
+pub fn tooltip_text(name: str, shortcut: str) -> str {
+    if shortcut.is_empty() { name.clone() } else { "$name  $shortcut" }
+}
+
+fn is_shortcut(hint: str) -> bool { ["⌘", "⌃", "⌥", "⇧"].any { k => hint.contains(k) } }
+
+/// The name and the shortcut of a `tooltip_text`. Other text has no shortcut.
+pub fn split_tooltip(text: str) -> (str, str) {
+    let at = text.find("  ") ?? text.len()
+    if at == text.len() { return (text.clone(), "") }
+    let keys = text[at + 2..].trim()
+    if is_shortcut(keys) { (text[..at].clone(), move keys) } else { (text.clone(), "") }
+}

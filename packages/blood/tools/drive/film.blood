@@ -1,0 +1,25 @@
+/// `./b drive film OUT.mp4 'press #12' ...`
+namespace tools.drive
+
+/// The first word is the file, and the others are what happens in the film.
+fn DriveFolder.film(p: DriveFolder, words: [str]) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix
+} fails { DriveError } {
+    let w = parse(words, ["--more"], .Some("the file for the film"))?
+    let file = if w.rest[0].ends_with(".mp4") { w.rest[0].clone() } else { "${w.rest[0]}.mp4" }
+    let out = whole_path(file)?
+    let line = p.connect_to(w.name)?
+    defer Connection.close(move line)
+    let _ = line.send_request("film $out")?
+    let problem: Option<DriveError> = .None
+    for one in w.rest.slice(1, w.rest.len()) {
+        if (try line.send_request("do $one")) is .Err(e) {
+            problem = .Some(DriveError { reason: "$one: ${e.reason}" })
+            break
+        }
+    }
+    // The app films until somebody says so, also when a step went wrong.
+    let answer = line.send_request("cut ${w.more}")?
+    print_line("$out (${text_of(answer)})")
+    if problem is .Some(e) { fail e.clone() }
+}

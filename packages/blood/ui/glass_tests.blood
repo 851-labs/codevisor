@@ -1,0 +1,255 @@
+/// Glass and materials: what the encoder makes of them and in which order they are drawn.
+namespace ui.glass_tests
+
+@derive(Copy, Eq) enum Msg { None }
+
+@derive(Copy)
+struct App {
+    /// Where the second piece of glass is.
+    x: f32 = 200.0
+    group: u32 = 0
+    look: ui.Look = ui.Look.standard(false)
+}
+
+fn draw(s: App, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.rect("page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFF0000, 1.0)) }) })
+        let tint = ui.Color.from_rgb(0x0000FF, 0.5)
+        v.glass("one", ui.GlassLook { radius: 12.0, frost: 0.25, tint: .Some(tint), group: s.group }, .Fixed(100.0), .Fixed(40.0))
+        v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left: s.x } }) { mut v =>
+            v.glass("two", ui.GlassLook { radius: 12.0, group: s.group, lift: 1.0 }, .Fixed(100.0), .Fixed(40.0))
+        }
+    }
+}
+
+fn glass_of(s: App) -> Vec<ui.engine.QuadInst> {
+    let sh = ui.Window.headless(.Light)
+    let w = ui.Scene.open<Msg>(64, 400.0, 100.0)
+    w.set_look(s.look)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let out: Vec<ui.engine.QuadInst> = []
+    for q in sh.core.fb.quads { if q.kind == ui.engine.QUAD_LIQUID { out.push(q) } }
+    out
+}
+
+fn band(q: ui.engine.QuadInst) -> u32 { (q.flags >> 8) & 0xFFu32 }
+
+test "glass is drawn after the page, and glass apart from other glass shares its band" {
+    let got = glass_of(App {})
+    assert got.len() == 2
+    assert band(got[0]) == 1 && band(got[1]) == 1
+    let look = std.simd.f16x4.to_array(got[0].border)
+    assert look[0].to_f32() == 0.25 && look[3].to_f32() == 1.0
+    assert std.simd.f16x4.to_array(got[0].fill)[3].to_f32() == 0.5
+    assert std.simd.f16x4.to_array(got[1].border)[2].to_f32() == 1.0
+}
+
+test "glass over glass starts a band of its own, unless both flow together" {
+    let over = glass_of(App { x: 50.0 })
+    assert band(over[0]) == 1 && band(over[1]) == 2
+    let one = glass_of(App { x: 50.0, group: 3 })
+    assert band(one[0]) == 1 && band(one[1]) == 1
+    assert std.simd.f16x4.to_array(one[1].shadow)[0].to_f32().to_u32() == 3u32 | ui.engine.LIQUID_PLAIN
+}
+
+fn draw_watched(n: u32, mut v: ui.View<Msg>) {
+    v.row("row", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..n {
+            let watch = v.glass_watch(v.scope_id().child("glass $i"))
+            v.glass("glass $i", ui.GlassLook { night: .Some(0.25), watch }, .Fixed(10.0), .Fixed(40.0))
+        }
+    }
+}
+
+/// The slot of each watched piece and what the app holds for true of its ground, as the renderer reads them.
+fn watches(sh: ui.Window) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for q in sh.core.fb.quads {
+        let lanes = std.simd.f16x4.to_array(q.shadow)
+        if q.kind == ui.engine.QUAD_LIQUID { out.push((lanes[1].to_f32().to_u32() >> 5, (lanes[0].to_f32().to_u32() >> 8) & 3)) }
+    }
+    out
+}
+
+test "Watched glass keeps its slot, and draws again when what it lies over has turned" {
+    let sh = ui.Window.headless(.Light)
+    let w = ui.Scene.open<Msg>(64, 400.0, 100.0)
+    w.set_look(ui.Look.standard(false))
+    let _ = w.step_with(2u32, mut sh, ui.OutlineText {}, draw_watched)
+    assert watches(sh) == [(1, 0), (2, 0)]
+    assert std.simd.f16x4.to_array(sh.core.fb.quads[0].second_ink)[3].to_f32() == 0.25
+    // Two views take turns to draw, and both have to hear of it.
+    for dark in [true, false, true] {
+        w.glass_seen(2, dark)
+        let _ = w.step_with(2u32, mut sh, ui.OutlineText {}, draw_watched)
+        assert watches(sh) == [(1, 0), (2, if dark { 2 } else { 1 })]
+    }
+    // In a window that turned dark, the renderer decides without what was true before.
+    w.set_look(ui.Look.standard(true))
+    let _ = w.step_with(2u32, mut sh, ui.OutlineText {}, draw_watched)
+    assert watches(sh) == [(1, 0), (2, 0)]
+    w.glass_seen(2, true)
+    let _ = w.step_with(2u32, mut sh, ui.OutlineText {}, draw_watched)
+    assert watches(sh) == [(1, 0), (2, 2)]
+    w.glass_seen(2, false)
+    w.glass_seen(1, true)
+    // Nobody has these.
+    w.glass_seen(0, true)
+    w.glass_seen(40, true)
+    let _ = w.step_with(2u32, mut sh, ui.OutlineText {}, draw_watched)
+    assert watches(sh) == [(1, 2), (2, 1)]
+}
+
+test "the renderer is told about dark, Reduce Transparency and Increase Contrast" {
+    let look = ui.Look { reduce_transparency: true, contrast: true, ..ui.Look.standard(true) }
+    let got = glass_of(App { look })
+    let tone = std.simd.f16x4.to_array(got[0].shadow)[1].to_f32()
+    assert tone == (ui.engine.LIQUID_DARK | ui.engine.LIQUID_SOLID | ui.engine.LIQUID_CONTRAST).to_f32()
+}
+
+test "a lens and a ripple are told to the renderer, and solid glass keeps its color instead of a ripple" {
+    let ripple: Option<ui.Ripple> = .Some(ui.Ripple { x: 8.0, y: -4.0, age: 0.5 })
+    let at = ui.Rect.new(0.0, 0.0, 40.0, 40.0)
+    let blue = ui.Color.from_rgb(0x0000FF, 1.0)
+    for tone in [0u32, ui.engine.LIQUID_SOLID] {
+        let g = ui.GlassLook { lens: .Some(.Rim), ripple }.pack()
+        let q = ui.engine.liquid_quad(at, ui.Rect.zero(), 0u32, 20.0, g, ui.Color.clear(), blue, tone, 1.0)
+        let (kinds, lane) = (std.simd.f16x4.to_array(q.shadow)[1].to_f32().to_u32(), std.simd.f16x4.to_array(q.second_ink))
+        assert (kinds & ui.engine.LIQUID_LENS) != 0u32
+        assert ((kinds & ui.engine.LIQUID_RIPPLE) != 0u32) == (tone == 0u32)
+        if tone == 0u32 { assert lane[0].to_f32() == 8.0 && lane[1].to_f32() == -4.0 && lane[2].to_f32() == 0.5 }
+        else { assert lane[2].to_f32() == 1.0 && lane[3].to_f32() == 1.0 }
+    }
+}
+
+test "the renderer is told which lens it is" {
+    let kinds: [ui.Lens; 6] = [.Whole, .Rim, .Under(0.5), .Clear(0.0), .Clear(1.0), .Sharp]
+    let codes: [f32; 6] = [0.0, 1.0, 2.5, 4.0, 5.0, 6.0]
+    for i in 0..kinds.len() { assert ui.GlassLook { lens: .Some(kinds[i]), frost: 0.3 }.pack().frost.value().to_f32() == codes[i] }
+}
+
+test "a material is opaque, and with Reduce Transparency it is the system's color" {
+    for dark in [false, true] {
+        let look = ui.Look.standard(dark)
+        assert look.material(.Sidebar).a == 1.0
+        let plain = ui.Look { reduce_transparency: true, ..look }
+        assert plain.material(.Sidebar) == look.colors.under_page_background
+    }
+}
+
+const MATERIALS: [ui.Material; 16] = [
+    .Sidebar, .Inspector, .Titlebar, .HeaderView, .Menu, .Popover, .ToolTip, .HudWindow, .FullScreenUi, .Sheet
+    .WindowBackground, .ContentBackground, .UnderWindowBackground, .UnderPageBackground, .Selection, .SelectionEmphasized
+]
+
+test "a material shows what is under it only in an active window, and never with Reduce Transparency" {
+    for dark in [false, true] {
+        let look = ui.Look.standard(dark)
+        for m in MATERIALS {
+            assert look.material(m).a == 1.0
+            if m is .Selection { continue }
+            let still = ui.Look { active: false, ..look }
+            assert still.material_within(m).frost == 0.0 && (still.material_within(m).bg ?? ui.Color.clear()).a == 1.0
+            let solid = ui.Look { reduce_transparency: true, ..look }
+            assert solid.material_within(m) == ui.Style { bg: .Some(solid.material(m)) }
+        }
+        let menu = look.material_within(.Menu)
+        assert menu.frost == 1.0 && menu.veil is .Material { saturation, tone } && saturation > 1.0 && (tone > 0.0) == dark
+        assert look.material_within(.Sheet).frost == 0.0
+    }
+}
+
+fn lanes(veil: ui.Veil) -> [f16; 4] {
+    let (at, clear) = (ui.Rect.new(0.0, 0.0, 9.0, 9.0), ui.Color.clear())
+    let q = ui.engine.quad(at, ui.Rect.zero(), 0u32, 0u32, 0.0, 0.0, clear, clear, 0.0, 0.0, 0.0, 1.0)
+    std.simd.f16x4.to_array(ui.engine.frosted(q, 1.0, veil).second_ink)
+}
+
+test "a bar and a material tell the shader how to blur, where a frosted quad has nothing else" {
+    let under = lanes(.Bar { dark: true, at: .Bottom, fade: 16.0 })
+    assert under[0].to_f32() == 1.0 && under[1].to_f32() == -1.0 && under[3].to_f32() == 16.0
+    let menu = lanes(.Material { saturation: 1.5, tone: -0.5 })
+    assert menu[0].to_f32() == 0.0 && menu[1].to_f32() == 1.5 && menu[2].to_f32() == -0.5
+    assert lanes(.Vibrant { keep: 0.5, add: 0.25 })[0].to_f32() == 2.0
+}
+
+priv fn inks(color: ui.Color, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x804060, 1.0)) }) }) { mut v =>
+        let look = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(40.0, ui.FACE_REGULAR) })
+        v.text_box("words", "\u{2588}\u{2588}", .Fixed(90.0), .Fixed(60.0), look)
+        v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left: 100.0 } }) { mut v =>
+            v.system_symbol("mark", "square.fill", 60.0, 50.0, 0u8, .Color { color })
+        }
+    }
+}
+
+/// The blue, green and red of a letter and of a symbol in this ink on 0x804060.
+priv fn shown(color: ui.Color) -> [[i32; 3]; 2] needs { ui.WindowHost } {
+    let sh = ui.Window.open(200.0, 60.0, "ink", .Light, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    defer sh.close()
+    let w = ui.Scene.new<Msg>(200.0, 60.0)
+    let kind = w.step_host_with(color, mut sh, inks)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let bytes: u64 = 200 * 60 * 4
+    let px: buf<u8> = std.buf.filled<u8>(bytes, 0u8)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, bytes); assert sh.read_pixels(mut dst) == bytes }
+    let out: [[i32; 3]; 2] = [[0; 3]; 2]
+    for i in 0..2 {
+        for c in 0..3 { out[i][c] = px.get((30 * 200 + 20 + i * 110) * 4 + c).to_i32() }
+    }
+    out
+}
+
+test "vibrant ink keeps its strength and its color, in the room that a color has" {
+    let c = ui.Color.srgb(10u8, 200u8, 90u8, 0.25)
+    let ink = c.vibrant()
+    assert std.mem.size_of<ui.Color>() == 16u64
+    assert ink.is_vibrant() && !c.is_vibrant() && ink != c && ink.alpha() == 0.25 && c.alpha() == 0.25
+    assert ink.with_alpha(0.5).is_vibrant() && ink.with_alpha(0.5).alpha() == 0.5
+    assert ink.scale_alpha(0.5).alpha() == 0.125
+    assert c.with_alpha(0.0).vibrant().alpha() == 0.0 && c.with_alpha(1.5).vibrant().alpha() == 1.0
+    // What it is laid over or mixed with is plain, and so is a strength that isn't one.
+    let mixed = ui.Color.mix_srgb(ink, c, 0.5)
+    assert !mixed.is_vibrant() && mixed.a == 0.25 && ui.Color.over_srgb(ink, c, 0.5).a == 0.25
+    assert !c.with_alpha(std.f32.NAN).is_vibrant() && !c.with_alpha(-1.0).is_vibrant()
+}
+
+@tag("live") test "vibrant ink adds light when it is light and takes light away when it is dark, in words and symbols" {
+    if std.os.target_os() != 1u8 { return }
+    provide { ui.WindowHost } {
+        let light = shown(ui.Color.from_rgb(0xFFFFFF, 0.2).vibrant())
+        let dark = shown(ui.Color.from_rgb(0x000000, 0.2).vibrant())
+        let under: [i32; 3] = [0x60, 0x40, 0x80]
+        for i in 0..2 {
+            for c in 0..3 {
+                assert (light[i][c] - under[c] - 51).abs() <= 1
+                assert (dark[i][c] - under[c] + 51).abs() <= 1
+            }
+        }
+    }
+}
+
+/// Whether glass on an empty page hears that it lies over something dark, in a window without a screen.
+fn empty_page_is_dark(dark: bool) -> Option<bool> needs { ui.WindowHost } {
+    let theme: ui.tokens.Theme = if dark { .Dark } else { .Light }
+    let sh = ui.Window.open(400.0, 100.0, "empty", theme, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    defer sh.close()
+    let w = ui.Scene.new<Msg>(400.0, 100.0)
+    ui.engine.sync_look(mut sh, mut w)
+    let kind = w.step_host_with(1u32, mut sh, draw_watched)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.NO_EVENT)
+    let n = { let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32); sh.drain(mut into) }
+    for i in 0..n {
+        let e = ev.get(i)
+        if e.kind == ui.engine.EV_GLASS { return .Some(e.b != 0) }
+    }
+    .None
+}
+
+@tag("live") test "Glass over an empty page lies on the page's color without a screen too" {
+    provide { ui.WindowHost } {
+        assert empty_page_is_dark(false) == .Some(false)
+        assert empty_page_is_dark(true) == .Some(true)
+    }
+}

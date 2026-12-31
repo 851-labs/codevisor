@@ -1,0 +1,149 @@
+/// The list of an action's shortcuts as a person uses it.
+namespace kit.shortcut_list_tests
+
+priv enum Msg { Keys(kit.ShortcutListMsg), Idle }
+priv struct Page {
+    keys: Vec<kit.Shortcut> = [], all: kit.ShortcutListState = kit.ShortcutListState.new(), resets: u64 = 0
+}
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        v.col("page", ui.Box { h: .Fill, style: v.style(ui.Style { pad: ui.Insets.all(10.0) }) }) { mut v =>
+            let look = kit.ShortcutList { title: "Go" }
+            let _ = kit.shortcut_list(mut v, "keys", "go", s.keys, s.all, look, kit.standard_palette(false)) { m =>
+                .Keys(m)
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        if msg is .Keys(m) { s.take(m, mut cmds) }
+    }
+}
+priv fn Page.take(mut s: Page, m: kit.ShortcutListMsg, mut cmds: ui.Cmds<Msg>) {
+    let had = s.keys.clone()
+    let want = s.all.on("go", move had, true, m, mut cmds) { m => .Keys(m) }
+    match want {
+        .Set(keys) => s.keys = keys
+        .Reset => s.resets += 1
+        .Nothing => ()
+    }
+}
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+priv fn desk(text: str) -> kit.testing.TestWindow<Page, Msg> {
+    let keys = [k for one in std.text.split_whitespace(text) if kit.Shortcut.parse(one) is .Some(k)]
+    let d = kit.testing.TestWindow.open(400.0, 200.0, Page { keys })
+    d.draw_frames(30)
+    move d
+}
+priv fn shown(d: kit.testing.TestWindow<Page, Msg>) -> str { std.text.join([k.label() for k in d.page.keys], " ") }
+priv fn hit(mut d: kit.testing.TestWindow<Page, Msg>, letter: u32) {
+    d.key(.Char { ch: letter }, CMD)
+    d.draw_frames(40)
+}
+/// Takes an item of the menu that is open. Says whether it could be taken.
+priv fn take(mut d: kit.testing.TestWindow<Page, Msg>, name: str) -> bool fails { ui.MenuDecodeError } {
+    for e in d.scene.menus.errands {
+        let .Popup { wire, .. } = e else { continue }
+        for n in ui.decode_menu(wire.view_of())? {
+            let .Item { label, id, enabled, .. } = n else { continue }
+            if label != name || !enabled { continue }
+            d.send_host_event(ui.engine.HostEvent {
+                kind: ui.engine.EV_MENU, mods: ui.engine.ANSWER_POPUP, a: id.to_i32()
+                b: d.scene.menus.popup_token.to_i32(), t_ns: d.scene.now_ns
+            })
+            d.draw_frames(40)
+            return true
+        }
+    }
+    false
+}
+priv fn ask(mut d: kit.testing.TestWindow<Page, Msg>, name: str) {
+    let r = d.rect_of(name)
+    d.right_click_at(r.x + 30.0, r.y + r.h / 2.0)
+}
+
+test "the plus adds a field that listens, and Escape takes it away again" {
+    let d = desk("cmd+a")
+    let first = d.rect_of("Keys for Go")
+    d.click("Add Keys for Go")
+    d.draw_frames(40)
+    // What was there stays where it was.
+    assert d.rect_of("Keys for Go, 1 of 2") == first && d.focused_name().starts_with("Keys for Go, 2 of 2")
+    assert d.focused_name().contains("recording") && !d.shows("Add Keys for Go")
+    d.key(.Escape)
+    d.draw_frames(40)
+    assert shown(d) == "⌘A" && d.focused_name().starts_with("Keys for Go, button")
+    d.click("Add Keys for Go")
+    hit(mut d, 'b')
+    d.click("Add Keys for Go")
+    hit(mut d, 'c')
+    assert shown(d) == "⌘A ⌘B ⌘C" && d.shows("Keys for Go, 3 of 3")
+}
+test "one that the action has already isn't added again" {
+    let d = desk("cmd+a cmd+b")
+    d.click("Add Keys for Go")
+    hit(mut d, 'a')
+    assert shown(d) == "⌘A ⌘B" && !d.shows("Keys for Go, 3 of 3")
+}
+test "each is changed and removed by itself, and the last one leaves an empty field" {
+    let d = desk("cmd+a cmd+b cmd+c")
+    d.click("Keys for Go, 2 of 3")
+    hit(mut d, 'x')
+    assert shown(d) == "⌘A ⌘X ⌘C"
+    d.click("Clear Keys for Go, 1 of 3")
+    d.draw_frames(40)
+    assert shown(d) == "⌘X ⌘C"
+    assert d.tab_to("Keys for Go, 1 of 2")
+    d.key(.Backspace)
+    d.draw_frames(40)
+    // The keyboard goes on to the next.
+    assert shown(d) == "⌘C" && d.focused_name().starts_with("Keys for Go, button")
+    d.key(.Backspace)
+    d.draw_frames(40)
+    assert shown(d) == "" && d.focused_name().contains("no shortcut") && !d.shows("Add Keys for Go")
+    d.key(.Space)
+    hit(mut d, 'z')
+    assert shown(d) == "⌘Z"
+}
+test "the menu changes, removes, adds and resets, with the pointer and from the keyboard" {
+    let d = desk("cmd+a cmd+b")
+    ask(mut d, "Keys for Go, 2 of 2")
+    assert take(mut d, "Change Shortcut…")?
+    hit(mut d, 'x')
+    ask(mut d, "Keys for Go, 1 of 2")
+    assert take(mut d, "Remove Shortcut")?
+    assert shown(d) == "⌘X"
+    assert d.tab_to("Keys for Go")
+    d.key(.F { n: 10 }, ui.Mods { shift: true })
+    assert take(mut d, "Add Shortcut…")?
+    hit(mut d, 'y')
+    assert shown(d) == "⌘X ⌘Y"
+    ask(mut d, "Keys for Go, 1 of 2")
+    assert take(mut d, "Reset to Default")? && d.page.resets == 1
+}
+test "an empty field offers to record, and nothing to remove" {
+    let d = desk("")
+    ask(mut d, "Keys for Go")
+    assert !take(mut d, "Remove Shortcut")? && !take(mut d, "Add Shortcut…")? && take(mut d, "Record Shortcut…")?
+    hit(mut d, 'q')
+    assert shown(d) == "⌘Q"
+}
+test "Tab stops at the fields, and at the plus only beside one of them" {
+    let d = desk("cmd+a cmd+b")
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Keys for Go, 1 of 2")
+    d.key(.Tab)
+    assert d.focused_name().starts_with("Keys for Go, 2 of 2")
+    d.key(.Tab, ui.Mods { shift: true })
+    d.key(.Tab, ui.Mods { shift: true })
+    assert d.focused_name().starts_with("Add Keys for Go")
+    d.key(.Space)
+    hit(mut d, 'c')
+    assert shown(d) == "⌘A ⌘B ⌘C"
+}
+test "the button that clears a field has the menu of the field" {
+    let d = desk("cmd+a cmd+b")
+    let r = d.rect_of("Clear Keys for Go, 2 of 2")
+    d.right_click_at(r.x + r.w / 2.0, r.y + r.h / 2.0)
+    assert take(mut d, "Remove Shortcut")? && shown(d) == "⌘A"
+}

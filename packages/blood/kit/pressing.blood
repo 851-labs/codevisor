@@ -1,0 +1,5 @@
+/// What a press asks for, where the Mac has one answer for all apps.
+namespace kit
+
+/// Whether a press opens a menu: one with the right button, or with the left one while Control is held.
+pub fn opens_menu(button: ui.Button, mods: ui.Mods) -> bool { button is .Right || button is .Left && mods.ctrl }

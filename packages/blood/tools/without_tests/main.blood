@@ -1,0 +1,85 @@
+/// Keeps build/without-tests: the workspace as an app's build loads it, without its `_tests.blood` files.
+/// Prints where it is.
+///
+/// `blood check` loads those files too. So it passes when an app's own code uses a name that only a test has, and then
+/// no app builds. `./b check` checks this folder as well. Its files are links to the real ones, and only what differs
+/// is changed, because the compiler keeps what it knows of a file that stays: that takes 0.2 s instead of 15.
+///
+/// Usage: sh packages/blood/scripts/tool.sh without_tests
+namespace tools.without_tests
+
+priv const SOURCE_FOLDERS: [str; 2] = ["apps/client", "packages/blood"]
+
+/// The files that the copy has, from the root.
+priv fn source_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = ["workspace.blood", "package.lock"]
+    for top in SOURCE_FOLDERS {
+        if !std.sys.Fs.exists("$root/$top")? { continue }
+        for e in std.fs_ops.walk_dir("$root/$top")? {
+            if !e.is_dir && !e.path.ends_with("_tests.blood") { out.push(e.path[root.len() + 1..].clone()) }
+        }
+    }
+    out
+}
+priv fn is_same(link: str, real: str) -> bool needs { std.sys.Fs } {
+    // What isn't there is no link, and a real file that went between is told when its link is made.
+    let a = std.sys.Fs.lstat(link) ?? return false
+    let b = std.sys.Fs.stat(real) ?? return false
+    a.file_id() == b.file_id()
+}
+/// Makes the copy what it should be.
+priv fn update(root: str, copy: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = source_files(root)?
+    let names = Set.new<str>()
+    for f in files { let _ = names.insert(f.clone()) }
+    let held = std.fs_ops.walk_dir(copy)?
+    // From the end, so that a folder comes after what is in it.
+    for i in 0..held.len() {
+        let e = held[held.len() - 1 - i]
+        let is_empty = e.is_dir && std.sys.Fs.list(e.path)?.is_empty()
+        if is_empty || !e.is_dir && !names.contains(e.path[copy.len() + 1..]) { std.sys.Fs.remove(e.path)? }
+    }
+    for f in files {
+        let (link, real) = ("$copy/$f", "$root/$f")
+        if is_same(link, real) { continue }
+        std.sys.Fs.make_dir_all(std.path.parent(link) ?? copy)?
+        if (try std.sys.Fs.lstat(link)) is .Ok(_) { std.sys.Fs.remove(link)? }
+        std.sys.Fs.link_os(std.path.OsPath.from_str(real), std.path.OsPath.from_str(link))?
+    }
+}
+priv fn build_copy(root: str, copy: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(copy)?
+    // Two checks at once would take each other's links away.
+    std.sys.Fs.with_lock("$copy.lock", .Exclusive) { => update(root, copy)? }?
+    std.sys.Stdio.write_out("$copy\n")?
+}
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let root = tools.common.root()
+        match try build_copy(root, "$root/build/without-tests") {
+            .Ok(_) => 0
+            .Err(e) => tools.common.print_error("${e.path}: ${e.kind}")
+        }
+    }
+}
+@tag("live") test "the copy has links to the files but the tests, and loses what went" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("without-tests")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (root, copy) = (t.path(), "${t.path()}/copy")
+        for (folder, name) in [
+            ("packages/blood/a", "a.blood"), ("packages/blood/a", "a_tests.blood"), ("copy/packages/gone", "b.blood")
+            ("copy/packages/blood/a", "a.blood")
+        ] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.write_text("$root/$folder/$name", folder)?
+        }
+        for name in ["workspace.blood", "package.lock"] { std.sys.write_text("$root/$name", name)? }
+        for _ in 0..2 {
+            update(root, copy)?
+            let held = [e.path[copy.len() + 1..].clone() for e in std.fs_ops.walk_dir(copy)?]
+            assert held == ["package.lock", "packages", "packages/blood", "packages/blood/a", "packages/blood/a/a.blood", "workspace.blood"]
+            assert is_same("$copy/packages/blood/a/a.blood", "$root/packages/blood/a/a.blood")
+        }
+    }
+}

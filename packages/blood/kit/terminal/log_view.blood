@@ -1,0 +1,168 @@
+/// Draws the rows of a log in sight and turns input into messages.
+namespace kit.terminal
+
+/// Draws it in the open container, `w` by `h`. `name` is what a screen reader calls it.
+pub fn LogState.draw(s: LogState, p: kit.Palette, mut v: ui.View<LogMsg>, name: str, w: f32, h: f32) {
+    let now = v.now_ns
+    let grid = CellGrid.new(mut v, PAD_X, PAD_Y)
+    let width = std.num.max(1, ((w - 2.0 * PAD_X) / grid.cell_width).to_u64())
+    if width != s.columns || h != s.scroll.viewport_len { v.tell_first(.Sized { columns: width, h }) }
+    if s.scroll.is_animating(now) { v.keep_moving() }
+    let at = ui.engine.on_pixels(s.scroll.offset(now))
+    let place = LogViewport { grid, at, h }
+    let g = v.open_stack(
+        "log", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) },
+    )
+    let said = ""
+    let rows = v.open_stack("rows", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    s.paint_rows(mut v, p, place, mut said)
+    v.end(move rows)
+    let all = s.wrap.rows().to_f32() * grid.line_height + 2.0 * PAD_Y
+    if s.scroll.vertical_scroller(ui.Rect.new(0.0, 0.0, w, h), all, at, now, v.scrollers_take_room) is .Some(k) {
+        s.scroll.draw_scroller(mut v, k, p, { (m: kit.scroll.ScrollMsg) -> LogMsg => .Scroll(m) })
+    }
+    v.end(move g)
+    v.describe(ui.READ_ONLY, said)
+    v.describe_role(.TextArea)
+    v.describe_name(name)
+    v.on_input { move e => s.reply(e, place) }
+    v.always_tab()
+}
+
+@derive(Copy) priv struct LogViewport { grid: CellGrid, at: f32, h: f32 }
+
+/// Paints what shows, and adds its text to `said`.
+priv fn LogState.paint_rows(s: LogState, mut v: ui.View<LogMsg>, p: kit.Palette, place: LogViewport, mut said: str) {
+    let grid = place.grid
+    let first = (std.num.max(0.0, place.at - PAD_Y) / grid.line_height).to_u64()
+    let last = std.num.min(
+        s.wrap.rows(), (std.num.max(0.0, place.at - PAD_Y + place.h) / grid.line_height).to_u64() + 1
+    )
+    let strip = terminal.StyledLine {}
+    let row = first
+    while row < last {
+        let (line, within) = s.wrap.line_at(row)
+        s.log().read(line, mut strip)
+        let art = RowPainter { strip, pool: s.log().pool(), p, grid }
+        // At least one, so a line that changed since the rows were counted can't hold this up.
+        let end = std.num.min(last, std.num.max(row + 1, s.wrap.row_of(line + 1)))
+        for r in row..end {
+            let from = (within + r - row) * s.columns
+            let at = RowSlice { from, to: from + s.columns, y: grid.y + r.to_f32() * grid.line_height - place.at }
+            art.paint_backgrounds(mut v, at)
+            s.paint_highlights(mut v, p, grid, line, strip.cols, at)
+            art.paint_text(mut v, at)
+        }
+        said.push(strip.text)
+        said.push("\n")
+        row = end
+    }
+}
+
+/// The selection and the link under the pointer, in one row.
+priv fn LogState.paint_highlights(
+    s: LogState, mut v: ui.View<LogMsg>, p: kit.Palette, grid: CellGrid, line: u64, cols: u64, at: RowSlice,
+) {
+    if s.selection_drag.selection is .Some(chosen) {
+        let on = chosen.on_line(line, cols)
+        let (from, to) = (std.num.max(on.from, at.from), std.num.min(on.to, at.to))
+        if from < to {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: grid.rect(at.y, from - at.from, to - at.from), fill: p.selected_text_background(s.is_focused)
+            })
+        }
+    }
+    if s.hover is .Some(link) && link.line == line {
+        let (from, to) = (std.num.max(link.at.from, at.from), std.num.min(link.at.to, at.to))
+        if from < to {
+            let r = grid.rect(at.y, from - at.from, to - at.from)
+            underline(mut v, r, p.label)
+            v.cursor_in(r, .Pointer)
+        }
+    }
+}
+
+/// The cell at (`x`, `y`) of the view, or the nearest one.
+priv fn LogState.spot(s: LogState, place: LogViewport, x: f32, y: f32) -> PointerCell {
+    let down = std.num.max(0.0, std.num.clamp(y, 0.0, place.h - 1.0) + place.at - PAD_Y)
+    let row = std.num.min((down / place.grid.line_height).to_u64(), s.wrap.rows().saturating_sub(1))
+    let (line, within) = s.wrap.line_at(row)
+    let cols = s.log().cols(line)
+    let start = within * s.columns
+    let col = start + std.num.min(place.grid.col(x), s.columns)
+    let edge = start + std.num.min(place.grid.col(x + place.grid.cell_width / 2.0), s.columns)
+    PointerCell { line, col, edge: std.num.min(edge, cols) }
+}
+
+priv fn LogState.reply(s: LogState, e: ui.InputEvent, place: LogViewport) -> ui.Reply<LogMsg> {
+    if s.scroll.input(e) is .Some(r) {
+        return match r { .Send(m) => .Send(.Scroll(m)), .Menu(m) => .Menu(.Scroll(m)), .Take => .Take, .Pass => .Pass }
+    }
+    // The keyboard gets to the links through the menu too: it opens for the last one that shows.
+    if e.kind is .Key { .. } && ui.engine.asks_for_menu(e, false) { return .Menu(.LinkMenu(s.last_link(place))) }
+    match e.kind {
+        .Down { button, clicks } => {
+            let spot = s.spot(place, e.x, e.y)
+            if kit.opens_menu(button, e.mods) { return .Menu(.Menu(spot)) }
+            if !(button is .Left) { return .Pass }
+            .Send(.Press { spot, clicks, extend: e.mods.shift })
+        }
+        .Move => {
+            let spot = s.spot(place, e.x, e.y)
+            if s.selection_drag.pressed is .Some(from) {
+                let pull = if e.y < 0.0 { e.y } else if e.y > place.h { e.y - place.h } else { 0.0 }
+                return if spot == from && pull == 0.0 && !s.selection_drag.has_moved { .Take } else {
+                    .Send(.Drag { spot, overshoot: pull })
+                }
+            }
+            let over = s.link_under(spot)
+            if over == s.hover { .Take } else { .Send(.Hover(if over is .Some(_) { .Some(spot) } else { .None })) }
+        }
+        .Up { .. } => .Send(.Release(s.spot(place, e.x, e.y)))
+        .Cancel => .Send(.Drop)
+        .Leave => if s.hover is .None { .Pass } else { .Send(.Hover(.None)) }
+        .Focus => .Send(.Focus(true))
+        .Blur => .Send(.Focus(false))
+        .Key { key, .. } => s.key(key, e.mods)
+        _ => .Pass
+    }
+}
+
+/// The last link in the rows that show.
+priv fn LogState.last_link(s: LogState, place: LogViewport) -> Option<str> {
+    let line = s.spot(place, 0.0, place.h).line
+    let first = s.spot(place, 0.0, 0.0).line
+    loop {
+        let links = s.strip(line).links(s.log().pool())
+        if !links.is_empty() { return .Some(links[links.len() - 1].to.clone()) }
+        if line <= first { return .None }
+        line -= 1
+    }
+}
+
+priv fn LogState.link_under(s: LogState, spot: PointerCell) -> Option<HoverLink> {
+    match s.link_at(spot) { .Some(link) => .Some(HoverLink { line: spot.line, at: link.at }), .None => .None }
+}
+
+priv fn LogState.key(s: LogState, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<LogMsg> {
+    let target = s.scroll.target()
+    let page = kit.scroll.page_len(s.scroll)
+    match key {
+        .Char { ch } => {
+            if !mods.cmd || mods.opt || mods.ctrl || mods.shift { return .Pass }
+            if ch == 'c' { return .Send(.Copy) }
+            if ch == 'a' { return .Send(.SelectAll) }
+            .Pass
+        }
+        .Up => .Send(.ScrollTo(if mods.cmd { 0.0 } else { target - ARROW_SCROLL_STEP }))
+        .Down => .Send(.ScrollTo(if mods.cmd { s.scroll.max_offset() } else { target + ARROW_SCROLL_STEP }))
+        .PageUp => .Send(.ScrollTo(target - page))
+        .PageDown => .Send(.ScrollTo(target + page))
+        .Space => .Send(.ScrollTo(if mods.shift { target - page } else { target + page }))
+        .Home => .Send(.ScrollTo(0.0))
+        .End => .Send(.ScrollTo(s.scroll.max_offset()))
+        _ => .Pass
+    }
+}
+/// Three lines.
+priv const ARROW_SCROLL_STEP: f32 = 45.0

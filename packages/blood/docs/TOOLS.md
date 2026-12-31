@@ -1,0 +1,90 @@
+# Tools for looking and measuring
+
+`./b help` lists every command. `packages/blood/tools` has what they run, each a package in Blood, which `scripts/tool.sh` builds when its code has changed. The compiler is the one that `scripts/blood.lock.json` pins for the client. Everything they make is in `build/`.
+
+## Checking
+
+`./b check` type-checks `apps/client` and the tools, twice side by side: with the tests, and without them as the app is built. It takes a few seconds, and about 15 seconds of one core after a package was added or its `package.blood` changed. `./b check --all` looks at the engine and all other packages too. After a new package that takes five minutes of one core, so it is for changes in `packages/blood`.
+
+`./b test PATH` runs the tests of a package, a folder or a file. `--live` runs those with `@tag("live")`, which use real files, processes, windows or clocks, and `--all` both. `--callers` adds the tests of what uses that code. Without a path it runs all tests, in groups. A test that passed runs again only when something that it can reach has changed.
+
+A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` and the file of the test, that takes the same few steps again.
+
+`./b style` checks what the compiler doesn't, in a second or two. `./b style --help` lists the rules.
+
+## Many worktrees on one Mac
+
+Each worktree has its own `build/`, and all share the compiler and its cache in `~/.codevisor-development/artifacts/blood`. So a second worktree doesn't compile again what the first one has. Everything that compiles asks the repository's queue for cores first (`scripts/heavy.mjs`), four at most. A check and the tests of a few packages have cores of their own there, so they hardly wait. Several steps in a row wait once with `node scripts/heavy.mjs sh -c './b check && ./b style'`. The app itself doesn't wait.
+
+## Without a window
+
+The app has its normal state, but no window, no Dock icon and no menu bar, and needs no permission. Nothing on the screen changes, and any number can run beside each other.
+
+```sh
+./b drive start --samples --light    # builds, starts, waits until it rests, prints its name: client-1
+./b drive tree                       # what a screen reader finds
+./b drive do 'press New Chat' 'key cmd+b'
+./b drive shot window.png
+./b drive film toggle.mp4 'key cmd+b' 'key cmd+b'
+./b drive stop
+```
+
+`start` takes the options of the app, `--size WxH` and `--name NAME`. The other commands mean the only app of this checkout, or the one after `--name`. `list` shows all, and `logs` prints what an app wrote. `stop --all` ends those that were started from this checkout. An app that nobody asks for anything ends after 30 minutes.
+
+The tree has a line for each control: its number, role, name, value, states, and its place and size in points. `press #11` or `press src` clicks its middle. A number stays with its control while that is there.
+
+```
+window main 1280x820
+#7 group "Sidebar" 0,0 270x820
+  #10 list "Workspaces" 0,52 270x768
+```
+
+`do` takes the actions of scripts without a time: the start of `dev_tools/script.blood` lists them. It answers once everything rests, and stops at the first line that fails. If something never stops moving, it says so after 3 seconds. Menus, alerts and file dialogs don't open: the tree shows what they would, and `do 'pick 2'` takes an item by its number.
+
+`film` records what these actions do as an MP4 with 60 frames a second, and writes `toggle.png` beside it: up to twelve of its frames side by side, for whoever can't watch a film. It prints the time of each. `--more 2` goes on for two seconds after the last action, for what comes from a server or never rests. While it films, the app's clocks move by one frame of the film at a time, so the film is smooth and has every frame, however busy the Mac is. It says nothing about speed: that is what `./b speed` is for. A film takes a minute at most. The Mac's own encoder writes it (`dev_tools/film.m`); on Linux and Windows the service `dev_tools.film.Encoder` still needs one.
+
+What it can't show: the title bar, the menu bar with the shortcuts that macOS handles itself, input methods, dragging files in, and VoiceOver. The clipboard is the app's own and starts empty.
+
+## Options of the app
+
+| Option | What it does |
+| --- | --- |
+| `--samples`, `--many` | made-up machines and workspaces, and very many of them |
+| `--open NAME` | opens a workspace |
+| `--light`, `--dark` | that look, whatever the system has |
+| `--hud` | the times of the frames. ⌃⌘P toggles it |
+| `--script FILE`, `--shot NAME` | plays a script, or captures the window, then quits |
+| `--out FOLDER` | where captures go, `build/shots` without it |
+| `--slow`, `--calm` | slow motion, and Reduce Motion |
+| `--bench` | plays a script, prints a report as JSON, then quits |
+| `--headless`, `--size WxH`, `--scale 1` or `2` | no window, and how large it would be |
+
+With `--bench`, `--script`, `--shot` and `--pictures` the window opens behind the others and leaves the keyboard alone.
+
+## Pictures
+
+`./b pictures` draws the states of the window that `apps/client/pictures.blood` lists, light and dark, and compares them with the approved ones in `apps/client/pictures`. It takes seconds and no window. The clock moves by the same step in every frame, so the same code gives the same pixels. For what changed it writes the approved picture, the new one and the changed pixels side by side to `build/pictures`, and fails. Look at them, then run it with `--approve`. Names limit both.
+
+## Speed and size
+
+`./b speed` plays `apps/client/speed/script.txt` without a window and compares the numbers with `apps/client/speed/baseline.json`. It ends with 1 and a line for everything that got clearly slower or larger.
+
+| Number | What it is |
+| --- | --- |
+| `first_frame_ms` | from the start of the program to its first frame |
+| `scroll_frame_ms`, `switch_frame_ms`, `drag_frame_ms` | CPU time of a frame at the 95th percentile while the sidebar scrolls, the workspace changes, or a divider is dragged |
+| `scroll_frame_minstr` and the like | millions of instructions for each of these frames. They hardly change on a busy Mac |
+| `idle_frames` | frames drawn while nothing happened. It must be 0 |
+| `memory_mb`, `memory_many_mb`, `size_mb` | the app at rest, the same with very many workspaces, and its program on the disk |
+
+On a busy Mac it only compares and saves instructions, idle frames, memory and size, because times say nothing then. It only compares times from Macs with the same chip. `./b speed --save-baseline` makes what it measures the new baseline. Do that when a change is worth what it costs, and say why in the commit.
+
+A frame has 8.3 ms at 120 Hz, and that includes the GPU.
+
+## The report of `--bench`
+
+Everything is in milliseconds. `frames_with_too_much_work` counts frames whose CPU work alone took longer than a refresh. `idle.frames` must be 0. A script can say `mark scroll`: what follows is then a part called `scroll` in `parts`, up to the next mark. `million_instructions` is what all threads ran in it.
+
+## Headers and shaders
+
+`./b headers` writes the headers that C and Metal share with Blood, after a change to the types in `ui/host/abi.blood`, `ui/gpu/abi.blood` or `kit/pickers`. `packages/blood/ui/mac/build-metallib.sh` compiles the shaders, and `./b check` refuses ones that are out of date.

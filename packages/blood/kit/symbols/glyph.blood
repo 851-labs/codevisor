@@ -1,0 +1,20 @@
+/// A symbol at a point, for what has its own layout.
+namespace kit
+
+/// The margins of an image are this much wider than the place its symbol has, on each side.
+priv const SYMBOL_MARGIN: f32 = SPACE_XS
+
+/// A symbol for the eye only, in the middle of a square `side` wide. It always has its own size: one that shrinks
+/// to fit has its lines between the pixels, and looks soft.
+pub struct Glyph {
+    pub symbol: view kit.Symbol, pub side: f32 = 16.0, pub size: f32 = kit.BODY_FONT_SIZE, pub color: ui.Color
+}
+/// `x` and `y` are where the square starts, at least `SYMBOL_MARGIN` from the edges of what is open.
+pub fn Glyph.draw<Msg>(g: Glyph, mut v: ui.View<Msg>, key: str, x: f32, y: f32) {
+    let box = g.side + SYMBOL_MARGIN * 2.0
+    let at = kit.open_place_at(mut v, key, x - SYMBOL_MARGIN, y - SYMBOL_MARGIN)
+    let style = v.style(ui.Style { color: .Some(g.color) })
+    v.system_symbol_styled("image", g.symbol.name(), box, g.size, 0, .StyleInk, style)
+    v.decorative()
+    v.end(move at)
+}

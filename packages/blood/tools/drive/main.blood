@@ -1,0 +1,129 @@
+/// Runs the client without a window and drives it from the command line.
+///
+/// The client does the work, in packages/blood/dev_tools/drive.blood. This starts it, finds its socket and prints its
+/// answers.
+namespace tools.drive
+
+priv const HELP: str = """
+Runs the client without a window, a Dock icon or a permission, and drives it from separate commands.
+
+  ./b drive start [--name NAME] [flags of ./b client]
+  ./b drive tree [--json] [--full]      what is there, with a number for every control
+  ./b drive do 'press #12' 'type hello' 'key cmd+s'
+  ./b drive shot OUT.png                a picture of the window at rest
+  ./b drive film OUT.mp4 'press #12'    a film of what these do, and OUT.png with its frames side by side
+                                        --more 2 goes on for two more seconds
+  ./b drive wait | logs | list
+  ./b drive stop [NAME ... | --all]
+
+Every command but start and list takes --name NAME. Without it the only client of this checkout is meant.
+packages/blood/docs/TOOLS.md has the rest.
+"""
+
+/// Why a command can't be done. `status` is 2 for one that nobody could do.
+@derive(Eq, Show) struct DriveError { reason: str, status: u8 = 1 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let words = tools.common.args()
+        if words.is_empty() || words[0] is "help" | "--help" | "-h" {
+            print_line(HELP)
+            return 0
+        }
+        let place = DriveFolder.new()
+        try { place.run(words[0], words.slice(1, words.len()))? } catch {
+            DriveError { reason: why, status } => {
+                std.sys.Stdio.eprintln("drive: $why")
+                return status
+            }
+        }
+        0
+    }
+}
+
+/// Whoever reads this may be gone, as in `./b drive tree | head`. Then there is nobody to go on for.
+priv fn print_text(text: str) needs { std.sys.Stdio, std.sys.Process } {
+    if (try std.sys.Stdio.write_out(text)) is .Err(_) { std.sys.Process.exit(1) }
+}
+fn print_line(line: str) needs { std.sys.Stdio, std.sys.Process } { print_text("$line\n") }
+
+priv fn DriveFolder.run(p: DriveFolder, verb: str, words: Vec<str>) needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio
+    std.sys.Unix
+} fails { DriveError } {
+    match verb {
+        "start" => p.start(parse(words, [], .Kept)?)?
+        "tree" => {
+            let w = parse(words, ["--json", "--full"], .None)?
+            let (is_json, is_full) = (w.flags.contains("--json"), w.flags.contains("--full"))
+            let request = "tree"
+            if is_json { request.push(" json") }
+            if is_full { request.push(" full") }
+            let line = p.connect_to(w.name)?
+            defer Connection.close(move line)
+            let answer = line.send_request(request)?
+            if is_json {
+                let windows = answer.get_view("windows") ?? fail DriveError { reason: "the app gave no windows" }
+                print_line(std.json.encode_pretty_with(windows, std.json.PrettyOptions { indent: 1 }))
+            } else { print_line(without_end(text_of(answer))) }
+        }
+        "do" => {
+            let w = parse(words, [], .Some("what to do"))?
+            let line = p.connect_to(w.name)?
+            defer Connection.close(move line)
+            for one in w.rest {
+                let answer = line.send_request("do $one") catch {
+                    DriveError { reason: why, .. } => fail DriveError { reason: "$one: $why" }
+                }
+                let text = text_of(answer)
+                if !text.is_empty() { print_line("$one: $text") }
+            }
+        }
+        "shot" => {
+            let w = parse(words, [], .One("the file for the picture"))?
+            let file = if w.rest[0].ends_with(".png") { w.rest[0].clone() } else { "${w.rest[0]}.png" }
+            let out = whole_path(file)?
+            let line = p.connect_to(w.name)?
+            defer Connection.close(move line)
+            let text = text_of(line.send_request("shot $out")?)
+            print_line(if text.is_empty() { out } else { "$out ($text)" })
+        }
+        "film" => p.film(words)?
+        "wait" => {
+            let line = p.connect_to(parse(words, [], .None)?.name)?
+            defer Connection.close(move line)
+            let _ = line.send_request("wait")?
+        }
+        "logs" => {
+            let name = parse(words, [], .None)?.name ?? p.choose_app(.None)?
+            let log = std.sys.Fs.read(p.file(name, "log")) ?? fail DriveError { reason: "there are no logs of $name" }
+            print_text(std.text.from_utf8_lossy(log))
+        }
+        "list" => {
+            let _ = parse(words, [], .None)?
+            for a in p.running() {
+                let of = if a.notes.root == p.root { "" } else { "  of ${a.notes.root}" }
+                let pid = p.running_pid(a.name) ?? continue
+                print_line("${a.name}  pid $pid  ${std.text.join(a.notes.arguments, " ")}$of")
+            }
+        }
+        "stop" => {
+            let w = parse(words, ["--all"], .Some(""))?
+            let names = w.rest.clone()
+            if w.name is .Some(name) { names.push(name.clone()) }
+            p.stop(names, w.flags.contains("--all"))?
+        }
+        _ => fail DriveError { reason: "$verb is no command, see ./b drive help" }
+    }
+}
+/// The whole path of a file for the app, which doesn't know this folder.
+fn whole_path(file: str) -> str needs { std.sys.Fs } fails { DriveError } {
+    let here = std.sys.Fs.resolve(".") catch {
+        std.sys.IoError { kind, .. } => fail DriveError { reason: "this folder is gone: $kind" }
+    }
+    std.path.normalize(std.path.join(here, file))
+}
+/// The tree without the lines that are empty at its end.
+priv fn without_end(text: str) -> str {
+    text[..std.text.rskip_bytes(text, text.len(), { c => c == '\n' })].clone()
+}

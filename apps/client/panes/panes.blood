@@ -1,0 +1,160 @@
+/// Where the sidebar and the inspector are. With room they stand beside the page. In a narrower window the inspector
+/// becomes a drawer over the page, and in a still narrower one the sidebar too. Whether a person wants them beside the
+/// page is remembered apart from the drawers, and counts again as soon as there is room.
+namespace client.panes
+
+/// Below the first width a pane leaves its place beside the page, and it is back above the second. In between it stays
+/// as it was, so that nothing flickers while a person drags the edge of the window.
+priv const INSPECTOR_LIMITS: Limits = Limits { leaves_below: 960.0, returns_above: 1000.0 }
+priv const SIDEBAR_LIMITS: Limits = Limits { leaves_below: 720.0, returns_above: 760.0 }
+@derive(Copy) priv struct Limits { leaves_below: f32, returns_above: f32 }
+@budget(max_heap_allocs: 0)
+priv fn Limits.fits(l: Limits, w: f32, fitted: bool) -> bool {
+    if fitted { w >= l.leaves_below } else { w > l.returns_above }
+}
+
+/// How wide a pane is until a person chooses, and how far they can drag it.
+priv const USUAL_SIDEBAR_WIDTH: f32 = 270.0
+priv const USUAL_INSPECTOR_WIDTH: f32 = 300.0
+@derive(Copy) struct Widths { min: f32, max: f32 }
+const SIDEBAR_WIDTHS: Widths = Widths { min: 220.0, max: 360.0 }
+const INSPECTOR_WIDTHS: Widths = Widths { min: 260.0, max: 480.0 }
+/// The page keeps this much whatever is dragged.
+priv const MIN_PAGE_WIDTH: f32 = 380.0
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Pane { Sidebar, Inspector }
+
+/// Which panes have room beside the page. Those that don't can be open as a drawer, one at a time.
+@derive(Copy, Eq, Show) enum Room { ForBoth, ForSidebar { inspector: Drawer }, ForNone { drawer: Option<Pane> } }
+@derive(Copy, Eq, Show) enum Drawer { Closed, Open }
+
+/// What there is of a pane in the window now.
+@derive(Copy, Eq, Show) pub enum Placement { Hidden, Beside, Drawer }
+
+/// Independent: what the person wants of each pane, and whether the page has something to inspect at all. New Chat
+/// hasn't. What there is of a pane follows from them and from `room`, in `placement`.
+pub struct State {
+    /// What the person wants beside the page, as far as there is room.
+    priv wants_sidebar: bool = true
+    priv wants_inspector: bool = true
+    priv page_has_inspector: bool = true
+    priv room: Room = .ForBoth
+    priv sidebar_width: f32 = USUAL_SIDEBAR_WIDTH
+    priv inspector_width: f32 = USUAL_INSPECTOR_WIDTH
+    priv slide: kit.panes.WidthTransition
+    priv sidebar_divider: kit.panes.DividerDrag = kit.panes.DividerDrag.new()
+    priv inspector_divider: kit.panes.DividerDrag = kit.panes.DividerDrag.new()
+    priv window_width: f32
+}
+@derive(Copy, Eq) pub enum Msg {
+    Divider(Pane, kit.panes.DividerMsg)
+    /// A click beside the drawer, or Escape.
+    CloseDrawer
+}
+
+/// For a window `window_width` wide that shows for the first time.
+pub fn State.new(window_width: f32) -> State {
+    let s = State { window_width, slide: kit.panes.WidthTransition.new() }
+    s.resize(window_width)
+    s
+}
+
+/// The window is `w` wide now.
+pub fn State.resize(mut s: State, w: f32) {
+    let has_inspector = INSPECTOR_LIMITS.fits(w, s.room is .ForBoth)
+    let has_sidebar = SIDEBAR_LIMITS.fits(w, !(s.room is .ForNone { .. }))
+    let drawer = s.drawer()
+    s.window_width = w
+    s.room = if has_inspector { .ForBoth } else if has_sidebar {
+        .ForSidebar { inspector: if drawer == .Some(.Inspector) { .Open } else { .Closed } }
+    } else { .ForNone { drawer } }
+    s.slide.jump_to(s.widths_beside())
+}
+@budget(max_heap_allocs: 0)
+priv fn State.drawer(s: State) -> Option<Pane> {
+    match s.room {
+        .ForBoth => .None
+        .ForSidebar { inspector } => if inspector is .Open { .Some(.Inspector) } else { .None }
+        .ForNone { drawer } => drawer
+    }
+}
+@budget(max_heap_allocs: 0)
+pub fn State.placement(s: State, pane: Pane) -> Placement {
+    if pane is .Inspector && !s.page_has_inspector { return .Hidden }
+    let (has_room, wants) = match pane {
+        .Sidebar => (!(s.room is .ForNone { .. }), s.wants_sidebar)
+        .Inspector => (s.room is .ForBoth, s.wants_inspector)
+    }
+    if has_room { return if wants { .Beside } else { .Hidden } }
+    if s.drawer() == .Some(pane) { .Drawer } else { .Hidden }
+}
+/// Shows a pane, or hides it: beside the page where there is room, and else as a drawer. The other drawer closes then.
+pub fn State.toggle(mut s: State, pane: Pane, now: u64) {
+    if pane is .Inspector && !s.page_has_inspector { return }
+    let shows = !(s.placement(pane) is .Hidden)
+    match (s.room, pane) {
+        (.ForBoth, .Inspector) => s.wants_inspector = !shows
+        (.ForBoth | .ForSidebar { .. }, .Sidebar) => s.wants_sidebar = !shows
+        (.ForSidebar { .. }, .Inspector) => s.room = .ForSidebar { inspector: if shows { .Closed } else { .Open } }
+        (.ForNone { .. }, one) => s.room = .ForNone { drawer: if shows { .None } else { .Some(one) } }
+    }
+    s.slide.animate_to(s.widths_beside(), now)
+}
+/// The window shows another page. Its panes are there at once: only what a person moves slides.
+pub fn State.show_page(mut s: State, has_inspector: bool) {
+    if s.page_has_inspector == has_inspector { return }
+    s.page_has_inspector = has_inspector
+    if s.drawer() == .Some(.Inspector) { s.close_drawer() }
+    s.slide.jump_to(s.widths_beside())
+}
+pub fn State.close_drawer(mut s: State) {
+    s.room = match s.room {
+        .ForBoth => .ForBoth, .ForSidebar { .. } => .ForSidebar { inspector: .Closed }
+        .ForNone { .. } => .ForNone { drawer: .None }
+    }
+}
+
+/// How wide a pane may get, with the page and the other pane beside it.
+@budget(max_heap_allocs: 0)
+fn State.max_width(s: State, pane: Pane) -> f32 {
+    let now = s.widths_beside()
+    match pane {
+        .Sidebar => s.room_for(SIDEBAR_WIDTHS, now.right), .Inspector => s.room_for(INSPECTOR_WIDTHS, now.left)
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn State.room_for(s: State, k: Widths, other: f32) -> f32 {
+    std.num.clamp(s.window_width - other - MIN_PAGE_WIDTH, k.min, k.max)
+}
+/// The panes beside the page when nothing moves. One that isn't there has no width. When there isn't enough for both,
+/// the inspector gives way first.
+@budget(max_heap_allocs: 0)
+fn State.widths_beside(s: State) -> kit.panes.PaneWidths {
+    let wanted = if s.placement(.Sidebar) is .Beside { s.sidebar_width } else { 0.0 }
+    let right = if s.placement(.Inspector) is .Beside {
+        std.num.min(s.inspector_width, s.room_for(INSPECTOR_WIDTHS, wanted))
+    } else { 0.0 }
+    let left = if wanted > 0.0 { std.num.min(wanted, s.room_for(SIDEBAR_WIDTHS, right)) } else { 0.0 }
+    kit.panes.PaneWidths { left, right }
+}
+
+pub fn State.on(mut s: State, m: Msg, now: u64) {
+    match m {
+        .CloseDrawer => s.close_drawer()
+        .Divider(pane, m) => {
+            let change = match pane { .Sidebar => s.sidebar_divider.on(m), .Inspector => s.inspector_divider.on(m) }
+            let (w, slides) = match change {
+                .None => return
+                .Some(.To(w)) => (w, false)
+                .Some(.Reset) => {
+                    let usual = match pane { .Sidebar => USUAL_SIDEBAR_WIDTH, .Inspector => USUAL_INSPECTOR_WIDTH }
+                    (usual, true)
+                }
+            }
+            match pane { .Sidebar => s.sidebar_width = w, .Inspector => s.inspector_width = w }
+            let to = s.widths_beside()
+            // Under the pointer it follows at once.
+            if slides { s.slide.animate_to(to, now) } else { s.slide.jump_to(to) }
+        }
+    }
+}

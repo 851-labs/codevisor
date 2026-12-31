@@ -1,0 +1,15 @@
+namespace kit.testing
+
+/// How many times as long something takes with `8 * n` of what it goes through as with `n`: about 8 if it looks at
+/// each of them once, and 64 if it looks at all of them for each. `time` does it with so many and says how many
+/// nanoseconds it took. The best of some runs counts, as other programs are busy too.
+pub fn growth_factor(n: u64, time: u64 -> u64) -> u64 {
+    let (few, many) = (std.u64.MAX, std.u64.MAX)
+    for _ in 0..5 {
+        few = std.num.min(few, time(n))
+        many = std.num.min(many, time(8 * n))
+    }
+    many / std.num.max(few, 1)
+}
+/// More than this is no longer in proportion.
+pub const MAX_LINEAR_GROWTH: u64 = 24

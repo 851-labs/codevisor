@@ -1,0 +1,70 @@
+/// Areas that scroll sideways on a page that something else scrolls.
+namespace kit.scroll
+
+priv const CODE: HorizontalArea = HorizontalArea { key: 7, viewport_len: 500.0, max_offset: 300.0 }
+
+priv fn event(dx: f32, dy: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64) -> AreaWheel {
+    AreaWheel { dx, dy, precise: true, phase, momentum, at_ns, under: .Some(CODE), moving: .Some(CODE) }
+}
+/// Hands an event to the areas if they take it, and says whether they did.
+priv fn give(mut s: HorizontalAreas, e: AreaWheel) -> bool {
+    if !s.takes(e) { return false }
+    s.on_wheel_of_area(e, e.at_ns)
+    true
+}
+
+test "an area takes a sideways gesture to its end, and the page every other" {
+    let s = HorizontalAreas.new()
+    let t = 1000 * MS
+    assert !give(mut s, event(0.0, 0.0, .Began, .None, t))
+    assert give(mut s, event(10.0, 1.0, .Changed, .None, t + 8 * MS))
+    assert give(mut s, event(1.0, 0.0, .Changed, .None, t + 16 * MS))
+    assert give(mut s, event(1.0, 9.0, .Changed, .None, t + 24 * MS))
+    assert give(mut s, event(0.0, 0.0, .Ended, .None, t + 32 * MS))
+    assert give(mut s, event(4.0, 0.0, .None, .Changed, t + 40 * MS))
+    assert s.offset(CODE.key, CODE.max_offset, t + 40 * MS) == 16.0
+    // The momentum got no end. A gesture down the page is the page's all the same, with its own momentum.
+    t += 400 * MS
+    assert !give(mut s, event(0.0, 0.0, .Began, .None, t))
+    for i in 1..5u64 { assert !give(mut s, event(1.0, 9.0, .Changed, .None, t + i * 8 * MS)) }
+    assert !give(mut s, event(0.0, 0.0, .Ended, .None, t + 40 * MS))
+    assert !give(mut s, event(0.0, 9.0, .None, .Changed, t + 48 * MS))
+    assert s.offset(CODE.key, CODE.max_offset, t + 48 * MS) == 16.0
+}
+
+test "an area that turned down the page lets go, and the page gets the rest" {
+    let s = HorizontalAreas.new()
+    let t = 1000 * MS
+    assert give(mut s, event(-6.0, 0.0, .Began, .None, t))
+    assert s.offset(CODE.key, CODE.max_offset, t) < 0.0
+    assert give(mut s, event(0.0, 9.0, .Changed, .None, t + 8 * MS))
+    assert !give(mut s, event(0.0, 9.0, .Changed, .None, t + 16 * MS))
+    assert s.offset(CODE.key, CODE.max_offset, t + 900 * MS) == 0.0 && !s.is_animating(CODE.key, t + 3000 * MS)
+}
+
+test "fingers catch an area in the middle of its bounce" {
+    let s = HorizontalAreas.new()
+    let t = 1000 * MS
+    assert give(mut s, event(-600.0, 0.0, .Began, .None, t))
+    assert give(mut s, event(0.0, 0.0, .Ended, .None, t + 300 * MS))
+    let now = t + 340 * MS
+    let at = s.offset(CODE.key, CODE.max_offset, now)
+    assert at < -10.0 && give(mut s, event(0.0, 0.0, .MayBegin, .None, now))
+    assert s.offset(CODE.key, CODE.max_offset, now + 900 * MS) == at
+}
+
+test "a stretch stays as it is while the content or the view gets another size" {
+    let h = ScrollState.new()
+    h.on(.Sized { viewport_len: 500.0, content_len: 800.0 }, 0)
+    h.on(.Wheel { by: 700.0, precise: true, phase: .Began, momentum: .None, at_ns: 1 }, 1)
+    let out = h.offset(1) - 300.0
+    assert out > 20.0
+    h.on(.Sized { viewport_len: 600.0, content_len: 800.0 }, 1)
+    assert (h.offset(1) - 200.0 - out).abs() < 0.01
+    // More to see is no more a stretch.
+    h.on(.Sized { viewport_len: 600.0, content_len: 2000.0 }, 1)
+    let at = h.offset(1)
+    assert (at - 200.0 - out).abs() < 0.01
+    h.on(.Wheel { by: 5.0, precise: true, phase: .Changed, momentum: .None, at_ns: 2 }, 2)
+    assert (h.offset(2) - at - 5.0).abs() < 0.01
+}

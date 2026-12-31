@@ -1,0 +1,46 @@
+/// What the tools share. A tool is a package in packages/blood/tools/ with a `main`, and
+/// `sh packages/blood/scripts/tool.sh NAME` builds it when its code is newer than its program, and runs it.
+namespace tools.common
+
+/// The folder with workspace.blood. `tool.sh` says where it is.
+pub fn root() -> str needs { std.sys.Env } { std.sys.Env.var("MISO_ROOT") ?? "." }
+/// What was given after the name of the tool.
+pub fn args() -> Vec<str> needs { std.sys.Env } { std.os.args() }
+/// Says why the tool can't go on, and gives the status to end with.
+pub fn print_error(reason: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(reason)
+    1
+}
+/// The text of a file, or nothing when it can't be read.
+pub fn read_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text
+}
+/// Every file in a folder and the folders in it that ends so, sorted.
+pub fn files(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = std.fs_ops.walk_dir(folder) ?? []
+    let out = [e.path.clone() for e in all if !e.is_dir && e.path.ends_with(ending)]
+    out.sort()
+    out
+}
+/// How a program ended, and what it wrote.
+pub struct ProcessResult { pub is_success: bool, pub stdout: str, pub stderr: str }
+/// Runs a program to its end.
+pub fn run(program: str, args: [str], folder: str = "") -> ProcessResult needs { std.sys.Process } {
+    let c = std.sys.command(program)
+    for a in args { c.args.push(a.clone()) }
+    if !folder.is_empty() { c.cwd = folder.clone() }
+    match try std.sys.Process.run_status(c) {
+        .Ok(o) => ProcessResult { is_success: o.status is .Code(0), stdout: o.stdout, stderr: o.stderr }
+        .Err(e) => ProcessResult { is_success: false, stdout: "", stderr: "$program can't run: ${e.kind}" }
+    }
+}
+/// Something that breaks a rule of ./b style: the package or folder that it counts for, and the line that says it.
+@derive(Eq, Show) pub struct Violation { pub package: str, pub message: str }
+pub fn violation(home: str, move says: str) -> Violation { Violation { package: home.clone(), message: says } }
+/// Writes a file without waiting until the disk has it, as `Fs.write` does: for thousands of them that takes minutes.
+pub fn write_without_sync(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, bytes)?
+}

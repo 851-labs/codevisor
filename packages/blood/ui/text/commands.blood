@@ -1,0 +1,53 @@
+/// What macOS's text commands without a key of their own do. A person can put them on a key in
+/// `~/Library/KeyBindings/DefaultKeyBinding.dict`. NSTextView is the measure for each.
+namespace ui
+
+/// The order is that of `UI_KEY_COMMAND` in `ui_host_abi.h`.
+@derive(Eq, Show, Hash, Copy)
+pub enum TextCommand { SelectWord, SelectLine, SelectParagraph, DeleteToParagraphStart, Uppercase, Lowercase, Capitalize }
+
+/// The command that the host sends as `UI_KEY_COMMAND + n`.
+@budget(max_heap_allocs: 0)
+fn TextCommand.from_raw(n: i32) -> Option<TextCommand> {
+    match n {
+        0 => .Some(.SelectWord)
+        1 => .Some(.SelectLine)
+        2 => .Some(.SelectParagraph)
+        3 => .Some(.DeleteToParagraphStart)
+        4 => .Some(.Uppercase)
+        5 => .Some(.Lowercase)
+        6 => .Some(.Capitalize)
+        _ => .None
+    }
+}
+
+/// The words that `lo..hi` touches. A caret takes the word before it, or the one after it at the start.
+@budget(max_heap_allocs: 0)
+fn edit_words(bytes: [u8], base: u64, len: u64, lo: u64, hi: u64) -> (u64, u64) {
+    let end = edit_len(bytes, base, len)
+    let last = if hi > 0 { ui.prev_utf8_cluster(bytes, base, base + std.num.min<u64>(hi, end)) - base } else { 0 }
+    let first = if lo == hi { last } else { lo }
+    (ui.edit_run(bytes, base, len, first).0, ui.edit_run(bytes, base, len, last).1)
+}
+
+/// `text` as a case command leaves it, or as it is for any other command.
+fn edit_cased(text: str, command: TextCommand) -> str {
+    match command {
+        .Uppercase => std.text.upper(text)
+        .Lowercase => std.text.lower(text)
+        .Capitalize => {
+            let b: [u8] = text
+            let out = ""
+            let at: u64 = 0
+            while at < b.len {
+                let first = ui.next_utf8_cluster(b, at, b.len)
+                let end = ui.edit_run(b, 0, b.len, at).1
+                out.push(std.text.upper(text[at..first]))
+                out.push(std.text.lower(text[first..end]))
+                at = end
+            }
+            out
+        }
+        _ => text.clone()
+    }
+}

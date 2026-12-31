@@ -1,0 +1,6 @@
+/// Part: the sidebar and the inspector beside the page: how wide each is, and how it shows in a narrow window.
+Package {
+    name: "client.panes"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }]
+}

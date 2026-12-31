@@ -1,0 +1,110 @@
+/// How the parts of a split share its room.
+namespace kit.dock
+
+/// How much of its split a part takes. Parts in points are for side panels: they keep their size when the window
+/// grows, and the others share what is left.
+@derive(Copy, Eq, Show) pub enum Size {
+    /// A part of what the parts in points leave. The shares of a split add up to 1.
+    Share(f32)
+    /// `default` is what a double-click on its divider brings back.
+    Points { now: f32, default: f32 }
+}
+/// A side panel, `w` points wide or high.
+@budget(max_heap_allocs: 0)
+fn Size.points(w: f32) -> Size { .Points { now: w, default: w } }
+
+/// A share never gets to 0, or its part couldn't come back when the others close.
+const MIN_SHARE: f32 = 0.0001
+
+@budget(max_heap_allocs: 0)
+fn Size.share(s: Size) -> f32 { if s is .Share(n) { std.num.max(n, MIN_SHARE) } else { 0.0 } }
+fn Size.is_share(s: Size) -> bool { s is .Share(_) }
+/// This much of it, in the same unit.
+@budget(max_heap_allocs: 0)
+fn Size.scaled(s: Size, by: f32) -> Size {
+    match s {
+        .Share(n) => .Share(n * by)
+        .Points { now, default: usual } => .Points { now: now * by, default: usual * by }
+    }
+}
+
+/// What a part asks for: its size, and the smallest one it can have.
+@derive(Copy) struct SizeRequest { size: Size, min: f32 }
+
+/// The length of every part of a split that is `whole` long with its gaps. The parts and gaps always fill it. No part
+/// gets less than its smallest length, unless all of them together ask for more than there is. Then each gives up the
+/// same portion.
+fn solve_lengths(requests: [SizeRequest], whole: f32, gap: f32) -> Vec<f32> {
+    let available = std.num.max(whole - gap * (requests.len() - 1).to_f32(), 0.0)
+    let min_total = sum_of(requests) { a => a.min }
+    if min_total >= available {
+        if min_total <= 0.0 { return [available / requests.len().to_f32() for _ in requests] }
+        return [available * a.min / min_total for a in requests]
+    }
+    // Every part counts the gap after it. So when one is split or closed, the ones beside it stay where they are.
+    let wide = [SizeRequest { size: a.size.longer(gap), min: a.min + gap } for a in requests]
+    [std.num.max(w - gap, 0.0) for w in share_lengths(wide, available + gap * requests.len().to_f32())]
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Size.longer(s: Size, by: f32) -> Size {
+    if s is .Points { now, default: usual } { .Points { now: now + by, default: usual } } else { s }
+}
+
+/// `solve_lengths` without gaps, for parts whose leasts fit.
+priv fn share_lengths(requests: [SizeRequest], available: f32) -> Vec<f32> {
+    let min_total = sum_of(requests) { a => a.min }
+    if !requests.any({ a => a.size.is_share() }) {
+        // Only parts in points. They fill the split in proportion.
+        return distribute([a.min for a in requests], [points_of(a) for a in requests], available)
+    }
+    let shares_least = sum_of(requests) { a => if a.size.is_share() { a.min } else { 0.0 } }
+    let fixed = sum_of(requests) { a => if a.size.is_share() { 0.0 } else { points_of(a) } }
+    let fixed_least = min_total - shares_least
+    // Side panels give way before the rest gets less than it needs.
+    let give = if fixed > fixed_least {
+        ui.clamp01((available - shares_least - fixed_least) / (fixed - fixed_least))
+    } else { 1.0 }
+    let out: Vec<f32> = [if a.size.is_share() { 0.0 } else { a.min + (points_of(a) - a.min) * give } for a in requests]
+    let left = available
+    for w in out { left -= w }
+    let rest = distribute(
+        [if a.size.is_share() { a.min } else { 0.0 } for a in requests], [a.size.share() for a in requests], left
+    )
+    for i in 0..out.len() { if requests[i].size.is_share() { out[i] = rest[i] } }
+    move out
+}
+
+@budget(max_heap_allocs: 0)
+priv fn points_of(a: SizeRequest) -> f32 { if a.size is .Points { now, .. } { std.num.max(now, a.min) } else { 0.0 } }
+
+@inline
+priv fn sum_of(requests: [SizeRequest], of: SizeRequest -> f32) -> f32 {
+    let all: f32 = 0.0
+    for a in requests { all += of(a) }
+    all
+}
+
+/// `room` in proportion to the weights. A part that would get less than its smallest length gets that, and the others
+/// share what is left. Parts without a weight get nothing.
+priv fn distribute(mins: [f32], weights: [f32], available: f32) -> Vec<f32> {
+    let n = weights.len()
+    let pinned: Vec<bool> = [w <= 0.0 for w in weights]
+    let out: Vec<f32> = [mins[i] for i in 0..n]
+    // Every round pins one part or more, or is the last.
+    for _ in 0..n + 1 {
+        let (left, all): (f32, f32) = (available, 0.0)
+        for i in 0..n { if pinned[i] { left -= out[i] } else { all += weights[i] } }
+        if all <= 0.0 { break }
+        let more = false
+        for i in 0..n {
+            if pinned[i] || left * weights[i] / all >= mins[i] { continue }
+            pinned[i] = true
+            more = true
+        }
+        if more { continue }
+        for i in 0..n { if !pinned[i] { out[i] = left * weights[i] / all } }
+        break
+    }
+    move out
+}

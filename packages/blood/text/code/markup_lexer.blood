@@ -1,0 +1,179 @@
+/// HTML and XML, with the scripts, styles and PHP inside them.
+namespace text
+
+@derive(Copy, Eq) struct MarkupState {
+    place: MarkupPlace = .Text
+    /// Where PHP goes back to at `?>`.
+    around: MarkupPlace = .Text
+    /// What starts after the tag we are in.
+    opens: EmbeddedCode = .None
+}
+@derive(Copy, Eq) enum MarkupPlace {
+    /// The first line of PHP says whether it starts with HTML.
+    Unknown
+    Text
+    Comment
+    /// After the name of a tag, where its attributes are.
+    Tag
+    /// In the quotes of an attribute.
+    Value(u8)
+    /// In code, up to the tag that closes it.
+    Embedded(EmbeddedCode)
+}
+@derive(Copy, Eq) enum EmbeddedCode { None, Script, Style, Php }
+
+fn lex_markup(mut state: MarkupState, language: Language, mut inner: Lexer, text: str, mut out: Vec<LineSpan>) {
+    let s: [u8] = text
+    let at: u64 = 0
+    if state.place == .Unknown {
+        let first = skip_blank(s, 0)
+        if first == s.len() { return }
+        state.place = if s[first] == '<' { .Text } else { .Embedded(.Php) }
+    }
+    while at < s.len() {
+        let start = at
+        if state.place is .Embedded(embedded) {
+            let end = end_of_embedded(embedded, s, at)
+            lex_part(mut inner, text, at, end, mut out)
+            at = end
+            if end >= s.len() { return }
+            inner = .Nothing
+            if embedded == .Php {
+                paint(mut out, end, end + 2, .Keyword)
+                at = end + 2
+                state.place = state.around
+            } else {
+                state.place = .Text
+            }
+            continue
+        }
+        // PHP can stand anywhere, also inside a tag.
+        if language == .Php && std.bytes.starts_with(s[at..], b"<?") {
+            let tag = if std.bytes.starts_with(s[at..], b"<?php") { 5 } else { count_of(s, at + 2, '=', 1) + 2 }
+            at += tag
+            paint(mut out, start, at, .Keyword)
+            state.around = state.place
+            state.place = .Embedded(.Php)
+            inner = lexer_of(.Php)
+            continue
+        }
+        let (end, role): (u64, HighlightRole) = match state.place {
+            .Text => text_token(mut state, language, mut inner, s, at)
+            .Comment => {
+                let end = std.bytes.find(s, at, s.len(), b"-->")
+                if end < s.len() { state.place = .Text }
+                (end + 3, HighlightRole.Comment)
+            }
+            .Tag => tag_token(mut state, mut inner, s, at)
+            .Value(mark) => {
+                let end = value_end(language, s, at, mark)
+                if byte_at(s, end) == mark { state.place = .Tag }
+                (if byte_at(s, end) == mark { end + 1 } else { end }, HighlightRole.String)
+            }
+            .Unknown | .Embedded(_) => (at + 1, HighlightRole.Plain)
+        }
+        at = std.num.clamp(end, at + 1, s.len())
+        paint(mut out, start, at, role)
+    }
+}
+/// The end of an attribute's value: its closing mark, or PHP inside it.
+priv fn value_end(language: Language, s: [u8], from: u64, mark: u8) -> u64 {
+    let at = from
+    while at < s.len() && s[at] != mark && !(language == .Php && s[at] == '<' && byte_at(s, at + 1) == '?') { at += 1 }
+    at
+}
+priv fn end_of_embedded(embedded: EmbeddedCode, s: [u8], from: u64) -> u64 {
+    let closing = match embedded {
+        .Script => "</script"
+        .Style => "</style"
+        .Php | .None => "?>"
+    }
+    let at = from
+    while at + closing.len() <= s.len() {
+        if s[at] == closing.byte(0) && is_same_word(s[at..at + closing.len()], closing) { return at }
+        at += 1
+    }
+    s.len()
+}
+/// Whether `word` is `small`, in any case.
+fn is_same_word(word: [u8], small: str) -> bool { std.bytes.eq_ignore_ascii_case(word, 0, word.len(), small) }
+
+priv fn text_token(
+    mut state: MarkupState, language: Language, mut inner: Lexer, s: [u8], at: u64,
+) -> (u64, HighlightRole) {
+    if s[at] == '&' {
+        // `&amp;` and `&#x20;`
+        let end = skip_name(s, at + 1 + count_of(s, at + 1, '#', 1))
+        return if end > at + 1 && byte_at(s, end) == ';' { (end + 1, .Escape) } else { (at + 1, .Plain) }
+    }
+    if s[at] != '<' {
+        return (std.bytes.find_byte2(s, at + 1, s.len(), '<', '&'), .Plain)
+    }
+    if std.bytes.starts_with(s[at..], b"<!--") {
+        state.place = .Comment
+        return (at + 4, .Comment)
+    }
+    let name = at + 1 + if byte_at(s, at + 1) is '/' | '!' | '?' { 1 } else { 0 }
+    if name >= s.len() || !is_name(s[name]) || std.text.is_ascii_digit(s[name]) {
+        // Fragments: `<>` and `</>`.
+        return if byte_at(s, name) == '>' { (name + 1, .Punctuation) } else { (at + 1, .Plain) }
+    }
+    state.place = .Tag
+    let word = s[name..skip_word(s, name)]
+    let opens = name == at + 1 && language != .Xml
+    state.opens = if opens && is_same_word(word, "script") {
+        .Script
+    } else if opens && is_same_word(word, "style") {
+        .Style
+    } else {
+        .None
+    }
+    inner = .Nothing
+    (name, .Punctuation)
+}
+priv fn tag_token(mut state: MarkupState, mut inner: Lexer, s: [u8], at: u64) -> (u64, HighlightRole) {
+    let b = s[at]
+    let before = if at > 0 { s[at - 1] } else { ' ' }
+    if before == '=' && !is_blank(b) && !(b is '"' | '\'' | '>') {
+        // A value without quotes.
+        let end = at
+        while end < s.len() && !is_blank(s[end]) && s[end] != '>' { end += 1 }
+        return (end, .String)
+    }
+    match b {
+        '>' => {
+            state.place = match state.opens { .None => .Text, _ => .Embedded(state.opens) }
+            inner = match state.opens {
+                .Script => lexer_of(.JavaScript)
+                .Style => lexer_of(.Css)
+                .Php | .None => .Nothing
+            }
+            state.opens = .None
+            return (at + 1, .Punctuation)
+        }
+        '/' | '?' => {
+            // A tag that closes itself holds nothing.
+            if byte_at(s, at + 1) == '>' { state.opens = .None }
+            return (at + 1, .Punctuation)
+        }
+        '"' | '\'' => {
+            state.place = .Value(b)
+            return (at + 1, .String)
+        }
+        '=' => return (at + 1, .Operator)
+        // An unfinished tag ends where the next one starts.
+        '<' => {
+            state.place = .Text
+            state.opens = .None
+            return (at, .Plain)
+        }
+        _ => {}
+    }
+    if is_blank(b) { return (skip_blank(s, at), .Plain) }
+    let end = at
+    while end < s.len() && !is_blank(s[end]) && !is_tag_mark(s[end]) { end += 1 }
+    (end, if before is '<' | '/' | '!' | '?' { .Tag } else { .Attribute })
+}
+priv fn is_tag_mark(b: u8) -> bool {
+    match b { '>' | '<' | '=' | '"' | '\'' | '/' | '?' => true, _ => false }
+}

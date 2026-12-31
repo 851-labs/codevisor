@@ -1,0 +1,219 @@
+/// How tabs come, go and make room for each other. A tab has springs for where it starts and for how long it is with
+/// the gap after it. All of them are alike and set out together, so in every frame one tab begins where the one before
+/// it ends, whatever comes, goes or turns back on the way.
+namespace kit.tab_bar
+
+/// A tab as it was last drawn. One that the app closed stays until nothing of it is left.
+@derive(Eq) struct ShownTab {
+    tab: Tab
+    is_closing: bool = false
+    /// It was dragged out of the tab bar.
+    is_hidden: bool = false
+    /// The tab only looked at whose place it took.
+    replaced_id: str = ""
+}
+
+/// A tab in the row: one of the app, at `index`, or one that is closing.
+struct RowTab {
+    tab: Tab
+    index: Option<u64>
+    /// Of a tab that is closing.
+    is_hidden: bool = false
+    /// The tab only looked at that it takes the place of.
+    replaced_id: str = ""
+}
+
+/// The tabs of the app and between them those of `shown` that are closing, each after the tab that it was after.
+fn merge_tabs(shown: [ShownTab], tabs: [Tab]) -> Vec<RowTab> {
+    let out: Vec<RowTab> = []
+    for i in 0..tabs.len() {
+        let id = tabs[i].id
+        let replaced_id = match shown.find_index({ s => s.tab.id == id }) {
+            .Some(at) => shown[at].replaced_id.clone(), .None => ""
+        }
+        out.push(RowTab { tab: tabs[i].clone(), index: .Some(i), replaced_id })
+    }
+    for i in 0..shown.len() {
+        let old: view Tab = shown[i].tab
+        if out.any({ r => r.tab.id == old.id }) { continue }
+        let at = if i == 0 { 0 } else {
+            let before = shown[i - 1].tab.id
+            let found = out.find_index({ r => r.tab.id == before || r.replaced_id == before })
+            match found { .Some(b) => b + 1, .None => 0 }
+        }
+        let can_replace = at < out.len() && out[at].replaced_id.is_empty() && out[at].index is .Some(_)
+        if old.is_preview && !shown[i].is_closing && can_replace {
+            let id = out[at].tab.id
+            if !shown.any({ s => s.tab.id == id }) {
+                out[at].replaced_id = old.id.clone()
+                continue
+            }
+        }
+        let closing = RowTab { tab: old.to_owned(), index: .None, is_hidden: shown[i].is_hidden }
+        kit.reorder.insert_item(mut out, at, move closing)
+    }
+    out
+}
+
+/// Where a tab is in this frame. Its content is laid out `content_width` wide, and as much of it shows as fits in `w`.
+@derive(Copy) struct TabPlace {
+    x: f32, w: f32, content_width: f32, is_leaving: bool = false
+    /// The width is what it will stay.
+    has_settled: bool = true
+    /// With the gap after it, also while that is all that is left of a tab that closes.
+    length: f32 = 0.0
+}
+fn TabPlace.at_rest(w: f32) -> TabPlace { TabPlace { x: 0.0, w, content_width: w, length: w + TAB_GAP } }
+@budget(max_heap_allocs: 0)
+fn TabPlace.end(t: TabPlace) -> f32 { t.x + t.w }
+/// How much of the tab is there: 0 as it comes in, and 1 once it has its room.
+@budget(max_heap_allocs: 0)
+fn TabPlace.share(t: TabPlace) -> f32 {
+    if t.is_clipped() { ui.clamp01(t.w / std.num.max(t.content_width, 1.0)) } else { 1.0 }
+}
+@budget(max_heap_allocs: 0)
+fn TabPlace.is_clipped(t: TabPlace) -> bool { t.is_leaving || t.w < t.content_width - CLIP_TOLERANCE }
+/// By so much a spring for the width and one for the content can differ through rounding.
+priv const CLIP_TOLERANCE: f32 = 0.25
+
+/// What moves the tabs of one row. A row that shows for the first time begins at rest.
+@derive(Copy) struct RowMotion { token: motion.Token, room: f32, starts_at_rest: bool }
+/// Where the tabs so far end: now, and before this draw gave them another room.
+@derive(Copy) struct RowEnd { now: motion.Pose, was: motion.Pose }
+
+/// Moves the tab on, to `target` from the left and `length` long with its gap. A new one comes in at `end`.
+fn RowMotion.advance<Msg>(
+    m: RowMotion, mut v: ui.View<Msg>, t: RowTab, target: f32, length: f32, held: Option<f32>, mut end: RowEnd
+) -> TabPlace {
+    let (x_name, length_name, content_name) = ("x-${t.tab.id}", "length-${t.tab.id}", "content-${t.tab.id}")
+    let content = v.spring_state(content_name)
+    let (x_was, length_was) = (v.spring_state(x_name), v.spring_state(length_name))
+    let final_width = if t.index is .None && content is .Some(c) { c.target } else { length }
+    let x_from: Option<motion.Pose> = .Some(end.now)
+    let length_from: Option<motion.Pose> = .Some(motion.Pose { x: 0.0, v: 0.0 })
+    let content_from: Option<motion.Pose> = .None
+    let was_end = end.was
+    if x_was is .Some(x) && length_was is .Some(l) {
+        was_end = sum(x.pose, l.pose, 1.0)
+        // In another room it keeps the part of its length that it has, and its place among the others.
+        let by = if x.room > 0.0 && m.room > 0.0 { m.room / x.room } else { 1.0 }
+        x_from = .Some(sum(end.now, sum(x.pose, end.was, -1.0), by))
+        length_from = .Some(scale_to(l, length))
+        if content is .Some(c) { content_from = .Some(scale_to(c, final_width)) }
+    } else if m.starts_at_rest {
+        x_from = .None
+        length_from = .None
+    } else if v.spring_state("x-${t.replaced_id}") is .Some(x) && !t.replaced_id.is_empty() {
+        x_from = .Some(x.pose)
+        if v.spring_state("length-${t.replaced_id}") is .Some(l) {
+            length_from = .Some(l.pose)
+            content_from = .Some(l.pose)
+        }
+    }
+    let x = v.spring_held(x_name, target, held, m.token, m.room, x_from)
+    let l = v.spring_held(length_name, length, .None, m.token, m.room, length_from)
+    let wide = v.spring_held(content_name, final_width, .None, m.token, m.room, content_from)
+    end = RowEnd {
+        now: motion.Pose { x: x + l, v: v.spring_speed(x_name) + v.spring_speed(length_name) }, was: was_end
+    }
+    TabPlace {
+        x, w: std.num.max(l - TAB_GAP, 0.0), content_width: std.num.max(wide - TAB_GAP, 0.0)
+        is_leaving: t.index is .None, has_settled: l == length, length: l
+    }
+}
+/// `a` and `by` times `b`.
+@budget(max_heap_allocs: 0)
+priv fn sum(a: motion.Pose, b: motion.Pose, by: f32) -> motion.Pose {
+    motion.Pose { x: a.x + b.x * by, v: a.v + b.v * by }
+}
+/// The same part of the way to another length.
+@budget(max_heap_allocs: 0)
+priv fn scale_to(s: ui.SpringState, length: f32) -> motion.Pose {
+    let by = if s.target > 0.0 && length > 0.0 { length / s.target } else { 1.0 }
+    motion.Pose { x: s.pose.x * by, v: s.pose.v * by }
+}
+
+/// Keeps the springs of a tab from elsewhere under the pointer at `x`, so that it goes on from there once it is
+/// dropped.
+fn RowMotion.hold<Msg>(m: RowMotion, mut v: ui.View<Msg>, id: str, x: f32, length: f32) {
+    let _ = v.spring_held("x-$id", x, .Some(x), m.token, m.room)
+    let _ = v.spring("length-$id", length, m.token, m.room)
+    let _ = v.spring("content-$id", length, m.token, m.room)
+}
+/// Moves each tab on to where it goes, also those that are closing, and gives where all of them are now.
+fn place_tabs<Msg>(
+    mut v: ui.View<Msg>, m: RowMotion, s: TabBarState, b: TabBar, slots: [kit.reorder.ItemSpan], lead: f32
+    held: Option<u64>, drop: Option<DropPreview>
+) -> (Vec<RowTab>, Vec<TabPlace>) {
+    let tabs = b.tabs.view_of()
+    let entries = if m.starts_at_rest { merge_tabs([], tabs) } else { merge_tabs(s.shown_tabs, tabs) }
+    let targets = [slots[i].start + drag_offset(i, slots, held, drop) for i in 0..slots.len()]
+    let end = if slots.is_empty() { lead } else { slots[slots.len() - 1].end() + TAB_GAP }
+    let kept: Vec<RowTab> = []
+    let places: Vec<TabPlace> = []
+    let start = motion.Pose { x: lead, v: 0.0 }
+    let row_end = RowEnd { now: start, was: start }
+    for k in 0..entries.len() {
+        let e: view RowTab = entries[k]
+        let (target, length, under): (f32, f32, Option<f32>) = match e.index {
+            .Some(i) => {
+                let hand: Option<f32> = .None
+                if drop is .Some(d) && held == .Some(i) {
+                    // One that is still wider than it will be stays in the row too.
+                    let long = match v.spring_state("length-${e.tab.id}") { .Some(l) => l.pose.x, .None => slots[i].len }
+                    // Where the tabs end, in a tab bar that takes only what they need.
+                    let room = if b.glass_limit(s.style) is .Some(_) { end } else { b.w - lead + TAB_GAP }
+                    let last = std.num.max(end, room) - long
+                    hand = .Some(std.num.max(lead, std.num.min(d.x, last)))
+                }
+                (targets[i], slots[i].len + TAB_GAP, hand)
+            }
+            .None => {
+                // It closes where the next one will begin.
+                let next = end
+                for j in k + 1..entries.len() { if entries[j].index is .Some(i) { next = targets[i]; break } }
+                (next, 0.0, .None)
+            }
+        }
+        let place = m.advance(mut v, e, target, length, under, mut row_end)
+        if place.is_leaving && place.w <= 0.0 && place.has_settled { continue }
+        kept.push(e.to_owned())
+        places.push(place)
+    }
+    (move kept, move places)
+}
+/// How far tab `i` makes room for what is dragged.
+priv fn drag_offset(i: u64, slots: [kit.reorder.ItemSpan], held: Option<u64>, drop: Option<DropPreview>) -> f32 {
+    if held == .Some(i) { return 0.0 }
+    match (drop, held) {
+        (.Some(d), _) => kit.reorder.displacement(i, held, d.to, d.w + TAB_GAP)
+        // Dragged away, it leaves no gap.
+        (.None, .Some(h)) => kit.reorder.displacement(i, held, slots.len() - 1, slots[h].len + TAB_GAP)
+        (.None, .None) => 0.0
+    }
+}
+/// Where the tabs end in this frame, for a tab bar that takes only the room they need. The tab `away` was dragged out,
+/// and gives its room back as the others close up behind it.
+priv fn row_reach<Msg>(
+    mut v: ui.View<Msg>, m: RowMotion, entries: [RowTab], places: [TabPlace], away: Option<u64>, lead: f32
+) -> f32 {
+    let out = lead
+    for i in 0..entries.len() {
+        let is_away = away is .Some(_) && entries[i].index == away
+        let share = ui.clamp01(v.spring("in row-${entries[i].tab.id}", if is_away { 0.0 } else { 1.0 }, m.token))
+        out = std.num.max(out, places[i].x + places[i].length * share - TAB_GAP)
+    }
+    out
+}
+/// Where the capsule of such a tab bar ends in this frame. Once the tabs need more room than there is, so that they
+/// scroll, it goes on to the end of the tab bar from wherever it is.
+fn capsule_edge<Msg>(
+    mut v: ui.View<Msg>, m: RowMotion, entries: [RowTab], places: [TabPlace], away: Option<u64>, lead: f32
+    scrolls: bool
+) -> f32 {
+    if entries.is_empty() { return 0.0 }
+    let edge = std.num.min(row_reach(mut v, m, entries, places, away, lead) + lead, m.room)
+    if !scrolls { return edge }
+    let from: Option<motion.Pose> = .Some(motion.Pose { x: edge, v: 0.0 })
+    std.num.max(edge, v.spring_held("capsule end", m.room, .None, m.token, m.room, from))
+}

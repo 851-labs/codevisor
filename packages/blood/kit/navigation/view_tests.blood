@@ -1,0 +1,575 @@
+/// The list driven the way a window drives it.
+namespace kit.navigation
+
+const W: f32 = 254.0
+const H: f32 = 330.0
+
+/// `renames`: a row that is selected is renamed at once.
+/// With `folder_animation` the icon of a group says its title and how open it is.
+struct Model {
+    list: State, events: Vec<Event> = [], folder: bool = true, folds: bool = false, renames: bool = false
+    turning: bool = false
+}
+
+impl ui.App<Msg> for Model {
+    fn draw(m: Model, mut v: ui.View<Msg>) {
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            m.list.draw(kit.standard_palette(true), mut v, W, H, if m.turning {
+                .Some({ name, open => .Custom { name: "$name $open", width: 16.0 } })
+            } else { .None })
+            m.list.draw_dragged(kit.standard_palette(true), mut v)
+        }
+    }
+    fn on(mut m: Model, msg: Msg, mut c: ui.Cmds<Msg>) {
+        if m.list.on(msg.clone(), mut c) is .Some(e) {
+            if m.folds && e is .Toggled(_) {
+                m.folder = !m.folder
+                m.list.apply(folders(m.folder), m.list.selection.clone(), .None, c.now())
+            }
+            if m.renames && e is .Selected { id, .. } { m.list.begin_rename(id, mut c) }
+            m.events.push(move e)
+        }
+    }
+}
+fn desk(move list: State) -> kit.testing.TestWindow<Model, Msg> {
+    kit.testing.TestWindow.open(W, H, Model { list: move list }, kit.testing.FRAME_120HZ_NS)
+}
+/// New rows, as a message of the app would bring them.
+fn give(mut d: kit.testing.TestWindow<Model, Msg>, move items: Vec<Item>, selected: str) {
+    d.page.list.apply(move items, chosen(selected), .None, d.scene.now_ns)
+    d.redraw()
+}
+fn show(mut d: kit.testing.TestWindow<Model, Msg>, id: str) {
+    d.page.list.reveal(id, d.scene.now_ns)
+    d.redraw()
+}
+fn rename(mut d: kit.testing.TestWindow<Model, Msg>, id: str, text: str) {
+    d.page.list.rename = .Some(Rename { id: id.clone(), text: text.clone() })
+    d.redraw()
+    d.draw_frames(1)
+    d.send_input(.Focus { id: kit.field_id(d.page.list.box.child("rename")) })
+    d.draw_frames(2)
+}
+fn top_of(d: kit.testing.TestWindow<Model, Msg>, id: str) -> f32 {
+    match d.page.list.rect(id, d.scene.now_ns) { .Some(r) => r.y, .None => -1000.0 }
+}
+fn list_id(d: kit.testing.TestWindow<Model, Msg>) -> ui.Id { d.page.list.focus_id() }
+fn row_id(d: kit.testing.TestWindow<Model, Msg>, id: str) -> ui.Id {
+    list_id(d).child("row${d.page.list.layout.slots[d.page.list.layout.index.get_cloned(id) ?? 0].key}")
+}
+/// How many rows the last frame drew, and how many of them were cut off.
+fn drawn(d: kit.testing.TestWindow<Model, Msg>) -> (u64, u64) {
+    let all: u64 = 0
+    let cut: u64 = 0
+    for slot in d.page.list.layout.slots {
+        if d.scene.rect_of(list_id(d).child("row${slot.key}")) is .Some(r) {
+            all += 1
+            if r.h != 27.0 { cut += 1 }
+        }
+    }
+    (all, cut)
+}
+fn speak(d: kit.testing.TestWindow<Model, Msg>, id: str) -> str { d.scene.a11y.speak(row_id(d, id)) }
+
+fn rows_of(n: u64, height: f32) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for i in 0..n { out.push(Item { height, ..Item.new("$i", "Row $i", .None) }) }
+    out
+}
+/// "" is no row, to keep the tests short.
+priv fn chosen(id: str) -> Option<str> { if id.is_empty() { .None } else { .Some(id.clone()) } }
+fn listed(move items: Vec<Item>, selected: str) -> State {
+    let s = State { name: "Entries" }
+    s.apply(move items, chosen(selected), .None, 0)
+    s
+}
+fn folders(open: bool) -> Vec<Item> {
+    let out = [
+        Item.heading("top", "Folders"),
+        Item { role: .Group, is_expanded: .Some(open), ..Item.new("projects", "Projects", .Folder) },
+    ]
+    if open {
+        for t in ["Notes", "Calendar"] {
+            out.push(Item { parent: .Some("projects"), ..Item.new(std.text.lower(t), t, .Doc) })
+        }
+    }
+    out.push(Item.new("archive", "Archive", .Archivebox))
+    out
+}
+
+test "gutters scroll with the rows and paging accounts for the toolbar" {
+    let s = State { name: "Entries", top: 60.0 }
+    s.apply(rows_of(100, 30.0), .Some("0"), .None, 0)
+    let d = desk(move s)
+    assert top_of(d, "0") == 60.0
+    d.click_at(100.0, 70.0)
+    d.key(.PageDown)
+    assert d.page.list.selected() == .Some("9")
+    d.key(.End)
+    assert d.page.list.selected() == .Some("99")
+    assert top_of(d, "99") + 30.0 == H - 10.0
+    show(mut d, "11")
+    assert top_of(d, "11") == 60.0
+    d.key(.Home)
+    assert d.page.list.offset(d.scene.now_ns) == 0.0
+}
+
+test "a fold turns around where it is" {
+    let d = desk(listed(folders(true), "archive"))
+    let open = top_of(d, "archive")
+    give(mut d, folders(false), "archive")
+    // The first slice is there at once.
+    assert top_of(d, "archive") < open
+    d.draw_frames(4)
+    let middle = top_of(d, "archive")
+    assert middle > open - 54.0 && middle < open
+    give(mut d, folders(true), "archive")
+    assert top_of(d, "archive") >= middle && top_of(d, "archive") < middle + 8.0
+    d.draw_frames(60)
+    assert top_of(d, "archive") == open
+    assert d.page.list.transition is .None
+}
+
+test "a large list draws what shows and keeps rows in place" {
+    let items = rows_of(5000, 27.0)
+    let d = desk(listed(items.clone(), "4999"))
+    show(mut d, "4999")
+    d.draw_frames(1)
+    let (all, _) = drawn(d)
+    assert all < 24
+    assert top_of(d, "4999") + 27.0 == H - 10.0
+    show(mut d, "100")
+    let base = top_of(d, "100")
+    let fewer: Vec<Item> = []
+    for i in 80..5000 { fewer.push(items[i].clone()) }
+    give(mut d, move fewer, "4999")
+    for _ in 0..30 {
+        d.draw_frames(1)
+        assert (top_of(d, "100") - base).abs() <= 1.0
+    }
+    give(mut d, [], "")
+    d.draw_frames(2)
+    assert d.page.list.offset(d.scene.now_ns) == 0.0
+}
+
+test "folding a large group clips one row at a time" {
+    let items = rows_of(500, 27.0)
+    let folded: Vec<Item> = [items[0].clone(), items[499].clone()]
+    let d = desk(listed(folded.clone(), "0"))
+    for round in 0..4 {
+        give(mut d, if round % 2 == 0 { items.clone() } else { folded.clone() }, "0")
+        for _ in 0..60 {
+            d.draw_frames(1)
+            let (all, cut) = drawn(d)
+            assert all < 24
+            assert cut <= 1
+        }
+    }
+    assert d.page.list.layout.slots.len() == 2
+}
+
+test "arrows visit folders without opening them or changing the selected child" {
+    let d = desk(listed(folders(true), "calendar"))
+    d.page.folds = true
+    d.send_input(.Focus { id: list_id(d) })
+    d.key(.Up)
+    assert d.page.list.focused_id() == .Some("notes")
+    d.key(.Up)
+    assert d.page.list.focused_id() == .Some("projects")
+    d.key(.Up)
+    assert d.page.list.focused_id() == .Some("projects") && d.page.list.selected() == .Some("notes") && d.page.folder
+    d.key(.Left)
+    assert !d.page.folder && d.page.list.focused_id() == .Some("projects")
+    d.key(.Right)
+    assert d.page.folder
+    d.key(.Down)
+    assert d.page.list.focused_id() == .Some("notes")
+    d.key(.Left)
+    assert d.page.list.focused_id() == .Some("projects")
+    d.key(.Enter)
+    assert !d.page.folder
+    d.key(.Down)
+    assert d.page.list.focused_id() == .Some("archive")
+    d.key(.Up)
+    assert d.page.list.focused_id() == .Some("projects")
+}
+
+test "typing goes to the first title that starts so" {
+    let d = desk(listed(folders(true), "archive"))
+    d.send_input(.Focus { id: list_id(d) })
+    d.send_input(.Commit { text: "c" })
+    d.send_input(.Commit { text: "a" })
+    assert d.page.list.selected() == .Some("calendar")
+    d.draw_frames(100)
+    d.send_input(.Commit { text: "n" })
+    assert d.page.list.selected() == .Some("notes")
+}
+
+test "folding, selecting and a row's buttons are apart" {
+    let thread = Item {
+        is_expanded: .Some(true), indentation: 14.0, actions: [Action { symbol: .Pin, label: "Pin" }]
+        ..Item.new("0", "Thread", .Folder)
+    }
+    let d = desk(listed([thread, Item { parent: .Some("0"), ..Item.new("1", "Here", .None) }], ""))
+    d.click_at(21.0, 13.0)
+    d.click_at(112.0, 13.0)
+    d.click_at(224.0, 13.0)
+    assert d.page.events == [
+        .Toggled("0"), .Selected { id: "0", keys: false }, .ActionPressed { id: "0", action: "Pin" }
+    ]
+    assert d.scene.eph.focus == list_id(d)
+    assert speak(d, "0").contains("Thread") && speak(d, "0").contains("selected")
+    d.page.list.row_actions = false
+    d.redraw()
+    d.draw_frames(1)
+    d.click_at(224.0, 13.0)
+    assert d.page.events.len() == 4 && d.page.events[3] == .Selected { id: "0", keys: false }
+    d.key(.Down)
+    assert d.page.list.selected() == .Some("1")
+}
+
+test "a row's buttons can stand beside its detail, also for the keyboard" {
+    let one = Item {
+        detail: "+14 −3", actions: [Action { symbol: .Pin, label: "Pin" }], ..Item.new("0", "A long name.swift", .Folder)
+    }
+    let s = listed([one.clone(), Item { id: "1", ..one.clone() }], "0")
+    s.shows_actions_beside_detail = true
+    let d = desk(move s)
+    assert !acts(d, "0") && !acts(d, "1")
+    d.send_input(.Move { x: 120.0, y: 40.0 })
+    d.draw_frames(2)
+    assert !acts(d, "0") && acts(d, "1")
+    d.send_input(.Focus { id: list_id(d) })
+    d.draw_frames(2)
+    assert acts(d, "0") && acts(d, "1")
+    d.page.list.shows_actions_beside_detail = false
+    d.redraw()
+    d.draw_frames(1)
+    assert !acts(d, "0") && acts(d, "1")
+}
+/// Whether the row shows its first button.
+fn acts(d: kit.testing.TestWindow<Model, Msg>, id: str) -> bool {
+    d.scene.rect_of(row_id(d, id).child("face").child("action0").child("button").child("image")) is .Some(_)
+}
+test "a short slip still clicks, a drag doesn't choose, and a release outside does nothing" {
+    let s = listed([Item.new("a", "A", .None), Item.new("b", "B", .None), Item.new("c", "C", .None)], "b")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 121.0, y: 12.0 })
+    d.send_input(.Up { x: 121.0, y: 12.0 })
+    assert d.page.events == [.Selected { id: "a", keys: false }]
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 122.0, y: 20.0 })
+    d.send_input(.Move { x: 122.0, y: 77.0 })
+    assert d.page.list.drag is .Some(_)
+    d.send_input(.Up { x: 122.0, y: 77.0 })
+    assert d.page.events.len() == 2 && d.page.events[1] == .Dropped { id: "a", group: .None, before: .None }
+    d.page.list.can_drag_rows = false
+    d.send_input(.Down { x: 120.0, y: 40.0 })
+    d.send_input(.Up { x: 120.0, y: 300.0 })
+    assert d.page.events.len() == 2
+}
+
+test "a row is dragged to the end of a long list, and still dragged when it moves or becomes a group" {
+    let s = listed(rows_of(100, 27.0), "")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: H - 20.0 })
+    d.draw_frames(1200)
+    assert d.page.list.offset(d.scene.now_ns) > 1000.0
+    d.send_input(.Up { x: 120.0, y: H - 20.0 })
+    assert !d.page.list.is_dragging() && d.page.events.len() == 1
+    assert d.page.events[0] is .Dropped { id, .. } && id == "0"
+    // The rows change under the pointer.
+    show(mut d, "0")
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 100.0 })
+    let items = rows_of(100, 27.0)
+    let first = items.try_remove(0) ?? return
+    items.insert(5, move first)?
+    give(mut d, items.clone(), "")
+    d.draw_frames(3)
+    items[5].role = .Group
+    items[5].is_expanded = .Some(true)
+    give(mut d, items, "")
+    d.draw_frames(40)
+    d.send_input(.Move { x: 120.0, y: 90.0 })
+    assert d.page.list.is_dragging()
+    d.send_input(.Up { x: 120.0, y: 90.0 })
+    assert !d.page.list.is_dragging() && d.page.events.len() == 2
+}
+
+test "a row stays dragged through two changes in a row, and is never dropped in itself" {
+    let (b, c, f) = (Item.new("b", "B", .None), Item.new("c", "C", .None), Item.new("f", "F", .None))
+    c.role = .Group
+    c.is_expanded = .Some(true)
+    let s = listed([f.clone(), c.clone(), Item.new("i", "I", .None)], "")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 20.0 })
+    give(mut d, [b, c.clone(), f.clone()], "")
+    f.role = .Group
+    f.is_expanded = .Some(true)
+    give(mut d, [f], "")
+    assert d.page.list.is_dragging()
+    d.send_input(.Up { x: 120.0, y: 20.0 })
+    d.draw_frames(60)
+    assert !d.page.list.is_dragging() && d.page.events.is_empty()
+}
+
+test "a row dropped on a folder goes to its start, and beside another row to that place" {
+    let s = listed(folders(true), "")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    // Archive onto the folder's own row.
+    d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
+    d.send_input(.Move { x: 120.0, y: 27.0 + 12.0 })
+    d.send_input(.Up { x: 120.0, y: 27.0 + 12.0 })
+    assert d.page.events == [.Dropped { id: "archive", group: .Some("projects"), before: .Some("notes") }]
+    d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
+    d.send_input(.Move { x: 120.0, y: 27.0 * 3.0 + 4.0 })
+    d.send_input(.Up { x: 120.0, y: 27.0 * 3.0 + 4.0 })
+    assert d.page.events[1] == .Dropped { id: "archive", group: .Some("projects"), before: .Some("calendar") }
+    // Beside the list it goes nowhere.
+    d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
+    d.send_input(.Move { x: 400.0, y: 40.0 })
+    d.send_input(.Up { x: 400.0, y: 40.0 })
+    assert d.page.events.len() == 2
+}
+
+test "renaming keeps the new title on Return and the old one on Escape" {
+    let d = desk(listed([Item.new("a", "Old", .Folder)], "a"))
+    rename(mut d, "a", "Old")
+    d.send_input(.Commit { text: "er" })
+    d.key(.Enter)
+    assert d.page.events.len() == 1 && d.page.events[0] is .Renamed { .. }
+    assert d.page.list.rename is .None
+    rename(mut d, "a", "Other")
+    d.key(.Escape)
+    assert d.page.events.len() == 1 && d.page.list.rename is .None
+}
+
+test "renaming a row in place starts with the whole title selected, so typing replaces it" {
+    let d = desk(listed([Item.new("a", "Old", .Folder), Item.new("b", "Longer", .Folder)], "a"))
+    d.page.renames = true
+    for (row, y) in [("a", 13.0f32), ("b", 40.0)] {
+        d.click_at(100.0, y)
+        d.draw_frames(3)
+        assert d.page.list.rename is .Some(r) && r.id == row
+        d.send_input(.Commit { text: "New" })
+        d.key(.Enter)
+        assert d.page.events[d.page.events.len() - 1] == .Renamed { id: row.clone(), title: "New" }
+    }
+}
+
+test "a menu list follows the pointer and leaves the keyboard alone" {
+    let s = State { name: "Results", style: .Menu }
+    s.apply(rows_of(5, 28.0), .Some("0"), .None, 0)
+    let d = desk(move s)
+    d.send_input(.Move { x: 100.0, y: 60.0 })
+    assert d.page.events == [.Highlighted("2")]
+    d.click_at(100.0, 60.0)
+    assert d.page.events[1] == .Selected { id: "2", keys: false }
+    assert d.scene.eph.focus != list_id(d)
+}
+
+test "an idle list draws nothing" {
+    let d = desk(listed(folders(true), "archive"))
+    d.draw_frames(10)
+    assert !d.scene.wants_frame()
+}
+
+test "a screen reader hears a list, headings, what is open and which row it is" {
+    let d = desk(listed(folders(true), "notes"))
+    assert d.scene.a11y.speak(list_id(d)) == "Entries, list"
+    assert speak(d, "notes") == "Notes, list item, selected, 3 of 5"
+    assert speak(d, "projects") == "Projects, list item, expanded, 2 of 5"
+    assert speak(d, "top") == "Folders, heading, 1 of 5"
+    let shut = desk(listed(folders(false), "notes"))
+    assert speak(shut, "projects").contains("list item, collapsed")
+}
+
+test "a row under the toolbar can't be pressed there" {
+    let s = State { name: "Entries", top: 60.0 }
+    s.apply(rows_of(100, 30.0), .None, .None, 0)
+    let d = desk(move s)
+    show(mut d, "20")
+    d.draw_frames(1)
+    d.click_at(100.0, 40.0)
+    assert d.page.events.is_empty()
+    d.click_at(100.0, 80.0)
+    assert d.page.events.len() == 1
+}
+
+test "Escape ends a drag for as long as the button is down, and the row moves back" {
+    let s = listed([Item.new("a", "A", .None), Item.new("b", "B", .None), Item.new("c", "C", .None)], "b")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    d.click_at(120.0, 40.0)
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 60.0 })
+    assert d.page.list.is_dragging()
+    d.key(.Escape)
+    d.send_input(.Move { x: 120.0, y: 70.0 })
+    assert !d.page.list.is_dragging() && d.page.list.drag is .Some(_)
+    d.send_input(.Up { x: 120.0, y: 70.0 })
+    d.draw_frames(40)
+    assert d.page.list.drag is .None && d.page.events.len() == 1
+    assert !d.scene.wants_frame()
+    d.send_input(.Down { x: 120.0, y: 12.0 })
+    d.send_input(.Move { x: 120.0, y: 77.0 })
+    d.send_input(.Up { x: 120.0, y: 77.0 })
+    assert d.page.events[1] == .Dropped { id: "a", group: .None, before: .None }
+}
+
+fn head(id: str, moves: bool) -> Item { Item { can_move: moves, is_expanded: .Some(true), ..Item.heading(id, id) } }
+fn row_in(group: str, id: str) -> Item { Item { parent: .Some(group.clone()), ..Item.new(id, id, .None) } }
+fn carry(mut d: kit.testing.TestWindow<Model, Msg>, id: str, y: f32) {
+    let from = top_of(d, id) + kit.SIDEBAR_ROW_HEIGHT / 2.0
+    d.send_input(.Down { x: 120.0, y: from })
+    d.send_input(.Move { x: 120.0, y: from + 10.0 })
+    d.send_input(.Move { x: 120.0, y })
+    d.send_input(.Up { x: 120.0, y })
+}
+test "a heading is dragged among its like, with the rows in it" {
+    let s = listed([
+        head("Pins", false), row_in("Pins", "p"), head("One", true), row_in("One", "a"), row_in("One", "b"), head("Two", true)
+        row_in("Two", "c"), head("Three", true), head("Rest", false), row_in("Rest", "d")
+    ], "")
+    s.can_drag_rows = true
+    let d = desk(move s)
+    // Over the last rows of the first one it goes after that, and over its heading before it.
+    carry(mut d, "Three", top_of(d, "b") + 5.0)
+    assert d.page.events == [.Dropped { id: "Three", group: .None, before: .Some("Two") }]
+    carry(mut d, "Three", top_of(d, "One") + 5.0)
+    carry(mut d, "One", H - 20.0)
+    carry(mut d, "One", top_of(d, "p"))
+    assert d.page.events[1..] == [
+        Event.Dropped { id: "Three", group: .None, before: .Some("One") }
+        .Dropped { id: "One", group: .None, before: .None }, .Dropped { id: "One", group: .None, before: .Some("Two") }
+    ]
+    // One that doesn't move still folds on a click, and so does one that does.
+    d.send_input(.Down { x: 120.0, y: top_of(d, "Pins") + 12.0 })
+    d.send_input(.Move { x: 120.0, y: H - 20.0 })
+    assert !d.page.list.is_dragging()
+    d.send_input(.Up { x: 120.0, y: H - 20.0 })
+    d.click_at(120.0, top_of(d, "Two") + 12.0)
+    assert d.page.events.len() == 5 && d.page.events[4] == .Toggled("Two")
+}
+
+test "a right click leaves the list where it is, and a menu from the keyboard shows its row" {
+    let d = desk(listed(rows_of(100, 27.0), "0"))
+    d.right_click_at(100.0, H - 2.0)
+    d.draw_frames(1)
+    assert d.page.events == [.Menu(.Some("12"))] && d.page.list.offset(d.scene.now_ns) == 0.0
+    d.send_input(.Wheel { x: 100.0, y: 50.0, dy: 900.0, precise: true })
+    d.send_input(.Focus { id: list_id(d) })
+    d.send_input(.Key { key: .F { n: 10 }, mods: ui.Mods { shift: true } })
+    assert d.page.events[1] == .Menu(.Some("0")) && d.page.list.offset(d.scene.now_ns) == 0.0
+}
+
+test "rows that open beside still scroll the list, have menus and are selected by a click" {
+    let s = listed(rows_of(100, 27.0), "0")
+    s.opens_beside = true
+    let d = desk(move s)
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        d.send_host_event(ui.engine.HostEvent {
+            kind, mods: ui.engine.mac_mod_bits(ui.Mods { cmd: true }), t_ns: d.scene.now_ns, a: 1600, b: 640
+        })
+    }
+    assert d.page.events == [.OpenedBeside("1")] && d.page.list.selected() == .Some("0")
+    d.right_click_at(100.0, 40.0)
+    d.click_at(100.0, 40.0)
+    assert d.page.events[1] == .Menu(.Some("1")) && d.page.events[2] == .Selected { id: "1", keys: false }
+    d.send_input(.Wheel { x: 100.0, y: 50.0, dy: 300.0, precise: true })
+    d.draw_frames(2)
+    assert d.page.list.offset(d.scene.now_ns) > 0.0
+}
+
+test "between two rows is near the edge of one, and nothing goes in front of a heading" {
+    let items = rows_of(3, 30.0)
+    kit.reorder.insert_item(mut items, 0, Item { height: 30.0, ..Item.heading("top", "Top") })
+    let d = desk(listed(move items, "0"))
+    let now = d.scene.now_ns
+    let expected: Vec<(f32, Option<InsertionPoint>)> = [
+        (3.0, .None), (15.0, .None), (28.0, .Some(.After("top"))), (33.0, .Some(.Before("0"))), (45.0, .None)
+        (58.0, .Some(.After("0"))), (200.0, .None)
+    ]
+    for (y, gap) in expected { assert d.page.list.insertion_point_at(d.page.list.top + y, now) == gap }
+}
+
+test "only rows in sight offer tooltips" {
+    let items = rows_of(100, 27.0)
+    items[1].tooltip = "Second"
+    items[90].tooltip = "Far"
+    let d = desk(listed(move items, ""))
+    let tips = d.page.list.tooltips(d.scene.now_ns)
+    assert tips.len() == 1 && tips[0].0 == row_id(d, "1") && tips[0].1 == "Second"
+}
+
+test "a click on a folder leaves the keyboard where it is, as in Swift" {
+    let d = desk(listed(folders(true), "archive"))
+    d.click_at(100.0, top_of(d, "projects") + 10.0)
+    assert d.page.events == [.Toggled("projects")]
+    assert d.scene.eph.focus != list_id(d) && d.page.list.focused_id() == .Some("archive")
+    // A row takes it.
+    d.click_at(100.0, top_of(d, "notes") + 10.0)
+    assert d.scene.eph.focus == list_id(d) && d.page.list.focused_id() == .Some("notes")
+}
+
+/// How opaque the color of `words` is in the last frame.
+priv fn strength(d: kit.testing.TestWindow<Model, Msg>, words: str) -> f32 {
+    let decl: view ui.engine.Decl = d.scene.slab.v.decl
+    for t in decl.paint_texts {
+        let from = t.byte_off.to_u64()
+        if std.text.from_utf8_lossy(decl.bytes[from..from + t.byte_len.to_u64()]) == words { return t.color_a }
+    }
+    assert false
+    0.0
+}
+test "the selected row has the accent while the list has the keyboard, and what is on it stays legible" {
+    let d = desk(listed([Item { detail: "2m", ..Item.new("a", "Here", .Doc) }, Item.new("b", "There", .Doc)], "a"))
+    let p = kit.standard_palette(true)
+    assert strength(d, "2m") == p.secondary.alpha()
+    d.send_input(.Focus { id: list_id(d) })
+    d.draw_frames(1)
+    assert strength(d, "2m") == p.selected_color(true, p.secondary).alpha() && strength(d, "2m") >= 0.69
+    // A field in it has the keyboard for itself.
+    rename(mut d, "a", "Here")
+    assert strength(d, "2m") == p.secondary.alpha()
+}
+test "a list can hand on what is typed, and keeps its own keys" {
+    let s = listed(folders(false), "archive")
+    s.forwards_typing = true
+    let d = desk(move s)
+    d.send_input(.Focus { id: list_id(d) })
+    for text in ["n", "?", "é"] { d.send_input(.Commit { text: text.clone() }) }
+    assert d.page.events == [.Typed("n"), .Typed("?"), .Typed("é")]
+    assert d.page.list.selected() == .Some("archive")
+    d.key(.Up)
+    d.key(.Enter)
+    assert d.page.events[3] == .Toggled("projects")
+}
+
+/// The name of the symbol of a row.
+priv fn icon_in(d: kit.testing.TestWindow<Model, Msg>, id: str) -> str {
+    let all = d.scene.slab.v.decl
+    let .Some(node) = all.find(row_id(d, id).child("face").child("icon").child("at").child("image")) else { return "" }
+    let from = all.text_at[node.to_u64()].to_u64()
+    std.text.from_utf8_lossy(all.bytes.view_range(from, from + all.text_len[node.to_u64()].to_u64()))
+}
+test "the folder of a group opens bit by bit under its own name, from one end to the other" {
+    let d = desk(listed(folders(false), ""))
+    d.page.turning = true
+    d.redraw()
+    assert icon_in(d, "projects") == "Projects 0.0"
+    give(mut d, folders(true), "")
+    d.draw_frames(4)
+    let between = icon_in(d, "projects")
+    assert between.starts_with("Projects 0.") && between != "Projects 0.0"
+    d.advance_ms(1200)
+    assert icon_in(d, "projects") == "Projects 1.0"
+}

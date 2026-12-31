@@ -1,0 +1,91 @@
+/// Where the tabs of a tab bar are, without drawing.
+namespace kit.tab_bar
+
+/// What a tab says where its close button comes: nothing, a dot, or a spinner.
+@derive(Copy, Eq) pub enum TabStatus { None, Unsaved, Busy, Attention, Failed }
+priv fn TabStatus.label(m: TabStatus) -> str {
+    match m {
+        .None => "", .Unsaved => "unsaved", .Busy => "busy", .Attention => "needs attention", .Failed => "failed"
+    }
+}
+
+/// `id` is the app's own name for it, unique among all tab bars that a tab can be dragged between.
+@derive(Eq) pub struct Tab {
+    pub id: str
+    pub title: str
+    /// After the title of a pill and quieter, such as the folder that an app shows.
+    pub detail: str = ""
+    pub symbol: kit.Symbol = .None
+    pub status: TabStatus = .None
+    /// Only its symbol, before the others and always there. Give it one.
+    pub is_pinned: bool = false
+    pub can_close: bool = true
+    /// Only looked at: the next one takes its place. Its title is italic.
+    pub is_preview: bool = false
+    /// What VoiceOver adds, such as the whole path.
+    pub help: str = ""
+}
+/// What VoiceOver calls it.
+fn Tab.spoken(t: Tab) -> str {
+    let more = if t.is_pinned { ", pinned" } else if t.is_preview { ", preview" } else { "" }
+    let detail = if t.detail.is_empty() { "" } else { ", ${t.detail}" }
+    if t.status is .None { "${t.title}$detail$more" } else { "${t.title}$detail$more, ${t.status.label()}" }
+}
+
+fn Tab.font(t: Tab, m: kit.Metrics) -> ui.Font {
+    m.font(.Body, if t.is_preview { ui.FACE_ITALIC } else { ui.FACE_REGULAR })
+}
+
+const PINNED_WIDTH: f32 = 36.0
+/// The narrowest tab, for a title of a few letters.
+const MIN_TAB_WIDTH: f32 = 84.0
+const MAX_TAB_WIDTH: f32 = 220.0
+const TAB_GAP: f32 = kit.SPACE_XXS
+
+/// How wide each tab is in `room` points: as wide as it wants, or all of the wide ones equally narrower, down to
+/// `min_width`. With less room than that the tab bar scrolls. Shrunk tabs fill the room to its end.
+fn widths(tabs: [Tab], ideal: [f32], min_width: f32, room: f32, max_width: f32 = MAX_TAB_WIDTH) -> Vec<f32> {
+    let out: Vec<f32> = [
+        if tabs[i].is_pinned { PINNED_WIDTH } else {
+            std.num.clamp(ideal[i], MIN_TAB_WIDTH, max_width)
+        } for i in 0..tabs.len()
+    ]
+    // Those that want less than an equal share leave the rest more, which lets more of them in.
+    let cap: f32 = 0.0
+    loop {
+        let left = room - TAB_GAP * tabs.len().saturating_sub(1).to_f32()
+        let wide: f32 = 0.0
+        for i in 0..tabs.len() { if tabs[i].is_pinned || out[i] <= cap { left -= out[i] } else { wide += 1.0 } }
+        if wide == 0.0 { return out }
+        let share = left / wide
+        if share <= cap { break }
+        cap = share
+    }
+    cap = std.num.max(cap, min_width)
+    for i in 0..tabs.len() { if !tabs[i].is_pinned { out[i] = std.num.min(out[i], cap) } }
+    out
+}
+
+/// The first one begins at `lead`. All begin and end on whole pixels of a sharp display, and what that takes from
+/// one the next has, so that the last one ends where the room does.
+fn tab_spans(widths: [f32], lead: f32 = 0.0) -> Vec<kit.reorder.ItemSpan> {
+    let out: Vec<kit.reorder.ItemSpan> = []
+    let x = lead
+    for w in widths {
+        let start = std.f32.round(x * 2.0) / 2.0
+        out.push(kit.reorder.ItemSpan { start, len: std.f32.round((x + w) * 2.0) / 2.0 - start })
+        x += w + TAB_GAP
+    }
+    out
+}
+
+/// Pinned tabs stay before the others: the nearest place to `to` where tab `from` may go, or a tab from another
+/// tab bar, which comes in unpinned.
+fn allowed_index(tabs: [Tab], from: Option<u64>, to: u64) -> u64 {
+    let pins: u64 = 0
+    for t in tabs { if t.is_pinned { pins += 1 } }
+    match from {
+        .Some(i) => if tabs[i].is_pinned { std.num.min(to, pins - 1) } else { std.num.max(to, pins) }
+        .None => std.num.max(to, pins)
+    }
+}

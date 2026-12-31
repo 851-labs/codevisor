@@ -1,0 +1,167 @@
+/// How well quiet text on glass can be read over what a window has under it. Over strong colors, and over bright
+/// things in the dark, it is what the look of the glass leaves.
+namespace kit.glass_contrast_tests
+
+const BAND: f32 = 120.0
+
+/// The room around each panel: one makes a card, the other a bar.
+const PADS: [f32; 2] = [4.0, 40.0]
+/// White, black, four grays, yellow, red, green, blue, magenta and cyan.
+priv const STRONG: [u32; 12] = [
+    0xFFFFFF, 0x000000, 0x404040, 0x666666, 0x808080, 0xC0C0C0, 0xFFFF00
+    0xFF0000, 0x00FF00, 0x0000FF, 0xFF00FF, 0x00FFFF
+]
+
+priv struct Page { p: kit.Palette, pad: f32, night: f32, grounds: Vec<ui.Color> }
+
+/// The theme's pages, bare and with the 15% of text color that a page of blurred text comes to.
+priv fn pages(p: kit.Palette) -> Vec<ui.Color> {
+    let c: Vec<ui.Color> = [p.content_background, p.window_background, p.under_page_background]
+    for i in 0..3 { c.push(ui.Color.over_srgb(c[i], p.foreground, 0.15)) }
+    c
+}
+
+/// A band of every background with a panel of glass in its middle.
+priv fn bands(s: Page, mut v: ui.View<bool>) {
+    v.col("all", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..s.grounds.len() {
+            let bg = v.style(ui.Style { bg: .Some(s.grounds[i]) })
+            v.stack("band $i", ui.Box { h: .Fixed(BAND), pad: ui.Insets.all(s.pad), style: bg }) { mut v =>
+                v.glass("glass", ui.GlassLook { night: .Some(s.night), ..s.p.glass(12.0) }, .Fill, .Fill)
+            }
+        }
+    }
+}
+
+priv fn linear(c: f64) -> f64 { if c <= 0.04045 { c / 12.92 } else { std.f64.pow((c + 0.055) / 1.055, 2.4) } }
+priv fn encoded(l: f32) -> f64 {
+    let x = l.to_f64()
+    if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f64.pow(x, 1.0 / 2.4) - 0.055 }
+}
+priv fn light(c: [f64; 3]) -> f64 { 0.0722 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.2126 * linear(c[2]) }
+
+/// The glass over each background, as blue, green and red. `night` is the look of the glass.
+priv fn faces(p: kit.Palette, look: ui.Look, night: bool, pad: f32, grounds: Vec<ui.Color>) -> Vec<[f64; 3]> needs {
+    ui.WindowHost
+} {
+    let n = grounds.len()
+    let theme: ui.tokens.Theme = if look.dark { .Dark } else { .Light }
+    let h = BAND * n.to_f32()
+    let sh = ui.Window.open(BAND, h, "glass", theme, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    defer sh.close()
+    let w = ui.Scene.headless<bool>(BAND, h)
+    w.set_look(look)
+    let kind = w.step_host_with(Page { p, pad, night: kit.bool_to_f32(night), grounds: grounds.clone() }, mut sh, bands)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    let bytes = 120 * 120 * n * 4
+    let px: buf<u8> = std.buf.filled<u8>(bytes, 0)
+    { let dst: [u8] = std.buf.slice_mut<u8>(mut px, 0, bytes); assert sh.read_pixels(mut dst) == bytes }
+    let out: Vec<[f64; 3]> = []
+    for i in 0..n {
+        let at = ((i * 120 + 60) * 120 + 60) * 4
+        let face: [f64; 3] = [0.0; 3]
+        for c in 0..3 { face[c] = px.get(at + c).to_f64() / 255.0 }
+        out.push(face)
+    }
+    out
+}
+
+/// The contrast of `ink` on `glass`.
+priv fn contrast(ink: ui.Color, glass: [f64; 3]) -> f64 {
+    let a = ink.alpha().to_f64()
+    let inks = [encoded(ink.b), encoded(ink.g), encoded(ink.r)]
+    let text: [f64; 3] = [0.0; 3]
+    for c in 0..3 {
+        // What Color.vibrant does.
+        let moved = if !ink.is_vibrant() { glass[c] + (inks[c] - glass[c]) * a } else if inks[c] > 0.5 {
+            glass[c] + inks[c] * a
+        } else { glass[c] - (1.0 - inks[c]) * a }
+        text[c] = std.num.clamp(moved, 0.0, 1.0)
+    }
+    let (x, y) = (light(glass) + 0.05, light(text) + 0.05)
+    std.num.max(x, y) / std.num.min(x, y)
+}
+
+@tag("live") test "Secondary text on glass has a contrast of 4.5 over the pages of every theme" {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
+        let poor: Vec<str> = []
+        for t in kit.THEMES {
+            for dark in [false, true] {
+                for more in [false, true] {
+                    let look = ui.Look { contrast: more, ..ui.Look.standard(dark) }
+                    let p = t.palette(look)
+                    for pad in PADS {
+                        for face in faces(p, look, dark, pad, pages(p)) {
+                            let got = contrast(p.on_glass().secondary, face)
+                            if got < 4.5 { poor.push("${t.name} dark $dark contrast $more room $pad: $got") }
+                        }
+                    }
+                }
+            }
+        }
+        for line in poor { std.sys.Stdio.eprintln(line) }
+        assert poor.is_empty()
+    }
+}
+
+/// The look to judge a theme in: the Mac's glass keeps words readable over any color only with Increase Contrast.
+/// Without that it is Apple's, which doesn't.
+priv fn judged(m: kit.Metrics, dark: bool) -> ui.Look {
+    ui.Look { contrast: !m.has_legible_glass, ..ui.Look.standard(dark) }
+}
+
+/// A bar and a card keep the window's look, whatever is under them.
+@tag("live") test "Labels on glass have a contrast of 4.5 over any color, and secondary text one of 3" {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
+        let poor: Vec<str> = []
+        let grounds: Vec<ui.Color> = [ui.Color.from_rgb(c, 1.0) for c in STRONG]
+        for t in kit.THEMES {
+            for dark in [false, true] {
+                let look = judged(t.metrics, dark)
+                let p = t.palette(look)
+                for pad in PADS {
+                    let got = faces(p, look, dark, pad, grounds)
+                    for i in 0..got.len() {
+                        let ink = p.on_glass()
+                        let (first, second) = (contrast(ink.label, got[i]), contrast(ink.secondary, got[i]))
+                        if first < 4.5 || second < 3.0 {
+                            poor.push("${t.name} dark $dark room $pad ground $i: $first $second")
+                        }
+                    }
+                }
+            }
+        }
+        for line in poor { std.sys.Stdio.eprintln(line) }
+        assert poor.is_empty()
+    }
+}
+
+/// `glass_tell` turns glass to the light look at a brightness of 0.5 and back at 0.4, so either has to do in between.
+@tag("live") test "The label of a small piece of glass has a contrast of 4.5 on both sides of its dead band" {
+    provide { ui.WindowHost, std.sys.SystemStdio } {
+        let poor: Vec<str> = []
+        for t in kit.THEMES {
+            for dark in [false, true] {
+                let look = judged(t.metrics, dark)
+                let own = t.palette(look)
+                for night in [false, true] {
+                    let p = if night == dark { own } else { own.for_opposite_glass() }
+                    let grounds: Vec<ui.Color> = []
+                    for rgb in STRONG {
+                        let c = ui.Color.from_rgb(rgb, 1.0)
+                        let e = [encoded(c.b), encoded(c.g), encoded(c.r)]
+                        let bright = std.f64.sqrt(0.0722 * e[0] * e[0] + 0.7152 * e[1] * e[1] + 0.2126 * e[2] * e[2])
+                        if if night { bright < 0.5 } else { bright > 0.4 } { grounds.push(c) }
+                    }
+                    let got = faces(p, look, night, 40.0, grounds)
+                    for i in 0..got.len() {
+                        let first = contrast(p.glass_symbol_color(true), got[i])
+                        if first < 4.5 { poor.push("${t.name} dark $dark night $night ground $i: $first") }
+                    }
+                }
+            }
+        }
+        for line in poor { std.sys.Stdio.eprintln(line) }
+        assert poor.is_empty()
+    }
+}

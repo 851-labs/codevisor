@@ -1,0 +1,71 @@
+/// Descriptions of one thing: what each is called, and its value beside it.
+namespace kit
+
+pub struct Description {
+    pub term: str
+    pub value: str
+    /// In the code font, for hashes and the like.
+    pub is_mono: bool = false
+}
+
+/// `has_dividers` draws one between the descriptions. The terms take no more than `max_term_share` of the width; below
+/// `STACKED_WIDTH` points in all, a value goes under its term.
+@derive(Copy) pub struct DescriptionList { pub has_dividers: bool = false, pub max_term_share: f32 = 0.45 }
+
+/// The gap between a term and its value.
+priv const TERM_GAP: f32 = SPACE_M
+priv const STACKED_WIDTH: f32 = 220.0
+/// What VoiceOver says of a description without a value, and what shows in its place.
+priv const NO_VALUE: str = "–"
+
+/// How wide the terms' column is in `w`: as wide as the longest, up to its share. 0 where values go under them.
+@budget(max_heap_allocs: 0)
+fn terms_width(widest: f32, w: f32, max_share: f32) -> f32 {
+    if w < STACKED_WIDTH { 0.0 } else { std.num.min(std.f32.ceil(widest), std.f32.floor(w * max_share)) }
+}
+
+/// `w` wide, and as tall as its words. Terms stand at the right of their column, next to the values.
+pub fn description_list<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, facts: Vec<Description>, w: f32, d: DescriptionList, p: Palette
+) {
+    let widest: f32 = 0.0
+    for one in facts { widest = std.num.max(widest, v.measure_text(one.term, p.font(.Body))) }
+    let column = terms_width(widest, w, d.max_term_share)
+    v.col(key, ui.Box { w: .Fixed(w), gap: if d.has_dividers { 0.0 } else { SPACE_S } }) { mut v =>
+        v.describe_role(.List)
+        v.describe_name(label)
+        for i in 0..facts.len() {
+            if d.has_dividers && i > 0 { divider(mut v, "line $i", p) }
+            description(mut v, i, facts, column, d, p)
+        }
+    }
+}
+
+priv fn description<Msg>(
+    mut v: ui.View<Msg>, i: u64, facts: Vec<Description>, column: f32, d: DescriptionList, p: Palette
+) {
+    let one = facts[i]
+    let value: view str = if one.value.is_empty() { NO_VALUE } else { one.value }
+    let pad = ui.Insets.xy(0.0, if d.has_dividers { SPACE_S } else { 0.0 })
+    let term = ui.Font.aligned(p.size(.Body), p.metrics.type.regular, if column > 0.0 { .Right } else { .Left })
+    let quiet = v.style(ui.Style { font: term, color: .Some(p.secondary) })
+    let face = if one.is_mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
+    let ink = v.style(ui.Style { font: p.font_with_face(.Body, face), color: .Some(p.label) })
+    v.col("fact $i", ui.Box { pad }) { mut v =>
+        v.describe_role(.ListItem)
+        v.describe_name("${one.term}: $value")
+        v.describe_place(i + 1, facts.len())
+        if column > 0.0 {
+            v.row("beside", ui.Box { gap: TERM_GAP }) { mut v =>
+                v.text_box("term", one.term, .Fixed(column), .Hug, quiet)
+                v.text_box("value", value, .Fill, .Hug, ink)
+            }
+        } else {
+            v.col("under", ui.Box { gap: SPACE_XXS }) { mut v =>
+                v.text_box("term", one.term, .Fill, .Hug, quiet)
+                v.text_box("value", value, .Fill, .Hug, ink)
+            }
+        }
+        v.decorative()
+    }
+}

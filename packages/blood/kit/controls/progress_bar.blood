@@ -1,0 +1,115 @@
+/// Things that show how far along something is: progress, spinner, disclosure triangle.
+namespace kit
+
+priv const PROGRESS_BAR_HEIGHT: f32 = 8.0
+
+@derive(Copy) pub struct Progress { pub w: f32 = 100.0, pub state: ControlState = ControlState {} }
+
+/// A bar filled to `value`, or a segment that travels along it when there is no telling.
+pub fn progress<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: Option<f32>, o: Progress, p: Palette) {
+    let w = o.w
+    let fill = progress_color(mut v, o.state, p)
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(PROGRESS_BAR_HEIGHT) }) { mut v =>
+        let r = ui.Rect.new(0.0, 0.0, w, PROGRESS_BAR_HEIGHT)
+        fill_rounded(mut v, r, p.capsule_radius(PROGRESS_BAR_HEIGHT), p.ink(if p.dark { 0.078 } else { 0.059 }))
+        stroke(mut v, r, p.capsule_radius(PROGRESS_BAR_HEIGHT), 0.5, p.ink(0.06))
+        v.describe_role(.Progress)
+        v.describe_name(label)
+        match value {
+            .Some(to) => {
+                let t = ui.clamp01(v.spring("value", ui.clamp01(to), p.scaled_motion(motion.REFLOW)))
+                v.describe_u64(0, percent(ui.clamp01(to)))
+                if t > 0.0 {
+                    decoration(
+                        mut v, "fill", ui.Rect.new(
+                            0.0, 0.0, std.num.max(w * t, PROGRESS_BAR_HEIGHT), PROGRESS_BAR_HEIGHT
+                        ),
+                        ui.Style { radius: p.capsule_radius(PROGRESS_BAR_HEIGHT), bg: .Some(fill) }
+                    ) { mut _v => }
+                }
+            }
+            .None => v.canvas("travel", ui.Size { w, h: PROGRESS_BAR_HEIGHT }) { mut c, _ =>
+                let line = ui.canvas.StrokeStyle { width: PROGRESS_BAR_HEIGHT, ink: fill, caps: ui.CAP_ROUND }
+                let st = if p.reduce_motion {
+                    ui.canvas.StrokeStyle { drift: .Breathe { period_ns: PULSE_NS, low: 0.3 }, ..line }
+                } else {
+                    ui.canvas.StrokeStyle { s0: 0.0, s1: 0.3, drift: .Slide { period_ns: 1_400_000_000 }, ..line }
+                }
+                c.line(ui.canvas.Pt.new(PROGRESS_BAR_HEIGHT / 2.0, PROGRESS_BAR_HEIGHT / 2.0), ui.canvas.Pt.new(
+                    w - PROGRESS_BAR_HEIGHT / 2.0, PROGRESS_BAR_HEIGHT / 2.0
+                ), st)
+            }
+        }
+    }
+}
+
+/// Eight spokes that fade in turn. The renderer moves them; `draw` doesn't run. `label` is what
+/// VoiceOver says is going on.
+pub fn spinner<Msg>(mut v: ui.View<Msg>, key: str, label: str, side: f32, p: Palette) {
+    v.canvas(key, ui.Size { w: side, h: side }) { mut c, _ =>
+        let mid = side / 2.0
+        for i in 0..8 {
+            let a = i.to_f32() * motion.TAU / 8.0
+            let (x, y) = (std.f32.sin(a), 0.0 - std.f32.cos(a))
+            let st = ui.canvas.StrokeStyle {
+                width: side / 8.0, ink: p.ink(0.55), caps: ui.CAP_ROUND,
+                drift: .Fade { period_ns: 900_000_000, low: 0.12, turn: (8 - i).to_f32() / 8.0 }
+            }
+            c.line(
+                ui.canvas.Pt.new(mid + x * side * 0.25, mid + y * side * 0.25),
+                ui.canvas.Pt.new(mid + x * side * 0.4375, mid + y * side * 0.4375), st
+            )
+        }
+    }
+    v.describe_role(.Progress)
+    v.describe_name(label)
+}
+
+/// The chevron that opens a branch. It turns on a spring.
+pub fn disclosure<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, open: bool, u: ControlState, p: Palette, move msg: Msg
+) {
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, u, p)
+    v.stack(
+        key,
+        ui.Box {
+            w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { radius: p.metrics.radii.small, focus_for: id })
+        }
+    ) { mut v =>
+        let turn = v.spring("turn", bool_to_f32(open), p.scaled_motion(THUMB_JUMP))
+        preview_focus_ring(mut v, f, ui.Rect.new(0.0, 0.0, 16.0, 16.0), p.metrics.radii.small, p)
+        hit_area(mut v, label, u, move msg)
+        v.describe_role(.Disclosure)
+        v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "")
+        chevron(mut v, turn, 16.0, if f.is_pressed { p.label } else if f.is_hovered { p.secondary } else { p.tertiary })
+    }
+}
+
+/// A right chevron turned `turn` quarters clockwise, in a box `side` wide, with lines `width` thick.
+pub fn chevron<Msg>(mut v: ui.View<Msg>, turn: f32, side: f32, color: ui.Color, width: f32 = 1.6) {
+    v.canvas("chevron", ui.Size { w: side, h: side }) { mut c, _ =>
+        let mid = ui.canvas.Pt.new(side / 2.0, side / 2.0)
+        let a = turn * motion.TAU / 4.0
+        let st = ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND }
+        let tip = ui.canvas.Pt.new(mid.x + 1.7, mid.y).rotate(mid, a)
+        stroke_corner(
+            mut c, ui.canvas.Pt.new(mid.x - 1.6, mid.y - 3.3).rotate(mid, a), tip,
+            ui.canvas.Pt.new(mid.x - 1.6, mid.y + 3.3).rotate(mid, a), st
+        )
+    }
+    v.decorative()
+}
+
+/// "Connected" with its check, "Disconnected" with its dash: a symbol in a color and secondary text.
+pub fn status_line<Msg>(mut v: ui.View<Msg>, key: str, symbol: Symbol, text: str, color: ui.Color, p: Palette) {
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(18.0), gap: LABEL_GAP, align: .Center }) { mut v =>
+        v.system_symbol("image", symbol.name(), 18.0, p.size(.Body), 0, .Color { color })
+        v.decorative()
+        v.text_box(
+            "words", text, .Hug, .Fixed(p.line_height(.Body)), v.style(
+                ui.Style { font: p.font(.Body), color: .Some(p.secondary) }
+            )
+        )
+    }
+}

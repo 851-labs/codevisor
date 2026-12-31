@@ -1,0 +1,133 @@
+/// CSS, and the languages that add nesting and variables to it.
+namespace text
+
+@derive(Copy, Eq) struct CssState {
+    /// Whether rules hold rules and `//` starts a comment, as in SCSS and Less.
+    is_nested: bool = false
+    in_comment: bool = false
+    /// The braces that are open.
+    depth: u16 = 0
+    place: CssPlace = .Start
+}
+@derive(Copy, Eq) enum CssPlace {
+    /// A rule or a declaration can start here.
+    Start
+    Selector
+    /// Before the colon of a declaration.
+    Declaration
+    /// `@media` and what follows it.
+    AtRule
+    /// After the colon of a declaration.
+    Value
+}
+
+fn lex_css(mut state: CssState, s: [u8], mut out: Vec<LineSpan>) {
+    let at: u64 = 0
+    while at < s.len() {
+        let start = at
+        let b = s[at]
+        let next = byte_at(s, at + 1)
+        if state.in_comment || (b == '/' && next == '*') {
+            let from = if state.in_comment { at } else { at + 2 }
+            let end = std.bytes.find(s, from, s.len(), b"*/")
+            state.in_comment = end >= s.len()
+            at = std.num.min(end + 2, s.len())
+            paint(mut out, start, at, .Comment)
+            continue
+        }
+        if is_blank(b) {
+            at = skip_blank(s, at)
+            continue
+        }
+        if state.is_nested && b == '/' && next == '/' {
+            paint(mut out, at, s.len(), .Comment)
+            return
+        }
+        if state.place == .Start { state.place = if b == '@' { .AtRule } else { statement(state, s, at) } }
+        let (end, role) = css_token(mut state, s, at)
+        at = std.num.clamp(end, at + 1, s.len())
+        paint(mut out, start, at, role)
+    }
+}
+/// Whether a rule or a declaration starts at `from`. Reads to where the statement ends.
+priv fn statement(state: CssState, s: [u8], from: u64) -> CssPlace {
+    // Outside of braces there are only rules, and the variables of SCSS.
+    if state.depth == 0 && s[from] != '$' { return .Selector }
+    let at = from
+    let has_colon = false
+    while at < s.len() {
+        match s[at] {
+            '{' => return .Selector
+            ';' | '}' => break
+            ':' => { has_colon = true }
+            _ => {}
+        }
+        at += 1
+    }
+    // A selector that goes on in the next line ends with a comma.
+    let last = s.len()
+    while last > from && is_blank(s[last - 1]) { last -= 1 }
+    if has_colon && s[last - 1] != ',' { .Declaration } else { .Selector }
+}
+priv fn css_token(mut state: CssState, s: [u8], at: u64) -> (u64, HighlightRole) {
+    let b = s[at]
+    match b {
+        '{' | '}' | ';' => {
+            if b == '{' && state.depth < std.u16.MAX { state.depth += 1 }
+            if b == '}' && state.depth > 0 { state.depth -= 1 }
+            state.place = .Start
+            return (at + 1, .Punctuation)
+        }
+        '"' | '\'' => return (end_of_quote(s, at), .String)
+        '@' => return (skip_word(s, at + 1), if state.place == .AtRule { .Keyword } else { .Variable })
+        '$' => return (skip_word(s, at + 1), .Variable)
+        '!' => return (skip_word(s, at + 1), .Keyword)
+        _ => {}
+    }
+    let end = skip_word(s, at)
+    if state.place == .Selector {
+        return match b {
+            '.' | '#' => (skip_word(s, at + 1), .Type)
+            ':' => (skip_word(s, at + count_of(s, at, ':', 2)), .Attribute)
+            '*' | '&' | '>' | '+' | '~' => (at + 1, .Operator)
+            '[' | ']' | '(' | ')' | ',' | '=' => (at + 1, .Punctuation)
+            _ if end > at => (end, if std.text.is_ascii_digit(b) { .Number } else { .Tag })
+            _ => (at + 1, .Plain)
+        }
+    }
+    let is_number = std.text.is_ascii_digit(b)
+        || ((b == '.' || b == '-') && std.text.is_ascii_digit(byte_at(s, at + 1)))
+        || (b == '-' && byte_at(s, at + 1) == '.')
+    if is_number {
+        let last = at + 1
+        while last < s.len() && (is_name(s[last]) || s[last] == '.' || s[last] == '%') { last += 1 }
+        return (last, .Number)
+    }
+    match b {
+        '#' => return (skip_word(s, at + 1), .Number)
+        ':' => {
+            if state.place == .Declaration { state.place = .Value }
+            return (at + 1, .Punctuation)
+        }
+        ',' | '(' | ')' | '.' | '[' | ']' => return (at + 1, .Punctuation)
+        '+' | '*' | '/' | '>' | '<' | '=' | '%' | '&' => return (at + 1, .Operator)
+        _ => {}
+    }
+    if end == at { return (at + 1, .Plain) }
+    if b == '-' && byte_at(s, at + 1) == '-' { return (end, .Variable) }
+    if state.place == .Declaration { return (end, .Property) }
+    if byte_at(s, end) == '(' { return (end, .Call) }
+    (end, if state.place == .AtRule { .Plain } else { .Constant })
+}
+/// Names in CSS and in tags have dashes.
+fn skip_word(s: [u8], from: u64) -> u64 {
+    let at = from
+    while at < s.len() && (is_name(s[at]) || s[at] == '-') { at += 1 }
+    at
+}
+/// Past the mark that closes the string at `at`, or the end of the line.
+fn end_of_quote(s: [u8], at: u64) -> u64 {
+    let end = at + 1
+    while end < s.len() && s[end] != s[at] { end += if s[end] == '\\' { 2 } else { 1 } }
+    std.num.min(end + 1, s.len())
+}

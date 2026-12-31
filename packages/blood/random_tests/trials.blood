@@ -1,0 +1,108 @@
+/// Random trials that end in a short report when one fails. Blood's `verify` draws, shortens and replays. This keeps it
+/// to the failure that came first, lets it take out whole steps, and says what is left in lines that can be read.
+namespace random_tests
+
+/// `./b test` takes the token of a failure from it. Then the test with its name runs that one trial, and all others
+/// run as always.
+priv const REPLAY_ENV_VAR: str = "MISO_REPLAY"
+
+pub struct Options {
+    /// Says which test a token is of, so no two tests may have the same.
+    pub name: str
+    pub seed: u64
+    pub trials: u64
+    /// How often a trial that failed may run again to get shorter. Fewer for one that takes long.
+    pub max_shrink_runs: u64 = 1500
+}
+
+/// The name of a failure, without what differs from one time to the next: `rows` of `rows: line 3`.
+priv fn failure_name(failure: str) -> str { failure[0..failure.find(":") ?? failure.len()].clone() }
+
+/// Whether this is the failure that came first, which `first` remembers.
+pub fn is_same_failure(mut first: str, failure: str) -> bool {
+    if failure.is_empty() { return false }
+    if first.is_empty() { first = failure_name(failure) }
+    first == failure_name(failure)
+}
+
+/// The name in a token, which ends at a space for whoever copies it.
+priv fn token_name(name: str) -> str { name.replace(" ", "-") }
+/// The token to replay in the test with this name, or "". A damaged one is for all, and `verify` says what is wrong.
+pub fn token_for(name: str, token: str) -> str {
+    if token.is_empty() { return "" }
+    try {
+        if std.tape.decode_token(token)?.suite == token_name(name) { token.clone() } else { "" }
+    } catch { std.Malformed { .. } | std.Overflow { .. } => token.clone() }
+}
+
+/// What a person reads of a failure, or "" if there is none.
+pub fn failure_report(
+    options: Options, replay: str, proof: verify.Proof<()>, failure: str, notes: Vec<std.tape.Note>
+) -> str {
+    match proof {
+        .Violated { detail, witness, .. } => {
+            let out = "${options.name}: $failure"
+            for n in notes { out.push("\n    ${n.name}: ${n.value.replace("\n", "\\n")}") }
+            let .Tape { witness: w } = witness else { return "$out\n    $detail" }
+            let .Trial { token: .Some(token), .. } = w.origin else { return "$out\n    $detail" }
+            if replay.is_empty() {
+                let (all, left) = (w.shrink.draws_before, w.shrink.draws_after)
+                out.push("\n    seed ${options.seed}, with $left of $all draws")
+                if w.shrink.stopped { out.push(", and maybe fewer would do") }
+            }
+            out.push("\n    $REPLAY_ENV_VAR=$token")
+            out
+        }
+        .Unknown { detail, .. } => "${options.name}: nothing was tried. $detail"
+        _ => ""
+    }
+}
+
+/// Runs `body` with a tape of its own for each trial, or only with that of `replay`, and gives the report of a
+/// failure. `body` returns what is wrong, or "". What comes before a colon is the name of the failure, and a
+/// shorter trial counts only if it fails by the same name.
+@inline
+pub fn run_trials(options: Options, replay: str, body: (mut std.Tape) -> str) -> str {
+    let (first, last) = ("", "")
+    let notes: Vec<std.tape.Note> = []
+    let proof = verify.check(verify.TrialOptions {
+        seed: options.seed, trials: options.trials, shrink_replays: options.max_shrink_runs, name: token_name(
+            options.name
+        )
+        replay: replay.clone()
+    }) { mut t =>
+        let failure = body(mut t)
+        if t.tracing {
+            notes = [n.clone() for n in t.trace()]
+            last = failure.clone()
+        }
+        !is_same_failure(mut first, failure)
+    }
+    failure_report(options, replay, proof, last, notes)
+}
+
+/// The same for a test, which fails with the report. It takes the token from `REPLAY_TOKEN`.
+@inline
+pub fn check_trials(options: Options, body: (mut std.Tape) -> str) needs { std.test.Asserts } {
+    let replay = token_for(options.name, REPLAY_TOKEN)
+    let report = run_trials(options, replay, body)
+    if !report.is_empty() { std.test.fail_msg(report) } else {
+        if !replay.is_empty() { report_passed_replay(options.name) }
+        assert true
+    }
+}
+
+/// Takes fewer than `max_steps` steps, until one returns what is wrong. What a step draws is a part of the tape of
+/// its own, so one can be left out and those after it stay as they are. A step that can't be taken now does nothing.
+@inline
+pub fn run_steps(mut t: std.Tape, max_steps: u64, step: (mut std.Tape) -> str) -> str {
+    let count_offset = t.at
+    let failure = ""
+    for _ in 0..t.pick(max_steps) {
+        let start = t.at
+        failure = step(mut t)
+        t.mark(count_offset, start)
+        if !failure.is_empty() { break }
+    }
+    failure
+}

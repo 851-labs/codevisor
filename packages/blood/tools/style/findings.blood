@@ -1,0 +1,82 @@
+/// Asks every rule.
+namespace tools.style
+
+/// What was found, with the rule that it breaks.
+struct Findings { all: Vec<(str, tools.common.Violation)> = [] }
+priv fn Findings.add(mut f: Findings, rule: str, where: str, move lines: Vec<str>) {
+    for line in move lines { f.all.push((rule.clone(), tools.common.violation(where, line))) }
+}
+priv fn Findings.add_all(mut f: Findings, rule: str, move all: Vec<tools.common.Violation>) {
+    for one in move all { f.all.push((rule.clone(), one)) }
+}
+
+fn Repo.findings(r: Repo) -> Vec<(str, tools.common.Violation)> {
+    let f = Findings {}
+    r.check_files(mut f)
+    r.check_shape(mut f)
+    f.add_all("cases", r.check_listed_cases())
+    f.add_all("marks", r.check_visibility())
+    f.add_all("tests", r.check_test_items())
+    f.add_all("layout", r.check_layout())
+    f.add_all("caps", r.check_capabilities())
+    f.add_all("platform", check_platform_code(r.others))
+    f.all
+}
+/// The rules that need nothing but the text of a file.
+priv fn Repo.check_files(r: Repo, mut f: Findings) {
+    let known: Vec<(str, Set<str>)> = []
+    // What the engine and the language name.
+    let theirs: Vec<Set<str>> = [set_of(["Some", "None"]), set_of(["Ok", "Err"]), set_of(["Less", "Equal", "Greater"])]
+    for code in r.followed.values_view() { for (_, cases) in enums(code) { theirs.push(set_of(cases)) } }
+    for path in r.sources.keys_view() {
+        if is_tests(path) { continue }
+        for (name, cases) in enums(r.sources.get_view(path) ?? continue) { known.push((name.clone(), set_of(cases))) }
+    }
+    let nothing = Set.new<u64>()
+    for path in r.sources.keys_view() {
+        let (code, source) = (r.sources.get_view(path) ?? continue, r.texts.get_view(path) ?? continue)
+        let home = r.package(path)
+        f.add("pipes", home, find_pipes(path, code))
+        f.add("long", home, find_long_lines(path, source, code, r.prose.get_view(path) ?? nothing))
+        f.add("params", home, find_long_parameter_lists(path, code))
+        if is_tests(path) {
+            f.add("live", home, find_untagged_tests(path, source, code))
+            continue
+        }
+        if !path.contains("/samples/") { f.add("dropped", home, find_dropped_errors(path, source, code)) }
+        f.add("worded", home, find_worded_conditions(path, code))
+        f.add("cases", home, find_hidden_cases(path, code, known, theirs))
+        if !in_client(path) { continue }
+        if home != CLIENT { f.add("marks", home, find_unmarked_fields(path, code)) }
+        f.add("states", home, find_hidden_states(path, source, code))
+        if home != "$CLIENT/icons" { f.add("icons", home, find_symbols(path, code)) }
+        match r.kind(home) {
+            "Words" | "Tool" | "Model" | "Part" => f.add("layers", home, find_outside_access(path, code))
+            _ => {}
+        }
+    }
+}
+/// The rules about the parts that an app is made of.
+priv fn Repo.check_shape(r: Repo, mut f: Findings) {
+    let uses = Map.new<str, Vec<str>>()
+    for where in r.manifests.keys_view() {
+        let used: Vec<str> = []
+        for name in declared_packages(r.manifests.get_view(where) ?? continue, "deps") {
+            used.push(r.where_is.get_cloned(name) ?? continue)
+        }
+        uses.insert(where.clone(), used)
+    }
+    let (inside, whole): (Map<str, str>, Map<str, str>) = (Map.new(), Map.new())
+    for path in r.sources.keys_view() {
+        if !in_client(path) { continue }
+        inside.insert(path.clone(), r.sources.get_cloned(path) ?? "")
+        whole.insert(path.clone(), r.texts.get_cloned(path) ?? "")
+    }
+    f.add_all("kinds", tools.style.shape.check_kinds(r.manifests, uses))
+    f.add_all("kinds", tools.style.shape.check_hidden_packages(r.manifests))
+    f.add_all("kinds", tools.style.shape.check_arguments(inside, r.manifests))
+    f.add_all("room", tools.style.shape.check_sizes(whole, { path => r.package(path) }))
+    f.add_all("parts", tools.style.shape.check_compositions(inside, r.manifests))
+    f.add_all("parts", tools.style.shape.check_part_writes(inside, r.manifests))
+    f.add_all("near", tools.style.shape.check_full_names(inside, r.manifests, { path => r.package(path) }))
+}

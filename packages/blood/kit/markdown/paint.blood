@@ -1,0 +1,206 @@
+/// Draws laid out text: selection and chips below, then every run in its color.
+namespace kit.markdown
+
+/// A laid out document while it is drawn, and everything that shows in it. Its top left corner is at `x`, `y` of the
+/// open container, where only what is between `low` and `visible_bottom` can be seen.
+pub struct DocPainter {
+    pub doc: view Doc
+    pub layout: view DocLayout
+    pub x: f32
+    pub y: f32
+    pub visible_top: f32
+    pub visible_bottom: f32
+    /// The width it was laid out in.
+    pub w: f32
+    pub p: kit.Palette
+    pub now: u64
+    /// Things move. With Reduce Motion they don't.
+    pub is_animated: bool
+    /// The bytes that are selected, and the color behind them.
+    pub selected_bytes: Option<(u32, u32)> = .None
+    pub selection_color: ui.Color
+    /// The link under the pointer.
+    pub hovered_link: Option<u32> = .None
+    /// When its words came, while it is being written.
+    pub reveals: [TextReveal]
+    /// The code that was just copied, by the key of its panel.
+    pub copied_block: Option<u64> = .None
+    /// Its code and tables that move sideways.
+    pub scroll_areas: view kit.scroll.HorizontalAreas
+    pub tooltips: view kit.TooltipState
+}
+fn DocPainter.is_visible(a: DocPainter, top: f32, h: f32) -> bool { top < a.visible_bottom && top + h > a.visible_top }
+
+/// One line of a text on its way to the screen.
+priv struct LinePainter {
+    text: view LaidText
+    piece: view Piece
+    value: view str
+    /// Which line it is.
+    line_index: u64
+    line: ui.RichLine
+    /// Where its words start, and their baseline, which is on a whole pixel.
+    left: f32
+    baseline: f32
+    /// The bytes of the piece that are selected.
+    selected_bytes: Option<(u32, u32)>
+    /// How much of it shows: less under the edge of a section that folds, and while its text fades.
+    opacity: f32
+}
+/// Where byte `at` of the piece is.
+priv fn LinePainter.x_of<Msg>(t: LinePainter, mut v: ui.View<Msg>, at: u32) -> f32 {
+    t.left + v.rich_x(t.text.text, t.value, t.text.spans(t.piece)[0..], t.line, at)
+}
+
+/// The bytes of the piece that are selected. One past the end is its line break.
+priv fn selected_in_piece(picked: Option<(u32, u32)>, piece: Piece) -> Option<(u32, u32)> {
+    let .Some((from, to)) = picked else { return .None }
+    if to <= piece.start && from >= piece.start || from > piece.end || to <= from || to < piece.start { return .None }
+    let end = if to > piece.end { piece.end - piece.start + 1 } else { to - piece.start }
+    .Some((from.saturating_sub(piece.start), end))
+}
+
+/// Draws a text whose top left corner is at `x`, `y` of the open container.
+pub fn paint_body<Msg>(mut v: ui.View<Msg>, a: DocPainter, b: LaidText, x: f32, y: f32) {
+    let piece: view Piece = a.doc.pieces[b.piece]
+    let picked = selected_in_piece(a.selected_bytes, piece)
+    if b.visible_lines > 0 {
+        let h = std.num.min(b.height(), b.clip_bottom - b.y)
+        v.cursor_in(ui.Rect.new(x, y, std.num.max(b.w, b.text.width), h), .Text)
+    }
+    for l in b.line_at(a.visible_top - y)..b.visible_lines {
+        let top = y + b.line_top(l)
+        if top > a.visible_bottom { return }
+        let line = b.text.lines[l]
+        let t = LinePainter {
+            text: b, piece, value: a.doc.piece_text(piece), line_index: l, line, left: x + b.line_inset(l)
+            baseline: y + b.line_baseline(l), selected_bytes: picked
+            // A line that is only half out from under an edge is half there.
+            opacity: std.num.clamp((b.clip_bottom - b.y - b.line_top(l)) / b.line_height_at(l), 0.0, 1.0) * b.opacity
+        }
+        for i in line.first.to_u64()..line.last.to_u64() { paint_chip(mut v, a, t, b.text.runs[i]) }
+        paint_selection(mut v, a, t, x, top)
+        if picked is .Some(on) {
+            for i in line.first.to_u64()..line.last.to_u64() { paint_selected_chip(mut v, a, t, b.text.runs[i], on) }
+        }
+        for i in line.first.to_u64()..line.last.to_u64() {
+            let run = b.text.runs[i]
+            paint_run(mut v, a, t, run)
+            if link_of(b.spans(piece)[run.span.to_u64()].mark) is .Some(_) && t.opacity > 0.0 {
+                v.cursor_in(ui.Rect.new(t.left + run.x, top, run.w, b.line_height_at(l)), .Pointer)
+            }
+        }
+    }
+}
+
+/// The selected part of a line. `edge` is where the text starts.
+priv fn paint_selection<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, edge: f32, top: f32) {
+    let .Some((start, end)) = t.selected_bytes else { return }
+    let (b, line) = (t.text, t.line)
+    if end <= line.start || start > line.end || start == end { return }
+    let from = if start <= line.start { t.left } else { t.x_of(mut v, start) }
+    // A selection that goes on reaches the edge, as it does in a text view.
+    let goes_on = end > line.end && (
+        t.line_index + 1 < b.visible_lines || end > t.piece.end - t.piece.start
+    ) && b.align == 0.0
+    let to = if goes_on {
+        std.num.max(edge + b.w, t.left + line.w)
+    } else if end >= line.end {
+        t.left + line.w
+    } else {
+        t.x_of(mut v, end)
+    }
+    if to > from {
+        let color = a.selection_color.scale_alpha(b.opacity)
+        kit.fill_rect(mut v, ui.Rect.new(from, top, to - from, b.line_height_at(t.line_index)), color)
+    }
+}
+
+/// The chip under code in a text, as tall as the code font whatever is around it. None if the run has no chip.
+@budget(max_heap_allocs: 0)
+priv fn LinePainter.chip_rect(t: LinePainter, a: DocPainter, run: ui.RichRun) -> Option<ui.Rect> {
+    let spans = t.text.spans(t.piece)
+    let span = spans[run.span.to_u64()]
+    if span.mark & MARK_CHIP == 0 { return .None }
+    // Code that goes on in the next line has the same room around each part.
+    let size = a.p.size(.Body)
+    let tall = std.f32.ceil(size * (kit.ASCENT + kit.DESCENT))
+    // Capitals and digits have as much room above them as below, on whole pixels as the letters are.
+    let y = t.baseline - std.f32.floor(tall + size * CAP_HEIGHT) / 2.0
+    .Some(ui.Rect.new(t.left + run.x - span.pad, y, run.w + span.pad * 2.0, tall))
+}
+priv const CHIP_ALPHA: f32 = 0.09
+priv fn paint_chip<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: ui.RichRun) {
+    let .Some(at) = t.chip_rect(a, run) else { return }
+    let end = t.piece.start + run.end
+    let settled = !a.is_animated || has_settled(a.reveals, end, a.now)
+    let shade = if settled { t.opacity } else { t.opacity * alpha_at(a.reveals, end - 1, a.now) }
+    kit.fill_rect(
+        mut v, at, ui.Color.over_srgb(a.p.content_background, a.p.ink(1.0), CHIP_ALPHA * shade), a.p.clamped_radius(5.0)
+    )
+}
+/// The selection goes over the chips, and what it covers of one shows through it.
+priv fn paint_selected_chip<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: ui.RichRun, on: (u32, u32)) {
+    let (from, to) = (std.num.max(on.0, run.start), std.num.min(on.1, run.end))
+    if from >= to { return }
+    let .Some(at) = t.chip_rect(a, run) else { return }
+    let whole = from == run.start && to == run.end
+    let left = if from == run.start { at.x } else { t.x_of(mut v, from) }
+    let right = if to == run.end { at.x + at.w } else { t.x_of(mut v, to) }
+    let color = ui.Color.over_srgb(a.selection_color, a.p.ink(1.0), CHIP_ALPHA * t.opacity)
+    kit.fill_rect(
+        mut v, ui.Rect.new(left, at.y, right - left, at.h), color, if whole { a.p.clamped_radius(5.0) } else { 0.0 }
+    )
+}
+
+priv fn paint_run<Msg>(mut v: ui.View<Msg>, a: DocPainter, t: LinePainter, run: ui.RichRun) {
+    let spans = t.text.spans(t.piece)
+    let span = spans[run.span.to_u64()]
+    let x = t.left + run.x
+    let color = text_color_of(span.mark).color(a.p)
+    let color = if t.opacity < 1.0 { color.scale_alpha(t.opacity) } else { color }
+    let end = t.piece.start + run.end
+    let settled = !a.is_animated || has_settled(a.reveals, end, a.now)
+    let line = std.f32.round(t.baseline)
+    if span.mark & MARK_STRIKE != 0 { kit.fill_rect(mut v, ui.Rect.new(x, line - 4.0, run.w, 1.0), color) }
+    if link_of(span.mark) is .Some(link) && a.hovered_link == .Some(link) {
+        kit.fill_rect(mut v, ui.Rect.new(x, line + 2.0, run.w, 1.0), color)
+    }
+    if settled {
+        kit.paint_text(mut v, t.value[run.start.to_u64()..run.end.to_u64()], x, t.baseline, run.w, span.font, color)
+        return
+    }
+    // Cut the run where its words appeared, and fade each part in.
+    let at = t.piece.start + run.start
+    for birth in a.reveals {
+        if birth.end <= at { continue }
+        let to = std.num.min(end, birth.end)
+        if birth.time_ns <= a.now {
+            let (first, z) = (at - t.piece.start, to - t.piece.start)
+            let from = t.x_of(mut v, first)
+            let shade = color.scale_alpha(reveal_alpha(birth.time_ns, a.now))
+            kit.paint_text(mut v, t.value[first.to_u64()..z.to_u64()], from, t.baseline, run.w, span.font, shade)
+        }
+        at = to
+        if at >= end { return }
+    }
+}
+
+/// Whether the text up to byte `end` has faded in.
+priv fn has_settled(reveals: [TextReveal], end: u32, now: u64) -> bool {
+    let n = reveals.len()
+    n == 0 || end <= reveals[0].end || reveals[n - 1].time_ns + FADE_NS <= now
+}
+/// How visible the text at byte `at` is.
+@budget(max_heap_allocs: 0)
+pub fn alpha_at(reveals: [TextReveal], at: u32, now: u64) -> f32 {
+    for b in reveals { if at < b.end { return reveal_alpha(b.time_ns, now) } }
+    1.0
+}
+/// How visible text that appeared at `at` is by `now`.
+@budget(max_heap_allocs: 0)
+priv fn reveal_alpha(at: u64, now: u64) -> f32 {
+    if now <= at { return 0.0 }
+    let t = std.num.min(1.0, (now - at).to_f32() / FADE_NS.to_f32())
+    1.0 - (1.0 - t) * (1.0 - t)
+}

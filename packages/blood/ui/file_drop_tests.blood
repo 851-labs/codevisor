@@ -1,0 +1,155 @@
+/// Drags of files through the real host, on a board that only these tests have. No file has to be there.
+namespace ui.file_drop_tests
+
+@derive(Eq, Show) priv enum Msg { Got(str), Lend }
+priv struct State { log: Vec<str> = [] }
+
+priv const FILE_TYPE: str = "public.file-url"
+/// A picture of 2 by 1 pixels.
+priv const PNG: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
+    0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0,
+    13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 0, 4, 255, 1, 7, 0, 1, 255,
+    226, 35, 158, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+]
+
+priv fn told(e: ui.FileDrop, how: ui.DropHow) -> str {
+    let done = match how { .Copy => "Copy", .Move => "Move", .Link => "Link" }
+    "${std.text.join(e.paths, " ")} $done own ${e.own} at ${e.x.to_u32()}"
+}
+/// The left half lends out what it holds. Both take files: with Option they copy, with Control they make aliases.
+priv fn draw(_s: State, mut v: ui.View<Msg>) {
+    v.row("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v =>
+        for half in ["left", "right"] {
+            v.col(half, ui.Box { w: .Fixed(150.0), h: .Fill }) { mut v => () }
+            v.on_drag { e => if e.kind is .Move { .Some(.Lend) } else { .None } }
+            v.on_file_drop { move e =>
+                let how: ui.DropHow = if e.keys.opt || !e.may_move { .Copy } else if e.keys.ctrl { .Link } else { .Move }
+                match e.phase {
+                    .Enter | .Move => (how, .Take)
+                    .Leave => (how, .Pass)
+                    .Land => (how, .Send(.Got("$half ${told(e, how)}")))
+                }
+            }
+        }
+    }
+}
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Got(what) { s.log.push(what.clone()) }
+    move cmds
+}
+
+priv const ONLY: u8 = 0
+priv struct Desk { windows: ui.app.Runner<u8, Msg>, s: State = State {} }
+priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+    let d = Desk { windows: ui.app.Runner.headless<u8, Msg>() }
+    d.turn()
+    d
+}
+priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } {
+    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest)
+}
+priv fn shown(_s: State, mut sh: ui.app.Shell<u8, Msg>) {
+    let size = ui.Size { w: 300.0, h: 200.0 }
+    sh.window(ONLY, "Files", ui.app.WindowSpec { size, least: size, kind: "Files" }, .Got("closed"))
+}
+priv fn rest(
+    mut _s: State, _id: u8, mut _sh: ui.Window, mut _w: ui.Scene<Msg>, move _t: ui.Turn
+) -> (bool, u64) {
+    (false, 0)
+}
+/// Drags the board over the window and lets go there. Returns how the pointer showed it.
+priv fn Desk.drop(mut d: Desk, x: f32, keys: u32) -> u64 needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    let host = d.windows.host(ONLY)
+    let over = (ui.engine.DROP_OVER | keys).to_u64()
+    let _ = ui.PrivateBoard.drag(host, over, x, 20.0)
+    d.turn()
+    let takes = ui.PrivateBoard.drag(host, over, x, 20.0)
+    let _ = ui.PrivateBoard.drag(host, (ui.engine.DROP_LAND | keys).to_u64(), x, 20.0)
+    d.turn()
+    takes
+}
+priv fn put(kind: str, text: str, more: bool) needs { ui.PrivateBoard } {
+    let (k, b) = (std.bytes.of_str(kind), std.bytes.of_str(text))
+    assert ui.PrivateBoard.put(k.view_of(), b.view_of(), if more { 1u64 } else { 0u64 }) == 1
+}
+priv fn put_away() needs { ui.PrivateBoard } {
+    let none = std.bytes.Bytes.new()
+    let _ = ui.PrivateBoard.put(none.view_of(), none.view_of(), 0u64)
+}
+
+@tag("live") test "files of another app land by their paths, all of them, and the keys say how" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        let d = Desk.open()
+        defer d.windows.close()
+        put(FILE_TYPE, "file:///none/a%20b", false)
+        put(FILE_TYPE, "file:///none/%C3%A4", true)
+        let links = ui.engine.DROP_LINKS
+        assert d.drop(20.0, links) == ui.engine.TAKES_MOVE
+        assert d.drop(170.0, links | ui.engine.DROP_OPT) == ui.engine.TAKES_COPY
+        assert d.drop(20.0, links | ui.engine.DROP_CTRL) == ui.engine.TAKES_LINK
+        assert d.drop(20.0, ui.engine.DROP_COPY) == ui.engine.TAKES_COPY
+        assert d.s.log == [
+            "left /none/a b /none/ä Move own false at 20", "right /none/a b /none/ä Copy own false at 20"
+            "left /none/a b /none/ä Link own false at 20", "left /none/a b /none/ä Copy own false at 20"
+        ]
+        // An alias that the other app doesn't allow.
+        assert d.drop(20.0, ui.engine.DROP_CTRL) == 0 && d.s.log.len() == 4
+        d.s.log = []
+        for i in 0..200u64 { put(FILE_TYPE, "file:///none/$i", i > 0) }
+        assert d.drop(20.0, 0) == ui.engine.TAKES_MOVE
+        assert d.s.log[0].contains("/none/199 Move")
+        put("public.utf8-plain-text", "words", false)
+        assert d.drop(20.0, 0) == 0 && d.s.log.len() == 1
+    }
+}
+
+@tag("live") test "files that a window lends can come back to where they were, and it hears how that ended" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put("public.utf8-plain-text", "words", false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let host = d.windows.host(ONLY)
+        let at = ui.Rect.new(0.0, 0.0, 9.0, 9.0)
+        let wire = ui.engine.lend_wire([("/none/b", at, 0u32), ("/none/ä", at, 0u32)])
+        let own = ui.engine.DROP_OWN
+        for (keys, takes) in [(own, ui.engine.TAKES_MOVE), (own | ui.engine.DROP_OPT, ui.engine.TAKES_COPY)] {
+            assert ui.WindowHost.post_event(host, ui.engine.EV_DOWN.to_u64(), 0, 160, 160) != 0
+            d.turn()
+            let number = ui.WindowHost.lend_files(host, 1, wire.view_of())
+            assert number != 0 && ui.WindowHost.lent(host) == 0
+            d.turn()
+            assert d.windows.scene(ONLY) is .Some(w) && w.eph.grip is .None
+            assert d.drop(20.0, keys) == takes
+            assert ui.WindowHost.lent(host + 1) == 0
+            assert ui.WindowHost.lent(host) == number * 256 + takes && ui.WindowHost.lent(host) == 0
+        }
+        assert d.s.log == ["left /none/b /none/ä Move own true at 20", "left /none/b /none/ä Copy own true at 20"]
+        assert ui.WindowHost.lend_files(host, 1, ui.engine.lend_wire([]).view_of()) == 0
+    }
+}
+
+@tag("live") test "promised files land by their paths and stay" {
+    provide { std.sys.FsSys, std.sys.SystemFs, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        let kind = std.bytes.of_str("public.png")
+        assert ui.PrivateBoard.put(kind.view_of(), PNG[0..PNG.len()], 0) == 1
+        let d = Desk.open()
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.windows.host(ONLY), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        let wire = ui.engine.parcel_wire(ui.Parcel { name: "Sky", ..held })
+        assert ui.PrivateBoard.promise(wire.view_of()) == 1
+        assert d.drop(170.0, 0) == ui.engine.TAKES_MOVE
+        assert d.s.log.is_empty()
+        let _ = ui.PrivateBoard.arrive(10_000)
+        d.turn()
+        // They were dropped 20 points into the right half.
+        assert d.s.log.len() == 1 && d.s.log[0].ends_with("Sky.png Move own false at 20")
+        let words = [w.clone() for w in d.s.log[0].split(" ")]
+        let folder = std.path.parent(words[1]) ?? ""
+        assert folder.contains("/promised-") && std.sys.Fs.exists(words[1])?
+        std.sys.Fs.remove_tree(folder)?
+    }
+}

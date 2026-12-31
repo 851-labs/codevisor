@@ -1,0 +1,132 @@
+/// The window as it is drawn: its panes, the bar over them, and what lies over all of it.
+namespace client.window
+
+const DEFAULT_WIDTH: f32 = 1280.0
+pub const DEFAULT_SIZE: ui.Size = ui.Size { w: DEFAULT_WIDTH, h: 820.0 }
+priv const MIN_SIZE: ui.Size = ui.Size { w: 480.0, h: 400.0 }
+
+pub fn windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    let spec = dev_tools.window.spec("Codevisor", s.tools.headless.size ?? DEFAULT_SIZE, s.appearance)
+    spec.least = MIN_SIZE
+    spec.faces = kit.theme_fonts()
+    sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
+    sh.on_open(.Start)
+    sh.on_quit(.Run(Command.Quit.id()), false)
+}
+pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
+    s.tools.frame(Msg.ToggleHud, mut v) { mut v => s.draw(s.tools.palette(v.look()), mut v) }
+}
+
+priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.height())
+    if !s.panes.is_window_width(w) { v.tell_first(.Resized(w)) }
+    let f = s.panes.frame(w, p, mut v)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        s.commands.strokes.bind(mut v, s.commands.keymap, []) { m => .Keys(m) }
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            v.stack("sidebar", ui.Box { w: .Fixed(f.left), h: .Fill, style: clip }) { mut v =>
+                if f.left > 0.0 { s.draw_sidebar(f.sidebar, h, p, mut v) }
+            }
+            v.describe_name("Sidebar")
+            let page = v.style(ui.Style { bg: .Some(p.content_background), clip_children: true })
+            v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
+                s.draw_page(ui.Size { w: std.num.max(w - f.left - f.right, 1.0), h }, p, mut v)
+            }
+            v.describe_name("Page")
+            v.stack("inspector", ui.Box { w: .Fixed(f.right), h: .Fill, style: clip }) { mut v =>
+                if f.right > 0.0 { s.draw_inspector(f.inspector, p, mut v) }
+            }
+            v.describe_name("Inspector")
+        }
+        v.scope("edges", { (move m: client.panes.Msg) -> Msg => .Panes(m) }) { mut v =>
+            s.panes.draw_dividers(f, ui.Size { w, h }, p, mut v)
+        }
+        v.stack("bar", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            s.draw_toolbar(f, w, p, mut v)
+        }
+        s.draw_drawer(f, ui.Size { w, h }, p, mut v)
+        if s.page_index() is .Some(i) {
+            let id = s.pages[i].id().to_owned()
+            v.scope("dragged", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
+                s.pages[i].draw_dragged(p, mut v)
+            }
+        }
+        let look = kit.CommandPaletteStyle { prompt: "Search commands" }
+        kit.command_palette(
+            mut v, "palette", s.commands.palette, s.commands.items, look, ui.Size { w, h }, p
+        ) { move m => .Palette(move m) }
+        kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
+    }
+}
+/// The sidebar `w` wide, on its material. While it slides, it goes along with its right edge.
+priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.material("material", .Sidebar, ui.CornerRadii {})
+    v.row("slide", ui.Box { h: .Fill, justify: .End }) { mut v =>
+        v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+            v.scope("list", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
+                s.sidebar.draw(w, h, p, mut v)
+            }
+        }
+    }
+}
+priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.material("material", .Sidebar, ui.CornerRadii {})
+    let .Workspace(id) = s.shown else { return }
+    let .Some(workspace) = s.known.workspace(id) else { return }
+    v.stack("content", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+        v.scope("sections", { (move m: client.inspector.Msg) -> Msg => .Inspector(m) }) { mut v =>
+            let of = client.inspector.Subject { workspace, machine: s.known.machine(workspace.machine) }
+            s.inspector.draw(of, w, p, mut v)
+        }
+    }
+}
+/// The page under the toolbar.
+priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let room = ui.Rect.new(0.0, kit.TOOLBAR_HEIGHT, size.w, std.num.max(size.h - kit.TOOLBAR_HEIGHT, 1.0))
+    kit.place(mut v, "content", room) { mut v =>
+        if s.page_index() is .Some(i) {
+            let id = s.pages[i].id().to_owned()
+            v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
+                s.pages[i].draw(ui.Size { w: room.w, h: room.h }, p, mut v)
+            }
+        } else {
+            let page = kit.EmptyState { symbol: client.icons.Icon.NewChat.symbol(), title: "What should we work on?" }
+            kit.empty_state(mut v, "new chat", page, p, .None, .None)
+        }
+    }
+}
+/// The pane that lies over the page in a narrow window. A click beside it or Escape closes it.
+priv fn State.draw_drawer(s: State, f: client.panes.Frame, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let has_sidebar = s.panes.placement(.Sidebar) is .Drawer
+    let has_inspector = s.panes.placement(.Inspector) is .Drawer
+    let slide = p.scaled_motion(kit.PANEL_RESIZE)
+    let left = v.spring("sidebar drawer", if has_sidebar { 1.0 } else { 0.0 }, slide)
+    let right = v.spring("inspector drawer", if has_inspector { 1.0 } else { 0.0 }, slide)
+    if left <= 0.0 && right <= 0.0 { return }
+    v.stack("drawers", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        if has_sidebar || has_inspector {
+            v.key(.Escape, ui.Mods {}, .Panes(.CloseDrawer))
+            kit.place(mut v, "beside", ui.Rect.new(0.0, 0.0, size.w, size.h)) { mut v =>
+                kit.invisible_button(mut v, "Close", size.w, size.h, p, .Panes(.CloseDrawer))
+            }
+        }
+        let panel = ui.Style {
+            bg: .Some(p.window_background), clip_children: true, shadow_blur: 24.0, shadow_dy: 4.0, shadow_alpha: 0.3
+        }
+        if left > 0.0 {
+            let at = ui.Rect.new((left - 1.0) * f.sidebar, 0.0, f.sidebar, size.h)
+            kit.place_styled(mut v, "sidebar", at, panel) { mut v =>
+                s.draw_sidebar(f.sidebar, size.h, p, mut v)
+                s.draw_drawer_button(.ToggleSidebar, .ShowSidebar, f.sidebar, p, mut v)
+            }
+        }
+        if right > 0.0 {
+            let at = ui.Rect.new(size.w - right * f.inspector, 0.0, f.inspector, size.h)
+            kit.place_styled(mut v, "inspector", at, panel) { mut v =>
+                s.draw_inspector(f.inspector, p, mut v)
+                s.draw_drawer_button(.ToggleInspector, .ShowInspector, f.inspector, p, mut v)
+            }
+        }
+    }
+}

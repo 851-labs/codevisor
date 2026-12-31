@@ -1,0 +1,66 @@
+/// Finds what a screen reader can reach but can't tell what it is.
+namespace ui.engine
+
+/// Whether a person does something with a node of this role, or goes to it for what it shows, so that
+/// it is nothing without a name.
+fn Role.needs_name(r: Role) -> bool {
+    match r {
+        .Button | .TextField | .Switch | .Dialog | .CheckBox | .Radio | .RadioGroup | .Slider | .PopUp | .Link => true
+        .Progress | .Disclosure | .TextArea | .Splitter | .Image | .Heading | .SearchField | .SecretField => true
+        .Group | .Grid | .ScrollView | .List | .ListItem | .Label | .Embed => false
+    }
+}
+
+namespace ui
+
+/// What is wrong with the accessibility of the last frame, a line for each fault: a control or a heading
+/// without a name, and a node that takes input without a role or a name that says what it is. What is
+/// `decorative` was left out on purpose, and what Tab skips only hears the pointer.
+/// For tests: `assert ui.access_faults(scene).is_empty()`.
+pub fn access_faults<Msg>(w: ui.Scene<Msg>) -> Vec<str> {
+    let faults: Vec<str> = []
+    let tree = w.a11y.curr.nodes.view_of()
+    let bytes: [u8] = w.a11y.curr.name_bytes()
+    let decl: view ui.engine.Decl = w.slab.v.decl
+    for n in tree {
+        let fault: str = if n.label_len == 0 && n.role.needs_name() {
+            "no name"
+        } else if n.label_len == 0 && n.value_len == 0 && takes_input(decl, n) {
+            "takes input and says nothing"
+        } else if n.role is .Group && is_pressed(decl, n) {
+            "is pressed and has no role"
+        } else { continue }
+        // The nearest names around it say where it is.
+        let path = ""
+        let up = n.parent
+        for _ in 0..64 {
+            let .Some(at) = w.a11y.curr.find(up) else { break }
+            let p = tree[at]
+            if p.label_len > 0 {
+                let from = p.label_at.to_u64()
+                path = " in \"${std.text.from_utf8_lossy(bytes[from..from + p.label_len.to_u64()])}\"$path"
+            }
+            up = p.parent
+        }
+        let value = std.text.from_utf8_lossy(bytes[n.value_at.to_u64()..(n.value_at + n.value_len).to_u64()])
+        faults.push("${n.role.name()} \"$value\", ${n.bounds.w} by ${n.bounds.h}: $fault$path")
+    }
+    faults
+}
+
+priv fn is_pressed(decl: ui.engine.Decl, n: ui.engine.Sem) -> bool {
+    let .Some(i) = decl.find(n.id) else { return false }
+    decl.has_routes && decl.msg[i.to_u64()] is .Some(_)
+}
+priv fn takes_input(decl: ui.engine.Decl, n: ui.engine.Sem) -> bool {
+    if n.role is .ScrollView { return false }
+    let .Some(i) = decl.find(n.id) else { return false }
+    if is_pressed(decl, n) { return true }
+    let (hears, skipped) = (false, false)
+    for m in decl.marks {
+        if m.node != i { continue }
+        hears = hears || m.input_mask != 0 || m.draggable
+        skipped = skipped || m.skips_tab
+    }
+    hears && !skipped
+}

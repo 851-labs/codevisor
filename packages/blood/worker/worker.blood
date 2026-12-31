@@ -1,0 +1,11 @@
+/// What the thread that draws and its workers agree on. `channel.blood` has the queue between them.
+namespace worker
+
+/// Tells the app's thread that a worker has something for it. It is called from other threads.
+pub shareable service Wake {
+    fn notify()
+    /// A task is about to take its turn with what a worker knows. Only a test does something here.
+    fn before_lock() {}
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }

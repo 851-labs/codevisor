@@ -1,0 +1,416 @@
+/// Tabs that open, close, move and change at random while others are still on their way.
+namespace kit.tab_bar
+
+priv const IDS: [str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+priv const LONG_TITLE: str = "a title that is longer than most.blood"
+/// Layout may put an edge on a pixel.
+priv const EDGE_TOLERANCE: f32 = 0.6
+/// The most of the room that an edge crosses in a 60th of a second: the spring is fastest at about an eighth.
+priv const MAX_FRAME_SHARE: f32 = 0.16
+
+@derive(Eq) priv enum FuzzMsg { Strip(TabMsg), Drag(kit.reorder.DragMsg) }
+priv struct FuzzPage {
+    strip: TabBarState
+    drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
+    tabs: Vec<Tab> = []
+    selected: str = ""
+    w: f32
+    is_reduced: bool = false
+    is_shown: bool = true
+    max_tab_width_pt: Option<f32> = .None
+}
+impl ui.App<FuzzMsg> for FuzzPage {
+    fn draw(s: FuzzPage, mut v: ui.View<FuzzMsg>) {
+        let p = kit.standard_palette(false)
+        p.reduce_motion = s.is_reduced
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.is_shown {
+                let bar = TabBar {
+                    label: "Tabs", tabs: s.tabs, selected: s.selected, w: s.w, max_tab_width_pt: s.max_tab_width_pt
+                }
+                draw(mut v, "tabs", s.strip, s.drag, bar, p) { move m => .Strip(move m) }
+            }
+            s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
+        }
+    }
+    fn on(mut s: FuzzPage, msg: FuzzMsg, mut c: ui.Cmds<FuzzMsg>) {
+        match msg.clone() {
+            .Drag(m) => s.drag.on(m.clone(), mut c)
+            .Strip(m) => match s.strip.on(mut s.drag, m.clone(), mut c) {
+                .Some(.Select(id)) => s.selected = id
+                .Some(.Close(id)) => s.close(id)
+                .Some(.Move { id, to }) => if s.tabs.find_index({ t => t.id == id }) is .Some(i) {
+                    kit.reorder.move_item(mut s.tabs, i, to)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+priv fn FuzzPage.close(mut s: FuzzPage, id: str) {
+    let i = s.tabs.find_index({ t => t.id == id }) ?? return
+    s.tabs.retain({ t => t.id != id })
+    if s.selected == id && !s.tabs.is_empty() {
+        s.selected = s.tabs[std.num.min(i, s.tabs.len() - 1)].id.clone()
+    }
+}
+
+/// Where a tab is on the screen, also one that is closing.
+@derive(Eq, Show) priv struct Seen { id: str, x: f32, w: f32, is_closing: bool }
+
+priv fn strip_of() -> ui.Id { ui.key("page").child("tabs") }
+priv fn seen(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>) -> Vec<Seen> {
+    if !d.page.is_shown { return [] }
+    let row = row_id(strip_of())
+    let out: Vec<Seen> = []
+    for e in merge_tabs(d.page.strip.shown_tabs, d.page.tabs) {
+        if d.scene.rect_of(content_id(row, e.tab.id)) is .Some(r) {
+            out.push(Seen { id: e.tab.id.clone(), x: r.x, w: r.w, is_closing: e.index is .None })
+        }
+    }
+    out
+}
+priv fn row_of(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>) -> ui.Rect {
+    d.scene.rect_of(row_id(strip_of())) ?? ui.Rect.zero()
+}
+
+/// Whether there is no tab that fills the room.
+priv fn has_no_wide(tabs: [Tab]) -> bool { !tabs.any({ t => !t.is_pinned }) }
+/// What may be told of the way since the tabs last rested.
+@derive(Copy) priv struct Since { is_reordered: bool = false, had_no_wide: bool = false, farthest: f32 = 0.0 }
+
+/// What is wrong in this frame, or "".
+priv fn fault(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>, since: Since, is_roomy: bool) -> str {
+    let tabs = seen(d)
+    let row = row_of(d)
+    for t in d.page.tabs {
+        if d.page.is_shown && !tabs.any({ s => s.id == t.id }) { return "a tab is missing: ${t.id}" }
+    }
+    for i in 0..tabs.len() {
+        let (id, x, w) = (tabs[i].id.clone(), tabs[i].x, tabs[i].w)
+        if w < 0.0 { return "a negative width: $id" }
+        let end = x + w
+        if x < row.x - EDGE_TOLERANCE || end > row.right() + EDGE_TOLERANCE + if w == 0.0 { TAB_GAP } else { 0.0 } {
+            return "outside the row: $id at $x to $end in ${row.x} to ${row.right()}"
+        }
+        if since.is_reordered || i == 0 { continue }
+        let (before, b_w) = (tabs[i - 1].id.clone(), tabs[i - 1].w)
+        let gap = x - tabs[i - 1].x - b_w
+        let least = if b_w > 0.0 { TAB_GAP } else { 0.0 }
+        if gap < least - EDGE_TOLERANCE || gap > TAB_GAP + EDGE_TOLERANCE {
+            return "a wrong gap: $gap between $before and $id in ${tabs}"
+        }
+    }
+    let has_all_room = d.page.strip.style is .Glass && is_roomy && !since.is_reordered && !since.had_no_wide
+        && d.page.max_tab_width_pt is .None
+    if has_all_room && !tabs.is_empty() {
+        let last = tabs[tabs.len() - 1].clone()
+        let end = last.x + last.w + if last.w == 0.0 { 0.0 } else { TAB_GAP }
+        if (end - (row.x + d.page.w - glass_inset(kit.TAB_ROW_HEIGHT) + TAB_GAP)).abs() > TAB_GAP + EDGE_TOLERANCE {
+            return "a hole at the end: tabs end at $end of ${d.page.w}"
+        }
+    }
+    capsule_fault(d, tabs, since.is_reordered)
+}
+/// The capsule of glass around tabs no wider than asked, as a tab of its own for `jump`.
+priv fn capsule_of(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>) -> Vec<Seen> {
+    if !d.page.is_shown || !(d.page.strip.style is .Glass) || d.page.max_tab_width_pt is .None { return [] }
+    let .Some(r) = d.scene.rect_of(strip_of().child("capsule")) else { return [] }
+    // The first tab and the last come and go with the ends of the capsule.
+    if r.w <= glass_inset(kit.TAB_ROW_HEIGHT) * 2.0 + EDGE_TOLERANCE { return [] }
+    [Seen { id: "capsule", x: r.x, w: r.w, is_closing: false }]
+}
+/// What is wrong with the capsule around `tabs`, or "": it lies past the tab bar, or while it is narrower than
+/// that and they don't scroll, a tab lies past it or a hole after the last one.
+priv fn capsule_fault(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>, tabs: [Seen], is_reordered: bool) -> str {
+    for c in capsule_of(d) {
+        let (edge, inset) = (c.x + c.w, glass_inset(kit.TAB_ROW_HEIGHT))
+        if c.w > d.page.w + EDGE_TOLERANCE { return "the capsule ends at $edge, past the tab bar" }
+        // Tabs that scroll can lie anywhere under it.
+        let row = row_of(d)
+        let scrolls = row.x < c.x - EDGE_TOLERANCE || row.w > d.page.w + EDGE_TOLERANCE
+        if is_reordered || scrolls || c.w >= d.page.w - EDGE_TOLERANCE { continue }
+        let reach: f32 = 0.0
+        for t in tabs { if t.w > 0.0 { reach = std.num.max(reach, t.x + t.w) } }
+        if reach == 0.0 { continue }
+        if reach > edge - inset + EDGE_TOLERANCE { return "a tab ends at $reach, past the capsule at $edge" }
+        if edge - inset - reach > TAB_GAP * 2.0 + EDGE_TOLERANCE { return "a hole in the capsule from $reach to $edge" }
+    }
+    ""
+}
+/// Whether something is elsewhere than in the frame before, by more than `most`.
+priv fn jump(was: [Seen], now: [Seen], most: f32, held: str) -> str {
+    for b in now {
+        if b.id == held { continue }
+        let .Some(i) = was.find_index({ a => a.id == b.id }) else { continue }
+        let by = std.num.max((was[i].x - b.x).abs(), (was[i].x + was[i].w - b.x - b.w).abs())
+        if by > most + EDGE_TOLERANCE { return "a jump: ${b.id} by $by, from ${was[i].x} ${was[i].w} to ${b.x} ${b.w}" }
+    }
+    // What was closed doesn't vanish.
+    for a in was {
+        if a.w > 1.0 + most && !now.any({ b => b.id == a.id }) { return "a tab vanished: ${a.id}, ${a.w} wide" }
+    }
+    ""
+}
+
+priv fn some_tab(mut t: std.Tape, id: str) -> Tab {
+    let title = match t.pick(3) { 0 => id.clone(), 1 => "window.blood", _ => LONG_TITLE }
+    let symbol: kit.Symbol = if t.bool() { .DocText } else { .None }
+    Tab { id: id.clone(), title, symbol }
+}
+
+/// One thing that the app or the person does. Says whether tabs change places, and whether they may jump.
+@derive(Copy) priv struct StepKind { reorders: bool = false, jumps: bool = false }
+
+priv fn take_step(
+    mut t: std.Tape, mut d: kit.testing.TestWindow<FuzzPage, FuzzMsg>, mut is_down: bool, max_tabs: u64
+) -> StepKind {
+    let n = d.page.tabs.len()
+    let kinds: [str; 14] = [
+        "open", "open", "open", "close", "close", "close", "select", "move", "resize", "rename", "pin", "replace"
+        "drag", "hide"
+    ]
+    let kind = kinds[t.pick(kinds.len())].clone()
+    let i = t.pick(std.num.max(n, 1))
+    t.show("did", "$kind $i of $n")
+    let out = StepKind {}
+    match kind {
+        "open" => {
+            let free = [id.clone() for id in IDS if !d.page.tabs.any({ o => o.id == id })]
+            if n < max_tabs && !free.is_empty() {
+                let one = some_tab(mut t, free[t.pick(free.len())])
+                let pins: u64 = 0
+                for o in d.page.tabs { if o.is_pinned { pins += 1 } }
+                // One that is still closing may come back elsewhere.
+                out.reorders = seen(d).any({ o => o.id == one.id })
+                if t.bool() { d.page.selected = one.id.clone() }
+                one.is_preview = t.pick(4) == 0
+                kit.reorder.insert_item(mut d.page.tabs, pins + t.pick(n - pins + 1), move one)
+            }
+        }
+        "close" => if n > 0 { d.page.close(d.page.tabs[i].id.clone()) }
+        "select" => if n > 0 { d.page.selected = d.page.tabs[i].id.clone() }
+        "move" => if n > 0 {
+            let to = allowed_index(d.page.tabs, .Some(i), t.pick(n))
+            out.reorders = to != i
+            kit.reorder.move_item(mut d.page.tabs, i, to)
+        }
+        "resize" => {
+            d.page.w = 200.0 + t.pick(700).to_f32()
+            out.jumps = true
+        }
+        "rename" => if n > 0 { d.page.tabs[i].title = some_tab(mut t, "x").title.clone() }
+        "pin" => if n > 0 {
+            let one = d.page.tabs.try_remove(i) ?? return out
+            one.is_pinned = !one.is_pinned
+            one.symbol = .DocText
+            let pins: u64 = 0
+            for o in d.page.tabs { if o.is_pinned { pins += 1 } }
+            kit.reorder.insert_item(mut d.page.tabs, pins, move one)
+            out.reorders = true
+        }
+        // The tab only looked at makes room for another one in its place.
+        "replace" => if d.page.tabs.find_index({ o => o.is_preview }) is .Some(at) {
+            let there = seen(d)
+            let free = [
+                id.clone() for id in IDS if !d.page.tabs.any({ o => o.id == id }) && !there.any({ o => o.id == id })
+            ]
+            if !free.is_empty() {
+                let one = some_tab(mut t, free[0])
+                one.is_preview = true
+                if d.page.selected == d.page.tabs[at].id { d.page.selected = one.id.clone() }
+                d.page.tabs[at] = move one
+                out.jumps = true
+            }
+        }
+        "drag" => {
+            let (x, y): (f32, f32) = (t.pick(900).to_f32(), if t.pick(4) == 0 { 150.0 } else { 18.0 })
+            out = StepKind { reorders: true, jumps: true }
+            if is_down { d.send_input(.Up { x, y }) } else {
+                d.send_input(.Down { x, y: 18.0 })
+                d.send_input(.Move { x: x + 9.0, y: 18.0 })
+                d.send_input(.Move { x: t.pick(900).to_f32(), y })
+            }
+            is_down = !is_down
+        }
+        _ => {
+            d.page.is_shown = !d.page.is_shown
+            out.jumps = true
+        }
+    }
+    out
+}
+
+priv fn random_strip(mut t: std.Tape) -> TabBarState {
+    let out = TabBarState { style: [TabStyle.Plain, .Pills, .Glass][t.pick(3)] }
+    if t.bool() { out.drag_area = .TabBar }
+    out
+}
+
+/// The tabs as a window shows them that opens now.
+priv fn fresh(d: kit.testing.TestWindow<FuzzPage, FuzzMsg>) -> Vec<Seen> {
+    let page = FuzzPage {
+        strip: TabBarState { style: d.page.strip.style }, tabs: [t.clone() for t in d.page.tabs]
+        selected: d.page.selected.clone(), w: d.page.w, max_tab_width_pt: d.page.max_tab_width_pt
+    }
+    let other = kit.testing.TestWindow.open(900.0, 200.0, move page)
+    let row = row_of(other)
+    [Seen { x: s.x - row.x, ..s.clone() } for s in seen(other)]
+}
+
+test "whatever opens, closes and moves tabs on their way, they stay side by side, glide and rest in the end" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "tab motion", seed: 1230, trials: 250) { mut t =>
+            let is_roomy = t.bool()
+            let page = FuzzPage {
+                strip: random_strip(mut t), w: if is_roomy { 900.0 } else { 420.0 }, is_reduced: t.pick(8) == 0
+            }
+            for i in 0..t.pick(5) { page.tabs.push(some_tab(mut t, IDS[i])) }
+            if !page.tabs.is_empty() { page.selected = page.tabs[0].id.clone() }
+            if t.pick(3) == 0 { page.max_tab_width_pt = .Some(100.0 + t.pick(200).to_f32()) }
+            let is_reduced = page.is_reduced
+            t.show("page", "${page.tabs.len()} tabs, ${page.w} wide, reduced $is_reduced, glass ${page.strip.style is .Glass}, at most ${page.max_tab_width_pt ?? 0.0}")
+            let d = kit.testing.TestWindow.open(900.0, 200.0, move page)
+            let since = Since { had_no_wide: has_no_wide(d.page.tabs) }
+            let fits = is_roomy
+            let is_down = false
+            let wrong = random_tests.run_steps(mut t, 30) { mut t =>
+                let (before, capsule_before) = (seen(d), capsule_of(d))
+                since.farthest = std.num.max(since.farthest, row_of(d).w)
+                let was_away = !d.page.is_shown
+                let kind = take_step(mut t, mut d, mut is_down, if is_roomy { 5 } else { 10 })
+                if d.page.w < 900.0 { fits = false }
+                // Nothing moves in the moment of the change: it all sets out from where it is.
+                d.redraw()
+                since.is_reordered = since.is_reordered || kind.reorders || is_down
+                since.had_no_wide = since.had_no_wide || has_no_wide(d.page.tabs)
+                let held = match d.page.drag.item() { .Some(h) => h.id.clone(), .None => "" }
+                if !kind.jumps && !is_reduced && !was_away {
+                    let why = jump(before, seen(d), 0.0, held)
+                    if !why.is_empty() { return "at once, $why" }
+                    let why = jump(capsule_before, capsule_of(d), 0.0, "")
+                    if !why.is_empty() && held.is_empty() { return "at once, $why" }
+                }
+                let why = fault(d, since, fits)
+                if !why.is_empty() { return why }
+                let frames = match t.pick(4) { 0 => 0u64, 1 => 1, 2 => t.pick(12), _ => t.pick(50) }
+                t.show("frames", "$frames")
+                for _ in 0..frames {
+                    let (last, capsule_last) = (seen(d), capsule_of(d))
+                    since.farthest = std.num.max(since.farthest, std.num.max(d.page.w, row_of(d).w))
+                    d.draw_frames(1)
+                    let why = fault(d, since, fits)
+                    if !why.is_empty() { return why }
+                    if !is_down && !is_reduced && !since.is_reordered {
+                        let why = jump(last, seen(d), MAX_FRAME_SHARE * since.farthest, held)
+                        if !why.is_empty() { return "in a frame, $why" }
+                        let why = jump(capsule_last, capsule_of(d), MAX_FRAME_SHARE * since.farthest, "")
+                        if !why.is_empty() { return "in a frame, $why" }
+                    }
+                }
+                if !is_down && !d.scene.wants_frame() { since = Since { had_no_wide: has_no_wide(d.page.tabs) } }
+                ""
+            }
+            if !wrong.is_empty() { return wrong }
+            if is_down { d.send_input(.Up { x: 1.0, y: 190.0 }) }
+            d.page.is_shown = true
+            d.redraw()
+            d.advance_ms(3000)
+            if d.scene.wants_frame() { return "it doesn't come to rest" }
+            let row = row_of(d)
+            let now = seen(d)
+            let want = fresh(d)
+            if now.len() != want.len() { return "a tab stays behind: ${now.len()} and not ${want.len()}" }
+            for i in 0..now.len() {
+                let (a, b) = (now[i].clone(), want[i].clone())
+                if a.id != b.id || (a.x - row.x - b.x).abs() > 0.05 || (a.w - b.w).abs() > 0.05 {
+                    return "the end differs: ${a.id} at ${a.x - row.x} ${a.w}, and ${b.id} at ${b.x} ${b.w}"
+                }
+            }
+            if d.page.strip.shown_tabs.len() != d.page.tabs.len() { return "a closed tab is remembered" }
+            ""
+        }
+    }
+}
+
+@derive(Eq) priv enum PairMsg { Strip { bar: u64, m: TabMsg }, Drag(kit.reorder.DragMsg) }
+/// Two tab bars of a window, one under the other, that share what is dragged.
+priv struct PairPage {
+    strips: Vec<TabBarState> = [TabBarState {}, TabBarState {}]
+    tabs: Vec<Vec<Tab>>
+    drag: kit.reorder.DragSession = kit.reorder.DragSession.new()
+}
+impl ui.App<PairMsg> for PairPage {
+    fn draw(s: PairPage, mut v: ui.View<PairMsg>) {
+        let p = kit.standard_palette(false)
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("bars", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..2 {
+                    let bar = TabBar { label: "Bar $i", tabs: s.tabs[i], selected: "", w: 800.0 }
+                    draw(mut v, "bar $i", s.strips[i], s.drag, bar, p) { move m => .Strip { bar: i, m: move m } }
+                }
+            }
+            s.strips[0].draw_dragged(mut v, s.drag, s.tabs[0], p)
+            s.drag.on_drop_outside(mut v, .Drag(.Cancel)) { move m => .Drag(move m) }
+        }
+    }
+    fn on(mut s: PairPage, msg: PairMsg, mut c: ui.Cmds<PairMsg>) {
+        match msg.clone() {
+            .Drag(m) => s.drag.on(m.clone(), mut c)
+            .Strip { bar, m } => if s.strips[bar].on(mut s.drag, m.clone(), mut c) is .Some(.Move { id, to }) {
+                let from = if s.tabs[0].any({ t => t.id == id }) { 0u64 } else { 1 }
+                let i = s.tabs[from].find_index({ t => t.id == id }) ?? return
+                let one = s.tabs[from].try_remove(i) ?? return
+                kit.reorder.insert_item(mut s.tabs[bar], to, move one)
+            }
+        }
+    }
+}
+
+/// Where tab `id` of tab bar `bar` is on the screen.
+priv fn pair_rect(d: kit.testing.TestWindow<PairPage, PairMsg>, bar: str, id: str) -> ui.Rect {
+    d.scene.rect_of(content_id(row_id(ui.key("page").child("bars").child(bar)), id)) ?? ui.Rect.zero()
+}
+
+test "a tab dropped in another tab bar goes on from where it was dropped, and nothing around it moves again" {
+    let tabs = [Tab { id: id.clone(), title: LONG_TITLE } for id in ["a", "b", "c", "d"]]
+    let other = [t.clone() for t in tabs[2..4]]
+    tabs.truncate(2)
+    let d = kit.testing.TestWindow.open(900.0, 200.0, PairPage { tabs: [move tabs, move other] })
+    d.advance_ms(500)
+    let c = pair_rect(d, "bar 1", "c")
+    let b = pair_rect(d, "bar 0", "b")
+    d.send_input(.Down { x: 40.0, y: 18.0 })
+    d.send_input(.Move { x: 50.0, y: 18.0 })
+    // Over the start of the other tab bar, so it goes before `c`.
+    d.send_input(.Move { x: 30.0, y: 54.0 })
+    d.advance_ms(1000)
+    // `b` closed the gap that `a` left, and `c` made room for it.
+    assert pair_rect(d, "bar 0", "b").x == 0.0 && (pair_rect(d, "bar 1", "c").x - c.x - b.w - TAB_GAP).abs() < 1.0
+    d.send_input(.Up { x: 30.0, y: 54.0 })
+    // The tab bar under it takes it in the frame after.
+    d.draw_frames(1)
+    assert pair_rect(d, "bar 1", "a").w > b.w - 1.0
+    for _ in 0..40 {
+        assert pair_rect(d, "bar 0", "b").x == 0.0 && (pair_rect(d, "bar 1", "c").x - c.x - b.w - TAB_GAP).abs() < 1.0
+        d.draw_frames(1)
+    }
+    assert pair_rect(d, "bar 1", "a").x == 0.0
+    d.advance_ms(1000)
+    assert !d.scene.wants_frame()
+}
+
+test "a tab at rest behind one that closes stays beside it when the tab bar gets narrower at once" {
+    let tabs = [Tab { id: id.clone(), title: LONG_TITLE } for id in ["a", "b", "c"]]
+    let d = kit.testing.TestWindow.open(900.0, 200.0, FuzzPage { strip: TabBarState {}, tabs: move tabs, w: 900.0 })
+    // `d` takes the room that `a` leaves, so `b` stays where it is.
+    kit.reorder.insert_item(mut d.page.tabs, 0, Tab { id: "d", title: LONG_TITLE })
+    d.page.close("a")
+    d.redraw()
+    d.page.w = 500.0
+    d.redraw()
+    for _ in 0..40 {
+        assert fault(d, Since {}, false) == ""
+        d.draw_frames(1)
+    }
+}

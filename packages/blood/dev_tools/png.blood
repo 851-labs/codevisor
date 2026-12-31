@@ -1,0 +1,180 @@
+/// Small PNG files: enough to keep pictures of the galleries, and to read them back.
+namespace dev_tools.png
+
+/// Pixels as 0xRRGGBB, row by row.
+@derive(Eq) pub struct Image { pub w: u64 = 0, pub h: u64 = 0, pub pixels: Vec<u32> = [] }
+
+pub struct DecodeError { pub reason: str }
+priv fn decode_error(reason: str) -> DecodeError { DecodeError { reason: reason.clone() } }
+
+priv const SIGNATURE: [u8; 8] = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+priv const RGB_COLOR_TYPE: u8 = 2
+priv const PALETTE_COLOR_TYPE: u8 = 3
+/// A broken header can ask for any size.
+priv const MAX_SIDE_PIXELS: u64 = 16384
+
+priv fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = a.to_i32() + b.to_i32() - c.to_i32()
+    let (pa, pb, pc) = ((p - a.to_i32()).abs(), (p - b.to_i32()).abs(), (p - c.to_i32()).abs())
+    if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+}
+
+/// The colors of the picture, or none if there are more than a palette holds. With them the place of each pixel's.
+priv fn palette(p: Image) -> Option<(Vec<u32>, Vec<u8>)> {
+    let colors: Vec<u32> = []
+    // An open table of places in `colors`, one higher than they are.
+    let table: Vec<u16> = Vec.filled(1024, 0)
+    let at: Vec<u8> = Vec.with_capacity(p.pixels.len())
+    let last: u32 = 0xFFFF_FFFF
+    let last_at: u8 = 0
+    for c in p.pixels {
+        if c != last {
+            let slot = (c.wrapping_mul(0x9E37_79B1) >> 22).to_u64()
+            while table[slot] != 0 && colors[table[slot].to_u64() - 1] != c { slot = (slot + 1) & 1023 }
+            if table[slot] == 0 {
+                if colors.len() == 256 { return .None }
+                colors.push(c)
+                table[slot] = colors.len().to_u16()
+            }
+            last = c
+            last_at = (table[slot] - 1).to_u8()
+        }
+        at.push(last_at)
+    }
+    .Some((move colors, move at))
+}
+
+priv fn chunk(mut out: std.bytes.Bytes, tag: [u8], body: [u8]) {
+    out.push_u32_be(body.len().to_u32())
+    out.push_bytes(tag)
+    out.push_bytes(body)
+    out.push_u32_be(std.hash.crc32_from(std.hash.crc32(tag), body))
+}
+
+/// The rows of the file: as they are, or as what sets each byte apart from those around it.
+priv fn filter_rows(raw: [u8], p: Image, uses_paeth: bool) -> Vec<u8> {
+    let stride = p.w * 3
+    let rows: Vec<u8> = Vec.with_capacity(p.h * (stride + 1))
+    for y in 0..p.h {
+        rows.push(if uses_paeth { 4 } else { 0 })
+        if !uses_paeth {
+            rows.push_bytes(raw[y * stride..(y + 1) * stride])
+            continue
+        }
+        for i in y * stride..(y + 1) * stride {
+            let first = i - y * stride < 3
+            let a = if first { 0 } else { raw[i - 3] }
+            let b = if y == 0 { 0 } else { raw[i - stride] }
+            let c = if first || y == 0 { 0 } else { raw[i - stride - 3] }
+            rows.push(raw[i].wrapping_sub(paeth(a, b, c)))
+        }
+    }
+    rows
+}
+
+/// How hard `encode` tries: for pictures that are kept, and for those that somebody waits for.
+priv const BEST_COMPRESSION: u8 = 9
+const FAST_COMPRESSION: u8 = 1
+
+/// The file. Without loss, and as small as a palette or a good filter gets it.
+fn encode(p: Image, level: u8 = BEST_COMPRESSION) -> Vec<u8> {
+    let colors = palette(p)
+    let few = colors is .Some(_)
+    let body: Vec<u8> = []
+    let table: Vec<u8> = []
+    match move colors {
+        .Some((all, at)) => {
+            for c in all { table.push_u24_be(c) }
+            let rows: Vec<u8> = Vec.with_capacity(p.h * (p.w + 1))
+            for y in 0..p.h {
+                rows.push(0)
+                rows.push_bytes(at.view_of()[y * p.w..(y + 1) * p.w])
+            }
+            body = std.compress.deflate.deflate_zlib_level(rows, level)
+        }
+        .None => {
+            let raw: Vec<u8> = Vec.with_capacity(p.pixels.len() * 3)
+            for c in p.pixels { raw.push_u24_be(c) }
+            // Plain rows are smaller where most is flat and text, the other ones where colors run into each other.
+            // Trying both takes twice as long.
+            if level == FAST_COMPRESSION {
+                body = std.compress.deflate.deflate_zlib_level(filter_rows(raw, p, false), level)
+            } else {
+            let plain = std.compress.deflate.deflate_zlib_level(filter_rows(raw, p, false), level)
+            body = std.compress.deflate.deflate_zlib_level(filter_rows(raw, p, true), level)
+            if plain.len() < body.len() { body = move plain }
+            }
+        }
+    }
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(p.w.to_u32())
+    head.push_u32_be(p.h.to_u32())
+    head.push_bytes([8, if few { PALETTE_COLOR_TYPE } else { RGB_COLOR_TYPE }, 0, 0, 0])
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(SIGNATURE)
+    chunk(mut out, b"IHDR", head.view_of())
+    chunk(mut out, b"sRGB", [0])
+    if few { chunk(mut out, b"PLTE", table) }
+    chunk(mut out, b"IDAT", body)
+    chunk(mut out, b"IEND", [])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Reads what `encode` writes.
+fn decode(data: [u8]) -> Image fails { DecodeError } {
+
+    if data.len < 33 || !std.slice.eq(data[0..8], SIGNATURE) { fail decode_error("this is no PNG file") }
+    let w = std.bytes.load_u32_be(data, 16).to_u64()
+    let h = std.bytes.load_u32_be(data, 20).to_u64()
+    let kind = data[25]
+    if w == 0 || h == 0 || w > MAX_SIDE_PIXELS || h > MAX_SIDE_PIXELS || data[24] != 8 || !(
+        kind == RGB_COLOR_TYPE || kind == PALETTE_COLOR_TYPE
+    )
+        || data[28] != 0 { fail decode_error("another program wrote this PNG file") }
+    let packed: Vec<u8> = []
+    let table: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= data.len {
+        let size = std.bytes.load_u32_be(data, at).to_u64()
+        if at + 12 + size > data.len { fail decode_error("the PNG file is cut off") }
+        let body = data[at + 8..at + 8 + size]
+        if std.slice.eq(data[at + 4..at + 8], b"IDAT") { packed.push_bytes(body) }
+        if std.slice.eq(data[at + 4..at + 8], b"PLTE") { table.push_bytes(body) }
+        at += size + 12
+    }
+    let step: u64 = if kind == RGB_COLOR_TYPE { 3 } else { 1 }
+    let stride = w * step
+    let size = h * (stride + 1)
+    let rows = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: size }) catch {
+        std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated
+            | std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch
+            | std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary =>
+            fail decode_error("the PNG file is damaged")
+    }
+    if rows.len() != size { fail decode_error("the PNG file is cut off") }
+    let px: Vec<u32> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        let start = y * (stride + 1) + 1
+        let filter = rows[start - 1]
+        if filter == 4 {
+            let above = if y == 0 { 0 } else { start - stride - 1 }
+            for i in 0..stride {
+                let a = if i < step { 0 } else { rows[start + i - step] }
+                let b = if y == 0 { 0 } else { rows[above + i] }
+                let c = if i < step || y == 0 { 0 } else { rows[above + i - step] }
+                rows[start + i] = rows[start + i].wrapping_add(paeth(a, b, c))
+            }
+        } else if filter != 0 { fail decode_error("another program wrote this PNG file") }
+        for x in 0..w {
+            let from: u64 = if step == 3 { start + x * 3 } else { rows[start + x].to_u64() * 3 }
+            if step == 1 && from + 3 > table.len() { fail decode_error("the PNG file is damaged") }
+            let (r, g, b) = if step == 3 {
+                (rows[from], rows[from + 1], rows[from + 2])
+            } else {
+                (table[from], table[from + 1], table[from + 2])
+            }
+            px.push(r.to_u32() << 16 | g.to_u32() << 8 | b.to_u32())
+        }
+    }
+    Image { w, h, pixels: move px }
+}

@@ -1,0 +1,49 @@
+/// The room of each pane in this frame, the edges to drag, and the drawer over the page.
+namespace client.panes
+
+/// What each pane has of the window now. `sidebar` and `inspector` are how wide they are laid out: one that slides in
+/// or out is whole, and the window cuts it off.
+@derive(Copy) pub struct Frame { pub left: f32, pub right: f32, pub sidebar: f32, pub inspector: f32 }
+
+/// For a window `w` wide. While a person resizes it, nothing slides.
+pub fn State.frame<Msg2>(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg2>) -> Frame {
+    let now = if s.window_width == w { s.slide.widths(mut v, p) } else {
+        let resized = s.clone_for_width(w)
+        resized.widths_beside()
+    }
+    Frame {
+        left: now.left, right: now.right, sidebar: std.num.max(now.left, s.sidebar_width)
+        inspector: std.num.max(now.right, s.inspector_width)
+    }
+}
+/// The same panes in a window of another width, before `resize` hears of it.
+priv fn State.clone_for_width(s: State, w: f32) -> State {
+    let out = State {
+        wants_sidebar: s.wants_sidebar, wants_inspector: s.wants_inspector, page_has_inspector: s.page_has_inspector
+        room: s.room, sidebar_width: s.sidebar_width, inspector_width: s.inspector_width
+        slide: kit.panes.WidthTransition.new(), window_width: s.window_width
+    }
+    out.resize(w)
+    out
+}
+@budget(max_heap_allocs: 0)
+pub fn State.is_window_width(s: State, w: f32) -> bool { s.window_width == w }
+
+/// The edges of the panes beside the page, from the top of the window to its bottom. Call it after the panes.
+pub fn State.draw_dividers(s: State, f: Frame, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    for pane in Pane.values() {
+        let (x, w, k, divider, edge) = match pane {
+            .Sidebar => (f.left, f.left, SIDEBAR_WIDTHS, s.sidebar_divider, kit.panes.PaneEdge.Leading)
+            .Inspector => (
+                size.w - f.right, f.right, INSPECTOR_WIDTHS, s.inspector_divider, kit.panes.PaneEdge.Trailing
+            )
+        }
+        if w <= 0.0 { continue }
+        let key = match pane { .Sidebar => "sidebar edge", .Inspector => "inspector edge" }
+        let hit = kit.panes.DIVIDER_HIT_WIDTH
+        kit.place(mut v, key, ui.Rect.new(x - hit / 2.0, 0.0, hit, size.h)) { mut v =>
+            let span = kit.panes.DividerSpec { edge, w, min: k.min, max: s.max_width(pane) }
+            kit.panes.divider(mut v, "grip", divider, span, p) { m => .Divider(pane, m) }
+        }
+    }
+}

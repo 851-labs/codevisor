@@ -1,0 +1,242 @@
+/// A panel beside a control: it opens over everything, follows the control while a page scrolls, and
+/// goes away with a press elsewhere, Escape, or when the keyboard or the window moves on.
+///
+/// The control sends `.Toggle(kit.anchor(v, "its key"))`. The panel is drawn at the end of the
+/// window's root, where nothing cuts it off, in every draw, open or not:
+///
+/// ```blood
+/// let (size, look) = (ui.Size { w: 200.0, h: 90.0 }, kit.PopoverStyle {})
+/// kit.popover(mut v, "tags", s.tags, size, look, p, { (m: kit.PopoverMsg) -> Msg => .Tags(m) }) { mut v, w, h => … }
+/// // and in `on`:
+/// .Tags(m) => s.tags.on(m, mut cmds)
+/// ```
+namespace kit
+
+@derive(Copy, Eq)
+pub enum PopoverMsg {
+    /// Opens beside this node, or closes if it is open there.
+    Toggle(ui.Id)
+    /// The panel is on screen. `back` had the keyboard before.
+    Shown { back: ui.Id, focus: ui.Id }
+    /// Closes. `restore` gives the keyboard back.
+    Dismiss { restore: bool }
+}
+
+/// Whether the panel is open, beside what, and once it is on screen, who had the keyboard before.
+@derive(Copy, Eq)
+pub enum PopoverState { Closed, Opening { anchor: ui.Id }, Shown { anchor: ui.Id, back: ui.Id } }
+
+/// Whether it is open, for the look of its control and to work out what is in it only then.
+pub fn PopoverState.is_open(s: PopoverState) -> bool { !(s is .Closed) }
+/// What it is open beside.
+fn PopoverState.anchor(s: PopoverState) -> Option<ui.Id> {
+    match s { .Closed => .None, .Opening { anchor } => .Some(anchor), .Shown { anchor, .. } => .Some(anchor) }
+}
+
+@derive(Copy)
+pub struct PopoverStyle {
+    pub placement: Placement = Placement {}
+    /// 0 is the corner of the theme's panels.
+    pub radius: f32 = 0.0
+    /// A second shadow around the glass, as the menu of a combo box has.
+    pub has_second_shadow: bool = false
+    /// The bar over the window's content. A panel stays below it.
+    pub top_inset: f32 = TOOLBAR_HEIGHT
+    /// What takes the keyboard when it opens: `kit.popover_id(v, key).child("field")`.
+    pub focus: ui.Id = ui.Id.none()
+}
+
+/// The id to open a panel beside: the control declared as `key` in this scope.
+pub fn anchor<Msg>(v: ui.View<Msg>, key: str) -> ui.Id { v.scope_id().child(key) }
+/// What is in the panel declared as `key` in this scope has ids under this one.
+fn popover_id<Msg>(v: ui.View<Msg>, key: str) -> ui.Id {
+    v.scope_id().child(key).child("side").child("panel").child("on")
+}
+
+/// Opens and closes it. Closing gives the keyboard back only where the message asks for it.
+pub fn PopoverState.on<Msg>(mut s: PopoverState, m: PopoverMsg, mut c: ui.Cmds<Msg>) {
+    match m {
+        .Toggle(id) => { if s.is_open() { s.dismiss(mut c) } else { s = .Opening { anchor: id } } }
+        .Shown { back, focus } => {
+            let .Opening { anchor } = s else { return }
+            s = .Shown { anchor, back }
+            if !focus.is_none() { c.focus(focus) }
+        }
+        .Dismiss { restore } => { if restore { s.dismiss(mut c) } else { s = .Closed } }
+    }
+}
+
+/// Closes it and gives the keyboard back to who had it.
+pub fn PopoverState.dismiss<Msg>(mut s: PopoverState, mut c: ui.Cmds<Msg>) {
+    if s is .Shown { back, .. } { c.focus_back(back) }
+    s = .Closed
+}
+
+/// Panels in one `ui.Style.exit_group`: when one opens, the last one is gone at once.
+const POPOVER_GROUP: u8 = 1
+
+/// Where an open panel is in this draw. `place` is `.None` until the window knows where its anchor is.
+@derive(Copy) struct PopoverFrame { rect: Option<ui.Rect> = .None, place: Option<ui.Place> = .None }
+struct PopoverGroups { holder: ui.Group, inner: Option<(ui.Group, ui.Group, ui.Group)> }
+
+/// Draws a panel of `size`, or smaller where there is less room. `body` draws what is on it and gets its size. A
+/// height of 0 is as tall as what `body` draws; that gets a column of its own, and what is taller than the room
+/// scrolls.
+@inline
+pub fn popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, s: PopoverState, size: ui.Size, o: PopoverStyle, p: Palette, send: PopoverMsg -> Msg,
+    body: (mut ui.View<Msg>, f32, f32) -> ()
+) {
+    let id = popover_id(v, key)
+    let a = place_popover(mut v, key, s, size, o)
+    let g = open_popover(mut v, key, s, a, o, p)
+    if a.rect is .Some(r) {
+        let fits = open_measured(mut v, size, r)
+        body(mut v, r.w, r.h)
+        close_measured(mut v, move fits, p)
+    }
+    let says: Vec<Msg> = []
+    for m in popover_messages(mut v, id, s, a, o, p) { says.push(send(m)) }
+    close_popover(mut v, s, a, move g, says)
+}
+
+/// The height to lay out a panel in that hasn't been measured.
+priv const UNMEASURED_HEIGHT: f32 = 100.0
+
+/// Where a panel of `size` goes, once its content is measured if it has no height.
+fn place_popover<Msg>(mut v: ui.View<Msg>, key: str, s: PopoverState, size: ui.Size, o: PopoverStyle) -> PopoverFrame {
+    if size.h > 0.0 || !s.is_open() { return popover_frame(mut v, s, o) { _ => size } }
+    let all = kit.scroll.content_id(popover_id(v, key).child("fit")).child("all")
+    let tall = v.place_of(all)
+    let a = popover_frame(mut v, s, o) { _ =>
+        ui.Size { w: size.w, h: if tall is .Some(at) { at.rect.h } else { 0.0 } }
+    }
+    if tall is .Some(_) { return a }
+    // Until then it is laid out unseen, as one whose control isn't known.
+    PopoverFrame { rect: .Some(ui.Rect.new(0.0, o.top_inset, size.w, UNMEASURED_HEIGHT)) }
+}
+
+/// The scroll view and the column that measure a panel without a height.
+struct MeasuredContent { groups: Option<(kit.scroll.OpenArea, ui.Group)> }
+fn open_measured<Msg>(mut v: ui.View<Msg>, size: ui.Size, r: ui.Rect) -> MeasuredContent {
+    if size.h > 0.0 { return MeasuredContent { groups: .None } }
+    let box = ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }
+    let area = kit.scroll.open_area(mut v, "fit", box, kit.scroll.ScrollAreaStyle {})
+    let all = v.open_col("all", ui.Box { h: .Hug })
+    MeasuredContent { groups: .Some((move area, move all)) }
+}
+fn close_measured<Msg>(mut v: ui.View<Msg>, move f: MeasuredContent, p: Palette) {
+    let MeasuredContent { groups } = move f
+    if move groups is .Some((area, all)) {
+        v.end(move all)
+        kit.scroll.close_area(mut v, move area, p, kit.scroll.ScrollAreaStyle {})
+    }
+}
+
+/// `fit` measures the panel for the room there is.
+fn popover_frame<Msg>(mut v: ui.View<Msg>, s: PopoverState, o: PopoverStyle, fit: ui.Size -> ui.Size) -> PopoverFrame {
+    let .Some(anchor) = s.anchor() else { return PopoverFrame {} }
+    let window = ui.Rect.new(0.0, o.top_inset, v.width(), v.height() - o.top_inset)
+    let place = v.place_of(anchor)
+    if place is .Some(a) {
+        return PopoverFrame {
+            rect: if a.is_seen() { o.placement.frame(a.rect, window, false, fit) } else { .None }, place
+        }
+    }
+    // Until then the panel is laid out unseen. So it can take the keyboard and scroll to its selection
+    // before it shows.
+    let size = fit(
+        ui.Size { w: window.w - o.placement.window_margin * 2.0, h: window.h - o.placement.window_margin * 2.0 }
+    )
+    PopoverFrame { rect: .Some(ui.Rect.new(0.0, o.top_inset, size.w, size.h)) }
+}
+
+fn open_popover<Msg>(
+    mut v: ui.View<Msg>, key: str, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette
+) -> PopoverGroups {
+    // A panel whose control left the view goes at once.
+    let lost = s.is_open() && a.rect is .None
+    let radius = if o.radius > 0.0 { o.radius } else { p.metrics.radii.panel }
+    let under = ui.Style { blocks_input: false }
+    let holder = v.open_stack(
+        key, ui.Box { h: .Fill, style: v.style(ui.Style { snap_children: lost || p.reduce_motion, ..under }) }
+    )
+    let .Some(r) = a.rect else { return PopoverGroups { holder: move holder, inner: .None } }
+    let side = v.open_col(
+        "side",
+        ui.Box {
+            h: .Fill,
+            style: v.style(ui.Style { pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 }, ..under })
+        }
+    )
+    // Like a local `NSMenu` it appears at once and is gone 0.24 s after it closes, the engine's usual fade.
+    // A transition of its own would make it slide as well.
+    let panel = v.open_stack(
+        "panel",
+        ui.Box {
+            w: .Fixed(r.w), h: .Fixed(r.h),
+            style: v.style(ui.Style {
+                overlay: true, radius, squircle: true, opacity: if a.place is .None { 0.0 } else { 1.0 },
+                fade_exit: !p.reduce_motion, exit_group: if a.place is .None { 0 } else { POPOVER_GROUP }
+            })
+        }
+    )
+    if o.has_second_shadow {
+        v.rect(
+            "shadow",
+            ui.Box {
+                h: .Fill,
+                style: v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), radius, squircle: true, shadow_blur: 24.0, shadow_dy: 4.0,
+                    shadow_alpha: p.shadow(0.15)
+                })
+            }
+        )
+    }
+    v.glass("glass", ui.GlassLook { lift: 0.5, ..p.glass(radius) }, .Fill, .Fill)
+    let on = v.open_col("on", ui.Box { h: .Fill })
+    PopoverGroups { holder: move holder, inner: .Some((move side, move panel, move on)) }
+}
+
+/// What the panel has to say: how it closes, and what `on` should know now. `id` is its
+/// `kit.popover_id`, read before the panel's own scopes open.
+fn popover_messages<Msg>(
+    mut v: ui.View<Msg>, id: ui.Id, s: PopoverState, a: PopoverFrame, o: PopoverStyle, p: Palette
+) -> Vec<PopoverMsg> {
+    if !s.is_open() { return [] }
+    let says: Vec<PopoverMsg> = [.Dismiss { restore: true }]
+    let focus = v.focused_id()
+    let inside = v.focus_within(id)
+    if a.rect is .None || !p.is_key {
+        says.push(.Dismiss { restore: inside })
+    } else if s is .Opening { .. } {
+        says.push(.Shown { back: focus, focus: o.focus })
+    } else if s is .Shown { back, .. } && !focus.is_none() && focus != back && !inside {
+        // The keyboard went elsewhere, and stays there. For a draw while it moves, nothing has it.
+        says.push(.Dismiss { restore: false })
+    }
+    says
+}
+
+fn close_popover<Msg: std.Clone>(
+    mut v: ui.View<Msg>, s: PopoverState, a: PopoverFrame, move g: PopoverGroups, says: Vec<Msg>
+) {
+    let PopoverGroups { holder, inner } = move g
+    if move inner is .Some((side, panel, on)) {
+        let anchor = s.anchor() ?? ui.Id.none()
+        v.end(move on)
+        // The layer that covers the panel hears it. What is under that layer gets no input.
+        v.watch_outside(anchor)
+        v.on_input() { move e => if e.kind is .Outside { .Send(says[0].clone()) } else { .Pass } }
+        v.skip_tab()
+        v.end(move panel)
+        if a.place is .Some(at) { v.pin_to(anchor, at) }
+        v.end(move side)
+        // In a layer of its own it comes before the keys of the page.
+        v.col("keys", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.key(.Escape, ui.Mods {}, says[0].clone())
+        }
+    }
+    v.end(move holder)
+    if says.len() > 1 { v.tell(says[1].clone()) }
+}

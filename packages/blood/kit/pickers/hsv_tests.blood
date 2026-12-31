@@ -1,0 +1,46 @@
+/// Colors to hue, saturation and brightness, and back.
+namespace kit.hsv_tests
+
+test "every color comes back as it was" {
+    let rgb: u32 = 0
+    // A prime step visits all kinds of colors.
+    while rgb <= 0xFFFFFF {
+        let c = kit.Hsv.from_rgb(rgb, 1.0)
+        assert c.rgb() == rgb && c.hue >= 0.0 && c.hue < 1.0
+        rgb += 997
+    }
+    assert kit.Hsv.from_rgb(0xFFFFFF, 1.0).rgb() == 0xFFFFFF
+}
+
+test "the hues are where they belong" {
+    let cases: [(u32, f32); 6] = [
+        (0xFF0000, 0.0), (0xFFFF00, 60.0), (0x00FF00, 120.0), (0x00FFFF, 180.0), (0x0000FF, 240.0), (0xFF00FF, 300.0)
+    ]
+    for (rgb, degrees) in cases {
+        let c = kit.Hsv.from_rgb(rgb, 1.0)
+        assert (c.hue * 360.0 - degrees).abs() < 0.01 && c.saturation == 1.0 && c.brightness == 1.0
+    }
+    assert kit.Hsv { hue: 1.0, saturation: 1.0, brightness: 1.0 }.rgb() == 0xFF0000
+}
+
+test "gray and black keep the hue that was picked" {
+    let blue = kit.Hsv.from_rgb(0x0000FF, 0.5)
+    let gray = kit.Hsv.from_rgb(0x808080, 1.0, blue)
+    assert gray.hue == blue.hue && gray.saturation == 0.0 && gray.rgb() == 0x808080
+    let black = kit.Hsv.from_rgb(0, 1.0, blue)
+    assert black.hue == blue.hue && black.saturation == 1.0 && black.rgb() == 0
+}
+
+test "hex is read in all its forms" {
+    let was = kit.Hsv { alpha: 0.5 }
+    for (text, hex) in [
+        ("#3478F6", "#3478F680"), (" 3478f6 ", "#3478F680"), ("#38F", "#3388FF80"), ("38f8", "#3388FF88")
+        ("#3478F6FF", "#3478F6"), ("00000000", "#00000000")
+    ] {
+        let read = kit.Hsv.parse(text, was)
+        assert read is .Some(_) && (read ?? was).hex() == hex
+    }
+    for wrong in ["", "#", "12", "12345", "red", "#GG0000", "1234567", "é1234"] {
+        assert kit.Hsv.parse(wrong, was) is .None
+    }
+}

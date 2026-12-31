@@ -1,0 +1,67 @@
+/// The panes in windows of every width.
+namespace client.panes
+
+priv fn placements(s: State) -> (Placement, Placement) { (s.placement(.Sidebar), s.placement(.Inspector)) }
+
+test "the inspector leaves first, and in between nothing changes" {
+    let s = State.new(1280.0)
+    assert placements(s) == (.Beside, .Beside)
+    s.resize(970.0)
+    assert placements(s) == (.Beside, .Beside)
+    s.resize(950.0)
+    assert placements(s) == (.Beside, .Hidden)
+    s.resize(990.0)
+    assert placements(s) == (.Beside, .Hidden)
+    s.resize(1001.0)
+    assert placements(s) == (.Beside, .Beside)
+    s.resize(719.0)
+    assert placements(s) == (.Hidden, .Hidden)
+    s.resize(750.0)
+    assert placements(s) == (.Hidden, .Hidden)
+    s.resize(761.0)
+    assert placements(s) == (.Beside, .Hidden)
+}
+test "one drawer is open at a time, and it closes when there is room" {
+    let s = State.new(600.0)
+    s.toggle(.Sidebar, 0)
+    assert placements(s) == (.Drawer, .Hidden)
+    s.toggle(.Inspector, 0)
+    assert placements(s) == (.Hidden, .Drawer)
+    s.resize(800.0)
+    // It is still a drawer here, and the sidebar has its place again.
+    assert placements(s) == (.Beside, .Drawer)
+    s.resize(1280.0)
+    assert placements(s) == (.Beside, .Beside)
+    s.resize(600.0)
+    assert placements(s) == (.Hidden, .Hidden)
+}
+test "a drawer doesn't change what the person wants beside the page" {
+    let s = State.new(1280.0)
+    s.toggle(.Inspector, 0)
+    assert placements(s) == (.Beside, .Hidden)
+    s.resize(900.0)
+    s.toggle(.Inspector, 0)
+    assert placements(s) == (.Beside, .Drawer)
+    s.on(.CloseDrawer, 0)
+    s.resize(1280.0)
+    assert placements(s) == (.Beside, .Hidden)
+}
+test "a page without an inspector keeps what the person wants for the next one" {
+    for w in [1280.0f32, 800.0] {
+        let s = State.new(w)
+        s.show_page(false)
+        s.toggle(.Inspector, 0)
+        assert (w, placements(s)) == (w, (.Beside, .Hidden))
+        assert (w, s.widths_beside().right) == (w, 0.0)
+        s.show_page(true)
+        assert (w, s.placement(.Inspector)) == (w, if w > 1000.0 { .Beside } else { .Hidden })
+    }
+}
+test "the page keeps its room however far a pane is dragged" {
+    let s = State.new(1001.0)
+    s.on(.Divider(.Inspector, .Set(480.0)), 0)
+    let w = s.widths_beside()
+    assert w.left == 270.0 && 1001.0 - w.left - w.right >= MIN_PAGE_WIDTH
+    s.on(.Divider(.Inspector, .Reset), 0)
+    assert s.widths_beside().right == 300.0
+}

@@ -1,0 +1,49 @@
+/// One choice of several in a toolbar: a glass capsule that opens a native menu.
+namespace kit
+
+priv const PICKER_PADDING: f32 = SPACE_M
+
+@derive(Copy) pub struct ToolbarPicker {
+    /// 0 fits the value.
+    pub w: f32 = 0.0
+    pub use: ControlState = ControlState {}
+}
+
+/// How wide `toolbar_picker` comes out with `value`. Give the longest choice for a steady width.
+pub fn toolbar_picker_width<Msg>(mut v: ui.View<Msg>, value: str, m: Metrics) -> f32 {
+    half_up(v.measure_text(value, m.font(.Body))) + PICKER_PADDING + 25.5
+}
+
+/// Shows `value`. Answer `msg` with `Cmds.pop_up` and a menu whose chosen item is `checked`.
+pub fn toolbar_picker<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, value: str, t: ToolbarPicker, p: Palette, move msg: Msg
+) {
+    let use = t.use
+    let wide = if t.w > 0.0 { t.w } else { toolbar_picker_width(mut v, value, p.metrics) }
+    let h = p.metrics.toolbar_control_height
+    let who = glass_id(v.scope_id().child(key))
+    let f = interaction(mut v, who, use, p)
+    v.stack(
+        key, ui.Box {
+            w: .Fixed(wide), h: .Fixed(h), style: v.style(ui.Style { radius: p.capsule_radius(h), focus_for: who })
+        }
+    ) { mut v =>
+        let open = v.menu_open(who)
+        let (turn, p) = adaptive_glass(mut v, p)
+        glass_capsule(mut v, wide, h, f.is_pressed || open, turn, p) { mut v =>
+            let ink = p.glass_symbol_color(use.is_enabled)
+            let all = ui.Rect.new(0.0, 0.0, wide, h)
+            glass_highlight(mut v, all, WholeShare.all(all), Interaction { is_pressed: f.is_pressed || open, ..f }, p)
+            preview_focus_ring(mut v, f, ui.Rect.new(0.0, 0.0, wide, h), p.capsule_radius(h), p)
+            paint_line(mut v, value, PICKER_PADDING, wide - PICKER_PADDING - 24.0, p.font(.Body), ink)
+            let asks = msg.clone()
+            hit_area(mut v, label, use, move msg)
+            v.describe_role(.PopUp)
+            v.describe(0, value)
+            if use.is_enabled { v.opens_menu(.PopUp, move asks) }
+            decoration(mut v, "chevrons", ui.Rect.new(wide - 22.0, h / 2.0 - 7.0, 10.0, 14.0), ui.Style {}) { mut v =>
+                v.canvas("mark", ui.Size { w: 10.0, h: 14.0 }) { mut c, _ => paint_chevrons(mut c, 1.0, ink) }
+            }
+        }
+    }
+}

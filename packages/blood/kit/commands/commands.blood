@@ -1,0 +1,84 @@
+/// What an app can do, as plain data. The menu bar, context menus, the command palette and tooltips read titles and
+/// keys from the same commands, and `Keymap` knows which keys a person chose instead.
+///
+/// ```blood
+/// let all = [
+///     Command.new("file.save", "Save").keys("cmd+s"),
+///     Command.new("pane.split", "Split Pane").keys_in("terminal", "ctrl+b %"),
+/// ]
+/// let map = Keymap.new(all)
+/// // In `draw`, at the root of the window:
+/// s.strokes.bind(mut v, s.map, s.places()) { m => .Stroke(m) }
+/// // In `on`. What a command does is up to the app:
+/// .Stroke(m) => if s.strokes.on(m, s.map, s.places(), mut cmds, Msg.Stroke) is .Some(run) { s.run(run.command) }
+/// // In a menu:
+/// save.add_to_menu(mut m, s.map, .Save)
+/// ```
+namespace kit.commands
+
+pub struct Command {
+    /// Its name in the app and in saved keys, without spaces.
+    pub id: str
+    pub title: str
+    pub group: str = ""
+    pub symbol: kit.Symbol = .None
+    /// The symbol's own color in a menu.
+    pub tint: Option<ui.Color> = .None
+    /// The palette finds these too.
+    pub keywords: str = ""
+    pub default_bindings: Vec<Binding> = []
+    /// Whether it can be done now.
+    pub is_available: bool = true
+    pub is_checked: bool = false
+}
+
+/// Keys that run a command. `context` says where, in words that the app knows: all of them have to hold, and one that
+/// starts with "!" must not. "editor !dialog" is for an editor without a dialog over it.
+pub struct Binding {
+    pub keys: kit.Shortcut
+    pub context: str = ""
+    /// The control with the keyboard, or macOS, answers these itself. They are only shown.
+    pub is_display_only: bool = false
+}
+
+/// One without keys. Add them with `keys` or `keys_in`, and set the other fields after it.
+pub fn Command.new(id: str, title: str) -> Command { Command { id: id.clone(), title: title.clone() } }
+
+/// With usual keys such as "cmd+k cmd+s", for the whole app. The first are the ones it shows.
+pub fn Command.keys(move c: Command, text: str) -> Command { c.keys_in("", text) }
+/// The same for some places only.
+pub fn Command.keys_in(move c: Command, place: str, text: str) -> Command {
+    let read = kit.Shortcut.parse(text)
+    // What an app says of its own commands is right or a mistake in it.
+    assert read is .Some(_)
+    if move read is .Some(keys) { c.default_bindings.push(Binding { keys: move keys, context: place.clone() }) }
+    c
+}
+
+/// Adds it to a menu, with its keys. A menu has no room for a sequence, so that follows the title, as `tooltip_text`
+/// writes it.
+pub fn Command.add_to_menu<Msg>(c: Command, mut m: ui.Menu<Msg>, map: Keymap, move msg: Msg) {
+    let first = map.primary_keys(c.id)
+    let single = first is .Some(keys) && !keys.is_sequence()
+    m.item(if single { c.title.clone() } else { map.tooltip(c.id, c.title) }, move msg)
+    if first is .Some(keys) && single { m.key(keys.chords()[0].to_menu_keys()) }
+    if !(c.symbol is .None) { kit.add_menu_symbol(mut m, c.symbol) }
+    if c.tint is .Some(color) { m.tint(color) }
+    m.enabled(c.is_available)
+    m.checked(c.is_checked)
+}
+
+/// Those that can be done now, for the palette. A command without keys shows its group.
+pub fn palette_items(all: [Command], map: Keymap) -> Vec<kit.CommandPaletteItem> {
+    let out: Vec<kit.CommandPaletteItem> = []
+    for c in all {
+        if !c.is_available { continue }
+        let keys = map.label(c.id)
+        out.push(kit.CommandPaletteItem {
+            id: c.id.clone(), title: c.title.clone(), symbol: c.symbol.clone()
+            hint: if keys.is_empty() { c.group.clone() } else { keys }
+            keywords: "${c.group} ${c.keywords}"
+        })
+    }
+    out
+}

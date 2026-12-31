@@ -1,0 +1,241 @@
+/// All shortcuts of one action, each in a recorder of its own, under each other. A plus beside the first one adds
+/// another, and every one has a menu. One `ShortcutListState` serves all lists of a page. The owner keeps the
+/// shortcuts:
+///
+/// ```blood
+/// let _ = kit.shortcut_list(mut v, "keys", c.id, keys, s.shortcuts, look, p) { m => .Keys(id.clone(), m) }
+/// // and in `on`:
+/// let want = s.shortcuts.on(id, keys, changed, m, mut cmds) { m => .Keys(id.clone(), m) }
+/// match want { .Set(keys) => …, .Reset => …, .Nothing => () }
+/// ```
+namespace kit
+
+pub struct ShortcutListState {
+    priv recorder: RecorderState = RecorderState {}
+    /// The action that is getting another shortcut, whose field is there but empty.
+    priv adding_row: str = ""
+    priv slots: Vec<ShortcutSlots> = []
+}
+pub fn ShortcutListState.new() -> ShortcutListState { ShortcutListState {} }
+/// Names for the fields of an action that stay with their shortcuts, so that those below one that goes move up.
+priv struct ShortcutSlots { row: str, ids: Vec<u64> }
+
+/// `at` is the list that it comes from.
+@derive(Copy) pub struct ShortcutListMsg { priv list_id: ui.Id, priv action: ShortcutListAction }
+@derive(Copy) priv enum ShortcutListAction {
+    Field(u64, RecorderMsg)
+    Add
+    /// For the row around them.
+    Menu
+    Change(u64)
+    Remove { i: u64, held: bool }
+    Reset
+}
+priv fn list_msg(at: ui.Id, what: ShortcutListAction) -> ShortcutListMsg {
+    ShortcutListMsg { list_id: at, action: what }
+}
+/// The menu of the whole row, for `View.on_menu` around a list. `at` is what `shortcut_list` gave.
+pub fn ShortcutListMsg.menu(at: ui.Id) -> ShortcutListMsg { ShortcutListMsg { list_id: at, action: .Menu } }
+
+/// What the person wants for the action.
+@derive(Eq) pub enum ShortcutListOut { Nothing, Set(Vec<Shortcut>), Reset }
+
+pub struct ShortcutList {
+    /// What people know the action as.
+    pub title: str
+    /// The width of a field. `shortcut_list_width` says that of all.
+    pub w: f32 = 160.0
+    /// What is wrong with each shortcut, or nothing.
+    pub errors: Vec<str> = []
+    /// The pointer is over the row that the list is in.
+    pub is_hovered: bool = false
+    /// The plus comes after the first field, for a list that starts at the left edge of others. Before it, the fields
+    /// are level at their right.
+    pub has_plus_after: bool = false
+    pub state: ControlState = ControlState {}
+}
+
+priv const ADD_BUTTON_SIZE: f32 = 18.0
+priv const ADD_GAP: f32 = 6.0
+priv const LIST_GAP: f32 = SPACE_XS
+
+priv fn next_slot(ids: Vec<u64>) -> u64 {
+    let next: u64 = 0
+    for id in ids { next = std.num.max(next, id + 1) }
+    next
+}
+/// One for each of `n` fields.
+priv fn ShortcutListState.ids(s: ShortcutListState, row: str, n: u64) -> Vec<u64> {
+    let ids: Vec<u64> = match s.slots.find_index({ one => one.row == row }) {
+        .Some(i) => s.slots[i].ids.clone(), .None => []
+    }
+    ids.truncate(n)
+    while ids.len() < n { ids.push(next_slot(ids)) }
+    move ids
+}
+priv fn ShortcutListState.store_ids(mut s: ShortcutListState, row: str, move ids: Vec<u64>) {
+    s.slots.retain({ one => one.row != row })
+    s.slots.push(ShortcutSlots { row: row.clone(), ids: move ids })
+}
+/// The control in a slot of the list `at`.
+priv fn slot_id(at: ui.Id, slot: u64) -> ui.Id { hit_id(at.child("slot $slot").child("at").child("field")) }
+
+/// Says what the person wants for the action `row`, which has `keys` now. `changed` is whether they differ from the
+/// usual ones.
+pub fn ShortcutListState.on<Msg>(
+    mut s: ShortcutListState, row: str, move keys: Vec<Shortcut>, changed: bool, m: ShortcutListMsg
+    mut cmds: ui.Cmds<Msg>,
+    send: ShortcutListMsg -> Msg
+) -> ShortcutListOut {
+    let ids = s.ids(row, std.num.max(keys.len(), 1))
+    let at = m.list_id
+    match m.action {
+        .Add => {
+            // An empty field is there already.
+            let slot = if keys.is_empty() { ids[0] } else { next_slot(ids) }
+            s.adding_row = if keys.is_empty() { "" } else { row.clone() }
+            s.start_recording(slot_id(at, slot), mut cmds)
+        }
+        .Change(i) => if i < ids.len() {
+            s.adding_row = ""
+            s.start_recording(slot_id(at, ids[i]), mut cmds)
+        }
+        .Field(i, .Menu(held)) => cmds.context_menu(shortcut_menu(at, .Some((i, held)), keys, changed, send))
+        .Field(i, r) => {
+            let is_new = s.adding_row == row && i >= keys.len()
+            let last = slot_id(at, ids[ids.len() - 1])
+            match s.recorder.on(r, mut cmds) {
+                .Set(one) => {
+                    s.adding_row = ""
+                    // It has this one already.
+                    if keys.contains(one) {
+                        if is_new { cmds.focus(last) }
+                        return .Nothing
+                    }
+                    if i < keys.len() { keys[i] = one } else {
+                        if is_new { ids.push(next_slot(ids)) }
+                        keys.push(one)
+                    }
+                    s.store_ids(row, move ids)
+                    return .Set(move keys)
+                }
+                .Clear => {
+                    s.adding_row = ""
+                    if !is_new { return s.remove(row, move keys, at, i, r is .Erase, mut cmds) }
+                    cmds.focus(last)
+                }
+                .Nothing => if !(is_new && s.recorder.is_recording()) {
+                    if is_new && r is .Cancel { cmds.focus(last) }
+                    s.adding_row = ""
+                }
+            }
+        }
+        .Remove { i, held } => return s.remove(row, move keys, at, i, held, mut cmds)
+        .Reset => {
+            s.adding_row = ""
+            return .Reset
+        }
+        .Menu => cmds.context_menu(shortcut_menu(at, .None, keys, changed, send))
+    }
+    .Nothing
+}
+/// `of` is the number of a shortcut and whether it has the keyboard.
+priv fn shortcut_menu<Msg>(
+    at: ui.Id, of: Option<(u64, bool)>, keys: Vec<Shortcut>, changed: bool, send: ShortcutListMsg -> Msg
+) -> ui.Menu<Msg> {
+    let menu = ui.Menu.new<Msg>()
+    if of is .Some((i, held)) {
+        let change = if keys.is_empty() { "Record Shortcut…" } else { "Change Shortcut…" }
+        menu.item(change, send(list_msg(at, .Change(i))))
+        menu.item("Remove Shortcut", send(list_msg(at, .Remove { i, held })))
+        menu.enabled(!keys.is_empty())
+        menu.line()
+    }
+    menu.item("Add Shortcut…", send(list_msg(at, .Add)))
+    menu.enabled(of is .None || !keys.is_empty())
+    menu.line()
+    menu.item("Reset to Default", send(list_msg(at, .Reset)))
+    menu.enabled(changed)
+    move menu
+}
+priv fn ShortcutListState.start_recording<Msg>(mut s: ShortcutListState, id: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let _ = s.recorder.on(.Start(id), mut cmds)
+    cmds.scroll(id, .Reveal, true)
+}
+/// `held` gives the keyboard to the one that takes its place.
+priv fn ShortcutListState.remove<Msg>(
+    mut s: ShortcutListState, row: str, move keys: Vec<Shortcut>, at: ui.Id, i: u64, held: bool, mut cmds: ui.Cmds<Msg>
+) -> ShortcutListOut {
+    if i >= keys.len() { return .Nothing }
+    let ids = s.ids(row, keys.len())
+    let left = without(keys, i)
+    // The last field stays, empty.
+    if !left.is_empty() { ids = without(ids, i) }
+    if held { cmds.focus(slot_id(at, ids[std.num.min(i, ids.len() - 1)])) }
+    s.store_ids(row, move ids)
+    .Set(move left)
+}
+priv fn without<T: std.Clone>(all: Vec<T>, i: u64) -> Vec<T> {
+    [all[at].clone() for at in 0..all.len() if at != i]
+}
+
+/// How wide the list is with fields `w` wide. The plus always has its room, so that nothing moves for it.
+@budget(max_heap_allocs: 0)
+pub fn shortcut_list_width(w: f32) -> f32 { ADD_BUTTON_SIZE + ADD_GAP + w }
+
+/// The shortcuts of the action `row`. Gives the id for `ShortcutListMsg.menu`.
+pub fn shortcut_list<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, row: str, keys: Vec<Shortcut>, s: ShortcutListState, o: ShortcutList, p: Palette,
+    send: ShortcutListMsg -> Msg
+) -> ui.Id {
+    let title: view str = o.title
+    let at = v.scope_id().child(key).child("list")
+    let (plus_x, field_x): (f32, f32) = if o.has_plus_after {
+        (o.w + ADD_GAP, 0.0)
+    } else {
+        (0.0, ADD_BUTTON_SIZE + ADD_GAP)
+    }
+    let h = p.height(.Regular)
+    let ids = s.ids(row, std.num.max(keys.len(), 1))
+    let adds = s.adding_row == row && !keys.is_empty()
+    if adds { ids.push(next_slot(ids)) }
+    let n = ids.len()
+    let moves = p.motion().token()
+    let step = h + LIST_GAP
+    let tall = v.spring("$key tall", n.to_f32() * step - LIST_GAP, moves)
+    let inside = v.focus_within(at)
+    v.scope(key, { move m: ShortcutListMsg => send(m) }) { mut v =>
+        v.stack("list", ui.Box { w: .Fixed(shortcut_list_width(o.w)), h: .Fixed(tall) }) { mut v =>
+            let near = o.state.is_enabled && !adds && (o.is_hovered || inside || v.hover_within(at))
+            let shown = ui.clamp01(v.spring("add", bool_to_f32(near), p.scaled_motion(motion.SNAP)))
+            if o.state.is_enabled && !adds && !keys.is_empty() {
+                let ink = p.secondary.scale_alpha(shown)
+                place(
+                    mut v, "add", ui.Rect.new(plus_x, (h - ADD_BUTTON_SIZE) / 2.0, ADD_BUTTON_SIZE, ADD_BUTTON_SIZE)
+                ) { mut v =>
+                    // Tab only stops here beside a field that it stopped at.
+                    icon_button(
+                        mut v, "button", "Add Keys for $title", .PlusCircleFill,
+                        IconButton { role: .Ghost, side: ADD_BUTTON_SIZE, symbol_size: 12.0, is_tab_stop: inside },
+                        Palette { label: ink, secondary: ink, ..p }, list_msg(at, .Add)
+                    )
+                }
+            }
+            for i in 0..n {
+                let slot = ids[i]
+                let y = v.spring("y $slot", i.to_f32() * step, moves)
+                let look = ui.Style { fade_enter: true, fade_exit: true }
+                place_styled(mut v, "slot $slot", ui.Rect.new(field_x, y, o.w, h), look) { mut v =>
+                    let one = keys.get_cloned(i)
+                    let label = if n > 1 { "Keys for $title, ${i + 1} of $n" } else { "Keys for $title" }
+                    let problem = if i < o.errors.len() { o.errors[i].clone() } else { "" }
+                    let look = ShortcutRecorder { w: o.w, error: problem, state: o.state, has_context_menu: true }
+                    shortcut_recorder(mut v, "field", label, one, s.recorder, look, p) { r =>
+                        list_msg(at, .Field(i, r))
+                    }
+                }
+            }
+        }
+    }
+    at
+}

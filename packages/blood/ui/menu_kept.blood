@@ -1,0 +1,136 @@
+/// The menus, alerts and file panels of a window without a screen. macOS opens none of them there. The window keeps
+/// what they would show, and a tool reads it and answers for the person.
+namespace ui
+
+@derive(Eq, Show)
+pub enum Native {
+    /// `pick` takes the number of an item, or that of a submenu that is filled later, which opens it.
+    Menu { pub items: Vec<ui.MenuNode> }
+    /// The buttons count from 1.
+    Alert { pub title: str, pub text: str, pub buttons: Vec<str> }
+    Files { pub save: bool, pub message: str, pub folder: str, pub name: str, pub files: bool, pub folders: bool, pub many: bool }
+    /// At most `most` of them, or any number with 0.
+    Photos { pub most: u64 }
+}
+
+/// From now on the window keeps them. Before its first frame.
+pub fn Scene.keep_natives<Msg>(mut w: ui.Scene<Msg>) { w.menus.keeps = true }
+
+/// The one in front. The app waits for its answer.
+pub fn Scene.native<Msg>(w: ui.Scene<Msg>) -> Option<Native> {
+    let .Some(k) = w.menus.front() else { return .None }
+    let bytes = w.menus.kept[k].wire.view_of()
+    match w.menus.kept[k].kind {
+        .Menu => .Some(.Menu { items: [n.clone() for n in w.menus.kept[k].items] })
+        .Alert => {
+            // [critical: u8][title][text]([role: u8][label])*
+            let at: u64 = 1
+            let title = ui.engine.kept_text(bytes, mut at)
+            let text = ui.engine.kept_text(bytes, mut at)
+            let buttons: Vec<str> = []
+            while at < bytes.len() {
+                at += 1
+                buttons.push(ui.engine.kept_text(bytes, mut at))
+            }
+            .Some(.Alert { title: move title, text: move text, buttons: move buttons })
+        }
+        .Photos => .Some(.Photos { most: std.bytes.load_u32_le(bytes, 0).to_u64() })
+        .Files => {
+            // [flags: u8][message][prompt][directory][name][type]*
+            let flags = bytes[0]
+            let at: u64 = 1
+            let message = ui.engine.kept_text(bytes, mut at)
+            let _ = ui.engine.kept_text(bytes, mut at)
+            let folder = ui.engine.kept_text(bytes, mut at)
+            let name = ui.engine.kept_text(bytes, mut at)
+            .Some(.Files {
+                save: (flags & 1) != 0, message: move message, folder: move folder, name: move name
+                files: (flags & 2) != 0, folders: (flags & 4) != 0, many: (flags & 8) != 0
+            })
+        }
+    }
+}
+
+/// Answers the one in front: the number of a menu item or a button, or 0 to close it. A file panel or a photo
+/// picker takes `paths`, and none cancel it. The app hears of it with its next events.
+pub fn Scene.answer_native<Msg>(mut w: ui.Scene<Msg>, host: u64, choice: u32, move paths: Vec<str>) needs { ui.WindowHost } {
+    let .Some(k) = w.menus.front() else { return }
+    if w.menus.kept[k].items.any({ n => n is .SubmenuStart { later, .. } && later != 0 && later == choice }) {
+        let token = w.menus.kept[k].token.to_i64()
+        let _ = ui.WindowHost.post_event(
+            host, ui.engine.EV_MENU.to_u64(), ui.engine.ANSWER_LATER.to_u64(), choice.to_i64(), token
+        )
+        return
+    }
+    let one = w.menus.kept.remove(k) catch { std.NotFound {} => return }
+    let mods = if one.kind is .Menu { ui.engine.ANSWER_POPUP } else { ui.engine.ANSWER_DIALOG }
+    w.menus.chosen = move paths
+    let _ = ui.WindowHost.post_event(host, ui.engine.EV_MENU.to_u64(), mods.to_u64(), choice.to_i64(), one.token.to_i64())
+}
+
+namespace ui.engine
+
+@derive(Copy, Eq)
+enum KeptKind { Menu, Alert, Files, Photos }
+struct Kept {
+    kind: KeptKind, token: u32, wire: std.bytes.Bytes
+    /// What is in a menu by now.
+    items: Vec<ui.MenuNode> = []
+}
+
+/// The items of a menu as the app sent it. macOS opens nothing for one that can't be read, so it has none here either.
+fn read_menu(wire: [u8]) -> Option<Vec<ui.MenuNode>> {
+    .Some(ui.decode_menu(wire) catch {
+        ui.MenuDecodeError.Empty | ui.MenuDecodeError.UnsupportedVersion { .. }
+            | ui.MenuDecodeError.TooLarge { .. } | ui.MenuDecodeError.Truncated { .. }
+            | ui.MenuDecodeError.UnknownTag { .. } | ui.MenuDecodeError.InvalidFlags { .. }
+            | ui.MenuDecodeError.ZeroItemId | ui.MenuDecodeError.DuplicateItemId { .. }
+            | ui.MenuDecodeError.InvalidKeyChord | ui.MenuDecodeError.LabelTooLong { .. }
+            | ui.MenuDecodeError.InvalidUtf8 | ui.MenuDecodeError.InvalidLabel { .. }
+            | ui.MenuDecodeError.UnknownCommand { .. } | ui.MenuDecodeError.TooDeep { .. }
+            | ui.MenuDecodeError.UnmatchedSubmenuEnd | ui.MenuDecodeError.UnclosedSubmenu { .. }
+            | ui.MenuDecodeError.TooManyNodes { .. } => return .None
+    })
+}
+
+/// Puts what `ASK_FILL` brings in its place.
+fn MenuDesk.fill_kept<Msg>(mut d: MenuDesk<Msg>, token: u32, bytes: [u8]) {
+    let .Some(k) = d.kept.find_index({ one => one.kind is .Menu && one.token == token }) else { return }
+    let at = std.bytes.load_u32_le(bytes, 0)
+    let new = read_menu(bytes[4..bytes.len()]) ?? return
+    if at == 0 {
+        d.kept[k].items = move new
+        return
+    }
+    let out: Vec<ui.MenuNode> = []
+    // How deep it is in the part that goes.
+    let old: u64 = 0
+    for n in d.kept[k].items {
+        if old > 0 {
+            if n is .SubmenuStart { .. } { old += 1 }
+            if n is .SubmenuEnd { old -= 1 }
+            if old > 0 { continue }
+        }
+        out.push(n.clone())
+        if n is .SubmenuStart { later, .. } && later == at {
+            out.append_cloned(new)
+            old = 1
+        }
+    }
+    d.kept[k].items = move out
+}
+
+/// Which of `MenuDesk.kept` is in front: a menu, or the sheet that came first.
+fn MenuDesk.front<Msg>(d: MenuDesk<Msg>) -> Option<u64> {
+    if d.kept.find_index({ one => one.kind is .Menu }) is .Some(i) { return .Some(i) }
+    if d.kept.is_empty() { .None } else { .Some(0) }
+}
+
+/// One text after its `u32` length. Empty at the end of the bytes.
+fn kept_text(bytes: [u8], mut at: u64) -> str {
+    if bytes.len() - at < 4 { at = bytes.len(); return "" }
+    let end = std.num.min<u64>(at + 4 + std.bytes.load_u32_le(bytes, at).to_u64(), bytes.len())
+    let text = std.text.from_utf8_lossy(bytes[at + 4..end])
+    at = end
+    text
+}

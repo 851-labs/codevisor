@@ -1,0 +1,232 @@
+/// The mouse in a field of one line: click, double-click, triple-click, Shift-click, drag and the
+/// context menu, over the letters as they are on screen.
+namespace ui.engine
+
+/// The field of one line that was pressed last. It stays scrolled by `slide` until its caret would be out
+/// of sight. `press` is over text `rev`.
+@derive(Copy) struct FieldView { field: ui.Id, slide: f32, rev: u64, press: Option<ui.TextPress> = .None }
+
+/// A place on a line: the nearest caret place, and the letter there with whether the pointer is really on it.
+@derive(Copy) struct LineSpot { at: u32, under: u32, on: bool }
+
+/// `x` counts from the start of the line. `stops` are those of the line alone.
+@budget(max_heap_allocs: 0)
+fn line_spot(stops: [ui.authority.GlyphStop], x: f32) -> LineSpot {
+    let at = field_hit_stops(stops, 0, stops.len.to_u32(), x)
+    for s in stops {
+        if x >= s.lo && x < s.hi { return LineSpot { at, under: s.byte.to_u32(), on: true } }
+    }
+    LineSpot { at, under: at, on: false }
+}
+
+/// How far a line `line_w` wide is scrolled in `room`, to show the caret at `caret`.
+@budget(max_heap_allocs: 0)
+fn field_scroll(view: Option<FieldView>, caret: f32, line_w: f32, room: f32, margin: f32) -> f32 {
+    let most = line_w - room
+    let end = field_clamp_f32(caret - room + margin, 0.0, most)
+    let .Some(v) = view else { return end }
+    let slide = field_clamp_f32(v.slide, 0.0, most)
+    if v.press is .Some(_) { return slide }
+    if caret < slide { field_clamp_f32(caret - margin, 0.0, most) } else if caret > slide + room { end } else { slide }
+}
+
+/// The place under window `x` in a field as the last frame showed it, and how far that was scrolled. Nothing
+/// if the text has changed since.
+@budget(max_heap_allocs: 0)
+fn displayed_spot<Msg>(w: ui.Scene<Msg>, f: FieldBinding, x: f32) -> Option<(LineSpot, f32)> {
+    if w.eph.aimed is .Some(a) && a.field == f.id && a.x == x { return .Some((a.spot, a.slide)) }
+    let route = w.pointer_field_route(f.id)?
+    if !(route.kind is .SingleLine) || route.text_rev != f.text_rev { return .None }
+    let df = w.pointer_displayed_field(route.target)?
+    let slide = 0.0 - df.slide_dx
+    let stops: [ui.authority.GlyphStop] = if w.routing.pointer_frozen { w.routing.pointer_routes.stops.view_of() } else { w.latch.routes().stops.view_of() }
+    if !field_stops_valid(stops, route.first_stop, route.stop_count) {
+        // The route of a field that is out of sight has no stops. Nobody can press it there.
+        return if df.value_len > 0 { .None } else { .Some((LineSpot { at: 0, under: 0, on: false }, slide)) }
+    }
+    let line_w = field_stops_width(stops, route.first_stop, route.stop_count)
+    let from = df.text_rect.x + field_align_offset(df.align, df.text_rect.w, line_w, df.wide_field)
+    let first = route.first_stop.to_u64()
+    .Some((line_spot(stops[first..first + route.stop_count.to_u64()], x - from + slide), slide))
+}
+
+/// The word around byte `at` of a field, or all of it for the other grips.
+@budget(max_heap_allocs: 0)
+priv fn field_unit<Msg>(w: ui.Scene<Msg>, f: FieldBinding, grip: ui.TextGrip, at: u32) -> (u64, u64) {
+    let len = f.value_len.to_u64()
+    if !(grip is .Word) { return (0, len) }
+    let .Some(span) = current_span(w, f.id) else { return (0, len) }
+    let bytes: [u8] = if w.staged { w.draft.decl.bytes.view_of() } else { w.slab.v.decl.bytes.view_of() }
+    ui.edit_run(bytes, span.0.to_u64(), span.1.to_u64(), at.to_u64())
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pressed_selection(spot: LineSpot, s: ui.doc.Selection) -> bool {
+    spot.on && spot.under.to_u64() >= s.start() && spot.under.to_u64() < s.end()
+}
+
+/// A press of the left button at window `x`, `y`. `had` is what was selected if the field had the keyboard.
+@budget(max_heap_allocs: 0)
+fn press_field<Msg>(mut w: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32, had: Option<ui.doc.Selection>) -> bool {
+    w.eph.field_view = .None
+    let composing = w.eph.preedit is .Some(p) && p.field == id
+    let placed = place_field_hit(mut w, id, x, had)
+    let .Some(f) = current_field(w, id) else { return placed }
+    if !(f.kind is .SingleLine) || f.read_only { return placed }
+    let .Some((spot, slide)) = displayed_spot(w, f, x) else { return placed }
+    let clicks = w.eph.field_clicks.record(field_owner(w, id), 0, .Left, x, y, w.eph.input_ns)
+    let at = spot.at.to_u64()
+    let was = had ?? ui.doc.Selection { anchor: at, caret: at }
+    let press = if clicks <= 1 && w.eph.input_mods.shift {
+        let keep = ui.shift_anchor(was.anchor, was.start(), was.end(), at)
+        ui.TextPress { grip: .Letter, lo: keep, hi: keep, x, y }
+    } else if clicks <= 1 && !composing && pressed_selection(spot, was) {
+        ui.TextPress { grip: .Lift, x, y }
+    } else {
+        let grip = ui.TextGrip.of(clicks)
+        let (lo, hi) = if grip is .Letter { (at, at) } else { field_unit(w, f, grip, spot.under) }
+        ui.TextPress { grip, lo, hi, x, y }
+    }
+    w.eph.field_view = .Some(FieldView { field: id, slide, rev: f.text_rev, press: .Some(press) })
+    let sel = if press.grip is .Lift { was } else {
+        let (anchor, caret) = press.reach(at, (press.lo, press.hi), f.value_len.to_u64())
+        ui.doc.Selection { anchor, caret }
+    }
+    sync_field_eph(mut w, id, clamp_field_selection(w, id, sel)) || placed
+}
+
+/// The held press with its field, unless the text changed under it or the keyboard went elsewhere.
+@budget(max_heap_allocs: 0)
+priv fn held_field<Msg>(w: ui.Scene<Msg>) -> Option<(FieldView, ui.TextPress, FieldBinding)> {
+    let v = w.eph.field_view?
+    let p = v.press?
+    if w.eph.focus != v.field { return .None }
+    for f in w.slab.v.fields { if f.id == v.field && f.text_rev == v.rev && !w.staged { return .Some((v, p, f)) } }
+    .None
+}
+
+/// Where the text of a field is in the window, and where its line begins there when it isn't scrolled.
+@budget(max_heap_allocs: 0)
+priv fn line_place<Msg>(w: ui.Scene<Msg>, f: FieldBinding) -> Option<(ui.Rect, f32)> {
+    let i = f.node.to_u64()
+    if i >= w.slab.shown.presented.len() || i >= w.slab.shown.style.len() { return .None }
+    let st = w.slab.shown.style[i]
+    let tr = button_text_rect_in(w.slab.shown.presented[i], st.pad, w.slab.laid.is_cell_medium())
+    let line_w = field_line_width(f, w.slab.v.field_stops.view_of())?
+    .Some((tr, tr.x + field_align_offset(field_text_align(st, w.slab.v.decl.font[i]), tr.w, line_w, false)))
+}
+
+/// Selects up to the pointer.
+@budget(max_heap_allocs: 0)
+priv fn follow_press<Msg>(mut w: ui.Scene<Msg>, v: FieldView, p: ui.TextPress, f: FieldBinding) -> bool {
+    let .Some((tr, from)) = line_place(w, f) else { return false }
+    let first = f.first_stop.to_u64()
+    let x = field_clamp_f32(p.x, tr.x, tr.x + tr.w)
+    let spot = line_spot(w.slab.v.field_stops[first..first + f.stop_count.to_u64()], x - from + v.slide)
+    let (anchor, caret) = p.reach(spot.at.to_u64(), field_unit(w, f, p.grip, spot.under), f.value_len.to_u64())
+    sync_field_eph(mut w, f.id, ui.doc.Selection { anchor, caret })
+}
+
+/// How far the pointer of a held press is past an end of the text.
+@budget(max_heap_allocs: 0)
+priv fn past_end(tr: ui.Rect, x: f32) -> f32 { if x < tr.x { x - tr.x } else if x > tr.x + tr.w { x - tr.x - tr.w } else { 0.0 } }
+
+/// Moves a held press to window `x`, `y`. Returns whether to draw, or nothing if no field is held.
+fn drag_in_field<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> Option<bool> {
+    let .Some((v, p, f)) = held_field(w) else { return .None }
+    if p.grip is .Lift {
+        if !ui.strayed(p.x, p.y, x, y) { return .Some(false) }
+        drag_out_of_field(mut w, v, f)
+        return .Some(true)
+    }
+    if f.value_len == 0 { return .Some(false) }
+    let to = ui.TextPress { x, y, ..p }
+    w.eph.field_view = .Some(FieldView { press: .Some(to), ..v })
+    let moved = follow_press(mut w, v, to, f)
+    // The frames go on from here while the pointer is past an end.
+    let past = if line_place(w, f) is .Some(at) { past_end(at.0, x) != 0.0 } else { false }
+    .Some(moved || past)
+}
+
+/// Scrolls the field while a press is held past an end of it, once a frame.
+@budget(max_heap_allocs: 0)
+fn roll_field_press<Msg>(mut w: ui.Scene<Msg>) {
+    let .Some((v, p, f)) = held_field(w) else { return }
+    if p.grip is .Lift || f.value_len == 0 { return }
+    let .Some((tr, _)) = line_place(w, f) else { return }
+    let .Some(line_w) = field_line_width(f, w.slab.v.field_stops.view_of()) else { return }
+    let most = std.num.max<f32>(line_w - field_room(tr), 0.0)
+    let slide = field_clamp_f32(v.slide + ui.scroll_step(past_end(tr, p.x)), 0.0, most)
+    if slide == v.slide { return }
+    let next = FieldView { slide, ..v }
+    w.eph.field_view = .Some(next)
+    let _ = follow_press(mut w, next, p, f)
+    w.pending = w.pending.join(.Paint)
+}
+
+/// Lets go of a held press, and says whether there was one. One that never left the selection places the caret there.
+@budget(max_heap_allocs: 0)
+fn release_field<Msg>(mut w: ui.Scene<Msg>, x: f32) -> bool {
+    let held = held_field(w)
+    w.eph.release_view()
+    if held is .Some((_, p, f)) && p.grip is .Lift && displayed_spot(w, f, x) is .Some((spot, _)) {
+        let at = spot.at.to_u64()
+        let _ = sync_field_eph(mut w, f.id, ui.doc.Selection { anchor: at, caret: at })
+    }
+    held is .Some(_)
+}
+
+/// Hands the selected text to the Mac's drag, as `TextArea` does.
+priv fn drag_out_of_field<Msg>(mut w: ui.Scene<Msg>, v: FieldView, f: FieldBinding) {
+    let sel = clamp_field_selection(w, f.id, input_selection(w, f.id, f))
+    let _ = w.eph.press_to(ui.Id.none())
+    if sel.is_empty() { return }
+    let .Some((tr, from)) = line_place(w, f) else { return }
+    let at = w.slab.shown.presented[f.node.to_u64()]
+    let first = f.first_stop.to_u64()
+    let marks: Vec<PaintAt> = []
+    let line = ui.Rect.new(from - at.x - v.slide, tr.y - at.y, 0.0, tr.h)
+    let stops = w.slab.v.field_stops[first..first + f.stop_count.to_u64()]
+    mark_letters(mut marks, stops, sel.start().to_u32(), sel.end().to_u32(), f.node, line, ui.Color.clear(), false)
+    let lines: Vec<ui.Rect> = []
+    for m in marks {
+        let left = field_clamp_f32(m.mark.at.x, tr.x - at.x, tr.x - at.x + tr.w)
+        let right = field_clamp_f32(m.mark.at.x + m.mark.at.w, tr.x - at.x, tr.x - at.x + tr.w)
+        if right > left { lines.push(ui.Rect.new(left, m.mark.at.y, right - left, m.mark.at.h)) }
+    }
+    let base = w.slab.v.decl.text_at[f.node.to_u64()].to_u64()
+    let text = std.text.from_utf8_lossy(w.slab.v.decl.bytes[base + sel.start()..base + sel.end()])
+    let asks = ui.Cmds.new<Msg>()
+    asks.drag_text(text, f.id, lines)
+    take_asks(mut w, mut asks)
+}
+
+/// Opens the context menu of the field at window `x`, `y`, and says whether there is one. A press outside
+/// the selection selects the word it is on first.
+fn menu_in_field<Msg>(mut w: ui.Scene<Msg>, x: f32, y: f32) -> bool {
+    let .Some(picked) = w.pick(.Control, x, y) else { return false }
+    let id = ui.Id { bits: picked.target.owner.key }
+    let .Some(f) = current_field(w, id) else { return false }
+    if !(f.kind is .SingleLine) || f.read_only || !(f.input_owner is .Scene) { return false }
+    let had: Option<ui.doc.Selection> = if w.eph.focus == id { prior_field_sel(w, id) } else { .None }
+    ui.clear_pending_focus(mut w)
+    let _ = w.eph.press_to(ui.Id.none())
+    let _ = ui.focus_button(mut w.eph, id)
+    w.eph.pointer_focus = true
+    w.eph.field_view = .None
+    let _ = place_field_hit(mut w, id, x, had)
+    if displayed_spot(w, f, x) is .Some((spot, slide)) {
+        w.eph.field_view = .Some(FieldView { field: id, slide, rev: f.text_rev })
+        let sel = if had is .Some(s) && pressed_selection(spot, s) { s } else {
+            let (anchor, caret) = field_unit(w, f, .Word, spot.under)
+            ui.doc.Selection { anchor, caret }
+        }
+        let _ = sync_field_eph(mut w, id, sel)
+    }
+    w.menus.trigger = .Some(id)
+    w.menus.pressed_at = .Some((x, y))
+    let asks = ui.Cmds.new<Msg>()
+    asks.context_menu(ui.text_menu<Msg>(false))
+    take_asks(mut w, mut asks)
+    true
+}

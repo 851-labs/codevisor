@@ -1,0 +1,53 @@
+/// What lies over a native surface: only what paints, after it or in the overlay layer, and where it is.
+namespace ui.surface_cover_tests
+
+@derive(Eq, Copy) enum Msg { Noop }
+
+/// What lies around the page, a surface 200 by 100 at (10, 50).
+@derive(Copy) struct Page {
+    /// A panel with a fill, from the top down to `panel_bottom`.
+    panel_bottom: f32 = 0.0
+    /// The panel is in the overlay layer and declared before the page.
+    panel_first: bool = false
+    /// It has a fill. Without one it only lays out what it holds.
+    panel_fill: bool = true
+    /// A row of words under the page, declared after it.
+    words_below: bool = false
+}
+
+priv fn draw(s: Page, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fixed(300.0), h: .Fixed(300.0) }) { mut v =>
+        if s.panel_first && s.panel_bottom > 0.0 { draw_panel(s, true, mut v) }
+        v.col("place", ui.Box { pad: ui.Insets { left: 10.0, top: 50.0 } }) { mut v =>
+            v.surface("page", 3, .Fixed(200.0), .Fixed(100.0))
+            if s.words_below {
+                v.text_box("words", "Loaded", .Fixed(200.0), .Fixed(20.0), v.style(ui.Style {}))
+            }
+        }
+        if !s.panel_first && s.panel_bottom > 0.0 { draw_panel(s, false, mut v) }
+    }
+}
+priv fn draw_panel(s: Page, overlay: bool, mut v: ui.View<Msg>) {
+    let bg: Option<ui.Color> = if s.panel_fill { .Some(ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }) } else { .None }
+    let style = v.style(ui.Style { bg, overlay })
+    v.rect("panel", ui.Box { w: .Fixed(300.0), h: .Fixed(s.panel_bottom), style })
+}
+priv fn covered(s: Page) -> bool {
+    let w = ui.Scene.open<Msg>(64, 300.0, 300.0)
+    w.prefer(.Instant)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let .Some(p) = w.surface(3) else { return false }
+    p.covered
+}
+
+test "a panel over a page covers it, and one that ends above it or paints nothing doesn't" {
+    assert !covered(Page {})
+    assert covered(Page { panel_bottom: 60.0 })
+    assert !covered(Page { panel_bottom: 50.0 })
+    assert !covered(Page { panel_bottom: 60.0, panel_fill: false })
+}
+test "what comes before a page lies under it, unless it is in the overlay layer" {
+    assert covered(Page { panel_bottom: 60.0, panel_first: true })
+    assert !covered(Page { words_below: true })
+}

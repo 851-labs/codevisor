@@ -1,0 +1,114 @@
+/// A picture that can be zoomed, with a bar that says how large it is.
+namespace kit.viewer
+
+/// Below this the bar would cover the picture.
+priv const MIN_SIZE_FOR_BAR: f32 = 160.0
+/// Each of its three parts has room for four digits.
+priv const BAR_WIDTH: f32 = 144.0
+/// Between the bar and the lower edge of the room, and between it and the picture that was moved clear of it.
+priv const BAR_BOTTOM_MARGIN: f32 = kit.SPACE_M
+
+/// The image in a box of the size `viewport`, with the bar over its lower edge. The box takes the height of `bars`
+/// more room above: an image that is larger than its room goes on there, under a blur for bars that come after it.
+pub fn image<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, z: ZoomState, i: kit.images.Image, room: ui.Size, p: kit.Palette,
+    bars: kit.scroll.TopBars, send: ZoomMsg -> Msg,
+) {
+    let over = bars.height
+    let all = ui.Size { w: room.w, h: room.h + over }
+    v.stack(key, ui.Box { w: .Fixed(all.w), h: .Fixed(all.h) }) { mut v =>
+        let around = ui.Insets { top: over }
+        image_without_bar(mut v, "image", z, i, room, p, send, around)
+        if over > 0.0 {
+            let above = if i.load_state is .Ready {
+                z.sized(spot_of(i, room, p, around), p, v.now_ns).height_above(v.now_ns)
+            } else { 0.0 }
+            kit.scroll.top_edge_effect(mut v, "edge", over, above, p, bars.hover)
+        }
+        kit.place(mut v, "below", ui.Rect.new(0.0, over, room.w, room.h)) { mut v =>
+            zoom_bar(mut v, "bar", z, i, room, p, send)
+        }
+    }
+}
+/// The image alone. Its owner draws the `zoom_bar`, such as one that stays while images come and go. The box takes
+/// `bar_insets` more than the room that the image fits in: one that is zoomed goes on there, to the edges of the box,
+/// under what its owner draws over it.
+pub fn image_without_bar<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, z: ZoomState, i: kit.images.Image, room: ui.Size, p: kit.Palette,
+    send: ZoomMsg -> Msg, bar_insets: ui.Insets,
+) {
+    let spot = spot_of(i, room, p, bar_insets)
+    let all = spot.box()
+    v.stack(key, ui.Box { w: .Fixed(all.w), h: .Fixed(all.h) }) { mut v =>
+        if !(i.load_state is .Ready) {
+            kit.place(mut v, "stand in", ui.Rect.new(bar_insets.left, bar_insets.top, room.w, room.h)) { mut v =>
+                kit.images.placeholder(mut v, i, room, p)
+                v.describe_role(.Image)
+                v.describe_name(i.spoken())
+            }
+        } else {
+            let now = z.sized(spot, p, v.now_ns)
+            zoomed(mut v, "zoom", now, spot, p) { mut v => draw_image(mut v, now, i, room) }
+            on_zoom(mut v, z, spot, p, send)
+        }
+    }
+}
+/// The image with its bar, in a `viewport` of this size.
+priv fn spot_of(i: kit.images.Image, room: ui.Size, p: kit.Palette, around: ui.Insets) -> ZoomArea {
+    let foot = if has_bar(i, room) { p.metrics.toolbar_control_height + BAR_BOTTOM_MARGIN * 2.0 } else { 0.0 }
+    ZoomArea { name: i.spoken(), viewport: room, content: own_size(i, room), bar_insets: around, bottom_inset: foot }
+}
+priv fn has_bar(i: kit.images.Image, room: ui.Size) -> bool {
+    i.load_state is .Ready && room.w >= MIN_SIZE_FOR_BAR && room.h >= MIN_SIZE_FOR_BAR
+}
+/// Where the image is in its room, also before `z` heard of the room.
+pub fn image_rect(z: ZoomState, i: kit.images.Image, viewport: ui.Size, p: kit.Palette, now: u64) -> ui.Rect {
+    z.sized(spot_of(i, viewport, p, ui.Insets {}), p, now).content_rect(now)
+}
+/// One that doesn't say how large it is gets all of the room.
+@budget(max_heap_allocs: 0)
+priv fn own_size(i: kit.images.Image, room: ui.Size) -> ui.Size {
+    if i.width == 0 || i.height == 0 { return ui.Size { w: room.w, h: room.h } }
+    ui.Size { w: i.width.to_f32(), h: i.height.to_f32() }
+}
+priv fn draw_image<Msg>(mut v: ui.View<Msg>, z: ZoomState, i: kit.images.Image, room: ui.Size) {
+    let size = own_size(i, room)
+    let picture = ui.Picture { name: i.source.clone(), detail: .Some(z.detail(size)) }
+    v.picture("picture", size, picture, ui.StyleId.none())
+}
+/// The size to paint a picture at. It doubles in steps, so that a zoom doesn't paint a new one in each frame, and
+/// there is nothing more to see past its own size.
+@budget(max_heap_allocs: 0)
+priv fn ZoomState.detail(z: ZoomState, content: ui.Size) -> ui.Size {
+    let part: f32 = 1.0
+    while part / 2.0 >= z.target.scale && content.w * part > 256.0 { part /= 2.0 }
+    ui.Size { w: std.f32.round(content.w * part), h: std.f32.round(content.h * part) }
+}
+
+/// Smaller, how large it is, and larger, on glass over the lower edge of the open stack, which is `viewport` large. Not
+/// for an image without pixels.
+pub fn zoom_bar<Msg>(
+    mut v: ui.View<Msg>, key: str, z: ZoomState, i: kit.images.Image, room: ui.Size, p: kit.Palette,
+    send: ZoomMsg -> Msg,
+) {
+    if !has_bar(i, room) { return }
+    let now = z.sized(spot_of(i, room, p, ui.Insets {}), p, v.now_ns)
+    let percent = "${std.f32.round(now.scale() * 100.0).to_u64()}%"
+    let fits = now.is_fit()
+    let level = if fits { "$percent. Show Actual Size" } else { "$percent. Zoom to Fit" }
+    let actions: [kit.ToolbarAction; 3] = [
+        kit.ToolbarAction { symbol: .Minus, label: "Zoom Out", is_enabled: !fits }
+        kit.ToolbarAction { symbol: .None, label: level, title: percent }
+        kit.ToolbarAction { symbol: .Plus, label: "Zoom In", is_enabled: now.scale() < now.max_scale - 0.001 }
+    ]
+    let level_does: ZoomMsg = if fits { .Actual } else { .Fit }
+    let h = p.metrics.toolbar_control_height
+    let at = ui.Rect.new(std.f32.round((room.w - BAR_WIDTH) / 2.0), room.h - h - BAR_BOTTOM_MARGIN, BAR_WIDTH, h)
+    kit.place(mut v, key, at) { mut v =>
+        v.scope("does", { (move m: ZoomMsg) -> Msg => send(m) }) { mut v =>
+            kit.toolbar_group(mut v, "zoom", "Zoom", actions, kit.ToolbarGroup { w: BAR_WIDTH }, p) { n =>
+                match n { 0 => .Out, 1 => level_does, _ => .In }
+            }
+        }
+    }
+}

@@ -1,0 +1,295 @@
+/// How the languages of `lexer.blood` write comments and strings.
+namespace text
+
+/// The mark of a string that goes on until a line that starts with a certain word. No key types it.
+const HEREDOC_MARK: u8 = 1
+
+/// What opened a string and has to close it again. A comment that ends like a string is one too, by its role.
+@derive(Copy, Eq) struct Quote {
+    /// The closing byte, or 0 for no string at all.
+    mark: u8 = 0
+    /// How many marks close it.
+    count: u8 = 1
+    /// How many number signs come after the marks and before an escape. In Lua they are the `=` in `]==]`.
+    number_signs: u8 = 0
+    /// Whether it goes on in the next line.
+    is_multiline: bool = false
+    escapes: Escapes = .Backslash
+    values: Values = .None
+    role: HighlightRole = .String
+}
+@derive(Copy, Eq) enum Escapes {
+    None
+    Backslash
+    /// Two marks stand for one.
+    Doubled
+}
+/// How a value inside a string begins.
+@derive(Copy, Eq) enum Values {
+    None
+    /// `\(`
+    SlashParenthesis
+    /// `#{`
+    HashBrace
+    /// `${`
+    DollarBrace
+    /// `{`, where two of them stand for one.
+    Brace
+    /// `{$` or `${`
+    BraceDollar
+}
+fn Values.brackets(v: Values) -> (u8, u8) { if v == .SlashParenthesis { ('(', ')') } else { ('{', '}') } }
+
+@derive(Copy, Eq) enum CommentStart { None, Line, Block }
+
+fn comment_at(comments: Comments, s: [u8], at: u64) -> CommentStart {
+    let next = byte_at(s, at + 1)
+    let after_slash: CommentStart = if next == '/' { .Line } else if next == '*' { .Block } else { .None }
+    match byte_at(s, at) {
+        '/' => match comments {
+            .Slashes | .NestedSlashes | .SlashesOrNumber => after_slash
+            .LineSlashes => if next == '/' { .Line } else { .None }
+            .Number | .Dashes => .None
+        }
+        '#' => match comments {
+            .Number => .Line
+            .SlashesOrNumber => if next != '[' { .Line } else { .None }
+            .Slashes | .NestedSlashes | .LineSlashes | .Dashes => .None
+        }
+        '-' if comments == .Dashes && next == '-' => if long_bracket(s, at + 2).is_some() { .None } else { .Line }
+        _ => .None
+    }
+}
+
+/// The string that starts at `at`, and how long its opening marks are.
+fn quote_at(quotes: Quotes, s: [u8], at: u64) -> Option<(u64, Quote)> {
+    let b = byte_at(s, at)
+    // Most tokens start with something else.
+    match b {
+        '"' | '\'' | '`' | '#' | '@' | '$' | 'r' | 's' | 'f' | '%' | '[' | '-' | '\\' => {}
+        _ => return .None
+    }
+    let next = byte_at(s, at + 1)
+    let is_triple = (b == '"' || b == '\'') && count_of(s, at, b, 3) == 3
+    let line = Quote { mark: b }
+    let triple = Quote { mark: b, count: 3, is_multiline: true }
+    match quotes {
+        .Swift => swift_quote(s, at)
+        .Triple => if is_triple && b == '"' { .Some((3, triple)) } else { plain_quote(line) }
+        .Go => if b == '`' {
+            .Some((1, Quote { is_multiline: true, escapes: .None, ..line }))
+        } else { plain_quote(line) }
+        .CSharp => csharp_quote(s, at)
+        .Scala => {
+            if (b == 's' || b == 'f') && next == '"' {
+                let marks = count_of(s, at + 1, '"', 3)
+                let count: u64 = if marks == 3 { 3 } else { 1 }
+                let quote = Quote { mark: '"', count: count.to_u8(), is_multiline: count == 3, values: .DollarBrace }
+                return .Some((count + 1, quote))
+            }
+            if is_triple && b == '"' { .Some((3, Quote { escapes: .None, ..triple })) } else { plain_quote(line) }
+        }
+        .Blood => {
+            if b == 'r' || b == '#' {
+                let signs = if b == 'r' { count_of(s, at + 1, '#', 255) } else { 0 }
+                if b != 'r' || byte_at(s, at + 1 + signs) != '"' { return .None }
+                let quote = Quote { mark: '"', number_signs: signs.to_u8(), is_multiline: true, escapes: .None }
+                return .Some((signs + 2, quote))
+            }
+            if is_triple && b == '"' { return .Some((3, Quote { values: .DollarBrace, ..triple })) }
+            plain_quote(Quote { values: if b == '"' { .DollarBrace } else { .None }, ..line })
+        }
+        .Kotlin => {
+            if is_triple && b == '"' { return .Some((3, Quote { escapes: .None, values: .DollarBrace, ..triple })) }
+            plain_quote(Quote { values: .DollarBrace, ..line })
+        }
+        .Script => {
+            if b == '`' {
+                .Some((1, Quote { is_multiline: true, values: .DollarBrace, ..line }))
+            } else { plain_quote(line) }
+        }
+        .Dart => {
+            if b == 'r' && (next == '"' || next == '\'') {
+                return .Some((2, Quote { mark: next, escapes: .None }))
+            }
+            if is_triple { return .Some((3, Quote { values: .DollarBrace, ..triple })) }
+            plain_quote(Quote { values: .DollarBrace, ..line })
+        }
+        .Php => match b {
+            '"' => .Some((1, Quote { is_multiline: true, values: .BraceDollar, ..line }))
+            '\'' | '`' => .Some((1, Quote { is_multiline: true, ..line }))
+            _ => .None
+        }
+        .Ruby => match b {
+            '"' | '`' => .Some((1, Quote { is_multiline: true, values: .HashBrace, ..line }))
+            '\'' => .Some((1, Quote { is_multiline: true, ..line }))
+            '%' => percent_quote(s, at)
+            _ => .None
+        }
+        .Lua => {
+            let is_comment = b == '-' && next == '-'
+            let from = if is_comment { at + 2 } else { at }
+            if long_bracket(s, from) is .Some(signs) {
+                let role: HighlightRole = if is_comment { .Comment } else { .String }
+                let quote = Quote { mark: ']', number_signs: signs.to_u8(), is_multiline: true, escapes: .None, role }
+                return .Some((from - at + signs + 2, quote))
+            }
+            plain_quote(line)
+        }
+        .Zig => {
+            // `\\` makes the rest of the line a string.
+            if b == '\\' && next == '\\' { return .Some((2, Quote { mark: HEREDOC_MARK, escapes: .None })) }
+            plain_quote(line)
+        }
+        .Json => if b == '"' { .Some((1, line)) } else { .None }
+        .Plain => plain_quote(line)
+    }
+}
+priv fn plain_quote(quote: Quote) -> Option<(u64, Quote)> {
+    if quote.mark == '"' || quote.mark == '\'' { .Some((1, quote)) } else { .None }
+}
+priv fn swift_quote(s: [u8], at: u64) -> Option<(u64, Quote)> {
+    let signs = count_of(s, at, '#', 255)
+    if byte_at(s, at + signs) != '"' { return .None }
+    let count: u64 = if count_of(s, at + signs, '"', 3) == 3 { 3 } else { 1 }
+    let quote = Quote {
+        mark: '"', count: count.to_u8(), number_signs: signs.to_u8(), is_multiline: count == 3
+        values: .SlashParenthesis
+    }
+    .Some((signs + count, quote))
+}
+/// `@"…"`, `$"…{value}"` and `"""`.
+priv fn csharp_quote(s: [u8], at: u64) -> Option<(u64, Quote)> {
+    if s[at] == '\'' { return .Some((1, Quote { mark: '\'' })) }
+    let quotes = at
+    let is_verbatim = false
+    let has_values = false
+    while quotes < at + 3 && (byte_at(s, quotes) == '@' || byte_at(s, quotes) == '$') {
+        if s[quotes] == '@' { is_verbatim = true } else { has_values = true }
+        quotes += 1
+    }
+    if byte_at(s, quotes) != '"' { return .None }
+    let count: u64 = if !is_verbatim && count_of(s, quotes, '"', 3) == 3 { 3 } else { 1 }
+    let escapes: Escapes = if count == 3 { .None } else if is_verbatim { .Doubled } else { .Backslash }
+    let quote = Quote {
+        mark: '"', count: count.to_u8(), is_multiline: count == 3 || is_verbatim, escapes
+        values: if has_values { .Brace } else { .None }
+    }
+    .Some((quotes - at + count, quote))
+}
+/// `%w[…]`, `%i(…)`, `%q{…}`, `%Q<…>` and `%(…)`.
+priv fn percent_quote(s: [u8], at: u64) -> Option<(u64, Quote)> {
+    let kind = byte_at(s, at + 1)
+    let named = match kind { 'w' | 'W' | 'i' | 'I' | 'q' | 'Q' | 'r' | 'x' => true, _ => false }
+    let open = if named { at + 2 } else { at + 1 }
+    let mark: u8 = match byte_at(s, open) {
+        '[' => ']'
+        '(' => ')'
+        '{' => '}'
+        '<' if named => '>'
+        '|' if named => '|'
+        '!' if named => '!'
+        _ => return .None
+    }
+    let values: Values = match kind { 'w' | 'i' | 'q' => .None, _ => .HashBrace }
+    .Some((open + 1 - at, Quote { mark, is_multiline: true, values }))
+}
+/// How many `=` are in the `[==[` at `at`, if there is one.
+priv fn long_bracket(s: [u8], at: u64) -> Option<u64> {
+    if byte_at(s, at) != '[' { return .None }
+    let signs = count_of(s, at + 1, '=', 255)
+    if byte_at(s, at + 1 + signs) == '[' { .Some(signs) } else { .None }
+}
+
+/// Whether the string can end, escape something or hold a value at this byte.
+fn Quote.stops_at(q: Quote, b: u8) -> bool { b == q.mark || b == '\\' || b == '#' || b == '$' || b == '{' }
+/// Where the closing marks at `at` end, if there are any.
+fn Quote.close_end(q: Quote, s: [u8], at: u64) -> Option<u64> {
+    if q.mark == HEREDOC_MARK || s[at] != q.mark { return .None }
+    let count = q.count.to_u64()
+    let signs = q.number_signs.to_u64()
+    if q.mark == ']' && q.escapes == .None {
+        let end = at + 1 + signs
+        return if count_of(s, at + 1, '=', signs) == signs && byte_at(s, end) == ']' { .Some(end + 1) } else { .None }
+    }
+    if count_of(s, at, q.mark, count) < count || count_of(s, at + count, '#', signs) < signs { return .None }
+    .Some(at + count + signs)
+}
+/// Where the escape at `at` ends, if there is one.
+fn Quote.escape_end(q: Quote, s: [u8], at: u64) -> Option<u64> {
+    let b = byte_at(s, at)
+    // `{{` in C#.
+    if q.values == .Brace && b == '{' && byte_at(s, at + 1) == '{' { return .Some(at + 2) }
+    match q.escapes {
+        .None => .None
+        .Doubled => if b == q.mark && byte_at(s, at + 1) == b { .Some(at + 2) } else { .None }
+        .Backslash => {
+            let signs = q.number_signs.to_u64()
+            if b != '\\' || count_of(s, at + 1, '#', signs) < signs { return .None }
+            let escaped = at + 1 + signs
+            if escaped >= s.len() || (q.values == .SlashParenthesis && s[escaped] == '(') { return .None }
+            .Some(end_of_character(s, escaped + 1))
+        }
+    }
+}
+/// Where the value that opens at `at` begins, if one does.
+fn Quote.value_at(q: Quote, s: [u8], at: u64) -> Option<u64> {
+    let b = byte_at(s, at)
+    let next = byte_at(s, at + 1)
+    match q.values {
+        .None => .None
+        .SlashParenthesis => {
+            let signs = q.number_signs.to_u64()
+            let opens = b == '\\' && count_of(s, at + 1, '#', signs) == signs && byte_at(s, at + 1 + signs) == '('
+            if opens { .Some(at + signs + 2) } else { .None }
+        }
+        .HashBrace => if b == '#' && next == '{' { .Some(at + 2) } else { .None }
+        .DollarBrace => if b == '$' && next == '{' { .Some(at + 2) } else { .None }
+        .Brace => if b == '{' { .Some(at + 1) } else { .None }
+        .BraceDollar => {
+            if b == '{' && next == '$' { return .Some(at + 1) }
+            if b == '$' && next == '{' { .Some(at + 2) } else { .None }
+        }
+    }
+}
+
+/// A text that begins on the next line and goes on until a line that starts with a word.
+@derive(Copy) struct Heredoc { end: u64, quote: Quote, ending: u32 }
+/// Ruby's `<<~WORD` and PHP's `<<<WORD`. Quotes around the word can say that nothing in the text is special.
+fn heredoc_at(style: HeredocStyle, s: [u8], at: u64) -> Option<Heredoc> {
+    if byte_at(s, at) != '<' || byte_at(s, at + 1) != '<' { return .None }
+    let from = at + 2
+    let next = byte_at(s, from)
+    match style {
+        .Ruby => { if next == '~' || next == '-' { from += 1 } }
+        .Php => {
+            if next != '<' { return .None }
+            from = skip_blank(s, from + 1)
+        }
+        .None => return .None
+    }
+    let mark = byte_at(s, from)
+    let is_quoted = mark == '\'' || mark == '"'
+    let start = if is_quoted { from + 1 } else { from }
+    let end = skip_name(s, start)
+    // `list << item` appends to a list.
+    let is_word = end > start && !std.text.is_ascii_digit(s[start])
+        && (style == .Php || is_quoted || std.text.is_ascii_upper(s[start]))
+    if !is_word || (is_quoted && byte_at(s, end) != mark) { return .None }
+    let values: Values = if mark == '\'' { .None } else if style == .Php { .BraceDollar } else { .HashBrace }
+    let escapes: Escapes = if mark == '\'' { .None } else { .Backslash }
+    .Some(Heredoc {
+        end: if is_quoted { end + 1 } else { end }
+        quote: Quote { mark: HEREDOC_MARK, is_multiline: true, escapes, values }
+        ending: std.hash.fnv1a32(s[start..end])
+    })
+}
+
+/// Whether the string that opened before `from` is the name of a field.
+fn is_key(s: [u8], from: u64) -> bool { byte_at(s, skip_blank(s, end_of_string(s, from))) == ':' }
+/// Past the double quote that closes a string, or the end of the line.
+fn end_of_string(s: [u8], from: u64) -> u64 {
+    let at = from
+    while at < s.len() && s[at] != '"' { at += if s[at] == '\\' { 2 } else { 1 } }
+    std.num.min(at + 1, s.len())
+}

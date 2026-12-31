@@ -1,0 +1,71 @@
+/// Where a panel beside a control goes. Plain arithmetic, so its rules are tested without a window.
+namespace kit
+
+/// `Before` is left of the control and `After` right of it, or the other way around from right to left.
+@derive(Copy, Eq) pub enum PlacementSide { Below, Above, Before, After }
+/// Beside a control, `Leading` lines up the tops and `Trailing` the bottoms.
+@derive(Copy, Eq) pub enum PlacementAlignment { Leading, Center, Trailing }
+
+/// The side of the control a panel prefers, the edge it lines up with, the gap between the two and
+/// the room kept to the edges of the window.
+@derive(Copy, Eq)
+pub struct Placement {
+    pub side: PlacementSide = .Below
+    pub alignment: PlacementAlignment = .Leading
+    pub gap: f32 = SPACE_XS
+    pub window_margin: f32 = SPACE_S
+}
+
+/// The panel's frame in window points, y down. `fit` measures the panel for the room there is: first
+/// for the whole window, then for the side it ends up on if it is too tall for it. `.None` when the
+/// control is out of sight or nothing fits.
+fn Placement.frame(
+    p: Placement, anchor: ui.Rect, window: ui.Rect, rtl: bool, fit: ui.Size -> ui.Size
+) -> Option<ui.Rect> {
+    let m = std.num.max(p.window_margin, 0.0)
+    if window.w <= 2.0 * m || window.h <= 2.0 * m || !rects_overlap(anchor, window) { return .None }
+    let area = window.inset(m)
+    let gap = std.num.max(p.gap, 0.0)
+    let across = p.side is .Before | .After
+    // Along the axis it opens on: what is free on both sides of the control.
+    let (at, long, from, all) = if across {
+        (anchor.x, anchor.w, area.x, area.w)
+    } else {
+        (anchor.y, anchor.h, area.y, area.h)
+    }
+    let near = at - gap - from
+    let far = from + all - (at + long + gap)
+    let ideal = fit(ui.Size { w: area.w, h: area.h })
+    let want = if across { ideal.w } else { ideal.h }
+    let first = if across { (p.side is .Before) != rtl } else { p.side is .Above }
+    let preferred = if first { near } else { far }
+    let other = if first { far } else { near }
+    let flip = preferred < want && other > preferred
+    let on_near = first != flip
+    let room = if on_near { near } else { far }
+    if room <= 0.0 { return .None }
+    let most = if across { ui.Size { w: room, h: area.h } } else { ui.Size { w: area.w, h: room } }
+    let size = if want > room { fit(most) } else { ideal }
+    let w = std.num.min(most.w, size.w)
+    let h = std.num.min(most.h, size.h)
+    if w <= 0.0 || h <= 0.0 { return .None }
+    if across {
+        let x = if on_near { anchor.x - gap - w } else { anchor.right() + gap }
+        return .Some(ui.Rect.new(x, aligned_start(p.alignment, anchor.y, anchor.h, h, area.y, area.h), w, h))
+    }
+    let along: PlacementAlignment = match p.alignment {
+        .Leading => if rtl { .Trailing } else { .Leading }, .Trailing => if rtl { .Leading } else { .Trailing }
+        .Center => .Center
+    }
+    let y = if on_near { anchor.y - gap - h } else { anchor.bottom() + gap }
+    .Some(ui.Rect.new(aligned_start(along, anchor.x, anchor.w, w, area.x, area.w), y, w, h))
+}
+
+/// Where something `size` long starts to line up with a control at `at`, inside `from` and `all`.
+@budget(max_heap_allocs: 0)
+priv fn aligned_start(along: PlacementAlignment, at: f32, long: f32, size: f32, from: f32, all: f32) -> f32 {
+    let want = match along {
+        .Leading => at, .Center => at + (long - size) / 2.0, .Trailing => at + long - size
+    }
+    std.num.min(std.num.max(want, from), from + all - size)
+}

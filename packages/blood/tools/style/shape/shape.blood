@@ -1,0 +1,140 @@
+/// The shape of the packages in apps/client, as packages/blood/docs/STRUCTURE.md tells it: the rules `kinds`, `room`,
+/// `parts` and `near` of ./b style. This file has what they share and the rule `kinds`.
+///
+/// They read `sources`, the code by its path, and `manifests`, the text of each package.blood by its
+/// folder.
+namespace tools.style.shape
+
+priv const KINDS: [str; 7] = ["Adapter", "Composition", "Model", "Part", "Subject", "Tool", "Words"]
+priv const MAX_ON_ARGUMENTS: u64 = 3
+
+/// The kind that a package.blood says its package is.
+pub fn kind(manifest: str) -> Option<str> {
+    for k in KINDS {
+        let start = "/// $k: "
+        if manifest.starts_with(start) && manifest.len() > start.len() {
+            return if std.text.is_ascii_space(manifest.byte(start.len())) { .None } else { .Some(k.clone()) }
+        }
+    }
+    .None
+}
+/// The full name that a package.blood gives its package.
+pub fn package_name(manifest: str) -> str {
+    let code = tools.regex.Regex.new(r"//.*").replace(manifest, "")
+    let m = tools.regex.Regex.new(r#"\bname: "([\w.]+)""#).find(code) ?? return ""
+    m.group(code, 1).to_owned()
+}
+/// What a package of each kind may use of its own app.
+priv fn may_use(mine: str, theirs: str) -> bool {
+    match mine {
+        "Composition" => true
+        "Words" => theirs == "Words"
+        "Tool" => theirs == "Words" || theirs == "Tool"
+        _ => theirs == mine || theirs == "Words" || theirs == "Tool" || theirs == "Model"
+    }
+}
+fn in_app(path: str) -> bool { path == "apps/client" || path.starts_with("apps/client/") }
+fn is_test(path: str) -> bool { path.ends_with("_tests.blood") }
+/// The folder of a file, and its name.
+fn split_path(path: str) -> (str, str) {
+    let parts = path.rsplit_once("/") ?? return ("", path.clone())
+    (parts.before.clone(), parts.after.clone())
+}
+/// What comes before the first `mark`, or all of it.
+fn text_before(text: str, mark: str) -> str { text[..text.find(mark) ?? text.len()].clone() }
+/// The folder of the package that a file belongs to.
+priv fn package_folder(path: str, manifests: Map<str, str>) -> str {
+    let folder = split_path(path).0
+    while !manifests.contains(folder) && folder.contains("/") { folder = split_path(folder).0 }
+    folder
+}
+/// The places in `sources` of the files of each package, without its tests.
+fn files_by_package(sources: Map<str, str>, manifests: Map<str, str>) -> Map<str, Vec<u64>> {
+    let out = Map.new<str, Vec<u64>>()
+    for i in 0..sources.len() {
+        let path = sources.keys_view()[i]
+        if !is_test(path) { out.push_entry(package_folder(path, manifests), i) }
+    }
+    out
+}
+
+/// What is wrong with the kinds. `uses` has the packages that each package.blood names.
+pub fn check_kinds(manifests: Map<str, str>, uses: Map<str, Vec<str>>) -> Vec<tools.common.Violation> {
+    let out: Vec<tools.common.Violation> = []
+    let kinds = Map.new<str, str>()
+    for i in 0..manifests.len() {
+        let home = manifests.keys_view()[i].clone()
+        if in_app(home) { kinds.insert(home, kind(manifests.values_view()[i]) ?? "") }
+    }
+    for i in 0..kinds.len() {
+        let (home, mine) = (kinds.keys_view()[i].clone(), kinds.values_view()[i].clone())
+        if mine.is_empty() {
+            let all = std.text.join([k.clone() for k in KINDS], ", ")
+            out.push(
+                tools.common.violation(home, "$home/package.blood begins without its kind: `/// Part: …`, or $all")
+            )
+            continue
+        }
+        let targets = uses.get_cloned(home) ?? []
+        targets.sort()
+        for target in targets {
+            let theirs = kinds.get_cloned(target) ?? ""
+            if !theirs.is_empty() && !may_use(mine, theirs) {
+                out.push(tools.common.violation(home, "$home is a $mine and uses $target, a $theirs"))
+            }
+        }
+    }
+    out
+}
+/// The packages of an app that hide one of packages/blood from the code above them.
+pub fn check_hidden_packages(manifests: Map<str, str>) -> Vec<tools.common.Violation> {
+    let general = Set.new<str>()
+    let out: Vec<tools.common.Violation> = []
+    for i in 0..manifests.len() {
+        if in_app(manifests.keys_view()[i]) { continue }
+        let _ = general.insert(text_before(package_name(manifests.values_view()[i]), "."))
+    }
+    for i in 0..manifests.len() {
+        let home = manifests.keys_view()[i]
+        if !in_app(home) || home == "apps/client" { continue }
+        let last = split_path(package_name(manifests.values_view()[i]).replace(".", "/")).1
+        if general.contains(last) {
+            out.push(
+                tools.common.violation(home, "$home hides the package `$last` from the code in the folder above it")
+            )
+        }
+    }
+    out
+}
+/// What every `on` takes.
+priv fn is_common_argument(name: str) -> bool { name == "s" || name == "m" || name == "msg" || name == "cmds" }
+/// Words that are more than words, and an `on` that takes too much from its composition.
+pub fn check_arguments(sources: Map<str, str>, manifests: Map<str, str>) -> Vec<tools.common.Violation> {
+    let does = tools.regex.Regex.new(r"(?m)\bstd\.sys\.\w+|^pub fn State\.on\b")
+    let on = tools.regex.Regex.new(r"(?ms)^(?:pub )?fn State\.on\((.*?)\)\s*(?:->|needs\b|\{)")
+    let named = tools.regex.Regex.new(r"(?:^|[,\n(])\s*(?:mut |move )*(\w+): ")
+    let out: Vec<tools.common.Violation> = []
+    let files = files_by_package(sources, manifests)
+    for i in 0..manifests.len() {
+        let home = manifests.keys_view()[i]
+        let mine = if in_app(home) { kind(manifests.values_view()[i]) ?? continue } else { continue }
+        for at in files.get_cloned(home) ?? [] {
+            let (path, code) = (sources.keys_view()[at].clone(), sources.values_view()[at].clone())
+            if mine == "Words" && !path.contains("/samples/") && does.find(code) is .Some(m) {
+                let place = "$path:${tools.regex.line_number(code, m.start)}"
+                out.push(tools.common.violation(
+                    home, "$place: `${m.group(code, 0)}` in Words: it is a Tool, a Model or a Part"
+                ))
+            }
+            for m in on.find_all(code) {
+                let more = [n.clone() for n in named.find_groups(m.group(code, 1), 1) if !is_common_argument(n)]
+                if more.len() <= MAX_ON_ARGUMENTS { continue }
+                let place = "$path:${tools.regex.line_number(code, m.start)}"
+                let all = std.text.join(more, ", ")
+                let says = "`on` takes ${more.len()} things ($all): make them one struct, or it is no part"
+                out.push(tools.common.violation(home, "$place: $says"))
+            }
+        }
+    }
+    out
+}

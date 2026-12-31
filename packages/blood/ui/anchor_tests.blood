@@ -1,0 +1,108 @@
+/// A panel beside a control in a scroll view: it knows where the control is, rides along, and hears of
+/// presses elsewhere before they land.
+namespace ui.anchor_tests
+
+@derive(Eq, Show) priv enum Msg { Open, Shut, Other, Panel }
+priv struct State { open: bool = false, log: Vec<str> = [], draws: u64 = 0 }
+
+priv fn button_id() -> ui.Id { ui.key("root").child("page").child("open") }
+priv fn panel_id() -> ui.Id { ui.key("root").child("side").child("panel") }
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        let page = v.open_scroll("page", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) })
+        v.spacer("above", .Fill, .Fixed(100.0))
+        v.button_box("open", "Open", .Fixed(80.0), .Fixed(20.0), ui.StyleId.none(), .Open)
+        v.button_box("other", "Other", .Fixed(80.0), .Fixed(20.0), ui.StyleId.none(), .Other)
+        v.spacer("below", .Fill, .Fixed(600.0))
+        v.end(move page)
+        if s.open { side(mut v) }
+    }
+}
+priv fn side(mut v: ui.View<Msg>) {
+    let .Some(at) = v.place_of(button_id()) else { return }
+    if !at.is_seen() { return }
+    let hold = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: at.rect.x + 100.0, top: at.rect.y, right: 0.0, bottom: 0.0 } })
+    let side = v.open_col("side", ui.Box { h: .Fill, style: hold })
+    v.col("panel", ui.Box { w: .Fixed(60.0), h: .Fixed(40.0), style: v.style(ui.Style { overlay: true }) }) { mut v => v.button_box("in", "In", .Fill, .Fixed(20.0), ui.StyleId.none(), .Panel) }
+    v.pin_to(button_id(), at)
+    v.watch_outside(button_id())
+    v.on_input() { move e => if e.kind is .Outside { .Send(.Shut) } else { .Pass } }
+    v.end(move side)
+}
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.log.push(match msg { .Open => "open".clone(), .Shut => "shut".clone(), .Other => "other".clone(), .Panel => "panel".clone() })
+    match msg { .Open => { s.open = !s.open }, .Shut => { s.open = false }, _ => {} }
+    move cmds
+}
+
+priv struct Desk { w: ui.Scene<Msg>, s: State = State {}, sh: ui.FakeShell = ui.FakeShell {}, now: u64 = 1_000_000_000 }
+priv fn desk() -> Desk { let d = Desk { w: ui.Scene.open<Msg>(64, 400.0, 300.0) }; d.frames(1); d }
+priv fn Desk.send(mut d: Desk, i: ui.Input) { d.w.input_with(mut d.s, i, draw, on) }
+priv fn Desk.frames(mut d: Desk, n: u64) {
+    for _ in 0..n {
+        d.now += 8_333_333
+        d.send(.Tick { now_ns: d.now })
+        let _ = d.w.step_with(d.s, mut d.sh, ui.OutlineText {}, draw)
+    }
+}
+priv fn Desk.click(mut d: Desk, x: f32, y: f32) { d.send(.Down { x, y }); d.send(.Up { x, y }); d.frames(3) }
+
+test "the panel opens beside its button and closes with it" {
+    let d = desk()
+    d.click(20.0, 110.0)
+    assert d.w.rect_of(panel_id()) == .Some(ui.Rect.new(100.0, 100.0, 60.0, 40.0))
+    d.click(20.0, 110.0)
+    assert d.s.log == ["open", "open"] && d.w.rect_of(panel_id()) is .None
+}
+
+test "a press elsewhere closes it first and still clicks" {
+    let d = desk()
+    d.click(20.0, 110.0)
+    d.click(110.0, 110.0)
+    assert d.s.log == ["open", "panel"]
+    d.click(20.0, 130.0)
+    assert d.s.log == ["open", "panel", "shut", "other"] && !d.s.open
+}
+
+test "it keeps its distance in the very frame that scrolls" {
+    let d = desk()
+    d.click(20.0, 110.0)
+    let gap = 0.0
+    for _ in 0..12u64 {
+        d.send(.Wheel { x: 20.0, y: 50.0, dy: 7.0, dx: 0.0, phase: .Changed, momentum_phase: .None, precise: true })
+        d.frames(1)
+        let (b, p) = (d.w.rect_of(button_id()) ?? ui.Rect.zero(), d.w.rect_of(panel_id()) ?? ui.Rect.zero())
+        gap = std.num.max<f32>(gap, std.f32.abs(p.y - b.y))
+    }
+    let b = d.w.rect_of(button_id()) ?? ui.Rect.zero()
+    assert b.y < 100.0 && gap == 0.0
+}
+
+test "a button that leaves the view isn't seen, and a quiet window rests" {
+    let d = desk()
+    d.click(20.0, 110.0)
+    d.send(.Wheel { x: 20.0, y: 50.0, dy: 300.0, dx: 0.0, phase: .Changed, momentum_phase: .None, precise: true })
+    d.frames(4)
+    assert d.w.rect_of(panel_id()) is .None
+    d.frames(60)
+    assert d.w.pending is .Idle
+}
+
+/// The allocations of ten frames that draw again, once their buffers have their size.
+priv fn redraws(mut d: Desk) -> u64 {
+    let before: u64 = 0
+    for n in 0..20u64 {
+        if n == 10 { before = std.perf.heap_allocs() }
+        d.w.pending = ui.engine.FrameKind.Rebuild { cause: .Motion }
+        d.frames(1)
+    }
+    std.perf.heap_allocs() - before
+}
+
+test "knowing where a control is costs a redraw no allocation" {
+    let d = desk()
+    d.click(20.0, 110.0)
+    assert redraws(mut d) == 0
+    assert d.w.places.len() == 1
+}

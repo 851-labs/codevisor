@@ -1,0 +1,26 @@
+/// The chevron at the end of a heading that closes what is under it.
+namespace kit
+
+pub const DISCLOSURE_BUTTON_SIZE: f32 = 24.0
+
+/// Draws it in the open stack, a heading of `w` by `h`. `title` is that of the heading.
+pub fn disclosure_button<Msg>(
+    mut v: ui.View<Msg>, p: kit.Palette, w: f32, h: f32, title: str, open: bool, move msg: Msg
+) {
+    let hold = open_place_at(mut v, "fold", w - DISCLOSURE_BUTTON_SIZE, 0.0)
+    let box = v.open_stack("press", ui.Box { w: .Fixed(DISCLOSURE_BUTTON_SIZE), h: .Fixed(h) })
+    let turn = v.spring("turn", if open { 1.0 } else { 0.0 }, p.motion().token())
+    let mid = open_place_at(
+        mut v, "mid", (DISCLOSURE_BUTTON_SIZE - DISCLOSURE_CHEVRON_SIZE) / 2.0, (h - DISCLOSURE_CHEVRON_SIZE) / 2.0
+    )
+    chevron(mut v, turn, DISCLOSURE_CHEVRON_SIZE, p.secondary)
+    v.end(move mid)
+    v.end(move box)
+    v.describe_name(if open { "Close $title" } else { "Open $title" })
+    v.describe_role(.Disclosure)
+    v.on_click(move msg)
+    v.skip_tab()
+    v.keep_focus()
+    v.end(move hold)
+}
+priv const DISCLOSURE_CHEVRON_SIZE: f32 = 12.0

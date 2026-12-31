@@ -1,0 +1,126 @@
+/// What a field of one line selects when it gets the keyboard, as fields of the Mac do.
+namespace ui.engine
+
+@derive(Copy, Eq)
+enum FieldEntry {
+    /// With Tab or an assistive app, which select all of it.
+    All
+    /// The app asked for it. That selects all too, unless the app says what else.
+    Asked
+    /// The app asked for it with the caret where it is.
+    Kept
+    /// What had taken the keyboard closed. The field has the selection from before.
+    Back
+    /// With the pointer, which then places the caret itself.
+    Pressed
+}
+
+@budget(max_heap_allocs: 0)
+fn entry_selection<Msg>(w: ui.Scene<Msg>, f: FieldBinding, entry: FieldEntry) -> ui.doc.Selection {
+    let all = ui.doc.Selection { anchor: 0, caret: f.value_len.to_u64() }
+    match entry {
+        .All => all
+        .Asked => if f.selection.is_empty() { all } else { f.selection }
+        .Pressed | .Kept => f.selection
+        .Back => {
+            for old in w.eph.left {
+                if old is .Some(s) && s.field == f.id {
+                    return ui.doc.Selection { anchor: s.anchor.to_u64(), caret: s.head.to_u64() }
+                }
+            }
+            all
+        }
+    }
+}
+
+/// Remembers the selection of the field that `next` takes the keyboard from.
+@budget(max_heap_allocs: 0)
+fn Ephemera.keep_left(mut e: Ephemera, next: ui.Id) {
+    let .Some(c) = e.caret else { return }
+    if c.field == next { return }
+    let now = if e.selection is .Some(s) && s.field == c.field { s } else { Selection { field: c.field, anchor: c.at, head: c.at } }
+    let moved = Option<Selection>.Some(now)
+    for i in 0u64..4 {
+        let old = e.left[i]
+        e.left[i] = moved
+        if old is .None || (old is .Some(s) && s.field == c.field) { return }
+        moved = old
+    }
+}
+
+/// Moves the keyboard to `key` for the app, or once `key` can be seen.
+fn ask_focus<Msg>(mut w: ui.Scene<Msg>, key: ui.Id, entry: FieldEntry) {
+    if focus_waits(mut w, key, entry) { return }
+    ui.clear_pending_focus(mut w)
+    if key.is_none() {
+        if ui.focus_button(mut w.eph, key) { w.pending = w.pending.join(.Paint) }
+        return
+    }
+    if w.control(key) is .Some(pick) {
+        // Selecting would end what is being composed there.
+        if w.eph.preedit is .Some(p) && p.field == key { return }
+        let moved = ui.focus_button(mut w.eph, key)
+        w.eph.focus_owner = .Some(pick.target.owner)
+        let placed = place_field_focus(mut w, key, entry)
+        if moved || placed { w.pending = w.pending.join(.Paint) }
+        return
+    }
+    let moved = ui.focus_button(mut w.eph, ui.Id.none())
+    w.focus_entry = entry
+    if focus_target(w, key) is .Some(target) {
+        w.pending_focus = .Some(target)
+        moved = true
+    } else if w.authority.right(key.bits) is .None {
+        w.focus_wait = FocusWait { key }
+    }
+    if moved { w.pending = w.pending.join(.Paint) }
+}
+
+/// How long the keyboard waits for a control that can't be seen yet, such as one that slides in.
+priv const FOCUS_WAIT_NS: u64 = 500_000_000
+
+/// The wait for what the app gave the keyboard to.
+@derive(Copy)
+struct FocusWait {
+    /// The control, while no frame has had it. After that it is `Scene.pending_focus`.
+    key: ui.Id = ui.NO_KEY
+    /// When the wait ends. The first tick sets it: the clock of a window that rested is behind until then.
+    until: Option<u64> = .None
+    /// A frame had the control, out of sight.
+    tried: bool = false
+}
+
+@budget(max_heap_allocs: 0)
+fn focus_waiting<Msg>(w: ui.Scene<Msg>) -> bool { w.pending_focus is .Some(_) || !w.focus_wait.key.is_none() }
+
+@budget(max_heap_allocs: 0)
+priv fn focus_target<Msg>(w: ui.Scene<Msg>, key: ui.Id) -> Option<ui.authority.Target> {
+    let r = w.authority.right(key.bits)?
+    let takes = r.target.action == Action.Press.to_u32() || r.target.action == Action.Field.to_u32()
+    if r.enabled && r.target.window == w.routing.window && takes { .Some(r.target) } else { .None }
+}
+
+/// Looks for the control that no frame had, after the page is built.
+@budget(max_heap_allocs: 0)
+fn find_waited_focus<Msg>(mut w: ui.Scene<Msg>) {
+    let key = w.focus_wait.key
+    if key.is_none() { return }
+    let .Some(target) = focus_target(w, key) else { return }
+    w.focus_wait.key = ui.NO_KEY
+    if w.eph.focus.is_none() { w.pending_focus = .Some(target) }
+}
+
+/// When the window has to wake up to end the wait. That draws nothing.
+@budget(max_heap_allocs: 0)
+fn focus_wait_ends<Msg>(w: ui.Scene<Msg>) -> Option<u64> {
+    if focus_waiting(w) { .Some(w.focus_wait.until ?? (w.shown_ns + FOCUS_WAIT_NS)) } else { .None }
+}
+
+@budget(max_heap_allocs: 0)
+fn tick_focus_wait<Msg>(mut w: ui.Scene<Msg>) {
+    if !focus_waiting(w) { return }
+    match w.focus_wait.until {
+        .None => w.focus_wait.until = .Some(w.now_ns + FOCUS_WAIT_NS)
+        .Some(end) => if w.now_ns >= end { ui.clear_pending_focus(mut w) }
+    }
+}

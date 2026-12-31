@@ -1,0 +1,311 @@
+/// The functions, types and headings of a file, for an outline or a jump to a symbol. It goes by the colors of each
+/// line, so it finds what is written the usual way and can miss the rest.
+namespace text
+
+@derive(Copy, Eq, Show, std.Variants) pub enum SymbolKind {
+    Function
+    Class
+    Struct
+    Enum
+    /// Also a protocol or a trait.
+    Interface
+    /// Swift's `extension` and Rust's `impl`.
+    Extension
+    /// Another name for a type.
+    Alias
+    Module
+    Test
+    /// A heading, a table of a TOML file, a rule of CSS or a target of a makefile.
+    Section
+}
+/// `start` and `end` are the bytes of the name in its line. `depth` is how many of the symbols before it hold it.
+@derive(Eq, Show) pub struct Symbol {
+    pub name: str
+    pub kind: SymbolKind
+    pub line: u64
+    pub start: u64
+    pub end: u64
+    pub depth: u32
+}
+/// A name that a line declares.
+@derive(Copy, Eq, Show) pub struct Declaration { pub kind: SymbolKind, pub start: u64, pub end: u64 }
+
+/// Reads the whole file. `language` is what `Language.named` takes.
+fn outline(b: Buffer, language: str) -> Vec<Symbol> {
+    let out: Vec<Symbol> = []
+    let lexer = LineLexer.start(language)
+    if lexer.is_plain() { return move out }
+    let spans: Vec<LineSpan> = []
+    // How far in the symbols start that can hold the next one.
+    let around: Vec<u64> = []
+    b.each_line(0) { line, text =>
+        // In a fence of Markdown there are no headings.
+        let language = if lexer.is_in_fence() { Language.Plain } else { lexer.language() }
+        lexer.line(text, mut spans)
+        if declared_in(language, text, spans) is .Some(d) {
+            let level = level_of(language, text)
+            while around.len() > 0 && around[around.len() - 1] >= level { around.truncate(around.len() - 1) }
+            out.push(Symbol {
+                name: text[d.start..d.end].clone(), kind: d.kind, line, start: d.start, end: d.end
+                depth: around.len().to_u32()
+            })
+            around.push(level)
+        }
+        true
+    }
+    move out
+}
+priv fn level_of(language: Language, text: str) -> u64 {
+    if language == .Markdown { return count_of(text, skip_blank(text, 0), '#', 7) }
+    (indent_of(text) ?? 0).to_u64()
+}
+/// The columns before the first character, if there is one. A tab goes on to the next multiple of `TAB_COLUMNS`.
+pub fn indent_of(text: str) -> Option<u32> {
+    let columns: u32 = 0
+    let bytes: [u8] = text
+    for b in bytes {
+        match b {
+            ' ' => { columns += 1 }
+            '\t' => { columns += TAB_COLUMNS - columns % TAB_COLUMNS }
+            '\r' => {}
+            _ => return .Some(columns)
+        }
+    }
+    .None
+}
+priv const TAB_COLUMNS: u32 = 4
+
+/// What a line declares, if it does. `spans` are its colors.
+pub fn declared_in(language: Language, text: str, spans: [LineSpan]) -> Option<Declaration> {
+    if spans.is_empty() { return .None }
+    let s: [u8] = text
+    let symbols = language.rules().symbols
+    match symbols {
+        .Nothing => .None
+        .Shell => {
+            let first = skip_blank(s, 0)
+            let named = if std.bytes.starts_with(s[first..], b"function ") { first + 9 } else { first }
+            let end = skip_word(s, named)
+            let declares = named > first || std.bytes.starts_with(s[end..], b"()")
+            if declares && end > named { .Some(Declaration { kind: .Function, start: named, end }) } else { .None }
+        }
+        .Headings => {
+            if spans[0].role != .Heading { return .None }
+            let start = skip_blank(s, spans[0].start + count_of(s, spans[0].start, '#', 7))
+            let end = s.len()
+            while end > start && (is_blank(s[end - 1]) || s[end - 1] == '#') { end -= 1 }
+            section(start, end)
+        }
+        .Tables => {
+            let start = skip_blank(s, 0) + count_of(s, skip_blank(s, 0), '[', 2)
+            if start == skip_blank(s, 0) { return .None }
+            section(start, std.bytes.find_byte(s, start, s.len(), ']'))
+        }
+        .Keys => if spans[0].start == 0 && spans[0].role == .Property { section(0, spans[0].end) } else { .None }
+        .Targets => if spans[0].start == 0 && spans[0].role == .Call { section(0, spans[0].end) } else { .None }
+        .Stages => {
+            if spans[0].role != .Keyword || !is_same_word(s[spans[0].start..spans[0].end], "from") { return .None }
+            section(skip_blank(s, spans[0].end), code_end(s, spans))
+        }
+        .Selectors => {
+            let end = code_end(s, spans)
+            if end == 0 || s[end - 1] != '{' { return .None }
+            end -= 1
+            while end > 0 && is_blank(s[end - 1]) { end -= 1 }
+            section(skip_blank(s, 0), end)
+        }
+        .Created => created_in(s, spans)
+        .Keywords | .Typed | .Script => keyword_declares(language, s, spans)
+    }
+}
+priv fn section(start: u64, end: u64) -> Option<Declaration> {
+    if end > start { .Some(Declaration { kind: .Section, start, end }) } else { .None }
+}
+
+/// `CREATE TABLE name`
+priv fn created_in(s: [u8], spans: [LineSpan]) -> Option<Declaration> {
+    if !is_same_word(s[spans[0].start..spans[0].end], "create") { return .None }
+    for i in 1..spans.len() {
+        let word = s[spans[i].start..spans[i].end]
+        let is_function = is_same_word(word, "function") || is_same_word(word, "procedure")
+        let is_table = is_same_word(word, "table") || is_same_word(word, "view") || is_same_word(word, "type")
+        if !is_function && !is_table { continue }
+        let start = skip_blank(s, spans[i].end)
+        // `IF NOT EXISTS`
+        for skipped in ["if", "not", "exists"] {
+            let end = skip_name(s, start)
+            if is_same_word(s[start..end], skipped) { start = skip_blank(s, end) }
+        }
+        let end = name_end(s, start)
+        if end == start { return .None }
+        return .Some(Declaration { kind: if is_function { .Function } else { .Struct }, start, end })
+    }
+    .None
+}
+
+/// The declarations of a language with keywords. Before the keyword only other words may stand, such as `public`.
+priv fn keyword_declares(language: Language, s: [u8], spans: [LineSpan]) -> Option<Declaration> {
+    let found: Option<Declaration> = .None
+    for span in spans {
+        match span.role {
+            // `pub(crate)`, `@MainActor` and the types that modifiers come with.
+            .Attribute | .Type | .Punctuation => continue
+            .Keyword => {}
+            _ => break
+        }
+        let word = s[span.start..span.end]
+        if contains_word(STATEMENT_WORDS, word) { return .None }
+        let .Some(kind) = kind_of(word) else {
+            // `init` has no other name.
+            if language == .Swift && (std.bytes.eq(word, b"init") || std.bytes.eq(word, b"deinit")) {
+                return .Some(Declaration { kind: .Function, start: span.start, end: span.end })
+            }
+            continue
+        }
+        let has_modules = language is .Blood | .Cpp | .CSharp | .Php | .Ruby | .Rust | .TypeScript | .Tsx
+        if kind == .Module && !has_modules { continue }
+        let start = skip_blank(s, span.end)
+        // `impl<T> Name` and Go's `func (s *Server) Name`.
+        if byte_at(s, start) == '<' { start = after_byte(s, start, '>') }
+        if language == .Go && kind == .Function && byte_at(s, start) == '(' {
+            start = after_byte(s, start, ')')
+        }
+        if kind == .Test && byte_at(s, start) == '"' {
+            let end = end_of_quote(s, start) - 1
+            return if end > start + 1 { .Some(Declaration { kind, start: start + 1, end }) } else { .None }
+        }
+        let end = name_end(s, start)
+        if kind == .Extension {
+            // `impl Show for Name`
+            let last = code_end(s, spans)
+            let brace = if start < last { std.bytes.find_byte(s, start, last, '{') } else { start }
+            while brace > start && is_blank(s[brace - 1]) { brace -= 1 }
+            end = std.num.max(end, brace)
+        }
+        if language == .Go && kind == .Alias {
+            // `type Name struct {`
+            let next = skip_blank(s, end)
+            kind = kind_of(s[next..skip_name(s, next)]) ?? .Alias
+        }
+        if end > start { found = .Some(Declaration { kind, start, end }) }
+        // In `class func name` and `enum class Name` the last keyword counts.
+        if !next_is_keyword(spans, start) { break }
+    }
+    let is_c = language is .C | .Cpp | .ObjectiveC
+    if found is .Some(d) {
+        // `struct point p;` declares a variable.
+        let end = code_end(s, spans)
+        return if is_c && end > 0 && s[end - 1] == ';' { .None } else { .Some(d) }
+    }
+    match language.rules().symbols {
+        .Script => {
+            let arrow = arrow_in(s, spans)
+            if arrow.is_some() { arrow } else { typed_function(language, s, spans) }
+        }
+        .Typed => typed_function(language, s, spans)
+        .Nothing | .Keywords | .Shell | .Headings | .Tables | .Keys | .Targets | .Stages | .Selectors
+        | .Created => .None
+    }
+}
+/// The first character that isn't blank after the next `byte`, or the end of the line without one.
+priv fn after_byte(s: [u8], from: u64, byte: u8) -> u64 {
+    skip_blank(s, std.num.min(std.bytes.find_byte(s, from, s.len(), byte) + 1, s.len()))
+}
+priv fn next_is_keyword(spans: [LineSpan], at: u64) -> bool {
+    spans.any({ s => s.start == at && s.role == .Keyword })
+}
+priv fn kind_of(word: [u8]) -> Option<SymbolKind> {
+    // Objective-C has an `@` before its own, and the color may take it in.
+    let name = if word.len() > 1 && word[0] == '@' { word[1..] } else { word }
+    match std.text.from_utf8_slice(name) ?? "" {
+        "func" | "fn" | "def" | "fun" | "function" | "macro" | "rpc" => .Some(.Function)
+        "class" | "actor" | "object" | "implementation" => .Some(.Class)
+        "struct" | "record" | "union" | "message" => .Some(.Struct)
+        "enum" => .Some(.Enum)
+        "interface" | "protocol" | "trait" | "service" => .Some(.Interface)
+        "extension" | "impl" => .Some(.Extension)
+        "type" | "typealias" => .Some(.Alias)
+        "module" | "mod" | "namespace" => .Some(.Module)
+        "test" => .Some(.Test)
+        _ => .None
+    }
+}
+/// Names can have dots, as in Lua's `function a.b`, and Ruby's can end with a sign.
+priv fn name_end(s: [u8], start: u64) -> u64 {
+    let at = start
+    while at < s.len() {
+        let next = byte_at(s, at + 1)
+        let joins = (s[at] == '.' || (s[at] == ':' && next != ':')) && is_name(next) && at > start
+        if !is_name(s[at]) && !joins && !(s[at] is '`' | '?' | '!' && at > start) { break }
+        at += 1
+    }
+    at
+}
+/// `const name = (a) => …`, at the top of a file.
+priv fn arrow_in(s: [u8], spans: [LineSpan]) -> Option<Declaration> {
+    let last: Option<LineSpan> = .None
+    for span in spans {
+        if span.role != .Keyword { break }
+        last = .Some(span)
+    }
+    let .Some(keyword) = last else { return .None }
+    let word = s[keyword.start..keyword.end]
+    if !std.bytes.eq(word, b"const") && !std.bytes.eq(word, b"let") || spans[0].start > 0 { return .None }
+    let start = skip_blank(s, keyword.end)
+    let end = skip_name(s, start)
+    if end == start { return .None }
+    for span in spans {
+        let word = s[span.start..span.end]
+        let is_arrow = span.role == .Operator && std.bytes.eq(word, b"=>")
+        let is_function = span.role == .Keyword && std.bytes.eq(word, b"function")
+        if is_arrow || is_function { return .Some(Declaration { kind: .Function, start, end }) }
+        // An arrow inside a call belongs to an argument.
+        if span.role is .Call | .String { return .None }
+    }
+    .None
+}
+/// `static int name(…) {`: words, a name with a parenthesis, and nothing that only a statement has.
+priv fn typed_function(language: Language, s: [u8], spans: [LineSpan]) -> Option<Declaration> {
+    let end = code_end(s, spans)
+    if end > 0 && s[end - 1] == '}' {
+        // The whole function on its line.
+        end = std.num.min(std.bytes.find_byte(s, 0, s.len(), '{') + 1, end)
+    }
+    if end == 0 || !(s[end - 1] is '{' | ')' | ',') { return .None }
+    let is_script = language is .JavaScript | .Jsx | .Tsx | .TypeScript
+    // Without types only the brace tells a method from a call.
+    if is_script && (s[end - 1] != '{' || spans[0].start == 0) { return .None }
+    let before = end - 1
+    while before > 0 && is_blank(s[before - 1]) { before -= 1 }
+    if s[end - 1] == '{' && before > 0 && s[before - 1] is '(' | ',' | '=' { return .None }
+    let found: Option<Declaration> = .None
+    for span in spans {
+        if span.start >= end { break }
+        match span.role {
+            .Keyword => {
+                let word = s[span.start..span.end]
+                if found.is_none() && contains_word(STATEMENT_WORDS, word) { return .None }
+            }
+            .Call if found.is_none() => {
+                found = .Some(Declaration { kind: .Function, start: span.start, end: span.end })
+            }
+            .Operator => {
+                let first = s[span.start]
+                // Pointers and references, and lists of types.
+                if !(first is '*' | '&' | '<' | '>' | '?' | '|') || byte_at(s, span.start + 1) == '=' { return .None }
+            }
+            .String | .Constant | .Number if found.is_none() => return .None
+            .Punctuation if found.is_none() && s[span.start] is '.' | '(' | '{' => return .None
+            _ => {}
+        }
+    }
+    let .Some(d) = found else { return .None }
+    // `run(a)` alone calls something. A constructor has a brace.
+    let first = skip_blank(s, 0)
+    if d.start == first && s[end - 1] != '{' { .None } else { .Some(d) }
+}
+/// Words that a statement starts with, not a declaration. Sorted.
+priv const STATEMENT_WORDS: [str; 27] = [
+    "as", "await", "case", "catch", "do", "elif", "else", "for", "foreach", "from", "goto", "guard", "if", "import",
+    "in", "is", "lock", "match", "new", "return", "switch", "throw", "try", "using", "while", "with", "yield",
+]

@@ -1,0 +1,86 @@
+/// Laid out text: where each piece of a document goes in the room it has.
+namespace kit.markdown
+
+/// One laid out piece of text.
+pub struct LaidText {
+    pub block: u64
+    pub piece: u64
+    pub key: u64
+    /// Its place in the row, and the room it has. `is_clipped` cuts off what moves sideways: code by
+    /// `scroll_x`, and the cells of a table with `x`.
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub scroll_x: f32 = 0.0
+    pub is_clipped: bool = false
+    /// Below this nothing of it shows, while its section folds.
+    pub clip_bottom: f32 = 1.0e9
+    /// Less than 1 while code fades from one way to break its lines into the other.
+    pub opacity: f32 = 1.0
+    pub line_height: f32
+    pub baseline: f32
+    /// The lines TextKit makes `extra_height` taller, a bit for each of the first 64.
+    pub tall_lines: u64 = 0
+    pub extra_height: f32 = 0.0
+    pub align: f32 = 0.0
+    /// How much further in the lines after the first one are.
+    pub hanging_indent: f32 = 0.0
+    /// How many of its lines are written so far.
+    pub visible_lines: u64
+    pub text: ui.RichText
+    /// The theme's fonts for the spans of its piece, if they are others than the document's.
+    pub theme_spans: Vec<ui.RichSpan> = []
+}
+/// Where line `l` of it starts, from its left edge.
+@budget(max_heap_allocs: 0)
+pub fn LaidText.spans(b: LaidText, piece: Piece) -> view Vec<ui.RichSpan> from { b, piece } {
+    if b.theme_spans.is_empty() { piece.spans } else { b.theme_spans }
+}
+@budget(max_heap_allocs: 0)
+fn LaidText.line_inset(b: LaidText, l: u64) -> f32 {
+    if l > 0 { b.hanging_indent } else { 0.0 } + (b.w - b.text.lines[l].w) * b.align
+}
+@budget(max_heap_allocs: 0)
+pub fn LaidText.height(b: LaidText) -> f32 { b.line_top(b.visible_lines) }
+@budget(max_heap_allocs: 0)
+priv fn LaidText.exact_baseline(b: LaidText, l: u64) -> f32 { b.line_top(l) + b.baseline_in_line(l) }
+/// TextKit puts glyphs on the next pixel down, counted from the top of the text.
+@budget(max_heap_allocs: 0)
+pub fn LaidText.line_baseline(b: LaidText, l: u64) -> f32 {
+    std.f32.ceil((b.y + b.exact_baseline(l)) * 2.0 - 0.02) / 2.0 - b.y
+}
+/// A panel around code. `fading_text` is the number in `fading_texts` of its code as its lines broke before.
+@derive(Copy) struct CodePanel {
+    block: u64, text: u64, y: f32, h: f32, key: u64, is_wrapped: bool, max_scroll: f32, fading_text: Option<u64>
+}
+/// A table with more columns than fit, which scrolls sideways: its texts, how far it can go, and how far it is.
+@derive(Copy) struct ScrollingTable {
+    block: u64, from: u64, to: u64, y: f32, w: f32, h: f32, key: u64, max_scroll: f32, scroll_x: f32
+}
+/// An image that is a paragraph.
+@derive(Copy) struct ImageFrame { block: u64, rect: ui.Rect }
+/// Something that isn't text: a rule, or the line under a table's row.
+@derive(Copy) struct Rule { x: f32, y: f32, w: f32, h: f32, is_faint: bool = false }
+pub fn mix(a: u64, b: u64) -> u64 { std.hash.mix64(a ^ std.hash.mix64(b)) }
+
+/// A document, or some of its blocks, laid out. Places count from its top left corner.
+pub struct DocLayout {
+    pub texts: Vec<LaidText> = []
+    /// Code on its way out, which is only drawn.
+    pub fading_texts: Vec<LaidText> = []
+    pub panels: Vec<CodePanel> = []
+    pub tables: Vec<ScrollingTable> = []
+    pub images: Vec<ImageFrame> = []
+    pub rules: Vec<Rule> = []
+    /// Something in it is on its way to another height.
+    pub is_animating: bool = false
+}
+/// Gives the wrapped text back to the view, for the next draw.
+pub fn DocLayout.recycle<Msg>(move layout: DocLayout, mut v: ui.View<Msg>) {
+    let DocLayout { texts: bodies, fading_texts, .. } = move layout
+    bodies.append_move(move fading_texts)
+    for b in move bodies {
+        let LaidText { key, text, .. } = move b
+        v.keep_rich(key, move text)
+    }
+}

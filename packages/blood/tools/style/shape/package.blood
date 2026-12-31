@@ -1,0 +1,6 @@
+/// Model: the shape of the packages of the apps: their kinds, and four rules of ./b style.
+Package {
+    name: "tools.style.shape"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [Dep { name: "tools.common", caps: [.Env, .Fs, .Process, .Stdio] }, Dep { name: "tools.regex" }]
+}

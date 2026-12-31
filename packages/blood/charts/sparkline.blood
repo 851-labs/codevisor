@@ -1,0 +1,49 @@
+/// A small line without an axis, to stand beside a number or in a row of a table.
+namespace charts
+
+@derive(Copy) pub struct Sparkline {
+    pub size: ui.Size = ui.Size { w: 80.0, h: 20.0 }
+    pub hue: kit.Hue = .Blue
+    /// A light area under the line.
+    pub filled: bool = false
+}
+
+priv const LAST_DOT: f32 = 5.0
+
+/// Where a value is on a line that reaches from the lowest to the highest one. Equal ones are in the middle.
+@budget(max_heap_allocs: 0)
+fn spark_fraction(x: f64, lo: f64, hi: f64) -> f32 { if hi > lo { ((x - lo) / (hi - lo)).to_f32() } else { 0.5 } }
+
+/// The last value has a dot, if it isn't missing. VoiceOver says how the line starts and ends, and its lowest and
+/// highest value in `unit`.
+pub fn sparkline<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, values: Vec<f64>, unit: Unit, s: Sparkline, p: kit.Palette
+) {
+    let ink = s.hue.color(p)
+    v.stack(key, ui.Box { w: .Fixed(s.size.w), h: .Fixed(s.size.h) }) { mut v =>
+        v.describe_role(.Image)
+        v.describe_name(describe_sparkline(label, values, unit))
+        let (lo, hi) = span(values) ?? (0.0, 0.0)
+        // The dot has to fit at every end.
+        let half = LAST_DOT / 2.0
+        let (w, h) = (s.size.w - LAST_DOT, s.size.h - LAST_DOT)
+        let step = if values.len() > 1 { w / (values.len() - 1).to_f32() } else { 0.0 }
+        let all = line_segments(values, w) { i, x =>
+            ui.canvas.Pt { x: half + i.to_f32() * step, y: half + (1.0 - spark_fraction(x, lo, hi)) * h }
+        }
+        if s.filled { draw_area(mut v, "wash", all, s.size.h, area_color(ink, p)) }
+        strokes(mut v, "line", all, s.size, ink)
+        let last = if values.is_empty() { std.f64.NAN } else { values[values.len() - 1] }
+        if std.f64.is_finite(last) {
+            let (x, y) = ((values.len() - 1).to_f32() * step, (1.0 - spark_fraction(last, lo, hi)) * h)
+            let r = ui.Rect.new(x, y, LAST_DOT, LAST_DOT)
+            kit.place_styled(mut v, "last", r, ui.Style { corners: .Circle, bg: .Some(ink) }) { mut _v => }
+        }
+        v.decorative()
+    }
+}
+fn describe_sparkline(label: str, values: Vec<f64>, unit: Unit) -> str {
+    let one = Series { name: label.clone(), values: values.clone() }
+    let c = Chart { series: [], unit: Unit { before: unit.before.clone(), after: unit.after.clone() } }
+    c.describe_series(one)
+}

@@ -1,0 +1,665 @@
+/// Scroll views against numbers recorded from `NSScrollView` on macOS 27, fed with the wheel events
+/// a trackpad and a mouse send.
+namespace kit.scroll
+
+const MS: u64 = 1_000_000
+
+@derive(Copy, Eq) enum Msg { Tap, Grow }
+@derive(Copy) struct App {
+    taps: u64 = 0
+    tall: f32 = 2000.0
+    axes: kit.scroll.Axes = .Vertical
+    over: f32 = 0.0
+    nested: bool = false
+    cover: bool = false
+    grows: bool = false
+    /// The page begins with rows that change under the pointer.
+    rows: bool = false
+}
+
+impl ui.App<Msg> for App {
+    fn draw(a: App, mut v: ui.View<Msg>) {
+        v.stack("root", ui.Box { h: .Fill }) { mut v =>
+            let spec = kit.scroll.ScrollAreaStyle { axes: a.axes, top_bar_height: a.over, edge: .Opaque }
+            let p = kit.standard_palette(true)
+            kit.scroll.area(mut v, "page", p, ui.Box { w: .Fixed(400.0), h: .Fixed(300.0) }, spec) { mut v =>
+                if a.rows {
+                    let look = v.style(ui.Style {}.with_hover_opacity(0.5))
+                    for i in 0..40u64 { v.button_box("row $i", "Row $i", .Fill, .Fixed(20.0), look, .Tap) }
+                }
+                if a.nested {
+                    v.spacer("before", .Fill, .Fixed(100.0))
+                    kit.scroll.area(
+                        mut v, "list", p, ui.Box { h: .Fixed(100.0) }, kit.scroll.ScrollAreaStyle {}
+                    ) { mut v =>
+                        v.spacer("rows", .Fill, .Fixed(400.0))
+                    }
+                    let across = kit.scroll.ScrollAreaStyle { axes: .Horizontal }
+                    kit.scroll.area(mut v, "code", p, ui.Box { h: .Fixed(60.0) }, across) { mut v =>
+                        v.spacer("line", .Fixed(900.0), .Fixed(30.0))
+                    }
+                }
+                v.spacer("tall", if a.axes is .Vertical { .Fill } else { .Fixed(1000.0) }, .Fixed(a.tall - 200.0))
+                v.button("last", "Last", if a.grows { Msg.Grow } else { .Tap })
+                v.spacer("end", .Fill, .Fixed(170.0))
+            }
+            if a.cover {
+                v.button_box(
+                    "cover", "Cover", .Fixed(400.0), .Fixed(200.0),
+                    v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) }), .Tap,
+                )
+            }
+        }
+    }
+    fn on(mut a: App, m: Msg, mut c: ui.Cmds<Msg>) {
+        match m {
+            .Tap => { a.taps += 1 }
+            .Grow => {
+                a.tall += 500.0
+                c.scroll(page_id(), .End, false)
+            }
+        }
+    }
+}
+enum Outer { In(Msg) }
+fn scoped(a: App, mut v: ui.View<Outer>) {
+    v.scope("page of the app", { (move m: Msg) -> Outer => .In(move m) }) { mut v => a.draw(mut v) }
+}
+
+fn rig(app: App) -> kit.testing.TestWindow<App, Msg> { kit.testing.TestWindow.open(440.0, 340.0, app) }
+/// What the host sends for a trackpad: content motion in sixteenths of a point.
+fn pad(
+    mut r: kit.testing.TestWindow<App, Msg>, x: f32, y: f32, dx: f32, dy: f32, p: ui.ScrollPhase, m: ui.ScrollPhase
+) {
+    let mods = ui.engine.pack_wheel_mods(ui.Mods {}, p, m, true)
+    let (a, b) = ((dx * 16.0).to_i32(), (dy * 16.0).to_i32())
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods, a, b, t_ns: r.scene.now_ns }
+    if ev.input(x, y) is .Some(i) { r.send_input(i) }
+}
+fn page_id() -> ui.Id { kit.scroll.content_id(ui.key("root").child("page")) }
+fn list() -> ui.Id { kit.scroll.content_id(page_id().child("list")) }
+fn code() -> ui.Id { kit.scroll.content_id(page_id().child("code")) }
+fn top(r: kit.testing.TestWindow<App, Msg>) -> f32 { r.scene.eph.scroll_at(page_id(), r.scene.now_ns).x }
+fn part(r: kit.testing.TestWindow<App, Msg>, bar: str, name: str) -> (ui.Rect, f32) {
+    let id = ui.key("root").child("page").child(bar).child("zone").child(name)
+    let i = (r.scene.slab.v.decl.find(id) ?? 0).to_u64()
+    (r.scene.slab.shown.presented[i], r.scene.slab.shown.alpha[i])
+}
+fn knob(r: kit.testing.TestWindow<App, Msg>) -> (ui.Rect, f32) { part(r, ui.engine.BAR_Y_KEY, "knob") }
+fn near(a: f32, b: f32, by: f32) -> bool { (a - b).abs() <= by }
+
+test "a pull past the top resists as NSScrollView does" {
+    // Finger travel and where the content was, in a view 300 and one 600 points tall.
+    let short: [(f32, f32); 6] = [
+        (101.0, 7.0), (201.0, 14.0), (401.0, 27.0), (601.0, 39.0), (1201.0, 69.0), (1801.0, 93.0),
+    ]
+    for (x, was) in short { assert near(ui.engine.rubber(x, 300.0), was, 1.1) }
+    let tall: [(f32, f32); 4] = [(601.0, 41.0), (901.0, 60.0), (1201.0, 78.0), (1801.0, 110.0)]
+    for (x, was) in tall { assert near(ui.engine.rubber(x, 600.0), was, 1.1) }
+}
+
+test "stretched content comes back along AppKit's curve" {
+    let r = rig(App {})
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .MayBegin, .None)
+    pad(mut r, 100.0, 100.0, 0.0, 1.0, .Began, .None)
+    for _ in 0..40 {
+        r.advance_ns(16 * MS)
+        pad(mut r, 100.0, 100.0, 0.0, 10.0, .Changed, .None)
+    }
+    assert near(top(r), 0.0 - 27.0, 1.2)
+    r.advance_ns(16 * MS)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Ended, .None)
+    // Milliseconds since the release and the offset recorded there, in half points and up to a frame late.
+    let was: [(u64, f32); 7] = [(47, 18.5), (78, 15.0), (110, 11.5), (144, 8.5), (194, 5.5), (243, 3.5), (294, 2.0)]
+    let at: u64 = 0
+    for (ms, x) in was {
+        r.advance_ns((ms - at) * MS)
+        at = ms
+        assert near(top(r), 0.0 - x, 2.0)
+    }
+    r.advance_ns(700 * MS)
+    assert top(r) == 0.0 && !r.scene.eph.scroll_busy(r.scene.now_ns)
+}
+
+/// Goes `steps` down the trackpad 8 ms apart, rests for `rest`, lets go, and answers the farthest pull.
+fn farthest(steps: Vec<f32>, rest: u64) -> f32 {
+    let r = rig(App {})
+    pad(mut r, 100.0, 100.0, 0.0, 1.0, .Began, .None)
+    for d in steps {
+        r.advance_ns(8 * MS)
+        pad(mut r, 100.0, 100.0, 0.0, d, .Changed, .None)
+    }
+    r.advance_ns(rest * MS)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Ended, .None)
+    let far = 0.0 - top(r)
+    for _ in 0..40 {
+        r.advance_ns(4 * MS)
+        far = std.num.max(far, 0.0 - top(r))
+    }
+    far
+}
+fn steps(n: u64, d: f32, m: u64, e: f32) -> Vec<f32> {
+    let all: Vec<f32> = []
+    for _ in 0..n { all.push(d) }
+    for _ in 0..m { all.push(e) }
+    move all
+}
+
+/// The farthest point of AppKit's curve, let go at `v` after a pull of `pull`.
+fn peak(pull: f32, v: f32) -> f32 {
+    let q = v * ui.engine.BOUNCE_PUSH / ui.engine.BOUNCE_RATE
+    q * std.f32.exp(ui.engine.rubber(pull, 300.0) / q - 1.0)
+}
+
+test "letting go carries the speed NSScrollView gives it" {
+    // The speeds are fitted to its recordings.
+    assert near(farthest(steps(15, 20.0, 0, 0.0), 8), peak(301.0, 2350.0), 1.0)
+    // One slow event at the end hardly slows it, and one fast event hardly speeds it up.
+    assert near(farthest(steps(15, 20.0, 1, 4.0), 8), peak(305.0, 1975.0), 1.0)
+    assert near(farthest(steps(15, 20.0, 4, 4.0), 8), peak(317.0, 1200.0), 1.0)
+    assert near(farthest(steps(15, 4.0, 4, 20.0), 8), peak(141.0, 1660.0), 1.0)
+    // A rest keeps the speed for 200 ms.
+    assert near(farthest(steps(15, 20.0, 0, 0.0), 190), peak(301.0, 2350.0), 1.0)
+    assert near(farthest(steps(15, 20.0, 0, 0.0), 212), ui.engine.rubber(301.0, 300.0), 0.1)
+    // Fingers that turned back leave none.
+    assert near(farthest(steps(30, 20.0, 1, 0.0 - 4.0), 8), ui.engine.rubber(597.0, 300.0), 0.1)
+}
+
+test "a gesture settles on its axis after eight points" {
+    // Points gone after the first event, a rest, and whether the other axis still gets its turn.
+    let cases: [(u64, u64, bool); 5] = [(1, 8, true), (7, 8, true), (8, 8, false), (12, 500, false), (12, 600, true)]
+    for (n, rest, turns) in cases {
+        let r = rig(App { axes: .Both })
+        pad(mut r, 100.0, 100.0, 0.0, 0.0 - 1.0, .Began, .None)
+        for _ in 0..n {
+            r.advance_ns(8 * MS)
+            pad(mut r, 100.0, 100.0, 0.0, 0.0 - 1.0, .Changed, .None)
+        }
+        r.advance_ns(rest * MS)
+        pad(mut r, 100.0, 100.0, 0.0 - 5.0, 0.0, .Changed, .None)
+        assert top(r) == n.to_f32() + 1.0
+        assert r.scene.eph.scroll_x_at(page_id(), r.scene.now_ns).x == if turns { 5.0 } else { 0.0 }
+    }
+}
+
+test "momentum runs into the top and bounces" {
+    let r = rig(App {})
+    r.send_input(.Key { key: .PageDown })
+    r.advance_ns(300 * MS)
+    pad(mut r, 100.0, 100.0, 0.0, 1.0, .Began, .None)
+    for _ in 0..5 {
+        r.advance_ns(8 * MS)
+        pad(mut r, 100.0, 100.0, 0.0, 12.0, .Changed, .None)
+    }
+    r.advance_ns(8 * MS)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Ended, .None)
+    let low: f32 = 0.0
+    let v: f32 = 16.0
+    let first = true
+    for _ in 0..140 {
+        r.advance_ns(8 * MS)
+        if v > 0.6 {
+            pad(mut r, 100.0, 100.0, 0.0, v, .None, if first { .Began } else { .Changed })
+            first = false
+            v = v * 0.97
+        }
+        low = std.num.min(low, top(r))
+    }
+    // AppKit went 8.5 points past the top with this momentum.
+    assert low < 0.0 - 5.0 && low > 0.0 - 12.0
+    assert top(r) == 0.0
+}
+
+test "Page Down eases for 200 ms and keeps ten points" {
+    let r = rig(App {})
+    r.send_input(.Key { key: .PageDown })
+    // Recorded from -[NSScrollView pageDown:].
+    let was: [(u64, f32); 5] = [(36, 19.0), (68, 72.0), (101, 144.0), (136, 217.0), (168, 270.0)]
+    let at: u64 = 0
+    for (ms, y) in was {
+        r.advance_ns((ms - at) * MS)
+        at = ms
+        assert near(top(r), y, 13.0)
+    }
+    r.advance_ns(40 * MS)
+    assert top(r) == 290.0
+    r.send_input(.Key { key: .Home })
+    r.advance_ns(100 * MS)
+    let half = top(r)
+    // Turned around midway, it keeps going from where it is.
+    r.send_input(.Key { key: .PageDown })
+    assert top(r) == half
+    r.advance_ns(250 * MS)
+    assert top(r) == 290.0
+    r.send_input(.Key { key: .End })
+    r.advance_ns(250 * MS)
+    assert top(r) == r.scene.eph.scroll_of(page_id()) && top(r) > 1600.0
+    r.send_input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+    r.advance_ns(250 * MS)
+    assert top(r) == 0.0
+    r.send_input(.Key { key: .Down })
+    r.advance_ns(250 * MS)
+    assert top(r) == ui.engine.LINE
+    r.send_input(.Key { key: .Space })
+    r.advance_ns(250 * MS)
+    assert top(r) == 300.0
+    r.send_input(.Key { key: .Space, mods: ui.Mods { shift: true } })
+    r.advance_ns(250 * MS)
+    assert top(r) == ui.engine.LINE
+}
+
+test "a gesture keeps its view, its axis and passes over what cannot scroll that way" {
+    let r = rig(App { nested: true })
+    // On the list: it moves, and at its end it stretches rather than handing on.
+    pad(mut r, 100.0, 150.0, 0.0, 0.0 - 20.0, .Began, .None)
+    for _ in 0..20 {
+        r.advance_ns(8 * MS)
+        pad(mut r, 100.0, 150.0, 0.0, 0.0 - 20.0, .Changed, .None)
+    }
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x > 300.0 && top(r) == 0.0
+    pad(mut r, 100.0, 150.0, 0.0, 0.0, .Ended, .None)
+    r.advance_ns(900 * MS)
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x == 300.0
+    // On the wide code: sideways it pans, and drifting down does not turn the pan.
+    pad(mut r, 100.0, 230.0, 0.0 - 20.0, 0.0 - 4.0, .Began, .None)
+    r.advance_ns(8 * MS)
+    pad(mut r, 100.0, 230.0, 0.0 - 10.0, 0.0 - 4.0, .Changed, .None)
+    r.advance_ns(8 * MS)
+    pad(mut r, 100.0, 230.0, 0.0 - 3.0, 0.0 - 40.0, .Changed, .None)
+    assert r.scene.eph.scroll_x_at(code(), r.scene.now_ns).x == 33.0 && top(r) == 0.0
+    pad(mut r, 100.0, 230.0, 0.0, 0.0, .Ended, .None)
+    // Downward on the code belongs to the page.
+    pad(mut r, 100.0, 230.0, 0.0, 0.0 - 30.0, .Began, .None)
+    assert top(r) == 30.0 && r.scene.eph.scroll_x_at(code(), r.scene.now_ns).x == 33.0
+}
+
+test "the scroller appears at once, stays half a second and fades in a quarter" {
+    let r = rig(App {})
+    let (_, hidden) = knob(r)
+    assert hidden == 0.0
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .MayBegin, .None)
+    r.advance_ns(2000 * MS)
+    let (at, shown) = knob(r)
+    // Under resting fingers it stays. Six points wide, three from the edge, a proportional thumb.
+    assert shown == 1.0 && at.x == 391.0 && at.w == 6.0 && at.y == 3.0
+    assert near(at.h, 294.0 * 300.0 / 2000.0, 1.0)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0 - 700.0, .Began, .None)
+    r.advance_ns(16 * MS)
+    let (moved, _) = knob(r)
+    assert near(moved.y, 3.0 + (294.0 - moved.h) * 700.0 / 1700.0, 1.5)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Ended, .None)
+    assert r.scene.next_deadline_ns() is .Some(due) && due == r.scene.now_ns + 500 * MS
+    r.advance_ns(490 * MS)
+    let (_, still) = knob(r)
+    assert still == 1.0 && !r.scene.wants_frame_now()
+    r.advance_ns(135 * MS)
+    let (_, fading) = knob(r)
+    assert near(fading, 0.5, 0.05) && r.scene.wants_frame_now()
+    r.advance_ns(140 * MS)
+    let (_, gone) = knob(r)
+    assert gone == 0.0 && !r.scene.wants_frame()
+}
+
+test "the scroller widens under the pointer, drags and pages" {
+    let r = rig(App {})
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .MayBegin, .None)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Cancelled, .None)
+    r.send_input(.Move { x: 393.0, y: 20.0 })
+    r.advance_ns(1000 * MS)
+    let (wide, a) = knob(r)
+    let (track, ta) = part(r, ui.engine.BAR_Y_KEY, "track")
+    assert a == 1.0 && ta == 1.0 && wide.w == 11.0 && wide.x == 386.0 && track.h == 294.0
+    // Drag the thumb to the middle of its way and past the end.
+    r.send_input(.Down { x: 393.0, y: 20.0 })
+    r.send_input(.Move { x: 300.0, y: 20.0 + (294.0 - wide.h) / 2.0 })
+    assert r.scene.scroll_range_for(page_id().bits) is .Some(s) && near(top(r), s.most / 2.0, 4.0)
+    r.send_input(.Move { x: 300.0, y: 900.0 })
+    let (end, _) = knob(r)
+    assert near(end.bottom(), 297.0, 0.01)
+    r.send_input(.Up { x: 300.0, y: 900.0 })
+    // Let go off the scroller: it fades.
+    r.advance_ns(800 * MS)
+    let (_, gone) = knob(r)
+    assert gone == 0.0
+    // A click above the thumb goes one page up, and again while held.
+    let bottom = top(r)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .MayBegin, .None)
+    pad(mut r, 100.0, 100.0, 0.0, 0.0, .Cancelled, .None)
+    r.send_input(.Down { x: 393.0, y: 20.0 })
+    r.advance_ns(250 * MS)
+    assert near(top(r), bottom - 290.0, 0.01)
+    r.advance_ns(200 * MS)
+    r.advance_ns(250 * MS)
+    assert top(r) < bottom - 500.0
+    r.send_input(.Up { x: 393.0, y: 20.0 })
+    assert r.page.taps == 0
+}
+
+test "scrollers that always show take room, and a click can jump" {
+    let r = rig(App {})
+    r.scene.prefer_scrollers(true, true)
+    r.advance_ns(16 * MS)
+    let (at, a) = knob(r)
+    assert a == 1.0 && at.w == 11.0 && at.x == 386.0
+    assert r.scene.rect_of(page_id().child("tall")) is .Some(t) && t.w == 400.0 - ui.engine.BAR_ZONE
+    r.send_input(.Down { x: 392.0, y: 150.0 })
+    let half = top(r)
+    assert half > 700.0 && half < 1000.0
+    r.advance_ns(3000 * MS)
+    let (_, later) = knob(r)
+    assert later == 1.0
+}
+
+test "a press on a scroller counts even when it brings the window forward" {
+    let r = rig(App {})
+    r.scene.prefer_scrollers(true, true)
+    r.advance_ns(16 * MS)
+    let press = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: ui.engine.FIRST_PRESS, a: 392 * 16, b: 150 * 16, t_ns: r.scene.now_ns
+    }
+    r.send_host_event(press)
+    r.advance_ns(16 * MS)
+    assert top(r) > 700.0
+}
+
+test "content stays out from under scrollers with room of their own" {
+    let r = rig(App { axes: .Both })
+    r.scene.prefer_scrollers(true, false)
+    r.advance_ns(16 * MS)
+    assert r.scene.rect_of(page_id()) is .Some(b) && b.w == 383.0 && b.h == 283.0
+    let i = (r.scene.slab.v.decl.find(page_id().child("tall")) ?? 0).to_u64()
+    let clip = r.scene.slab.shown.clip[i]
+    assert clip.w == 383.0 && clip.h == 283.0
+}
+
+test "scrollers take room inside a scope too" {
+    let w = ui.Scene.headless<Outer>(400.0, 300.0)
+    let sh = ui.FakeShell {}
+    w.prefer_scrollers(true, false)
+    for _ in 0..3 {
+        w.invalidate()
+        let _ = w.step_with(App {}, mut sh, ui.OutlineText {}, scoped)
+        let d = w.slab.v.decl
+        let widths = [w.slab.shown.presented[i].w for i in 0..d.len() if d.kind[i] is .Scroll]
+        assert !widths.is_empty() && widths.all({ w => w == 383.0 })
+    }
+}
+
+test "both axes scroll with one thumb each" {
+    let r = rig(App { axes: .Both })
+    pad(mut r, 100.0, 100.0, 0.0 - 100.0, 0.0, .Began, .None)
+    let (k, a) = part(r, ui.engine.BAR_X_KEY, "knob")
+    assert a == 1.0 && k.h == 6.0 && k.y == 291.0 && k.x > 3.0
+    let (_, down) = knob(r)
+    assert down == 0.0
+}
+
+test "Tab and Cmds.scroll bring a control into view, clear of the bar over it" {
+    let r = rig(App { over: 52.0 })
+    let last = page_id().child("last")
+    assert ui.engine.scroll_to(mut r.scene, last, .Reveal, true)
+    r.advance_ns(250 * MS)
+    assert r.scene.rect_of(last) is .Some(b) && near(b.bottom(), 300.0, 0.6)
+    assert ui.engine.scroll_to(mut r.scene, page_id(), .End, false)
+    assert ui.engine.scroll_to(mut r.scene, last, .Reveal, false) == false
+    assert ui.engine.reveal_offset(500.0, 520.0, 20.0, 300.0, 52.0, 0.0, 2000.0) == 468.0
+}
+
+test "the edge under a bar shows only once there is content under it" {
+    let r = rig(App { over: 52.0 })
+    let draw_edge_effect = ui.key("root").child("page").child(ui.engine.EDGE_TOP_KEY)
+    let i = (r.scene.slab.v.decl.find(draw_edge_effect) ?? 0).to_u64()
+    assert r.scene.slab.shown.alpha[i + 1] == 0.0
+    pad(mut r, 100.0, 100.0, 0.0, 0.0 - 40.0, .Began, .None)
+    assert r.scene.slab.shown.alpha[i + 1] == 1.0
+    // The scroller starts below the bar.
+    let (k, _) = knob(r)
+    assert k.y >= 55.0
+    // The blur is as tall as the bar and its hairline lies just past it.
+    let (blur, line) = (r.scene.slab.shown.presented[i + 1], r.scene.slab.shown.presented[i + 2])
+    assert blur.h == 52.0 && line.y == 52.0 && line.h == 0.5
+}
+
+test "scrollers and edges stay as they are when another row comes under the pointer" {
+    let r = rig(App { rows: true, over: 52.0 })
+    let edge = ui.key("root").child("page").child(ui.engine.EDGE_TOP_KEY)
+    r.send_input(.Move { x: 100.0, y: 95.0 })
+    pad(mut r, 100.0, 95.0, 0.0, 1.0, .Began, .None)
+    // Past the top nothing is under the edge.
+    let rows: Vec<ui.Id> = []
+    for _ in 0..40 {
+        r.advance_ns(8 * MS)
+        pad(mut r, 100.0, 95.0, 0.0, 10.0, .Changed, .None)
+        rows.push(r.scene.eph.hover)
+        assert knob(r).1 == 1.0
+        assert r.scene.slab.shown.alpha[(r.scene.slab.v.decl.find(edge) ?? 0).to_u64() + 1] == 0.0
+    }
+    assert rows[0] != rows[39]
+    for _ in 0..40 {
+        r.advance_ns(8 * MS)
+        pad(mut r, 100.0, 95.0, 0.0, 0.0 - 12.0, .Changed, .None)
+        assert knob(r).1 == 1.0
+    }
+    assert top(r) > 60.0
+}
+
+test "a mouse wheel eases and stays with the view it started on" {
+    let r = rig(App { nested: true })
+    let notch = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 0, b: 0 - 160, t_ns: 0 }
+    for _ in 0..40 {
+        if notch.input(100.0, 150.0) is .Some(i) { r.send_input(i) }
+        r.advance_ns(30 * MS)
+    }
+    r.advance_ns(200 * MS)
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x == 300.0 && top(r) == 0.0
+    // After a pause the page takes over.
+    r.advance_ns(600 * MS)
+    if notch.input(100.0, 150.0) is .Some(i) { r.send_input(i) }
+    r.advance_ns(40 * MS)
+    let mid = top(r)
+    assert mid > 0.0 && mid < 10.0
+    r.advance_ns(200 * MS)
+    assert top(r) == 10.0
+}
+
+test "Reduce Motion lands at once" {
+    let r = rig(App {})
+    r.scene.prefer(.Reduced)
+    r.send_input(.Key { key: .PageDown })
+    assert top(r) == 290.0
+}
+
+/// Pulls the view under `(x, y)` past its start, lets go and waits until it is on its way back.
+fn bounce(mut r: kit.testing.TestWindow<App, Msg>, x: f32, y: f32) {
+    pad(mut r, x, y, 0.0, 10.0, .Began, .None)
+    for _ in 0..40 {
+        r.advance_ns(16 * MS)
+        pad(mut r, x, y, 0.0, 10.0, .Changed, .None)
+    }
+    r.advance_ns(8 * MS)
+    pad(mut r, x, y, 0.0, 0.0, .Ended, .None)
+    r.advance_ns(50 * MS)
+}
+fn swipe(mut r: kit.testing.TestWindow<App, Msg>, x: f32, y: f32, dx: f32, dy: f32) {
+    pad(mut r, x, y, dx, dy, .Began, .None)
+    r.advance_ns(8 * MS)
+    pad(mut r, x, y, dx, dy, .Changed, .None)
+    r.advance_ns(8 * MS)
+    pad(mut r, x, y, 0.0, 0.0, .Ended, .None)
+}
+
+test "a swipe the other way during a bounce lets the bounce finish" {
+    for axes in [kit.scroll.Axes.Both, .Vertical] {
+        let r = rig(App { axes })
+        bounce(mut r, 100.0, 100.0)
+        let out = top(r)
+        assert out < 0.0 - 5.0
+        pad(mut r, 100.0, 100.0, 0.0 - 20.0, 1.0, .Began, .None)
+        // It goes on from where it was, while the fingers are still down.
+        assert near(top(r), out, 0.01)
+        r.advance_ns(100 * MS)
+        assert top(r) > out + 5.0
+        pad(mut r, 100.0, 100.0, 0.0, 0.0, .Ended, .None)
+        r.advance_ns(900 * MS)
+        assert top(r) == 0.0 && !r.scene.eph.scroll_busy(r.scene.now_ns)
+    }
+}
+
+test "a swipe on another view during a bounce lets the bounce finish" {
+    let r = rig(App { nested: true })
+    bounce(mut r, 100.0, 150.0)
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x < 0.0 - 5.0
+    swipe(mut r, 100.0, 50.0, 0.0, 0.0 - 20.0)
+    r.advance_ns(900 * MS)
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x == 0.0 && top(r) == 40.0
+}
+
+test "resting fingers hold a bounce, and lifting them lets it go" {
+    for lift in [ui.ScrollPhase.Cancelled, .Ended] {
+        let r = rig(App {})
+        bounce(mut r, 100.0, 100.0)
+        pad(mut r, 100.0, 100.0, 0.0, 0.0, .MayBegin, .None)
+        let held = top(r)
+        r.advance_ns(2000 * MS)
+        assert held < 0.0 - 5.0 && top(r) == held
+        pad(mut r, 100.0, 100.0, 0.0, 0.0, lift, .None)
+        r.advance_ns(900 * MS)
+        assert top(r) == 0.0
+    }
+    // The window losing the pointer lets go too, and so does a wheel step on another view.
+    let r = rig(App { nested: true })
+    bounce(mut r, 100.0, 150.0)
+    pad(mut r, 100.0, 150.0, 0.0, 0.0, .MayBegin, .None)
+    r.send_input(.Cancel)
+    r.advance_ns(900 * MS)
+    assert r.scene.eph.scroll_at(list(), r.scene.now_ns).x == 0.0
+}
+
+test "whatever is drawn over a scroller takes the click and the hover" {
+    for always in [false, true] {
+        let r = rig(App { cover: true })
+        r.scene.prefer_scrollers(always, false)
+        r.scene.eph.bar_show(page_id(), .Y, r.scene.now_ns, false, true)
+        r.advance_ns(16 * MS)
+        r.send_input(.Move { x: 393.0, y: 150.0 })
+        assert r.scene.eph.hover == ui.key("root").child("cover")
+        r.send_input(.Down { x: 393.0, y: 150.0 })
+        r.send_input(.Up { x: 393.0, y: 150.0 })
+        r.advance_ns(300 * MS)
+        assert r.page.taps == 1 && top(r) == 0.0
+        // Below the cover the scroller still pages.
+        r.send_input(.Down { x: 393.0, y: 250.0 })
+        r.send_input(.Up { x: 393.0, y: 250.0 })
+        r.advance_ns(300 * MS)
+        assert r.page.taps == 1 && top(r) == 290.0
+    }
+}
+
+test "arrows go to a view that scrolls their way" {
+    let r = rig(App { axes: .Horizontal, tall: 201.0 })
+    r.send_input(.Key { key: .Right })
+    r.advance_ns(250 * MS)
+    assert r.scene.eph.scroll_x_at(page_id(), r.scene.now_ns).x == ui.engine.LINE && r.scene.key_handled
+    r.send_input(.Key { key: .Left, mods: ui.Mods { cmd: true } })
+    r.advance_ns(250 * MS)
+    assert r.scene.eph.scroll_x_at(page_id(), r.scene.now_ns).x == 0.0
+    // After a swipe on the wide code, sideways keys go on there and the others go to the page.
+    let n = rig(App { nested: true })
+    swipe(mut n, 100.0, 230.0, 0.0 - 20.0, 0.0)
+    n.send_input(.Key { key: .Right })
+    n.advance_ns(250 * MS)
+    assert n.scene.eph.scroll_x_at(code(), n.scene.now_ns).x == 50.0 && top(n) == 0.0
+    n.send_input(.Key { key: .Down })
+    n.advance_ns(250 * MS)
+    assert n.scene.eph.scroll_x_at(code(), n.scene.now_ns).x == 50.0 && top(n) == ui.engine.LINE
+}
+
+test "Cmds.scroll sees the content its own message added" {
+    let r = rig(App { grows: true })
+    r.send_input(.Key { key: .End })
+    r.advance_ns(300 * MS)
+    let end = top(r)
+    let i = (r.scene.slab.v.decl.find(page_id().child("last")) ?? 0).to_u64()
+    let at = r.scene.slab.shown.presented[i]
+    r.send_input(.Down { x: at.x + 5.0, y: at.y + 5.0 })
+    r.send_input(.Up { x: at.x + 5.0, y: at.y + 5.0 })
+    r.advance_ns(16 * MS)
+    assert end > 1000.0 && top(r) == end + 500.0
+}
+
+test "scrollers keep clear of the window's corners and of each other" {
+    let r = kit.testing.TestWindow.open(400.0, 300.0, App { axes: .Both })
+    r.scene.eph.bar_show(page_id(), .Y, r.scene.now_ns, false, true)
+    r.scene.eph.bar_show(page_id(), .X, r.scene.now_ns, false, true)
+    r.advance_ns(16 * MS)
+    let (down, _) = part(r, ui.engine.BAR_Y_KEY, "track")
+    let (across, _) = part(r, ui.engine.BAR_X_KEY, "track")
+    assert down.y == 10.5 && down.bottom() == 280.0
+    assert across.x == 10.5 && across.right() == 380.0
+    let one = kit.testing.TestWindow.open(400.0, 300.0, App {})
+    one.scene.eph.bar_show(page_id(), .Y, one.scene.now_ns, false, true)
+    one.advance_ns(16 * MS)
+    let (alone, _) = part(one, ui.engine.BAR_Y_KEY, "track")
+    assert alone.bottom() == 289.5
+}
+test "what only goes sideways doesn't give up or down, also when all of it fits" {
+    for tall in [201.0f32, 100.0] {
+        let r = rig(App { axes: .Horizontal, tall })
+        pad(mut r, 100.0, 100.0, 0.0, 0.0 - 60.0, .Began, .None)
+        r.advance_ns(8 * MS)
+        assert top(r) == 0.0
+    }
+    // A page that fits gives.
+    let r = rig(App { tall: 100.0 })
+    pad(mut r, 100.0, 100.0, 0.0, 0.0 - 60.0, .Began, .None)
+    r.advance_ns(8 * MS)
+    assert top(r) != 0.0
+}
+
+priv const FADE_VIEW: f32 = 80.0
+/// White content that goes on past the right side, over a ground that is red above and blue below.
+priv fn faded_draw(fade: f32, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for (key, rgb) in [("red", 0xFF0000u32), ("blue", 0x0000FFu32)] {
+                let look = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(rgb, 1.0)) })
+                v.rect(key, ui.Box { h: .Fixed(FADE_VIEW / 2.0), style: look })
+            }
+        }
+        let spec = kit.scroll.ScrollAreaStyle {
+            axes: .Horizontal, hides_scrollers: true, fade_right: fade, clip_radius: 20.0
+        }
+        let size = ui.Box { w: .Fixed(FADE_VIEW), h: .Fixed(FADE_VIEW) }
+        kit.scroll.area(mut v, "page", kit.standard_palette(true), size, spec) { mut v =>
+            let white = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)) })
+            v.rect("content", ui.Box { w: .Fixed(200.0), h: .Fixed(FADE_VIEW), style: white })
+        }
+    }
+}
+/// Blue, green and red of a pixel.
+priv fn pixel(px: [u8], x: u64, y: u64) -> [u8; 3] {
+    let i = (y * FADE_VIEW.to_u64() + x) * 4
+    [px[i], px[i + 1], px[i + 2]]
+}
+
+@tag("live") test "what fades out at a side lets any ground through, and nothing sticks out of round corners" {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(FADE_VIEW, FADE_VIEW, "fade", .Light, ui.SurfaceMode.Headless { scale: .Scale1x })
+        defer sh.close()
+        let w = ui.Scene.new<Msg>(FADE_VIEW, FADE_VIEW)
+        let kind = w.step_host_with(32.0f32, mut sh, faded_draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+        let n = FADE_VIEW.to_u64() * FADE_VIEW.to_u64() * 4
+        let bytes: buf<u8> = std.buf.filled<u8>(n, 0u8)
+        { let dst: [u8] = std.buf.slice_mut<u8>(mut bytes, 0, n); assert sh.read_pixels(mut dst) == n }
+        let px = [bytes.get(i) for i in 0..n]
+        assert pixel(px, 40, 30) == [255u8, 255, 255] && pixel(px, 40, 50) == [255u8, 255, 255]
+        // At its end the fade is the ground, whichever it is there, and in the middle of it a part of both.
+        let (red, blue) = (pixel(px, 79, 38), pixel(px, 79, 42))
+        assert red[2] > 250 && red[0] < 60 && red[1] < 60 && blue[0] > 250 && blue[1] < 60 && blue[2] < 60
+        let (red, blue) = (pixel(px, 64, 38), pixel(px, 64, 42))
+        assert red[2] > 250 && red[0] == red[1] && red[1] > 100 && red[1] < 220
+        assert blue[0] > 250 && blue[1] == blue[2] && blue[1] == red[1]
+        assert pixel(px, 1, 1) == [0u8, 0, 255]
+    }
+}

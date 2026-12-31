@@ -1,0 +1,231 @@
+/// The end of a selection that keys move. How far a letter and a word go is up to the engine's editor.
+namespace kit.markdown
+
+/// How far a key takes the end of the selection.
+@derive(Copy, Eq) pub enum CaretMove { Step(ui.CaretUnit), Line, Paragraph, All }
+/// Where the moving end is.
+@derive(Copy) pub struct Caret {
+    pub pos: Pos
+    /// It is at the end of a line that wraps, not at the start of the next, which can be the same byte.
+    pub at_line_end: bool = false
+    /// What a run of ups and downs aims for on its way through shorter lines.
+    pub target_x: Option<f32> = .None
+}
+pub fn caret_move_of(key: ui.KeyIn, mods: ui.Mods) -> Option<(CaretMove, bool)> {
+    // Command and Option together belong to the app, as in the editor.
+    if !mods.shift || mods.cmd && mods.opt { return .None }
+    match key {
+        .Home => .Some((.All, true))
+        .End => .Some((.All, false))
+        .Up | .Down => {
+            if mods.ctrl { return .None }
+            .Some((if mods.cmd { .All } else if mods.opt { .Paragraph } else { .Line }, key is .Up))
+        }
+        _ => match ui.edit_key(key, mods) {
+            .Move { unit, right, extend: true } => .Some((.Step(unit), !right))
+            _ => .None
+        }
+    }
+}
+/// A line: which text it is in, and which of its lines it is.
+@derive(Copy) struct LineIndex { text: u64, line: u64 }
+/// What is folded away can't be selected by itself.
+priv fn LaidText.is_visible(b: LaidText) -> bool { b.visible_lines > 0 && b.y <= b.clip_bottom }
+/// The first or last place of a row that shows.
+priv fn DocLayout.edge_byte(layout: DocLayout, doc: Doc, last: bool) -> Option<u32> {
+    let found: Option<u32> = .None
+    for b in layout.texts {
+        if !b.is_visible() { continue }
+        if !last { return .Some(doc.pieces[b.piece].start) }
+        found = .Some(doc.pieces[b.piece].end)
+    }
+    found
+}
+/// `at`, or the nearest place that shows on the way there from the other side.
+priv fn DocLayout.visible_position(layout: DocLayout, doc: Doc, at: u32, back: bool) -> Option<u32> {
+    let found: Option<u32> = .None
+    for b in layout.texts {
+        if !b.is_visible() { continue }
+        let piece = doc.pieces[b.piece]
+        if back {
+            if piece.start <= at { found = .Some(std.num.min(at, piece.end)) }
+        } else if piece.end >= at {
+            return .Some(std.num.max(at, piece.start))
+        }
+    }
+    found
+}
+pub fn DocLayout.line_of(layout: DocLayout, doc: Doc, c: Caret) -> Option<LineIndex> {
+    let found: Option<LineIndex> = .None
+    for i in 0..layout.texts.len() {
+        let b: view LaidText = layout.texts[i]
+        let start = doc.pieces[b.piece].start
+        if !b.is_visible() || start > c.pos.byte { continue }
+        let l = b.visible_lines - 1
+        while l > 0 && start + b.text.lines[l].start > c.pos.byte { l -= 1 }
+        if c.at_line_end && l > 0 && start + b.text.lines[l].start == c.pos.byte { l -= 1 }
+        found = .Some(LineIndex { text: i, line: l })
+    }
+    found
+}
+/// Where the text of a line ends, before the space it broke at.
+priv fn LaidText.line_end(b: LaidText, l: u64) -> u32 {
+    let line = b.text.lines[l]
+    if line.last > line.first { b.text.runs[line.last.to_u64() - 1].end } else { line.start }
+}
+/// One letter, word or paragraph on in `text`, by the rules of the engine's editor.
+priv fn offset_after_move(text: str, at: u64, by: CaretMove, back: bool) -> u64 {
+    let b: [u8] = text
+    match by {
+        .Step(unit) => ui.edit_step(b, 0, b.len(), at, !back, unit)
+        .Paragraph => {
+            let near = if back { at.saturating_sub(1) } else { std.num.min(at + 1, b.len()) }
+            let (start, end) = unit_range(text, near.to_u32(), .Paragraph)
+            if back { start.to_u64() } else { end.to_u64() }
+        }
+        .Line | .All => at
+    }
+}
+/// From the engine's bidi levels, not from where letters are: those are a guess until the host has measured them.
+priv fn is_right_to_left_at(text: str, at: u64) -> bool {
+    let b: [u8] = text
+    let levels: Vec<u8> = []
+    let here: u64 = 0
+    let base: Option<bool> = .None
+    let i: u64 = 0
+    while i < b.len() {
+        // At the end the last letter says.
+        if i <= at { here = levels.len() }
+        let class = ui.tokens.bidi_class(std.text.scalar_at(text, i))
+        let rtl = class == ui.tokens.BIDI_R || class == ui.tokens.BIDI_AL
+        if base is .None && (rtl || class == ui.tokens.BIDI_L) { base = .Some(rtl) }
+        levels.push(ui.tokens.bidi_pack_class(class, false))
+        i = ui.edit_step(b, 0, b.len(), i, true, .Grapheme)
+    }
+    ui.tokens.bidi_resolve_implicit_in_place(mut levels, base ?? false)
+    levels[here] & 1 == 1
+}
+pub fn DocLayout.x_at<Msg>(layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, on: LineIndex, at: u32) -> f32 {
+    let b: view LaidText = layout.texts[on.text]
+    let piece = doc.pieces[b.piece]
+    let within = std.num.min(at, piece.end) - piece.start
+    let along = v.rich_x(b.text, doc.piece_text(piece), b.spans(piece)[0..], b.text.lines[on.line], within)
+    b.x - b.scroll_x + b.line_inset(on.line) + along
+}
+
+/// Which way a key goes in the text itself. Left goes to the next letter where text runs right to left.
+pub fn CaretMove.is_backward(by: CaretMove, value: str, at: u32, back: bool) -> bool {
+    if !(by is .Step(_)) || by is .Step(.Line) { return back }
+    let i = std.num.min(at.to_u64(), value.len())
+    let (start, end) = unit_range(value, i.to_u32(), .Paragraph)
+    let part = value[start.to_u64()..end.to_u64()]
+    // No letter before Hebrew does.
+    if has_byte(part, 0xD6) && is_right_to_left_at(part, i - start.to_u64()) { !back } else { back }
+}
+
+/// Where a key takes the caret in this text, or nothing when that leaves it.
+pub fn DocLayout.move_caret<Msg>(
+    layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, c: Caret, by: CaretMove, back: bool,
+) -> Option<Caret> {
+    match by {
+        .All => .None
+        .Line => {
+            let on = layout.line_of(doc, c) ?? return .Some(c)
+            let y = layout.texts[on.text].y + layout.texts[on.text].line_top(on.line)
+            let x = layout.target_x(mut v, doc, c)
+            layout.caret_near(mut v, doc, c.pos.text_index, .Some(y), x, back)
+        }
+        .Step(.Line) => {
+            let on = layout.line_of(doc, c) ?? return .Some(c)
+            let b: view LaidText = layout.texts[on.text]
+            let at = if back { b.text.lines[on.line].start } else { b.line_end(on.line) }
+            .Some(Caret { pos: Pos { byte: doc.pieces[b.piece].start + at, ..c.pos }, at_line_end: !back })
+        }
+        .Step(_) | .Paragraph => {
+            let at = std.num.min(c.pos.byte.to_u64(), doc.text.len())
+            let next = offset_after_move(doc.text, at, by, back)
+            if next == at { return .None }
+            let to = layout.visible_position(doc, next.to_u32(), back) ?? return .None
+            .Some(Caret { pos: Pos { byte: to, ..c.pos } })
+        }
+    }
+}
+/// Where the caret comes in from the text before or after this one, which is text `row`. `x` is for ups and downs.
+pub fn DocLayout.enter_text<Msg>(
+    layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, row: u64, by: CaretMove, back: bool, x: f32,
+) -> Option<Caret> {
+    if by is .Line { return layout.caret_near(mut v, doc, row, .None, x, back) }
+    let edge = layout.edge_byte(doc, back) ?? return .None
+    if by is .Step(.Grapheme) { return .Some(Caret { pos: Pos { text_index: row, byte: edge } }) }
+    let at = offset_after_move(doc.text, edge.to_u64(), by, back).to_u32()
+    .Some(Caret { pos: Pos { text_index: row, byte: layout.visible_position(doc, at, back) ?? edge } })
+}
+/// The x that ups and downs from here aim for.
+pub fn DocLayout.target_x<Msg>(layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, c: Caret) -> f32 {
+    if c.target_x is .Some(x) { return x }
+    match layout.line_of(doc, c) { .Some(on) => layout.x_at(mut v, doc, on, c.pos.byte), .None => 0.0 }
+}
+/// Up from the first line and down from the last go to the very start or end.
+pub fn DocLayout.text_end(layout: DocLayout, doc: Doc, c: Caret, back: bool, x: f32) -> Caret {
+    Caret { pos: Pos { byte: layout.edge_byte(doc, !back) ?? c.pos.byte, ..c.pos }, target_x: .Some(x) }
+}
+/// The place at `x` on the line nearest to `y` above or below it, or on the last or first line. Cells of a table
+/// are side by side, so this goes by where lines are, not by their order.
+priv fn DocLayout.caret_near<Msg>(
+    layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, row: u64, y: Option<f32>, x: f32, back: bool,
+) -> Option<Caret> {
+    let best: Option<LineIndex> = .None
+    let (best_y, best_x): (f32, f32) = (0.0, 0.0)
+    for i in 0..layout.texts.len() {
+        let b: view LaidText = layout.texts[i]
+        if !b.is_visible() { continue }
+        let aside = std.num.max(0.0, std.num.max(b.x - x, x - b.x - b.w))
+        for l in 0..b.visible_lines {
+            let top = b.y + b.line_top(l)
+            if y is .Some(y) && (if back { top > y - 2.0 } else { top < y + 2.0 }) { continue }
+            let nearer = if back { top > best_y + 2.0 } else { top < best_y - 2.0 }
+            if best is .None || nearer || (top - best_y).abs() <= 2.0 && aside < best_x {
+                best = .Some(LineIndex { text: i, line: l })
+                best_y = top
+                best_x = aside
+            }
+        }
+    }
+    let .Some(on) = best else { return .None }
+    let b: view LaidText = layout.texts[on.text]
+    let piece = doc.pieces[b.piece]
+    let left = b.x - b.scroll_x + b.line_inset(on.line)
+    let at = v.rich_offset(b.text, doc.piece_text(piece), b.spans(piece)[0..], b.text.lines[on.line], x - left)
+    let pos = Pos { text_index: row, byte: piece.start + at }
+    .Some(Caret { pos, at_line_end: at == b.line_end(on.line), target_x: .Some(x) })
+}
+
+/// What stays of a selection when a key moves the other end, and where that end is.
+pub fn Selection.anchor_and_caret(s: Selection, by: CaretMove, back: bool) -> (Pos, Caret) {
+    let (low, high) = s.ordered()
+    // Going to an edge keeps everything that is selected, whichever end moved last.
+    let to_edge = by is .All | .Step(.Line)
+    let keeps_low = if to_edge { !back } else { !s.head.before(s.from) }
+    let from = if low == high || !to_edge { s.head } else if back { low } else { high }
+    (if keeps_low { low } else { high }, Caret { pos: from, at_line_end: s.at_line_end, target_x: s.target_x })
+}
+pub fn Selection.from_anchor(anchor: Pos, c: Caret) -> Selection {
+    Selection { from: anchor, to: anchor, head: c.pos, at_line_end: c.at_line_end, target_x: c.target_x }
+}
+/// What a key makes of the selection in a text that stands alone.
+fn DocLayout.extend_selection<Msg>(
+    layout: DocLayout, mut v: ui.View<Msg>, doc: Doc, chosen: Selection, key: ui.KeyIn, mods: ui.Mods,
+) -> Option<Selection> {
+    let (by, left) = caret_move_of(key, mods) ?? return .None
+    let (anchor, old) = chosen.anchor_and_caret(by, left)
+    if by is .All {
+        let end = if left { Pos { text_index: 0, byte: 0 } } else { Pos.end_of(0) }
+        return .Some(Selection.from_anchor(anchor, Caret { pos: end }))
+    }
+    let back = by.is_backward(doc.text, old.pos.byte, left)
+    let new = match layout.move_caret(mut v, doc, old, by, back) {
+        .Some(c) => c
+        .None => if by is .Line { layout.text_end(doc, old, back, layout.target_x(mut v, doc, old)) } else { old }
+    }
+    .Some(Selection.from_anchor(anchor, new))
+}

@@ -1,0 +1,176 @@
+/// A control that a person gives a shortcut to by pressing it. The owner keeps the shortcut and decides whether it
+/// is free. One `RecorderState` serves all recorders of a page, since only one listens at a time:
+///
+/// ```blood
+/// kit.shortcut_recorder(mut v, "new", "New Thread", s.new, s.recorder, look, p) { m => .Record(.New, m) }
+/// // and in `on`:
+/// .Record(which, m) => match s.recorder.on(m, mut cmds) {
+///     .Set(keys) => …, .Clear => …, .Nothing => ()
+/// }
+/// ```
+namespace kit
+
+/// Which recorder listens, and what is held down there.
+@derive(Copy) pub struct RecorderState {
+    pub recording_id: ui.Id = ui.Id.none()
+    pub held_modifiers: ui.Mods = ui.Mods {}
+    /// The last keys were none that an app can have.
+    pub was_rejected: bool = false
+}
+
+@derive(Copy, Eq) pub enum RecorderMsg {
+    /// This one listens now.
+    Start(ui.Id)
+    Stop
+    /// Escape: it stops, and the keyboard stays there.
+    Cancel
+    Held(ui.Mods)
+    Pressed(Chord)
+    Clear
+    /// The same from the keyboard.
+    Erase
+    /// Asks for its menu, where it has one. True if it has the keyboard.
+    Menu(bool)
+}
+
+/// What the person wants. The owner can say no, with an `error`.
+@derive(Eq) pub enum RecorderOut { Nothing, Set(Shortcut), Clear }
+
+fn RecorderState.is_recording(s: RecorderState) -> bool { !s.recording_id.is_none() }
+
+/// Says what the person wants, for the recorder whose message it was.
+pub fn RecorderState.on<Msg>(mut s: RecorderState, m: RecorderMsg, mut cmds: ui.Cmds<Msg>) -> RecorderOut {
+    match m {
+        .Start(id) => {
+            s = RecorderState { recording_id: id }
+            cmds.focus(id)
+        }
+        .Stop | .Cancel => { s = RecorderState {} }
+        .Menu(_) => {}
+        .Held(mods) => {
+            s.held_modifiers = mods
+            s.was_rejected = false
+        }
+        .Pressed(chord) => {
+            if chord.is_shortcut() {
+                s = RecorderState {}
+                return .Set(Shortcut.new([chord]))
+            }
+            s.was_rejected = true
+        }
+        .Clear | .Erase => {
+            s = RecorderState {}
+            return .Clear
+        }
+    }
+    .Nothing
+}
+
+pub struct ShortcutRecorder {
+    pub w: f32 = 160.0
+    /// Why the last shortcut isn't possible, such as "⌘N is New Window". VoiceOver says it too.
+    pub error: str = ""
+    pub state: ControlState = ControlState {}
+    /// Whether `RecorderMsg.Menu` comes for a right click, and for the same from the keyboard and VoiceOver.
+    pub has_context_menu: bool = false
+}
+
+/// Click it or press Space, then press the shortcut. Escape leaves it as it was, and Delete takes it away.
+pub fn shortcut_recorder<Msg: std.Clone>(
+    mut v: ui.View<Msg>, key: str, label: str, keys: Option<Shortcut>, s: RecorderState, o: ShortcutRecorder, p: Palette
+    
+    send: RecorderMsg -> Msg
+) {
+    let id = hit_id(v.scope_id().child(key))
+    let f = interaction(mut v, id, o.state, p)
+    let h = p.height(.Regular)
+    let listens = o.state.is_enabled && s.recording_id == id
+    let has = keys is .Some(_)
+    let clears = has && !listens && o.state.is_enabled
+    let near = f.is_hovered || f.has_focus_ring || v.hover_within(v.scope_id().child(key)) || v.is_focused(id)
+    let now = match keys { .Some(k) => k.label(), .None => "" }
+    let box = v.style(ui.Style { radius: p.metrics.radii.control, focus_for: id })
+    v.stack(key, ui.Box { w: .Fixed(o.w), h: .Fixed(h), style: box }) { mut v =>
+        let r = ui.Rect.new(0.0, 0.0, o.w, h)
+        let press = ui.clamp01(v.spring("press", bool_to_f32(f.is_pressed), PRESS))
+        let on = ui.clamp01(v.spring("on", bool_to_f32(listens), p.scaled_motion(motion.SNAP)))
+        let fill = if o.state.is_enabled {
+            p.shade_between(CONTROL_FILL, CONTROL_FILL_PRESSED, press)
+        } else { p.shade(CONTROL_FILL_DISABLED) }
+        fill_rounded(mut v, r, p.metrics.radii.control, fill)
+        if on > 0.0 { stroke(mut v, r, p.metrics.radii.control, 1.5, p.accent.scale_alpha(on)) }
+        if !o.error.is_empty() && !listens { stroke(mut v, r, p.metrics.radii.control, 1.0, p.red) }
+        preview_focus_ring(mut v, f, r, p.metrics.radii.control, p)
+
+        hit_area(mut v, label, o.state, send(if listens { .Stop } else { .Start(id) }))
+        v.describe(if o.state.is_enabled { 0 } else { ui.DISABLED }, if listens {
+            "recording, press a shortcut"
+        } else if has { spoken_keys(now) } else { "no shortcut" })
+        if !o.error.is_empty() { v.describe_help(label, o.error) }
+        if listens {
+            v.watch_outside(id)
+            v.hold_keys()
+            v.on_input({ (move e: ui.InputEvent) -> ui.Reply<Msg> => on_recorder_input(e, send) })
+        } else if o.state.is_enabled && has {
+            for k in [ui.KeyIn.Backspace, ui.KeyIn.Delete] { v.on_key(k, ui.Mods {}, send(.Erase)) }
+        }
+        let menu = o.has_context_menu && !listens && o.state.is_enabled
+        if menu { v.on_menu(send(.Menu(v.is_focused(id)))) }
+
+        let held = mods_label(s.held_modifiers)
+        let (words, ink) = if !listens {
+            if has { (now, p.control_label(o.state.is_enabled)) } else {
+                ("Record Shortcut", empty_color(o.state.is_enabled, p))
+            }
+        } else if s.was_rejected {
+            ("Add ⌘ or ⌃", p.secondary)
+        } else if held.is_empty() {
+            ("Type Shortcut", p.secondary)
+        } else { (held, p.label) }
+        let side: f32 = if has && !listens { 20.0 } else { SPACE_XS }
+        let kind: TextStyle = if has || listens { .Body } else { .Callout }
+        let font = p.centered(kind)
+        let room = ui.Rect.new(side, (h - p.line_height(kind)) / 2.0, o.w - side * 2.0, p.line_height(kind))
+        let fits = truncate(mut v, words, font, room.w, .Tail)
+        place_decorative_text(mut v, "words", fits, room, font, ink)
+        // It shows for whoever is there. VoiceOver always finds it.
+        let shown = ui.clamp01(v.spring("clear", bool_to_f32(clears && near), p.scaled_motion(motion.SNAP)))
+        if clears {
+            let ink = p.secondary.scale_alpha(shown)
+            place(mut v, "clear", ui.Rect.new(o.w - 21.0, (h - 18.0) / 2.0, 18.0, 18.0)) { mut v =>
+                icon_button(
+                    mut v, "button", "Clear $label", .XmarkCircleFill,
+                    IconButton { role: .Ghost, side: 18.0, symbol_size: 12.0, is_tab_stop: false },
+                    Palette { label: ink, secondary: ink, ..p }, send(.Clear)
+                )
+                if menu {
+                    v.on_menu(send(.Menu(v.is_focused(id))))
+                    v.skip_tab()
+                }
+            }
+        }
+    }
+}
+
+/// Fainter than a shortcut. With more contrast only the size says that, as gray is hard to read on the darker fill.
+@budget(max_heap_allocs: 0)
+priv fn empty_color(enabled: bool, p: Palette) -> ui.Color {
+    if !enabled { p.shade(DISABLED_LABEL) } else if p.has_increased_contrast { p.label } else { p.placeholder }
+}
+
+/// While it listens it takes every key but Tab, which moves on as always.
+priv fn on_recorder_input<Msg>(e: ui.InputEvent, send: RecorderMsg -> Msg) -> ui.Reply<Msg> {
+    let plain = e.mods == ui.Mods {}
+    match e.kind {
+        .Key { repeat: true, .. } => .Take
+        .Key { key: .Escape, .. } if plain => .Send(send(.Cancel))
+        .Key { key: .Backspace, .. } if plain => .Send(send(.Erase))
+        .Key { key: .Delete, .. } if plain => .Send(send(.Erase))
+        .Key { key: .Tab, .. } if !e.mods.cmd && !e.mods.ctrl => .Pass
+        .Key { key, .. } => .Send(send(.Pressed(Chord.normalized(key, e.mods))))
+        .Text { .. } => .Send(send(.Pressed(Chord { key: .Char { ch: ' ' }, mods: ui.Mods {} })))
+        .Mods => .Send(send(.Held(e.mods)))
+        .Outside | .Blur => .Send(send(.Stop))
+        _ => .Pass
+    }
+}

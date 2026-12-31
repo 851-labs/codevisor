@@ -1,0 +1,143 @@
+/// ./b test without a path: all ordinary tests, with --live the live ones and with --all both, in groups side by side.
+/// Blood runs the programs that it makes of the tests one after another, so groups use more of the Mac.
+///
+/// Each group has a store of its own in Blood's cache, which its slot names. Two of them run at once, because each
+/// takes gigabytes of memory.
+namespace tools.test_all
+
+priv const MAX_RUNNING_GROUPS: u64 = 2
+/// In seconds. Beside others a test takes longer than alone, and that is no failure.
+priv const TEST_TIMEOUT_S: str = "90"
+priv const POLL_MS: i64 = 50
+/// What a shell gives for a program that Control-C ended.
+priv const STOPPED_EXIT_CODE: u8 = 130
+
+linear struct Running { group: Group, out: str, began: u64, child: std.sys.IoChild }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("test-all") catch { e => return tools.common.print_error("$e") }
+        let r = Runner { root: tools.common.root(), folder: folder.path(), options: tools.common.args() }
+        let result = try r.run_groups()
+        // What stays of it is in a folder that the system clears.
+        let _ = try folder.close()
+        match result {
+            .Ok(status) => status
+            .Err(e) => tools.common.print_error("$e")
+        }
+    }
+}
+
+/// `folder` is for what the groups say, and `options` go to all of them.
+struct Runner { root: str, folder: str, options: Vec<str> }
+
+priv fn Runner.run_groups(r: Runner) -> u8
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    let ahead = groups(r.root)?
+    let watch = std.sys.Signals.open([.Int, .Term])?
+    defer std.sys.Signals.close(move watch)?
+    let failed: Vec<str> = []
+    let running = Vec.new_linear<Running>()
+    // While a signal can't be read none has come.
+    while (std.sys.Signals.try_recv(watch) ?? .None) is .None {
+        let compiling = 0u64
+        let still = Vec.new_linear<Running>()
+        while move (try running.pop_linear()) is .Ok(one) {
+            let one = move one
+            let exit = try one.child.try_wait()
+            if exit is .Ok(.None) {
+                compiling += 1
+                still.push_linear(move one)
+            } else {
+                let name = one.group.name.clone()
+                if !print_result(move one, exit is .Ok(.Some(.Code(0)))) { failed.push(name) }
+            }
+        }
+        kill_all(move running)
+        running = move still
+        let later: Vec<Group> = []
+        for g in ahead {
+            if compiling == MAX_RUNNING_GROUPS {
+                later.push(g.clone())
+                continue
+            }
+            match move (try r.start(g)) {
+                .Ok(one) => {
+                    compiling += 1
+                    running.push_linear(move one)
+                }
+                .Err(e) => {
+                    failed.push(g.name.clone())
+                    std.sys.Stdio.eprintln("${g.name} can't start: $e")
+                }
+            }
+        }
+        ahead = later
+        if running.is_empty() {
+            kill_all(move running)
+            failed.sort()
+            let result = if failed.is_empty() { "ok" } else { "FAILED: ${std.text.join(failed, ", ")}" }
+            write("$result: all tests in ${seconds_since(began)} s\n")
+            return if failed.is_empty() { 0 } else { 1 }
+        }
+        std.sys.Clock.sleep(std.time.millis(POLL_MS))
+    }
+    kill_all(move running)
+    STOPPED_EXIT_CODE
+}
+/// Ends those that still run, with all that they started.
+priv fn kill_all(move all: Vec<Running>) needs { std.sys.Process } {
+    all.drain_with { move one =>
+        let Running { child, .. } = move one
+        std.sys.IoChild.abort(move child)
+    }
+}
+/// In whole seconds.
+priv fn seconds_since(began: u64) -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.now() - began + 500_000_000) / 1_000_000_000
+}
+/// Without anybody who reads it the tests still go on, for their status.
+priv fn write(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(text) }
+
+/// `b` runs the tests of a group, and what it says goes to a file.
+priv fn Runner.start(r: Runner, group: Group) -> Running
+    needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let out = "${r.folder}/${group.name}"
+    let c = std.sys.command("${r.root}/b")
+    c.args = ["test"]
+    c.args.append_cloned(group.paths)
+    c.args.append_cloned(["--slot", "all-${group.name}", "--timeout", TEST_TIMEOUT_S.clone()])
+    c.args.append_cloned(r.options)
+    c.cwd = r.root.clone()
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: out.clone() }, stderr: .MergeStdout, ..std.sys.SpawnOptions.piped()
+    }
+    let child = std.sys.spawn_io(c, how)?
+    Running { group: group.clone(), out, began: std.sys.Clock.now(), child }
+}
+/// Says how a group went, with all its words when it failed. Gives whether it went well.
+priv fn print_result(move one: Running, is_ok: bool) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let Running { group, out, began, child } = move one
+    let took = seconds_since(began)
+    std.sys.IoChild.abort(move child)
+    // A file that is gone counts as no words, and then there is no count either.
+    let said = std.text.from_utf8_lossy(std.sys.Fs.read(out) ?? [])
+    if !is_ok { write(said) }
+    write("${group.name}: ${if is_ok { "ok" } else { "FAILED" }} in $took s, ${passed_count(said)}\n")
+    is_ok
+}
+/// The last line with the numbers of a run, from where they begin.
+priv fn passed_count(said: str) -> str {
+    let out = "no count"
+    for line in said.lines() { if (try line.find("listed=")) is .Ok(at) { out = line[at..].clone() } }
+    out
+}
+
+test "the last count of a run is the one that counts" {
+    assert passed_count(
+        "listed=0 picked=1\nmore\nok listed=0 picked=2 passed=2\nslot\n"
+    ) == "listed=0 picked=2 passed=2"
+    assert passed_count("nothing") == "no count"
+}

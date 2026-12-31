@@ -1,0 +1,98 @@
+/// A list whose rows come, go, fold and move while someone drags, renames and moves through it with the keys.
+namespace kit.navigation
+
+priv const IDS: [str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+
+/// Rows in any order, some of them in groups.
+priv fn rows_in_groups(mut t: std.Tape) -> Vec<Item> {
+    let left = [id.clone() for id in IDS if t.pick(5) > 0]
+    let out: Vec<Item> = []
+    let group: Option<str> = .None
+    while !left.is_empty() {
+        let id = left.try_remove(t.pick(left.len())) ?? break
+        let title = if t.pick(4) == 0 { "Another $id" } else { "Row $id" }
+        match t.pick(5) {
+            0 => {
+                let drops: DropPolicy = match t.pick(3) { 0 => .None, 1 => .Into, _ => .Reorder }
+                let role: Role = if t.bool() { .Group } else { .Heading }
+                let expanded: Option<bool> = .Some(t.bool())
+                out.push(Item {
+                    role, drop_policy: drops, can_move: t.bool(), is_expanded: expanded, ..Item.new(id, title, .Folder)
+                })
+                group = .Some(id)
+            }
+            1 => out.push(Item { height: 40.0, subtitle: "More", ..Item.new(id, title, .Doc) })
+            _ => out.push(Item { parent: group.clone(), ..Item.new(id, title, .Doc) })
+        }
+    }
+    out
+}
+
+/// What is wrong with it, or "".
+priv fn fault(s: State) -> str {
+    for i in s.items { if !s.layout.index.contains(i.id) { return "a row is missing" } }
+    if s.rename is .Some(r) && !s.items.any({ i => i.id == r.id }) { return "a name without a row" }
+    if s.drag is .Some(d) && !s.layout.index.contains(d.id) { return "a drag without a row" }
+    if s.focus_group is .Some(id) && !s.layout.index.contains(id) { return "the keyboard without a row" }
+    ""
+}
+
+test "whatever changes under a drag or a name, the list fits together and rests in the end" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "navigation", seed: 921, trials: 120) { mut t =>
+            let s = State {
+                name: "Entries", top: if t.bool() { 60.0 } else { 0.0 }, can_drag_rows: true, focuses_headings: t.bool()
+            }
+            s.apply(rows_in_groups(mut t), .None, .None, 0)
+            let d = desk(move s)
+            let down = false
+            let wrong = random_tests.run_steps(mut t, 30) { mut t =>
+                let (x, y) = (t.pick(W.to_u64()).to_f32(), t.pick(H.to_u64()).to_f32())
+                let does = t.pick(12)
+                t.show("did", "${["other rows", "other rows", "other rows", "press", "move", "move", "let go", "key", "rename", "type", "wheel", "wait"][does]} at $x, $y")
+                match does {
+                    0 | 1 | 2 => {
+                        let chosen: Option<str> = if t.bool() { .Some(IDS[t.pick(IDS.len())]) } else { .None }
+                        let shown: Option<str> = if t.bool() { chosen.clone() } else { .None }
+                        let now = d.scene.now_ns
+                        if t.pick(4) == 0 {
+                            d.page.list.apply_now(rows_in_groups(mut t), move chosen, move shown, now)
+                        } else {
+                            d.page.list.apply(rows_in_groups(mut t), move chosen, move shown, now)
+                        }
+                        d.redraw()
+                    }
+                    3 => if !down {
+                        d.send_input(.Down { x, y })
+                        d.send_input(.Move { x: x + 3.0, y: y + 6.0 })
+                        down = true
+                    }
+                    4 | 5 => d.send_input(.Move { x: if t.pick(5) == 0 { W + 30.0 } else { x }, y })
+                    6 => if down {
+                        d.send_input(.Up { x, y })
+                        down = false
+                    }
+                    7 => {
+                        let keys: [ui.KeyIn; 9] = [.Up, .Down, .Left, .Right, .Home, .End, .Enter, .Escape, .PageDown]
+                        d.key(keys[t.pick(9)])
+                    }
+                    8 => if !down && !d.page.list.items.is_empty() {
+                        let id = d.page.list.items[t.pick(d.page.list.items.len())].id.clone()
+                        rename(mut d, id, "Name")
+                    }
+                    9 => d.type_text(IDS[t.pick(IDS.len())])
+                    10 => d.send_input(.Wheel { x, y, dy: t.pick(300).to_f32() - 150.0, precise: t.bool() })
+                    _ => d.advance_ms(t.pick(400))
+                }
+                fault(d.page.list)
+            }
+            if !wrong.is_empty() { return wrong }
+            if down { d.send_input(.Up { x: 1.0, y: 1.0 }) }
+            d.advance_ms(3000)
+            if d.scene.wants_frame() {
+                "it doesn't come to rest"
+            } else if d.page.list.is_dragging() { "a row stays in the hand" }
+            else { "" }
+        }
+    }
+}

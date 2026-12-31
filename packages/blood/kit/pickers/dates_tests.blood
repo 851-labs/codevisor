@@ -1,0 +1,131 @@
+/// Counting days, and dates as people write them.
+namespace kit.dates_tests
+
+priv fn date(year: i64, month: i64, day: i64) -> kit.Date { kit.Date { year, month, day } }
+/// A calendar as in Germany, on 25 December 2026.
+priv fn german() -> kit.CalendarFormat {
+    kit.CalendarFormat {
+        short_date: "dd.MM.y", long_date: "EEEE, d. MMMM y", first_weekday: 1, time: "HH:mm", today: date(2026, 12, 25)
+    }
+}
+priv fn american() -> kit.CalendarFormat { kit.CalendarFormat { today: date(2026, 12, 25) } }
+
+test "leap years" {
+    let all: [(i64, bool); 5] = [(2024, true), (2000, true), (1900, false), (2026, false), (2100, false)]
+    for (year, leaps) in all {
+        assert kit.Date.of(year, 2, 29).is_some() == leaps
+    }
+    assert kit.Date.of(2026, 13, 1) is .None && kit.Date.of(2026, 1, 32) is .None && kit.Date.of(0, 1, 1) is .None
+}
+
+test "days go on across months, leap days and years" {
+    assert date(2026, 12, 31).add_days(1) == date(2027, 1, 1)
+    assert date(2027, 1, 1).add_days(-1) == date(2026, 12, 31)
+    assert date(2024, 2, 28).add_days(1) == date(2024, 2, 29)
+    assert date(2023, 2, 28).add_days(1) == date(2023, 3, 1)
+    assert date(1, 1, 1).add_days(-1) == date(1, 1, 1)
+    assert date(9999, 12, 31).add_days(1) == date(9999, 12, 31)
+}
+
+test "every day of a long time has its own number and weekday" {
+    let d = date(1896, 1, 1)
+    let weekday = d.weekday()
+    while d.year < 2105 {
+        let next = d.add_days(1)
+        weekday = (weekday + 1) % 7
+        assert next != d && next.weekday() == weekday && next.add_days(-1) == d
+        d = next
+    }
+    assert date(2026, 12, 25).weekday() == 5 && date(2000, 2, 29).weekday() == 2
+}
+
+test "months keep the day where they can" {
+    assert date(2026, 1, 31).add_months(1) == date(2026, 2, 28)
+    assert date(2024, 1, 31).add_months(1) == date(2024, 2, 29)
+    assert date(2026, 11, 30).add_months(2) == date(2027, 1, 30)
+    assert date(2026, 1, 15).add_months(-1) == date(2025, 12, 15)
+    assert date(2024, 2, 29).add_months(12) == date(2025, 2, 28)
+}
+
+test "a week starts where the person has it" {
+    assert date(2026, 12, 25).week_start(0) == date(2026, 12, 20)
+    assert date(2026, 12, 25).week_start(1) == date(2026, 12, 21)
+    assert date(2026, 12, 20).week_start(1) == date(2026, 12, 14)
+}
+
+test "dates are written in the order of the country" {
+    let d = date(2026, 3, 5)
+    assert american().format(d, american().short_date) == "3/5/2026"
+    assert german().format(d, german().short_date) == "05.03.2026"
+    assert american().format(d, american().long_date) == "Thursday, March 5, 2026"
+    assert kit.CalendarFormat {}.format(d, "d 'de' MMMM 'de' y") == "5 de March de 2026"
+}
+
+test "typed dates are read in the order of the country" {
+    let (us, de) = (american(), german())
+    assert us.parse_date("3/5/2026") == .Some(date(2026, 3, 5)) && de.parse_date("3.5.2026") == .Some(date(2026, 5, 3))
+    assert us.parse_date("3/5") == .Some(date(2026, 3, 5)) && de.parse_date("3.5.") == .Some(date(2026, 5, 3))
+    assert us.parse_date("3/5/27") == .Some(date(2027, 3, 5)) && us.parse_date("3/5/99") == .Some(date(1999, 3, 5))
+    for c in [us, de] {
+        assert c.parse_date("2027-02-01") == .Some(date(2027, 2, 1))
+        assert c.parse_date("5 Mar 2027") == .Some(
+            date(2027, 3, 5)
+        ) && c.parse_date("march 5, 2027") == .Some(date(2027, 3, 5))
+        assert c.parse_date("5 March") == .Some(date(2026, 3, 5))
+        for wrong in ["", "soon", "2/30/2026", "13.13.2026", "1", "1/2/3/4", "20260102", "2026-12"] {
+            assert c.parse_date(wrong) is .None
+        }
+        assert c.parse_date(c.format(date(2024, 2, 29), c.short_date)) == .Some(date(2024, 2, 29))
+        assert c.parse_date(c.format(date(2024, 2, 29), c.long_date)) == .Some(date(2024, 2, 29))
+    }
+}
+
+test "a word in the country's format may stand in a typed date" {
+    let c = kit.CalendarFormat { short_date: "d.MM.y 'г'.", today: date(2026, 12, 25) }
+    let d = date(2027, 3, 5)
+    assert c.format(d, c.short_date) == "5.03.2027 г." && c.parse_date("5.03.2027 г.") == .Some(d)
+}
+
+test "times have 12 or 24 hours" {
+    let cases: [(i64, str, str); 4] = [
+        (0, "12:05 AM", "00:05"), (9, "9:05 AM", "09:05"), (12, "12:05 PM", "12:05"), (23, "11:05 PM", "23:05")
+    ]
+    for (hour, us, de) in cases {
+        let t = kit.TimeOfDay { hour, minute: 5 }
+        assert american().format_time(t) == us && german().format_time(t) == de
+    }
+    assert german().is_24h() && !american().is_24h()
+    // Words in quotes are no fields.
+    assert kit.CalendarFormat { time: "HH 'h' mm" }.is_24h()
+}
+
+test "the Mac's settings make a calendar" {
+    let c = provide { kit.MacCalendar } { kit.mac_calendar() }
+    assert c.months.len() == 12 && c.weekday_letters.len() == 7
+    assert c.first_weekday >= 0 && c.first_weekday < 7 && c.today.year > 2025
+    assert c.parse_date(c.format(c.today, c.short_date)) == .Some(c.today)
+}
+
+test "a time has the offset from UTC that its place had then" {
+    let c = kit.LocalClock { utc_offsets: [
+        kit.UtcOffset { since: 100, seconds: 3600 }, kit.UtcOffset { since: 200, seconds: 7200 }
+        kit.UtcOffset { since: 300, seconds: 3600 }
+    ] }
+    assert [c.utc_offset_seconds(t) for t in [50i64, 100, 199, 200, 299, 300, 900]]
+        == [3600, 3600, 3600, 7200, 7200, 3600, 3600]
+    assert (kit.LocalClock {}).utc_offset_seconds(100) == 0
+}
+test "the Mac says how far its clock is from UTC" {
+    let c = provide { kit.MacCalendar } { kit.local_clock() }
+    assert !c.utc_offsets.is_empty()
+    for i in 0..c.utc_offsets.len() {
+        assert c.utc_offsets[i].seconds.abs() <= 15 * 3600
+        assert i == 0 || c.utc_offsets[i].since > c.utc_offsets[i - 1].since
+    }
+    assert c.is_24h == (provide { kit.MacCalendar } { kit.mac_calendar() }).is_24h()
+}
+@tag("live") test "C has the record of mac_calendar.blood" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.read_text("packages/blood/kit/pickers/records_gen.h")? == kit.records_c_header()
+    }
+}

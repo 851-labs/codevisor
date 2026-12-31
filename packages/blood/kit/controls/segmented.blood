@@ -1,0 +1,249 @@
+/// The plain segmented control: the chosen segments have the accent. The one whose glassy thumb
+/// slides is `tabs`.
+namespace kit
+
+/// What the segments do: exactly one is chosen, any number is, or each is a button.
+@derive(Copy, Eq) pub enum SelectionMode { One, Any, Momentary }
+
+/// `Automatic` is round only in the larger sizes. AppKit's other segment styles all look like it.
+@derive(Copy, Eq) pub enum SegmentShape { Automatic, Rounded, Capsule }
+
+pub struct Segment {
+    pub title: str = ""
+    /// An SF Symbol or a harness mark, before the title.
+    pub symbol: Symbol = .None
+    /// What VoiceOver says for a segment without a title.
+    pub accessibility_label: str = ""
+    pub is_enabled: bool = true
+}
+
+@derive(Copy) pub struct Segmented {
+    pub size: Size = .Regular
+    pub selection_mode: SelectionMode = .One
+    pub shape: SegmentShape = .Automatic
+    /// All segments get the width of the widest.
+    pub has_equal_widths: bool = false
+    /// Fills this width with equal segments. 0 is as wide as the segments need.
+    pub w: f32 = 0.0
+    pub state: ControlState = ControlState {}
+}
+
+
+/// Segments with titles only: `kit.title_segments(["All", "Open"])`.
+pub fn title_segments(titles: [str]) -> Vec<Segment> {
+    let out: Vec<Segment> = []
+    for t in titles { out.push(Segment { title: t.clone() }) }
+    out
+}
+
+/// What a press adds to the fill.
+priv const SEGMENT_PRESSED: InkStrength = InkStrength {
+    normal: 0.165, high_contrast_light: 0.348, high_contrast_dark: 0.297
+}
+const DIVIDER: InkStrength = InkStrength { normal: 0.24, high_contrast_light: 1.0, high_contrast_dark: 1.0 }
+/// The line between two chosen segments.
+priv const SELECTED_DIVIDER: InkStrength = InkStrength {
+    normal: 0.2, high_contrast_light: 0.8, high_contrast_dark: 0.8
+}
+/// What a chosen segment adds to the control in a window behind others.
+priv const SEGMENT_INACTIVE: InkStrength = InkStrength {
+    normal: 0.141, high_contrast_light: 0.367, high_contrast_dark: 0.319
+}
+
+/// What VoiceOver says for it.
+fn Segment.label(g: Segment) -> str {
+    if !g.accessibility_label.is_empty() { g.accessibility_label.clone() } else { g.title.clone() }
+}
+priv fn is_in(list: [u64], i: u64) -> bool { for x in list { if x == i { return true } }; false }
+
+/// The room of a segment's symbol and what is between it and the title.
+@budget(max_heap_allocs: 0)
+priv fn Segment.symbol_width(g: Segment, m: Metrics) -> f32 {
+    if g.symbol.is_none() { return 0.0 }
+    g.symbol.width(m.type.body) + if !g.title.is_empty() { SYMBOL_GAP } else { 0.0 }
+}
+
+/// How much of a segment its symbol and title take.
+priv fn segment_content_width<Msg>(mut v: ui.View<Msg>, g: Segment, m: Metrics) -> f32 {
+    g.symbol_width(m) + if !g.title.is_empty() { half_up(v.measure_text(g.title, m.font(.Body))) } else { 0.0 }
+}
+
+/// The width of each segment. In a fixed width, one that needs more than its share gets it from the others.
+priv fn segmented_widths<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Segmented, m: Metrics) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let most: f32 = 0.0
+    for g in items {
+        let w = if g.title.is_empty() {
+            m.heights.of(s.size)
+        } else { segment_content_width(mut v, g, m) + m.paddings.of(s.size) * 2.0 }
+        out.push(w)
+        most = std.num.max(most, w)
+    }
+    let n = items.len()
+    if s.w > 0.0 {
+        let share = fair_share(out, s.w)
+        for i in 0..n { out[i] = std.num.max(out[i], share) }
+    } else if s.has_equal_widths { for i in 0..n { out[i] = most } } else if n > 0 {
+        // AppKit makes the whole a round number of points and gives the rest to the first.
+        let all: f32 = 0.0
+        for w in out { all += w }
+        out[0] += std.f32.ceil(all) - all
+    }
+    out
+}
+
+/// What each of `needs` gets of `room` when those that need more keep what they need.
+@budget(max_heap_allocs: 0)
+priv fn fair_share(needs: [f32], room: f32) -> f32 {
+    let share = room / needs.len().to_f32()
+    for _ in 0..needs.len() {
+        let (left, few): (f32, u64) = (room, 0)
+        for w in needs { if w > share { left -= w } else { few += 1 } }
+        if few == 0 { return room / needs.len().to_f32() }
+        share = left / few.to_f32()
+    }
+    share
+}
+
+/// How wide `segmented_control` comes out.
+pub fn segmented_control_width<Msg>(mut v: ui.View<Msg>, items: [Segment], s: Segmented, m: Metrics) -> f32 {
+    let w: f32 = 0.0
+    for one in segmented_widths(mut v, items, s, m) { w += one }
+    w
+}
+
+/// `selected` are the indices that are on, and `send` gets the index that was pressed. Tab stops once,
+/// the arrow keys go from segment to segment and Space presses.
+pub fn segmented_control<Msg>(
+    mut v: ui.View<Msg>, key: str, label: str, items: [Segment], selected: [u64], s: Segmented, p: Palette,
+    send: u64 -> Msg
+) {
+    let n = items.len()
+    if n == 0 { return }
+    let widths = segmented_widths(mut v, items, s, p.metrics)
+    let w: f32 = 0.0
+    let xs: Vec<f32> = []
+    for one in widths { xs.push(std.f32.round(w * 2.0) / 2.0); w += one }
+    let h = p.height(s.size)
+    let round = s.corner_radius(p)
+    let id = v.scope_id().child(key)
+    let ids: Vec<ui.Id> = []
+    let live: Vec<bool> = []
+    for i in 0..n { ids.push(segment_id(id, i)); live.push(s.state.is_enabled && items[i].is_enabled) }
+    let slides = !(s.selection_mode is .Momentary)
+    let feels = segment_interactions(mut v, ids, live, slides, s.state, p)
+    let stop = segment_tab_stop(mut v, ids, live, if !selected.is_empty() { .Some(selected[0]) } else { .None })
+    let is_window_active = feels[0].is_window_active
+    // With Increase Contrast the fill is dark enough for white words in a window behind others too.
+    let white_on = is_window_active || p.has_increased_contrast
+    let all = SegmentTrack {
+        group: id, tab_stop: stop, xs, is_enabled: live, size: ui.Size { w, h }, follows_pointer: slides
+    }
+    // Where each segment is drawn and pressed.
+    let places: Vec<ui.Rect> = [
+        ui.Rect.new(xs[i], 0.0, (if i + 1 < n { xs[i + 1] } else { w }) - xs[i], h) for i in 0..n
+    ]
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.describe_name(label)
+        if s.selection_mode is .One {
+            v.describe_role(.RadioGroup)
+            v.describe(
+                if s.state.is_enabled { 0 } else { ui.DISABLED },
+                if !selected.is_empty() && selected[0] < n { items[selected[0]].label() } else { "" }
+            )
+        }
+        fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p.shade(CONTROL_FILL))
+        outline(mut v, ui.Rect.new(0.0, 0.0, w, h), round, p)
+        selection_fills(mut v, xs, ui.Size { w, h }, round, selected, is_window_active, s.state.is_enabled, p)
+        for i in 0..n {
+            let on = is_in(selected, i)
+            let r = places[i]
+            // As in AppKit, a press is there at once and gone at once.
+            if feels[i].is_pressed { fill_rounded(mut v, r, round, p.shade(SEGMENT_PRESSED)) }
+            // The line at a chosen or a pressed segment goes, except between two that are chosen.
+            if i + 1 < n && !on && !is_in(selected, i + 1) && !feels[i].is_pressed && !feels[i + 1].is_pressed {
+                let inset: f32 = match s.size {
+                    .Mini => 3.0, .Small => 4.0, .Regular | .Large => 5.0, .ExtraLarge => 8.0
+                }
+                fill_rounded(mut v, ui.Rect.new(r.right(), inset, 1.0, h - inset * 2.0), 0.5, p.shade(DIVIDER))
+            }
+            segment_title(mut v, items[i], r, segment_color(on && white_on, live[i], p), p.metrics)
+            if i == stop { preview_focus_ring(mut v, feels[i], r, round, p) }
+        }
+        for i in 0..n {
+            let r = places[i]
+            segment_symbol(mut v, i, items[i], r, segment_color(is_in(selected, i) && white_on, live[i], p), p.metrics)
+            let hold = v.style(ui.Style { pad: ui.Insets { left: r.x, top: 0.0, right: 0.0, bottom: 0.0 } })
+            v.col("segment-${i}", ui.Box { h: .Fill, style: hold }) { mut v =>
+                v.stack(
+                    "face",
+                    ui.Box {
+                        w: .Fixed(r.w), h: .Fixed(h), style: v.style(ui.Style { radius: round, focus_for: ids[i] })
+                    }
+                ) { mut v =>
+                    hit_area(mut v, items[i].label(), ControlState { is_enabled: live[i], ..s.state }, send(i))
+                    match s.selection_mode {
+                        .One => v.describe_role(.Radio), .Any => v.describe_role(.CheckBox), .Momentary => {}
+                    }
+                    if is_in(selected, i) { v.describe(ui.CHECKED, "") }
+                    bind_segment_keys(mut v, all, i, send)
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn Segmented.corner_radius(s: Segmented, p: Palette) -> f32 {
+    if s.shape is .Capsule || s.shape is .Automatic && s.size.is_round() {
+        return p.capsule_radius(p.height(s.size))
+    }
+    match s.size {
+        .Mini => p.metrics.radii.small, .Small => p.metrics.radii.field
+        .Regular | .Large | .ExtraLarge => p.metrics.radii.control
+    }
+}
+
+/// Neighbors that are both selected share one fill with a line between them.
+priv fn selection_fills<Msg>(
+    mut v: ui.View<Msg>, xs: [f32], size: ui.Size, round: f32, selected: [u64], is_window_active: bool, enabled: bool
+    p: Palette
+) {
+    let n = xs.len()
+    let fill = if !is_window_active { p.shade(SEGMENT_INACTIVE) } else {
+        p.tinted(if enabled { p.accent } else { disabled_accent(p.accent) })
+    }
+    let i: u64 = 0
+    while i < n {
+        if !is_in(selected, i) { i += 1; continue }
+        let from = i
+        while i < n && is_in(selected, i) { i += 1 }
+        fill_rounded(
+            mut v, ui.Rect.new(xs[from], 0.0, (if i < n { xs[i] } else { size.w }) - xs[from], size.h), round, fill
+        )
+        for k in from + 1..i {
+            fill_rounded(mut v, ui.Rect.new(xs[k], 0.0, 1.0, size.h), 0.0, p.shade(SELECTED_DIVIDER))
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn segment_color(lit: bool, live: bool, p: Palette) -> ui.Color {
+    if !lit { return p.control_label(live) }
+    if live { p.on_accent } else { p.disabled_label(p.on_accent, p.tinted(disabled_accent(p.accent)), 0.45) }
+}
+
+priv fn segment_title<Msg>(mut v: ui.View<Msg>, g: Segment, r: ui.Rect, color: ui.Color, m: Metrics) {
+    if g.title.is_empty() { return }
+    paint_line(mut v, g.title, r.x + (
+        r.w - segment_content_width(mut v, g, m)
+    ) / 2.0 + g.symbol_width(m), r.w, m.font(.Body), color)
+}
+
+/// Symbols are nodes, so they come after everything that is painted on the control itself.
+priv fn segment_symbol<Msg>(mut v: ui.View<Msg>, i: u64, g: Segment, r: ui.Rect, color: ui.Color, m: Metrics) {
+    if g.symbol.is_none() { return }
+    let w = g.symbol.width(m.type.body)
+    let mid = r.x + (r.w - segment_content_width(mut v, g, m) + w) / 2.0
+    draw_symbol(mut v, "symbol-${i}", g.symbol, mid, m.type.body, 0, color)
+}

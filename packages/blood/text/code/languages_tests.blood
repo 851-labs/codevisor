@@ -1,0 +1,116 @@
+namespace text
+
+test "values inside strings nest, and the text after them goes on" {
+    assert colors("`x $${n + `y $${1}`} z`", "ts") == [
+        "String `x ", "Punctuation $${", "Operator +", "String `y ", "Punctuation $${", "Number 1", "Punctuation }",
+        "String `", "Punctuation }", "String  z`",
+    ]
+    assert colors("$$\"Hi {n} {{x}}\"", "cs") == [
+        "String $$\"Hi ", "Punctuation {", "Punctuation }", "String  ", "Escape {{", "String x}}\"",
+    ]
+    assert colors("\"a #{b + 1}\"", "rb") == [
+        "String \"a ", "Punctuation #{", "Operator +", "Number 1", "Punctuation }", "String \"",
+    ]
+}
+test "texts and comments that end with a word or a bracket" {
+    assert colors("t = <<~SQL\n  a\n  SQL\nx = 1", "ruby") == [
+        "Operator =", "String <<~SQL", "String   a", "String SQL", "Operator =", "Number 1",
+    ]
+    assert colors("=begin\ndoc\n=end\nend", "ruby") == [
+        "Comment =begin", "Comment doc", "Comment =end", "Keyword end",
+    ]
+    assert colors("--[[ a\n]] x = [=[ ]] ]=]", "lua") == [
+        "Comment --[[ a", "Comment ]]", "Operator =", "String [=[ ]] ]=]",
+    ]
+    assert colors("x := `a\nb` // c", "go") == [
+        "Punctuation :", "Operator =", "String `a", "String b`", "Comment // c",
+    ]
+}
+test "a slash divides after a value, and starts an expression elsewhere" {
+    assert colors("a / 2 / 3", "js") == [
+        "Operator /", "Number 2", "Operator /", "Number 3",
+    ]
+    assert colors("return /a[/]b/g", "js") == [
+        "Keyword return", "String /a[/]b/g",
+    ]
+}
+test "code inside HTML and Markdown, up to where it ends" {
+    assert colors("<b>x</b><script>\nlet a = `\n</script><i>", "html") == [
+        "Punctuation <", "Tag b", "Punctuation >", "Punctuation </", "Tag b", "Punctuation ><", "Tag script",
+        "Punctuation >", "Keyword let", "Operator =", "String `", "Punctuation </", "Tag script", "Punctuation ><",
+        "Tag i", "Punctuation >",
+    ]
+    assert colors("<p><?= $$x ?></p>", "php") == [
+        "Punctuation <", "Tag p", "Punctuation >", "Keyword <?=", "Variable $$x", "Keyword ?>", "Punctuation </",
+        "Tag p", "Punctuation >",
+    ]
+    assert colors("# A\n```swift\n/*\n```\n**b** `c` snake_case_x", "md") == [
+        "Heading # A", "Punctuation ```swift", "Comment /*", "Punctuation ```", "Strong **b**", "String `c`",
+    ]
+    assert colors("echo 1;", "php")[0] == "Keyword echo"
+}
+test "tags in JSX, and comparisons beside them" {
+    assert colors("return <A.B id=\"x\">{a < b}</A.B>", "tsx") == [
+        "Keyword return", "Punctuation <", "Tag A.B", "Attribute id", "Operator =", "String \"x\"", "Operator >",
+        "Punctuation {", "Operator <", "Punctuation }</", "Tag A.B", "Operator >",
+    ]
+}
+test "styles, JSON keys, Dockerfiles and makefiles" {
+    assert colors("a.b:hover {\n  color: #fff; }", "css") == [
+        "Tag a", "Type .b", "Attribute :hover", "Punctuation {", "Property color", "Punctuation :", "Number #fff",
+        "Punctuation ;", "Punctuation }",
+    ]
+    assert colors("{\"a\": \"b\"} // c", "json") == [
+        "Punctuation {", "Property \"a\"", "Punctuation :", "String \"b\"", "Punctuation }", "Comment // c",
+    ]
+    assert colors("FROM a AS b\nRUN ls && \\\n  cat x", "dockerfile") == [
+        "Keyword FROM", "Keyword AS", "Keyword RUN", "Call ls", "Operator &&", "Call cat",
+    ]
+    assert colors("CC = gcc\nall: a.o\n\t@echo $$(CC)", "makefile") == [
+        "Variable CC", "Operator  =", "Call all", "Punctuation :", "Operator @", "Call echo", "Variable $$(CC)",
+    ]
+}
+test "a string that isn't closed yet doesn't color the next line" {
+    for language in ["swift", "ts", "go", "java", "cs", "dart", "kotlin", "lua", "json", "blood"] {
+        assert colors("x \"a\n1", language).contains("Number 1")
+    }
+}
+test "every language can be named and has a title" {
+    for l in Language.values() {
+        assert l == .Plain || Language.named(l.name()) == l
+        assert !l.title().is_empty()
+        // The one lexer has something to go by, and the others don't need it.
+        assert lexer_of(l) is .Code { .. } == l.rules().grammar.is_some()
+    }
+}
+test "languages from names of files, and from the first line of others" {
+    let files: [(str, Language); 10] = [
+        ("Dockerfile", .Dockerfile), ("api/Dockerfile.dev", .Dockerfile), ("Makefile", .Make), ("Gemfile", .Ruby),
+        ("Cargo.lock", .Toml), (".env.local", .Shell), ("a.d.ts", .TypeScript), ("x.component.html", .Html),
+        ("README.md", .Markdown), ("main.go", .Go),
+    ]
+    for f in files { assert Language.of_file(f.0) == f.1 }
+    assert Language.of("run", "#!/usr/bin/env -S python3.12 -u") == .Python
+    assert Language.of("run", "#!/bin/bash") == .Shell && Language.of("run", "#!") == .Plain
+    assert Language.of("a.rb", "#!/bin/sh") == .Ruby && Language.of("notes", "hello") == .Plain
+    assert Language.of("feed", "<?xml version=\"1.0\"?>") == .Xml
+}
+test "the lists of words are sorted, so that every word is found" {
+    for (language, word) in LISTED_WORDS {
+        assert language.rules().grammar is .Some(g) && g.keywords.has(word)
+    }
+    for word in ["Infinity", "NaN", "false", "null", "true", "undefined"] { assert Constants.Default.has(word) }
+    assert Constants.AnyCase.has("TRUE") && !Constants.Default.has("TRUE") && !Constants.Nil.has("true")
+}
+/// The first, one in the middle and the last word of each list.
+priv const LISTED_WORDS: [(Language, str); 45] = [
+    (.Blood, "as"), (.Blood, "fork"), (.Blood, "with"), (.Kotlin, "abstract"), (.Kotlin, "final"),
+    (.Kotlin, "while"), (.JavaScript, "abstract"), (.JavaScript, "finally"), (.JavaScript, "yield"),
+    (.Swift, "actor"), (.Swift, "for"), (.Swift, "yield"), (.Go, "break"), (.Go, "fallthrough"), (.Go, "var"),
+    (.Java, "abstract"), (.Java, "implements"), (.Java, "yield"), (.CSharp, "abstract"), (.CSharp, "from"),
+    (.CSharp, "yield"), (.Ruby, "BEGIN"), (.Ruby, "else"), (.Ruby, "yield"), (.Php, "abstract"),
+    (.Php, "endswitch"), (.Php, "yield"), (.Dart, "abstract"), (.Dart, "extends"), (.Dart, "yield"), (.Lua, "and"),
+    (.Lua, "for"), (.Lua, "while"), (.Scala, "abstract"), (.Scala, "forSome"), (.Scala, "yield"),
+    (.Zig, "addrspace"), (.Zig, "else"), (.Zig, "while"), (.Protobuf, "edition"), (.Protobuf, "message"),
+    (.Protobuf, "weak"), (.GraphQl, "directive"), (.GraphQl, "input"), (.GraphQl, "union"),
+]

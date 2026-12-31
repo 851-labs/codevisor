@@ -1,0 +1,5 @@
+/// Words: machines, the workspaces on them and what is open in each, as every screen names them.
+Package {
+    name: "client.workspaces"
+    caps: []
+}

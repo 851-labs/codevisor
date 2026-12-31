@@ -1,0 +1,225 @@
+/// What a new look does to a running scene.
+namespace ui.look_tests
+
+@derive(Copy) priv struct Nothing {}
+
+/// A row kept by revision that says which look it was drawn in.
+priv fn draw(_s: Nothing, mut v: ui.View<Nothing>) {
+    let look = v.look()
+    v.col_rev("row", 1, ui.Box {}) { mut v =>
+        v.text("t", if look.dark { "dark" } else { "light" }, v.style(ui.Style { color: .Some(look.colors.label) }))
+    }
+}
+priv fn shows(mut w: ui.Scene<Nothing>, word: str) -> bool {
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(Nothing {}, mut shell, ui.TestText.default_fractional(), draw)
+    std.text.from_utf8_lossy(w.slab.v.decl.bytes.view_of()).contains(word)
+}
+
+test "A new look redraws rows that are kept by revision" {
+    let w = ui.Scene.new<Nothing>(100.0, 40.0)
+    w.set_look(ui.Look.standard(true))
+    assert shows(mut w, "dark") && shows(mut w, "dark")
+    w.set_look(ui.Look.standard(false))
+    assert shows(mut w, "light")
+}
+test "Only a look that differs draws again" {
+    let w = ui.Scene.new<Nothing>(100.0, 40.0)
+    w.set_look(ui.Look.standard(true))
+    assert shows(mut w, "dark")
+    let quiet = w.wants_frame_now()
+    w.set_look(ui.Look.standard(true))
+    assert !quiet && !w.wants_frame_now()
+    w.set_look(ui.Look { active: false, ..ui.Look.standard(true) })
+    assert w.wants_frame_now()
+}
+test "Reduce Motion reaches the engine and comes back" {
+    let w = ui.Scene.new<Nothing>(100.0, 40.0)
+    w.set_look(ui.Look { reduce_motion: true, ..ui.Look.standard(true) })
+    assert w.motion.pref is .Reduced
+    w.set_look(ui.Look.standard(true))
+    assert w.motion.pref is .Full
+}
+
+@derive(Copy) priv enum Typed { Changed }
+priv struct Name { value: str = "Ada" }
+priv fn form(s: Name, mut v: ui.View<Typed>) {
+    v.col("form", ui.Box { h: .Fill }) { mut v =>
+        v.label("Name")
+        // The ring is drawn around the box that asks for it.
+        v.row("box", ui.Box { style: v.style(ui.Style { radius: 6.0, focus_for: ui.key("form").child("box").child("name") }) }) { mut v =>
+            v.field("name", "Name", s.value, ui.FieldSpec {}) { move _s => .Changed }
+        }
+    }
+}
+priv fn typed(mut _s: Name, move _msg: Typed, move cmds: ui.Cmds<Typed>) -> ui.Cmds<Typed> { move cmds }
+
+/// The frame of a form whose field has the keyboard and all of its text selected.
+priv fn selected(look: ui.Look) -> ui.engine.FrameBuffers {
+    let w = ui.Scene.new<Typed>(200.0, 80.0)
+    let (s, shell, text) = (Name {}, ui.FakeShell {}, ui.OutlineText {})
+    // Set twice, so that the colors must survive a change and not only a start.
+    w.set_look(ui.Look { key: !look.key, ..look })
+    let _ = w.step_with(s, mut shell, text, form)
+    w.input_with(mut s, .Key { key: .Tab }, form, typed)
+    w.input_with(mut s, .Key { key: .Char { ch: 97 }, mods: ui.Mods { cmd: true } }, form, typed)
+    w.set_look(look)
+    let _ = w.step_with(s, mut shell, text, form)
+    let fb = ui.engine.FrameBuffers.empty()
+    fb.ensure_for(w.slab.v.decl, w.slab.shown)
+    ui.engine.encode_gpu(w.slab.v.decl, w.slab.shown, if look.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, mut fb)
+    fb
+}
+/// Whether some quad is filled, or edged, with `c`.
+priv fn drawn(fb: ui.engine.FrameBuffers, c: ui.Color, edge: bool) -> bool {
+    for q in fb.quads {
+        let px = std.simd.f16x4.to_array(if edge { q.second_ink } else { q.fill })
+        let off = (px[0].to_f32() - c.r * c.a).abs() + (px[1].to_f32() - c.g * c.a).abs() + (px[2].to_f32() - c.b * c.a).abs() + (px[3].to_f32() - c.a).abs()
+        if off < 0.004 { return true }
+    }
+    false
+}
+
+test "Text without a color of its own is the label color, brighter with Increase Contrast" {
+    for dark in [true, false] {
+        let look = ui.Look.standard(dark)
+        let ink: u8 = if dark { 255 } else { 0 }
+        assert selected(look).runs[0].rgba == [ink, ink, ink, 216u8]
+        let strong = ui.SystemColors { label: look.colors.text, ..look.colors }
+        assert selected(ui.Look { contrast: true, colors: strong, ..look }).runs[0].rgba == [ink, ink, ink, 255u8]
+    }
+}
+test "The focus ring and a field's selection use the Mac's colors and rest without the keyboard" {
+    let red = ui.Color.from_rgb(0xE0383E, 0.5)
+    let look = ui.Look.standard(true)
+    look.colors.keyboard_focus_indicator = red
+    look.colors.selected_text_background = ui.Color.from_rgb(0x703036, 1.0)
+    let front = selected(look)
+    assert drawn(front, red, true) && drawn(front, look.colors.selected_text_background, false)
+    let behind = selected(ui.Look { key: false, ..look })
+    assert !drawn(behind, red, true) && !drawn(behind, look.colors.selected_text_background, false)
+    assert drawn(behind, look.colors.unemphasized_selected_text_background, false)
+}
+
+priv fn plain(_s: Name, mut v: ui.View<Typed>) {
+    v.stack("box", ui.Box { w: .Fixed(60.0), h: .Fixed(20.0), style: v.style(ui.Style { focus_for: ui.key("box") }) }) { mut v => v.label("Open") }
+    v.on_click(.Changed)
+}
+test "A container with a click of its own gets the ring" {
+    let w = ui.Scene.new<Typed>(200.0, 80.0)
+    let (s, shell) = (Name {}, ui.FakeShell {})
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, plain)
+    w.input_with(mut s, .Key { key: .Tab }, plain, typed)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, plain)
+    assert w.slab.shown.focus_anchor != ui.NO_NODE
+}
+
+priv fn mixed(s: Name, mut v: ui.View<Typed>) {
+    v.col("form", ui.Box { h: .Fill }) { mut v =>
+        v.button("save", "Save", .Changed)
+        v.field("name", "Name", s.value, ui.FieldSpec {}) { move _s => .Changed }
+        v.stack("list", ui.Box { w: .Fixed(60.0), h: .Fixed(20.0) }) { mut v => v.label("Rows") }
+        v.describe_role(.List)
+        v.on_input(|move _e| -> ui.Reply<Typed> { .Pass })
+        v.stack("page", ui.Box { w: .Fixed(60.0), h: .Fixed(20.0) }) { mut v => v.label("Words") }
+        v.on_input(|move _e| -> ui.Reply<Typed> { .Pass })
+        v.always_tab()
+        v.button("quit", "Quit", .Changed)
+    }
+}
+/// Where the keyboard is after each of `n` presses of Tab.
+priv fn stops(look: ui.Look, n: u64, back: bool, from: ui.Id = ui.Id.none()) -> Vec<ui.Id> {
+    let w = ui.Scene.new<Typed>(200.0, 200.0)
+    let (s, shell) = (Name {}, ui.FakeShell {})
+    w.set_look(look)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, mixed)
+    if !from.is_none() { let _ = w.eph.focus_to(from) }
+    let out: Vec<ui.Id> = []
+    for _ in 0..n {
+        w.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: back } }, mixed, typed)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, mixed)
+        out.push(w.focused())
+    }
+    out
+}
+test "Tab goes through every control with Keyboard Navigation, and through text and lists without it" {
+    let form = ui.key("form")
+    let (save, name, list, page, quit) = (form.child("save"), form.child("name"), form.child("list"), form.child("page"), form.child("quit"))
+    let on = ui.Look.standard(true)
+    let off = ui.Look { keyboard_navigation: false, ..on }
+    assert stops(on, 6, false) == [save, name, list, page, quit, save]
+    assert stops(off, 4, false) == [name, list, page, name]
+    assert stops(off, 4, true) == [page, list, name, page]
+    // A button that got the keyboard some other way is where Tab goes on from.
+    assert stops(off, 1, false, quit) == [name] && stops(off, 1, true, quit) == [page]
+}
+
+priv struct Clicks { most: u32 = 0 }
+priv fn target(_s: Clicks, mut v: ui.View<u32>) {
+    v.stack("box", ui.Box { w: .Fixed(60.0), h: .Fixed(20.0) }) { mut v => v.label("Words") }
+    v.on_input(|move e| -> ui.Reply<u32> { if e.kind is .Down { clicks, .. } { .Send(clicks) } else { .Pass } })
+}
+priv fn counted(mut s: Clicks, move n: u32, move cmds: ui.Cmds<u32>) -> ui.Cmds<u32> { s.most = n; cmds }
+/// Which click the second of two presses is, `gap_ms` after the first.
+priv fn second_click(look: ui.Look, gap_ms: u64) -> u32 {
+    let w = ui.Scene.new<u32>(100.0, 40.0)
+    let (s, shell) = (Clicks {}, ui.FakeShell {})
+    w.set_look(look)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, target)
+    for at in [1000u64, 1000 + gap_ms] {
+        w.input_with(mut s, .Tick { now_ns: at * 1_000_000 }, target, counted)
+        w.input_with(mut s, .Down { x: 5.0, y: 5.0 }, target, counted)
+        w.input_with(mut s, .Up { x: 5.0, y: 5.0 }, target, counted)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, target)
+    }
+    s.most
+}
+test "The Mac's double-click time decides whether a press is the second one" {
+    let look = ui.Look.standard(true)
+    assert second_click(look, 480) == 2 && second_click(look, 520) == 1
+    let slow = ui.Look { double_click_ns: 900_000_000, ..look }
+    assert second_click(slow, 880) == 2 && second_click(slow, 920) == 1
+    let quick = ui.Look { double_click_ns: 200_000_000, ..look }
+    assert second_click(quick, 180) == 2 && second_click(quick, 220) == 1
+}
+test "The host says both in one number" {
+    let colors: [f32; 128] = [0.0; 128]
+    let look = ui.Look.from_host(256 | 350u64 << 32, colors)
+    assert look.keyboard_navigation && look.double_click_ns == 350_000_000 && !look.dark
+    assert !ui.Look.from_host(1 | 350u64 << 32, colors).keyboard_navigation
+    assert ui.Look.from_host(512, colors).differentiate && !look.differentiate
+}
+@tag("live") test "The host sends each color to the place that has its name" {
+    if std.os.target_os() != 1u8 { return }
+    let numbers: [f32; 128] = [0.0; 128]
+    for i in 0..32 { numbers[i * 4] = i.to_f32() }
+    let c = ui.Look.from_host(0, numbers).colors
+    let colors: Vec<(str, ui.Color)> = [
+        ("label", c.label), ("secondaryLabel", c.secondary_label), ("tertiaryLabel", c.tertiary_label)
+        ("quaternaryLabel", c.quaternary_label), ("text", c.text), ("placeholderText", c.placeholder_text)
+        ("disabledControlText", c.disabled_control_text), ("link", c.link), ("separator", c.separator)
+        ("windowBackground", c.window_background), ("textBackground", c.text_background)
+        ("underPageBackground", c.under_page_background), ("controlBackground", c.control_background)
+        ("control", c.control), ("systemFill", c.system_fill), ("secondarySystemFill", c.secondary_system_fill)
+        ("tertiarySystemFill", c.tertiary_system_fill), ("quaternarySystemFill", c.quaternary_system_fill)
+        ("quinarySystemFill", c.quinary_system_fill), ("controlAccent", c.accent)
+        ("selectedContentBackground", c.selected_content_background)
+        ("unemphasizedSelectedContentBackground", c.unemphasized_selected_content_background)
+        ("alternateSelectedControlText", c.alternate_selected_control_text)
+        ("selectedTextBackground", c.selected_text_background)
+        ("unemphasizedSelectedTextBackground", c.unemphasized_selected_text_background)
+        ("keyboardFocusIndicator", c.keyboard_focus_indicator), ("findHighlight", c.find_highlight)
+        ("systemRed", c.red), ("systemOrange", c.orange), ("systemYellow", c.yellow), ("systemGreen", c.green)
+        ("systemBlue", c.blue)
+    ]
+    assert colors.len() == 32
+    provide { std.sys.FsSys, std.sys.SystemFs } {
+        let host = std.sys.Fs.read_text("packages/blood/ui/mac/look_mac.inc")?
+        for i in 0..32 {
+            let (name, color) = colors[i]
+            assert color.r == i.to_f32()
+            assert host.contains("case $i: return NSColor.${name}Color;")
+        }
+        assert host.contains("LOOK_COLORS = 32 ") && host.contains("LOOK_REPLAY_CLICK_MS = ${ui.DOUBLE_CLICK_NS / 1_000_000} ")
+    }
+}

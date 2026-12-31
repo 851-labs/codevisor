@@ -1,0 +1,187 @@
+/// A settings form: titled groups of rows, each a name with something at the trailing edge.
+namespace kit
+
+priv const FORM_INSET: f32 = 10.0
+/// Between two groups.
+pub const FORM_GAP: f32 = 28.0
+priv const FORM_TITLE_HEIGHT: f32 = 27.0
+
+/// Groups under each other, `w` wide. Put `form_group`s in `body`.
+@inline
+pub fn form<Msg>(mut v: ui.View<Msg>, key: str, w: f32, body: (mut ui.View<Msg>) -> ()) {
+    let g = v.open_col(key, ui.Box { w: .Fixed(w), h: .Hug, gap: FORM_GAP })
+    body(mut v)
+    v.end(move g)
+}
+
+/// A titled group of settings on a rounded panel, `w` wide. Put `form_row`s in `body`. An empty
+/// `title` or `footer` takes no room.
+@inline
+pub fn form_group<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, footer: str, w: f32, p: Palette, body: (mut ui.View<Msg>) -> ()
+) {
+    let g = open_group(mut v, key, title, ui.Box { w: .Fixed(w) }, p)
+    body(mut v)
+    close_group(mut v, move g, footer, p)
+}
+
+/// Anything that belongs together, on the panel of `form_group` with its title and note. `b` is the room it
+/// takes and how what is in it is laid out.
+@inline
+pub fn group<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, footer: str, b: ui.Box, p: Palette, body: (mut ui.View<Msg>) -> ()
+) {
+    let g = open_group(mut v, key, title, b, p)
+    body(mut v)
+    close_group(mut v, move g, footer, p)
+}
+
+priv struct OpenGroup { outer: ui.Group, rows: ui.Group }
+
+priv fn open_group<Msg>(mut v: ui.View<Msg>, key: str, title: str, b: ui.Box, p: Palette) -> OpenGroup {
+    let outer = v.open_col(key, ui.Box { w: b.w, max_w: b.max_w })
+    if !title.is_empty() {
+        v.describe_name(title)
+        v.text_box(
+            "title", title, .Fill, .Fixed(FORM_TITLE_HEIGHT),
+            v.style(ui.Style {
+                font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label),
+                pad: ui.Insets {
+                    left: FORM_INSET, top: 0.0, right: FORM_INSET, bottom: FORM_TITLE_HEIGHT - p.line_height(.Body)
+                }
+            })
+        )
+        v.describe_heading(2)
+    }
+    OpenGroup {
+        outer: move outer, rows: v.open_col("rows", ui.Box { w: .Fill, max_w: 0.0, style: v.style(group_box(p)), ..b })
+    }
+}
+
+priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p: Palette) {
+    let OpenGroup { outer, rows } = move g
+    v.end(move rows)
+    if !footer.is_empty() {
+        v.text_box(
+            "note", footer, .Fill, .Hug,
+            v.style(ui.Style {
+                font: ui.Font.sized(p.size(.Subheadline) + 0.5, p.metrics.type.regular), color: .Some(p.secondary),
+                pad: ui.Insets { left: FORM_INSET, top: SPACE_S, right: FORM_INSET, bottom: 1.0 }
+            })
+        )
+    }
+    v.end(move outer)
+}
+
+/// A setting's name with what stands at the trailing edge.
+pub struct FormRow {
+    pub title: str
+    /// Smaller, under the title.
+    pub detail: str = ""
+    /// Before the title. In a group either all rows have one or none.
+    pub symbol: Symbol = .None
+    /// All but the first draw a line above.
+    pub is_first: bool = false
+    /// The title is level with the first of several controls at the end, which are under each other.
+    pub is_top_aligned: bool = false
+    /// The width of the group.
+    pub w: f32
+}
+
+/// The most of a row that its end may take, as in Settings on the Mac. The title wraps in the rest.
+priv const MAX_CONTROL_SHARE: f32 = 0.55
+
+/// The room of a symbol before a title, the same for all of them so that the titles line up.
+priv const FORM_SYMBOL_SLOT: f32 = 20.0
+priv const FORM_SYMBOL_SIZE: f32 = 15.0
+
+/// The widest that something at the end of a row gets in a group `w` wide.
+@budget(max_heap_allocs: 0)
+pub fn max_form_control_width(w: f32) -> f32 {
+    std.num.max(0.0, std.f32.floor((w - FORM_INSET * 2.0) * MAX_CONTROL_SHARE))
+}
+
+/// A row of a form with a control at its end, which gets at most `max_form_control_width` of the width.
+@inline
+pub fn form_row<Msg>(
+    mut v: ui.View<Msg>, key: str, r: FormRow, p: Palette, trailing: (mut ui.View<Msg>) -> ()
+) {
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(FORM_INSET, 0.0) })
+    // A row with a detail has as much room above and below as one without.
+    let around = std.num.max(6.0, (p.metrics.form_row_height - p.line_height(.Body)) / 2.0)
+    let g = v.open_stack(key, ui.Box { h: .Hug, min_h: p.metrics.form_row_height })
+    if !r.is_first { form_separator(mut v, p) }
+    // What is at the end has this around it. With `is_top_aligned` that centers its first control in a row for one.
+    let beside = if r.is_top_aligned {
+        std.num.max(SPACE_XS, (p.metrics.form_row_height - p.height(.Regular)) / 2.0)
+    } else { SPACE_XS }
+    if r.is_top_aligned { around = std.num.max(around, beside + (p.height(.Regular) - p.line_height(.Body)) / 2.0) }
+    let align: ui.Align = if r.is_top_aligned { .Start } else { .Center }
+    let line = v.open_row("line", ui.Box { h: .Hug, min_h: p.metrics.form_row_height, gap: SPACE_M, align, style: pad })
+    if !r.symbol.is_none() {
+        v.stack("symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }) { mut v =>
+            draw_symbol(mut v, "image", r.symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.secondary)
+        }
+    }
+    let words = v.open_col(
+        "words", ui.Box { w: .Fill, h: .Hug, style: v.style(ui.Style { pad: ui.Insets.xy(0.0, around) }) }
+    )
+    v.text_box("title", r.title, .Fill, .Hug, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+    glide_height(mut v, "about", r.detail.hash(), r.w, false, p) { mut v =>
+        if !r.detail.is_empty() {
+            let pad = ui.Insets { top: SPACE_XXS }
+            let ink = ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary), pad }
+            v.text_box("detail", r.detail, .Fill, .Hug, v.style(ink))
+            let spoken = spoken_shortcuts(r.detail)
+            if spoken != r.detail { v.describe_name(spoken) }
+        }
+    }
+    v.end(move words)
+    let end = v.open_col(
+        "trailing"
+        ui.Box { w: .Hug, h: .Hug, max_w: max_form_control_width(r.w), style: v.style(
+            ui.Style { pad: ui.Insets.xy(0.0, beside) }
+        ) }
+    )
+    trailing(mut v)
+    v.end(move end)
+    v.end(move line)
+    v.end(move g)
+}
+
+/// A row that only says something: a project's name, a keyboard shortcut. A long value loses its middle,
+/// and VoiceOver reads all of it.
+pub fn form_value<Msg>(mut v: ui.View<Msg>, key: str, r: FormRow, value: str, p: Palette) {
+    let short = truncate(mut v, value, p.font(.Body), max_form_control_width(r.w), .Middle)
+    form_row(mut v, key, r, p) { mut v =>
+        v.text_box(
+            "value", short, .Hug, .Fixed(p.line_height(.Body)),
+            v.style(ui.Style {
+                font: p.font(.Body), color: .Some(p.secondary)
+            })
+        )
+        if short != value { v.describe_name(value) }
+    }
+}
+
+/// How much of the usual separator is between two rows. On the Mac those of a form are fainter than any other.
+priv const FORM_SEPARATOR_STRENGTH: f32 = 0.45
+
+/// `NSBox` draws the line half a point above its place.
+priv fn form_separator<Msg>(mut v: ui.View<Msg>, p: Palette) {
+    let hold = v.style(ui.Style { pad: ui.Insets { left: FORM_INSET, top: 0.0, right: FORM_INSET, bottom: 0.0 } })
+    let color = if p.has_increased_contrast { p.separator } else { p.separator.scale_alpha(FORM_SEPARATOR_STRENGTH) }
+    v.col("rule", ui.Box { h: .Fixed(0.5), justify: .End, style: hold }) { mut v =>
+        v.decorative()
+        v.col("ink", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(color) }) }) { mut _v => }
+    }
+}
+
+/// The look of the rounded panel around a group, as `NSBox` draws it.
+@budget(max_heap_allocs: 0)
+pub fn group_box(p: Palette) -> ui.Style {
+    ui.Style {
+        radius: p.metrics.radii.group, squircle: true, bg: .Some(p.ink(0.031)), border_w: p.metrics.outline_width
+        border: if p.metrics.outline_width > 0.0 { .Some(p.separator) } else { .None }
+    }
+}

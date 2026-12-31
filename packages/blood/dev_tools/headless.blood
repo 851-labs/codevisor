@@ -1,0 +1,54 @@
+/// `--headless`: the app as always, in a window without a screen. Nothing shows on the Mac, not even in the Dock, and
+/// no permission is needed. Time is real, so files and other programs answer as they do in a window. What a display
+/// does for a window, telling it when to draw the next frame, happens here.
+namespace dev_tools.headless
+
+/// 120 frames in a second.
+priv const FRAME_NS: u64 = 8_333_333
+const REFRESH_HZ: u64 = 120
+/// The app looks for events this often. Its other tasks can't wake a loop without a window.
+priv const POLL_NS: u64 = 50 * dev_tools.tools.NS_PER_MS
+/// The same while it waits for an answer, from the disk for example.
+priv const FAST_POLL_NS: u64 = 4 * dev_tools.tools.NS_PER_MS
+
+pub struct Headless {
+    pub is_on: bool = false
+    /// How many pixels a point has.
+    pub scale: ui.BackingScale = .Scale1x
+    pub size: Option<ui.Size> = .None
+    /// When the display would ask for the next frame, and whether it just did.
+    priv next_frame_ns: u64 = 0
+    priv is_frame_due: bool = false
+}
+
+fn Headless.off() -> Headless { Headless {} }
+
+/// Asks for a frame if the window wants one.
+priv fn request_frame<Msg>(host: u64, w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    if !w.wants_frame_now() && !(w.next_deadline_ns() is .Some(due) && due <= ui.WindowHost.now_ns()) { return }
+    let _ = ui.WindowHost.post_event(host, ui.engine.EV_TICK.to_u64(), 0, 0, 0)
+}
+/// The same refresh for a window beside the main one, after `sleep`.
+fn Headless.request_side_frame<Msg>(u: Headless, host: u64, w: ui.Scene<Msg>) needs { ui.WindowHost } {
+    if u.is_frame_due { request_frame(host, w) }
+}
+
+/// Sleeps for up to `wait_ms`, until the next frame, a timer or a request. `is_moving` while another window moves, and
+/// `is_waiting` while the app expects an answer from elsewhere.
+fn Headless.sleep<Msg>(mut u: Headless, host: u64, w: ui.Scene<Msg>, wait_ms: u64, is_moving: bool, is_waiting: bool)
+    needs { ui.WindowHost, ui.ProbeHost, dev_tools.drive.Socket } {
+    let now = ui.ProbeHost.clock()
+    let left = std.num.min(wait_ms * dev_tools.tools.NS_PER_MS, if is_waiting { FAST_POLL_NS } else { POLL_NS })
+    if is_moving || w.wants_frame_now() {
+        left = std.num.min(left, u.next_frame_ns.saturating_sub(now))
+    } else if w.next_deadline_ns() is .Some(due) {
+        let is = ui.WindowHost.now_ns()
+        left = std.num.min(left, due.saturating_sub(is))
+    }
+    let _ = dev_tools.drive.Socket.wait_for_request((left + dev_tools.tools.NS_PER_MS - 1) / dev_tools.tools.NS_PER_MS)
+    let woke = ui.ProbeHost.clock()
+    u.is_frame_due = woke >= u.next_frame_ns
+    if !u.is_frame_due { return }
+    u.next_frame_ns = if woke - u.next_frame_ns > FRAME_NS { woke + FRAME_NS } else { u.next_frame_ns + FRAME_NS }
+    request_frame(host, w)
+}

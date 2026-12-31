@@ -1,0 +1,44 @@
+/// Cards pressed as a person presses them.
+namespace kit.card_tests
+
+@derive(Copy) priv enum Msg { Card, Inside }
+priv struct Page { cards: u64 = 0, inside: u64 = 0, enabled: bool = true }
+
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(false)
+        v.col("page", ui.Box { h: .Fill }) { mut v =>
+            let look = kit.Card { box: ui.Box { w: .Fixed(300.0) }, state: kit.ControlState { is_enabled: s.enabled } }
+            let head = kit.CardHeader { title: "Report", detail: "Three pages", is_accessible: false }
+            kit.card_button(mut v, "card", head.label(), look, p, .Card) { mut v =>
+                kit.card_header(mut v, "head", head, p)
+                kit.button(mut v, "inside", "Share", kit.Button {}, p, .Inside)
+            }
+        }
+    }
+    fn on(mut s: Page, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg { .Card => s.cards += 1, .Inside => s.inside += 1 }
+    }
+}
+
+test "all of a card is its button, except the controls in it" {
+    let d = kit.testing.TestWindow.open(400.0, 300.0, Page {})
+    let r = d.rect_of("Report, Three pages")
+    assert r.w == 300.0 && r.h > 80.0
+    d.click_at(r.right() - 4.0, r.bottom() - 4.0)
+    assert d.page.cards == 1
+    d.click("Share")
+    assert d.page.cards == 1 && d.page.inside == 1
+    d.press_with_keyboard("Report, Three pages")
+    assert d.page.cards == 2
+}
+test "VoiceOver hears a card once, and what is in it" {
+    let d = kit.testing.TestWindow.open(400.0, 300.0, Page {})
+    assert d.shows("Report, Three pages") && d.shows("Share")
+    assert !d.shows("Report") && !d.shows("Three pages")
+}
+test "a card that is off does nothing" {
+    let d = kit.testing.TestWindow.open(400.0, 300.0, Page { enabled: false })
+    d.click("Report, Three pages")
+    assert d.page.cards == 0
+}

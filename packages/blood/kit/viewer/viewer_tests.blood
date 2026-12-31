@@ -1,0 +1,367 @@
+/// Zooming in a window nobody sees, with the pointer and keys.
+namespace kit.viewer
+
+priv const W: f32 = 400.0
+priv const H: f32 = 300.0
+enum PageMsg { Zoom(ZoomMsg), Pressed }
+struct Page {
+    z: ZoomState = ZoomState {}, content: ui.Size, room: ui.Size = ui.Size { w: W, h: H }
+    around: ui.Insets = ui.Insets {}, foot: f32 = 0.0
+    pressed: u64 = 0, beside: u64 = 0
+}
+impl ui.App<PageMsg> for Page {
+    fn draw(a: Page, mut v: ui.View<PageMsg>) {
+        let p = kit.palette_of(v.look())
+        let spot = ZoomArea {
+            name: "Map", viewport: a.room, content: a.content, bar_insets: a.around, bottom_inset: a.foot
+        }
+        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+            zoomed(mut v, "map", a.z, spot, p) { mut v =>
+                // In the middle of the right edge.
+                let at = ui.Rect.new(a.content.w - 40.0, a.content.h / 2.0 - 20.0, 40.0, 40.0)
+                kit.place(mut v, "town", at) { mut v =>
+                    kit.icon_button(mut v, "go", "Town", .Pin, kit.IconButton { side: 40.0 }, p, .Pressed)
+                }
+            }
+            on_zoom(mut v, a.z, spot, p, { (m) -> PageMsg => .Zoom(m) })
+            if a.around.top > 0.0 {
+                kit.scroll.top_edge_effect(mut v, "edge", a.around.top, a.z.height_above(v.now_ns), p)
+            }
+        }
+    }
+    fn on(mut a: Page, m: PageMsg, mut cmds: ui.Cmds<PageMsg>) {
+        match m {
+            .Zoom(m) => {
+                if m is .ClickOutside { a.beside += 1 }
+                a.z.on(m, cmds.now_ns)
+            }
+            .Pressed => { a.pressed += 1 }
+        }
+    }
+}
+priv fn desk(w: f32, h: f32) -> kit.testing.TestWindow<Page, PageMsg> {
+    kit.testing.TestWindow.open(W, H, Page { content: ui.Size { w, h } }, kit.testing.FRAME_120HZ_NS)
+}
+priv fn wheel(mut d: kit.testing.TestWindow<Page, PageMsg>, dx: f32, dy: f32, mods: ui.Mods) {
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_MOVE, t_ns: d.scene.now_ns, mods: 0
+        a: (300.0f32 * 16.0).to_i32(), b: (100.0f32 * 16.0).to_i32()
+    })
+    d.send_host_event(ui.engine.HostEvent {
+        kind: ui.engine.EV_SCROLL, t_ns: d.scene.now_ns
+        mods: ui.engine.mac_mod_bits(mods) | ui.engine.WHEEL_PRECISE
+        a: (0.0 - dx * 16.0).to_i32(), b: (0.0 - dy * 16.0).to_i32()
+    })
+}
+priv fn step(dy: f32, phase: ui.ScrollPhase) -> ui.InputEvent {
+    let kind = ui.InputKind.Wheel { dx: 0.0, dy, precise: false, phase, momentum: .None }
+    ui.InputEvent { kind, x: 9.0, y: 9.0, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+}
+/// The point of the content under a point of the room.
+priv fn under(d: kit.testing.TestWindow<Page, PageMsg>, x: f32, y: f32) -> (f32, f32) {
+    let (left, top, scale) = d.page.z.transform(d.scene.now_ns)
+    ((x - left) / scale, (y - top) / scale)
+}
+priv fn close(a: (f32, f32), b: (f32, f32)) -> bool { (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5 }
+
+test "content fits its room until someone zooms, and also when the room changes" {
+    let d = desk(1600.0, 600.0)
+    assert d.page.z.scale() == 0.25 && under(d, 0.0, 75.0).1.abs() < 0.01
+    d.page.room = ui.Size { w: 200.0, h: 300.0 }
+    d.redraw()
+    d.advance_ms(50)
+    assert d.page.z.scale() == 0.125
+    d.send_msg(.Zoom(.In))
+    d.advance_ms(400)
+    d.page.room = ui.Size { w: W, h: H }
+    d.redraw()
+    d.advance_ms(50)
+    assert (d.page.z.scale() - 0.25).abs() < 0.001
+    // Something small isn't blown up.
+    assert desk(100.0, 80.0).page.z.scale() == 1.0
+}
+
+test "the wheel with Command zooms where the pointer is, and alone it pans" {
+    let d = desk(1600.0, 1200.0)
+    let before = under(d, 300.0, 100.0)
+    for _ in 0..6 { wheel(mut d, 0.0, -30.0, ui.Mods { cmd: true }) }
+    assert d.page.z.scale() > 1.4 && close(under(d, 300.0, 100.0), before)
+    let from = under(d, 0.0, 0.0)
+    wheel(mut d, 0.0, 40.0, ui.Mods {})
+    let to = under(d, 0.0, 0.0)
+    assert to.1 > from.1 && (to.0 - from.0).abs() < 0.5
+    // It ends at the edge of the content, and the page around it gets the next step.
+    for _ in 0..60 { wheel(mut d, 0.0, 90.0, ui.Mods {}) }
+    assert (under(d, 0.0, H).1 - 1200.0).abs() < 0.5
+    assert d.page.z.reply(step(9.0, .None)) is .Pass && d.page.z.reply(step(-9.0, .None)) is .Send(_)
+    assert d.page.z.reply(step(9.0, .Changed)) is .Send(_)
+}
+
+test "a pinch zooms where the pointer is" {
+    let d = desk(1600.0, 1200.0)
+    let t_ns = d.scene.now_ns
+    d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_MOVE, t_ns, mods: 0, a: 300 * 16, b: 100 * 16 })
+    let before = under(d, 300.0, 100.0)
+    for by in [65536i32, 32768] {
+        d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_PINCH, t_ns, mods: 0, a: by, b: 0 })
+    }
+    assert (d.page.z.scale() - 0.75).abs() < 0.001 && close(under(d, 300.0, 100.0), before)
+    // It gets no smaller than all of it.
+    for _ in 0..4 {
+        d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_PINCH, t_ns, mods: 0, a: -40000, b: 0 })
+    }
+    assert d.page.z.is_fit()
+}
+
+test "a drag moves it with the pointer, and a double-click goes to its size and back" {
+    let d = desk(1600.0, 1200.0)
+    let point = under(d, 100.0, 100.0)
+    d.click_at(100.0, 100.0)
+    d.click_at(100.0, 100.0)
+    d.advance_ms(400)
+    assert d.page.z.scale() == 1.0 && close(under(d, 100.0, 100.0), point)
+    d.advance_ms(600)
+    d.send_input(.Down { x: 200.0, y: 200.0 })
+    d.send_input(.Move { x: 150.0, y: 180.0 })
+    d.send_input(.Up { x: 150.0, y: 180.0 })
+    assert close(under(d, 50.0, 80.0), point)
+    d.advance_ms(600)
+    d.click_at(100.0, 100.0)
+    d.click_at(100.0, 100.0)
+    d.advance_ms(400)
+    assert d.page.z.is_fit()
+}
+
+test "a button in it is pressed where it is drawn, however large it shows" {
+    let d = desk(1600.0, 1200.0)
+    d.click("Town")
+    assert d.page.pressed == 1
+    d.send_msg(.Zoom(.Actual))
+    d.send_msg(.Zoom(.Pan { x: 5000.0, y: 0.0 }))
+    d.advance_ms(400)
+    let r = d.rect_of("Town")
+    assert (r.right() - W).abs() < 1.0 && (r.w - 40.0).abs() < 1.0
+    d.click("Town")
+    assert d.page.pressed == 2
+}
+
+test "keys zoom, and Escape shows all of it before it closes anything" {
+    let d = desk(1600.0, 1200.0)
+    assert d.tab_to("Map")
+    d.key(.Char { ch: '=' }, ui.Mods { cmd: true })
+    d.type_text("+")
+    d.advance_ms(400)
+    assert (d.page.z.scale() - 0.5).abs() < 0.001
+    d.key(.Escape)
+    d.advance_ms(400)
+    assert d.page.z.is_fit()
+}
+
+test "whatever is done to it, content covers the place it fits in, and then the window rests" {
+    provide { std.sys.SystemEnv } {
+        random_tests.check_trials(name: "viewer", seed: 881, trials: 200) { mut t =>
+            let sizes: [f32; 6] = [0.0, 1.0, 90.0, 400.0, 1300.0, 9000.0]
+            let d = desk(sizes[t.pick(6)], sizes[t.pick(6)])
+            let down = false
+            let wrong = random_tests.run_steps(mut t, 24) { mut t =>
+                let (x, y) = (t.pick(W.to_u64()).to_f32(), t.pick(H.to_u64()).to_f32())
+                let does = t.pick(11)
+                t.show("did", "${["wheel", "wheel", "press", "move", "move", "let go", "key", "zoom", "other room", "click twice", "other content"][does]} at $x, $y")
+                match does {
+                    0 | 1 => wheel(mut d, x - 200.0, y - 150.0, ui.Mods { cmd: t.bool() })
+                    2 => if !down {
+                        d.send_input(.Down { x, y })
+                        down = true
+                    }
+                    3 | 4 => d.send_input(.Move { x, y })
+                    5 => if down {
+                        d.send_input(.Up { x, y })
+                        down = false
+                    }
+                    6 => {
+                        let keys: [ui.KeyIn; 5] = [.Up, .Down, .Left, .Right, .Escape]
+                        d.key(keys[t.pick(5)])
+                    }
+                    7 => {
+                        let all: [ZoomMsg; 4] = [.In, .Out, .Fit, .Actual]
+                        d.send_msg(.Zoom(all[t.pick(4)]))
+                    }
+                    8 => {
+                        d.page.room = ui.Size { w: x, h: y }
+                        d.redraw()
+                    }
+                    9 => if !down {
+                        d.click_at(x, y)
+                        d.click_at(x, y)
+                    }
+                    _ => {
+                        d.page.content = ui.Size { w: sizes[t.pick(6)], h: sizes[t.pick(6)] }
+                        d.redraw()
+                    }
+                }
+                if t.bool() { d.advance_ms(t.pick(300)) }
+                let (left, top, scale) = d.page.z.transform(d.scene.now_ns)
+                let sound = scale > 0.0 && scale < 1.0e6 && left.abs() < 1.0e7 && top.abs() < 1.0e7
+                if sound { "" } else { "no place for it: $left, $top, $scale" }
+            }
+            if !wrong.is_empty() { return wrong }
+            if down { d.send_input(.Up { x: 1.0, y: 1.0 }) }
+            d.advance_ms(3000)
+            let (left, top, scale) = d.page.z.transform(d.scene.now_ns)
+            let (room, all, fit) = (d.page.room, d.page.content, d.page.z.fit())
+            for (at, size, small, span) in [
+                (left, all.w * scale, all.w * fit, room.w), (top, all.h * scale, all.h * fit, room.h)
+            ] {
+                let from = (span - small) / 2.0
+                let fits = at < from + 0.6 && at + size > from + small - 0.6
+                if !fits {
+                    return "it doesn't cover its place: $size at $at in $span"
+                }
+            }
+            if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+        }
+    }
+}
+
+test "under bars it fits below them, and goes on under them when it is moved there" {
+    let bars: f32 = 60.0
+    let room = ui.Size { w: W, h: H - bars }
+    let page = Page { content: ui.Size { w: 1600.0, h: 1200.0 }, room, around: ui.Insets { top: bars } }
+    let d = kit.testing.TestWindow.open(W, H, move page, kit.testing.FRAME_120HZ_NS)
+    let town = d.rect_of("Town")
+    assert (town.y + town.h / 2.0 - (bars + (H - bars) / 2.0)).abs() < 1.0
+    assert d.page.z.height_above(d.scene.now_ns) == 0.0 && d.blur_passes() == 0
+    // The point under the pointer stays there.
+    let before = under(d, 100.0, 140.0 - bars)
+    d.click_at(100.0, 140.0)
+    d.click_at(100.0, 140.0)
+    d.advance_ms(400)
+    assert d.page.z.scale() == 1.0 && close(under(d, 100.0, 140.0 - bars), before)
+    assert d.page.z.height_above(d.scene.now_ns) > bars && d.blur_passes() == 1
+    d.send_msg(.Zoom(.Pan { x: 5000.0, y: 200.0 }))
+    d.click("Town")
+    assert d.page.pressed == 1
+}
+
+/// A room with bars on all sides, and one over its lower end.
+priv const BARS: ui.Insets = ui.Insets { left: 40.0, top: 30.0, right: 40.0, bottom: 50.0 }
+priv const FOOT: f32 = 24.0
+priv fn framed(w: f32, h: f32) -> kit.testing.TestWindow<Page, PageMsg> {
+    let room = ui.Size { w: W - 80.0, h: H - 80.0 }
+    let page = Page { content: ui.Size { w, h }, room, around: BARS, foot: FOOT }
+    kit.testing.TestWindow.open(W, H, move page, kit.testing.FRAME_120HZ_NS)
+}
+/// Where the content is in the window, by the button in it: what is drawn, and not what `ZoomState` says.
+priv fn drawn(d: kit.testing.TestWindow<Page, PageMsg>) -> ui.Rect {
+    let town = d.rect_of("Town")
+    let scale = town.w / 40.0
+    let (w, h) = (d.page.content.w * scale, d.page.content.h * scale)
+    ui.Rect.new(town.right() - w, town.y + town.h / 2.0 - h / 2.0, w, h)
+}
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.6 }
+priv fn swipe(x: f32, y: f32, phase: ui.ScrollPhase, momentum: ui.ScrollPhase, at_ns: u64) -> PageMsg {
+    .Zoom(.Swipe { x, y, phase, momentum, at_ns })
+}
+
+test "it fits inside its bars, and grows out of there to the edges of the window without a jump" {
+    let d = framed(1600.0, 800.0)
+    // 320 by 160, in the middle of the 220 that are free.
+    let fit = drawn(d)
+    assert near(fit.x, 40.0) && near(fit.w, 320.0) && near(fit.y, 60.0) && near(fit.h, 160.0)
+    let last = d.page.z.content_rect(d.scene.now_ns)
+    let start = last
+    for i in 0..200 {
+        d.send_msg(.Zoom(.ZoomBy { factor: 1.01, x: 300.0, y: 40.0 }))
+        let r = d.page.z.content_rect(d.scene.now_ns)
+        // Each side goes out a little, in every step.
+        assert r.x < last.x && r.y < last.y && r.right() > last.right() && r.bottom() > last.bottom()
+        assert last.x - r.x < 0.012 * r.w && last.y - r.y < 0.012 * r.h
+        last = r
+        if i == 40 {
+            // Past the room on every side, and not cut off there.
+            let r = drawn(d)
+            assert r.x < 40.0 && r.right() > W - 40.0 && near(r.w, last.w)
+        }
+    }
+    assert last.x + BARS.left < 0.0 && last.y + BARS.top < 0.0 && last.right() + BARS.left > W
+    for _ in 0..230 { d.send_msg(.Zoom(.ZoomBy { factor: 1.0 / 1.01, x: 20.0, y: 200.0 })) }
+    assert d.page.z.is_fit() && d.page.z.content_rect(d.scene.now_ns) == start
+}
+
+test "the point under the pointer stays there in every step, wherever on the content it is" {
+    for (w, h) in [(1600.0f32, 1200.0f32), (3000.0, 500.0), (500.0, 3000.0), (100.0, 80.0)] {
+        for (across, down) in [(0.02f32, 0.03f32), (0.5, 0.5), (0.97, 0.1), (0.3, 0.98)] {
+            let d = framed(w, h)
+            let r = d.page.z.content_rect(d.scene.now_ns)
+            let (x, y) = (r.x + r.w * across, r.y + r.h * down)
+            let before = under(d, x, y)
+            for by in [1.02f32, 1.3, 1.7, 0.8, 1.5, 0.6] {
+                d.send_msg(.Zoom(.ZoomBy { factor: by, x, y }))
+                assert close(under(d, x, y), before)
+            }
+            // A double-click animates, and keeps it there on the way too.
+            d.send_msg(.Zoom(.Fit))
+            d.advance_ms(400)
+            d.send_msg(.Zoom(.ToggleActualSize { x, y }))
+            for _ in 0..12 {
+                d.advance_ms(30)
+                assert close(under(d, x, y), before)
+            }
+        }
+    }
+}
+
+test "each edge can be moved clear of the bars, and no further" {
+    let d = framed(1600.0, 1200.0)
+    d.send_msg(.Zoom(.Actual))
+    d.advance_ms(400)
+    d.send_msg(.Zoom(.Pan { x: -9000.0, y: -9000.0 }))
+    d.advance_ms(50)
+    let r = d.page.z.content_rect(d.scene.now_ns)
+    assert near(r.x, 0.0) && near(r.y, 0.0)
+    d.send_msg(.Zoom(.Pan { x: 9000.0, y: 9000.0 }))
+    d.advance_ms(50)
+    let r = d.page.z.content_rect(d.scene.now_ns)
+    assert near(r.right(), d.page.room.w) && near(r.bottom(), d.page.room.h - FOOT)
+}
+
+test "fingers pull it past its end, and it comes back" {
+    let d = framed(1600.0, 1200.0)
+    d.send_msg(.Zoom(.Actual))
+    d.advance_ms(400)
+    d.send_msg(.Zoom(.Pan { x: -9000.0, y: 0.0 }))
+    let t = d.scene.now_ns
+    d.send_msg(swipe(0.0, 0.0, .Began, .None, t))
+    d.send_msg(swipe(-80.0, 0.0, .Changed, .None, t + 8_000_000))
+    let out = d.page.z.content_rect(d.scene.now_ns).x
+    assert out > 2.0 && out < 40.0
+    // What the fingers take back brings it back.
+    d.send_msg(swipe(80.0, 0.0, .Changed, .None, t + 16_000_000))
+    assert near(d.page.z.content_rect(d.scene.now_ns).x, 0.0)
+    d.send_msg(swipe(-80.0, 0.0, .Changed, .None, t + 24_000_000))
+    d.send_msg(swipe(0.0, 0.0, .Ended, .None, t + 32_000_000))
+    d.send_msg(swipe(-40.0, 0.0, .None, .Changed, t + 40_000_000))
+    assert d.page.z.content_rect(d.scene.now_ns).x > 2.0
+    d.advance_ms(2500)
+    assert near(d.page.z.content_rect(d.scene.now_ns).x, 0.0) && !d.scene.wants_frame()
+    // So does a drag.
+    d.send_msg(.Zoom(.Down { x: 100.0, y: 100.0 }))
+    d.send_msg(.Zoom(.Drag { x: 200.0, y: 100.0 }))
+    assert d.page.z.content_rect(d.scene.now_ns).x > 2.0
+    d.send_msg(.Zoom(.Up))
+    d.advance_ms(2500)
+    assert near(d.page.z.content_rect(d.scene.now_ns).x, 0.0)
+}
+
+test "a click beside the content is told, and a drag from there or a click on it is not" {
+    let d = framed(1600.0, 400.0)
+    d.click_at(200.0, 60.0)
+    assert d.page.beside == 1
+    d.click_at(200.0, 140.0)
+    assert d.page.beside == 1
+    d.advance_ms(600)
+    d.send_input(.Down { x: 200.0, y: 60.0 })
+    d.send_input(.Move { x: 230.0, y: 80.0 })
+    d.send_input(.Up { x: 230.0, y: 80.0 })
+    assert d.page.beside == 1
+}

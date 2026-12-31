@@ -1,0 +1,176 @@
+/// The languages we color, and how a file or a fence names one.
+namespace text
+
+/// `Plain` is any text we don't color.
+@derive(Copy, Eq, Show, std.Variants) pub enum Language {
+    Plain, Blood, C, Cpp, CSharp, Css, Dart, Diff, Dockerfile, Go, GraphQl, Html, Ini, Java, JavaScript, Json, Jsx
+    Kotlin, Lua, Make, Markdown, ObjectiveC, Php, Protobuf, Python, Ruby, Rust, Scala, Scss, Shell, Sql, Swift, Toml
+    Tsx, TypeScript, Xml, Yaml, Zig
+}
+
+/// From what a Markdown fence says, or an extension without its dot. Only the first word counts.
+pub fn Language.named(name: str) -> Language {
+    match first_word(name) {
+        "blood" => .Blood
+        "c" | "h" => .C
+        "cc" | "cpp" | "cxx" | "c++" | "hh" | "hpp" | "hxx" | "h++" | "ipp" | "metal" => .Cpp
+        "cs" | "csharp" | "c#" | "csx" => .CSharp
+        "css" => .Css
+        "dart" => .Dart
+        "dockerfile" | "docker" | "containerfile" => .Dockerfile
+        "go" | "golang" => .Go
+        "graphql" | "gql" | "graphqls" => .GraphQl
+        "html" | "htm" | "xhtml" | "vue" | "svelte" | "astro" => .Html
+        "ini" | "cfg" | "conf" | "properties" | "editorconfig" | "gitconfig" => .Ini
+        "java" => .Java
+        "lua" | "luau" => .Lua
+        "make" | "makefile" | "mk" | "mak" => .Make
+        "md" | "markdown" | "mdx" | "mdown" => .Markdown
+        "php" | "phtml" => .Php
+        "proto" | "protobuf" => .Protobuf
+        "rb" | "ruby" | "rake" | "gemspec" | "podspec" | "ru" => .Ruby
+        "scala" | "sc" | "sbt" => .Scala
+        "scss" | "sass" | "less" => .Scss
+        "xml" | "svg" | "plist" | "xsd" | "xsl" | "xslt" | "xib" | "storyboard" | "entitlements" | "csproj" | "rss" => .Xml
+        "zig" | "zon" => .Zig
+        "diff" | "patch" | "udiff" => .Diff
+        "js" | "javascript" | "mjs" | "cjs" | "node" => .JavaScript
+        "json" | "jsonc" | "json5" | "jsonl" | "webmanifest" => .Json
+        "jsx" => .Jsx
+        "kt" | "kts" | "kotlin" => .Kotlin
+        "m" | "mm" | "objc" | "obj-c" | "objectivec" | "objective-c" => .ObjectiveC
+        "py" | "pyi" | "pyw" | "py3" | "python" | "python3" => .Python
+        "rs" | "rust" => .Rust
+        "sh" | "bash" | "zsh" | "ksh" | "fish" | "shell" | "console" | "shellscript" => .Shell
+        "sql" | "mysql" | "sqlite" | "sqlite3" | "postgres" | "postgresql" | "tsql" | "plsql" => .Sql
+        "swift" | "swiftinterface" => .Swift
+        "toml" => .Toml
+        "tsx" => .Tsx
+        "ts" | "typescript" | "mts" | "cts" => .TypeScript
+        "yaml" | "yml" => .Yaml
+        _ => .Plain
+    }
+}
+/// The name that `Language.named` reads back.
+pub fn Language.name(l: Language) -> str {
+    match l {
+        .Plain => "text"
+        .Blood => "blood"
+        .C => "c"
+        .Cpp => "cpp"
+        .CSharp => "csharp"
+        .Css => "css"
+        .Dart => "dart"
+        .Diff => "diff"
+        .Dockerfile => "dockerfile"
+        .Go => "go"
+        .GraphQl => "graphql"
+        .Html => "html"
+        .Ini => "ini"
+        .Java => "java"
+        .JavaScript => "javascript"
+        .Json => "json"
+        .Jsx => "jsx"
+        .Kotlin => "kotlin"
+        .Lua => "lua"
+        .Make => "makefile"
+        .Markdown => "markdown"
+        .ObjectiveC => "objective-c"
+        .Php => "php"
+        .Protobuf => "protobuf"
+        .Python => "python"
+        .Ruby => "ruby"
+        .Rust => "rust"
+        .Scala => "scala"
+        .Scss => "scss"
+        .Shell => "shell"
+        .Sql => "sql"
+        .Swift => "swift"
+        .Toml => "toml"
+        .Tsx => "tsx"
+        .TypeScript => "typescript"
+        .Xml => "xml"
+        .Yaml => "yaml"
+        .Zig => "zig"
+    }
+}
+
+/// What people call it.
+pub fn Language.title(l: Language) -> str {
+    match l {
+        .Plain => "Plain Text"
+        .Cpp => "C++"
+        .CSharp => "C#"
+        .Css | .Html | .Ini | .Json | .Php | .Scss | .Sql | .Toml | .Xml | .Yaml => std.text.upper(l.name())
+        .GraphQl => "GraphQL"
+        .JavaScript => "JavaScript"
+        .Jsx => "JavaScript JSX"
+        .ObjectiveC => "Objective-C"
+        .Protobuf => "Protocol Buffers"
+        .Tsx => "TypeScript JSX"
+        .TypeScript => "TypeScript"
+        .Blood | .C | .Dart | .Diff | .Dockerfile | .Go | .Java | .Kotlin | .Lua | .Make | .Markdown | .Python | .Ruby
+        | .Rust | .Scala | .Shell | .Swift | .Zig => {
+            let name = l.name()
+            "${std.text.upper(name[0..1])}${name[1..]}"
+        }
+    }
+}
+
+/// The language of a file, from its name, or else from its first line.
+fn Language.of(path: str, first_line: str) -> Language {
+    let named = Language.of_file(path)
+    if named != .Plain { return named }
+    let line = std.text.lower(first_line.trim())
+    if line.starts_with("<?xml") { return .Xml }
+    if line.starts_with("<!doctype html") || line.starts_with("<html") { return .Html }
+    if !line.starts_with("#!") { return .Plain }
+    // `#!/usr/bin/env -S python3.12 -u`
+    for word in std.text.split_whitespace(line[2..]) {
+        let parts = word.split("/")
+        let program = parts[parts.len() - 1]
+        if program.is_empty() || program == "env" || program.starts_with("-") || program.contains("=") { continue }
+        let end = std.text.rskip_bytes(program, program.len(), { c => std.text.is_ascii_digit(c) || c == '.' })
+        return match program[0..end] {
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => .Shell
+            "node" | "bun" => .JavaScript
+            "deno" | "ts-node" | "tsx" => .TypeScript
+            "python" | "uv" => .Python
+            "make" | "gmake" => .Make
+            "ruby" | "php" | "lua" | "swift" | "dart" | "scala" | "blood" => Language.named(program[0..end])
+            _ => .Plain
+        }
+    }
+    .Plain
+}
+/// The language of a file, from its name alone. Never reads a bare name as a language.
+pub fn Language.of_file(path: str) -> Language {
+    let parts = path.split("/")
+    let name = std.text.lower(parts[parts.len() - 1])
+    match name {
+        ".bashrc" | ".bash_profile" | ".bash_aliases" | ".profile" | ".zshrc" | ".zprofile" | ".zshenv" | ".envrc" | ".env" => {
+            return .Shell
+        }
+        "makefile" | "gnumakefile" => return .Make
+        "dockerfile" | "containerfile" => return .Dockerfile
+        "gemfile" | "rakefile" | "podfile" | "fastfile" | "appfile" | "brewfile" | "vagrantfile" => return .Ruby
+        ".editorconfig" | ".gitconfig" | ".npmrc" => return .Ini
+        ".prettierrc" | ".babelrc" | ".eslintrc" | "composer.lock" | "package.resolved" => return .Json
+        "cargo.lock" | "poetry.lock" | "uv.lock" | "pipfile" => return .Toml
+        "go.mod" => return .Go
+        _ => {}
+    }
+    if name.starts_with("dockerfile.") || name.starts_with(".env.") {
+        return if name.starts_with(".") { .Shell } else { .Dockerfile }
+    }
+    // A leading dot hides a file; it doesn't name a language.
+    let words = name.split(".")
+    if words.len() < 2 || (words.len() == 2 && words[0].is_empty()) { return .Plain }
+    // A name with a space after its extension has none.
+    let last = words[words.len() - 1]
+    if std.text.split_whitespace(last).len() != 1 { .Plain } else { Language.named(last) }
+}
+priv fn first_word(name: str) -> str {
+    let words = std.text.split_whitespace(name)
+    if !words.is_empty() { std.text.lower(words[0]) } else { "" }
+}

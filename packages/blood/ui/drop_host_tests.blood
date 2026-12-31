@@ -1,0 +1,474 @@
+/// Drops and pastes through the real host, on a clipboard that only these tests have.
+namespace ui.drop_host_tests
+
+@derive(Eq, Show)
+priv enum Msg { Got(str), Pasted(str), Lend, Copy(bool), Taken, Read, Heard }
+
+priv struct State {
+    log: Vec<str> = [], takes: bool = true
+    /// What the tile in the left half of the window lends out. Without it the window is one piece.
+    lends: Option<ui.Parcel> = .None
+    /// The text of an editor that copies and cuts it itself.
+    own: str = ""
+}
+
+/// A picture two pixels wide and one high.
+priv const PNG: [u8; 70] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0,
+    0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0,
+    13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 0, 4, 255, 1, 7, 0, 1, 255,
+    226, 35, 158, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+]
+priv const PNG_TYPE: str = "public.png"
+priv const TEXT_TYPE: str = "public.utf8-plain-text"
+priv const FILE_TYPE: str = "public.file-url"
+priv const LINK_TYPE: str = "public.url"
+
+priv fn told(items: [ui.Parcel]) -> str {
+    let all: Vec<str> = []
+    for i in items {
+        let kind = match i.kind { .Image => "picture", .Text => "text", .Folder => "folder", .Other => "other", .Words => "words" }
+        let state = match i.state {
+            .Listed => "listed"
+            .Ready => "ready"
+            .TooLarge => "large"
+            .Unreadable => "lost"
+        }
+        all.push("$kind $state '${i.name}' ${i.width}x${i.height}")
+        if i.kind is .Words { all.push(i.source.clone()) }
+    }
+    std.text.join(all, ", ")
+}
+
+priv fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.lends is .Some(_) { return draw_halves(mut v) }
+    v.col("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v => () }
+    v.on_drop { move e => match e.phase {
+        .Enter | .Move => if s.takes { .Take } else { .Pass }
+        .Leave => .Pass
+        .Land => .Send(.Got(told(e.items.view_of())))
+    } }
+    v.on_input { move e => match e.kind {
+        .PasteItems { items } => .Send(.Pasted(told(items.view_of())))
+        .Paste { text } => .Send(.Pasted(text.clone()))
+        .Down { .. } => .Take
+        .Key { key: .Char { ch }, .. } => if s.own.is_empty() { .Pass } else { .Send(if ch == 'r' { .Read } else { .Copy(ch == 'x') }) }
+        _ => .Pass
+    } }
+    v.text_input(ui.Rect.zero(), 0u32, 0u32, std.bytes.of_str("").view_of(), 0u32)
+    if !s.own.is_empty() { v.text_copies() }
+}
+
+priv fn tile() -> ui.Id { ui.key("root").child("left").child("tile") }
+
+/// Two places that take drops, and a tile to drag in the left one.
+priv fn draw_halves(mut v: ui.View<Msg>) {
+    v.row("root", ui.Box { w: .Fixed(300.0), h: .Fixed(200.0) }) { mut v =>
+        for half in ["left", "right"] {
+            v.col(half, ui.Box { w: .Fixed(150.0), h: .Fill }) { mut v =>
+                if half == "left" {
+                    v.row("tile", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0) }) { mut v => () }
+                    v.on_drag { e => if e.kind is .Move { .Some(.Lend) } else { .None } }
+                    v.on_drop { move e =>
+                        if !(e.items[0].kind is .Words) { return .Pass }
+                        if e.phase is .Land { .Send(.Got("moves ${e.moves}")) } else { .Take }
+                    }
+                }
+            }
+            v.on_drop { move e =>
+                if e.phase is .Land { .Send(.Got("$half ${told(e.items.view_of())} ${e.items[0].source}")) } else { .Take }
+            }
+        }
+    }
+}
+
+priv fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Got(what) | .Pasted(what) => s.log.push(move what)
+        .Copy(cuts) => {
+            if cuts { cmds.cut_text(s.own.clone(), .Taken) } else { cmds.copy_text(s.own.clone()) }
+            s.log.push(if cuts { "cuts" } else { "copies" })
+        }
+        .Taken => s.log.push("taken")
+        .Read => cmds.read_clipboard(.Heard)
+        .Heard => s.log.push("read ${cmds.clipboard_text()}")
+        .Lend => if s.lends is .Some(p) {
+            if p.kind is .Words { cmds.drag_text(p.source, tile(), [ui.Rect.new(0.0, 0.0, 9.0, 9.0)]) }
+            else { cmds.drag_out(p, tile(), 0.0) }
+        }
+    }
+    move cmds
+}
+
+priv fn put(kind: str, text: str, more: bool) needs { ui.PrivateBoard } {
+    let k = std.bytes.of_str(kind)
+    let b = std.bytes.of_str(text)
+    assert ui.PrivateBoard.put(k.view_of(), b.view_of(), if more { 1u64 } else { 0u64 }) == 1
+}
+priv fn put_png(more: bool) needs { ui.PrivateBoard } {
+    let k = std.bytes.of_str(PNG_TYPE)
+    assert ui.PrivateBoard.put(k.view_of(), PNG[0..PNG.len()], if more { 1u64 } else { 0u64 }) == 1
+}
+priv fn put_away() needs { ui.PrivateBoard } {
+    let none = std.bytes.Bytes.new()
+    let _ = ui.PrivateBoard.put(none.view_of(), none.view_of(), 0u64)
+}
+
+/// The only window of its app.
+priv const ONLY: u8 = 0
+priv struct Desk { windows: ui.app.Runner<u8, Msg>, s: State = State {} }
+priv fn Desk.open() -> Desk needs { ui.WindowHost, ui.ProbeHost } { Desk.open_with(State {}) }
+priv fn Desk.open_with(move s: State) -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+    let d = Desk { windows: ui.app.Runner.headless<u8, Msg>(), s: move s }
+    d.turn()
+    d
+}
+priv fn Desk.host(d: Desk) -> u64 { d.windows.host(ONLY) }
+priv fn Desk.turn(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } {
+    assert d.windows.next(mut d.s, shown, |_id, s, mut v| draw(s, mut v), on, rest)
+}
+priv fn shown(_s: State, mut sh: ui.app.Shell<u8, Msg>) {
+    let size = ui.Size { w: 300.0, h: 200.0 }
+    sh.window(ONLY, "Drops", ui.app.WindowSpec { size, least: size, kind: "Drops" }, .Got("closed"))
+}
+priv fn rest(
+    mut _s: State, _id: u8, mut _sh: ui.Window, mut _w: ui.Scene<Msg>, move _t: ui.Turn
+) -> (bool, u64) {
+    (false, 0)
+}
+priv fn Desk.drag(mut d: Desk, phase: u32, x: f32) -> bool
+    needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    let taken = ui.PrivateBoard.drag(d.host(), phase.to_u64(), x, 20.0) == 1
+    d.turn()
+    taken
+}
+priv fn Desk.paste(mut d: Desk) needs { ui.WindowHost, ui.ProbeHost } { d.command('v', 9) }
+/// A click into the editor, and Command with a letter, which has this code on the keyboard.
+priv fn Desk.command(mut d: Desk, letter: i64, code: i64) needs { ui.WindowHost, ui.ProbeHost } {
+    assert ui.WindowHost.post_event(d.host(), ui.engine.EV_DOWN.to_u64(), 0, 160, 160) != 0
+    assert ui.WindowHost.post_event(d.host(), ui.engine.EV_UP.to_u64(), 0, 160, 160) != 0
+    assert ui.WindowHost.post_event(d.host(), ui.engine.EV_KEY.to_u64(), 1, letter, code) != 0
+    d.turn()
+}
+
+@tag("live") test "a picture dropped on a window arrives with its size" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        // AppKit asks before the app has answered, and then again.
+        assert !d.drag(ui.engine.DROP_OVER, 20.0)
+        assert d.drag(ui.engine.DROP_OVER, 20.0)
+        assert d.windows.scene(ONLY) is .Some(w) && w.drops.items[0].state is .Listed
+        assert d.drag(ui.engine.DROP_LAND, 20.0)
+        assert d.s.log == ["picture ready '' 2x1"]
+        assert !d.drag(ui.engine.DROP_LAND, 20.0)
+    }
+}
+
+@tag("live") test "a drag that nothing takes is refused" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        d.s.takes = false
+        assert !d.drag(ui.engine.DROP_OVER, 20.0)
+        assert !d.drag(ui.engine.DROP_OVER, 21.0)
+        assert !d.drag(ui.engine.DROP_LAND, 21.0)
+        assert d.s.log.is_empty()
+    }
+}
+
+/// What a node hears of the board when it is dropped on it.
+priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    let d = Desk.open()
+    defer d.windows.close()
+    let _ = d.drag(ui.engine.DROP_OVER, 20.0)
+    assert d.drag(ui.engine.DROP_LAND, 20.0)
+    d.s.log.clone()
+}
+
+@tag("live") test "dragged text and links arrive as words" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put(TEXT_TYPE, "one", false)
+        put(TEXT_TYPE, "zwei ß", true)
+        assert dropped() == ["words ready '' 0x0, one\nzwei ß"]
+        put(LINK_TYPE, "https://example.com/a", false)
+        assert dropped() == ["words ready '' 0x0, https://example.com/a"]
+        // Text comes before a picture of it, and a picture before its own address.
+        put(TEXT_TYPE, "cells", false)
+        put_png(true)
+        assert dropped() == ["words ready '' 0x0, cells"]
+        put(LINK_TYPE, "https://example.com/a.png", false)
+        put_png(true)
+        assert dropped() == ["picture ready '' 2x1"]
+        put(TEXT_TYPE, std.text.repeat("0123456789abcdef", 270_000), false)
+        assert dropped() == ["words large '' 0x0, "]
+    }
+}
+
+@tag("live") test "an editor that copies by itself gets Copy and Cut as keys, and its text is on the clipboard" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put(TEXT_TYPE, "before", false)
+        let d = Desk.open_with(State { own: "a line" })
+        defer d.windows.close()
+        d.command('c', 8)
+        d.paste()
+        d.s.own = "another"
+        d.command('x', 7)
+        d.turn()
+        d.paste()
+        assert d.s.log == ["copies", "a line", "cuts", "taken", "another"]
+        // Without a board this window has no clipboard, so macOS refuses.
+        put_away()
+        d.s.log = []
+        d.command('x', 7)
+        for _ in 0..3u64 { d.turn() }
+        assert d.s.log == ["cuts"]
+    }
+}
+
+@tag("live") test "an app reads the clipboard when it asks, before the next input" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        let d = Desk.open_with(State { own: "a line" })
+        defer d.windows.close()
+        for words in ["from elsewhere", "später"] {
+            put(TEXT_TYPE, words, false)
+            d.command('r', 15)
+        }
+        // Without a board this window has no clipboard.
+        put_away()
+        d.command('r', 15)
+        d.command('r', 15)
+        assert d.s.log == ["read from elsewhere", "read später", "read "]
+    }
+}
+
+@tag("live") test "pasting takes text before a picture, and says so when there is nothing" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        let d = Desk.open()
+        defer d.windows.close()
+        put(TEXT_TYPE, "words", false)
+        d.paste()
+        put_png(true)
+        d.paste()
+        put_png(false)
+        d.paste()
+        put("com.adobe.pdf", "%PDF", false)
+        d.paste()
+        assert d.s.log == ["words", "words", "picture ready '' 2x1", ""]
+    }
+}
+
+@tag("live") test "pasting takes files before their names as text" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        let d = Desk.open()
+        defer d.windows.close()
+        put(FILE_TYPE, "file:///usr/share/dict/README", false)
+        put(TEXT_TYPE, "README", true)
+        put(FILE_TYPE, "file:///usr/share/", true)
+        put(FILE_TYPE, "file:///nowhere/lost.png", true)
+        d.paste()
+        assert d.s.log == ["text ready 'README' 0x0, folder ready 'share' 0x0, other lost 'lost.png' 0x0"]
+    }
+}
+
+priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
+    let wire = ui.engine.parcel_wire(p)
+    ui.WindowHost.send_parcel(d.host(), 0.0, 0.0, 0.0, 0.0, -1.0, wire.view_of()) == 1
+}
+
+@tag("live") test "a pasted picture becomes a file of its own" {
+    provide { std.sys.Host, ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.host(), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        let id = ui.engine.held_id(held.source) ?? 0
+        let dir = std.r#test.TempDir.with_prefix("blood-ui")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/new/a.png"
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 1
+        let bytes = std.sys.Fs.read_regular_bounded(path, 100_000)?
+        assert bytes.view_of()[1..4] == std.bytes.of_str("PNG")
+        assert ui.WindowHost.release_parcel(id) == 1
+        assert ui.WindowHost.save_parcel(id, std.bytes.of_str(path)) == 0
+    }
+}
+
+@tag("live") test "a copied picture pastes again, even after it was released" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let host = d.host()
+        let held = ui.engine.fetch_parcels(host, ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        put(TEXT_TYPE, "words", false)
+        assert copy(d, held)
+        let id = ui.engine.held_id(held.source) ?? 0
+        assert ui.WindowHost.release_parcel(id) == 1
+        assert ui.WindowHost.release_parcel(id) == 0
+        d.paste()
+        assert d.s.log == ["picture ready '' 2x1"]
+        // It is gone now, and what was copied stays on the clipboard.
+        assert !copy(d, held)
+        d.paste()
+        assert d.s.log.len() == 2
+    }
+}
+
+@tag("live") test "a picture without a file is promised as one, and as pixels" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.host(), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        put(TEXT_TYPE, "words", false)
+        let wire = ui.engine.parcel_wire(held)
+        assert ui.PrivateBoard.promise(wire.view_of()) == 1
+        d.paste()
+        assert d.s.log == ["picture ready '' 2x1"]
+    }
+}
+
+/// The tile in the left half is dragged and lends out `p`.
+priv fn lending(p: ui.Parcel) -> Desk needs { ui.WindowHost, ui.ProbeHost } {
+    let d = Desk.open_with(State { lends: .Some(p.clone()) })
+    assert ui.WindowHost.post_event(d.host(), ui.engine.EV_DOWN.to_u64(), 0, 160, 160) != 0
+    assert ui.WindowHost.post_event(d.host(), ui.engine.EV_MOVE.to_u64(), 0, 320, 160) != 0
+    d.turn()
+    d.turn()
+    assert d.windows.scene(ONLY) is .Some(w) && w.drops.lent == tile()
+    d
+}
+
+/// What the right half hears of `p`, which the left half doesn't take back.
+priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+    let d = lending(p)
+    defer d.windows.close()
+    for (x, takes) in [(60.0f32, false), (200.0f32, true)] {
+        let _ = d.drag(ui.engine.DROP_OVER | ui.engine.DROP_OWN, x)
+        let took = d.drag(ui.engine.DROP_LAND | ui.engine.DROP_OWN, x)
+        assert (x, took) == (x, takes)
+    }
+    d.s.log.clone()
+}
+
+@tag("live") test "a picture can be dropped anywhere in its own window but where it came from" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.host(), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        // It has pixels of its own, for when the lender releases these.
+        let said = lent(ui.Parcel { name: "Sky", ..held.clone() })
+        assert said.len() == 1 && said[0].starts_with("right picture ready 'Sky' 2x1 held:")
+        assert !said[0].ends_with(held.source)
+        let sample = ui.Parcel { kind: .Image, source: "ridge-1", width: 8, height: 4 }
+        assert lent(sample) == ["right picture ready '' 8x4 ridge-1"]
+    }
+}
+
+@tag("live") test "text moves within its node, and is copied elsewhere and with Option" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put(TEXT_TYPE, "before", false)
+        let d = lending(ui.Parcel { kind: .Words, source: "zwei ß" })
+        defer d.windows.close()
+        let own = ui.engine.DROP_OWN
+        let copy = own | ui.engine.DROP_COPY
+        let ways: [(u32, f32, u64); 3] = [(own, 20.0, 2), (copy, 20.0, 1), (own, 200.0, 1)]
+        for (keys, x, takes) in ways {
+            let _ = d.drag(ui.engine.DROP_OVER | keys, x)
+            assert ui.PrivateBoard.drag(d.host(), (ui.engine.DROP_OVER | keys).to_u64(), x, 20.0) == takes
+            assert d.drag(ui.engine.DROP_LAND | keys, x)
+        }
+        assert d.s.log == ["moves true", "moves false", "right words ready '' 0x0, zwei ß zwei ß"]
+    }
+}
+
+@tag("live") test "a promised file is written, arrives with its name, and leaves nothing behind" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put_png(false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let held = ui.engine.fetch_parcels(d.host(), ui.engine.PARCELS_CLIPBOARD)[0].clone()
+        // One that claims to be so large comes without its pixels, as from Photos.
+        let wire = ui.engine.parcel_wire(ui.Parcel { name: "Sky", width: 5000, height: 5000, ..held })
+        assert ui.PrivateBoard.promise(wire.view_of()) == 1
+        let _ = d.drag(ui.engine.DROP_OVER, 20.0)
+        assert d.windows.scene(ONLY) is .Some(w) && told(w.drops.items.view_of()) == "picture listed '' 0x0"
+        assert d.drag(ui.engine.DROP_LAND, 20.0)
+        assert d.s.log.is_empty()
+        assert ui.PrivateBoard.arrive(10_000) == 1
+        d.turn()
+        assert d.s.log == ["picture ready 'Sky.png' 2x1"]
+    }
+}
+
+@tag("live") test "a file is copied as a file" {
+    provide { ui.WindowHost, ui.ProbeHost, ui.PrivateBoard } {
+        defer put_away()
+        put(TEXT_TYPE, "words", false)
+        let d = Desk.open()
+        defer d.windows.close()
+        let file = ui.Parcel { kind: .Text, source: "file:/usr/share/dict/README", name: "README" }
+        assert copy(d, file)
+        assert !copy(d, ui.Parcel { source: "file:/nowhere/lost", ..file })
+        d.paste()
+        assert d.s.log == ["text ready 'README' 0x0"]
+    }
+}
+
+test "damaged parcels from the host are left out" {
+    assert ui.engine.read_parcels(std.bytes.of_str("short").view_of()).is_empty()
+    let long = std.bytes.Bytes.new()
+    for _ in 0..6 { long.push_u32_le(9000u32) }
+    assert ui.engine.read_parcels(long.view_of()).is_empty()
+    assert ui.engine.held_id("held:12") == .Some(12u64)
+    assert ui.engine.held_id("file:/held:12") is .None
+}
+
+/// Bytes from numbers of 32 bits and texts, as every version so far wrote them. Another one can be in the pane.
+priv fn old_wire(parts: [(Vec<u32>, str)]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for (numbers, text) in parts {
+        for n in numbers { out.push_u32_le(n) }
+        out.push_str(text)
+    }
+    out
+}
+
+test "messages about drags keep the bytes that they had" {
+    let at = ui.Rect.new(1.0, -2.0, 3.5, 4.0)
+    let sides: [u32; 4] = [0x3f80_0000, 0xc000_0000, 0x4060_0000, 0x4080_0000]
+    let lent = ui.engine.lend_wire([("/a", at, 7u32), ("/\u{e9}", at, 0u32)])
+    let old_lent = old_wire([
+        ([2u32, sides[0], sides[1], sides[2], sides[3], 7, 2], "/a"), ([sides[0], sides[1], sides[2], sides[3], 0, 3], "/\u{e9}")
+    ])
+    assert std.bytes.eq(lent.view_of(), old_lent.view_of())
+    let parcel = ui.Parcel { kind: .Words, source: "held:3", name: "Sky", width: 640, height: 480 }
+    let old_parcel = old_wire([([4u32, 640, 480, 6], "held:3"), ([3u32], "Sky")])
+    assert std.bytes.eq(ui.engine.parcel_wire(parcel).view_of(), old_parcel.view_of())
+    let line = std.bytes.Bytes.new()
+    ui.engine.DraggedLine { x: at.x, y: at.y, w: at.w, h: at.h }.put(mut line)
+    assert std.bytes.eq(line.view_of(), old_wire([([sides[0], sides[1], sides[2], sides[3]], "")]).view_of())
+    let told = old_wire([([2u32, 1, 640, 480, 99, 6], "file:/"), ([3u32], "Sky"), ([0u32, 3, 0, 0, 0, 0, 0], "")])
+    let parcels = ui.engine.read_parcels(told.view_of())
+    assert parcels.len() == 2 && parcels[1].state is .Unreadable
+    let p = parcels[0].clone()
+    assert p.kind is .Folder && p.state is .Ready && p.source == "file:/" && p.name == "Sky"
+    assert p.width == 640 && p.height == 480 && p.bytes == 99
+}
