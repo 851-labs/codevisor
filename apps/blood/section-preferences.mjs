@@ -53,6 +53,10 @@ function snapshot(scope, record) {
     order: entries(record.order, sectionKey, maxSections),
     members: entries(record.members, membership, maxMembers)
   }
+  if (Object.hasOwn(record, "projectOrder")) {
+    const projects = entries(record.projectOrder, projectKey, maxMembers)
+    if (projects.length) normalized.projectOrder = projects
+  }
   if (Object.hasOwn(record, "workspaceOrder")) {
     const order = entries(record.workspaceOrder, membership, maxMembers)
     if (order.length) normalized.workspaceOrder = order
@@ -106,6 +110,11 @@ function sectionKey(key) {
   return key
 }
 
+function projectKey(value) {
+  if (!isDigest(value)) throw new Error("Invalid sidebar project")
+  return value
+}
+
 function membership(value) {
   if (!isProfileRecord(value)) throw new Error("Invalid section membership")
   const { key, section } = value
@@ -127,6 +136,8 @@ function updatedRecord(stored, next) {
     order: next.order,
     members: preserveFields(stored.members, next.members)
   }
+  if (next.projectOrder) record.projectOrder = next.projectOrder
+  else delete record.projectOrder
   if (next.workspaceOrder)
     record.workspaceOrder = preserveFields(stored.workspaceOrder ?? [], next.workspaceOrder)
   else delete record.workspaceOrder

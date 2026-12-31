@@ -5,7 +5,9 @@ import { archiveTargets } from "./archive-check.mjs"
 import { droppedPins } from "./pin-order.mjs"
 import { currentListing, pinKeys } from "./pin-panel.mjs"
 import { workspaceSections } from "./sections.mjs"
+import { assignProjectGroups } from "./sidebar-groups.mjs"
 import { pinEdits, syncedPins } from "./sidebar-pin-edits.mjs"
+import { arrangingProjects, projectEdits } from "./sidebar-project-order.mjs"
 import { orderEdit, prepareEdits, readSidebarDocuments } from "./sidebar-replica.mjs"
 import { sectionEdits } from "./sidebar-section-edits.mjs"
 import { orderedWorkspaces, workspaceOrderChange } from "./sidebar-workspace-order.mjs"
@@ -41,17 +43,33 @@ export function placements(info, listing, owners, docs, epoch) {
   const ids = rows.map((row) => row.id)
   const order = ids.map((id) => [id, ...positions.get(id)])
   for (const item of active.archived) order.push([item.id, "archived"])
+  const projects = assignProjectGroups(rows, info, listing, docs.preferences)
   const pinned = syncedPins(docs.preferences, ids)
   const data = workspaceSections(rows, docs.sections)
-  const revision = "shared-" + hash("sha256", JSON.stringify([docs.sections, order, epoch]))
+  const revision =
+    "shared-" +
+    hash(
+      "sha256",
+      JSON.stringify([
+        docs.sections,
+        docs.preferences.entries.find((item) => item.key === "sidebar.projectOrder"),
+        order,
+        Array.from(projects),
+        epoch
+      ])
+    )
   const layout = {
     revision,
     sections: data.sections,
-    rows: data.workspaces.map(({ id, section }) => ({ id, section })).concat(active.archived)
+    rows: data.workspaces
+      .map(({ id, section, project_rank }) =>
+        project_rank ? { id, section, project_rank } : { id, section }
+      )
+      .concat(active.archived)
   }
   const reply = { layout, pinned }
   check(Buffer.byteLength(JSON.stringify(reply)) <= 900000)
-  return { docs, reply, order, ids }
+  return { docs, reply, order, ids, projects }
 }
 
 export async function freshLayout(context, owners, epoch, cursor) {
@@ -76,6 +94,10 @@ function orderChange(listing, current, request) {
 
 function planSection(listing, current, request) {
   if (!request) return {}
+  if (arrangingProjects(request)) {
+    const edits = projectEdits(current, listing, request)
+    return { key: request.key, projects: prepareEdits(current.docs.preferences, edits) }
+  }
   const { layout } = current.reply
   if (request.workspace) check(current.ids.includes(request.workspace))
   if (request.action !== "create" && request.key !== "list")
@@ -117,7 +139,7 @@ function checkLayout(next, section, key) {
     const target = sections.find((item) => item.key === key)
     check(target && (!section.title || target.title === section.title))
   }
-  if (!section.workspace) return
+  if (!section.workspace || arrangingProjects(section)) return
   const dest = rows.filter((row) => row.section === key).map((row) => row.id)
   const index = dest.indexOf(section.workspace)
   check(index >= 0)
@@ -133,14 +155,15 @@ export async function savePlacement(context, current, requests) {
   const fresh = await freshLayout(context, owners, epoch, cursor)
   check(sameState(fresh.state, current))
 
-  const { key, groups, order: moved } = planSection(fresh.listing, current, section)
+  check(!pin || !arrangingProjects(section))
+  const { key, groups, projects, order: moved } = planSection(fresh.listing, current, section)
   const { pinned, pins, placement } = planPin(fresh.listing, current, pin)
   check(!moved || !placement)
   const order = moved ?? placement
   const projected = order?.next ?? fresh.listing
   const docs = {
     sections: groups?.next ?? current.docs.sections,
-    preferences: pins?.next ?? current.docs.preferences
+    preferences: projects?.next ?? pins?.next ?? current.docs.preferences
   }
   const next = placements(info, projected, owners, docs, epoch)
   checkLayout(next, section, key)
@@ -150,7 +173,7 @@ export async function savePlacement(context, current, requests) {
   for (const [edit, field] of [
     [order, "order"],
     [groups, "sections"],
-    [pins, "preferences"]
+    [projects ?? pins, "preferences"]
   ]) {
     if (!edit) continue
     await verify()
@@ -169,7 +192,11 @@ export async function savePlacement(context, current, requests) {
 }
 
 export function sameState(a, b) {
-  return isDeepStrictEqual(a.docs, b.docs) && isDeepStrictEqual(a.order, b.order)
+  return (
+    isDeepStrictEqual(a.docs, b.docs) &&
+    isDeepStrictEqual(a.projects, b.projects) &&
+    isDeepStrictEqual(a.order, b.order)
+  )
 }
 
 export async function retirePlacement(context, target) {

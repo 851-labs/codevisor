@@ -36,7 +36,7 @@ export function prepareSidebar(context, { preferences, roster, sections }, write
   view.row_details = sidebarProperties(preferences)
   assignProjectGroups(view.workspaces, info, navigation, preferences, view.projects)
   const pins = pinPanel({ ...context, preferences, store: workspacePins(repo) })
-  const groups = sectionPanel({ ...context, sections })
+  const groups = sectionPanel({ ...context, sections, pins })
   return sharedSidebar({ ...context, write }, { preferences, sections }, { pins, groups })
 }
 

@@ -169,6 +169,8 @@ Press Shift-Command-T or choose **Reopen Closed Pane** in Command-K to restore a
 
 Right-click the workspace list to group by Project, Machine, or None. Command-K also offers these choices and **Use Automatic Sidebar Grouping**. Your override stays in this checkout’s Blood profile. Automatic follows the saved client preference, then defaults to Machine when the verified local server reports more than one persistent machine. This reads the local machine list without connecting to peers. Only local workspaces are shown.
 
+With Project grouping, drag a project heading or a **No project** chat to arrange them together. The project’s workspaces move as a group. Local and synced layouts remember their own order. Changing the order keeps projects on other machines in their saved positions.
+
 Hover over a group and click the compose icon to open New Chat. A project group needs a unique match in the local project picker. Starting from the machine heading clears the project. The draft stays editable until you send it.
 
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.

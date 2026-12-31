@@ -137,7 +137,8 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
         if std.os.macos() { "This Mac" } else { nav.machine }
     } else { nav.workspaces[i].project_title }
     let expanded = section_open(s, key)
-    let paint = sidebar_row_paint(s, mut v, key, false)
+    let opacity = if machine { 1.0 } else { drag_opacity(s, .Project, nav.workspaces[i].id, mut v) }
+    let paint = sidebar_row_paint(s, mut v, key, false, opacity)
     let color = sidebar_detail(s.colors, false)
     let reveal = paint.hover || group_action_focused(s, v.scope_id().child(key))
     let chat: Option<str> = if reveal { group_chat_target(s, i, key) } else { .None }
@@ -166,6 +167,9 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
             }
             icon_button(mut v, "new", button, .SidebarMenu { action: move action })
         }
+    }
+    if !machine && nav.workspaces[i].pinnable {
+        drag_sidebar_row(s, SidebarItem { kind: .Project, id: nav.workspaces[i].id.clone(), group: key.clone() }, mut v)
     }
 }
 

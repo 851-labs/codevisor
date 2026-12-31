@@ -10,6 +10,7 @@ fn drag_opacity(s: State, kind: SidebarKind, id: str, mut v: ui.View<Msg>) -> f3
 
     let key = match kind {
         .Section => "lift:section:${id}"
+        .Project => "lift:project:${id}"
         .Workspace => "lift:workspace:${id}"
         .Tab => "lift:tab:${id}"
     }

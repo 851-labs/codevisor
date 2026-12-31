@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct SectionRow { id: str, section: str, fixed: bool = false }
+@derive(std.Json) struct SectionRow { id: str, section: str, fixed: bool = false, project_rank: u64 = 0 }
 @derive(std.Json) struct SectionLayout {
     revision: str
     sections: Vec<SidebarSection>
@@ -74,6 +74,7 @@ priv fn layout_indices(nav: Navigation, layout: SectionLayout) -> Option<Vec<u64
 
 fn apply_sections(mut s: State, layout: SectionLayout) -> bool {
     let .Some(indices) = layout_indices(s.navigation, layout) else { return false }
+    let ranks = layout.revision.starts_with("shared-") || shared_sections(s.navigation)
     s.navigation.sections = layout.sections.clone()
     s.navigation.section_revision = layout.revision.clone()
     s.navigation.section_order = []
@@ -86,6 +87,7 @@ fn apply_sections(mut s: State, layout: SectionLayout) -> bool {
         }
         s.navigation.workspaces[i].heading = move heading
         s.navigation.workspaces[i].section = entry.section.clone()
+        if ranks || entry.project_rank != 0 { s.navigation.workspaces[i].project_rank = entry.project_rank }
         if layout.revision.starts_with("shared-") { s.navigation.workspaces[i].pinnable = !entry.fixed }
         s.navigation.section_order.push(entry.id.clone())
     }

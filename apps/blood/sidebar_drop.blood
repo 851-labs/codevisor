@@ -46,6 +46,7 @@ fn sidebar_frame(scene: ui.Scene<Msg>, list: ui.Id, id: str, kind: SidebarKind) 
 fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<SidebarSlot> {
     let list = workspace_list_id(s)
     let slots = Vec.new<SidebarSlot>()
+    let arranging = project_source(s, item)
     let group = ""
     if item.kind == .Workspace {
         let .Some(i) = active_workspace_index(s.navigation, item.id) else { return [] }
@@ -54,11 +55,19 @@ fn sidebar_spans(s: State, item: SidebarItem, scene: ui.Scene<Msg>) -> Vec<Sideb
     for bucket in sidebar_sections(s) {
         let key = bucket.key
         if key == "archived" || (item.kind == .Section && !key.starts_with("section:")) { continue }
+        if item.kind == .Project {
+            if key == "list" && arranging { return project_slots(s, scene, list, bucket.rows) }
+            continue
+        }
         let heading: Option<ui.Rect> = if bucket.title.is_empty() { .None } else { scene.rect_of(list.child(sidebar_heading_key(key))) }
         if item.kind == .Workspace {
             let .Some(frame) = heading else { continue }
             if key != "pinned" && !workspace_drop_section(s.navigation, key) { continue }
             slots.push(SidebarSlot { section: key.clone(), frame })
+            if key == "list" && arranging {
+                for slot in project_slots(s, scene, list, bucket.rows) { slots.push(slot.clone()) }
+                continue
+            }
         }
         for i in bucket.rows {
             let w = s.navigation.workspaces[i]
@@ -159,6 +168,8 @@ fn sidebar_destination(s: State, lift: SidebarLift, move slots: Vec<SidebarSlot>
     let x = frame.x + frame.w * 0.5
     let y = frame.y + frame.h * 0.5 + lift.event.dy
     let .Some(target) = sidebar_placement(move slots, lift.item, x, y) else { return .None }
+    if project_destination(s, lift.item, target) { return .Some(move target) }
+    if lift.item.kind == .Project { return .None }
     if lift.item.kind == .Workspace && !valid_workspace_drop(s, lift.item.id, target) { return .None }
     .Some(move target)
 }

@@ -43,7 +43,8 @@ export function sidebarProperties(preferences) {
 }
 
 export function assignProjectGroups(rows, info, navigation, preferences, choices = []) {
-  if (!Array.isArray(rows) || !localServer(info) || !snapshot(navigation, info)) return
+  const keys = new Map()
+  if (!Array.isArray(rows) || !localServer(info) || !snapshot(navigation, info)) return keys
 
   const ranks = projectRanks(preferences)
   const projects = projectIndex(info.id, navigation.projects)
@@ -74,10 +75,13 @@ export function assignProjectGroups(rows, info, navigation, preferences, choices
       if (target) row.group_project = target
       else delete row.group_project
     }
-    const rank = ranks.get(projectOrderKey(project, row.id))
+    const key = projectOrderKey(project, row.id)
+    keys.set(row.id, key)
+    const rank = ranks.get(key)
     if (rank !== undefined) row.project_rank = rank
     else delete row.project_rank
   }
+  return keys
 }
 
 function preference(document, key) {
