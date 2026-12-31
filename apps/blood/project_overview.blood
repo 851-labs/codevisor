@@ -93,6 +93,14 @@ fn settings_projects(s: State, width: f32, mut v: ui.View<Msg>) {
             announce_change(mut v)
         }
     }
+    if project_computers(s) {
+        v.col("computers", ui.Box { gap: 8.0 }) { mut v =>
+            form_title(c, "Connected Computers", mut v)
+            form_note(c, "Review project locations, base branches and storage across your computers.", width, mut v)
+            let action = SettingsAction.ToggleSubpage { tab: .Projects, page: .Locations }
+            form_button(c, "locations", "Project Locations…", 165.0, action, mut v, !s.settings.server.pending)
+        }
+    }
     if s.settings.server.connected && !s.navigation.machine.is_empty() {
         if s.settings.server.storage is .Some(disk) { workspace_storage(s, disk, width, mut v) }
         else if !s.settings.server.clone_folder.is_empty() { clone_location_section(s, width, mut v) }
@@ -107,9 +115,14 @@ fn settings_projects(s: State, width: f32, mut v: ui.View<Msg>) {
         }
         v.col("base-branches", ui.Box { gap: 8.0 }) { mut v =>
             form_title(c, "New Worktrees", mut v)
-            form_button(c, "branches", "Base Branches…", 145.0, .ToggleSubpage { tab: .Projects, branches: true }, mut v, !s.settings.server.pending)
+            form_button(c, "branches", "Base Branches…", 145.0, .ToggleSubpage { tab: .Projects, page: .Branches }, mut v, !s.settings.server.pending)
         }
     }
+}
+
+fn project_computers(s: State) -> bool {
+    s.settings.server.connected && s.settings.server.project_computers &&
+        s.navigation.settings_write && !browsing(s) && listing_projects(s)
 }
 
 priv fn clone_location_section(s: State, width: f32, mut v: ui.View<Msg>) {

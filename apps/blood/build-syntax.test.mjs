@@ -132,6 +132,22 @@ test("Windows rejects unsupported architectures before compiling", async (t) => 
   assert.deepEqual(commands, [])
 })
 
+test("macOS never substitutes the host architecture when the compiler probe times out", async (t) => {
+  const { build, system, commands, folder } = fixture(t, "darwin")
+  const probe = system.outputOf
+  system.outputOf = (tool) => {
+    if (tool === "/usr/bin/lipo") throw Object.assign(new Error("Timed out"), { code: "ETIMEDOUT" })
+    return probe(tool)
+  }
+  await assert.rejects(build(), { code: "ETIMEDOUT" })
+  assert.deepEqual(commands, [])
+  assert.throws(() => readdirSync(folder), { code: "ENOENT" })
+  system.outputOf = probe
+  await build()
+  const compile = commands.find(({ tool }) => tool === "cc")
+  assert.equal(compile.args[compile.args.indexOf("-arch") + 1], "arm64")
+})
+
 for (const platform of ["linux", "darwin"]) {
   test(platform + " builds position-independent objects and Unix archives", async (t) => {
     const { build, commands } = fixture(t, platform)

@@ -9,17 +9,18 @@ import { clonePanel } from "./settings-clone.mjs"
 import { cloudPanels } from "./settings-cloud.mjs"
 import { developerPanel, featureFlagPaths, voiceEnabled } from "./settings-developer.mjs"
 import { canSwitchHarness, localProfile } from "./settings-harness-accounts.mjs"
-import { harnessesPanel } from "./settings-harnesses.mjs"
+import { harnessFleet } from "./settings-harness-fleet.mjs"
 import { networkPreference } from "./settings-network.mjs"
 import { catalogReadKind } from "./settings-plugin-catalog.mjs"
 import { privacyPanel } from "./settings-privacy.mjs"
+import { projectLocations } from "./settings-project-locations.mjs"
 import { projectPanels } from "./settings-project-target.mjs"
 import { sandboxesPanel } from "./settings-sandboxes.mjs"
 import { settingsService } from "./settings-service.mjs"
 import { providerStatus, signInWrite } from "./settings-sign-in.mjs"
 import { skillsPanel } from "./settings-skills.mjs"
 import { storageId, storagePanel } from "./settings-storage.mjs"
-import { updatesPanel } from "./settings-updates.mjs"
+import { machineUpdateCenter } from "./settings-update-center.mjs"
 import { voicePanel } from "./settings-voice.mjs"
 import { read, readJson } from "./worktree-http.mjs"
 
@@ -213,10 +214,27 @@ export function settingsTransport(options) {
       clone: clonePanel,
       storage: storagePanel,
       ...projectPanels(options),
+      projectLocations: projectLocations(
+        manage,
+        installed && (() => options.connections?.()?.settings?.() ?? []),
+        () => confirmationScope.getStore() === true,
+        options.projects
+      ),
       sandboxes: sandboxesPanel,
-      ...cloudPanels(options, context),
-      harnesses: (_, target) => harnessesPanel(manage, target),
-      updates: () => updatesPanel(manage),
+      ...cloudPanels(
+        { ...options, settingsConfirmed: () => confirmationScope.getStore() === true },
+        context
+      ),
+      harnesses: harnessFleet(
+        manage,
+        installed && (() => options.connections?.()?.settings?.() ?? []),
+        () => confirmationScope.getStore() === true
+      ),
+      updates: machineUpdateCenter(
+        manage,
+        installed && (() => options.connections?.()?.updates?.() ?? []),
+        () => confirmationScope.getStore() === true
+      ),
       privacy: async (api) => privacyPanel(api, await voiceEnabled(api.get).catch(() => false)),
       developer: developerPanel,
       voice: voicePanel

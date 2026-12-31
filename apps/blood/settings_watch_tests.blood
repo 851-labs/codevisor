@@ -127,3 +127,30 @@ test "settings update progress watches at two seconds and backs off after failur
     watch_settings(mut s, 2100, true)
     assert s.settings.server.flow.watch.due == 12100
 }
+
+test "active updates keep refreshing in a covered Settings window until the run settles" {
+    let s = watch_fixture()
+    assert !watch_while_covered(s.settings)
+    s.settings.history.current = .Updates
+    s.settings.server.target = .Updates
+    assert !watch_while_covered(s.settings)
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "updates", title: "Updates", token: "upstairs", watch_ms: 2000
+    })
+    assert settings_watch_allowed(s.settings)
+    assert watch_while_covered(s.settings)
+    watch_settings(mut s, 10, false)
+    watch_settings(mut s, 2011, false)
+    assert !s.settings.server.queued
+    watch_settings(mut s, 2012, true)
+    assert s.settings.server.queued && s.settings.server.dispatch
+    assert !settings_watch_allowed(s.settings)
+    s.settings.server.queued = false
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "updates", title: "Updates", token: "finished", watch_ms: 10000
+    })
+    assert settings_watch_allowed(s.settings)
+    assert !watch_while_covered(s.settings)
+    s.settings.history.current = .Harnesses
+    assert watch_while_covered(s.settings)
+}

@@ -46,7 +46,7 @@ fn settings_panel(s: State, width: f32, mut v: ui.View<Msg>) {
             form_button(s.colors, "stop", "Stop Preview", 120.0, .StopSample, mut v)
         }
         if !page.note.is_empty() { form_note(s.colors, page.note, width, mut v) }
-        if page.tab == "storage" && page.storage_progress is .Some(done) && done <= 1000 {
+        if (page.tab == "storage" || page.tab == "projectLocations") && page.storage_progress is .Some(done) && done <= 1000 {
             usage_meter(mut v, "Moving workspaces and cloned projects", done.to_f32() / 1000.0, width, s.colors.accent)
         }
         for i in 0..page.groups.len() {

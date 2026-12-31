@@ -2,56 +2,17 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { updatesPanel } from "./settings-updates.mjs"
+import {
+  startedAt,
+  checkedAt,
+  checkPath,
+  run,
+  ready,
+  entry,
+  catalogRow
+} from "./update-center-fixture.mjs"
 
-const startedAt = "2026-12-10T09:00:00.000Z"
-const checkedAt = "2026-12-10T09:05:00.000Z"
 const local = "private-server"
-const checkPath = "harnesses/check-updates"
-
-function run(state = "idle", harnessIds = [], fields = {}) {
-  return { state, harnessIds, pausing: 0, startedAt, ...fields }
-}
-
-function ready(id = "claude-code", name = "Claude Code", fields = {}) {
-  return {
-    id,
-    name,
-    symbolName: "terminal",
-    installed: true,
-    authRequired: false,
-    needsSignIn: false,
-    canUninstall: true,
-    version: "1.2.3",
-    state: "ready",
-    ...fields
-  }
-}
-
-function entry(key, harnesses) {
-  return { key, value: { harnesses }, timestamp: { wallMs: 20, counter: 0, deviceId: key } }
-}
-
-function catalogRow({ id, name, version }) {
-  return {
-    id,
-    name,
-    symbolName: "terminal",
-    source: "registry",
-    launchKind: "executable",
-    enabled: true,
-    settings: { global: { installed: true, enabled: true } },
-    readiness: { state: "ready", version, path: "/private/bin/tool" },
-    updateInfo: {
-      installedVersion: version,
-      latestVersion: "1.3.0",
-      updateAvailable: true,
-      installOrigin: "npm",
-      source: "npm",
-      checkedAt
-    }
-  }
-}
-
 function fixture(harnesses = [ready()]) {
   const state = {
     info: {

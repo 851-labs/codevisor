@@ -293,3 +293,80 @@ test "Projects polls only visible moves without removing the last verified disk"
     watch_settings(mut s, 9000, true)
     assert !profile_queued(s)
 }
+
+test "Projects offers connected locations independently of the current machine storage type" {
+    for modern in [true, false] {
+        let s = overview_sample()
+        s.navigation.connection = "interactive"
+        s.navigation.settings_write = true
+        s.settings.server.target = .Projects
+        s.settings.server.connected = true
+        s.settings.server.project_computers = true
+        if modern {
+            s.settings.server.storage = .Some(StorageSummary { name: "Studio", folder: "/Volumes/Studio/codevisor", detail: "1 TB free" })
+        } else {
+            s.settings.server.clone_folder = "/Users/me/clones"
+        }
+        let scene = project_scene(s, 900.0, 940.0)
+        let button = settings_button_named(scene, "Project Locations…")
+        assert !button.is_none()
+        settings_nav_input(mut s, mut scene, .Activate { id: button })
+        assert panel_route(s.settings) == "projectLocations"
+        assert s.settings.server.flow.request.contains("projectLocations")
+        assert s.settings.history.project.is_empty() && !listing_projects(s)
+        assert s.settings.write is .None && !can_choose_clone_folder(s)
+    }
+}
+
+test "Projects hides connected settings on a read-only connection and when no other computer is ready" {
+    for editable in [true, false] {
+        let s = overview_sample()
+        s.navigation.connection = if editable { "interactive" } else { "read-only" }
+        s.navigation.settings_write = editable
+        s.settings.server.target = .Projects
+        s.settings.server.connected = true
+        s.settings.server.project_computers = !editable
+        let scene = project_scene(s, 900.0, 900.0)
+        assert settings_button_named(scene, "Project Locations…").is_none()
+        assert !project_computers(s)
+    }
+}
+
+test "Projects watches a connected disk move but never chooses a Mac folder for a remote clone location" {
+    let s = overview_sample()
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    s.settings.server.target = .Projects
+    s.settings.server.connected = true
+    s.settings.server.flow.subpage = .Locations
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "projectLocations", title: "Storage", token: "remote", back: true, watch_ms: 2000, storage_progress: .Some(200)
+    })
+    assert settings_watch_allowed(s.settings)
+    s.settings.server.flow.ask = .Some(PageButton { id: 1, title: "Cancel Move" })
+    assert !settings_watch_allowed(s.settings)
+    s.settings.server.flow.ask = .None
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "projectLocations", title: "Clone Location", token: "other", back: true
+        fields: [PageField { key: "folder", title: "Folder", value: "/srv/projects" }]
+    })
+    assert !settings_watch_allowed(s.settings)
+    assert !can_choose_clone_folder(s)
+}
+
+test "Project locations show the repository and branch instructions on separate lines" {
+    let s = overview_sample()
+    s.navigation.connection = "interactive"
+    s.navigation.settings_write = true
+    s.settings.server.target = .Projects
+    s.settings.server.connected = true
+    s.settings.server.flow.subpage = .Locations
+    install_settings_panel(mut s.settings, SettingsPanel {
+        tab: "projectLocations", title: "Lake Studio", token: "lake", back: true
+        note: "example.com/office/sketch\nChoose All Computers to set one shared base branch."
+    })
+    let scene = project_scene(s, 900.0, 612.0)
+    let note = project_form_id().child("panel-${s.settings.server.flow.generation}").child("note")
+    assert declared_text(scene, note.child("line-0")) == "example.com/office/sketch"
+    assert declared_text(scene, note.child("line-1")) == "Choose All Computers to set one shared base branch."
+}

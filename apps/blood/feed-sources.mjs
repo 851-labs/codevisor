@@ -64,7 +64,7 @@ export function connectedFeed(transport, info, files, assets, routes) {
     const row = routes.get(id)
     return row?.id === id && row.serverId === info.id ? { session: id, relay } : {}
   }
-  return { ...peer, verify, session, name: assets.feedName }
+  return { ...peer, verify, session, name: assets.machineName }
 }
 
 export function feedSources(options, peers) {

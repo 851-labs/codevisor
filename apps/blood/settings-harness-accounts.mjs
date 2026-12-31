@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { builtInHarness } from "./built-in-harness.mjs"
+import { builtInHarness, canSwitchHarness } from "./built-in-harness.mjs"
 import { publicText } from "./question-fields.mjs"
 import { validId } from "./records.mjs"
 import { addAccount, applyAccountChange } from "./settings-account-changes.mjs"
@@ -21,17 +21,18 @@ import { harness } from "./settings-harness-catalog.mjs"
 export { localProfile }
 
 const pageSize = 200
-const multiple = new Set(["codex", "claude-code", "muse-code", "antigravity", "opencode"])
-
-export function canSwitchHarness(id) {
-  return multiple.has(id)
-}
+export { canSwitchHarness }
 
 export async function harnessAccounts(context) {
   const { get, write, info, refresh, id, title, back, providers } = context
   if (!builtInHarness(id) || typeof write !== "function")
     throw new Error("Account management is unavailable.")
-  const server = { id: info?.id, machineId: info?.machineId, version: info?.version }
+  const server = {
+    kind: info?.kind,
+    id: info?.id,
+    machineId: info?.machineId,
+    version: info?.version
+  }
   const base = "harnesses/" + encodeURIComponent(id) + "/accounts"
   const auth = context.authAvailable === true && id !== "opencode" && id !== "pi"
   let revision = 0
@@ -43,7 +44,11 @@ export async function harnessAccounts(context) {
       (context.authAvailable !== true || context.write !== write || context.info !== info)
     )
       throw new Error("Account management is unavailable.")
-    const local = current?.kind === "local" && validId(server.id) && validId(server.machineId)
+    const local =
+      (server.kind === "local" || (context.connectedComputer && server.kind === "remote")) &&
+      current?.kind === server.kind &&
+      validId(server.id) &&
+      validId(server.machineId)
     const same = local && current.id === server.id && current.machineId === server.machineId
     if (!same || current.version !== server.version) throw new Error("The local server changed.")
   }

@@ -21,7 +21,11 @@ const failures = new Map([
   ["uninstalling", "Removal failed"]
 ])
 
-export async function harnessesPanel({ get, write, info, refresh, authAvailable }, target) {
+export async function harnessesPanel(
+  { get, write, info, refresh, authAvailable, connectedComputer },
+  target,
+  selected
+) {
   const { id, machineId, kind } = info ?? {}
   const interactive = typeof write === "function"
   let saving = false
@@ -29,8 +33,11 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
 
   function verify() {
     const sameServer =
-      kind === "local" && info.kind === kind && info.id === id && info.machineId === machineId
-    if (!validId(id) || !sameServer) throw new Error("The local server changed. Reopen Settings.")
+      (kind === "local" || (connectedComputer && kind === "remote")) &&
+      info.kind === kind &&
+      info.id === id &&
+      info.machineId === machineId
+    if (!validId(id) || !sameServer) throw new Error("This server changed. Reopen Settings.")
   }
 
   async function load() {
@@ -99,7 +106,8 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
       id: active.id,
       title: active.name,
       back,
-      authAvailable
+      authAvailable,
+      connectedComputer
     }
     if (h.id === "pi") return harnessProviders(context)
     if (!active.accounts) throw new Error("Accounts are unavailable on this machine.")
@@ -117,7 +125,7 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
       return await harnessAccounts({
         ...context,
         get: read,
-        providers: (input) => harnessProviders({ ...input, authAvailable })
+        providers: (input) => harnessProviders({ ...input, authAvailable, connectedComputer })
       })
     } finally {
       opening = false
@@ -125,6 +133,13 @@ export async function harnessesPanel({ get, write, info, refresh, authAvailable 
   }
 
   const client = { interactive, load, change, send, bundle, refresh, access }
+  if (selected && interactive) {
+    const entries = await load()
+    const match = find(entries, selected)
+    if (!isDeepStrictEqual(match, selected))
+      throw new Error("The harness changed. Refresh Harnesses.")
+    return details({ ...client, direct: true }, match, 0)
+  }
   if (!interactive || target === undefined) return list(client, await load())
   try {
     return await openTarget(client, await load(), target)
@@ -197,11 +212,14 @@ function statusLabel(h) {
   return h.enabled ? "Ready" : "Needs attention"
 }
 
-function summary(h) {
+export function summary(h) {
   const parts = [statusLabel(h)]
   if (h.version) parts.push(h.version)
   if (checkable(h) && h.update?.available) parts.push("Update available")
-  if (h.methods?.length) parts.push("Install available")
+  if (h.methods?.length) {
+    if (parts[0] === "Unavailable") parts[0] = "Available to install"
+    else parts.push("Install available")
+  }
   return parts.join(" · ")
 }
 
@@ -286,7 +304,7 @@ async function details(client, h, offset, note) {
     { title: "Version", value: currentVersion }
   ]
   const groups = [{ title: "This machine", rows }]
-  const page = { title: h.name, back, groups, actions }
+  const page = { title: h.name, back: client.direct ? undefined : back, groups, actions }
   if (note) page.note = note
   if (!client.interactive) {
     rows.push({ title: "Enabled", value: h.wanted ? "Yes" : "No" })

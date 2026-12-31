@@ -81,7 +81,7 @@ namespace codevisor
 }
 @derive(std.Json) struct PagePoll { task: str }
 
-@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Storage, Branches, DeleteProject }
+@derive(Copy, Eq) enum SettingsSubpage { Root, Clone, Storage, Branches, Locations, DeleteProject }
 
 struct PanelFlow {
     sign_in_host: str = ""
@@ -125,6 +125,7 @@ fn panel_route(settings: SettingsState) -> str {
     if tab == .General && settings.server.inline_privacy { return "privacy" }
     if tab == .Projects && page == .Clone { return "clone" }
     if tab == .Projects && page == .Storage { return "storage" }
+    if tab == .Projects && page == .Locations { return "projectLocations" }
     if tab == .Projects && page == .Branches { return "branches" }
     if tab == .Projects && page == .DeleteProject { return "deleteProject" }
     settings_panel_name(tab)

@@ -51,8 +51,8 @@ namespace codevisor
     RefreshServer
     PanelAction { generation: u64, id: u64, confirmed: bool = false }
     CancelPanel
-    ToggleSubpage { tab: SettingsTab, branches: bool = false }
-    ProjectDetails { owner: ui.Id, remove: bool }
+    ToggleSubpage { tab: SettingsTab, page: SettingsSubpage = .Root }
+    ProjectDetails { owner: ui.Id, page: SettingsSubpage }
     ChooseCloneFolder { generation: u64 }
     AddProject
     SearchProjects
@@ -299,13 +299,14 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
             run_panel_button(mut s, generation, id, confirmed)
             if s.settings.server.flow.ask is .Some { cmds.focus(panel_confirm_target("cancel")) }
         }
-        .ProjectDetails { owner, remove } => project_detail_action(mut s, owner, remove)
-        .ToggleSubpage { tab, branches } => if tab == previous && tab == .Projects &&
+        .ProjectDetails { owner, page } => project_detail_action(mut s, owner, page)
+        .ToggleSubpage { tab, page } => if tab == previous && tab == .Projects &&
+            (page == .Root || page == .Branches || (page == .Locations && project_computers(s))) &&
             s.settings.server.connected && !s.settings.server.pending &&
             (s.settings.server.flow.subpage != .Root ||
-                ((branches || s.settings.server.storage is .Some || (s.navigation.settings_write && !browsing(s))) && listing_projects(s))) {
+                ((page == .Branches || s.settings.server.storage is .Some || (s.navigation.settings_write && !browsing(s))) && listing_projects(s))) {
             let target = if s.settings.server.flow.subpage != .Root { SettingsSubpage.Root }
-                else if branches { SettingsSubpage.Branches }
+                else if page != .Root { page }
                 else if s.settings.server.storage is .Some { SettingsSubpage.Storage }
                 else { SettingsSubpage.Clone }
             retire_server_read(mut s.settings.server)

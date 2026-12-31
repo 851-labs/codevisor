@@ -219,7 +219,12 @@ export function machineReader(
         signal,
         verifyLocal: verify,
         keys: authority,
-        assets: { ...assets, feedLocal: checkedRead, feedRelay: key, feedName: () => room?.name },
+        assets: {
+          ...assets,
+          feedLocal: checkedRead,
+          feedRelay: key,
+          machineName: () => room?.name
+        },
         sandbox
       }
       const client = await remoteChats(context, trusted)
@@ -330,5 +335,7 @@ export function machineReader(
     signal
   )
   const feeds = () => Array.from(rooms.values(), (room) => room.client.feed).filter(Boolean)
-  return { open, sidebar, feeds, resolve: (key) => rooms.get(key)?.client }
+  const updates = () => Array.from(rooms.values(), (room) => room.client.updates).filter(Boolean)
+  const settings = () => Array.from(rooms.values(), (room) => room.client.settings).filter(Boolean)
+  return { open, sidebar, feeds, updates, settings, resolve: (key) => rooms.get(key)?.client }
 }

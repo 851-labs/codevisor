@@ -7,6 +7,7 @@ import { directoryWrite } from "./remote-directories.mjs"
 import { remoteFeedRoute } from "./remote-feed-route.mjs"
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
+import { remoteSettingsStatus, settingsRequests } from "./remote-settings.mjs"
 import { remoteSession } from "./remote-side.mjs"
 import { terminalMutation, terminalPaneRoute } from "./remote-terminal.mjs"
 import { workspaceNameChange } from "./rename-workspace.mjs"
@@ -93,7 +94,12 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    if (options.remoteFeed) {
+    if (options.settingsControl !== undefined) {
+      requireCurrent(
+        !sandbox &&
+          remoteSettingsStatus(options.settingsControl, options.method, path, options.body)
+      )
+    } else if (options.remoteFeed) {
       requireCurrent(!sandbox && remoteFeedRoute(path, options.method))
     } else
       requireCurrent(
@@ -234,6 +240,16 @@ export async function remoteTransport(
           signal,
           checkMachine
         ),
+    updates: sandbox
+      ? undefined
+      : settingsRequests("updates", { ready, checkMachine, send, signal }),
+    settings: sandbox
+      ? undefined
+      : {
+          harnesses: settingsRequests("harnesses", { ready, checkMachine, send, signal }),
+          projects: settingsRequests("projects", { ready, checkMachine, send, signal }),
+          plugins: settingsRequests("plugins", { ready, checkMachine, send, signal })
+        },
     feedGet: (path) => read(path, undefined, AbortSignal.timeout(12000), false, true),
     async restoreStream(from) {
       requireCurrent(!sandbox && Number.isSafeInteger(from) && from >= 0)

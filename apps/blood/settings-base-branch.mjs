@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { localProjectGroups } from "./project-choices.mjs"
+import { machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
 import { refPart, safeProjectPath, settingsProjects } from "./settings-projects.mjs"
 
@@ -10,43 +10,50 @@ const labelLimit = 512
 const fetchNote = "Git may contact remotes and prune stale remote-tracking branches."
 const changed = "The project changed. Refresh Projects and try again."
 
-export async function branchPanel({ get, info, write, project, updateBase }) {
+export async function branchPanel(api) {
+  const { get, info, write, project } = api
   if (project !== undefined && !validId(project)) throw new Error(changed)
   const read = navigationReader(get, info)
-
   async function projects() {
-    const listing = await read()
-    const groups = localProjectGroups(info, listing)
-    const choices = groups.map(({ choice }) => choice)
-    const verify = settingsProjects(info, listing, choices)
-    const context = { read, verify, info, get, write, updateBase }
-    const byId = new Map(groups.map((group) => [group.choice.id, group]))
-    const verified = verify(listing)
-
+    const entries = await branchSources(api, read)
     if (project !== undefined) {
-      const group = byId.get(project)
-      const row = verified.find(({ id }) => id === project)
-      if (!row || !group?.choice.git) throw new Error(changed)
-      return projectRoot(projectScope(context, group, row))
+      const selected = entries.find((e) => e.row.id === project)
+      if (!selected?.scope) throw new Error(changed)
+      return projectRoot(selected.scope)
     }
-
-    const root = { ...context, back: projects }
-    const rows = verified
-      .filter((row) => byId.get(row.id).choice.git)
-      .map((row) => projectRow(projectScope(root, byId.get(row.id), row)))
+    const rows = entries
+      .filter((e) => e.scope)
+      .map((e) => projectRow({ ...e.scope, back: projects }))
     return projectPage(rows, typeof write === "function")
   }
-
   return projects()
 }
 
-function navigationReader(get, info) {
-  const { id, machineId } = info ?? {}
+export async function branchSources(
+  { get, info, write, connectedComputer, updateBase },
+  read = navigationReader(get, info, connectedComputer)
+) {
+  const listing = await read()
+  const groups = machineProjectGroups(info.id, listing)
+  const choices = groups.map(({ choice }) => choice)
+  const verify = settingsProjects(info, listing, choices, connectedComputer)
+  const context = { read, verify, info, get, write, updateBase }
+  const byId = new Map(groups.map((group) => [group.choice.id, group]))
+  return verify(listing).map((row) => {
+    const group = byId.get(row.id)
+    const scope = group.choice.git ? projectScope(context, group, row) : undefined
+    return { row, group, scope }
+  })
+}
+
+function navigationReader(get, info, connected) {
+  const { id, machineId, kind } = info ?? {}
   let cursor = 0
 
   function local() {
     return (
-      info?.kind === "local" &&
+      (kind === "local" || (kind === "remote" && connected)) &&
+      info.kind === kind &&
       validId(id) &&
       validId(machineId) &&
       info.id === id &&
@@ -98,7 +105,7 @@ function projectScope({ read, verify, info, get, write, back, updateBase }, grou
   async function check() {
     const listing = await read()
     if (!verify(listing).some((item) => item.id === id)) throw new Error(changed)
-    const fresh = localProjectGroups(info, listing).find(({ choice }) => choice.id === id)
+    const fresh = machineProjectGroups(info.id, listing).find(({ choice }) => choice.id === id)
     if (!fresh || !isDeepStrictEqual(gitTargets(fresh), targets)) throw new Error(changed)
     return listing
   }
@@ -162,7 +169,54 @@ function loadAction(scope, title, query = "") {
   }
 }
 
-async function fetchBranches({ get, check, targets }) {
+export function locationBranches(entries, back) {
+  const sources = entries.map((item) => item.scope)
+  if (!sources.length || sources.some((source) => !source?.write)) return undefined
+  const targets = sources.flatMap((scope) => scope.targets)
+  const names = entries.map((item) => item.computer.label).join(", ")
+  const where = "on " + names
+  const label = sources[0].label + " " + where
+  if (label.length > 1440) return undefined
+  const scope = {
+    sources,
+    targets,
+    where,
+    label,
+    name: sources[0].name,
+    write: sources[0].write,
+    back,
+    async check() {
+      for (const source of sources) await source.check()
+    }
+  }
+  return loadAction(scope, sources.length === 1 ? "Branches…" : "All Computers…")
+}
+
+async function sharedBranches(scope) {
+  let branches
+  let incomplete = false
+  await scope.check()
+  for (const source of scope.sources) {
+    for (const target of source.targets) {
+      const items = await remoteBranches(source.get, target.project.id)
+      await source.check()
+      const valid = new Map()
+      if (!mergeBranches(valid, items)) incomplete = true
+      if (!branches) branches = valid
+      else
+        for (const [name, item] of branches) {
+          if (!valid.has(name)) branches.delete(name)
+          else if (!valid.get(name).isDefault) item.isDefault = false
+        }
+    }
+  }
+  await scope.check()
+  return { branches: branches ?? new Map(), incomplete }
+}
+
+async function fetchBranches(scope) {
+  if (scope.sources) return sharedBranches(scope)
+  const { get, check, targets } = scope
   const branches = new Map()
   let incomplete = false
   await check()
@@ -230,8 +284,9 @@ function branchPage(scope, listing, query = "", offset = 0, message) {
   }
 }
 
-function currentGroup({ name, targets, write }, current, listing) {
+function currentGroup({ name, targets, write, where }, current, listing) {
   const details = []
+  if (where) details.push("Selected checkouts " + where + ".")
   const missing = listing && current && !listing.branches.has(current)
   if (missing) details.push("Unavailable.")
   if (targets.every(({ project }) => project.worktreeBase == null))
@@ -242,6 +297,10 @@ function currentGroup({ name, targets, write }, current, listing) {
   const group = { title: name, rows: [row] }
   if (!mixedBases(targets)) return group
 
+  if (where) {
+    group.note = "Choose a shared branch to align the listed Git checkouts."
+    return group
+  }
   group.note = "Saved base branches differ across local Git checkouts."
   if (typeof write === "function")
     group.note += " Choose a remote branch to align all local Git checkouts."
@@ -265,11 +324,16 @@ function branchRow(scope, item, current, query) {
   const row = { title: name, value: isDefault ? "Default" : "" }
   if (name === current && !mixedBases(scope.targets)) return row
   const count = scope.targets.length
-  const where = count === 1 ? "on this machine" : `in all ${count} local Git checkouts`
+  const where =
+    scope.where ?? (count === 1 ? "on this machine" : `in all ${count} local Git checkouts`)
   row.actions = [
     {
       title: "Set Base",
-      confirm: `Use ${name} for new worktrees in ${scope.label} ${where}? Codevisor will recheck the branch. ${fetchNote}`,
+      confirm:
+        `Use ${name} for new worktrees in ${scope.label}${scope.where ? "" : " " + where}? Codevisor will recheck the branch. ${fetchNote}` +
+        (scope.sources?.length > 1
+          ? " Computers update separately. If one fails, earlier changes may remain."
+          : ""),
       change: () => save(scope, name, query)
     }
   ]
@@ -282,11 +346,20 @@ async function save(scope, name, query) {
   if (!selected)
     return branchPage(scope, listing, query, 0, "Branch unavailable. No changes were made.")
 
-  const worktreeBase = selected.base
+  if (scope.sources) {
+    for (const source of scope.sources) {
+      await scope.check()
+      await applyBase(source, selected.base)
+    }
+    await scope.check()
+  } else await applyBase(scope, selected.base)
+  return branchPage(scope, listing, query, 0, "Saved. New worktrees will use " + name + ".")
+}
+
+async function applyBase(scope, worktreeBase) {
   const apply = () => patchTargets(scope, worktreeBase)
   if (scope.updateBase) await scope.updateBase(scope.id, worktreeBase, apply)
   else await apply()
-  return branchPage(scope, listing, query, 0, "Saved. New worktrees will use " + name + ".")
 }
 
 async function patchTargets(scope, worktreeBase) {

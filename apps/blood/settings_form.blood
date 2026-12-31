@@ -24,13 +24,19 @@ fn form_title(colors: Palette, title: str, mut v: ui.View<Msg>) {
 
 fn form_note(colors: Palette, text: str, width: f32, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-    let lines = prompt_rows(mut v, text, font, width - 20.0)
+    let paragraphs = text.split("\n")
     let secondary = if colors.dark { 0xacacb0u32 } else { 0x65656au32 }
     let style = v.style(ui.Style { font, color: .Some(ink(secondary)) })
     v.col("note", ui.Box { pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-        for i in 0..lines.len() {
-            let part = text[lines[i].start..lines[i].end]
-            v.text_box("line-${i}", part, .Fill, .Fixed(14.0), style)
+        let row = 0u64
+        for i in 0..paragraphs.len() {
+            let paragraph = paragraphs[i]
+            let lines = prompt_rows(mut v, paragraph, font, width - 20.0)
+            for j in 0..lines.len() {
+                let part = paragraph[lines[j].start..lines[j].end]
+                v.text_box("line-${row}", part, .Fill, .Fixed(14.0), style)
+                row += 1
+            }
         }
     }
 }
