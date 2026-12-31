@@ -232,7 +232,7 @@ function startOf(pid: number): string | undefined {
   try {
     return execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
-      env: { LC_ALL: "C" }
+      env: { ...process.env, LC_ALL: "C", TZ: undefined }
     }).trim()
   } catch {
     return undefined
