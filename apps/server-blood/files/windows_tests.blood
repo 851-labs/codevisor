@@ -28,3 +28,22 @@ test "Windows attachment paths preserve the drive or network host in file URLs" 
     assert windows_url_path(base, "C:\\tmp\\note") == "/C:/tmp/note"
     assert windows_url_path(base, "\\\\host\\share\\note") == "host/share/note"
 }
+
+@tag("live")
+test "Windows durable replacements leave the last copy intact on failure" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Access } {
+        let folder = make_temporary_folder("replace-")?
+        defer remove_tree_quietly(folder)
+        let path = join(folder, "state")
+        let incoming = join(folder, "incoming")
+        write_privately(path, "before")?
+        write_privately(incoming, "after")?
+        sync(incoming)?
+        durable_replace(incoming, path)?
+        assert !exists_itself(incoming)
+        let failed = try durable_replace(incoming, path)
+        assert failed is .Err(_)
+        assert text_of(path)? == "after"
+    }
+}
