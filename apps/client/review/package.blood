@@ -1,0 +1,9 @@
+/// Part: a comparison of the files in a checkout.
+Package {
+    name: "client.review"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "text" }, Dep { name: "client.workspaces" }
+    ]
+}

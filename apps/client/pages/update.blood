@@ -15,7 +15,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Drag(m) => s.drag.on(move m, mut cmds)
         .Panes(m) => out = s.on_panes(m, mut cmds)
-        .Content { pane, msg } => s.on_content(pane, move msg)
+        .Content { pane, msg } => s.on_content(pane, move msg, mut cmds)
     }
     s.refresh_strip()
     out
@@ -36,10 +36,13 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     .None
 }
 /// Every tab numbers its panes by itself, and only the one that shows sends messages.
-priv fn State.on_content(mut s: State, pane: kit.dock.PaneId, move m: client.contents.Msg) {
+priv fn State.on_content(mut s: State, pane: kit.dock.PaneId, move m: client.contents.Msg, mut cmds: ui.Cmds<Msg>) {
     let i = s.selected
     let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return
-    if s.tabs[i].leaves[j].content.on(move m) is .Some(.Becomes { title, .. }) { s.tabs[i].leaves[j].title = title }
+    let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content { pane, msg } }) { mut c =>
+        s.tabs[i].leaves[j].content.on(move m, mut c)
+    }
+    if out is .Some(.Becomes { title, .. }) { s.tabs[i].leaves[j].title = title }
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
 priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
@@ -75,5 +78,15 @@ priv fn State.command(mut s: State, c: kit.dock.PaneCommand, mut cmds: ui.Cmds<M
 priv fn State.select(mut s: State, i: u64) -> Option<Out> {
     s.selected = i
     s.refresh_strip()
+    .None
+}
+
+pub fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
+    for l in s.tabs[s.selected].leaves {
+        if l.content.review() is .Some(mode) {
+            let diff = client.workspaces.Review.diff(s.id, mode)
+            return .Some(.Content { pane: l.pane, msg: client.contents.Msg.loaded(mode, move diff) })
+        }
+    }
     .None
 }

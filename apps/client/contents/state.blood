@@ -4,11 +4,11 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
-    NewTab(client.new_tab.State)
+    Review(client.review.State), NewTab(client.new_tab.State)
     /// A kind that has no part of its own yet.
     Placeholder(client.workspaces.TabContent)
 }
-pub enum Msg { NewTab(client.new_tab.Msg) }
+pub enum Msg { Review(client.review.Msg), NewTab(client.new_tab.Msg) }
 pub enum Out {
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
@@ -16,24 +16,39 @@ pub enum Out {
 
 pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
+        .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State {})
-        .Chat { .. } | .Terminal | .Browser { .. } | .File { .. } | .Changes => .Placeholder(content.clone())
+        .Chat { .. } | .Terminal | .Browser { .. } | .File { .. } => .Placeholder(content.clone())
     }
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
-        .NewTab(_) => client.icons.Icon.EmptyTab, .Placeholder(content) => client.icons.for_tab(content)
+        .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
+        .Placeholder(content) => client.icons.for_tab(content)
     }
     icon.symbol()
 }
 /// A message for a part that the pane doesn't show any more is late, and nothing happens.
-pub fn State.on(mut s: State, move m: Msg) -> Option<Out> {
-    match (s, move m) {
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let old = std.mem.replace(mut s, .NewTab(client.new_tab.State {}))
+    match (move old, move m) {
         (.NewTab(part), .NewTab(m)) => {
             let .Chosen { title, content } = part.on(m)
             s = State.new(content)
             .Some(.Becomes { title, content })
         }
-        (.Placeholder(_), .NewTab(_)) => .None
+        (.Review(part), .Review(m)) => {
+            cmds.scope({ (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut c => part.on(move m, mut c) }
+            s = .Review(move part)
+            .None
+        }
+        (previous, _) => { s = move previous; .None }
     }
+}
+
+pub fn State.review(s: State) -> Option<client.workspaces.Compare> {
+    if s is .Review(part) { part.request() } else { .None }
+}
+pub fn Msg.loaded(mode: client.workspaces.Compare, move diff: client.workspaces.Diff) -> Msg {
+    .Review(.Loaded(mode, move diff))
 }

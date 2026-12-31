@@ -55,6 +55,9 @@ priv fn App.run_turn(
     } {
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
+    provide { samples.Review } {
+        if a.window.review() is .Some(m) { a.send(mut w, move m) }
+    }
     if a.window.tools.pictures.is_on && !a.next_picture(sh) {
         let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
     }

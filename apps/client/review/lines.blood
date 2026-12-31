@@ -1,0 +1,17 @@
+namespace client.review
+
+@derive(Copy) struct Pair { before: Option<u64>, after: Option<u64> }
+
+fn lines_at(h: client.workspaces.Hunk, i: u64, layout: Layout) -> Pair {
+    match h.body {
+        .Context(_) => Pair { before: .Some(h.old + i), after: .Some(h.new + i) }
+        .Replace { removed, added } => {
+            let before: Option<u64> = if i < removed.len() { .Some(h.old + i) } else { .None }
+            let start = if layout is .Split { 0 } else { removed.len() }
+            let after: Option<u64> = if i >= start && i - start < added.len() {
+                .Some(h.new + (i - start))
+            } else { .None }
+            Pair { before, after }
+        }
+    }
+}

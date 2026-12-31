@@ -1,0 +1,145 @@
+namespace client.review
+
+priv const BAR_HEIGHT: f32 = 40.0
+priv const GUTTER_WIDTH: f32 = 60.0
+priv fn title(mode: client.workspaces.Compare) -> str {
+    match mode {
+        .Branch => "Branch", .Uncommitted => "Uncommitted", .Staged => "Staged"
+        .Unstaged => "Unstaged", .LastTurn => "Last turn"
+    }
+}
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let modes = client.workspaces.Compare.values()
+    let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_S, align: .Center, justify: .Center }
+    v.col("comparison", ui.Box { h: .Fill }) { mut v =>
+        v.row("options", bar) { mut v =>
+            let labels = kit.title_segments([title(m) for m in modes])
+            let active = modes.find_index({ m => m == s.mode }) ?? 0
+            let look = kit.Segmented { w: std.num.min(size.w - kit.SPACE_L, 480.0) }
+            kit.segmented_control(mut v, "mode", "Comparison", labels, [active], look, p) { i => .Compare(modes[i]) }
+        }
+        match s.load {
+            .Waiting => empty("Loading changes…", p, mut v)
+            .Unavailable(reason) => {
+                kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Compare(s.mode))
+                empty(reason, p, mut v)
+            }
+            .Ready(files) => if files.is_empty() { empty("No changes · ${title(s.mode)}", p, mut v) } else {
+                v.row("actions", bar) { mut v =>
+                    let button = kit.Button { size: .Small }
+                    if s.draft is .Some(c) {
+                        let field = kit.TextField { w: std.num.max(size.w - 180.0, 80.0), prompt: "Line comment" }
+                        kit.text_field(mut v, "note", "Comment", c.body, field, p, { move t => .Type(move t) })
+                        kit.button(mut v, "save", "Save", button, p, .Save)
+                        kit.button(mut v, "cancel", "Cancel", button, p, .Cancel)
+                    } else {
+                        let layout = if s.layout is .Split { "Unified" } else { "Side by side" }
+                        kit.button(mut v, "layout", layout, button, p, .Switch)
+                        kit.button(mut v, "prev", "Previous", button, p, .Previous)
+                        kit.button(mut v, "next", "Next", button, p, .Next)
+                        let row = s.rows.selection.focused_row() ?? 0
+                        let b = s.block(row)
+                        let viewed = s.viewed.contains(revision(files[b.file]))
+                        let label = if viewed { "Mark unviewed" } else { "Mark viewed" }
+                        kit.button(mut v, "viewed", label, button, p, .Viewed)
+                        if b.kind is .Code(_) { kit.button(mut v, "add", "Comment", button, p, .Comment) }
+                    }
+                }
+                let look = kit.list.RowsView {
+                    w: size.w, h: std.num.max(1.0, size.h - BAR_HEIGHT * 2.0)
+                    name: "Changed files", has_hover: true, scrolls_sideways: true, keys: .Horizontal
+                }
+                s.rows.draw(mut v, p, look, { (move m: kit.list.RowsMsg) -> Msg => .Rows(move m) }, row_info) {
+                    mut v, move r =>
+                    let b = s.block(r.row)
+                    r.draw_background(mut v, p, 0.0)
+                    s.draw_row(files[b.file], b, r, p, mut v)
+                }
+            }
+        }
+    }
+}
+priv fn empty(label: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.empty_state(mut v, "status", kit.EmptyState { title: label.clone() }, p, .None, .None)
+}
+priv fn State.draw_row(
+    s: State, f: client.workspaces.Change, b: Block, r: kit.list.RowView, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let rect = ui.Rect.new(kit.SPACE_L, 0.0, r.w - kit.SPACE_L, r.h)
+    match b.kind {
+        .Header => {
+            let state = if s.folded.contains(f.path) { "Show" } else { "Hide" }
+            let suffix = if s.viewed.contains(revision(f)) { "   ·   Viewed" } else { "" }
+            r.describe(mut v, f.path, state)
+            kit.place_text(mut v, "file", "${f.path}$suffix", rect, p.font(.Headline), r.color(p, p.label))
+        }
+        .Notice => {
+            let label = match f.patch {
+                .Binary => "Binary file", .TooLarge => "Too large to display", .Renamed(from) => "Renamed from $from"
+                .CreatedEmpty => "Empty file added", .DeletedEmpty => "Empty file deleted", .Text(_) => "No text changes"
+            }
+            r.describe(mut v, label, "")
+            kit.place_text(mut v, "notice", label, rect, p.font(.Body), r.color(p, p.secondary))
+        }
+        .Code(j) => {
+            let .Text(hunks) = f.patch else { return }
+            let h = hunks[j]
+            let pair = lines_at(h, r.row - b.start, s.layout)
+            let w = if s.layout is .Split { r.w / 2.0 } else { r.w }
+            let old = ui.Rect.new(0.0, 0.0, w, r.h)
+            let new = ui.Rect.new(r.w - w, 0.0, w, r.h)
+            match h.body {
+                .Context(words) => {
+                    let line = words[r.row - b.start]
+                    r.describe(mut v, line, "")
+                    if s.layout is .Split { s.cell(old, f, line, pair.before, .None, p, mut v) }
+                    s.cell(new, f, line, pair.after, .None, p, mut v)
+                }
+                .Replace { removed, added } => {
+                    if pair.before is .Some(n) {
+                        r.describe(mut v, removed[n - h.old], "Removed")
+                        s.cell(old, f, removed[n - h.old], .Some(n), .Removed, p, mut v)
+                    }
+                    if pair.after is .Some(n) {
+                        r.describe(mut v, added[n - h.new], "Added")
+                        s.cell(new, f, added[n - h.new], .Some(n), .Added, p, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn State.cell(
+    s: State, rect: ui.Rect, f: client.workspaces.Change, line: str, number: Option<u64>
+    mark: kit.GutterMark, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let tint = if mark is .Added { p.green } else if mark is .Removed { p.red } else { ui.Color.clear() }
+    let look = ui.Style { bg: .Some(tint.scale_alpha(0.12)), clip_children: true }
+    let key = if rect.x > 0.0 { "right" } else { "left" }
+    kit.place_styled(mut v, key, rect, look) { mut v =>
+        let gutter = kit.GutterRow {
+            y: 0.0, w: GUTTER_WIDTH, h: rect.h, pad: kit.SPACE_M, number, mark
+            font: kit.cells.font(), color: p.secondary
+        }
+        kit.gutter_row(mut v, gutter, p)
+        let area = ui.Rect.new(GUTTER_WIDTH, 0.0, std.num.max(rect.w - GUTTER_WIDTH, 1.0), rect.h)
+        kit.place_styled(mut v, "code", area, ui.Style { clip_children: true }) { mut v =>
+            let spans: Vec<text.LineSpan> = []
+            let lexer = text.LineLexer.start(f.language)
+            lexer.line(line, mut spans)
+            let seen = kit.cells.Viewport {
+                scroll_x: s.left, w: area.w, tab_width: 4, char_width: kit.cells.CodeFont {}.char_width(mut v)
+            }
+            let part = kit.cells.LineLayout.of(line, .None, 4).visible_part(0, seen)
+            let run = kit.cells.TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
+            run.paint(mut v, p, -s.left, (rect.h - kit.cells.CODE_LINE_HEIGHT) / 2.0)
+        }
+        let side: Side = if mark is .Removed { .Before(number ?? 0) } else { .After(number ?? 0) }
+        for c in s.comments {
+            if c.at.line == side && c.at.file == revision(f) {
+                let note = ui.Rect.new(rect.w * 0.55, 0.0, rect.w * 0.45, rect.h)
+                kit.place_text(mut v, "comment", c.body, note, p.font(.Body), p.blue)
+            }
+        }
+    }
+}

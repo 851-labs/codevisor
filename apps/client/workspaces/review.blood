@@ -1,0 +1,18 @@
+/// The two sides of a patch share context. A replacement can have different lengths on each side.
+namespace client.workspaces
+
+@derive(Copy, Eq, std.Variants) pub enum Compare { Branch, Uncommitted, Staged, Unstaged, LastTurn }
+pub struct Hunk {
+    pub old: u64
+    pub new: u64
+    pub body: Lines
+}
+pub enum Lines { Context(Vec<str>), Replace { removed: Vec<str>, added: Vec<str> } }
+pub enum Patch { Text(Vec<Hunk>), Binary, TooLarge, Renamed(str), CreatedEmpty, DeletedEmpty }
+pub struct Change { pub path: str, pub fingerprint: str, pub language: str, pub patch: Patch }
+pub enum Diff { Files(Vec<Change>), Offline, Failed(str), NoRepository, MissingBranch, NoTurn }
+
+/// A prepared answer, taken once the host has one for this checkout.
+pub service Review {
+    fn diff(id: WorkspaceId, mode: Compare) -> Diff
+}
