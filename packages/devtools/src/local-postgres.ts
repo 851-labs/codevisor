@@ -8,6 +8,7 @@ import { delay, describeExit, waitForExit } from "./child-processes.ts"
 import { captureCommand } from "./commands.ts"
 import { pathExists } from "./files.ts"
 import type { PostgresBinaries } from "./postgres-artifact.ts"
+import { freeKilledPostgresMemory, rememberPostgresMemory } from "./postgres-memory.ts"
 
 export type PostgresDurability = "durable" | "disposable"
 
@@ -35,6 +36,7 @@ const leftoverPolls = 50
 const disposableSettings = ["fsync=off", "synchronous_commit=off", "full_page_writes=off"]
 
 export async function startLocalPostgres(options: LocalPostgresOptions): Promise<LocalPostgres> {
+  await freeKilledPostgresMemory()
   await initializeCluster(options.binaries, options.dataDirectory)
   await stopLeftoverServer(options.dataDirectory)
   const log = await openLog(options.logFile)
@@ -42,6 +44,7 @@ export async function startLocalPostgres(options: LocalPostgresOptions): Promise
     stdio: ["ignore", "ignore", "pipe"]
   })
   await serverReady(server, log)
+  await rememberPostgresMemory(options.dataDirectory)
   return {
     port: options.port,
     process: server,

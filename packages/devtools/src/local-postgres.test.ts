@@ -5,10 +5,13 @@ import { join, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { waitForExit } from "./child-processes.ts"
+import { captureCommand } from "./commands.ts"
 import { ephemeralPort, startLocalPostgres, type LocalPostgres } from "./local-postgres.ts"
 import { ensurePostgresBinaries } from "./postgres-artifact.ts"
+import { parseSharedMemory } from "./postgres-memory.ts"
 
 const repoRoot = resolve(import.meta.dirname, "../../..")
+const twoStartsMs = 30_000
 const started: Array<LocalPostgres> = []
 const scratch: Array<string> = []
 
@@ -28,7 +31,7 @@ const startIn = async (dataDirectory: string): Promise<LocalPostgres> => {
   return server
 }
 
-describe("local postgres", () => {
+describe("local postgres", { timeout: twoStartsMs }, () => {
   it("stops a leftover server on the same data directory before starting again", async () => {
     const root = await mkdtemp(join(tmpdir(), "codevisor-postgres-"))
     scratch.push(root)
@@ -40,4 +43,24 @@ describe("local postgres", () => {
     expect(await waitForExit(leftover.process)).toEqual({ code: 0, signal: null })
     expect(restarted.process.exitCode).toBeNull()
   })
+
+  it.runIf(process.platform === "darwin")(
+    "frees the shared memory of a killed server before the next one starts",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "codevisor-postgres-"))
+      scratch.push(root)
+      const killed = await startIn(join(root, "killed"))
+      killed.process.kill("SIGKILL")
+      await waitForExit(killed.process)
+      const leftBy = async () => {
+        const memory = parseSharedMemory(await captureCommand("/usr/bin/ipcs", ["-a", "-m"]))
+        return memory.filter(({ creator }) => creator === killed.process.pid)
+      }
+      await expect.poll(async () => (await leftBy()).map(({ attached }) => attached)).toEqual([0])
+
+      await startIn(join(root, "next"))
+
+      expect(await leftBy()).toEqual([])
+    }
+  )
 })
