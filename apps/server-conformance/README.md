@@ -105,3 +105,9 @@ Tests must never touch the accounts, keychain or browser of the person who runs 
 | `BLOOD_WORKERS`            | Test files at the same time, 6 unless set                    |
 | `BLOOD_SERVER_MOUNT_TABLE` | A file that stands in for the machine's list of disks        |
 | `BLOOD_SERVER_…`           | Switched on by tests that need a part that is off by default |
+
+### Windows agent tests
+
+Build the TypeScript process helper with `node scripts/build-windows-helpers.mjs` before running the runner kit. The TypeScript runner needs an overlapped pipe on descriptor 3, as in its normal launcher. The Blood runner uses standard input and output.
+
+Each scenario gets a private bin directory and profile. For Codex, a copy of Node runs the fixture directly as `codex app-server`. An extra launcher process would change which process stops first when a chat closes or pauses for an update. Other harnesses use a small executable that passes the arguments and standard streams to Node.
