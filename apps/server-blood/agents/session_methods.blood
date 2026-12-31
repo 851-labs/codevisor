@@ -16,7 +16,7 @@ pub fn Agents.answer_for_session(agents: Agents, call: Call, gate: server.harnes
 
 priv fn Call.text(call: Call, name: str) -> str { (call.params.text_of(name) ?? "").to_owned() }
 
-priv fn Call.prompt(call: Call, name: str) -> server.harness.Prompt {
+priv fn Call.prompt(call: Call, name: str) -> server.harness.Prompt needs { std.sys.Fs } {
     server.harness.prompt_from(server.harness.field_of(call.params, name) ?? server.values.object())
 }
 

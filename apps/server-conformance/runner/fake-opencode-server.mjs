@@ -41,6 +41,8 @@ const usualAgents = [
   { id: "general", mode: "subagent" }
 ]
 
+const project = process.env.FAKE_AGENT_FOLDER ?? process.cwd()
+
 const usual = {
   "GET /api/info": () => ({ version: "2.99.0" }),
   "GET /api/plugin": () => ({ data: [{ id: "builtin" }] }),
@@ -51,7 +53,7 @@ const usual = {
   "GET /api/skill": () => ({ data: script.skills ?? [] }),
   "POST /api/session": () => ({ data: { id: root, ...script.session } }),
   [`GET /api/session/${root}`]: () => ({
-    data: { id: root, cost: 0.25, location: { directory: process.cwd() }, ...script.session }
+    data: { id: root, cost: 0.25, location: { directory: project }, ...script.session }
   })
 }
 
@@ -62,7 +64,7 @@ const steers = []
 const placed = (value) =>
   JSON.parse(
     JSON.stringify(value)
-      .replaceAll("$here", JSON.stringify(process.cwd()).slice(1, -1))
+      .replaceAll("$here", JSON.stringify(project).slice(1, -1))
       .replaceAll("$input", inputs.at(-1) ?? "none")
   )
 
@@ -98,7 +100,6 @@ const accept = (path, body) => {
   if (!/\/(prompt|command|compact)$/.test(path)) return []
   if (body.resume === false) {
     steers.push(body.id)
-    noteHeard("steer")
     return script.steers?.[body.text] ?? []
   }
   if (steers.includes(body.id)) {
@@ -130,6 +131,7 @@ const answer = async (request, body, response) => {
   const moves = request.method === "POST" && scripted?.status === undefined
   const turn = moves ? accept(address.pathname, body ?? {}) : []
   await play(scripted?.before)
+  if (moves && body?.resume === false) response.once("finish", () => noteHeard("steer"))
   answerWith(response, scripted, key)
   noteHeard(address.pathname.split("/").at(-1))
   await play(turn)

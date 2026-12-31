@@ -39,6 +39,7 @@ export function windowsAgents(bin, names, fake, home, folder) {
     TEMP: home,
     TMP: home,
     SystemRoot: process.env.SystemRoot,
+    FAKE_AGENT_FOLDER: folder,
     FAKE_AGENT_PROGRAM: fake,
     FAKE_AGENT_NODE: process.execPath
   }
