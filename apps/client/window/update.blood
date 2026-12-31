@@ -48,8 +48,12 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Native(m) => s.natives.on(move m, mut cmds) { move m => .Native(move m) }
         .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Resized(w) => s.panes.resize(w)
-        .SetAppearance(look) => s.appearance = look
+        .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()
+        .Settings(m) => s.on_settings(move m, mut cmds)
+        .OpenSettings(link) => s.open_settings(.Some(link), mut cmds)
+        .Learned(what) => s.learn(move what, now)
+        .QuitNow => cmds.quit()
     }
 }
 fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds: ui.Cmds<Msg>) {
@@ -60,5 +64,5 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     s.on_page_out(out, mut cmds)
 }
 priv fn State.on_page_out(s: State, out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
-    match out { .Some(.ClosedLast) => cmds.quit(), .None => {} }
+    match out { .Some(.ClosedLast) => s.quit(mut cmds), .None => {} }
 }

@@ -1,0 +1,107 @@
+/// The settings as somebody uses them, by keyboard and by the names that a screen reader says.
+namespace client.window
+
+priv const CMD: ui.Mods = ui.Mods { cmd: true }
+priv fn open_settings() -> kit.testing.TestWindow<Page, Msg> {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.key(.Char(','), CMD)
+    d.advance_ms(100)
+    answer(mut d)
+    d
+}
+/// A turn of the store and the computer, which are made up.
+priv fn answer(mut d: kit.testing.TestWindow<Page, Msg>) {
+    let all = provide { client.samples.Preferences, client.samples.Computer } { d.page.state.learned() }
+    for m in all { d.send_msg(m) }
+    d.advance_ms(100)
+}
+priv fn title(d: kit.testing.TestWindow<Page, Msg>) -> str {
+    if d.page.state.settings is .Some(s) { s.title() } else { "closed" }
+}
+
+test "what the search found follows what becomes known" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("settings"))
+    d.advance_ms(100)
+    d.send_msg(.Settings(.Search("sound")))
+    d.advance_ms(100)
+    assert d.shows("No sounds of your own yet")
+    answer(mut d)
+    assert !d.shows("No sounds of your own yet") && title(d) == "Notifications"
+}
+
+test "⌘, opens the settings with the keyboard in the search, and Escape closes them" {
+    let d = open_settings()
+    assert title(d) == "General" && d.focused_name().starts_with("Search settings")
+    d.key(.Escape)
+    assert title(d) == "closed" && d.shows("What should we work on?")
+}
+test "what is typed shows its row, and Return gives that the keyboard" {
+    let d = open_settings()
+    d.type_text("dark")
+    d.advance_ms(200)
+    assert title(d) == "Appearance" && d.focused_name().starts_with("Search settings")
+    d.key(.Escape)
+    d.type_text("quitting")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert title(d) == "General" && d.focused_name() == "Ask before quitting, switch, checked"
+    d.key(.Space)
+    assert !d.page.state.chosen.preferences.is_on(.AskBeforeQuitting)
+    answer(mut d)
+    assert d.page.state.chosen.preferences.save_of(.AskBeforeQuitting) == .Saved
+}
+test "the arrow keys go from the list to the page and back" {
+    let d = open_settings()
+    d.key(.Down)
+    d.key(.Down)
+    d.advance_ms(200)
+    assert title(d) == "Appearance"
+    d.key(.Right)
+    d.advance_ms(200)
+    assert d.focused_name().starts_with("Automatic")
+    d.key(.Left)
+    d.key(.Down)
+    d.advance_ms(200)
+    assert title(d) == "Notifications"
+}
+test "Back and Forward go through the pages, and a link leads to a row of another page" {
+    let d = open_settings()
+    d.send_msg(.OpenSettings(client.settings.places.Link.to(.Developer, "feed")))
+    d.advance_ms(200)
+    assert title(d) == "Developer" && d.focused_name().starts_with("Feed")
+    d.key(.Char('['), CMD)
+    assert title(d) == "General"
+    d.key(.Char(']'), CMD)
+    assert title(d) == "Developer"
+}
+test "the look changes at once, from the settings and from the menu" {
+    let d = open_settings()
+    d.send_msg(.OpenSettings(client.settings.places.Link.to(.Appearance, "look")))
+    d.advance_ms(200)
+    d.click("Dark")
+    assert d.page.state.appearance == .Dark
+    d.send_msg(.SetAppearance(.Light))
+    assert d.page.state.chosen.preferences.text(.Appearance) == client.preferences.LIGHT_LOOK
+}
+test "other keys count at once, and one that is taken says by what" {
+    let d = open_settings()
+    let keys = kit.Shortcut.parse("cmd+b") ?? return assert false
+    d.send_msg(.OpenSettings(client.settings.places.Link { place: .Shortcuts }))
+    d.page.state.commands.keymap.set("chat.new", [keys])
+    d.page.state.choose(.Shortcuts, .Text(d.page.state.commands.keymap.to_text()))
+    answer(mut d)
+    d.advance_ms(600)
+    // A screen reader says the keys in words.
+    assert d.shows("Command-B doesn’t do “Toggle Sidebar” any more.")
+    assert d.shows("⌘B does “New Chat” now.")
+    assert d.page.state.chosen.preferences.text(.Shortcuts) == "chat.new = cmd+b\n"
+}
+test "a command closes the settings and then does its work" {
+    let d = open_settings()
+    d.key(.Char('w'), CMD)
+    assert title(d) == "closed"
+    d.key(.Char(','), CMD)
+    d.key(.Char('n'), CMD)
+    assert title(d) == "closed" && d.shows("What should we work on?")
+}

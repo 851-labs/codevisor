@@ -1,0 +1,143 @@
+/// The page: what is true for all of it first, and then its sections.
+namespace client.settings.form
+
+/// Draw it in a scope of its own. `size` is what there is room for. Only the height of a page with rows is its own.
+pub fn State.draw<M: std.Clone + std.Storable>(
+    s: State, page: client.settings.rows.Page<M>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let root = v.scope_id().child("page")
+    s.follow_keyboard(page, root, mut v)
+    s.tell_arrival(page, root, mut v)
+    v.col("page", ui.Box {}) { mut v =>
+        // One comes or goes when somebody uses a control under it, which mustn’t jump away then.
+        kit.glide_height(mut v, NOTICES, notices_number(page), size.w, false, p) { mut v =>
+            for i in 0..page.notices.len() {
+                draw_notice(page.notices[i], p, mut v)
+                let gap = if i + 1 == page.notices.len() { kit.FORM_GAP } else { kit.SPACE_M }
+                v.spacer("under $i", .Fill, .Fixed(gap))
+            }
+        }
+        s.draw_body(page.body, size, p, mut v)
+    }
+}
+priv fn State.draw_body<M: std.Clone + std.Storable>(
+    s: State, body: client.settings.rows.Body<M>, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    match body {
+        .Sections(all) => v.col("sections", ui.Box { gap: kit.FORM_GAP }) { mut v =>
+            for i in 0..all.len() {
+                let section: view client.settings.rows.Section<M> = all[i]
+                v.col("section $i", ui.Box {}) { mut v => s.draw_section(section, size.w, p, mut v) }
+            }
+        }
+        .Loading(text) => v.col(
+            "loading", ui.Box { h: .Fixed(size.h), align: .Center, justify: .Center, gap: kit.SPACE_M }
+        ) { mut v =>
+            kit.spinner(mut v, "spinner", text, SPINNER_SIDE, p)
+            v.text("text", text, v.style(ui.Style { font: p.centered(.Body), color: .Some(p.secondary) }))
+            v.decorative()
+        }
+        .Empty(e) => v.stack("empty", ui.Box { h: .Fixed(size.h) }) { mut v => draw_empty_page(e, p, mut v) }
+    }
+}
+priv const SPINNER_SIDE: f32 = 20.0
+priv const NOTICES: str = "notices"
+/// Another one for other notices, as `kit.glide_height` wants it.
+priv fn notices_number<M>(page: client.settings.rows.Page<M>) -> u64 {
+    let all = ""
+    for n in page.notices { all.push("${n.id}\n${n.title}\n${n.text}\n") }
+    all.hash()
+}
+/// What the notices are in.
+fn notices_id<M>(page: client.settings.rows.Page<M>, root: ui.Id) -> ui.Id {
+    root.child(NOTICES).child("body ${notices_number(page)}")
+}
+
+/// Says where the row is that a link leads to, once it is there.
+priv fn State.tell_arrival<M: std.Clone + std.Storable>(
+    s: State, page: client.settings.rows.Page<M>, root: ui.Id, mut v: ui.View<Msg<M>>
+) {
+    let .Sections(all) = page.body else { return }
+    let .Coming { goal, .. } = s.arrival else { return }
+    let sections = root.child("sections")
+    for i in 0..all.len() {
+        for r in all[i].rows {
+            let at = row_id(sections, i, r.id)
+            let control: Option<ui.Id> = if all[i].off_reason.is_empty() { s.first_stop(r, at) } else { .None }
+            let is_goal = match goal { .Row(id) => id == r.id, .FirstControl => control is .Some(_) }
+            if is_goal {
+                v.tell(.Arrived { row: at, control })
+                return
+            }
+        }
+    }
+    v.tell(.Missed)
+}
+priv fn draw_empty_page<M: std.Clone + std.Storable>(
+    e: client.settings.rows.EmptyPage<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let look = kit.EmptyState {
+        symbol: e.icon.symbol(), title: e.title.clone(), text: e.text.clone(), action: button_title(e.button)
+        secondary_action: button_title(e.second_button)
+    }
+    kit.empty_state(mut v, "state", look, p, press(e.button), press(e.second_button))
+}
+priv fn button_title<M>(b: Option<client.settings.rows.Button<M>>) -> str {
+    if b is .Some(b) { b.title.clone() } else { "" }
+}
+priv fn press<M: std.Clone + std.Storable>(b: Option<client.settings.rows.Button<M>>) -> Option<Msg<M>> {
+    if b is .Some(b) { .Some(.Send(b.msg.clone(), .Press)) } else { .None }
+}
+priv fn draw_notice<M: std.Clone + std.Storable>(
+    n: client.settings.rows.Notice<M>, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let kind: kit.CalloutKind = match n.kind { .Note => .Note, .Warning => .Warning, .Error => .Error }
+    let look = kit.Callout {
+        kind, title: n.title.clone(), text: n.text.clone(), action: button_title(n.button), has_action_below: true
+    }
+    kit.callout(mut v, "notice ${n.id}", look, p, press(n.button), .None)
+}
+
+priv const SECTION_TITLE_HEIGHT: f32 = 27.0
+/// The words around a group begin where those in its rows do.
+priv const WORDS_INSET: f32 = 10.0
+
+priv fn State.draw_section<M: std.Clone + std.Storable>(
+    s: State, section: client.settings.rows.Section<M>, w: f32, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    if !section.title.is_empty() { v.describe_name(section.title) }
+    draw_section_title(section, p, mut v)
+    let is_off = !section.off_reason.is_empty()
+    if !section.rows.is_empty() {
+        kit.form_group(mut v, "group", "", section.note, w, p) { mut v =>
+            for i in 0..section.rows.len() {
+                let place = RowPlace { is_first: i == 0, is_enabled: !is_off && !section.rows[i].is_off(), w }
+                s.draw_row(section.rows[i], place, p, mut v)
+            }
+        }
+    }
+    if section.buttons.is_empty() { return }
+    let pad = ui.Insets { top: kit.SPACE_M }
+    v.row("buttons", ui.Box { justify: .End, gap: kit.SPACE_S, pad }) { mut v =>
+        for k in 0..section.buttons.len() { s.draw_button("button $k", section.buttons[k], !is_off, p, mut v) }
+    }
+}
+/// What the section is called, for whom it counts, and why nothing in it can be changed.
+priv fn draw_section_title<M, Msg>(section: client.settings.rows.Section<M>, p: kit.Palette, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: WORDS_INSET, right: WORDS_INSET }
+    if !section.title.is_empty() || section.scope is .Some(_) {
+        let bottom = SECTION_TITLE_HEIGHT - p.line_height(.Body)
+        v.row("title", ui.Box { gap: kit.SPACE_M, pad: ui.Insets { bottom, ..pad } }) { mut v =>
+            let ink = ui.Style { font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+            v.text_box("words", section.title, .Fill, .Hug, v.style(ink))
+            v.describe_heading(2)
+            if section.scope is .Some(scope) {
+                let ink = ui.Style { font: p.font(.Subheadline), color: .Some(p.secondary) }
+                v.text_box("scope", scope.title(), .Hug, .Hug, v.style(ink))
+            }
+        }
+    }
+    if section.off_reason.is_empty() { return }
+    let ink = ui.Style { font: p.font(.Body), color: .Some(p.secondary), pad: ui.Insets { bottom: kit.SPACE_S, ..pad } }
+    v.text_box("off", section.off_reason, .Fill, .Hug, v.style(ink))
+}

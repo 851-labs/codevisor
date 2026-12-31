@@ -1,0 +1,98 @@
+namespace client.device
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Permission {
+    FullDiskAccess, ScreenRecording, Accessibility, Notifications
+}
+@derive(Copy, Eq, Show) pub enum Access {
+    /// Nobody looked yet.
+    Unknown
+    NotAsked, Denied, Granted
+    /// The person allowed it, and the app has it once it starts again.
+    AfterRestart
+    /// This system has no such permission, so there is nothing to ask for.
+    NotNeeded
+}
+/// A sound that can be played. Its path is what the settings store.
+@derive(Eq) pub struct Sound { pub path: str, pub name: str, pub is_own: bool = false }
+
+/// What is known of this computer. When something is different, the host gives all of it again with a higher number.
+pub struct Facts {
+    pub number: u64 = 0
+    pub access: Vec<(Permission, Access)> = []
+    /// `.None` where the system doesn't let an app do that, and in a build for developers.
+    pub opens_at_login: Option<bool> = .None
+    pub sounds: Vec<Sound> = []
+    pub version: str = ""
+}
+/// What the settings ask for.
+@derive(Eq, Show) pub enum Task {
+    Ask(Permission), OpenSystemSettings(Permission)
+    OpenAtLogin(bool)
+    PlaySound(str), AddSound(str), RemoveSound(str), SendTestNotification
+    Restart, RestartInMenuBar(bool), DeleteAppData
+}
+@derive(Eq, Show) pub enum Answer { Pending, Done, Failed(str) }
+pub service Host {
+    /// The facts, if there are newer ones than those with this number.
+    fn facts_after(number: u64) -> Option<Facts>
+    /// Begins it if `id` is new, and says how far it is. The caller asks again with the same `id` until it is over.
+    fn run(id: core.RequestId, task: Task) -> Answer
+}
+
+/// This computer, as the settings show it.
+pub struct Device {
+    pub facts: Facts = Facts {}
+    /// The last of each kind of task.
+    priv runs: Vec<Run> = []
+    /// Counts the tasks.
+    priv last_id: u64 = 0
+}
+priv struct Run { id: core.RequestId, task: Task, answer: Answer }
+pub enum Update { Facts(Facts), Answer(core.RequestId, Answer) }
+
+pub fn Device.new() -> Device { Device {} }
+pub fn Device.access(d: Device, permission: Permission) -> Access {
+    let found = d.facts.access.find({ one => one.0 == permission }) ?? return .Unknown
+    found.1
+}
+/// How far a task is, or nothing if nobody asked for it.
+pub fn Device.progress(d: Device, task: Task) -> Option<Answer> {
+    let run = d.runs.find({ run => run.task == task })?
+    .Some(run.answer.clone())
+}
+pub fn Device.begin(mut d: Device, move task: Task) {
+    d.last_id += 1
+    d.runs.retain { run => run.task != task }
+    d.runs.push(Run { id: core.RequestId.new(d.last_id), task, answer: .Pending })
+}
+pub fn Device.on(mut d: Device, move u: Update) {
+    match move u {
+        .Facts(facts) => d.facts = move facts
+        .Answer(id, answer) => if d.runs.find_index({ run => run.id == id }) is .Some(i) {
+            d.runs[i].answer = move answer
+        }
+    }
+}
+/// What the host has to be asked or has to tell. Call it once a turn, and give each to `on`.
+pub fn Device.take_updates(d: Device) -> Vec<Update> needs { Host } {
+    let out: Vec<Update> = []
+    if Host.facts_after(d.facts.number) is .Some(facts) { out.push(.Facts(facts)) }
+    for run in d.runs {
+        if !(run.answer is .Pending) { continue }
+        let answer = Host.run(run.id, run.task)
+        if !(answer is .Pending) { out.push(.Answer(run.id, move answer)) }
+    }
+    out
+}
+
+test "a task is asked for until it is over" {
+    let d = Device.new()
+    assert d.progress(.SendTestNotification) is .None
+    d.begin(.SendTestNotification)
+    assert d.progress(.SendTestNotification) == .Some(.Pending)
+    d.on(.Answer(core.RequestId.new(1), .Failed("Notifications are off.")))
+    assert d.progress(.SendTestNotification) == .Some(.Failed("Notifications are off."))
+    d.begin(.SendTestNotification)
+    d.on(.Answer(core.RequestId.new(1), .Done))
+    assert d.progress(.SendTestNotification) == .Some(.Pending)
+}

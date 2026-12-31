@@ -1,0 +1,2 @@
+/// Words: the pages of the settings, and links to them and to one row of them.
+Package { name: "client.settings.places", caps: [], deps: [] }

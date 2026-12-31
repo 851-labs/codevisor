@@ -1,0 +1,57 @@
+/// Back and Forward between the pages, as in a browser. Going to a page drops what Back left, and a page that the
+/// arrow keys or the search only passed counts once the person stayed.
+namespace client.settings
+
+/// So long on a page that was only passed counts as staying there.
+priv const STAY_NS: u64 = 1_000_000_000
+
+/// A page, and how far it was scrolled down when it was left.
+@derive(Copy, Eq, Show) struct Visit { place: places.Place, offset: f32 = 0.0 }
+
+struct History {
+    /// The last one last.
+    back: Vec<Visit> = []
+    /// Those that Back left, the next one last.
+    forward: Vec<Visit> = []
+    arrival: Arrived = .ToStay
+}
+/// How the person came to the page that shows.
+@derive(Copy, Eq, Show) enum Arrived { ToStay, Passing { since: u64 } }
+
+/// The person goes from `here` to another page. `is_passing` when the arrow keys or the search took them there.
+fn History.leave(mut h: History, here: Visit, to: places.Place, is_passing: bool, now: u64) {
+    let counts = match h.arrival { .ToStay => true, .Passing { since } => now - since >= STAY_NS }
+    if counts { h.back.push(here) }
+    h.forward.clear()
+    // What was passed on the way back to a page is no visit.
+    while !h.back.is_empty() && h.back[h.back.len() - 1].place == to { h.back.truncate(h.back.len() - 1) }
+    h.arrival = if is_passing { .Passing { since: now } } else { .ToStay }
+}
+/// The page before this one, or after it. `here` can then be come back to.
+fn History.go(mut h: History, here: Visit, is_back: bool) -> Option<Visit> {
+    let to = (if is_back { take_last(mut h.back) } else { take_last(mut h.forward) })?
+    if is_back { h.forward.push(here) } else { h.back.push(here) }
+    h.arrival = .ToStay
+    .Some(to)
+}
+
+priv fn take_last(mut all: Vec<Visit>) -> Option<Visit> { .Some(all.pop() ?? return .None) }
+
+test "Back and Forward go where the person was, as it was scrolled" {
+    let h = History {}
+    h.leave(Visit { place: .General, offset: 40.0 }, .Shortcuts, false, 0)
+    h.leave(Visit { place: .Shortcuts }, .Developer, false, 0)
+    assert h.go(Visit { place: .Developer }, true) == .Some(Visit { place: .Shortcuts })
+    assert h.go(Visit { place: .Shortcuts }, true) == .Some(Visit { place: .General, offset: 40.0 })
+    assert h.go(Visit { place: .General }, true) is .None
+    assert h.go(Visit { place: .General }, false) == .Some(Visit { place: .Shortcuts })
+    h.leave(Visit { place: .Shortcuts }, .Appearance, false, 0)
+    assert h.forward.is_empty()
+}
+test "a page that was only passed is no visit" {
+    let h = History {}
+    h.leave(Visit { place: .General }, .Appearance, true, 0)
+    h.leave(Visit { place: .Appearance }, .Notifications, true, STAY_NS / 2)
+    h.leave(Visit { place: .Notifications }, .Shortcuts, true, STAY_NS * 3)
+    assert [v.place for v in h.back] == [places.Place.General, .Notifications]
+}

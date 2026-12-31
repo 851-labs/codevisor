@@ -1,0 +1,102 @@
+/// One row: its name, its control at the end or under the name, and what went wrong with it.
+namespace client.settings.form
+
+/// Independent: the first row is off like any other.
+struct RowPlace { is_first: bool, is_enabled: bool, w: f32 }
+
+priv const ROW_INSET: f32 = 10.0
+/// How strong the light is on the row that a link leads to.
+priv const LIGHT_ALPHA: f32 = 0.18
+
+fn State.draw_row<M: std.Clone + std.Storable>(
+    s: State, r: client.settings.rows.Row<M>, place: RowPlace, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let at = v.scope_id().child(r.id)
+    let opens: Option<Msg<M>> = if r.control is .Open { msg, .. } {
+        .Some(.Send(msg.clone(), .Press))
+    } else { .None }
+    let look = ui.Style { bg: s.row_color(r.id, at, opens is .Some(_) && place.is_enabled, p, mut v) }
+    look.radius = p.metrics.radii.group
+    if opens is .Some(_) { look.focus_for = kit.hit_id(at) }
+    v.stack(r.id, ui.Box { h: .Hug, style: v.style(look) }) { mut v =>
+        v.col("all", ui.Box {}) { mut v =>
+            let line = kit.FormRow {
+                title: r.title.clone(), detail: r.shown_detail(), is_first: place.is_first, w: place.w
+                symbol: if r.icon is .Some(icon) { icon.symbol() } else { .None }
+                is_top_aligned: r.control is .Keys { keys, .. } && keys.len() > 1
+            }
+            kit.form_row(mut v, "row", line, p) { mut v =>
+                v.row("end", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+                    draw_saving(r, p, mut v)
+                    s.draw_control(r, place, p, mut v)
+                }
+            }
+            v.col("under", ui.Box { pad: ui.Insets { left: ROW_INSET, right: ROW_INSET } }) { mut v =>
+                s.draw_wide_control(r, place, p, mut v)
+                draw_problems(r, place.w - ROW_INSET * 2.0, p, mut v)
+            }
+        }
+        // The button says the same.
+        if opens is .Some(_) && problem_of(r).is_empty() { v.decorative() }
+        if opens is .Some(msg) {
+            let state = kit.ControlState { is_enabled: place.is_enabled }
+            kit.hit_area(mut v, spoken_name(r), state, msg)
+        }
+    }
+}
+/// A row that leads on is one button, which says all that it shows.
+priv fn spoken_name<M>(r: client.settings.rows.Row<M>) -> str {
+    let detail = r.shown_detail()
+    if detail.is_empty() { r.title.clone() } else { "${r.title}\n$detail" }
+}
+/// Lit after a link led here, and under the pointer if the row is a button.
+priv fn State.row_color<Msg>(
+    s: State, id: str, at: ui.Id, is_button: bool, p: kit.Palette, mut v: ui.View<Msg>
+) -> Option<ui.Color> {
+    let is_lit = s.arrival is .Lit { row } && row == id
+    let fade = p.scaled_motion(motion.Token { enter: kit.FADE, exit: LIGHT_OUT })
+    let lit = ui.clamp01(v.spring("$id lit", if is_lit { 1.0 } else { 0.0 }, fade))
+    if lit > 0.0 { return .Some(p.accent.scale_alpha(LIGHT_ALPHA * lit)) }
+    if is_button && v.hover_within(at) { .Some(p.ink(HOVER_ALPHA)) } else { .None }
+}
+priv const HOVER_ALPHA: f32 = 0.04
+/// The light goes slower than it came.
+priv const LIGHT_OUT: motion.Spring = motion.Spring { duration: 0.7, bounce: 0.0 }
+
+/// Most answers come so fast that a spinner would only flicker. It shows once an answer takes its time.
+priv fn draw_saving<M, Msg>(r: client.settings.rows.Row<M>, p: kit.Palette, mut v: ui.View<Msg>) {
+    let is_saving = r.state is .Saving
+    let slow = motion.Token { enter: PATIENCE, exit: kit.FADE }
+    let waited = v.spring("saving", if is_saving { 1.0 } else { 0.0 }, slow)
+    let shown = ui.clamp01(waited * 2.0 - 1.0)
+    if shown <= 0.0 { return }
+    v.stack("saving", ui.Box { w: .Fixed(SAVING_SIDE), h: .Fixed(SAVING_SIDE), style: v.style(ui.Style {
+        opacity: shown
+    }) }) { mut v => kit.spinner(mut v, "spinner", "Saving", SAVING_SIDE, p) }
+}
+priv const PATIENCE: motion.Spring = motion.Spring { duration: 0.9, bounce: 0.0 }
+priv const SAVING_SIDE: f32 = 14.0
+
+/// Under the row, because the reason can be long: it wasn't saved, or its keys are taken.
+priv fn draw_problems<M: std.Clone + std.Storable>(
+    r: client.settings.rows.Row<M>, w: f32, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let words = problem_of(r)
+    let again = r.state is .Failed { again: .Some(_), .. }
+    kit.glide_height(mut v, "problem", words.hash(), w, false, p) { mut v =>
+        if words.is_empty() { return }
+        v.row("line", ui.Box { gap: kit.SPACE_S, align: .Center, pad: ui.Insets { bottom: kit.SPACE_S } }) { mut v =>
+            let ink = ui.Style { font: p.font(.Subheadline), color: .Some(p.red) }
+            v.text_box("words", words, .Fill, .Hug, v.style(ink))
+            if again {
+                let look = kit.Button { size: .Small, accessibility_label: "Try again: ${r.title}" }
+                kit.button(mut v, "again", "Try Again", look, p, .Again(r.id.clone()))
+            }
+        }
+    }
+}
+fn problem_of<M>(r: client.settings.rows.Row<M>) -> str {
+    if r.state is .Failed { reason, .. } { return reason.clone() }
+    let .Keys { problems, .. } = r.control else { return "" }
+    std.text.join([one.clone() for one in problems if !one.is_empty()], "\n")
+}

@@ -2,10 +2,16 @@
 /// apps/client/pictures. A new state of the window that has a look of its own gets a case here.
 namespace client
 
-@derive(Copy, Eq, Show, std.Variants) enum Picture { NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette }
+@derive(Copy, Eq, Show, std.Variants) enum Picture {
+    NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
+    Settings, Appearance, Notifications, Shortcuts, Developer, SettingsSearch, NarrowSettings
+}
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .Editor => "editor", .Files => "files", .Review => "review"
+        .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
+        .Shortcuts => "settings-shortcuts", .Developer => "settings-developer"
+        .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
         .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
 }
@@ -17,6 +23,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Editor => [
             window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" }), .Run("tab.next")
         ]
+        .Settings | .NarrowSettings => [.Run("settings")]
+        .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
+        .Shortcuts => [settings_page(.Shortcuts)], .Developer => [settings_page(.Developer)]
+        .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
         .Files => [open, window.Msg.files()]
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
@@ -25,10 +35,15 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
 }
-/// Only the drawer is of a narrow window.
+priv fn settings_page(place: settings.places.Place) -> window.Msg {
+    .OpenSettings(settings.places.Link { place })
+}
+/// The others are of a window as it opens at first.
 priv fn Picture.width(p: Picture) -> f32 {
     match p {
-        .Drawer => 600.0, .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette => window.DEFAULT_SIZE.w
+        .Drawer | .NarrowSettings => 600.0
+        .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance | .Notifications
+        | .Shortcuts | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
     }
 }
 

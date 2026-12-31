@@ -20,7 +20,7 @@ fn Commands.new() -> Commands {
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
-    Quit
+    Settings, Quit
 }
 fn Command.for_kit(c: Command) -> kit.commands.Command {
     let (id, title, keys) = match c {
@@ -49,10 +49,31 @@ fn Command.for_kit(c: Command) -> kit.commands.Command {
         .Next => ("review.next", "Next Change", "ctrl+down")
         .Viewed => ("review.viewed", "Toggle Viewed", "shift+cmd+v")
         .Comment => ("review.comment", "Line Comment", "shift+cmd+l")
-        .Quit => ("quit", "Quit Codevisor", "cmd+q")
+        .Settings => ("settings", "Settings…", "cmd+,"), .Quit => ("quit", "Quit Codevisor", "cmd+q")
     }
-    let place = if id.starts_with("editor.") { "editor" } else if id.starts_with("review.") { "review" } else { "" }
-    kit.commands.Command.new(id, title).keys_in(place, keys)
+    kit.commands.Command.new(id, title).keys_in(c.place(), keys)
+}
+/// Where its keys count, or nothing for the whole window.
+priv fn Command.place(c: Command) -> str {
+    match c {
+        .Save | .ShowFind | .Jump | .Undo | .Redo => "editor"
+        .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => "review"
+        .NewChat | .NewTab | .Close | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .SplitRight
+        | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace
+        | .Settings | .Quit => ""
+    }
+}
+/// The commands by the menu they are in, for the page of shortcuts.
+fn command_groups() -> Vec<(str, Vec<Command>)> {
+    [
+        ("Codevisor", [Command.Settings, .Quit])
+        ("Chats and Tabs", [Command.NewChat, .NewTab, .Close, .CloseWindow, .NextTab, .PreviousTab])
+        ("Files", [Command.Save, .ShowFind, .Jump, .Undo, .Redo])
+        ("Changes", [Command.Scope, .Files, .Switch, .Previous, .Next, .Viewed, .Comment])
+        ("View", [Command.ShowCommands, .ToggleSidebar, .ToggleInspector])
+        ("Splits", [Command.SplitRight, .SplitDown, .NextPane, .PreviousPane])
+        ("Workspaces", [Command.NextWorkspace, .PreviousWorkspace])
+    ]
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
 fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id() == id }) }
@@ -75,12 +96,24 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
         .NewChat | .CloseWindow | .ShowCommands | .ToggleSidebar | .ToggleInspector | .NextWorkspace
-        | .PreviousWorkspace | .Quit => .None
+        | .PreviousWorkspace | .Settings | .Quit => .None
+    }
+}
+/// Whether what it does shows in the window, so that the settings over it have to go first.
+priv fn Command.closes_settings(c: Command) -> bool {
+    match c {
+        .Settings | .Quit | .CloseWindow | .ShowCommands => false
+        // They are for what is behind the settings, so they don't run at all.
+        .Save | .ShowFind | .Jump | .Undo | .Redo
+        | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => false
+        .NewChat | .NewTab | .Close | .ToggleSidebar | .ToggleInspector | .SplitRight | .SplitDown | .NextPane
+        | .PreviousPane | .NextTab | .PreviousTab | .NextWorkspace | .PreviousWorkspace => true
     }
 }
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
     if c is .Close { return true }
+    if s.settings is .Some(_) && !c.place().is_empty() { return false }
     if c.page_action() is .Some(a) {
         let i = s.page_index() ?? return false
         return s.pages[i].allows(a)
@@ -92,6 +125,11 @@ priv fn State.can_run(s: State, c: Command) -> bool {
 fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !s.can_run(c) { return }
     let now = cmds.now()
+    if s.settings is .Some(_) && c.closes_settings() {
+        // Close closes only them.
+        s.on_settings(.Close, mut cmds)
+        if c is .Close { return }
+    }
     if c.page_action() is .Some(action) && s.page_index() is .Some(i) { return s.run_in_page(i, action, mut cmds) }
     match c {
         .NewChat => s.show(.NewChat, now)
@@ -105,7 +143,8 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .NextWorkspace => s.step_workspace(false, now)
         .PreviousWorkspace => s.step_workspace(true, now)
         // Without a page there is only the window to close, and the app ends with its last window.
-        .Close | .CloseWindow | .Quit => cmds.quit()
+        .Close | .CloseWindow | .Quit => s.quit(mut cmds)
+        .Settings => s.open_settings(.None, mut cmds)
         .Save | .ShowFind | .Jump | .Undo | .Redo
         | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .NewTab | .SplitRight | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab => {}
@@ -131,6 +170,8 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
     let m = ui.Menu.new<Msg>()
     m.menu("Codevisor") { mut a =>
         a.standard(.About)
+        a.line()
+        s.add_items(mut a, [Command.Settings])
         kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
     }
     m.menu("File") { mut f =>
@@ -172,6 +213,7 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
 }
 
 fn State.places(s: State) -> Vec<str> {
+    if s.settings is .Some(_) { return [] }
     let i = s.page_index() ?? return []
     if s.pages[i].allows(.Save) { return ["editor"] }
     if s.pages[i].allows(.Next) { return ["review"] }

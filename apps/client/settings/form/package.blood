@@ -1,0 +1,10 @@
+/// Part: a page of the settings on screen: draws its rows, moves the keyboard through them and keeps what is typed.
+Package {
+    name: "client.settings.form"
+    caps: []
+    deps: [
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "client.settings.rows", allow_ffi: true }
+    ]
+}

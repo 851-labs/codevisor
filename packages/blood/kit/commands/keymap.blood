@@ -116,7 +116,7 @@ pub fn Keymap.set(mut m: Keymap, command: str, move keys: Vec<kit.Shortcut>) {
     m.build()
 }
 /// Gives it the usual ones back.
-fn Keymap.reset(mut m: Keymap, command: str) {
+pub fn Keymap.reset(mut m: Keymap, command: str) {
     m.custom.retain({ c => c.command != command })
     m.build()
 }
@@ -212,7 +212,7 @@ pub fn Keymap.to_text(m: Keymap) -> str {
 }
 /// Takes what `to_text` wrote, in place of what was chosen before. Gives back the lines it can't use, with a command or
 /// keys that it doesn't know. Empty lines and those that start with "#" are for people.
-fn Keymap.from_text(mut m: Keymap, text: str) -> Vec<str> {
+pub fn Keymap.from_text(mut m: Keymap, text: str) -> Vec<str> {
     m.custom.clear()
     let wrong: Vec<str> = []
     for line in text.split("\n") {

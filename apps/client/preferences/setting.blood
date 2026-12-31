@@ -1,0 +1,102 @@
+/// Every setting, with the value it has until somebody chooses another, and the place where it is stored.
+///
+/// Those places are the ones of the Swift app, because people keep their settings when it is replaced, and can go
+/// back: see docs/blood/UPDATE-PATH.md. A name or a default here is a promise. Never change one, and never leave out
+/// what is stored beside it.
+namespace client.preferences
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Setting {
+    AskBeforeQuitting, AskBeforeClosing, MenuBarMode
+    KeepArchived, ShareAnalytics, ShareCrashReports
+    Appearance, Shortcuts
+    Notifications, Banners, Sounds, FinishedSound, QuestionSound
+    UpdateChannel
+    ConnectedAgents, DeveloperMode, Feed, IosDistribution, SentryEvents, Voice
+}
+@derive(Eq, Show) pub enum Value { On(bool), Text(str) }
+
+@derive(Eq, Show) pub enum Place {
+    /// A field of the JSON object `settings` in the table `client_values` of client.sqlite.
+    SettingsField(str)
+    /// A row of the table `client_preferences` of client.sqlite, whose value is JSON.
+    PreferenceRow(str)
+    /// The preferences that macOS keeps for the app.
+    SystemDefault(str)
+    /// A file in ~/.codevisor/data with nothing but the value.
+    DataFile(str)
+    /// In a list that all machines of the account share.
+    Synced { list: str, key: str }
+}
+
+pub const SEVEN_DAYS: str = "7-days"
+pub const THIRTY_DAYS: str = "30-days"
+pub const NINETY_DAYS: str = "90-days"
+pub const FOREVER: str = "never"
+pub const SYSTEM_LOOK: str = "system"
+pub const LIGHT_LOOK: str = "light"
+pub const DARK_LOOK: str = "dark"
+pub const STABLE: str = "stable"
+pub const ALPHA: str = "alpha"
+priv const GLASS: str = "/System/Library/Sounds/Glass.aiff"
+
+/// What counts until somebody chooses.
+pub fn Setting.default_value(s: Setting) -> Value {
+    match s {
+        .AskBeforeQuitting | .AskBeforeClosing | .ShareAnalytics | .ShareCrashReports | .Notifications | .Banners
+        | .Sounds => .On(true)
+        .MenuBarMode | .ConnectedAgents | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice => .On(
+            false
+        )
+        .KeepArchived => .Text(THIRTY_DAYS)
+        // Neither could be chosen in the Swift app: it followed the system, and its keys were fixed.
+        .Appearance => .Text(SYSTEM_LOOK), .Shortcuts => .Text("")
+        .FinishedSound | .QuestionSound => .Text(GLASS)
+        .UpdateChannel => .Text(STABLE)
+    }
+}
+/// Where it is kept. One with several places is written to all of them, and the first that has it counts.
+pub fn Setting.places(s: Setting) -> Vec<Place> {
+    match s {
+        .AskBeforeQuitting => [.SettingsField("confirmBeforeQuitting")]
+        .AskBeforeClosing => [.SettingsField("confirmBeforeClosingWorkingChat")]
+        .MenuBarMode => [.SystemDefault("CodevisorRunsInMenuBar")]
+        .KeepArchived => [synced("archivedChatRetention")]
+        .ShareAnalytics => [.SettingsField("shareAnalytics"), synced("shareAnalytics")]
+        .ShareCrashReports => [.SettingsField("shareCrashReports"), synced("shareCrashReports")]
+        // The Swift app doesn't know these two rows, and leaves them alone.
+        .Appearance => [.PreferenceRow("appearance")], .Shortcuts => [.PreferenceRow("shortcuts")]
+        .Notifications => [.SettingsField("notificationsEnabled")]
+        .Banners => [.SettingsField("systemNotificationsEnabled")]
+        .Sounds => [.SettingsField("notificationSoundsEnabled")]
+        .FinishedSound => [.SettingsField("chatFinishedSoundPath")]
+        .QuestionSound => [.SettingsField("actionRequiredSoundPath")]
+        // Before there was a file, the field said it. Older versions of the app called that `betaUpdatesEnabled`.
+        .UpdateChannel => [.DataFile("app-update-channel"), .SettingsField("alphaUpdatesEnabled")]
+        .ConnectedAgents => feature("connectedAgents"), .DeveloperMode => feature("developerMode")
+        .Feed => feature("feed"), .IosDistribution => feature("iosDistribution")
+        .SentryEvents => feature("sentryIntegrationPlugin"), .Voice => feature("voice")
+    }
+}
+priv fn synced(key: str) -> Place { .Synced { list: "settings", key: key.clone() } }
+priv fn feature(name: str) -> Vec<Place> {
+    [.PreferenceRow("featureFlags.$name"), .Synced { list: "feature-flags", key: name.clone() }]
+}
+/// Whether it counts on all machines of the account.
+pub fn Setting.is_for_account(s: Setting) -> bool { s.places().any({ place => place is .Synced { .. } }) }
+
+test "no two settings are stored in the same place" {
+    let seen: Vec<Place> = []
+    for s in Setting.values() {
+        for place in s.places() {
+            assert !seen.contains(place)
+            seen.push(place.clone())
+        }
+    }
+}
+test "what the Swift app starts with is what counts here" {
+    for s in [Setting.AskBeforeQuitting, .AskBeforeClosing, .ShareAnalytics, .Notifications, .Banners, .Sounds] {
+        assert s.default_value() == .On(true)
+    }
+    assert Setting.KeepArchived.default_value() == .Text("30-days")
+    assert Setting.FinishedSound.default_value() == .Text("/System/Library/Sounds/Glass.aiff")
+}

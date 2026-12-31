@@ -132,6 +132,11 @@ test "the first turn registers with the desktop once" {
     assert s.desktop_event is .None
     s.known.machines = move reached
     for w in mut s.known.workspaces { w.tabs.clear() }
+    s.chosen.preferences.choose(.Notifications, .On(false))
+    s.hear_machines([update.clone()], 0)
+    assert s.desktop_event is .None
+    for w in mut s.known.workspaces { w.tabs.clear() }
+    s.chosen.preferences.choose(.Notifications, .On(true))
     s.hear_machines([move update], 0)
     assert s.desktop_event is .Some(.Question)
 }
@@ -142,10 +147,7 @@ test "what the machines say shows at once, and a workspace that is gone closes" 
     let laptop = client.workspaces.MachineId { text: "laptop" }
     let left = [w.clone() for w in d.page.state.known.workspaces if w.machine == laptop]
     left.retain { w => w.title != "Chart token spend per model" }
-    provide {
-        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
-        client.samples.Terminals
-    } {
+    provide { client.samples.Everything } {
         client.samples.SampleWorld.say(.Workspaces { machine: laptop, workspaces: move left })
         for m in move d.page.state.take_news() { d.send_msg(m) }
         assert d.page.state.take_news().is_empty()
@@ -160,10 +162,7 @@ test "the document, file browser and changes draw with the window behind another
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "redesign-the-pricing-page" }))
     d.send_msg(.Run("tab.next"))
     d.send_msg(Msg.files())
-    provide {
-        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
-        client.samples.Terminals
-    } {
+    provide { client.samples.Everything } {
         for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     for dark in [false, true] {
@@ -173,10 +172,7 @@ test "the document, file browser and changes draw with the window behind another
     }
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }))
     d.send_msg(.Run("tab.next"))
-    provide {
-        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
-        client.samples.Terminals
-    } {
+    provide { client.samples.Everything } {
         for i in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
     }
     for dark in [false, true] {
@@ -191,10 +187,7 @@ test "a terminal attaches without flashing progress and find takes keyboard focu
     d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
     d.send_msg(.Run("tab.next"))
     d.draw_frames(3)
-    provide {
-        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
-        client.samples.Terminals
-    } {
+    provide { client.samples.Everything } {
         for i in 0..8 {
             for m in move d.page.state.take_news() { d.send_msg(m) }
             d.draw_frames(1)

@@ -18,6 +18,13 @@ pub enum Msg {
     /// How wide the window is drawn.
     Resized(f32)
     SetAppearance(ui.Appearance), ToggleHud
+    Settings(client.settings.Msg)
+    /// Opens the settings at a row, from anywhere in the app.
+    OpenSettings(client.settings.places.Link)
+    /// The store of the settings or this computer has something to say.
+    Learned(Learned)
+    /// The person said so.
+    QuitNow
 }
 /// As a click on its row in the sidebar.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
@@ -38,6 +45,9 @@ pub struct State {
     priv commands: Commands = Commands.new()
     priv tooltips: kit.TooltipState = kit.TooltipState.new()
     priv natives: kit.NativeState = kit.NativeState.new()
+    priv chosen: Chosen = Chosen.new()
+    /// They are open over everything else until a window of their own can have them.
+    priv settings: Option<client.settings.State> = .None
 }
 /// `known` is what was seen last, so that the first frame has it.
 pub fn State.new(move known: client.workspaces.Snapshot) -> State {

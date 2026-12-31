@@ -1,0 +1,151 @@
+/// Where the keyboard can be on a page. Up and Down go from row to row and Left and Right through the buttons of one,
+/// also when Tab stops at fields only, as it does on a Mac by default.
+namespace client.settings.form
+
+/// A control, and the line that it is on.
+struct Stop { id: ui.Id, line: u64, takes: StopTakes = .Press }
+/// Which keys it needs itself.
+enum StopTakes {
+    Press
+    /// One line of text, of this row.
+    Line(str)
+    /// All arrows move the caret of an editor, or a shortcut is being recorded.
+    AllKeys(str)
+}
+
+/// The keys of the page, while one of its controls has the keyboard. What was typed is saved once it left the field.
+fn State.follow_keyboard<M>(
+    s: State, page: client.settings.rows.Page<M>, root: ui.Id, mut v: ui.View<Msg<M>>
+) {
+    let has_keys = v.focus_within(root)
+    if !has_keys && !s.is_typing() { return }
+    let all = s.stops(page, root)
+    let focus = v.focused_id()
+    for d in s.drafts {
+        if !(d.stage is .Typing) { continue }
+        let is_there = all.any({ stop => stop.id == focus && stop.is_text_of(d.row) })
+        if !is_there { v.tell(.Save(d.row.clone())) }
+    }
+    if !has_keys { return }
+    let .Some(i) = all.find_index({ stop => stop.id == focus }) else { return }
+    match all[i].takes {
+        .AllKeys(row) => {
+            if s.draft_of(row) is .Some(_) { v.key_first(.Escape, ui.Mods {}, .Revert(row.clone())) }
+            return
+        }
+        .Line(row) => {
+            v.key(.Enter, ui.Mods {}, .Save(row.clone()))
+            if s.draft_of(row) is .Some(_) { v.key_first(.Escape, ui.Mods {}, .Revert(row.clone())) }
+        }
+        .Press => {
+            if next_stop(all, i, .Right) is .Some(id) { v.key_first(.Right, ui.Mods {}, .Focus(id)) }
+            v.key_first(.Left, ui.Mods {}, if next_stop(all, i, .Left) is .Some(id) { .Focus(id) } else { .Leave })
+        }
+    }
+    if next_stop(all, i, .Down) is .Some(id) { v.key_first(.Down, ui.Mods {}, .Focus(id)) }
+    if next_stop(all, i, .Up) is .Some(id) { v.key_first(.Up, ui.Mods {}, .Focus(id)) }
+}
+priv fn State.is_typing(s: State) -> bool { s.drafts.any({ d => d.stage is .Typing }) }
+priv fn Stop.is_text_of(stop: Stop, id: str) -> bool {
+    stop.takes is .Line(row) | .AllKeys(row) && row == id
+}
+
+/// A row in the column `sections`, which `draw` is in.
+fn row_id(sections: ui.Id, section: u64, row: str) -> ui.Id {
+    sections.child("section $section").child("group").child("rows").child(row)
+}
+/// Every control of the page that can have the keyboard, from top to bottom.
+priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    let line: u64 = 0
+    let notices = notices_id(page, root)
+    for n in page.notices {
+        if n.button is .Some(_) { out.push(Stop { id: kit.callout_button_id(notices.child("notice ${n.id}")), line }) }
+        line += 1
+    }
+    let .Sections(all) = page.body else { return out }
+    let sections = root.child("sections")
+    for i in 0..all.len() {
+        if !all[i].off_reason.is_empty() { continue }
+        for r in all[i].rows { s.add_row_stops(r, row_id(sections, i, r.id), mut line, mut out) }
+        line += 1
+        for k in 0..all[i].buttons.len() {
+            if !all[i].buttons[k].is_enabled { continue }
+            let id = kit.hit_id(sections.child("section $i").child("buttons").child("button $k"))
+            out.push(Stop { id, line })
+        }
+    }
+    out
+}
+priv fn State.add_row_stops<M>(
+    s: State, r: client.settings.rows.Row<M>, at: ui.Id, mut line: u64, mut out: Vec<Stop>
+) {
+    line += 1
+    let end = at.child("all").child("row").child("line").child("trailing").child("end").child("control")
+    let under = at.child("all").child("under")
+    if !r.is_off() {
+        match r.control {
+            .Switch { .. } | .Choice { .. } => out.push(Stop { id: kit.hit_id(end), line })
+            .Pictures { options, .. } => for k in 0..options.len() {
+                out.push(Stop { id: kit.hit_id(under.child("control").child("picture $k")), line })
+            }
+            .Buttons { buttons, .. } => for k in 0..buttons.len() {
+                if buttons[k].is_enabled { out.push(Stop { id: kit.hit_id(end.child("button $k")), line }) }
+            }
+            .Open { .. } => out.push(Stop { id: kit.hit_id(at), line })
+            .Field { .. } => out.push(Stop { id: kit.field_id(end), line, takes: .Line(r.id.clone()) })
+            .Secret { .. } => out.push(Stop { id: kit.field_id(end.child("field")), line, takes: .Line(r.id.clone()) })
+            .LongField { .. } => out.push(Stop {
+                id: kit.text_area_id(under.child("control").child("area")), line, takes: .AllKeys(r.id.clone())
+            })
+            .Keys { keys, .. } => for id in s.shortcuts.field_ids(end, r.id, keys.len()) {
+                line += 1
+                out.push(Stop { id, line, takes: if s.shortcuts.is_recording() { .AllKeys("") } else { .Press } })
+            }
+        }
+    }
+    if r.state is .Failed { again: .Some(_), .. } {
+        line += 1
+        out.push(Stop { id: kit.hit_id(under.child("problem").child("line").child("again")), line })
+    }
+}
+/// The first control of a row, where a link puts the keyboard.
+fn State.first_stop<M>(s: State, r: client.settings.rows.Row<M>, at: ui.Id) -> Option<ui.Id> {
+    let all: Vec<Stop> = []
+    let line: u64 = 0
+    s.add_row_stops(r, at, mut line, mut all)
+    if all.is_empty() { .None } else { .Some(all[0].id) }
+}
+
+@derive(Copy, Eq, Show, std.Variants) enum Direction { Up, Down, Left, Right }
+/// Where an arrow key goes from the control at `i`. Nothing past the ends.
+priv fn next_stop(all: [Stop], i: u64, to: Direction) -> Option<ui.Id> {
+    let line = all[i].line
+    match to {
+        .Right => if i + 1 < all.len && all[i + 1].line == line { .Some(all[i + 1].id) } else { .None }
+        .Left => if i > 0 && all[i - 1].line == line { .Some(all[i - 1].id) } else { .None }
+        .Down => {
+            for k in i + 1..all.len { if all[k].line != line { return .Some(all[k].id) } }
+            .None
+        }
+        .Up => {
+            // The first one of the last line before this.
+            let found: Option<u64> = .None
+            for k in 0..i {
+                if all[k].line == line { break }
+                if found is .None || found is .Some(f) && all[f].line != all[k].line { found = .Some(k) }
+            }
+            .Some(all[found?].id)
+        }
+    }
+}
+
+test "the arrow keys go from row to row, and through the buttons of one" {
+    let all: Vec<Stop> = []
+    for (name, line) in [("a", 0u64), ("b", 2), ("c", 2), ("d", 5)] { all.push(Stop { id: ui.key(name), line }) }
+    assert next_stop(all, 0, .Down) == .Some(ui.key("b")) && next_stop(all, 1, .Down) == .Some(ui.key("d"))
+    assert next_stop(all, 3, .Up) == .Some(ui.key("b")) && next_stop(all, 2, .Up) == .Some(ui.key("a"))
+    assert next_stop(all, 1, .Right) == .Some(ui.key("c")) && next_stop(all, 2, .Left) == .Some(ui.key("b"))
+    assert next_stop(all, 2, .Right) is .None && next_stop(all, 1, .Left) is .None
+    assert next_stop(all, 3, .Down) is .None && next_stop(all, 0, .Up) is .None
+}

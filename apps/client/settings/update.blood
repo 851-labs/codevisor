@@ -1,0 +1,157 @@
+/// What the settings do with each message.
+namespace client.settings
+
+pub fn State.on(
+    mut s: State, move m: Msg, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let now = cmds.now()
+    let out: Vec<Out> = []
+    match move m {
+        .List(m) => {
+            let event = cmds.scope({ (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut c =>
+                s.list.on(move m, mut c)
+            }
+            if event is .Some(.Selected { id, keys }) { out = s.select(id, keys, known, mut cmds) }
+        }
+        .Search(query) => out = s.find(query, known, mut cmds)
+        .StepMatch(by) => out = s.step_match(by, known, mut cmds)
+        .EnterPage => s.enter_page()
+        .Form(m) => {
+            let done = cmds.scope(
+                { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
+            ) { mut c => s.form.on(move m, s.page, mut c) }
+            match move done {
+                .Some(.Sent(m, given)) => return s.run(move m, given, mut cmds)
+                .Some(.Left) => cmds.focus(s.list.focus_id())
+                .None => {}
+            }
+        }
+        .Go(link) => out = s.go(link, known, mut cmds)
+        .GoInHistory(step) => {
+            let here = Visit { place: s.place, offset: s.offset }
+            if s.history.go(here, step < 0) is .Some(to) {
+                out = s.leave_page(mut cmds)
+                s.search = .Idle
+                s.show(to, known, mut cmds)
+            }
+        }
+        .FocusSearch => if s.ids.search.is_none() { s.awaits_search = true } else { cmds.focus(s.ids.search) }
+        .Drawn(ids) => {
+            s.ids = ids
+            if s.awaits_search { cmds.focus(ids.search) }
+            s.awaits_search = false
+        }
+        .Escape => if s.search is .Idle { return s.close(mut cmds) } else {
+            s.search = .Idle
+            s.apply_list(now)
+        }
+        .Close => return s.close(mut cmds)
+        .Scrolled(y) => s.offset = y
+        .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
+    }
+    out
+}
+/// A control was used.
+priv fn State.run(
+    mut s: State, move m: pages.Msg, given: rows.Given, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let all = cmds.scope({ (move m: pages.Msg) -> Msg => .Form(.Send(move m, .Press)) }) { mut c =>
+        pages.on(move m, given, mut c)
+    }
+    [Out.Page(move one) for one in move all]
+}
+/// What is typed there is saved before the page goes.
+priv fn State.leave_page(mut s: State, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    let left = s.form.unsaved(s.page) ?? return []
+    let .Sent(m, given) = move left else { return [] }
+    s.run(move m, given, mut cmds)
+}
+priv fn State.close(mut s: State, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    let out = s.leave_page(mut cmds)
+    out.push(.Close)
+    out
+}
+
+/// A row of the list was chosen. The keyboard stays in it.
+priv fn State.select(
+    mut s: State, id: str, has_keys: bool, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    if s.search is .Found { query, matches, .. } {
+        let i = matches.find_index({ m => m.link.to_text() == id }) ?? return []
+        let link = matches[i].link.clone()
+        s.search = .Found { query: query.clone(), matches: matches.clone(), at: i }
+        return s.show_link(link, false, true, known, mut cmds)
+    }
+    let place = places.Place.from_id(id) ?? return []
+    s.show_link(places.Link { place }, false, has_keys, known, mut cmds)
+}
+/// A link from elsewhere, or from another page. The control of its row gets the keyboard.
+fn State.go(
+    mut s: State, link: places.Link, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    s.search = .Idle
+    s.show_link(link, true, false, known, mut cmds)
+}
+/// Shows a page and lights the row on it.
+priv fn State.show_link(
+    mut s: State, link: places.Link, takes_keys: bool, is_passing: bool
+    known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let out: Vec<Out> = []
+    if link.place != s.place {
+        out = s.leave_page(mut cmds)
+        s.history.leave(Visit { place: s.place, offset: s.offset }, link.place, is_passing, cmds.now())
+        s.show(Visit { place: link.place }, known, mut cmds)
+    }
+    if !link.row.is_empty() { s.form.lead_to(link.row, takes_keys) }
+    s.apply_list(cmds.now())
+    out
+}
+priv fn State.show(mut s: State, to: Visit, known: pages.Known, mut cmds: ui.Cmds<Msg>) {
+    s.place = to.place
+    s.offset = to.offset
+    s.form.start_page()
+    s.refresh(known, cmds.now())
+    cmds.scroll(s.ids.view, if to.offset > 0.0 { .To { y: to.offset } } else { .Start }, false)
+}
+
+/// The best match shows while the person types.
+priv fn State.find(
+    mut s: State, query: str, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    if std.text.trim(query).is_empty() {
+        s.search = .Idle
+        s.apply_list(cmds.now())
+        return []
+    }
+    let matches = find(query, known)
+    let best: Option<places.Link> = if matches.is_empty() { .None } else {
+        .Some(matches[0].link.clone())
+    }
+    s.search = .Found { query: query.clone(), matches, at: 0 }
+    let .Some(link) = best else {
+        s.apply_list(cmds.now())
+        return []
+    }
+    s.show_link(link, false, true, known, mut cmds)
+}
+priv fn State.step_match(
+    mut s: State, by: i32, known: pages.Known, mut cmds: ui.Cmds<Msg>
+) -> Vec<Out> {
+    let .Found { query, matches, at } = s.search else {
+        cmds.focus(s.list.focus_id())
+        return []
+    }
+    let next = at.to_i64() + by.to_i64()
+    if next < 0 || next >= matches.len().to_i64() { return [] }
+    let i = next.to_u64()
+    let link = matches[i].link.clone()
+    s.search = .Found { query: query.clone(), matches: matches.clone(), at: i }
+    s.show_link(link, false, true, known, mut cmds)
+}
+/// To the row that was found, or to the first control.
+priv fn State.enter_page(mut s: State) {
+    if s.search is .Found { matches, at, .. } && !matches.is_empty() && !matches[at].link.row.is_empty() {
+        s.form.lead_to(matches[at].link.row, true)
+    } else { s.form.enter() }
+}

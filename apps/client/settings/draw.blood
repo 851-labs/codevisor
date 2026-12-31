@@ -1,0 +1,116 @@
+/// How the settings look: the list of pages under the search, and to its right the page under its bar.
+namespace client.settings
+
+priv const LIST_WIDTH: f32 = 220.0
+/// The list gives way in a narrow window.
+priv const MAX_LIST_SHARE: f32 = 0.38
+/// Longer lines than on a page this wide are hard to read, and a switch is too far from its name.
+priv const MAX_PAGE_WIDTH: f32 = 640.0
+priv const PAGE_PADDING: f32 = 20.0
+priv const PAGE_TOP: f32 = kit.SPACE_M
+priv const PAGE_BOTTOM: f32 = 28.0
+
+/// In all of `size`.
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.stack("settings", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        v.describe_name("Settings")
+        let panes = v.scope_id().child("panes")
+        let ids = Ids {
+            search: kit.navigation.search_id(panes.child("list"))
+            view: kit.scroll.content_id(panes.child("page").child("area"))
+        }
+        if s.ids != ids && v.place_of(ids.search) is .Some(_) { v.tell(.Drawn(ids)) }
+        s.bind_keys(ids.search, mut v)
+        let left = std.num.min(LIST_WIDTH, (size.w * MAX_LIST_SHARE).round())
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("list", ui.Box { w: .Fixed(left), h: .Fill, style: clip }) { mut v =>
+                s.draw_list(left, size.h, p, mut v)
+            }
+            let page = v.style(ui.Style { clip_children: true, bg: .Some(p.content_background) })
+            v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
+                s.draw_page(ui.Size { w: std.num.max(size.w - left, 1.0), h: size.h }, p, mut v)
+            }
+            v.describe_name("Page")
+        }
+        kit.tooltip_layer(mut v, s.tooltips, p) { move m => .Tooltip(move m) }
+    }
+}
+priv fn State.bind_keys(s: State, search: ui.Id, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Escape)
+    v.key(.Char { ch: '[' }, ui.Mods { cmd: true }, .GoInHistory(-1))
+    v.key(.Char { ch: ']' }, ui.Mods { cmd: true }, .GoInHistory(1))
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FocusSearch)
+    if v.is_focused(search) {
+        v.key_first(.Down, ui.Mods {}, .StepMatch(1))
+        v.key_first(.Up, ui.Mods {}, .StepMatch(-1))
+        v.key(.Enter, ui.Mods {}, .EnterPage)
+    }
+    if v.is_focused(s.list.focus_id()) {
+        v.key_first(.Right, ui.Mods {}, .EnterPage)
+        v.key_first(.Enter, ui.Mods {}, .EnterPage)
+    }
+}
+priv fn State.draw_list(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.material("material", .Sidebar, ui.CornerRadii {})
+    v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
+        s.list.draw(p.on_pane(), mut v, w, h)
+    }
+    if s.search is .Found { matches, .. } && matches.is_empty() {
+        let y = kit.navigation.SEARCH_HEADER_HEIGHT + kit.SPACE_M
+        let room = ui.Rect.new(kit.SPACE_L, y, w - kit.SPACE_L * 2.0, p.line_height(.Body))
+        kit.place_text(mut v, "nothing", "No settings found", room, p.centered(.Body), p.on_pane().secondary)
+    }
+    s.list.draw_search(mut v, s.query(), "Search settings", w, p) { move text => .Search(move text) }
+}
+priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = std.num.min(size.w - PAGE_PADDING * 2.0, MAX_PAGE_WIDTH)
+    let side = ((size.w - w) / 2.0).floor()
+    let pad = ui.Insets { left: side, top: PAGE_TOP, right: side, bottom: PAGE_BOTTOM }
+    let spec = kit.scroll.ScrollAreaStyle { top_bar_height: kit.TOOLBAR_HEIGHT, edge: .Opaque, pad }
+    kit.scroll.area(mut v, "area", p, ui.Box { h: .Fill }, spec) { mut v =>
+        s.tell_scroll(mut v)
+        v.col("column", ui.Box { w: .Fixed(w) }) { mut v =>
+            // Each page has a box of its own, so that nothing glides from one to the next.
+            v.scope(
+                "on ${s.place.id()}",
+                { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
+            ) { mut v =>
+                let room = ui.Size { w, h: std.num.max(size.h - kit.TOOLBAR_HEIGHT - PAGE_TOP - PAGE_BOTTOM, 1.0) }
+                s.form.draw(s.page, room, p, mut v)
+            }
+        }
+    }
+    s.draw_bar(size.w, p, mut v)
+}
+/// Back and Forward with the name of the page, and at the end what closes the settings.
+priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let look = ui.Style { overlay: true, blocks_input: false, pad: ui.Insets.xy(PAGE_PADDING, 0.0) }
+    let line = ui.Box { h: .Fixed(kit.TOOLBAR_HEIGHT), align: .Center, gap: kit.SPACE_M, style: v.style(look) }
+    v.row("bar", line) { mut v =>
+        let h = p.metrics.toolbar_control_height
+        v.stack("history", ui.Box { w: .Fixed(kit.HISTORY_WIDTH), h: .Fixed(h) }) { mut v =>
+            let can = kit.ToolbarHistory {
+                can_go_back: !s.history.back.is_empty(), can_go_forward: !s.history.forward.is_empty()
+            }
+            kit.toolbar_history(mut v, "buttons", "History", can, p) { step => .GoInHistory(step) }
+            let tips = [kit.tooltip_text("Back", "⌘["), kit.tooltip_text("Forward", "⌘]")]
+            kit.group_tooltips(mut v, "buttons", s.tooltips, tips) { move m => .Tooltip(move m) }
+        }
+        let ink = ui.Style { font: p.font_with_face(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
+        v.text_box("title", s.place.title(), .Fill, .Hug, v.style(ink))
+        v.describe_heading(1)
+        v.stack("close", ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
+            let name = kit.tooltip_text("Close Settings", "esc")
+            let icon = client.icons.Icon.Dismiss.symbol()
+            kit.toolbar_button(mut v, "button", name, icon, kit.ControlState {}, p, .Close)
+            kit.tooltip(mut v, "button", s.tooltips, name) { move m => .Tooltip(move m) }
+        }
+    }
+}
+/// Tells how far the page is scrolled, for Back to come back there. Call it in the scroll view.
+priv fn State.tell_scroll(s: State, mut v: ui.View<Msg>) {
+    let at = v.place_of(v.scope_id().child("column")) ?? return
+    let offset = std.num.max(0.0, PAGE_TOP + kit.TOOLBAR_HEIGHT - at.rect.y)
+    if (offset - s.offset).abs() >= 0.5 { v.tell(.Scrolled(offset)) }
+}

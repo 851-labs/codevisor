@@ -1,0 +1,65 @@
+/// The keys of every command. One that is taken by another command says so, and which.
+namespace client.settings.pages
+
+fn shortcuts(k: Known) -> client.settings.rows.Page<Msg> {
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    let is_changed = false
+    for group in k.commands {
+        let rows: Vec<client.settings.rows.Row<Msg>> = []
+        for c in group.commands {
+            is_changed = is_changed || k.keymap.is_customized(c.id)
+            rows.push(command_row(k, c))
+        }
+        sections.push(section(group.title, move rows))
+    }
+    if !sections.is_empty() { sections[0].scope = .Some(.ThisComputer) }
+    let reset = client.settings.rows.Button {
+        is_enabled: is_changed, ..client.settings.rows.Button.new("Reset All…", Msg.Ask(.ResetAllKeys))
+    }
+    sections.push(section("", []).with_buttons([move reset]))
+    page_of(move sections)
+}
+priv fn command_row(k: Known, c: kit.commands.Command) -> client.settings.rows.Row<Msg> {
+    let keys = k.keymap.keys_of(c.id)
+    let (problems, taken): (Vec<str>, Vec<str>) = ([], [])
+    let labels = ""
+    for one in keys {
+        let label = one.label()
+        labels.push(" $label")
+        let problem = ""
+        for other in k.keymap.conflicts(c.id, one) {
+            let words = conflict_words(other, label)
+            // Where these keys win, nothing is wrong here, but the person may miss the other command.
+            if other.takes_precedence == .Some(true) {
+                taken.push(words)
+            } else if problem.is_empty() { problem = words }
+        }
+        problems.push(move problem)
+    }
+    let is_changed = k.keymap.is_customized(c.id)
+    let title = std.text.replace(c.title, "…", "")
+    row(
+        "keys ${c.id}", title,
+        .Keys { keys: move keys, is_changed, problems: move problems, msg: .SetKeys(c.id.clone()) }
+    ).about(std.text.join(taken, " ")).found_by("shortcut key hotkey ${c.keywords}$labels").in_state(k.save_state(.Shortcuts))
+}
+priv fn conflict_words(c: kit.commands.Conflict, keys: str) -> str {
+    match c.kind {
+        .Same => match c.takes_precedence {
+            .Some(true) => "$keys doesn’t do “${c.title}” any more."
+            .Some(false) => "$keys does “${c.title}” now."
+            .None => "“${c.title}” has $keys too."
+        }
+        .Prefix => "“${c.title}” begins with $keys too, so this one waits for more keys first."
+        .Extends => "“${c.title}” has ${c.keys.label()}, which these begin with."
+    }
+}
+
+test "of two commands with the same keys, both say which one they run" {
+    let all = [kit.commands.Command.new("a", "New Chat").keys("cmd+n"), kit.commands.Command.new("b", "Sidebar").keys("cmd+b")]
+    let map = kit.commands.Keymap.new(all)
+    let keys = kit.Shortcut.parse("cmd+b") ?? return assert false
+    map.set("a", [keys.clone()])
+    assert conflict_words(map.conflicts("a", keys)[0], "⌘B") == "⌘B doesn’t do “Sidebar” any more."
+    assert conflict_words(map.conflicts("b", keys)[0], "⌘B") == "⌘B does “New Chat” now."
+}

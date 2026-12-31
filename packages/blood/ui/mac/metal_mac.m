@@ -5076,7 +5076,18 @@ static const AtlasEntry *lookup_or_raster_icon(
                 CGContextScaleCTM(into, dw / isz.width, dh / isz.height);
                 at = NSMakeRect(0.0, 0.0, isz.width, isz.height);
             }
-            [img drawInRect:at fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            void (^paint)(void) = ^{
+                [img drawInRect:at fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+            };
+            // AppKit turns some symbols around in the dark, such as circle.lefthalf.filled, and it means the look of the
+            // Mac and not that of the window. One of a single color is only a mask here, so it is the same in both.
+            if (@available(macOS 11.0, *)) {
+                if (kind == UI_ICON_SYMBOL && !icon_is_multicolor(weight)) {
+                    [[NSAppearance appearanceNamed:NSAppearanceNameAqua] performAsCurrentDrawingAppearance:paint];
+                    return;
+                }
+            }
+            paint();
         };
         draw(ctx);
 #endif

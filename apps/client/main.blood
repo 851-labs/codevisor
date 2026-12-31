@@ -31,9 +31,7 @@ pub fn main() -> u8 {
         defer dev_tools.tools.close_headless()
         let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
         match a.source.clone() {
-            .Samples => provide {
-                samples.SampleMachines, samples.Documents, samples.Files, samples.Review, samples.Terminals
-            } {
+            .Samples => provide { samples.Everything } {
                 while r.next(mut a, windows, draw_window, on, {
                     (mut a, _id, mut sh, mut w, move t) -> (bool, u64) => a.run_turn(mut sh, mut w, t)
                 }) {}
@@ -45,6 +43,7 @@ pub fn main() -> u8 {
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
                     checkout.LiveReview(workers.review)
                     checkout.LiveFiles(workers.files, workers.transfers), NoDocuments, NoTerminals
+                    NoPreferences, NoComputer
                 } {
                     workers.run_while(folders) {
                         while r.next(mut a, windows, draw_window, on, {
@@ -79,17 +78,14 @@ priv fn App.run_turn(
     mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
-        workspaces.MachineService, workspaces.Documents, workspaces.Files, workspaces.Review, workspaces.Terminals
-        ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
-        std.sys.Fs, std.sys.Stdio
+        window.News, ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket
+        std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
     for m in move a.window.take_news() { a.send(mut w, move m) }
-    if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) {
-        let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
-    }
+    if a.window.tools.pictures.is_on && !a.next_picture(sh, mut w) { a.window.tools.end_run(sh) }
     dev_tools.tools.run_after_turn(mut a.window.tools, mut sh, mut w, t)
 }
 fn App.send(mut a: App, mut w: ui.Scene<window.Msg>, move m: window.Msg) {

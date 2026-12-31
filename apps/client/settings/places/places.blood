@@ -1,0 +1,44 @@
+/// Where one can be in the settings. The order is that of the list.
+namespace client.settings.places
+
+@derive(Copy, Eq, Show, std.Variants) pub enum Place { General, Appearance, Notifications, Shortcuts, Developer }
+
+pub fn Place.title(p: Place) -> str {
+    match p {
+        .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
+        .Shortcuts => "Shortcuts", .Developer => "Developer"
+    }
+}
+/// What a link calls it. It stays when the title changes.
+pub fn Place.id(p: Place) -> str {
+    match p {
+        .General => "general", .Appearance => "appearance", .Notifications => "notifications"
+        .Shortcuts => "shortcuts", .Developer => "developer"
+    }
+}
+pub fn Place.from_id(id: str) -> Option<Place> { Place.values().find({ p => p.id() == id }) }
+
+/// A page, or one row of it by its id.
+@derive(Eq, Show) pub struct Link { pub place: Place, pub row: str = "" }
+pub fn Link.to(place: Place, row: str) -> Link { Link { place, row: row.clone() } }
+
+priv const SCHEME: str = "codevisor://settings/"
+/// "codevisor://settings/general/ask-before-quitting".
+pub fn Link.to_text(l: Link) -> str {
+    if l.row.is_empty() { "$SCHEME${l.place.id()}" } else { "$SCHEME${l.place.id()}/${l.row}" }
+}
+/// Nothing for a link to somewhere else, and for a page that this version doesn't have.
+pub fn Link.from_text(text: str) -> Option<Link> {
+    let rest = std.text.strip_prefix(text, SCHEME) catch { std.NotFound { .. } => return .None }
+    let parts = std.text.split(rest, "/")
+    let place = Place.from_id(parts[0])?
+    .Some(Link { place, row: if parts.len() > 1 { parts[1].clone() } else { "" } })
+}
+
+test "a link reads as it was written" {
+    let link = Link.to(.General, "ask-before-quitting")
+    assert link.to_text() == "codevisor://settings/general/ask-before-quitting"
+    assert Link.from_text(link.to_text()) == .Some(link)
+    assert Link.from_text("codevisor://settings/shortcuts") == .Some(Link { place: .Shortcuts })
+    assert Link.from_text("codevisor://settings/horoscope") is .None && Link.from_text("https://example.com") is .None
+}

@@ -1,0 +1,116 @@
+/// The settings in the window: what they show, and what each choice changes here at once.
+namespace client.window
+
+/// Everything the settings are about. The window owns it, because other parts of it read it too.
+struct Chosen {
+    preferences: client.preferences.Preferences = client.preferences.Preferences.new()
+    device: client.device.Device = client.device.Device.new()
+    /// The commands as the page of shortcuts lists them.
+    groups: Vec<client.settings.pages.CommandGroup> = []
+}
+fn Chosen.new() -> Chosen {
+    Chosen { groups: [
+        client.settings.pages.CommandGroup { title: title.clone(), commands: [c.for_kit() for c in all] }
+        for (title, all) in command_groups()
+    ] }
+}
+priv fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
+    client.settings.pages.Known {
+        preferences: s.chosen.preferences, device: s.chosen.device, keymap: s.commands.keymap, commands: s.chosen.groups
+    }
+}
+/// Shows the settings at a row, or where they are open.
+fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, mut cmds: ui.Cmds<Msg>) {
+    let .Some(settings) = std.mem.take(mut s.settings) else {
+        s.settings = .Some(client.settings.State.open(link, s.known_to_settings(), cmds.now()))
+        return
+    }
+    s.settings = .Some(move settings)
+    s.on_settings(if link is .Some(l) { .Go(l.clone()) } else { .FocusSearch }, mut cmds)
+}
+fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(settings) = std.mem.take(mut s.settings) else { return }
+    let out = cmds.scope({ (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut c =>
+        settings.on(move m, s.known_to_settings(), mut c)
+    }
+    s.settings = .Some(move settings)
+    if out.is_empty() { return }
+    let links: Vec<client.settings.places.Link> = []
+    for one in move out {
+        match move one {
+            .Close => s.settings = .None
+            .Page(.Choose(setting, value)) => s.choose(setting, move value)
+            .Page(.Retry(setting)) => {
+                s.chosen.preferences.retry(setting)
+                s.apply_preference(setting)
+            }
+            .Page(.Begin(task)) => s.chosen.device.begin(move task)
+            .Page(.Go(link)) => links.push(move link)
+            .Page(.SetKeys(command, keys)) => {
+                s.commands.keymap.set(command, move keys)
+                s.choose(.Shortcuts, .Text(s.commands.keymap.to_text()))
+            }
+            .Page(.ResetKeys(one)) => {
+                if one is .Some(command) { s.commands.keymap.reset(command) } else { s.commands.keymap.reset_all() }
+                s.choose(.Shortcuts, .Text(s.commands.keymap.to_text()))
+            }
+        }
+    }
+    s.refresh_settings(cmds.now())
+    for link in move links { s.open_settings(.Some(link), mut cmds) }
+}
+fn State.choose(mut s: State, setting: client.preferences.Setting, move value: client.preferences.Value) {
+    s.chosen.preferences.choose(setting, move value)
+    s.apply_preference(setting)
+}
+/// What follows from a setting in this window.
+priv fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
+    match setting {
+        .Appearance => s.appearance = kit.appearance_from_id(s.chosen.preferences.text(.Appearance))
+        .Shortcuts => {
+            // A line for a command that this version doesn't have stays in the store until the keys change.
+            let _ = s.commands.keymap.from_text(s.chosen.preferences.text(.Shortcuts))
+        }
+        // Asked for when it matters, or by a part that isn't here yet.
+        .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
+        | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound | .UpdateChannel | .ConnectedAgents
+        | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice => {}
+    }
+}
+priv const APPLIED_HERE: [client.preferences.Setting; 2] = [.Appearance, .Shortcuts]
+priv fn State.refresh_settings(mut s: State, now: u64) {
+    let .Some(settings) = std.mem.take(mut s.settings) else { return }
+    settings.refresh(s.known_to_settings(), now)
+    s.settings = .Some(move settings)
+}
+
+/// Something about the settings came from outside: the store, or this computer.
+pub enum Learned { Preference(client.preferences.Update), Device(client.device.Update) }
+fn State.learn(mut s: State, move what: Learned, now: u64) {
+    match move what {
+        .Device(u) => s.chosen.device.on(move u)
+        .Preference(u) => {
+            let before = [s.chosen.preferences.text(one) for one in APPLIED_HERE]
+            s.chosen.preferences.on(move u)
+            for i in 0..before.len() {
+                if s.chosen.preferences.text(APPLIED_HERE[i]) != before[i] { s.apply_preference(APPLIED_HERE[i]) }
+            }
+        }
+    }
+    s.refresh_settings(now)
+}
+/// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
+fn State.learned(s: State) -> Vec<Msg> needs { client.preferences.Store, client.device.Host } {
+    let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.take_updates()]
+    for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
+    out
+}
+
+/// Quitting asks first, unless the person doesn't want that. A tool that ends its run is no person.
+fn State.quit(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.tools.is_ending || !s.chosen.preferences.is_on(.AskBeforeQuitting) { return cmds.quit() }
+    let alert = ui.Alert.new<Msg>("Quit Codevisor?", "Your agents go on working on their machines.")
+    alert.button("Quit", .Normal, .QuitNow)
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}

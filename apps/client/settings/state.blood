@@ -1,0 +1,108 @@
+/// The settings as they are open: the page, what the search found, and where the person has been. They end when they
+/// are closed.
+namespace client.settings
+
+pub enum Msg {
+    List(kit.navigation.Msg)
+    Search(str)
+    /// The arrow keys in the search field go through what it found.
+    StepMatch(i32)
+    /// The keyboard goes from the search or the list to the page.
+    EnterPage
+    Form(form.Msg<pages.Msg>)
+    Go(places.Link)
+    /// Back with -1, Forward with 1.
+    GoInHistory(i32)
+    FocusSearch, Escape, Close
+    /// These are on screen now.
+    Drawn(Ids)
+    /// How far the page is scrolled down now.
+    Scrolled(f32)
+    Tooltip(kit.TooltipMsg)
+}
+/// For the window.
+@derive(Eq) pub enum Out { Close, Page(pages.Out) }
+
+pub struct State {
+    priv place: places.Place
+    /// What `place` has on it now, so that `draw` only shows it.
+    priv page: rows.Page<pages.Msg>
+    priv form: form.State
+    priv list: kit.navigation.State
+    priv search: Search = .Idle
+    priv history: History = History {}
+    priv offset: f32 = 0.0
+    priv tooltips: kit.TooltipState
+    priv ids: Ids = Ids {}
+    /// The search gets the keyboard once it is on screen.
+    priv awaits_search: bool = false
+}
+/// Where the last frame had the search and what scrolls. Nothing here knows which window that is in.
+@derive(Copy, Eq) pub struct Ids { priv search: ui.Id = ui.NO_KEY, priv view: ui.Id = ui.NO_KEY }
+/// What the list beside the page has.
+enum Search {
+    /// The pages.
+    Idle
+    /// What was found, with the one that shows. None shows if nothing was found.
+    Found { query: str, matches: Vec<Match>, at: u64 }
+}
+
+/// At this row or page. Without one it is the first page, with the keyboard in the search: whoever opens the settings
+/// looks for something.
+pub fn State.open(
+    link: Option<places.Link>, known: pages.Known, now: u64
+) -> State {
+    let place: places.Place = if link is .Some(l) { l.place } else { .General }
+    let s = State {
+        place, page: pages.page(place, known), form: form.State.new()
+        list: kit.navigation.State.new("Settings", top: kit.navigation.SEARCH_HEADER_HEIGHT)
+        tooltips: kit.TooltipState.new(), awaits_search: link is .None
+    }
+    if link is .Some(l) && !l.row.is_empty() { s.form.lead_to(l.row, true) }
+    s.refresh(known, now)
+    s
+}
+/// Call it after everything that changes what is known.
+pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
+    s.page = pages.page(s.place, known)
+    s.form.follow(s.page)
+    s.find_again(known)
+    s.apply_list(now)
+}
+/// What was found can have another name now, or be gone. The one that shows stays, if it is still there.
+priv fn State.find_again(mut s: State, known: pages.Known) {
+    let .Found { query, matches: old, at } = s.search else { return }
+    let matches = find(query, known)
+    let same: Option<u64> = if old.is_empty() { .None } else { matches.find_index({ m => m.link == old[at].link }) }
+    let at = same ?? std.num.min(at, std.num.max(matches.len(), 1) - 1)
+    s.search = .Found { query: query.clone(), matches, at }
+}
+pub fn State.title(s: State) -> str { s.place.title() }
+
+/// The rows of the list, and which of them shows.
+fn State.apply_list(mut s: State, now: u64) {
+    match s.search {
+        .Idle => {
+            let rows = [
+                kit.navigation.Item.new(place.id(), place.title(), client.icons.for_place(place).symbol())
+                for place in places.Place.values()
+            ]
+            s.list.apply(move rows, .Some(s.place.id()), .None, now)
+        }
+        .Found { matches, at, .. } => {
+            let rows = [m.item() for m in matches]
+            let shown: Option<str> = if matches.is_empty() { .None } else { .Some(matches[at].link.to_text()) }
+            s.list.apply(move rows, shown.clone(), shown, now)
+        }
+    }
+}
+/// The page is under the title, as the same words can be on several.
+priv fn Match.item(m: Match) -> kit.navigation.Item {
+    let page = if m.link.row.is_empty() { "Page" } else { m.link.place.title() }
+    kit.navigation.Item {
+        subtitle: page, height: MATCH_HEIGHT
+        ..kit.navigation.Item.new(m.link.to_text(), m.title, m.icon.symbol())
+    }
+}
+priv const MATCH_HEIGHT: f32 = 40.0
+fn State.query(s: State) -> str { if s.search is .Found { query, .. } { query.clone() } else { "" } }

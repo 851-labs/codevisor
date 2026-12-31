@@ -1,0 +1,124 @@
+/// Short ways to write the rows of a page, and how a page inside another says what it sends.
+namespace client.settings.rows
+
+pub fn Row.new<M>(id: str, title: str, move control: Control<M>) -> Row<M> {
+    Row { id: id.clone(), title: title.clone(), control }
+}
+pub fn Row.switch<M>(id: str, title: str, is_on: bool, move msg: M) -> Row<M> {
+    Row.new(id, title, .Switch { is_on, msg })
+}
+pub fn Row.choice<M>(id: str, title: str, move options: Vec<Choice>, selected: str, move msg: M) -> Row<M> {
+    Row.new(id, title, .Choice { options, selected: selected.clone(), msg, more: [] })
+}
+pub fn Row.button<M>(id: str, title: str, move button: Button<M>) -> Row<M> {
+    Row.new(id, title, .Buttons { status: .Quiet, buttons: [button] })
+}
+/// Something that can only be read.
+pub fn Row.value<M>(id: str, title: str, value: str) -> Row<M> {
+    Row.new(id, title, .Buttons { status: .Words(value.clone()), buttons: [] })
+}
+pub fn Row.open<M>(id: str, title: str, move status: Status, move msg: M) -> Row<M> {
+    Row.new(id, title, .Open { status, msg })
+}
+pub fn Row.field<M>(id: str, title: str, value: str, move msg: M) -> Row<M> {
+    Row.new(id, title, .Field { value: value.clone(), prompt: "", msg })
+}
+/// What it does, in one sentence.
+pub fn Row.about<M>(move r: Row<M>, detail: str) -> Row<M> { Row { detail: detail.clone(), ..r } }
+/// More words that the search finds it by.
+pub fn Row.found_by<M>(move r: Row<M>, words: str) -> Row<M> { Row { words: words.clone(), ..r } }
+pub fn Row.with_icon<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { icon: .Some(icon), ..r } }
+pub fn Row.in_state<M>(move r: Row<M>, move state: RowState<M>) -> Row<M> { Row { state, ..r } }
+
+/// For whom the section counts, beside its title.
+pub fn Section.counts_for<M>(move s: Section<M>, scope: Scope) -> Section<M> { Section { scope: .Some(scope), ..s } }
+/// A sentence under the rows.
+pub fn Section.noted<M>(move s: Section<M>, note: str) -> Section<M> { Section { note: note.clone(), ..s } }
+/// Why nothing in it can be changed now. An empty reason is none.
+pub fn Section.off_for<M>(move s: Section<M>, reason: str) -> Section<M> { Section { off_reason: reason.clone(), ..s } }
+pub fn Section.with_buttons<M>(move s: Section<M>, move buttons: Vec<Button<M>>) -> Section<M> {
+    Section { buttons, ..s }
+}
+pub fn Button.destructive<M>(title: str, move msg: M) -> Button<M> {
+    Button { kind: .Destructive, ..Button.new(title, move msg) }
+}
+pub fn Choice.about(move c: Choice, detail: str) -> Choice { Choice { detail: detail.clone(), ..c } }
+
+/// Whether its control can be used.
+pub fn Row.is_off<M>(r: Row<M>) -> bool { r.state is .Off { .. } }
+/// What stands under the title: of a choice that has its own sentence, that one. Why it is off comes after it.
+pub fn Row.shown_detail<M>(r: Row<M>) -> str {
+    let detail = r.detail.clone()
+    if r.control is .Choice { options, selected, .. } {
+        for o in options { if o.id == selected && !o.detail.is_empty() { detail = o.detail.clone() } }
+    }
+    let .Off { reason } = r.state else { return detail }
+    if detail.is_empty() { reason.clone() } else { "$detail $reason" }
+}
+pub fn Page.new<M>(move sections: Vec<Section<M>>) -> Page<M> { Page { body: .Sections(sections) } }
+pub fn Page.row<M>(p: Page<M>, id: str) -> Option<view Row<M>> {
+    let .Sections(all) = p.body else { return .None }
+    for s in all { for r in s.rows { if r.id == id { return .Some(r) } } }
+    .None
+}
+
+/// The same page for the owner of the one that made it, whose messages are its own in `wrap`.
+pub fn Page.map<A, B>(move p: Page<A>, wrap: (move A) -> B) -> Page<B> {
+    let Page { notices, body } = move p
+    Page {
+        notices: [map_notice(move n, wrap) for n in move notices]
+        body: match move body {
+            .Sections(all) => .Sections([map_section(move s, wrap) for s in move all])
+            .Loading(text) => .Loading(text)
+            .Empty(EmptyPage { icon, title, text, button, second_button }) => .Empty(EmptyPage {
+                icon, title, text, button: map_optional_button(move button, wrap)
+                second_button: map_optional_button(move second_button, wrap)
+            })
+        }
+    }
+}
+priv fn map_notice<A, B>(move n: Notice<A>, wrap: (move A) -> B) -> Notice<B> {
+    let Notice { id, kind, title, text, button } = move n
+    Notice { id, kind, title, text, button: map_optional_button(move button, wrap) }
+}
+priv fn map_optional_button<A, B>(move b: Option<Button<A>>, wrap: (move A) -> B) -> Option<Button<B>> {
+    match move b { .Some(b) => .Some(map_button(move b, wrap)), .None => .None }
+}
+priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
+    let Button { title, msg, kind, icon, is_enabled } = move b
+    Button { title, msg: wrap(move msg), kind, icon, is_enabled }
+}
+priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
+    let Section { title, rows, scope, note, buttons, off_reason } = move s
+    Section {
+        title, rows: [map_row(move r, wrap) for r in move rows], scope, note
+        buttons: [map_button(move b, wrap) for b in move buttons], off_reason
+    }
+}
+priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
+    let Row { id, title, detail, words, icon, control, state } = move r
+    Row {
+        id, title, detail, words, icon, control: map_control(move control, wrap)
+        state: match move state {
+            .Ready => .Ready, .Saving => .Saving, .Off { reason } => .Off { reason }
+            .Failed { reason, again } => .Failed {
+                reason, again: match move again { .Some(m) => .Some(wrap(move m)), .None => .None }
+            }
+        }
+    }
+}
+priv fn map_control<A, B>(move c: Control<A>, wrap: (move A) -> B) -> Control<B> {
+    match move c {
+        .Switch { is_on, msg } => .Switch { is_on, msg: wrap(move msg) }
+        .Choice { options, selected, msg, more } => .Choice {
+            options, selected, msg: wrap(move msg), more: [map_button(move b, wrap) for b in move more]
+        }
+        .Pictures { options, selected, msg } => .Pictures { options, selected, msg: wrap(move msg) }
+        .Buttons { status, buttons } => .Buttons { status, buttons: [map_button(move b, wrap) for b in move buttons] }
+        .Open { status, msg } => .Open { status, msg: wrap(move msg) }
+        .Field { value, prompt, msg } => .Field { value, prompt, msg: wrap(move msg) }
+        .LongField { value, prompt, msg } => .LongField { value, prompt, msg: wrap(move msg) }
+        .Secret { status, prompt, msg } => .Secret { status, prompt, msg: wrap(move msg) }
+        .Keys { keys, is_changed, problems, msg } => .Keys { keys, is_changed, problems, msg: wrap(move msg) }
+    }
+}
