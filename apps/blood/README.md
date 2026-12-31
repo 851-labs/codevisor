@@ -125,6 +125,8 @@ Choose New Bot… in the command palette, or New Bot in Bots, to draft a local b
 
 On Mac in an interactive session, right-click a bot in the sidebar to choose **Edit**, **Fork…** or **Archive**. An archived bot offers **Unarchive**. Editing, forking and archiving open the conversation first. Forking and archiving still require review.
 
+With Developer Mode enabled, open a personal bot’s **Info → Debug → Show Full Transcript**. The separate read-only window stays open when you switch conversations. Open **Worked** to inspect verified tool results, or load earlier messages above the first turn. The reader withholds private or incomplete content. Opening the window never sends a prompt or marks a message read.
+
 On Mac, **Add to Chat** also works in active bot conversations that allow changes. Select text in one or more delivered messages. Each excerpt stays linked to its original message when you load earlier history. Up to eight excerpts totaling 4 KiB can fit in a bot message. Their references and your comment count toward its 8 KiB limit. If a source changes, remove that excerpt and select it again.
 
 You can send another message while a bot is working. Up to eight messages can await delivery at once. Each keeps its own text and attachments until the conversation confirms it. **Retry** reuses the original message ID. **Remove** discards a failed or unconfirmed message from this window. If the server already received it, it can still appear in the conversation.

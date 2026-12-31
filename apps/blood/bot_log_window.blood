@@ -1,0 +1,153 @@
+namespace codevisor
+
+struct BotLogPanel {
+    bot: str
+    serial: u64
+    window: ui.Window
+    scene: ui.Scene<Msg>
+    state: State
+}
+
+struct BotLogWindows {
+    panels: Vec<BotLogPanel> = []
+    sequence: u64 = 0
+    next: u64 = 0
+}
+
+fn BotLogWindows.close_all(mut logs: BotLogWindows) needs { ui.WindowHost } {
+    for i in 0..logs.panels.len() { logs.panels[i].window.close() }
+}
+
+fn BotLogWindows.index(logs: BotLogWindows, bot: str) -> Option<u64> {
+    for i in 0..logs.panels.len() {
+        if logs.panels[i].bot == bot { return .Some(i) }
+    }
+    .None
+}
+
+priv fn BotLogWindows.show(mut logs: BotLogWindows, s: State, move source: BotLogSource) needs { ui.WindowHost } {
+    let title = "${source.name} – Full Transcript"
+    if logs.index(source.bot) is .Some(i) {
+        if logs.panels[i].state.reader.wanted == source.route {
+            let _ = logs.panels[i].window.set_title(title)
+            logs.panels[i].window.set_visible(true)
+            bot_log_action(mut logs.panels[i].state, .Refresh)
+            return
+        }
+        logs.panels[i].window.close()
+        let _ = logs.panels.remove(i) catch { NotFound {} => return }
+    }
+    let mode = ui.SurfaceMode.Standard { tabbed: false, unified_toolbar: false, min_w_pt: 390.0, min_h_pt: 320.0 }
+    let window = ui.Window.open(760.0, 820.0, title, if s.colors.dark { .Dark } else { .Light }, mode)
+    if !window.is_open() { return }
+    let scene = ui.Scene.new<Msg>(760.0, 820.0)
+    sync_client_look(mut scene, window)
+    let state = State {
+        typefaces: typefaces(mut window), density: window.ui_scale(), colors: s.colors.clone(),
+        reader: Reader { wanted: source.route.clone() }
+    }
+    logs.sequence += 1
+    logs.panels.push(BotLogPanel {
+        bot: source.bot.clone(), serial: logs.sequence, window: move window, scene: move scene, state: move state
+    })
+}
+
+priv fn BotLogWindows.receive(mut logs: BotLogWindows, mut s: State, replies: std.sync.Channel<Reply>, now: u64) {
+    if s.bot_log.pending == 0 { return }
+    let .Ok(reply) = replies.try_recv() else { return }
+    let serial = std.mem.replace(mut s.bot_log.pending, 0u64)
+    for i in 0..logs.panels.len() {
+        if logs.panels[i].serial == serial {
+            logs.panels[i].receive(move reply, now)
+            return
+        }
+    }
+}
+
+priv fn BotLogPanel.receive(mut panel: BotLogPanel, move reply: Reply, now: u64) {
+    if !reply.waiting {
+        remember_bot_scroll(mut panel.state, panel.scene)
+        if panel.state.bot_log.next.contains(":before:") { panel.state.bot_log.follow = false }
+    }
+    if bot_log_reply(mut panel.state, move reply, now) { panel.scene.invalidate() }
+}
+
+priv fn BotLogWindows.send(mut logs: BotLogWindows, mut s: State, requests: std.sync.Channel<str>, now: u64) needs { SystemAppearance } {
+    if !idle_reader(s) || s.closing is .Some || s.settings.prompt != .None { return }
+    let background = background_available(s)
+    let count = logs.panels.len()
+    for j in 0..count {
+        let i = (logs.next + j) % count
+        let refresh = background && SystemAppearance.visible(logs.panels[i].window.host_handle()) != 0
+        let request = next_bot_log(mut logs.panels[i].state, now, refresh)
+        if request.is_empty() { continue }
+        if requests.try_send(move request) is .Ok {
+            s.bot_log.pending = logs.panels[i].serial
+            logs.next = i + 1
+        }
+        return
+    }
+}
+
+priv fn BotLogPanel.present(mut panel: BotLogPanel, s: State) needs { ui.WindowHost } {
+    let dark = s.colors.dark
+    if panel.state.colors.dark != dark {
+        panel.state.colors = s.colors.clone()
+        let _ = panel.window.set_theme(if dark { .Dark } else { .Light })
+        panel.scene.invalidate()
+    }
+    let density = panel.window.ui_scale()
+    if density > 0.0 && density != panel.state.density {
+        panel.state.density = density
+        panel.scene.invalidate()
+    }
+    follow_output_focus(mut panel.state.copies, mut panel.scene)
+    let kind = panel.scene.step_host_with(panel.state, mut panel.window, bot_log_draw)
+    if bot_scroll(mut panel.state, mut panel.scene) {
+        kind = panel.scene.step_host_with(panel.state, mut panel.window, bot_log_draw)
+    }
+    let active = panel.scene.wants_frame()
+    if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
+        let _ = panel.window.present(mut panel.scene, kind, active)
+        client_tab_stops(panel.state, mut panel.scene)
+    }
+}
+
+priv fn BotLogPanel.poll(mut panel: BotLogPanel, host: u64, mut events: [ui.engine.HostEvent]) -> bool needs { ui.WindowHost, SettingsHost } {
+    let handle = panel.window.host_handle()
+    clear_events(mut events)
+    let alive = panel.window.poll_inputs_with(0, mut events, mut panel.scene, mut panel.state, ui.OutlineText {}, bot_log_draw, |mut s, move msg, move cmds| {
+        if msg is .CopyCode || msg is .CopyFence {
+            let written = ui.engine.host_clipboard_write(handle, copy_text(msg))
+            s.bot_log.copied = written
+            copy_result(mut s.copies, msg, written, mut cmds)
+            return move cmds
+        }
+        if msg is .Follow { href, .. } && !href.is_empty() {
+            s.bot_log.copied = ui.engine.host_clipboard_write(handle, href)
+            return move cmds
+        }
+        bot_log_on(mut s, move msg, move cmds)
+    })
+    client_events(mut panel.scene, panel.window, events)
+    reopen_main(host, events)
+    !panel.state.bot_log.dismiss && (alive || application_quit(events))
+}
+
+fn BotLogWindows.update(mut logs: BotLogWindows, mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64, host: u64, mut events: [ui.engine.HostEvent]) needs { ui.WindowHost, SystemAppearance, SettingsHost } {
+    if std.mem.replace(mut s.bot_log.opening, .None) is .Some(source) {
+        if bot_log_offer(s) is .Some(current) && current.bot == source.bot && current.route == source.route {
+            logs.show(s, move source)
+        }
+    }
+    logs.receive(mut s, replies, now)
+    let i = logs.panels.len()
+    while i > 0 {
+        i -= 1
+        logs.panels[i].present(s)
+        if logs.panels[i].poll(host, mut events) { continue }
+        logs.panels[i].window.close()
+        let _ = logs.panels.remove(i) catch { NotFound {} => break }
+    }
+    logs.send(mut s, requests, now)
+}

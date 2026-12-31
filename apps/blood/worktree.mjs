@@ -1,5 +1,6 @@
 import { activityTarget } from "./activity.mjs"
 import { archiveViews, readArchive } from "./archives.mjs"
+import { botLogReader } from "./bot-log-reader.mjs"
 import { botSetup } from "./bot-setup.mjs"
 import { botDirectory } from "./bots.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
@@ -276,6 +277,7 @@ async function openClient(
   const botWriter = managedEditing ? post : undefined
   const botQuestions = interactive && actions?.questions
   const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame, botQuestions)
+  const logs = !frame && botLogReader(after, bots, checkedRead)
   const calls =
     managedEditing && process.platform === "darwin" && voiceChannel(bots, checkedRead, write)
   if (calls) {
@@ -369,6 +371,8 @@ async function openClient(
     if (treeCommand(id)) return tree.edit(id)
     const paneReply = pane && pane(id)
     if (paneReply) return paneReply
+    if (logs && id.startsWith("@bot-log:")) return logs.poll(id)
+    if (logs && id.startsWith("info:bot:")) return logs.info(id)
     if (id === "@bot-choices") return bots.choices()
     if (id === "@bot-portraits") return bots.portraits()
     if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))

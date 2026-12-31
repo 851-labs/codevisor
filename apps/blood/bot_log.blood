@@ -1,0 +1,215 @@
+namespace codevisor
+
+@derive(std.Json) struct BotLogRow {
+    item: str
+    position: u64
+    kind: str
+    text: str
+    caption: str = ""
+    detail: str = ""
+    generating: bool = false
+}
+
+@derive(std.Json) struct BotLogPage {
+    rows: Vec<BotLogRow>
+    first: u64
+    through: u64
+    before: str = ""
+}
+
+enum BotLogAction {
+    Open { route: str, generation: u64 }
+    Earlier
+    Page { offset: i64 }
+    Refresh
+    Close
+}
+
+struct BotLogSource {
+    bot: str
+    name: str
+    route: str
+}
+
+struct BotLog {
+    opening: Option<BotLogSource> = .None
+    pending: u64 = 0
+    next: str = ""
+    due: u64 = 0
+    earlier: bool = false
+    dismiss: bool = false
+    failed: bool = false
+    changed: bool = false
+    first: bool = true
+    follow: bool = true
+    copied: bool = false
+    scroll: i64 = 0
+    anchor: Option<u64> = .None
+    offset: f32 = 0.0
+}
+
+fn bot_log_offer(s: State) -> Option<BotLogSource> {
+    if !s.settings.server.connected || bot_scope(s).is_empty() || s.files_panel.root != s.reader.wanted { return .None }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return .None }
+    let .Some(details) = s.files_panel.details else { return .None }
+    if !details.transcript.starts_with("@bot-log:") || details.transcript.len() != 45 { return .None }
+    let bot = s.directory.rows[i]
+    .Some(BotLogSource { bot: bot.id.clone(), name: bot.name.clone(), route: details.transcript.clone() })
+}
+
+fn request_bot_log(mut s: State, move action: BotLogAction) {
+    let .Open { route, generation } = action else { return }
+    if s.menu != .Closed || s.generation != generation || s.closing is .Some || s.settings.prompt != .None { return }
+    let .Some(source) = bot_log_offer(s) else { return }
+    if route != source.route { return }
+    s.bot_log.opening = .Some(move source)
+}
+
+fn bot_log_action(mut s: State, move action: BotLogAction) {
+    match action {
+        .Close => s.bot_log.dismiss = true
+        .Page { offset } => s.bot_log.scroll = offset
+        .Refresh => {
+            s.bot_log.due = 0
+            s.bot_log.failed = false
+        }
+        .Earlier => {
+            let .Some(page) = s.reader.reply else { return }
+            if !page.before.is_empty() { s.bot_log.earlier = true }
+        }
+        .Open { .. } => {}
+    }
+}
+
+fn next_bot_log(mut s: State, now: u64, refresh: bool = true) -> str {
+    if !s.bot_log.next.is_empty() {
+        return if now >= s.bot_log.due { s.bot_log.next.clone() } else { "" }
+    }
+    let route = s.reader.wanted
+    if route.is_empty() { return "" }
+    next_activity(mut s.activity)
+    if !s.activity.read.wanted.is_empty() {
+        s.bot_log.next = "${route}:${s.activity.read.wanted}"
+    } else if s.bot_log.earlier && s.reader.reply is .Some(page) && !page.before.is_empty() {
+        s.bot_log.earlier = false
+        s.bot_log.next = "${route}:before:${page.before}"
+    } else if !s.bot_log.failed && (s.bot_log.due == 0 || refresh) && now >= s.bot_log.due {
+        s.bot_log.next = route.clone()
+    }
+    s.bot_log.next.clone()
+}
+
+fn bot_log_reply(mut s: State, move reply: Reply, now: u64) -> bool {
+    let request = std.mem.replace(mut s.bot_log.next, "")
+    if request.is_empty() { return false }
+    let ok = reply.route == request && reply.ok
+    if ok && reply.waiting {
+        s.bot_log.next = move request
+        s.bot_log.due = now + 80
+        return false
+    }
+    s.bot_log.due = now + 5000
+    let route = s.reader.wanted.clone()
+    if request.starts_with("${route}:work:") {
+        let wanted = s.activity.read.wanted.clone()
+        if request != "${route}:${wanted}" { return false }
+        reply.ok = ok && s.reader.reply is .Some(page) && page.cursor == reply.cursor
+        reply.route = move wanted
+        if !reply.ok { s.bot_log.due = 0 }
+        s.activity.read.reply = .Some(move reply)
+        finish_activity(mut s.activity)
+        return true
+    }
+    let earlier = request.starts_with("${route}:before:")
+    if ok && reply.log is .Some(log) && accept_bot_log(mut s, log, reply.cursor, earlier) {
+        s.bot_log.failed = false
+        return s.bot_log.changed
+    }
+    s.bot_log.failed = true
+    s.bot_log.earlier = false
+    s.bot_log.first = true
+    s.reader.reply = .None
+    s.activity = Activity {}
+    true
+}
+
+priv fn materialize_log(log: BotLogPage) -> Option<Vec<Line>> {
+    if log.first > log.through || log.rows.len() > 16 { return .None }
+    let lines = Vec.new<Line>()
+    for row in log.rows {
+        if row.item.is_empty() || row.position < log.first || row.position > log.through { return .None }
+        if !lines.is_empty() && lines[lines.len() - 1].position >= row.position { return .None }
+        let user = row.kind == "user"
+        let special = row.kind == "agent" || row.kind == "event"
+        if !user && !special && row.kind != "answer" && row.kind != "commentary" { return .None }
+        if (special || user) && !row.detail.is_empty() { return .None }
+        let caption = if !row.caption.is_empty() { row.caption.clone() }
+            else if special { "Event" } else if row.generating { "Working…" }
+            else if row.kind == "commentary" { "Progress" } else { "" }
+        lines.push(Line {
+            user, notice: special, position: row.position, message: row.item.clone(),
+            author: move caption, text: row.text.clone(), detail: row.detail.clone()
+        })
+    }
+    .Some(move lines)
+}
+
+priv fn same_log(old: Reply, page: Reply) -> bool {
+    if old.lines.len() != page.lines.len() || old.before != page.before { return false }
+    for i in 0..old.lines.len() {
+        let a = old.lines[i]
+        let b = page.lines[i]
+        if a.message != b.message || a.position != b.position || a.text != b.text || a.detail != b.detail ||
+            a.notice != b.notice || a.user != b.user || a.author != b.author { return false }
+    }
+    true
+}
+
+priv fn accept_bot_log(mut s: State, log: BotLogPage, cursor: u64, earlier: bool) -> bool {
+    let .Some(rows) = materialize_log(log) else { return false }
+    let page = Reply {
+        route: s.reader.wanted.clone(), ok: true, cursor, lines: move rows, before: log.before.clone(),
+        history_first: log.first, history_last: log.through
+    }
+    s.bot_log.changed = true
+    if s.reader.reply is .Some(old) {
+        if cursor < old.cursor { return false }
+        if earlier {
+            if old.before.is_empty() || log.through >= old.history_first { return false }
+            page.history_last = old.history_last
+            page.lines.append_move(old.lines.clone())
+        } else if log.first <= old.history_last && log.first >= old.history_first && !log.before.is_empty() {
+            let kept = Vec.new<Line>()
+            for line in old.lines {
+                if line.position >= log.first { break }
+                kept.push(line.clone())
+            }
+            page.history_first = old.history_first
+            page.before = old.before.clone()
+            kept.append_move(std.mem.replace(mut page.lines, []))
+            page.lines = move kept
+        }
+        if same_log(old, page) {
+            s.bot_log.changed = false
+        } else {
+            retain_log_work(mut s.activity, page)
+        }
+    } else if earlier { return false }
+    s.reader.reply = .Some(move page)
+    true
+}
+
+priv fn retain_log_work(mut a: Activity, page: Reply) {
+    let i = a.sections.len()
+    while i > 0 {
+        i -= 1
+        let key = a.sections[i].key.clone()
+        let present = false
+        for line in page.lines {
+            if !key.is_empty() && line.detail == key { present = true }
+        }
+        if present { continue }
+        close_outputs(mut a, key, .None)
+        let _ = a.sections.remove(i) catch { NotFound {} => break }
+    }
+}

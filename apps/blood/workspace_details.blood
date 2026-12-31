@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct WorkspaceDetails {
     project: str
     branch: str = ""
+    transcript: str = ""
     worktree: str = ""
     size: str = ""
 }
@@ -19,6 +20,7 @@ fn workspace_details(s: State, width: f32, mut v: ui.View<Msg>) {
         let progress = inspector_progress(s, mut v, "details:${s.files_panel.root}", !s.details_collapsed)
         if progress > 0.0 || !s.details_collapsed { details_card(s, width, progress, mut v) }
         activity_cards(s, width, mut v)
+        bot_log_entry(s, mut v)
     }
 }
 
