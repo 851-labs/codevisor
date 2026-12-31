@@ -328,11 +328,11 @@ test("distinguishes a registered group member without selecting the representati
   assert.equal(f.calls.filter(Array.isArray).length, 1)
 })
 
-test("reports an existing project beyond the catalog limit without writing", async () => {
+test("selects an existing project beyond the first page without writing", async () => {
   const f = fixture()
   const newer = Array.from({ length: 128 }, (_, i) => project("p" + i, { createdAt: later }))
   f.before.projects = [...newer, project()]
-  await rejects(f.register(selection), { unlisted: true })
+  assert.equal((await f.register(selection)).project, "Site")
   assert.deepEqual(f.calls, ["navigation"])
 })
 

@@ -24,21 +24,24 @@ priv fn new_workspace(nav: Navigation, row: Workspace) -> bool {
 }
 
 priv fn arrive_projects(mut s: State, page: ProjectPage) -> bool {
-    if !page.selected.is_empty() || page.projects.is_empty() || page.projects.len() > 128 { return false }
+    if !page.selected.is_empty() || page.projects.is_empty() { return false }
     let picker: Option<ProjectKeys> = if s.menu == .Projects && s.picker.active is .Some {
         .Some(ordered_projects(s.navigation, s.query).keys(s))
     } else { .None }
     let changed = false
+    let positions = std.BTreeMap.new<str, u64>()
+    for i in 0..s.navigation.projects.len() {
+        let key = std.text.lower(s.navigation.projects[i].id)
+        if !positions.contains(key) { positions.insert(move key, i) }
+    }
     for project in page.projects {
         if project.id.is_empty() || project.name.is_empty() { continue }
-        let index: Option<u64> = for i in 0..s.navigation.projects.len() {
-            if same_local_id(s.navigation.projects[i].id, project.id) { break .Some(i) }
-        } else { .None }
-        if index is .Some(i) {
+        let key = std.text.lower(project.id)
+        if positions.get_cloned(key) is .Some(i) {
             if s.navigation.projects[i].id != project.id || s.navigation.projects[i] == project { continue }
             s.navigation.projects[i] = project.clone()
         } else {
-            if s.navigation.projects.len() >= 128 { continue }
+            positions.insert(move key, s.navigation.projects.len())
             s.navigation.projects.push(project.clone())
         }
         changed = true

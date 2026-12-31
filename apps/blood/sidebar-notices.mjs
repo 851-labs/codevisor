@@ -1,4 +1,5 @@
 import { advanceNotice } from "./chat-notices.mjs"
+import { sidebarPacket } from "./project-packets.mjs"
 
 const batchLimit = 64
 const readerLimit = 2 ** 20
@@ -40,7 +41,7 @@ export function sidebarNotices() {
   function publish(reply) {
     if (!queue.size) return
     const notices = []
-    let bytes = Buffer.byteLength(JSON.stringify({ ...reply, notices })) + 1
+    let bytes = Buffer.byteLength(JSON.stringify(sidebarPacket({ ...reply, notices }))) + 1
     for (const [owner, notice] of queue) {
       if (notices.length === batchLimit) break
       bytes += Buffer.byteLength(JSON.stringify(notice)) + (notices.length ? 1 : 0)

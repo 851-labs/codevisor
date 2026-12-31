@@ -118,6 +118,7 @@ namespace codevisor
     section_error: bool = false
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
+    project_next: str = ""
     projects: Vec<Project> = []
     project_stars: Vec<str> = []
     project_star_error: bool = false

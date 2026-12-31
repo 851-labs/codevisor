@@ -311,13 +311,13 @@ test("a settings base folder must already be a safe absolute POSIX directory", (
   }
 })
 
-test("the UTF-8 budget keeps all 128 representative folders before extra locations", async () => {
+test("all groups keep their primary and extra locations across large UTF-8 replies", async () => {
   const directory = ("界".repeat(60) + "/").repeat(6)
   const projects = []
-  for (let group = 0; group < 128; group++) {
+  for (let group = 0; group < 129; group++) {
     const name = "App " + group
     const key = "git.example/team/" + group
-    const count = group === 0 ? 40 : 7
+    const count = group === 0 ? 129 : 7
     for (let member = 0; member < count; member++) {
       const id = "p" + group + "-" + member
       const folderPath = "/work/" + directory + id
@@ -326,10 +326,10 @@ test("the UTF-8 budget keeps all 128 representative folders before extra locatio
   }
   const f = fixture(snapshot(projects))
   const rows = await f.inspect()
-  assert.equal(rows.length, 128)
-  assert.equal(rows[0].locations.length, 32)
-  assert.equal(rows.at(-1).id, "p127-0")
-  assert.ok(Buffer.byteLength(JSON.stringify(rows)) <= 768 * 1024)
+  assert.equal(rows.length, 129)
+  assert.equal(rows[0].locations.length, 129)
+  assert.equal(rows.at(-1).id, "p128-0")
+  assert.ok(Buffer.byteLength(JSON.stringify(rows)) > 1024 * 1024)
   for (const row of rows) assert.equal(row.locations[0], "/work/" + directory + row.id)
 })
 

@@ -4,6 +4,7 @@ import { isUuid } from "../../packages/db/src/ids.ts"
 import { effectiveGrouping, groupedAnchor } from "./pin-order-sections.mjs"
 import { pinRequest } from "./pin-order.mjs"
 import { currentListing, pinKeys } from "./pin-panel.mjs"
+import { sidebarPacket } from "./project-packets.mjs"
 import { sectionRequest } from "./section-panel.mjs"
 import { workspaceSections } from "./sections.mjs"
 import { assignProjectGroups } from "./sidebar-groups.mjs"
@@ -273,7 +274,7 @@ export function sharedSidebar(context, documents, local) {
         cursor = listing.eventCursor
         if (!stale && current && sameState(current, next)) return
         const changed = { ...reply, ...next.reply }
-        if (Buffer.byteLength(JSON.stringify(changed)) + 1 >= 2 ** 20) {
+        if (Buffer.byteLength(JSON.stringify(sidebarPacket(changed))) + 1 >= 2 ** 20) {
           due = now
           stale = true
           return

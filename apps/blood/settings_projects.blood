@@ -8,17 +8,14 @@ namespace codevisor
 }
 
 fn valid_project_info(rows: Vec<ProjectInfo>) -> bool {
-    if rows.len() > 128 { return false }
-    for i in 0..rows.len() {
-        let row = rows[i]
-        if row.id.is_empty() || row.id.len() > 128 || row.locations.len() > 128 ||
+    let ids = std.Set.new<str>()
+    for row in rows {
+        if row.id.is_empty() || row.id.len() > 128 || ids.contains_str(row.id) ||
             row.repository.len() > 4096 || row.base_branch.len() > 4096 { return false }
         for path in row.locations {
             if path.is_empty() || path.len() > 4096 { return false }
         }
-        for j in 0..i {
-            if rows[j].id == row.id { return false }
-        }
+        let _ = ids.insert_str_view(row.id)
     }
     true
 }
@@ -91,9 +88,11 @@ struct ProjectResults {
 fn settings_results(s: State) -> ProjectResults {
     let query = PickerSearch.new(std.text.trim(s.settings.project_query))
     let result = ProjectResults {}
+    let positions = project_positions(s.navigation)
     if s.settings.server.projects is .Some(rows) {
         for info in rows {
-            let .Some(i) = settings_project_index(s, info.id) else { continue }
+            let .Some(i) = positions.get_cloned(info.id) else { continue }
+            if i >= s.navigation.projects.len() { continue }
             let p = s.navigation.projects[i]
             result.total += 1
             if !query.matches(p.name) && !info_matches(info, query) { continue }
@@ -105,7 +104,7 @@ fn settings_results(s: State) -> ProjectResults {
     } else {
         for i in 0..s.navigation.projects.len() {
             let p = s.navigation.projects[i]
-            if settings_project_index(s, p.id) is .None { continue }
+            if positions.get_cloned(p.id) != .Some(i) { continue }
             result.total += 1
             if !query.matches(p.name) { continue }
             result.rows.push(ProjectSummary { index: i, subtitle: project_scope(p) })

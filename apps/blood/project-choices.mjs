@@ -3,8 +3,6 @@ import { validId } from "./records.mjs"
 import { validRepository } from "./repository-key.mjs"
 import { display, unique } from "./workspaces.mjs"
 
-const projectLimit = 128
-
 export function localProjects(info, navigation) {
   return localProjectGroups(info, navigation).map((group) => group.choice)
 }
@@ -21,7 +19,7 @@ export function localProjectGroups(info, navigation) {
 
   const ordered = projects.toSorted(recentFirst)
   const groups = Map.groupBy(ordered, (member) => member.repoKey ?? member)
-  return [...groups.values()].slice(0, projectLimit).map(groupDetails)
+  return [...groups.values()].map(groupDetails)
 }
 
 function localMachine(info) {

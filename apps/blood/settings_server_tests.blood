@@ -143,6 +143,8 @@ test "Settings rejects ambiguous or malformed Projects and their associated clon
     for i in 0..128 { rows.push(ProjectInfo { id: "project-${i}" }) }
     assert valid_project_info(rows)
     rows.push(first.clone())
+    assert valid_project_info(rows)
+    rows.push(first.clone())
     assert !valid_project_info(rows)
     assert !valid_project_info([ProjectInfo { id: "" }])
     assert !valid_project_info([ProjectInfo { id: "empty", locations: [""] }])

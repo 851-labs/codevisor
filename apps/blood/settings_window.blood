@@ -167,7 +167,8 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, mu
         s.settings.scroll = .Some(.Start)
     }
     let scrolled = scroll_settings(mut s, mut panel.scene)
-    if release_lost_theme(mut s.settings, mut panel.scene) || scrolled {
+    let projects = settings_project_rows(mut s, mut panel.scene)
+    if release_lost_theme(mut s.settings, mut panel.scene) || scrolled || projects {
         kind = panel.scene.step_host_with(s, mut panel.window, settings_draw)
     }
     let active = panel.scene.wants_frame()

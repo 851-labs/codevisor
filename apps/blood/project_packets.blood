@@ -1,0 +1,123 @@
+namespace codevisor
+
+@derive(std.Json) struct ProjectBlock {
+    route: str
+    ok: bool
+    project_next: str = ""
+    choices: Vec<Project> = []
+    stars: Vec<str> = []
+    rows: Vec<ProjectInfo> = []
+    owner: str = ""
+    locations: Vec<str> = []
+    bots: Vec<BotProjectChoice> = []
+}
+
+@derive(Eq, Copy) enum ProjectList { Choices, Stars, Settings, Bots }
+
+struct ProjectBlocks {
+    list: ProjectList
+    next: str
+    choices: Vec<Project> = []
+    stars: Vec<str> = []
+    rows: Vec<ProjectInfo> = []
+    bots: Vec<BotProjectChoice> = []
+}
+
+fn ProjectBlocks.include(mut batch: ProjectBlocks, move part: ProjectBlock) -> bool {
+    if !part.ok || !valid_reader_ticket(batch.next) || part.route != "@project-page:${batch.next}" { return false }
+    if !part.project_next.is_empty() && (!valid_reader_ticket(part.project_next) || part.project_next == batch.next) { return false }
+    let count = part.choices.len() + part.stars.len() + part.rows.len() + part.locations.len() + part.bots.len()
+    if count == 0 || count > 128 { return false }
+    if part.locations.is_empty() != part.owner.is_empty() { return false }
+    if !part.choices.is_empty() {
+        if batch.list != .Choices || !batch.stars.is_empty() || part.choices.len() != count { return false }
+        batch.choices.append_move(move part.choices)
+    } else if !part.stars.is_empty() {
+        if (batch.list != .Choices && batch.list != .Stars) || part.stars.len() != count { return false }
+        batch.stars.append_move(move part.stars)
+    } else if !part.rows.is_empty() {
+        if batch.list != .Settings || part.rows.len() != count { return false }
+        for row in part.rows { if row.locations.len() > 128 { return false } }
+        batch.rows.append_move(move part.rows)
+    } else if !part.locations.is_empty() {
+        if batch.list != .Settings || part.locations.len() != count || batch.rows.is_empty() { return false }
+        let last = batch.rows.len() - 1
+        if batch.rows[last].id != part.owner || batch.rows[last].locations.len() < 128 { return false }
+        batch.rows[last].locations.append_move(move part.locations)
+    } else {
+        if batch.list != .Bots || part.bots.len() != count { return false }
+        batch.bots.append_move(move part.bots)
+    }
+    batch.next = move part.project_next
+    true
+}
+
+priv fn read_project_blocks(mut batch: ProjectBlocks) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let seen = std.Set.new<str>()
+    let remaining = 33554432u64
+    while !batch.next.is_empty() {
+        if !valid_reader_ticket(batch.next) || seen.contains_str(batch.next) || seen.len() >= 2048 { return false }
+        let _ = seen.insert_str_view(batch.next)
+        let bytes = std.bytes.of_str("@project-page:${batch.next}\n")
+        std.sys.Stdio.write_out(bytes)?
+        let line = packet(1048576)?
+        if line.len() > remaining { return false }
+        remaining -= line.len()
+        let part = std.json.decode<ProjectBlock>(line)?
+        if !batch.include(move part) { return false }
+    }
+    true
+}
+
+fn launch_projects(mut nav: Navigation, connected: bool) -> bool needs { std.sys.Stdio } {
+    if nav.project_next.is_empty() { return true }
+    if !connected || !nav.projects.is_empty() || !nav.project_stars.is_empty() { return false }
+    let batch = ProjectBlocks { list: .Choices, next: std.mem.replace(mut nav.project_next, "") }
+    if !(read_project_blocks(mut batch) ?? false) { return false }
+    nav.projects = move batch.choices
+    nav.project_stars = move batch.stars
+    true
+}
+
+fn complete_projects(mut reply: Reply, move batch: ProjectBlocks) -> bool {
+    if !batch.next.is_empty() || !reply.ok { return false }
+    match batch.list {
+        .Choices => {
+            let .Some(page) = std.mem.replace(mut reply.project_page, .None) else { return false }
+            if !page.projects.is_empty() || !page.project_stars.is_empty() { return false }
+            page.projects = move batch.choices
+            page.project_stars = move batch.stars
+            reply.project_page = .Some(move page)
+        }
+        .Settings => {
+            let .Some(rows) = reply.project_rows else { return false }
+            if !rows.is_empty() { return false }
+            reply.project_rows = .Some(move batch.rows)
+        }
+        .Stars => {
+            if !reply.project_stars.is_empty() { return false }
+            reply.project_stars = move batch.stars
+        }
+        .Bots => {
+            let .Some(page) = std.mem.replace(mut reply.bot_projects, .None) else { return false }
+            if !page.rows.is_empty() { return false }
+            page.rows = move batch.bots
+            reply.bot_projects = .Some(move page)
+        }
+    }
+    reply.project_next = ""
+    true
+}
+
+fn project_response(mut reply: Reply) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if reply.project_next.is_empty() { return true }
+    if !reply.ok { return false }
+    let list = if reply.route == "@sidebar" || reply.route == "@add-project" { ProjectList.Choices }
+        else if reply.route == "@settings-projects" { ProjectList.Settings }
+        else if reply.route == "@bot-form" { ProjectList.Bots }
+        else if reply.route == "@project-star" { ProjectList.Stars }
+        else { return false }
+    let batch = ProjectBlocks { list, next: reply.project_next.clone() }
+    if !read_project_blocks(mut batch)? { return false }
+    complete_projects(mut reply, move batch)
+}

@@ -111,7 +111,6 @@ export function worktreeProjects({
     const next = prepare(listing, localProjects(info, listing))
     if (!next.folders?.has(project)) throw new Error("Unavailable project")
     const page = { ...next.page, selected: project }
-    if (Buffer.byteLength(JSON.stringify(page)) > 900000) throw new Error("Project list too large")
     publish(next)
     return page
   }
@@ -169,7 +168,6 @@ export function worktreeProjects({
       return choices.get(row.id)
     })
     for (const project of available) {
-      if (projects.length >= 128) break
       if (!ids.has(project.id.toLowerCase())) projects.push(project)
     }
     const changed = projects.filter((row, i) => !isDeepStrictEqual(previous[i], row))

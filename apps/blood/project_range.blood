@@ -1,0 +1,67 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct ProjectRange {
+    first: u64
+    end: u64
+}
+
+fn project_range(count: u64, offset: f32, height: f32, step: f32) -> ProjectRange {
+    if count <= 64 { return ProjectRange { first: 0, end: count } }
+    let visible = (std.num.max(height, 320.0f32) / step).to_u64() + 2
+    let position = (std.num.max(offset, 0.0f32) / step).to_u64()
+    let top = std.num.min(position, if count > visible { count - visible } else { 0u64 })
+    let first = if top > 12 { top - 12 } else { 0u64 }
+    ProjectRange { first, end: std.num.min(count, top + visible + 12) }
+}
+
+fn picker_height(items: u64, favorites: u64) -> f32 {
+    items.to_f32() * 24.0 + if favorites > 0 && items > favorites { 11.0 } else { 0.0 }
+}
+
+fn show_project_row(port: ui.Id, i: u64, favorites: u64, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(frame) = scene.rect_of(port) else { return false }
+    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
+    if bounds.key != port.bits { return false }
+    let y = scene.scroll_of(port)
+    let end = picker_height(i + 1, favorites)
+    let dy = if end - 24.0 < y { end - 24.0 - y }
+        else if end > y + frame.h { end - y - frame.h }
+        else { return false }
+    scene.eph.scroll_by(port, dy, bounds.most, 0u64)
+}
+
+fn follow_project_rows(mut s: State, port: ui.Id, changed: bool, mut scene: ui.Scene<Msg>) -> bool {
+    let offset = scene.scroll_of(port)
+    let height = if scene.rect_of(port) is .Some(rect) { rect.h } else { 0.0 }
+    let moving = s.navigation.projects.len() >= 64 &&
+        (s.picker.port != port || s.picker.offset != offset || s.picker.port_height != height)
+    s.picker.port = port
+    s.picker.offset = offset
+    s.picker.port_height = height
+    if !changed && !moving { return false }
+    scene.invalidate()
+    true
+}
+
+fn settings_project_rows(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !listing_projects(s) || s.navigation.projects.len() <= 64 { return false }
+    let port = settings_detail().child("scroll")
+    let .Some(rect) = scene.rect_of(port) else { return false }
+    let offset = scene.scroll_of(port)
+    if offset == s.settings.project_offset && rect.h == s.settings.project_height { return false }
+    s.settings.project_offset = offset
+    s.settings.project_height = rect.h
+    scene.invalidate()
+    true
+}
+
+fn project_positions(nav: Navigation) -> std.BTreeMap<str, u64> {
+    let index = std.BTreeMap.new<str, u64>()
+    let count = nav.projects.len()
+    for i in 0..count {
+        let row = nav.projects[i]
+        let invalid = row.unavailable || row.id.is_empty() || index.contains(row.id)
+        index.insert(row.id.clone(), if invalid { count } else { i })
+    }
+    move index
+}

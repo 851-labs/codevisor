@@ -4,10 +4,8 @@ import { isDeepStrictEqual } from "node:util"
 import { localProjectGroups } from "./project-choices.mjs"
 import { unique } from "./workspaces.mjs"
 
-const maxLocations = 32
 const maxPathBytes = 4096
 const maxLabelBytes = 512
-const maxReplyBytes = 768 * 1024
 const nameOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
 
 export function settingsProjects(info, navigation, projects) {
@@ -86,19 +84,14 @@ function compareGroups({ choice: left }, { choice: right }) {
 
 function projectRows(groups) {
   const rows = groups.map(projectRow)
-  let remaining = maxReplyBytes - jsonBytes(rows)
   for (const [index, { primary, members }] of groups.entries()) {
     const { locations } = rows[index]
     if (!locations.length) continue
     for (const member of members) {
-      if (locations.length === maxLocations) break
       if (member === primary) continue
       const { path } = member.folder
       if (!safeProjectPath(path)) continue
-      const bytes = jsonBytes(path) + 1
-      if (bytes > remaining) continue
       locations.push(path)
-      remaining -= bytes
     }
   }
   return rows
