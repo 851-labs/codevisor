@@ -4,6 +4,7 @@ pub bundle Wire = { server.wire.SocketControl, std.sys.Net, std.os.Libc, std.sys
 
 pub linear struct Connection {
     fd: std.os.Fd,
+    watching: Option<Lines>,
     rx: std.bytes.Bytes,
     unread: Unread,
     peer: str,
@@ -23,11 +24,12 @@ priv const CONTINUE: str = "HTTP/1.1 100 Continue\r\n\r\n"
 
 pub fn Connection.new(move fd: std.os.Fd) -> Connection needs { Wire } {
     let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, NO_DELAY)
-    Connection { peer: server.wire.peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
+    Connection { watching: .None, peer: server.wire.peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
 }
 
 pub fn Connection.close(move connection: Connection) needs { Wire } {
-    let Connection { fd, rx, unread, peer, owes_continue, greeted } = move connection
+    let Connection { fd, rx, unread, peer, owes_continue, greeted, watching } = move connection
+    if move watching is .Some(lines) { Lines.release(move lines) }
     std.sys.Net.close_quiet(move fd)
 }
 
@@ -149,6 +151,9 @@ fn Connection.receive(mut connection: Connection) -> bool needs { Wire } {
 }
 
 priv fn Connection.is_readable(connection: Connection, patience_ms: i32) -> bool needs { Wire } {
+    if connection.watching is .Some(lines) && patience_ms > 0 {
+        return windows_readable(connection.fd, patience_ms, lines) ?? false
+    }
     is_readable_fd(connection.fd, patience_ms)
 }
 

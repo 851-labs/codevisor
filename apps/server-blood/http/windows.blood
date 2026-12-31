@@ -21,3 +21,19 @@ fn windows_bridge(address: str, is_local: bool, patience_ms: u64, certificate: s
     if !(started is .Some(0)) { fail Gone {} }
     move client
 }
+
+priv const STOP_CHECK_NS: u64 = 250000000
+
+fn windows_readable(fd: std.os.Fd, patience_ms: i32, lines: Lines) -> bool needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let queue = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut queue) }
+    std.sys.Poll.register(mut queue, fd.borrow().raw_fd(), std.sys.Token { raw: 0 }, std.sys.Interest.empty().with(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let deadline = std.sys.Clock.now() + patience_ms.to_u64() * 1000000
+    while !lines.is_cut() {
+        let remaining = deadline.saturating_sub(std.sys.Clock.now())
+        if remaining == 0 { return false }
+        if std.sys.Poll.wait(mut queue, mut events, .Some(std.num.min(remaining, STOP_CHECK_NS)))? > 0 { return true }
+    }
+    false
+}
