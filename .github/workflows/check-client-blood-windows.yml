@@ -1,0 +1,42 @@
+name: Check Blood client on Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/client/**
+      - packages/blood/**
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - workspace.blood
+      - package.lock
+      - b
+      - b.cmd
+      - .gitattributes
+      - .github/workflows/check-client-blood-windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - name: Check the workspace and run native client and shared engine tests
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call b.cmd check --all || exit /b 1
+          call b.cmd style || exit /b 1
+          call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
+          call b.cmd test apps/client || exit /b 1
+          call b.cmd test packages/blood/ui/authority packages/blood/ui/doc packages/blood/ui/handoff packages/blood/ui/render_plan packages/blood/ui/tokens || exit /b 1
