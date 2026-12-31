@@ -11,24 +11,13 @@ extension TranscriptRowLeaves {
     errorRow: @escaping (String) -> AnyView
   ) -> TranscriptRowLeaves {
     var leaves = TranscriptRowLeaves(
-      conversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask, goalActivity in
+      conversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask in
         AnyView(
           ConversationItemView(
             item: item,
             isWaitingOnUser: isWaitingOnUser,
-            waitingOnBackgroundTask: waitingOnBackgroundTask,
-            goalActivity: goalActivity
+            waitingOnBackgroundTask: waitingOnBackgroundTask
           ))
-      },
-      activeConversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask, goalActivity, controller in
-        AnyView(
-          ConversationItemView(
-            item: item,
-            isWaitingOnUser: isWaitingOnUser,
-            waitingOnBackgroundTask: waitingOnBackgroundTask,
-            goalActivity: goalActivity
-          )
-          .environment(\.hoverTrackingSuspended, controller.isSending))
       },
       assistantTurn: { message, isWaitingOnUser, waitingOnBackgroundTask, presentation in
         AnyView(

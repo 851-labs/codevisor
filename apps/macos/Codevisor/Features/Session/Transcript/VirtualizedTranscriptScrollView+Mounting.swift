@@ -155,9 +155,7 @@ extension VirtualizedTranscriptScrollView {
     guard virtualLayout.keys.indices.contains(index) else { return false }
     let key = virtualLayout.keys[index]
     if let host = mountedHosts[key] {
-      if requiresImmediatePresentation, !host.isPresentationReady,
-        key != deferredActivePlaceholderKey
-      {
+      if requiresImmediatePresentation, !host.isPresentationReady {
         host.prepareForImmediatePresentation()
       }
       return false
@@ -185,14 +183,6 @@ extension VirtualizedTranscriptScrollView {
     mountedHosts[key] = host
     position(host: host, at: index)
     host.syncContentWidth()
-    if defersActivePlaceholderPresentation(for: row) {
-      deferredActivePlaceholderKey = key
-      host.installRootView(
-        AnyView(Color.clear.frame(height: row.estimatedHeight)),
-        knownHeight: row.estimatedHeight
-      )
-      return true
-    }
     host.installRootView(measuredRootView(for: row), knownHeight: settledMeasuredHeight(of: row))
     if requiresImmediatePresentation {
       host.prepareForImmediatePresentation()
@@ -239,18 +229,6 @@ extension VirtualizedTranscriptScrollView {
       scale: window?.backingScaleFactor ?? 2,
       appearance: effectiveAppearance.name
     )
-  }
-
-  func defersActivePlaceholderPresentation(for row: TranscriptVirtualRow) -> Bool {
-    guard case .active = row.id else { return false }
-    return isAwaitingFirstActiveProjection && !initialPresentationGate.isReady
-  }
-
-  func presentDeferredActivePlaceholderIfNeeded() {
-    guard let key = deferredActivePlaceholderKey, !isAwaitingFirstActiveProjection else { return }
-    deferredActivePlaceholderKey = nil
-    guard rowByKey[key] != nil, mountedHosts[key] != nil else { return }
-    replaceMountedHost(for: key)
   }
 
   func usesNativeMarkdownHost(for row: TranscriptVirtualRow) -> Bool {
@@ -435,7 +413,6 @@ extension VirtualizedTranscriptScrollView {
     var replacementKeys: [String] = []
     for (key, host) in mountedHosts where keys?.contains(key) ?? true {
       guard let row = rowByKey[key] else { continue }
-      if key == deferredActivePlaceholderKey { continue }
       if let previousRowsByKey {
         guard let previous = previousRowsByKey[key],
           previous.content != row.content

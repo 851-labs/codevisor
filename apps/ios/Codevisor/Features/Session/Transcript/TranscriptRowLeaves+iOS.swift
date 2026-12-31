@@ -8,22 +8,12 @@ extension TranscriptRowLeaves {
   @MainActor
   static func iOS(controller: SessionController) -> TranscriptRowLeaves {
     var leaves = TranscriptRowLeaves(
-      conversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask, goalActivity in
+      conversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask in
         AnyView(
           ConversationItemRow(
             item: item,
             isWaitingOnUser: isWaitingOnUser,
-            waitingOnBackgroundTask: waitingOnBackgroundTask,
-            goalActivity: goalActivity
-          ))
-      },
-      activeConversationItem: { item, isWaitingOnUser, waitingOnBackgroundTask, goalActivity, _ in
-        AnyView(
-          ConversationItemRow(
-            item: item,
-            isWaitingOnUser: isWaitingOnUser,
-            waitingOnBackgroundTask: waitingOnBackgroundTask,
-            goalActivity: goalActivity
+            waitingOnBackgroundTask: waitingOnBackgroundTask
           ))
       },
       assistantTurn: { message, isWaitingOnUser, waitingOnBackgroundTask, presentation in

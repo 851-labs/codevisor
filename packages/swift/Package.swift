@@ -498,7 +498,6 @@ let package = Package(
       exclude: [
         "AssistantTurnView.swift",
         "ConversationItemView.swift",
-        "TranscriptItemsView.swift",
         "TranscriptRowLeaves+macOS.swift",
       ],
       swiftSettings: [.swiftLanguageMode(.v5), .defaultIsolation(MainActor.self), .treatAllWarnings(as: .error)]

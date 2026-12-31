@@ -22,8 +22,7 @@ extension AssistantTurn {
   public var workedSectionActivity: WorkedSectionActivity {
     var label: String
     if let activity = AssistantTurnActivity.resolve(
-      turn: self, isWaitingOnUser: false, sessionActivity: nil, backgroundTask: nil,
-      goalActivity: nil),
+      turn: self, isWaitingOnUser: false, sessionActivity: nil, backgroundTask: nil),
       !activity.followsResponse
     {
       label = activity.message

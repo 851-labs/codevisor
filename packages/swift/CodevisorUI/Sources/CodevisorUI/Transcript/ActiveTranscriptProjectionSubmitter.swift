@@ -4,12 +4,12 @@ import TranscriptKit
 
 struct ActiveTranscriptProjectionSubmitter: View {
   let controller: SessionController
-  let projectedItem: ConversationItem?
+  let projectedID: UUID?
   let worker: TranscriptActiveProjectionWorker
   let staging: ActiveTranscriptProjectionStaging
 
   var body: some View {
-    let key = ActiveTranscriptProjectionKey(controller: controller, projectedItem: projectedItem)
+    let key = ActiveTranscriptProjectionKey(controller: controller, projectedID: projectedID)
     Color.clear
       .task(id: Submission(key: key, staging: ObjectIdentifier(staging))) { submit(key) }
   }
@@ -21,16 +21,17 @@ struct ActiveTranscriptProjectionSubmitter: View {
 
   private func submit(_ key: ActiveTranscriptProjectionKey) {
     staging.latestKey = key
-    guard let projectedItem else { return stageEmptyProjection(key) }
+    guard let projectedID,
+      let item = TranscriptActiveItemResolver.resolve(
+        projectedID: projectedID,
+        live: controller.activeItem,
+        settled: controller.settledConversation
+      )
+    else { return stageEmptyProjection(key) }
 
-    let item = TranscriptActiveItemResolver.resolve(
-      projected: projectedItem,
-      live: controller.activeItem,
-      settled: controller.settledConversation
-    )
     let request = TranscriptActiveProjectionWorker.Request(
       revision: key.revision,
-      projectedID: projectedItem.id,
+      projectedID: projectedID,
       item: item,
       waitingOnBackgroundTask: key.waitingDescription
     )

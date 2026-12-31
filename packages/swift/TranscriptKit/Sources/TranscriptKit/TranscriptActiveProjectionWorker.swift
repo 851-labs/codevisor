@@ -27,20 +27,22 @@ public final class TranscriptActiveProjectionWorker {
     public let rows: [TranscriptPresentationRow]
   }
 
-  typealias Projector = @Sendable (ConversationItem, String?) async -> [TranscriptPresentationRow]
+  typealias Projector = @Sendable (Request) async -> [TranscriptPresentationRow]
 
   private let worker: LatestValuePreparationWorker<Request, [TranscriptPresentationRow]>
 
   public convenience init() {
-    self.init { item, waiting in
-      TranscriptActiveRowProjection.rows(for: item, waitingOnBackgroundTask: waiting)
+    self.init { request in
+      TranscriptActiveRowProjection.rows(
+        for: request.item,
+        projectedID: request.projectedID,
+        waitingOnBackgroundTask: request.waitingOnBackgroundTask
+      )
     }
   }
 
   init(projector: @escaping Projector) {
-    worker = LatestValuePreparationWorker { request in
-      await projector(request.item, request.waitingOnBackgroundTask)
-    }
+    worker = LatestValuePreparationWorker(prepare: projector)
   }
 
   public func submit(_ request: Request, completion: @escaping @MainActor (Output) -> Void) {

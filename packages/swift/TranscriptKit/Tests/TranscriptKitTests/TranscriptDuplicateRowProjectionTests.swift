@@ -5,7 +5,7 @@ import ACPKit
 
 @Suite("Duplicate transcript rows")
 struct TranscriptDuplicateRowProjectionTests {
-  @Test func aStreamingMessageThatIsAlsoSettledProjectsOnlyItsActiveRow() throws {
+  @Test func aStreamingMessageThatIsAlsoSettledProjectsOnlyItsLiveRows() throws {
     let user = UserMessage(text: "hi")
     let reply = AssistantMessage(turn: AssistantTurn(entries: [.text(id: "answer", markdown: "Hello")]))
 
@@ -13,7 +13,8 @@ struct TranscriptDuplicateRowProjectionTests {
       makeInput(settled: [.user(user), .assistant(reply)], active: .assistant(reply)),
       options: .init(includesConnectingRow: false))
 
-    #expect(rows.map(\.id) == [.message(user.id), .active(reply.id)])
+    #expect(rows.first?.id == .message(user.id))
+    #expect(rows.dropFirst() == TranscriptActiveRowProjection.rows(for: .assistant(reply))[...])
   }
 
   @Test func anOutgoingMessageThatIsAlreadySettledProjectsOnce() throws {

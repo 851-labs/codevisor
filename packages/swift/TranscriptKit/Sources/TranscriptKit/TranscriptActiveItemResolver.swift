@@ -2,16 +2,11 @@ import Foundation
 
 public enum TranscriptActiveItemResolver {
   public static func resolve(
-    projected: ConversationItem,
+    projectedID: UUID,
     live: ConversationItem?,
     settled: [ConversationItem]
-  ) -> ConversationItem {
-    if live?.id == projected.id, let live {
-      return live
-    }
-    if let settled = settled.last(where: { $0.id == projected.id }) {
-      return settled
-    }
-    return live ?? projected
+  ) -> ConversationItem? {
+    if let live, live.id == projectedID { return live }
+    return settled.last { $0.id == projectedID } ?? live
   }
 }

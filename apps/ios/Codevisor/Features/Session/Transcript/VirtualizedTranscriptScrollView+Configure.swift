@@ -46,7 +46,6 @@ extension VirtualizedTranscriptScrollView {
       sessionController = newSessionController
       collapsibleEarlierHistorySection = nil
       historyPrefetchPolicy = TranscriptHistoryPrefetchPolicy()
-      deferredActivePlaceholderKey = nil
     }
     adoptCallbacks(callbacks)
     isPreparingInitialProjection = newIsPreparingInitialProjection
@@ -182,7 +181,6 @@ extension VirtualizedTranscriptScrollView {
     }
 
     applyPendingInitialPositionIfPossible()
-    presentDeferredActivePlaceholderIfNeeded()
     if becameForeground {
       if let initialState, initialPositionApplied {
         followsLatest = initialState.followMode.followsLatest

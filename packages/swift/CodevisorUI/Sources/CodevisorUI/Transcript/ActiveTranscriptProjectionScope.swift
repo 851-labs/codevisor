@@ -40,8 +40,9 @@ public struct ActiveTranscriptProjectionScope<Content: View>: View {
 
   private var framedBody: some View {
     let projection = projection
+    let projectedID = projectedID
     let isAwaitingFirstProjection =
-      projectedItem != nil && projection.publishedKey?.projectedID != projectedItem?.id
+      projectedID != nil && projection.publishedKey?.projectedID != projectedID
     return content(
       projection.rows, projection.rowsVersion, isAwaitingFirstProjection, isAwaitingFirstProjection,
       projection.textRestorationID
@@ -49,7 +50,7 @@ public struct ActiveTranscriptProjectionScope<Content: View>: View {
     .background {
       ActiveTranscriptProjectionSubmitter(
         controller: controller,
-        projectedItem: projectedItem,
+        projectedID: projectedID,
         worker: projection.worker,
         staging: projection.staging
       )
@@ -67,33 +68,34 @@ public struct ActiveTranscriptProjectionScope<Content: View>: View {
     let presentationFrame = controller.transcriptPresentationFrameRevision
     let projectionKey = taskKey
     let isActiveProjectionPending =
-      projectedItem != nil
+      projectionKey.projectedID != nil
       && publishedProjectionKey != projectionKey
     let isAwaitingFirstActiveProjection =
-      projectedItem != nil
-      && publishedProjectionKey?.projectedID != projectedItem?.id
+      projectionKey.projectedID != nil
+      && publishedProjectionKey?.projectedID != projectionKey.projectedID
     content(
       activeRows, activeRowsVersion, isActiveProjectionPending, isAwaitingFirstActiveProjection,
       activeTextRestorationID
     )
     .task(id: taskKey) {
-      guard let projectedItem else {
+      let key = taskKey
+      guard let projectedID = key.projectedID,
+        let item = TranscriptActiveItemResolver.resolve(
+          projectedID: projectedID,
+          live: controller.activeItem,
+          settled: controller.settledConversation
+        )
+      else {
         projectionWorker.cancel()
-        projectionStaging.ready = ReadyProjection(key: taskKey, rows: [])
+        projectionStaging.ready = ReadyProjection(key: key, rows: [])
         controller.presentationClock.requestFrame()
         return
       }
-      let key = taskKey
-      let item = TranscriptActiveItemResolver.resolve(
-        projected: projectedItem,
-        live: controller.activeItem,
-        settled: controller.settledConversation
-      )
       let waiting = controller.waitingBackgroundTaskDescription
       projectionWorker.submit(
         .init(
           revision: key.revision,
-          projectedID: projectedItem.id,
+          projectedID: projectedID,
           item: item,
           waitingOnBackgroundTask: waiting
         )
@@ -114,16 +116,14 @@ public struct ActiveTranscriptProjectionScope<Content: View>: View {
     }
   }
 
-  private var projectedItem: ConversationItem? {
-    projectedRows.lazy.compactMap { row in
-      if case let .active(item) = row.content { item } else { nil }
-    }.first
+  private var projectedID: UUID? {
+    projectedRows.last { $0.liveTurn != nil }?.liveTurn?.projectedID
   }
 
   private var taskKey: TaskKey {
     TaskKey(
       revision: controller.activeItemRevision,
-      projectedID: projectedItem?.id,
+      projectedID: projectedID,
       waitingDescription: controller.waitingBackgroundTaskDescription
     )
   }

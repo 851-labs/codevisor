@@ -95,8 +95,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
   public enum ID: Hashable, Sendable {
     case message(UUID)
-    case assistantPlanning(UUID)
-    case activePlanning(UUID)
     case plan(UUID)
     case planHeader(UUID)
     case activePlanHeader(UUID)
@@ -119,7 +117,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case compactionMarker(UUID)
     case forkMarker(UUID)
     case eventMarker(UUID)
-    case active(UUID)
     case botMessage(String)
     case botTimestamp(String)
     case botAuthorName(String)
@@ -140,8 +137,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     public var layoutKey: String {
       switch self {
       case let .message(id): "message:\(id.uuidString)"
-      case let .assistantPlanning(id), let .activePlanning(id):
-        "message:\(id.uuidString):planning"
       case let .plan(id): "message:\(id.uuidString):plan"
       case let .planHeader(id), let .activePlanHeader(id):
         "message:\(id.uuidString):plan:header"
@@ -169,7 +164,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
       case let .compactionMarker(id): "message:\(id.uuidString):compaction"
       case let .forkMarker(id): "message:\(id.uuidString):fork"
       case let .eventMarker(id): "message:\(id.uuidString):event"
-      case let .active(id): "message:\(id.uuidString)"
       case let .botMessage(id): "bot:\(id)"
       case let .botTimestamp(id): "bot:\(id):timestamp"
       case let .botAuthorName(id): "bot:\(id):author"
@@ -195,12 +189,12 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
     public var isCacheableSettledRow: Bool {
       switch self {
-      case .message, .assistantPlanning, .plan, .planHeader, .planMarkdown,
+      case .message, .plan, .planHeader, .planMarkdown,
         .assistantResult, .assistantWorkedHeader, .assistantWorkedItem,
         .assistantChrome, .assistantMarkdown, .assistantAttachment, .assistantPluginApps, .compactionMarker,
         .forkMarker, .eventMarker, .botMessage, .botTimestamp, .botAuthorName:
         true
-      case .delivery, .botTyping, .active, .activePlanning, .activePlanHeader, .activePlanMarkdown,
+      case .delivery, .botTyping, .activePlanHeader, .activePlanMarkdown,
         .activeResult, .activeWorkedHeader, .activeWorkedItem, .activeChrome,
         .activeMarkdown, .activeAttachment, .activePluginApps, .setupRequest, .interaction, .setup, .setupAfter,
         .backgroundTask, .updateGate, .connecting, .sandboxPower, .error,
@@ -211,7 +205,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
     public var isActiveRow: Bool {
       switch self {
-      case .active, .activePlanning, .activePlanHeader, .activePlanMarkdown,
+      case .activePlanHeader, .activePlanMarkdown,
         .activeResult, .activeWorkedHeader, .activeWorkedItem, .activeChrome,
         .activeMarkdown, .activeAttachment, .activePluginApps:
         true
@@ -221,10 +215,9 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
     public var messageID: UUID? {
       switch self {
-      case let .message(id), let .assistantPlanning(id), let .activePlanning(id),
-        let .plan(id), let .planHeader(id), let .activePlanHeader(id),
+      case let .message(id), let .plan(id), let .planHeader(id), let .activePlanHeader(id),
         let .planMarkdown(id, _, _), let .activePlanMarkdown(id, _, _),
-        let .assistantResult(id), let .activeResult(id), let .active(id):
+        let .assistantResult(id), let .activeResult(id):
         id
       case let .assistantWorkedHeader(id, _), let .activeWorkedHeader(id, _),
         let .assistantWorkedItem(id, _, _), let .activeWorkedItem(id, _, _):
@@ -245,7 +238,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
 
   public enum Content: Equatable, Sendable {
     case message(ConversationItem, waitingOnBackgroundTask: String?)
-    case assistantPlanning(AssistantMessage)
     case planDocument(String)
     case planHeader(lifecycle: TranscriptBlockLifecycle)
     case assistantResult(AssistantMessage, waitingOnBackgroundTask: String?)
@@ -262,7 +254,6 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     case compactionMarker
     case forkMarker(String)
     case eventMarker(TranscriptEventMarker, inBotConversation: Bool)
-    case active(ConversationItem)
     case botMessage(TranscriptBotMessage, TranscriptBotMessageContent, isGroupTail: Bool)
     case botTimestamp(Date)
     case botAuthorName(String)
@@ -287,6 +278,7 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
   public let layoutKey: String
   public let spacingAfter: CGFloat?
   public let workedSection: TranscriptWorkedSectionMembership?
+  public private(set) var liveTurn: TranscriptLiveTurn?
 
   public var isUserMessage: Bool {
     switch content {
@@ -315,6 +307,12 @@ public struct TranscriptPresentationRow: Identifiable, Equatable, Sendable {
     self.spacingAfter = spacingAfter
     self.workedSection = workedSection
     layoutKey = id.layoutKey
+  }
+
+  func belonging(to turn: TranscriptLiveTurn) -> TranscriptPresentationRow {
+    var row = self
+    row.liveTurn = turn
+    return row
   }
 }
 

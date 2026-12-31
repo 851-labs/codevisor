@@ -26,14 +26,16 @@ struct TranscriptSurfaceBenchmarks {
         ))
     }
     let turn = UUID()
-    projected.append(Row(id: .active(turn), content: .error(""), estimatedHeight: 120))
+    let live = TranscriptLiveTurn(projectedID: turn, itemID: turn)
+    projected.append(
+      Row(id: .activeChrome(turn, .activity), content: .error(""), estimatedHeight: 32).belonging(to: live))
     projected.append(Row(id: .bottomSpacer, content: .bottomSpacer(96), estimatedHeight: 96))
     let active = (0..<activeSlices).map { ordinal in
       Row(
         id: .activeMarkdown(turn, sourceID: "a", ordinal: ordinal, fragment: nil),
         content: .error(""),
         estimatedHeight: CGFloat(20 + ordinal % 4 * 10)
-      )
+      ).belonging(to: live)
     }
     return (projected, active)
   }

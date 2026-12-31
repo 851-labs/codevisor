@@ -108,9 +108,7 @@ extension VirtualizedTranscriptScrollView {
     guard virtualLayout.keys.indices.contains(index) else { return false }
     let key = virtualLayout.keys[index]
     if let host = mountedHosts[key] {
-      if requiresImmediatePresentation, !host.isPresentationReady,
-        key != deferredActivePlaceholderKey
-      {
+      if requiresImmediatePresentation, !host.isPresentationReady {
         host.prepareForImmediatePresentation()
       }
       return false
@@ -126,15 +124,6 @@ extension VirtualizedTranscriptScrollView {
     mountedHosts[key] = host
     position(host: host, at: index)
     host.syncContentWidth()
-    if defersActivePlaceholderPresentation(for: row) {
-      deferredActivePlaceholderKey = key
-      host.install(
-        row: row,
-        rootView: AnyView(Color.clear.frame(height: row.estimatedHeight)),
-        force: true
-      )
-      return true
-    }
     host.install(
       row: row,
       rootView: measuredRootView(for: row),
@@ -145,20 +134,6 @@ extension VirtualizedTranscriptScrollView {
     }
     sendTransitions.hostDidMount(host, key: key)
     return true
-  }
-
-  func defersActivePlaceholderPresentation(for row: TranscriptVirtualRow) -> Bool {
-    guard case .active = row.id else { return false }
-    return isAwaitingFirstActiveProjection && !initialPresentationGate.isReady
-  }
-
-  func presentDeferredActivePlaceholderIfNeeded() {
-    guard let key = deferredActivePlaceholderKey, !isAwaitingFirstActiveProjection else { return }
-    deferredActivePlaceholderKey = nil
-    guard let row = rowByKey[key], let host = mountedHosts[key] else { return }
-    host.install(row: row, rootView: measuredRootView(for: row), force: true)
-    host.resetReportedContentHeight()
-    host.prepareForImmediatePresentation()
   }
 
   func promoteTargetWindowIfReady() {
@@ -222,7 +197,7 @@ extension VirtualizedTranscriptScrollView {
 
   func refreshMountedRootViews() {
     for (key, host) in mountedHosts {
-      guard let row = rowByKey[key], key != deferredActivePlaceholderKey else { continue }
+      guard let row = rowByKey[key] else { continue }
       host.install(row: row, rootView: measuredRootView(for: row), force: true)
     }
   }
@@ -231,8 +206,7 @@ extension VirtualizedTranscriptScrollView {
     previousRowsByKey: [String: TranscriptVirtualRow],
   ) {
     for (key, host) in mountedHosts {
-      guard key != deferredActivePlaceholderKey,
-        let row = rowByKey[key], let previous = previousRowsByKey[key],
+      guard let row = rowByKey[key], let previous = previousRowsByKey[key],
         previous.content != row.content
           || previous.measurementRevision != row.measurementRevision
       else { continue }

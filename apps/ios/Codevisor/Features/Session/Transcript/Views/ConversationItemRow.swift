@@ -7,7 +7,6 @@ struct ConversationItemRow: View {
   let item: ConversationItem
   var isWaitingOnUser = false
   var waitingOnBackgroundTask: String? = nil
-  var goalActivity: GoalActivity? = nil
 
   var body: some View {
     switch item {
@@ -21,7 +20,6 @@ struct ConversationItemRow: View {
         turnId: message.id,
         isWaitingOnUser: isWaitingOnUser,
         waitingOnBackgroundTask: waitingOnBackgroundTask,
-        goalActivity: goalActivity,
         presentation: .complete
       )
     }

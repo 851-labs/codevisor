@@ -84,7 +84,6 @@ final class VirtualizedTranscriptScrollView: UIScrollView, UIScrollViewDelegate 
   var isPreparingInitialProjection = true
   var isActiveProjectionPending = false
   var isAwaitingFirstActiveProjection = false
-  var deferredActivePlaceholderKey: String?
   var scrollCommand = TranscriptScrollCommand()
   let sendTransitions = TranscriptSendTransitions<VirtualizedTranscriptScrollView>()
   var sendAnimationSourceFrame: CGRect?

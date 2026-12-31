@@ -11,7 +11,7 @@ struct TranscriptRowSetTests {
   }
 
   private func active(_ id: UUID, height: CGFloat = 60) -> Row {
-    Row(id: .active(id), content: .error(""), estimatedHeight: height)
+    Row(id: .activeChrome(id, .activity), content: .error(""), estimatedHeight: height).belonging(to: turn(id))
   }
 
   private func activeMarkdown(_ id: UUID, ordinal: Int, height: CGFloat = 20) -> Row {
@@ -19,8 +19,10 @@ struct TranscriptRowSetTests {
       id: .activeMarkdown(id, sourceID: "s", ordinal: ordinal, fragment: nil),
       content: .error(""),
       estimatedHeight: height
-    )
+    ).belonging(to: turn(id))
   }
+
+  private func turn(_ id: UUID) -> TranscriptLiveTurn { TranscriptLiveTurn(projectedID: id, itemID: id) }
 
   private func settledResult(_ id: UUID, height: CGFloat = 40) -> Row {
     Row(id: .assistantResult(id), content: .error(""), estimatedHeight: height)
@@ -30,14 +32,14 @@ struct TranscriptRowSetTests {
     Row(id: .bottomSpacer, content: .bottomSpacer(height), estimatedHeight: height)
   }
 
-  @Test func resolveWithoutActivePlaceholderReturnsProjectedRows() {
+  @Test func resolveWithoutALiveTurnReturnsProjectedRows() {
     let rows = [settled(UUID()), settled(UUID())]
     let resolution = TranscriptRowSet.resolve(projectedRows: rows, activeRows: [])
     #expect(resolution.rows == rows)
     #expect(resolution.activeRange == nil)
   }
 
-  @Test func resolveKeepsPlaceholderWhenActiveRowsBelongToAnotherMessage() {
+  @Test func resolveKeepsTheProjectedLiveRowsWhenActiveRowsBelongToAnotherTurn() {
     let turn = UUID()
     let rows = [settled(UUID()), active(turn)]
     let resolution = TranscriptRowSet.resolve(
@@ -49,7 +51,7 @@ struct TranscriptRowSetTests {
     #expect(resolution.activeRange == 1..<2)
   }
 
-  @Test func resolveSplicesActiveRowsOverPlaceholder() {
+  @Test func resolveReplacesTheProjectedLiveRowsWithActiveRows() {
     let turn = UUID()
     let head = settled(UUID())
     let slices = [activeMarkdown(turn, ordinal: 0), activeMarkdown(turn, ordinal: 1)]
@@ -183,87 +185,5 @@ struct TranscriptRowSetTests {
       Issue.record("expected rebuild")
       return
     }
-  }
-
-  @Test func doesNotTransferHeightToAnotherAssistantTurn() {
-    let waiting = active(UUID())
-    let unrelated = settledResult(UUID())
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(19.333, for: waiting.layoutKey)
-
-    TranscriptRowSet.transferActiveHeightIfNeeded(
-      from: [waiting], to: [unrelated], ledger: &ledger)
-
-    #expect(ledger[unrelated.layoutKey] == nil)
-  }
-
-  @Test func doesNotTreatOneActiveSliceAsTheWholeAssistantHeight() {
-    let turn = UUID()
-    let slice = activeMarkdown(turn, ordinal: 0)
-    let result = settledResult(turn)
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(19.333, for: slice.layoutKey)
-
-    TranscriptRowSet.transferActiveHeightIfNeeded(from: [slice], to: [result], ledger: &ledger)
-
-    #expect(ledger[result.layoutKey] == nil)
-  }
-
-  @Test func transfersActiveHeightOntoSingleSettledReplacementAsProvisional() {
-    let turn = UUID()
-    let activeRow = active(turn)
-    let settledRow = settledResult(turn)
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(123, for: activeRow.layoutKey)
-
-    TranscriptRowSet.transferActiveHeightIfNeeded(from: [activeRow], to: [settledRow], ledger: &ledger)
-
-    #expect(ledger[settledRow.layoutKey] == 123)
-    #expect(ledger.isStale(settledRow.layoutKey))
-  }
-
-  @Test func doesNotTransferWhenActiveSettlesUnderItsOwnKey() {
-    let turn = UUID()
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(123, for: active(turn).layoutKey)
-    TranscriptRowSet.transferActiveHeightIfNeeded(from: [active(turn)], to: [settled(turn)], ledger: &ledger)
-    #expect(ledger[settled(turn).layoutKey] == 123)
-    #expect(!ledger.isStale(settled(turn).layoutKey))
-  }
-
-  @Test func doesNotTransferWhenActiveSettlesIntoMultipleRows() {
-    let turn = UUID()
-    let activeRow = active(turn)
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(123, for: activeRow.layoutKey)
-    let slices = [
-      Row(id: .planHeader(turn), content: .error(""), estimatedHeight: 10),
-      Row(id: .plan(turn), content: .error(""), estimatedHeight: 10),
-    ]
-
-    TranscriptRowSet.transferActiveHeightIfNeeded(from: [activeRow], to: slices, ledger: &ledger)
-
-    #expect(ledger[slices[0].layoutKey] == nil)
-    #expect(ledger[slices[1].layoutKey] == nil)
-  }
-
-  @Test func doesNotTransferWhenReplacementAlreadyMeasuredOrActiveSurvives() {
-    let turn = UUID()
-    let activeRow = active(turn)
-    let settledRow = settledResult(turn)
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(123, for: activeRow.layoutKey)
-    ledger.setExact(50, for: settledRow.layoutKey)
-
-    TranscriptRowSet.transferActiveHeightIfNeeded(from: [activeRow], to: [settledRow], ledger: &ledger)
-    #expect(ledger[settledRow.layoutKey] == 50)
-    #expect(!ledger.isStale(settledRow.layoutKey))
-
-    var untouched = TranscriptMeasurementLedger()
-    untouched.setExact(123, for: activeRow.layoutKey)
-    TranscriptRowSet.transferActiveHeightIfNeeded(
-      from: [activeRow], to: [activeRow, settledResult(turn)], ledger: &untouched
-    )
-    #expect(untouched.heightsByKey.count == 1)
   }
 }

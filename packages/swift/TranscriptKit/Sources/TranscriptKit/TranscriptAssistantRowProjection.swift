@@ -296,7 +296,7 @@ enum TranscriptAssistantRowProjection {
     )
   }
 
-  private static func appendChrome(
+  static func appendChrome(
     _ message: AssistantMessage,
     slice: TranscriptAssistantChromeSlice,
     waitingOnBackgroundTask: String?,
@@ -319,34 +319,6 @@ enum TranscriptAssistantRowProjection {
         ),
         spacingAfter: slice == .activity ? TranscriptWorkedSectionProjection.headerSpacingAfter : nil
       ))
-  }
-
-  static func activeFallbackRow(
-    for item: ConversationItem
-  ) -> TranscriptPresentationRow {
-    .init(
-      id: .active(item.id),
-      content: .active(item),
-      estimatedHeight: activeFallbackEstimatedHeight(for: item),
-      spacingAfter: activeFallbackSpacingAfter(for: item)
-    )
-  }
-
-  static func activeFallbackEstimatedHeight(for item: ConversationItem) -> CGFloat {
-    isOpeningLine(item) ? activityRowEstimatedHeight : 320
-  }
-
-  static func activeFallbackSpacingAfter(for item: ConversationItem) -> CGFloat? {
-    isOpeningLine(item) ? TranscriptWorkedSectionProjection.headerSpacingAfter : nil
-  }
-
-  private static func isOpeningLine(_ item: ConversationItem) -> Bool {
-    guard case let .assistant(message) = item else { return false }
-    return message.turn.entries.allSatisfy(\.isBlankText)
-      && message.turn.attachments.isEmpty
-      && message.turn.subagents.isEmpty
-      && message.turn.planDocument?.isEmpty != false
-      && (message.turn.retryStatus != nil || message.turn.showsActivityIndicator)
   }
 
   static func resultID(
@@ -416,8 +388,6 @@ enum TranscriptAssistantRowProjection {
     if case .assistant = item { return true }
     return false
   }
-
-  static let activityRowEstimatedHeight: CGFloat = 32
 
   static func hasStopDetailWithoutAnswer(_ message: AssistantMessage) -> Bool {
     !message.turn.isGenerating

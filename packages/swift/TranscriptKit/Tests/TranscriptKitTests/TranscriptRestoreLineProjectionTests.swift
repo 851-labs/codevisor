@@ -66,6 +66,6 @@ struct TranscriptRestoreLineProjectionTests {
       options: .init(includesConnectingRow: false))
     let order = rows.map(\.id)
 
-    #expect(order.firstIndex(of: .active(reply.id))! < order.firstIndex(of: .setupAfter(reply.id))!)
+    #expect(order.lastIndex(where: { $0.messageID == reply.id })! < order.firstIndex(of: .setupAfter(reply.id))!)
   }
 }

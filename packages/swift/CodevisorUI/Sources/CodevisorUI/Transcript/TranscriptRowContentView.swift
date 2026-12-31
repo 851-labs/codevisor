@@ -11,16 +11,7 @@ public struct TranscriptRowLeaves {
     (
       _ item: ConversationItem,
       _ isWaitingOnUser: Bool,
-      _ waitingOnBackgroundTask: String?,
-      _ goalActivity: GoalActivity?
-    ) -> AnyView
-  public var activeConversationItem:
-    (
-      _ item: ConversationItem,
-      _ isWaitingOnUser: Bool,
-      _ waitingOnBackgroundTask: String?,
-      _ goalActivity: GoalActivity?,
-      _ controller: SessionController
+      _ waitingOnBackgroundTask: String?
     ) -> AnyView
   public var assistantTurn:
     (
@@ -41,9 +32,7 @@ public struct TranscriptRowLeaves {
   public var errorRow: (_ message: String, _ rowID: TranscriptPresentationRow.ID) -> AnyView
 
   public init(
-    conversationItem: @escaping (ConversationItem, Bool, String?, GoalActivity?) -> AnyView,
-    activeConversationItem:
-      @escaping (ConversationItem, Bool, String?, GoalActivity?, SessionController) -> AnyView,
+    conversationItem: @escaping (ConversationItem, Bool, String?) -> AnyView,
     assistantTurn: @escaping (AssistantMessage, Bool, String?, AssistantTurnPresentation) -> AnyView,
     userMessage: @escaping (UserMessage) -> AnyView,
     botMessage: @escaping (TranscriptBotMessage, TranscriptBotMessageContent) -> AnyView,
@@ -54,7 +43,6 @@ public struct TranscriptRowLeaves {
     errorRow: @escaping (String, TranscriptPresentationRow.ID) -> AnyView
   ) {
     self.conversationItem = conversationItem
-    self.activeConversationItem = activeConversationItem
     self.assistantTurn = assistantTurn
     self.userMessage = userMessage
     self.botMessage = botMessage
@@ -93,9 +81,7 @@ public struct TranscriptRowContentView: View {
     let isWaitingOnUser = controller.pendingQuestion != nil
     switch row.content {
     case let .message(item, waitingOnBackgroundTask):
-      leaves.conversationItem(item, isWaitingOnUser, waitingOnBackgroundTask, nil)
-    case let .assistantPlanning(message):
-      leaves.assistantTurn(message, isWaitingOnUser, nil, .planning)
+      leaves.conversationItem(item, isWaitingOnUser, waitingOnBackgroundTask)
     case let .planDocument(markdown):
       PlanDocumentView(markdown: markdown)
     case .planHeader:
@@ -124,8 +110,6 @@ public struct TranscriptRowContentView: View {
       TranscriptForkMarker(text: text)
     case let .eventMarker(marker, inBotConversation):
       TranscriptEventRow(marker: marker, inBotConversation: inBotConversation)
-    case let .active(item):
-      TranscriptActiveItemRow(controller: controller, projectedItem: item, leaves: leaves)
     case let .botMessage(message, content, isGroupTail):
       if message.sender == .notice {
         TranscriptBotNoticeRow(text: message.text)
@@ -186,49 +170,6 @@ public struct TranscriptRowContentView: View {
       leaves.errorRow(message, row.id)
     case let .bottomSpacer(height):
       Color.clear.frame(height: height)
-    }
-  }
-}
-
-public struct TranscriptActiveItemRow: View {
-  let controller: SessionController
-  let projectedItem: ConversationItem
-  let leaves: TranscriptRowLeaves
-  @Environment(\.transcriptInvalidateRowMeasurement) private var invalidateRowMeasurement
-
-  public init(controller: SessionController, projectedItem: ConversationItem, leaves: TranscriptRowLeaves) {
-    self.controller = controller
-    self.projectedItem = projectedItem
-    self.leaves = leaves
-  }
-
-  public var body: some View {
-    let revision = controller.activeItemRevision
-    let waitingOnBackgroundTask = controller.waitingBackgroundTaskDescription
-    let activityOverride = controller.transcriptActivityOverride
-    let goal = controller.model?.goal
-    let goalActivity = goal?.status == .active ? goal?.activity : nil
-    let item = TranscriptActiveItemResolver.resolve(
-      projected: projectedItem,
-      live: controller.activeItem,
-      settled: controller.settledConversation
-    )
-    leaves.activeConversationItem(
-      item, controller.pendingQuestion != nil, waitingOnBackgroundTask, goalActivity, controller
-    )
-    .environment(\.runningSubagentToolCallIds, controller.runningSubagentToolCallIds)
-    .id(item.id)
-    .onChange(of: revision, initial: true) { _, _ in
-      invalidateRowMeasurement?()
-    }
-    .onChange(of: waitingOnBackgroundTask) { _, _ in
-      invalidateRowMeasurement?()
-    }
-    .onChange(of: activityOverride) { _, _ in
-      invalidateRowMeasurement?()
-    }
-    .onChange(of: goalActivity) { _, _ in
-      invalidateRowMeasurement?()
     }
   }
 }

@@ -13,7 +13,7 @@ struct AssistantTurnActivityTests {
     func activity(_ turn: AssistantTurn) -> String? {
       AssistantTurnActivity.resolve(
         turn: turn, isWaitingOnUser: false,
-        sessionActivity: nil, backgroundTask: nil, goalActivity: nil)?.message
+        sessionActivity: nil, backgroundTask: nil)?.message
     }
     #expect(activity(turn) == "Thinking…")
     TranscriptReducer.apply(.contextCompaction(id: "compact", status: .started), to: &turn)
@@ -39,7 +39,7 @@ struct AssistantTurnActivityTests {
       #expect(
         AssistantTurnActivity.resolve(
           turn: turn, isWaitingOnUser: false,
-          sessionActivity: label, backgroundTask: "build", goalActivity: .verifying) == nil)
+          sessionActivity: label, backgroundTask: "build") == nil)
     }
   }
 
@@ -48,7 +48,7 @@ struct AssistantTurnActivityTests {
     func activity(_ turn: AssistantTurn) -> String? {
       AssistantTurnActivity.resolve(
         turn: turn, isWaitingOnUser: false,
-        sessionActivity: nil, backgroundTask: nil, goalActivity: nil)?.message
+        sessionActivity: nil, backgroundTask: nil)?.message
     }
     var turn = AssistantTurn(isGenerating: true)
     TranscriptReducer.apply(
@@ -74,16 +74,16 @@ struct AssistantTurnActivityTests {
     #expect(
       AssistantTurnActivity.resolve(
         turn: turn, isWaitingOnUser: false,
-        sessionActivity: nil, backgroundTask: nil, goalActivity: nil) == nil)
+        sessionActivity: nil, backgroundTask: nil) == nil)
     turn.retryStatus = RetryStatus(attempt: 2, of: 3, message: "Retrying")
     #expect(
       AssistantTurnActivity.resolve(
         turn: turn, isWaitingOnUser: false,
-        sessionActivity: nil, backgroundTask: nil, goalActivity: nil)?.message == "Retrying 2/3")
+        sessionActivity: nil, backgroundTask: nil)?.message == "Retrying 2/3")
     #expect(
       AssistantTurnActivity.resolve(
         turn: turn, isWaitingOnUser: true,
-        sessionActivity: nil, backgroundTask: nil, goalActivity: nil) == nil)
+        sessionActivity: nil, backgroundTask: nil) == nil)
   }
 
   @Test("Waiting chips stay in place as their agents finish, and new ones join after them")

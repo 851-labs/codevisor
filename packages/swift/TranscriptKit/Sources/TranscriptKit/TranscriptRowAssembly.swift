@@ -153,15 +153,10 @@ enum TranscriptRowAssembly {
       appendSetupPhases(input.setupPhases.filter { $0.followsItemId == nil }, to: &rows)
     }
     if let activeItem = input.activeItem {
-      rows.append(
-        .init(
-          id: .active(activeItem.id),
-          content: .active(activeItem),
-          estimatedHeight: TranscriptAssistantRowProjection.activeFallbackEstimatedHeight(
-            for: activeItem
-          ),
-          spacingAfter: TranscriptAssistantRowProjection.activeFallbackSpacingAfter(for: activeItem)
-        ))
+      rows += TranscriptActiveRowProjection.rows(
+        for: activeItem,
+        waitingOnBackgroundTask: input.waitingBackgroundTaskDescription
+      )
       appendSetupPhases(input.setupPhases, following: activeItem.id, to: &rows)
     }
     if !pendingIsOpeningRow, let message = pendingMessage {

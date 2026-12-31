@@ -6,16 +6,13 @@ import Testing
 struct TranscriptWaitingActivityGeometryTests {
   private typealias Row = TranscriptPresentationRow
 
-  private func activity(_ message: AssistantMessage, aggregate: Bool = false) -> Row {
-    if aggregate {
-      return TranscriptAssistantRowProjection.activeFallbackRow(for: .assistant(message))
-    }
-    return TranscriptActiveRowProjection.rows(for: .assistant(message))[0]
+  private func activity(_ message: AssistantMessage) -> Row {
+    TranscriptActiveRowProjection.rows(for: .assistant(message))[0]
   }
 
-  private func document(prompt: UserMessage, activity: Row) -> [Row] {
+  private func document(prompt: UserMessage, activity: Row, historyID: Row.ID = .message(UUID())) -> [Row] {
     [
-      Row(id: .message(UUID()), content: .error("history"), estimatedHeight: 1_200),
+      Row(id: historyID, content: .error("history"), estimatedHeight: 1_200),
       Row(id: .message(prompt.id), content: .message(.user(prompt), waitingOnBackgroundTask: nil), estimatedHeight: 50),
       activity,
       Row(id: .bottomSpacer, content: .bottomSpacer(100), estimatedHeight: 100),
@@ -28,55 +25,31 @@ struct TranscriptWaitingActivityGeometryTests {
     return layout.frame(at: index).minY - viewport.offsetY(distanceFromBottom: 0)
   }
 
-  @Test(arguments: [false, true])
-  func identityAdoptionKeepsLandedTranscriptStationary(throughAggregate: Bool) throws {
+  @Test func identityAdoptionKeepsLandedTranscriptStationary() throws {
     let prompt = UserMessage(text: "Continue")
     let turn = AssistantTurn(isGenerating: true, startedAt: Date(timeIntervalSince1970: 100))
     let local = AssistantMessage(turn: turn)
     let server = AssistantMessage(turn: turn)
     let localRow = activity(local)
     let serverRow = activity(server)
-    var rows = document(prompt: prompt, activity: localRow)
+    let rows = document(prompt: prompt, activity: localRow)
     var ledger = TranscriptMeasurementLedger()
     ledger.setExact(15, for: localRow.layoutKey)
     let landed = TranscriptDocumentGeometry.layout(rows: rows, measurements: ledger, spacing: 20)
     let historyKey = rows[0].layoutKey
     let promptKey = rows[1].layoutKey
 
-    let replacements = throughAggregate ? [activity(server, aggregate: true), serverRow] : [serverRow]
-    for replacement in replacements {
-      var nextRows = rows
-      nextRows[2] = replacement
-      TranscriptRowSet.preserveWaitingActivityHeight(from: rows, to: nextRows, ledger: &ledger)
-      let next = TranscriptDocumentGeometry.layout(rows: nextRows, measurements: ledger, spacing: 20)
+    let nextRows = document(prompt: prompt, activity: serverRow, historyID: rows[0].id)
+    TranscriptRowSet.preserveWaitingActivityHeight(from: rows, to: nextRows, ledger: &ledger)
+    let next = TranscriptDocumentGeometry.layout(rows: nextRows, measurements: ledger, spacing: 20)
 
-      #expect(next.totalHeight == landed.totalHeight)
-      #expect(try screenY(historyKey, in: next) == screenY(historyKey, in: landed))
-      #expect(try screenY(promptKey, in: next) == screenY(promptKey, in: landed))
-      #expect(ledger[replacement.layoutKey] == 15)
-      rows = nextRows
-    }
+    #expect(next.totalHeight == landed.totalHeight)
+    #expect(try screenY(historyKey, in: next) == screenY(historyKey, in: landed))
+    #expect(try screenY(promptKey, in: next) == screenY(promptKey, in: landed))
+    #expect(ledger[serverRow.layoutKey] == 15)
 
     let heightChanged = ledger.commit(15, for: serverRow.layoutKey)
     #expect(!heightChanged)
-  }
-
-  @Test func aggregateProjectionPreservesHeightBeforeSendStarts() {
-    let prompt = UserMessage(text: "Continue")
-    let message = AssistantMessage(turn: AssistantTurn(isGenerating: true))
-    let aggregate = activity(message, aggregate: true)
-    let precise = activity(message)
-    var ledger = TranscriptMeasurementLedger()
-    ledger.setExact(15, for: aggregate.layoutKey)
-
-    TranscriptRowSet.preserveWaitingActivityHeight(
-      from: document(prompt: prompt, activity: aggregate),
-      to: document(prompt: prompt, activity: precise),
-      ledger: &ledger
-    )
-
-    #expect(ledger[precise.layoutKey] == 15)
-    #expect(!ledger.isStale(precise.layoutKey))
   }
 
   @Test func differentPromptOrChangedContentRequiresFreshGeometry() {

@@ -68,7 +68,7 @@ struct ActiveTranscriptProjectionTests {
   }
 
   private func present(_ rows: [TranscriptPresentationRow], in projection: ActiveTranscriptProjection) {
-    let key = ActiveTranscriptProjectionKey(controller: controller, projectedItem: nil)
+    let key = ActiveTranscriptProjectionKey(controller: controller, projectedID: nil)
     projection.staging.latestKey = key
     projection.staging.ready = ActiveTranscriptReadyProjection(key: key, rows: rows)
     controller.presentationClock.requestFrame()

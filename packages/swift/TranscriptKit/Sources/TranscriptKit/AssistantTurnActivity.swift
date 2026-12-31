@@ -16,8 +16,7 @@ public struct AssistantTurnActivity: Equatable, Sendable {
     turn: AssistantTurn,
     isWaitingOnUser: Bool,
     sessionActivity: String?,
-    backgroundTask: String?,
-    goalActivity: GoalActivity?
+    backgroundTask: String?
   ) -> Self? {
     guard sessionActivity == nil, !isWaitingOnUser else { return nil }
     if turn.isGenerating, let retry = turn.retryStatus {
@@ -27,13 +26,8 @@ public struct AssistantTurnActivity: Equatable, Sendable {
     if turn.isGenerating, turn.contextCompactionStatus == .started {
       return Self(message: "Compacting context…", followsResponse: false)
     }
-    if turn.finalText != nil {
-      if let goalActivity {
-        return Self(message: goalActivity == .planning ? "Planning…" : "Verifying…", followsResponse: true)
-      }
-      if let backgroundTask {
-        return Self(message: "Waiting on \(backgroundTask)...", followsResponse: true, waitingOn: backgroundTask)
-      }
+    if turn.finalText != nil, let backgroundTask {
+      return Self(message: "Waiting on \(backgroundTask)...", followsResponse: true, waitingOn: backgroundTask)
     }
     if turn.isStartingSubagent {
       return Self(message: "Starting agent…", followsResponse: false)
