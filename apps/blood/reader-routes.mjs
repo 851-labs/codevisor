@@ -3,6 +3,7 @@ import { historyRoute } from "./chat-history.mjs"
 import { reviewRoute } from "./git-review.mjs"
 import { idleTarget } from "./idle-chat.mjs"
 import { inspectorRoute } from "./inspector-activity.mjs"
+import { pluginRoute } from "./plugin-launch.mjs"
 import { workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 
@@ -27,6 +28,7 @@ export function openRoute(route) {
   return (
     /^@sidebar(?::(?:alerts|bots))?$/.test(route) ||
     reviewRoute(route) ||
+    pluginRoute(route) !== undefined ||
     inspectorRoute(route) ||
     workspaceLinkRoute(route) ||
     workspaceMediaRoute(route) ||

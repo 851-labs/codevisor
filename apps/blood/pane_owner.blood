@@ -48,6 +48,7 @@ fn PaneOwner.valid(owner: PaneOwner, nav: Navigation) -> bool {
     if tab.unsupported || w.archived || w.group_project != owner.project || w.project_group != owner.group ||
         pane_home_id(w) != owner.home || pane_home_folder(w) != owner.home_folder || owner.home == owner.tab { return false }
     if tab.kind != owner.kind || tab.folder != owner.folder { return false }
+    if tab.kind == "plugin" { return w.plugin_access && tab.plugin_access && tab.detail == owner.detail }
     if tab.kind == "terminal" { return tab.terminal_access }
     tab.detail == owner.detail
 }

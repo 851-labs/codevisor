@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { disabledNames } from "./plugin-overlays.mjs"
 import { timestamp } from "./records.mjs"
 import { customPlugin } from "./settings-custom-plugins.mjs"
 import { customDefinition, editPlugin } from "./settings-edit-plugin.mjs"
@@ -229,19 +230,6 @@ async function optional(get, path) {
   } catch {
     return undefined
   }
-}
-
-function disabledNames(document, serverId) {
-  if (document?.namespace !== "mcp-overlays" || !Array.isArray(document.entries)) return undefined
-  const prefix = "enable|" + serverId + "|"
-  const names = new Set()
-  for (const entry of document.entries) {
-    if (entry?.deleted === true || entry?.value?.enabled !== false) continue
-    if (typeof entry.key !== "string") return undefined
-    if (entry.key.startsWith(prefix)) names.add(entry.key.slice(prefix.length))
-  }
-  names.delete("Codevisor")
-  return names
 }
 
 async function localOverride(plugin, get, serverId) {

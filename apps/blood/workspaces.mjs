@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 
 import { containingCheckout, documentRoute, documentTab } from "./documents.mjs"
 import { chatCheckout } from "./inspector.mjs"
+import { pluginSummary } from "./plugin-offers.mjs"
 import { validId } from "./records.mjs"
 import { sidebarGit } from "./sidebar-git.mjs"
 
@@ -91,6 +92,14 @@ export function projectNavigation(info, navigation) {
           (pane.paneType !== "chat" || pane.resourceId !== w.mainSessionId)
         )
           continue
+        if (
+          typeof pane.providerId === "string" &&
+          (pane.providerId.startsWith("plugin:") || pane.providerId === "plugin-app")
+        ) {
+          const plugin = pluginSummary(pane, info.id)
+          if (plugin) tabs.push(plugin)
+          continue
+        }
         if (pane.paneType === "browser" || pane.paneType === "terminal") {
           const tab = paneSummary(pane, info.id)
           if (tab) tabs.push(tab)

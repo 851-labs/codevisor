@@ -95,6 +95,15 @@ export function testHost(scratch) {
     "-o",
     fixture
   ])
+  const plugin = join(scratch, "PluginPaneTests")
+  compile(["../plugin_bridge.m", "../plugin_pane.m", "PluginPaneTests.m"], plugin, [
+    "-framework",
+    "WebKit",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(plugin, [], { stdio: "inherit", timeout: 30000 })
   const session = ["address", "prompts", "upload", "download", "session"]
   for (const [name, sources] of Object.entries({
     BrowserAddress: ["address"],

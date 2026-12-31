@@ -8,7 +8,6 @@ import { cloneHttp } from "./clone-http.mjs"
 import { documentRequest } from "./documents.mjs"
 import { draftService } from "./draft-service.mjs"
 import { frameFolder } from "./frame-locations.mjs"
-import { gitReview } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { readDetails } from "./info-panel.mjs"
 import { inspectorActivity, inspectorRoute } from "./inspector-activity.mjs"
@@ -17,6 +16,7 @@ import { Inspector } from "./inspector.mjs"
 import { managedConnection, worktreeConnection } from "./local-connection.mjs"
 import { projectCatalog } from "./model-catalog.mjs"
 import { modelDefaults } from "./model-defaults.mjs"
+import { workspacePanes } from "./pane-reader.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { hasSandboxChoices, localProjects } from "./project-choices.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
@@ -30,7 +30,6 @@ import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
-import { terminalScreens } from "./terminal-screens.mjs"
 import { treeActions } from "./tree-actions.mjs"
 import { treeCommand } from "./tree-commands.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
@@ -292,7 +291,6 @@ async function openClient(
   )
   if (memory) view.selected_place = memory.initial
   const idle = frame ? undefined : watchIdleChat(routes, checkedRead, bots.idleHome)
-  const changes = interactive ? gitReview(inspector, after, checkedRead) : undefined
   const socket = { port: record.port, signal: stop.signal }
   const transfer = interactive && process.platform === "darwin" && { record, stop, checkMachine }
   const treeContext = { ...context, transfer, frame }
@@ -301,7 +299,7 @@ async function openClient(
   if (tree.canTrash) view.can_trash = true
   const overview = !frame && inspectorActivity(context, checkedRead, interactive && post, verifyTab)
   const links = !frame && workspaceLinks(context, checkedRead)
-  const terminal = interactive && terminalScreens(context, checkedRead, write, socket)
+  const pane = interactive && workspacePanes(context, checkedRead, write, socket, managedEditing)
   view.bot_access = true
   async function inspectChat(expected) {
     const latest = projectNavigation(after, await checkedRead("navigation"))
@@ -372,8 +370,8 @@ async function openClient(
       return readArchive(expected, after, checkedRead)
     }
     if (treeCommand(id)) return tree.edit(id)
-    if (terminal && id.startsWith("@terminal")) return terminal(id)
-    if (changes && id.startsWith("review:")) return changes(id)
+    const paneReply = pane && pane(id)
+    if (paneReply) return paneReply
     if (id === "@bot-choices") return bots.choices()
     if (id === "@bot-portraits") return bots.portraits()
     if (id.startsWith("@bot-jump:")) return bots.jump(id.slice("@bot-jump:".length))

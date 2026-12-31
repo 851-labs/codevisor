@@ -1,0 +1,205 @@
+namespace codevisor
+
+@derive(std.Json) struct PluginNotice {
+    kind: str
+    text: str
+}
+
+struct PluginInsertion {
+    generation: u64
+    workspace: str
+    home: str
+    source: PaneOwner
+    text: str
+}
+
+@derive(Copy, Eq) enum PluginChoice { Retry, Allow, Cancel }
+
+fn plugin_choice(mut s: State, generation: u64, stamp: u64, choice: PluginChoice, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || stamp != s.plugins.stamp || selected_plugin(s).is_empty() || !html_preview_interactive(s) { return }
+    if plugin_writing(s.plugins) { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    if choice == .Retry {
+        if s.plugins.status != "failed" && s.plugins.status != "full" && s.plugins.status != "close-failed" { return }
+        s.plugins.leave()
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    let .Some(event) = s.plugins.prompt else { return }
+    if s.plugins.open_link || s.plugins.visit == 0 { return }
+    if choice == .Cancel {
+        s.plugins.prompt = .None
+        return
+    }
+    if event.kind == "link" {
+        s.plugins.open_link = true
+        return
+    }
+    if event.kind != "message" || s.preediting { return }
+    let owner = pane_owner(s.navigation, i, j)
+    if !owner.valid(s.navigation) || owner.home.is_empty() { return }
+    let text = event.text.clone()
+    show_workspace(mut s, i, .None)
+    if s.reader.wanted != owner.home { return }
+    s.plugins.insertion = .Some(PluginInsertion {
+        generation: s.generation, workspace: owner.workspace.clone(), home: owner.home.clone(), source: move owner, text: move text
+    })
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn insert_plugin_message(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(job) = std.mem.replace(mut s.plugins.insertion, .None) else { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(k) = s.active_draft else { return }
+    if job.generation != s.generation || job.home != s.reader.wanted || !job.source.valid(s.navigation) ||
+       s.navigation.workspaces[i].id != job.workspace || s.tab is .Some || s.preediting || !plugin_access(s) { return }
+    if !editable(s, .Some(k), .None) { return }
+    let draft = s.drafts[k]
+    if draft.workspace != job.workspace || draft.delivery is .Some || draft.editing is .Some || !draft.bot_scope.is_empty() ||
+        draft.saved.failed || !draft.saved.missing.is_empty() { return }
+    if private_drafts(s) && draft.saved.key.is_empty() {
+        s.plugins.insertion = .Some(move job)
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
+    let at = draft.field.value().len()
+    let text = if at == 0 { job.text.clone() } else { "\n\n${job.text}" }
+    if at + text.len() > MAX_PROMPT_BYTES { return }
+    s.drafts[k].field.select(at, at)
+    s.drafts[k].field.insert(text)
+    s.focus_launch = .Some(s.generation)
+    focus_opened(mut s, mut cmds)
+}
+
+fn plugin_event(mut s: State, move event: PluginNotice) -> bool {
+    if s.plugins.visit == 0 || s.plugins.status != "ready" || selected_plugin(s).is_empty() ||
+        !html_preview_interactive(s) || s.plugins.prompt is .Some || plugin_writing(s.plugins) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    if event.text.is_empty() || event.text.len() > 16384 || std.text.trim(event.text) != event.text { return false }
+    if event.kind == "title" {
+        if event.text.len() > 180 || event.text.contains("\n") || event.text.contains("\r") || event.text.contains("\t") { return false }
+        if s.navigation.workspaces[i].tabs[j].title == event.text { return false }
+        s.navigation.workspaces[i].tabs[j].title = event.text.clone()
+        return true
+    }
+    if event.kind == "link" {
+        if web_destination(event.text) is .None || !platform_web_page(event.text) { return false }
+    } else if event.kind != "message" || event.text.len() > MAX_PROMPT_BYTES { return false }
+    s.plugins.stamp += 1
+    s.plugins.prompt = .Some(move event)
+    true
+}
+
+fn render_plugin(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
+    let active = tab.id == selected_plugin(s)
+    let c = s.colors
+    let generation = s.generation
+    let stamp = s.plugins.stamp
+    let status = s.plugins.status
+    let closing = plugin_writing(s.plugins)
+    let limit = std.num.max(1.0, std.num.min(width - 48.0, 430.0))
+    if active && !closing && s.plugins.prompt is .Some(event) {
+        v.col("permission", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(16.0) }) { mut v =>
+            let link = event.kind == "link"
+            let title = if link { "Open in your browser?" } else { "Add to the main chat draft?" }
+            let cancel = Msg.PluginChoice { generation, stamp, choice: .Cancel }
+            v.key(.Escape, ui.Mods {}, .PluginChoice { generation, stamp, choice: .Cancel })
+            label(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, c.primary)
+            compact(mut v, "source", tab.title, 12.0, ui.FACE_REGULAR, limit, c.secondary_label)
+            v.scroll("content", ui.Box { w: .Fixed(limit), h: .Fixed(144.0) }) { mut v =>
+                question_text(mut v, "text", event.text, limit, 13.0, ui.FACE_REGULAR, c.body)
+            }
+            if !link { label(mut v, "scope", "You can edit the draft before sending.", 12.0, ui.FACE_REGULAR, c.secondary_label) }
+            v.row("actions", ui.Box { h: .Fixed(28.0), justify: .Center, gap: 8.0 }) { mut v =>
+                sheet_pill(c, "cancel", "Cancel", 80.0, .Cancel, true, move cancel, mut v)
+                let go = Msg.PluginChoice { generation, stamp, choice: .Allow }
+                sheet_pill(c, "confirm", if link { "Open Link" } else { "Add to Chat" }, 112.0, .Primary, true, move go, mut v)
+            }
+        }
+        return
+    }
+    if active && s.plugins.visit != 0 && !closing && (status == "loading" || status == "ready") {
+        v.surface("plugin", PLUGIN_SLOT, .Fill, .Fill)
+        return
+    }
+    let retry = status == "failed" || status == "full" || status == "close-failed"
+    let message = if browsing(s) { "Connect and Allow Changes to use plugin panes." }
+        else if !active { "This plugin pane is unavailable for the current workspace." }
+        else if closing { "Updating plugin tabs…" }
+        else if status == "full" { "Close another plugin tab and try again." }
+        else if status == "close-failed" { "Couldn’t confirm that the tab closed. Check your workspace before closing it again." }
+        else if retry { "Couldn’t open this pane. Check that the plugin is still available." }
+        else { "Opening plugin…" }
+    v.col("plugin-status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+        tab_icon(tab, s, mut v)
+        compact(mut v, "title", tab.title, 15.0, ui.FACE_SEMIBOLD, limit, c.body)
+        question_text(mut v, "status", message, limit, 12.0, ui.FACE_REGULAR, c.secondary_label)
+        if active && retry && !closing {
+            let again = Msg.PluginChoice { generation, stamp, choice: .Retry }
+            sheet_pill(c, "retry", "Try Again", 102.0, .Primary, true, move again, mut v)
+        }
+    }
+}
+
+priv fn PluginWindows.park(mut p: PluginWindows, host: u64) needs { HtmlHost } {
+    if p.shown == 0 { return }
+    HtmlHost.park_plugin(host, p.shown)
+    p.shown = 0
+}
+
+priv fn PluginWindows.release_pages(mut p: PluginWindows, host: u64) needs { HtmlHost } {
+    for old in p.retiring { HtmlHost.drop_plugin(host, old) }
+    p.retiring.clear()
+}
+
+fn sync_plugin(mut s: State, window: ui.Window, scene: ui.Scene<Msg>, mut out: [u8]) -> bool needs { HtmlHost, ui.WindowHost, ui.desktop.Host } {
+    if s.plugins.pages.is_empty() && s.plugins.retiring.is_empty() { return false }
+    let host = window.host_handle()
+    let allowed = plugin_access(s)
+    let previous = s.plugins.visit
+    s.plugins.reconcile(s.navigation, allowed)
+    s.plugins.release_pages(host)
+    let visit = s.plugins.visit
+    if visit == 0 || selected_plugin(s).is_empty() || !html_preview_interactive(s) || plugin_writing(s.plugins) {
+        s.plugins.park(host)
+        return visit != previous
+    }
+    if s.plugins.prompt is .Some(event) {
+        s.plugins.park(host)
+        if !s.plugins.open_link { return false }
+        s.plugins.open_link = false
+        if event.kind == "link" && web_destination(event.text) is .Some && platform_web_page(event.text) &&
+            system_web_link(event.text) { s.plugins.prompt = .None }
+        return true
+    }
+    let .Some(slot) = scene.surface(PLUGIN_SLOT) else { s.plugins.park(host); return false }
+    if !slot.visible { s.plugins.park(host); return false }
+    if s.plugins.shown != visit { s.plugins.park(host) }
+    let r = slot.rect
+    let c = ui.engine.clip_to(slot.clip, r)
+    let k = window.ui_scale()
+    let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
+    let status = HtmlHost.plugin(host, visit, std.bytes.of_str(s.plugins.launch), geometry, if s.colors.dark { 1 } else { 0 })
+    s.plugins.launch = ""
+    if status != 1 && status != 2 {
+        let .Some(i) = s.workspace else { return false }
+        let tab = selected_plugin(s).to_owned()
+        s.plugins.forget(s.navigation.workspaces[i].id, tab)
+        s.plugins.status = "failed"
+        s.plugins.release_pages(host)
+        return true
+    }
+    s.plugins.shown = visit
+    if status == 1 { return false }
+    let changed = s.plugins.status != "ready"
+    s.plugins.status = "ready"
+    let size = HtmlHost.plugin_event(host, visit, mut out)
+    if size == 0 || size > out.len() { return changed }
+    let raw = std.bytes.to_str(out[0..size]) ?? ""
+    let .Ok(event) = try std.json.decode<PluginNotice>(raw) else { return changed }
+    let update = plugin_event(mut s, move event)
+    if s.plugins.prompt is .Some { s.plugins.park(host) }
+    changed || update
+}

@@ -1,0 +1,193 @@
+namespace codevisor
+
+priv fn plugin_test_tab(id: str = "plugin:sprint") -> Tab {
+    Tab { id: id.clone(), kind: "plugin", title: "Roadmap", plugin_access: true }
+}
+
+priv fn plugin_test_state() -> State {
+    let home = Tab { id: "home", title: "Aurora" }
+    let w = Workspace {
+        id: "workspace", project: "Garden", name: "Aurora", plugin_access: true
+        home: .Some(move home), tabs: [plugin_test_tab(), plugin_test_tab("plugin:timeline")]
+    }
+    let s = State {
+        navigation: Navigation { workspaces: [move w], connection: "interactive" }
+        workspace: .Some(0), tab: .Some(0)
+    }
+    s.html.enabled = true
+    s.settings.server.connected = true
+    request(mut s)
+    move s
+}
+
+priv fn plugin_receive(mut s: State, address: str, ok: bool, launch: str = "") {
+    let .Some(job) = next_plugin_request(mut s) else { assert false; return }
+    assert job.route == address
+    let receipt = Reply { route: address.clone(), ok, plugin_start: launch.clone() }
+    let cmds = ui.Cmds.new<Msg>()
+    accept_plugin(mut s, job, receipt, mut cmds)
+}
+
+priv fn plugin_ready() -> State {
+    let s = plugin_test_state()
+    assert selected_plugin(s) == "plugin:sprint"
+    s.colors = palette(false)
+    plugin_receive(mut s, "@plugin-open:sprint:light", true, "one-time")
+    assert s.plugins.launch == "one-time" && s.plugins.visit != 0
+    s.plugins.launch = ""
+    s.plugins.status = "ready"
+    move s
+}
+
+test "plugin window is available only in the interactive local Mac client" {
+    let s = plugin_test_state()
+    s.navigation.connection = "read-only"
+    assert selected_plugin(s).is_empty() && next_plugin_request(mut s) is .None
+    s.navigation.connection = ""
+    assert selected_plugin(s).is_empty() && next_plugin_request(mut s) is .None
+    s.navigation.connection = "interactive"
+    s.html.enabled = false
+    assert selected_plugin(s).is_empty() && next_plugin_request(mut s) is .None
+    s.html.enabled = true
+    s.navigation.workspaces[0].tabs[0].plugin_access = false
+    assert selected_plugin(s).is_empty() && next_plugin_request(mut s) is .None
+    s.navigation.workspaces[0].tabs[0].plugin_access = true
+    s.navigation.workspaces[0].plugin_access = false
+    assert selected_plugin(s).is_empty() && next_plugin_request(mut s) is .None
+}
+
+test "plugin tabs use a dedicated Giftapfel surface and recheck each parked visit" {
+    let app = SidebarTest { state: plugin_ready(), scene: ui.Scene.new<Msg>(960.0, 640.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    assert app.scene.surface(PLUGIN_SLOT) is .Some(page) && page.visible && page.rect.w > 300.0
+    assert app.scene.surface(HTML_SLOT) is .None && app.scene.surface(BROWSER_SLOT) is .None
+    assert app.scene.surface(CONSOLE_SLOT) is .None && app.scene.surface(MOVIE_SLOT) is .None
+    show_workspace(mut app.state, 0, .Some(1))
+    assert app.state.plugins.visit == 0 && app.state.plugins.launch.is_empty()
+    app.state.colors = palette(true)
+    plugin_receive(mut app.state, "@plugin-open:timeline:dark", true, "fresh")
+    assert app.state.plugins.visit == 2 && app.state.plugins.pages.len() == 2
+    app.state.plugins.launch = ""
+    show_workspace(mut app.state, 0, .Some(0))
+    plugin_receive(mut app.state, "@plugin-check:sprint", true)
+    assert app.state.plugins.visit == 1 && app.state.plugins.launch.is_empty()
+    assert next_plugin_request(mut app.state) is .None
+    show_workspace(mut app.state, 0, .Some(1))
+    plugin_receive(mut app.state, "@plugin-check:timeline", false)
+    assert app.state.plugins.status == "failed" && app.state.plugins.visit == 0
+    assert app.state.plugins.retiring == [2u64] && app.state.plugins.pages.len() == 1
+}
+
+test "plugin launch cannot cross a tab switch or an ownership change" {
+    let s = plugin_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let .Some(first) = next_plugin_request(mut s) else { assert false; return }
+    let reply = Reply { route: first.route.clone(), ok: true, plugin_start: "untrusted" }
+    show_workspace(mut s, 0, .Some(1))
+    show_workspace(mut s, 0, .Some(0))
+    accept_plugin(mut s, first, reply, mut cmds)
+    assert s.plugins.launch.is_empty() && s.plugins.pages.is_empty()
+    let .Some(second) = next_plugin_request(mut s) else { assert false; return }
+    s.navigation.workspaces[0].project_group = "different"
+    accept_plugin(mut s, second, reply, mut cmds)
+    assert s.plugins.launch.is_empty() && s.plugins.pages.is_empty()
+}
+
+test "plugin selection serializes reader traffic and keeps launch data outside the chat response" {
+    let s = plugin_test_state()
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.pending = true
+    assert !plugin_dispatch(mut s, requests, mut cmds) && requests.try_recv() is .Err
+    s.pulse.pending = false
+    assert plugin_dispatch(mut s, requests, mut cmds)
+    assert !idle_reader(s)
+    let .Ok(route) = requests.try_recv() else { assert false; return }
+    assert route.starts_with("@plugin-open:sprint:")
+    assert drain_plugin(mut s, replies, mut cmds) && s.plugins.pending is .Some
+    assert replies.try_send(Reply { route: move route, ok: true, plugin_start: "one-time" }) is .Ok
+    assert drain_plugin(mut s, replies, mut cmds) && s.plugins.pending is .None
+    assert s.reader.reply is .None && s.plugins.launch == "one-time"
+    show_workspace(mut s, 0, .None)
+    assert s.plugins.launch.is_empty() && s.plugins.visit == 0
+    assert s.plugins.pages.is_empty() && s.plugins.retiring.is_empty()
+    show_workspace(mut s, 0, .Some(0))
+    let .Some(reopened) = next_plugin_request(mut s) else { assert false; return }
+    assert reopened.route.starts_with("@plugin-open:sprint:")
+}
+
+test "plugin close and reopen change the tab list only after matching acknowledgements" {
+    let s = plugin_ready()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", "plugin:sprint", mut cmds)
+    assert plugin_writing(s.plugins) && s.navigation.workspaces[0].tabs.len() == 2
+    assert !can_close_tab(s, 0, 0)
+    plugin_receive(mut s, "@plugin-close:sprint", false)
+    assert s.plugins.status == "close-failed" && s.navigation.workspaces[0].tabs.len() == 2
+    close_document(mut s, "workspace", "plugin:sprint", mut cmds)
+    plugin_receive(mut s, "@plugin-close:sprint", true)
+    assert s.plugins.pages.is_empty() && s.navigation.workspaces[0].tabs.len() == 1
+    assert reopen_target(s) == "plugin:sprint" && s.plugins.retiring == [1u64]
+    reopen_pane(mut s, "workspace", "plugin:sprint", mut cmds)
+    assert s.navigation.workspaces[0].tabs.len() == 1
+    let .Some(job) = next_plugin_request(mut s) else { assert false; return }
+    assert job.route == "@plugin-reopen:sprint"
+    let id = "plugin:9369ce22-8040-4752-9a00-925bbeeba661"
+    let response = Reply { route: job.route.clone(), ok: true, entries: [plugin_test_tab(id)] }
+    accept_plugin(mut s, job, response, mut cmds)
+    assert s.navigation.workspaces[0].tabs.len() == 2 && s.navigation.workspaces[0].closed.is_empty()
+    assert s.tab == .Some(0) && selected_plugin(s) == id
+    assert s.plugins.launch.is_empty() && s.plugins.visit == 0
+}
+
+test "a plugin message needs confirmation and appends after restoring the existing draft" {
+    let s = plugin_ready()
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    s.navigation.draft_storage = true
+    assert plugin_event(mut s, PluginNotice { kind: "message", text: "Review the roadmap" })
+    let stamp = s.plugins.stamp
+    plugin_choice(mut s, generation, stamp + 1, .Allow, mut cmds)
+    assert s.tab == .Some(0) && s.plugins.insertion is .None
+    plugin_choice(mut s, generation, stamp, .Allow, mut cmds)
+    assert s.tab is .None && s.plugins.insertion is .Some && s.reader.wanted == "home"
+    let .Some(k) = s.active_draft else { assert false; return }
+    s.reader.reply = .Some(Reply { route: "home", ok: true })
+    insert_plugin_message(mut s, mut cmds)
+    assert s.plugins.insertion is .Some && s.drafts[k].field.value().is_empty()
+    s.drafts[k].saved.key = "home"
+    s.drafts[k].field = Prompt.new("Already here")
+    s.drafts[k].field.select(0, 7)
+    insert_plugin_message(mut s, mut cmds)
+    assert s.drafts[k].field.value() == "Already here\n\nReview the roadmap"
+    assert s.plugins.insertion is .None && s.flight is .None && s.drafts[k].delivery is .None
+    insert_plugin_message(mut s, mut cmds)
+    assert s.drafts[k].field.value() == "Already here\n\nReview the roadmap"
+}
+
+test "plugin events respect cancellation, owner and stale generation guards" {
+    let s = plugin_ready()
+    let cmds = ui.Cmds.new<Msg>()
+    assert plugin_event(mut s, PluginNotice { kind: "title", text: "Current sprint" })
+    assert s.navigation.workspaces[0].tabs[0].title == "Current sprint"
+    assert !plugin_event(mut s, PluginNotice { kind: "title", text: "Two\nlines" })
+    assert !plugin_event(mut s, PluginNotice { kind: "link", text: "file:///tmp/index.html" })
+    assert plugin_event(mut s, PluginNotice { kind: "message", text: "Review the timeline" })
+    let stamp = s.plugins.stamp
+    let generation = s.generation
+    plugin_choice(mut s, generation, stamp, .Cancel, mut cmds)
+    assert s.plugins.prompt is .None && selected_plugin(s) == "plugin:sprint"
+    assert plugin_event(mut s, PluginNotice { kind: "message", text: "Review another" })
+    show_workspace(mut s, 0, .Some(1))
+    plugin_choice(mut s, generation, stamp, .Allow, mut cmds)
+    assert s.plugins.insertion is .None && s.plugins.prompt is .None
+    assert !plugin_event(mut s, PluginNotice { kind: "message", text: "No longer visible" })
+    let allowed = plugin_access(s)
+    s.navigation.workspaces[0].tabs[0].plugin_access = false
+    s.plugins.reconcile(s.navigation, allowed)
+    assert s.plugins.pages.is_empty() && s.plugins.retiring == [1u64]
+}
