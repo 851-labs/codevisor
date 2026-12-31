@@ -16,6 +16,7 @@
 #endif
 #include <windows.h>
 #include <objbase.h>
+#include <ole2.h>
 #include <dwmapi.h>
 #include <imm.h>
 #include <math.h>
@@ -532,7 +533,8 @@ typedef struct WinCaptionFrame {
 #include "files_win.h"
 
 typedef struct WinShell {
-    FilePaths         selection;
+    FilePaths         selection, clipboard_items, hover_items, dropped_items;
+    enum { ASK_DROP, ACCEPT_DROP, REJECT_DROP } drop_reply;
     TextSpot *spots;
     size_t spot_count;
     SRWLOCK           mu;
@@ -1932,6 +1934,7 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // Win32 Window Procedure
 // -----------------------------------------------------------------------------
 #include "menu.inc"
+#include "drop.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -3294,6 +3297,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->hwnd) {
+        if (s->com_init) RevokeDragDrop(s->hwnd);
         DestroyWindow(s->hwnd);
         s->hwnd = NULL;
         win_wndclass_release();
@@ -3319,7 +3323,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->com_init) {
-        CoUninitialize();
+        OleUninitialize();
         s->com_init = false;
     }
 
@@ -3331,6 +3335,9 @@ static void destroy_shell(WinShell *s, bool save_png) {
     ui_ime_buf_free(&s->ime_preedit);
     ui_ime_commit_queue_free(&s->ime_commits);
     if (s->bar) DestroyMenu(s->bar);
+    clear_items(&s->clipboard_items);
+    clear_items(&s->hover_items);
+    clear_items(&s->dropped_items);
     free(s->selection.data);
     free(s->spots);
     free(s);
@@ -3839,7 +3846,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
     } else {
         s->headless = false;
         // Keep headless shells thread-agile (no STA COM, HWND, DComp, or HWND-bound UIA).
-        HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        HRESULT com_hr = OleInitialize(NULL);
         s->com_init = (com_hr == S_OK || com_hr == S_FALSE);
         tl_win_creating_shell = s;
         tl_win_creating_hwnd = NULL;
@@ -3872,6 +3879,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         return 0uLL;
     }
     pub_s->self_handle = handle;
+    if (pub_s->hwnd && pub_s->com_init) register_target(pub_s);
 
     if (!pub_s->headless && !pub_s->hidden && win_shell_alive(pub_s)) {
         HWND show_hwnd = pub_s->hwnd;
@@ -6060,9 +6068,6 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out_ptr, uint64_t out_len) { return 0; }
-uint64_t blood_ui_look_at(const uint8_t *paths_ptr, uint64_t paths_len, uint8_t *out_ptr, uint64_t out_len) { return 0; }
-uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes) { return 0; }
 uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float w, float h, float radius, const uint8_t *parcel_ptr, uint64_t parcel_len) { return 0; }
 uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files_ptr, uint64_t files_len) { return 0; }
 uint64_t blood_ui_lent(uint64_t host) { return 0; }
