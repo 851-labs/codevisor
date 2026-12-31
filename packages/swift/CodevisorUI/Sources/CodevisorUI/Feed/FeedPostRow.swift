@@ -6,6 +6,7 @@ struct FeedPostRow: View {
   var answering: ServerFeedPost?
   var replies = 0
   var continuesBelow = false
+  var open: (() -> Void)?
   let reply: () -> Void
   @Environment(AppEnvironment.self) private var environment
   @State private var confirmsDeletion = false
@@ -17,23 +18,42 @@ struct FeedPostRow: View {
         if continuesBelow { FeedThreadLine() }
       }
       VStack(alignment: .leading, spacing: 0) {
-        FeedPostHeader(post: post)
+        FeedPostHeader(post: post).modifier(menu(isActive: longPressSelectsText))
         if let answering { FeedAnsweringLabel(post: answering) }
-        if !post.text.isEmpty { FeedPostText(post: post).padding(.top, 2) }
-        if !post.media.isEmpty { FeedMediaGrid(media: post.media).padding(.top, 8) }
+        if !post.text.isEmpty { FeedPostText(post: post, isShortened: open != nil, openPost: open).padding(.top, 2) }
+        if !post.media.isEmpty { media }
         FeedPostActions(post: post, replies: replies, reply: reply)
           .padding(.top, 8)
+          .modifier(menu(isActive: longPressSelectsText))
       }
       .padding(.bottom, continuesBelow ? 14 : 0)
     }
     .contentShape(.rect)
-    .contextMenu { FeedPostMenu(post: post, reply: reply, delete: { confirmsDeletion = true }) }
+    .modifier(menu(isActive: !longPressSelectsText))
     .confirmationDialog("Delete this post?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
       Button("Delete Post", role: .destructive, action: delete)
     } message: {
       Text(replies > 0 ? "Its replies are deleted too, on all your machines." : "It's removed from all your machines.")
     }
     .accessibilityElement(children: .contain)
+  }
+
+  private var media: some View {
+    FeedMediaGrid(post: post)
+      .modifier(menu(isActive: longPressSelectsText))
+      .padding(.top, 8)
+  }
+
+  private var longPressSelectsText: Bool {
+    #if os(iOS)
+      open == nil
+    #else
+      false
+    #endif
+  }
+
+  private func menu(isActive: Bool) -> FeedPostMenuArea {
+    FeedPostMenuArea(isActive: isActive, post: post, reply: reply, delete: { confirmsDeletion = true })
   }
 
   private func delete() {

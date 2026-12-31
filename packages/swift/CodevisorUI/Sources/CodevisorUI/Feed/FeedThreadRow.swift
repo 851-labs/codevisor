@@ -12,12 +12,12 @@ struct FeedThreadRow: View {
     VStack(alignment: .leading, spacing: 0) {
       FeedPostRow(
         post: thread.root, replies: thread.replies.count, continuesBelow: !thread.replies.isEmpty,
-        reply: { reply(thread.root) })
+        open: open, reply: { reply(thread.root) })
       if hiddenReplies > 0 { FeedMoreReplies(count: hiddenReplies, open: open) }
       ForEach(shown) { post in
         FeedPostRow(
           post: post, answering: thread.answered(by: post, listedIn: shown), continuesBelow: post.id != shown.last?.id,
-          reply: { reply(post) })
+          open: open, reply: { reply(post) })
       }
     }
     .contentShape(.rect)

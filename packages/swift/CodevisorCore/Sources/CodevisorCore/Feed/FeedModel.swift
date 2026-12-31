@@ -185,24 +185,27 @@ public final class FeedModel {
     machines.machineId(forKey: person.machineId)
   }
 
-  public func mediaMachine(for fileId: String) -> String? {
-    mediaMachines[fileId] ?? feedServers.first
+  public func mediaMachine(for fileId: String, in post: ServerFeedPost) -> String? {
+    if let known = mediaMachines[fileId] { return known }
+
+    let origin = machines.machineId(forKey: post.machineId)
+    return feedServers.first { $0 == origin } ?? feedServers.first
   }
 
   public func readMedia(
     _ fileId: String, using read: (any CodevisorServerClienting) async throws -> Data
   ) async throws -> Data {
-    var failure: any Error = CodevisorServerClientError.invalidResponse
+    var failures: [any Error] = []
     for machineId in mediaCandidates(for: fileId) {
       do {
         let data = try await read(machines.client(for: machineId))
         mediaMachines[fileId] = machineId
         return data
       } catch {
-        failure = error
+        failures.append(error)
       }
     }
-    throw failure
+    throw FeedMediaMissing(after: failures) ?? failures.last ?? CodevisorServerClientError.invalidResponse
   }
 
   private func mediaCandidates(for fileId: String) -> [String] {

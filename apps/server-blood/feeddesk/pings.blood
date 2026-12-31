@@ -2,19 +2,26 @@ namespace server.feeddesk
 
 priv const EXCERPT_UNITS: u64 = 120
 
-fn addressed_by(post: server.values.Value, parent: Option<server.values.Value>) -> Vec<server.values.Value> {
+fn addressed_by(post: server.values.Value, thread: Vec<server.values.Value>) -> Vec<server.values.Value> {
     let addressed: Vec<server.values.Value> = []
-    if parent is .Some(answered) { addressed.push(answered.record("author")) }
+    let earlier = [other.clone() for other in thread if other.said("createdAt") < post.said("createdAt")]
+    if answered_by(post, earlier) is .Some(answered) { addressed.push(answered.record("author")) }
     addressed.append_cloned(post.items_of("mentions").to_vec())
+    for other in earlier { addressed.append_cloned(other.items_of("mentions").to_vec()) }
     let author = post.record("author")
     [person.clone() for person in without_repeats(addressed) if !is_same_person(person, author)]
 }
 
-fn ping_agents_here(app: server.app.App, post: server.values.Value, parent: Option<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
-    let here = [person.clone() for person in addressed_by(post, parent) if person.is_text("machineId", app.settings.id)]
+priv fn answered_by(post: server.values.Value, thread: Vec<server.values.Value>) -> Option<server.values.Value> {
+    let .Some(id) = post.owned("replyToId") else { return .None }
+    thread.find({ other => other.is_text("id", id) })
+}
+
+fn ping_agents_here(app: server.app.App, post: server.values.Value, thread: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let here = [person.clone() for person in addressed_by(post, thread) if person.is_text("machineId", app.settings.id)]
     if here.is_empty() { return }
 
-    let text = feed_event(post, parent)
+    let text = feed_event(post, answered_by(post, thread))
     let attachments = server.values.list(media_attachments(app, post)?)
     for person in here {
         let chat = listening_chat(app, person.owned("agentId"))? ?? continue

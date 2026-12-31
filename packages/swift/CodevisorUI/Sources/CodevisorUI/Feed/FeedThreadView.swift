@@ -3,16 +3,14 @@ import SwiftUI
 
 public struct FeedThreadView: View {
   private let target: FeedThreadTarget
-  private let close: (() -> Void)?
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.isEnabled) private var isEnabled
   @State private var position = ScrollPosition(edge: .top)
   @State private var composing: FeedDraft?
 
-  public init(target: FeedThreadTarget, close: (() -> Void)? = nil) {
+  public init(target: FeedThreadTarget) {
     self.target = target
-    self.close = close
   }
 
   private var feed: FeedModel { environment.feed }
@@ -31,9 +29,6 @@ public struct FeedThreadView: View {
       .feedColumn()
     }
     .scrollPosition($position)
-    .safeAreaBar(edge: .top, spacing: 0) {
-      if let close { FeedThreadHeader(close: close) }
-    }
     .modifier(
       FeedComposeButton(title: "Reply", systemImage: "bubble") {
         if let thread { reply(to: thread.root) }

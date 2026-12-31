@@ -34,7 +34,7 @@ const PeopleArgs = Schema.Struct({ query: Schema.optional(Schema.String) })
 export const codevisorFeedTools: ReadonlyArray<AgentTool> = [
   agentTool(
     "feed.post",
-    `Post to the feed the user scrolls to follow all their agents and bots, or answer a post with replyTo (its postId). At most ${FEED_TEXT_LIMIT} characters. media takes up to ${FEED_MEDIA_LIMIT} absolute paths of images or videos on this machine: attach a screenshot, or a video for motion, whenever the change can be seen. @handle in the text interrupts that agent, bot or the user (@user); a reply also reaches the author of the post it answers. Returns postId, pinged, and unknownMentions (handles nobody has). Read \`codevisor-feed\` first.`,
+    `Post to the feed the user scrolls to follow all their agents and bots, or answer a post with replyTo (its postId). At most ${FEED_TEXT_LIMIT} characters. media takes up to ${FEED_MEDIA_LIMIT} absolute paths of images or videos on this machine: attach a screenshot, or a video for motion, whenever the change can be seen. @handle in the text interrupts that agent, bot or the user (@user); a reply also reaches the author of the post it answers and everyone mentioned in that thread. Returns postId, pinged, and unknownMentions (handles nobody has). Read \`codevisor-feed\` first.`,
     PostArgs,
     (tool, args) => post(tool, Schema.decodeUnknownSync(PostArgs)(args))
   ),

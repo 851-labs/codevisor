@@ -29,6 +29,28 @@ enum FeedTextStyle {
     return styled
   }
 
+  static func native(_ text: AttributedString) -> NSAttributedString {
+    let native = NSMutableAttributedString(string: String(text.characters), attributes: plain)
+    for run in text.runs {
+      let range = NSRange(run.range, in: text)
+      if run.foregroundColor != nil { native.addAttribute(.foregroundColor, value: accent, range: range) }
+      if let link = run.link { native.addAttribute(.link, value: link, range: range) }
+    }
+    return native
+  }
+
+  #if os(macOS)
+    private static let accent = NSColor.controlAccentColor
+    private static var plain: [NSAttributedString.Key: Any] {
+      [.font: NSFont.preferredFont(forTextStyle: .body), .foregroundColor: NSColor.labelColor]
+    }
+  #else
+    private static let accent = UIColor.tintColor
+    private static var plain: [NSAttributedString.Key: Any] {
+      [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label]
+    }
+  #endif
+
   static func handle(from url: URL) -> String? {
     guard url.scheme == scheme else { return nil }
 

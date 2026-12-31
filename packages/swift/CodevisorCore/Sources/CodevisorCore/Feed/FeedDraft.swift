@@ -4,7 +4,6 @@ import Observation
 @MainActor
 @Observable
 public final class FeedDraft: Identifiable {
-  public static let textLimit = 280
   public static let mediaLimit = 4
 
   public var text = "" { didSet { failure = nil } }
@@ -28,11 +27,9 @@ public final class FeedDraft: Identifiable {
     self.feed = feed
   }
 
-  public var charactersLeft: Int { Self.textLimit - trimmedText.unicodeScalars.count }
-
   public var isEmpty: Bool { trimmedText.isEmpty && attachments.items.isEmpty }
 
-  public var canPost: Bool { !isPosting && !isEmpty && charactersLeft >= 0 }
+  public var canPost: Bool { !isPosting && !isEmpty }
 
   public var mediaLeft: Int { max(0, Self.mediaLimit - attachments.items.count) }
 

@@ -6,6 +6,7 @@ pub const OUTDATED: str = "This machine's desktop was set up for an older versio
 
 pub struct Display {
     pub socket: str,
+    pub preview: Option<server.computer.WindowPreview> = .None,
     pub name: str,
     pub is_screen: bool,
     pub is_xfce: bool,
@@ -23,7 +24,10 @@ pub struct Offer { pub displays: Vec<Display>, pub is_outdated: bool }
 priv const HIGHEST_NUMBER: u64 = 65535
 priv const SIZE: str = r"^([0-9]{2,5})x([0-9]{2,5})$"
 
-pub fn Display.id(display: Display) -> str { if display.is_screen { SCREEN_ID.clone() } else { DESKTOP_ID.clone() } }
+pub fn Display.id(display: Display) -> str {
+    if display.preview is .Some(_) { return display.socket.clone() }
+    if display.is_screen { SCREEN_ID.clone() } else { DESKTOP_ID.clone() }
+}
 
 pub fn Display.x11(display: Display) -> Option<Vec<(str, str)>> {
     let number = display.number ?? return .None

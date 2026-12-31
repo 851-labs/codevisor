@@ -17,9 +17,15 @@ const EXCERPT_LENGTH = 120
 
 export const addressedBy = (
   post: FeedPost,
-  parent: FeedPost | undefined
+  thread: ReadonlyArray<FeedPost>
 ): ReadonlyArray<FeedPerson> => {
-  const addressed = parent === undefined ? post.mentions : [parent.author, ...post.mentions]
+  const earlier = thread.filter((other) => other.createdAt < post.createdAt)
+  const parent = answeredBy(post, earlier)
+  const addressed = [
+    ...(parent === undefined ? [] : [parent.author]),
+    ...post.mentions,
+    ...earlier.flatMap(({ mentions }) => mentions)
+  ]
   return addressed.filter(
     (person, index) =>
       !samePerson(person, post.author) &&
@@ -27,16 +33,19 @@ export const addressedBy = (
   )
 }
 
+const answeredBy = (post: FeedPost, thread: ReadonlyArray<FeedPost>): FeedPost | undefined =>
+  thread.find(({ id }) => id === post.replyToId)
+
 export const pingAgentsHere = async (
   host: FeedHost,
   post: FeedPost,
-  parent: FeedPost | undefined
+  thread: ReadonlyArray<FeedPost>
 ): Promise<void> => {
   const { services, config } = host
-  const here = addressedBy(post, parent).filter((person) => person.machineId === config.id)
+  const here = addressedBy(post, thread).filter((person) => person.machineId === config.id)
   if (here.length === 0) return
 
-  const text = feedEvent(post, parent)
+  const text = feedEvent(post, answeredBy(post, thread))
   const media = await mediaAttachments(services, post)
   for (const person of here) {
     const chat = await listeningChat(host, person.agentId)

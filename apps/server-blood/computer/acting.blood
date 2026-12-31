@@ -18,10 +18,12 @@ pub fn answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> 
 }
 
 pub fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.computer.end_preview(chat)
     if has_own_lines() { say_farewell(app, chat, notice("finishTurn", chat), false) }
 }
 
 pub fn close_chat(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.computer.end_preview(chat)
     server.repls.reset(app, .Computer, chat)
     say_farewell(app, chat, notice("closeSession", chat), true)
     forget_recordings(app, chat)
@@ -42,6 +44,7 @@ priv fn act(run: server.gateway.Run, tool: str, args: server.values.Value) -> se
     match tool {
         "js" => run_script(run, args)?,
         "reset" => {
+            run.app.computer.end_preview(run.door.chat)
             server.repls.reset(run.app, .Computer, run.door.chat)
             told(server.values.object().with_flag("reset", true).to_json())
         }
@@ -74,8 +77,13 @@ fn ask_helper(run: server.gateway.Run, tool: str, args: server.values.Value) -> 
     let message = notice("tool", run.door.chat).with_text("agentLabel", label_of(run)).with_text("tool", tool).with("arguments", args.clone())
     if left_ns(run) is .Some(left) { message.put("budgetMs", server.values.number(left.saturating_sub(REPLY_MARGIN_NS) / NS_PER_MS)) }
     let line = line_for(run.app, run.door.chat)?
+    let observation = run.app.computer.observe_window(run.door.chat, args)
     let said = try line.request(message, { => run.is_stopped() })
     server.companion.Line.release(move line)
+    if observation is .Some(request) {
+        let window = if said is .Ok(reply) { reply.record("preview") } else { server.values.object() }
+        run.app.computer.seen_window(run.door.chat, request, window)
+    }
     match said {
         .Ok(reply) => reply.clone(),
         .Err(refused) => fail refused.clone(),

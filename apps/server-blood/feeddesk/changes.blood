@@ -7,13 +7,11 @@ priv const MOST_SHARED_POSTS: u64 = 30
 fn add_post(app: server.app.App, post: server.values.Value, thread: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
     if !save(app, post_change(post))? { return }
 
-    let answered = post.owned("replyToId")
-    let parent: Option<server.values.Value> = if answered is .Some(id) { thread.find({ earlier => earlier.is_text("id", id) }) } else { .None }
-    let wakes = [machine for person in addressed_by(post, parent) if person.owned("machineId") is .Some(machine)]
+    let wakes = [machine for person in addressed_by(post, thread) if person.owned("machineId") is .Some(machine)]
     let shared = server.values.object().with("change", post_change(post))
     if !thread.is_empty() { shared = shared.with("thread", server.values.list(root_and_latest(thread))) }
     share(app, shared.with("wakes", server.values.texts(wakes)))?
-    ping_agents_here(app, post, parent)?
+    ping_agents_here(app, post, thread)?
 }
 
 fn set_like(app: server.app.App, like: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
@@ -35,19 +33,14 @@ pub fn take_change(app: server.app.App, call: server.fleet.FleetCall, args: serv
 
 pub fn welcome_post(app: server.app.App, post: server.values.Value) needs { server.app.AppHost } {
     let _: Option<()> = try copy_missing_media(app, post)
-    let parent: Option<Option<server.values.Value>> = try parent_of(app, post)
-    let _: Option<()> = try ping_agents_here(app, post, parent ?? .None)
+    let thread: Option<Vec<server.values.Value>> = try thread_around(app, .Some(post.clone()))
+    let _: Option<()> = try ping_agents_here(app, post, thread ?? [])
 }
 
 priv fn receive(app: server.app.App, change: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
     if !save(app, change)? { return false }
     if change.is_text("type", "post") { app.later(.WelcomePost, change.record("post")) }
     true
-}
-
-priv fn parent_of(app: server.app.App, post: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
-    let .Some(id) = post.owned("replyToId") else { return .None }
-    app.with_store({ mut store => server.feed.post(mut store.db, id)? })?
 }
 
 priv fn save(app: server.app.App, change: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {

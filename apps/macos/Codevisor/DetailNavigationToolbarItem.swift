@@ -2,7 +2,7 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct BotComposeToolbarItem: ToolbarContent {
+struct DetailNavigationToolbarItem: ToolbarContent {
   @ClientPreference(SidebarMode.preferenceKey, default: SidebarMode.code) private var storedMode
   @Environment(\.appIsCovered) private var appIsCovered
   @Environment(AppEnvironment.self) private var environment
@@ -13,14 +13,20 @@ struct BotComposeToolbarItem: ToolbarContent {
 
   var body: some ToolbarContent {
     ToolbarItem(placement: .navigation) {
-      if let openThread {
+      if showsFeedPost {
+        FeedBackButton { environment.feed.openThread = nil }
+      } else if let openThread {
         BotThreadBackButton(thread: openThread)
       } else {
         BotComposeButton(onNewBot: newBot)
       }
     }
-    .hidden(appIsCovered || storedMode != .bots || showsBotsEmptyState)
+    .hidden(appIsCovered || !(showsFeedPost || showsBotButton))
   }
+
+  private var showsFeedPost: Bool { selection == .feed && environment.feed.openThread != nil }
+
+  private var showsBotButton: Bool { storedMode == .bots && !showsBotsEmptyState }
 
   private var showsBotsEmptyState: Bool {
     selection.showsNewChat && !BotListAvailability(environment: environment).hasBots

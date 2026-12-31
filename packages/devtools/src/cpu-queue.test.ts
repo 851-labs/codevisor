@@ -22,9 +22,11 @@ async function queueOf(usable = 10, { busy = 0, isShortOfMemory = false, isTooHo
   return { folder, load, queue, take }
 }
 
-const afterWarmUp = () => {
+const afterWarmUp = () => later(11_000)
+
+const later = (milliseconds: number) => {
   const now = Date.now()
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 11_000)
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now + milliseconds)
   onTestFinished(() => clock.mockRestore())
 }
 
@@ -192,10 +194,20 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     assert.equal(await stillWaiting(take(4)), true)
   })
 
+  test("a build that takes very long doesn't keep the others waiting on a busy Mac", async () => {
+    const { take } = await queueOf(10, { busy: 14 })
+    await take(4)
+    await take(4)
+    later(11 * 60_000)
+
+    assert.equal((await take(4)).cores, 2)
+  })
+
   test("only one build runs while the Mac is short of memory", async () => {
     const { take } = await queueOf(10, { isShortOfMemory: true })
     const first = await take(4)
     const second = take(4)
+    later(11 * 60_000)
     assert.equal(await stillWaiting(second), true)
 
     first.release()

@@ -1,0 +1,43 @@
+namespace server.computer
+
+priv fn sample_window(started: str) -> server.values.Value {
+    server.values.object().with_text("name", "Editor").with_number("id", 74).with_number("pid", 36).with_text("started", started).with_number("width", 600).with_number("height", 400)
+}
+
+test "Windows previews expire and cannot follow a reused window handle" {
+    let .Some(first) = preview_from("chat", "one", .None, sample_window("123"), 1) else { assert false; return }
+    let .Some(next) = preview_from("chat", "two", .Some(first.clone()), sample_window("123"), 2) else { assert false; return }
+    assert first.token == next.token
+    let .Some(changed) = preview_from("chat", "three", .Some(first.clone()), sample_window("456"), 3) else { assert false; return }
+    assert changed.token != first.token
+    assert preview_from("chat", "bad", .None, sample_window("unknown"), 1) is .None
+    assert preview_from("chat", "bad", .None, sample_window("1").with_number("pid", 0), 1) is .None
+    assert preview_from("chat", "bad", .None, sample_window("1").with_real("id", 1.5), 1) is .None
+    let .Some(later) = preview_from("chat", "four", .Some(first.clone()), sample_window("123"), 30000000001) else { assert false; return }
+    assert later.token != first.token
+}
+
+@tag("live")
+test "Windows previews ignore late observations after a new request or a closed chat" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let desk = Desk.new()
+        defer Desk.release(move desk)
+        let chat = "abcdef01-2345-6789-0123-456789abcdef"
+        let args = server.values.object().with_text("app", "Editor")
+        assert desk.observe_window("other", args) is .None
+        assert desk.observe_window(chat, server.values.object()) is .None
+        let first = desk.observe_window(chat, args) ?? ""
+        let second = desk.observe_window(chat, args) ?? ""
+        assert first != second
+        desk.seen_window(chat, first, sample_window("1"))
+        assert desk.preview(chat) is .None
+        desk.seen_window(chat, second, sample_window("2"))
+        let .Some(known) = desk.preview("ABCDEF01-2345-6789-0123-456789ABCDEF") else { assert false; return }
+        assert known.started == "2"
+        let third = desk.observe_window(chat, args) ?? ""
+        desk.end_preview(chat)
+        desk.seen_window(chat, third, sample_window("3"))
+        assert desk.preview(chat) is .None
+    }
+}
