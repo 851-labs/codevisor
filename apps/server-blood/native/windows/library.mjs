@@ -36,7 +36,9 @@ async function windowsLibrary(repo, output, ghostty, net) {
     "-fms-runtime-lib=dll",
     "-DCURL_STATICLIB",
     "-DGHOSTTY_STATIC",
-    ...[sqlite.folder, join(ghostty, "include"), join(net, "include")].map((folder) => "-I" + folder),
+    ...[sqlite.folder, join(ghostty, "include"), join(net, "include")].map(
+      (folder) => "-I" + folder
+    ),
     ...sqlite.flags
   ]
   const headers = [join(native, "authorities.h"), join(native, "windows/curl_once.h")]

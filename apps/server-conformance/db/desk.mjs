@@ -2,6 +2,7 @@ import { spawn, execFileSync } from "node:child_process"
 import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+
 import { WindowsPipe } from "./windows-pipe.mjs"
 
 const HEADER_BYTES = 4

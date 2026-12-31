@@ -28,6 +28,10 @@ the whole kit. It uses the `-dev` programs in `tmp/blood-server/bin`. Set `CODEV
 | `browser`  | `browser` | Runs the Chrome tests of `packages/automation` through `codevisor-tooldesk`         |
 | `sandbox`  | `sandbox` | Runs the agent-code tests of `packages/automation` against Blood's sandbox          |
 
+On Windows, the `database` kit uses a worker to drain the Blood desk?s standard output. The database
+API is synchronous, so the worker keeps reading while the caller waits, including during migration
+progress callbacks.
+
 The `server` kit leaves out `plugins/accounts/plugin-account-routes`, which would reach real sign-in
 services, and `routes/harness-updates`, which would run real installers. The other tests get a shell
 that refuses installers.

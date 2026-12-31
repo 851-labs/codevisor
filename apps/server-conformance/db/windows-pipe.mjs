@@ -1,7 +1,5 @@
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads"
 
-// The database API is synchronous. Let a worker drain the child's stdout
-// while the caller waits, including during migration progress callbacks.
 export class WindowsPipe {
   #ready = new Int32Array(new SharedArrayBuffer(4))
   #port
@@ -18,7 +16,8 @@ export class WindowsPipe {
   }
 
   write(message) {
-    this.#port.postMessage(message)
+    const port = this.#port
+    port.postMessage(message)
   }
 
   read(length) {
@@ -38,7 +37,7 @@ export class WindowsPipe {
 
   close() {
     if (!this.#port) return
-    this.#port.postMessage(null)
+    this.write(null)
     try {
       while (this.#receive() !== null) {}
     } finally {

@@ -67,7 +67,8 @@ function start(command, words, cwd) {
 function environment() {
   const chosen = Object.entries(PROGRAMS).map(([variable, file]) => [
     variable,
-    process.env[variable] ?? join(programs, `${file}-dev${process.platform === "win32" ? ".exe" : ""}`)
+    process.env[variable] ??
+      join(programs, `${file}-dev${process.platform === "win32" ? ".exe" : ""}`)
   ])
   return { ...process.env, ...Object.fromEntries(chosen) }
 }
