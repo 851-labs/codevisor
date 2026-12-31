@@ -199,9 +199,10 @@ priv fn outcome(
     let trial = trial(dir.path(), does, layout)?
     defer trial.finish()
     let state = trial.ends()
+    // After its line in `starts`, the version is there, unless it ended.
     Outcome {
         state, starts: trial.starts(), data: trial.data()
-        build: trial.attempt.current_build(), runs: trial.is_running()
+        build: trial.attempt.current_build(), runs: Machine.runs_from(trial.attempt.place.current())
     }
 }
 
