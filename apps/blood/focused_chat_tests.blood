@@ -193,3 +193,107 @@ test "Focused bot ignores a lost or late read receipt without resending" {
         assert driver.requests.try_recv() is .Err
     }
 }
+
+priv const SEEN_ROOM: str = "e7ddfe6e-0c96-4808-bc0d-3e6861a477bc"
+
+priv fn remote_read_sample(side: bool) -> ComposerSample {
+    let app = read_sample(side)
+    app.state.navigation.machine_targets = true
+    app.state.navigation.workspaces[0].relay = SEEN_ROOM.clone()
+    app.state.machines.key = "01954018-f7ce-4231-b5de-bdab061bc8c8"
+    move app
+}
+
+test "Focused chat on a connected machine marks only the rendered home or side chat" {
+    for side in [true, false] {
+        let app = remote_read_sample(side)
+        let driver = ChatInputDriver {}
+        defer close_chat_input(move driver)
+        driver.seen_frame(mut app, false)
+        assert driver.requests.try_recv() is .Err
+        driver.seen_frame(mut app)
+        let request = AttentionRequest { ticket: "unread", action: "read" }
+        let expect = "@peer:${SEEN_ROOM}:@attention:${std.json.encode<AttentionRequest>(request)}"
+        assert driver.requests.try_recv() is .Ok(line) && line == expect
+        driver.seen_frame(mut app)
+        assert driver.requests.try_recv() is .Err
+        driver.reply(mut app, Reply { route: "@attention", ok: true, key: "unread" })
+        assert !attention_pending(app.state) && !app.state.attention.failed
+        assert app.state.drafts[0].field.value() == "Keep this"
+    }
+}
+
+test "Focused chat on a missing or ineligible machine never marks remote messages read" {
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    for reason in ["offline", "untrusted", "missing", "replaced", "unsupported"] {
+        let app = remote_read_sample(true)
+        if reason == "offline" { app.state.navigation.workspaces[0].relay_missing = true }
+        if reason == "untrusted" { app.state.navigation.machine_targets = false }
+        if reason == "missing" { app.state.navigation.workspaces[0].tabs[0].relay_missing = true }
+        if reason == "replaced" { app.state.navigation.workspaces[0].relay = "older" }
+        if reason == "unsupported" { app.state.navigation.workspaces[0].tabs[0].unsupported = true }
+        driver.seen_frame(mut app)
+        assert driver.requests.try_recv() is .Err && app.state.attention.write is .None
+    }
+}
+
+test "manual remote unread stays unread until the chat changes or a later message appears" {
+    let app = remote_read_sample(false)
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    offer_read(mut app, "manual", 7, false)
+    let row = sidebar_target(app.state, 0)
+    change_attention(mut app.state, row, .MarkUnread)
+    let cmds = ui.Cmds.new<Msg>()
+    attention_write_tick(mut app.state, driver.requests, driver.replies, false, mut cmds)
+    let request = AttentionRequest { ticket: "manual", action: "unread" }
+    let expect = "@peer:${SEEN_ROOM}:@attention:${std.json.encode<AttentionRequest>(request)}"
+    assert driver.requests.try_recv() is .Ok(line) && line == expect
+    driver.reply(mut app, Reply { route: "@attention", ok: true, key: "manual" })
+    offer_read(mut app, "remote", 7)
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Err
+    offer_read(mut app, "later", 8)
+    app.state.reader.reply = .Some(read_reply(8))
+    driver.seen_frame(mut app)
+    assert driver.requests.try_recv() is .Ok(next) && next.starts_with("@peer:${SEEN_ROOM}:@attention:")
+}
+
+test "queued remote sidebar actions are invalidated by a room change" {
+    let driver = ChatInputDriver {}
+    defer close_chat_input(move driver)
+    for reason in ["moved", "removed", "access", "tab", "stale"] {
+        let app = remote_read_sample(true)
+        let row = sidebar_target(app.state, 0, .Some(0))
+        change_attention(mut app.state, row, .MarkRead)
+        assert app.state.attention.write is .Some
+        if reason == "moved" { app.state.navigation.workspaces[0].relay = "" }
+        if reason == "removed" { app.state.navigation.workspaces[0].relay_missing = true }
+        if reason == "access" { app.state.navigation.connection = "read-only" }
+        if reason == "tab" { app.state.navigation.workspaces[0].tabs[0].relay_missing = true }
+        if reason == "stale" { app.state.navigation.workspaces[0].tabs[0].attention = .None }
+        let cmds = ui.Cmds.new<Msg>()
+        attention_write_tick(mut app.state, driver.requests, driver.replies, false, mut cmds)
+        assert app.state.attention.failed && driver.requests.try_recv() is .Err
+    }
+}
+
+test "remote sidebar refresh updates home and side chat attention and retires missing tabs" {
+    let app = remote_read_sample(true)
+    let offered = Workspace {
+        id: "w", project: "Trees", name: "Garden"
+        home: .Some(Tab { id: "welcome", title: "Welcome", attention: .Some(AttentionChoice { ticket: "one", unread: true }) })
+        tabs: [Tab { id: "chat", title: "Side", attention: .Some(AttentionChoice { ticket: "two", unread: false }) }]
+    }
+    let page = MachinePage { key: SEEN_ROOM.clone(), name: "Upstairs", symbol: "desktopcomputer", launch: "ticket", workspaces: [move offered] }
+    install_machine_rows(mut app.state, page)
+    assert sidebar_target(app.state, 0).attention is .Some(first) && first.ticket == "one"
+    assert sidebar_target(app.state, 0, .Some(0)).attention is .Some(second) && second.ticket == "two"
+    page.workspaces[0].tabs = []
+    install_machine_rows(mut app.state, page)
+    assert sidebar_target(app.state, 0, .Some(0)).attention is .None
+    page.workspaces = []
+    install_machine_rows(mut app.state, page)
+    assert sidebar_target(app.state, 0).attention is .None
+}

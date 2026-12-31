@@ -13,6 +13,7 @@ namespace codevisor
 
 struct AttentionWrite {
     owner: str
+    relay: str = ""
     route: str
     request: AttentionRequest
     bot_scope: str = ""
@@ -32,24 +33,29 @@ struct SidebarAttention {
 }
 
 fn chat_attention(tab: Tab) -> Option<AttentionChoice> {
-    if tab.kind == "chat" && tab.attention is .Some(choice) && !choice.ticket.is_empty() {
+    if tab.kind == "chat" && !tab.relay_missing && tab.attention is .Some(choice) && !choice.ticket.is_empty() {
         return tab.attention.clone()
     }
     .None
 }
 
 fn workspace_attention(w: Workspace) -> Option<AttentionChoice> {
-    if !w.archived && w.home is .Some(tab) { return chat_attention(tab) }
+    if !w.archived && !w.relay_missing && w.home is .Some(tab) { return chat_attention(tab) }
     .None
 }
 
 fn tab_has_options(s: State, i: u64, j: u64) -> bool {
     let w = s.navigation.workspaces[i]
-    !w.archived && (can_close_tab(s, i, j) || chat_attention(w.tabs[j]) is .Some)
+    !w.archived && (can_close_tab(s, i, j) || (!w.relay_missing && chat_attention(w.tabs[j]) is .Some))
+}
+
+priv fn attention_allowed(s: State, relay: str) -> bool {
+    relay.is_empty() || (s.navigation.connection == "interactive" && s.navigation.machine_targets &&
+        !s.demonstration && valid_reader_ticket(relay))
 }
 
 fn change_attention(mut s: State, target: SidebarTarget, operation: SidebarOperation) {
-    if s.attention.write is .Some || target.archived { return }
+    if s.attention.write is .Some || target.archived || !attention_allowed(s, target.relay) { return }
     let .Some(choice) = target.attention else { return }
     if choice.unread != (operation == .MarkRead) { return }
     let chat = if target.route.is_empty() { target.home.clone() } else { target.route.clone() }
@@ -60,17 +66,18 @@ fn change_attention(mut s: State, target: SidebarTarget, operation: SidebarOpera
         ticket: choice.ticket.clone()
         action: if choice.unread { "read" } else { "unread" }
     }
-    s.attention.write = .Some(AttentionWrite { owner: target.owner.clone(), route: target.route.clone(), request })
+    s.attention.write = .Some(AttentionWrite { owner: target.owner.clone(), relay: target.relay.clone(), route: target.route.clone(), request })
 }
 
 priv fn attention_matches(tab: Tab, write: AttentionWrite) -> bool {
-    if tab.kind != "chat" { return false }
+    if tab.kind != "chat" || tab.relay_missing { return false }
     let .Some(choice) = tab.attention else { return false }
     choice.ticket == write.request.ticket && choice.unread == (write.request.action == "read")
 }
 
 priv fn consume_attention(mut nav: Navigation, write: AttentionWrite) -> bool {
     let .Some(i) = active_workspace_index(nav, write.owner) else { return false }
+    if nav.workspaces[i].relay_missing || nav.workspaces[i].relay != write.relay { return false }
     if write.route.is_empty() {
         let .Some(home) = nav.workspaces[i].home else { return false }
         if !attention_matches(home, write) { return false }
@@ -103,9 +110,9 @@ priv fn attention_line(mut s: State, write: AttentionWrite) -> str {
         if bot_read_current(s, write) { return "@bot-read:${write.request.ticket}" }
         return ""
     }
-    if !consume_attention(mut s.navigation, write) { return "" }
+    if !attention_allowed(s, write.relay) || !consume_attention(mut s.navigation, write) { return "" }
     let data = std.json.encode<AttentionRequest>(write.request)
-    "@attention:${data}"
+    machine_query(write.relay, "@attention:${data}")
 }
 
 fn attention_pending(s: State) -> bool {

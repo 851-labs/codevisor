@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from "node:util"
 
+import { sidebarAttention } from "./attention.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
+import { remoteNotices } from "./remote-notices.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
-import { workspaceTabLimit } from "./workspaces.mjs"
+import { verifyTab, workspaceTabLimit } from "./workspaces.mjs"
 
 function requireCurrent(value) {
   if (!value) throw new Error("Remote navigation changed.")
@@ -45,6 +47,20 @@ export function machineRegistry({
   let through = cursor(navigation)
   let revision = 0
   let active
+  const attention = sidebarAttention({
+    info,
+    routes,
+    verifyTab,
+    projectNavigation: project,
+    focused: true,
+    update: (path, body, verify) => transport.write("POST", path, body, verify, "attention"),
+    refresh() {
+      revision++
+    }
+  })
+  attention.project(navigation, view.workspaces, routes, true)
+  const notices = remoteNotices(info)
+  notices.stage(navigation, view.workspaces, routes).register()
 
   async function prepare(select) {
     const previous = revision
@@ -66,7 +82,10 @@ export function machineRegistry({
     const install = terminal.stage(visible, listing, fresh.routes)
     const applySides = sides.stage(visible, listing)
     const applyNames = rename?.stage(visible, listing)
-    const changed = !isDeepStrictEqual(view.workspaces, visible)
+    const applyAttention = attention.stage(listing, visible, fresh.routes, members)
+    requireCurrent(applyAttention)
+    const events = notices.stage(listing, visible, members)
+    const changed = events.changed || !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
       projects = machineProjectGroups(info.id, listing, transport.sandbox).map(
@@ -90,6 +109,8 @@ export function machineRegistry({
       install()
       applySides()
       applyNames?.()
+      applyAttention()
+      events.apply()
       view.workspaces = visible
       if (select) {
         folders.clear()
@@ -99,10 +120,11 @@ export function machineRegistry({
         settings.refresh()
       }
     }
-    return { visible, changed, apply }
+    return { visible, changed, apply, publish: notices.publish }
   }
   return {
     prepare,
+    attention: attention.change,
     listed,
     get destinations() {
       return view.workspaces
@@ -131,6 +153,8 @@ export function machineRegistry({
       terminal.stage([row], listing, routes, true)()
       sides.register(row, listing)
       rename?.register(row, listing)
+      attention.project(listing, [row], routes, true)
+      notices.stage(listing, [row], routes).register()
       view.workspaces.unshift(row)
       listed.add(row.id)
     },
@@ -149,6 +173,9 @@ export function machineRegistry({
       through = at
       revision++
       row.tabs.push(tab)
+      const added = [{ id: workspaceId, tabs: [tab] }]
+      attention.project(listing, added, routes, true, true)
+      notices.stage(listing, added, routes).register()
       if (row.tabs.length >= workspaceTabLimit) {
         row.new_terminal = false
         delete row.side_project
@@ -224,6 +251,7 @@ export function fleetSidebar(rooms, compatible, signal, clock = () => performanc
         return reply
       }
       change.apply()
+      change.publish?.(merged)
       ready = undefined
       return merged
     } catch {

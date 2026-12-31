@@ -1,3 +1,4 @@
+import { validAttentionChange } from "./attention.mjs"
 import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { feedMutation } from "./feed-actions.mjs"
@@ -109,6 +110,7 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
     let mutation
     const remove = method === "DELETE" && /^bots\/[a-z0-9_-]{1,128}$/i.test(path)
     const renaming = scope === "workspace-name"
+    const attention = scope === "attention"
     const relative = scope === "relative"
     const sandbox = scope === "sandbox"
     if (sandbox || path === "sandboxes") {
@@ -126,13 +128,10 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
       if (scope !== "feed" || live !== true || typeof validate !== "function")
         throw new Error("Invalid Feed request")
       mutation = feedMutation(method, path, body)
-    } else if (renaming) {
-      if (
-        live !== true ||
-        typeof validate !== "function" ||
-        !workspaceNameChange(method, path, body)
-      )
-        throw new Error("Invalid workspace name")
+    } else if (renaming || attention) {
+      const valid = renaming ? workspaceNameChange : validAttentionChange
+      if (live !== true || typeof validate !== "function" || !valid(method, path, body))
+        throw new Error("Invalid workspace update")
       mutation = { payload: jsonPayload(body), status: 200 }
     } else if (relative) {
       if (live !== true || typeof validate !== "function") throw new Error("Invalid agent request")
@@ -183,7 +182,7 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
         if (relative || scope === "feed" || sandbox) await validate()
-        else if (renaming) {
+        else if (renaming || attention) {
           if (validate(await current("navigation", signal)) !== true)
             throw new Error("Workspace changed")
         } else if (remove) {

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { validId } from "./records.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
-import { browserOwners } from "./sidebar.mjs"
+import { sidebarResources } from "./sidebar.mjs"
 
 export function savedBrowserRoute(route) {
   return (
@@ -85,7 +85,7 @@ function resolvePage(owners, workspace, tab, origin) {
 export function savedBrowserPages({ info, navigation, view }, get) {
   const tokens = new Map()
   if (view.browser_access && completeListing(navigation)) {
-    const owners = browserOwners(navigation, info)
+    const owners = sidebarResources(navigation, info)
     for (const w of view.workspaces) {
       if (w.archived || w.browser_disabled) continue
       for (const tab of w.tabs ?? []) {
@@ -126,7 +126,10 @@ export function savedBrowserPages({ info, navigation, view }, get) {
         if (
           completeListing(fresh) &&
           valid() &&
-          isDeepStrictEqual(target, resolvePage(browserOwners(fresh, info), workspace, tab, origin))
+          isDeepStrictEqual(
+            target,
+            resolvePage(sidebarResources(fresh, info), workspace, tab, origin)
+          )
         )
           return { route, ok: true, link_address: target.address }
       }

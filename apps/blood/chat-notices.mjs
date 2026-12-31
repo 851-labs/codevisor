@@ -19,7 +19,7 @@ export function noticeSnapshot(session) {
 export function advanceNotice(previous, next) {
   const old = previous.notice
   const current = next.notice
-  if (old && current && regressed(old, current)) return undefined
+  if (old && current && noticeRegressed(old, current)) return undefined
 
   previous.notice = current
   if (!old || !current) return undefined
@@ -33,7 +33,7 @@ function count(value) {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-function regressed(old, current) {
+export function noticeRegressed(old, current) {
   return current.through < old.through || current.seen < old.seen
 }
 

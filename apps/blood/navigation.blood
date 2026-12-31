@@ -13,6 +13,7 @@ namespace codevisor
     title: str
     relay_missing: bool = false
     link_token: str = ""
+    notice_key: str = ""
     media_tile: bool = false
     media_full: bool = false
     media_duration: Option<u64> = .None
