@@ -1,0 +1,14 @@
+namespace server.wire
+
+pub linear struct Incoming { socket: std.sync.Shared<std.os.Fd> }
+
+pub fn Incoming.close(move incoming: Incoming) needs { std.sys.Fs } {
+    let Incoming { socket } = move incoming
+    std.sync.Shared.release_with(move socket, { move fd => std.sys.Fs.close_quiet(move fd) })
+}
+
+pub fn Incoming.fill(incoming: Incoming, mut reader: FrameReader) -> bool needs { std.sys.Net } fails { std.sys.IoError, TooLarge } {
+    reader.prepare()?
+    let result = incoming.socket.with { fd => try std.sys.Net.recv_upto(fd, mut reader.buffered, READ_BYTES) }
+    result? > 0
+}

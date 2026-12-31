@@ -1,6 +1,6 @@
 namespace server.link
 
-pub bundle LinkHost = { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Threads, RunnerStarter, server.processes.StopHost }
+pub bundle LinkHost = { std.sys.Net, server.wire.SocketControl, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Threads, RunnerStarter, server.processes.StopHost }
 
 pub shareable extern service RunnerStarter {
     fn start(args: [u8], env: [u8], link: i32) -> i32 fails { std.os.Errno } = "codevisor_child_start_linked"
@@ -84,7 +84,7 @@ priv fn start_runner(words: Vec<str>, env: server.environment.Environment) -> (s
 }
 
 priv fn Keeper.serve(keeper: Keeper, move fd: std.os.Fd) needs { LinkHost } {
-    let .Ok(connection) = try server.wire.Connection.open(move fd) else { return }
+    let connection = server.wire.Connection.open(move fd)
     let (incoming, outgoing, writer) = server.wire.Connection.split(move connection)
     let writing = std.sys.Thread.spawn<server.wire.Writer, ()>(move writer, std.sys.Thread.Options {}, |move writer| {
         writer.run()
@@ -100,11 +100,11 @@ priv fn Keeper.serve(keeper: Keeper, move fd: std.os.Fd) needs { LinkHost } {
             server.wire.Writer.close(move arg)
         },
     }
-    std.sys.Fs.close_quiet(move incoming)
+    server.wire.Incoming.close(move incoming)
     server.wire.Outgoing.close(move outgoing)
 }
 
-priv fn Keeper.converse(keeper: Keeper, incoming: std.os.Fd, outgoing: server.wire.Outgoing) needs { LinkHost } {
+priv fn Keeper.converse(keeper: Keeper, incoming: server.wire.Incoming, outgoing: server.wire.Outgoing) needs { LinkHost } {
     outgoing.send(hello_message(server.db.new_id()))
     keeper.link.attach(outgoing.share())
     if keeper.link.is_shut() || keeper.link.is_held() { outgoing.finish() }

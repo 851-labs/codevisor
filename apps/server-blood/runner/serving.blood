@@ -4,7 +4,7 @@ priv const LAST_SEND_NS: u64 = 1000000000
 priv const LAST_SAVE: std.time.Duration = std.time.Duration { ns: 5000000000 }
 
 pub linear struct Serving {
-    priv incoming: std.os.Fd,
+    priv incoming: server.wire.Incoming,
     priv to_server: server.wire.Outgoing,
     priv settings: Settings,
     priv desk: TerminalDesk,
@@ -125,7 +125,7 @@ priv fn Serving.wind_down(serving: Serving) needs { Machine } {
 
 priv fn Serving.release(move serving: Serving) needs { server.harness.Leaving } {
     let Serving { incoming, to_server, settings, desk, events, ownership, git, agents } = move serving
-    std.sys.Fs.close_quiet(move incoming)
+    server.wire.Incoming.close(move incoming)
     server.wire.Outgoing.close(move to_server)
     TerminalDesk.release(move desk)
     server.journal.Journal.release(move events)
