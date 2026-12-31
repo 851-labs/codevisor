@@ -9,6 +9,7 @@ pub fn login_environment(base: Environment, folder: str) -> Environment needs { 
     let environment = base.clone()
     environment.set("HOME", home)
 
+    if std.os.target() == .Windows { return environment }
     let folders: Vec<str> = []
     add_new(mut folders, shell_folders(base, environment, folder))
     add_new(mut folders, search_folders(base.get("PATH") ?? ""))
@@ -18,7 +19,10 @@ pub fn login_environment(base: Environment, folder: str) -> Environment needs { 
     environment
 }
 
-pub fn search_folders(path: str) -> Vec<str> { [folder.clone() for folder in path.split(":") if folder != ""] }
+pub fn search_folders(path: str) -> Vec<str> {
+    if std.os.target() == .Windows { return std.sys.win_parse_path_dirs(path) }
+    [folder.clone() for folder in path.split(":") if folder != ""]
+}
 
 pub fn usual_folders(home: str) -> Vec<str> {
     [

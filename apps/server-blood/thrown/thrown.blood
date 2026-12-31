@@ -21,7 +21,7 @@ pub fn Thrown.system(kind: std.sys.IoKind, call: str) -> Thrown {
         name: "Error",
         message: "$code: ${describe(code)}, $call",
         fields: [
-            number_field("errno", -errno.code.to_i64()),
+            number_field("errno", wire_number(errno)),
             text_field("code", code),
             text_field("syscall", call.clone()),
         ],
@@ -36,7 +36,7 @@ pub fn Thrown.refused(errno: std.os.Errno, program: str) -> Thrown {
         name: "Error",
         message: "spawn $program $code",
         fields: [
-            number_field("errno", -errno.code.to_i64()),
+            number_field("errno", wire_number(errno)),
             text_field("code", code),
             text_field("syscall", "spawn $program"),
             text_field("path", program.clone()),
@@ -89,4 +89,10 @@ priv fn number_of(kind: std.sys.IoKind) -> i32 {
         .NotPermitted => std.os.EPERM,
         .Other { code } => code,
     }
+}
+
+priv fn wire_number(errno: std.os.Errno) -> i64 {
+    let number = -errno.code.to_i64()
+    if std.os.target() == .Windows { return windows_number(errno.name(), number) }
+    number
 }

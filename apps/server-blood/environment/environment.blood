@@ -51,5 +51,9 @@ pub fn Environment.entries(environment: Environment) -> Vec<str> { environment.e
 
 priv fn Environment.position(environment: Environment, name: str) -> Option<u64> {
     let start = "$name="
+    if std.os.target() == .Windows {
+        let key = std.text.ascii_lower_str(start)
+        return environment.entries.find_index { entry => std.text.ascii_lower_str(entry).starts_with(key) }
+    }
     environment.entries.find_index { entry => entry.starts_with(start) }
 }

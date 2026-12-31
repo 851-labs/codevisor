@@ -1,0 +1,31 @@
+namespace server.thrown
+
+// Node sends libuv's Windows error numbers over the runner protocol.
+fn windows_number(code: str, fallback: i64) -> i64 {
+    match code {
+        "EACCES" => -4092,
+        "EAGAIN" => -4088,
+        "EBUSY" => -4082,
+        "EEXIST" => -4075,
+        "EINVAL" => -4071,
+        "EIO" => -4070,
+        "EISDIR" => -4068,
+        "ELOOP" => -4067,
+        "EMFILE" => -4066,
+        "ENAMETOOLONG" => -4064,
+        "ENFILE" => -4061,
+        "ENOENT" => -4058,
+        "ENOSPC" => -4055,
+        "ENOSYS" => -4054,
+        "ENOTDIR" => -4052,
+        "ENOTEMPTY" => -4051,
+        "ENOTSUP" => -4049,
+        "EPERM" => -4048,
+        "EPIPE" => -4047,
+        "EROFS" => -4043,
+        "ESRCH" => -4040,
+        "ETIMEDOUT" => -4039,
+        "EXDEV" => -4037,
+        _ => fallback,
+    }
+}

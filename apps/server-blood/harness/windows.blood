@@ -1,0 +1,17 @@
+namespace server.harness
+
+fn windows_programs(candidates: Vec<str>, env: server.environment.Environment) -> Vec<str> needs { Locating } {
+    let found: Vec<str> = []
+    let extensions = std.sys.win_parse_pathext(env.get("PATHEXT") ?? ".COM;.EXE")
+    for path in candidates {
+        if std.sys.win_is_native_binary_extension(path) {
+            if is_program(path) { found.push(path.clone()) }
+            continue
+        }
+        for extension in extensions {
+            let program = "$path$extension"
+            if is_program(program) { found.push(program) }
+        }
+    }
+    found
+}
