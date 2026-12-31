@@ -1,0 +1,20 @@
+namespace server.terminals
+
+// The shell owns the console until both the pump and waiter have joined.
+linear enum Line { Unix { device: std.os.Fd, wake: std.os.Fd }, Windows { console: u64 } }
+
+fn Line.release(move line: Line) needs { std.os.Libc } {
+    match move line {
+        .Unix { device, wake } => {
+            std.os.close_quiet(move device)
+            std.os.close_quiet(move wake)
+        },
+        .Windows { .. } => {},
+    }
+}
+
+fn Line.raw(line: Line) -> i32 { match line { .Unix { device, .. } => device.borrow().raw_fd(), .Windows { .. } => -1 } }
+
+fn Line.wake_fd(line: Line) -> i32 { match line { .Unix { wake, .. } => wake.borrow().raw_fd(), .Windows { .. } => -1 } }
+
+fn Line.console(line: Line) -> u64 { match line { .Windows { console } => console, .Unix { .. } => 0 } }

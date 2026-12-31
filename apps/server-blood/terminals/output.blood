@@ -19,7 +19,7 @@ pub fn Terminals.push_exit(mut terminals: Terminals, at: u64, code: Option<i64>)
     terminals.end_reports(at)
 }
 
-pub fn Terminals.type_into(mut terminals: Terminals, at: u64, text: str) needs { std.os.Libc } {
+pub fn Terminals.type_into(mut terminals: Terminals, at: u64, text: str) needs { server.conpty.Host, std.os.Libc } {
     match terminals.list[at].host.clone() {
         .Nothing => {},
         .Queued { typed } => { terminals.list[at].host = .Queued { typed: "$typed$text" } },
@@ -59,13 +59,13 @@ priv fn Terminals.publish(mut terminals: Terminals, at: u64, move frame: Frame) 
     terminals.list[at].replay.push(frame)
 }
 
-priv fn Terminals.answer_queries(mut terminals: Terminals, at: u64) needs { ScreenEngine, std.os.Libc } {
+priv fn Terminals.answer_queries(mut terminals: Terminals, at: u64) needs { server.conpty.Host, ScreenEngine, std.os.Libc } {
     let answer = terminals.list[at].screen.take_replies()
     if answer == "" || terminals.list[at].is_closed || terminals.list[at].viewers.len() > 0 { return }
     terminals.type_into(at, answer)
 }
 
-priv fn Terminals.follow_title(mut terminals: Terminals, at: u64, text: str) needs { ScreenEngine, std.os.Libc, std.sys.Clock } {
+priv fn Terminals.follow_title(mut terminals: Terminals, at: u64, text: str) needs { server.conpty.Host, ScreenEngine, std.os.Libc, std.sys.Clock } {
     let answers = terminals.list[at].titles.answers_to(text)
     for answer in answers { terminals.type_into(at, answer) }
     let title = terminals.list[at].screen.title()

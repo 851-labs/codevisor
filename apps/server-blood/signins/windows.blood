@@ -1,0 +1,29 @@
+namespace server.signins
+
+fn windows_screen(app: server.app.App, place: Place, args: Vec<str>, cols: u32, rows: u32) -> Screen needs { server.app.AppHost } fails { server.harness.Failure } {
+    let pid: i32 = 0
+    let .Ok(console) = try server.conpty.open(place.folder, place.program, args, place.env.entries(), cols, rows, mut pid) else {
+        fail server.harness.failed("Couldn't start ${place.program}")
+    }
+    Screen { device: .Windows { console }, pid, tree: app.trees.track(pid), shown: "", said: 0, unfinished: [], has_ended: false }
+}
+
+fn Screen.send_windows_text(screen: Screen, text: str) needs { server.conpty.Host } {
+    let .Windows { console } = screen.device else { return }
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        if server.conpty.Host.poll(console, 4, 5000) != 4 { return }
+        let count = server.conpty.Host.write(console, bytes[at..])
+        if count <= 0 { return }
+        at += count.to_u64()
+    }
+}
+
+fn Screen.read_windows_piece(screen: Screen, mut piece: [u8], patience_ms: i32) -> i64 needs { server.conpty.Host } {
+    let .Windows { console } = screen.device else { return 0 }
+    let ready = server.conpty.Host.poll(console, 1, patience_ms)
+    if ready < 0 { return 0 }
+    if ready == 0 { return -1 }
+    server.conpty.Host.read(console, mut piece).to_i64()
+}

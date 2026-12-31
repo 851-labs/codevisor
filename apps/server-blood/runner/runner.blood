@@ -4,7 +4,7 @@ priv const CONNECTION_FD: i32 = 3
 priv const BOTH_WAYS: i32 = 2
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.wire.SocketControl, server.files.Access, server.environment.Account, server.terminals.ScreenEngine, server.terminals.PtyDevice, server.processes.ProcessTable, server.processes.ChildHost, server.https.Https, server.sqlite.Engine, server.previews.Drawing, std.sys.FsSys } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.wire.SocketControl, server.files.Access, server.environment.Account, server.terminals.ScreenEngine, server.conpty.Host, server.terminals.PtyDevice, server.processes.ProcessTable, server.processes.ChildHost, server.https.Https, server.sqlite.Engine, server.previews.Drawing, std.sys.FsSys } {
         let command = std.sys.Env.arg(0) ?? ""
         if command == server.bridge.COMMAND { return run_bridge() }
         if command == server.previews.COMMAND { return draw_preview() }
