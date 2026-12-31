@@ -35,6 +35,11 @@ jobs:
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          pushd packages\blood\ui\windows
+          clang -std=c23 text_win.c text_test.c -o "%RUNNER_TEMP%\text-test.exe" -ldwrite -lole32 -lgdi32 -luser32 || exit /b 1
+          "%RUNNER_TEMP%\text-test.exe" || exit /b 1
+          clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only text_win.c text_test.c || exit /b 1
+          popd
           call b.cmd check --all || exit /b 1
           call b.cmd style || exit /b 1
           call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
