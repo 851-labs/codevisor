@@ -30,13 +30,6 @@ uint64_t blood_ui_drain(uint64_t host, HostEvent *events, uint64_t cap) {
     BORROW_SHELL(s, host);
     return s && events && cap ? drain_inbox(s, events, cap) : 0;
 }
-uint64_t blood_ui_set_appearance(uint64_t host, uint64_t mode) {
-    DWORD light = 1, size = sizeof(light);
-    if (mode == 0)
-        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &light, &size);
-    return mode <= 2 ? blood_ui_set_theme(host, mode ? mode == 1 : light != 0) : 0;
-}
 uint64_t blood_ui_set_text_spots(uint64_t host, const TextSpot *spots, uint64_t count) {
     BORROW_SHELL(s, host);
     if (!s || count > UINT32_MAX / sizeof(TextSpot) || (count && !spots))
