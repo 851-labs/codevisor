@@ -101,6 +101,7 @@ namespace codevisor
     history_last: u64 = std.u64.MAX
     workspace: Option<Workspace> = .None
     reason: str = ""
+    call_answer: str = ""
     ticket: str = ""
     config: Option<ChatConfig> = .None
     agent_modes: Option<AgentModes> = .None

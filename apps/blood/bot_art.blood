@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct BotImages {
+    voice: str = ""
     dirty: bool = false
     crew: ui.ImageId = ui.ImageId.none()
     figures: Vec<ui.ImageId> = []
@@ -75,6 +76,7 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
         if !s.directory.images.portrait.is_none() {
             window.release_image(s.directory.images.portrait)
             s.directory.images.portrait = ui.ImageId.none()
+            s.directory.images.voice = ""
             changed = true
         }
         if !s.directory.images.working.is_none() {
@@ -90,6 +92,7 @@ fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wi
     }
     if update && s.reader.reply is .Some(loaded) {
         s.directory.images.portrait = bot_texture(mut window, loaded.portrait, 88, 88)
+        if s.navigation.bot_calls { s.directory.images.voice = loaded.portrait.clone() }
         s.directory.images.peer = bot_texture(mut window, loaded.peer_portrait, 88, 88)
         if loaded.following && s.directory.thread.is_empty() {
             s.directory.images.working = bot_texture(mut window, loaded.working_figure, 52, 52)

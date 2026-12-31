@@ -60,9 +60,14 @@ function confirmed(owner, through, session) {
   )
 }
 
-export function botReadHandler(post, current, verify, invalidate) {
+export function botReadHandler(post, current, verify, invalidate, change) {
   if (!post) return undefined
   return async (line) => {
+    if (
+      typeof line === "string" &&
+      (line.startsWith("@bot-read:read:") || line.startsWith("@bot-read:unread:"))
+    )
+      return change(line)
     const home = current()
     if (!home?.verified || home.page || !home.read || line !== route + ":" + home.read.key)
       return denied

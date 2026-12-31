@@ -6,8 +6,8 @@ priv struct MarkDetailScene {
     shell: ui.FakeShell = ui.FakeShell {}
 }
 
-priv fn mark_detail_scene() -> MarkDetailScene {
-    let app = MarkDetailScene {}
+priv fn mark_detail_scene(height: f32 = 760.0) -> MarkDetailScene {
+    let app = MarkDetailScene { scene: ui.Scene.new<Msg>(1120.0, height) }
     app.scene.prefer(.Instant)
     app.step()
     move app
@@ -164,12 +164,14 @@ test "Filtered icons switch the open inspector and closing it preserves the sear
 }
 
 test "Closing variations after a size change reveals the selected mark below the old viewport" {
-    let app = mark_detail_scene()
     let workspace = ui.key("lab").child("workspace")
     let grid = workspace.child("marks")
     let chat = grid.child("Chat").child("row-0")
     let icon = chat.child("questionmark.bubble.fill").child("button")
     let choices = workspace.child("mark-detail").child("variants")
+    let initial = mark_detail_scene()
+    let app = mark_detail_scene(initial.rect(icon).bottom() + 10.0)
+    assert app.scene.scroll_of(grid) == 0.0
     assert app.rect(icon).bottom() <= app.rect(grid).bottom()
     app.click(icon)
     app.click(choices.child("32 pt").child("button"))

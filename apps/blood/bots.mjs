@@ -42,22 +42,15 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     if (currentHome?.expected.id === editor.route.id) currentHome.read = undefined
     return () => roster === key && editors.get(editor.route.id) === editor
   })
-  const receipt = botReadHandler(
+  const read = botReadHandler(
     readPost,
     () => currentHome,
     verify,
     () => {
       revision++
-    }
+    },
+    marks.change
   )
-  function read(line) {
-    if (
-      typeof line === "string" &&
-      (line.startsWith("@bot-read:read:") || line.startsWith("@bot-read:unread:"))
-    )
-      return marks.change(line)
-    return receipt(line)
-  }
 
   async function list(grouped) {
     const [navigation, bots, sections] = await Promise.all([
@@ -193,6 +186,14 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     const home = { expected, threads: new Set() }
     currentHome = home
     revision++
+    const reading = loadHome(home, prior, previous)
+    home.ready = reading.then(Boolean, () => false)
+    return reading
+  }
+
+  async function loadHome(home, prior, previous) {
+    const { expected } = home
+    const { id } = expected
     const initial = await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
@@ -417,10 +418,12 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     return home
   }
 
-  async function editTarget(id, scope) {
+  async function editTarget(id, scope, selected) {
+    if (selected && !currentHome?.verified) await currentHome?.ready
     const editor = editors.get(id)
     if (!editor || editor.token !== scope || !idleHome(id)) throw new Error("No selected bot")
     const fresh = await verifyEditor(editor)
+    if (selected && !currentHome?.verified) await currentHome?.ready
     if (!idleHome(id)) throw new Error("Bot selection changed")
     const bot = fresh.bots.find((row) => row?.id === id)
     return { expected: editor.route, bot, navigation: fresh.navigation }
@@ -474,7 +477,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     owner: (id) => routes.get(id),
     editTarget,
     section: readPost ? groups.change : undefined,
-    read: receipt ? read : undefined
+    read
   }
 }
 

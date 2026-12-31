@@ -2,6 +2,7 @@ import { readBotSources } from "./bot-quotes.mjs"
 import { fieldId, parameterText } from "./capability-fields.mjs"
 import { validId } from "./records.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
+import { voiceMutation } from "./voice-calls.mjs"
 import { publicStep } from "./working-plan.mjs"
 
 export async function checkedData(port, path, stop, bodyDeadline) {
@@ -87,7 +88,10 @@ export function worktreeWriter(record, live, stop, checkMachine) {
     if (typeof path !== "string") throw new Error("Invalid chat action")
 
     let mutation
-    if (taskStop(path)) {
+    if (path.startsWith("voice/calls")) {
+      if (live !== true || validate) throw new Error("Invalid voice request")
+      mutation = voiceMutation(method, path, body)
+    } else if (taskStop(path)) {
       if (live !== true || method !== "POST" || body !== undefined)
         throw new Error("Invalid task action")
       mutation = { status: 204, payload: {} }

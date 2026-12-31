@@ -5,6 +5,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         content(s, mut v)
         file_transfer_controls(s, mut v)
         message_selection_keys(s, mut v)
+        if !s.call.failure.is_empty() && s.menu == .Closed { call_failure(s, mut v) }
         if s.lift is .Some(lift) && lift.moving { sidebar_ghost(s, lift, mut v) }
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .File { file_menu(s, mut v) }

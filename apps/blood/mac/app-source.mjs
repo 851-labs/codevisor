@@ -8,6 +8,8 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { voiceHeader } from "./voice-peer.mjs"
+
 const sources = ["Connect.m", "Handshake.m", "Host.m", "LoginItem.m", "Trust.m", "Worker.m"].map(
   (name) => "mac/" + name
 )
@@ -78,6 +80,7 @@ const terminalSources = [
   "terminal_host.m"
 ]
 const terminalFiles = new Set([...terminalSources, "terminal_surface.h"])
+const voiceFiles = new Set(["voice_audio.m", "voice_pill.m", "voice_pill.h"])
 export const terminalFrameworks = [
   "Metal",
   "MetalKit",
@@ -102,6 +105,7 @@ function withTerminal(manifest, installed) {
     '"terminal_stub.c"',
     terminalSources.map((file) => JSON.stringify(file)).join(", ")
   )
+  link = once(link, '"voice_stub.c"', '"voice_audio.m", "voice_pill.m"')
   link = insert(link, "libs", ["codevisor_ghostty"])
   link = insert(
     link,
@@ -120,12 +124,17 @@ export function appSources(root, output, installed = true, terminal) {
       if (!item.isFile() || !/\.(blood|m|h)$/.test(name) || name === "package.blood") continue
       if (installed && name.endsWith("_tests.blood")) continue
       if (dir === root && (portable.has(name) || name.startsWith("portable_"))) continue
-      if (!terminal && terminalFiles.has(name)) continue
+      if (!terminal && (terminalFiles.has(name) || voiceFiles.has(name))) continue
       files.set(name, join(dir, name))
     }
   }
-  if (terminal) files.set("ghostty.h", terminal.header)
-  else files.set("terminal_stub.c", join(root, "terminal_stub.c"))
+  if (terminal) {
+    files.set("ghostty.h", terminal.header)
+    files.set("voice_peer.h", null)
+  } else {
+    files.set("terminal_stub.c", join(root, "terminal_stub.c"))
+    files.set("voice_stub.c", join(root, "voice_stub.c"))
+  }
   files.set("win_titlebar.c", join(root, "win_titlebar.c"))
   if (installed) {
     for (const name of [...sources, "mac/installed.blood"]) files.set(name, join(root, name))
@@ -141,6 +150,10 @@ export function appSources(root, output, installed = true, terminal) {
     if (!existsSync(path) || !readFileSync(path).equals(bytes)) writeFileSync(path, bytes)
   }
   for (const [name, path] of files) {
+    if (name === "voice_peer.h") {
+      write(name, voiceHeader())
+      continue
+    }
     const data = readFileSync(path)
     write(
       name,

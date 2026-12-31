@@ -1,7 +1,42 @@
 import { execFileSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { compile } from "./build-reader.mjs"
+import { voiceHeader } from "./voice-peer.mjs"
+
+export function testVoiceHost(scratch, peer = false) {
+  writeFileSync(join(scratch, "voice_peer.h"), voiceHeader(), { flag: "wx" })
+  const program = join(scratch, "VoiceAudioTests")
+  const plist = join(scratch, "voice-tests.plist")
+  writeFileSync(
+    plist,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.TestVoice</string>
+<key>NSMicrophoneUsageDescription</key><string>Test WebKit API visibility with a silent track</string>
+</dict></plist>`,
+    { flag: "wx" }
+  )
+  compile(["kit/voice_pill.m", "VoiceAudioTests.m"], program, [
+    "-iquote",
+    join(import.meta.dirname, ".."),
+    "-sectcreate",
+    "__TEXT",
+    "__info_plist",
+    plist,
+    "-I",
+    scratch,
+    "-framework",
+    "WebKit",
+    "-framework",
+    "AVFoundation",
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(program, peer ? ["--peer"] : [], { stdio: "inherit", timeout: 30000 })
+}
 
 export function testHost(scratch) {
   const login = join(scratch, "LoginItemTests")
@@ -29,6 +64,16 @@ export function testHost(scratch) {
     compile(sources, program, ["-framework", "AVFoundation", "-Wall", "-Wextra", "-Werror"])
     execFileSync(program, [], { stdio: "inherit", timeout: 30000 })
   }
+  testVoiceHost(scratch)
+  const pill = join(scratch, "VoicePillTests")
+  compile(["VoicePillTests.m"], pill, [
+    "-iquote",
+    join(import.meta.dirname, ".."),
+    "-Wall",
+    "-Wextra",
+    "-Werror"
+  ])
+  execFileSync(pill, [], { stdio: "inherit", timeout: 30000 })
   const video = join(scratch, "VideoTests")
   compile(["VideoTests.m"], video, [
     "-framework",

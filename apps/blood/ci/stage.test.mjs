@@ -17,8 +17,17 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 
-import { stageBlood } from "./stage.mjs"
+import { connectedPlist, releasePlist, stageBlood } from "./stage.mjs"
 import { unpackMac, verifyBundle } from "./verify.mjs"
+
+test("only the local Mac app explains microphone use for user-initiated bot calls", () => {
+  const env = { GITHUB_RUN_NUMBER: "251", GITHUB_RUN_ATTEMPT: "2" }
+  assert.doesNotMatch(releasePlist(env), /NSMicrophoneUsageDescription/)
+  assert.match(
+    connectedPlist(env),
+    /NSMicrophoneUsageDescription<\/key><string>[^<]+start a voice call/
+  )
+})
 
 test(
   "only the original tested Mac bundle can proceed to signing on a later attempt",

@@ -14,6 +14,7 @@ fn bot_archive_target(s: State) -> Option<BotArchive> {
     if s.directory.phase != .Ready || s.reader.wanted != bot_target(s) { return .None }
     let .Some(i) = bot_index(s.directory, s.directory.selected) else { return .None }
     let row = s.directory.rows[i]
+    if s.call.phase != .Idle && row.id == s.call.bot { return .None }
     let .Some(page) = s.reader.reply else { return .None }
     if !page.ok || page.route != s.reader.wanted || page.bot_archive.is_empty() { return .None }
     if !row.archived && bot_scope(s).is_empty() { return .None }
