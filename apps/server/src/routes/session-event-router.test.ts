@@ -323,12 +323,14 @@ describe("busy subscribers whose harness takes nothing mid-turn", () => {
     await router.watch(watcher, second)
     markTurnLive(router.services, watcher, "w-1")
 
+    const waiting = (reply: string) =>
+      waitFor(async () => (await router.queuedFor(watcher)).join().includes(`\n${reply}\n`))
     await turn(router, first, "a-1", "one")
-    await waitFor(async () => (await router.queuedFor(watcher)).length === 1)
+    await waiting("one")
     await turn(router, second, "b-1", "two")
-    await waitFor(async () => (await router.queuedFor(watcher)).length === 2)
+    await waiting("two")
     await turn(router, first, "a-2", "three")
-    await waitFor(async () => (await router.queuedFor(watcher)).length === 3)
+    await waiting("three")
     await router.emit(watcher, { turnId: "w-1", turnState: "ended", stopReason: "end_turn" })
     await waitFor(() => router.eventPrompts().length > 0)
 

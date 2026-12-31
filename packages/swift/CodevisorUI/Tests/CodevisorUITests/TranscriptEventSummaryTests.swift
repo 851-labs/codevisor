@@ -73,6 +73,27 @@ struct TranscriptEventSummaryTests {
     #expect(TranscriptEventSummary(event: bots, agents: agents).sentence == "Triage posted in the feed")
   }
 
+  @Test("Events that arrive together name the first one and count the rest, also those only listed in a digest")
+  func eventsThatArriveTogether() throws {
+    let replies = """
+      <codevisor-event type="session.digest" count="3">
+      3 earlier events piled up while you were busy.
+      </codevisor-event>
+
+      <codevisor-event type="exec.task_finished" taskId="t1" state="exited">
+      Built
+      </codevisor-event>
+
+      <codevisor-event type="session.restarted">
+      Restarted
+      </codevisor-event>
+      """
+    let together = try #require(TranscriptEventMarker(message: UserMessage(text: replies, isEvent: true)))
+
+    #expect(
+      TranscriptEventSummary(marker: together, agents: agents).sentence == "Background task finished and 4 more")
+  }
+
   @Test("Every event a bot conversation shows has its own label, never the generic Codevisor event")
   func botConversationEventsHaveTheirOwnLabels() {
     let shown = [

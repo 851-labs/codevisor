@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { AgentRuntimeError } from "@codevisor/agent-runtime"
+import type { AttachmentRef } from "@codevisor/api"
 import { Effect } from "effect"
 import { describe, expect, it, vi } from "vitest"
 
@@ -33,13 +35,35 @@ const liveTurn = async (sessionId: string) => {
   markTurnLive(services, sessionId)
   const fanout = await run(makeEventFanout)
   const drain = () => drainPromptQueue(services, fanout, state, "server-a", sessionId)
-  const queueEvent = (text: string) =>
+  const queueEvent = (text: string, attachments?: ReadonlyArray<AttachmentRef>) =>
     run(
-      services.db.createPromptQueueItem(sessionId, text, undefined, undefined, undefined, "system")
+      services.db.createPromptQueueItem(
+        sessionId,
+        text,
+        attachments,
+        undefined,
+        undefined,
+        "system"
+      )
     )
+  const picture = async (name: string): Promise<AttachmentRef> => {
+    const stored = await services.attachments.put(Buffer.from(name))
+    const { id, mimeType, sizeBytes } = await run(
+      services.db.createDiskFile({
+        id: randomUUID(),
+        name,
+        mimeType: "image/png",
+        sizeBytes: stored.sizeBytes,
+        sha256: stored.sha256,
+        kind: "image",
+        createdAt: new Date().toISOString()
+      })
+    )
+    return { fileId: id, name, mimeType, sizeBytes, kind: "image" }
+  }
   const queued = async () =>
     (await run(services.db.listPromptQueue(sessionId))).map((item) => item.text)
-  return { agents, services, project, state, drain, queueEvent, queued }
+  return { agents, services, project, state, drain, queueEvent, picture, queued }
 }
 
 const liveBotTurn = async () => {
@@ -127,11 +151,39 @@ describe("events for a working coding agent", () => {
 
     await drain()
 
-    expect(steered).toEqual(["first event", "second event"])
+    expect(steered).toEqual(["first event\n\nsecond event"])
     expect(await queued()).toEqual(["next task"])
   })
 
-  it("all reach a harness that reads them at its next step, not only the first", async () => {
+  it("arrive as one message, however many piled up", async () => {
+    const { agents, services, drain, queueEvent } = await liveTurn("chat")
+    const events = Array.from({ length: 300 }, (_, index) => `event ${index}`)
+    for (const event of events) await queueEvent(event)
+    const steered = acceptSteers(agents)
+
+    await drain()
+
+    expect(steered).toEqual([events.join("\n\n")])
+    expect(await run(services.db.listPromptQueue("chat"))).toEqual([])
+  })
+
+  it("keep the pictures that came with each of them", async () => {
+    const { agents, drain, queueEvent, picture } = await liveTurn("chat")
+    await queueEvent("first event", [await picture("one.png")])
+    await queueEvent("second event", [await picture("two.png")])
+    const steered = acceptSteers(agents)
+
+    await drain()
+
+    expect(steered).toMatchObject([
+      {
+        text: "first event\n\nsecond event",
+        attachments: [{ name: "one.png" }, { name: "two.png" }]
+      }
+    ])
+  })
+
+  it("all reach a harness that reads them at its next step", async () => {
     const { agents, services, drain, queueEvent } = await liveTurn("chat")
     const load = agents.loadAgentSession.bind(agents)
     vi.spyOn(agents, "loadAgentSession").mockImplementation((...args) =>
@@ -143,10 +195,9 @@ describe("events for a working coding agent", () => {
 
     await drain()
 
-    expect(steered).toEqual(["first event", "second event"])
+    expect(steered).toEqual(["first event\n\nsecond event"])
     expect(await run(services.db.listVisiblePromptQueue("chat"))).toMatchObject([
-      { text: "first event", steered: true },
-      { text: "second event", steered: true }
+      { text: "first event\n\nsecond event", steered: true }
     ])
   })
 })

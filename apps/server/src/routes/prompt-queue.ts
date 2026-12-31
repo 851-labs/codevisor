@@ -16,7 +16,8 @@ import {
 } from "../server-context.js"
 import { isRecord } from "../unknown-values.js"
 import { attachHandoff, heldForHandoff } from "./bot-handoff-queue.js"
-import { coalesceWakeUps, heldForUsageLimit } from "./bot-usage-hold.js"
+import { heldForUsageLimit } from "./bot-usage-hold.js"
+import { leadingEvents, mergeIntoFirst } from "./event-merging.js"
 import { heldByParkedQuestion } from "./parked-questions.js"
 import { logPromptFailure } from "./prompt-failures.js"
 import { promptInput } from "./prompt-input.js"
@@ -270,7 +271,8 @@ const dispatchNextPrompt = async (
     }
     const item = await onSteerChain(sessionId, async () => {
       await attachHandoff(services, sessionId)
-      await coalesceWakeUps(services, sessionId)
+      const queue = await run(services.db.listPromptQueue(sessionId))
+      await mergeIntoFirst(services, sessionId, leadingEvents(queue))
       return run(services.db.claimPromptQueueItem(sessionId))
     })
     await publishPromptQueue(services.db, fanout, sessionId).catch((cause: unknown) => {

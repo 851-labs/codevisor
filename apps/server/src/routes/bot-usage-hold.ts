@@ -1,5 +1,3 @@
-import type { PromptQueueItem } from "@codevisor/api"
-
 import { run, type CodevisorServerServices } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
 import { isQueuedEvent } from "./queued-events.js"
@@ -10,18 +8,6 @@ export const heldForUsageLimit = async (
 ): Promise<boolean> => {
   if (!(await botAwaitsReset(services, sessionId))) return false
   return !(await userPromptQueued(services, sessionId))
-}
-
-export const coalesceWakeUps = async (
-  services: CodevisorServerServices,
-  sessionId: string
-): Promise<void> => {
-  const wakeUps = leadingWakeUps(await run(services.db.listPromptQueue(sessionId)))
-  if (wakeUps.length < 2) return
-
-  const [first, ...rest] = wakeUps
-  await run(services.db.updatePromptQueueItem(sessionId, first!.id, combined(wakeUps), undefined))
-  for (const item of rest) await run(services.db.deletePromptQueueItem(sessionId, item.id))
 }
 
 const botAwaitsReset = async (
@@ -39,13 +25,3 @@ const userPromptQueued = async (
   sessionId: string
 ): Promise<boolean> =>
   (await run(services.db.listPromptQueue(sessionId))).some((item) => !isQueuedEvent(item))
-
-const leadingWakeUps = (queue: ReadonlyArray<PromptQueueItem>): ReadonlyArray<PromptQueueItem> => {
-  const end = queue.findIndex((item) => !isQueuedEvent(item))
-  if (end === -1) return queue
-
-  return queue.slice(0, end)
-}
-
-const combined = (wakeUps: ReadonlyArray<PromptQueueItem>): string =>
-  wakeUps.map((item) => item.text).join("\n\n")

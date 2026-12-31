@@ -18,12 +18,14 @@ struct TranscriptEventTitle: View {
         HStack(spacing: Self.nameSpacing) {
           icon
           name
+          andMore
         }
       } else {
         icon
         HStack(spacing: Self.nameSpacing) {
           name
           title
+          andMore
         }
       }
     }
@@ -47,7 +49,15 @@ struct TranscriptEventTitle: View {
   }
 
   private var title: some View {
-    Text(summary.title)
+    words(summary.title)
+  }
+
+  @ViewBuilder private var andMore: some View {
+    if let andMore = summary.andMore { words(andMore) }
+  }
+
+  private func words(_ text: String) -> some View {
+    Text(text)
       .lineLimit(1)
       .layoutPriority(1)
       .foregroundStyle(titleStyle)

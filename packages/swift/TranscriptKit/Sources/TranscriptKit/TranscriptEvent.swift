@@ -3,6 +3,7 @@ import Foundation
 public struct TranscriptEvent: Sendable, Equatable {
   public static let agentMessageType = "session.message"
   public static let threadMessageType = "thread.message"
+  static let digestType = "session.digest"
 
   public let type: String
   public let attributes: [String: String]
@@ -20,6 +21,11 @@ public struct TranscriptEvent: Sendable, Equatable {
 
   public var kind: TranscriptEventKind {
     TranscriptEventKind(type: type)
+  }
+
+  var count: Int {
+    guard type == Self.digestType else { return 1 }
+    return self[attribute: "count"].flatMap(Int.init) ?? 1
   }
 
   public var threadID: String? {
