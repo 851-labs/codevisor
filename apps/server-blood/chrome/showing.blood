@@ -15,6 +15,7 @@ pub fn show_folder(app: server.app.App) needs { server.app.AppHost } fails { ser
     let folder = extension_folder(app)
     if std.os.target() == .MacOs { return launch("open", ["-a", "Finder", folder])? }
     if std.os.target() == .Linux { return launch(LINUX_OPENER, [folder])? }
+    if std.os.target() == .Windows { return launch(windows_tool("explorer.exe"), [folder])? }
     fail unavailable()
 }
 
@@ -28,6 +29,10 @@ pub fn show_web_store() needs { server.app.AppHost } fails { server.thrown.Throw
 pub fn show_setup(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } { if is_from_worktree() { show_extensions_page(app)? } else { show_web_store()? } }
 
 priv fn show_in_chrome(address: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows {
+        let program = windows_browser(server.environment.Environment.inherited()) ?? fail server.thrown.Thrown.plain("Install Chrome, Chromium, Edge, or Brave to use the extension.")
+        return launch(program, [windows_page(program, address)])?
+    }
     if std.os.target() == .Linux {
         let env = server.environment.Environment.inherited()
         let program = LINUX_OPENER.clone()

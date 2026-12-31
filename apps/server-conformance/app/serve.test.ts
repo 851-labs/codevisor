@@ -40,6 +40,7 @@ const serverEnvironment = (home: string) =>
         SystemRoot: process.env["SystemRoot"],
         USERPROFILE: home,
         LOCALAPPDATA: home,
+        CODEVISOR_NATIVE_MESSAGING_DIRS: join(home, "Hosts"),
         APPDATA: home,
         TEMP: join(home, "tmp"),
         TMP: join(home, "tmp")
@@ -114,6 +115,56 @@ const ready = async (home: string, served: Served): Promise<string> => {
   await vi.waitFor(() => expect(served.output()).toContain("listening at"), patience)
   return `http://127.0.0.1:${stateIn(home, "server-port.json").port}`
 }
+
+test.runIf(process.platform === "win32")(
+  "connects the Windows browser host through its manifest",
+  async () => {
+    const home = homeWithTmp()
+    const served = serve(home, ["--preferred-port", String(await freePort())])
+    const url = await ready(home, served)
+    const manifest = join(home, "Hosts", "com.codevisor.host.json")
+    await vi.waitFor(() => expect(existsSync(manifest)).toBe(true), patience)
+    const hostManifest: unknown = JSON.parse(readFileSync(manifest, "utf8"))
+    if (
+      !hostManifest ||
+      typeof hostManifest !== "object" ||
+      !("path" in hostManifest) ||
+      typeof hostManifest.path !== "string"
+    )
+      throw new Error("Missing native host path")
+    const { path } = hostManifest
+    const host = spawn(path, [], { env: { ...serverEnvironment(home), HOME: home } })
+    const exit = new Promise<number | null>((done) => host.once("close", (code) => done(code)))
+    onTestFinished(async () => {
+      host.stdin.end()
+      await exit
+    })
+    const messages: unknown[] = []
+    let bytes = Buffer.alloc(0)
+    host.stdout.on("data", (chunk: Buffer) => {
+      bytes = Buffer.concat([bytes, chunk])
+      while (bytes.length >= 4) {
+        const end = 4 + bytes.readUInt32LE()
+        if (bytes.length < end) return
+        messages.push(JSON.parse(bytes.toString("utf8", 4, end)))
+        bytes = bytes.subarray(end)
+      }
+    })
+    await vi.waitFor(
+      () =>
+        expect(messages.slice(0, 2)).toEqual([
+          { type: "hello", version: 1 },
+          { type: "connected" }
+        ]),
+      patience
+    )
+    await vi.waitFor(() => expect(messages[2]).toBeTypeOf("string"), patience)
+    expect(JSON.parse(String(messages[2]))).toMatchObject({ method: "Target.getTargets" })
+    host.stdin.end()
+    expect(await exit).toBe(0)
+    await stopServer(served, url, "SIGTERM")
+  }
+)
 
 test("starts from an empty folder, says so in its status files, and stops cleanly", async () => {
   const home = homeWithTmp()

@@ -1,0 +1,35 @@
+namespace server.chrome
+
+@tag("live")
+test "Windows browser setup respects private profiles and leaves test hosts unregistered" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, server.files.Access } {
+        let root = server.files.make_temporary_folder("browser setup-")?
+        defer server.files.remove_tree_quietly(root)
+        let env = server.environment.Environment.of([])
+        env.set("LOCALAPPDATA", root)
+        assert windows_register(env)
+        env.set("CODEVISOR_NATIVE_MESSAGING_DIRS", "")
+        assert !windows_register(env)
+        assert !windows_register(server.environment.Environment.of(["CODEVISOR_DEV_WORKTREE=testing"]))
+        let folder = server.files.join(root, "Microsoft\\Edge\\Application")
+        server.files.create_folders(folder)?
+        let edge = server.files.join(folder, "msedge.exe")
+        server.files.write_text(edge, "")?
+        assert windows_browser(env) == .Some(edge.clone())
+        assert windows_page(edge, "chrome://extensions/") == "edge://extensions/"
+        env.set("USERPROFILE", "C:\\Windows\\System32\\config\\systemprofile")
+        assert windows_browser(env) is .None
+        server.files.create_folders(native_folder(root))?
+        let server_path = server.files.join(root, "server.exe")
+        let helper = server.files.join(root, "codevisor-browser-host.exe")
+        server.files.write_text(helper, "first")?
+        let launcher = windows_launcher(server_path, root, "test")?
+        assert server.files.text_of(launcher)? == "first"
+        assert server.files.text_of("$launcher.json")? == server.values.texts([server_path.clone(), "native-host", root.clone()]).to_json()
+        assert windows_launcher(server_path, root, "test")? == launcher
+        server.files.write_text(helper, "next")?
+        assert windows_launcher(server_path, root, "test")? != launcher
+        assert server.files.text_of(launcher)? == "first"
+    }
+}

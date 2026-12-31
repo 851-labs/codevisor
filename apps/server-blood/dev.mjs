@@ -34,8 +34,10 @@ async function buildPrograms(options) {
   const names = options.filter((option) => !option.startsWith("--"))
   const programs = names.length > 0 ? names : Object.keys(PROGRAMS)
   if (process.platform === "win32" && programs.includes("codevisor-server")) {
-    const { buildDesktop } = await import("../../scripts/windows-helper-compiler.mjs")
+    const { buildBrowserHost, buildDesktop } =
+      await import("../../scripts/windows-helper-compiler.mjs")
     buildDesktop(join(output, "bin"))
+    buildBrowserHost(join(output, "bin"))
   }
   for (const name of programs) buildProgram(name, isRelease)
 }

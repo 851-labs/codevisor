@@ -55,3 +55,13 @@ export function buildDesktop(destination) {
     destination
   )
 }
+
+export function buildBrowserHost(destination) {
+  compile(
+    "automation",
+    "host",
+    "codevisor-browser-host.exe",
+    ["System.Web.Extensions"],
+    destination
+  )
+}
