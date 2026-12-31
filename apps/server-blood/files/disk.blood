@@ -2,6 +2,10 @@ namespace server.files
 
 pub shareable extern service Access {
     @target(os: "windows")
+    fn drives() -> u32 = "GetLogicalDrives"
+    @target(os: "windows")
+    fn drive_kind(letter: u32) -> u32 = "codevisor_disk_drive_kind"
+    @target(os: "windows")
     fn private_file(path: [u16], bytes: [u8]) -> i32 = "codevisor_disk_private_file"
     @target(os: "windows")
     fn protect(path: [u16], directory: i32) -> i32 = "codevisor_disk_protect"

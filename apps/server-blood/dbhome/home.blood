@@ -12,7 +12,7 @@ priv const MACHINE_FOLDER: str = "/opt/codevisor"
 priv const NAME_LETTERS: u64 = 12
 priv const SPARE_BYTES: u64 = 1073741824
 
-pub fn Ground.of_machine() -> Ground needs { std.sys.Fs, std.sys.Process } {
+pub fn Ground.of_machine() -> Ground needs { server.files.Access, std.sys.Fs, std.sys.Process } {
     let table = if std.os.target() == .MacOs { server.storage.Table { platform: .Mac, mounts: [] } } else { server.storage.mount_table(.None) }
     Ground { machine_folder: MACHINE_FOLDER.clone(), table }
 }
