@@ -2,19 +2,17 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-const APPLE = { section: "__TEXT,__const", prefix: "_" }
-const OTHER = { section: ".rodata", prefix: "" }
+const PLACES = {
+  darwin: { section: "__TEXT,__const", prefix: "_" },
+  linux: { section: ".rodata", prefix: "" },
+  win32: { section: ".rdata", prefix: "" }
+}
 
 export function mascotArt(repo) {
   const path = join(repo, "packages/bot-mascot/resources/mascot.riv")
   const bytes = readFileSync(path)
   const tag = createHash("sha256").update(bytes).digest("base64url")
-  const { section, prefix } =
-    process.platform === "darwin"
-      ? APPLE
-      : process.platform === "win32"
-        ? { section: ".rdata", prefix: "" }
-        : OTHER
+  const { section, prefix } = PLACES[process.platform]
   return `#include <stdint.h>
 #include <string.h>
 
