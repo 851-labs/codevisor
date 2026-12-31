@@ -264,3 +264,7 @@ priv fn settings_command_focus(menu: CommandMenu, focus: ui.Id) -> bool {
     let .Some(i) = menu.row_focus else { return false }
     i < menu.visible.len() && focus == command_id().child("results").child("row-${i}")
 }
+
+fn settings_need_dispatch(settings: SettingsState) -> bool {
+    settings.server.dispatch || (settings.write is .Some && !settings.pending)
+}

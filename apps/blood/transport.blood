@@ -428,7 +428,6 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
                 }
             }
         }
-        let queued = state.settings.write is .Some
         settings_poll(mut panel, mut state, host, mut events)
         if open_settings_links(mut state) { panel.scene.invalidate() }
         if state.settings.server.flow.choosing {
@@ -459,7 +458,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
                 })
             }
         }
-        if project_picker || (!queued && state.settings.write is .Some) || state.settings.server.dispatch {
+        if project_picker || settings_need_dispatch(state.settings) {
             state.settings.server.dispatch = false
             ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
                 let next = on(mut s, move m, move cmds)

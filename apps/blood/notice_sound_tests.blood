@@ -88,6 +88,9 @@ test "Notification imports never change unrelated settings or override a pending
     settings.notices.sounds.assign = .Some(false)
     assert imported_selection(mut settings, 125_000_000_000_000)
     assert settings.write is .Some(w) && w.key == "finished_tone" && w.value == "custom-125000000000000"
+    assert settings_need_dispatch(settings)
+    settings.pending = true
+    assert !settings_need_dispatch(settings)
     assert settings.prefs.finished_tone == "Glass"
 }
 
