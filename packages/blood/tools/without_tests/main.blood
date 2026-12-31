@@ -80,7 +80,8 @@ pub fn main() -> u8 {
         for name in ["workspace.blood", "package.lock"] { std.sys.write_text("$root/$name", name)? }
         for _ in 0..2 {
             update(root, copy)?
-            let held = [tools.common.workspace_path(e.path[copy.len() + 1..].clone()) for e in std.fs_ops.walk_dir(copy)?]
+            let entries = std.fs_ops.walk_dir(copy)?
+            let held = [tools.common.workspace_path(e.path[copy.len() + 1..].clone()) for e in entries]
             assert held == ["package.lock", "packages", "packages/blood", "packages/blood/a", "packages/blood/a/a.blood", "workspace.blood"]
             assert is_same("$copy/packages/blood/a/a.blood", "$root/packages/blood/a/a.blood")
         }

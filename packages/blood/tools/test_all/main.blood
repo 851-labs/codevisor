@@ -104,8 +104,9 @@ priv fn write(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.wri
 priv fn Runner.start(r: Runner, group: Group) -> Running
     needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     let out = "${r.folder}/${group.name}"
-    let c = std.sys.command("${r.root}/b")
-    c.args = ["test"]
+    let c = std.sys.command(if std.os.target() == .Windows { "sh" } else { "${r.root}/b" })
+    if std.os.target() == .Windows { c.args.push("b") }
+    c.args.push("test")
     c.args.append_cloned(group.paths)
     c.args.append_cloned(["--slot", "all-${group.name}", "--timeout", TEST_TIMEOUT_S.clone()])
     c.args.append_cloned(r.options)
