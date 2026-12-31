@@ -10,9 +10,17 @@ import { join } from "node:path"
 
 import { voiceHeader } from "./voice-peer.mjs"
 
-const sources = ["Connect.m", "Handshake.m", "Host.m", "LoginItem.m", "Trust.m", "Worker.m"].map(
-  (name) => "mac/" + name
-)
+const sources = [
+  "Connect.m",
+  "Handshake.m",
+  "Host.m",
+  "LoginItem.m",
+  "CloudIdentity.m",
+  "DeviceReset.m",
+  "ResetFiles.m",
+  "Trust.m",
+  "Worker.m"
+].map((name) => "mac/" + name)
 const hostFunctions = [
   "connect_choice",
   "check_reader",
@@ -137,7 +145,8 @@ export function appSources(root, output, installed = true, terminal) {
   }
   files.set("win_titlebar.c", join(root, "win_titlebar.c"))
   if (installed) {
-    for (const name of [...sources, "mac/installed.blood"]) files.set(name, join(root, name))
+    for (const name of [...sources, "mac/CloudIdentity.h", "mac/installed.blood"])
+      files.set(name, join(root, name))
   }
   mkdirSync(output, { recursive: true, mode: 0o700 })
   if (installed) mkdirSync(join(output, "mac"), { recursive: true })

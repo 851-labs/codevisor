@@ -4,6 +4,7 @@ extern service SettingsHost {
     fn cloud_begin(host: u64, serial: u64, provider: u64, link: [u8]) -> u64 = "codevisor_cloud_begin"
     fn cloud_poll(serial: u64, mut out: [u8]) -> u64 = "codevisor_cloud_poll"
     fn cloud_cancel(serial: u64) = "codevisor_cloud_cancel"
+    fn device_reset(choice: u64) -> u64 = "codevisor_device_reset"
     fn login_item(requested: u64) -> u64 = "codevisor_login_item"
     fn voice_preview(command: u64, data: [u8]) -> u64 = "codevisor_voice_preview"
     fn notice_sounds(operation: u64, index: u64, mut out: [u8]) -> u64 = "codevisor_notice_sounds"
@@ -224,6 +225,7 @@ fn enter_settings_page(mut s: State) {
 fn leave_settings_window(mut settings: SettingsState) {
     settings.dismiss = false
     settings.visible = false
+    settings.reset.requested = false
     leave_sounds(mut settings.notices)
     settings.copies.active.clear()
     settings.theme_grab = .None

@@ -40,6 +40,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
     SettingsHost.configure(host, std.bytes.of_str(status_mark))
     defer close_settings_host(host)
     state.settings.server.connected = live
+    state.settings.reset.available = live && SettingsHost.device_reset(0) == 1
     state.settings.server.voice_enabled = live && state.navigation.voice_enabled
     state.settings.server.inline_privacy = live && state.navigation.settings_write && !browsing(state)
     state.transfers.native = live && SystemAppearance.file_actions() == 1
@@ -286,6 +287,7 @@ priv fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: S
             logs.update(mut state, requests, replies, now / 1000000, host, mut events)
         }
         settings_poll(mut panel, mut state, host, mut events)
+        if state.settings.reset.requested && confirm_device_reset(mut state, scene, mut panel.scene) { break }
         if open_settings_links(mut state) { panel.scene.invalidate() }
         if state.settings.server.flow.choosing {
             choose_clone_folder(mut state)

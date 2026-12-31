@@ -38,7 +38,41 @@ export function testVoiceHost(scratch, peer = false) {
   execFileSync(program, peer ? ["--peer"] : [], { stdio: "inherit", timeout: 30000 })
 }
 
+export function testResetFiles(scratch) {
+  const program = join(scratch, "ResetFilesTests")
+  compile(["ResetFiles.m", "ResetFilesTests.m"], program, ["-Wall", "-Wextra", "-Werror"])
+  execFileSync(program, [], { stdio: "inherit", timeout: 30000 })
+}
+
+export function testDeviceReset(scratch) {
+  const program = join(scratch, "DeviceResetTests")
+  compile(
+    [
+      "DeviceReset.m",
+      "ResetFiles.m",
+      "CloudIdentity.m",
+      "../notification_sounds.m",
+      "DeviceResetTests.m"
+    ],
+    program,
+    [
+      "-framework",
+      "AVFoundation",
+      "-framework",
+      "WebKit",
+      "-framework",
+      "UserNotifications",
+      "-Wall",
+      "-Wextra",
+      "-Werror"
+    ]
+  )
+  execFileSync(program, [], { stdio: "inherit", timeout: 30000 })
+}
+
 export function testHost(scratch) {
+  testResetFiles(scratch)
+  testDeviceReset(scratch)
   const login = join(scratch, "LoginItemTests")
   compile(["LoginItem.m", "LoginItemTests.m"], login, [
     "-framework",

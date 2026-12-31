@@ -6,6 +6,8 @@
 BOOL BloodVerifyReader(NSString *contents);
 int BloodStartChild(const char *file, const char *mode, const char *home);
 int BloodStopChild(void);
+void BloodEnableDeviceReset(const char *home);
+void BloodFinishDeviceReset(BOOL clean);
 int BloodCheckChild(const char *path);
 
 static NSString *VerifiedReader(void) {
@@ -31,10 +33,16 @@ uint64_t codevisor_start_reader(uint64_t choice) {
         char buffer[16384];
         if (getpwuid_r(getuid(), &entry, buffer, sizeof(buffer), &record) || !record) return 0;
         const char *mode = choice == 1 ? "read-only" : "interactive";
-        return BloodStartChild(path.fileSystemRepresentation, mode, entry.pw_dir);
+        if (!BloodStartChild(path.fileSystemRepresentation, mode, entry.pw_dir)) return 0;
+        BloodEnableDeviceReset(entry.pw_dir);
+        return 1;
     }
 }
 
 void codevisor_stop_reader(void) {
-    BloodStopChild();
+    @autoreleasepool {
+        BOOL stopped = BloodStopChild() == 1;
+        BloodFinishDeviceReset(stopped);
+        BloodEnableDeviceReset(NULL);
+    }
 }
