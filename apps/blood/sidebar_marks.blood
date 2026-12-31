@@ -53,7 +53,7 @@ priv fn status_color(colors: Palette, status: str) -> u32 {
 }
 
 fn subtitle(w: Workspace, grouped: bool = false, details: SidebarDetails = SidebarDetails {}) -> str {
-    let project = if grouped || !details.project { "" } else if !w.project_title.is_empty() { w.project_title } else { w.project }
+    let project = if grouped || !details.project || w.no_project { "" } else if !w.project_title.is_empty() { w.project_title } else { w.project }
     let text = project.clone()
     if details.branch && !w.branch.is_empty() && w.branch != project {
         if !text.is_empty() { text.push(" · ") }

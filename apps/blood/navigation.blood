@@ -43,6 +43,7 @@ namespace codevisor
     name: str
     project: str
     insert_before: str = ""
+    no_project: bool = false
     project_group: str = ""
     group_project: str = ""
     project_title: str = ""

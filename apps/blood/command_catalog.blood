@@ -127,7 +127,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         if w.archived || w.id.is_empty() { continue }
         items.push(CommandChoice {
             group: "Go to Workspace", title: w.name.clone(), glyph: "square.grid.2x2.fill"
-            detail: if w.project != w.name { w.project.clone() } else { "" }
+            detail: if !w.no_project && w.project != w.name { w.project.clone() } else { "" }
             target: .Workspace, owner: w.id.clone(), icon: .Some(i)
         })
     }
