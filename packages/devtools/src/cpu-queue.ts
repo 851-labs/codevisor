@@ -142,6 +142,11 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
   if (free === undefined) return undefined
 
   const load = await queue.load(buildMeasuringMilliseconds)
+  if (load.isTooHot || running.length >= mostBuildsOn(load)) {
+    free.close()
+    return undefined
+  }
+
   const quiet = quietCores(load, running)
   const least = Math.min(fewestCores, wanted)
   const alwaysRun = load.isShortOfMemory ? 1 : buildsThatAlwaysRun
@@ -151,6 +156,9 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
   free.close()
   return undefined
 }
+
+const mostBuildsOn = ({ usable }: MacLoad): number =>
+  Math.max(buildsThatAlwaysRun, Math.floor(usable / fewestCores))
 
 function quietCores({ usable, busy }: MacLoad, running: ReadonlyArray<RunningBuild>): number {
   const warmingUp = running

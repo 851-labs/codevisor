@@ -7,15 +7,15 @@ import { join } from "node:path"
 
 import { describe, onTestFinished, test, vi } from "vitest"
 
-import { coresIn } from "./cpu-queue-load.ts"
+import { chipDegreesIn, coresIn } from "./cpu-queue-load.ts"
 import { type CoreGrant, type Pace, paceOf, runHeavy, takeCores } from "./cpu-queue.ts"
 
 const queueSource = new URL("./cpu-queue.ts", import.meta.url).href
 
-async function queueOf(usable = 10, { busy = 0, isShortOfMemory = false } = {}) {
+async function queueOf(usable = 10, { busy = 0, isShortOfMemory = false, isTooHot = false } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "codevisor-cpu-queue-"))
   onTestFinished(() => rm(folder, { recursive: true, force: true }))
-  const load = { usable, busy, isShortOfMemory }
+  const load = { usable, busy, isShortOfMemory, isTooHot }
   const queue = { folder, load: async () => load }
   const take = (wanted: number, environment = {}, pace: Pace = "long") =>
     takeCores({ wanted, environment, pace, queue, say: () => undefined })
@@ -29,7 +29,7 @@ const afterWarmUp = () => {
 }
 
 function spawnTaker(folder: string, busy = 0) {
-  const load = { usable: 10, busy, isShortOfMemory: false }
+  const load = { usable: 10, busy, isShortOfMemory: false, isTooHot: false }
   const script = `
     import { takeCores } from ${JSON.stringify(queueSource)}
     const queue = { folder: ${JSON.stringify(folder)}, load: async () => (${JSON.stringify(load)}) }
@@ -203,6 +203,25 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     assert.equal((await second).cores, 4)
   })
 
+  test("no build starts while the chip is too hot, but short commands do", async () => {
+    const { load, take } = await queueOf(10, { isTooHot: true })
+    const build = take(4)
+    assert.equal(await stillWaiting(build), true)
+    assert.equal((await take(4, {}, "short")).cores, 4)
+
+    load.isTooHot = false
+
+    assert.equal((await build).cores, 4)
+  })
+
+  test("a Mac with few cores left runs fewer builds, even when they sleep", async () => {
+    const { take } = await queueOf(6)
+    afterWarmUp()
+    for (let build = 0; build < 3; build += 1) await take(1)
+
+    assert.equal(await stillWaiting(take(1)), true)
+  })
+
   test("a command's exit code comes back and its cores are free again", async () => {
     const { queue, take } = await queueOf(5)
     const words = ["-c", 'exit "$BLOOD_JOBS"']
@@ -239,4 +258,9 @@ test("the cores that macOS lets us use are the ones in its mask", () => {
   assert.equal(coresIn("16383"), 14)
   assert.equal(coresIn("543"), 6)
   assert.equal(coresIn(""), 0)
+})
+
+test("the chip's temperature is read from the sensors, and a Mac without them isn't hot", () => {
+  assert.equal(chipDegreesIn("PSTR flt  15.2\nTPDX flt  49.4\n"), 49.4)
+  assert.equal(chipDegreesIn(""), 0)
 })
