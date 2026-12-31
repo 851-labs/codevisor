@@ -8,27 +8,41 @@ import { captureCommand, runCommand } from "./commands.ts"
 import { pathExists } from "./files.ts"
 
 const inputsKeyFile = "inputs.sha256"
+const buildArchiveScript = "scripts/release/build-server-archive.sh"
+
+export interface BloodPrograms {
+  readonly server: string
+  readonly runner: string
+}
 
 export async function ensureDevServerArchive(options: {
   readonly repoRoot: string
   readonly archiveRoot: string
+  readonly programs?: BloodPrograms | undefined
 }): Promise<string> {
-  const { repoRoot, archiveRoot } = options
+  const { repoRoot, archiveRoot, programs } = options
   const target = (
     await captureCommand(join(repoRoot, "scripts/release/detect-target.sh"), [])
   ).trim()
   const archive = join(archiveRoot, `codevisor-server-${target}.tar.gz`)
-  const key = await serverInputsKey(repoRoot, target)
+  const key = await serverInputsKey(repoRoot, target, programs)
   if ((await cachedKey(archiveRoot)) === key && (await pathExists(archive))) return archive
 
-  await buildServerArchive(repoRoot, archiveRoot, target)
+  const node = await ensureReleaseNode(repoRoot, target)
+  await mkdir(archiveRoot, { recursive: true })
+  if (programs === undefined) await buildNodeArchive(repoRoot, archiveRoot, target, node)
+  else await buildBloodArchive(repoRoot, archiveRoot, target, node, programs)
   await writeFile(join(archiveRoot, inputsKeyFile), key)
   return archive
 }
 
-export async function serverInputsKey(repoRoot: string, target: string): Promise<string> {
+export async function serverInputsKey(
+  repoRoot: string,
+  target: string,
+  programs?: BloodPrograms
+): Promise<string> {
   const hash = createHash("sha256").update(`${target}\n`)
-  for (const path of await serverInputs(repoRoot, target)) {
+  for (const path of await archiveInputs(repoRoot, target, programs)) {
     hash.update(`${relative(repoRoot, path)}\n`)
     hash.update(await readFile(path))
   }
@@ -39,29 +53,38 @@ function cachedKey(archiveRoot: string): Promise<string> {
   return readFile(join(archiveRoot, inputsKeyFile), "utf8").catch(() => "")
 }
 
-async function buildServerArchive(
+async function buildNodeArchive(
   repoRoot: string,
   archiveRoot: string,
-  target: string
+  target: string,
+  node: string
 ): Promise<void> {
-  const node = await ensureReleaseNode(repoRoot, target)
-  await mkdir(archiveRoot, { recursive: true })
   const serverJs = join(archiveRoot, "server-js.tar.gz")
   try {
     await runScript(repoRoot, "scripts/release/package-server-js.sh", [serverJs])
-    await runScript(
-      repoRoot,
-      "scripts/release/build-server-archive.sh",
-      ["dev", archiveRoot, target],
-      {
-        CODEVISOR_PREBUILT_SERVER_JS: serverJs,
-        CODEVISOR_RELEASE_NODE: join(node, "bin", "node"),
-        npm_config_nodedir: node
-      }
-    )
+    await runScript(repoRoot, buildArchiveScript, ["dev", archiveRoot, target], {
+      CODEVISOR_PREBUILT_SERVER_JS: serverJs,
+      CODEVISOR_RELEASE_NODE: join(node, "bin", "node"),
+      npm_config_nodedir: node
+    })
   } finally {
     await rm(serverJs, { force: true })
   }
+}
+
+function buildBloodArchive(
+  repoRoot: string,
+  archiveRoot: string,
+  target: string,
+  node: string,
+  programs: BloodPrograms
+): Promise<void> {
+  return runScript(repoRoot, buildArchiveScript, ["dev", archiveRoot, target], {
+    CODEVISOR_SERVER_LANGUAGE: "blood",
+    CODEVISOR_BLOOD_SERVER: programs.server,
+    CODEVISOR_BLOOD_RUNNER: programs.runner,
+    CODEVISOR_RELEASE_NODE: join(node, "bin", "node")
+  })
 }
 
 async function ensureReleaseNode(repoRoot: string, target: string): Promise<string> {
@@ -105,7 +128,35 @@ async function download(url: string): Promise<Response> {
   return response
 }
 
-async function serverInputs(repoRoot: string, target: string): Promise<Array<string>> {
+function archiveInputs(
+  repoRoot: string,
+  target: string,
+  programs?: BloodPrograms
+): Promise<Array<string>> {
+  if (programs === undefined) return nodeInputs(repoRoot, target)
+  return bloodInputs(repoRoot, programs)
+}
+
+async function bloodInputs(repoRoot: string, programs: BloodPrograms): Promise<Array<string>> {
+  const plugins = (await readdir(join(repoRoot, "plugins"))).toSorted(byCodeUnit)
+  const files = await existing([
+    programs.server,
+    programs.runner,
+    join(repoRoot, "bun.lock"),
+    join(repoRoot, ".node-version"),
+    join(repoRoot, "plugins/popular.json"),
+    ...plugins.map((name) => join(repoRoot, "plugins", name, "server.json"))
+  ])
+  const roots = [
+    join(repoRoot, "apps/server-blood/release"),
+    join(repoRoot, "packages/terminal/resources"),
+    ...plugins.map((name) => join(repoRoot, "plugins", name, "dist"))
+  ]
+  for (const root of roots) files.push(...(await filesUnder(root)))
+  return files
+}
+
+async function nodeInputs(repoRoot: string, target: string): Promise<Array<string>> {
   const packages = (await readdir(join(repoRoot, "packages"))).toSorted(byCodeUnit)
   const roots = [
     join(repoRoot, "apps/server/dist"),

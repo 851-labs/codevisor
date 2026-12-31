@@ -1,0 +1,377 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process"
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs"
+import { createServer, type Server } from "node:net"
+import { join, resolve } from "node:path"
+
+import { expect, onTestFinished, test, vi } from "vitest"
+
+import { openReports } from "./stand-in-reports.js"
+import { temporaryHome } from "./stand-in-server.js"
+
+const binary = process.env["CODEVISOR_BLOOD_SERVER"] ?? ""
+const runner = process.env["CODEVISOR_BLOOD_RUNNER"] ?? ""
+const resources = resolve(import.meta.dirname, "../../../packages/terminal/resources")
+const patience = { interval: 50, timeout: 15_000 }
+
+interface Served {
+  readonly child: ChildProcess
+  readonly output: () => string
+  readonly exit: Promise<number | null>
+}
+
+const serve = (
+  home: string,
+  flags: ReadonlyArray<string> = [],
+  env: Readonly<Record<string, string>> = {}
+): Served => start(home, ["--db", databaseIn(home), ...flags], env)
+
+const start = (
+  home: string,
+  flags: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {}
+): Served => {
+  const child = spawn(binary, ["serve", "--host", "127.0.0.1", ...flags], {
+    env: {
+      PATH: "/usr/bin:/bin",
+      HOME: home,
+      SHELL: "/bin/sh",
+      TMPDIR: join(home, "tmp"),
+      CODEVISOR_BLOOD_RUNNER: runner,
+      CODEVISOR_TERMINAL_RESOURCES: resources,
+      CODEVISOR_SENTRY_DSN: "",
+      CODEVISOR_POSTHOG_HOST: "",
+      ...env
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  })
+  let text = ""
+  child.stdout?.on("data", (chunk: Buffer) => (text += chunk.toString()))
+  child.stderr?.on("data", (chunk: Buffer) => (text += chunk.toString()))
+  const exit = new Promise<number | null>((done) => child.once("close", (code) => done(code)))
+  onTestFinished(async () => {
+    child.kill("SIGKILL")
+    await exit
+  })
+  return { child, output: () => text, exit }
+}
+
+const homeWithTmp = (): string => {
+  const home = temporaryHome()
+  mkdirSync(join(home, "tmp"))
+  return home
+}
+
+const databaseIn = (home: string): string => join(home, "data/codevisor-server.sqlite")
+const stateIn = (home: string, name: string) =>
+  JSON.parse(readFileSync(join(home, "data", name), "utf8"))
+const freePort = async (): Promise<number> => {
+  const { server, port } = await holdPort()
+  await new Promise((done) => server.close(done))
+  return port
+}
+const holdPort = (port = 0): Promise<{ readonly server: Server; readonly port: number }> =>
+  new Promise((done) => {
+    const server = createServer()
+    server.listen(port, "127.0.0.1", () => {
+      const address = server.address()
+      done({ server, port: typeof address === "object" && address !== null ? address.port : 0 })
+    })
+  })
+
+const ready = async (home: string, served: Served): Promise<string> => {
+  await vi.waitFor(() => expect(served.output()).toContain("listening at"), patience)
+  return `http://127.0.0.1:${stateIn(home, "server-port.json").port}`
+}
+
+test("starts from an empty folder, says so in its status files, and stops cleanly", async () => {
+  const home = homeWithTmp()
+  const port = await freePort()
+  const served = serve(
+    home,
+    ["--preferred-port", String(port), "--boot-id", "boot-1", "--name", "Desk"],
+    {
+      CODEVISOR_VERSION: "3.2.1"
+    }
+  )
+  const url = await ready(home, served)
+
+  expect(url).toBe(`http://127.0.0.1:${port}`)
+  expect(await (await fetch(`${url}/v1/health`)).json()).toMatchObject({
+    ok: true,
+    bootId: "boot-1",
+    version: "3.2.1"
+  })
+  expect(await (await fetch(`${url}/v1/info`)).json()).toMatchObject({
+    name: "Desk",
+    kind: "local"
+  })
+  await vi.waitFor(
+    () =>
+      expect(stateIn(home, "server-startup.json")).toMatchObject({
+        bootId: "boot-1",
+        stage: "ready",
+        state: "ready"
+      }),
+    patience
+  )
+  expect(stateIn(home, "data-upgrade.json")).toMatchObject({ bootId: "boot-1", state: "completed" })
+
+  served.child.kill("SIGTERM")
+  expect(await served.exit).toBe(143)
+  expect(existsSync(`${databaseIn(home)}.server-owner.json`)).toBe(false)
+  expect(existsSync(`${databaseIn(home)}.lock`)).toBe(false)
+})
+
+test("keeps its identity and its port after a restart", async () => {
+  const home = homeWithTmp()
+  const first = serve(home, ["--preferred-port", String(await freePort())])
+  const url = await ready(home, first)
+  const before = await (await fetch(`${url}/v1/info`)).json()
+  first.child.kill("SIGINT")
+  expect(await first.exit).toBe(130)
+
+  const second = serve(home, ["--preferred-port", String(await freePort())])
+  expect(await ready(home, second)).toBe(url)
+  expect((await (await fetch(`${url}/v1/info`)).json()).id).toBe(before.id)
+})
+
+test("refuses a second server on the same data", async () => {
+  const home = homeWithTmp()
+  const first = serve(home, ["--preferred-port", String(await freePort()), "--boot-id", "first"])
+  await ready(home, first)
+
+  const second = serve(home)
+  expect(await second.exit).toBe(1)
+  expect(second.output()).toContain(
+    `Another Codevisor server owns ${databaseIn(home)} (pid ${first.child.pid}, boot first)`
+  )
+})
+
+test("moves to the next port when the preferred one is taken, but not when it's pinned", async () => {
+  const home = homeWithTmp()
+  const { server, port } = await holdPort()
+  onTestFinished(() => void server.close())
+
+  const pinned = serve(home, ["--port", String(port)])
+  expect(await pinned.exit).toBe(1)
+  expect(pinned.output()).toContain(`127.0.0.1:${port} already has a listener`)
+  expect(stateIn(home, "server-startup.json")).toMatchObject({
+    state: "failed",
+    stage: "acquiringDatabase"
+  })
+
+  const served = serve(home, ["--preferred-port", String(port)])
+  expect(await ready(home, served)).not.toBe(`http://127.0.0.1:${port}`)
+})
+
+test("leaves with its app and answers a shutdown request with a clean exit", async () => {
+  const home = homeWithTmp()
+  const app = spawn("/bin/sleep", ["60"])
+  onTestFinished(() => void app.kill("SIGKILL"))
+  const owned = serve(home, [
+    "--preferred-port",
+    String(await freePort()),
+    "--app-owned",
+    "1",
+    "--owner-pid",
+    String(app.pid)
+  ])
+  await ready(home, owned)
+  app.kill("SIGKILL")
+  expect(await owned.exit).toBe(0)
+  expect(owned.output()).toContain(
+    `Codevisor host app ${app.pid} exited; stopping its local server`
+  )
+
+  const asked = serve(home)
+  const url = await ready(home, asked)
+  expect((await fetch(`${url}/v1/shutdown`, { method: "POST" })).ok).toBe(true)
+  expect(await asked.exit).toBe(0)
+})
+
+test("exits when another server takes its data over", async () => {
+  const home = homeWithTmp()
+  const served = serve(home, ["--preferred-port", String(await freePort())])
+  await ready(home, served)
+  writeFileSync(
+    `${databaseIn(home)}.server-owner.json`,
+    JSON.stringify({ bootId: "someone-else", pid: 1 })
+  )
+  expect(await served.exit).toBe(75)
+})
+
+test(
+  "answers health and shows why when the data can't be opened",
+  { timeout: 30_000 },
+  async () => {
+    const home = homeWithTmp()
+    mkdirSync(join(home, "data"))
+    writeFileSync(
+      databaseIn(home),
+      "this is not a database, only some text that is long enough to be read as one".repeat(20)
+    )
+    const port = await freePort()
+    const served = serve(home, ["--port", String(port), "--boot-id", "broken"])
+    await vi.waitFor(
+      () =>
+        expect(stateIn(home, "data-upgrade.json")).toMatchObject({
+          bootId: "broken",
+          state: "failed",
+          id: "database-startup"
+        }),
+      patience
+    )
+
+    const health = await (await fetch(`http://127.0.0.1:${port}/v1/health`)).json()
+    expect(health).toMatchObject({
+      ok: false,
+      bootId: "broken",
+      database: "failed",
+      migration: { id: "database-startup" }
+    })
+    const refused = await fetch(`http://127.0.0.1:${port}/v1/info`)
+    expect(refused.status).toBe(503)
+    expect(await served.exit).toBe(1)
+  }
+)
+
+test("explains wrong flags", async () => {
+  const home = homeWithTmp()
+  const cases = [
+    [["--auth", "maybe"], "--auth must be either none or token"],
+    [["--kind", "odd"], "--kind must be either local or remote"],
+    [["--app-owned", "1"], "An app-owned server requires --owner-pid"],
+    [["--port", "99999"], '--port must be a port number from 0 to 65535, not "99999"']
+  ] as const
+  await Promise.all(
+    cases.map(async ([flags, message]) => {
+      const served = serve(join(home, flags[0].slice(2)), flags, { HOME: home })
+      expect(await served.exit).toBe(1)
+      expect(served.output()).toContain(message)
+    })
+  )
+})
+
+const git = (folder: string, ...words: ReadonlyArray<string>) =>
+  execFileSync(
+    "git",
+    ["-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.test", ...words],
+    { encoding: "utf8" }
+  )
+
+test("moves data, worktrees and skills over from the former app", { timeout: 40_000 }, async () => {
+  const home = homeWithTmp()
+  const former = join(home, ".herdman/data")
+  const first = start(home, [
+    "--db",
+    join(former, "herdman-server.sqlite"),
+    "--port",
+    String(await freePort())
+  ])
+  await vi.waitFor(() => expect(first.output()).toContain("listening at"), patience)
+  first.child.kill("SIGTERM")
+  await first.exit
+  for (const newer of [
+    "server-port.json",
+    "server-startup.json",
+    "codevisor-file-layout-v1.json",
+    "skills"
+  ])
+    rmSync(join(former, newer), { force: true, recursive: true })
+  writeFileSync(join(former, "server.log"), "old log")
+
+  const repository = join(home, "repository")
+  mkdirSync(repository)
+  git(repository, "init", "-b", "main")
+  git(repository, "commit", "--allow-empty", "-m", "first")
+  mkdirSync(join(home, "herdman/project"), { recursive: true })
+  git(repository, "worktree", "add", join(home, "herdman/project/fig"))
+
+  const shared = join(home, ".agents/skills")
+  mkdirSync(join(shared, "mine"), { recursive: true })
+  writeFileSync(
+    join(shared, "mine/SKILL.md"),
+    "---\nname: mine\ndescription: My own skill\n---\nHello\n"
+  )
+  mkdirSync(join(shared, "codevisor"))
+  writeFileSync(join(shared, "codevisor/.codevisor-managed-skill"), "codevisor-managed-skill-v1\n")
+  mkdirSync(join(home, ".claude/skills"), { recursive: true })
+  symlinkSync(join(shared, "codevisor"), join(home, ".claude/skills/codevisor"))
+  symlinkSync(join(shared, "mine"), join(home, ".claude/skills/mine"))
+
+  const moved = start(home, ["--port", String(await freePort())])
+  await vi.waitFor(() => expect(moved.output()).toContain("listening at"), patience)
+  const data = join(home, ".codevisor/data")
+  expect(existsSync(join(data, "codevisor-server.sqlite"))).toBe(true)
+  expect(readFileSync(join(data, "server-herdman.log"), "utf8")).toBe("old log")
+  expect(existsSync(join(home, ".herdman/data"))).toBe(false)
+  expect(existsSync(join(home, "herdman"))).toBe(false)
+  expect(git(join(home, "codevisor/project/fig"), "status", "--short")).toBe("")
+  expect(git(repository, "worktree", "list")).toContain("codevisor/project/fig")
+
+  await vi.waitFor(
+    () => expect(existsSync(join(data, "skills/mine/SKILL.md"))).toBe(true),
+    patience
+  )
+  expect(existsSync(join(shared, "codevisor"))).toBe(false)
+  expect(existsSync(join(shared, "mine/SKILL.md"))).toBe(true)
+  expect(readdirSync(join(home, ".claude/skills"))).toEqual(["mine"])
+})
+
+test("tells what it crashed on at the next start", async () => {
+  const reports = await openReports()
+  const { faults } = JSON.parse(process.env["BLOOD_SERVER_REPORTING"] ?? "{}")
+  const home = homeWithTmp()
+  const logs = join(home, "logs")
+  mkdirSync(logs)
+  const env = { CODEVISOR_SENTRY_DSN: faults, CODEVISOR_LOGS_DIR: logs }
+  const first = serve(home, [], env)
+  const url = await ready(home, first)
+  const entries = [
+    {
+      key: "shareCrashReports",
+      value: true,
+      timestamp: { wallMs: 1, counter: 0, deviceId: "phone" }
+    }
+  ]
+  const saved = await fetch(`${url}/v1/sync/settings`, {
+    method: "PUT",
+    body: JSON.stringify({ entries })
+  })
+  expect(saved.status).toBe(200)
+  first.child.kill("SIGKILL")
+  await first.exit
+  writeFileSync(
+    join(logs, "server.log"),
+    "ready\nblood trap: bounds_check in server.http.head at http/head.blood:12: index 6 out of bounds for len 2\nbacktrace:\n  #0 server.http.head (0x1)\n  #1 server.http.serve (0x2)\n"
+  )
+
+  await ready(home, serve(home, [], env))
+
+  await vi.waitFor(() => expect(reports).toHaveLength(1), patience)
+  expect(reports[0]?.parts[2]).toMatchObject({
+    tags: { component: "process", origin: "trap" },
+    exception: {
+      values: [
+        {
+          type: "BloodTrap",
+          value: "bounds_check: index 6 out of bounds for len 2",
+          stacktrace: {
+            frames: [
+              { function: "server.http.serve" },
+              { function: "server.http.head", filename: "http/head.blood", lineno: 12 }
+            ]
+          }
+        }
+      ]
+    }
+  })
+})

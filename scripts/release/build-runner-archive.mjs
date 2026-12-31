@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
 
+import { buildBloodRunner, isBloodRuntime } from "../../apps/server-blood/release/runner.mjs"
 import {
   bundledPlugins,
   bundledProviders,
@@ -180,6 +181,8 @@ const buildRunner = async (root, output) => {
   if (target !== `linux-${process.arch}` || process.platform !== "linux") {
     throw new Error("Package the runner on its target Linux architecture")
   }
+  if (isBloodRuntime(root)) return buildBloodRunner(root, output)
+
   const work = mkdtempSync(join(tmpdir(), "codevisor-runner-"))
   const core = join(work, "core")
   const extras = join(work, "media")

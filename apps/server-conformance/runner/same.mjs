@@ -1,0 +1,110 @@
+import assert from "node:assert/strict"
+import * as fs from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
+import { after, before } from "node:test"
+
+import { makeLocalFiles } from "@codevisor/files"
+
+import { startBloodRunner } from "./blood-runner.mjs"
+import { runnerPart } from "./runner-parts.mjs"
+
+const { describeThrown, reviveThrown } = await runnerPart("thrown-errors")
+
+const randomNames =
+  /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|tmp_pack_\w+|(?<=codevisor-saved-work-)[^/]+/g
+
+export const nothing = () => undefined
+export const file =
+  (name, content = name) =>
+  (root) =>
+    fs.writeFileSync(join(root, name), content)
+export const folder = (name) => (root) => fs.mkdirSync(join(root, name), { recursive: true })
+export const link = (to, name) => (root) => fs.symlinkSync(join(root, to), join(root, name))
+export const hardLink = (to, name) => (root) => fs.linkSync(join(root, to), join(root, name))
+export const mode = (name, bits) => (root) => fs.chmodSync(join(root, name), bits)
+export const timed = (name) => (root) =>
+  fs.utimesSync(join(root, name), 1_700_000_000.123, 1_700_000_000.456)
+export const all =
+  (...steps) =>
+  (root) => {
+    for (const step of steps) step(root)
+  }
+
+const acrossTheWire = (cause) => reviveThrown(describeThrown(cause))
+
+const outcomeOf = async (work, root) => {
+  const outcome = await work.then(
+    (value) => ({ value }),
+    (thrown) => {
+      const cause = acrossTheWire(thrown)
+      return { failure: { ...Object.fromEntries(Object.entries(cause)), stack: undefined } }
+    }
+  )
+  return JSON.parse(
+    JSON.stringify(outcome)
+      .replaceAll(root, "<root>")
+      .replaceAll(basename(root), "<case>")
+      .replace(randomNames, "<random>")
+  )
+}
+
+const contentOf = (path, root) =>
+  fs
+    .readFileSync(path, "latin1")
+    .replaceAll(root, "<root>")
+    .replace(randomNames, "<random>")
+    .slice(0, 400)
+
+const treeOf = (root) =>
+  fs
+    .readdirSync(root, { recursive: true })
+    .filter((path) => !/(^|\/)index$/.test(path))
+    .toSorted((left, right) => left.localeCompare(right))
+    .map((path) => {
+      const info = fs.lstatSync(join(root, path))
+      return [
+        path.replace(randomNames, "<random>"),
+        info.mode,
+        info.isFile() ? contentOf(join(root, path), root) : null
+      ]
+    })
+
+const localFiles = () => makeLocalFiles({ previewCache: tmpdir() })
+
+export const startComparing = (service = "files", inNode = localFiles) => {
+  const started = {}
+  let cases = 0
+
+  before(async () => {
+    process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = "1700000000 +0000"
+    started.base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "blood-files-")))
+    started.runner = startBloodRunner(join(started.base, "data"))
+    await started.runner.started
+  })
+  after(() => {
+    started.runner.close()
+    fs.rmSync(started.base, { recursive: true, force: true })
+  })
+
+  const same = async (prepare, act) => {
+    cases += 1
+    const number = cases
+    const results = []
+    const sides = {
+      node: inNode(),
+      blood: started.runner[service]
+    }
+    for (const [name, files] of Object.entries(sides)) {
+      const root = join(started.base, `${number}-${name}`)
+      fs.mkdirSync(root)
+      prepare(root)
+      const outcome = await outcomeOf(act(files, root), root)
+      results.push({ outcome, tree: treeOf(root) })
+    }
+    const [expected, actual] = results
+    assert.deepEqual(actual, expected)
+    return expected.outcome
+  }
+  return { same, started }
+}

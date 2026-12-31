@@ -83,6 +83,18 @@
       }
     },
     {
+      "files": ["apps/server-conformance/**"],
+      "rules": {
+        "codevisor/located-git": "off"
+      }
+    },
+    {
+      "files": ["apps/server-conformance/browser/cdp-waits.ts"],
+      "rules": {
+        "unicorn/no-thenable": "off"
+      }
+    },
+    {
       "files": ["apps/server-blood/elements/scripts/**"],
       "rules": {
         "oxc/no-this-in-exported-function": "off",

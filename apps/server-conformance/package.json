@@ -1,0 +1,39 @@
+{
+  "name": "@codevisor/server-conformance",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "conformance": "node run.mjs",
+    "typecheck": "tsc -p tsconfig.sources.json --pretty false"
+  },
+  "devDependencies": {
+    "@codevisor/agent-runtime": "workspace:*",
+    "@codevisor/api": "workspace:*",
+    "@codevisor/automation": "workspace:*",
+    "@codevisor/chat-core": "workspace:*",
+    "@codevisor/cloud-crypto": "workspace:*",
+    "@codevisor/db": "workspace:*",
+    "@codevisor/files": "workspace:*",
+    "@codevisor/git-hosts": "workspace:*",
+    "@codevisor/mcp": "workspace:*",
+    "@codevisor/net": "workspace:*",
+    "@codevisor/runner": "workspace:*",
+    "@codevisor/server": "workspace:*",
+    "@codevisor/skills": "workspace:*",
+    "@codevisor/sync": "workspace:*",
+    "@codevisor/terminal": "workspace:*",
+    "@codevisor/worktrees": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@types/better-sqlite3": "7.6.13",
+    "@types/ws": "8.18.1",
+    "better-sqlite3": "12.9.0",
+    "effect": "4.0.0-beta.92",
+    "ffmpeg-static": "5.3.0",
+    "node-pty": "1.2.0-beta.19",
+    "sharp": "0.35.2",
+    "vitest": "4.1.6",
+    "ws": "8.18.3"
+  }
+}

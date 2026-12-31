@@ -1,0 +1,79 @@
+import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
+
+import { connectRunner } from "@codevisor/runner"
+
+import { runnerPart } from "./runner-parts.mjs"
+
+const { framedTransport } = await runnerPart("wire-frames")
+
+const pathOf = (relative) => fileURLToPath(new URL(relative, import.meta.url))
+const nodeRunner = pathOf("../../../packages/runner/dist/main.js")
+const terminalResources = pathOf("../../../packages/terminal/resources")
+const videoTool = pathOf("../../../packages/files/node_modules/ffmpeg-static/ffmpeg")
+
+const bloodCommand = (dataDir) => {
+  const program = process.env.CODEVISOR_BLOOD_RUNNER
+  if (program === undefined) throw new Error("Set CODEVISOR_BLOOD_RUNNER to the Blood runner")
+
+  const folders = ["--data-dir", dataDir, "--terminal-resources", terminalResources]
+  return [program, ...folders, "--video-tool", videoTool, ...pageToolWords()]
+}
+
+const pageToolWords = () => {
+  const pageTool = process.env.CODEVISOR_PAGE_TOOL
+  return pageTool === undefined ? [] : ["--page-tool", pageTool]
+}
+
+const nodeCommand = (dataDir) => [process.execPath, nodeRunner, "--data-dir", dataDir]
+
+const usualHooks = {
+  refreshLocalEnvironment: () => Promise.resolve(),
+  launchEnvironment: (own) => own,
+  terminalEnvironment: (own) => own,
+  desktopResumed: () => Promise.resolve(),
+  onTerminalsRestoring: () => undefined,
+  onFault: (fault) => console.error("fault", fault),
+  log: (line) => console.error(line)
+}
+
+const noSink = () => undefined
+
+const watched = (transport, onReceived) => {
+  if (onReceived === undefined) return transport
+
+  return {
+    ...transport,
+    onMessage: (handler) =>
+      transport.onMessage((message) => {
+        onReceived(message)
+        handler(message)
+      })
+  }
+}
+
+const startRunner = (command, options) => {
+  const { env = process.env, hooks = {}, sinkFor = noSink, onReceived } = options
+  const [program, ...args] = command
+  const started = {}
+  const runner = connectRunner({
+    ...usualHooks,
+    ...hooks,
+    connect: () => {
+      const child = spawn(program, args, { env, stdio: ["ignore", "inherit", "inherit", "pipe"] })
+      started.child = child
+      started.exited = new Promise((resolve) => child.once("exit", resolve))
+      return watched(framedTransport(child.stdio[3]), onReceived)
+    }
+  })
+  runner.events.deliverTo({
+    sinkFor,
+    receipts: { applied: () => Promise.resolve(new Map()), record: () => undefined }
+  })
+  return Object.assign(runner, { process: started })
+}
+
+export const startBloodRunner = (dataDir, options = {}) =>
+  startRunner(bloodCommand(dataDir), options)
+
+export const startNodeRunner = (dataDir, options = {}) => startRunner(nodeCommand(dataDir), options)

@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@codevisor/automation/src/*": ["../../packages/automation/src/*"],
+      "@codevisor/chat-core/src/*": ["../../packages/chat-core/src/*"],
+      "@codevisor/db/src/*": ["../../packages/db/src/*"],
+      "@codevisor/mcp/src/*": ["../../packages/mcp/src/*"],
+      "@codevisor/runner/src/*": ["../../packages/runner/src/*"]
+    }
+  },
+  "include": ["*/*.ts"]
+}

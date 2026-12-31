@@ -229,7 +229,15 @@ if [[ -n "$identity" ]]; then
   node "$script_dir/macos-browser-artifact.mjs" distribution "$app_path" arm64
 fi
 
-(cd "$server_resources/$server_target" && ./bin/node -e 'require("better-sqlite3"); console.log(`Packaged Node runtime smoke passed: ${process.version}`)')
+smoke_server_runtime() {
+  cd "$server_resources/$server_target"
+  if [[ -x libexec/codevisor-runner ]]; then
+    ./bin/codevisor --version
+    return
+  fi
+  ./bin/node -e 'require("better-sqlite3"); console.log(`Packaged Node runtime smoke passed: ${process.version}`)'
+}
+(smoke_server_runtime)
 
 finish_phase "Bundle signing and runtime smoke tests"
 
