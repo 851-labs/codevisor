@@ -1,0 +1,20 @@
+namespace server.storage
+
+@tag("live")
+test "Windows volumes distinguish drive roots from network shares" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access } {
+        let table = mount_table(.None)
+        assert table.platform == .Windows
+        let folder = server.files.temporary_folder()
+        assert table.mounts.any({ mount => same_windows_volume(mount.path, folder) })
+        assert same_windows_volume("D:\\", "d:/workspace")
+        assert !same_windows_volume("D:\\", "E:/workspace")
+        assert same_windows_volume("D:\\", "\\\\?\\D:\\workspace")
+        let mapped = Table { platform: .Windows, mounts: [Mount { path: "Z:\\", kind: "network", options: [] }] }
+        assert is_on_network_disk("z:/folder", mapped)
+        assert is_on_network_disk("\\\\server\\share\\folder", mapped)
+        assert is_on_network_disk("\\\\?\\UNC\\server\\share\\folder", mapped)
+        assert !is_on_network_disk("C:\\folder", mapped)
+    }
+}

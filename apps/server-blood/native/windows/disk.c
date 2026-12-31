@@ -71,3 +71,10 @@ int32_t codevisor_disk_parent_gone(void) {
   DWORD error = GetLastError();
   return error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED;
 }
+
+uint32_t codevisor_disk_drive_kind(uint32_t letter) {
+  if (letter >= 26) return DRIVE_UNKNOWN;
+  wchar_t root[] = L"A:\\";
+  root[0] += (wchar_t)letter;
+  return GetDriveTypeW(root);
+}

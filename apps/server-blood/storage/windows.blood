@@ -1,0 +1,34 @@
+namespace server.storage
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+priv const REMOVABLE: u32 = 2
+priv const FIXED: u32 = 3
+priv const REMOTE: u32 = 4
+
+fn windows_table() -> Table needs { server.files.Access } {
+    let mounts: Vec<Mount> = []
+    let mask = server.files.Access.drives()
+    for i in 0u64..LETTERS.len {
+        if (mask & (1u32 << i.to_u32())) == 0 { continue }
+        let kind = server.files.Access.drive_kind(i.to_u32())
+        if kind != REMOVABLE && kind != FIXED && kind != REMOTE { continue }
+        let letter = LETTERS[i..i + 1].clone()
+        mounts.push(Mount { path: "$letter:\\", kind: if kind == REMOTE { "network" } else { "drive" }, options: [] })
+    }
+    Table { platform: .Windows, mounts }
+}
+
+fn windows_volume(path: str) -> str {
+    let prefix = std.path.parse_win_prefix(std.bytes.of_str(path))
+    if prefix.kind is .VerbatimDrive { return path[4..prefix.prefix_end].clone() }
+    path[..prefix.prefix_end].clone()
+}
+
+fn windows_share(path: str) -> bool {
+    let prefix = std.path.parse_win_prefix(std.bytes.of_str(path))
+    prefix.kind is .Unc || prefix.kind is .VerbatimUnc
+}
+
+fn same_windows_volume(left: str, right: str) -> bool {
+    std.text.ascii_lower_str(windows_volume(left)) == std.text.ascii_lower_str(windows_volume(right))
+}

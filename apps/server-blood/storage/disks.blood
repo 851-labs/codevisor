@@ -20,7 +20,7 @@ pub fn disks_for(root: str, table: Table) -> Vec<Disk> needs { DiskHost } {
         if !can_hold_workspaces(mount, table.platform) || !server.files.can_write(mount.path) || holds(mount, root) { continue }
         disks.push(Disk {
             id: mount.path.clone(),
-            name: server.files.name_of(mount.path),
+            name: mount_name(mount, table.platform),
             kind: if is_network(mount.kind) { "network" } else { "external" },
             folder: server.files.join(mount.path, FOLDER_NAME),
             free_bytes: free_on(mount.path),
@@ -36,7 +36,15 @@ pub fn disk_holding(place: Place, disks: Vec<Disk>) -> Disk {
     Disk { name: server.files.name_of(mount), id: mount, kind: "external", folder: place.folder.clone() }
 }
 
-pub fn is_on_network_disk(path: str, table: Table) -> bool { network_mount_holding(path, table.mounts) is .Some(_) }
+pub fn is_on_network_disk(path: str, table: Table) -> bool {
+    if table.platform == .Windows && windows_share(path) { return true }
+    network_mount_holding(path, table.mounts) is .Some(_)
+}
+
+priv fn mount_name(mount: Mount, platform: Platform) -> str {
+    if platform == .Windows { return windows_volume(mount.path) }
+    server.files.name_of(mount.path)
+}
 
 pub fn Disk.wire(disk: Disk) -> server.values.Value {
     let shown = server.values.object().with_text("id", disk.id).with_text("name", disk.name).with_text("kind", disk.kind).with_text("folder", disk.folder)
@@ -45,6 +53,7 @@ pub fn Disk.wire(disk: Disk) -> server.values.Value {
 
 fn can_hold_workspaces(mount: Mount, platform: Platform) -> bool {
     if mount.options.any({ option => is_among(option, REFUSED_OPTIONS) }) { return false }
+    if platform == .Windows { return mount.kind == "drive" || mount.kind == "network" }
     if platform == .Mac { return is_among(mount.kind, MAC_KINDS) && mount.path.starts_with("$VOLUMES/") }
     if mount.path == "/" { return false }
     let family = std.text.split(mount.kind, ".")[0].clone()
@@ -64,12 +73,16 @@ fn network_mount_holding(path: str, mounts: Vec<Mount>) -> Option<Mount> {
 
 priv fn home_disk(root: str, table: Table) -> Disk needs { DiskHost } {
     let free_bytes = free_on(server.files.folder_of(root))
+    if table.platform == .Windows && windows_share(root) {
+        return Disk { id: HOME.clone(), name: windows_volume(root), kind: "network", folder: root.clone(), free_bytes }
+    }
     let network = network_mount_holding(root, table.mounts)
-    if network is .Some(mount) { return Disk { id: HOME.clone(), name: server.files.name_of(mount.path), kind: "network", folder: root.clone(), free_bytes } }
-    Disk { id: HOME.clone(), name: startup_disk_name(), kind: "internal", folder: root.clone(), free_bytes }
+    if network is .Some(mount) { return Disk { id: HOME.clone(), name: mount_name(mount, table.platform), kind: "network", folder: root.clone(), free_bytes } }
+    Disk { id: HOME.clone(), name: startup_disk_name(root), kind: "internal", folder: root.clone(), free_bytes }
 }
 
-priv fn startup_disk_name() -> str needs { std.sys.Fs } {
+priv fn startup_disk_name(root: str) -> str needs { std.sys.Fs } {
+    if std.os.target() == .Windows { return windows_volume(root) }
     if std.os.target() != .MacOs { return "Machine Disk" }
     let volumes: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(VOLUMES)
     for entry in volumes ?? [] {
@@ -82,6 +95,7 @@ priv fn startup_disk_name() -> str needs { std.sys.Fs } {
 priv fn free_on(path: str) -> Option<u64> needs { server.files.Access } { if server.files.total_bytes(path) == 0 { .None } else { .Some(server.files.free_bytes(path)) } }
 
 priv fn is_network(kind: str) -> bool {
+    if std.os.target() == .Windows && kind == "network" { return true }
     for known in NETWORK_KINDS { if kind.starts_with(known) { return true } }
     false
 }
@@ -96,6 +110,9 @@ priv fn is_among(word: str, words: [str]) -> bool {
     false
 }
 
-priv fn holds(mount: Mount, path: str) -> bool { is_inside(path, mount.path) }
+priv fn holds(mount: Mount, path: str) -> bool {
+    if std.os.target() == .Windows && (mount.kind == "network" || mount.kind == "drive") { return same_windows_volume(mount.path, path) }
+    is_inside(path, mount.path)
+}
 
 fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }

@@ -2,7 +2,7 @@ namespace server.storage
 
 pub struct Mount { pub path: str, pub kind: str, pub options: Vec<str> }
 
-@derive(Copy, Eq, Show) pub enum Platform { Mac, Linux }
+@derive(Copy, Eq, Show) pub enum Platform { Mac, Linux, Windows }
 
 priv const MOUNT_PROGRAM: str = "/sbin/mount"
 priv const MOUNT_TABLE: str = "/proc/self/mounts"
@@ -14,8 +14,9 @@ priv const LINUX_FIELDS: u64 = 4
 
 pub struct Table { pub platform: Platform, pub mounts: Vec<Mount> }
 
-pub fn mount_table(given: Option<str>) -> Table needs { std.sys.Fs, std.sys.Process } {
+pub fn mount_table(given: Option<str>) -> Table needs { server.files.Access, std.sys.Fs, std.sys.Process } {
     if given is .Some(path) { return Table { platform: .Linux, mounts: listed_in(path) } }
+    if std.os.target() == .Windows { return windows_table() }
     if std.os.target() != .MacOs { return Table { platform: .Linux, mounts: listed_in(MOUNT_TABLE) } }
     let output: Option<std.sys.Output> = try server.processes.Launch { program: MOUNT_PROGRAM.clone(), args: [] }.output()
     Table { platform: .Mac, mounts: if output is .Some(said) { mac_mounts(said.stdout) } else { [] } }
