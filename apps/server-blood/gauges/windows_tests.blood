@@ -1,0 +1,14 @@
+namespace server.gauges
+
+test "Windows host readings" {
+    if std.os.target() != .Windows { return }
+    provide { Machine } {
+        let now = ticks_now()
+        assert now.total > 0 && now.total >= now.idle
+        assert Machine.cores() > 0
+        assert Machine.memory() > 0
+        assert Machine.available() <= Machine.memory()
+        let version: Vec<u8> = Vec.filled(64, 0)
+        assert Machine.release(mut version) > 0
+    }
+}

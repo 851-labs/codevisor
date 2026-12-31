@@ -1,0 +1,9 @@
+namespace server.mascots
+
+test "embedded mascot has a file and tag" {
+    provide { Artwork } {
+        let bytes = rive_file()
+        assert bytes.len() > 0
+        assert rive_tag().len() == 43
+    }
+}
