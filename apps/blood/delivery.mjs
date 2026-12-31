@@ -296,7 +296,7 @@ export class Delivery {
     return { route, ok: true, skills: structuredClone(entry.skills) }
   }
 
-  async implement(route, { navigation, page, queue }, validate) {
+  async implement(route, { navigation, page, queue }, validate, text) {
     const { ticket } = this.offers(route, navigation, page, queue) ?? {}
     const entry = this.#latest.get(route.id)
     if (!ticket || !entry?.target || entry.body || entry.ticket !== ticket)
@@ -305,7 +305,7 @@ export class Delivery {
     const status = await this.submit({
       session: route.id,
       ticket,
-      text: "Implement the plan.",
+      text,
       files: [],
       retry: false
     })

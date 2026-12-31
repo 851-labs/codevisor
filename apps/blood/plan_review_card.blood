@@ -1,7 +1,7 @@
 namespace codevisor
 
 priv fn plan_pill(s: State, plan: PlanProposal, id: str, text: str, width: f32, move action: PlanAction, mut v: ui.View<Msg>, primary: bool = false, enabled: bool = true) {
-    let token = if reviewing_plan(s, plan) { s.plan_choice.token.clone() } else { "" }
+    let token = if plan_feedback(s, plan) is .Some { s.plan_choice.token.clone() } else { "" }
     let msg = Msg.DecidePlan { generation: s.generation, ticket: plan.ticket.clone(), token: move token, action: move action }
     let role = if primary { SheetPill.Primary } else { SheetPill.Cancel }
     sheet_pill(s.colors, id, text, width, role, enabled && s.plan_job is .None, move msg, mut v, 26.0)
@@ -16,7 +16,7 @@ priv fn plan_options(s: State, plan: PlanProposal, modes: AgentModes, width: f32
         let button = std.num.min(width, 170.0)
         v.col(mode.id, ui.Box { w: .Fixed(width), gap: 4.0 }) { mut v =>
             v.row("option", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                plan_pill(s, plan, "select", mode.name, button, move action, mut v, active)
+                plan_pill(s, plan, "select", mode.name, button, move action, mut v, active, selected_build(plan, mode.id))
                 if width >= 410.0 {
                     question_text(mut v, "help", mode.description, width - button - 10.0, 12.0, ui.FACE_REGULAR, c.secondary)
                 }
@@ -24,13 +24,79 @@ priv fn plan_options(s: State, plan: PlanProposal, modes: AgentModes, width: f32
             if width < 410.0 { question_text(mut v, "help", mode.description, width, 12.0, ui.FACE_REGULAR, c.secondary) }
         }
     }
-    let help = "Switch to the selected mode and send “Implement the plan.” Your draft stays here."
-    question_text(mut v, "send", help, width, 12.0, ui.FACE_REGULAR, c.secondary)
-    v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        plan_pill(s, plan, "cancel", "Cancel", 72.0, .Cancel, mut v)
-        let value = s.plan_choice.value
-        plan_pill(s, plan, "send", "Switch and Send", 128.0, .Implement { value: value.clone() }, mut v, true, !value.is_empty())
+}
+
+priv fn plan_feedback_field(s: State, draft: PlanFeedback, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let prompt = if draft.implementing { "Implementation notes (optional)" } else { "What should change? (optional)" }
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 6.0), radius: 7.0
+        color: .Some(ink(c.body)), caret_ink: .Some(ink(c.action)), bg: .Some(ink(c.surface))
+    })
+    let generation = s.generation
+    let ticket = draft.ticket.clone()
+    let token = s.plan_choice.token.clone()
+    let spec = ui.FieldSpec { w: .Fixed(width), h: .Fixed(30.0), style }
+    v.text_field("feedback", prompt, draft.field, spec, |move change| .DecidePlan {
+        generation, ticket: ticket.clone(), token: token.clone(), action: .Change { change: move change }
+    })
+    if s.plan_job is .Some { v.describe(ui.DISABLED, "") }
+}
+
+priv fn plan_decision_help(draft: PlanFeedback, empty: bool) -> str {
+    if draft.claude {
+        if draft.implementing { return "Switch permissions and send a tool response approving this plan. Your draft stays here." }
+        return "Keep planning and send a tool response to Claude with any feedback."
     }
+    if !draft.implementing {
+        if empty { return "Without feedback, Keep Planning closes this review without sending a prompt." }
+        return "Send your feedback as a prompt and stay in Plan mode. Your draft stays here."
+    }
+    if empty { return "Switch to the selected mode and send “Implement the plan.” Your draft stays here." }
+    "Switch to the selected mode and send “Implement the plan.” followed by your notes. Your draft stays here."
+}
+
+priv fn plan_confirm(s: State, plan: PlanProposal, draft: PlanFeedback, width: f32, empty: bool, ready: bool, mut v: ui.View<Msg>) {
+    plan_pill(s, plan, "cancel", "Cancel", std.num.min(width, 72.0), .Cancel, mut v)
+    if draft.implementing {
+        let value = s.plan_choice.value
+        let title = if plan.claude { "Switch and Respond" } else { "Switch and Send" }
+        plan_pill(s, plan, "send", title, std.num.min(width, 154.0), .Implement { value: value.clone() }, mut v, true, ready && selected_build(plan, value))
+    } else {
+        let title = if empty { "Keep Planning" } else { "Request Changes" }
+        plan_pill(s, plan, "send", title, std.num.min(width, 142.0), .SubmitChanges, mut v, true, ready)
+    }
+}
+
+priv fn plan_form(s: State, plan: PlanProposal, draft: PlanFeedback, width: f32, mut v: ui.View<Msg>) {
+    if draft.implementing && plan.modes is .Some(modes) {
+        plan_options(s, plan, modes, width, mut v)
+    } else {
+        label(mut v, "changes", "Request Changes", 13.0, ui.FACE_SEMIBOLD, s.colors.body)
+    }
+    if !draft.implementing || !draft.claude { plan_feedback_field(s, draft, width, mut v) }
+    let note = plan_note(draft.field.value)
+    let empty = note.is_empty()
+    let valid = note.len() <= PLAN_NOTE_BYTES
+    let ready = valid && draft.field.marked_line.is_empty()
+    if valid {
+        let help = plan_decision_help(draft, empty)
+        question_text(mut v, "send", help, width, 12.0, ui.FACE_REGULAR, s.colors.secondary)
+    } else {
+        question_text(mut v, "limit", "Shorten feedback to ${PLAN_NOTE_BYTES} UTF-8 bytes or fewer.", width, 12.0, ui.FACE_REGULAR, s.colors.failure)
+    }
+    let layout = ui.Box { gap: 8.0, align: .Center }
+    if width < 234.0 {
+        v.col("actions", layout) { mut v => plan_confirm(s, plan, draft, width, empty, ready, mut v) }
+    } else {
+        v.row("actions", layout) { mut v => plan_confirm(s, plan, draft, width, empty, ready, mut v) }
+    }
+}
+
+priv fn plan_actions(s: State, plan: PlanProposal, width: f32, mut v: ui.View<Msg>) {
+    plan_pill(s, plan, "keep", "Keep Planning", std.num.min(width, 114.0), .Keep, mut v)
+    plan_pill(s, plan, "changes", "Request Changes…", std.num.min(width, 150.0), .RequestChanges, mut v)
+    plan_pill(s, plan, "review", "Implement Plan…", std.num.min(width, 132.0), .Review, mut v, true)
 }
 
 fn plan_card(s: State, route: str, plan: PlanProposal, width: f32, mut v: ui.View<Msg>) {
@@ -42,15 +108,19 @@ fn plan_card(s: State, route: str, plan: PlanProposal, width: f32, mut v: ui.Vie
         label(mut v, "title", "Proposed plan", 14.0, ui.FACE_SEMIBOLD, c.body)
         let owner = history_id(route).child("proposal").child(plan.document)
         answer(s, mut v, plan.document, inside, route, owner, .None)
-        if !browsing(s) && !s.demonstration && !plan.ticket.is_empty() && route == s.reader.wanted {
-            if reviewing_plan(s, plan) && plan.modes is .Some(modes) {
-                plan_options(s, plan, modes, inside, mut v)
-            } else {
-                v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    plan_pill(s, plan, "keep", "Keep Planning", 114.0, .Keep, mut v)
-                    plan_pill(s, plan, "review", "Implement Plan…", 132.0, .Review, mut v, true)
-                }
-            }
+        if browsing(s) || s.demonstration || plan.ticket.is_empty() || route != s.reader.wanted { return }
+        if plan_feedback(s, plan) is .Some(i) {
+            plan_form(s, plan, s.plan_choice.drafts[i], inside, mut v)
+            return
+        }
+        if plan.claude {
+            question_text(mut v, "tool", "Keep Planning sends a tool response to Claude without a prompt.", inside, 12.0, ui.FACE_REGULAR, c.secondary)
+        }
+        let layout = ui.Box { gap: 8.0, align: .Center }
+        if inside < 412.0 {
+            v.col("actions", layout) { mut v => plan_actions(s, plan, inside, mut v) }
+        } else {
+            v.row("actions", layout) { mut v => plan_actions(s, plan, inside, mut v) }
         }
     }
 }

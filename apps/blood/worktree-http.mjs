@@ -124,7 +124,7 @@ export function worktreeWriter(record, live, stop, checkMachine) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (answer && scope !== "bot")
+        if (answer && scope !== "bot" && scope !== "plan")
           validate(await read(record.port, answer[1], undefined, signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)

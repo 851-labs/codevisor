@@ -4,6 +4,7 @@ namespace codevisor
     ticket: str = ""
     document: str
     modes: Option<AgentModes> = .None
+    claude: bool = false
 }
 
 @derive(std.Json) struct PlanRequest {
@@ -11,91 +12,219 @@ namespace codevisor
     ticket: str
     action: str
     value: str = ""
+    @std.Json(omit_empty) note: str = ""
 }
 
 struct PlanJob {
     generation: u64
     request: PlanRequest
+    claude: bool = false
     pending: bool = false
+}
+
+struct PlanFeedback {
+    session: str
+    ticket: str
+    claude: bool
+    implementing: bool
+    field: ui.TextField = ui.TextField {}
 }
 
 struct PlanChoice {
     generation: u64 = 0
     token: str = ""
     value: str = ""
+    active: Option<u64> = .None
+    drafts: Vec<PlanFeedback> = []
 }
 
-enum PlanAction { Keep, Review, Cancel, Pick { value: str }, Implement { value: str } }
+enum PlanAction {
+    Keep
+    RequestChanges
+    SubmitChanges
+    Review
+    Cancel
+    Change { change: ui.FieldChange }
+    Pick { value: str }
+    Implement { value: str }
+}
 
-fn reviewing_plan(s: State, plan: PlanProposal) -> bool {
-    s.plan_choice.generation == s.generation && !s.plan_choice.token.is_empty() &&
-        plan.modes is .Some(modes) && s.plan_choice.token == modes.token
+const PLAN_NOTE_BYTES: u64 = 4096
+
+fn plan_note(text: str) -> view str from { text } {
+    let start = 0u64
+    let end = text.len()
+    while start < end {
+        let first = std.text.decode_char(text, start)
+        if !std.text.is_whitespace(first.c) && first.c != 0xfeff { break }
+        start += first.len
+    }
+    while start < end {
+        let last = std.text.char_start_before(text, end)
+        let c = std.text.decode_char(text, last).c
+        if !std.text.is_whitespace(c) && c != 0xfeff { break }
+        end = last
+    }
+    text[start..end]
+}
+
+priv fn PlanFeedback.matches(draft: PlanFeedback, session: str, ticket: str, claude: bool) -> bool {
+    draft.session == session && draft.ticket == ticket && draft.claude == claude
+}
+
+fn plan_feedback(s: State, plan: PlanProposal) -> Option<u64> {
+    let choice = s.plan_choice
+    let .Some(i) = choice.active else { return .None }
+    if choice.generation != s.generation || i >= choice.drafts.len() { return .None }
+    let draft = choice.drafts[i]
+    if !draft.matches(s.reader.wanted, plan.ticket, plan.claude) { return .None }
+    if draft.implementing {
+        let .Some(modes) = plan.modes else { return .None }
+        if !valid_build_modes(modes) || choice.token != modes.token { return .None }
+    }
+    .Some(i)
+}
+
+priv fn PlanChoice.close(mut choice: PlanChoice) {
+    choice.active = .None
+    choice.token = ""
+    choice.value = ""
+}
+
+priv fn PlanChoice.open(mut choice: PlanChoice, generation: u64, session: str, plan: PlanProposal, token: str) {
+    choice.close()
+    choice.generation = generation
+    choice.token = token.clone()
+    let implementing = !token.is_empty()
+    for i in 0..choice.drafts.len() {
+        let draft = choice.drafts[i]
+        if draft.matches(session, plan.ticket, plan.claude) && draft.implementing == implementing {
+            choice.active = .Some(i)
+            return
+        }
+    }
+    choice.active = .Some(choice.drafts.len())
+    choice.drafts.push(PlanFeedback {
+        session: session.clone(), ticket: plan.ticket.clone(), claude: plan.claude, implementing
+    })
+}
+
+priv fn PlanChoice.finish(mut choice: PlanChoice, job: PlanJob) {
+    choice.close()
+    let i = choice.drafts.len()
+    while i > 0 {
+        i -= 1
+        if choice.drafts[i].matches(job.request.session, job.request.ticket, job.claude) {
+            let _ = choice.drafts.remove(i) catch { NotFound {} => return }
+        }
+    }
 }
 
 priv fn can_review_plan(s: State, generation: u64, ticket: str) -> bool {
     if ticket.is_empty() || generation != s.generation || s.bots || s.demonstration || browsing(s) || !s.settings.server.connected { return false }
-    if s.menu != .Closed || s.drawer != .Closed || s.preediting || showing_picture(s) || s.reader.superseded || s.reader.history_cursor > 0 { return false }
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || s.reader.superseded || s.reader.history_cursor > 0 { return false }
     if s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || s.flight is .Some ||
         s.answer is .Some || busy_start(s) { return false }
     let .Some(i) = s.active_draft else { return false }
     if !editable(s, .Some(i), .None) || s.drafts[i].editing is .Some || s.drafts[i].delivery is .Some { return false }
     let .Some(page) = s.reader.reply else { return false }
-    page.question_status == "plan" && page.question is .None && page.proposal is .Some(plan) &&
+    page.ok && page.route == s.reader.wanted && !page.archived && !page.stopping &&
+        page.question_status == "plan" && page.question is .None && page.proposal is .Some(plan) &&
         plan.ticket == ticket && !plan.document.is_empty() && page.ticket.is_empty() && page.queue_ticket.is_empty()
 }
 
-priv fn selected_build(plan: PlanProposal, value: str) -> bool {
+priv fn valid_build_modes(modes: AgentModes) -> bool {
+    modes.current == "plan" && !modes.options.is_empty() && !modes.token.is_empty() &&
+        modes.token != "keep" && modes.token != "inspect"
+}
+
+fn selected_build(plan: PlanProposal, value: str) -> bool {
     let .Some(modes) = plan.modes else { return false }
-    if modes.current != "plan" || modes.token.is_empty() { return false }
+    if !valid_build_modes(modes) || value.is_empty() { return false }
     for mode in modes.options {
-        if mode.id == value {
-            return (value == "agent" && mode.access == "ask") || (value == "agent-full-access" && mode.access == "fullAccess")
+        if mode.id != value { continue }
+        if plan.claude {
+            return (value == "default" && mode.access == "ask") || (value == "acceptEdits" && mode.access == "autoEdit") ||
+                (value == "bypassPermissions" && mode.access == "fullAccess")
         }
+        return (value == "agent" && mode.access == "ask") || (value == "agent-full-access" && mode.access == "fullAccess")
     }
     false
+}
+
+priv fn plan_confirmation(choice: PlanChoice, plan: PlanProposal, i: u64, move action: PlanAction) -> Option<PlanRequest> {
+    let draft = choice.drafts[i]
+    let note = plan_note(draft.field.value)
+    if note.len() > PLAN_NOTE_BYTES { return .None }
+    let request = PlanRequest { session: draft.session.clone(), ticket: draft.ticket.clone(), action: "keep", note: note.to_owned() }
+    match move action {
+        .SubmitChanges => { if draft.implementing { return .None } }
+        .Implement { value } => {
+            if (plan.claude && !note.is_empty()) || !draft.implementing || value != choice.value || !selected_build(plan, value) { return .None }
+            request.action = choice.token.clone()
+            request.value = move value
+        }
+        _ => return .None
+    }
+    .Some(move request)
 }
 
 fn plan_action(mut s: State, generation: u64, ticket: str, token: str, move action: PlanAction, mut cmds: ui.Cmds<Msg>) {
     if s.plan_job is .Some || !can_review_plan(s, generation, ticket) { return }
     let .Some(page) = s.reader.reply else { return }
     let .Some(plan) = page.proposal else { return }
-    let reviewing = reviewing_plan(s, plan)
-    if reviewing && token != s.plan_choice.token { return }
-    if !reviewing && !(action is .Keep || action is .Review) { return }
-    if reviewing && (action is .Keep || action is .Review) { return }
-    let command = if action is .Keep { "keep" } else { "inspect" }
-    let pick = ""
-    match move action {
-        .Keep | .Review => {}
-        .Cancel => {
-            s.plan_choice = PlanChoice {}
+    if plan_feedback(s, plan) is .Some(i) {
+        if token != s.plan_choice.token { return }
+        if action is .Change { change } {
+            if plan.claude && !token.is_empty() { return }
+            if s.preediting && !(change.operation is .Commit) { return }
+            let _ = s.plan_choice.drafts[i].field.apply_change(change)
+            return
+        }
+        if s.preediting || !s.plan_choice.drafts[i].field.marked_line.is_empty() { return }
+        if action is .Cancel {
+            s.plan_choice.close()
             cmds.focus(history_id(page.route).child("proposal").child("actions").child("keep"))
             return
         }
-        .Pick { value } => {
-            if selected_build(plan, value) { s.plan_choice.value = move value }
+        if action is .Pick { value } {
+            if !token.is_empty() && selected_build(plan, value) { s.plan_choice.value = value.clone() }
             return
         }
-        .Implement { value } => {
-            if !selected_build(plan, value) || value != s.plan_choice.value { return }
-            command = token.clone()
-            pick = move value
-        }
+        let .Some(request) = plan_confirmation(s.plan_choice, plan, i, move action) else { return }
+        s.plan_job = .Some(PlanJob { generation, request: move request, claude: plan.claude })
+        return
     }
-    let request = PlanRequest { session: page.route.clone(), ticket: ticket.clone(), action: move command, value: move pick }
-    s.plan_job = .Some(PlanJob { generation, request: move request })
+    if s.preediting || !token.is_empty() { return }
+    if action is .RequestChanges {
+        s.plan_choice.open(generation, page.route, plan, "")
+        s.jump_requested = true
+        cmds.focus(history_id(page.route).child("proposal").child("feedback"))
+        return
+    }
+    if !(action is .Keep || action is .Review) { return }
+    let command = if action is .Keep { "keep" } else { "inspect" }
+    let request = PlanRequest { session: page.route.clone(), ticket: ticket.clone(), action: move command }
+    s.plan_job = .Some(PlanJob { generation, request: move request, claude: plan.claude })
 }
 
 priv fn PlanJob.current(job: PlanJob, s: State) -> bool {
     let r = job.request
-    if r.session != s.reader.wanted || !can_review_plan(s, job.generation, r.ticket) { return false }
+    if s.preediting || r.session != s.reader.wanted || !can_review_plan(s, job.generation, r.ticket) { return false }
     let .Some(page) = s.reader.reply else { return false }
     let .Some(plan) = page.proposal else { return false }
-    if r.action == "keep" || r.action == "inspect" { return r.value.is_empty() && !reviewing_plan(s, plan) }
-    reviewing_plan(s, plan) && r.action == s.plan_choice.token && r.value == s.plan_choice.value && selected_build(plan, r.value)
+    if job.claude != plan.claude { return false }
+    let .Some(i) = plan_feedback(s, plan) else {
+        return r.note.is_empty() && r.value.is_empty() && (r.action == "keep" || r.action == "inspect")
+    }
+    let field = s.plan_choice.drafts[i].field
+    if !field.marked_line.is_empty() || r.note.len() > PLAN_NOTE_BYTES || r.note != plan_note(field.value) { return false }
+    if s.plan_choice.token.is_empty() { return r.action == "keep" && r.value.is_empty() }
+    (!job.claude || r.note.is_empty()) && r.action == s.plan_choice.token && r.value == s.plan_choice.value && selected_build(plan, r.value)
 }
 
 fn start_plan(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.plan_job is .Some(waiting) && waiting.pending { return true }
     let .Some(job) = std.mem.replace(mut s.plan_job, .None) else { return false }
     if !job.current(s) { return false }
     let json = std.json.encode<PlanRequest>(job.request)
@@ -113,24 +242,52 @@ priv fn plan_error(reason: str) -> str {
     match reason {
         "changed" => "The chat or plan changed. Review the latest proposal."
         "unavailable" => "Couldn’t verify implementation permissions. You can keep planning."
-        "unconfirmed" => "Couldn’t confirm the plan decision. No prompt was sent."
+        "unconfirmed" => "Couldn’t confirm the plan decision. Check the conversation and agent mode before trying again."
         "cleared" => "The review closed. Check the agent mode before sending a prompt."
-        "unsent" => "The mode changed but the implementation prompt wasn’t sent."
+        "unsent" => "The review closed but the prompt wasn’t sent."
         _ => "Couldn’t verify delivery. Check the conversation before sending another prompt."
     }
 }
 
 priv fn review_build_modes(mut s: State, move modes: AgentModes, mut cmds: ui.Cmds<Msg>) {
-    if modes.current != "plan" || modes.options.is_empty() || modes.token.is_empty() { return }
+    if !valid_build_modes(modes) { return }
     let .Some(page) = std.mem.replace(mut s.reader.reply, .None) else { return }
     if std.mem.replace(mut page.proposal, .None) is .Some(plan) {
-        s.plan_choice = PlanChoice { generation: s.generation, token: modes.token.clone() }
+        s.plan_choice.open(s.generation, page.route, plan, modes.token)
         plan.modes = .Some(move modes)
         page.proposal = .Some(move plan)
         s.jump_requested = true
         cmds.focus(history_id(page.route).child("proposal").child("actions").child("cancel"))
     }
     s.reader.reply = .Some(move page)
+}
+
+priv fn PlanJob.prompt(job: PlanJob) -> str {
+    if job.claude || job.request.action == "inspect" { return "" }
+    let r = job.request
+    if r.action == "keep" { return r.note.clone() }
+    if r.note.is_empty() { return "Implement the plan." }
+    "Implement the plan.\n\n${r.note}"
+}
+
+priv fn record_plan_decision(mut s: State, job: PlanJob, reply: Reply, ok: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.active_draft else { return }
+    if i >= s.drafts.len() || s.drafts[i].route != job.request.session { return }
+    let text = job.prompt()
+    let confirmed = !reply.confirmed.is_empty() && s.drafts[i].delivery is .None
+    let accepted = ok && job.request.action != "inspect" && (text.is_empty() || confirmed)
+    if accepted {
+        s.plan_choice.finish(job)
+        if !text.is_empty() {
+            let sent = Submission { session: job.request.session.clone(), ticket: reply.confirmed.clone(), text: move text, retry: false }
+            s.drafts[i].delivery = .Some(Outgoing { request: move sent, progress: .Accepted })
+            s.jump_requested = true
+        }
+    } else {
+        s.plan_choice.close()
+        s.drafts[i].queue_notice = plan_error(if reply.route == "@plan" { reply.reason } else { "" })
+    }
+    if !s.preediting { focus_edit(mut cmds, draft_id(.Some(i))) }
 }
 
 fn drain_plan(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
@@ -142,6 +299,9 @@ fn drain_plan(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cm
     }
     let .Some(job) = std.mem.replace(mut s.plan_job, .None) else { return false }
     if s.generation != job.generation || s.reader.wanted != job.request.session { return false }
+    let .Some(current) = s.reader.reply else { return false }
+    let .Some(plan) = current.proposal else { return false }
+    if current.route != job.request.session || plan.ticket != job.request.ticket || plan.claude != job.claude { return false }
     let ok = reply.ok && reply.route == "@plan" && reply.ticket == job.request.ticket
     if ok && job.request.action == "inspect" && job.current(s) {
         if std.mem.replace(mut reply.agent_modes, .None) is .Some(modes) {
@@ -149,17 +309,7 @@ fn drain_plan(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cm
             return false
         }
     }
-    s.plan_choice = PlanChoice {}
-    if s.active_draft is .Some(i) && i < s.drafts.len() && s.drafts[i].route == job.request.session {
-        if ok && !job.request.value.is_empty() && !reply.confirmed.is_empty() && s.drafts[i].delivery is .None {
-            let sent = Submission { session: job.request.session.clone(), ticket: reply.confirmed.clone(), text: "Implement the plan.", retry: false }
-            s.drafts[i].delivery = .Some(Outgoing { request: move sent, progress: .Accepted })
-            s.jump_requested = true
-        } else if !ok || job.request.action != "keep" {
-            s.drafts[i].queue_notice = plan_error(if reply.route == "@plan" { reply.reason } else { "" })
-        }
-        focus_edit(mut cmds, draft_id(.Some(i)))
-    }
+    record_plan_decision(mut s, job, reply, ok, mut cmds)
     if std.mem.replace(mut s.reader.reply, .None) is .Some(page) {
         page.proposal = .None
         page.question_status = ""

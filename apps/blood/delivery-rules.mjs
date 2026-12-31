@@ -265,14 +265,16 @@ function settled(detail) {
 }
 
 export function settledWork(detail) {
+  return noPendingWork(detail) && settledTranscript(detail)
+}
+
+export function noPendingWork(detail) {
   if (!available(detail) || detail.hasNewer !== false) return false
   if (!Array.isArray(detail.promptQueue) || detail.promptQueue.length) return false
   if (detail.goal != null && !finishedGoal(detail.goal)) return false
   if (!all(detail.backgroundTasks, finishedTask)) return false
   if (!Array.isArray(detail.setupActivities)) return false
-  if (!detail.setupActivities.every(finishedSetup)) return false
-
-  return settledTranscript(detail)
+  return detail.setupActivities.every(finishedSetup)
 }
 
 function all(rows, predicate) {
