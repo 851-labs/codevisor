@@ -30,6 +30,7 @@ const peerReads = new Set([
   "@opening-skills",
   "@skills",
   "@idle",
+  "@subagent",
   "work",
   "history"
 ])

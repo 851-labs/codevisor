@@ -14,6 +14,7 @@ import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { steeringCatalog } from "./steering.mjs"
+import { subagentViews } from "./subagent-views.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
@@ -101,6 +102,7 @@ async function room(transport, target, storage, assets) {
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
   const history = new ChatHistory(get, inspect)
+  const agents = subagentViews(routes, get, inspect)
   const pictures = assets?.pictures?.({
     signal: transport.signal,
     async verify() {
@@ -149,6 +151,7 @@ async function room(transport, target, storage, assets) {
       return models.open(route)
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
+    if (route.startsWith("@subagent:")) return agents.poll(route)
     const earlier = historyRoute(route)
     const detail = route.startsWith("work:") ? route : undefined
     const id = earlier?.id ?? (detail ? activityTarget(detail).chat : route)
@@ -158,6 +161,7 @@ async function room(transport, target, storage, assets) {
     verifyTab(expected, project(info, listing).routes.get(id))
     return readChatPage(expected, listing, page, {
       focused: true,
+      agents,
       detail,
       earlier,
       progress,

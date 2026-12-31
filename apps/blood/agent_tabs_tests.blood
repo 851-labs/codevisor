@@ -215,3 +215,22 @@ test "closing the parent chat removes its subagent tabs and its dormant viewers"
     assert split_index(s.navigation.workspaces[0], AGENT_GREEN) is .None
     assert s.reader.wanted == "home"
 }
+
+test "subagent viewers use their parent machine and discard replies after the workspace is withdrawn" {
+    let app = agent_app()
+    let .Some(i) = app.state.workspace else { assert false; return }
+    let relay = "be7f05e0-6713-4c88-87dc-9f00704a918f"
+    app.state.navigation.workspaces[i].relay = relay.clone()
+    app.activate_agent(0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert agent_tick(mut app.state, requests, replies, 100, true)
+    assert requests.try_recv() is .Ok(route) && route == "@peer:${relay}:${AGENT_BLUE}"
+    app.state.navigation.workspaces[i].relay_missing = true
+    assert replies.try_send(agent_feed()) is .Ok
+    assert agent_tick(mut app.state, requests, replies, 102, true)
+    assert app.state.agents.views.is_empty() && idle_reader(app.state)
+    assert requests.try_recv() is .Err
+}

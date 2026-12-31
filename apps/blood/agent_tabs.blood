@@ -42,7 +42,7 @@ fn agent_parent(w: Workspace, tab: Tab) -> bool {
     if w.archived || tab.kind != "agent" || !tab.id.starts_with("@subagent:") || tab.agent_of.is_empty() { return false }
     let .Some(stop) = split_index(w, tab.agent_of) else { return false }
     let .Some(parent) = split_tab(w, stop) else { return false }
-    parent.kind == "chat" && parent.folder == tab.folder
+    !w.relay_missing && !parent.relay_missing && parent.kind == "chat" && parent.folder == tab.folder
 }
 
 priv fn agent_offered(s: State, target: AgentTarget) -> bool {
