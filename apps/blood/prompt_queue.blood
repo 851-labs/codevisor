@@ -175,9 +175,9 @@ fn waiting_prompts(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn scroll_peer_queue(s: State, route: str, wheel: PeerWheel, mut scene: ui.Scene<Msg>) -> bool {
+fn scroll_peer_queue(s: State, route: str, wheel: PeerWheel, mut scene: ui.Scene<Msg>, base: ui.Id) -> bool {
     let .Some(index) = pane_draft(s, route) else { return false }
-    let id = peer_id().child("chat").child("draft-${index}").child("queue").child("items")
+    let id = base.child("chat").child("draft-${index}").child("queue").child("items")
     let .Some(port) = scene.rect_of(id) else { return false }
     if !port.contains(wheel.x, wheel.y) { return false }
     let .Some(end) = scroll_end(scene, id, port) else { return false }

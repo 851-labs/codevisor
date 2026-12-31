@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum TileAction { Switch, Press { x: f32, y: f32 }, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat, Reveal }
+@derive(Copy, Eq) enum TileAction { Switch, Previous, Peer, Insert { placement: TabPlacement }, Close, Visit { index: u64, route: u64, menu: bool }, PressParked { index: u64, route: u64, x: f32, y: f32 }, Press { x: f32, y: f32 }, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat, Reveal }
 
 struct PanePair {
     workspace: str
@@ -12,6 +12,8 @@ struct PanePair {
     axis: SplitAxis
     second: bool = true
     fraction: f32 = 0.5
+    tree: Option<PaneTree> = .None
+    parked: Vec<ParkedPane> = []
     opening: Option<SplitOpening> = .None
     floating: Option<FloatCard> = .None
     drag: Option<FloatDrag> = .None
@@ -57,6 +59,7 @@ fn split_peer(s: State) -> Option<Stop> {
     let .Some(i) = active.workspace else { return .None }
     let w = s.navigation.workspaces[i]
     if pair.workspace != w.id || pair.selected != s.reader.wanted || pair.peer.wanted == pair.selected { return .None }
+    if pair.tree is .Some(tree) && !tree.root.resolves_in(w, pair.folder) { return .None }
     let .Some(other) = split_index(w, pair.peer.wanted) else { return .None }
     let .Some(first) = split_tab(w, active) else { return .None }
     let .Some(next) = split_tab(w, other) else { return .None }
@@ -85,7 +88,8 @@ priv fn resting(s: State) -> bool {
 }
 
 fn can_split(s: State) -> bool {
-    if !resting(s) || s.split is .Some || stable_pane(s) is .None { return false }
+    if !resting(s) || stable_pane(s) is .None { return false }
+    if s.split is .Some(pair) && !can_extend_split(s, pair) { return false }
     if side_index(s) is .Some || s.reader.wanted.starts_with("changes:") { return true }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
@@ -100,7 +104,7 @@ priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {
         split_index(w, tab.id) is .Some
 }
 
-fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animate: bool = true) -> bool {
+fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animate: bool = true, before: bool = false) -> bool {
     if !can_split(s) || s.menu != .Closed { return false }
     let .Some(active) = stable_pane(s) else { return false }
     let .Some(i) = active.workspace else { return false }
@@ -112,6 +116,7 @@ fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animat
     let folder = w.tabs[j].folder.clone()
     let id = w.id.clone()
     if split_plan(s, w, route) is .Some { return false }
+    if s.split is .Some { return extend_split(mut s, i, j, route, axis, before) }
     let selected = w.tabs[j].id.clone()
     let anchor = s.reader.wanted.clone()
     detach_chat_read(mut s)
@@ -119,13 +124,13 @@ fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis, animat
     let peer = std.mem.replace(mut s.reader, Reader { pending })
     let activity = std.mem.replace(mut s.activity, Activity {})
     show_workspace(mut s, i, .Some(j))
-    let opening: Option<SplitOpening> = if animate && !s.pulse.reduced { .Some(SplitOpening { generation: s.generation }) } else { .None }
+    let opening: Option<SplitOpening> = if animate && !before && !s.pulse.reduced { .Some(SplitOpening { generation: s.generation }) } else { .None }
     s.split = .Some(PanePair {
         workspace: move id, folder: move folder, anchor: move anchor, peer: move peer
-        activity: move activity, selected: move selected, axis, opening
+        activity: move activity, selected: move selected, axis, second: !before, opening
     })
-    if choosing_tab(s) { install_tab_page(mut s) }
     record_split(mut s)
+    if choosing_tab(s) { install_tab_page(mut s) }
     true
 }
 
@@ -152,7 +157,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
 }
 
 fn adjust_split(mut s: State, generation: u64, fraction: f32) {
-    if s.split is .Some(pair) && pair.floating is .Some { return }
+    if s.split is .Some(pair) && (pair.floating is .Some || pair.tree is .Some) { return }
     if generation != s.generation || split_peer(s) is .None || s.menu != .Closed || !std.f32.is_finite(fraction) { return }
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
         pair.opening = .None
@@ -172,6 +177,18 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
     if s.menu != .Closed { return }
     interrupt_split_opening(mut s, action, mut cmds)
     if action == .Reveal { return }
+    if action is .Insert { placement } {
+        if placement != .Tab { open_tab_action(mut s, generation, .Open { placement }, mut cmds) }
+        return
+    }
+    if action == .Close {
+        let .Some(open) = s.split else { return }
+        if open.floating is .Some { return }
+        let owner = open.workspace.clone()
+        let selected = open.selected.clone()
+        close_document(mut s, owner, selected, mut cmds)
+        return
+    }
     if action == .Actions || action == .OtherActions {
         if action == .OtherActions && !focus_other(mut s, true) { return }
         open_pane_menu(mut s, mut cmds)
@@ -189,8 +206,24 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
         }
         return
     }
-    if action == .Switch || action is .Press {
-        if !focus_other(mut s, true) { return }
+    if action is .PressParked { index, route, x, y } {
+        if !parked_matches(s, index, route) || !focus_parked(mut s, index, true) { return }
+        remember_pane_press(mut s, x, y, true)
+        focus_opened(mut s, mut cmds)
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if action is .Visit { index, route, menu } {
+        if !parked_matches(s, index, route) || !focus_parked(mut s, index, true) { return }
+        if menu { open_pane_menu(mut s, mut cmds) }
+        else { focus_opened(mut s, mut cmds) }
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if action == .Switch || action == .Previous || action == .Peer || action is .Press {
+        if action == .Switch || action == .Previous {
+            if !cycle_panes(mut s, action == .Previous) { return }
+        } else if !focus_other(mut s, true) { return }
         if action is .Press { x, y } { remember_pane_press(mut s, x, y) }
         focus_opened(mut s, mut cmds)
         cmds.after(std.time.millis(0), .Poll)
@@ -204,7 +237,9 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
             leave_split(mut s)
             return
         }
-        if action == .Rotate {
+        if pair.tree is .Some {
+            arrange_panes(mut pair, action)
+        } else if action == .Rotate {
             pair.axis = if pair.axis == .Across { .Down } else { .Across }
         } else if action == .Swap {
             pair.second = !pair.second
@@ -231,41 +266,48 @@ fn install_frame_split(mut s: State, frame: Frame, other: Reply) -> bool {
     focus_other(mut s, false) && split_peer(s) is .Some
 }
 
-fn split_commands(s: State, mut items: Vec<CommandChoice>) {
-    let .Some(i) = s.workspace else { return }
-    if split_peer(s) is .Some && s.split is .Some(pair) {
-        let rotated = if pair.axis == .Across { "Stack Panes Vertically" } else { "Arrange Panes Side by Side" }
-        let rotation = if pair.axis == .Across { "rectangle.split.1x2" } else { "rectangle.split.2x1" }
+fn arrangement_commands(s: State, mut items: Vec<CommandChoice>) {
+    if split_peer(s) is .None { return }
+    let .Some(pair) = s.split else { return }
+    let axis = if pair.tree is .Some(tree) { tree.root.parent_axis(pair.selected) } else { pair.axis }
+    let rotated = if axis == .Across { "Stack Panes Vertically" } else { "Arrange Panes Side by Side" }
+    let rotation = if axis == .Across { "rectangle.split.1x2" } else { "rectangle.split.2x1" }
+    items.push(CommandChoice {
+        group: "Split", title: "Focus Other Pane", glyph: "arrow.left.arrow.right", keys: "⌥⌘]"
+        target: .Arrange { action: .Switch }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+    })
+    if pair.floating is .Some {
         items.push(CommandChoice {
-            group: "Split", title: "Focus Other Pane", glyph: "arrow.left.arrow.right", keys: "⌥⌘]"
-            target: .Arrange { action: .Switch }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
-        })
-        if pair.floating is .Some {
-            items.push(CommandChoice {
-                group: "Split", title: "Return to Workspace", glyph: "pip.exit"
-                target: .Arrange { action: .Dock }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
-            })
-            return
-        }
-        if can_float(s) {
-            items.push(CommandChoice {
-                group: "Split", title: "Float", glyph: "macwindow.on.rectangle"
-                target: .Arrange { action: .Float }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
-            })
-        }
-        items.push(CommandChoice {
-            group: "Split", title: "Swap Panes", glyph: "arrow.triangle.swap"
-            target: .Arrange { action: .Swap }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
-        })
-        items.push(CommandChoice {
-            group: "Split", title: rotated, glyph: rotation
-            target: .Arrange { action: .Rotate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
-        })
-        items.push(CommandChoice {
-            group: "Split", title: "Move Panes to Separate Tabs", glyph: "rectangle.on.rectangle"
-            target: .Arrange { action: .Separate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+            group: "Split", title: "Return to Workspace", glyph: "pip.exit"
+            target: .Arrange { action: .Dock }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
         })
         return
+    }
+    if can_float(s) {
+        items.push(CommandChoice {
+            group: "Split", title: "Float", glyph: "macwindow.on.rectangle"
+            target: .Arrange { action: .Float }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+        })
+    }
+    items.push(CommandChoice {
+        group: "Split", title: "Swap Panes", glyph: "arrow.triangle.swap"
+        target: .Arrange { action: .Swap }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+    })
+    items.push(CommandChoice {
+        group: "Split", title: rotated, glyph: rotation
+        target: .Arrange { action: .Rotate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+    })
+    items.push(CommandChoice {
+        group: "Split", title: "Move Panes to Separate Tabs", glyph: "rectangle.on.rectangle"
+        target: .Arrange { action: .Separate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+    })
+}
+
+fn split_commands(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    arrangement_commands(s, mut items)
+    if s.split is .Some(pair) && pair.floating is .None && split_peer(s) is .Some {
+        pane_direction_commands(s, pair, mut items)
     }
     if !can_split(s) { return }
     let .Some(active) = stable_pane(s) else { return }
@@ -288,5 +330,5 @@ fn split_keys(s: State, mut v: ui.View<Msg>) {
     if split_peer(s) is .None { return }
     let mods = ui.Mods { cmd: true, opt: true }
     v.key(.Char { ch: ']' }, mods, .Tile { generation: s.generation, action: .Switch })
-    v.key(.Char { ch: '[' }, mods, .Tile { generation: s.generation, action: .Switch })
+    v.key(.Char { ch: '[' }, mods, .Tile { generation: s.generation, action: .Previous })
 }

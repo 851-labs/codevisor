@@ -68,7 +68,12 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     if tab.kind != "chat" { return true }
     if s.pulse.failed || tab.mark == "actionRequired" { return false }
     if (tab.mark == "working" || following_chat(s.reader, tab.id)) && working_close_ticket(s, i, j) is .None { return false }
-    if s.split is .Some(pair) && pair.workspace == w.id && following_chat(pair.peer, tab.id) { return false }
+    if s.split is .Some(pair) && pair.workspace == w.id {
+        if following_chat(pair.peer, tab.id) { return false }
+        for pane in pair.parked {
+            if following_chat(pane.reader, tab.id) { return false }
+        }
+    }
     if s.attention.write is .Some(write) && write.owner == w.id && write.route == tab.id { return false }
     for k in 0..s.drafts.len() {
         let draft = s.drafts[k]
@@ -82,13 +87,16 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
 
 fn reopen_target(s: State) -> str {
     let .Some(i) = s.workspace else { return "" }
+    if i >= s.navigation.workspaces.len() { return "" }
     if s.bots || s.opening is .Some || showing_picture(s) || s.closing is .Some { return "" }
+    if s.preediting || !s.sources.interaction.marked.is_empty() { return "" }
     let w = s.navigation.workspaces[i]
     if w.archived || w.id.is_empty() || w.closed.is_empty() || w.tabs.len() >= 128 { return "" }
     if workspace_stop(s.navigation, w.id, .None, false) is .None { return "" }
     let last = w.closed[w.closed.len() - 1]
     if !last.recent || last.tab.id.is_empty() || last.tab.unsupported { return "" }
     if last.tab.kind == "review" && (!can_offer_changes(s) || !review_folder(w, last.tab.folder)) { return "" }
+    if !reopen_identity(s, w, last) { return "" }
     last.tab.id.clone()
 }
 
@@ -115,7 +123,9 @@ fn reopen_pane(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>)
         if w.tabs[j].id == route { return }
         if w.tabs[j].id == last.beside { at = j + 1 }
     }
+    let layout = take_reopen_layout(mut s, i, route)
     let record = s.navigation.workspaces[i].closed.pop() catch { NotFound {} => return }
+    if layout is .Some(plan) && restore_original_slot(s, plan, record) { at = record.index }
     let tab = record.tab.clone()
     tab.temporary = false
     let cursor = s.navigation.workspaces[i].tabs.len()
@@ -125,6 +135,9 @@ fn reopen_pane(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>)
         cursor -= 1
     }
     if s.tab is .Some(j) && j >= at { s.tab = .Some(j + 1) }
+    let pages = Vec.new<Reply>()
+    if move layout is .Some(plan) { pages = install_reopen_layout(mut s, i, route, move plan) }
     show_workspace(mut s, i, .Some(at))
+    restore_reopen_pages(mut s, move pages)
     cmds.after(std.time.millis(0), .Poll)
 }

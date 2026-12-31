@@ -62,7 +62,7 @@ fn passive_side_model(s: State, tools: ComposerTools, mut v: ui.View<Msg>) {
 }
 
 fn side_launcher(s: State, i: u64, available: f32, passive: bool, mut v: ui.View<Msg>) {
-    let room = pane_room(s, v.height(), passive)
+    let room = pane_room(s, v.height(), passive, s.drafts[i].route)
     if s.opening is .Some(o) && o.target == .Some(i) {
         starting_chat(s, o, available, room + 52.0, mut v, passive)
         return

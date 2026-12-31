@@ -1,0 +1,257 @@
+namespace codevisor
+
+test "Command Shift T restores a nested chat and keeps the edited surviving file ready without another read" {
+    let app = SidebarTest { state: three_panes(), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let .Some(draft) = app.state.active_draft else { assert false; return }
+    app.state.drafts[draft].field = Prompt.new("Still writing")
+    app.input(command_close())
+    assert app.state.reader.wanted == "file:beta" && source_index(app.state) is .Some
+    edit_source(mut app.state, "Unsaved ")
+    let .Some(doc) = source_index(app.state) else { assert false; return }
+    let revision = app.state.sources.docs[doc].buffer.doc.rev()
+    app.input(command_reopen())
+
+    assert app.state.reader.wanted == "other" && app.state.tab == .Some(2)
+    assert app.state.active_draft == .Some(draft) && app.state.drafts[draft].field.value() == "Still writing"
+    let .Some(pair) = app.state.split else { assert false; return }
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert pane_routes(tree) == ["main", "other", "file:beta"]
+    assert tree.root.axis == .Across && tree.root.children[0].axis == .Down
+    assert pair.parked.len() == 1 && pair.parked[0].reader.wanted == "file:beta"
+    assert pair.parked[0].reader.reply is .Some(page) && page.document_id == "document:beta"
+    assert tab_seats(app.state, 0, true).len() == 2 && reopen_target(app.state).is_empty()
+    assert focus_parked(mut app.state, 0, false)
+    assert source_index(app.state) == .Some(doc) && app.state.sources.docs[doc].unsaved()
+    assert app.state.sources.docs[doc].buffer.doc.rev() == revision
+    assert source_text(app.state, "") == "Unsaved One\nTwo\nThree"
+}
+
+test "reopening either member restores the swapped stacked pair and focuses the closed side" {
+    for anchor in [true, false] {
+        let s = twin_state(false)
+        let cmds = ui.Cmds.new<Msg>()
+        let generation = s.generation
+        tile(mut s, generation, .Rotate, mut cmds)
+        tile(mut s, generation, .Swap, mut cmds)
+        adjust_split(mut s, generation, 0.375)
+        let route = if anchor { "file:alpha" } else { "file:beta" }
+        let survivor = if anchor { "file:beta" } else { "file:alpha" }
+        close_document(mut s, "w", route, mut cmds)
+        assert s.split is .None && s.reader.wanted == survivor
+        edit_source(mut s, "Keep ")
+        reopen_pane(mut s, "w", route, mut cmds)
+
+        let .Some(pair) = s.split else { assert false; return }
+        assert pair.tree is .None && pair.axis == .Down && pair.fraction == 0.375
+        assert pair.anchor == "file:alpha" && pair.second == anchor
+        assert pair.selected == route && pair.peer.wanted == survivor && split_peer(s) is .Some
+        assert s.navigation.workspaces[0].tabs[0].id == "file:alpha" && s.layouts.len() == 1
+        s.reader.reply = .Some(twin_file(anchor))
+        accept_source(mut s)
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        assert !read_companion(mut s, requests, replies, false, mut cmds)
+        assert !(requests.try_recv() is .Ok)
+        assert focus_other(mut s, false) && source_text(s, "").starts_with("Keep ")
+    }
+}
+
+test "successive reopens rebuild the original four leaves after three collapses" {
+    let s = three_panes()
+    assert start_split(mut s, "w", "file:alpha", .Across)
+    let cmds = ui.Cmds.new<Msg>()
+    for route in ["file:alpha", "other", "file:beta"] {
+        close_document(mut s, "w", route, mut cmds)
+        assert reopen_target(s) == route
+    }
+    assert s.split is .None && s.reader.wanted == "main"
+    for route in ["file:beta", "other", "file:alpha"] {
+        reopen_pane(mut s, "w", route, mut cmds)
+        assert s.reader.wanted == route && split_peer(s) is .Some && s.layouts.len() == 1
+    }
+    let .Some(pair) = s.split else { assert false; return }
+    let .Some(tree) = pair.tree else { assert false; return }
+    assert pane_routes(tree) == ["main", "other", "file:alpha", "file:beta"]
+    assert pair.parked.len() == 2 && tab_seats(s, 0, true).len() == 1
+    assert s.navigation.workspaces[0].tabs[0].id == "file:alpha"
+    assert s.navigation.workspaces[0].tabs[1].id == "file:beta"
+    assert s.navigation.workspaces[0].tabs[2].id == "other"
+    assert reopen_target(s).is_empty()
+}
+
+test "changing focus inside the surviving group still permits restoration with the latest tab marks" {
+    let s = three_panes()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "other", mut cmds)
+    assert focus_other(mut s, false) && s.reader.wanted == "main"
+    s.navigation.workspaces[0].closed[0].tab.mark = "unread"
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.split is .Some(pair) && pair.tree is .Some && pair.selected == "other"
+    assert s.navigation.workspaces[0].tabs[2].mark == "unread"
+}
+
+test "changes to the surviving split reopen a separate tab without overwriting the newer arrangement" {
+    for action in [TileAction.Swap, .Rotate, .Separate, .Float] {
+        let s = three_panes()
+        let cmds = ui.Cmds.new<Msg>()
+        close_document(mut s, "w", "other", mut cmds)
+        let generation = s.generation
+        tile(mut s, generation, action, mut cmds)
+        reopen_pane(mut s, "w", "other", mut cmds)
+        assert s.reader.wanted == "other" && s.split is .None
+        if action == .Separate { assert s.layouts.is_empty(); continue }
+        assert s.layouts.len() == 1 && !s.layouts[0].contains("other")
+        if action == .Rotate { assert s.layouts[0].axis == .Down }
+        if action == .Swap { assert !s.layouts[0].second }
+        if action == .Float { assert s.layouts[0].floating is .Some }
+    }
+}
+
+test "a newer nested arrangement with identical leaf order survives a reopen" {
+    for change in ["group", "share"] {
+        let s = three_panes()
+        assert start_split(mut s, "w", "file:alpha", .Across)
+        let cmds = ui.Cmds.new<Msg>()
+        close_document(mut s, "w", "file:alpha", mut cmds)
+        let .Some(pair) = std.mem.replace(mut s.split, .None) else { assert false; return }
+        let .Some(tree) = std.mem.replace(mut pair.tree, .None) else { assert false; return }
+        assert pane_routes(tree) == ["main", "other", "file:beta"]
+        if change == "group" {
+            tree = paired_tree("main", "file:beta", .Across, 0.5)
+            assert insert_pane(mut tree, "file:beta", "other", .Down, true)
+        } else {
+            tree.root.children[0].shares = [0.25, 0.75]
+        }
+        assert pane_routes(tree) == ["main", "other", "file:beta"]
+        pair.tree = .Some(move tree)
+        s.split = .Some(move pair)
+        record_split(mut s)
+        reopen_pane(mut s, "w", "file:alpha", mut cmds)
+        assert s.reader.wanted == "file:alpha" && s.split is .None && s.layouts.len() == 1
+        let .Some(kept) = s.layouts[0].tree else { assert false; return }
+        if change == "group" { assert kept.root.children[1].axis == .Down }
+        else { assert kept.root.children[0].shares[0] == 0.25 }
+    }
+}
+
+test "changed tab membership, identity, order or unrelated grouping prevents a pair from taking over" {
+    for change in ["added", "removed", "order", "kind", "folder", "raster", "temporary", "group"] {
+        let s = twin_state(false)
+        let cmds = ui.Cmds.new<Msg>()
+        close_document(mut s, "w", "file:beta", mut cmds)
+        if change == "added" { s.navigation.workspaces[0].tabs.push(Tab { id: "extra", title: "New" }) }
+        if change == "removed" { s.navigation.workspaces[0].tabs.truncate(1) }
+        if change == "order" {
+            s.navigation.workspaces[0].tabs.swap(0, 1)
+            s.tab = .Some(1)
+        }
+        if change == "kind" { s.navigation.workspaces[0].tabs[1].kind = "file" }
+        if change == "folder" { s.navigation.workspaces[0].tabs[1].folder = "tree:2" }
+        if change == "raster" { s.navigation.workspaces[0].tabs[0].raster = true }
+        if change == "temporary" { s.navigation.workspaces[0].tabs[0].temporary = true }
+        if change == "group" {
+            s.layouts.push(SplitTab {
+                workspace: "w", folder: "tree:0", anchor: "main", companion: "other"
+                selected: "main", axis: .Down, fraction: 0.25, second: false
+            })
+        }
+        reopen_pane(mut s, "w", "file:beta", mut cmds)
+        assert s.split is .None && s.reader.wanted == "file:beta" && reopen_target(s).is_empty()
+        if change == "group" { assert s.layouts.len() == 1 && s.layouts[0].companion == "other" }
+        else { assert s.layouts.is_empty() }
+    }
+}
+
+test "a stale workspace or closed identity cannot consume a saved split or interrupt the current editor" {
+    for change in ["machine", "connection", "checkout", "group", "project", "home", "kind", "folder", "beside", "index"] {
+        let s = twin_state(false)
+        let cmds = ui.Cmds.new<Msg>()
+        close_document(mut s, "w", "file:beta", mut cmds)
+        edit_source(mut s, "Typing ")
+        let generation = s.generation
+        if change == "machine" { s.navigation.machine = "elsewhere" }
+        if change == "connection" { s.navigation.connection = "read-only" }
+        if change == "checkout" { s.navigation.checkout = "other" }
+        if change == "group" { s.navigation.workspaces[0].project_group = "different" }
+        if change == "project" { s.navigation.workspaces[0].group_project = "new" }
+        if change == "home" { s.navigation.workspaces[0].home = .Some(Tab { id: "new", title: "New" }) }
+        if change == "kind" { s.navigation.workspaces[0].closed[0].tab.kind = "chat" }
+        if change == "folder" { s.navigation.workspaces[0].closed[0].tab.folder = "tree:1" }
+        if change == "beside" { s.navigation.workspaces[0].closed[0].beside = "other" }
+        if change == "index" { s.navigation.workspaces[0].closed[0].index = 0 }
+        reopen_pane(mut s, "w", "file:beta", mut cmds)
+        assert s.generation == generation && s.reader.wanted == "file:alpha"
+        assert source_text(s, "") == "Typing # Heading\n\nNotes"
+        assert s.navigation.workspaces[0].closed.len() == 1 && s.layouts.is_empty()
+    }
+}
+
+test "a background nested close and reopen leave the unrelated active split available" {
+    let s = three_panes()
+    show_workspace(mut s, 0, .Some(0))
+    s.reader.reply = .Some(twin_file(true))
+    accept_source(mut s)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:extra", title: "Extra", kind: "file", folder: "tree:0" })
+    assert start_split(mut s, "w", "file:extra", .Down, false)
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "other", mut cmds)
+    assert s.reader.wanted == "file:extra" && s.layouts.len() == 2
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.split is .Some(pair) && pair.tree is .Some && pair.selected == "other"
+    assert s.layouts.len() == 2 && tab_seats(s, 0, true).len() == 2
+    show_workspace(mut s, 0, .Some(3))
+    assert s.reader.wanted == "file:extra"
+    assert s.split is .Some(back) && back.axis == .Down && back.peer.wanted == "file:alpha"
+}
+
+test "reopening after a survivor resize keeps the edited divider and consumes the old layout once" {
+    let s = three_panes()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "other", mut cmds)
+    let generation = s.generation
+    adjust_split(mut s, generation, 0.625)
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.reader.wanted == "other" && s.split is .None
+    assert s.layouts.len() == 1 && s.layouts[0].fraction == 0.625
+    close_document(mut s, "w", "other", mut cmds)
+    show_workspace(mut s, 0, .None)
+    let next = s.generation
+    adjust_split(mut s, next, 0.5)
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.split is .None && s.reader.wanted == "other" && s.layouts.len() == 1
+}
+
+test "a floating file reopens on its original side only after composition ends" {
+    let s = twin_state(false)
+    assert float_selected(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "file:alpha", mut cmds)
+    s.sources.interaction.marked = "候補"
+    reopen_pane(mut s, "w", "file:alpha", mut cmds)
+    assert s.reader.wanted == "file:beta" && s.sources.interaction.marked == "候補"
+    s.sources.interaction.marked = ""
+    reopen_pane(mut s, "w", "file:alpha", mut cmds)
+    let .Some(pair) = s.split else { assert false; return }
+    assert pair.selected == "file:alpha" && pair.floating is .Some(card) && card.active(pair)
+}
+
+test "a stale shortcut and a reused route in another workspace leave the original reopen available" {
+    let s = three_panes()
+    let cmds = ui.Cmds.new<Msg>()
+    let stale = Msg.ReopenPane { generation: s.generation, workspace: "w", route: "other" }
+    close_document(mut s, "w", "other", mut cmds)
+    let _ = on(mut s, move stale, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "file:beta" && reopen_target(s) == "other"
+    s.navigation.workspaces.push(Workspace {
+        id: "second", name: "Elsewhere", project: "Tests", tabs: [Tab { id: "other", title: "Moved" }]
+    })
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.reader.wanted == "file:beta" && s.navigation.workspaces[0].closed.len() == 1
+    s.navigation.workspaces[1].tabs[0].id = "unique"
+    reopen_pane(mut s, "w", "other", mut cmds)
+    assert s.split is .Some(pair) && pair.selected == "other" && pair.tree is .Some
+}

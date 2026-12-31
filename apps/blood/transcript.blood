@@ -306,7 +306,7 @@ priv fn history_padding(s: State, route: str, available: f32, inset: HistoryInse
     let clearance = space
     let start = 28.0f32
     if inset.top > 0.0 || inset.outside > 0.0 {
-        let room = pane_room(s, height, route != s.reader.wanted) - inset.bottom - inset.outside - inset.search
+        let room = pane_room(s, height, route != s.reader.wanted, route) - inset.bottom - inset.outside - inset.search
         clearance = std.num.min(clearance, ui.nonneg_f32(room - CHAT_MIN_READING))
         if room < 120.0 { start = std.num.max(start, inset.search) }
     }

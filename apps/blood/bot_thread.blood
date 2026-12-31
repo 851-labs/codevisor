@@ -91,10 +91,13 @@ fn thread_message(s: State, mut v: ui.View<Msg>, reply: Reply, width: f32, i: u6
 
 fn thread_earlier(s: State, page: Reply, mut v: ui.View<Msg>) {
     v.row("older", ui.Box { h: .Fixed(34.0), justify: .Center, align: .Center }) { mut v =>
-        if !s.reader.earlier.is_empty() && s.reader.wanted == page.route {
+        let active = s.reader.wanted == page.route
+        let loading = if active { !s.reader.earlier.is_empty() }
+            else { s.peer_load.prefix is .Some(task) && task.route == page.route }
+        if loading {
             label(mut v, "loading", "Loading earlier messages…", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         } else {
-            let title = if s.reader.earlier_error && s.reader.wanted == page.route { "Retry earlier messages" } else { "Load earlier messages" }
+            let title = if s.reader.earlier_error && active { "Retry earlier messages" } else { "Load earlier messages" }
             let msg = if s.bots {
                 Msg.Bot { action: .Earlier { route: page.route.clone(), cursor: page.before.clone() } }
             } else {

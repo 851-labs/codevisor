@@ -1,0 +1,245 @@
+namespace codevisor
+
+priv struct NestedGripSample {
+    state: State = State { generation: 41 }
+    tree: PaneTree
+    width: f32 = 1538.0
+    height: f32 = 1025.0
+    adjustments: u64 = 0
+    clicks: u64 = 0
+}
+
+priv struct NestedGripScene {
+    sample: NestedGripSample
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_nested_grips(s: NestedGripSample, mut v: ui.View<Msg>) {
+    let grid = pane_grid(s.tree, s.width, s.height)
+    let pad = ui.Insets { left: 40.0, top: 30.0 }
+    v.stack("frame", ui.Box { h: .Fill, pad }) { mut v =>
+        let panes = v.open_stack("panes", ui.Box.fixed(s.width, s.height))
+        v.button_box("behind", "Pane", .Fill, .Fill, ui.StyleId.none(), .Compose)
+        for bar in grid.dividers { nested_grip(s.state, bar, mut v) }
+        v.end(move panes)
+    }
+}
+
+priv fn record_nested_grip(mut s: NestedGripSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .AdjustPane { generation, bar, leading } => {
+            assert generation == s.state.generation
+            assert leading >= bar.least && leading <= bar.most
+            s.adjustments += 1
+            let _ = resize_bar(mut s.tree, bar, leading)
+        }
+        .Compose => s.clicks += 1
+        _ => { assert false }
+    }
+    move cmds
+}
+
+priv fn nested_grip_scene() -> NestedGripScene {
+    let right = PaneNode {
+        group: 23, axis: .Down, shares: [0.5, 0.5]
+        children: [PaneNode { route: "top" }, PaneNode { route: "bottom" }]
+    }
+    let third = 1.0f32 / 3.0
+    let root = PaneNode {
+        group: 17, axis: .Across, shares: [third, third, third]
+        children: [PaneNode { route: "left" }, PaneNode { route: "middle" }, move right]
+    }
+    let sample = NestedGripSample { tree: PaneTree { root: move root, next: 24 } }
+    assert pane_routes(sample.tree).len() == 4
+    let app = NestedGripScene { sample: move sample, scene: ui.Scene.new<Msg>(1650.0, 1100.0) }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn NestedGripScene.step(mut app: NestedGripScene) {
+    let _ = app.scene.step_with(app.sample, mut app.shell, ui.OutlineText {}, draw_nested_grips)
+}
+
+priv fn NestedGripScene.input(mut app: NestedGripScene, event: ui.Input) {
+    app.scene.input_with(mut app.sample, event, draw_nested_grips, record_nested_grip)
+    app.step()
+}
+
+priv fn NestedGripScene.line_id(app: NestedGripScene, group: u64, index: u64) -> ui.Id {
+    let key = ui.key("pane").index(app.sample.state.generation).index(group).index(index)
+    ui.key("frame").child("panes").child("nested-grip").index(key.bits).child("rule").child("line")
+}
+
+priv fn NestedGripScene.line(app: NestedGripScene, group: u64, index: u64) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(app.line_id(group, index)) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn NestedGripScene.expect_color(app: NestedGripScene, group: u64, index: u64, color: u32) {
+    let id = app.line_id(group, index)
+    let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return }
+    assert app.scene.slab.v.decl.style_of(node.to_u64()).bg == .Some(ink(color))
+}
+
+priv fn NestedGripScene.pane_click(mut app: NestedGripScene, x: f32, y: f32) {
+    let clicks = app.sample.clicks
+    app.input(.Move { x, y })
+    assert nested_grip_cursor(app.scene) is .None
+    app.input(.Down { x, y })
+    assert !app.scene.is_dragging()
+    app.input(.Up { x, y })
+    assert app.sample.clicks == clicks + 1
+}
+
+test "nested rules use the panes origin and only the hovered thirteen point band lights up" {
+    let app = nested_grip_scene()
+    let colors = Palette {}
+    assert app.line(17, 0) == ui.Rect.new(552.0, 30.0, 1.0, 1025.0)
+    assert app.line(17, 1) == ui.Rect.new(1065.0, 30.0, 1.0, 1025.0)
+    assert app.line(23, 0) == ui.Rect.new(1066.0, 542.0, 512.0, 1.0)
+    app.pane_click(1058.75, 80.0)
+    app.input(.Move { x: 1059.0, y: 80.0 })
+    assert nested_grip_cursor(app.scene) == .Some(ui.PointerCursor.ResizeEW)
+    app.expect_color(17, 1, colors.accent)
+    app.expect_color(17, 0, colors.divider)
+    app.pane_click(1072.25, 80.0)
+    app.pane_click(1000.0, 542.0)
+    app.pane_click(1100.0, 535.75)
+    app.input(.Move { x: 1100.0, y: 536.0 })
+    assert nested_grip_cursor(app.scene) == .Some(ui.PointerCursor.ResizeNS)
+    app.expect_color(23, 0, colors.accent)
+    app.expect_color(17, 1, colors.divider)
+    app.input(.Move { x: 1577.0, y: 548.75 })
+    assert nested_grip_cursor(app.scene) == .Some(ui.PointerCursor.ResizeNS)
+    app.pane_click(1577.0, 549.25)
+    app.expect_color(23, 0, colors.divider)
+}
+
+test "the second divider measures total travel from its own leading pane across redraws and release" {
+    let app = nested_grip_scene()
+    let first = app.line(17, 0)
+    app.input(.Down { x: 1071.0, y: 80.0 })
+    assert app.scene.is_dragging()
+    app.input(.Move { x: 1071.0, y: 700.0 })
+    assert app.sample.adjustments == 0
+    app.input(.Move { x: 1135.0, y: 700.0 })
+    assert app.line(17, 1).x == 1129.0
+    app.input(.Move { x: 1199.0, y: 700.0 })
+    assert app.line(17, 1).x == 1193.0
+    app.input(.Move { x: 1800.0, y: 700.0 })
+    assert app.line(17, 1).x == 1257.0
+    assert nested_grip_cursor(app.scene) == .Some(limit_pointer(.Across, false))
+    app.input(.Move { x: 400.0, y: 700.0 })
+    assert app.line(17, 1).x == 873.0
+    assert nested_grip_cursor(app.scene) == .Some(limit_pointer(.Across, true))
+    app.input(.Up { x: 1007.0, y: 80.0 })
+    assert !app.scene.is_dragging() && app.line(17, 1).x == 1001.0
+    assert app.line(17, 0) == first && app.line(23, 0).x == 1002.0
+    assert app.sample.adjustments == 5 && app.sample.clicks == 0
+}
+
+test "a nested horizontal divider keeps its last live height on cancellation and ignores a click" {
+    let app = nested_grip_scene()
+    let parent = app.line(17, 1)
+    app.input(.Down { x: 1200.0, y: 540.0 })
+    app.input(.Up { x: 1200.0, y: 540.0 })
+    assert app.sample.adjustments == 0 && app.sample.clicks == 0
+    app.input(.Down { x: 1200.0, y: 540.0 })
+    app.input(.Move { x: 50.0, y: 20.0 })
+    assert app.line(23, 0).y == 310.0
+    assert nested_grip_cursor(app.scene) == .Some(limit_pointer(.Down, true))
+    app.input(.Move { x: 50.0, y: 10.0 })
+    assert app.sample.adjustments == 1
+    app.input(.Move { x: 50.0, y: 1000.0 })
+    assert app.line(23, 0).y == 774.0
+    assert nested_grip_cursor(app.scene) == .Some(limit_pointer(.Down, false))
+    app.input(.Move { x: 50.0, y: 572.0 })
+    app.input(.Cancel)
+    app.input(.Move { x: 1200.0, y: 540.0 })
+    assert !app.scene.is_dragging() && nested_grip_cursor(app.scene) is .None
+    assert app.sample.adjustments == 3 && app.line(23, 0).y == 574.0
+    assert app.line(17, 1) == parent
+}
+
+test "locked nested bars still draw but leave both pane edges to their content" {
+    let app = nested_grip_scene()
+    app.sample.width = 962.0
+    app.sample.height = 501.0
+    app.scene.invalidate()
+    app.step()
+    assert app.line(17, 1) == ui.Rect.new(681.0, 30.0, 1.0, 501.0)
+    assert app.line(23, 0) == ui.Rect.new(682.0, 280.0, 320.0, 1.0)
+    app.pane_click(680.0, 50.0)
+    app.pane_click(683.0, 50.0)
+    app.pane_click(900.0, 279.0)
+    app.pane_click(900.0, 282.0)
+    app.expect_color(23, 0, app.sample.state.colors.divider)
+    assert app.sample.adjustments == 0
+}
+
+test "accessible nested grip actions and focused arrows move only the chosen pair" {
+    let app = nested_grip_scene()
+    app.input(.Move { x: 1500.0, y: 542.0 })
+    let down = app.scene.hovered()
+    assert app.scene.a11y.speak(down).contains("Move divider down")
+    assert app.scene.a11y.speak(down).contains("Top pane 50%")
+    app.input(.Focus { id: down })
+    app.input(.Key { key: .Right })
+    assert app.sample.adjustments == 0
+    app.input(.Key { key: .Up })
+    assert app.line(23, 0).y == 526.0
+    app.input(.Key { key: .Enter })
+    assert app.line(23, 0).y == 542.0 && app.scene.focused() == down
+    app.input(.Move { x: 552.0, y: 80.0 })
+    let left = app.scene.hovered()
+    assert app.scene.a11y.speak(left).contains("Move divider left")
+    app.input(.Activate { id: left })
+    assert app.line(17, 0).x == 536.0 && app.line(17, 1).x == 1065.0
+    assert app.scene.focused() == down
+}
+
+test "a new generation or changed pair size revokes the old nested drag and accessible action" {
+    for replace in [true, false] {
+        let app = nested_grip_scene()
+        app.input(.Down { x: 1065.0, y: 80.0 })
+        let old = app.scene.drag_id()
+        assert !old.is_none()
+        if replace { app.sample.state.generation += 1 } else { app.sample.width = 1442.0 }
+        app.scene.invalidate()
+        app.step()
+        app.input(.Up { x: 1145.0, y: 80.0 })
+        app.input(.Activate { id: old })
+        assert !app.scene.is_dragging() && app.sample.adjustments == 0
+    }
+}
+
+test "nested arrow steps clamp to a travel shorter than one step" {
+    let app = nested_grip_scene()
+    app.sample.height = 569.0
+    app.scene.invalidate()
+    app.step()
+    app.input(.Move { x: 1200.0, y: 314.0 })
+    let grip = app.scene.hovered()
+    app.input(.Focus { id: grip })
+    app.input(.Key { key: .Down })
+    assert app.line(23, 0).y == 318.0
+    app.input(.Key { key: .Up })
+    assert app.line(23, 0).y == 310.0 && app.scene.focused() == grip
+}
+
+test "an open menu removes nested resize controls and leaves the rules visible" {
+    let app = nested_grip_scene()
+    app.input(.Move { x: 552.0, y: 80.0 })
+    let grip = app.scene.hovered()
+    assert nested_grip_cursor(app.scene) == .Some(ui.PointerCursor.ResizeEW)
+    app.sample.state.menu = .Commands
+    app.scene.invalidate()
+    app.step()
+    assert nested_grip_cursor(app.scene) is .None
+    assert app.scene.a11y.node(grip) is .None
+    app.input(.Activate { id: grip })
+    assert app.sample.adjustments == 0 && app.line(17, 0).x == 552.0
+    app.expect_color(17, 0, app.sample.state.colors.divider)
+}

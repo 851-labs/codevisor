@@ -118,7 +118,7 @@ fn sync_file_images(mut s: State, mut window: ui.Window) -> bool needs { ui.Wind
 
 fn file_image_view(s: State, r: Reader, tab: Tab, width: f32, passive: bool, mut v: ui.View<Msg>) {
     let photo = r.photo
-    let view = ui.Size { w: width, h: pane_room(s, v.height(), passive) }
+    let view = ui.Size { w: width, h: pane_room(s, v.height(), passive, tab.id) }
     let style = v.style(ui.Style { clip_children: true })
     let generation = s.generation
     let loaded = r.raster && r.wanted == tab.id && !photo.image.is_none()

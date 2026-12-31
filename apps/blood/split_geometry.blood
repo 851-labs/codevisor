@@ -56,7 +56,7 @@ fn SplitAxis.leading(axis: SplitAxis, offset: f32) -> ui.Insets {
     if axis == .Across { ui.Insets { left: offset } } else { ui.Insets { top: offset } }
 }
 
-priv fn SplitAxis.band(axis: SplitAxis, length: f32) -> ui.Box {
+fn SplitAxis.band(axis: SplitAxis, length: f32) -> ui.Box {
     if axis == .Across { ui.Box { w: .Fixed(length), h: .Fill } }
     else { ui.Box { w: .Fill, h: .Fixed(length) } }
 }

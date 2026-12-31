@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
+@derive(Copy, Eq) enum TabPlacement { Tab, Right, Below, Left, Above }
 @derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files, Review }
 
 enum TabAction {
@@ -62,12 +62,12 @@ fn TabPage.filter(mut page: TabPage, move text: str) {
     }
 }
 
-fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false, changes: bool = false) -> TabPage {
+fn TabPage.refreshed(page: TabPage, w: Workspace, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = []) -> TabPage {
     let next = TabPage { folder: page.folder.clone(), stage: page.stage, version: page.version }
     if page.stage == .Options {
-        next.choices = tab_options(w, page.folder, companion, browser, changes)
+        next.choices = tab_options(w, page.folder, companion, browser, changes, plans)
     } else {
-        next.choices = tab_targets(w, page.stage, page.folder, companion)
+        next.choices = tab_targets(w, page.stage, page.folder, companion, plans)
     }
     next.filter(page.query.clone())
     if page.cursor >= page.visible.len() { return move next }
@@ -126,20 +126,20 @@ fn TabPage.step(mut page: TabPage, next: bool) {
     page.reveal = true
 }
 
-fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false, changes: bool = false) -> TabPage {
+fn new_tab_page(w: Workspace, folder: str, companion: str, browser: bool = false, changes: bool = false, plans: Vec<SplitTab> = []) -> TabPage {
     let page = TabPage { folder: folder.clone() }
     if w.archived { return move page }
-    page.choices = tab_options(w, folder, companion, browser, changes)
+    page.choices = tab_options(w, folder, companion, browser, changes, plans)
     page.filter("")
     move page
 }
 
-priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, changes: bool) -> Vec<TabOption> {
+priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, changes: bool, plans: Vec<SplitTab>) -> Vec<TabOption> {
     let rows = Vec.new<TabOption>()
     if side_available(w, folder) {
         rows.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
     }
-    let chats = !tab_targets(w, .Chats, folder, companion).is_empty()
+    let chats = !tab_targets(w, .Chats, folder, companion, plans).is_empty()
     rows.push(TabOption { stage: .Chats, title: "Open Chat", glyph: "text.bubble", alias: "Chat", available: chats })
     if browser && companion.is_empty() {
         rows.push(TabOption { stage: .PrivateBrowser, title: "New Private Browser", glyph: "globe", alias: "New Browser" })
@@ -162,7 +162,7 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, ch
     move rows
 }
 
-fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Vec<TabOption> {
+fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str, plans: Vec<SplitTab> = []) -> Vec<TabOption> {
     let rows = Vec.new<TabOption>()
     let (kind, glyph) = match stage {
         .Chats => ("chat", "text.bubble")
@@ -172,6 +172,7 @@ fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Ve
     }
     for tab in w.tabs {
         if tab.kind != kind || !saved_tab_choice(tab, folder, companion) { continue }
+        if !companion.is_empty() && seated_tab(w, plans, tab.id) { continue }
         rows.push(TabOption { title: tab.title.clone(), alias: tab.detail.clone(), glyph: glyph.clone(), destination: .Some(tab.clone()) })
     }
     for k in 0..w.closed.len() {
@@ -181,6 +182,13 @@ fn tab_targets(w: Workspace, stage: TabStage, folder: str, companion: str) -> Ve
         rows.push(TabOption { title: tab.title.clone(), alias: "Closed", glyph: glyph.clone(), destination: .Some(tab.clone()) })
     }
     move rows
+}
+
+priv fn seated_tab(w: Workspace, plans: Vec<SplitTab>, id: str) -> bool {
+    for plan in plans {
+        if plan.contains(id) && plan.resolves(w) { return true }
+    }
+    false
 }
 
 fn saved_tab_choice(tab: Tab, folder: str, companion: str) -> bool {
@@ -262,7 +270,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                 s.reader.superseded = s.reader.pending
             } else if page.stage != .Options {
                 let version = page.version + 1
-                page = new_tab_page(w, page.folder, peer, can_start_browser(s), can_offer_changes(s))
+                page = new_tab_page(w, page.folder, peer, can_start_browser(s), can_offer_changes(s), s.layouts)
                 page.version = version
                 s.reader.superseded = s.reader.pending
             }
@@ -305,7 +313,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                     page.request()
                 } else {
                     page.stage = row.stage
-                    page.choices = tab_targets(w, page.stage, page.folder, peer)
+                    page.choices = tab_targets(w, page.stage, page.folder, peer, s.layouts)
                     page.filter("")
                 }
                 if page.stage == .NewTerminal { cmds.focus(tab_card().child("terminal").child("actions").child("back")) }

@@ -159,6 +159,10 @@ fn show_workspace(mut s: State, i: u64, selected: Option<u64>) {
             return
         }
         if selected == s.tab && !file_read_failed(s) { return }
+        if parked_stop(s, selected) is .Some(index) {
+            let _ = focus_parked(mut s, index, true)
+            return
+        }
     }
     s.workspace = .Some(i)
     s.tab = selected

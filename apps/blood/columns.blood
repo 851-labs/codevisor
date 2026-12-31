@@ -150,5 +150,6 @@ fn sync_column_cursor(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Win
     }
     let target = if capture.is_none() { scene.hovered() } else { capture }
     let resize = target == ColumnSide.Sidebar.handle() || target == ColumnSide.Inspector.handle()
-    let _ = window.set_cursor(if resize && s.pulse.active { .ResizeEW } else { .Default })
+    let cursor = if resize { ui.PointerCursor.ResizeEW } else { nested_grip_cursor(scene) ?? ui.PointerCursor.Default }
+    let _ = window.set_cursor(if s.pulse.active { cursor } else { .Default })
 }

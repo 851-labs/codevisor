@@ -270,3 +270,23 @@ fn chat_preview_close(host: u64, ticket: u64) needs { ui.MacPanelHost } {
     if ticket == 0 { return }
     let _ = ui.MacPanelHost.preview(host, 3u64, ticket, 0u64, [])
 }
+
+fn nested_grip_cursor(scene: ui.Scene<Msg>) -> Option<ui.PointerCursor> {
+    let cursor = scene.cursor()
+    match cursor {
+        .ResizeEW | .ResizeNS | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown => .Some(cursor)
+        _ => .None
+    }
+}
+
+fn limit_pointer(axis: SplitAxis, increasing: bool) -> ui.PointerCursor {
+    if axis == .Across { return if increasing { .ResizeRight } else { .ResizeLeft } }
+    if increasing { .ResizeDown } else { .ResizeUp }
+}
+
+fn draw_grip_cursor(mut v: ui.View<Msg>, bar: PaneBar) {
+    let across = bar.axis == .Across
+    if bar.leading <= bar.least { v.cursor(limit_pointer(bar.axis, true)); return }
+    if bar.leading >= bar.most { v.cursor(limit_pointer(bar.axis, false)); return }
+    v.cursor(if across { .ResizeEW } else { .ResizeNS })
+}

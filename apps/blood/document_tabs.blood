@@ -104,7 +104,9 @@ fn remove_document_tab(mut s: State, workspace: str, route: str, i: u64, j: u64,
         let plan = s.layouts[k]
         if plan.anchor == route { plan.companion.clone() } else { plan.anchor.clone() }
     } else { "" }
-    if s.workspace == .Some(i) && split_peer(s) is .Some(peer) {
+    if remember { remember_layout(mut s, i, route) }
+    let nested = collapse_nested(mut s, i, route, mut cmds)
+    if !nested && s.workspace == .Some(i) && split_peer(s) is .Some(peer) {
         if s.tab == .Some(j) {
             let ready = focus_other(mut s, true)
             leave_split(mut s)

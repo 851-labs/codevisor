@@ -2,13 +2,17 @@ namespace codevisor
 
 const PANE_HEADER: f32 = 28.0
 
-fn pane_room(s: State, window: f32, passive: bool) -> f32 {
+fn pane_room(s: State, window: f32, passive: bool, route: str = "") -> f32 {
     let height = ui.nonneg_f32(window - 52.0)
     let .Some(pair) = s.split else { return height }
     if pair.floating is .Some(card) {
         if card.active(pair) == passive { return height }
         let area = if pair.drag is .Some(drag) { drag.area } else { ui.Size { w: 420.0, h: height } }
         return ui.nonneg_f32(card.bounds(pair, area).h - FLOAT_BAR)
+    }
+    if pair.tree is .Some(tree) {
+        let target = if !route.is_empty() { route } else if passive { pair.peer.wanted } else { pair.selected }
+        return ui.nonneg_f32(tree.root.pane_height(target, height) - PANE_HEADER)
     }
     if pair.axis == .Across { return ui.nonneg_f32(height - PANE_HEADER) }
     let size = split_size(.Down, pair.fraction, height)
@@ -20,6 +24,10 @@ fn split_layout(s: State, pair: PanePair, other: Stop, width: f32, height: f32, 
     let w = s.navigation.workspaces[i]
     if pair.floating is .Some(card) {
         float_layout(s, pair, other, card, width, height, mut v)
+        return
+    }
+    if pair.tree is .Some(tree) {
+        nested_layout(s, w, pair, tree, width, height, mut v)
         return
     }
     let across = pair.axis == .Across
@@ -40,15 +48,15 @@ fn split_layout(s: State, pair: PanePair, other: Stop, width: f32, height: f32, 
         if revealing && active {
             pane = ui.Box { h: .Fill, pad: pair.axis.leading(size.first + SPLIT_LINE) }
         }
-        split_pane(s, tab, pair, active, available, pane, frame, mut v)
+        split_pane(s, tab, pair, active, available, pane, frame, mut v, pair.peer)
     }
     v.end(move group)
     split_grip(s.colors, s.generation, pair.axis, size, mut v, frame.edge)
 }
 
 priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
-                   pane: ui.Box, frame: SplitFrame, mut v: ui.View<Msg>) {
-    let id = if active { "selected" } else { "peer" }
+                   pane: ui.Box, frame: SplitFrame, mut v: ui.View<Msg>, reader: Reader) {
+    let id = if active { "selected" } else if tab.id == pair.peer.wanted { "peer" } else { "pane:${tab.id}" }
     let covered = active && frame.opacity < 1.0
     let clip = v.style(ui.Style { clip_children: true })
     let box = pane.with_style(clip)
@@ -56,20 +64,22 @@ priv fn split_pane(s: State, tab: Tab, pair: PanePair, active: bool, width: f32,
     let native = covered && html_file(tab) && html_source(s, false) is .Some
     let leaf = ui.Box { h: .Fill, align: .Center }
     if native && frame.edge is .Some { leaf.style = v.style(ui.Style { opacity: 0.0 }) }
-    let glass = tab.kind == "chat" && (if active { chat_top(s) == PANE_HEADER } else { tile_has_chat(s, pair.peer) })
+    if pair.tree is .Some { leaf.style = clip }
+    let glass = tab.kind == "chat" && (if active { chat_top(s) == PANE_HEADER } else { tile_has_chat(s, reader) })
     if glass {
         v.stack("leaf", leaf) { mut v =>
             if active {
                 selected_chat_tile(s, tab, width, mut v)
             } else {
-                companion_pane(s, tab, pair, width, mut v, true)
+                companion_pane(s, tab, pair, width, mut v, reader, true)
                 pane_header(s, tab, width, false, mut v, true)
             }
         }
     } else {
         v.col("leaf", leaf) { mut v =>
             pane_header(s, tab, width, active, mut v)
-            pane_body(s, tab, pair, active, width, mut v)
+            if active { workspace_pane(s, width, mut v) }
+            else { companion_pane(s, tab, pair, width, mut v, reader) }
         }
     }
     if active && !covered { file_drop_target(s, mut v) }
@@ -97,7 +107,7 @@ priv fn split_cover(s: State, tab: Tab, frame: SplitFrame, native: bool, mut v: 
 
 fn pane_body(s: State, tab: Tab, pair: PanePair, active: bool, width: f32, mut v: ui.View<Msg>) {
     if active { workspace_pane(s, width, mut v) }
-    else { companion_pane(s, tab, pair, width, mut v) }
+    else { companion_pane(s, tab, pair, width, mut v, pair.peer) }
 }
 
 priv fn selected_chat_tile(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
@@ -134,7 +144,7 @@ priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View
                 title: "Pane actions", glyph: "ellipsis", width: 24.0, size: 22.0
                 face: 13.0, side: 16.0, weight: 3, color: s.colors.secondary_label
             }
-            let action: TileAction = if active { .Actions } else { .OtherActions }
+            let action: TileAction = if active { .Actions } else { target_pane(s, tab.id, true) }
             icon_button(mut v, "actions", button, .Tile { generation, action })
         }
         let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
@@ -149,7 +159,7 @@ priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View
 priv fn pane_title(s: State, tab: Tab, width: f32, active: bool, color: u32, mut v: ui.View<Msg>) {
     v.row("select", ui.Box { h: .Fill, gap: 7.0, align: .Center }) { mut v =>
         if !active {
-            v.on_click(.Tile { generation: s.generation, action: .Switch })
+            v.on_click(.Tile { generation: s.generation, action: target_pane(s, tab.id, false) })
             action_name(mut v, "Focus ${tab.title}")
         }
         if tab.kind == "file" {
@@ -164,7 +174,7 @@ fn peer_id() -> ui.Id {
 }
 
 fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
-    if reply.route != pair.peer.wanted || reply.document_id.is_empty() { return .None }
+    if !pair.has_peer(reply.route) || reply.document_id.is_empty() { return .None }
     for i in 0..s.sources.docs.len() {
         let doc = s.sources.docs[i]
         if doc.key == reply.document_id && doc.folder == pair.folder && doc.uses(pair.workspace, reply.route) {
@@ -174,24 +184,25 @@ fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
     .None
 }
 
-priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>, glass: bool = false) {
+priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>, reader: Reader, glass: bool = false) {
     let generation = s.generation
+    let activate = pane_target(pair, tab.id, false)
     v.stack("body", ui.Box { h: .Fill }) { mut v =>
         v.scope("display", |move message: Msg| -> Msg {
             if message is .PanFence { pan } { return .PanFence { pan } }
-            .Tile { generation, action: .Switch }
+            .Tile { generation, action: activate }
         }) { mut v =>
             if tab.kind == "review" {
                 review_pane(s, tab, width, false, mut v)
-            } else if pair.peer.blank is .Some(picker) {
-                tab_page(s, picker, width, true, mut v)
+            } else if reader.blank is .Some(picker) {
+                tab_page(s, picker, width, true, mut v, tab.id)
             } else if tab.kind == "side" && pane_draft(s, tab.id) is .Some(k) {
                 v.col("side", ui.Box { h: .Fill, align: .Center }) { mut v =>
                     side_launcher(s, k, width, true, mut v)
                 }
             } else if tab.raster {
-                file_image_view(s, pair.peer, tab, width, true, mut v)
-            } else if pair.peer.reply is .Some(page) && page.ok && page.route == tab.id {
+                file_image_view(s, reader, tab, width, true, mut v)
+            } else if reader.reply is .Some(page) && page.ok && page.route == tab.id {
                 if tab.kind == "file" {
                     if peer_source(s, pair, page) is .Some(i) {
                         let source = s.sources.docs[i].buffer.doc.to_str()
@@ -207,25 +218,26 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                         peer_chat(s, page, width, mut v)
                     }
                 }
-            } else if pair.peer.waiting_for_history() {
+            } else if reader.waiting_for_history() {
                 v.col("chat", ui.Box { h: .Fill }) { mut v =>
                     let stopped = s.peer_refresh is .Some(watch) && watch.stalled >= CHAT_RETRY_LIMIT
                     reader_status(s.colors, if stopped { "Chat unavailable" } else { "Refreshing chat…" }, mut v)
                 }
-            } else { reader_status(s.colors, if pair.peer.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
+            } else { reader_status(s.colors, if reader.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
         }
         let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }
         let docked = pair.floating is .Some(card) && card.active(pair)
-        let native = !docked && html_file(tab) && html_source(s, true) is .Some
+        let native = !docked && reader.wanted == pair.peer.wanted && html_file(tab) && html_source(s, true) is .Some
         let style = v.style(ui.Style { bg: .Some(tint), blocks_input: !glass, overlay: native || glass })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
-            v.on_click(.Tile { generation, action: .Switch })
+            v.on_click(.Tile { generation, action: activate })
             action_name(mut v, "Focus ${tab.title}")
         }
-        if glass { glass_peer_input(mut v, generation, tab, true) }
+        if glass { glass_peer_input(mut v, generation, tab, true, activate) }
         else if tab.kind == "chat" {
             v.on_drag(|event| {
                 if event.kind != .Start { return .None }
+                if activate is .Visit { return .Some(.Tile { generation, action: activate }) }
                 .Some(.Tile { generation, action: .Press { x: event.x, y: event.y } })
             })
         }
@@ -237,7 +249,7 @@ fn pane_draft(s: State, route: str) -> Option<u64> {
         return .Some(i)
     }
     let .Some(pair) = s.split else { return .None }
-    if pair.peer.wanted != route || split_peer(s) is .None { return .None }
+    if !pair.has_peer(route) || split_peer(s) is .None { return .None }
     for i in 0..s.drafts.len() {
         let draft = s.drafts[i]
         if draft.route == route && draft.bot_scope.is_empty() && draft.workspace == pair.workspace {
@@ -256,4 +268,52 @@ priv fn peer_chat(s: State, page: Reply, width: f32, mut v: ui.View<Msg>) {
         reader_status(s.colors, "No text to preview", mut v)
     }
     chat_dock(s, page.route, dock, mut v)
+}
+
+priv fn target_pane(s: State, route: str, menu: bool) -> TileAction {
+    if s.split is .Some(pair) { return pane_target(pair, route, menu) }
+    .Reveal
+}
+
+fn pane_target(pair: PanePair, route: str, menu: bool) -> TileAction {
+    if pair.peer.wanted == route {
+        if menu { return .OtherActions }
+        return if pair.tree is .Some { .Peer } else { .Switch }
+    }
+    for i in 0..pair.parked.len() {
+        if route == pair.parked[i].reader.wanted { return .Visit { index: i, route: ui.Stamp.stamp(route), menu } }
+    }
+    .Reveal
+}
+
+fn PanePair.has_peer(pair: PanePair, route: str) -> bool {
+    if pair.peer.wanted == route { return true }
+    for pane in pair.parked {
+        if pane.reader.wanted == route { return true }
+    }
+    false
+}
+
+priv fn nested_layout(s: State, w: Workspace, pair: PanePair, tree: PaneTree, width: f32,
+                      height: f32, mut v: ui.View<Msg>) {
+    let grid = pane_grid(tree, width, ui.nonneg_f32(height - 52.0))
+    let group = v.open_stack("panes", ui.Box.fill())
+    for cell in grid.panes {
+        let rect = cell.rect
+        let .Some(stop) = split_index(w, cell.route) else { continue }
+        let .Some(tab) = split_tab(w, stop) else { continue }
+        let pad = ui.Insets { left: rect.x, top: rect.y }
+        let box = ui.Box { w: .Fixed(rect.x + rect.w), h: .Fixed(rect.y + rect.h), pad }
+        if cell.route == pair.selected || cell.route == pair.peer.wanted {
+            split_pane(s, tab, pair, cell.route == pair.selected, rect.w, box, SplitFrame {}, mut v, pair.peer)
+        } else {
+            for pane in pair.parked {
+                if cell.route != pane.reader.wanted { continue }
+                split_pane(s, tab, pair, false, rect.w, box, SplitFrame {}, mut v, pane.reader)
+                break
+            }
+        }
+    }
+    for bar in grid.dividers { nested_grip(s, bar, mut v) }
+    v.end(move group)
 }

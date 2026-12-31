@@ -64,10 +64,10 @@ priv fn tab_inset(space: f32, card: f32, end: bool, density: f32) -> f32 {
     ui.nonneg_f32(std.f32.floor(offset * density + 0.5) / density - origin)
 }
 
-fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Msg>) {
+fn tab_page(s: State, page: TabPage, room: f32, passive: bool, mut v: ui.View<Msg>, route: str = "") {
     let stage = page.stage != .Options
     let width = std.num.min(if stage { 360.0f32 } else { 220.0f32 }, std.num.max(84.0f32, room - 40.0))
-    let available = pane_room(s, v.height(), passive)
+    let available = pane_room(s, v.height(), passive, route)
     let ideal = if page.stage == .NewTerminal { 252.0f32 } else if stage { 335.0f32 } else { 41.0f32 + 24.0f32 * page.choices.len().to_f32() }
     let required = if stage { 89.0f32 } else { 65.0f32 }
     let height = std.num.min(ideal, std.num.max(required, available - 40.0))

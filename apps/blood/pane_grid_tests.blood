@@ -1,0 +1,272 @@
+namespace codevisor
+
+priv fn nested_grid_tree() -> PaneTree {
+    let right = PaneNode {
+        group: 23, axis: .Down, shares: [0.5, 0.5]
+        children: [PaneNode { route: "top" }, PaneNode { route: "bottom" }]
+    }
+    let root = PaneNode {
+        group: 17, axis: .Across, shares: [0.5, 0.5]
+        children: [PaneNode { route: "left" }, move right]
+    }
+    PaneTree { root: move root, next: 24 }
+}
+
+priv fn three_grid_columns() -> PaneTree {
+    let root = PaneNode {
+        group: 7, axis: .Across, shares: [0.25, 0.5, 0.25]
+        children: [PaneNode { route: "a" }, PaneNode { route: "b" }, PaneNode { route: "c" }]
+    }
+    PaneTree { root: move root, next: 8 }
+}
+
+test "the empty pane tree has no cells and a single route fills its frame" {
+    let tree = PaneTree {}
+    let empty = pane_grid(tree, 321.0, 200.0)
+    assert empty.panes.is_empty() && empty.dividers.is_empty()
+
+    tree.root.route = "only"
+    let grid = pane_grid(tree, 321.0, 200.0)
+    assert grid.panes.len() == 1 && grid.dividers.is_empty()
+    assert grid.panes[0].route == "only"
+    assert grid.panes[0].rect == ui.Rect.new(0.0, 0.0, 321.0, 200.0)
+}
+
+test "nested panes tile 801 by 601 around one point lines with group-local limits" {
+    let tree = nested_grid_tree()
+    let grid = pane_grid(tree, 801.0, 601.0)
+    assert grid.panes.len() == 3 && grid.dividers.len() == 2
+    assert grid.panes[0].route == "left" && grid.panes[0].rect == ui.Rect.new(0.0, 0.0, 400.0, 601.0)
+    assert grid.panes[1].route == "top" && grid.panes[1].rect == ui.Rect.new(401.0, 0.0, 400.0, 300.0)
+    assert grid.panes[2].route == "bottom" && grid.panes[2].rect == ui.Rect.new(401.0, 301.0, 400.0, 300.0)
+
+    let across = grid.dividers[0]
+    assert across.group == 17 && across.index == 0 && across.axis == .Across
+    assert across.rect == ui.Rect.new(400.0, 0.0, 1.0, 601.0)
+    assert across.leading == 400.0 && across.trailing == 400.0
+    assert across.least == 320.0 && across.most == 480.0
+
+    let down = grid.dividers[1]
+    assert down.group == 23 && down.index == 0 && down.axis == .Down
+    assert down.rect == ui.Rect.new(401.0, 300.0, 400.0, 1.0)
+    assert down.leading == 300.0 && down.trailing == 300.0
+    assert down.least == 280.0 && down.most == 320.0
+}
+
+test "nested drags clamp at both height limits and leave the parent split alone" {
+    let tree = nested_grid_tree()
+    let grid = pane_grid(tree, 801.0, 601.0)
+    let bar = grid.dividers[1]
+    assert resize_bar(mut tree, bar, 1000.0)
+    let high = pane_grid(tree, 801.0, 601.0)
+    assert high.panes[1].rect.h == 320.0 && high.panes[2].rect.h == 280.0
+    assert high.dividers[1].rect.y == 320.0
+    assert resize_bar(mut tree, bar, -100.0)
+    let low = pane_grid(tree, 801.0, 601.0)
+    assert low.panes[1].rect.h == 280.0 && low.panes[2].rect.h == 320.0
+    assert low.panes[0].rect == grid.panes[0].rect
+    assert tree.root.shares[0] == 0.5 && tree.root.shares[1] == 0.5
+}
+
+test "three siblings divide content after both lines and the second bar moves only its neighbors" {
+    let tree = three_grid_columns()
+    let grid = pane_grid(tree, 1602.0, 500.0)
+    assert grid.panes.len() == 3 && grid.dividers.len() == 2
+    assert grid.panes[0].rect == ui.Rect.new(0.0, 0.0, 400.0, 500.0)
+    assert grid.panes[1].rect == ui.Rect.new(401.0, 0.0, 800.0, 500.0)
+    assert grid.panes[2].rect == ui.Rect.new(1202.0, 0.0, 400.0, 500.0)
+    assert grid.dividers[0].index == 0 && grid.dividers[0].rect.x == 400.0
+
+    let bar = grid.dividers[1]
+    assert bar.group == 7 && bar.index == 1 && bar.axis == .Across
+    assert bar.rect == ui.Rect.new(1201.0, 0.0, 1.0, 500.0)
+    assert bar.leading == 800.0 && bar.trailing == 400.0
+    assert bar.least == 320.0 && bar.most == 880.0
+    assert resize_bar(mut tree, bar, 600.0)
+    assert tree.root.shares[0] == 0.25
+    assert tree.root.shares[1] == 0.375 && tree.root.shares[2] == 0.375
+    let moved = pane_grid(tree, 1602.0, 500.0)
+    assert moved.panes[0].rect == grid.panes[0].rect
+    assert moved.dividers[0].rect == grid.dividers[0].rect
+    assert moved.dividers[1].rect.x == 1001.0
+    assert moved.panes[2].rect == ui.Rect.new(1002.0, 0.0, 600.0, 500.0)
+}
+
+test "repeated drag samples preserve the adjacent share total and can return to the starting edge" {
+    let tree = three_grid_columns()
+    tree.root.shares = [0.35, 0.35, 0.3]
+    let grid = pane_grid(tree, 2002.0, 500.0)
+    let bar = grid.dividers[0]
+    let total = tree.root.shares[0] + tree.root.shares[1]
+    for _ in 0..64 {
+        assert resize_bar(mut tree, bar, 341.25)
+        assert tree.root.shares[0] + tree.root.shares[1] == total
+        assert !resize_bar(mut tree, bar, 341.25)
+        assert resize_bar(mut tree, bar, 559.75)
+        assert tree.root.shares[0] + tree.root.shares[1] == total
+        assert tree.root.shares[2] == 0.3
+    }
+    let moved = pane_grid(tree, 2002.0, 500.0)
+    assert (moved.panes[0].rect.w - 559.75).abs() < 0.001
+    assert resize_bar(mut tree, bar, bar.leading)
+    assert tree.root.shares[0] == 0.35 && tree.root.shares[1] == 0.35
+}
+
+test "a pinned third column keeps its preferred fraction when the first pair resizes" {
+    let tree = three_grid_columns()
+    tree.root.shares = [0.5, 0.375, 0.125]
+    let grid = pane_grid(tree, 1442.0, 500.0)
+    let bar = grid.dividers[0]
+    assert bar.leading == 640.0 && bar.trailing == 480.0
+    assert bar.least == 320.0 && bar.most == 800.0
+    assert resize_bar(mut tree, bar, 900.0)
+    assert tree.root.shares[0] == 0.625 && tree.root.shares[1] == 0.25
+    assert tree.root.shares[2] == 0.125
+    let moved = pane_grid(tree, 1442.0, 500.0)
+    assert moved.panes[0].rect.w == 800.0 && moved.panes[1].rect.w == 320.0
+    assert moved.panes[2].rect == grid.panes[2].rect
+    let restored = pane_grid(tree, 3202.0, 500.0)
+    assert restored.panes[2].rect.w == 400.0
+}
+
+test "a second minimum can bind after the smallest sibling takes its floor" {
+    let tree = three_grid_columns()
+    tree.root.shares = [0.7, 0.21, 0.09]
+    let grid = pane_grid(tree, 1282.0, 400.0)
+    assert grid.panes[0].rect.w == 640.0
+    assert grid.panes[1].rect.w == 320.0 && grid.panes[2].rect.w == 320.0
+    assert grid.dividers[0].most == 640.0
+    assert grid.dividers[1].least == 320.0 && grid.dividers[1].most == 320.0
+    assert !resize_bar(mut tree, grid.dividers[1], 400.0)
+    assert !resize_bar(mut tree, grid.dividers[0], 800.0)
+    assert tree.root.shares[0] == 0.7 && tree.root.shares[1] == 0.21 && tree.root.shares[2] == 0.09
+}
+
+test "nested minimums include internal lines and compress in proportion to subtree needs" {
+    let tree = nested_grid_tree()
+    tree.root.children[1].children[0] = PaneNode {
+        group: 24, axis: .Across, shares: [0.5, 0.5]
+        children: [PaneNode { route: "one" }, PaneNode { route: "two" }]
+    }
+    tree.next = 25
+    let grid = pane_grid(tree, 1201.0, 601.0)
+    assert grid.dividers[0].most == 559.0
+    assert grid.panes[0].rect.w == 559.0
+    assert grid.panes[1].rect.w == 320.0 && grid.panes[2].rect.w == 320.0
+    assert grid.panes[3].rect.w == 641.0
+
+    let small = pane_grid(tree, 481.5, 601.0)
+    assert small.panes[0].rect.w == 160.0 && small.panes[3].rect.w == 320.5
+    assert small.panes[1].rect.w == 159.75 && small.panes[2].rect.w == 159.75
+    assert small.dividers[0].least == 160.0 && small.dividers[0].most == 160.0
+    assert !resize_bar(mut tree, small.dividers[0], 200.0)
+}
+
+test "compressed columns keep preferred shares for a larger window" {
+    let tree = three_grid_columns()
+    let small = pane_grid(tree, 602.0, 100.0)
+    for cell in small.panes { assert cell.rect.w == 200.0 && cell.rect.h == 100.0 }
+    for bar in small.dividers {
+        assert bar.least == 200.0 && bar.most == 200.0
+        assert !resize_bar(mut tree, bar, 150.0)
+    }
+    let large = pane_grid(tree, 2002.0, 100.0)
+    assert large.panes[0].rect.w == 500.0 && large.panes[1].rect.w == 1000.0
+    assert large.panes[2].rect.w == 500.0
+}
+
+test "subpoint frames fit even the lines and invalid dimensions collapse safely" {
+    let tree = three_grid_columns()
+    let tiny = pane_grid(tree, 0.5, 0.25)
+    assert tiny.dividers[0].rect == ui.Rect.new(0.0, 0.0, 0.25, 0.25)
+    assert tiny.dividers[1].rect == ui.Rect.new(0.25, 0.0, 0.25, 0.25)
+    assert tiny.panes[2].rect == ui.Rect.new(0.5, 0.0, 0.0, 0.25)
+    for cell in tiny.panes { assert cell.rect.w == 0.0 }
+    for size in [-1.0f32, 0.0f32, std.f32.NAN, std.f32.INFINITY] {
+        let grid = pane_grid(tree, size, size)
+        for cell in grid.panes { assert cell.rect == ui.Rect.zero() }
+        for bar in grid.dividers {
+            assert bar.rect == ui.Rect.zero() && bar.leading == 0.0 && bar.trailing == 0.0
+            assert !resize_bar(mut tree, bar, 1.0)
+        }
+    }
+}
+
+test "stale group, index, axis and invalid drag samples cannot write shares" {
+    let tree = three_grid_columns()
+    let grid = pane_grid(tree, 1602.0, 500.0)
+    let bar = grid.dividers[0]
+    let stale = bar
+    stale.group = 99
+    assert !resize_bar(mut tree, stale, 500.0)
+    stale = bar
+    stale.index = 2
+    assert !resize_bar(mut tree, stale, 500.0)
+    stale.index = std.u64.MAX
+    assert !resize_bar(mut tree, stale, 500.0)
+    stale = bar
+    stale.axis = .Down
+    assert !resize_bar(mut tree, stale, 500.0)
+    stale = bar
+    stale.most = std.f32.NAN
+    assert !resize_bar(mut tree, stale, 500.0)
+    stale = bar
+    stale.rect.x = std.f32.INFINITY
+    assert !resize_bar(mut tree, stale, 500.0)
+    for value in [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY] {
+        assert !resize_bar(mut tree, bar, value)
+        stale = bar
+        stale.trailing = value
+        assert !resize_bar(mut tree, stale, 500.0)
+    }
+    assert tree.root.shares[0] == 0.25 && tree.root.shares[1] == 0.5 && tree.root.shares[2] == 0.25
+}
+
+test "invalid or missing shares fall back to equal layout and cannot be resized" {
+    let tree = three_grid_columns()
+    for value in [0.0f32, -0.5f32, std.f32.NAN, std.f32.INFINITY] {
+        tree.root.shares[0] = value
+        let grid = pane_grid(tree, 1202.0, 500.0)
+        for cell in grid.panes { assert cell.rect.w == 400.0 }
+        assert !resize_bar(mut tree, grid.dividers[0], 350.0)
+    }
+    tree.root.shares = []
+    let missing = pane_grid(tree, 1202.0, 500.0)
+    assert missing.panes[2].rect.w == 400.0
+    assert !resize_bar(mut tree, missing.dividers[1], 350.0)
+}
+
+test "resizing a minimum width pane borrows space only from its neighbor" {
+    let tree = three_grid_columns()
+    tree.root.shares = [0.5, 0.375, 0.125]
+    let grid = pane_grid(tree, 1442.0, 500.0)
+    let bar = grid.dividers[1]
+    assert bar.leading == 480.0 && bar.trailing == 320.0
+    assert !resize_bar(mut tree, bar, 520.0)
+    assert tree.root.shares[2] == 0.125
+    assert resize_bar(mut tree, bar, 400.0)
+    let moved = pane_grid(tree, 1442.0, 500.0)
+    assert moved.panes[0].rect == grid.panes[0].rect
+    assert (moved.panes[1].rect.w - 400.0).abs() < 0.001
+    assert (moved.panes[2].rect.w - 400.0).abs() < 0.001
+    assert !resize_bar(mut tree, bar, 400.0)
+    assert resize_bar(mut tree, bar, 480.0)
+    let returned = pane_grid(tree, 1442.0, 500.0)
+    for k in 0..grid.panes.len() {
+        assert (returned.panes[k].rect.w - grid.panes[k].rect.w).abs() < 0.001
+    }
+}
+
+test "a minimum-height upper pane grows without moving rows below the pair" {
+    let tree = three_grid_columns()
+    tree.root.shares = [0.1, 0.45, 0.45]
+    tree.root.axis = .Down
+    let grid = pane_grid(tree, 640.0, 1202.0)
+    let bar = grid.dividers[0]
+    assert bar.leading == 280.0 && bar.trailing == 460.0
+    assert resize_bar(mut tree, bar, 365.0)
+    let changed = pane_grid(tree, 640.0, 1202.0)
+    assert (changed.panes[0].rect.h - 365.0).abs() < 0.001
+    assert (changed.panes[1].rect.h - 375.0).abs() < 0.001
+    assert (changed.panes[2].rect.y - grid.panes[2].rect.y).abs() < 0.001
+}

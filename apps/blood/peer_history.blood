@@ -1,0 +1,105 @@
+namespace codevisor
+
+struct EarlierPeer {
+    generation: u64
+    workspace: str
+    folder: str
+    selected: str
+    route: str
+    key: str
+    before: str
+    cursor: u64
+}
+
+fn earlier_peer_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Channel<str>) {
+    if !s.settings.server.connected || s.demonstration || s.bots || s.sending is .Some { return }
+    if split_peer(s) is .None || !background_read_idle(s) { return }
+    let .Some(task) = visible_peer_history(s, scene) else { return }
+    ui.dispatch_with(mut scene, mut s, .Poll, draw, |mut state, move msg, move cmds| {
+        if !(msg is .Poll) { return on(mut state, move msg, move cmds) }
+        if !background_read_idle(state) || !task.current(state) { return move cmds }
+        let query = "history:${task.route}:${task.before}"
+        if requests.try_send(move query) is .Ok {
+            state.peer_load = Reader { wanted: task.route.clone(), pending: true, prefix: .Some(task.clone()) }
+            cmds.after(std.time.millis(32), .Poll)
+        }
+        move cmds
+    })
+}
+
+priv fn visible_peer_history(s: State, scene: ui.Scene<Msg>) -> Option<EarlierPeer> {
+    let .Some(pair) = s.split else { return .None }
+    if peer_batch(s, scene, pair, pair.peer, peer_id()) is .Some(task) { return .Some(move task) }
+    for pane in pair.parked {
+        if peer_batch(s, scene, pair, pane.reader, parked_id(pane.reader.wanted)) is .Some(task) {
+            return .Some(move task)
+        }
+    }
+    .None
+}
+
+priv fn peer_batch(s: State, scene: ui.Scene<Msg>, pair: PanePair, reader: Reader, base: ui.Id) -> Option<EarlierPeer> {
+    if reader.earlier_error || reader.prepended || reader.history_cursor > 0 || reader.pending || reader.superseded { return .None }
+    let .Some(page) = reader.reply else { return .None }
+    if !page.ok || page.history_key.is_empty() || page.before.is_empty() || page.before != "${page.history_first}" { return .None }
+    let id = base.child("chat").child("history-${reader.wanted}")
+    let .Some(port) = scene.rect_of(id) else { return .None }
+    if port.w <= 0.0 || port.h <= 0.0 || scene.scroll_of(id) > std.num.max(600.0f32, 1.5 * port.h) { return .None }
+    .Some(EarlierPeer {
+        generation: s.generation, workspace: pair.workspace.clone(), folder: pair.folder.clone()
+        selected: pair.selected.clone(), route: reader.wanted.clone(), key: page.history_key.clone()
+        before: page.before.clone(), cursor: page.cursor
+    })
+}
+
+priv fn EarlierPeer.current(task: EarlierPeer, s: State) -> bool {
+    if task.generation != s.generation || s.bots || s.demonstration || !s.settings.server.connected { return false }
+    let .Some(pair) = s.split else { return false }
+    if task.workspace != pair.workspace || task.folder != pair.folder || task.selected != pair.selected { return false }
+    let .Some(i) = s.workspace else { return false }
+    if split_peer(s) is .None { return false }
+    let w = s.navigation.workspaces[i]
+    let .Some(stop) = split_index(w, task.route) else { return false }
+    let .Some(tab) = split_tab(w, stop) else { return false }
+    if tab.kind != "chat" || tab.unsupported || tab.raster || tab.folder != pair.folder { return false }
+    if pair.peer.wanted == task.route { return task.matches(pair.peer) }
+    for pane in pair.parked {
+        if pane.reader.wanted == task.route { return task.matches(pane.reader) }
+    }
+    false
+}
+
+priv fn EarlierPeer.matches(task: EarlierPeer, r: Reader) -> bool {
+    if !ready_pane(r) || r.pending || r.superseded || r.history_cursor > 0 || !r.earlier.is_empty() { return false }
+    let .Some(page) = r.reply else { return false }
+    page.cursor == task.cursor && page.history_key == task.key && page.before == task.before &&
+        "${page.history_first}" == task.before && page.route == task.route
+}
+
+fn finish_peer_history(mut s: State, move completed: Reader) {
+    let .Some(task) = std.mem.replace(mut completed.prefix, .None) else { return }
+    if completed.superseded || completed.wanted != task.route || !task.current(s) { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    if pair.peer.wanted == task.route {
+        task.absorb(mut pair.peer, move completed)
+    } else {
+        for k in 0..pair.parked.len() {
+            if pair.parked[k].reader.wanted != task.route { continue }
+            task.absorb(mut pair.parked[k].reader, move completed)
+            break
+        }
+    }
+    s.split = .Some(move pair)
+}
+
+priv fn EarlierPeer.absorb(task: EarlierPeer, mut reader: Reader, move completed: Reader) {
+    if completed.waiting_for_history() {
+        reader.wait_until_current(completed.history_cursor)
+        return
+    }
+    reader.earlier_error = true
+    let .Some(batch) = std.mem.replace(mut completed.reply, .None) else { return }
+    if batch.archived || !batch.bot_scope.is_empty() || batch.document is .Some || batch.side is .Some { return }
+    reader.earlier = task.before.clone()
+    receive_earlier(mut reader, move batch)
+}

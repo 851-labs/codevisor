@@ -1,0 +1,289 @@
+namespace codevisor
+
+struct ReopenLayout {
+    owner: PaneOwner
+    project: str
+    handle: str
+    index: u64
+    home: Option<ReopenTab>
+    tabs: Vec<ReopenTab>
+    plan: SplitTab
+    remaining: Vec<SplitTab>
+}
+
+priv struct ReopenTab {
+    route: str
+    kind: str
+    folder: str
+    detail: str
+    raster: bool
+    temporary: bool
+    unsupported: bool
+}
+
+fn remember_layout(mut s: State, i: u64, route: str) {
+    if i >= s.navigation.workspaces.len() || route.is_empty() { return }
+    let w = s.navigation.workspaces[i]
+    let .Some(stop) = workspace_stop(s.navigation, w.id, .Some(route.clone()), false) else { return }
+    let .Some(j) = stop.tab else { return }
+    if w.archived || w.tabs[j].unsupported || !reopenable_kind(w.tabs[j].kind) { return }
+    prune_reopenings(mut s.reopenings, w, route)
+
+    let .Some(k) = split_plan(s, w, route) else { return }
+    let plan = s.layouts[k]
+    if !reopen_workspace_ready(s, w) { return }
+
+    let remaining = Vec.new<SplitTab>()
+    for n in 0..s.layouts.len() {
+        if s.layouts[n].workspace != w.id { continue }
+        if n != k { remaining.push(s.layouts[n].clone()); continue }
+        if plan.tree is .Some(tree) {
+            let .Some(reduced) = surviving_layout(plan, tree, route) else { return }
+            remaining.push(move reduced)
+        }
+    }
+
+    let tabs = Vec.new<ReopenTab>()
+    for tab in w.tabs { tabs.push(reopen_tab(tab)) }
+    let original = plan.clone()
+    if plan.floating is .Some(card) {
+        original.floating = .Some(FloatCard { anchor: card.anchor, frame: card.frame })
+    }
+    let saved = ReopenLayout {
+        owner: pane_owner(s.navigation, i, j), project: w.project.clone(), handle: w.handle.clone()
+        index: j, home: reopen_home(w), tabs: move tabs, plan: move original, remaining: move remaining
+    }
+    s.reopenings.push(move saved)
+}
+
+priv fn prune_reopenings(mut saved: Vec<ReopenLayout>, w: Workspace, route: str) {
+    let n = saved.len()
+    while n > 0 {
+        n -= 1
+        let owner = saved[n].owner
+        if owner.workspace != w.id { continue }
+        if owner.tab != route && closed_index(w, owner.tab) is .Some(k) &&
+            w.closed[k].recent && w.closed.len() - k < REOPEN_LIMIT { continue }
+        let _ = saved.try_remove(n)
+    }
+}
+
+priv fn reopen_tab(tab: Tab) -> ReopenTab {
+    ReopenTab {
+        route: tab.id.clone(), kind: tab.kind.clone(), folder: tab.folder.clone()
+        detail: if tab.kind == "terminal" { "" } else { tab.detail.clone() }
+        raster: tab.raster, temporary: tab.temporary, unsupported: tab.unsupported
+    }
+}
+
+priv fn reopen_home(w: Workspace) -> Option<ReopenTab> {
+    if w.home is .Some(home) { return .Some(reopen_tab(home)) }
+    .None
+}
+
+priv fn ReopenTab.matches(saved: ReopenTab, tab: Tab) -> bool {
+    saved.route == tab.id && saved.kind == tab.kind && saved.folder == tab.folder &&
+        saved.raster == tab.raster && saved.temporary == tab.temporary &&
+        saved.unsupported == tab.unsupported && (tab.kind == "terminal" || saved.detail == tab.detail)
+}
+
+priv fn ReopenLayout.same_home(saved: ReopenLayout, w: Workspace) -> bool {
+    let .Some(home) = saved.home else { return w.home is .None }
+    w.home is .Some(current) && home.matches(current)
+}
+
+priv fn surviving_layout(plan: SplitTab, original: PaneTree, route: str) -> Option<SplitTab> {
+    let tree = original.clone()
+    if !remove_pane(mut tree, route) { return .None }
+    let routes = pane_routes(tree)
+    if routes.len() < 2 { return .None }
+    let anchor = if plan.anchor == route { routes[0].clone() } else { plan.anchor.clone() }
+    let companion = if anchor == routes[0] { routes[1].clone() } else { routes[0].clone() }
+    let reduced = SplitTab {
+        workspace: plan.workspace.clone(), folder: plan.folder.clone(), selected: routes[0].clone()
+        anchor: move anchor, companion: move companion, second: false
+        axis: tree.root.axis, fraction: tree.root.shares[0]
+    }
+    if routes.len() > 2 { reduced.tree = .Some(move tree) }
+    .Some(move reduced)
+}
+
+priv fn reopen_workspace_ready(s: State, w: Workspace) -> bool {
+    let ids = std.Set.new<str>()
+    if w.home is .Some(home) {
+        if home.id.is_empty() || !ids.insert_str_view(home.id) { return false }
+    }
+    for tab in w.tabs {
+        if tab.id.is_empty() || !ids.insert_str_view(tab.id) { return false }
+    }
+    for other in s.navigation.workspaces {
+        if other.id == w.id { continue }
+        if other.home is .Some(home) && ids.contains_str(home.id) { return false }
+        for tab in other.tabs {
+            if ids.contains_str(tab.id) { return false }
+        }
+    }
+    if !reorder_splits_ready(s, w) { return false }
+    let .Some(pair) = s.split else { return true }
+    if pair.workspace != w.id {
+        return s.workspace != active_workspace_index(s.navigation, w.id)
+    }
+    let .Some(k) = split_plan(s, w, pair.selected) else { return false }
+    let plan = s.layouts[k]
+    if pair.folder != plan.folder || pair.axis != plan.axis || pair.fraction != plan.fraction ||
+        pair.second != plan.second || !same_reopen_tree(pair.tree, plan.tree) ||
+        !same_reopen_float(pair.floating, plan.floating) { return false }
+    let routes = reorder_routes(plan)
+    if routes.len() != pair.parked.len() + 2 { return false }
+    for route in routes {
+        if route != pair.selected && !pair.has_peer(route) { return false }
+    }
+    true
+}
+
+priv fn same_reopen_tree(a: Option<PaneTree>, b: Option<PaneTree>) -> bool {
+    let .Some(first) = a else { return b is .None }
+    let .Some(second) = b else { return false }
+    first.next == second.next && same_reopen_node(first.root, second.root)
+}
+
+priv fn same_reopen_node(a: PaneNode, b: PaneNode) -> bool {
+    if a.route != b.route || a.group != b.group || a.axis != b.axis ||
+        a.shares.len() != b.shares.len() || a.children.len() != b.children.len() { return false }
+    for i in 0..a.shares.len() {
+        if a.shares[i] != b.shares[i] { return false }
+    }
+    for i in 0..a.children.len() {
+        if !same_reopen_node(a.children[i], b.children[i]) { return false }
+    }
+    true
+}
+
+priv fn same_reopen_float(a: Option<FloatCard>, b: Option<FloatCard>) -> bool {
+    let .Some(first) = a else { return b is .None }
+    b is .Some(second) && first.anchor == second.anchor && first.frame == second.frame
+}
+
+priv fn same_reopen_group(expected: SplitTab, live: SplitTab) -> bool {
+    if expected.anchor != live.anchor || expected.folder != live.folder { return false }
+    if expected.tree is .Some { return same_reopen_tree(expected.tree, live.tree) }
+    if live.tree is .Some || expected.companion != live.companion ||
+        expected.axis != live.axis || expected.fraction != live.fraction { return false }
+    if !same_reopen_float(expected.floating, live.floating) { return false }
+    let same_selection = expected.selected == live.selected
+    same_selection == (expected.second == live.second)
+}
+
+priv fn ReopenLayout.matches(saved: ReopenLayout, s: State, w: Workspace) -> bool {
+    if saved.tabs.len() != w.tabs.len() + 1 || !reopen_workspace_ready(s, w) { return false }
+    for j in 0..w.tabs.len() {
+        let before = if j < saved.index { j } else { j + 1 }
+        if !saved.tabs[before].matches(w.tabs[j]) { return false }
+    }
+    let count = 0u64
+    for plan in s.layouts {
+        if plan.workspace == w.id { count += 1 }
+    }
+    if count != saved.remaining.len() { return false }
+    for expected in saved.remaining {
+        let .Some(k) = split_plan(s, w, expected.anchor) else { return false }
+        if !same_reopen_group(expected, s.layouts[k]) { return false }
+    }
+    saved.plan.tree is .Some || s.layouts.len() < 64
+}
+
+priv fn reopening_index(s: State, workspace: str, route: str) -> Option<u64> {
+    for k in 0..s.reopenings.len() {
+        let owner = s.reopenings[k].owner
+        if owner.workspace == workspace && owner.tab == route { return .Some(k) }
+    }
+    .None
+}
+
+priv fn reopen_identity(s: State, w: Workspace, record: ClosedPane) -> bool {
+    let route = record.tab.id
+    for plan in s.layouts {
+        if plan.workspace == w.id && plan.contains(route) { return false }
+    }
+    let .Some(k) = reopening_index(s, w.id, route) else { return true }
+    for other in s.navigation.workspaces {
+        if other.id != w.id && has_reorder_route(other, route) { return false }
+    }
+    let saved = s.reopenings[k]
+    let owner = saved.owner
+    if owner.machine != s.navigation.machine || owner.connection != s.navigation.connection ||
+        owner.checkout != s.navigation.checkout || owner.project != w.group_project ||
+        owner.group != w.project_group || saved.project != w.project || saved.handle != w.handle ||
+        !saved.same_home(w) { return false }
+    let plan = saved.plan
+    if record.index != saved.index || !saved.tabs[saved.index].matches(record.tab) { return false }
+    if plan.anchor == route { return record.beside == plan.companion }
+    record.beside == plan.anchor
+}
+
+priv fn take_reopen_layout(mut s: State, i: u64, route: str) -> Option<SplitTab> {
+    let w = s.navigation.workspaces[i]
+    let .Some(k) = reopening_index(s, w.id, route) else { return .None }
+    let .Some(saved) = s.reopenings.try_remove(k) else { return .None }
+    if !saved.matches(s, w) { return .None }
+    .Some(move saved.plan)
+}
+
+priv fn restore_original_slot(s: State, plan: SplitTab, record: ClosedPane) -> bool {
+    if plan.tree is .Some { return true }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(home) = s.navigation.workspaces[i].home else { return true }
+    if home.id != record.beside { return true }
+    for saved in s.reopenings {
+        if saved.owner.workspace == plan.workspace { return true }
+    }
+    false
+}
+
+priv fn install_reopen_layout(mut s: State, i: u64, route: str, move plan: SplitTab) -> Vec<Reply> {
+    if !plan.resolves(s.navigation.workspaces[i]) { return [] }
+    let pages = Vec.new<Reply>()
+    keep_reopen_page(mut pages, mut s.reader, s.sources, plan)
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        keep_reopen_page(mut pages, mut pair.peer, s.sources, plan)
+        for j in 0..pair.parked.len() {
+            keep_reopen_page(mut pages, mut pair.parked[j].reader, s.sources, plan)
+        }
+        s.split = .Some(move pair)
+    }
+    if plan.tree is .Some {
+        if plan.anchor == route { forget_split(mut s.layouts, plan.workspace, plan.companion) }
+        else { forget_split(mut s.layouts, plan.workspace, plan.anchor) }
+    }
+    s.layouts.push(move plan)
+    move pages
+}
+
+priv fn keep_reopen_page(mut pages: Vec<Reply>, mut reader: Reader, shelf: SourceShelf, plan: SplitTab) {
+    if reader.pending || reader.superseded || reader.raster || !plan.contains(reader.wanted) { return }
+    let .Some(page) = reader.reply else { return }
+    if !ready_pane(reader) || page.document is .None || page.document_id.is_empty() { return }
+    for doc in shelf.docs {
+        if !doc.uses(plan.workspace, reader.wanted) || doc.folder != plan.folder || doc.key != page.document_id { continue }
+        if std.mem.replace(mut reader.reply, .None) is .Some(loaded) { pages.push(move loaded) }
+        return
+    }
+}
+
+priv fn restore_reopen_pages(mut s: State, move pages: Vec<Reply>) {
+    if pages.is_empty() { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    while !pages.is_empty() {
+        let page = pages.pop() catch { NotFound {} => break }
+        if pair.peer.wanted == page.route {
+            pair.peer.reply = .Some(move page)
+            continue
+        }
+        for j in 0..pair.parked.len() {
+            if pair.parked[j].reader.wanted != page.route { continue }
+            pair.parked[j].reader.reply = .Some(move page)
+            break
+        }
+    }
+    s.split = .Some(move pair)
+}

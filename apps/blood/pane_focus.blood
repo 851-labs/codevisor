@@ -1,0 +1,28 @@
+namespace codevisor
+
+fn pane_direction_commands(s: State, pair: PanePair, mut items: Vec<CommandChoice>) {
+    let .Some(frame) = s.pane_frame else { return }
+    let grid = if pair.tree is .Some(tree) { pane_grid(tree, frame.w, frame.h) }
+        else { pair_grid(pair, frame) }
+    for direction in [PaneDirection.Left, .Right, .Up, .Down] {
+        let route = nearby_pane(grid, pair.selected, direction)
+        if route.is_empty() || !pair.has_peer(route) { continue }
+        let (title, glyph) = match direction {
+            .Left => ("Focus Split Left", "arrow.left")
+            .Right => ("Focus Split Right", "arrow.right")
+            .Up => ("Focus Split Above", "arrow.up")
+            .Down => ("Focus Split Below", "arrow.down")
+        }
+        let action = if pair.peer.wanted == route { TileAction.Peer } else { pane_target(pair, route, false) }
+        items.push(CommandChoice {
+            group: "Split", title: move title, glyph: move glyph
+            target: .Arrange { action }, owner: pair.workspace.clone(), route: move route
+        })
+    }
+}
+
+priv fn pair_grid(pair: PanePair, frame: ui.Rect) -> PaneGrid {
+    let tree = if pair.second { paired_tree(pair.peer.wanted, pair.selected, pair.axis, pair.fraction) }
+        else { paired_tree(pair.selected, pair.peer.wanted, pair.axis, pair.fraction) }
+    pane_grid(tree, frame.w, frame.h)
+}

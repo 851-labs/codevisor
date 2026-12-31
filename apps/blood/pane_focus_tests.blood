@@ -1,0 +1,31 @@
+namespace codevisor
+
+priv fn focus_by_command(mut s: State, title: str) {
+    filtered_menu(mut s, title)
+    assert s.commands.visible.len() == 1
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+}
+
+test "directional pane commands focus the nearest visible pane and keep the draft" {
+    let s = three_panes()
+    s.pane_frame = .Some(ui.Rect.new(270.0, 52.0, 1010.0, 768.0))
+    focus_by_command(mut s, "Focus Split Above")
+    assert s.reader.wanted == "main" && s.drafts[0].field.value() == "Stay here"
+    focus_by_command(mut s, "Focus Split Right")
+    assert s.reader.wanted == "file:beta" && source_index(s) is .Some
+    focus_by_command(mut s, "Focus Split Left")
+    assert s.reader.wanted == "main" && s.drafts[0].field.value() == "Stay here"
+    focus_by_command(mut s, "Focus Split Below")
+    assert s.reader.wanted == "other"
+}
+
+test "directional pane commands coexist with Focus Other Pane without ambiguous targets" {
+    let s = twin_state(true)
+    s.pane_frame = .Some(ui.Rect.new(0.0, 0.0, 920.0, 600.0))
+    focus_by_command(mut s, "Focus Split Right")
+    assert s.reader.wanted == "file:beta"
+    focus_by_command(mut s, "Focus Other Pane")
+    assert s.reader.wanted == "main"
+}

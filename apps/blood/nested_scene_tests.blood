@@ -1,0 +1,79 @@
+namespace codevisor
+
+priv fn nested_scene() -> ComposerSample {
+    let s = three_panes()
+    s.sidebar = false
+    let app = ComposerSample { state: move s, scene: ui.Scene.new<Msg>(1281.0, 821.0) }
+    app.scene.prefer(.Instant)
+    let _ = app.scene.step_with(app.state, mut app.shell, ui.OutlineText {}, draw)
+    move app
+}
+
+test "nested chat seats tile above each other alongside an uninterrupted file" {
+    let app = nested_scene()
+    let panes = pane_group_id()
+    let area = app.rect(panes)
+    let bottom = app.rect(center_id())
+    let top = app.rect(panes.child("peer").child("leaf"))
+    let file = app.rect(panes.child("pane:file:beta").child("leaf"))
+    assert top.x == area.x && top.y == area.y && bottom.x == top.x
+    assert top.w == bottom.w && top.h == bottom.h
+    assert top.bottom() + SPLIT_LINE == bottom.y && bottom.bottom() == area.bottom()
+    assert file.y == area.y && file.h == area.h && file.x == area.x + top.w + SPLIT_LINE
+    assert file.x + file.w == area.x + area.w
+    let hit = panes.child("pane:file:beta").child("leaf").child("body").child("activate")
+    app.click(hit)
+    assert app.state.reader.wanted == "file:beta"
+    assert app.rect(center_id()) == file && source_index(app.state) is .Some
+    let home = panes.child("pane:main").child("leaf").child("bar").child("title").child("select")
+    app.click(home)
+    assert app.state.reader.wanted == "main" && app.rect(center_id()) == top
+    assert app.state.active_draft == .Some(0)
+}
+
+test "a nested split uses next and previous shortcuts in visual order" {
+    let app = nested_scene()
+    let mods = ui.Mods { cmd: true, opt: true }
+    app.input(.Key { key: .Char { ch: ']' }, mods })
+    assert app.state.reader.wanted == "file:beta"
+    app.input(.Key { key: .Char { ch: ']' }, mods })
+    assert app.state.reader.wanted == "main"
+    app.input(.Key { key: .Char { ch: '[' }, mods })
+    assert app.state.reader.wanted == "file:beta"
+    assert app.state.drafts[0].field.doc.to_str() == "Stay here"
+}
+
+test "nested divider dragging changes only its branch and persists when returning" {
+    let app = nested_scene()
+    let area = app.rect(pane_group_id())
+    let file = app.rect(pane_group_id().child("pane:file:beta").child("leaf"))
+    let before = app.rect(center_id())
+    let x = before.x + before.w * 0.5
+    let y = before.y - 0.5
+    app.input(.Down { x, y })
+    assert app.scene.is_dragging()
+    app.input(.Move { x, y: y + 48.0 })
+    app.input(.Up { x, y: y + 48.0 })
+    assert app.rect(center_id()).y == before.y + 48.0
+    assert app.rect(pane_group_id().child("pane:file:beta").child("leaf")) == file
+    let .Some(tree) = app.state.layouts[0].tree else { assert false; return }
+    let grid = pane_grid(tree, area.w, area.h)
+    let second = grid.panes[1].rect
+    assert second.y + area.y == before.y + 48.0
+    let generation = app.state.generation
+    assert focus_other(mut app.state, false)
+    adjust_pane(mut app.state, generation, grid.dividers[0], 320.0)
+    let .Some(updated) = app.state.layouts[0].tree else { assert false; return }
+    let next = pane_grid(updated, area.w, area.h)
+    assert next.panes[1].rect == second
+}
+
+test "splitting the focused pane again from a shortcut puts the picker inside its rectangle" {
+    let app = nested_scene()
+    let prior = app.rect(center_id())
+    app.input(.Key { key: .Char { ch: 'd' }, mods: ui.Mods { cmd: true } })
+    assert choosing_tab(app.state)
+    let picker = app.rect(center_id())
+    assert picker.x > prior.x && picker.y == prior.y && picker.h == prior.h && picker.w < prior.w
+    assert app.state.split is .Some(pair) && pair.parked.len() == 2
+}

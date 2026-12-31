@@ -15,6 +15,7 @@ struct Reader {
     superseded: bool = false
     refresh: bool = false
     scheduled: bool = false
+    prefix: Option<EarlierPeer> = .None
     earlier: str = ""
     earlier_error: bool = false
     prepended: bool = false

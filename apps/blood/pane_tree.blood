@@ -1,0 +1,36 @@
+namespace codevisor
+
+struct PaneTree {
+    root: PaneNode = PaneNode {}
+    next: u64 = 1
+}
+
+struct PaneNode {
+    route: str = ""
+    group: u64 = 0
+    axis: SplitAxis = .Across
+    children: Vec<PaneNode> = []
+    shares: Vec<f32> = []
+}
+
+struct PaneGrid {
+    panes: Vec<PaneCell> = []
+    dividers: Vec<PaneBar> = []
+}
+
+struct PaneCell {
+    route: str
+    rect: ui.Rect
+}
+
+@derive(Copy) struct PaneBar {
+    group: u64
+    index: u64
+    axis: SplitAxis
+    rect: ui.Rect
+    leading: f32
+    trailing: f32
+    room: f32
+    least: f32
+    most: f32
+}
