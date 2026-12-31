@@ -24,6 +24,8 @@ Optional environment:
   CODEVISOR_BUILD_NUMBER          Defaults to GITHUB_RUN_NUMBER or 1.
   CODEVISOR_SOURCE_REVISION       Git commit recorded in the app bundle.
   CODEVISOR_CLEAN_DERIVED_DATA    Set to 1 to discard incremental Xcode state.
+  CODEVISOR_UPDATE_GUARD          Set to 1 to bundle codevisor-update, which keeps this version and watches
+                                  the first launch of the next one. It only acts for updates the feed marks.
   CODEVISOR_UNSIGNED_APP_ARCHIVE_OUTPUT
                                   Optional path to save the unsigned app for caching.
 EOF
@@ -153,6 +155,10 @@ cp "$agent_source" "$agent_destination"
 cp "$launch_agent_source" "$launch_agent_destination"
 rm -f "$app_path/Contents/Resources/$(basename "$launch_agent_source")"
 chmod +x "$agent_destination"
+update_guard="$app_path/Contents/Helpers/codevisor-update"
+if [[ "${CODEVISOR_UPDATE_GUARD:-}" == 1 ]]; then
+  node "$script_dir/blood-app/build-updater.mjs" "$update_guard"
+fi
 find "$app_path" -name "._*" -delete
 
 identity="${APPLE_CODESIGN_IDENTITY:-}"
@@ -218,6 +224,9 @@ sign_server_runtime() {
 sign_sparkle
 sign_browser_and_frameworks
 sign_server_runtime
+if [[ -e "$update_guard" ]]; then
+  "$sign" "${sign_args[@]}" --identifier com.851labs.HerdMan.update "$update_guard"
+fi
 
 "$sign" "${sign_args[@]}" --entitlements "$app_entitlements" "$app_path"
 codesign --verify --deep --strict "$app_path"

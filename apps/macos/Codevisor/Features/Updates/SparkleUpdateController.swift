@@ -18,6 +18,7 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
   private var serverPreparedForUpdate = false
   private var installTargetBuild: Int?
   private var progressThrottle = AppUpdateProgressThrottle()
+  private let updateGuard = UpdateGuard.live()
 
   init(
     model: AppUpdateModel,
@@ -227,53 +228,99 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
         installHandler()
         return
       }
-      let others = Self.otherRunningInstanceCount()
-      Log.updates.log("install: relaunch postponed; other instances running: \(others)")
-      guard others == 0 else {
-        self.failInstall(
-          others == 1
-            ? "Another copy of Codevisor is running. Quit it, then update again."
-            : "\(others) other copies of Codevisor are running. Quit them, then update again."
-        )
-        return
-      }
-      self.serverPreparedForUpdate = true
-      self.reportProgress("Waiting for the server…", stage: .stoppingServer)
-      let prepared = await self.serverAgent.prepareForAppUpdate(localServer: self.localServer) {
-        [weak self] status in
-        self?.reportProgress(status, stage: .stoppingServer)
-      }
-      guard prepared else {
-        self.failInstall(
-          "The Codevisor server could not be stopped safely. Restart Codevisor and try the update again."
-        )
-        return
-      }
-      let lateOthers = Self.otherRunningInstanceCount()
-      guard lateOthers == 0 else {
-        self.failInstall(
-          lateOthers == 1
-            ? "Another copy of Codevisor started while preparing the update. Quit it, then update again."
-            : "\(lateOthers) other copies of Codevisor started while preparing the update. Quit them, then update again."
-        )
-        return
-      }
-      do {
-        self.updateLeaseHandoff = try self.instanceLease.beginUpdateHandoff(
-          targetBundleVersion: item.versionString
-        )
-      } catch {
-        self.failInstall(
-          "Codevisor could not protect the app while installing the update: \(error.localizedDescription)"
-        )
-        return
-      }
-      self.reportProgress("Restarting…", stage: .restarting)
-      await AppUpdateHandoff.flushWrites()
+      let isReady = await self.isReadyToRelaunch(for: item)
+      guard isReady else { return }
       Log.updates.log("install: server prepared; handing over to Sparkle for the relaunch")
       ServerLifecycleLog.default.note("update: server prepared, Sparkle relaunching the app")
       installHandler()
     }
     return true
+  }
+
+  private func isReadyToRelaunch(for item: SUAppcastItem) async -> Bool {
+    guard isOnlyInstance(whenOne: "is running", whenMore: "are running") else { return false }
+    guard await stopServer() else { return false }
+    let hasStarted = "started while preparing the update"
+    guard isOnlyInstance(whenOne: hasStarted, whenMore: hasStarted) else { return false }
+    guard await keepThisVersion(beforeInstalling: item) else { return false }
+    guard handOverLease(to: item) else { return false }
+    reportProgress("Restarting…", stage: .restarting)
+    await AppUpdateHandoff.flushWrites()
+    return true
+  }
+
+  private func isOnlyInstance(whenOne: String, whenMore: String) -> Bool {
+    let others = Self.otherRunningInstanceCount()
+    Log.updates.log("install: relaunch postponed; other instances running: \(others)")
+    guard others > 0 else { return true }
+    failInstall(
+      others == 1
+        ? "Another copy of Codevisor \(whenOne). Quit it, then update again."
+        : "\(others) other copies of Codevisor \(whenMore). Quit them, then update again."
+    )
+    return false
+  }
+
+  private func stopServer() async -> Bool {
+    serverPreparedForUpdate = true
+    reportProgress("Waiting for the server…", stage: .stoppingServer)
+    let isStopped = await serverAgent.prepareForAppUpdate(localServer: localServer) { [weak self] status in
+      self?.reportProgress(status, stage: .stoppingServer)
+    }
+    if !isStopped {
+      failInstall(
+        "The Codevisor server could not be stopped safely. Restart Codevisor and try the update again."
+      )
+    }
+    return isStopped
+  }
+
+  private func handOverLease(to item: SUAppcastItem) -> Bool {
+    do {
+      updateLeaseHandoff = try instanceLease.beginUpdateHandoff(targetBundleVersion: item.versionString)
+      return true
+    } catch {
+      failInstall(
+        "Codevisor could not protect the app while installing the update: \(error.localizedDescription)"
+      )
+      return false
+    }
+  }
+
+  func updater(
+    _ updater: SPUUpdater,
+    shouldProceedWithUpdate updateItem: SUAppcastItem,
+    updateCheck: SPUUpdateCheck
+  ) throws {
+    guard let build = Int(updateItem.versionString), updateGuard.rulesOut(build) else { return }
+    Log.updates.log("check: build \(build) had to give its place back; waiting for a newer one")
+    if !installSessionActive { model.reportUpToDate() }
+    throw UpdateRuledOut(version: displayedVersion(for: updateItem))
+  }
+
+  private func keepThisVersion(beforeInstalling item: SUAppcastItem) async -> Bool {
+    guard UpdateGuard.isRequested(by: item.propertiesDictionary) else { return true }
+    guard let newBuild = Int(item.versionString),
+      let oldBuild = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
+    else {
+      failInstall("This update has no build number.")
+      return false
+    }
+    do {
+      try await updateGuard.prepare(from: oldBuild, to: newBuild)
+      ServerLifecycleLog.default.note("update: this version is kept; the guard follows build \(newBuild)")
+      return true
+    } catch {
+      failInstall(error.localizedDescription)
+      return false
+    }
+  }
+}
+
+private struct UpdateRuledOut: LocalizedError {
+  let version: String
+
+  var errorDescription: String? {
+    "Codevisor \(version) did not work on this Mac. It can update again when a newer version is out."
   }
 }
