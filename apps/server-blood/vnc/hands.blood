@@ -2,7 +2,9 @@ namespace server.vnc
 
 pub linear struct Hands { priv raw: i32, priv held: std.sync.Shared<std.sync.Mutex<Grip>> }
 
-priv linear struct Grip { fd: std.os.Fd, filter: ClientFilter, is_open: bool }
+priv linear enum Destination { Socket { fd: std.os.Fd }, Program { child: server.processes.Child } }
+
+priv linear struct Grip { destination: Destination, filter: ClientFilter, is_open: bool }
 
 priv const PATIENCE_MS: i32 = 10000
 priv const FOREVER: i32 = -1
@@ -11,7 +13,11 @@ priv const BOTH_WAYS: i32 = 2
 fn Hands.new(move fd: std.os.Fd) -> Hands needs { std.sys.Net } {
     let raw = fd.borrow().raw_fd()
     let _: Option<()> = try std.sys.Net.set_nonblocking(fd, true)
-    Hands { raw, held: std.sync.Shared.new_mutex(Grip { fd: move fd, filter: ClientFilter.new(), is_open: true }) }
+    Hands { raw, held: std.sync.Shared.new_mutex(Grip { destination: .Socket { fd: move fd }, filter: ClientFilter.new(), is_open: true }) }
+}
+
+fn Hands.program(move child: server.processes.Child) -> Hands {
+    Hands { raw: -1, held: std.sync.Shared.new_mutex(Grip { destination: .Program { child: move child }, filter: ClientFilter.new(), is_open: true }) }
 }
 
 fn Hands.share(hands: Hands) -> Hands { Hands { raw: hands.raw, held: hands.held.share() } }
@@ -19,19 +25,27 @@ fn Hands.share(hands: Hands) -> Hands { Hands { raw: hands.raw, held: hands.held
 fn Hands.release(move hands: Hands) needs { std.os.Libc } {
     let Hands { raw, held } = move hands
     std.sync.Shared.release_mutex_with(move held, { move last =>
-        let Grip { fd, filter, is_open } = move last
-        std.os.close_quiet(move fd)
+        let Grip { destination, filter, is_open } = move last
+        match move destination {
+            .Socket { fd } => std.os.close_quiet(move fd),
+            .Program { child } => server.processes.Child.release(move child),
+        }
     })
 }
 
 fn Hands.read(hands: Hands, mut chunk: Vec<u8>) -> Option<u64> needs { std.sys.Poll, std.os.Libc } {
     loop {
         if !is_ready(hands.raw, std.os.POLLIN, FOREVER) { return .None }
-        match hands.held.with_mutex({ mut grip => try std.os.recv(grip.fd, mut chunk) }) {
+        match hands.held.with_mutex({ mut grip => try grip.receive(mut chunk) }) {
             .Ok(count) => return .Some(count),
             .Err(errno) => if errno.code != std.os.EINTR && errno.code != std.os.EAGAIN { return .None },
         }
     }
+}
+
+priv fn Grip.receive(grip: Grip, mut chunk: Vec<u8>) -> u64 needs { std.os.Libc } fails { std.os.Errno } {
+    let .Socket { fd } = grip.destination else { fail std.os.Errno { code: std.os.EINVAL } }
+    std.os.recv(fd, mut chunk)?
 }
 
 fn Hands.pass(hands: Hands, bytes: [u8], allows: (Kind) -> bool) -> bool needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
@@ -49,23 +63,32 @@ fn Hands.let_go(hands: Hands) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     })
 }
 
-fn Hands.hang_up(hands: Hands) needs { server.wire.SocketControl, std.os.Libc } {
+fn Hands.hang_up(hands: Hands) needs { server.wire.SocketControl, std.os.Libc, server.processes.StopHost } {
     hands.held.with_mutex({ mut grip =>
         grip.is_open = false
-        server.wire.shut_down(grip.fd.borrow().raw_fd(), BOTH_WAYS)
+        match grip.destination {
+            .Socket { fd } => server.wire.shut_down(fd.borrow().raw_fd(), BOTH_WAYS),
+            .Program { child } => {
+                child.end_input()
+                if !child.wait_exit(2000000000) { child.stop() }
+            },
+        }
     })
 }
 
 priv fn Grip.write(mut grip: Grip, bytes: Vec<u8>) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
+    if !grip.is_open || bytes.is_empty() { return }
+    if grip.destination is .Program { child } { return child.write(bytes.clone()) }
+    let .Socket { fd } = grip.destination else { return }
     let waiting = std.bytes.Bytes.new()
     waiting.push_bytes(bytes)
     let sent: u64 = 0
     while grip.is_open && sent < waiting.len() {
-        if !is_ready(grip.fd.borrow().raw_fd(), std.os.POLLOUT, PATIENCE_MS) {
+        if !is_ready(fd.borrow().raw_fd(), std.os.POLLOUT, PATIENCE_MS) {
             grip.is_open = false
             return
         }
-        match try std.sys.Net.send_from(grip.fd, waiting, sent) {
+        match try std.sys.Net.send_from(fd, waiting, sent) {
             .Ok(count) => sent += count,
             .Err(error) => if !(error.kind is .WouldBlock) { grip.is_open = false },
         }
