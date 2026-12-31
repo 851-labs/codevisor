@@ -15,25 +15,26 @@ import { dirname, join, relative } from "node:path"
 
 import { dropOthers } from "./keeping.mjs"
 import { OLDEST_MACOS } from "./macos.mjs"
+import { ARCH, MACHINE } from "./target.mjs"
 
 const LIBRARY = process.platform === "win32" ? "codevisor_net_c.lib" : "libcodevisor_net_c.a"
 const CRATE = "codevisor-net-c"
 const MESSAGE_BYTES = 256 * 1024 * 1024
 
-export function netLibrary(repo, output) {
+export function netLibrary(repo, output, compiler) {
   const root = join(repo, "apps/server-blood/native/net")
-  const built = join(output, "net", keyOf(repo, root))
-  if (!existsSync(built)) buildInto(built, root, join(output, "net-target"))
+  const built = join(output, "net", keyOf(repo, root, compiler))
+  if (!existsSync(built)) buildInto(built, root, join(output, "net-target"), compiler)
   dropOthers(built)
   return built
 }
 
-function buildInto(built, root, target) {
-  const headers = compiled(root, target)
+function buildInto(built, root, target, compiler) {
+  const headers = compiled(root, target, compiler)
   mkdirSync(dirname(built), { recursive: true })
   const staging = mkdtempSync(`${built}-`)
   try {
-    copyFileSync(join(target, "release", LIBRARY), join(staging, LIBRARY))
+    copyFileSync(join(target, triple(), "release", LIBRARY), join(staging, LIBRARY))
     cpSync(headers, join(staging, "include"), { recursive: true })
     renameSync(staging, built)
     rmSync(target, { recursive: true })
@@ -42,12 +43,22 @@ function buildInto(built, root, target) {
   }
 }
 
-function compiled(root, target) {
-  const args = ["build", "--release", "--locked", "-p", CRATE, "--target-dir", target]
+function compiled(root, target, compiler) {
+  const args = [
+    "build",
+    "--release",
+    "--locked",
+    "-p",
+    CRATE,
+    "--target",
+    triple(),
+    "--target-dir",
+    target
+  ]
   const said = execFileSync("cargo", [...args, "--message-format=json-render-diagnostics"], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: OLDEST_MACOS },
+    env: { ...process.env, ...compilerFor(compiler), MACOSX_DEPLOYMENT_TARGET: OLDEST_MACOS },
     maxBuffer: MESSAGE_BYTES,
     stdio: ["ignore", "pipe", "inherit"]
   })
@@ -56,12 +67,26 @@ function compiled(root, target) {
   return join(ran.out_dir, "include")
 }
 
+function triple() {
+  return `${MACHINE}-${process.platform === "darwin" ? "apple-darwin" : "unknown-linux-gnu"}`
+}
+
+function compilerFor(compiler) {
+  const target = triple().replaceAll("-", "_")
+  return {
+    [`CC_${target}`]: compiler,
+    [`CARGO_TARGET_${target.toUpperCase()}_LINKER`]: compiler
+  }
+}
+
 function isOwnBuild({ reason, package_id: id }) {
   return reason === "build-script-executed" && id.includes(CRATE)
 }
 
-function keyOf(repo, root) {
-  const hash = createHash("sha256").update(`${process.platform}-${process.arch}-${OLDEST_MACOS}`)
+function keyOf(repo, root, compiler) {
+  const hash = createHash("sha256").update(
+    `${process.platform}-${ARCH}-${OLDEST_MACOS}-${compiler}`
+  )
   const shared = join(repo, "packages/net")
   const files = [
     join(repo, "rust-toolchain.toml"),

@@ -13,15 +13,15 @@ import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { unpackZig, zigRelease } from "../../../packages/devtools/src/blood-release.ts"
+import { MACHINE } from "./target.mjs"
 
 const REPOSITORY = process.env.GHOSTTY_REPOSITORY ?? "https://github.com/ghostty-org/ghostty.git"
-const MACHINES = { arm64: "aarch64", x64: "x86_64" }
-const SYSTEMS = { darwin: "macos", linux: "linux-gnu", win32: "windows-msvc" }
+const SYSTEMS = { darwin: "macos", linux: "linux-gnu.2.28", win32: "windows-msvc" }
 const LIBRARY = process.platform === "win32" ? "ghostty-vt-static.lib" : "libghostty-vt.a"
 
 export async function ghosttyLibrary(repo, output) {
   const ref = readFileSync(join(repo, "packages/terminal/resources/GHOSTTY-VT-REF"), "utf8").trim()
-  const target = `${MACHINES[process.arch]}-${SYSTEMS[process.platform]}`
+  const target = `${MACHINE}-${SYSTEMS[process.platform]}`
   const built = join(output, "ghostty-vt", `${ref}-${target}`)
   if (!existsSync(built)) await buildInto(built, ref, target)
   return built
@@ -51,7 +51,8 @@ async function buildInto(built, ref, target) {
 async function publish(ready, built) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return renameSync(ready, built)
+      renameSync(ready, built)
+      return
     } catch (error) {
       if (existsSync(built)) return
       if (process.platform !== "win32" || attempt >= 10 || !["EPERM", "EBUSY"].includes(error.code))

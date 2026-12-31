@@ -1,0 +1,30 @@
+namespace server.processes
+
+@tag("live")
+test "a program that can't start leaves no process behind" {
+    if std.os.target() == .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, ChildHost, ProcessTable } {
+        let changes = std.sync.Channel.unbounded<()>()
+        let (trees, sampler) = open_trees(changes.sink())
+        let crew = Crew.new()
+        defer {
+            Crew.release(move crew)
+            Sampler.release(move sampler)
+            Trees.release(move trees)
+            std.sync.Channel.release(move changes)
+        }
+
+        let started = move try start_child(Launch { program: "/nothing/here", args: [] }, trees, crew)
+        match move started {
+            .Ok((child, output)) => {
+                Child.release(move child)
+                ChildOutput.release(move output)
+                assert false
+            },
+            .Err(thrown) => assert thrown.is_code("ENOENT"),
+        }
+
+        let own = ProcessTable.own()
+        assert !list_processes().any({ process => process.parent == own && process.is_zombie })
+    }
+}

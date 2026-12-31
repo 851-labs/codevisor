@@ -7,12 +7,13 @@ import { bloodPace, queueThisScript } from "../../packages/devtools/src/cpu-queu
 import { ghosttyLibrary } from "./native/ghostty.mjs"
 import { netLibrary } from "./native/net.mjs"
 import { quickjsSources } from "./native/quickjs.mjs"
+import { ARCH, IS_CROSS } from "./native/target.mjs"
 
 await queueThisScript({ pace: bloodPace(process.argv.slice(2)) })
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
-const output = join(repo, "tmp/blood-server")
+const output = join(repo, IS_CROSS ? `tmp/blood-server-${ARCH}` : "tmp/blood-server")
 const { tool, environment: blooded } = await ensureBlood("server")
 
 const PROGRAMS = {
@@ -39,7 +40,8 @@ function buildProgram(name, isRelease) {
   if (entry === undefined) throw new Error(`Unknown program ${name}`)
   const program = isRelease ? name : `${name}-dev`
   const file = join(output, "bin", process.platform === "win32" ? `${program}.exe` : program)
-  blood(["build", entry, ...(isRelease ? [] : ["--dev"]), "-o", file])
+  const target = IS_CROSS ? ["--target", `linux-${ARCH}`] : []
+  blood(["build", entry, ...(isRelease ? [] : ["--dev"]), ...target, "-o", file])
 }
 
 function blood(words) {
@@ -67,10 +69,26 @@ async function nativeEnvironment() {
     return windowsEnvironment(repo, output, blooded)
   }
   const { nativeLibrary } = await import("./native/library.mjs")
+  const compiler = await cCompiler()
   const ghostty = await ghosttyLibrary(repo, output)
-  const net = netLibrary(repo, output)
+  const net = netLibrary(repo, output, compiler)
   const quickjs = await quickjsSources(output)
-  const native = await nativeLibrary({ cwd, repo, output, ghostty, net, quickjs })
+  const native = await nativeLibrary({ cwd, repo, output, compiler, ghostty, net, quickjs })
   const libraries = [native, ghostty, net, process.env.LIBRARY_PATH]
-  return { ...process.env, ...blooded, LIBRARY_PATH: libraries.filter(Boolean).join(":") }
+  return {
+    ...process.env,
+    ...blooded,
+    ...(process.platform === "linux" ? portable(compiler) : {}),
+    LIBRARY_PATH: libraries.filter(Boolean).join(":")
+  }
+}
+
+async function cCompiler() {
+  if (process.platform !== "linux") return "cc"
+  const { linuxCompiler } = await import("./native/linux-compiler.mjs")
+  return linuxCompiler(output)
+}
+
+function portable(compiler) {
+  return { BLOOD_CC: compiler, BLOOD_NO_RELR: "1", BLOOD_CPU: process.env.BLOOD_CPU ?? "generic" }
 }

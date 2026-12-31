@@ -314,17 +314,17 @@ describe("folder claims", together, () => {
 
   it("pick food names alike", async () => {
     const known = new Set(productionFoodWorktreeNames)
-    const [left, ...others] = productionFoodWorktreeNames
     const { runner, base } = started
     const root = join(base, "food")
 
     const alone = await runner.checkouts.claimNamedFolder(claim(root, { style: "production" }))
     assert.ok(known.has(alone))
+    const left = productionFoodWorktreeNames.find((name) => name !== alone)
     const last = await runner.checkouts.claimNamedFolder(
       claim(
         root,
         { style: "production" },
-        others.filter((name) => name !== left)
+        productionFoodWorktreeNames.filter((name) => name !== left)
       )
     )
     assert.equal(last, left)

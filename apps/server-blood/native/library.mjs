@@ -17,6 +17,7 @@ import { dropOthers } from "./keeping.mjs"
 import { OLDEST_MACOS } from "./macos.mjs"
 import { mascotArt } from "./mascot-art.mjs"
 import { sandboxPrograms } from "./sandbox-programs.mjs"
+import { ARCH } from "./target.mjs"
 
 const OWN_SOURCES = [
   "sqlite_host.c",
@@ -42,7 +43,7 @@ const OWN_HEADERS = ["authorities.h", "confinement.h", "engine_host.h", "launchi
 
 const run = promisify(execFile)
 
-export async function nativeLibrary({ cwd, repo, output, ghostty, net, quickjs }) {
+export async function nativeLibrary({ cwd, repo, output, compiler, ghostty, net, quickjs }) {
   const sqlite = sqliteSources(repo)
   const native = (name) => join(cwd, "native", name)
   const texts = [
@@ -58,8 +59,10 @@ export async function nativeLibrary({ cwd, repo, output, ghostty, net, quickjs }
   if (process.platform === "darwin") args.push(`-mmacosx-version-min=${OLDEST_MACOS}`)
 
   const headers = OWN_HEADERS.map((name) => readFileSync(native(name), "utf8"))
-  const settings = JSON.stringify([process.arch, args, headers])
-  const objects = await Promise.all(texts.map((text) => compiled(output, args, settings, text)))
+  const settings = JSON.stringify([ARCH, compiler, args, headers])
+  const objects = await Promise.all(
+    texts.map((text) => compiled(output, compiler, args, settings, text))
+  )
   const library = await archived(output, objects)
   dropOthers(...objects)
   dropOthers(library)
@@ -77,11 +80,11 @@ export function sqliteSources(repo) {
   return { folder: join(root, "deps/sqlite3"), flags }
 }
 
-function compiled(output, args, settings, text) {
+function compiled(output, compiler, args, settings, text) {
   return kept(join(output, "native/objects", keyOf(settings, text)), async (staging) => {
     const source = join(staging, "source.c")
     writeFileSync(source, text)
-    await run("cc", [...args, "-c", source, "-o", join(staging, "object.o")])
+    await run(compiler, [...args, "-c", source, "-o", join(staging, "object.o")])
     rmSync(source)
   })
 }

@@ -86,6 +86,20 @@ what it's made from changes:
 Don't add a `package.json` here. A workspace gets a `node_modules` folder of links, and Blood refuses
 a package folder that has links in it. That's why the tests live in `apps/server-conformance`.
 
+### On Linux
+
+Install clang 16 or newer and lld (`apt install clang lld`). `native/linux-compiler.mjs` builds
+everything against glibc 2.28, which is also the oldest that the bundled Node runs on. The headers and
+libraries come from pinned Debian packages, listed in `native/linux-sysroot.lock.json`, so it doesn't
+matter how new the building machine is. The programs need nothing but glibc.
+
+`dev.mjs` also turns off two defaults of the Blood compiler: packed relocations, which need glibc 2.36,
+and instructions that older processors and emulated containers don't have. Set `BLOOD_CPU` to build for
+a newer processor.
+
+`CODEVISOR_BLOOD_ARCH=arm64` builds for arm64 on an x64 machine and the other way round, into
+`tmp/blood-server-<arch>`. It needs `rustup target add aarch64-unknown-linux-gnu`.
+
 ### Generated files
 
 These folders are written by the `generate.mjs` in them, from the TypeScript that both servers share.
@@ -194,6 +208,9 @@ Everything goes through `processes`.
 - `child_host.c` and `pty_host.c` start programs with `fork`. Between `fork` and `exec` they make only
   async-signal-safe calls, and so does everything in `launching.c`. Each word of a launch ends in a
   NUL, so the argument list points into the caller's buffer.
+- A child must not get the server's open files, or it would hold connections, locks and other
+  children's pipes open. Linux before 5.9 and strict containers refuse `close_range`, so `launching.c`
+  reads `/proc/self/fd` there, and starts over until nothing is left to close.
 - `process_table.c` prints a start time in the words of `ps -o lstart`, which is how a recorded
   process is recognised. On Linux it reads `/proc/<pid>/stat` after the last parenthesis, because a
   program's name can hold spaces and parentheses, and it reads the boot time once, because the clock
