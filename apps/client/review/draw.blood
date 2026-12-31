@@ -123,17 +123,13 @@ priv fn State.cell(
         }
         kit.gutter_row(mut v, gutter, p)
         let area = ui.Rect.new(GUTTER_WIDTH, 0.0, std.num.max(rect.w - GUTTER_WIDTH, 1.0), rect.h)
-        kit.place_styled(mut v, "code", area, ui.Style { clip_children: true }) { mut v =>
-            let spans: Vec<text.LineSpan> = []
-            let lexer = text.LineLexer.start(f.language)
-            lexer.line(line, mut spans)
-            let seen = kit.cells.Viewport {
-                scroll_x: s.left, w: area.w, tab_width: 4, char_width: kit.cells.CodeFont {}.char_width(mut v)
-            }
-            let part = kit.cells.LineLayout.of(line, .None, 4).visible_part(0, seen)
-            let run = kit.cells.TextRun.layout(mut v, line[part.from.byte..part.to], part, spans, seen)
-            run.paint(mut v, p, -s.left, (rect.h - kit.cells.CODE_LINE_HEIGHT) / 2.0)
+        let spans: Vec<text.LineSpan> = []
+        let lexer = text.LineLexer.start(f.language)
+        lexer.line(line, mut spans)
+        let seen = kit.cells.Viewport {
+            scroll_x: s.left, w: area.w, tab_width: 4, char_width: kit.cells.CodeFont {}.char_width(mut v)
         }
+        kit.cells.paint_code(mut v, line, spans, seen, area, p)
         let side: Side = if mark is .Removed { .Before(number ?? 0) } else { .After(number ?? 0) }
         for c in s.comments {
             if c.at.line == side && c.at.file == revision(f) {
