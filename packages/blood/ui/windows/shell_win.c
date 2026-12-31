@@ -534,6 +534,7 @@ typedef struct WinCaptionFrame {
 
 typedef struct WinShell {
     FilePaths         selection, clipboard_items, hover_items, dropped_items;
+    uint64_t          lend_sequence, lend_result;
     enum { ASK_DROP, ACCEPT_DROP, REJECT_DROP } drop_reply;
     TextSpot *spots;
     size_t spot_count;
@@ -1937,6 +1938,7 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 #include "menu.inc"
 #include "drop.inc"
+#include "outgoing.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -6081,9 +6083,6 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
 uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float w, float h, float radius, const uint8_t *parcel_ptr, uint64_t parcel_len) { return 0; }
-uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files_ptr, uint64_t files_len) { return 0; }
-uint64_t blood_ui_lent(uint64_t host) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
