@@ -15,7 +15,7 @@ pub fn find_runtime(flags: Flags, env: server.environment.Environment) -> Runtim
 
 pub fn Runtime.runner_words(runtime: Runtime, env: server.environment.Environment, data: str, video_tool: str) -> Vec<str> needs { std.sys.Fs } {
     let resources = env.filled("CODEVISOR_TERMINAL_RESOURCES") ?? server.files.join(runtime.root, "terminal")
-    let words: Vec<str> = [env.filled("CODEVISOR_BLOOD_RUNNER") ?? server.files.join(runtime.root, "libexec/codevisor-runner"), "--data-dir", data.clone(), "--terminal-resources", resources]
+    let words: Vec<str> = [env.filled("CODEVISOR_BLOOD_RUNNER") ?? server.files.join(runtime.root, if std.os.target() == .Windows { "libexec/codevisor-runner.exe" } else { "libexec/codevisor-runner" }), "--data-dir", data.clone(), "--terminal-resources", resources]
     if video_tool != "" { words.append_cloned(["--video-tool", video_tool.clone()]) }
     if runtime.page_tool(env) is .Some(page_tool) { words.append_cloned(["--page-tool", page_tool]) }
     words
@@ -23,7 +23,7 @@ pub fn Runtime.runner_words(runtime: Runtime, env: server.environment.Environmen
 
 pub fn Runtime.video_tool(runtime: Runtime, env: server.environment.Environment) -> str needs { std.sys.Fs } {
     if env.filled("CODEVISOR_VIDEO_TOOL") is .Some(given) { return given }
-    let own = server.files.join(runtime.root, "bin/ffmpeg")
+    let own = server.files.join(runtime.root, if std.os.target() == .Windows { "bin/ffmpeg.exe" } else { "bin/ffmpeg" })
     if server.files.exists(own) { own } else { "" }
 }
 

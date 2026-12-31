@@ -15,24 +15,15 @@ pub const TIMED_OUT: str = "Computer Use helper timed out"
 priv const FOREVER_NS: u64 = 4611686018427387904
 priv const GONE: str = "Computer Use helper closed"
 priv const CANCELLED: str = "Computer Use request was cancelled"
-priv const UNREACHABLE: str = "Computer Use helper couldn't be reached"
 priv const READ_BYTES: u64 = 65536
 
-priv linear struct SocketReader { fd: std.os.Fd, line: Line }
+priv linear struct SocketReader { fd: std.sync.Shared<std.os.Fd>, line: Line }
 
 priv linear struct ProgramReader { output: server.processes.ChildOutput, line: Line }
 
 pub fn line_over(crew: server.processes.Crew, move fd: std.os.Fd) -> Line needs { server.harness.HarnessHost, std.sys.Net } fails { Refusal } {
-    let .Ok(cutter) = move try server.wire.copy_of(fd) else {
-        std.os.close_quiet(move fd)
-        fail Refusal { message: UNREACHABLE.clone() }
-    }
-    let .Ok(incoming) = move try server.wire.copy_of(fd) else {
-        std.os.close_quiet(move fd)
-        std.os.close_quiet(move cutter)
-        fail Refusal { message: UNREACHABLE.clone() }
-    }
-    let line = Line.new(voice_over(move fd, move cutter), true)
+    let incoming = std.sync.Shared.new(move fd)
+    let line = Line.new(voice_over(incoming.share()), true)
     let reader = SocketReader { fd: move incoming, line: line.share() }
     crew.keep(std.sys.Thread.spawn<SocketReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { SocketReader.run(move reader) }), { move refused => SocketReader.release(move refused) })
     move line
@@ -108,7 +99,7 @@ priv fn Line.hear(line: Line, spoken: [u8]) {
 priv fn SocketReader.run(move reader: SocketReader) needs { std.os.Libc, std.sys.Net } {
     let lines = server.harness.LineReader.new()
     let bytes = std.bytes.Bytes.new()
-    while (std.sys.Net.recv_upto(reader.fd, mut bytes, READ_BYTES) ?? 0) > 0 {
+    while (reader.fd.with({ fd => std.sys.Net.recv_upto(fd, mut bytes, READ_BYTES) ?? 0 })) > 0 {
         for spoken in lines.take(bytes.view_of()) { reader.line.hear(spoken) }
         bytes.clear()
     }
@@ -118,7 +109,7 @@ priv fn SocketReader.run(move reader: SocketReader) needs { std.os.Libc, std.sys
 
 priv fn SocketReader.release(move reader: SocketReader) needs { std.os.Libc } {
     let SocketReader { fd, line } = move reader
-    std.os.close_quiet(move fd)
+    std.sync.Shared.release_with(move fd, { move last => std.os.close_quiet(move last) })
     Line.release(move line)
 }
 

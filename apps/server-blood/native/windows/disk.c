@@ -62,3 +62,12 @@ int32_t codevisor_disk_allows(const char *path, int32_t mode) {
   CloseHandle(item);
   return 0;
 }
+
+int32_t codevisor_disk_parent_gone(void) {
+  HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  if (GetFileType(input) != FILE_TYPE_PIPE) return 0;
+  DWORD waiting;
+  if (PeekNamedPipe(input, NULL, 0, NULL, &waiting, NULL)) return 0;
+  DWORD error = GetLastError();
+  return error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED;
+}

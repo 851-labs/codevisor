@@ -4,7 +4,7 @@ pub linear struct Outgoing { priv letters: std.sync.Sink<Letter> }
 
 pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.sync.Shared<std.os.Fd>, priv medium: Medium }
 
-priv linear enum Letter { Message { frame: Frame }, Marker { reached: std.sync.Sink<()> }, End }
+linear enum Letter { Message { frame: Frame }, Marker { reached: std.sync.Sink<()> }, End }
 
 fn open_outgoing(move fd: std.sync.Shared<std.os.Fd>, medium: Medium) -> (Outgoing, Writer) {
     let letters = std.sync.Channel.unbounded<Letter>()
@@ -69,12 +69,12 @@ priv fn Outgoing.post(outgoing: Outgoing, move letter: Letter) {
     }
 }
 
-priv fn reach(move reached: std.sync.Sink<()>) {
+fn reach(move reached: std.sync.Sink<()>) {
     let _ = reached.try_send(())
     std.sync.Sink.release(move reached)
 }
 
-priv fn Letter.drop(move letter: Letter) {
+fn Letter.drop(move letter: Letter) {
     match move letter {
         .Marker { reached } => std.sync.Sink.release(move reached),
         .Message { frame } => {},

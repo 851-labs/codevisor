@@ -2,6 +2,8 @@ namespace server.files
 
 pub shareable extern service Access {
     @target(os: "windows")
+    fn parent_gone() -> i32 = "codevisor_disk_parent_gone"
+    @target(os: "windows")
     fn allows(path: std.ffi.CStr, mode: i32) -> i32 = "codevisor_disk_allows"
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
     fn chmod(path: std.ffi.CStr, mode: i32) -> i32 = "chmod"

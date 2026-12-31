@@ -2,8 +2,6 @@ namespace server.wire
 
 priv const CONFIRM_EVERY: u64 = 64
 
-priv const F_DUPFD_CLOEXEC: i32 = if std.os.linux() { 1030 } else { 67 }
-
 @derive(Copy, Eq) enum Medium { Socket, Pipe }
 
 pub linear struct Connection { pub incoming: Incoming, pub outgoing: Outgoing, pub writer: Writer }
@@ -19,8 +17,6 @@ pub fn Connection.pipes(move input: std.os.Fd, move output: std.os.Fd) -> Connec
     let incoming = Incoming { source: std.sync.Shared.new(move input), medium: .Pipe }
     Connection { incoming: move incoming, outgoing: move outgoing, writer: move writer }
 }
-
-pub fn copy_of(fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } { std.os.from_raw(std.os.Libc.fcntl(fd.borrow().raw_fd(), F_DUPFD_CLOEXEC, 0)?) }
 
 pub fn Connection.close(move connection: Connection) needs { std.sys.Fs } {
     let Connection { incoming, outgoing, writer } = move connection
