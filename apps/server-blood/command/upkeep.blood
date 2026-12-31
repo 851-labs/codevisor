@@ -23,7 +23,7 @@ pub fn logs(desk: Desk, is_following: bool) -> u8 needs { server.app.AppHost } {
     }
     let path = log_file(desk)
     if !server.files.can_read(path) { return refuse("No log file at $path") }
-    if std.os.target() == .Windows { return windows_logs(desk, path, is_following) }
+    if std.os.target() == .Windows { return windows_logs(path, is_following) }
     args.push(path)
     become(desk, "tail", args)
 }
