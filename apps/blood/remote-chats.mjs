@@ -160,14 +160,24 @@ async function room(transport, target, storage, assets) {
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
   const post = (path, body, validate) => write("POST", path, body, validate)
-  const overview = inspectorActivity({ info, routes, project }, get, post, verifyTab)
+  const inspector = {
+    register(rows, all, listing) {
+      for (const row of rows) {
+        const home = row.home ?? view.workspaces.find((item) => item.id === row.id)?.home
+        tree.assign({ ...row, home }, all, listing)
+      }
+    }
+  }
+  const overview = inspectorActivity(
+    { info, routes, project, registry, inspector, manageAgents: !transport.sandbox },
+    get,
+    post,
+    verifyTab,
+    write
+  )
   const actions = liveActions({
     sides,
-    inspector: {
-      register(rows, all, listing) {
-        for (const row of rows) tree.assign(row, all, listing)
-      }
-    },
+    inspector,
     files,
     info,
     navigation,
@@ -240,6 +250,7 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    relative: overview.action,
     saveDocument: tree.saveDocument,
     submit: delivery.submit.bind(delivery),
     answer: actions.questions.answer,

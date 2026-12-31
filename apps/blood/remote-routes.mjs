@@ -38,6 +38,7 @@ const reads = [
 const creates = [
   /^terminals$/,
   /^sessions$/,
+  /^agents\/[\w-]{1,128}\/archive$/,
   /^(workspaces|projects\/scratch)$/,
   /^projects\/[\w-]{1,128}\/worktree-setups$/,
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
@@ -57,13 +58,18 @@ export function remoteRoute(path, method, sandbox) {
     case "PUT":
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
-      if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false
+      if (
+        sandbox &&
+        (path === "workspaces" || path.startsWith("projects/") || path.startsWith("agents/"))
+      )
+        return false
       return (
         taskOperation(path, "stop") ||
         uploadPath(path) ||
         creates.some((pattern) => pattern.test(path))
       )
     case "PATCH":
+      if (!sandbox && /^sessions\/[\w-]{1,128}$/.test(path)) return true
       return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)
     case "DELETE":
       return /^sessions\/[\w-]{1,128}\/(?:queue\/[\w-]{1,128}|goal|plan-approval)$/.test(path)

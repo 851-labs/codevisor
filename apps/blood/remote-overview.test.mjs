@@ -216,6 +216,6 @@ test("the child pill and the Info card agree about existing remote chat tabs", m
   assert.equal(row.id, child.id)
   assert.equal(row.title, child.title)
   assert.equal(row.available, true)
-  assert.equal(row.manage, undefined)
+  assert.equal(row.manage, true)
   assert.deepEqual(f.writes, [])
 })

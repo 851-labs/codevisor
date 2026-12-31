@@ -13,6 +13,7 @@ enum RelativeAction {
 }
 
 struct RelativePanel {
+    relay: str = ""
     generation: u64 = 0
     source: str = ""
     key: str = ""
@@ -68,6 +69,7 @@ fn composer_family(s: State) -> Option<ChatOverview> {
 
 fn relative_current(s: State) -> bool {
     let p = s.relative
+    if current_relay(s) != p.relay || missing_machine_chat(s) { return false }
     if s.menu != .ManageAgent || browsing(s) || s.demonstration || s.preediting || p.source.is_empty() ||
         p.generation != s.generation || s.reader.wanted != p.source || p.key.is_empty() { return false }
     let .Some(chat) = workspace_relation(s, p.id) else { return false }
@@ -95,10 +97,11 @@ fn relative_cancel() -> ui.Id {
 }
 
 priv fn begin_relative(mut s: State, chat: RelatedChat, op: RelativeOperation) {
+    if missing_machine_chat(s) { return }
     if browsing(s) || s.demonstration || s.bots || s.menu != .Closed || s.preediting || chat.agent_key.is_empty() || relative_busy(s) { return }
     let step = if op == .Open { RelativeStep.Queued } else { RelativeStep.Review }
     s.relative = RelativePanel {
-        generation: s.generation, source: s.reader.wanted.clone(), key: chat.agent_key.clone()
+        generation: s.generation, source: s.reader.wanted.clone(), key: chat.agent_key.clone(), relay: current_relay(s).to_owned()
         id: chat.id.clone(), title: chat.title.clone(), op, step
     }
     s.children_popup = ChildrenPopup {}
@@ -169,7 +172,7 @@ fn start_relative(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cm
     if s.relative.step != .Queued { return false }
     if relative_current(s) {
         let data = relative_request(s.relative)
-        if !data.is_empty() && requests.try_send("@relative:${data}") is .Ok {
+        if !data.is_empty() && requests.try_send(machine_query(current_relay(s), "@relative:${data}")) is .Ok {
             s.relative.step = .Pending
             cmds.after(std.time.millis(32), .Poll)
             return true
@@ -212,6 +215,10 @@ priv fn install_relative_tab(mut s: State, reply: Reply) -> bool {
     let .Some(i) = active_workspace_index(s.navigation, reply.agent_workspace) else { return false }
     if tab.kind != "chat" || tab.id != s.relative.id || tab.folder.is_empty() || tab.temporary { return false }
     if occupied_tab(s.navigation, tab.id) { return false }
+    let peer = current_relay(s)
+    let workspace = s.navigation.workspaces[i]
+    if workspace.relay != peer || workspace.relay_missing { return false }
+    if tab.folder.starts_with("@folder:") != !peer.is_empty() { return false }
     s.navigation.workspaces[i].tabs.push(tab.clone())
     refresh_arriving_chats(mut s, reply.agent_workspace)
     dismiss_drawer(mut s)

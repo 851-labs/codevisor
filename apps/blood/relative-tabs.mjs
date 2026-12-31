@@ -112,7 +112,10 @@ export function relativeTarget(chat, subject, links, data) {
   if (!plain(project) || !plain(session) || session.isDetached || !plain(subject.session))
     return undefined
   const side = registeredSide(session, data)
-  const manage = (session.workspaceId == null || !!side) && typeof session.title === "string"
+  const manage =
+    data.manageAgents !== false &&
+    (session.workspaceId == null || !!side) &&
+    typeof session.title === "string"
   const tab = destination(chat, links, data)
   if (!manage && !tab) return undefined
   const target = identity(session)
@@ -124,7 +127,7 @@ export function resolveRelative(context, entry, listing, published) {
   const { routes, info, verifyTab } = context
   const { owner, auth, cursor } = entry
   requireRelative(owner === routes.get(owner.id) && listing.eventCursor >= cursor)
-  const fresh = projectNavigation(info, listing)
+  const fresh = (context.project ?? projectNavigation)(info, listing)
   const id = auth.target.id
   let result
   const decorate = (chat, subject, links) => {
@@ -213,10 +216,15 @@ export async function openRelative(context, entry) {
   const tab = row.tabs.find((item) => item.id === id)
   const route = found.auth.tab.known
   const combined = new Map(routes).set(id, route)
-  inspector.register([{ id: workspace, tabs: [tab] }], combined)
+  inspector.register([{ id: workspace, tabs: [tab] }], combined, found.listing)
   requireRelative(tab.folder)
   routes.set(id, route)
-  registry.addTabs(workspace, [tab])
+  try {
+    registry.addTabs(workspace, [tab], found.listing)
+  } catch (error) {
+    if (routes.get(id) === route) routes.delete(id)
+    throw error
+  }
   sidebar?.register(row, found.listing)
   return { ok: true, agent_id: id, agent_workspace: workspace, agent_tab: tab }
 }

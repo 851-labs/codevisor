@@ -13,7 +13,8 @@ export function relativeMenu(context) {
   const issued = new WeakMap()
   const pending = new Set()
 
-  function family(id, listing, fresh = projectNavigation(info, listing)) {
+  const projectChats = context.project ?? projectNavigation
+  function family(id, listing, fresh = projectChats(info, listing)) {
     const owner = routes.get(id)
     const old = issued.get(owner)
     const next = new Map()
@@ -57,6 +58,7 @@ export function relativeMenu(context) {
   const action = agentActions({
     get,
     inspect,
+    reconciled: context.registry?.reconciled,
     write: (method, path, body, verify) => write(method, path, body, verify, "relative")
   })
 

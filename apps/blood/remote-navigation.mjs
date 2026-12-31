@@ -101,6 +101,22 @@ export function machineRegistry({
   return {
     prepare,
     listed,
+    get destinations() {
+      return view.workspaces
+    },
+    reconciled(listing) {
+      const at = cursor(listing)
+      requireCurrent(at >= through)
+      through = at
+      revision++
+    },
+    updateChat(workspace, id, title) {
+      const row = view.workspaces.find((w) => w.id === workspace)
+      const tab = row?.tabs.find((t) => t.id === id && (t.kind ?? "chat") === "chat")
+      if (!tab) return
+      if (title) tab.title = title
+      else row.tabs = row.tabs.filter((t) => t !== tab)
+    },
     order: (fresh) => fresh.workspaces,
     add(row, listing) {
       const route = routes.get(row.home.id)
