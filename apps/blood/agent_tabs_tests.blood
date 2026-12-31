@@ -1,0 +1,217 @@
+namespace codevisor
+
+priv const AGENT_BLUE: str = "@subagent:00000000-0000-4000-8000-000000000001"
+priv const AGENT_GREEN: str = "@subagent:00000000-0000-4000-8000-000000000002"
+
+priv fn agent_app() -> DraftScene {
+    let s = picker_workspace()
+    s.sidebar = false
+    s.pulse.reduced = true
+    let progress = TurnProgress { steps: [
+        WorkStep { kind: "agent", text: "Review contrast", agent: AGENT_BLUE },
+        WorkStep { kind: "agent", text: "Inspect layout", agent: AGENT_GREEN }
+    ] }
+    let prompt = Line { user: true, text: "Check the theme" }
+    let page = Reply { route: "home", ok: true, following: true, cursor: 90, progress: .Some(move progress), lines: [move prompt] }
+    exchange_history_page(mut s.reader, "home", move page)
+    let app = DraftScene { state: move s, scene: ui.Scene.new<Msg>(1180.0, 760.0) }
+    app.scene.prefer(.Instant)
+    app.step()
+    move app
+}
+
+priv fn agent_chip(i: u64) -> ui.Id {
+    history_id("home").child("progress").index(i).child("heading")
+}
+
+priv fn DraftScene.activate_agent(mut app: DraftScene, i: u64) {
+    let id = agent_chip(i)
+    assert app.scene.rect_of(id) is .Some
+    app.input(.Activate { id })
+    app.step()
+}
+
+priv fn agent_target(s: State) -> AgentTarget {
+    AgentTarget { generation: s.generation, route: AGENT_BLUE, title: "Review contrast", source: "home" }
+}
+
+priv fn agent_feed() -> Reply {
+    let page = AgentPage { title: "Review contrast", status: "completed", rows: [
+        AgentRow { kind: "prompt", text: "Read the new colors." }
+        AgentRow { kind: "tool", text: "Read Theme.swift", status: "completed" }
+        AgentRow { kind: "tool", text: "Check style", status: "completed" }
+        AgentRow { kind: "agent", text: "Inspect layout", status: "completed", agent: AGENT_GREEN }
+        AgentRow { kind: "answer", text: "Both **appearances** pass." }
+    ] }
+    Reply { route: AGENT_BLUE, ok: true, cursor: 95, agent: .Some(move page) }
+}
+
+priv fn DraftScene.load_agent(mut app: DraftScene) {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert agent_tick(mut app.state, requests, replies, 100, true)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+    assert !idle_reader(app.state)
+    assert replies.try_send(Reply { route: AGENT_BLUE, ok: true, waiting: true }) is .Ok
+    assert !agent_tick(mut app.state, requests, replies, 110, true)
+    assert idle_reader(app.state)
+    assert requests.try_recv() is .Err
+    let _ = agent_tick(mut app.state, requests, replies, 190, true)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+    assert replies.try_send(agent_feed()) is .Ok
+    assert agent_tick(mut app.state, requests, replies, 192, true)
+    assert idle_reader(app.state)
+    app.scene.invalidate()
+    app.step()
+}
+
+test "subagent chips open a trailing pane and never allocate a composer" {
+    let app = agent_app()
+    app.activate_agent(0)
+    assert app.state.split is .Some(pair) && pair.peer.wanted == "home" && pair.second && pair.axis == .Across
+    assert app.state.reader.wanted == AGENT_BLUE && app.state.reader.target().is_empty()
+    assert app.state.active_draft is .None
+    assert app.state.drafts.len() == 1 && app.state.drafts[0].field.value() == "Unsent draft"
+    app.load_agent()
+    let prefix = center_id().child("agent-${AGENT_BLUE}")
+    assert declared_text(app.scene, prefix.child("head").child("status")) == "Completed"
+    let messages = prefix.child("thread").child("messages")
+    assert declared_text(app.scene, messages.index(0).child("prompt").child("text")) == "Read the new colors."
+    let group = messages.index(1)
+    assert declared_text(app.scene, group.index(1).child("name")) == "Read Theme.swift"
+    app.input(.Activate { id: group.child("calls") })
+    app.step()
+    assert app.scene.rect_of(group.index(1).child("name")) is .None
+    assert app.scene.rect_of(messages.index(4).child("caption").child("copy")) is .Some
+    app.input(.Activate { id: messages.index(3).child("show") })
+    app.step()
+    assert app.state.reader.wanted == AGENT_GREEN
+    assert app.state.split is .Some(pair) && pair.tree is .Some
+    assert app.state.drafts.len() == 1
+}
+
+test "opening an agent finishes the requested load before visible refreshes resume" {
+    let app = agent_app()
+    app.activate_agent(0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    app.state.pulse.pending = true
+    assert agent_tick(mut app.state, requests, replies, 100, false)
+    assert requests.try_recv() is .Err
+    app.state.pulse.pending = false
+    assert !agent_tick(mut app.state, requests, replies, 110, false)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+    assert replies.try_send(Reply { route: AGENT_BLUE, ok: true, waiting: true }) is .Ok
+    assert !agent_tick(mut app.state, requests, replies, 120, false)
+    assert requests.try_recv() is .Err
+    let _ = agent_tick(mut app.state, requests, replies, 200, false)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+    assert replies.try_send(agent_feed()) is .Ok
+    assert agent_tick(mut app.state, requests, replies, 210, false)
+    assert app.state.agents.views[0].page is .Some
+    let _ = agent_tick(mut app.state, requests, replies, 6000, false)
+    assert requests.try_recv() is .Err
+    let _ = agent_tick(mut app.state, requests, replies, 6010, true)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+}
+
+test "subagent context menu can open in a tab and escape cancels before navigation" {
+    let app = agent_app()
+    let .Some(rect) = app.scene.rect_of(agent_chip(1)) else { assert false; return }
+    let x = (rect.x + 12.0).to_i32()
+    let y = (rect.y + rect.h * 0.5).to_i32()
+    right_click(mut app.state, mut app.scene, x, y)
+    app.step()
+    assert app.state.menu == .Agent
+    app.input(.Key { key: .Escape })
+    app.step()
+    assert app.state.menu == .Closed && app.state.reader.wanted == "home"
+    right_click(mut app.state, mut app.scene, x, y)
+    app.step()
+    app.input(.Key { key: .Down })
+    app.step()
+    app.input(.Key { key: .Enter })
+    app.step()
+    assert app.state.reader.wanted == AGENT_GREEN && app.state.split is .None
+    assert app.state.active_draft is .None
+    assert app.state.navigation.workspaces[0].tabs.len() == 5
+}
+
+test "subagent activation reuses the current pane or replaces a sibling without stacking splits" {
+    let app = agent_app()
+    app.activate_agent(0)
+    assert focus_other(mut app.state, false)
+    app.scene.invalidate()
+    app.step()
+    app.activate_agent(0)
+    assert app.state.navigation.workspaces[0].tabs.len() == 5
+    assert app.state.reader.wanted == AGENT_BLUE
+    assert focus_other(mut app.state, false)
+    app.scene.invalidate()
+    app.step()
+    app.activate_agent(1)
+    assert app.state.reader.wanted == AGENT_GREEN
+    assert app.state.split is .Some(pair) && pair.peer.wanted == "home" && pair.tree is .None
+    assert app.state.navigation.workspaces[0].tabs.len() == 5
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut app.state, "workspace", AGENT_GREEN, mut cmds)
+    assert app.state.split is .None && app.state.reader.wanted == "home"
+    assert reopen_target(app.state) == AGENT_GREEN
+    reopen_pane(mut app.state, "workspace", AGENT_GREEN, mut cmds)
+    assert app.state.reader.wanted == AGENT_GREEN
+}
+
+test "subagent action rejects a changed generation, missing origin or replaced activity" {
+    let app = agent_app()
+    let offered = agent_target(app.state)
+    let cmds = ui.Cmds.new<Msg>()
+    let target = AgentTarget { generation: offered.generation + 1, ..offered.clone() }
+    agent_action(mut app.state, .Visit { target: move target, tab: false }, mut cmds)
+    assert app.state.reader.wanted == "home"
+    let forged = AgentTarget { source: "side", ..offered.clone() }
+    agent_action(mut app.state, .Visit { target: move forged, tab: false }, mut cmds)
+    assert app.state.reader.wanted == "home"
+    app.state.reader.reply = .Some(Reply { route: "home", ok: true })
+    agent_action(mut app.state, .Visit { target: move offered, tab: true }, mut cmds)
+    assert app.state.navigation.workspaces[0].tabs.len() == 4 && app.state.split is .None
+}
+
+test "subagent reads are discarded after closing the requesting pane" {
+    let app = agent_app()
+    app.activate_agent(0)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert agent_tick(mut app.state, requests, replies, 1, true)
+    assert requests.try_recv() is .Ok(route) && route == AGENT_BLUE
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut app.state, "workspace", AGENT_BLUE, mut cmds)
+    assert app.state.reader.wanted == "home"
+    assert replies.try_send(agent_feed()) is .Ok
+    assert agent_tick(mut app.state, requests, replies, 2, true)
+    assert app.state.agents.pending is .None && app.state.agents.views.is_empty()
+    assert app.state.drafts[0].field.value() == "Unsent draft"
+}
+
+test "closing the parent chat removes its subagent tabs and its dormant viewers" {
+    let s = picker_workspace()
+    let w = s.navigation.workspaces[0]
+    let first = Tab { id: AGENT_BLUE, kind: "agent", title: "Blue", folder: "tree:1", agent_of: "side" }
+    let second = Tab { id: AGENT_GREEN, ..first.clone() }
+    assert agent_parent(w, first)
+    s.navigation.workspaces[0].tabs.push(move first)
+    s.navigation.workspaces[0].tabs.push(move second)
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", AGENT_BLUE, mut cmds)
+    assert reopen_target(s) == AGENT_BLUE
+    close_document(mut s, "workspace", "side", mut cmds)
+    assert reopen_target(s) == "side"
+    assert closed_index(s.navigation.workspaces[0], AGENT_BLUE) is .None
+    assert split_index(s.navigation.workspaces[0], AGENT_GREEN) is .None
+    assert s.reader.wanted == "home"
+}

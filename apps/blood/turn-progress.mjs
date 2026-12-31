@@ -14,7 +14,7 @@ export class TurnProgress {
     this.#read = read
   }
 
-  async latest(route, listing, page, { streaming = false } = {}) {
+  async latest(route, listing, page, { streaming = false, agents } = {}) {
     const tail = activeTail(route, listing, page)
     if (!tail) {
       this.#last.delete(route)
@@ -28,6 +28,7 @@ export class TurnProgress {
     if (candidate || detailKey(item)) {
       const cursor = page.eventCursor
       const target = { turn, chat: route.id, id: item.id, revision: item.revision, cursor }
+      if (agents) target.agents = agents.offers(route, page)
       if (item.text) target.answer = item
       steps = await this.#steps(route, target, candidate)
       if (!item.hasDetails) steps = undefined

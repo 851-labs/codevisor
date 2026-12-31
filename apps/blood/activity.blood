@@ -17,6 +17,7 @@ namespace codevisor
     labels: Vec<ToolLabel> = []
     icon: str = ""
     result: str = ""
+    agent: str = ""
     expanded: bool = false
 }
 
@@ -266,6 +267,10 @@ priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, w
 
 fn work_heading(s: State, mut v: ui.View<Msg>, key: str, steps: Vec<WorkStep>, index: u64, expanded: bool) {
     let step = steps[index]
+    if !step.agent.is_empty() && step.kind == "agent" {
+        agent_button(s, "heading", step.text, step.agent, step.failed, mut v)
+        return
+    }
     let grouped = !step.labels.is_empty()
     let colors = s.colors
     let actionable = !key.is_empty() && (grouped || !step.result.is_empty())

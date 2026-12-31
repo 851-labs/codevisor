@@ -91,6 +91,8 @@ Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bo
 
 Scroll sideways within a code block to read long lines. Find in chat can reveal matches beyond the right edge. Copy always includes the full block without its fences. On macOS, Windows and Linux, labeled reply blocks use the editor’s Tree-sitter queries and themes. The active conversation and its companion share a budget of 32 blocks and 64 KiB. Other blocks use basic coloring or plain text.
 
+Select an agent in the activity timeline to inspect its instructions, progress, tool groups, and result in a split. Right-click to open it in a new tab instead. Open a nested agent from its parent’s timeline and use the parent control to go back. These transcripts are read-only.
+
 While a verified chat is working, Blood shows recent public progress notes, tool categories and the current plan step when available. The progress display in both connection modes is read-only. It uses a bounded read of the latest activity for that reply revision. If the details are unavailable or change mid-read, the chat can continue with its Working label. Commands, tool inputs and results stay out of live progress.
 
 Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries, and skips partial commentary. If there is no separate activity the disclosure disappears after loading.

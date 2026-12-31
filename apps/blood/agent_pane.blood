@@ -1,0 +1,177 @@
+namespace codevisor
+
+fn agent_button(s: State, key: str, title: str, route: str, failed: bool, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let target = AgentTarget { generation: s.generation, source: s.reader.wanted.clone(), route: route.clone(), title: title.clone() }
+    let tint = if failed { c.failure } else { c.primary }
+    let style = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(tint, 0.05)), hover_bg: .Some(ui.Color.from_rgb(tint, 0.09))
+        pressed_bg: .Some(ui.Color.from_rgb(tint, 0.14)), radius: 12.0
+    })
+    let pad = ui.Insets.xy(9.0, 5.0)
+    v.row(key, ui.Box { w: .Hug, max_w: 320.0, gap: 6.0, align: .Center, pad, style }) { mut v =>
+        v.on_click(.Agent { action: .Visit { target: target.clone(), tab: false } })
+        action_name(mut v, title)
+        symbol(mut v, "agent", "wand.and.sparkles", 13.0, 15.0, tint)
+        compact(mut v, "title", title, 12.0, ui.FACE_MEDIUM, 260.0, tint)
+        symbol(mut v, "show", "chevron.right", 8.0, 10.0, c.secondary)
+    }
+    v.on_input(|move ev| {
+        if ev.kind is .Down { button: .Right, .. } || std.os.macos() && ev.mods.ctrl && ev.kind is .Down { button: .Left, .. } {
+            let action = AgentAction.Menu { target: target.clone(), x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }
+            return .Send(.Agent { action: move action })
+        }
+        .Pass
+    })
+}
+
+fn agent_menu(s: State, mut v: ui.View<Msg>) {
+    let .Some(menu) = s.agents.popup else { v.key(.Escape, ui.Mods {}, .Dismiss); return }
+    let width = std.num.min(204.0f32, ui.nonneg_f32(v.width() - 16.0))
+    let left = std.num.max(8.0, std.num.min(menu.x, v.width() - width - 8.0))
+    let top = std.num.max(8.0, std.num.min(menu.y, v.height() - 74.0))
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("agent-menu", ui.Box { h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Up, ui.Mods {}, .Agent { action: .Highlight { tab: false } })
+        v.key(.Down, ui.Mods {}, .Agent { action: .Highlight { tab: true } })
+        v.key(.Enter, ui.Mods {}, .Agent { action: .Choose { tab: menu.tab } })
+        v.rect("dismiss", ui.Box { h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("place", ui.Box { h: .Fill, pad: ui.Insets { left, top } }) { mut v =>
+            let style = picker_panel(s, mut v, 12.0)
+            v.col("menu", ui.Box { w: .Fixed(width), pad: ui.Insets.all(5.0), style }) { mut v =>
+                for i in 0..2 {
+                    let tab = i == 1
+                    let title = if tab { "Open in New Tab" } else { "Open in Split View" }
+                    let row = selection(s.colors, mut v, menu.tab == tab)
+                    v.row_ix(i, ui.Box { h: .Fixed(28.0), pad: ui.Insets.xy(9.0, 0.0), style: row, align: .Center }) { mut v =>
+                        v.on_click(.Agent { action: .Choose { tab } })
+                        action_name(mut v, title)
+                        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, s.colors.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn agent_status(status: str) -> str {
+    match status {
+        "pending" => "Starting agent…"
+        "in_progress" => "Working…"
+        "completed" => "Completed"
+        "failed" => "Failed"
+        "cancelled" => "Stopped"
+        _ => "Agent"
+    }
+}
+
+fn agent_pane(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let room = std.num.max(1.0f32, width - 36.0)
+    let pad = ui.Insets.xy(18.0, 8.0)
+    v.col("agent-${tab.id}", ui.Box { h: .Fill, gap: 8.0, pad }) { mut v =>
+        pane_name(mut v, tab.title)
+        let .Some(k) = s.agents.index(tab.id) else {
+            reader_status(c, "Loading agent…", mut v)
+            return
+        }
+        let viewer = s.agents.views[k]
+        let parent = AgentAction.Parent { route: tab.id.clone(), generation: s.generation }
+        let status = if viewer.failed { "Unavailable" }
+            else if viewer.page is .Some(page) { agent_status(page.status) } else { "Loading agent…" }
+        v.row("head", ui.Box { h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+            symbol(mut v, "mark", "wand.and.sparkles", 14.0, 18.0, c.secondary)
+            compact(mut v, "status", status, 12.0, ui.FACE_MEDIUM, ui.nonneg_f32(room - 138.0), c.secondary)
+            v.spacer("space", .Fill, .Fill)
+            sheet_pill(c, "parent", "Parent Chat", 94.0, .Cancel, true, .Agent { action: move parent }, mut v, 25.0)
+        }
+        if viewer.failed {
+            label(mut v, "failure", "Couldn’t load this conversation.", 13.0, ui.FACE_REGULAR, c.secondary)
+            let retry = AgentAction.Retry { route: tab.id.clone(), generation: s.generation }
+            sheet_pill(c, "refresh", "Try Again", 88.0, .Cancel, true, .Agent { action: move retry }, mut v, 26.0)
+            return
+        }
+        let .Some(page) = viewer.page else { return }
+        v.scroll("thread", ui.Box { h: .Fill }) { mut v =>
+            v.col("messages", ui.Box { gap: 14.0, pad: ui.Insets { top: 6.0, bottom: 20.0 } }) { mut v =>
+                if page.truncated {
+                    label(mut v, "earlier", "Showing part of this conversation", 11.0, ui.FACE_REGULAR, c.secondary)
+                }
+                if page.rows.is_empty() {
+                    let message = if page.status == "pending" || page.status == "in_progress" { "Waiting for agent output…" } else { "No messages available" }
+                    label(mut v, "empty", message, 13.0, ui.FACE_REGULAR, c.secondary)
+                }
+                agent_messages(s, viewer, page, room, mut v)
+            }
+        }
+    }
+}
+
+priv fn agent_messages(s: State, viewer: AgentView, page: AgentPage, width: f32, mut v: ui.View<Msg>) {
+    for i in 0..page.rows.len() {
+        let row = page.rows[i]
+        if row.kind == "tool" && i > 0 && page.rows[i - 1].kind == "tool" { continue }
+        v.col_ix(i, ui.Box { gap: 5.0 }) { mut v =>
+            if row.kind == "agent" {
+                agent_button(s, "show", row.text, row.agent, row.status == "failed", mut v)
+            } else if row.kind == "tool" {
+                agent_tools(s, viewer, page, i, width, mut v)
+            } else {
+                agent_text(s, viewer.route, row, width, mut v)
+            }
+        }
+    }
+}
+
+priv fn agent_tools(s: State, viewer: AgentView, page: AgentPage, i: u64, width: f32, mut v: ui.View<Msg>) {
+    let end = i + 1
+    while end < page.rows.len() && page.rows[end].kind == "tool" { end += 1 }
+    let c = s.colors
+    let folded = viewer.hidden(i)
+    if end > i + 1 {
+        let action = AgentAction.Fold { route: viewer.route.clone(), generation: s.generation, row: i }
+        let text = "${end - i} tools"
+        v.row("calls", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 5.0, align: .Center }) { mut v =>
+            v.on_click(.Agent { action: move action })
+            v.describe(if folded { 0u8 } else { ui.EXPANDED }, "")
+            action_name(mut v, text)
+            symbol(mut v, "arrow", if folded { "chevron.right" } else { "chevron.down" }, 10.0, 16.0, c.secondary)
+            label(mut v, "count", text, 12.0, ui.FACE_MEDIUM, c.secondary)
+        }
+    }
+    if folded { return }
+    for j in i..end {
+        let row = page.rows[j]
+        let tint = if row.status == "failed" { c.failure } else { c.secondary }
+        let glyph = if row.status == "completed" { "checkmark" } else if row.status == "failed" || row.status == "cancelled" { "xmark" } else { "ellipsis" }
+        v.row_ix(j, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            symbol(mut v, "tool", glyph, 12.0, 15.0, tint)
+            compact(mut v, "name", row.text, 12.0, ui.FACE_REGULAR, ui.nonneg_f32(width - 24.0), tint)
+        }
+    }
+}
+
+priv fn agent_text(s: State, route: str, row: AgentRow, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let prompt = row.kind == "prompt"
+    let title = if prompt { "Instructions" } else if row.kind == "commentary" { "Progress" } else { "Answer" }
+    v.row("caption", ui.Box { h: .Fixed(23.0), gap: 4.0, align: .Center }) { mut v =>
+        label(mut v, "role", title, 11.0, ui.FACE_SEMIBOLD, c.secondary)
+        v.spacer("space", .Fill, .Fill)
+        let button = IconButton { title: "Copy ${title}", glyph: "doc.on.doc", face: 12.0, side: 14.0, color: c.secondary, feedback: .Some(c.label), size: 22.0 }
+        icon_button(mut v, "copy", button, .CopyCode { text: row.text.clone() })
+    }
+    if prompt {
+        let style = v.style(ui.Style { radius: 14.0, bg: .Some(ui.Color.from_rgb(c.label, 0.055)) })
+        let font = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(c.primary)) })
+        v.col("prompt", ui.Box { style, pad: ui.Insets.xy(13.0, 10.0) }) { mut v =>
+            v.text_box("text", row.text, .Fill, .Hug, font)
+        }
+    } else {
+        let owner = v.scope_id()
+        answer(s, mut v, row.text, width, route, owner, .None)
+    }
+}

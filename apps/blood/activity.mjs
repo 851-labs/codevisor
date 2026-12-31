@@ -82,13 +82,29 @@ export function currentPage(data, { chat, id, revision }) {
 function projectActivity(data, target, parent, options) {
   const { rows, calls } = activityRows(data.entries, target)
   const truncated = rows.length > stepLimit || data.previousBefore != null
-  const visible = rows.slice(-stepLimit)
+  const visible = rows
+    .filter(({ entry }) => !options.agents || entry.payload.parentToolCallId == null)
+    .slice(-stepLimit)
   const includeToolIds = options?.includeToolIds === true && publicActivitySource(data)
   let selected
   for (const { entry, step } of visible) {
     const id = entry.payload.toolCallId
     if (calls.get(id) !== entry) continue
     if (includeToolIds && publicToolCall(entry)) step.toolCallId = id
+    if (
+      step.kind === "agent" &&
+      includeToolIds &&
+      options.agents &&
+      data.eventCursor !== undefined
+    ) {
+      const viewer = options.agents(data, entry)
+      if (viewer) {
+        step.agent = viewer.agent
+        step.text = viewer.title
+        step.standalone = true
+        continue
+      }
+    }
     const result = toolResult(parent, entry, step)
     if (!result) continue
     step.result = result.route

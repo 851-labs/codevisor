@@ -20,6 +20,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Changes { change_sheet(s, mut v) }
+        if s.menu == .Agent { agent_menu(s, mut v) }
         if s.menu == .TaskInfo { task_popup(s, mut v) }
         if s.menu == .Conflict { review_file_sheet(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }

@@ -20,6 +20,7 @@ namespace codevisor
     harness: str = ""
     terminal_access: bool = false
     plugin_access: bool = false
+    agent_of: str = ""
     browser_disabled: bool = false
     kind: str = "chat"
     detail: str = ""

@@ -9,7 +9,7 @@ export async function chatPage(
   route,
   listing,
   page,
-  { actions, frame, history, progress, read, checkMachine, positions = false, focused }
+  { actions, frame, history, progress, agents, read, checkMachine, positions = false, focused }
 ) {
   verifiedSession(route, page)
   const delivery = actions?.delivery
@@ -22,7 +22,7 @@ export async function chatPage(
   if (!frame) {
     const results = await Promise.all([
       readQueue(route, page, read),
-      progress?.latest(route, listing, page, { streaming })
+      progress?.latest(route, listing, page, { streaming, agents })
     ])
     ;[queue, activity] = results
   }
@@ -111,11 +111,15 @@ export async function readChatPage(route, listing, page, options) {
   const { detail, earlier, history, pictures, inspector, frame, read, checkMachine } = options
   if (detail) {
     await checkMachine()
-    let reply
-    if (frame) reply = conversation(route, page, { bodies: await history.answers(route, page) })
-    else reply = await history.activity(route, page, detail)
+    let activity
+    if (frame) {
+      const bodies = await history.answers(route, page)
+      activity = { reply: conversation(route, page, { bodies }) }
+    } else activity = await history.activity(route, page, detail)
+    const { source, reply } = activity
     const result = await readActivity(detail, reply, (path) => read(path, 4 * 1024 * 1024), {
-      includeToolIds: !frame
+      includeToolIds: !frame,
+      agents: !frame && options.agents?.offers(route, source)
     })
     await checkMachine()
     return result

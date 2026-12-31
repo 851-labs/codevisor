@@ -2,7 +2,7 @@ namespace codevisor
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
     if drain_plugin(mut s, replies, mut cmds) { return }
-    if s.call.pending || s.reviews.pending is .Some {
+    if s.agents.pending is .Some || s.call.pending || s.reviews.pending is .Some {
         cmds.after(std.time.millis(32), .Poll)
         return
     }

@@ -14,7 +14,7 @@ fn saved_kind(kind: str) -> bool {
 }
 
 priv fn reopenable_kind(kind: str) -> bool {
-    saved_kind(kind) || kind == "file" || kind == "review" || kind == "plugin"
+    saved_kind(kind) || kind == "file" || kind == "review" || kind == "plugin" || kind == "agent"
 }
 
 fn closed_index(w: Workspace, route: str) -> Option<u64> {
@@ -63,7 +63,7 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     if tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side" { return true }
     if tab.kind == "browser" && tab.id.starts_with("browser:private:") { return true }
     if !reopenable_kind(tab.kind) || tab.unsupported { return false }
-    if tab.kind == "review" { return true }
+    if tab.kind == "review" || tab.kind == "agent" { return true }
     if tab.kind == "plugin" { return !tab.plugin_access || (plugin_access(s) && !plugin_writing(s.plugins)) }
     if w.closed.len() >= 128 + REOPEN_LIMIT { return false }
     if tab.kind != "chat" { return true }
@@ -97,6 +97,7 @@ fn reopen_target(s: State) -> str {
     let last = w.closed[w.closed.len() - 1]
     if !last.recent || last.tab.id.is_empty() || last.tab.unsupported { return "" }
     if last.tab.kind == "plugin" && last.tab.plugin_access && (!plugin_access(s) || plugin_writing(s.plugins)) { return "" }
+    if last.tab.kind == "agent" && !agent_parent(w, last.tab) { return "" }
     if last.tab.kind == "review" && (!can_offer_changes(s) || !review_folder(w, last.tab.folder)) { return "" }
     if !reopen_identity(s, w, last) { return "" }
     last.tab.id.clone()

@@ -1,0 +1,183 @@
+namespace codevisor
+
+@derive(std.Json, Eq) struct AgentRow {
+    kind: str
+    text: str
+    status: str = ""
+    agent: str = ""
+}
+
+@derive(std.Json, Eq) struct AgentPage {
+    title: str
+    status: str
+    truncated: bool = false
+    rows: Vec<AgentRow> = []
+}
+
+struct AgentTarget {
+    generation: u64
+    source: str
+    route: str
+    title: str
+}
+
+struct AgentPopup {
+    target: AgentTarget
+    x: f32
+    y: f32
+    tab: bool = false
+}
+
+enum AgentAction {
+    Visit { target: AgentTarget, tab: bool }
+    Menu { target: AgentTarget, x: f32, y: f32 }
+    Choose { tab: bool }
+    Highlight { tab: bool }
+    Retry { route: str, generation: u64 }
+    Parent { route: str, generation: u64 }
+    Fold { route: str, generation: u64, row: u64 }
+}
+
+fn agent_parent(w: Workspace, tab: Tab) -> bool {
+    if w.archived || tab.kind != "agent" || !tab.id.starts_with("@subagent:") || tab.agent_of.is_empty() { return false }
+    let .Some(stop) = split_index(w, tab.agent_of) else { return false }
+    let .Some(parent) = split_tab(w, stop) else { return false }
+    parent.kind == "chat" && parent.folder == tab.folder
+}
+
+priv fn agent_offered(s: State, target: AgentTarget) -> bool {
+    if s.generation != target.generation || s.bots || s.reader.wanted != target.source || !target.route.starts_with("@subagent:") ||
+        target.route == target.source || target.title.is_empty() || s.closing is .Some || showing_picture(s) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let w = s.navigation.workspaces[i]
+    let .Some(stop) = split_index(w, target.source) else { return false }
+    if stop.tab != s.tab { return false }
+    let .Some(tab) = split_tab(w, stop) else { return false }
+    if tab.kind == "agent" {
+        if !agent_parent(w, tab) { return false }
+        let .Some(j) = s.agents.index(target.source) else { return false }
+        let .Some(page) = s.agents.views[j].page else { return false }
+        for row in page.rows {
+            if row.kind == "agent" && row.agent == target.route && row.text == target.title { return true }
+        }
+        return false
+    }
+    if tab.kind != "chat" { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    if !reply.ok || reply.route != target.source || !reply.bot_scope.is_empty() || reply.archived { return false }
+    if reply.progress is .Some(progress) && agent_step(progress.steps, target) { return true }
+    for line in reply.lines {
+        if line.user || line.detail.is_empty() { continue }
+        let .Some(j) = work_index(s.activity, line.detail) else { continue }
+        let section = s.activity.sections[j]
+        if section.expanded && !section.failed && agent_step(section.steps, target) { return true }
+    }
+    false
+}
+
+priv fn agent_step(steps: Vec<WorkStep>, target: AgentTarget) -> bool {
+    for step in steps {
+        if step.kind == "agent" && step.agent == target.route && step.text == target.title { return true }
+    }
+    false
+}
+
+fn agent_action(mut s: State, move action: AgentAction, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .Agent {
+        let .Some(popup) = std.mem.replace(mut s.agents.popup, .None) else { s.menu = .Closed; return }
+        s.menu = .Closed
+        if !agent_offered(s, popup.target) { return }
+        if action is .Choose { tab } {
+            open_agent(mut s, popup.target, tab, mut cmds)
+        } else if action is .Highlight { tab } {
+            popup.tab = tab
+            s.agents.popup = .Some(move popup)
+            s.menu = .Agent
+        }
+        return
+    }
+    if s.menu != .Closed || s.bots || showing_picture(s) || s.closing is .Some { return }
+    match move action {
+        .Visit { target, tab } => if agent_offered(s, target) { open_agent(mut s, target, tab, mut cmds) }
+        .Menu { target, x, y } => {
+            if !agent_offered(s, target) { return }
+            s.agents.popup = .Some(AgentPopup { target: move target, x, y })
+            s.menu = .Agent
+        }
+        .Retry { route, generation } => {
+            if generation != s.generation || route != s.reader.wanted { return }
+            let .Some(k) = s.agents.index(route) else { return }
+            s.agents.views[k].due = 0
+        }
+        .Parent { route, generation } => {
+            if generation != s.generation || route != s.reader.wanted { return }
+            let .Some(i) = s.workspace else { return }
+            let .Some(j) = s.tab else { return }
+            let w = s.navigation.workspaces[i]
+            let tab = w.tabs[j]
+            if !agent_parent(w, tab) || tab.id != route { return }
+            let .Some(stop) = split_index(w, tab.agent_of) else { return }
+            show_workspace(mut s, i, stop.tab)
+            cmds.after(std.time.millis(0), .Poll)
+        }
+        .Fold { route, generation, row } => {
+            if generation != s.generation || route != s.reader.wanted { return }
+            let .Some(k) = s.agents.index(route) else { return }
+            s.agents.views[k].toggle(row)
+        }
+        _ => {}
+    }
+}
+
+priv fn open_agent(mut s: State, target: AgentTarget, tab: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    let .Some(source) = split_index(w, target.source) else { return }
+    let .Some(origin) = split_tab(w, source) else { return }
+    let owner = if origin.kind == "agent" { origin.agent_of.clone() } else { target.source.clone() }
+    let workspace = w.id.clone()
+    if split_index(w, target.route) is .Some(existing) {
+        let .Some(old) = split_tab(w, existing) else { return }
+        if old.kind != "agent" || old.agent_of != owner || !agent_parent(w, old) { return }
+        show_workspace(mut s, i, existing.tab)
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if w.tabs.len() >= 128 { return }
+    let viewer = Tab {
+        id: target.route.clone(), title: target.title.clone(), kind: "agent", agent_of: owner.clone()
+        folder: origin.folder.clone(), harness: origin.harness.clone(), return_to: target.source.clone()
+    }
+    if !tab && split_peer(s) is .Some(peer) && peer.tab is .Some(j) {
+        let other = w.tabs[j]
+        if other.kind == "agent" && other.return_to == target.source && other.agent_of == owner {
+            let previous = other.id.clone()
+            remove_document_tab(mut s, workspace, previous, i, j, mut cmds)
+        }
+    }
+    if s.workspace != .Some(i) || s.reader.wanted != target.source || !agent_parent(s.navigation.workspaces[i], viewer) { return }
+    forget_closed(mut s.navigation.workspaces[i], target.route)
+    let index = s.navigation.workspaces[i].tabs.len()
+    s.navigation.workspaces[i].tabs.push(move viewer)
+    if tab || !start_split(mut s, workspace, target.route, .Across) { show_workspace(mut s, i, .Some(index)) }
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn close_agent_tabs(mut s: State, workspace: str, parent: str, i: u64, mut cmds: ui.Cmds<Msg>) {
+    let j = s.navigation.workspaces[i].tabs.len()
+    while j > 0 {
+        j -= 1
+        let tab = s.navigation.workspaces[i].tabs[j]
+        if tab.kind != "agent" || tab.agent_of != parent { continue }
+        let route = tab.id.clone()
+        remove_document_tab(mut s, workspace, route, i, j, mut cmds, false)
+    }
+    let k = s.navigation.workspaces[i].closed.len()
+    while k > 0 {
+        k -= 1
+        let tab = s.navigation.workspaces[i].closed[k].tab
+        if tab.kind == "agent" && tab.agent_of == parent {
+            let _ = s.navigation.workspaces[i].closed.remove(k) catch { NotFound {} => return }
+        }
+    }
+}

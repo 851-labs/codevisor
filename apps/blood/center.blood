@@ -38,6 +38,8 @@ fn workspace_pane(s: State, main_width: f32, mut v: ui.View<Msg>) {
     let .Some(index) = s.workspace else { return }
     if s.reader.blank is .Some(page) {
         tab_page(s, page, main_width, false, mut v)
+    } else if s.tab is .Some(j) && s.navigation.workspaces[index].tabs[j].kind == "agent" {
+        agent_pane(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
     } else if s.tab is .Some(j) && s.navigation.workspaces[index].tabs[j].kind == "review" {
         review_pane(s, s.navigation.workspaces[index].tabs[j], main_width, true, mut v)
     } else if side_index(s) is .Some(i) {
