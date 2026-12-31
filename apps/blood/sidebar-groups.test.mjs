@@ -150,6 +150,10 @@ function workspace(id, projectId, serverId = info.id) {
   return { id, projectId, serverId, name: id, isArchived: false, createdAt, sidebarPosition: id }
 }
 
+function projectRanks(rows) {
+  return rows.map((row) => row.project_rank ?? 0)
+}
+
 function grouped(navigation, document = null, server = info) {
   const { workspaces } = projectNavigation(server, navigation)
   assignProjectGroups(workspaces, server, navigation, document)
@@ -206,7 +210,7 @@ test("creation ties use uppercase project ID order, independent of offsets and i
   assert.equal(next.project_title, "First")
 })
 
-test("scratch and equal names stay separate, with solo ranks taken from project IDs", () => {
+test("scratch workspaces have no project heading and ignore the scratch project’s rank", () => {
   const projects = [
     project("real", "Notes", { repoKey }),
     project(solo, "Notes", { repoKey, isScratch: true }),
@@ -218,12 +222,24 @@ test("scratch and equal names stay separate, with solo ranks taken from project 
   assert.equal(new Set(rows.map((row) => row.project_group)).size, 3)
   assert.deepEqual(
     rows.map((row) => row.project_title),
-    ["Notes", "Notes", "Notes"]
+    ["Notes", undefined, "Notes"]
   )
+  assert.deepEqual(projectRanks(rows), [2, 0, 0])
+  workspaces.push(workspace("d", solo), workspace("e", solo))
+  const ranks = preferences(entry(order, ["no-project:D", "repo|" + repoKey, "no-project:B"]))
+  const mixed = grouped({ projects, workspaces }, ranks)
+  assert.deepEqual(projectRanks(mixed), [2, 3, 0, 1, 0])
+  const loose = mixed.filter((row) => row.no_project)
   assert.deepEqual(
-    rows.map((row) => row.project_rank ?? 0),
-    [2, 1, 0]
+    loose.map(({ id }) => id),
+    ["b", "d", "e"]
   )
+  const choices = [{ id: solo, name: "Notes" }]
+  assignProjectGroups(mixed, info, { projects, workspaces }, null, choices)
+  for (const row of loose) {
+    assert.equal(row.group_project, undefined)
+    assert.equal(row.project_rank, undefined)
+  }
 })
 
 function identities(server, name, member) {
@@ -253,10 +269,7 @@ test("the full repository key distinguishes same-named projects and repeated wor
   const rows = grouped({ projects, workspaces }, document)
   assert.equal(rows[0].project_group, rows[2].project_group)
   assert.notEqual(rows[0].project_group, rows[1].project_group)
-  assert.deepEqual(
-    rows.map((row) => row.project_rank ?? 0),
-    [0, 1, 0]
-  )
+  assert.deepEqual(projectRanks(rows), [0, 1, 0])
   assert.doesNotMatch(JSON.stringify(rows), /private/)
 })
 
@@ -279,10 +292,7 @@ test("only the latest live string list ranks groups, using Swift's exact order k
   ]
   for (const document of documents) {
     const rows = grouped(navigation, document)
-    assert.deepEqual(
-      rows.map((row) => row.project_rank ?? 0),
-      [0, 0]
-    )
+    assert.deepEqual(projectRanks(rows), [0, 0])
     assert.deepEqual(
       rows.map((row) => row.project_title),
       ["Copy", "Notes"]
@@ -290,10 +300,7 @@ test("only the latest live string list ranks groups, using Swift's exact order k
   }
 
   const rows = grouped(navigation, preferences(newer, saved, entry(grouping, "flat", 20)))
-  assert.deepEqual(
-    rows.map((row) => row.project_rank ?? 0),
-    [0, 1]
-  )
+  assert.deepEqual(projectRanks(rows), [0, 1])
 })
 
 function fixture() {

@@ -146,7 +146,8 @@ export function testHost(scratch) {
     BrowserDownload: ["address", "download"],
     BrowserSession: session,
     BrowserPopup: session,
-    Browser: [...session, "pane"]
+    BrowserHistory: ["address", "history"],
+    Browser: [...session, "history", "pane"]
   })) {
     const path = join(scratch, name + "Tests")
     const files = [...sources.map((item) => "../browser_" + item + ".m"), name + "Tests.m"]

@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto"
 
 import { isUuid } from "../../packages/db/src/ids.ts"
-import { groupedAnchor } from "./pin-order-sections.mjs"
+import { effectiveGrouping, groupedAnchor } from "./pin-order-sections.mjs"
 import { pinRequest } from "./pin-order.mjs"
 import { currentListing, pinKeys } from "./pin-panel.mjs"
 import { sectionRequest } from "./section-panel.mjs"
 import { workspaceSections } from "./sections.mjs"
+import { assignProjectGroups } from "./sidebar-groups.mjs"
 import { syncedPins } from "./sidebar-pin-edits.mjs"
+import { arrangingProjects } from "./sidebar-project-order.mjs"
 import { layoutChoice, readSidebarDocuments, sidebarDocuments } from "./sidebar-replica.mjs"
 import {
   freshLayout,
@@ -29,7 +31,9 @@ function localLayout(local, rows, listing) {
   const layout = {
     revision,
     sections: result.sections,
-    rows: result.workspaces.map(({ id, section }) => ({ id, section }))
+    rows: result.workspaces.map(({ id, section, project_rank }) =>
+      project_rank ? { id, section, project_rank } : { id, section }
+    )
   }
   return { layout, pinned }
 }
@@ -69,6 +73,12 @@ export function sharedSidebar(context, documents, local) {
       current = placements(info, navigation, owners, docs, epoch)
       const fresh = current.ids.map((id) => rows.get(id))
       Object.assign(view, workspaceSections(fresh, docs.sections))
+      const ranks = new Map(current.reply.layout.rows.map((row) => [row.id, row.project_rank]))
+      for (const row of view.workspaces) {
+        const rank = ranks.get(row.id)
+        if (rank) row.project_rank = rank
+        else delete row.project_rank
+      }
       view.pinned = current.reply.pinned
       view.section_revision = current.reply.layout.revision
       view.pin_error = false
@@ -105,7 +115,10 @@ export function sharedSidebar(context, documents, local) {
 
   function project(items, listing) {
     if (!enabled || !current) return local.groups.project(items, listing)
-    return workspaceSections(items, current.docs.sections)
+    const layout = workspaceSections(items, current.docs.sections)
+    if (listing)
+      assignProjectGroups(layout.workspaces, info, listing, current.docs.preferences, view.projects)
+    return layout
   }
 
   function pinsNow() {
@@ -179,6 +192,7 @@ export function sharedSidebar(context, documents, local) {
     if (request.action === "local" || request.action === "share")
       return switchLayout(request.action === "share", request)
     if (!enabled) return local.groups.change(line)
+    if (arrangingProjects(request)) check(effectiveGrouping(repo, view) === "project")
     const { key: target, state } = await submit({ section: request })
     return { route: "@section", ok: true, key: target, layout: state.reply.layout }
   }

@@ -44,7 +44,9 @@ export function layoutChoice(repo, info) {
 }
 
 function relevant(entry, namespace) {
-  return namespace === sections ? /^(?:member|section):/i.test(entry.key) : entry.key === pins
+  return namespace === sections
+    ? /^(?:member|section):/i.test(entry.key)
+    : entry.key === pins || entry.key === "sidebar.projectOrder"
 }
 
 export function sidebarRecords(doc, namespace) {

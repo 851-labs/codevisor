@@ -198,8 +198,8 @@ static NSString *browserOrigin(NSURL *url) {
     if (![self canPresent] || !web.window.isKeyWindow || action.sourceFrame.webView != web) return NO;
     if (!CodevisorWebAddress(web.URL)) return NO;
     WKWebViewConfiguration *config = web.configuration;
-    if (!config.websiteDataStore || config.websiteDataStore.persistent || config.preferences.javaScriptCanOpenWindowsAutomatically)
-        return NO;
+    if (!config.websiteDataStore || config.preferences.javaScriptCanOpenWindowsAutomatically) return NO;
+    if (config.websiteDataStore.persistent && (!_profileID || ![config.websiteDataStore.identifier isEqual:_profileID])) return NO;
     if (action.navigationType != WKNavigationTypeLinkActivated && action.navigationType != WKNavigationTypeOther &&
         action.navigationType != WKNavigationTypeFormSubmitted) return NO;
     NSURL *url = action.request.URL;
@@ -219,6 +219,7 @@ static NSString *browserOrigin(NSURL *url) {
     popup.allowsBackForwardNavigationGestures = YES;
 
     CodevisorBrowserSession *child = [[CodevisorBrowserSession alloc] initWithWebView:popup];
+    child.profileID = self.profileID;
     child->_opener = self;
     if (blankPopup(action)) child->_bootstrap = BrowserBootstrapAction;
     [_children addObject:child];
@@ -301,6 +302,10 @@ static NSString *browserOrigin(NSURL *url) {
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     if (web == _browser) [self cancel];
+}
+
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+    if (web == _browser && [_location respondsToSelector:@selector(recordPage)]) [_location recordPage];
 }
 
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {

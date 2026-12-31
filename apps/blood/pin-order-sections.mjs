@@ -29,9 +29,13 @@ export function pinPlacement(context, rows, keys, request, previous) {
   return (verifyPins) => savePlacement(context, next, layout, verifyPins)
 }
 
-export function groupedAnchor(repo, view, row) {
+export function effectiveGrouping(repo, view) {
   const saved = repo && generalPreferences(repo).load().preferences.sidebar_grouping
-  const grouping = !saved || saved === "automatic" ? view.grouping : saved
+  return !saved || saved === "automatic" ? view.grouping : saved
+}
+
+export function groupedAnchor(repo, view, row) {
+  const grouping = effectiveGrouping(repo, view)
   if (grouping === "machine") return Boolean(view.machine)
   return grouping === "project" && Boolean(row.project_group && row.project_title)
 }

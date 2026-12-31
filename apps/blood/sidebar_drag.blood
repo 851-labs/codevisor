@@ -1,11 +1,12 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum SidebarKind { Section, Workspace, Tab }
+@derive(Copy, Eq) enum SidebarKind { Section, Project, Workspace, Tab }
 
 @derive(Eq) struct SidebarItem {
     kind: SidebarKind
     id: str
     workspace: str = ""
+    group: str = ""
 }
 
 struct SidebarLift {
@@ -26,7 +27,7 @@ struct SidebarLift {
 priv const SIDEBAR_DRAG_DISTANCE: f32 = 4.0
 
 priv fn can_drag_sidebar(s: State, kind: SidebarKind) -> bool {
-    if kind == .Workspace && (browsing(s) || s.demonstration || !sidebar_present(s)) { return false }
+    if (kind == .Workspace || kind == .Project) && (browsing(s) || s.demonstration || !sidebar_present(s)) { return false }
     s.menu == .Closed && s.settings.prompt == .None && can_change_sidebar(s) && !showing_picture(s) &&
         s.closing is .None && s.section.write is .None && s.pin is .None &&
         !archive_queued(s) && !rename_queued(s) && !s.navigation.section_revision.is_empty()
@@ -38,7 +39,7 @@ fn drag_sidebar_row(s: State, item: SidebarItem, mut v: ui.View<Msg>) {
 }
 
 priv fn lift_current(s: State, lift: SidebarLift) -> bool {
-    if lift.machine != s.navigation.machine || (lift.item.kind == .Workspace && lift.pins != s.navigation.pinned) { return false }
+    if lift.machine != s.navigation.machine || ((lift.item.kind == .Workspace || lift.item.kind == .Project) && lift.pins != s.navigation.pinned) { return false }
     can_drag_sidebar(s, lift.item.kind) && lift.generation == s.generation && lift.revision == s.navigation.section_revision &&
         lift.grouping == sidebar_grouping(s)
 }
@@ -58,7 +59,7 @@ priv fn SidebarLift.track(mut lift: SidebarLift, event: ui.DragEvent) {
 }
 
 priv fn SidebarLift.measure(mut lift: SidebarLift, scene: ui.Scene<Msg>, list: ui.Id) -> bool {
-    if lift.item.kind == .Section { return true }
+    if lift.item.kind == .Section || lift.item.kind == .Project { return true }
     let .Some(row) = sidebar_frame(scene, list, lift.item.id, lift.item.kind) else { return false }
     if row.w <= 0.0 || row.h <= 0.0 { return false }
     lift.event.rect.x = row.x
@@ -67,6 +68,10 @@ priv fn SidebarLift.measure(mut lift: SidebarLift, scene: ui.Scene<Msg>, list: u
 }
 
 priv fn sidebar_click(mut s: State, item: SidebarItem) {
+    if item.kind == .Project {
+        if project_source(s, item) { toggle_sidebar_heading(mut s, item.group) }
+        return
+    }
     if item.kind == .Section {
         toggle_sidebar_heading(mut s, item.id)
         return
@@ -88,7 +93,7 @@ fn track_sidebar_drag(mut s: State, item: SidebarItem, event: ui.DragEvent) {
     if event.kind == .Cancel || !can_drag_sidebar(s, item.kind) { return }
     if event.kind == .Start {
         if !event.rect.contains(event.start_x, event.start_y) { return }
-        let pins: Vec<str> = if item.kind == .Workspace { s.navigation.pinned.clone() } else { [] }
+        let pins: Vec<str> = if item.kind == .Workspace || item.kind == .Project { s.navigation.pinned.clone() } else { [] }
         s.lift = .Some(SidebarLift {
             item: item.clone(), generation: s.generation, revision: s.navigation.section_revision.clone()
             machine: s.navigation.machine.clone(), grouping: sidebar_grouping(s), event, pins: move pins
@@ -152,6 +157,16 @@ fn release_sidebar_drag(mut s: State, mut cmds: ui.Cmds<Msg>) {
         let _ = reorder_sidebar_tab(mut s, item.workspace, item.id, drop.anchor, drop.after)
         return
     }
+    if project_destination(s, item, drop) {
+        let action = if drop.after { "projectAfter" } else { "projectBefore" }
+        s.section = SectionMenu {
+            serial: s.section.serial + 1, generation: s.generation, revision: lift.revision.clone()
+            workspace: item.id.clone(), dragging: true
+        }
+        queue_section(mut s, action, "list", "", mut cmds, drop.anchor)
+        return
+    }
+    if item.kind == .Project { return }
     if item.kind == .Workspace {
         if drop.section == "pinned" || has_pin(s.navigation.pinned, item.id) {
             queue_pin_drop(mut s, item.id, drop, mut cmds)

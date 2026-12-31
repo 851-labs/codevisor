@@ -33,7 +33,7 @@ fn pick_plugin_offer(s: State, mut page: TabPage, index: u64) {
     if page.failed || !page.loading.is_empty() || s.reader.pending || page.plugin.has_selection() { return }
     if s.reader.superseded || !page.plugin.current(s) || index >= page.visible.len() { return }
     let row = page.choices[page.visible[index]]
-    if !plugin_ticket_valid(row.plugin_ticket) { return }
+    if !valid_reader_ticket(row.plugin_ticket) { return }
     page.plugin.ticket = row.plugin_ticket.clone()
     page.plugin.title = row.title.clone()
     page.request_plugin()
@@ -138,20 +138,9 @@ priv fn read_plugin_offers(mut page: TabPage, reply: Reply) -> bool {
         if entry.kind != "plugin-offer" || !entry.id.starts_with(prefix) || entry.unsupported || entry.plugin_access { return false }
         if !valid_name(entry.title, 180) || std.text.trim(entry.title) != entry.title { return false }
         let ticket = entry.id[prefix.len()..entry.id.len()]
-        if !plugin_ticket_valid(ticket) { return false }
+        if !valid_reader_ticket(ticket) { return false }
         for row in page.choices { if row.plugin_ticket == ticket { return false } }
         page.choices.push(TabOption { title: entry.title.clone(), glyph: "puzzlepiece.fill", plugin_ticket: ticket.clone() })
-    }
-    true
-}
-
-priv fn plugin_ticket_valid(ticket: str) -> bool {
-    if ticket.len() != 36 { return false }
-    for i in 0..ticket.len() {
-        let c = ticket.byte(i)
-        if i == 8 || i == 13 || i == 18 || i == 23 {
-            if c != '-' { return false }
-        } else if !std.text.is_ascii_digit(c) && (c < 'a' || c > 'f') { return false }
     }
     true
 }

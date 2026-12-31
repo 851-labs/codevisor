@@ -61,6 +61,7 @@ struct State {
     generation: u64 = 0
     pulse: SidebarPulse = SidebarPulse {}
     browser: BrowserPane = BrowserPane {}
+    saved_page: Option<SavedPage> = .None
     plugins: PluginWindows = PluginWindows {}
     console: ConsolePane = ConsolePane {}
     consoles: ConsoleSessions = ConsoleSessions {}

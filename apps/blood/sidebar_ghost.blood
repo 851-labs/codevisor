@@ -26,6 +26,11 @@ priv fn ghost_label(s: State, item: SidebarItem, width: f32, mut v: ui.View<Msg>
     if item.kind == .Section {
         let text = section_title(s.navigation, item.id)
         sidebar_section_label(s.colors, text, width, mut v)
+    } else if item.kind == .Project {
+        let .Some(i) = active_workspace_index(s.navigation, item.id) else { return }
+        let title = s.navigation.workspaces[i].project_title
+        symbol(mut v, "folder", "folder", 13.0, 18.0, sidebar_detail(s.colors, false))
+        truncated(mut v, "title", title, 13.0, ui.FACE_REGULAR, width - 60.0, s.colors.label)
     } else if item.kind == .Tab {
         let .Some(stop) = workspace_stop(s.navigation, item.workspace, .Some(item.id.clone()), false) else { return }
         let .Some(i) = stop.workspace else { return }

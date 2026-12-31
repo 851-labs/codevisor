@@ -3,10 +3,11 @@ namespace codevisor
 struct SurfaceChoices {
     terminal: bool = false
     browser: bool = false
+    history: bool = false
 }
 
 fn split_surfaces(s: State) -> SurfaceChoices {
-    SurfaceChoices { browser: can_visit_browser(s), terminal: console_authorized(s) }
+    SurfaceChoices { browser: can_visit_browser(s), terminal: console_authorized(s), history: browser_history_available(s) }
 }
 
 fn surface_route(route: str) -> bool {

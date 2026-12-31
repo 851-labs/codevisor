@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below, Left, Above }
-@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, NewTerminal, Terminal, Files, Review, Plugins }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, PrivateBrowser, HistoryBrowser, NewTerminal, Terminal, Files, Review, Plugins }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -145,7 +145,11 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, ch
     let chats = !tab_targets(w, .Chats, folder, companion, plans).is_empty()
     rows.push(TabOption { stage: .Chats, title: "Open Chat", glyph: "text.bubble", alias: "Chat", available: chats })
     if browser && (companion.is_empty() || surfaces.browser) {
-        rows.push(TabOption { stage: .PrivateBrowser, title: "New Private Browser", glyph: "globe", alias: "New Browser" })
+        let alias = if surfaces.history { "Private Window" } else { "New Browser" }
+        rows.push(TabOption { stage: .PrivateBrowser, title: "New Private Browser", glyph: "globe", alias: alias.clone() })
+        if surfaces.history {
+            rows.push(TabOption { stage: .HistoryBrowser, title: "New Browser with History", glyph: "globe", alias: "Saved Browser" })
+        }
     }
     if (companion.is_empty() || surfaces.browser) && !tab_targets(w, .Browser, folder, companion, plans).is_empty() {
         rows.push(TabOption { stage: .Browser, title: "Browser", glyph: "globe" })
@@ -247,6 +251,7 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
     let peer = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
     let selection: Option<Tab> = .None
     let start_browser = false
+    let history = false
     if page.stage == .NewTerminal && (!(action is .Back || action is .StartTerminal) || page.terminal.starting) {
         s.reader.blank = .Some(move page)
         return
@@ -317,7 +322,8 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                         id: "changes:${s.generation + 1}", kind: "review", title: "Changes"
                         folder: page.folder.clone(), return_to: w.tabs[j].return_to.clone()
                     })
-                } else if row.stage == .PrivateBrowser {
+                } else if row.stage == .PrivateBrowser || row.stage == .HistoryBrowser {
+                    history = row.stage == .HistoryBrowser
                     start_browser = page.stage == .Options
                 } else if row.stage == .NewTerminal {
                     if page.stage == .Options && can_start_terminal(s, w) {
@@ -343,6 +349,6 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
         }
     }
     s.reader.blank = .Some(move page)
-    if start_browser { private_browser_tab(mut s, mut cmds); return }
+    if start_browser { new_browser_tab(mut s, history, mut cmds); return }
     if selection is .Some(target) { convert_tab(mut s, move target, mut cmds) }
 }

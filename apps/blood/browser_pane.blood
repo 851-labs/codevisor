@@ -6,14 +6,15 @@ const BROWSER_SLOT: u32 = 3u32
     origin: str
     link: str = ""
     marks: Vec<str>
+    @std.Json(omit_empty) profile: str = ""
 }
 
-priv fn browser_start(origin: str, link: str = "") -> str {
+priv fn browser_start(origin: str, link: str = "", profile: str = "") -> str {
     let marks: Vec<str> = [
         mark_path("chevron.left"), mark_path("chevron.right"), mark_path("arrow.clockwise"),
         mark_path("arrow.right"), mark_path("magnifyingglass"), mark_path("xmark"), mark_path("xmark.circle.fill")
     ]
-    std.json.encode<BrowserStart>(BrowserStart { origin: origin.clone(), link: link.clone(), marks: move marks })
+    std.json.encode<BrowserStart>(BrowserStart { origin: origin.clone(), link: link.clone(), profile: profile.clone(), marks: move marks })
 }
 
 struct BrowserPane {
@@ -24,18 +25,30 @@ struct BrowserPane {
     shown: u64 = 0
     visit: u64 = 0
     opening: str = ""
+    profile: str = ""
     link: str = ""
     generation: u64 = 0
     attached: bool = false
     failed: bool = false
+    saved_error: bool = false
 }
 
 fn BrowserPane.dismiss(mut browser: BrowserPane) {
     browser.attached = false
     browser.pending = .None
     browser.opening = ""
+    browser.profile = ""
     browser.link = ""
     browser.failed = false
+    browser.saved_error = false
+}
+
+fn browser_history_available(s: State) -> bool {
+    browser_access(s) && s.navigation.connection == "interactive" && s.navigation.browser_profile.len() == 64
+}
+
+fn local_browser_route(id: str) -> bool {
+    id.starts_with("browser:private:") || id.starts_with("browser:local:")
 }
 
 fn can_start_browser(s: State) -> bool {
@@ -57,6 +70,7 @@ fn browser_id(s: State) -> view str from { s } {
     let tab = w.tabs[j]
     if !s.reader.wanted.is_empty() && s.reader.wanted != tab.id { return "" }
     if tab.kind != "browser" || tab.browser_disabled || tab.unsupported || !tab.id.starts_with("browser:") { return "" }
+    if tab.id.starts_with("browser:local:") && !browser_history_available(s) { return "" }
     tab.id
 }
 
@@ -78,6 +92,7 @@ fn open_browser(mut s: State, generation: u64, tab: str) {
     s.browser.serial += 1
     s.browser.visit = s.browser.serial
     s.browser.pending = .Some(move owner)
+    s.browser.profile = if tab.starts_with("browser:local:") { s.navigation.browser_profile.clone() } else { "" }
     s.browser.opening = tab.clone()
     s.browser.generation = generation
     s.browser.failed = false
@@ -90,13 +105,25 @@ fn browser_entry(s: State, tab: Tab, width: f32, mut v: ui.View<Msg>) {
     }
     if tab.id != browser_id(s) { return }
     let full = s.browser.pages.len() >= BROWSER_LIMIT
+    let saved = saved_page_available(s, tab)
+    let loading = s.saved_page is .Some(job) && job.generation == s.generation && job.owner.tab == tab.id
     let detail = if full { "Close a browser tab to open another one." }
         else if s.browser.failed { "The browser couldn’t open. Try again." }
+        else if loading { "Checking the saved page…" }
+        else if s.browser.saved_error { "The saved page couldn’t be verified. Reconnect to refresh this tab." }
+        else if saved { "Open the saved page or the site’s home page in a private browser." }
+        else if tab.id.starts_with("browser:local:") { "Keep history and website data on this Mac." }
         else if tab.detail.is_empty() { "Open a private browser and enter an address." }
         else { "Open the site’s home page in a private browser." }
     question_text(mut v, "privacy", detail, std.num.min(310.0, std.num.max(width - 40.0, 1.0)), 12.0, ui.FACE_REGULAR, s.colors.secondary)
     let msg = Msg.OpenBrowser { generation: s.generation, tab: tab.id.clone() }
-    sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, !full, move msg, mut v)
+    if saved {
+        let visit = Msg.OpenSaved { generation: s.generation, tab: tab.id.clone() }
+        sheet_pill(s.colors, "saved", "Open Saved Page", 164.0, .Primary, !full && !loading, move visit, mut v)
+        sheet_pill(s.colors, "open", "Open Home Page", 164.0, .Cancel, !full && !loading, move msg, mut v)
+    } else {
+        sheet_pill(s.colors, "open", "Open Browser", 136.0, .Primary, !full, move msg, mut v)
+    }
 }
 
 fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool needs { HtmlHost, ui.WindowHost } {
@@ -130,7 +157,7 @@ fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
     let k = window.ui_scale()
     let geometry: [f32; 8] = [r.x * k, r.y * k, r.w * k, r.h * k, c.x * k, c.y * k, c.w * k, c.h * k]
     let launch = if s.browser.attached && s.browser.link.is_empty() { "" }
-        else { browser_start(s.navigation.workspaces[i].tabs[j].detail, s.browser.link) }
+        else { browser_start(s.navigation.workspaces[i].tabs[j].detail, s.browser.link, s.browser.profile) }
     s.browser.link = ""
     let status = HtmlHost.browser(host, s.browser.visit, std.bytes.of_str(launch), geometry, 1u64)
     if status == 1 {
@@ -149,18 +176,20 @@ fn sync_browser(mut s: State, window: ui.Window, scene: ui.Scene<Msg>) -> bool n
 }
 
 
-fn private_browser_tab(mut s: State, mut cmds: ui.Cmds<Msg>) {
+fn new_browser_tab(mut s: State, history: bool, mut cmds: ui.Cmds<Msg>) {
+    if history && !browser_history_available(s) { return }
     if !can_start_browser(s) || !choosing_tab(s) || !html_preview_interactive(s) { return }
     let .Some(i) = s.workspace else { return }
     let .Some(j) = s.tab else { return }
     let w = s.navigation.workspaces[i]
     if w.archived || w.tabs[j].kind != "new-tab" || w.tabs[j].id != s.reader.wanted { return }
     if (s.reader.pending && !s.reader.superseded) || s.peer_load.pending { return }
-    let route = "browser:private:${s.generation + 1}"
+    let route = if history { "browser:local:${s.generation + 1}" } else { "browser:private:${s.generation + 1}" }
     if w.home is .Some(home) && home.id == route { return }
     for tab in w.tabs { if tab.id == route { return } }
     for closed in w.closed { if closed.tab.id == route { return } }
-    let tab = Tab { id: route.clone(), kind: "browser", title: "Private Browser", folder: w.tabs[j].folder.clone(), return_to: w.tabs[j].return_to.clone() }
+    let title = if history { "Browser" } else { "Private Browser" }
+    let tab = Tab { id: route.clone(), kind: "browser", title: title.clone(), folder: w.tabs[j].folder.clone(), return_to: w.tabs[j].return_to.clone() }
     if !replace_surface_tab(mut s, i, j, move tab) { return }
     let generation = s.generation
     open_browser(mut s, generation, route)

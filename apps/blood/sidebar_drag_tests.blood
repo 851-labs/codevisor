@@ -314,3 +314,107 @@ test "Sidebar drag cannot retarget a tab after its neighbor disappears or Escape
         assert app.state.navigation.workspaces[0].tabs[0].id == "side" && app.state.tab == .Some(0)
     }
 }
+
+priv fn project_drag_scene() -> SidebarTest {
+    let app = sidebar_test()
+    app.state.navigation.grouping = "project"
+    for i in 0..3 {
+        app.state.navigation.workspaces[i].section = "list"
+        app.state.navigation.workspaces[i].project_group = if i == 0 { "one" } else { "two" }
+        app.state.navigation.workspaces[i].project_title = if i == 0 { "One" } else { "Two" }
+    }
+    app.state.navigation.workspaces[2].no_project = true
+    app.state.navigation.workspaces[2].project_title = ""
+    app.scene.invalidate()
+    app.redraw()
+    move app
+}
+
+test "Sidebar project lift orders a whole project before a No project chat without disturbing its composer" {
+    let app = project_drag_scene()
+    let list = workspace_list_id(app.state)
+    let y = app.rect(list.child("c")).y + 2.0
+    app.lift(list.child("project:two"), y)
+    assert app.state.lift is .Some(lift) && lift.item.kind == .Project &&
+        lift.indicator is .Some(indicator) && !indicator.after && indicator.anchor == "c"
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.action == "projectBefore" &&
+        write.workspace == "b" && write.anchor == "c" && write.key == "list"
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut app.state, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.contains("projectBefore")
+    let layout = SectionLayout {
+        revision: "v2", sections: app.state.navigation.sections.clone()
+        rows: [
+            SectionRow { id: "a", section: "list", project_rank: 3 }
+            SectionRow { id: "b", section: "list", project_rank: 1 }
+            SectionRow { id: "c", section: "list", project_rank: 2 }
+        ]
+    }
+    let result = Reply { route: "@section", ok: true, key: "list", layout: .Some(move layout) }
+    assert replies.try_send(move result) is .Ok
+    read_views(mut app.state, requests, replies, true, mut cmds)
+    assert !app.state.navigation.section_error && app.state.navigation.section_revision == "v2"
+    let order = sidebar_order(app.state)
+    assert order[0] == 1 && order[1] == 2 && order[2] == 0
+    assert app.state.workspace == .Some(0) && app.state.tab == .Some(0)
+    assert app.state.drafts[0].field.value() == "Remember me"
+}
+
+test "Sidebar project layout includes the last expanded subtab in a No project drag" {
+    let app = project_drag_scene()
+    let list = workspace_list_id(app.state)
+    let y = app.rect(list.child("side")).bottom() - 1.0
+    app.lift(list.child("c"), y)
+    assert app.state.lift is .Some(lift) && lift.indicator is .Some(drop) && drop.after && drop.anchor == "a"
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.action == "projectAfter" &&
+        write.workspace == "c" && write.key == "list" && write.anchor == "a"
+}
+
+test "Sidebar project heading clicks still fold the group and a collapsed project can move" {
+    let app = project_drag_scene()
+    let list = workspace_list_id(app.state)
+    let source = list.child("project:one")
+    let at = app.middle(source)
+    app.input(.Down { x: 120.0, y: at })
+    app.input(.Up { x: 120.0, y: at + 2.0 })
+    assert !section_open(app.state, "project:one") && app.state.section.write is .None
+    assert app.scene.rect_of(list.child("a")) is .Some && app.scene.rect_of(list.child("side")) is .Some
+    let y = app.middle(list.child("b"))
+    app.lift(source, y)
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.action == "projectAfter" && write.anchor == "b"
+}
+
+test "Sidebar project drag reorders a folded project with no visible children" {
+    let app = project_drag_scene()
+    let list = workspace_list_id(app.state)
+    let source = list.child("project:two")
+    let at = app.middle(source)
+    app.input(.Down { x: 120.0, y: at })
+    app.input(.Up { x: 120.0, y: at })
+    assert !section_open(app.state, "project:two") && app.scene.rect_of(list.child("b")) is .None
+    let y = app.rect(list.child("c")).y + 2.0
+    app.lift(source, y)
+    app.finish(y)
+    assert app.state.section.write is .Some(write) && write.action == "projectBefore" && write.anchor == "c"
+}
+
+test "Sidebar project drag discards a stale change of layout, grouping or pinned membership" {
+    for i in 0..3 {
+        let app = project_drag_scene()
+        let list = workspace_list_id(app.state)
+        let y = app.rect(list.child("c")).y + 2.0
+        app.lift(list.child("project:two"), y)
+        if i == 0 { app.state.navigation.section_revision = "v2" }
+        if i == 1 { app.state.navigation.grouping = "flat" }
+        if i == 2 { app.state.navigation.pinned = ["a"] }
+        app.finish(y)
+        assert app.state.section.write is .None && app.state.workspace == .Some(0)
+    }
+}

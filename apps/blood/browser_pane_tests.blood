@@ -133,3 +133,78 @@ test "browser pane closure returns to the originating chat instead of the adjace
     assert s.tab is .None && s.reader.wanted == "home" && !browser_open(s)
     assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Unsent draft"
 }
+
+const HISTORY_PROFILE: str = "a987654321abcdefa987654321abcdefa987654321abcdefa987654321abcdef"
+
+test "browser history has an explicit New Tab action without changing private tabs or the chat draft" {
+    let state = new_browser_fixture()
+    state.navigation.browser_profile = HISTORY_PROFILE
+    let app = SidebarTest { state: move state, scene: ui.Scene.new<Msg>(1080.0, 680.0) }
+    app.scene.prefer(.Instant)
+    app.redraw()
+    let _ = app.scene.eph.focus_to(draft_id(.Some(0)))
+    app.input(.Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true } })
+    app.input(.Commit { text: "history" })
+    assert app.state.reader.blank is .Some(page) && page.visible.len() == 1
+    app.input(.Key { key: .Enter })
+    assert browser_open(app.state) && app.scene.surface(BROWSER_SLOT) is .Some
+    assert app.state.browser.profile == HISTORY_PROFILE
+    assert app.state.browser.opening.starts_with("browser:local:")
+    assert app.state.browser.link.is_empty() && app.state.drafts[0].field.value() == "Unsent draft"
+    app.state.browser.presented()
+    assert add_new_tab(mut app.state, .Tab)
+    pick_visible(mut app.state, "New Private Browser")
+    assert browser_open(app.state) && app.state.browser.profile.is_empty()
+    assert app.state.browser.opening.starts_with("browser:private:")
+    app.state.browser.presented()
+    assert app.state.browser.pages.len() == 2
+    assert app.state.browser.pages[0].profile == HISTORY_PROFILE && app.state.browser.pages[1].profile.is_empty()
+    app.state.navigation.browser_profile = ""
+    app.state.browser.reconcile(app.state.navigation, true)
+    assert app.state.browser.pages.len() == 1 && app.state.browser.pages[0].profile.is_empty()
+    assert browser_open(app.state)
+}
+
+test "browser history checks the connection again before converting a blank tab" {
+    let s = new_browser_fixture()
+    s.navigation.browser_profile = HISTORY_PROFILE
+    assert add_new_tab(mut s, .Tab)
+    s.navigation.browser_profile = ""
+    pick_visible(mut s, "New Browser with History")
+    assert !browser_open(s) && choosing_tab(s)
+    refresh_tab_choices(mut s)
+    let .Some(page) = s.reader.blank else { assert false; return }
+    for row in page.choices { assert row.stage != .HistoryBrowser }
+    s.navigation.browser_profile = HISTORY_PROFILE
+    s.navigation.connection = "read-only"
+    assert !browser_history_available(s)
+    s.navigation.connection = "interactive"
+    s.navigation.browser_access = false
+    assert !browser_history_available(s)
+}
+
+test "browser history cannot turn an existing saved origin into a persistent visit" {
+    let s = browser_fixture()
+    s.navigation.browser_profile = HISTORY_PROFILE
+    let generation = s.generation
+    open_browser(mut s, generation, "browser:notes")
+    assert browser_open(s) && s.browser.profile.is_empty()
+    s.browser.presented()
+    assert s.browser.pages[0].profile.is_empty()
+}
+
+test "browser history closes back to its chat and invalidates a pending visit on machine change" {
+    let s = new_browser_fixture()
+    s.navigation.browser_profile = HISTORY_PROFILE
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "New Browser with History")
+    let route = s.browser.opening.clone()
+    assert s.browser.pending is .Some && s.browser.profile == HISTORY_PROFILE
+    s.navigation.browser_profile = "b987654321abcdefa987654321abcdefa987654321abcdefa987654321abcdef"
+    s.browser.reconcile(s.navigation, true)
+    assert !browser_open(s) && s.browser.pending is .None && s.browser.profile.is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "workspace", route, mut cmds)
+    assert s.tab is .None && s.reader.wanted == "home"
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Unsent draft"
+}

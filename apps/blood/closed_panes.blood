@@ -43,7 +43,7 @@ fn remember_pane(mut w: Workspace, tab: Tab, index: u64, move beside: str) {
     let oldest = count - REOPEN_LIMIT - 1
     if !w.closed[oldest].recent { return }
     let oldest_tab = w.closed[oldest].tab
-    if saved_kind(oldest_tab.kind) && !oldest_tab.id.starts_with("browser:private:") {
+    if saved_kind(oldest_tab.kind) && !local_browser_route(oldest_tab.id) {
         w.closed[oldest].recent = false
     } else {
         let _ = w.closed.remove(oldest) catch { NotFound {} => return }
@@ -61,7 +61,7 @@ fn can_close_tab(s: State, i: u64, j: u64) -> bool {
     let tab = w.tabs[j]
     if tab.id.is_empty() || (w.home is .Some(home) && home.id == tab.id) { return false }
     if tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side" { return true }
-    if tab.kind == "browser" && tab.id.starts_with("browser:private:") { return true }
+    if tab.kind == "browser" && local_browser_route(tab.id) { return true }
     if !reopenable_kind(tab.kind) || tab.unsupported { return false }
     if tab.kind == "review" || tab.kind == "agent" { return true }
     if tab.kind == "plugin" { return !tab.plugin_access || (plugin_access(s) && !plugin_writing(s.plugins)) }

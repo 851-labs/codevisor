@@ -1,0 +1,80 @@
+namespace codevisor
+
+fn project_source(s: State, item: SidebarItem) -> bool {
+    if sidebar_grouping(s) != .Project || !section_open(s, "list") { return false }
+    if item.kind != .Project && item.kind != .Workspace { return false }
+    let .Some(i) = pinnable_index(s.navigation, item.id) else { return false }
+    if workspace_section(s.navigation, i) != "list" { return false }
+    if item.kind == .Workspace { return s.navigation.workspaces[i].no_project && workspace_rows(s, i).visible }
+    !item.group.is_empty() && sidebar_group(s, i) == item.group
+}
+
+fn project_destination(s: State, item: SidebarItem, drop: SidebarDrop) -> bool {
+    if drop.header || drop.section != "list" || drop.anchor.is_empty() || !project_source(s, item) { return false }
+    let .Some(i) = pinnable_index(s.navigation, drop.anchor) else { return false }
+    if item.id == drop.anchor || workspace_section(s.navigation, i) != "list" { return false }
+    let group = sidebar_group(s, i)
+    if group.is_empty() { return s.navigation.workspaces[i].no_project && workspace_rows(s, i).visible }
+    group != item.group
+}
+
+priv fn project_bottom(s: State, scene: ui.Scene<Msg>, list: ui.Id, i: u64, top: f32) -> f32 {
+    let rows = workspace_rows(s, i)
+    if !rows.visible { return top }
+    let w = s.navigation.workspaces[i]
+    let .Some(row) = sidebar_frame(scene, list, w.id, .Workspace) else { return top }
+    let edge = std.num.max(top, row.bottom())
+    for seat in tab_seats(s, i, true) {
+        if seat.home { continue }
+        let .Some(j) = seat.tab else { continue }
+        if !rows.shows(j) { continue }
+        let .Some(tab) = sidebar_frame(scene, list, w.tabs[j].id, .Tab) else { continue }
+        edge = std.num.max(edge, tab.bottom())
+    }
+    edge
+}
+
+fn project_slots(s: State, scene: ui.Scene<Msg>, list: ui.Id, rows: Vec<u64>) -> Vec<SidebarSlot> {
+    let slots = Vec.new<SidebarSlot>()
+    let last = ""
+    for i in rows {
+        let w = s.navigation.workspaces[i]
+        let group = sidebar_group(s, i)
+        if !group.is_empty() && last == group && !slots.is_empty() {
+            let j = slots.len() - 1
+            let frame = slots[j].frame
+            slots[j].frame.h = project_bottom(s, scene, list, i, frame.bottom()) - frame.y
+            continue
+        }
+        last = ""
+        if !w.pinnable || (!w.no_project && group.is_empty()) { continue }
+        let rect = if w.no_project { sidebar_frame(scene, list, w.id, .Workspace) }
+            else { scene.rect_of(list.child(group)) }
+        let .Some(frame) = rect else { continue }
+        frame.h = project_bottom(s, scene, list, i, frame.bottom()) - frame.y
+        slots.push(SidebarSlot {
+            id: w.id.clone(), section: "list", frame, owner: .Some(workspace_drop_owner(s, i))
+        })
+        last = move group
+    }
+    move slots
+}
+
+fn confirmed_project_move(nav: Navigation, change: SectionChange, layout: SectionLayout) -> bool {
+    if change.key != "list" || change.workspace == change.anchor || layout.revision == change.revision { return false }
+    let from = 0u64
+    let to = 0u64
+    for row in layout.rows {
+        if row.id != change.workspace && row.id != change.anchor { continue }
+        let .Some(i) = pinnable_index(nav, row.id) else { return false }
+        if row.section != "list" || row.fixed || workspace_section(nav, i) != "list" { return false }
+        if row.id == change.workspace { from = row.project_rank } else { to = row.project_rank }
+    }
+    if from == 0 || to == 0 || from == to { return false }
+    if (from < to) != (change.action == "projectBefore") { return false }
+    for row in layout.rows {
+        if row.section != "list" || has_pin(nav.pinned, row.id) { continue }
+        if row.project_rank > std.num.min(from, to) && row.project_rank < std.num.max(from, to) { return false }
+    }
+    true
+}

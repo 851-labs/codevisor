@@ -147,6 +147,9 @@ priv fn confirmed_layout(nav: Navigation, change: SectionChange, reply: Reply) -
     if change.action == "create" {
         if layout.sections.len() != count + 1 || index != .Some(count) { return false }
     } else if layout.sections.len() != count { return false }
+    if change.action == "projectBefore" || change.action == "projectAfter" {
+        return confirmed_project_move(nav, change, layout)
+    }
     if change.action == "before" || change.action == "after" {
         return confirmed_order(change, layout)
     }

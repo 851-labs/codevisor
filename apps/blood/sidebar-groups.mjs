@@ -43,10 +43,11 @@ export function sidebarProperties(preferences) {
 }
 
 export function assignProjectGroups(rows, info, navigation, preferences, choices = []) {
-  if (!Array.isArray(rows) || !localServer(info) || !snapshot(navigation, info)) return
+  const keys = new Map()
+  if (!Array.isArray(rows) || !localServer(info) || !snapshot(navigation, info)) return keys
 
   const ranks = projectRanks(preferences)
-  const projects = projectIndex(info.id, navigation.projects, ranks)
+  const projects = projectIndex(info.id, navigation.projects)
   const targets = new Map()
   for (const choice of choices) {
     const project = projects.get(choice?.id)
@@ -63,13 +64,24 @@ export function assignProjectGroups(rows, info, navigation, preferences, choices
     if (!project || project.name !== row.project) continue
 
     row.project_group = project.group
-    row.project_title = project.title
-    const target = targets.get(project.group)
-    if (target) row.group_project = target
-    else delete row.group_project
-    if (project.rank !== undefined) row.project_rank = project.rank
+    if (project.scratch) {
+      row.no_project = true
+      delete row.project_title
+      delete row.group_project
+    } else {
+      delete row.no_project
+      row.project_title = project.title
+      const target = targets.get(project.group)
+      if (target) row.group_project = target
+      else delete row.group_project
+    }
+    const key = projectOrderKey(project, row.id)
+    keys.set(row.id, key)
+    const rank = ranks.get(key)
+    if (rank !== undefined) row.project_rank = rank
     else delete row.project_rank
   }
+  return keys
 }
 
 function preference(document, key) {
@@ -181,15 +193,24 @@ function projectRanks(preferences) {
   return ranks
 }
 
-function projectIndex(server, projects, ranks) {
+function projectOrderKey(project, workspace) {
+  return project.scratch ? "no-project:" + workspace.toUpperCase() : project.orderKey
+}
+
+function projectIndex(server, projects) {
   const members = projectMembers(server, projects)
   const index = new Map()
   for (const [key, group] of Map.groupBy(members, (member) => member.key)) {
     const primary = group.reduce(earlierMember)
     const identity = hash("sha256", key).slice(0, groupIdLength)
-    const rank = ranks.get(primary.orderKey)
-    for (const { id, name } of group) {
-      index.set(id, { name, group: identity, title: primary.name, rank })
+    for (const { id, name, scratch } of group) {
+      index.set(id, {
+        name,
+        group: identity,
+        title: primary.name,
+        orderKey: primary.orderKey,
+        scratch
+      })
     }
   }
   return index
@@ -236,7 +257,7 @@ function projectMember(project, server) {
 
   const orderKey = id.toUpperCase()
   const key = "project|" + server + "|" + orderKey
-  return { id, name, created, key, orderKey }
+  return { id, name, created, key, orderKey, scratch: project.isScratch === true }
 }
 
 const secret = /\bbearer\s+\S|(?:token|api[_-]?key|password|secret)["']?\s*[:=]/i

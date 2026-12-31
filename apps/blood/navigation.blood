@@ -21,6 +21,7 @@ namespace codevisor
     terminal_access: bool = false
     plugin_access: bool = false
     agent_of: str = ""
+    saved_page: str = ""
     browser_disabled: bool = false
     kind: str = "chat"
     detail: str = ""
@@ -42,6 +43,7 @@ namespace codevisor
     name: str
     project: str
     insert_before: str = ""
+    no_project: bool = false
     project_group: str = ""
     group_project: str = ""
     project_title: str = ""
@@ -90,6 +92,7 @@ namespace codevisor
     draft_storage: bool = false
     new_chat_defaults: Option<NewChatDefaults> = .None
     browser_access: bool = false
+    browser_profile: str = ""
     settings_write: bool = false
     has_harnesses: bool = false
     has_updates: bool = false

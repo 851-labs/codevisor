@@ -43,7 +43,7 @@ fn sidebar_group(s: State, i: u64) -> str {
     let w = s.navigation.workspaces[i]
     let by = sidebar_grouping(s)
     if by == .Machine && !s.navigation.machine.is_empty() { return "machine:local" }
-    if by == .Project && !w.project_group.is_empty() && !w.project_title.is_empty() {
+    if by == .Project && !w.no_project && !w.project_group.is_empty() && !w.project_title.is_empty() {
         return "project:${w.project_group}"
     }
     ""
@@ -58,23 +58,26 @@ fn section_open(s: State, key: str) -> bool {
 
 priv struct SidebarProject {
     key: str
-    rank: u64
+    rank: Option<u64>
     rows: Vec<u64>
 }
 
 priv fn add_project_row(mut groups: Vec<SidebarProject>, w: Workspace, i: u64) {
-    let key = if w.project_title.is_empty() { "" } else { w.project_group }
+    let key = if w.no_project { "no-project:${w.id}" }
+        else if w.project_title.is_empty() { "" } else { w.project_group.clone() }
     for j in 0..groups.len() {
         if key == groups[j].key {
             groups[j].rows.push(i)
             return
         }
     }
-    let rank = w.project_rank
+    let ranked = w.no_project || w.project_rank != 0
+    let rank: Option<u64> = if ranked { .Some(w.project_rank) } else { .None }
     let at = groups.len()
-    groups.push(SidebarProject { key: key.clone(), rank, rows: [i] })
-    if rank == 0 { return }
-    while at > 0 && (groups[at - 1].rank == 0 || groups[at - 1].rank > rank) {
+    groups.push(SidebarProject { key: move key, rank, rows: [i] })
+    if !ranked { return }
+    while at > 0 {
+        if groups[at - 1].rank is .Some(previous) && previous <= w.project_rank { break }
         groups.swap(at, at - 1)
         at -= 1
     }
@@ -134,7 +137,8 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
         if std.os.macos() { "This Mac" } else { nav.machine }
     } else { nav.workspaces[i].project_title }
     let expanded = section_open(s, key)
-    let paint = sidebar_row_paint(s, mut v, key, false)
+    let opacity = if machine { 1.0 } else { drag_opacity(s, .Project, nav.workspaces[i].id, mut v) }
+    let paint = sidebar_row_paint(s, mut v, key, false, opacity)
     let color = sidebar_detail(s.colors, false)
     let reveal = paint.hover || group_action_focused(s, v.scope_id().child(key))
     let chat: Option<str> = if reveal { group_chat_target(s, i, key) } else { .None }
@@ -163,6 +167,9 @@ fn sidebar_group_heading(s: State, i: u64, key: str, width: f32, mut v: ui.View<
             }
             icon_button(mut v, "new", button, .SidebarMenu { action: move action })
         }
+    }
+    if !machine && nav.workspaces[i].pinnable {
+        drag_sidebar_row(s, SidebarItem { kind: .Project, id: nav.workspaces[i].id.clone(), group: key.clone() }, mut v)
     }
 }
 

@@ -29,10 +29,19 @@ priv fn SidebarTest.drag_to(mut app: SidebarTest, source: ui.Id, y: f32) {
 }
 
 test "A four-point lift fades the source and ghost while the card follows vertical input immediately" {
-    for kind in [SidebarKind.Section, SidebarKind.Workspace, SidebarKind.Tab] {
+    for kind in [SidebarKind.Section, SidebarKind.Workspace, SidebarKind.Tab, SidebarKind.Project] {
         let app = lift_scene()
+        if kind == .Project {
+            app.state.navigation.grouping = "project"
+            app.state.navigation.workspaces[1].section = "list"
+            app.state.navigation.workspaces[1].project_group = "demo"
+            app.state.navigation.workspaces[1].project_title = "Demo"
+            app.scene.invalidate()
+            app.lift_tick(0)
+        }
         let list = workspace_list_id(app.state)
         let source = match kind {
+            .Project => list.child("project:demo")
             .Section => list.child("heading:section:b")
             .Workspace => list.child("b")
             .Tab => list.child("side").child("tab")

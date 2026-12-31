@@ -1,6 +1,7 @@
 namespace codevisor
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, focused: ui.Id = ui.Id.none()) {
+    if drain_saved_page(mut s, replies, mut cmds) { return }
     if drain_plugin(mut s, replies, mut cmds) { return }
     if s.feed.pending || s.bot_log.pending != 0 || s.agents.pending is .Some || s.call.pending || s.reviews.pending is .Some {
         cmds.after(std.time.millis(32), .Poll)
@@ -134,6 +135,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             return
         }
         if s.plugins.insertion is .Some { insert_plugin_message(mut s, mut cmds) }
+        if request_saved_page(mut s, requests, mut cmds) { return }
         if plugin_dispatch(mut s, requests, mut cmds) { return }
         if file_transfer_tick(mut s, requests, replies, false, mut cmds) { return }
         if source_tick(mut s, requests, replies, false, mut cmds) { return }
