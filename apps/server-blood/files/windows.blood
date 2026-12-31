@@ -22,3 +22,11 @@ fn windows_mode(path: str, mode: i32) needs { Access } {
         let _ = Access.protect(std.sys.to_win32_wide_path(path), -1)
     }
 }
+
+pub fn windows_url_path(base: str, path: str) -> str {
+    let full = std.path.normalize_in(.Windows, std.path.join_in(.Windows, base, path))
+    let forward = std.text.join(std.text.split(full, "\\"), "/")
+    if forward.starts_with("//") { return forward[2..].clone() }
+    if forward.starts_with("/") { return forward }
+    "/$forward"
+}

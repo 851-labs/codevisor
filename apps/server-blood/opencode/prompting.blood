@@ -20,7 +20,7 @@ pub fn prompt_body(prompt: server.harness.Prompt) -> server.values.Value needs {
     let files: Vec<server.values.Value> = []
     let said: Vec<str> = if prompt.text == "" { [] } else { [prompt.text.clone()] }
     for attachment in prompt.attachments {
-        let place = server.acp.file_url(attachment.path)
+        let place = server.acp.file_url(attachment.path, prompt.base)
         if server.files.can_read(attachment.path) {
             files.push(named_file(attachment.name, place))
         } else if attachment.inline is .Some(inline) {

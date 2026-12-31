@@ -20,3 +20,11 @@ test "Windows private files keep their owner permissions across replacements" {
         assert file.is_file && file.mode == 0o600 && file.uid == by.uid
     }
 }
+
+test "Windows attachment paths preserve the drive or network host in file URLs" {
+    let base = "D:\\work"
+    assert windows_url_path(base, "/notes.txt") == "/D:/notes.txt"
+    assert windows_url_path(base, "drafts\\..\\a b.png") == "/D:/work/a b.png"
+    assert windows_url_path(base, "C:\\tmp\\note") == "/C:/tmp/note"
+    assert windows_url_path(base, "\\\\host\\share\\note") == "host/share/note"
+}
