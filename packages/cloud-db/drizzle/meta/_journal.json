@@ -71,6 +71,13 @@
       "when": 1798508717565,
       "tag": "0009_ios_release",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798696650292,
+      "tag": "0010_app_free_tools",
+      "breakpoints": true
     }
   ]
 }

@@ -4,45 +4,44 @@ import * as schema from "@codevisor/cloud-db/schema"
 import { and, eq, sql } from "drizzle-orm"
 
 import { encodeAttention } from "./chat-attention.js"
-import { splitKey, type ChatUnit } from "./chat-unit.js"
+import { splitBodyKey, splitKey, type ChatUnit } from "./chat-unit.js"
+import { appFreeRevision } from "./entry-apps.js"
+import { oneOf } from "./sql-tuples.js"
+
+const batchRows = 500
 
 const excluded = (column: string) => sql.raw(`excluded."${column}"`)
 
+const inBatches = <A>(rows: ReadonlyArray<A>): ReadonlyArray<ReadonlyArray<A>> =>
+  Array.from({ length: Math.ceil(rows.length / batchRows) }, (_, index) =>
+    rows.slice(index * batchRows, (index + 1) * batchRows)
+  )
+
 const deleteRemoved = async (tx: CloudQueries, chatId: string, unit: ChatUnit) => {
-  for (const key of unit.deletedEntries) {
-    const [itemId, entryKey] = splitKey(key)
-    const entry = schema.cloudChatEntry
+  const entry = schema.cloudChatEntry
+  for (const batch of inBatches([...unit.deletedEntries].map(splitKey))) {
     await tx
       .delete(entry)
-      .where(and(eq(entry.chatId, chatId), eq(entry.itemId, itemId), eq(entry.entryKey, entryKey)))
+      .where(and(eq(entry.chatId, chatId), oneOf([entry.itemId, entry.entryKey], batch)))
   }
-  for (const key of unit.deletedHeads) {
-    const [itemId, parentId] = splitKey(key)
-    const head = schema.cloudChatHead
+  const head = schema.cloudChatHead
+  for (const batch of inBatches([...unit.deletedHeads].map(splitKey))) {
     await tx
       .delete(head)
-      .where(and(eq(head.chatId, chatId), eq(head.itemId, itemId), eq(head.parentId, parentId)))
+      .where(and(eq(head.chatId, chatId), oneOf([head.itemId, head.parentId], batch)))
   }
-  for (const key of unit.clearedChunks) {
-    const [itemId, entryKey] = splitKey(key)
-    const chunk = schema.cloudChatTextChunk
+  const chunk = schema.cloudChatTextChunk
+  for (const batch of inBatches([...unit.clearedChunks].map(splitKey))) {
     await tx
       .delete(chunk)
-      .where(and(eq(chunk.chatId, chatId), eq(chunk.itemId, itemId), eq(chunk.entryKey, entryKey)))
+      .where(and(eq(chunk.chatId, chatId), oneOf([chunk.itemId, chunk.entryKey], batch)))
   }
-  for (const key of unit.deletedBodies) {
-    const [entry, field] = splitKey(key)
-    const [itemId, entryKey] = splitKey(entry.replaceAll("\u0001", "\u0000"))
+  for (const batch of inBatches([...unit.deletedBodies].map(splitBodyKey))) {
     for (const table of [schema.cloudChatBodyChunk, schema.cloudChatBodyField]) {
       await tx
         .delete(table)
         .where(
-          and(
-            eq(table.chatId, chatId),
-            eq(table.itemId, itemId),
-            eq(table.entryKey, entryKey),
-            eq(table.field, field)
-          )
+          and(eq(table.chatId, chatId), oneOf([table.itemId, table.entryKey, table.field], batch))
         )
     }
   }
@@ -150,6 +149,7 @@ const writeEntries = async (
             category: entry.category,
             phase: entry.phase,
             textLength: entry.textLength,
+            appFreeRevision: appFreeRevision(entry),
             sealed
           }))
       ]
@@ -169,6 +169,7 @@ const writeEntries = async (
         category: excluded("category"),
         phase: excluded("phase"),
         textLength: excluded("text_length"),
+        appFreeRevision: excluded("app_free_revision"),
         sealed: excluded("sealed")
       }
     })
@@ -230,33 +231,42 @@ const writeBodies = async (
   chatId: string,
   unit: ChatUnit
 ) => {
-  for (const [key, body] of unit.pendingBodies) {
-    const [entry, fieldName] = splitKey(key)
-    const [itemId, entryKey] = splitKey(entry.replaceAll("\u0001", "\u0000"))
-    await tx.insert(schema.cloudChatBodyField).values({
-      chatId,
-      itemId,
-      entryKey,
-      field: fieldName,
-      revision: body.field.revision,
-      encoding: body.field.encoding,
-      sizeBytes: body.field.sizeBytes,
-      chunkCount: body.chunks.length
-    })
-    const chunks = await Promise.all(
-      body.chunks.map(async (text, position) => ({
-        chatId,
-        itemId,
-        entryKey,
-        field: fieldName,
-        position,
+  const bodies = [...unit.pendingBodies].map(([key, body]) => {
+    const [itemId, entryKey, field] = splitBodyKey(key)
+    return { address: { chatId, itemId, entryKey, field }, body }
+  })
+  const fields = bodies.map(({ address, body }) => ({
+    ...address,
+    revision: body.field.revision,
+    encoding: body.field.encoding,
+    sizeBytes: body.field.sizeBytes,
+    chunkCount: body.chunks.length
+  }))
+  for (const batch of inBatches(fields)) {
+    await tx.insert(schema.cloudChatBodyField).values([...batch])
+  }
+
+  const chunks = bodies.flatMap(({ address, body }) =>
+    body.chunks.map((text, position) => ({ address: { ...address, position }, text }))
+  )
+  for (const batch of inBatches(chunks)) {
+    const sealed = await Promise.all(
+      batch.map(async ({ address, text }) => ({
+        ...address,
         sealed: await cipher.seal(
-          chatAddress(chatId, "body", itemId, entryKey, fieldName, position),
+          chatAddress(
+            chatId,
+            "body",
+            address.itemId,
+            address.entryKey,
+            address.field,
+            address.position
+          ),
           text
         )
       }))
     )
-    if (chunks.length > 0) await tx.insert(schema.cloudChatBodyChunk).values(chunks)
+    await tx.insert(schema.cloudChatBodyChunk).values(sealed)
   }
 }
 

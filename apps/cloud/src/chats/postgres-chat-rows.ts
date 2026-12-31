@@ -14,6 +14,7 @@ import { Effect, Schema } from "effect"
 
 import { decodeAttention } from "./chat-attention.js"
 import { flushChatUnit } from "./chat-flush.js"
+import { chatParts } from "./chat-parts.js"
 import { ChatUnit, pairKey, type ChatValues } from "./chat-unit.js"
 import { chatQueries } from "./postgres-chat-queries.js"
 
@@ -225,6 +226,7 @@ export const postgresChatRows = (
   return {
     chatId,
     flush: io(flush),
+    ...chatParts(tx, cipher, chatId, unit),
     ...chatQueries(tx, chatId, { entryFrom, chunkFrom, flushed }),
     touchedItems: () => [...unit.touched].filter((id) => id.length > 0),
     revision: () => unit.revision,
@@ -260,32 +262,6 @@ export const postgresChatRows = (
         if ((await loadItem(row.id)) === undefined) return
         unit.items.set(row.id, row)
         unit.dirtyItems.add(row.id)
-      }),
-    part: (itemId, kind) =>
-      flushed(async () => {
-        const pending = unit.dirtyParts.get(pairKey(itemId, kind))
-        if (pending !== undefined) return pending
-        const part = schema.cloudChatPart
-        const [row] = await tx
-          .select({ sealed: part.sealed })
-          .from(part)
-          .where(and(eq(part.chatId, chatId), eq(part.itemId, itemId), eq(part.kind, kind)))
-        if (row === undefined) return undefined
-        return cipher.open(chatAddress(chatId, "part", itemId, kind), row.sealed)
-      }),
-    putPart: (itemId, kind, text) =>
-      io(async () => {
-        const key = pairKey(itemId, kind)
-        if (!unit.partRevisions.has(key)) {
-          const part = schema.cloudChatPart
-          const [row] = await tx
-            .select({ revision: part.revision })
-            .from(part)
-            .where(and(eq(part.chatId, chatId), eq(part.itemId, itemId), eq(part.kind, kind)))
-          unit.partRevisions.set(key, row?.revision ?? 0)
-        }
-        unit.partRevisions.set(key, (unit.partRevisions.get(key) ?? 0) + 1)
-        unit.dirtyParts.set(key, text)
       }),
     route: (key) =>
       cached(unit.routes, key, async () => {
@@ -348,6 +324,7 @@ export const postgresChatRows = (
     setHead: (itemId, parentId, key) =>
       Effect.sync(() => {
         const address = pairKey(itemId, parentId)
+        if (unit.heads.get(address) === key) return
         unit.heads.set(address, key)
         unit.dirtyHeads.add(address)
         unit.deletedHeads.delete(address)

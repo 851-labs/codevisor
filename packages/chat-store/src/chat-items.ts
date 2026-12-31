@@ -238,19 +238,18 @@ const answerMetadata = (rows: ChatRows, itemId: string, row: ChatEntryRow) =>
     }
   })
 
-const isCommentary = (entry: ChatEntryRow): boolean => (entry.phase ?? "") === "commentary"
-
 const latestAnswerEntry = (rows: ChatRows, itemId: string) =>
   Effect.gen(function* () {
-    const entries = (yield* rows.textEntries(itemId, "")).filter((entry) => entry.textLength > 0)
-    let streaming = false
-    if (entries.some(isCommentary)) streaming = (yield* rows.item(itemId))?.status === "streaming"
-    return entries
-      .filter((entry) => !isCommentary(entry) || !streaming)
-      .toSorted(
-        (left, right) =>
-          Number(isCommentary(left)) - Number(isCommentary(right)) || right.position - left.position
-      )[0]
+    const key =
+      (yield* rows.latestAnswerKey(itemId, "answer")) ?? (yield* finalCommentaryKey(rows, itemId))
+    if (key === undefined) return undefined
+    return yield* rows.entry(itemId, key)
+  })
+
+const finalCommentaryKey = (rows: ChatRows, itemId: string) =>
+  Effect.gen(function* () {
+    if ((yield* rows.item(itemId))?.status === "streaming") return undefined
+    return yield* rows.latestAnswerKey(itemId, "commentary")
   })
 
 export const finishAssistantChatItem = (

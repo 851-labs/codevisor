@@ -163,6 +163,8 @@ export const attentionAtTurnEnd = (
 const settleDue = (now: string): string =>
   new Date(Date.parse(now) + ATTENTION_SETTLE_GRACE_MS).toISOString()
 
+const awaitsSettling = (state: AttentionState): boolean => state.pendingFinish && !state.turnActive
+
 export interface AttentionSettle extends AttentionStep {
   readonly nextDueAt?: string
 }
@@ -172,7 +174,7 @@ export const settleAttention = (
   facts: Pick<AttentionFacts, "held" | "hasQueuedPrompts">,
   now: string
 ): AttentionSettle => {
-  if (!state.pendingFinish || state.turnActive) return { state, finishedTurn: false }
+  if (!awaitsSettling(state)) return { state, finishedTurn: false }
   if (facts.held) return { state: { ...state, settleDueAt: null }, finishedTurn: false }
   if (facts.hasQueuedPrompts) return { state, finishedTurn: false }
   const dueAt = state.settleDueAt ?? settleDue(now)
@@ -194,13 +196,18 @@ export const projectChatAttention = (
     if (payload === undefined) return false
     const attentionEvent = { kind: event.kind, createdAt: event.created_at, payload }
     const held = goalActive(yield* rows.sessionValue("goalState"))
+    const before = attentionBeforeTurnEnd(yield* rows.attention, attentionEvent)
+    if (!isAttentionTurnEnd(event.kind, payload) && !awaitsSettling(before)) {
+      yield* rows.setAttention(before, held)
+      return false
+    }
+
     const facts: AttentionFacts = {
       harnessId: yield* rows.harnessId,
       held,
       hasQueuedPrompts: yield* rows.hasQueuedPrompts,
       turnHasPlan: itemId !== undefined && ((yield* rows.part(itemId, "plan")) ?? "").length > 0
     }
-    const before = attentionBeforeTurnEnd(yield* rows.attention, attentionEvent)
     const ended = attentionAtTurnEnd(before, attentionEvent, facts)
     const settled = settleAttention(ended.state, facts, event.created_at)
     yield* rows.setAttention(settled.state, held)

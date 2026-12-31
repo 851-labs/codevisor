@@ -1,16 +1,18 @@
 import { Effect } from "effect"
 
 import { quietAttention, type AttentionState } from "./attention.js"
-import type {
-  ChatBodyField,
-  ChatEntryRow,
-  ChatEventRow,
-  ChatItemRow,
-  ChatRows,
-  ChatState,
-  ChatTextChunk,
-  ChatUsage,
-  SessionValue
+import {
+  cardCategories,
+  type AnswerKind,
+  type ChatBodyField,
+  type ChatEntryRow,
+  type ChatEventRow,
+  type ChatItemRow,
+  type ChatRows,
+  type ChatState,
+  type ChatTextChunk,
+  type ChatUsage,
+  type SessionValue
 } from "./chat-rows.js"
 
 export interface MemoryChat {
@@ -84,6 +86,9 @@ const entriesOf = (chat: MemoryChat, itemId: string, parentId: string) =>
   [...chat.entries.values()].filter(
     (entry) => entry.itemId === itemId && entry.parentId === parentId && entry.category === "text"
   )
+
+const answerKind = (entry: ChatEntryRow): AnswerKind =>
+  entry.phase === "commentary" ? "commentary" : "answer"
 
 const inCategory = (chat: MemoryChat, itemId: string, category: string) =>
   [...chat.entries.values()]
@@ -171,12 +176,20 @@ export const memoryChatRows = (chat: MemoryChat, chatId = "chat"): ChatRows => {
             (left, right) => right.position - left.position
           )[0]?.key
       ),
-    textEntries: (itemId, parentId) => sync(() => entriesOf(chat, itemId, parentId)),
-    entriesInCategory: (itemId, category) => sync(() => inCategory(chat, itemId, category)),
+    latestAnswerKey: (itemId, kind) =>
+      sync(
+        () =>
+          entriesOf(chat, itemId, "")
+            .filter((entry) => entry.textLength > 0 && answerKind(entry) === kind)
+            .toSorted((left, right) => right.position - left.position)[0]?.key
+      ),
+    cardEntries: (itemId) =>
+      sync(() =>
+        [...cardCategories, "tool"].flatMap((category) => inCategory(chat, itemId, category))
+      ),
     entryCount: (itemId) =>
       sync(() => [...chat.entries.values()].filter((entry) => entry.itemId === itemId).length),
     firstEntryKey: (itemId, category) => sync(() => inCategory(chat, itemId, category)[0]?.key),
-    appToolEntries: (itemId) => sync(() => inCategory(chat, itemId, "tool")),
     head: (itemId, parentId) => sync(() => chat.heads.get(pair(itemId, parentId))),
     setHead: (itemId, parentId, key) =>
       sync(() => {

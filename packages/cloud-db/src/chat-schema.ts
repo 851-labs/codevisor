@@ -145,6 +145,7 @@ export const cloudChatEntry = pgTable(
     category: text("category").notNull(),
     phase: text("phase"),
     textLength: integer("text_length").notNull(),
+    appFreeRevision: integer("app_free_revision"),
     sealed: text("sealed").notNull()
   },
   (table) => [

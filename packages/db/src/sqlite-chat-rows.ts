@@ -1,4 +1,5 @@
 import {
+  cardCategories,
   jsonRecord,
   quietAttention,
   type ChatBodyField,
@@ -250,20 +251,23 @@ export const sqliteChatRows = (connection: Database.Database, chatId: string): C
       get(
         () => keyRows.maybe(sqlite.prepare(entrySql.latestText).get(itemId, parentId))?.entry_key
       ),
-    textEntries: (itemId, parentId) =>
-      get(() =>
-        entryRows.all(sqlite.prepare(entrySql.texts).all(itemId, parentId)).map(entryFromRow)
-      ),
-    entriesInCategory: (itemId, category) =>
-      get(() =>
-        entryRows.all(sqlite.prepare(entrySql.inCategory).all(itemId, category)).map(entryFromRow)
-      ),
+    latestAnswerKey: (itemId, kind) =>
+      get(() => {
+        const sql = kind === "answer" ? entrySql.latestAnswer : entrySql.latestCommentary
+        return keyRows.maybe(sqlite.prepare(sql).get(itemId))?.entry_key
+      }),
+    cardEntries: (itemId) =>
+      get(() => {
+        const inCategory = sqlite.prepare(entrySql.inCategory)
+        return [
+          ...cardCategories.flatMap((category) => entryRows.all(inCategory.all(itemId, category))),
+          ...entryRows.all(sqlite.prepare(entrySql.appTools).all(itemId))
+        ].map(entryFromRow)
+      }),
     entryCount: (itemId) =>
       get(() => countRows.one(sqlite.prepare(entrySql.count).get(itemId)).count),
     firstEntryKey: (itemId, category) =>
       get(() => keyRows.maybe(sqlite.prepare(entrySql.first).get(itemId, category))?.entry_key),
-    appToolEntries: (itemId) =>
-      get(() => entryRows.all(sqlite.prepare(entrySql.appTools).all(itemId)).map(entryFromRow)),
     head: (itemId, parentId) =>
       get(() => keyRows.maybe(sqlite.prepare(headSql.one).get(itemId, parentId))?.entry_key),
     setHead: (itemId, parentId, key) => run(headSql.set, itemId, parentId, key),

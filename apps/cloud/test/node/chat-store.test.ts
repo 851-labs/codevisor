@@ -8,6 +8,7 @@ import {
   memoryChatRows,
   normalizedChatDump,
   projectChatEvent,
+  renderChatItem,
   type ChatEventRow,
   type ChatRows,
   type MemoryChat,
@@ -21,7 +22,7 @@ import {
 } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudDatabase } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
-import { asc, eq } from "drizzle-orm"
+import { and, asc, eq } from "drizzle-orm"
 import type { PgColumn } from "drizzle-orm/pg-core"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "vitest"
@@ -374,4 +375,98 @@ describe("the cloud's encrypted chat rows", () => {
     expect(JSON.parse(after.attention!)).toMatchObject({ revision: 4, pendingFinish: false })
     expect(pushed).toHaveLength(1)
   })
+
+  it("shows a tool's apps after an older server rewrote a step known to have none", async () => {
+    const { db, chatId, cipher } = await setUp()
+    const entry = schema.cloudChatEntry
+    const steps = () =>
+      db.select().from(entry).where(eq(entry.chatId, chatId)).orderBy(asc(entry.position))
+    await applyBatch(db, cipher, chatId, [turnStarted, toolStep("plain"), toolStep("later")])
+    expect((await steps()).map((row) => row.appFreeRevision === row.revision)).toEqual([true, true])
+
+    const [plain, later] = await steps()
+    await db
+      .update(entry)
+      .set({ appFreeRevision: null })
+      .where(and(eq(entry.chatId, chatId), eq(entry.entryKey, plain!.entryKey)))
+    const payload = JSON.stringify(toolStep("later", appResult).payload)
+    await db
+      .update(entry)
+      .set({
+        revision: later!.revision + 5,
+        sealed: await cipher.seal(
+          chatAddress(chatId, "entry", later!.itemId, later!.entryKey),
+          payload
+        )
+      })
+      .where(and(eq(entry.chatId, chatId), eq(entry.entryKey, later!.entryKey)))
+
+    expect(await renderedApps(db, cipher, chatId, later!.itemId)).toEqual(["Zillow"])
+    expect((await steps()).map((row) => row.appFreeRevision === row.revision)).toEqual([
+      true,
+      false
+    ])
+    expect(await renderedApps(db, cipher, chatId, later!.itemId)).toEqual(["Zillow"])
+  })
+
+  it("replaces the stored output of only the steps a batch updates", async () => {
+    const { db, chatId, cipher } = await setUp()
+    const long = { rawOutput: "output ".repeat(10_000) }
+    const names = ["one", "two", "three"]
+    await applyBatch(db, cipher, chatId, [
+      turnStarted,
+      ...names.map((name) => toolStep(name, long))
+    ])
+    expect([...(await load(db, cipher, chatId)).bodies.keys()]).toHaveLength(3)
+
+    await applyBatch(db, cipher, chatId, [
+      toolStep("one", { rawOutput: "short" }),
+      toolStep("three", { rawOutput: "new ".repeat(20_000) })
+    ])
+
+    const { bodies } = await load(db, cipher, chatId)
+    expect([...bodies.values()].map((body) => body.chunks.join("").slice(0, 7)).toSorted()).toEqual(
+      ["new new", "output "]
+    )
+  })
 })
+
+const turnStarted = {
+  kind: "session.updated",
+  payload: { turnId: "t", turnState: "started" }
+} as const
+
+const toolStep = (toolCallId: string, extra: Readonly<Record<string, unknown>> = {}) => ({
+  kind: "session.output" as const,
+  payload: { sessionUpdate: "tool_call", toolCallId, title: "Step", status: "completed", ...extra }
+})
+
+const appResult = {
+  _meta: {
+    codevisorExecution: {
+      state: "completed",
+      apps: [
+        {
+          viewId: "v",
+          machineId: "m",
+          serverId: "s",
+          serverName: "Zillow",
+          toolName: "search",
+          resourceUri: "ui://zillow/search"
+        }
+      ]
+    }
+  }
+}
+
+const renderedApps = (db: CloudDatabase, cipher: ChatCipher, chatId: string, itemId: string) =>
+  db.transaction(async (tx) => {
+    const [record] = await tx
+      .select()
+      .from(schema.cloudChat)
+      .where(eq(schema.cloudChat.chatId, chatId))
+      .for("update")
+    const rows = postgresChatRows(tx, cipher, record!)
+    const rendered = await Effect.runPromise(renderChatItem(rows, itemId, undefined))
+    return rendered?.item.apps?.map((app) => app.serverName)
+  })

@@ -21,7 +21,7 @@ import { Effect, Schema } from "effect"
 
 import { chatAssistantSummary } from "./chat-items.js"
 import { parseItemAttachments } from "./chat-output.js"
-import type { ChatEntryRow, ChatItemRow, ChatRows } from "./chat-rows.js"
+import type { CardCategory, ChatEntryRow, ChatItemRow, ChatRows } from "./chat-rows.js"
 import { jsonRecord, parseJsonRecord, type JsonRecord } from "./event-payloads.js"
 import { parseAttribution } from "./prompt-attribution.js"
 import { setupQuestionPresentation } from "./setup-questions.js"
@@ -54,6 +54,9 @@ const isPluginApp = Schema.is(TranscriptPluginApp)
 const isSetupState = Schema.is(PluginSetupState)
 
 const isSetupRequest = Schema.is(PluginSetupRequest)
+
+const cardsIn = (entries: ReadonlyArray<ChatEntryRow>, category: CardCategory) =>
+  entries.filter((entry) => entry.category === category)
 
 const payloadsOf = (entries: ReadonlyArray<ChatEntryRow>) =>
   entries.map((entry) => parseJsonRecord(entry.payload))
@@ -150,11 +153,10 @@ const compactionStatuses: ReadonlySet<unknown> = new Set(["started", "completed"
 const isCompactionStatus = (value: unknown): value is ContextCompactionStatus =>
   compactionStatuses.has(value)
 
-export const itemCompaction = (rows: ChatRows, itemId: string) =>
+const itemCompaction = (rows: ChatRows, itemId: string, compactions: ReadonlyArray<ChatEntryRow>) =>
   Effect.gen(function* () {
-    const compactions = yield* rows.entriesInCategory(itemId, "compaction")
-    const total = yield* rows.entryCount(itemId)
-    if (total === 0 || total !== compactions.length) return undefined
+    if (compactions.length === 0) return undefined
+    if ((yield* rows.entryCount(itemId)) !== compactions.length) return undefined
     const status = parseJsonRecord(compactions.at(-1)!.payload)?.status
     return isCompactionStatus(status) ? status : undefined
   })
@@ -242,18 +244,19 @@ export const renderChatItem = (
       return { item: { ...item, textResource }, renderable }
     }
     const summary = yield* chatAssistantSummary(rows, itemId)
+    const cards = yield* rows.cardEntries(itemId)
     const { setupRequests, interactions } = questionSummaries(
-      payloadsOf(yield* rows.entriesInCategory(itemId, "question")),
+      payloadsOf(cardsIn(cards, "question")),
       pendingQuestionId
     )
-    const iosBuilds = payloadsOf(yield* rows.entriesInCategory(itemId, "ios_build"))
+    const iosBuilds = payloadsOf(cardsIn(cards, "ios_build"))
       .map((payload) => payload?.build)
       .filter(isIOSBuild)
-    const pluginSetups = payloadsOf(yield* rows.entriesInCategory(itemId, "plugin_setup")).flatMap(
+    const pluginSetups = payloadsOf(cardsIn(cards, "plugin_setup")).flatMap(
       (payload) => pluginSetupOf(payload) ?? []
     )
-    const apps = completedApps(payloadsOf(yield* rows.appToolEntries(itemId)))
-    const compaction = yield* itemCompaction(rows, itemId)
+    const apps = completedApps(payloadsOf(cardsIn(cards, "tool")))
+    const compaction = yield* itemCompaction(rows, itemId, cardsIn(cards, "compaction"))
     const rendered: TranscriptItem = {
       ...(setupRequests.length === 0 ? {} : { setupRequests }),
       ...(interactions.length === 0 ? {} : { interactions }),

@@ -89,6 +89,12 @@ export interface ChatUsage {
 
 type Op<A = void> = Effect.Effect<A>
 
+export type AnswerKind = "answer" | "commentary"
+
+export const cardCategories = ["question", "ios_build", "plugin_setup", "compaction"] as const
+
+export type CardCategory = (typeof cardCategories)[number] | "tool"
+
 export interface ChatRows {
   readonly chatId: string
 
@@ -114,11 +120,10 @@ export interface ChatRows {
   readonly putEntry: (row: ChatEntryRow) => Op
   readonly deleteEntry: (itemId: string, key: string) => Op
   readonly latestTextEntryKey: (itemId: string, parentId: string) => Op<string | undefined>
-  readonly textEntries: (itemId: string, parentId: string) => Op<ReadonlyArray<ChatEntryRow>>
-  readonly entriesInCategory: (itemId: string, category: string) => Op<ReadonlyArray<ChatEntryRow>>
+  readonly latestAnswerKey: (itemId: string, kind: AnswerKind) => Op<string | undefined>
+  readonly cardEntries: (itemId: string) => Op<ReadonlyArray<ChatEntryRow>>
   readonly entryCount: (itemId: string) => Op<number>
   readonly firstEntryKey: (itemId: string, category: string) => Op<string | undefined>
-  readonly appToolEntries: (itemId: string) => Op<ReadonlyArray<ChatEntryRow>>
 
   readonly head: (itemId: string, parentId: string) => Op<string | undefined>
   readonly setHead: (itemId: string, parentId: string, key: string) => Op

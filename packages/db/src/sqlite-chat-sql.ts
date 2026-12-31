@@ -64,8 +64,12 @@ export const entrySql = {
   appTools: `select ${entryColumns} from transcript_entries
     where item_id = ? and category = 'tool' and payload like '%"codevisorExecution"%"apps"%'
     order by position`,
-  texts: `select ${entryColumns} from transcript_entries
-    where item_id = ? and parent_id = ? and category = 'text'`
+  latestAnswer: `select entry_key from transcript_entries
+    where item_id = ? and parent_id = '' and category = 'text' and text_length > 0
+      and phase is not 'commentary' order by position desc limit 1`,
+  latestCommentary: `select entry_key from transcript_entries
+    where item_id = ? and parent_id = '' and category = 'text' and text_length > 0
+      and phase = 'commentary' order by position desc limit 1`
 }
 
 export const headSql = {
