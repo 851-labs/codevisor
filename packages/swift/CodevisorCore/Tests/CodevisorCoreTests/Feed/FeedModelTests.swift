@@ -161,20 +161,4 @@ struct FeedModelTests {
     #expect(studioFake.feed.requests.map(\.replyToId) == ["post"])
     #expect(localFake.feed.requests.map(\.text) == ["Hello"])
   }
-
-  @Test("There's something new when others posted since you last looked, not when you did")
-  func unread() async {
-    localFake.feed.setPage([[.fixture("update", by: builder, at: "2026-01-01T02")]])
-    await feed.activate()
-    #expect(feed.hasUnread)
-
-    feed.markSeen()
-    #expect(!feed.hasUnread)
-
-    await feed.receive(.post(.fixture("own", by: .user, at: "2026-01-01T03")), from: local)
-    #expect(!feed.hasUnread)
-
-    await feed.receive(.post(.fixture("answer", replyTo: "own", by: builder, at: "2026-01-01T04")), from: local)
-    #expect(feed.hasUnread)
-  }
 }

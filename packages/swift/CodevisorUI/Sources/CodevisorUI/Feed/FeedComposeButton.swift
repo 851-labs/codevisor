@@ -3,6 +3,7 @@ import SwiftUI
 struct FeedComposeButton: ViewModifier {
   let title: String
   let systemImage: String
+  var isShown = true
   let compose: () -> Void
 
   func body(content: Content) -> some View {
@@ -10,19 +11,23 @@ struct FeedComposeButton: ViewModifier {
       content
         .contentMargins(.bottom, 64, for: .scrollContent)
         .overlay(alignment: .bottomTrailing) {
-          button
-            .labelStyle(.iconOnly)
-            .font(.title2)
-            .controlSize(.extraLarge)
-            .buttonBorderShape(.circle)
-            .help(title)
-            .padding(20)
+          if isShown {
+            button
+              .labelStyle(.iconOnly)
+              .font(.title2)
+              .controlSize(.extraLarge)
+              .buttonBorderShape(.circle)
+              .help(title)
+              .padding(20)
+          }
         }
     #else
       content
         .toolbar {
-          ToolbarSpacer(.flexible, placement: .bottomBar)
-          ToolbarItem(placement: .bottomBar) { button.tint(.accentColor) }
+          if isShown {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) { button.tint(.accentColor) }
+          }
         }
     #endif
   }

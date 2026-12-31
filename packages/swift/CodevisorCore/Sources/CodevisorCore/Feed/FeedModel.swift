@@ -19,11 +19,11 @@ public final class FeedModel {
   @ObservationIgnored private var drafts: [String: FeedDraft] = [:]
   @ObservationIgnored private var mediaMachines: [String: String] = [:]
   @ObservationIgnored private let machines: FeedMachines
-  @ObservationIgnored private let preferences: ClientPreferences
+  private let reading: FeedReadState
 
   public init(machines: MachineController, preferences: ClientPreferences) {
     self.machines = FeedMachines(machines: machines)
-    self.preferences = preferences
+    reading = FeedReadState(preferences: preferences)
   }
 
   public func activate() async {
@@ -55,14 +55,30 @@ public final class FeedModel {
   }
 
   public func listedThreads(asOf time: String? = nil) -> [FeedThread] {
-    let oldest = paging.oldestComplete(on: machines.ready) ?? ""
-    let placed = threads.compactMap { thread -> (thread: FeedThread, at: String)? in
-      guard thread.bumpedAt >= oldest else { return nil }
-      guard let time else { return (thread, thread.bumpedAt) }
+    placedThreads(asOf: time).map(\.thread)
+  }
 
-      return thread.bumpedAt(asOf: time).map { (thread, $0) }
+  public func lastNewThread(asOf time: String? = nil) -> FeedThread.ID? {
+    guard let newSince = reading.newSince else { return nil }
+
+    let placed = placedThreads(asOf: time)
+    let isNew = { (place: PlacedThread) in (place.shown.newsAt ?? "") > newSince }
+    guard let last = placed.last(where: isNew), last.thread.id != placed.last?.thread.id else { return nil }
+
+    return last.thread.id
+  }
+
+  private typealias PlacedThread = (thread: FeedThread, shown: FeedThread)
+
+  private func placedThreads(asOf time: String?) -> [PlacedThread] {
+    let oldest = paging.oldestComplete(on: machines.ready) ?? ""
+    let placed = threads.compactMap { thread -> PlacedThread? in
+      guard thread.bumpedAt >= oldest else { return nil }
+      guard let time else { return (thread, thread) }
+
+      return thread.asOf(time).map { (thread, $0) }
     }
-    return placed.sorted { ($0.at, $0.thread.id) > ($1.at, $1.thread.id) }.map(\.thread)
+    return placed.sorted { ($0.shown.bumpedAt, $0.thread.id) > ($1.shown.bumpedAt, $1.thread.id) }
   }
 
   public func waitingThreads(since time: String?) -> Int {
@@ -99,19 +115,19 @@ public final class FeedModel {
     people = found
   }
 
-  public var hasUnread: Bool { newestFromOthers > lastSeen }
+  public var unreadCount: Int { threads.count(where: reading.isUnread) }
 
-  public func markSeen() {
-    guard hasUnread else { return }
-
-    preferences.set(newestFromOthers, forKey: Self.lastSeenKey)
+  public func markSeen(whileReading: Bool) {
+    reading.see(threads, whileReading: whileReading)
   }
 
-  private var newestFromOthers: String {
-    timeline.posts.values.filter { !$0.author.isUser }.map(\.createdAt).max() ?? ""
+  public func markSeen(_ thread: FeedThread) {
+    reading.see(thread)
   }
 
-  private var lastSeen: String { preferences.value(forKey: Self.lastSeenKey, default: "") }
+  public func leave() {
+    reading.leave()
+  }
 
   public func draft(replyingTo post: ServerFeedPost? = nil) -> FeedDraft {
     let key = post?.rootId ?? ""
@@ -214,10 +230,7 @@ public final class FeedModel {
   }
 
   private func refresh(from machineId: String) async {
-    guard let deepest = paging[machineId] else {
-      await loadPage(before: nil, from: machineId)
-      return
-    }
+    guard let deepest = paging[machineId] else { return await loadUnseen(from: machineId) }
 
     let known = timeline.postIds(heldBy: machineId)
     let newestKnown = threads.filter { known.contains($0.id) }.map(\.bumpedAt).max() ?? ""
@@ -231,6 +244,18 @@ public final class FeedModel {
         paging[machineId] = deepest
         return
       }
+      before = next
+    }
+  }
+
+  private func loadUnseen(from machineId: String) async {
+    let lastSeen = reading.lastSeen
+    var before: String?
+    for _ in 0..<Self.catchUpPages {
+      guard await loadPage(before: before, from: machineId), !lastSeen.isEmpty,
+        case let .more(next) = paging[machineId], next > lastSeen
+      else { return }
+
       before = next
     }
   }

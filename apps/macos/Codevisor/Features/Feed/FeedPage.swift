@@ -14,7 +14,7 @@ struct FeedPage: View {
       if isShown { Color.clear.navigationTitle("Feed") }
     }
     .onChange(of: isShown, initial: true) {
-      if isShown { wasShown = true }
+      if isShown { wasShown = true } else { environment.feed.leave() }
     }
     .onChange(of: isEnabled) {
       if !isEnabled { turnOff() }

@@ -15,9 +15,9 @@ struct SidebarFeedRow: View {
         action: open
       )
       .overlay(alignment: .trailing) {
-        if environment.feed.hasUnread {
-          FeedUnreadDot()
-            .padding(.trailing, 12)
+        if environment.feed.unreadCount > 0 {
+          FeedUnreadBadge(count: environment.feed.unreadCount)
+            .padding(.trailing, 8)
             .allowsHitTesting(false)
         }
       }

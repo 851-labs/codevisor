@@ -7,8 +7,11 @@ struct HomeFeedButton: View {
   @Environment(AppEnvironment.self) private var environment
 
   var body: some View {
-    Button("Feed", systemImage: FeedSymbol.name, action: open)
-      .badge(environment.feed.hasUnread ? Text(verbatim: " ") : nil)
-      .task { await environment.feed.activate() }
+    Button("Feed", systemImage: FeedSymbol.name) {
+      environment.feed.leave()
+      open()
+    }
+    .badge(environment.feed.unreadCount)
+    .task { await environment.feed.activate() }
   }
 }

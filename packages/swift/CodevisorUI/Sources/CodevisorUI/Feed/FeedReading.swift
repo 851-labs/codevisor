@@ -1,4 +1,4 @@
 struct FeedReading: Equatable {
-  let hasUnread: Bool
+  let unreadCount: Int
   let isCurrent: Bool
 }
