@@ -1,0 +1,184 @@
+#define COBJMACROS
+#include <windows.h>
+#include "ui_win.h"
+#include "../ui_renderer.h"
+
+struct UiGpu {
+    UiRenderer *renderer;
+    UiExtent extent;
+    UiText *text;
+    uint32_t background;
+};
+
+static UiExtent extent(uint32_t w, uint32_t h, float scale) {
+    return (UiExtent){(uint32_t)roundf(w * scale), (uint32_t)roundf(h * scale), scale};
+}
+void ui_gpu_set_theme(UiGpu *g, bool light) { g->background = light ? 0xfafafaff : 0x191919ff; }
+UiGpu *ui_gpu_create(const UiWinSurface *native, uint32_t w, uint32_t h, float scale) {
+    UiGpu *g = calloc(1, sizeof(*g));
+    if (!g)
+        return NULL;
+    UiSurface surface = {.kind = UI_HEADLESS};
+    if (native->hwnd) {
+        surface.kind = UI_WIN32;
+        surface.win32.instance = GetModuleHandleW(NULL);
+        surface.win32.hwnd = native->hwnd;
+    }
+    g->extent = extent(w, h, scale);
+    g->renderer = ui_renderer_create(&surface, g->extent);
+    g->text = ui_text_create(scale);
+    if (!g->renderer || !g->text) {
+        ui_gpu_destroy(g);
+        return NULL;
+    }
+    ui_gpu_set_theme(g, native->theme_light);
+    return g;
+}
+void ui_gpu_destroy(UiGpu *g) {
+    if (!g)
+        return;
+    if (g->renderer)
+        ui_renderer_destroy(g->renderer);
+    if (g->text)
+        ui_text_destroy(g->text);
+    free(g);
+}
+bool ui_gpu_resize(UiGpu *g, uint32_t w, uint32_t h, float scale) {
+    if (!g || !w || !h)
+        return false;
+    UiExtent next = extent(w, h, scale);
+    if (!ui_renderer_resize(g->renderer, next))
+        return false;
+    g->extent = next;
+    ui_text_set_scale(g->text, scale);
+    return true;
+}
+static uint32_t shape(void *ctx, const UiFrame *f, uint32_t overlay, uint32_t band, GlyphInst *out, uint32_t start,
+                      uint32_t cap, ClipRect *clips, uint32_t *count, uint32_t max_clips) {
+    if (band == UINT32_MAX)
+        return start + ui_text_shape(ctx, f->runs, f->run_count, f->text, f->text_len, overlay, out, start, cap, clips,
+                                     count, max_clips, f->clip_count);
+    return start + ui_text_shape_band(ctx, f->runs, f->run_count, f->text, f->text_len, overlay, band, out, start, cap,
+                                      clips, count, max_clips, f->clip_count);
+}
+static const uint8_t *atlas(void *ctx, uint32_t *w, uint32_t *h, uint32_t *first, uint32_t *end) {
+    *w = *h = UI_ATLAS_DIM;
+    *first = *end = 0;
+    ui_text_take_dirty(ctx, first, end);
+    return ui_text_atlas(ctx);
+}
+static void invalidate(void *ctx) { ui_text_mark_all_dirty(ctx); }
+uint64_t ui_gpu_render(UiGpu *g, const QuadInst *q, uint32_t qn, const TriInst *t, uint32_t tn, const TextRun *runs,
+                       uint32_t rn, const uint8_t *bytes, uint64_t len, const StrokeInst *strokes, uint32_t sn,
+                       const ImageInst *images, uint32_t in, const ClipRect *clips, uint32_t cn, float sidebar,
+                       uint64_t flags) {
+    UiFrame frame = {.quads = q,
+                     .quad_count = qn,
+                     .tris = t,
+                     .tri_count = tn,
+                     .runs = runs,
+                     .run_count = rn,
+                     .text = bytes,
+                     .text_len = len,
+                     .strokes = strokes,
+                     .stroke_count = sn,
+                     .images = images,
+                     .image_count = in,
+                     .clips = clips,
+                     .clip_count = cn,
+                     .flags = flags,
+                     .clear_rgba = g->background};
+    UiGlyphSource source = {g->text, shape, atlas, invalidate};
+    ui_text_begin_frame(g->text);
+    return ui_renderer_draw(g->renderer, &frame, &source);
+}
+UiText *ui_gpu_text(UiGpu *g) { return g->text; }
+bool ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t len, uint32_t weight) {
+    return ui_text_register_face(g->text, face, spec, len, weight);
+}
+uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token) { return ui_renderer_pending(g->renderer, token); }
+uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t cap) {
+    UiExtent e = g->extent;
+    if (!dst || !cap)
+        return ((uint64_t)e.width_px << 32) | e.height_px;
+    return ui_renderer_read(g->renderer, dst, cap) ? 4ull * e.width_px * e.height_px : 0;
+}
+uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t id, const uint8_t *pixels, uint64_t len, uint32_t w, uint32_t h) {
+    if (!w || !h || w > UINT32_MAX / 4 || len < 4ull * w * h || !pixels)
+        return 0;
+    return ui_renderer_upload(g->renderer, (UiTextureKey){UI_IMAGE, id}, pixels, w, h, w * 4, 0) ? id : 0;
+}
+void ui_gpu_release_image(UiGpu *g, uint32_t id) { ui_renderer_release(g->renderer, (UiTextureKey){UI_IMAGE, id}); }
+bool ui_gpu_upload_external_pixels(UiGpu *g, uint32_t slot, const uint8_t *pixels, uint64_t len, uint32_t w, uint32_t h,
+                                   uint32_t stride, uint32_t order) {
+    if (!w || !h || stride < 4ull * w || len < (uint64_t)stride * h || !pixels || order > 1)
+        return false;
+    return ui_renderer_upload(g->renderer, (UiTextureKey){UI_EXTERNAL, slot}, pixels, w, h, stride, order);
+}
+bool ui_gpu_clear_external_texture(UiGpu *g, uint32_t slot) {
+    ui_renderer_release(g->renderer, (UiTextureKey){UI_EXTERNAL, slot});
+    return true;
+}
+
+#include <wincodec.h>
+#define RELEASE_COM(x)                                                                                                 \
+    do {                                                                                                               \
+        if (x)                                                                                                         \
+            IUnknown_Release((IUnknown *)x);                                                                           \
+    } while (0)
+bool ui_gpu_save_png(UiGpu *g, const char *path) {
+    WCHAR file[32768];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, 32768))
+        return false;
+    uint32_t w = g->extent.width_px, h = g->extent.height_px;
+    uint64_t bytes = 4ull * w * h;
+    if (bytes > UINT32_MAX)
+        return false;
+    uint8_t *pixels = malloc(bytes);
+    if (!pixels)
+        return false;
+    if (!ui_renderer_read(g->renderer, pixels, bytes)) {
+        free(pixels);
+        return false;
+    }
+    HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    IWICImagingFactory *factory = NULL;
+    IWICStream *stream = NULL;
+    IWICBitmapEncoder *encoder = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory,
+                                  (void **)&factory);
+    if (SUCCEEDED(hr))
+        hr = IWICImagingFactory_CreateStream(factory, &stream);
+    if (SUCCEEDED(hr))
+        hr = IWICStream_InitializeFromFilename(stream, file, GENERIC_WRITE);
+    if (SUCCEEDED(hr))
+        hr = IWICImagingFactory_CreateEncoder(factory, &GUID_ContainerFormatPng, NULL, &encoder);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapEncoder_Initialize(encoder, (IStream *)stream, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapEncoder_CreateNewFrame(encoder, &frame, NULL);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_Initialize(frame, NULL);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_SetSize(frame, w, h);
+    GUID format = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_SetPixelFormat(frame, &format);
+    if (SUCCEEDED(hr) && !IsEqualGUID(&format, &GUID_WICPixelFormat32bppBGRA))
+        hr = E_FAIL;
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_WritePixels(frame, h, w * 4, (UINT)bytes, pixels);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_Commit(frame);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapEncoder_Commit(encoder);
+    RELEASE_COM(frame);
+    RELEASE_COM(encoder);
+    RELEASE_COM(stream);
+    RELEASE_COM(factory);
+    if (SUCCEEDED(apartment))
+        CoUninitialize();
+    free(pixels);
+    return SUCCEEDED(hr);
+}

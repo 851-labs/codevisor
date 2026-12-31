@@ -22,6 +22,7 @@ Miso merges each release of Blood, so this usually brings both.
 
 Besides the paths, which `./b upstream` takes care of. Say here what and why.
 
+- `ui/windows/shell_win.c`, `ui_win.h` and `uia_win.c` are adapted from Blood v0.0.28 for this checkout's host ABI. The renderer contract lives in [RENDERER.md](RENDERER.md). The temporary D3D11 clear exercises the host until the shared implementation is linked.
 - `ui/windows/text_win.c`, `text_win.h` and `dwrite_c.h` come directly from Blood v0.0.28, `pkg/ui/win`. Keep the DirectWrite color layers, the text-only header and `text_test.c` when taking a newer version.
 - `ui/mac/glass_mac.inc` puts `packages/blood/THIRD_PARTY_NOTICES.md` into the program. Miso has that file one folder higher.
 - `dev_tools/film.*` is ours, and `drive.blood` and `tools.blood` know its two requests: `./b drive film`.

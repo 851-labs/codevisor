@@ -243,3 +243,10 @@ fn sync_look<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost
     w.set_look(ui.Look { dress: w.slab.v.look.dress, ..look })
     w.prefer_scrollers(!look.overlay_scrollers, look.scroller_jumps)
 }
+
+/// Space that native caption controls occupy inside the toolbar, in logical points.
+pub fn ui.Look.caption_insets(look: ui.Look) -> (f32, f32) {
+    if !look.window_buttons { return (0.0, 0.0) }
+    if std.os.target() == .Windows { return (0.0, 138.0) }
+    (90.0, 0.0)
+}

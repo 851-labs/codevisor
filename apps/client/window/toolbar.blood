@@ -1,15 +1,14 @@
 /// The bar over the window: the buttons of the panes, and between them the title of the page or its tabs.
 namespace client.window
 
-/// What the three buttons of the window take.
-priv const WINDOW_BUTTONS_WIDTH: f32 = 90.0
 /// A title with less room isn't worth reading.
 priv const MIN_TITLE_WIDTH: f32 = 24.0
 
 fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let side = p.metrics.toolbar_control_height
     let y = (kit.TOOLBAR_HEIGHT - side) / 2.0
-    let buttons = if v.look().window_buttons { WINDOW_BUTTONS_WIDTH } else { kit.SPACE_S }
+    let (left, right) = v.look().caption_insets()
+    let buttons = std.num.max(left, kit.SPACE_S)
     // The button goes along with the edge of the sidebar, and stops at those of the window.
     let lead = std.num.max(buttons, f.left - side - kit.SPACE_S)
     let at = ui.Rect.new(lead, y, side, side)
@@ -18,7 +17,7 @@ fn State.draw_toolbar(s: State, f: client.panes.Frame, w: f32, p: kit.Palette, m
         s.draw_pane_button("sidebar button", .ToggleSidebar, .ShowSidebar, at, p, mut v)
     }
     let .Some(i) = s.page_index() else { return }
-    let end = w - side - kit.SPACE_S
+    let end = w - right - side - kit.SPACE_S
     let at = ui.Rect.new(end, y, side, side)
     if !(s.panes.placement(.Inspector) is .Drawer) {
         s.draw_pane_button("inspector button", .ToggleInspector, .ShowInspector, at, p, mut v)
