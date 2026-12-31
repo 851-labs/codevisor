@@ -9,7 +9,6 @@ pub use tokio::net::{
 
 pub fn pair(raw: u64) -> io::Result<(TcpStream, TcpStream)> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    // Blood retains the original socket throughout codevisor_net_accept.
     let borrowed = unsafe { BorrowedSocket::borrow_raw(raw) };
     let client = SockRef::from(&borrowed).try_clone()?;
     client.connect(&listener.local_addr()?.into())?;

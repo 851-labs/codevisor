@@ -1,7 +1,7 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 
-import { runCommand } from "./commands.ts"
+import { runHeavyCommand } from "./commands.ts"
 import { pathExists } from "./files.ts"
 
 type Environment = Readonly<Record<string, string | undefined>>
@@ -22,7 +22,7 @@ export async function buildBundledPlugins(
   console.log(`\nBuilding the bundled plugins the dev server launches: ${plugins.join(", ")}`)
   const started = Date.now()
   const repaired = await discardOrphanedBuildInfo(repoRoot)
-  await runCommand(
+  await runHeavyCommand(
     join(repoRoot, "node_modules", ".bin", "turbo"),
     turboBuildArguments(plugins, repaired.length > 0),
     { cwd: repoRoot, env: environment }

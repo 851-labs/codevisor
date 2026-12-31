@@ -37,6 +37,7 @@ async function buildInto(built, ref, target) {
     const prefix = join(work, "out")
     const settings = [`-Dtarget=${target}`, "-Doptimize=ReleaseFast", "-p", prefix]
     if (process.env.ZIG_LIBC) settings.push("--libc", process.env.ZIG_LIBC)
+    if (process.env.CODEVISOR_BUILD_CORES) settings.push(`-j${process.env.CODEVISOR_BUILD_CORES}`)
     run(zig, ["build", "-Demit-lib-vt", ...settings], source, {
       ...process.env,
       ZIG_GLOBAL_CACHE_DIR: join(work, "zig-cache")

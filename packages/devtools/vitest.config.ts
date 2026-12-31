@@ -5,6 +5,7 @@ const macOSOnly =
 
 export default defineTestConfig({
   test: {
+    env: { CODEVISOR_BUILD_CORES: "2" },
     coverage: {
       include: ["src/**/*.ts"],
       exclude: [

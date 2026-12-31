@@ -1,6 +1,7 @@
 import { spawn, type SpawnOptions } from "node:child_process"
 
 import { describeExit, waitForClose, waitForExit } from "./child-processes.ts"
+import { runHeavy } from "./cpu-queue.ts"
 
 export interface CommandRunner {
   readonly run: (command: string, args: ReadonlyArray<string>, cwd?: string) => Promise<void>
@@ -41,6 +42,15 @@ export async function runCommand(
   const child = spawn(command, args, { ...options, stdio: "inherit" })
   const result = await waitForExit(child)
   if (result.code !== 0) throw new Error(`${command} failed (${describeExit(result)})`)
+}
+
+export async function runHeavyCommand(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: SpawnOptions = {}
+): Promise<void> {
+  const code = await runHeavy(command, args, { spawn: options })
+  if (code !== 0) throw new Error(`${command} failed (code ${code})`)
 }
 
 export async function captureCommand(

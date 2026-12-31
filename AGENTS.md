@@ -20,6 +20,8 @@ Your answers should never be guesses; they should be grounded in the code itself
 
 The repo's skills are in `.agents/skills`. Run, build, and stop Codevisor through the dev scripts as the `running-dev` skill describes, never by calling `xcodebuild` yourself; drive the running apps and capture evidence with `driving-dev-apps`; verify every change with `tophatting`.
 
+Heavy commands share this Mac's cores through one queue, and our scripts join it by themselves. Start any other heavy command with `node scripts/heavy.mjs <command>`. When one waits for its turn, let it wait. The `running-dev` skill has the details.
+
 Never stop processes by pattern: no `pkill`, no `killall`, no `kill -1`, and no `kill` fed straight from `pgrep`, `pidof`, `ps`, or `lsof`. They match every worktree's dev runners and every chat's harness on this machine, including other agents' work. Find the PIDs with `pgrep -fl <pattern>` (options before the pattern), check them, then `kill <pid>` only the ones you started, or stop the background task you started. A hook (`scripts/agent-hooks/kill-guard.mjs`) blocks the broad forms.
 
 During development, run focused tests for the behavior you change and typecheck affected TypeScript packages. The pre-push hook runs only static checks. Build runs the affected test suites and enforces coverage on main after the merge. There's no need to run package coverage or `bun run check` just to ship.

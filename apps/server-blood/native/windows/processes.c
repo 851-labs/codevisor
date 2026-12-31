@@ -24,7 +24,6 @@ static int64_t creation_time(DWORD pid) {
   return ((int64_t)start.dwHighDateTime << 32) | start.dwLowDateTime;
 }
 
-// A parent PID may already belong to another process when the snapshot is taken.
 static void discard_reused_parents(Entry *rows, size_t count) {
   for (size_t i = 0; i < count; i++) {
     for (size_t j = 0; j < count; j++) {
@@ -52,7 +51,6 @@ uint64_t codevisor_process_table(Entry *out, size_t capacity) {
   return count;
 }
 
-// The TypeScript Windows runner also reports the original FILETIME ticks.
 uint64_t codevisor_process_started(int64_t ticks, uint8_t *out, size_t capacity) {
   int length = snprintf((char *)out, capacity, "%lld", (long long)ticks);
   return length < 0 || (size_t)length >= capacity ? 0 : (uint64_t)length;

@@ -3,9 +3,12 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { ensureBlood } from "../../packages/devtools/src/blood-artifact.ts"
+import { bloodPace, queueThisScript } from "../../packages/devtools/src/cpu-queue.ts"
 import { ghosttyLibrary } from "./native/ghostty.mjs"
 import { netLibrary } from "./native/net.mjs"
 import { quickjsSources } from "./native/quickjs.mjs"
+
+await queueThisScript({ pace: bloodPace(process.argv.slice(2)) })
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
@@ -20,7 +23,7 @@ const PROGRAMS = {
 }
 
 const [command = "test", ...given] = process.argv.slice(2)
-const environment = command === "check" ? { ...process.env, ...blooded } : await nativeEnvironment()
+const environment = await environmentFor(command)
 run(["pkg", "fetch"], "ignore")
 if (command === "programs") buildPrograms(given)
 else blood([command, ...given])
@@ -51,6 +54,11 @@ function run(words, spoken) {
   })
   if (child.error) throw child.error
   if (child.status !== 0) process.exit(child.status ?? 1)
+}
+
+async function environmentFor(name) {
+  if (name === "check") return { ...process.env, ...blooded }
+  return nativeEnvironment()
 }
 
 async function nativeEnvironment() {
