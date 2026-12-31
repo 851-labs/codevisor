@@ -40,7 +40,6 @@ import SwiftUI
 #else
   struct FeedSelectableText: UIViewRepresentable {
     let text: AttributedString
-    let click: (() -> Void)?
     let follow: (URL) -> Bool
 
     func makeUIView(context: Context) -> FeedTextView {
@@ -51,7 +50,6 @@ import SwiftUI
 
     func updateUIView(_ view: FeedTextView, context: Context) {
       context.coordinator.follow = follow
-      view.tapped = click
       view.show(text)
     }
 

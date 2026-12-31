@@ -67,8 +67,7 @@ import SwiftUI
     }
   }
 #else
-  final class FeedTextView: UITextView, UIGestureRecognizerDelegate {
-    var tapped: (() -> Void)?
+  final class FeedTextView: UITextView {
     private var shown: AttributedString?
 
     static func make() -> FeedTextView {
@@ -76,10 +75,10 @@ import SwiftUI
       view.isEditable = false
       view.isScrollEnabled = false
       view.backgroundColor = .clear
+      view.adjustsFontForContentSizeCategory = true
       view.textContainerInset = .zero
       view.textContainer.lineFragmentPadding = 0
       view.linkTextAttributes = [.foregroundColor: UIColor.tintColor]
-      view.listenForTaps()
       return view
     }
 
@@ -88,32 +87,6 @@ import SwiftUI
 
       shown = text
       attributedText = FeedTextStyle.native(text)
-    }
-
-    private func listenForTaps() {
-      let twice = UITapGestureRecognizer()
-      twice.numberOfTapsRequired = 2
-      twice.cancelsTouchesInView = false
-      twice.delegate = self
-      let once = UITapGestureRecognizer(target: self, action: #selector(tappedOnce))
-      once.cancelsTouchesInView = false
-      once.delegate = self
-      once.require(toFail: twice)
-      addGestureRecognizer(twice)
-      addGestureRecognizer(once)
-    }
-
-    @objc private func tappedOnce(_ tap: UITapGestureRecognizer) {
-      guard link(at: tap.location(in: self)) == nil else { return }
-
-      tapped?()
-    }
-
-    private func link(at point: CGPoint) -> Any? {
-      guard let position = characterRange(at: point) else { return nil }
-
-      let index = offset(from: beginningOfDocument, to: position.start)
-      return textStorage.attribute(.link, at: index, effectiveRange: nil)
     }
   }
 #endif

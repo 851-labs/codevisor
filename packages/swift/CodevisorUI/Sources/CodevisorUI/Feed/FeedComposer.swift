@@ -43,15 +43,12 @@ struct FeedComposer: View {
   }
 
   private func field(_ suggestions: [ServerFeedPerson]) -> some View {
-    TextField(prompt, text: $draft.text, selection: $selection, prompt: Text(prompt), axis: .vertical)
-      .textFieldStyle(.plain)
+    FeedComposerField(prompt: prompt, text: $draft.text, selection: $selection)
       .font(.body)
-      .lineLimit(1...12)
       .focused($isFocused)
       .disabled(draft.isPosting)
-      .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { choose(among: suggestions, with: $0.key) }
-      .modifier(FeedNewlineKey())
-      .onSubmit(post)
+      .modifier(FeedReturnKey(post: post))
+      .onKeyPress(keys: [.upArrow, .downArrow, .return, .tab, .escape]) { choose(among: suggestions, with: $0) }
   }
 
   private var suggestions: [ServerFeedPerson] {
@@ -66,10 +63,10 @@ struct FeedComposer: View {
     return range.upperBound
   }
 
-  private func choose(among suggestions: [ServerFeedPerson], with key: KeyEquivalent) -> KeyPress.Result {
-    guard !suggestions.isEmpty else { return .ignored }
+  private func choose(among suggestions: [ServerFeedPerson], with press: KeyPress) -> KeyPress.Result {
+    guard !suggestions.isEmpty, !press.modifiers.contains(.shift) else { return .ignored }
 
-    switch key {
+    switch press.key {
     case .upArrow: highlighted = (highlighted + suggestions.count - 1) % suggestions.count
     case .downArrow: highlighted = (highlighted + 1) % suggestions.count
     case .escape: hidesSuggestions = true
