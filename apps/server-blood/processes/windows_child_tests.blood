@@ -1,0 +1,33 @@
+namespace server.processes
+
+@tag("live")
+test "a Windows harness receives input and keeps stdout apart from stderr" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, ProcessTable, ChildHost } {
+        let changes = std.sync.Channel.unbounded<()>()
+        defer std.sync.Channel.release(move changes)
+        let (trees, sampler) = open_trees(changes.sink())
+        defer Sampler.release(move sampler)
+        defer Trees.release(move trees)
+        let crew = Crew.new()
+        defer Crew.release(move crew)
+        let script = "process.stdout.write('ready:'); process.stdin.pipe(process.stdout); setTimeout(() => process.exit(99), 5000).unref(); process.stderr.write('x'.repeat(9000) + 'tail'); process.exitCode = 19"
+        let (child, output) = start_child(Launch { program: "node", args: ["-e", script] }, trees, crew)?
+        defer Child.release(move child)
+        defer ChildOutput.release(move output)
+        let received: Vec<u8> = []
+        let complaint = output.follow { bytes =>
+            received.append_copy(bytes.to_vec())
+            if std.text.from_utf8_lossy(received) == "ready:" {
+                child.write(std.bytes.of_str("first"))
+                child.write(std.bytes.of_str(" second"))
+                child.end_input()
+            }
+        }
+        assert std.text.from_utf8_lossy(received) == "ready:first second"
+        assert complaint.len() == LONGEST_COMPLAINT
+        assert complaint.ends_with("tail")
+        assert child.wait_exit(5000000000)
+        assert child.exit_status() is .Code { code: 19 }
+    }
+}

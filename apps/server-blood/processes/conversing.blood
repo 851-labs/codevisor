@@ -15,7 +15,7 @@ priv const STOPPED: i64 = 1
 priv const FROM_FILE: str = r#"input=$1; shift; exec "$@" < "$input""#
 
 pub fn Launch.converse(launch: Launch, input: [u8], on_bytes: (Voice, [u8]) -> (), is_cancelled: () -> bool) -> Answered needs { std.os.Libc, std.sys.Random, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.ProcSys } {
-    if input.len <= PIPE_HOLDS { return launch.converse_directly(input, on_bytes, is_cancelled) }
+    if std.os.target() == .Windows || input.len <= PIPE_HOLDS { return launch.converse_directly(input, on_bytes, is_cancelled) }
     let folder = server.files.make_temporary_folder("codevisor-input-") catch { thrown => return failed_start(thrown) }
     defer server.files.remove_tree_quietly(folder)
     let path = server.files.join(folder, "input")
