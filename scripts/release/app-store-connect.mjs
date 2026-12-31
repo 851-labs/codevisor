@@ -145,10 +145,17 @@ export async function findBuild(client, { appId, version, buildNumber }) {
   }
 }
 
+const readiness = {
+  name: "readiness",
+  states: ["READY_FOR_BETA_TESTING", "IN_BETA_TESTING"]
+}
+const internalTesting = { name: "internal testing", states: ["IN_BETA_TESTING"] }
+
 export async function waitForBuild(
   client,
   build,
   {
+    goal = readiness,
     readinessTimeout = 45 * 60_000,
     interval = 15_000,
     sleep = setTimeout,
@@ -162,7 +169,7 @@ export async function waitForBuild(
   let lastState = "build not found"
   const timedOut = (cause) =>
     new Error(
-      `Timed out waiting for ${label} TestFlight readiness (${lastState}). Rerun the delivery job to resume.`,
+      `Timed out waiting for ${label} TestFlight ${goal.name} (${lastState}). Rerun the delivery job to resume.`,
       { cause }
     )
   const request = clientUntil(client, deadline, now, timedOut, defaultRequestBudget)
@@ -179,8 +186,7 @@ export async function waitForBuild(
     lastState = status
     if (state === "VALID") {
       assertInternalTestingUsable(internal, build)
-      if (["READY_FOR_BETA_TESTING", "IN_BETA_TESTING"].includes(internal))
-        return { ...candidate, betaDetail: detail }
+      if (goal.states.includes(internal)) return { ...candidate, betaDetail: detail }
     }
     const remaining = deadline - now()
     if (remaining > 0) await sleep(Math.min(interval, remaining))
@@ -366,7 +372,7 @@ function assertRetryableAssignmentError(error, path, build) {
   }
 }
 
-export async function assignBuildToGroup(
+export async function addBuildToGroup(
   client,
   build,
   group,
@@ -381,41 +387,25 @@ export async function assignBuildToGroup(
   const deadline = now() + assignmentTimeout
   const path = `betaGroups/${group.id}/relationships/builds`
   let lastError
-  let accepted = false
   let delay = interval
   const timedOut = (cause = lastError) =>
     new Error(
-      `Timed out assigning TestFlight build ${build.id} to ${group.attributes.name} (${group.id}); ` +
-        `${accepted ? "assignment accepted, membership not visible" : "assignment not confirmed"}. ` +
+      `Timed out adding TestFlight build ${build.id} to ${group.attributes.name} (${group.id}). ` +
         `Rerun the delivery job to resume.${cause ? ` Last error: ${cause.summary ?? cause.message}` : ""}`,
       { cause }
     )
   const request = clientUntil(client, deadline, now, timedOut)
-  const isAssigned = async () => {
-    const { data } = await request("builds", {
-      query: { "filter[id]": build.id, "filter[betaGroups]": group.id, limit: "1" }
-    })
-    return data.some((candidate) => candidate.type === "builds" && candidate.id === build.id)
-  }
 
   while (now() < deadline) {
-    if (await isAssigned()) return
-    if (!accepted) {
-      try {
-        await request(path, {
-          method: "POST",
-          body: { data: [{ type: "builds", id: build.id }] }
-        })
-        accepted = true
-      } catch (error) {
-        assertRetryableAssignmentError(error, path, build)
-        lastError = error
-      }
-      if (accepted && (await isAssigned())) return
+    try {
+      await request(path, { method: "POST", body: { data: [{ type: "builds", id: build.id }] } })
+      return
+    } catch (error) {
+      assertRetryableAssignmentError(error, path, build)
+      lastError = error
     }
     const remaining = deadline - now()
-    if (remaining <= 0) break
-    await sleep(Math.min(delay, remaining))
+    if (remaining > 0) await sleep(Math.min(delay, remaining))
     delay = Math.min(delay * 2, maxInterval)
   }
   throw timedOut()
@@ -431,6 +421,14 @@ export async function deliverInternalBuild(client, build, upload, options = {}) 
   })
   if (!group?.id || group.attributes?.isInternalGroup !== true)
     throw new Error("Expected a confirmed internal TestFlight group before assignment.")
-  await assignBuildToGroup(client, processed, group, options)
-  return { build: processed, group }
+  await addBuildToGroup(client, processed, group, options)
+  const testing = await waitForInternalTesting(client, build, { ...options, buildId: processed.id })
+  return { build: testing, group }
 }
+
+const waitForInternalTesting = (client, build, { testingTimeout = 30 * 60_000, ...options }) =>
+  waitForBuild(client, build, {
+    ...options,
+    goal: internalTesting,
+    readinessTimeout: testingTimeout
+  })
