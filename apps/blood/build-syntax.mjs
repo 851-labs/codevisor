@@ -88,7 +88,8 @@ function sources(dir) {
 }
 
 function outputOf(executable, args) {
-  const probe = spawnSync(executable, args, { encoding: "utf8", timeout: 5000 })
+  const timeout = process.platform === "darwin" ? 30000 : 5000
+  const probe = spawnSync(executable, args, { encoding: "utf8", timeout })
   if (probe.error) throw probe.error
   if (probe.status !== 0) throw new Error(executable + " toolchain check failed")
   return (probe.stdout + probe.stderr).trim()
