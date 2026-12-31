@@ -1,0 +1,6 @@
+namespace server.mirrors
+
+fn same_windows_folder(left: str, right: str) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let .Some(id) = server.files.target_info(left)?.file_id() else { return false }
+    server.files.target_info(right)?.file_id() == .Some(id)
+}
