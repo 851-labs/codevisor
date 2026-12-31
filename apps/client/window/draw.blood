@@ -88,7 +88,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
         if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
-                s.pages[i].draw(ui.Size { w: room.w, h: room.h }, p, mut v)
+                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
         } else {
             let page = kit.EmptyState { symbol: client.icons.Icon.NewChat.symbol(), title: "What should we work on?" }

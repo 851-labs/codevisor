@@ -26,7 +26,7 @@ priv fn space(mut v: ui.View<Msg>) {
     let g = v.open_stack("space", ui.Box { w: .Fill })
     v.end(move g)
 }
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: kit.SPACE_S, right: kit.SPACE_S }
     let bar = ui.Box { h: .Fixed(BAR_HEIGHT), gap: kit.SPACE_XS, align: .Center, pad }
     v.col("comparison", ui.Box { h: .Fill }) { mut v =>
@@ -44,17 +44,20 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             } else {
                 let look = kit.PopUpButton { size: .Small, is_borderless: true }
                 kit.pop_up_button(mut v, "scope", "Comparison", title(s.mode), look, p, .Scope)
+                let hint = keys.tooltip("review.scope", "Comparison")
+                kit.tooltip(mut v, "scope", s.tips, hint) { move t => .Tip(move t) }
                 if size.w >= 320.0 { counts(s.total, p, mut v) }
                 space(mut v)
                 if !s.files.is_empty() {
-                    s.tool("files", "Changed files", .ChangedFiles, "⌘⇧F", .Files, p, mut v)
+                    let layout = keys.label("review.switch")
+                    s.tool("files", "Changed files", .ChangedFiles, keys.label("review.files"), .Files, p, mut v)
                     if s.layout is .Split {
-                        s.tool("layout", "Unified", .UnifiedDiff, "⌘⇧U", .Switch, p, mut v)
+                        s.tool("layout", "Unified", .UnifiedDiff, layout, .Switch, p, mut v)
                     } else {
-                        s.tool("layout", "Side by side", .SplitDiff, "⌘⇧U", .Switch, p, mut v)
+                        s.tool("layout", "Side by side", .SplitDiff, layout, .Switch, p, mut v)
                     }
-                    s.tool("prev", "Previous", .PreviousChange, "⌃↑", .Previous, p, mut v)
-                    s.tool("next", "Next", .NextChange, "⌃↓", .Next, p, mut v)
+                    s.tool("prev", "Previous", .PreviousChange, keys.label("review.previous"), .Previous, p, mut v)
+                    s.tool("next", "Next", .NextChange, keys.label("review.next"), .Next, p, mut v)
                 }
             }
         }
@@ -71,10 +74,11 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 }
                 let style = v.style(ui.Style { clip_children: true })
                 let stack = v.open_stack("diff", ui.Box { w: .Fill, h: .Fill, style })
+                let viewed_key = keys.label("review.viewed")
                 s.rows.draw(mut v, p, look, { (move m: kit.list.RowsMsg) -> Msg => .Rows(move m) }, row_info) {
                     mut v, move r =>
                     let b = s.block(r.row)
-                    s.draw_row(files[b.file], b, r, p, mut v)
+                    s.draw_row(files[b.file], b, r, viewed_key, p, mut v)
                 }
                 if s.rows.row_at(0.0, v.now_ns) is .Some(row) {
                     let i = s.block(row).file
@@ -85,7 +89,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                         let rect = ui.Rect.new(0.0, y, size.w, HEADER_HEIGHT)
                         let bg = ui.Style { bg: .Some(p.content_background) }
                         kit.place_styled(mut v, "pinned", rect, bg) { mut v =>
-                            s.header(files[i], i, size.w, p, mut v)
+                            s.header(files[i], i, size.w, viewed_key, p, mut v)
                         }
                     }
                 }
@@ -97,7 +101,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
 priv fn empty(label: str, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.empty_state(mut v, "status", kit.EmptyState { title: label.clone() }, p, .None, .None)
 }
-priv fn State.header(s: State, f: client.workspaces.Change, i: u64, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.header(
+    s: State, f: client.workspaces.Change, i: u64, w: f32, viewed_key: str, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let meta = s.files[i]
     let folded = s.folded.contains(f.path)
     let viewed = s.viewed.contains(revision(f))
@@ -127,11 +133,12 @@ priv fn State.header(s: State, f: client.workspaces.Change, i: u64, w: f32, p: k
         counts(meta.counts, p, mut v)
         let label = if viewed { "Mark unviewed" } else { "Mark viewed" }
         let eye = if viewed { client.icons.Icon.Viewed } else { client.icons.Icon.Unviewed }
-        s.tool("eye", label, eye, "⌘⇧V", .Mark(i), p, mut v)
+        s.tool("eye", label, eye, viewed_key, .Mark(i), p, mut v)
     }
 }
 priv fn State.draw_row(
-    s: State, f: client.workspaces.Change, b: Block, r: kit.list.RowView, p: kit.Palette, mut v: ui.View<Msg>
+    s: State, f: client.workspaces.Change, b: Block, r: kit.list.RowView, viewed_key: str
+    p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let rect = ui.Rect.new(kit.SPACE_L, 0.0, r.w - kit.SPACE_L, r.h)
     if r.is_selected || r.is_hovered {
@@ -141,7 +148,7 @@ priv fn State.draw_row(
     match b.kind {
         .Header => {
             r.describe(mut v, f.path, if s.folded.contains(f.path) { "Show" } else { "Hide" })
-            if r.y >= 0.0 { s.header(f, b.file, r.w, p, mut v) }
+            if r.y >= 0.0 { s.header(f, b.file, r.w, viewed_key, p, mut v) }
         }
         .Gap(j) => {
             let .Text(hunks) = f.patch else { return }

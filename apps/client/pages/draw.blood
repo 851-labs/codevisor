@@ -5,21 +5,23 @@ namespace client.pages
 priv const MAX_TAB_WIDTH: f32 = 240.0
 
 /// The page, in the open container of this size.
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let tab = s.tabs[s.selected]
     let several = tab.leaves.len() > 1
     let look = kit.dock.DockStyle { w: size.w, h: size.h, takes_keys: true }
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, several, p, mut v) }
+        }) { mut v, move one => tab.draw_leaf(one, several, keys, p, mut v) }
     }
 }
 priv fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
     for l in t.leaves { if l.pane == id { return l.title.clone() } }
     ""
 }
-priv fn Tab.draw_leaf(t: Tab, one: kit.dock.PaneView, several: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Tab.draw_leaf(
+    t: Tab, one: kit.dock.PaneView, several: bool, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
     let pane = one.pane
     v.col("leaf", ui.Box { h: .Fill }) { mut v =>
@@ -33,7 +35,7 @@ priv fn Tab.draw_leaf(t: Tab, one: kit.dock.PaneView, several: bool, p: kit.Pale
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
-                leaf.content.draw(leaf.title, ui.Size { w: one.w, h: one.h }, p, mut v)
+                leaf.content.draw(leaf.title, keys, ui.Size { w: one.w, h: one.h }, p, mut v)
             }
         }
     }
