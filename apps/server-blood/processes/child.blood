@@ -29,6 +29,7 @@ priv linear struct Waiter { child: Child, wake: std.os.Fd }
 
 pub fn start_child(launch: Launch, trees: Trees, crew: Crew) -> (Child, ChildOutput) needs { ChildServices } fails { server.thrown.Thrown } {
     refuse_when_leaving()?
+    if std.os.target() == .Windows { return start_windows_child(launch, trees, crew)? }
     match try launch.start_child(trees, crew) {
         .Ok(started) => move started,
         .Err(errno) => fail server.thrown.Thrown.refused(errno, launch.program),
@@ -141,9 +142,7 @@ priv fn Child.watch_exit(child: Child, move wake: std.os.Fd, crew: Crew) needs {
 priv fn Waiter.run(waiter: Waiter) needs { std.sys.ProcSys, std.os.Libc, StopHost } {
     let status = std.sys.SpawnStatus { value: 0 }
     while (try std.sys.ProcSys.wait(waiter.child.pid, mut status, 0)) is .Err(errno) { if errno.code != std.os.EINTR { break } }
-    waiter.child.status.with { known => known.store(status.value, .Release) }
-    waiter.child.exit.with { flag => flag.notify_all() }
-    waiter.child.end_input()
+    waiter.child.note_exit(status.value)
     let _ = try std.os.shutdown_write(waiter.wake)
     waiter.child.stop()
 }
@@ -158,4 +157,10 @@ priv fn Waiter.release(move waiter: Waiter) needs { std.os.Libc } {
     let Waiter { child, wake } = move waiter
     Child.release(move child)
     std.os.close_quiet(move wake)
+}
+
+fn Child.note_exit(child: Child, status: i32) {
+    child.status.with { known => known.store(status, .Release) }
+    child.exit.with { flag => flag.notify_all() }
+    child.end_input()
 }

@@ -1,0 +1,114 @@
+namespace server.processes
+
+enum ChildMessage { Output { bytes: Vec<u8> }, Complaint { bytes: Vec<u8> } }
+priv enum ChildPhase { Accepting, InputClosed, Draining }
+
+priv linear struct WindowsChild {
+    child: Child,
+    process: std.sys.IoChild,
+    orders: std.sync.Channel<Vec<u8>>,
+    messages: std.sync.Sink<ChildMessage>,
+    phase: ChildPhase,
+}
+
+priv const PIPE_LOOK_NS: u64 = 10000000
+
+fn start_windows_child(launch: Launch, trees: Trees, crew: Crew) -> (Child, ChildOutput) needs { ChildServices } fails { server.thrown.Thrown } {
+    let command = std.sys.command(launch.program)
+    command.args = launch.args.clone()
+    command.cwd = launch.folder.clone()
+    if launch.env is .Some(env) { command.env = .Some(env.entries()) }
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let process = match move try std.sys.spawn_io(command, options) {
+        .Ok(open) => move open,
+        .Err(error) => fail server.thrown.Thrown.spawn(error.kind, launch.program),
+    }
+    let pid = process.pid().to_i32()
+    let orders = std.sync.Channel.unbounded<Vec<u8>>()
+    let messages = std.sync.Channel.new<ChildMessage>(16)
+    let child = Child {
+        pid,
+        tree: trees.track(pid),
+        trees: trees.share(),
+        input: orders.sink(),
+        exit: std.sync.Shared.new(std.sync.WaitFlag.new()),
+        status: std.sync.Shared.new_atomic<i32>(0),
+    }
+    let worker = WindowsChild { child: child.share(), process: move process, orders: move orders, messages: messages.sink(), phase: .Accepting }
+    let started = std.sys.Thread.spawn<WindowsChild, ()>(move worker, std.sys.Thread.Options {}, |move worker| {
+        worker.run()
+        WindowsChild.release(move worker)
+    })
+    match move started {
+        .Ok(thread) => crew.keep(.Ok(move thread), { move refused: WindowsChild => WindowsChild.release(move refused) }),
+        .Err(refused) => {
+            WindowsChild.release(move refused.arg)
+            Child.release(move child)
+            std.sync.Channel.release(move messages)
+            fail server.thrown.Thrown.spawn(.Other { code: std.os.EAGAIN }, launch.program)
+        },
+    }
+    let output = ChildOutput { stdout: .None, stderr: .None, source: .Windows { messages: move messages }, complaint: [] }
+    (move child, move output)
+}
+
+priv fn WindowsChild.release(move worker: WindowsChild) needs { std.sys.Process } {
+    let WindowsChild { child, process, orders, messages, phase } = move worker
+    std.sys.IoChild.abort(move process)
+    Child.release(move child)
+    std.sync.Channel.release(move orders)
+    std.sync.Sink.release(move messages)
+}
+
+priv fn WindowsChild.run(mut worker: WindowsChild) needs { StopHost } {
+    loop {
+        worker.take_input()
+        let out = std.bytes.Bytes.new()
+        let err = std.bytes.Bytes.new()
+        let count = worker.process.read_stdout_within(mut out, PIPE_LOOK_NS) ?? 0
+        let errors = worker.process.read_stderr_within(mut err, 0) ?? 0
+        if count > 0 { let _ = worker.messages.send(.Output { bytes: out.into_vec() }) }
+        if errors > 0 { let _ = worker.messages.send(.Complaint { bytes: err.into_vec() }) }
+        if worker.phase is .Draining {
+            if count == 0 && errors == 0 { return }
+            continue
+        }
+        if (worker.process.try_wait() ?? .Some(.Unknown)) is .Some(exit) {
+            let status: i32 = match exit {
+                .Code { code } => code.to_i32() << 8,
+                .Signal { number } => number.to_i32(),
+                .Unknown => 1 << 8,
+            }
+            worker.child.note_exit(status)
+            worker.child.stop()
+            worker.phase = .Draining
+        }
+    }
+}
+
+priv fn WindowsChild.take_input(mut worker: WindowsChild) needs { std.sys.Process } {
+    if !(worker.phase is .Accepting) { return }
+    match worker.orders.try_recv() {
+        .Ok(bytes) => if (try worker.process.write_all(bytes)) is .Ok(_) { return },
+        .Err(.Empty) => return,
+        .Err(.Closed) => {},
+    }
+    worker.process.close_stdin()
+    worker.phase = .InputClosed
+}
+
+fn ChildOutput.follow_windows(output: ChildOutput, on_stdout: ([u8]) -> ()) -> str {
+    let .Windows { messages } = output.source else { return "" }
+    let complaint: Vec<u8> = []
+    while (try messages.recv()) is .Ok(message) {
+        match message {
+            .Output { bytes } => on_stdout(bytes),
+            .Complaint { bytes } => {
+                complaint.append_copy(bytes)
+                let excess = complaint.len().saturating_sub(LONGEST_COMPLAINT)
+                if excess > 0 { complaint = complaint[excess..].to_vec() }
+            },
+        }
+    }
+    std.text.from_utf8_lossy(complaint)
+}
