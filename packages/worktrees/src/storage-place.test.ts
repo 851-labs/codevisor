@@ -21,6 +21,7 @@ import {
   incomingFolder,
   isFreeForStorage,
   leaveReturnLink,
+  prepareIncoming,
   previousFolder,
   recoverStorage,
   storagePlace,
@@ -75,6 +76,23 @@ describe("switchStorage", () => {
     expect(readFileSync(join(root, "file"), "utf8")).toBe("newer")
     expect(readlinkSync(disk)).toBe(root)
     expect(await isFreeForStorage(disk, root)).toBe(true)
+  })
+
+  it("moves straight from one disk to another", async () => {
+    const { root, disk } = machine()
+    const otherDisk = join(disk, "../../other/codevisor")
+    stage(disk)
+    await switchStorage({ root, destination: disk })
+    const previous = previousFolder(root)
+    await prepareIncoming(otherDisk)
+    stage(otherDisk, "from the other disk")
+
+    await switchStorage({ root, destination: otherDisk })
+    await leaveReturnLink(previous, root)
+
+    expect(readlinkSync(root)).toBe(otherDisk)
+    expect(readFileSync(join(root, "file"), "utf8")).toBe("from the other disk")
+    expect(readFileSync(join(disk, "file"), "utf8")).toBe("from the other disk")
   })
 
   it("won't use a folder that holds something else", async () => {

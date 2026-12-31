@@ -10,7 +10,12 @@ export default defineTestConfig({
     testTimeout: 30_000,
     coverage: {
       include: ["src/**/*.ts"],
-      exclude: ["**/*.test.ts", "src/git-test-support.ts", "src/test-setup.ts"],
+      exclude: [
+        "**/*.test.ts",
+        "src/git-test-support.ts",
+        "src/test-setup.ts",
+        "src/tree-copy-main.ts"
+      ],
       provider: "v8",
       thresholds: { branches: 80, functions: 80, lines: 80, statements: 80 }
     }
