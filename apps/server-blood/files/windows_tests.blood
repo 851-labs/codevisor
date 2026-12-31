@@ -1,0 +1,22 @@
+namespace server.files
+
+@tag("live")
+test "Windows private files keep their owner permissions across replacements" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Access } {
+        let folder = make_temporary_folder("private-")?
+        defer remove_tree_quietly(folder)
+        let private = join(folder, "private folder")
+        create_private_folder(private)?
+        let .Owned { by } = owner_of(private) else { assert false; return }
+        assert by.is_folder && by.mode == 0o700
+        let path = join(private, "state")
+        write_privately(path, "first")?
+        let held = open_file(path)?
+        defer std.sys.Fs.close_quiet(move held)
+        write_privately(path, "second")?
+        assert text_of(path)? == "second"
+        let .Owned { by: file } = owner_of(path) else { assert false; return }
+        assert file.is_file && file.mode == 0o600 && file.uid == by.uid
+    }
+}

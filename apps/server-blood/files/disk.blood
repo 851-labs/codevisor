@@ -2,6 +2,10 @@ namespace server.files
 
 pub shareable extern service Access {
     @target(os: "windows")
+    fn private_file(path: [u16], bytes: [u8]) -> i32 = "codevisor_disk_private_file"
+    @target(os: "windows")
+    fn protect(path: [u16], directory: i32) -> i32 = "codevisor_disk_protect"
+    @target(os: "windows")
     fn parent_gone() -> i32 = "codevisor_disk_parent_gone"
     @target(os: "windows")
     fn allows(path: std.ffi.CStr, mode: i32) -> i32 = "codevisor_disk_allows"

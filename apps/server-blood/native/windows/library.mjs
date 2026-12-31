@@ -27,6 +27,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "windows/account.c"),
     join(native, "windows/disk.c"),
     join(native, "windows/processes.c"),
+    join(native, "windows/privacy.c"),
     join(native, "windows/pty.c")
   ]
   const compiler = process.env.BLOOD_CC || "clang"

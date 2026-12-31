@@ -4,14 +4,16 @@ priv const OWNER_FOLDER: i32 = 448
 priv const OWNER_FILE: u32 = 384
 
 pub fn create_private_folder(path: str) needs { Access, std.sys.Fs } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows { return private_windows_folder(path)? }
     create_folders(path)?
     make_private(path)
 }
 
 pub fn make_private(folder: str) needs { Access } { set_mode(folder, OWNER_FOLDER) }
 
-pub fn write_privately(path: str, contents: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
+pub fn write_privately(path: str, contents: str) needs { Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
     let staging = "$path.${unique_name()}"
+    if std.os.target() == .Windows { return private_windows_file(staging, path, contents)? }
     let file = create_file(staging, OWNER_FILE)?
     let written = try write_all(file, std.bytes.of_str(contents))
     std.os.close_quiet(move file)
@@ -35,6 +37,7 @@ pub fn link_target(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 pub fn set_mode(path: str, mode: i32) needs { Access } {
+    if std.os.target() == .Windows { return windows_mode(path, mode) }
     provide { std.mem.Arena } {
         if (try std.ffi.CStr.from_str(path)) is .Ok(name) { let _ = Access.chmod(name, mode) }
     }

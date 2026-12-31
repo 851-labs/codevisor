@@ -28,7 +28,7 @@ pub fn account_env(opening: server.harness.Opening, move env: server.environment
     opening.launch_env(move env)
 }
 
-pub fn gateway_file(host: server.harness.Host, gateway: server.harness.ToolGateway, key: str) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
+pub fn gateway_file(host: server.harness.Host, gateway: server.harness.ToolGateway, key: str) -> str needs { server.files.Access, std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
     let server_entry = server.values.object()
         .with_flag("alwaysLoad", true)
         .with("headers", server.values.object().with_text("Authorization", "Bearer ${gateway.token}"))
