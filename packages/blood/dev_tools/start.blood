@@ -26,7 +26,9 @@ pub fn runner<WindowId, Msg>(k: dev_tools.tools.DevTools) -> ui.app.Runner<Windo
     } else { ui.app.Runner.new<WindowId, Msg>() }
 }
 /// The folder for temporary files.
-pub fn temp_folder() -> str needs { std.sys.Env } { std.sys.Env.var("TMPDIR") ?? "/tmp" }
+pub fn temp_folder() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("TMPDIR") ?? if std.os.target() == .Windows { std.sys.Env.var("TEMP") ?? "." } else { "/tmp" }
+}
 /// The person's home, also under `./b`, which has another `HOME` for the compiler.
 pub fn real_home() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("MISO_PERSON_HOME") is .Some(home) { return .Some(home) }

@@ -1,0 +1,56 @@
+#define COBJMACROS
+#include <windows.h>
+#include <objbase.h>
+#include <stdio.h>
+#include <assert.h>
+#include "ui_win.h"
+extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
+
+int main(void) {
+    uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
+    assert(host);
+    assert(!ui_win_hwnd_for_host(host));
+    assert(blood_ui_read_pixels(host, NULL, 0) == ((640ull << 32) | 400));
+    assert(blood_ui_private_board((const uint8_t *)"text", 4, NULL, 0, 0));
+    const uint8_t sample[] = "a\xc3\xa9\xf0\x9f\x98\x80";
+    assert(blood_ui_clipboard_write(host, sample, sizeof(sample) - 1));
+    uint8_t copy[sizeof(sample)];
+    assert(blood_ui_clipboard_read(host, copy, sizeof(copy)) == sizeof(sample) - 1);
+    assert(!memcmp(copy, sample, sizeof(sample) - 1));
+    assert(blood_ui_private_board(NULL, 0, NULL, 0, 0));
+    assert(!blood_ui_clipboard_read(host, copy, sizeof(copy)));
+    assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
+    static unsigned char pixels[640 * 400 * 4];
+    assert(blood_ui_read_pixels(host, pixels, sizeof pixels) == sizeof pixels);
+    assert(pixels[3] == 255);
+    blood_ui_close(host);
+    host = blood_ui_open(800, 500, (void *)"Window", 6, UI_WINDOW_START_HIDDEN | UI_WINDOW_UNIFIED_TOOLBAR);
+    assert(host);
+    HWND hwnd = ui_win_hwnd_for_host(host);
+    assert(hwnd && !IsWindowVisible(hwnd));
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    float scale = GetDpiForWindow(hwnd) / 96.f;
+    const int hits[] = {HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTCLIENT};
+    for (int i = 0; i < 4; i++) {
+        POINT pt = {rc.right - (LONG)((23 + 46 * i) * scale), (LONG)(16 * scale)};
+        ClientToScreen(hwnd, &pt);
+        assert(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)) == hits[i]);
+    }
+    IUnknown *root = ui_win_a11y_root_for_host(host);
+    assert(root);
+    IUnknown_Release(root);
+    SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
+    SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
+    HostEvent ev[32];
+    int n = blood_ui_poll(host, 0, ev, 32);
+    bool typed = false, moved = false;
+    for (int i = 0; i < n; i++) {
+        if (ev[i].kind == 8 && ev[i].b == 0xe9)
+            typed = true;
+        if (ev[i].kind == 3)
+            moved = true;
+    }
+    assert(typed && moved);
+    blood_ui_close(host);
+}

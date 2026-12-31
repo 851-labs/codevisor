@@ -10,7 +10,7 @@ Package {
     ffi: Ffi {
         symbols: ["dlopen", "dlsym", "dev_tools_socket_*", "dev_tools_film_*", "@indirect"]
         windows: Link {
-            c_sources: ["windows/film.c"], c_flags: ["-std=c23"], libs: ["mfuuid", "ole32"]
+            c_sources: ["windows/film.c", "windows/pipe.c"], c_flags: ["-std=c23"], libs: ["mfuuid", "ole32", "advapi32"]
         }
         macos: Link {
             c_sources: ["capture.m", "socket.c", "film.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit", "CoreVideo"]
