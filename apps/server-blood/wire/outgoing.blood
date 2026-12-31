@@ -2,13 +2,13 @@ namespace server.wire
 
 pub linear struct Outgoing { priv letters: std.sync.Sink<Letter> }
 
-pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.sync.Shared<std.os.Fd> }
+pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.sync.Shared<std.os.Fd>, priv medium: Medium }
 
 priv linear enum Letter { Message { frame: Frame }, Marker { reached: std.sync.Sink<()> }, End }
 
-fn open_outgoing(move fd: std.sync.Shared<std.os.Fd>) -> (Outgoing, Writer) {
+fn open_outgoing(move fd: std.sync.Shared<std.os.Fd>, medium: Medium) -> (Outgoing, Writer) {
     let letters = std.sync.Channel.unbounded<Letter>()
-    (Outgoing { letters: letters.sink() }, Writer { letters: move letters, fd: move fd })
+    (Outgoing { letters: letters.sink() }, Writer { letters: move letters, fd: move fd, medium })
 }
 
 pub fn Outgoing.share(outgoing: Outgoing) -> Outgoing { Outgoing { letters: outgoing.letters.share() } }
@@ -29,12 +29,13 @@ pub fn Outgoing.close(move outgoing: Outgoing) {
     std.sync.Sink.release(move letters)
 }
 
-pub fn Writer.run(writer: Writer) needs { std.sys.Net, std.os.Libc, SocketControl } {
+pub fn Writer.run(writer: Writer) needs { std.sys.Fs, std.sys.Net, std.os.Libc, SocketControl } {
     loop {
         match move try writer.letters.recv() {
-            .Ok(.Message { frame }) => if writer.fd.with({ fd => try std.sys.Net.send(fd, frame.bytes()) }) is .Err(_) { break },
+            .Ok(.Message { frame }) => if !writer.send(frame) { break },
             .Ok(.Marker { reached }) => reach(move reached),
             .Ok(.End) => {
+                if writer.medium == .Pipe { return }
                 let _ = writer.fd.with({ fd => try std.os.shutdown_write(fd) })
                 return
             },
@@ -42,11 +43,20 @@ pub fn Writer.run(writer: Writer) needs { std.sys.Net, std.os.Libc, SocketContro
         }
     }
     // The reader may still be blocked with the other reference to the socket.
-    writer.fd.with { fd => shut_down(fd.borrow().raw_fd(), 2) }
+    if writer.medium == .Socket { writer.fd.with { fd => shut_down(fd.borrow().raw_fd(), 2) } }
+}
+
+priv fn Writer.send(writer: Writer, frame: Frame) -> bool needs { std.sys.Fs, std.sys.Net } {
+    writer.fd.with { fd =>
+        match writer.medium {
+            .Socket => (try std.sys.Net.send(fd, frame.bytes())) is .Ok(_),
+            .Pipe => (try std.sys.Fs.write_all(fd, frame.bytes())) is .Ok(_),
+        }
+    }
 }
 
 pub fn Writer.close(move writer: Writer) needs { std.sys.Fs } {
-    let Writer { letters, fd } = move writer
+    let Writer { letters, fd, medium } = move writer
     std.sync.Channel.close_drain(move letters, { move letter => Letter.drop(move letter) })
     std.sync.Shared.release_with(move fd, { move last => std.sys.Fs.close_quiet(move last) })
 }

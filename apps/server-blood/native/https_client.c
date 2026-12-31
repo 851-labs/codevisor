@@ -1,5 +1,9 @@
 #include "authorities.h"
+#ifdef _WIN32
+#include "windows/curl_once.h"
+#else
 #include <pthread.h>
+#endif
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,9 +31,13 @@ typedef struct {
   char problem[CURL_ERROR_SIZE];
 } exchange;
 
+#ifndef _WIN32
 static pthread_once_t started = PTHREAD_ONCE_INIT;
 
 static void start_curl(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
+
+static void ensure_curl(void) { pthread_once(&started, start_curl); }
+#endif
 
 static exchange *exchange_of(uint64_t handle) { return (exchange *)(uintptr_t)handle; }
 
@@ -58,7 +66,7 @@ static size_t keep_body(char *bytes, size_t size, size_t count, void *context) {
 }
 
 uint64_t codevisor_https_open(uint64_t most_bytes) {
-  pthread_once(&started, start_curl);
+  ensure_curl();
   exchange *known = calloc(1, sizeof *known);
   if (known == NULL) return 0;
   known->easy = curl_easy_init();
@@ -113,7 +121,7 @@ static size_t write_lines(const struct curl_slist *line, uint8_t *out, size_t ca
 
 uint64_t codevisor_https_certificate(const uint8_t *url, size_t url_length, uint64_t timeout_ms,
                                      uint8_t *out, size_t capacity) {
-  pthread_once(&started, start_curl);
+  ensure_curl();
   char *address = text_of(url, url_length);
   CURL *easy = curl_easy_init();
   struct curl_certinfo *chain = NULL;
