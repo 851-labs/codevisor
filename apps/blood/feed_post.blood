@@ -36,7 +36,8 @@ priv fn feed_post_heading(s: State, post: FeedPost, room: f32, mut v: ui.View<Ms
     let author = post.author
     let age = feed_age(s.navigation.observed_ms, post.at_ms)
     let available = std.num.max(44.0f32, room - 62.0)
-    let tag = "@${author.handle}"
+    let tag = if post.machine.is_empty() { "@${author.handle}" }
+        else { "@${author.handle} · ${post.machine}" }
     v.row("heading", ui.Box { h: .Fixed(18.0), align: .Center, gap: 6.0 }) { mut v =>
         let cap = if available < 180.0 { available } else { available * 0.55 }
         compact(mut v, "name", author.name, 13.0, ui.FACE_SEMIBOLD, cap, c.label)

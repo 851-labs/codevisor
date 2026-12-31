@@ -83,7 +83,7 @@ export function feedMedia(get) {
     active.delete(id)
   }
 
-  return { offer, lookup, clear }
+  return { offer, lookup, clear, has: (token) => handles.has(token) }
 }
 
 function unavailable() {

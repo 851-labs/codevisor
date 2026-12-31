@@ -274,7 +274,7 @@ async function openClient(
   const managedEditing = mode === "interactive" && interactive
   if (managedEditing && process.platform === "darwin") view.browser_profile = browserProfile(after)
   const directory = { rooms, frame, view, actions, post, write, files }
-  const { bots, readBot, calls, media } = await botReader(api, directory)
+  const { bots, readBot, calls, media } = await botReader(api, directory, () => fleet)
   const drafts =
     managedEditing && draftService(storage, after, rooms.sessions, bots, { home: repo, files })
   if (drafts) view.draft_storage = true

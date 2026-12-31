@@ -194,7 +194,7 @@ function olderPost(left, right) {
   return left.createdAt < right.createdAt
 }
 
-function threadBump(posts) {
+export function threadBump(posts) {
   let bumpedAt = posts[0].createdAt
   let askedAt
   for (const post of posts) {

@@ -38,7 +38,12 @@ priv fn feed_header(s: State, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
             icon_button(mut v, "back", back, .Feed { action: .Back })
         }
         label(mut v, "title", if thread { "Post" } else { "Feed" }, 14.0, ui.FACE_SEMIBOLD, c.primary)
-        if width > 470.0 { connection_label(c, connection_caption(s), mut v) }
+        if width > 470.0 {
+            let caption = if s.feed.page is .Some(page) && page.computers > 1 { "${page.computers} computers" }
+                else if s.feed.page is .Some(page) && page.computers == 1 { "Remote" }
+                else if browsing(s) { "Read-only" } else { "Local" }
+            connection_label(c, caption, mut v)
+        }
         v.space()
         let loading = s.feed.busy()
         let reload = IconButton { title: "Refresh Feed", glyph: "arrow.clockwise", face: 13.0, side: 16.0, enabled: !loading, color: c.secondary, feedback: .Some(c.label) }

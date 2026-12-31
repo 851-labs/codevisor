@@ -7,6 +7,7 @@ import {
   emptyBodyBuffer,
   concatBodyBuffer
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
+import { remoteFeedRoute } from "../remote-feed-route.mjs"
 import { remoteRoute, uploadPath, downloadPath } from "../remote-routes.mjs"
 import { relayAttachment, relayEvents } from "./relay-attachment.mjs"
 
@@ -41,11 +42,30 @@ export function relayRequest(
   opener,
   target,
   path,
-  { method = "GET", signal, body: content, upload, download, remoteFolders, restoreFrom } = {},
+  {
+    method = "GET",
+    signal,
+    body: content,
+    upload,
+    download,
+    remoteFolders,
+    restoreFrom,
+    remoteFeed
+  } = {},
   timeout,
   buffered = () => 0
 ) {
-  requireValid(remoteRoute(path, method, target.origin, remoteFolders === true, restoreFrom))
+  if (remoteFeed) {
+    requireValid(
+      remoteFeed === true &&
+        !target.origin &&
+        !remoteFolders &&
+        restoreFrom === undefined &&
+        download === undefined &&
+        upload === undefined &&
+        remoteFeedRoute(path, method)
+    )
+  } else requireValid(remoteRoute(path, method, target.origin, remoteFolders === true, restoreFrom))
   signal?.throwIfAborted()
   if (restoreFrom !== undefined) {
     requireValid(download === undefined && content === undefined && upload === undefined)

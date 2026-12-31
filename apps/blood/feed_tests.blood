@@ -121,3 +121,28 @@ test "Disabling Feed drops blocked writes and drains only dispatched jobs" {
     let _ = feed_tick(mut s, requests, replies, 1)
     assert !s.feed.pending && s.feed.active is .None && s.feed.page is .None
 }
+
+test "Feed author navigation matches both the connected machine and the chat" {
+    for available in [true, false] {
+        let s = feed_example()
+        let .Some(page) = std.mem.replace(mut s.feed.page, .None) else { assert false; return }
+        page.groups[0].posts[0].author = FeedPerson {
+            kind: "agent", key: "lake", name: "Lake Studio", handle: "lake"
+            session: "shared", relay: "upstairs"
+        }
+        s.feed.page = .Some(move page)
+        s.navigation.workspaces = [
+            Workspace { id: "studio", name: "Desktop", project: "Lake", home: .Some(Tab { id: "shared", title: "Local" }) },
+            Workspace { id: "office", name: "Laptop", project: "Lake", relay: "upstairs", relay_missing: !available
+                home: .Some(Tab { id: "shared", title: "Connected" }) }
+        ]
+        let cmds = ui.Cmds.new<Msg>()
+        feed_action(mut s, .Author { post: "root", key: "lake" }, mut cmds)
+        if available {
+            assert !s.feed.shown && s.workspace == .Some(1)
+            assert current_relay(s) == "upstairs" && s.reader.target() == "shared"
+        } else {
+            assert s.feed.shown && !s.feed.issue.is_empty() && s.workspace is .None
+        }
+    }
+}

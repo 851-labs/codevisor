@@ -6,7 +6,8 @@ import { voiceChannel } from "./voice-channel.mjs"
 
 export async function botReader(
   { info, checkedRead: get, mode, live, storage },
-  { rooms, frame, view, actions, post, write, files }
+  { rooms, frame, view, actions, post, write, files },
+  connections
 ) {
   const managed = mode === "interactive" && live && !frame
   const bots = botDirectory(
@@ -19,8 +20,11 @@ export async function botReader(
     rooms
   )
   const logs = !frame && botLogReader(info, bots, get)
+  const peers = () => connections?.()?.feeds() ?? []
   const feed =
-    !frame && mode && feedReader({ get, storage, info, files, write: managed ? write : undefined })
+    !frame &&
+    mode &&
+    feedReader({ get, storage, info, files, peers, write: managed ? write : undefined })
   const media = feed
     ? {
         lookup(token, thumbnail) {

@@ -10,7 +10,10 @@ fn feed_composer(s: State, draft: FeedDraft, width: f32, height: f32, mut v: ui.
     v.col("compose", ui.Box { w: .Fixed(width), pad, style: border, gap: 6.0 }) { mut v =>
         if !draft.key.is_empty() && s.feed.page is .Some(page) && page.item(draft.key) is .Some(post) {
             let title = if post.author.kind == "user" { "Replying to yourself" } else { "Replying to @${post.author.handle}" }
-            truncated(mut v, "target", title, 12.0, ui.FACE_MEDIUM, room, c.secondary)
+            let target = if post.reply_via.is_empty() { title.clone() } else { "${title} · ${post.reply_via}" }
+            truncated(mut v, "target", target, 12.0, ui.FACE_MEDIUM, room, c.secondary)
+        } else if draft.key.is_empty() && s.feed.page is .Some(page) && page.computers > 0 {
+            truncated(mut v, "target", "Post from this Mac", 12.0, ui.FACE_MEDIUM, room, c.secondary)
         }
         feed_editor(s, draft.key, draft.editor, room, mut v)
         if s.feed.suggesting && s.feed.page is .Some(page) {

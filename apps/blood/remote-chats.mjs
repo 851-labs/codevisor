@@ -2,6 +2,7 @@ import { activityTarget } from "./activity.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { draftService } from "./draft-service.mjs"
+import { connectedFeed } from "./feed-sources.mjs"
 import { gitReview, reviewRoute } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { verifiedDetails } from "./info-panel.mjs"
@@ -205,7 +206,9 @@ async function room(transport, target, storage, assets) {
   const history = new ChatHistory(get, inspect)
   const review = gitReview(tree, info, get)
   const agents = subagentViews(routes, get, inspect)
+  const feed = connectedFeed(transport, info, files, assets, routes)
   const pictures = assets?.pictures?.({
+    botMedia: feed?.media,
     signal: transport.signal,
     async verify() {
       await transport.ready()
@@ -373,6 +376,7 @@ async function room(transport, target, storage, assets) {
   return {
     routes,
     prepare: registry.prepare,
+    feed,
     snapshot: () => ({
       ...view,
       workspaces: [...view.workspaces, ...archives.rows],
