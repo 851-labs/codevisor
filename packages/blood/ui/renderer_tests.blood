@@ -1,0 +1,13 @@
+/// The renderer of Linux and Windows, by the pixels of small frames. `renderer/renderer_test.c` has the checks.
+namespace ui.renderer_tests
+
+@tag("live") test "Shapes, text, pictures and glass come out right on the software GPU" {
+    if std.os.target_os() == 1u8 { return }
+    provide { std.sys.SystemProcess, std.sys.SystemStdio } {
+        let command = std.sys.command("env")
+        command.args = ["UI_GPU=software", "sh", "packages/blood/ui/renderer/test.sh"]
+        let ran = std.sys.Process.run_status(command)?
+        if !(ran.status is .Code { code: 0 }) { std.sys.Stdio.eprintln("${ran.stdout}${ran.stderr}") }
+        assert ran.status is .Code { code: 0 }
+    }
+}

@@ -17,7 +17,7 @@ Measured on an NVIDIA RTX 4000 Ada (driver 595), a window of 2560 by 1640 pixels
 
 The time and the memory are the driver's. wgpu also draws with OpenGL where there is no Vulkan at all, which every Linux desktop has through Mesa.
 
-`ui/renderer/package.blood` pins the archives of wgpu-native by their checksums, and Blood fetches them. They are linked into the program, so nobody installs anything. A Mac fetches one too, because Blood wants an archive for each target of a package, and links nothing of it.
+`ui/package.blood` pins the archives of wgpu-native by their checksums, and Blood fetches them. They are linked into the program, so nobody installs anything. A Mac fetches one too, because Blood wants an archive for each target of a package, and links nothing of it.
 
 ## Lifetime and presentation
 
@@ -33,8 +33,14 @@ The time and the memory are the driver's. wgpu also draws with OpenGL where ther
 
 Bits 30 and 31 of `GlyphInst.clip_ix` both set mean vibrant ink (`Color.vibrant`), below them are 14 bits of a soft edge in 1/64 pt and 16 bits of the clip, 0xFFFF for none.
 
-The host begins the text frame once. The renderer copies frame clips into mutable storage and calls shape in draw order for each overlay (0 or 1) and band. Use UINT32_MAX for all bands in that overlay. Append at start and return the new total, bounded by capacity. The callback may append clips and update clip_count. Positions and sizes of the resulting GlyphInst are physical pixels. Glyph colors are linear premultiplied, including each separate color emoji layer.
+The host begins the text frame once. The renderer copies frame clips into mutable storage and calls shape in draw order for each overlay (0 or 1) and band. Use UINT32_MAX for all bands in that overlay. Append at start and return the new total, bounded by capacity. The callback may append clips and update clip_count. Positions and sizes of the resulting GlyphInst are physical pixels, and its place in the atlas is a fraction of the atlas. Glyph colors are linear premultiplied, including each separate color emoji layer.
 
 After shaping, call atlas for tightly packed R8 coverage and its pixel dimensions. Upload dirty rows [first_row, end_row) before drawing glyphs. Equal bounds mean no changes. The pointer lasts through draw. The first upload is full. Call invalidate on a failed upload or loss of the GPU atlas so the next upload is full. `color_atlas` works the same for emoji made of pictures and for the icons of files. A null glyph source is valid for a frame without runs.
 
 Texture keys keep image IDs and external slots separate. Upload replaces the key on success. Stride is bytes per row, order is 0 for RGBA8 or 1 for BGRA8, matching ui.PixelOrder. `id` is `ImageInst.image` without `UI_IMAGE_EXTERNAL`, so a picture keeps `UI_IMAGE_PICTURE`. Alpha is straight. The host checks buffer lengths. Release of an absent key is harmless.
+
+## Tests
+
+`sh packages/blood/ui/renderer/test.sh` draws small frames and looks at their pixels, on Linux and on Windows. `UI_GPU=software` takes the software driver and `UI_GPU=opengl` does without Vulkan. With the name of a file it writes a picture of glass, bars and materials there. The variable works for the app too.
+
+The shaders have the names and the order of `ui/mac/shaders.metal.inc`. A change to one goes into both.
