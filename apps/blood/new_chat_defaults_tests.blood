@@ -228,3 +228,85 @@ test "New Chat defaults show a local write failure and never overwrite changed s
     assert parameter_summary(s) == "Low · Fast"
     assert !profile_queued(s)
 }
+
+priv fn connected_defaults_app() -> ContinuityPicker {
+    let app = machine_app()
+    app.state.navigation.new_chat_defaults = .Some(NewChatDefaults { chosen: false, project: "", locations: [], model: false })
+    app.state.inspection.enabled = true
+    app.machine_reply(machine_list())
+    app.input(.Commit { text: "upST" })
+    app.input(.Key { key: .Enter })
+    let reply = machine_join()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return move app }
+    page.new_chat_defaults = .Some(NewChatDefaults {
+        chosen: true, project: "lake", model: true
+        locations: [LocationChoice { project: "lake", worktree: true }, LocationChoice { project: "other", worktree: true }]
+    })
+    reply.machine_page = .Some(move page)
+    app.machine_reply(move reply)
+    assert app.state.machines.project == .Some(0) && app.state.machines.locations.len() == 1
+    assert app.state.defaults.lookup && wants_worktree(app.state)
+    assert app.state.locations.is_empty() && app.state.project == .Some(0)
+    move app
+}
+
+test "connected New Chat restores the checked project and model before applying scoped effort and speed" {
+    let app = connected_defaults_app()
+    let catalog = default_catalog("one")
+    catalog.route = "@models-refresh"
+    app.models_reply(move catalog)
+    assert app.state.model == .Some(Choice { provider: 0, model: 0 })
+    assert app.state.inspection.route.contains("\"project\":\"lake\"") && !parameters_ready(app.state)
+    request_parameters(mut app.state, false)
+    app.state.reader.reply = .Some(default_options(app.state.inspection.route, "high", "quick"))
+    let cmds = ui.Cmds.new<Msg>()
+    finish_parameters(mut app.state, mut cmds)
+    assert parameters_ready(app.state) && parameter_summary(app.state) == "High · Fast"
+    assert app.state.defaults.queued.is_empty() && !app.state.defaults.unavailable
+    assert app.state.draft.value() == "Keep this"
+    local_machine(mut app.state)
+    assert !wants_worktree(app.state) && app.state.preferences.is_empty()
+    assert app.state.model == .Some(Choice { provider: 0, model: 1 })
+}
+
+test "connected New Chat preferences bind the write to the selected machine before switching back" {
+    let app = connected_defaults_app()
+    let key = app.state.machines.key.clone()
+    let catalog = default_catalog("one")
+    catalog.route = "@models-refresh"
+    app.models_reply(move catalog)
+    save_default_project(mut app.state, "projectDirectory")
+    save_default_model(mut app.state, Choice { provider: 0, model: 0 })
+    assert app.state.defaults.queued.len() == 2
+    for line in app.state.defaults.queued {
+        assert line.starts_with("@peer:${key}:@defaults:") && line.contains("\"project\":\"lake\"")
+        assert !line.contains("garden")
+    }
+    local_machine(mut app.state)
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let cmds = ui.Cmds.new<Msg>()
+    begin_default(mut app.state, requests, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.starts_with("@peer:${key}:@defaults:")
+}
+
+test "a missing connected model shows the unavailable notice only on its own machine" {
+    let app = connected_defaults_app()
+    let catalog = default_catalog("retired")
+    catalog.route = "@models-refresh"
+    app.models_reply(move catalog)
+    assert app.state.model is .None && !app.state.defaults.lookup && app.state.defaults.unavailable
+    local_machine(mut app.state)
+    assert !app.state.defaults.unavailable && app.state.model is .Some
+}
+
+test "connected New Chat defaults stay disabled for sandboxes, side chats and read-only connections" {
+    for context in ["sandbox", "side", "read-only"] {
+        let app = connected_defaults_app()
+        if context == "sandbox" { app.state.machines.sandbox = true }
+        if context == "side" { app.state.side_scope = .Some(0) }
+        if context == "read-only" { app.state.navigation.connection = "read-only" }
+        save_default_project(mut app.state)
+        assert app.state.defaults.queued.is_empty()
+    }
+}

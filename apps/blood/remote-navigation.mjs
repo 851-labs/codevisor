@@ -38,7 +38,8 @@ export function machineRegistry({
   project,
   routes,
   folders,
-  settings
+  settings,
+  updateDefaults
 }) {
   for (const row of view.workspaces) tree.assign(row, routes, navigation)
   sides.stage(view.workspaces, navigation)()
@@ -66,6 +67,7 @@ export function machineRegistry({
     folders.clear()
     for (const [key, folder] of next) folders.set(key, folder)
     view.projects = projects
+    updateDefaults?.(listing, projects)
     settings.extend(listing, projects)
     settings.refresh()
   }

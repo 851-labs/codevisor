@@ -120,8 +120,8 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn apply_catalog(mut s: State, reply: Reply) {
-    let local = local_defaults(s) && s.workspace is .None && !s.bots
-    let restore = local && s.model is .None && (s.defaults.lookup || s.defaults.unavailable)
+    let owner = new_chat_owner(s)
+    let restore = owner && s.model is .None && (s.defaults.lookup || s.defaults.unavailable)
     if restore {
         s.defaults.selected = reply.preferred_model.clone()
         s.defaults.lookup = false
@@ -129,7 +129,7 @@ priv fn apply_catalog(mut s: State, reply: Reply) {
     let previous = s.model is .Some
     s.discovery = .Ready
     refresh_model_choices(mut s, reply.catalog, reply.model_help)
-    if local && (restore || previous) { s.defaults.unavailable = s.model is .None }
+    if owner && (restore || previous) { s.defaults.unavailable = s.model is .None }
     if s.navigation.connection == "interactive" && s.model is .Some && s.inspection.enabled {
         inspect_parameters(mut s, true)
         if s.inspection.route.is_empty() { s.inspection.status = .Failed }

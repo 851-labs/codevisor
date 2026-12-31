@@ -12,6 +12,7 @@ import { modelDefaults } from "./model-defaults.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { modelScope } from "./model-scope.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
+import { projectDefaults } from "./project-defaults.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
@@ -102,12 +103,19 @@ async function room(transport, target, storage, assets) {
   const picker = storage && pickerSettings(modelFavorites(storage), true)
   const sides = sideTargets(info.id, get, info)
   const settings = modelScope({ info, navigation, projects: view.projects, sides, get, defaults })
+  const choices = { settings }
+  function updateDefaults(listing, projects) {
+    if (!transport.sandbox && storage) {
+      choices.defaults = projectDefaults({ storage, info, navigation: listing, projects, get })
+    }
+  }
+  updateDefaults(navigation, view.projects)
   const models = worktreeModels({
     mode: "interactive",
     live: true,
     get,
     checkMachine: requireLive,
-    projects: { settings },
+    projects: choices,
     defaults
   })
   const terminal = terminalScreens(
@@ -165,7 +173,8 @@ async function room(transport, target, storage, assets) {
     project,
     routes,
     folders,
-    settings
+    settings,
+    updateDefaults
   })
   async function inspect(expected) {
     const listing = await get("navigation")
@@ -295,6 +304,13 @@ async function room(transport, target, storage, assets) {
   }
 
   const callbacks = {
+    ...(!transport.sandbox &&
+      storage && {
+        async defaults(line) {
+          await transport.checkMachine()
+          return models.change(line)
+        }
+      }),
     async favorite(line) {
       await transport.checkMachine()
       return picker?.change(line)
@@ -329,7 +345,13 @@ async function room(transport, target, storage, assets) {
   return {
     routes,
     prepare: registry.prepare,
-    snapshot: () => ({ ...view, launch: registry.ticket }),
+    snapshot: () => ({
+      ...view,
+      launch: registry.ticket,
+      ...(choices.defaults && {
+        new_chat_defaults: { ...choices.defaults.initial, model: defaults.available }
+      })
+    }),
     open: run(drafts.conversations(open)),
     callbacks: {
       ...Object.fromEntries(Object.entries(callbacks).map(([name, fn]) => [name, run(fn)])),

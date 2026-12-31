@@ -105,6 +105,7 @@ fn select_directory_project(mut s: State, move page: ProjectPage, mut cmds: ui.C
     if selected is .None { return false }
     s.machines.remote.projects = move page.projects
     s.machines.project = selected
+    save_default_project(mut s)
     s.project_form.directory.page.key = ""
     close_project_form(mut s)
     cmds.focus(picker_anchor(.Projects))

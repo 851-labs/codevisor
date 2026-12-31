@@ -2,8 +2,9 @@ import { hash } from "node:crypto"
 
 import { checkoutIdentity } from "./delivery-rules.mjs"
 import { isProfileRecord } from "./local-profile.mjs"
-import { localProjectGroups } from "./project-choices.mjs"
+import { localProjectGroups, machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 import { unique } from "./workspaces.mjs"
 
 const version = "1"
@@ -13,12 +14,13 @@ const digest = /^[a-f0-9]{64}$/
 export function projectDefaults({ storage, info, navigation, projects, get }) {
   try {
     const { kind, id, machineId } = info
-    const server = { kind, id, machineId }
-    if (kind !== "local" || !validId(id) || !validId(machineId)) return unavailable()
+    const relay = relayProfile(info)
+    const server = { kind, id, machineId, relay }
+    if ((!relay && kind !== "local") || !validId(id) || !validId(machineId)) return unavailable()
     if (!current(server, navigation, 0) || !Array.isArray(projects)) return unavailable()
 
     const read = storage("project-defaults")
-    const scope = stamp([id, machineId])
+    const scope = relay ? stamp([id, relay]) : stamp([id, machineId])
     const saved = scopes(read().profile)[scope]
     const targets = installed(server, navigation, projects, scope)
     const cursor = navigation.eventCursor
@@ -59,7 +61,12 @@ function changes({ info, server, get, cursor, targets, read, scope }) {
 }
 
 function sameServer(info, server) {
-  return info.kind === server.kind && info.id === server.id && info.machineId === server.machineId
+  return (
+    relayProfile(info) === server.relay &&
+    info.kind === server.kind &&
+    info.id === server.id &&
+    info.machineId === server.machineId
+  )
 }
 
 function validChoice(choice) {
@@ -90,10 +97,16 @@ function owned(server, row) {
   )
 }
 
+function members(server, navigation) {
+  if (server.relay)
+    return machineProjectGroups(server.id, navigation).flatMap((group) => group.members)
+  return localProjectGroups(server, navigation).map((group) => group.primary)
+}
+
 function installed(server, navigation, projects, scope) {
   const offered = new Map(unique(projects).map((row) => [row.id, row]))
   const targets = new Map([["", { key: "", git: false }]])
-  for (const { primary } of localProjectGroups(server, navigation)) {
+  for (const primary of members(server, navigation)) {
     const { id, git } = primary
     const row = offered.get(id)
     if (!row || row.unavailable || row.git !== git) continue
@@ -104,9 +117,9 @@ function installed(server, navigation, projects, scope) {
 }
 
 function freshKey(server, listing, scope, id) {
-  const group = localProjectGroups(server, listing).find(({ primary }) => primary.id === id)
-  if (!group) return undefined
-  return projectKey(server, scope, group.primary)
+  const member = members(server, listing).find((entry) => entry.id === id)
+  if (!member) return undefined
+  return projectKey(server, scope, member)
 }
 
 function projectKey(server, scope, { project, location, checkout, folder, git }) {
@@ -114,7 +127,7 @@ function projectKey(server, scope, { project, location, checkout, folder, git })
   if (checkout && (!owned(server, checkout) || checkout.deletedAt != null)) return undefined
   const { created, registered, path } = folder
   try {
-    const identity = checkoutIdentity(path).map(String)
+    const identity = server.relay ?? checkoutIdentity(path).map(String)
     return stamp([
       scope,
       project.id,

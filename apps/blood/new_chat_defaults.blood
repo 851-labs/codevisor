@@ -33,8 +33,38 @@ fn local_defaults(s: State) -> bool {
     s.navigation.connection == "interactive" && s.navigation.new_chat_defaults is .Some && !s.demonstration
 }
 
-priv fn new_chat_owner(s: State) -> bool {
-    !remote_start(s) && local_defaults(s) && !s.bots && s.workspace is .None && s.side_scope is .None && s.opening is .None
+fn new_chat_owner(s: State) -> bool {
+    if !local_defaults(s) || s.bots || s.workspace is .Some || s.side_scope is .Some || s.opening is .Some { return false }
+    !remote_start(s) || (s.machines.remote.new_chat_defaults is .Some && directory_current(s, s.machines.key))
+}
+
+fn restore_machine_defaults(mut s: State, same: bool) {
+    s.defaults.lookup = false
+    s.defaults.selected = .None
+    s.defaults.waiting = false
+    s.defaults.unavailable = false
+    if !new_chat_owner(s) { return }
+    let .Some(saved) = s.machines.remote.new_chat_defaults else { return }
+    s.defaults.lookup = saved.model
+    if same { return }
+    if saved.chosen && default_project_option(s.machines.remote, saved.project) is .Some(choice) {
+        s.machines.project = choice.index
+    }
+    s.machines.locations = saved_locations(s.machines.remote, saved)
+}
+
+priv fn saved_locations(nav: Navigation, saved: NewChatDefaults) -> Vec<LocationChoice> {
+    let choices = Vec.new<LocationChoice>()
+    let seen = std.Set.new<str>()
+    for location in saved.locations {
+        if seen.contains_str(location.project) { continue }
+        let .Some(choice) = default_project_option(nav, location.project) else { continue }
+        if choice.index is .Some(i) && nav.projects[i].git {
+            let _ = seen.insert_str_view(location.project)
+            choices.push(location.clone())
+        }
+    }
+    move choices
 }
 
 priv fn default_project_option(nav: Navigation, id: str) -> Option<ProjectOption> {
@@ -55,15 +85,7 @@ fn restore_new_chat(mut s: State) {
     if saved.chosen && default_project_option(s.navigation, saved.project) is .Some(choice) {
         s.project = choice.index
     }
-    let seen = std.Set.new<str>()
-    for location in saved.locations {
-        if seen.contains_str(location.project) { continue }
-        let .Some(choice) = default_project_option(s.navigation, location.project) else { continue }
-        if choice.index is .Some(i) && s.navigation.projects[i].git {
-            let _ = seen.insert_str_view(location.project)
-            s.locations.push(location.clone())
-        }
-    }
+    s.locations = saved_locations(s.navigation, saved)
     s.defaults.lookup = saved.model && s.model is .None && s.model_hint is .None
 }
 
@@ -103,22 +125,22 @@ fn saved_parameters(s: State, reply: Reply, harness: str, model: str) -> ModelPr
 }
 
 priv fn default_project_id(s: State) -> str {
-    if s.project is .Some(i) && i < s.navigation.projects.len() { return s.navigation.projects[i].id.clone() }
+    if run_project(s) is .Some(i) && i < run_nav(s).projects.len() { return run_nav(s).projects[i].id.clone() }
     ""
 }
 
-priv fn queue_default(mut state: ComposerDefaults, move payload: str) {
+priv fn queue_default(mut state: ComposerDefaults, relay: str, move payload: str) {
     let line = "@defaults:${payload}"
     if line.len() > 8192 { state.failed = true; return }
     if state.queued.len() >= 64 { state.queued.drop_front(1) }
-    state.queued.push(move line)
+    state.queued.push(machine_query(relay, move line))
 }
 
 fn save_default_project(mut s: State, location: str = "") {
     if !new_chat_owner(s) { return }
-    if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return }
+    if run_project(s) is .Some(i) && (i >= run_nav(s).projects.len() || run_nav(s).projects[i].unavailable) { return }
     let entry = DefaultProject { project: default_project_id(s), location: location.clone() }
-    queue_default(mut s.defaults, std.json.encode<DefaultProject>(entry))
+    queue_default(mut s.defaults, s.machines.key, std.json.encode<DefaultProject>(entry))
 }
 
 priv fn excluded_default(pick: ParameterPick) -> bool {
@@ -143,7 +165,7 @@ fn save_default_model(mut s: State, choice: Choice, parameter: Option<ParameterP
         field: if parameter is .Some(p) { p.field.clone() } else { "" }
         value: if parameter is .Some(p) { p.value.clone() } else { "" }
     }
-    queue_default(mut s.defaults, std.json.encode<DefaultModel>(entry))
+    queue_default(mut s.defaults, s.machines.key, std.json.encode<DefaultModel>(entry))
 }
 
 fn begin_default(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<Msg>) {
