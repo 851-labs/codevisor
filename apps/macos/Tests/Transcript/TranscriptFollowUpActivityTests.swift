@@ -446,8 +446,7 @@ private final class ActivityFixture {
 
   private static var leaves: TranscriptRowLeaves {
     TranscriptRowLeaves(
-      conversationItem: { item, _, _, _ in conversation(item) },
-      activeConversationItem: { item, _, _, _, _ in conversation(item) },
+      conversationItem: { item, _, _ in conversation(item) },
       assistantTurn: { message, _, _, _ in AnyView(ActivityLeaf(turn: message.turn)) },
       userMessage: { AnyView(Text($0.text)) },
       botMessage: { message, _ in AnyView(Text(message.text)) },
@@ -468,7 +467,7 @@ private struct ActivityLeaf: View {
         AssistantTurnActivitySlot(
           AssistantTurnActivity.resolve(
             turn: turn, isWaitingOnUser: false, sessionActivity: nil,
-            backgroundTask: nil, goalActivity: nil), turn: turn)
+            backgroundTask: nil), turn: turn)
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)

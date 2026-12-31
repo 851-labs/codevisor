@@ -84,7 +84,7 @@ public final class TranscriptSurfaceController {
   public func observeStreamingPresentation(_ input: TranscriptSurfaceInput) {
     let followsAnimationEdge = followsLatest || input.scrollCommand != currentScrollCommand
     input.textAnimationRegistry.observeProjectedStreams(
-      input.activeRows.compactMap { row in
+      TranscriptRowSet.liveRows(projectedRows: input.rows, activeRows: input.activeRows).compactMap { row in
         guard case let .markdownChunk(chunk) = row.content,
           chunk.lifecycle == .receiving
         else { return nil }
@@ -118,7 +118,6 @@ public final class TranscriptSurfaceController {
       if !layoutChanged {
         TranscriptRowSet.preserveWaitingActivityHeight(from: rowSet.rows, to: rows, ledger: &measurements)
       }
-      TranscriptRowSet.transferActiveHeightIfNeeded(from: rowSet.rows, to: rows, ledger: &measurements)
       adapter.invalidateChangedMeasurements(previousRowsByKey: rowSet.rowByKey, newRows: rows)
     }
     let previous = rowSet.replaceRows(rows)

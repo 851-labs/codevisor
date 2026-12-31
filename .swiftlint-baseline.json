@@ -45,59 +45,14 @@
     }
   },
   {
-    "text": "  func draftController(",
-    "violation": {
-      "location": {
-        "character": 3,
-        "file": "apps/ios/Codevisor/Features/Session/ChatControllerCache.swift",
-        "line": 67
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  func animate(",
-    "violation": {
-      "location": {
-        "character": 3,
-        "file": "apps/ios/Codevisor/Features/Session/NewChat/NewChatNavigationTitleTransition.swift",
-        "line": 16
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
     "text": "  func expand(session: NewChatPresentationSession) {",
     "violation": {
       "location": {
         "character": 3,
         "file": "apps/ios/Codevisor/Features/Session/NewChat/NewChatPresentationSession.swift",
-        "line": 172
+        "line": 161
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 63 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  private func workedSection(",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "apps/ios/Codevisor/Features/Session/Transcript/Views/AssistantTurnBody.swift",
-        "line": 266
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -112,7 +67,7 @@
         "file": "apps/ios/Codevisor/Features/Session/Transcript/VirtualizedTranscriptScrollView+Configure.swift",
         "line": 10
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 186 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 184 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -170,7 +125,7 @@
       "location": {
         "character": 12,
         "file": "apps/ios/Codevisor/Features/Session/Transcript/VirtualizedTranscriptScrollView.swift",
-        "line": 248
+        "line": 270
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -245,7 +200,7 @@
       "location": {
         "character": 3,
         "file": "apps/macos/Codevisor/Features/Session/NewChat/NewChatView+RunPickers.swift",
-        "line": 220
+        "line": 135
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -260,7 +215,7 @@
       "location": {
         "character": 11,
         "file": "apps/macos/Codevisor/Features/Session/NewChat/NewChatView.swift",
-        "line": 281
+        "line": 290
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 120 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -275,24 +230,9 @@
       "location": {
         "character": 11,
         "file": "apps/macos/Codevisor/Features/Session/SessionContainerView+Panes.swift",
-        "line": 20
+        "line": 28
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 77 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  private func restoredDescriptor(for closed: PaneDescriptorState) -> PaneDescriptorState? {",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "apps/macos/Codevisor/Features/Session/SessionContainerView+ReopenPane.swift",
-        "line": 52
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 58 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -315,21 +255,6 @@
     }
   },
   {
-    "text": "  private func workedSection(",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "apps/macos/Codevisor/Features/Session/Transcript/AssistantTurnView.swift",
-        "line": 283
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
     "text": "  func configure(_ input: TranscriptSurfaceInput, callbacks: TranscriptSurfaceCallbacks) {",
     "violation": {
       "location": {
@@ -337,7 +262,7 @@
         "file": "apps/macos/Codevisor/Features/Session/Transcript/VirtualizedTranscriptScrollView+Configure.swift",
         "line": 19
       },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 115 lines",
+      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 114 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -380,7 +305,7 @@
       "location": {
         "character": 3,
         "file": "apps/macos/Codevisor/Features/Session/Transcript/VirtualizedTranscriptScrollView+Position.swift",
-        "line": 205
+        "line": 216
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -395,7 +320,7 @@
       "location": {
         "character": 12,
         "file": "apps/macos/Codevisor/Features/Session/Transcript/VirtualizedTranscriptScrollView.swift",
-        "line": 182
+        "line": 194
       },
       "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 76 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -425,7 +350,7 @@
       "location": {
         "character": 22,
         "file": "apps/macos/Codevisor/Features/Terminal/CodevisorGhosttyApp+Actions.swift",
-        "line": 10
+        "line": 11
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 187 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -485,7 +410,7 @@
       "location": {
         "character": 10,
         "file": "packages/swift/ACPKit/Sources/ACPKit/Protocol/SessionUpdate.swift",
-        "line": 90
+        "line": 91
       },
       "reason": "Initializer body should span 50 lines or less excluding comments and whitespace: currently spans 90 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -500,7 +425,7 @@
       "location": {
         "character": 10,
         "file": "packages/swift/ACPKit/Sources/ACPKit/Protocol/SessionUpdate.swift",
-        "line": 214
+        "line": 218
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -585,21 +510,6 @@
     }
   },
   {
-    "text": "  private func run() async {",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "packages/swift/CodevisorCloud/Sources/CodevisorCloud/CloudHubConnection.swift",
-        "line": 164
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
     "text": "  init(endpoint: any CloudChannelTransport, request: URLRequest) {",
     "violation": {
       "location": {
@@ -635,7 +545,7 @@
       "location": {
         "character": 19,
         "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Panes/PaneGroupState.swift",
-        "line": 105
+        "line": 108
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 54 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -650,7 +560,7 @@
       "location": {
         "character": 17,
         "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Panes/PaneLayoutProjection.swift",
-        "line": 19
+        "line": 35
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 57 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -665,7 +575,7 @@
       "location": {
         "character": 18,
         "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Persistence/ClientStorageBootstrap.swift",
-        "line": 80
+        "line": 83
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -680,24 +590,9 @@
       "location": {
         "character": 3,
         "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationIntent.swift",
-        "line": 78
+        "line": 86
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  static func apply(_ intent: NavigationIntent, to records: inout NavigationRecords) {",
-    "violation": {
-      "location": {
-        "character": 10,
-        "file": "packages/swift/CodevisorCore/Sources/CodevisorCore/Sync/NavigationOverlay.swift",
-        "line": 24
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 57 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -725,7 +620,7 @@
       "location": {
         "character": 3,
         "file": "packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientDatabaseTests.swift",
-        "line": 146
+        "line": 121
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 146 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -740,7 +635,7 @@
       "location": {
         "character": 3,
         "file": "packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ClientDatabaseTests.swift",
-        "line": 338
+        "line": 313
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 60 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -773,21 +668,6 @@
         "line": 154
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  func sanitizer() {",
-    "violation": {
-      "location": {
-        "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/DiagnosticsClientTests.swift",
-        "line": 21
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -848,21 +728,6 @@
         "line": 12
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 80 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  func activeTurnHydrationPreservesSnapshotBoundary() async {",
-    "violation": {
-      "location": {
-        "character": 3,
-        "file": "packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionModelTests+ActiveTranscriptHydration.swift",
-        "line": 10
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 91 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -1025,7 +890,7 @@
       "location": {
         "character": 3,
         "file": "packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionModelTests+Streaming.swift",
-        "line": 134
+        "line": 133
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 102 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1085,7 +950,7 @@
       "location": {
         "character": 11,
         "file": "packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SyncFakeServerClient.swift",
-        "line": 159
+        "line": 195
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 51 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1103,36 +968,6 @@
         "line": 11
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 52 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  func handle(_ request: ServerScreenSharingRequest) async -> ServerScreenSharingReply {",
-    "violation": {
-      "location": {
-        "character": 3,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostService.swift",
-        "line": 48
-      },
-      "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 114 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  private func configureChannels(_ session: ScreenSharingHostSession) {",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/ScreenSharing/ScreenSharingHostService.swift",
-        "line": 208
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -1455,21 +1290,6 @@
     }
   },
   {
-    "text": "  public func image(for file: PreviewFile) async -> AttachmentPreviewImage? {",
-    "violation": {
-      "location": {
-        "character": 10,
-        "file": "packages/swift/CodevisorUI/Sources/CodevisorUI/AttachmentImageStore.swift",
-        "line": 96
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
     "text": "  private func exchange() async throws -> Bool {",
     "violation": {
       "location": {
@@ -1478,21 +1298,6 @@
         "line": 73
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 56 lines",
-      "ruleDescription": "Function bodies should not span too many lines",
-      "ruleIdentifier": "function_body_length",
-      "ruleName": "Function Body Length",
-      "severity": "error"
-    }
-  },
-  {
-    "text": "  private func clone() {",
-    "violation": {
-      "location": {
-        "character": 11,
-        "file": "packages/swift/CodevisorUI/Sources/CodevisorUI/GitCloneSheet.swift",
-        "line": 181
-      },
-      "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 66 lines",
       "ruleDescription": "Function bodies should not span too many lines",
       "ruleIdentifier": "function_body_length",
       "ruleName": "Function Body Length",
@@ -1640,7 +1445,7 @@
       "location": {
         "character": 10,
         "file": "packages/swift/ScreenSharing/Sources/ScreenSharing/RFB/RFBClient.swift",
-        "line": 66
+        "line": 73
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 68 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1655,7 +1460,7 @@
       "location": {
         "character": 11,
         "file": "packages/swift/ScreenSharing/Sources/ScreenSharing/RFB/RFBClient.swift",
-        "line": 174
+        "line": 181
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 69 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1715,7 +1520,7 @@
       "location": {
         "character": 11,
         "file": "packages/swift/ScreenSharing/Sources/ScreenSharingTesting/RFBLoopbackServer.swift",
-        "line": 268
+        "line": 269
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 109 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1760,7 +1565,7 @@
       "location": {
         "character": 20,
         "file": "packages/swift/StreamMarkdown/Sources/StreamMarkdown/Views/MarkdownFlattenedListRenderer.swift",
-        "line": 155
+        "line": 144
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1775,7 +1580,7 @@
       "location": {
         "character": 3,
         "file": "packages/swift/StreamMarkdown/Sources/StreamMarkdown/Views/StreamingTextAnimationState.swift",
-        "line": 108
+        "line": 109
       },
       "reason": "Function body should span 100 lines or less excluding comments and whitespace: currently spans 141 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1805,7 +1610,7 @@
       "location": {
         "character": 18,
         "file": "packages/swift/StreamMarkdown/Sources/StreamMarkdown/Views/StreamingWordSegmenter.swift",
-        "line": 52
+        "line": 82
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1820,7 +1625,7 @@
       "location": {
         "character": 18,
         "file": "packages/swift/StreamMarkdown/Sources/StreamMarkdown/Views/StreamingWordSegmenter.swift",
-        "line": 116
+        "line": 146
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 62 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1910,7 +1715,7 @@
       "location": {
         "character": 10,
         "file": "packages/swift/TranscriptKit/Sources/TranscriptKit/TranscriptAssistantRowProjection.swift",
-        "line": 176
+        "line": 177
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 95 lines",
       "ruleDescription": "Function bodies should not span too many lines",
@@ -1940,7 +1745,7 @@
       "location": {
         "character": 9,
         "file": "packages/swift/TranscriptKit/Tests/TranscriptKitTests/TranscriptSurfaceBenchmarks.swift",
-        "line": 81
+        "line": 83
       },
       "reason": "Function body should span 50 lines or less excluding comments and whitespace: currently spans 53 lines",
       "ruleDescription": "Function bodies should not span too many lines",

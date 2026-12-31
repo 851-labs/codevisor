@@ -24,7 +24,8 @@ struct TranscriptSteerBubbleProjectionTests {
 
     #expect(
       waiting.map(\.id) == [
-        .message(first.id), .active(running.id), .message(steer.id), .delivery(steer.id), .message(later.id),
+        .message(first.id), .activeChrome(running.id, .activity), .message(steer.id), .delivery(steer.id),
+        .message(later.id),
       ])
     #expect(waiting[3].content == .delivery(steer.id, .awaitingStep))
     #expect(!delivered.contains { $0.id == .delivery(steer.id) })

@@ -42,20 +42,36 @@ public struct TranscriptRowSet: Sendable {
   }
 
   private static func resolveActive(projectedRows: [Row], activeRows: [Row]) -> Resolution {
-    guard
-      let activeIndex = projectedRows.firstIndex(where: {
-        if case .active = $0.id { true } else { false }
-      })
-    else { return Resolution(rows: projectedRows, activeRange: nil) }
-    guard case let .active(messageID) = projectedRows[activeIndex].id,
-      activeRows.first?.id.messageID == messageID
-    else {
-      return Resolution(rows: projectedRows, activeRange: activeIndex..<(activeIndex + 1))
+    guard let liveRange = liveRange(in: projectedRows) else {
+      return Resolution(rows: projectedRows, activeRange: nil)
+    }
+    guard areRows(activeRows, ofLiveTurnIn: projectedRows[liveRange.lowerBound]) else {
+      return Resolution(rows: projectedRows, activeRange: liveRange)
     }
 
     var result = projectedRows
-    result.replaceSubrange(activeIndex...activeIndex, with: activeRows)
-    return Resolution(rows: result, activeRange: activeIndex..<(activeIndex + activeRows.count))
+    result.replaceSubrange(liveRange, with: activeRows)
+    return Resolution(
+      rows: result, activeRange: liveRange.lowerBound..<(liveRange.lowerBound + activeRows.count))
+  }
+
+  public static func liveRows(projectedRows: [Row], activeRows: [Row]) -> [Row] {
+    guard let liveRange = liveRange(in: projectedRows) else { return [] }
+    guard areRows(activeRows, ofLiveTurnIn: projectedRows[liveRange.lowerBound]) else {
+      return Array(projectedRows[liveRange])
+    }
+    return activeRows
+  }
+
+  private static func liveRange(in rows: [Row]) -> Range<Int>? {
+    guard let last = rows.lastIndex(where: { $0.liveTurn != nil }) else { return nil }
+    let settledBefore = rows[..<last].lastIndex { $0.liveTurn == nil }
+    return (settledBefore.map { $0 + 1 } ?? 0)..<(last + 1)
+  }
+
+  private static func areRows(_ activeRows: [Row], ofLiveTurnIn projectedRow: Row) -> Bool {
+    guard let projected = projectedRow.liveTurn, let active = activeRows.first?.liveTurn else { return false }
+    return active.standsIn(for: projected)
   }
 
   public static func reversePrependCount(from oldRows: [Row], to newRows: [Row]) -> Int? {
@@ -124,27 +140,5 @@ public struct TranscriptRowSet: Sendable {
     activeRowsRange = resolution.activeRange
     resolvedProjectedRevision = projectedRevision
     return .rebuild(rows: resolution.rows)
-  }
-
-  public static func transferActiveHeightIfNeeded(
-    from oldRows: [Row],
-    to newRows: [Row],
-    ledger: inout TranscriptMeasurementLedger
-  ) {
-    guard let oldActive = oldRows.first(where: { if case .active = $0.id { true } else { false } }),
-      let activeHeight = ledger[oldActive.layoutKey],
-      !newRows.contains(where: { $0.layoutKey == oldActive.layoutKey })
-    else { return }
-    let oldKeys = Set(oldRows.map(\.layoutKey))
-    let insertedSettledRows = newRows.filter {
-      $0.id.isCacheableSettledRow && !oldKeys.contains($0.layoutKey)
-    }
-    guard insertedSettledRows.count == 1,
-      let settledActive = insertedSettledRows.first,
-      settledActive.id.messageID == oldActive.id.messageID,
-      ledger[settledActive.layoutKey] == nil
-    else { return }
-    if case .message(.user, _) = settledActive.content { return }
-    ledger.setProvisional(activeHeight, for: settledActive.layoutKey)
   }
 }

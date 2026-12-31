@@ -26,15 +26,8 @@ extension TranscriptRowSet {
     let activeIndices = rows.indices.filter { rows[$0].id.isActiveRow }
     guard activeIndices.count == 1, let index = activeIndices.first else { return nil }
     let row = rows[index]
-    let message: AssistantMessage
-    switch row.content {
-    case let .assistantChrome(assistant, slice: .activity, waitingOnBackgroundTask: nil):
-      message = assistant
-    case let .active(.assistant(assistant)):
-      message = assistant
-    default:
-      return nil
-    }
+    guard case let .assistantChrome(message, slice: .activity, waitingOnBackgroundTask: nil) = row.content
+    else { return nil }
     let turn = message.turn
     guard turn.isGenerating, !turn.isThinking, turn.retryStatus == nil,
       turn.entries.allSatisfy(\.isBlankText), turn.attachments.isEmpty, turn.subagents.isEmpty,

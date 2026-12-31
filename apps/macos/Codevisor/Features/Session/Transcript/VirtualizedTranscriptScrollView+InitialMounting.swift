@@ -14,7 +14,7 @@ extension VirtualizedTranscriptScrollView {
 
   func needsInitialMount(_ key: String) -> Bool {
     guard let host = mountedHosts[key] else { return true }
-    return key != deferredActivePlaceholderKey && host.needsLayoutPreparation
+    return host.needsLayoutPreparation
   }
 
   func mountViewportRows(

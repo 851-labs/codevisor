@@ -8,9 +8,9 @@ struct ActiveTranscriptProjectionKey: Hashable {
   let waitingDescription: String?
 
   @MainActor
-  init(controller: SessionController, projectedItem: ConversationItem?) {
+  init(controller: SessionController, projectedID: UUID?) {
     revision = controller.activeItemRevision
-    projectedID = projectedItem?.id
+    self.projectedID = projectedID
     waitingDescription = controller.waitingBackgroundTaskDescription
   }
 

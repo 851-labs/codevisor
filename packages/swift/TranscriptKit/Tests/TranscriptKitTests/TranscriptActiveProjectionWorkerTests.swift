@@ -11,8 +11,8 @@ struct TranscriptActiveProjectionWorkerTests {
     let started = TestSignal()
     let release = TestSignal()
     let projectedMarkdown = Mutex<[String]>([])
-    let worker = TranscriptActiveProjectionWorker { item, _ in
-      let markdown = Self.markdown(in: item)
+    let worker = TranscriptActiveProjectionWorker { request in
+      let markdown = Self.markdown(in: request.item)
       projectedMarkdown.withLock { $0.append(markdown) }
       if markdown == "first" {
         started.signal()

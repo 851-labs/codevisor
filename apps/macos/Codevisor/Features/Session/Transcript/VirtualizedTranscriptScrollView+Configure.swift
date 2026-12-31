@@ -137,7 +137,6 @@ extension VirtualizedTranscriptScrollView {
     }
 
     applyPendingInitialPositionIfPossible()
-    presentDeferredActivePlaceholderIfNeeded()
     updateInitialPresentationReadiness()
     resolveBottomJumpIfPossible()
     checkForHistoryPrefetch()
@@ -162,7 +161,6 @@ extension VirtualizedTranscriptScrollView {
     sessionController = controller
     collapsibleEarlierHistorySection = nil
     historyPrefetchPolicy = TranscriptHistoryPrefetchPolicy()
-    deferredActivePlaceholderKey = nil
     installPresentationFrameDriver()
   }
 }

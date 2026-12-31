@@ -1,5 +1,3 @@
-// swiftlint:disable type_body_length
-
 import ACPKit
 import CodevisorCore
 import CodevisorUI
@@ -8,21 +6,14 @@ import SwiftUI
 import TranscriptKit
 
 struct AssistantTurnBody: View {
-  @Environment(\.transcriptDisclosure) private var disclosureStore
   @Environment(\.transcriptController) private var transcriptController
-  @Environment(\.transcriptPerformAnchoredDisclosureChange)
-  private var performAnchoredDisclosureChange
-  @Environment(\.transcriptInvalidateRowMeasurement)
-  private var invalidateRowMeasurement
   @Environment(\.fileOpener) private var fileOpener
   @Environment(\.streamingTextAnimationVisibility) private var textAnimationVisibility
   @State private var textAnimationPresentation = StreamingTextAnimationPresentation()
-  @State private var hasAutoCollapsed: Bool
   let turn: AssistantTurn
   let turnId: UUID
   let isWaitingOnUser: Bool
   let waitingOnBackgroundTask: String?
-  let goalActivity: GoalActivity?
   let presentation: AssistantTurnPresentation
 
   init(
@@ -30,39 +21,16 @@ struct AssistantTurnBody: View {
     turnId: UUID,
     isWaitingOnUser: Bool = false,
     waitingOnBackgroundTask: String? = nil,
-    goalActivity: GoalActivity? = nil,
     presentation: AssistantTurnPresentation = .complete
   ) {
     self.turn = turn
     self.turnId = turnId
     self.isWaitingOnUser = isWaitingOnUser
     self.waitingOnBackgroundTask = waitingOnBackgroundTask
-    self.goalActivity = goalActivity
     self.presentation = presentation
-    _hasAutoCollapsed = State(initialValue: turn.isGenerating && turn.finalTextIsAsserted)
   }
 
-  private var store: TranscriptDisclosureStore { disclosureStore ?? .previews }
   private var isGenerating: Bool { turn.isGenerating }
-
-  private var sectionKeys: [TranscriptDisclosureStore.Key] {
-    switch presentation {
-    case .complete: [.turn(turnId), .turnImplementation(turnId)]
-    case .planning: [.turn(turnId)]
-    case .result: [.turnImplementation(turnId)]
-    case .completePrelude: [.turn(turnId), .turnImplementation(turnId)]
-    case .resultPrelude: [.turnImplementation(turnId)]
-    case .response, .activity, .epilogue: []
-    }
-  }
-
-  private func isExpanded(_ key: TranscriptDisclosureStore.Key) -> Bool {
-    store.isExpanded(key, default: !settled)
-  }
-
-  private var settled: Bool {
-    !isGenerating || turn.finalTextIsAsserted
-  }
 
   var body: some View {
     let animationEnabled = prepareTextAnimationPresentation()
@@ -70,24 +38,8 @@ struct AssistantTurnBody: View {
     let activity = AssistantTurnActivity.resolve(
       turn: turn, isWaitingOnUser: isWaitingOnUser,
       sessionActivity: transcriptController?.transcriptActivityOverride,
-      backgroundTask: waitingOnBackgroundTask, goalActivity: goalActivity)
+      backgroundTask: waitingOnBackgroundTask)
     VStack(alignment: .leading, spacing: 14) {
-      if presentation.showsPlanning {
-        workedSection(
-          items: turn.workedItemsBeforePlan,
-          kind: .planning
-        )
-        PluginAppInlineList(apps: TranscriptPluginApps.apps(of: turn))
-      }
-      if presentation.showsPlanDocument, let planDocument = turn.planDocument {
-        PlanDocumentView(markdown: planDocument)
-      }
-      if presentation.showsResultWork {
-        workedSection(
-          items: turn.workedItemsAfterPlan,
-          kind: .implementation
-        )
-      }
       if presentation.showsActivity, activity.map({ !$0.followsResponse }) ?? turn.reservesActivitySlot {
         AssistantTurnActivitySlot(activity, turn: turn)
       }
@@ -122,24 +74,6 @@ struct AssistantTurnBody: View {
     .markdownLinkHandler(openMarkdownLink)
     .markdownFileActions(TranscriptMarkdownFiles.actions(opener: fileOpener))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .onChange(of: isGenerating) { _, generating in
-      if generating {
-        if !hasAutoCollapsed {
-          for key in sectionKeys { store.setExpanded(key, true) }
-          invalidateRowMeasurement?()
-        }
-        return
-      }
-      autoCollapse()
-    }
-    .onChange(of: turn.finalTextIsAsserted) { _, asserted in
-      guard isGenerating else { return }
-      if asserted {
-        autoCollapse()
-      } else {
-        reopenForActiveWork()
-      }
-    }
   }
 
   @ViewBuilder
@@ -237,111 +171,5 @@ struct AssistantTurnBody: View {
 
   private func openMarkdownLink(_ url: URL) -> Bool {
     TranscriptMarkdownFiles.open(url, opener: fileOpener)
-  }
-
-  private func autoCollapse() {
-    guard !hasAutoCollapsed else { return }
-    hasAutoCollapsed = true
-    for key in sectionKeys { store.setExpanded(key, false) }
-    invalidateRowMeasurement?()
-  }
-
-  private func reopenForActiveWork() {
-    hasAutoCollapsed = false
-    for key in sectionKeys { store.setExpanded(key, true) }
-    invalidateRowMeasurement?()
-  }
-
-  @ViewBuilder
-  private func workedSection(
-    items: [WorkedItem],
-    kind: TranscriptWorkedSectionKind
-  ) -> some View {
-    let key: TranscriptDisclosureStore.Key =
-      kind == .planning ? .turn(turnId) : .turnImplementation(turnId)
-    if !items.isEmpty || turn.defersWorkedSection(kind) {
-      let isExpanded = isExpanded(key)
-      let deferredDetailItemID =
-        turn.defersWorkedSection(kind)
-        ? turn.deferredDetailItemId
-        : nil
-      VStack(alignment: .leading, spacing: 12) {
-        if turn.isWorkedSectionLive(kind), !hasAutoCollapsed {
-          workedHeader(
-            label: sectionLabel(kind),
-            showsChevron: false,
-            expanded: isExpanded,
-            deferredDetailItemID: nil
-          )
-        } else {
-          Button {
-            let change = {
-              if isExpanded {
-                store.setExpanded(key, false)
-              } else {
-                store.setExpanded(key, true)
-              }
-              invalidateRowMeasurement?()
-            }
-            performAnchoredDisclosureChange?(change) ?? change()
-          } label: {
-            workedHeader(
-              label: sectionLabel(kind),
-              showsChevron: true,
-              expanded: isExpanded,
-              deferredDetailItemID: deferredDetailItemID
-            )
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(TranscriptWorkedSectionButtonStyle())
-        }
-
-        TranscriptDisclosureContentReveal(isExpanded: isExpanded && !items.isEmpty) {
-          VStack(alignment: .leading, spacing: 12) {
-            TurnItemsView(
-              items: items,
-              turnId: turnId,
-              isTurnActive: isGenerating,
-              animationPresentation: textAnimationPresentation,
-              animationEnabled: textAnimationPresentation.animationsEnabled
-            )
-          }
-        }
-      }
-    }
-  }
-
-  private func workedHeader(
-    label: some View,
-    showsChevron: Bool,
-    expanded: Bool,
-    deferredDetailItemID: String?
-  ) -> some View {
-    HStack(spacing: 6) {
-      label
-      if showsChevron {
-        TranscriptWorkedDisclosureIndicator(
-          expanded: expanded,
-          deferredDetailItemID: deferredDetailItemID
-        )
-      }
-      Spacer(minLength: 0)
-    }
-    .font(.callout)
-    .foregroundStyle(.secondary)
-    .transaction { transaction in
-      transaction.animation = nil
-    }
-  }
-
-  @ViewBuilder
-  private func sectionLabel(_ kind: TranscriptWorkedSectionKind) -> some View {
-    if turn.workedSectionTicks(kind) {
-      TimelineView(.periodic(from: turn.workedSectionStart(kind) ?? Date(), by: 1)) { context in
-        Text(turn.workedSectionTitle(kind, now: context.date))
-      }
-    } else {
-      Text(turn.workedSectionTitle(kind, now: Date()))
-    }
   }
 }

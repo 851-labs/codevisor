@@ -31,7 +31,7 @@
         height(
           AssistantTurnActivitySlot(
             AssistantTurnActivity.resolve(
-              turn: turn, isWaitingOnUser: false, sessionActivity: nil, backgroundTask: nil, goalActivity: nil),
+              turn: turn, isWaitingOnUser: false, sessionActivity: nil, backgroundTask: nil),
             turn: turn))
       }
       let newChat = height(TranscriptStartingWorkedHeader(startedAt: start))

@@ -69,8 +69,8 @@ struct TranscriptOptimisticSendProjectionTests {
     let rows = try TranscriptRowProjectionCache.project(
       makeInput(settled: [.user(user)], pending: user, active: .assistant(assistant), setup: [worktree]),
       options: .init(includesConnectingRow: false))
-    #expect(rows.map(\.id) == [.message(user.id), .setup, .active(assistant.id)])
-    #expect(rows[2].estimatedHeight == TranscriptAssistantRowProjection.activityRowEstimatedHeight)
+    #expect(rows.map(\.id) == [.message(user.id), .setup, .activeChrome(assistant.id, .activity)])
+    #expect(rows[2].estimatedHeight == 32)
   }
 
   private func makeInput(

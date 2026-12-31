@@ -1,14 +1,17 @@
 import CodevisorProtocol
+import Foundation
 
 public enum TranscriptActiveRowProjection {
   public static func rows(
     for item: ConversationItem,
+    projectedID: UUID? = nil,
     waitingOnBackgroundTask: String? = nil
   ) -> [TranscriptPresentationRow] {
-    TranscriptAssistantRowProjection.activeRows(
+    let turn = TranscriptLiveTurn(projectedID: projectedID ?? item.id, itemID: item.id)
+    return TranscriptAssistantRowProjection.activeRows(
       for: item,
       waitingOnBackgroundTask: waitingOnBackgroundTask
-    )
+    ).map { $0.belonging(to: turn) }
   }
 }
 
@@ -17,12 +20,15 @@ extension TranscriptAssistantRowProjection {
     for item: ConversationItem,
     waitingOnBackgroundTask: String?
   ) -> [TranscriptPresentationRow] {
-    guard case let .assistant(message) = item else { return [activeFallbackRow(for: item)] }
-
     var rows: [TranscriptPresentationRow] = []
+    guard case let .assistant(message) = item else {
+      appendSettled(item, waitingOnBackgroundTask: waitingOnBackgroundTask, to: &rows)
+      return rows
+    }
+
     let lifecycle: TranscriptBlockLifecycle =
       message.turn.isGenerating ? .receiving : .settled
-    let projectedContent = appendAssistantBlocks(
+    appendAssistantBlocks(
       message,
       waitingOnBackgroundTask: waitingOnBackgroundTask,
       lifecycle: lifecycle,
@@ -42,7 +48,15 @@ extension TranscriptAssistantRowProjection {
       lifecycle: lifecycle,
       to: &rows
     )
-    if !projectedContent && rows.isEmpty { rows.append(activeFallbackRow(for: item)) }
+    if rows.isEmpty {
+      appendChrome(
+        message,
+        slice: .epilogue,
+        waitingOnBackgroundTask: waitingOnBackgroundTask,
+        lifecycle: lifecycle,
+        to: &rows
+      )
+    }
     return rows
   }
 }

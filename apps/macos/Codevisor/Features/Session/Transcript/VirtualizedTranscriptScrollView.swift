@@ -122,7 +122,6 @@ final class VirtualizedTranscriptScrollView: NSScrollView {
     }
   }
   var isActiveProjectionPending = false
-  var deferredActivePlaceholderKey: String?
   var isAwaitingFirstActiveProjection = false
   var scrollCommand = TranscriptScrollCommand()
   var hasReceivedScrollCommandForAttachment = false

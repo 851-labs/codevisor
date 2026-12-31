@@ -15,9 +15,6 @@ enum TranscriptRowTextProjection {
       return message.text.isEmpty ? [] : [message.quotedPrompt]
     case let .botMessage(message, _, _):
       return message.text.isEmpty ? [] : [TranscriptQuotedPrompt(text: message.text)]
-    case let .active(item):
-      guard let message = item.userPrompt, !message.text.isEmpty else { return [] }
-      return [message.quotedPrompt]
     default:
       return []
     }

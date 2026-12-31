@@ -42,9 +42,7 @@ struct TranscriptBlankTextSpanTests {
     var turn = AssistantTurn(isGenerating: true)
     TranscriptReducer.apply(patch("\n"), to: &turn)
     let item = ConversationItem.assistant(AssistantMessage(turn: turn))
-    #expect(
-      TranscriptAssistantRowProjection.activeFallbackEstimatedHeight(for: item)
-        == TranscriptAssistantRowProjection.activityRowEstimatedHeight)
+    #expect(TranscriptActiveRowProjection.rows(for: item).map(\.estimatedHeight) == [32])
   }
 
   @Test("Text continuing after a blank opener still accumulates at the right offset")
