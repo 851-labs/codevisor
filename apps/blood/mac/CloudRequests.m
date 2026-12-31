@@ -38,6 +38,7 @@ static const CloudRoute Routes[] = {
     {@"session", @"/api/auth/get-session", CloudGet, CloudBearer},
     {@"accounts", @"/api/auth/list-accounts", CloudGet, CloudBearer},
     {@"machines", @"/api/machines", CloudGet, CloudBearer},
+    {@"relayTicket", @"/api/realtime/tickets", CloudEmptyPost, CloudBearer},
     {@"updateMachine", @"/api/machines/", CloudDevicePatch, CloudBearer},
     {@"connectedAgents", @"/api/connected-agents", CloudGet, CloudBearer},
     {@"disconnectAgent", @"/api/connected-agents/", CloudAgentDelete, CloudBearer},

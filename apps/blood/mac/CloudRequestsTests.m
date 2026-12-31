@@ -233,6 +233,7 @@ static void CheckRoutes(void) {
                @{@"token": @"one-time"}, nil, YES);
     CheckRoute(@"session", @"https://api.codevisor.dev/api/auth/get-session", nil, token, NO);
     CheckRoute(@"machines", @"https://api.codevisor.dev/api/machines", nil, token, NO);
+    CheckRoute(@"relayTicket", @"https://api.codevisor.dev/api/realtime/tickets", @{}, token, NO);
     NSDictionary *changes = @{@"name":@"Build Box", @"icon":@"server.rack"};
     NSDictionary *edit = @{@"deviceId":@"a-b_c", @"changes":changes};
     CloudResult *result = Start(@"updateMachine", edit, token);

@@ -18,7 +18,10 @@ function scope(userId) {
   return key
 }
 
-export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal }, context) {
+export function cloudPanels(
+  { mode, cloud, record, storage, checkMachine, signal, connect },
+  context
+) {
   const secure = typeof context.write === "function" && context.secureFields === true
   const personal = secure && mode === "interactive" && typeof cloud === "function"
   const queue =
@@ -136,7 +139,7 @@ export function cloudPanels({ mode, cloud, record, storage, checkMachine, signal
 
   const account = () =>
     accountPanel({ ...context, personal: (back) => personalAccount(accountRequest, back) })
-  const machines = () => machinesPanel({ ...context, cloud: native })
+  const machines = () => machinesPanel({ ...context, cloud: native, storage, signal, connect })
   const sandboxes = () => sandboxConsentPanel(context, native)
   return { account, plugins, machines, sandboxes }
 }

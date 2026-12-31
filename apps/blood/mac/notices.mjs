@@ -26,15 +26,16 @@ const maxBytes = 256 * 1024
 const unsafeMode = 0o7133
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
-export function standaloneNotices({ repo, license, modules, terminal = false }) {
+export function standaloneNotices({ repo, license, modules, terminal = false, relay = false }) {
   const root = absolutePath(repo)
-  const { clipper, ws } = linkedModules(root, modules, terminal)
+  const { clipper, ws, cloud } = linkedModules(root, modules, terminal, relay)
   const sections = [
     "Additional notices for Codevisor Blood on macOS",
     `Node.js ${nodeVersion} (darwin-arm64)`,
     nodeLicense(license),
     ...clipperNotices(clipper),
     ...ws,
+    ...cloud,
     ...artworkNotices(realpathSync(root))
   ]
   return "\n\n" + sections.join("\n\n") + "\n"
@@ -78,16 +79,100 @@ function socketNotices(root, files) {
   ]
 }
 
-function linkedModules(root, modules, terminal) {
+const relayPackages = [
+  {
+    name: "effect",
+    version: "4.0.0-beta.92",
+    licenseHash: "774c3bc5924ad8ae6c5a75f1c53db13feb238ade15989625c513d07b60dedf30",
+    sourceHash: "5cb7edc386e8f9bd213d5d6cd65aa96cb311a51c585554b2f458a0f820b3600b"
+  },
+  {
+    name: "fast-check",
+    version: "4.8.0",
+    licenseHash: "b2bd24f5c975f659433271170b17e0a769b12ef8065bbca6dcd5511d57e94ce0",
+    sourceHash: "c66a9f016adc91d9f9eb3149076b7532a15f56064cc20b5e62abf4515600181a"
+  },
+  {
+    name: "pure-rand",
+    version: "8.4.1",
+    licenseHash: "e9d6a94ab01c6c9ab68c099d3ba8dd9f8aca60f2e2250c2302275405fca9e806",
+    sourceHash: "720af207056a919fecdd365badc92739c0eb06d9f49313d1461ca339b329c5c4"
+  },
+  {
+    name: "@noble/ciphers",
+    version: "2.2.0",
+    licenseHash: "f36671a5487c9c5050efacb58011c37c24c55a889803cb036cf9d9a6347c1e2d",
+    sourceHash: "99345503594f6012a7a7a3e23597ee9453cb3f73060f7906b944f080d659a853"
+  },
+  {
+    name: "@noble/curves",
+    version: "2.3.0",
+    licenseHash: "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
+    sourceHash: "624e79a2d1729be2316eabfc25ec959a7bb94958418875d69cc5c9eb8b76b5b0"
+  },
+  {
+    name: "@noble/hashes",
+    version: "2.3.0",
+    licenseHash: "4f221aee6e072336700c408c68ab3b96a3fc09f6aebe6f48f1bd99e5ef13faec",
+    sourceHash: "373847043ae04f6a4fab329c4b83461fe72e1f4d7f9021c9364db3fe87a3dd38"
+  }
+]
+
+function relaySources() {
+  return relayPackages.map((pin) => ({
+    ...pin,
+    base:
+      "node_modules/.bun/" +
+      pin.name.replace("/", "+") +
+      "@" +
+      pin.version +
+      "/node_modules/" +
+      pin.name,
+    files: []
+  }))
+}
+
+function relayNotices(root, packages) {
+  const sections = []
+  for (const { base, files, name, version, licenseHash, sourceHash } of packages) {
+    const folder = join(realpathSync(root), base)
+    if (!files.length || realpathSync(folder) !== folder)
+      throw new Error("Unexpected Cloud relay dependencies")
+    const signature = crypto.createHash("sha256")
+    for (const file of files.toSorted()) {
+      const path = join(folder, file)
+      if (realpathSync(path) !== path) throw new Error("Unexpected Cloud relay source")
+      signature
+        .update(file)
+        .update("\0")
+        .update(readText(path, 512 * 1024))
+        .update("\0")
+    }
+    if (signature.digest("hex") !== sourceHash)
+      throw new Error("Unexpected Cloud relay source for " + name)
+    sections.push(name + " " + version + " (MIT)", pinnedText(join(folder, "LICENSE"), licenseHash))
+  }
+  return sections
+}
+
+function linkedModules(root, modules, terminal, relay) {
   const list = Array.isArray(modules) || modules instanceof Set
   if (!list) throw new Error("Expected linked esbuild input paths")
 
   const client = relative(root, dirname(import.meta.dirname))
   const packages = new Set()
   const sockets = []
+  const libraries = relay ? relaySources() : []
   for (const input of modules) {
     const name = inputName(root, input)
     if (firstParty(name, client)) continue
+    if (relay && /^packages\/(?:api|cloud-client|cloud-crypto)\/src\/[\w-]+\.ts$/.test(name))
+      continue
+    const library = libraries.find((entry) => name.startsWith(entry.base + "/"))
+    if (library) {
+      library.files.push(name.slice(library.base.length + 1))
+      continue
+    }
     const folder = dirname(name)
     if (terminal && folder === wsDir + "/lib") {
       sockets.push(name)
@@ -102,7 +187,11 @@ function linkedModules(root, modules, terminal) {
   const [folder] = packages
   if (!clipperFolders.has(relative(realpathSync(root), folder)))
     throw new Error("Unexpected clipper-lib destination")
-  return { clipper: folder, ws: terminal ? socketNotices(root, sockets) : [] }
+  return {
+    clipper: folder,
+    ws: terminal ? socketNotices(root, sockets) : [],
+    cloud: relayNotices(root, libraries)
+  }
 }
 
 function firstParty(name, client) {
@@ -174,12 +263,12 @@ function pinnedText(path, digest) {
   return text
 }
 
-function readText(path) {
+function readText(path, limit = maxBytes) {
   const fd = openSync(path, readFlags)
   try {
     const info = fstatSync(fd)
     const regular = info.isFile() && info.nlink === 1 && !(info.mode & unsafeMode)
-    const bounded = info.size > 0 && info.size <= maxBytes
+    const bounded = info.size > 0 && info.size <= limit
     if (!regular || !bounded) throw new Error(`Unsafe notice input: ${path}`)
 
     const bytes = Buffer.alloc(info.size + 1)

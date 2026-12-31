@@ -9,7 +9,7 @@ static NSArray<NSString *> *ProfileNames(void) {
     return @[
         @"composer-drafts", @"plugin-consent", @"sidebar-selection", @"sidebar-sync", @"lan-preference",
         @"project-defaults", @"model-defaults", @"general-preferences", @"model-picker", @"project-stars",
-        @"workspace-pins", @"workspace-sections", @"feed-position"
+        @"workspace-pins", @"workspace-sections", @"feed-position", @"machine-keys"
     ];
 }
 

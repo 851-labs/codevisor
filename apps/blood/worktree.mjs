@@ -52,15 +52,14 @@ export async function worktree(repo, options = {}) {
     throw new Error("Frames require a read-only worktree")
   return openClient(repo, await worktreeConnection(repo), options)
 }
-
-export async function managedClient(home, mode, cloud) {
+export async function managedClient(home, mode, cloud, connect) {
   const connection = await managedConnection(home, mode)
-  return openClient(home, { ...connection, cloud }, { live: mode === "interactive" })
+  return openClient(home, { ...connection, cloud, connect }, { live: mode === "interactive" })
 }
 
 async function openClient(
   repo,
-  { record, checkMachine, profiles: storage, mode, cloud },
+  { record, checkMachine, profiles: storage, mode, cloud, connect },
   { live = false, manageHarnesses = false, reportUpdates = false, frame }
 ) {
   const browsing = mode === "read-only"
@@ -260,6 +259,7 @@ async function openClient(
   const delivery = actions?.delivery
   const settings = {
     cloud,
+    connect,
     storage,
     record,
     info: after,

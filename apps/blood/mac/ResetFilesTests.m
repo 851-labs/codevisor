@@ -51,7 +51,7 @@ static void VerifyProfiles(NSString *base) {
     for (NSString *key in @[
         @"composer-drafts", @"plugin-consent", @"sidebar-selection", @"sidebar-sync", @"lan-preference",
         @"project-defaults", @"model-defaults", @"general-preferences", @"model-picker", @"project-stars",
-        @"workspace-pins", @"workspace-sections"
+        @"workspace-pins", @"workspace-sections", @"feed-position", @"machine-keys"
     ]) [owned addObject:File(profile, [key stringByAppendingString:@".json"])];
     [owned addObject:File(profile, @"sidebar-sync.json.lock")];
     [owned addObject:File(profile, @"lan-preference.json.lock")];

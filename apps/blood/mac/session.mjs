@@ -10,8 +10,8 @@ export function localPacket(options) {
   return packet
 }
 
-export async function localSession(home, mode, art, cloud) {
-  const client = await managedClient(home, mode, cloud)
+export async function localSession(home, mode, art, cloud, connect) {
+  const client = await managedClient(home, mode, cloud, connect)
   try {
     const { harnesses, artwork } = art
     const { workspaces } = client.snapshot

@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { getAsset } from "node:sea"
 
 import { serveReader } from "../reader.mjs"
+import { machineRelay } from "./cloud-relay.mjs"
 import { botCrew } from "./crew.mjs"
 import { checkImaging } from "./imaging-smoke.mjs"
 import { imaging } from "./imaging.mjs"
@@ -35,7 +36,13 @@ async function main() {
   }
 
   if (!socket(0) || !socket(1)) return 2
-  const { input, open, callbacks } = await localSession(homedir(), mode, art, cloud)
+  const { input, open, callbacks } = await localSession(
+    homedir(),
+    mode,
+    art,
+    cloud,
+    mode === "interactive" ? machineRelay() : undefined
+  )
   try {
     await serveReader(input, open, callbacks, process.stdin, process.stdout)
     return 0

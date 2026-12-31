@@ -10,6 +10,7 @@ const initialProfiles = new Map([
   [draftProfile, {}],
   ["plugin-consent", {}],
   ["feed-position", {}],
+  ["machine-keys", {}],
   ["sidebar-selection", {}],
   ["sidebar-sync", {}],
   ["lan-preference", {}],
@@ -78,7 +79,9 @@ function profileStorage(home, name) {
   const support = join(library, "Application Support")
   const folder = join(support, "Codevisor Blood")
   const path = join(folder, name + ".json")
-  const maxBytes = name === draftProfile ? maxDraftProfileBytes : maxProfileBytes
+  let maxBytes = maxProfileBytes
+  if (name === draftProfile) maxBytes = maxDraftProfileBytes
+  if (name === "machine-keys") maxBytes = 1024 * 1024
   const known = new Map([[home, fs.lstatSync(home, stat)]])
 
   function verify(create = false) {
