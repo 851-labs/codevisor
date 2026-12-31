@@ -1,4 +1,12 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -18,6 +26,8 @@ export function stageWindowsBlood(root, bin, development = false) {
   ) {
     throw new Error("Expected a staged Windows server release")
   }
+  const video = join(root, "node_modules/ffmpeg-static/ffmpeg.exe")
+  if (!existsSync(video)) throw new Error("Missing staged ffmpeg.exe")
   const suffix = development ? "-dev.exe" : ".exe"
   const programs = [
     ["codevisor-server" + suffix, "bin/codevisor-server.exe"],
@@ -31,6 +41,7 @@ export function stageWindowsBlood(root, bin, development = false) {
   }
   for (const folder of ["bin", "libexec"]) mkdirSync(join(root, folder), { recursive: true })
   for (const [source, file] of programs) copyFileSync(join(bin, source), join(root, file))
+  renameSync(video, join(root, "bin/ffmpeg.exe"))
   cpSync(join(repo, "packages/terminal/resources"), join(root, "terminal"), { recursive: true })
   copyFileSync(manifest, join(root, "BUILD.json"))
   if (typeof version === "string" && version) writeFileSync(join(root, "VERSION"), version + "\n")

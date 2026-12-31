@@ -10,20 +10,22 @@ import {
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { buildSync } from "esbuild"
 
+import { packageWindows } from "../../../scripts/release/bundle-windows.mjs"
+import { serverExternals, workerEntries } from "../../../scripts/release/runtime-bundle.mjs"
 import { stageWindowsBlood } from "./stage.mjs"
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url))
 const built = join(repo, "apps/server/dist")
 const read = (path) => readFileSync(path, "utf8").trim()
 
-function launcher(stage) {
+function launcher(stage, packaged = false) {
   const dist = join(stage, "apps/server/dist")
   mkdirSync(dist, { recursive: true })
   writeFileSync(join(dist, "package.json"), JSON.stringify({ type: "module" }))
@@ -34,9 +36,11 @@ function launcher(stage) {
     platform: "node",
     target: "node24",
     format: "esm",
-    banner: {
-      js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);'
-    }
+    banner: packaged
+      ? {}
+      : {
+          js: 'import {createRequire as _createRequire} from "node:module"; const require = _createRequire(import.meta.url);'
+        }
   })
   return dist
 }
@@ -83,7 +87,7 @@ test(
     t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 150 }))
     for (const dir of [root, join(stage, "runtime/node"), join(stage, "scripts")])
       mkdirSync(dir, { recursive: true })
-    const dist = launcher(stage)
+    const dist = launcher(stage, true)
     const old = launcher(join(home, "installed"))
     const metadata = { target: "windows-x64", buildNumber: 41, version: "0.1.0" }
     writeFileSync(join(old, "BUILD.json"), JSON.stringify(metadata))
@@ -94,9 +98,26 @@ test(
     copyFileSync(process.execPath, join(stage, "runtime/node/node.exe"))
     for (const file of ["setup-windows.ps1", "windows-links.mjs"])
       copyFileSync(join(repo, "scripts", file), join(stage, "scripts", file))
-    stageWindowsBlood(stage, join(repo, "tmp/blood-server/bin"), true)
-    run(process.execPath, [join(stage, "scripts/windows-links.mjs"), "collect"])
-    run(join(env.SystemRoot, "System32/tar.exe"), ["-czf", archive, "-C", stage, "."])
+    mkdirSync(join(stage, "plugins"))
+    for (const name of serverExternals) {
+      const folder = join(stage, "node_modules", name)
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, "package.json"), JSON.stringify({ name }))
+    }
+    for (const file of [
+      "apps/server/dist/terminal-proxy.js",
+      "apps/server/test/windows/main.mjs",
+      "packages/runner/dist/main.js",
+      ...workerEntries
+    ]) {
+      mkdirSync(dirname(join(stage, file)), { recursive: true })
+      writeFileSync(join(stage, file), "")
+    }
+    const bin = join(repo, "tmp/blood-server/bin")
+    assert.throws(() => stageWindowsBlood(stage, bin, true), /Missing staged ffmpeg/)
+    writeFileSync(join(stage, "node_modules/ffmpeg-static/ffmpeg.exe"), "video stand-in")
+    stageWindowsBlood(stage, bin, true)
+    await packageWindows(stage, archive)
     const pid = join(data, "server.pid")
     const selection = join(data, "windows-build")
     const database = join(data, "codevisor-server.sqlite")
@@ -139,6 +160,7 @@ test(
       const health = await ownedServer()
       assert.equal(health.bootId, "handoff")
       assert.equal(health.version, "0.2.0")
+      assert.equal(read(join(root, "bin/ffmpeg.exe")), "video stand-in")
       assert.equal(read(selection), "42")
       assert.match(command("status"), new RegExp(String(port)))
       await ownedServer()

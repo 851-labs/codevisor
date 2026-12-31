@@ -68,7 +68,10 @@ the existing Windows launcher. Keep old builds for rollback. The release still
 needs that launcher and its bundled Node runtime.
 
 Run `node --test apps/server-blood/windows/update.test.mjs` on Windows after
-building the dev server, runner and TypeScript server. It stages a local archive
+building the dev server, runner and TypeScript server. Stage Blood after Windows
+runtime preparation and before bundling. Staging moves the prepared FFmpeg binary
+into bin for the server and runner. The test uses the release packager with
+stand-ins for FFmpeg, external package manifests and unused workers
 and runs the TypeScript install, link and restart code against a temporary data
 folder. Both launchers are bundled into their own installations. After the handoff,
 the old launcher runs status, stop, start and restart through the selected Blood

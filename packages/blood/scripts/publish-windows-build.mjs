@@ -1,5 +1,3 @@
-// Windows permits renaming a running program, but not replacing its bytes.
-// Leave the running image alone until a later build can remove it.
 import { readdirSync, renameSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 
