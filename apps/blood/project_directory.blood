@@ -41,6 +41,7 @@ enum DirectoryAction {
     Edit { change: ui.FieldChange }
     Entry { create: bool }
     Back
+    Clone
     Submit
     Visit { index: u64 }
     Navigate { key: ui.KeyIn }
@@ -90,7 +91,7 @@ fn close_directory(mut s: State) {
     queue_project(mut s, .Close, std.json.encode<DirectoryRequest>(request))
 }
 
-priv fn select_directory_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) -> bool {
+fn select_directory_project(mut s: State, move page: ProjectPage, mut cmds: ui.Cmds<Msg>) -> bool {
     if page.selected.is_empty() || page.can_star_projects || !page.project_stars.is_empty() { return false }
     let selected: Option<u64> = .None
     for i in 0..page.projects.len() {
@@ -133,6 +134,10 @@ fn finish_directory(mut s: State, job: ProjectJob, move reply: Reply, mut cmds: 
     if same && command != "use" && reply.project_page is .None {
         if std.mem.replace(mut reply.directory, .None) is .Some(page) && valid_directory_page(page) &&
             page.key != s.project_form.directory.page.key {
+            s.project_form.repository.ticket = ""
+            if reply.clone_status is .Some(status) && status.phase == "checking" && valid_reader_ticket(status.ticket) {
+                s.project_form.repository.ticket = status.ticket.clone()
+            }
             s.project_form.directory.page = move page
             s.project_form.directory.field = ""
             s.project_form.directory.input = ui.TextField {}
@@ -190,10 +195,11 @@ priv fn select_directory_row(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>
 
 fn directory_action(mut s: State, generation: u64, visit: u64, move action: DirectoryAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || s.project_form.generation != generation || s.project_form.directory.visit != visit ||
-        s.project_form.saving || s.project_form.loading || !directory_current(s, s.project_form.directory.relay) { return }
+        s.project_form.repository.visible || s.project_form.saving || s.project_form.loading || !directory_current(s, s.project_form.directory.relay) { return }
     let key = s.project_form.directory.page.key.clone()
     let editing = !s.project_form.directory.field.is_empty()
     match action {
+        .Clone => if !editing && !key.is_empty() { open_repository(mut s, mut cmds) }
         .Request { op } => {
             if editing { return }
             if key.is_empty() {

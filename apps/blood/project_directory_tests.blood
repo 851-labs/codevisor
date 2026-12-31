@@ -123,3 +123,88 @@ test "connected project browser rejects stale replies, switched hosts, sandbox a
     let _ = on(mut s.state, .ManageProjects, ui.Cmds.new<Msg>())
     assert s.state.project_link.jobs.is_empty()
 }
+
+priv fn connected_repository_app() -> ContinuityPicker {
+    let app = listed_directory_app()
+    app.input(.Activate { id: directory_sheet_id().child("buttons").child("clone") })
+    assert app.state.project_form.repository.visible && app.scene.focused() == repository_field_id(true)
+    app.input(.Commit { text: "https://git.example/drawings/notes.git" })
+    assert app.state.project_form.repository.name.value == "notes"
+    app.input(.Key { key: .Enter })
+    assert app.state.project_form.repository.waiting && app.state.project_link.jobs.len() == 1
+    let job = app.state.project_link.jobs[0]
+    assert job.relay == app.state.machines.key && job.kind == .Clone
+    assert job.payload.contains(DIRECTORY_ONE) && job.payload.contains("notes.git")
+    move app
+}
+
+priv fn cloned_notes() -> Reply {
+    let project = ProjectPage { selected: "notes", projects: [Project { id: "notes", name: "Notes" }] }
+    Reply {
+        route: "@directory", key: DIRECTORY_ONE.clone(), ok: true, project_page: .Some(move project)
+        clone_status: .Some(CloneStatus { phase: "complete", ticket: DIRECTORY_TWO.clone() })
+    }
+}
+
+test "connected repository clone checks progress and selects the resulting checkout on the same machine" {
+    let app = connected_repository_app()
+    let previous = app.state.project
+    let count = app.state.navigation.projects.len()
+    let host = app.state.machines.key.clone()
+    let status = CloneStatus { ticket: DIRECTORY_TWO.clone(), phase: "running", stage: "receiving", percent: 46 }
+    directory_reply(mut app, Reply { route: "@directory", key: DIRECTORY_ONE.clone(), ok: true, clone_status: .Some(move status) })
+    assert app.state.project_form.repository.percent == 46
+    let r = app.state.project_form.repository
+    let check = app.state.project_form.clone_message(.Check { revision: r.revision })
+    let _ = on(mut app.state, move check, ui.Cmds.new<Msg>())
+    assert app.state.project_link.jobs.len() == 1 && app.state.project_link.jobs[0].kind == .CheckClone
+    assert app.state.project_link.jobs[0].relay == host && app.state.project_link.jobs[0].payload.contains(DIRECTORY_TWO)
+    directory_reply(mut app, cloned_notes())
+    assert app.state.menu == .Closed && app.state.machines.key == host
+    assert run_project(app.state) == .Some(0) && run_nav(app.state).projects[0].id == "notes"
+    assert app.state.project == previous && app.state.navigation.projects.len() == count
+    assert app.state.draft.value() == "Keep this" && app.state.draft.files == ["keep my file"]
+    assert app.state.project_link.jobs.is_empty()
+}
+
+test "connected repository cancellation waits for the clone receipt and returns to the folder picker" {
+    let app = connected_repository_app()
+    let host = app.state.machines.key.clone()
+    app.input(.Key { key: .Escape })
+    assert app.state.project_form.repository.stop && app.state.project_link.jobs.len() == 1
+    let running = CloneStatus { ticket: DIRECTORY_TWO.clone(), phase: "running" }
+    directory_reply(mut app, Reply { route: "@directory", key: DIRECTORY_ONE.clone(), ok: true, clone_status: .Some(move running) })
+    assert app.state.project_link.jobs.len() == 1 && app.state.project_link.jobs[0].kind == .StopClone
+    assert app.state.project_link.jobs[0].relay == host && app.state.project_link.jobs[0].payload.contains(DIRECTORY_TWO)
+    let done = CloneStatus { ticket: DIRECTORY_TWO.clone(), phase: "cancelled" }
+    directory_reply(mut app, Reply { route: "@directory", key: DIRECTORY_ONE.clone(), ok: true, clone_status: .Some(move done) })
+    assert app.state.menu == .AddProject && !app.state.project_form.repository.visible
+    assert app.state.project_form.directory.page.key == DIRECTORY_ONE && app.state.project_link.jobs.is_empty()
+}
+
+test "connected repository reopening checks the pending job without starting another" {
+    let app = directory_app()
+    let page = DirectoryPage { key: DIRECTORY_ONE.clone(), path: "/srv/a studio" }
+    let status = CloneStatus { ticket: DIRECTORY_TWO.clone(), phase: "checking" }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, directory: .Some(move page), clone_status: .Some(move status) })
+    app.input(.Activate { id: directory_sheet_id().child("buttons").child("clone") })
+    assert app.state.project_link.jobs.len() == 1 && app.state.project_link.jobs[0].kind == .CheckClone
+    assert app.state.project_link.jobs[0].payload.contains(DIRECTORY_TWO)
+    let mismatched = cloned_notes()
+    mismatched.key = DIRECTORY_TWO.clone()
+    directory_reply(mut app, move mismatched)
+    assert app.state.menu == .AddProject && app.state.project_form.repository.phase == .Unconfirmed
+    assert run_nav(app.state).projects[0].id == "lake" && app.state.project_link.jobs.is_empty()
+}
+
+test "connected repository rejects late replies after switching machines" {
+    let app = connected_repository_app()
+    app.state.machines.key = DIRECTORY_TWO.clone()
+    directory_reply(mut app, cloned_notes())
+    assert app.state.menu == .AddProject && app.state.project_form.repository.phase == .Unconfirmed
+    assert !can_clone(app.state) && run_nav(app.state).projects[0].id == "lake"
+    app.input(.Key { key: .Enter })
+    assert app.state.project_link.jobs.is_empty() && app.state.draft.value() == "Keep this"
+    app.input(.Key { key: .Escape })
+    assert !app.state.project_form.repository.visible
+}

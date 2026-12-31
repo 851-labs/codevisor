@@ -39,6 +39,7 @@ fn directory_sheet(s: State, mut v: ui.View<Msg>) {
             v.describe_dialog()
             pane_name(mut v, "Add Project")
             if enabled {
+                v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, b.folder_message(.Request { op: "refresh" }))
                 let keys: Vec<ui.KeyIn> = [.Left, .Right, .Up, .Down, .Home, .End, .Enter]
                 for key in keys { v.key(key, ui.Mods {}, b.folder_message(.Navigate { key })) }
                 v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, b.folder_message(.Entry { create: false }))
@@ -75,6 +76,9 @@ priv fn directory_header(s: State, width: f32, enabled: bool, mut v: ui.View<Msg
         sheet_pill(c, "home", "Home", 58.0, .Cancel, enabled, b.folder_message(.Request { op: "home" }), mut v, 26.0)
         sheet_pill(c, "up", "Up", 42.0, .Cancel, enabled && page.path != "/", b.folder_message(.Request { op: "up" }), mut v, 26.0)
         sheet_pill(c, "go", if wide { "Go to Folder…" } else { "Go…" }, if wide { 112.0 } else { 51.0 }, .Cancel, enabled, b.folder_message(.Entry { create: false }), mut v, 26.0)
+        if width > 425.0 {
+            sheet_pill(c, "reload", "Refresh", 74.0, .Cancel, enabled, b.folder_message(.Request { op: "refresh" }), mut v, 26.0)
+        }
         v.space()
         let text = if page.hidden { "Hide Hidden" } else { "Show Hidden" }
         sheet_pill(c, "hidden", text, 105.0, .Cancel, enabled, b.folder_message(.Request { op: "hidden" }), mut v, 26.0)
@@ -172,10 +176,13 @@ priv fn directory_buttons(s: State, enabled: bool, width: f32, mut v: ui.View<Ms
             let retry = !b.loading && directory_current(s, b.directory.relay)
             sheet_pill(c, "try", "Browse…", 87.0, .Cancel, retry, b.folder_message(.Request { op: "browse" }), mut v)
         } else {
-            sheet_pill(c, "create", "New Folder…", 108.0, .Cancel, enabled, b.folder_message(.Entry { create: true }), mut v)
-            if width > 420.0 {
-                sheet_pill(c, "reload", "Refresh", 74.0, .Cancel, enabled, b.folder_message(.Request { op: "refresh" }), mut v)
-            }
+            let full = width > 460.0
+            let pending = !b.repository.ticket.is_empty()
+            let clone = if full { if pending { "Check Clone" } else { "Clone Repository…" } }
+                else { if pending { "Check" } else { "Clone…" } }
+            sheet_pill(c, "create", if width > 390.0 { "New Folder…" } else { "New…" }, if width > 390.0 { 108.0 } else { 60.0 },
+                .Cancel, enabled, b.folder_message(.Entry { create: true }), mut v)
+            sheet_pill(c, "clone", clone, if full { 141.0 } else { 71.0 }, .Cancel, enabled, b.folder_message(.Clone), mut v)
         }
         v.space()
         sheet_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)

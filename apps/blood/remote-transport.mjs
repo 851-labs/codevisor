@@ -1,4 +1,5 @@
 import { validAttentionChange } from "./attention.mjs"
+import { cloneRequests } from "./clone-http.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
 import { directoryWrite } from "./remote-directories.mjs"
@@ -204,6 +205,13 @@ export async function remoteTransport(
     checkMachine,
     get,
     read,
+    clone: sandbox
+      ? undefined
+      : cloneRequests(
+          (path, options) => send(path, { ...options, remoteFolders: true }),
+          signal,
+          checkMachine
+        ),
     folderListing: (path) => read(path, undefined, undefined, true),
     write,
     terminal(path) {

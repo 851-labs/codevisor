@@ -60,6 +60,16 @@ const creates = [
 ]
 export function remoteRoute(path, method, sandbox, folders = false) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
+  if (folders && !sandbox) {
+    if (method === "POST" && path === "projects/from-git?background=1") return true
+    if (
+      (method === "GET" || method === "DELETE") &&
+      /^projects\/from-git\/[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/.test(
+        path
+      )
+    )
+      return true
+  }
   switch (method) {
     case "GET":
       return (

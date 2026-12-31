@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 
+import { clonePanel } from "./clone-panel.mjs"
+import { connectedClone } from "./clone-project-check.mjs"
 import { launchProjects, localFolder } from "./launch-project.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { registeredFolderAt } from "./project-registration.mjs"
@@ -40,6 +42,9 @@ function request(line) {
   const { op, key } = body
   const fields = {
     browse: [],
+    clone: ["key", "url", "name"],
+    checkClone: ["key", "ticket"],
+    stopClone: ["key", "ticket"],
     home: ["key"],
     up: ["key"],
     hidden: ["key"],
@@ -114,6 +119,23 @@ export function remoteProjects(info, transport, registry) {
   let home
   let busy = false
   const pending = new Map()
+  const clones =
+    transport.clone &&
+    clonePanel({
+      get: navigation,
+      transport: transport.clone,
+      confirm: async (evidence) => {
+        const before = connectedClone({ ...evidence, info })
+        await inspect(transport, before.path)
+        const after = await navigation()
+        ensure(after.eventCursor >= evidence.navigation.eventCursor)
+        const latest = connectedClone({ ...evidence, navigation: after, info })
+        ensure(isDeepStrictEqual(before, latest))
+        const verified = projectAt(info, after, latest.path)
+        ensure(verified?.record.id === latest.project)
+        return install(after, verified)
+      }
+    })
 
   async function read(path, hidden) {
     const result = await transport.folderListing(directoryRequest(path, hidden))
@@ -138,7 +160,7 @@ export function remoteProjects(info, transport, registry) {
       entries: entries.slice(start, start + limit)
     }
     current = { ...directory, parent: listing.parent }
-    return { directory }
+    return { directory, ...clones?.resume() }
   }
 
   async function navigation() {
@@ -211,21 +233,27 @@ export function remoteProjects(info, transport, registry) {
     const first = attempt.baseline.eventCursor + (attempt.existing ? 0 : 1)
     const result = projectAt(info, after, path, first)
     ensure(result)
-    const { folder, projects, next, record } = result
+    const { folder, record } = result
     if (attempt.existing) ensure(isDeepStrictEqual(attempt.existing, folder))
     else {
       const verified = observe(info, path, attempt.baseline, record)
       if (attempt.receipt) ensure(isDeepStrictEqual(verified, attempt.receipt))
     }
-    const project_page = { selected: record.id, projects }
-    ensure(Buffer.byteLength(JSON.stringify(project_page)) < 900000)
-    await transport.checkMachine()
-    registry.installProjects(after, projects, next)
+    const project_page = await install(after, result)
     pending.delete(path)
     return { project_page }
   }
 
-  async function dispatch({ op, key, value, index }) {
+  async function install(after, { projects, next, record }) {
+    const project_page = { selected: record.id, projects }
+    ensure(Buffer.byteLength(JSON.stringify(project_page)) < 900000)
+    await transport.checkMachine()
+    registry.installProjects(after, projects, next)
+    return project_page
+  }
+
+  async function dispatch(input) {
+    const { op, key, value, index } = input
     if (op === "browse") {
       current = undefined
       return page(undefined, false)
@@ -236,6 +264,12 @@ export function remoteProjects(info, transport, registry) {
     if (op === "close") {
       current = undefined
       return {}
+    }
+    if (op === "clone" || op === "checkClone" || op === "stopClone") {
+      const result = await clones?.change(input)
+      ensure(result)
+      if (result.project_page) current = undefined
+      return result
     }
     if (op === "home") return page(undefined, hidden)
     if (op === "hidden") return page(path, !hidden)

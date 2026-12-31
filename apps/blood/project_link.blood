@@ -70,7 +70,15 @@ priv fn current_project_job(s: State, job: ProjectJob) -> bool {
 fn finish_project_work(mut s: State, job: ProjectJob, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
     if job.kind == .Close || !current_project_job(s, job) { return }
     if job.kind == .Directory { finish_directory(mut s, job, move reply, mut cmds); return }
-    if !job.relay.is_empty() || !s.project_form.directory.relay.is_empty() { return }
+    if job.relay != s.project_form.directory.relay { return }
+    if !job.relay.is_empty() {
+        if job.kind == .Clone || job.kind == .CheckClone || job.kind == .StopClone {
+            let matches = directory_current(s, job.relay) && reply.route == "@directory" &&
+                !reply.key.is_empty() && reply.key == s.project_form.directory.page.key
+            finish_clone(mut s, job.kind, matches, move reply, mut cmds)
+        }
+        return
+    }
     let same = reply.route == "@add-project" && !reply.key.is_empty() &&
         (job.kind == .Open || reply.key == s.project_form.key)
     if job.kind == .Clone || job.kind == .CheckClone || job.kind == .StopClone {

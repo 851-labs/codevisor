@@ -42,7 +42,8 @@ fn repository_sheet(s: State, mut v: ui.View<Msg>) {
                 })
                 v.text_box("title", "Clone Repository", .Fill, .Fixed(19.0), title)
                 section_heading(mut v)
-                compact(mut v, "machine", "On ${s.navigation.machine}", 12.0, ui.FACE_REGULAR, width - 48.0, c.secondary_label)
+                let machine = if b.directory.relay.is_empty() { s.navigation.machine.clone() } else { s.machines.remote.machine.clone() }
+                compact(mut v, "machine", "On ${machine}", 12.0, ui.FACE_REGULAR, width - 48.0, c.secondary_label)
             }
             let fill = if c.dark { sheet_card_color(c) } else { ink(0xf7f7f7) }
             let card = v.style(ui.Style { radius: 12.0, clip_children: true, bg: .Some(fill) })
@@ -114,7 +115,8 @@ priv fn repository_notice(s: State) -> str {
     if browsing(s) { return "You can’t clone repositories in read-only mode." }
     if r.percent >= 0 { return "${r.message} ${r.percent}%" }
     if !r.message.is_empty() { return r.message.clone() }
-    if !s.navigation.can_add_project && !r.url.value.is_empty() {
+    if !can_use_repository(s) && !r.url.value.is_empty() {
+        if !s.project_form.directory.relay.is_empty() { return "This machine is no longer selected." }
         if s.navigation.connection.is_empty() { return "Run with --live to clone repositories." }
         return "Cloning repositories is unavailable."
     }
