@@ -16,6 +16,10 @@ public struct TranscriptEventMarker: Sendable, Equatable {
     self.events = events
   }
 
+  public var eventCount: Int {
+    events.reduce(0) { $0 + $1.count }
+  }
+
   public var threadID: String? {
     guard let threadID = events.first?.threadID, events.allSatisfy({ $0.threadID == threadID }) else { return nil }
     return threadID

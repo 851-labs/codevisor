@@ -15,6 +15,7 @@ export {
   type TextRewrite
 } from "./assistant-messages.js"
 export type { ChatStore, ChatWrites, OpenAssistantText } from "./chat-writes.js"
+export { mergeEventTexts } from "./event-digest.js"
 export {
   escaped,
   markdownCode,

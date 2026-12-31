@@ -7,6 +7,7 @@ import {
   type EventFanout
 } from "../server-context.js"
 import { botForChat } from "./bot-turns.js"
+import { leadingEvents, mergeIntoFirst } from "./event-merging.js"
 import { pendingAgentQuestion } from "./parked-questions.js"
 import { steerClaimedPrompt } from "./prompt-steering.js"
 import { isQueuedEvent } from "./queued-events.js"
@@ -31,8 +32,9 @@ export const steerWaitingPrompts = (
 ): Promise<void> =>
   onSteerChain(sessionId, async () => {
     while (true) {
-      const next = await nextToSteer(services, sessionId)
+      const [next, ...others] = await steerable(services, sessionId)
       if (next === undefined) return
+      await mergeIntoFirst(services, sessionId, leadingEvents([next, ...others]))
       if (!(await claimAndSteer(services, fanout, serverId, sessionId, next.id))) return
     }
   }).catch(swallowError)
@@ -63,16 +65,16 @@ export const steerQueuedPromptsThrough = (
     return through !== -1
   })
 
-const nextToSteer = async (
+const steerable = async (
   services: CodevisorServerServices,
   sessionId: string
-): Promise<PromptQueueItem | undefined> => {
+): Promise<ReadonlyArray<PromptQueueItem>> => {
   const queue = await run(services.db.listPromptQueue(sessionId))
-  if (queue.length === 0) return undefined
+  if (queue.length === 0) return []
 
   const steersMessages = (await botForChat(services, sessionId)) !== undefined
   const steersEvents = (await pendingAgentQuestion(services, sessionId)) === undefined
-  return queue.find((item) => (isQueuedEvent(item) ? steersEvents : steersMessages))
+  return queue.filter((item) => (isQueuedEvent(item) ? steersEvents : steersMessages))
 }
 
 const claimAndSteer = async (

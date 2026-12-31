@@ -8,10 +8,15 @@ struct TranscriptEventSummary {
   let title: String
   let icon: TranscriptEventIconKind?
   var namesPartyLast = false
+  var others = 0
 
   var sentence: String {
     let words = namesPartyLast ? [title, agentName] : [agentName, title]
-    return words.compactMap(\.self).joined(separator: " ")
+    return (words + [andMore]).compactMap(\.self).joined(separator: " ")
+  }
+
+  var andMore: String? {
+    others > 0 ? "and \(others) more" : nil
   }
 
   @MainActor
@@ -28,11 +33,12 @@ struct TranscriptEventSummary {
 
   @MainActor
   init(marker: TranscriptEventMarker, agents: TranscriptEventAgents) {
-    guard let first = marker.events.first else {
+    guard let named = marker.events.first(where: { $0.kind != .bookkeeping }) ?? marker.events.first else {
       self = Self.generic
       return
     }
-    self.init(event: first, agents: agents)
+    self.init(event: named, agents: agents)
+    others = marker.eventCount - 1
   }
 
   @MainActor

@@ -103,6 +103,7 @@ Starting an agent links it to you, so end your turn instead of waiting. When the
 - `session.waiting_for_user` carries a pending question, and `session.errored` carries the error.
 - `session.user_message` arrives when the user writes to an agent you started directly, and carries what they wrote. What the user tells it overrides what you told it: don't steer it back. Its next reply answers the user, not you.
 - Events that arrive while you're busy join your running turn in the order they happened, and you read them at your next step. They wait only while a question of yours is open to the user, or until your turn ends if your harness can't take messages mid-turn. None are dropped.
+- Events that pile up arrive together in one message. When there are many, the newest keep their full text and the rest are lines in a `<codevisor-event type="session.digest">`, one per agent or job. Read the ones you need with `agents.status`.
 - The user never sees these events as messages they typed.
 
 To check on an agent yourself:
