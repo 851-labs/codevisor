@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import { joinLine, lookAtSlots, type RunningBuild, type Slot } from "./cpu-queue-line.ts"
 import { type MacLoad, macLoad } from "./cpu-queue-load.ts"
+import { runsSwift, swiftTemporaryFolder } from "./swift-temporary.ts"
 
 export interface CpuQueue {
   readonly folder: string
@@ -60,7 +61,12 @@ export async function runHeavy(
   const grant = await takeCores({ ...request, environment })
   try {
     const words = ["-n", "10", command, ...args]
-    const env = { ...process.env, ...options.env, ...grant.environment }
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...options.env,
+      ...grant.environment
+    }
+    if (runsSwift(command, args)) env.TMPDIR = swiftTemporaryFolder(env.TMPDIR)
     return await finished("/usr/bin/nice", words, { stdio: "inherit", ...options, env }, grant)
   } finally {
     grant.release()
@@ -142,6 +148,11 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
   if (free === undefined) return undefined
 
   const load = await queue.load(buildMeasuringMilliseconds)
+  if (load.isTooHot || running.length >= mostBuildsOn(load)) {
+    free.close()
+    return undefined
+  }
+
   const quiet = quietCores(load, running)
   const least = Math.min(fewestCores, wanted)
   const alwaysRun = load.isShortOfMemory ? 1 : buildsThatAlwaysRun
@@ -151,6 +162,9 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
   free.close()
   return undefined
 }
+
+const mostBuildsOn = ({ usable }: MacLoad): number =>
+  Math.max(buildsThatAlwaysRun, Math.floor(usable / fewestCores))
 
 function quietCores({ usable, busy }: MacLoad, running: ReadonlyArray<RunningBuild>): number {
   const warmingUp = running

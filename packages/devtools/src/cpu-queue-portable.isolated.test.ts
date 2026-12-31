@@ -77,7 +77,7 @@ test("short work can run during a long wait and reused PIDs do not reserve cores
   const folder = await mkdtemp(join(tmpdir(), "cpu-queue-"))
   try {
     vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }))
-    const load = { usable: 4, busy: 0, isShortOfMemory: true }
+    const load = { usable: 4, busy: 0, isShortOfMemory: true, isTooHot: false }
     const queue = { folder, load: async () => load }
     const messages: string[] = []
     const request = { environment: {}, queue, say: (text: string) => messages.push(text) }

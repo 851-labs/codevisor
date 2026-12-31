@@ -6,7 +6,7 @@ The order of the work that moves Codevisor to Blood. Work with an outside deadli
 
 ### Move Daytona sandboxes to Daytona v2
 
-**Status:** planned, not started. **Must be live before January 7, 2027.**
+**Status:** in progress since December 31. **Must be live before January 7, 2027.**
 
 Daytona shuts down v0 containers on January 7 for Tier 1 accounts, and on January 21 for Tier 3 accounts and startup credits. People connect their own Daytona accounts, so the earlier date counts for everyone, whichever tier we have.
 
@@ -34,7 +34,22 @@ Daytona's guide: [Migrate from Daytona v0](https://www.daytona.com/docs/migrate-
 2. **New client.** Foundation first, then one owner for each area in [features](features/README.md), then Linux and Windows.
 3. **Icons.** One set of our own for all clients, from [`design/icons`](../../design/icons).
 4. **Update path.** The last Swift version crosses to Blood and can go back, as in [UPDATE-PATH.md](UPDATE-PATH.md).
-5. **Look and feel.** Compare every screen with the Swift app, and measure how fast it responds.
-6. **Code quality.** Explicit states everywhere, enforced by a check.
-7. **Switch Alpha.** Only after someone has said yes to it.
-8. **CI.** Shorter and simpler, once only Blood is left to build.
+5. **Error reports.** The Blood client reports crashes and errors to Sentry as the Swift app does: release and channel, readable stack traces for Mac, Linux and Windows, what happened before, nothing private, and off when someone turned it off. The Blood server already sends errors, so check that its traces are readable and its releases match. Has to work before Alpha switches, because that is when we need it most.
+6. **Look and feel.** Compare every screen with the Swift app, and measure how fast it responds.
+7. **Code quality.** Explicit states everywhere, enforced by a check.
+8. **Switch Alpha.** Only after someone has said yes to it.
+9. **CI.** Shorter and simpler, once only Blood is left to build.
+
+## Requests for today's apps
+
+Small things that come up while the Swift apps are still the ones people use. Each one is fixed there and noted in [features](features/README.md), so that the Blood client does it from the start.
+
+| Request                                                                                                                 | Where                           | Status      |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------- |
+| The feed's composer sometimes moves the cursor to the start while someone types                                         | Mac and iPhone, seen in 0.1.121 | Next        |
+| The feed's Post button shows a spinner while it sends, and the composer uses the current sheet style with round buttons | Mac and iPhone                  | Next        |
+| The inspector's tabs slide and can be swiped                                                                            | iPhone                          | In progress |
+| In voice mode, the phone button shows on a bot, not in its threads                                                      | Mac and iPhone                  | In progress |
+| An agent can see which app, version, build and device a message or post came from                                       | Server and all apps             | Planned     |
+
+For the last one: `clients.origin()` names the device but no version, says nothing for a message that arrives during a turn, and a post in the feed carries neither. A bug report should bring all of it along without anyone having to ask: the app and its build, the server it is connected to and that server's build.

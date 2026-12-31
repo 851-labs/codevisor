@@ -1,6 +1,6 @@
 namespace server.harness
 
-pub struct Prompt { pub text: str, pub attachments: Vec<Attachment> = [] }
+pub struct Prompt { pub text: str, pub base: str = "", pub attachments: Vec<Attachment> = [] }
 
 pub struct Attachment {
     pub name: str,
@@ -14,9 +14,10 @@ pub struct Attachment {
 
 pub struct Inline { pub mime_type: str, pub base64: str }
 
-pub fn prompt_from(value: server.values.Value) -> Prompt {
+pub fn prompt_from(value: server.values.Value) -> Prompt needs { std.sys.Fs } {
     if value.as_text() is .Some(text) { return Prompt { text: text.to_owned() } }
-    Prompt { text: (value.text_of("text") ?? "").to_owned(), attachments: [attachment_from(item) for item in value.items_of("attachments")] }
+    let base = if std.os.target() == .Windows && value.items_of("attachments").len() > 0 { std.path.resolve(".") ?? "" } else { "" }
+    Prompt { base, text: (value.text_of("text") ?? "").to_owned(), attachments: [attachment_from(item) for item in value.items_of("attachments")] }
 }
 
 pub fn Attachment.path_note(attachment: Attachment) -> str {

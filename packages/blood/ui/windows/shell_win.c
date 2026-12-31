@@ -531,9 +531,11 @@ typedef struct WinCaptionFrame {
 } WinCaptionFrame;
 
 #include "files_win.h"
+#include "caret_win.h"
 
 typedef struct WinShell {
     FilePaths         selection, clipboard_items, hover_items, dropped_items;
+    uint64_t          lend_sequence, lend_result;
     enum { ASK_DROP, ACCEPT_DROP, REJECT_DROP } drop_reply;
     TextSpot *spots;
     size_t spot_count;
@@ -543,6 +545,8 @@ typedef struct WinShell {
     uint64_t          self_handle;
     DWORD             owner_tid;
     HWND              hwnd;
+    WCHAR             tray_title[64];
+    UINT              taskbar_created;
     HMENU             bar;
     uint32_t          bar_token;
     HANDLE            wake_event;
@@ -586,6 +590,7 @@ typedef struct WinShell {
     uint8_t           buttons_down; // bit 0 left, bit 1 right, bit 2 middle
     bool              focused;
     bool              has_origin;
+    enum { FOLLOW_SYSTEM, FORCE_LIGHT, FORCE_DARK } appearance;
     bool              theme_light;
 
     // Unified titlebar configuration & per-window icons (owner thread only)
@@ -679,6 +684,7 @@ typedef struct WinShell {
 
     // Reusable scratch / replay buffers for host-injected unified titlebar caption buttons.
     WinCaptionFrame   cap_frame;
+    WinCaret          caret;
 } WinShell;
 
 static UiHostTable g_shells = UI_HOST_TABLE_INIT;
@@ -1567,10 +1573,13 @@ static HICON win_create_hicon_from_rgba(const uint8_t *rgba, uint32_t sw, uint32
 static void win_redraw_caption(WinShell *s);
 static void win_notify_caption_change(WinShell *s);
 
+#include "look.inc"
+
 static void win_set_active_state(WinShell *s, bool active, bool resync_dwm) {
     if (!s) return;
     bool changed = (s->win_active != active);
     s->win_active = active;
+    if (changed) look_changed(s);
     if (!active && (s->nc_hover != 0 || s->nc_pressed != 0)) {
         s->nc_hover = 0;
         s->nc_pressed = 0;
@@ -1808,6 +1817,7 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
         s->cap_frame.valid = false;
     }
     (void)apply_dwm_attributes(s);
+    look_changed(s);
     return win_shell_alive(s) ? 1uLL : 0uLL;
 }
 
@@ -1933,8 +1943,10 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 // Win32 Window Procedure
 // -----------------------------------------------------------------------------
+#include "blink.inc"
 #include "menu.inc"
 #include "drop.inc"
+#include "outgoing.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -1965,7 +1977,22 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
     }
 
+    if (s->taskbar_created && msg == s->taskbar_created) {
+        tray_install(s);
+        return 0;
+    }
     switch (msg) {
+        case WM_TRAY:
+            tray_event(s, wp, lp);
+            return 0;
+        case WM_TIMER:
+            if (wp == TIMER_CARET) { blink_caret(s); return 0; }
+            if (wp == TIMER_GLASS) {
+                if (!s->gpu || !ui_gpu_pending_fence(s->gpu, 0)) KillTimer(hwnd, TIMER_GLASS);
+                collect_glass(s);
+                return 0;
+            }
+            return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
         case WM_APP_WAKE:
             ui_shell_wake_clear(&s->core.wake);
             return 0;
@@ -2332,6 +2359,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_SETTINGCHANGE:
+            refresh_appearance(s);
             if (wp == SPI_SETHIGHCONTRAST || wp == SPI_SETCLIENTAREAANIMATION ||
                 (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0)) {
                 (void)apply_dwm_attributes(s);
@@ -2350,7 +2378,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             signal_wake(s);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
         case WM_DWMCOLORIZATIONCOLORCHANGED:
+            refresh_appearance(s);
             apply_dwm_border(s);
             (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
             signal_wake(s);
@@ -3297,6 +3328,10 @@ static void destroy_shell(WinShell *s, bool save_png) {
     }
 
     if (s->hwnd) {
+        if (*s->tray_title) {
+            NOTIFYICONDATAW data = tray_data(s);
+            Shell_NotifyIconW(NIM_DELETE, &data);
+        }
         if (s->com_init) RevokeDragDrop(s->hwnd);
         DestroyWindow(s->hwnd);
         s->hwnd = NULL;
@@ -4253,6 +4288,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     if (!s || !ev_buf || ev_cap == 0uLL) return 0uLL;
 
     if (s->headless) {
+        collect_glass(s);
         AcquireSRWLockExclusive(&s->mu);
         bool custom = s->custom_headless;
         bool empty = (s->head == s->tail) && !s->quit_pending;
@@ -4437,7 +4473,10 @@ uint64_t blood_ui_poll_live(
 
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) {
     BORROW_SHELL(s, host);
-    return s ? ui_gpu_pending_fence(s->gpu, token) : 0;
+    if (!s || !s->gpu) return 0;
+    uint64_t pending = ui_gpu_pending_fence(s->gpu, token);
+    collect_glass(s);
+    return pending;
 }
 
 // Lower `IconRun` entries into centered DirectWrite `TextRun`s reusing per-shell scratch buffers.
@@ -5178,7 +5217,7 @@ static void win_prepare_caption_frame(
     const ImageInst *eff_images, uint32_t eff_in,
     const ClipRect *eff_clips, uint32_t eff_cn,
     uint32_t ic_prefix, float sidebar_w_pt, uint64_t flags,
-    bool retain_for_replay
+    bool stamp_buttons
 ) {
     WinCaptionFrame *cf = &s->cap_frame;
     cf->valid = false;
@@ -5225,7 +5264,7 @@ static void win_prepare_caption_frame(
 
     uint32_t extra_q = 0u, extra_r = 0u;
     size_t extra_t = 0u;
-    win_stamp_caption_buttons(s, cf, &extra_q, &extra_r, &extra_t);
+    if (stamp_buttons) win_stamp_caption_buttons(s, cf, &extra_q, &extra_r, &extra_t);
     *eff_quads = cf->quads;
     *eff_qn = cf->qn + extra_q;
     *eff_runs = cf->runs;
@@ -5233,7 +5272,6 @@ static void win_prepare_caption_frame(
     *eff_text = cf->text;
     *eff_tlen = (uint64_t)(cf->tlen + extra_t);
 
-    if (!retain_for_replay) return;
     uint32_t tn = (eff_tris && eff_tn > 0u) ? eff_tn : 0u;
     uint32_t sn = (eff_strokes && eff_sn > 0u) ? eff_sn : 0u;
     uint32_t in_n = (eff_images && eff_in > 0u) ? eff_in : 0u;
@@ -5269,8 +5307,8 @@ static void win_prepare_caption_frame(
 }
 
 static void win_redraw_caption(WinShell *s) {
-    if (!s || !s->unified_toolbar || s->headless || !s->hwnd || !s->gpu) return;
-    if (!s->has_presented || s->hidden || s->cloaked || s->fullscreen) return;
+    if (!s || s->headless || !s->hwnd || !s->gpu) return;
+    if (!s->has_presented || s->hidden || s->cloaked) return;
     if (s->in_present || tl_win_in_live_cb || ui_shell_core_is_closing(&s->core)) return;
     if (IsIconic(s->hwnd)) return;
     WinCaptionFrame *cf = &s->cap_frame;
@@ -5279,7 +5317,7 @@ static void win_redraw_caption(WinShell *s) {
     }
     uint32_t extra_q = 0u, extra_r = 0u;
     size_t extra_t = 0u;
-    if ((s->titlebar_flags & BLOOD_WIN_TITLEBAR_CUSTOM_BUTTONS) == 0u) {
+    if (s->unified_toolbar && !s->fullscreen && !(s->titlebar_flags & BLOOD_WIN_TITLEBAR_CUSTOM_BUTTONS)) {
         win_stamp_caption_buttons(s, cf, &extra_q, &extra_r, &extra_t);
     }
     s->in_present = true;
@@ -5388,7 +5426,8 @@ uint64_t blood_ui_present_frame(
     float sidebar_w_pt = 0.0f;
     bool want_caption = s->unified_toolbar && !s->headless && !offscreen_only && !s->fullscreen &&
                         (s->titlebar_flags & BLOOD_WIN_TITLEBAR_CUSTOM_BUTTONS) == 0u;
-    if (want_caption && (caller_non_empty || s->has_presented)) {
+    uint32_t caret = !s->headless && !offscreen_only ? last_caret(eff_quads, eff_qn) : UINT32_MAX;
+    if ((want_caption && (caller_non_empty || s->has_presented)) || caret != UINT32_MAX) {
         win_prepare_caption_frame(
             s,
             &eff_quads, &eff_qn,
@@ -5399,11 +5438,12 @@ uint64_t blood_ui_present_frame(
             eff_images, eff_in,
             eff_clips, eff_cn,
             ic_prefix, sidebar_w_pt, flags,
-            true
+            want_caption
         );
-    } else if (!offscreen_only && !want_caption) {
+    } else if (!offscreen_only) {
         s->cap_frame.valid = false;
     }
+    if (!offscreen_only && !s->headless) sync_caret(s, caret);
     s->in_present = true;
     uint64_t us = ui_gpu_render(
         s->gpu,
@@ -5416,7 +5456,13 @@ uint64_t blood_ui_present_frame(
         sidebar_w_pt,
         flags
     );
-    if (us) record_submission();
+    if (us) {
+        record_submission();
+        if (!offscreen_only) {
+            collect_glass(s);
+            if (s->hwnd && ui_gpu_pending_fence(s->gpu, 0)) SetTimer(s->hwnd, TIMER_GLASS, 16, NULL);
+        }
+    }
     s->in_present = false;
     if (!offscreen_only) {
         if (us == 0uLL) {
@@ -6066,11 +6112,7 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 
 #include "host.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
-uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float w, float h, float radius, const uint8_t *parcel_ptr, uint64_t parcel_len) { return 0; }
-uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files_ptr, uint64_t files_len) { return 0; }
-uint64_t blood_ui_lent(uint64_t host) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }

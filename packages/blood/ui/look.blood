@@ -158,11 +158,13 @@ priv const LOOK_ACTIVE: u64 = 128
 priv const LOOK_KEYBOARD_NAVIGATION: u64 = 256
 priv const LOOK_DIFFERENTIATE: u64 = 512
 priv const LOOK_NO_BUTTONS: u64 = 1024
+/// Only the accent and focus ring are supplied unless the system has a high contrast palette.
+priv const LOOK_STANDARD_COLORS: u64 = 2048
 
 /// The look a host reported: `flags` as `blood_ui_look` returned them, with the double-click time in
 /// milliseconds above them, and its colors in order.
 fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
-    ui.Look {
+    let look = ui.Look {
         dark: (flags & LOOK_DARK) != 0, contrast: (flags & LOOK_CONTRAST) != 0
         reduce_motion: (flags & LOOK_REDUCE_MOTION) != 0, reduce_transparency: (flags & LOOK_REDUCE_TRANSPARENCY) != 0
         overlay_scrollers: (flags & LOOK_OVERLAY_SCROLLERS) != 0, scroller_jumps: (flags & LOOK_SCROLLER_JUMPS) != 0
@@ -179,6 +181,23 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
             find_highlight: nth(c, 26), red: nth(c, 27), orange: nth(c, 28), yellow: nth(c, 29), green: nth(c, 30), blue: nth(c, 31)
         }
     }
+    if (flags & LOOK_STANDARD_COLORS) != 0 {
+        let standard = ui.Look.standard(look.dark).colors
+        if look.contrast {
+            look.colors.red = standard.red
+            look.colors.orange = standard.orange
+            look.colors.yellow = standard.yellow
+            look.colors.green = standard.green
+            look.colors.blue = standard.blue
+        } else {
+            look.colors = standard
+            if c[79] > 0.0 {
+                look.colors.accent = nth(c, 19)
+                look.colors.keyboard_focus_indicator = nth(c, 25)
+            }
+        }
+    }
+    look
 }
 
 /// How the Mac looks right now, asked from the host. In `draw`, use `View.look`.

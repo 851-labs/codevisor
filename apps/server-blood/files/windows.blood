@@ -22,3 +22,19 @@ fn windows_mode(path: str, mode: i32) needs { Access } {
         let _ = Access.protect(std.sys.to_win32_wide_path(path), -1)
     }
 }
+
+pub fn windows_url_path(base: str, path: str) -> str {
+    let full = std.path.normalize_in(.Windows, std.path.join_in(.Windows, base, path))
+    let forward = std.text.join(std.text.split(full, "\\"), "/")
+    if forward.starts_with("//") { return forward[2..].clone() }
+    if forward.starts_with("/") { return forward }
+    "/$forward"
+}
+
+fn windows_durable_replace(from: str, to: str) needs { Access } fails { server.thrown.Thrown } {
+    if from.contains("\u{0}") || to.contains("\u{0}") { fail server.thrown.Thrown.between(.Invalid, "rename", from, to) }
+    let error = Access.replace_through(std.sys.to_win32_wide_path(from), std.sys.to_win32_wide_path(to))
+    if error != 0 {
+        fail server.thrown.Thrown.between(.Other { code: std.sys.win32_error_to_errno(error) }, "rename", from, to)
+    }
+}

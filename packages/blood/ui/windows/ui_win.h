@@ -1,5 +1,6 @@
 #pragma once
 #include "text_win.h"
+#include "../ui_renderer.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,6 +26,7 @@ void     ui_gpu_destroy(UiGpu *g);
 // Sets the opaque background clear theme (false = dark, true = light), matching macOS content_bg.
 void     ui_gpu_set_theme(UiGpu *g, bool light);
 bool     ui_gpu_resize(UiGpu *g, uint32_t width_pt, uint32_t height_pt, float scale);
+uint32_t ui_gpu_glass(UiGpu *g, UiGlassTurn *turns, uint32_t capacity);
 uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token);
 // Renders one full frame (quads, vibrancy, tris, images, strokes, text) and returns encode+submit us.
 uint64_t ui_gpu_render(

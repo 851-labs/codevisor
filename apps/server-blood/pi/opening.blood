@@ -21,7 +21,8 @@ pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening:
     let args: Vec<str> = []
     if opening.gateway is .Some(gateway) {
         args.push("-e")
-        args.push(server.harness.write_launch_file(host, "pi", "codevisor-gateway.ts", GATEWAY_EXTENSION)?)
+        let extension = std.text.join(std.text.split(GATEWAY_EXTENSION, "\r\n"), "\n")
+        args.push(server.harness.write_launch_file(host, "pi", "codevisor-gateway.ts", extension)?)
         env.set("CODEVISOR_MCP_GATEWAY_NAME", gateway.name)
         env.set("CODEVISOR_MCP_GATEWAY_URL", gateway.url)
         env.set("CODEVISOR_MCP_GATEWAY_TOKEN", gateway.token)

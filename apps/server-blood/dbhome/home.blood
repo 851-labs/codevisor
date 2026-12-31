@@ -33,7 +33,7 @@ pub fn open_home(path: str, ground: Ground) -> Home needs { HomeHost } {
 
 fn places_for(path: str, ground: Ground) -> Places {
     let folder = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(path)))[..NAME_LETTERS].clone()
-    Places { database: server.files.join("${ground.machine_folder}/data/$folder", server.files.name_of(path)), saved_copy: path.clone() }
+    Places { database: std.path.normalize("${ground.machine_folder}/data/$folder/${server.files.name_of(path)}"), saved_copy: path.clone() }
 }
 
 priv fn belongs_on_machine_disk(path: str, ground: Ground) -> bool needs { HomeHost } {

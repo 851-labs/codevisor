@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { Effect } from "effect"
 
@@ -191,6 +191,7 @@ const plain = (side, value) =>
       .replaceAll(gatewayFile, "<gateway>")
       .replaceAll(profileFolder, "<profile>")
       .replaceAll(quitUnheard, "ACP connection closed")
+      .replaceAll(pathToFileURL(side.base).href, "file:///<base>")
       .replaceAll(JSON.stringify(side.base).slice(1, -1), "<base>")
       .replaceAll(side.base, "<base>")
       .replaceAll(uuid, "<id>")

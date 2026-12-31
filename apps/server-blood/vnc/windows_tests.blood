@@ -34,3 +34,29 @@ test "Windows screen relay forwards the handshake and filters input by control l
         assert received == expected
     }
 }
+
+test "Windows clipboard matches requests and only writes the first supported item" {
+    let plain = Copied { kind: TEXT_KIND.clone(), data: std.bytes.of_str("hello") }
+    let other = Copied { kind: "public.other", data: [0] }
+    assert windows_clipboard_data([[other.clone()]]) is .None
+    let html = Copied { kind: "public.html", data: [65] }
+    let data = windows_clipboard_data([[other.clone()], [other, plain, html], [Copied { kind: "public.png", data: [1] }]]) ?? server.values.object()
+    assert data.said(TEXT_KIND) == "aGVsbG8="
+    assert data.said("public.html") == "QQ=="
+    assert data.pairs_of_text().len() == 2
+    let reply = server.values.object().with_text("id", "read:sample").with("result", data)
+    let .Some(.Fetched { id, items, error }) = windows_clipboard_reply(reply.to_json()) else { assert false; return }
+    assert id == "sample" && error is .None
+    assert items.len() == 1 && items[0].len() == 2
+    assert items[0][0].data == std.bytes.of_str("hello")
+}
+
+test "Windows clipboard opens after watch, notices changes and reports write failures" {
+    let watch = server.values.object().with_text("id", "watch")
+    assert windows_clipboard_reply(watch.clone().with_flag("result", true).to_json()) is .Some(.Watching)
+    assert windows_clipboard_reply(watch.with_text("error", "offline").to_json()) is .Some(.Stopped)
+    assert windows_clipboard_reply(server.values.object().with_text("type", "changed").to_json()) is .Some(.Changed)
+    let failed = server.values.object().with_text("id", "write:abc").with_text("error", "busy")
+    let .Some(.Placed { id, items, error }) = windows_clipboard_reply(failed.to_json()) else { assert false; return }
+    assert id == "abc" && items.is_empty() && error == .Some("busy")
+}

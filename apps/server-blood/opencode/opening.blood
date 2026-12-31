@@ -47,7 +47,7 @@ priv fn launch_for(host: server.harness.Host, opening: server.harness.Opening, p
     if opening.account is .Some(account) { env.set_all(account.env) }
     Launch {
         program: program.clone(),
-        folder: opening.folder.clone(),
+        folder: if std.os.target() == .Windows { host.home.clone() } else { opening.folder.clone() },
         env: launch_env(env, opening.gateway is .Some(_)),
         gateway: if opening.gateway is .Some(gateway) { .Some(gateway.url.clone()) } else { .None },
     }

@@ -8,6 +8,26 @@
 extern uint64_t blood_ui_private_board(const uint8_t *, uint64_t, const uint8_t *, uint64_t, uint64_t);
 
 #include "files_win.h"
+#include "caret_win.h"
+
+static void test_caret(void) {
+    QuadInst q[3] = {0};
+    assert(last_caret(q, 3) == UINT32_MAX);
+    q[0].flags = q[1].flags = 128;
+    q[1].fill = ui_f16x4(1, 1, 1, 1);
+    q[1].shadow = ui_f16x4(0, 0, 4, 0);
+    assert(last_caret(q, 3) == 1);
+    WinCaret c = next_caret((WinCaret){0}, q, 1);
+    assert(c.phase == CARET_LIT);
+    c.phase = CARET_DARK;
+    paint_caret(c, q);
+    blood_f16x4 blank = {0};
+    assert(!memcmp(&q[1].fill, &blank, sizeof blank));
+    paint_caret((WinCaret){.phase = CARET_LIT, .index = 1, .ink = c.ink}, q);
+    assert(!memcmp(&q[1].fill, &c.ink, sizeof c.ink));
+    q[1].shadow = ui_f16x4(0, 0, 5, 0);
+    assert(next_caret(c, q, 1).phase == CARET_LIT);
+}
 
 static void test_panels(void) {
     uint8_t wire[] = {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 'p', 'n', 'g'};
@@ -64,21 +84,21 @@ static void test_drop(uint64_t host) {
     IDropTarget_Release(target);
 }
 
+extern IDataObject *ui_win_file_data(const uint8_t *, uint64_t);
 static void test_file_drop(uint64_t host) {
     WCHAR path[MAX_PATH];
     DWORD n = GetCurrentDirectoryW(ARRAYSIZE(path), path);
     assert(n && n < ARRAYSIZE(path));
-    IDataObject *data = NULL;
-    assert(SUCCEEDED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&data)));
-    FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium = {.tymed = TYMED_HGLOBAL,
-                        .hGlobal = GlobalAlloc(GHND, sizeof(DROPFILES) + (n + 2) * sizeof(WCHAR))};
-    DROPFILES *files = GlobalLock(medium.hGlobal);
-    files->pFiles = sizeof *files;
-    files->fWide = TRUE;
-    memcpy(files + 1, path, n * sizeof(WCHAR));
-    GlobalUnlock(medium.hGlobal);
-    assert(SUCCEEDED(IDataObject_SetData(data, &fmt, &medium, TRUE)));
+    FilePaths wire = {0};
+    const size_t prefix = 4 + offsetof(LentFile, path_bytes);
+    wire.data = calloc(prefix, 1);
+    wire.size = wire.capacity = prefix;
+    wire.data[0] = 1;
+    assert(add_path(&wire, path));
+    assert(!ui_win_file_data(wire.data, wire.size - 1));
+    IDataObject *data = ui_win_file_data(wire.data, wire.size);
+    free(wire.data);
+    assert(data);
     IDropTarget *target = ui_win_drop_target(host);
     POINTL at = {10, 20};
     DWORD effect = DROPEFFECT_COPY;
@@ -91,6 +111,50 @@ static void test_file_drop(uint64_t host) {
     assert(bytes[0] == 2 && bytes[4] == 1 && !memcmp(bytes + 24, "file:", 5));
     IDataObject_Release(data);
     IDropTarget_Release(target);
+}
+
+#define __UIA_OtherConstants_MODULE_DEFINED__
+#include <uiautomationcore.h>
+#include "uia_ids.h"
+
+static void test_provider(uint64_t host) {
+    const uint8_t text[] = "Toggle Sidebar\x1f"
+                           "Ctrl+B";
+    A11yNode node = {.id = 42,
+                     .w = 100,
+                     .h = 24,
+                     .role = UI_A11Y_ROLE_BUTTON,
+                     .acts = UI_A11Y_CAN_PRESS,
+                     .label_len = sizeof text - 1};
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 1));
+    IUnknown *root = ui_win_a11y_root_for_host(host);
+    IRawElementProviderFragment *tree = NULL, *child = NULL;
+    IRawElementProviderSimple *item = NULL;
+    assert(root && SUCCEEDED(IUnknown_QueryInterface(root, &UIA_IID_Fragment, (void **)&tree)));
+    assert(SUCCEEDED(IRawElementProviderFragment_Navigate(tree, NavigateDirection_FirstChild, &child)) && child);
+    assert(SUCCEEDED(IRawElementProviderFragment_QueryInterface(child, &UIA_IID_Simple, (void **)&item)));
+    VARIANT v;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30005, &v)));
+    assert(v.vt == VT_BSTR && !wcscmp(v.bstrVal, L"Toggle Sidebar"));
+    VariantClear(&v);
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30013, &v)));
+    assert(v.vt == VT_BSTR && !wcscmp(v.bstrVal, L"Ctrl+B"));
+    VariantClear(&v);
+    IUnknown *invoke = NULL;
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPatternProvider(item, 10000, &invoke)) && invoke);
+    assert(SUCCEEDED(IInvokeProvider_Invoke((IInvokeProvider *)invoke)));
+    IUnknown_Release(invoke);
+    node.role = UI_A11Y_ROLE_SECRET_FIELD;
+    node.value_len = 6;
+    assert(blood_ui_a11y_update(host, &node, 1, NULL, 0, text, sizeof text - 1, 42, 0));
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30019, &v)) && v.vt == VT_BOOL && v.boolVal);
+    VariantClear(&v);
+    assert(SUCCEEDED(IRawElementProviderSimple_GetPropertyValue(item, 30045, &v)) && v.vt == VT_EMPTY);
+    VariantClear(&v);
+    IRawElementProviderSimple_Release(item);
+    IRawElementProviderFragment_Release(child);
+    IRawElementProviderFragment_Release(tree);
+    IUnknown_Release(root);
 }
 
 static unsigned opened;
@@ -113,9 +177,19 @@ static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
 }
 
 int main(void) {
+    test_caret();
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
+    float colors[128];
+    assert(blood_ui_set_appearance(host, 1));
+    assert(!(blood_ui_look(host, colors, 128) & 1));
+    assert(blood_ui_set_appearance(host, 2));
+    assert(blood_ui_look(host, colors, 128) & 1);
+    assert(!blood_ui_set_appearance(host, 3));
+    assert(!blood_ui_look(host, colors, 127));
+    assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
+    assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     assert(blood_ui_read_pixels(host, NULL, 0) == ((640ull << 32) | 400));
     assert(blood_ui_private_board((const uint8_t *)"text", 4, NULL, 0, 0));
     const uint8_t sample[] = "a\xc3\xa9\xf0\x9f\x98\x80";
@@ -128,6 +202,11 @@ int main(void) {
     assert(need == sizeof(ParcelHead) + 8 + sizeof(sample) - 1);
     assert(blood_ui_parcels(host, 1, parcel, sizeof parcel) == need);
     assert(parcel[0] == 4 && parcel[4] == 1 && !memcmp(parcel + sizeof(ParcelHead) + 4, sample, sizeof(sample) - 1));
+    uint8_t carried[23] = {4};
+    carried[12] = 3;
+    memcpy(carried + 16, "abc", 3);
+    assert(blood_ui_send_parcel(host, 0, 0, 0, 0, -1, carried, sizeof carried));
+    assert(blood_ui_clipboard_read(host, copy, sizeof copy) == 3 && !memcmp(copy, "abc", 3));
     assert(blood_ui_private_board(NULL, 0, NULL, 0, 0));
     assert(!blood_ui_clipboard_read(host, copy, sizeof(copy)));
     assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
@@ -139,6 +218,7 @@ int main(void) {
     assert(host);
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
+    assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     test_panels();
     test_drop(host);
     test_file_drop(host);
@@ -164,20 +244,23 @@ int main(void) {
     SendMessageW(hwnd, WM_SYSCOMMAND, SC_KEYMENU, 'f');
     UnhookWindowsHookEx(hook);
     assert(opened == 2);
-    IUnknown *root = ui_win_a11y_root_for_host(host);
-    assert(root);
-    IUnknown_Release(root);
+    test_provider(host);
+    SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
     SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
     HostEvent ev[32];
     int n = blood_ui_poll(host, 0, ev, 32);
-    bool typed = false, moved = false;
+    bool typed = false, moved = false, invoked = false, refreshed = false;
     for (int i = 0; i < n; i++) {
+        if (ev[i].kind == UI_EV_LOOK)
+            refreshed = true;
+        if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
+            invoked = true;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
         if (ev[i].kind == 3)
             moved = true;
     }
-    assert(typed && moved);
+    assert(typed && moved && invoked && refreshed);
     blood_ui_close(host);
 }

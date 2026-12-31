@@ -223,3 +223,15 @@ test "The host says both in one number" {
         assert host.contains("LOOK_COLORS = 32 ") && host.contains("LOOK_REPLAY_CLICK_MS = ${ui.DOUBLE_CLICK_NS / 1_000_000} ")
     }
 }
+
+test "a system accent leaves the shared colors intact outside contrast themes" {
+    let colors: [f32; 128] = [0.0; 128]
+    let standard = ui.Look.standard(true).colors
+    assert ui.Look.from_host(2049, colors).colors == standard
+    colors[76] = 0.25
+    colors[79] = 1.0
+    let c = ui.Look.from_host(2049, colors).colors
+    assert c.accent.r == 0.25 && c.label == standard.label
+    let high = ui.Look.from_host(2051, colors)
+    assert high.contrast && high.colors.label != standard.label && high.colors.blue == standard.blue
+}

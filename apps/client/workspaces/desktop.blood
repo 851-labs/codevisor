@@ -1,0 +1,27 @@
+/// A notice carries no chat text, workspace name or server address.
+namespace client.workspaces
+
+@derive(Copy, Eq) pub enum DesktopEvent { Register, Question }
+pub service Desktop { fn publish(event: DesktopEvent) }
+
+/// The initial snapshot and an existing question on reconnect are quiet.
+pub fn Snapshot.new_question(next: Snapshot, before: Snapshot) -> bool {
+    let waiting: Set<WorkspaceId> = Set.new()
+    for w in next.workspaces {
+        if w.attention() is .Question { let _ = waiting.insert(w.id.clone()) }
+    }
+    if waiting.is_empty() { return false }
+    before.workspaces.any { w => waiting.contains(w.id) && !(w.attention() is .Question) }
+}
+
+test "only a new question in a known workspace asks for attention" {
+    let waiting = Snapshot { workspaces: [Workspace {
+        id: WorkspaceId { text: "w" }, title: "w", machine: MachineId { text: "m" }
+        tabs: [Tab { id: TabId { text: "t" }, title: "t", content: .Chat { attention: .Question } }]
+    }] }
+    let working = waiting.clone()
+    working.workspaces[0].tabs[0].content = .Chat { attention: .Working }
+    assert waiting.new_question(working)
+    assert !waiting.new_question(waiting) && !waiting.new_question(Snapshot {})
+    assert !working.new_question(waiting)
+}

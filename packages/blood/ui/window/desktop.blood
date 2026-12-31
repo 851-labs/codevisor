@@ -1,0 +1,17 @@
+/// Native desktop requests go to the same host that owns the window and its menus.
+namespace ui.engine
+
+priv const ASK_TRAY: u64 = 7
+priv const ASK_NOTICE: u64 = 8
+
+pub fn status_item(host: u64, title: str) needs { ui.WindowHost } {
+    if std.os.target() == .Windows {
+        let _ = ui.WindowHost.ask(host, ASK_TRAY, 0, std.bytes.of_str(title).view_of())
+    }
+}
+
+pub fn notify(host: u64, text: str) needs { ui.WindowHost } {
+    if std.os.target() == .Windows {
+        let _ = ui.WindowHost.ask(host, ASK_NOTICE, 0, std.bytes.of_str(text).view_of())
+    }
+}
