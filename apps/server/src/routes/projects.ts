@@ -30,7 +30,6 @@ import {
 import { assertNotOwnedByBot } from "./bot-guards.js"
 import { routeProjectCloneAccess } from "./project-clone-access.js"
 import { readCloneJob } from "./project-clone-jobs.js"
-import { routeProjectCloneSettings } from "./project-clone-settings.js"
 import { cancelProjectSetup, routeProjectFromGit } from "./project-clone.js"
 import { addProject } from "./project-create.js"
 import { probeProject } from "./project-probe.js"
@@ -74,10 +73,6 @@ export const routeProjects = async (
   }
   if (request.method === "POST" && url.pathname === "/v1/projects/clone-access") {
     await routeProjectCloneAccess(services, request, response)
-    return true
-  }
-  if (url.pathname === "/v1/projects/clone-settings") {
-    await routeProjectCloneSettings(services.db, request, response)
     return true
   }
   const setupId = matchRoute(url.pathname, "/v1/projects/from-git/:id")

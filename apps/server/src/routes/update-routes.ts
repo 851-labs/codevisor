@@ -1,7 +1,15 @@
 import { UpdateRunRequest, type UpdateInfo } from "@codevisor/api"
 import type { ServerUpdateChannel } from "@codevisor/updater"
 
-import { matchRoute, readSchema, run, swallowError, writeJson } from "../server-context.js"
+import {
+  HttpFailure,
+  matchRoute,
+  readSchema,
+  run,
+  swallowError,
+  writeJson,
+  type RouteState
+} from "../server-context.js"
 import { publishUpdateChanged, withRestartDrain } from "../update-info-publish.js"
 import { isMethodRoute, respondAfter } from "./route-context.js"
 import type { RouteContext, RouteHandler } from "./route-context.js"
@@ -100,12 +108,23 @@ const writeRestartDrain = ({ routeState, response }: RouteContext): void =>
   writeJson(response, 200, routeState.restart.state())
 
 const beginRestartDrain = ({ routeState, response }: RouteContext): void => {
+  refuseWhileMovingFiles(routeState)
   void routeState.restart.begin().catch(swallowError)
   writeJson(response, 202, routeState.restart.state())
 }
 
-const cancelRestartDrain = ({ routeState, response }: RouteContext): Promise<void> =>
-  respondAfter(response, routeState.restart.cancel(), (drain) => writeJson(response, 200, drain))
+const cancelRestartDrain = ({ routeState, response }: RouteContext): Promise<void> => {
+  refuseWhileMovingFiles(routeState)
+  return respondAfter(response, routeState.restart.cancel(), (drain) =>
+    writeJson(response, 200, drain)
+  )
+}
+
+const refuseWhileMovingFiles = ({ storage }: RouteState): void => {
+  if (storage.holdsChats()) {
+    throw new HttpFailure(409, "Codevisor is moving your files. Try again in a moment.")
+  }
+}
 
 const requestShutdown = ({ config, response }: RouteContext): void => {
   writeJson(response, 202, { ok: true })

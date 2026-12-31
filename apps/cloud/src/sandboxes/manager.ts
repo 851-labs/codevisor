@@ -306,6 +306,10 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
     stop: async (id) => {
       const sandbox = await standing(id)
       if (sandbox.power !== undefined) return sandbox
+      const { provider } = await connectFor(deps, sandbox)
+      const refusal = provider.pausing?.refusal
+      if (refusal !== undefined) throw new SandboxFailure(409, refusal)
+
       await exclusively(id, () => stopSandbox(deps, sandbox))
       return sandbox
     },

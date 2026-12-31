@@ -3,12 +3,17 @@ import { SHARED_ACCOUNTS_NAMESPACE } from "@codevisor/api"
 import { copyMissedMedia } from "./feed/feed-media.js"
 import { FLEET_OUTBOX_RETRY_MS, forgetOldFleetDeliveries } from "./infra/fleet-outbox.js"
 import { startWorkspaceGitMonitor, type WorkspaceGitMonitor } from "./infra/workspace-git.js"
+import { backfillProjectRepoUrls } from "./routes/project-repo-identity.js"
+import { reconcileStaleStreamingTurns } from "./routes/sessions.js"
 import { swallowError, workspaceGitCheckout } from "./server-context.js"
 import type {
   CodevisorServerConfig,
   CodevisorServerServices,
-  EventFanout
+  EventFanout,
+  RouteState
 } from "./server-context.js"
+
+const staleTurnSweepMs = 60_000
 
 export const startWorkspaceGitMonitorIfEnabled = (
   services: CodevisorServerServices,
@@ -25,6 +30,22 @@ export const startWorkspaceGitMonitorIfEnabled = (
     pullRequestOf: services.checkouts.findPullRequest
   })
 }
+
+/* v8 ignore start */
+export const startStaleTurnSweep = (
+  services: CodevisorServerServices,
+  fanout: EventFanout,
+  routeState: RouteState,
+  serverId: string
+): NodeJS.Timeout => {
+  const sweep = setInterval(() => {
+    void reconcileStaleStreamingTurns(services, fanout, routeState, serverId).catch(swallowError)
+    void backfillProjectRepoUrls(services, serverId, fanout).catch(swallowError)
+  }, staleTurnSweepMs)
+  sweep.unref()
+  return sweep
+}
+/* v8 ignore stop */
 
 export const subscribeEnvironmentUploads = (
   services: CodevisorServerServices,

@@ -1,4 +1,4 @@
-export { forkRunner, type ForkRunnerOptions } from "./process-transport.js"
+export { forkRunner, runnerExited, type ForkRunnerOptions } from "./process-transport.js"
 export {
   connectRunner,
   type Runner,

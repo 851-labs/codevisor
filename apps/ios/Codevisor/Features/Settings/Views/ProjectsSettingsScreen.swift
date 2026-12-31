@@ -23,12 +23,22 @@ struct ProjectsSettingsScreen: View {
     }
   }
 
+  private var storageMachines: [CodevisorMachine] {
+    readyMachines.filter { environment.machines.sandboxProfile(forMachineId: $0.id) == nil }
+  }
+
   var body: some View {
     List {
-      ForEach(groups) { ProjectSettingsRow(group: $0) }
+      Section {
+        ForEach(groups) { ProjectSettingsRow(group: $0) }
+        if groups.isEmpty && !storageMachines.isEmpty {
+          Text("No Projects").foregroundStyle(.secondary)
+        }
+      }
+      StorageSection(machines: storageMachines)
     }
     .overlay {
-      if groups.isEmpty {
+      if groups.isEmpty && storageMachines.isEmpty {
         ContentUnavailableView {
           Label("No Projects", systemImage: EntitySystemSymbol.project)
         } description: {

@@ -14,17 +14,16 @@ import {
   Project,
   ProjectCloneAccess,
   ProjectCloneProgress,
-  ProjectCloneSettings,
   ProjectSetupSource,
   PublishProjectRemoteRequest,
   ReadProjectEnvFilesRequest,
-  ReadProjectEnvFilesResponse,
-  UpdateProjectCloneSettingsRequest
+  ReadProjectEnvFilesResponse
 } from "./projects.js"
+import { MachineStorage, MoveStorageRequest } from "./storage.js"
 
 export const projectSetupRequestSchemas: Partial<Record<Endpoint, Schema.Constraint>> = {
   "POST /v1/projects/from-git": CreateProjectFromGitRequest,
-  "PUT /v1/projects/clone-settings": UpdateProjectCloneSettingsRequest,
+  "PUT /v1/storage": MoveStorageRequest,
   "POST /v1/projects/clone-access": CheckProjectCloneAccessRequest,
   "POST /v1/git/auth/login": StartGitAuthRequest,
   "PUT /v1/git/auth/sign-ins": ApplyGitSignInsRequest,
@@ -40,8 +39,9 @@ const cloneResponse = Schema.Union([
 export const projectSetupResponseSchemas: Partial<Record<Endpoint, Schema.Constraint>> = {
   "POST /v1/projects/from-git": cloneResponse,
   "GET /v1/projects/from-git/:id": cloneResponse,
-  "GET /v1/projects/clone-settings": ProjectCloneSettings,
-  "PUT /v1/projects/clone-settings": ProjectCloneSettings,
+  "GET /v1/storage": MachineStorage,
+  "PUT /v1/storage": MachineStorage,
+  "DELETE /v1/storage/move": MachineStorage,
   "GET /v1/projects/:id/setup-source": ProjectSetupSource,
   "POST /v1/projects/clone-access": ProjectCloneAccess,
   "GET /v1/git/auth/status": GitHostAuthStatus,

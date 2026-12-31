@@ -85,6 +85,7 @@ export {
   stabilizeServerWorkingDirectory
 } from "./serve-boot.js"
 import { systemIOSDistribution } from "./ios-distribution/system.js"
+import { recoverInterruptedMove } from "./storage/server-storage.js"
 import { systemVoiceService } from "./voice/voice-service.js"
 export type { BootScopedDataUpgradeProgress } from "./serve-boot.js"
 
@@ -174,6 +175,8 @@ export const runServe = (
     if (args.db === undefined || canonicalDatabasePaths().includes(databasePath)) {
       yield* Effect.tryPromise(() => migrateTmpDataDir({ databasePath }))
     }
+    const storageMovePath = join(dataDir, "storage-move.json")
+    yield* Effect.tryPromise(() => recoverInterruptedMove(storageMovePath))
     yield* Effect.tryPromise(() =>
       migrateLegacyLayout({
         databasePath,
@@ -372,6 +375,7 @@ export const runServe = (
         checkouts: runner.checkouts,
         files: runner.files,
         runnerEvents: runner.events,
+        whileRunnerStopped: runner.whileStopped,
         gitHosts: makeGitHosts({ toolsDir: join(dataDir, "tools") }),
         terminal,
         ...(auth === undefined ? {} : { auth }),
@@ -439,6 +443,7 @@ export const runServe = (
         },
         restartSnapshotPath: join(dataDir, "restart-resume.json"),
         pausedTurnsPath: join(dataDir, "paused-for-update.json"),
+        storageMovePath,
         onShutdownRequested: () => {
           console.log("Codevisor server shutting down (requested by client)")
           stopOwnerMonitor?.()

@@ -14,10 +14,11 @@ import { gitIdentity } from "./managed-work.js"
 
 const worktrees = async (root: string) => {
   const list = await runGit("agent-worktrees", ["worktree", "list", "--porcelain", "-z"], root)
-  return list
+  const paths = list
     .split("\0")
     .filter((line) => line.startsWith("worktree "))
     .map((line) => line.slice(9))
+  return Promise.all(paths.map((path) => realpath(path).catch(() => path)))
 }
 
 const invalid = () => new HttpFailure(409, "This agent's checkout doesn't belong to this sandbox.")

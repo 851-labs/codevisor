@@ -30,6 +30,7 @@ export {
 export interface GitRunOptions {
   readonly priority?: CommandPriority | undefined
   readonly maxBuffer?: number
+  readonly signal?: AbortSignal | undefined
 }
 
 const git = (
@@ -40,8 +41,13 @@ const git = (
   options: GitRunOptions = {}
 ): Promise<string> =>
   new Promise((resolve, reject) => {
+    const { signal } = options
+    if (signal?.aborted === true) {
+      reject(new GitError(operation, "Git was stopped before it started"))
+      return
+    }
     const command = withPriority(gitExecutable(env), args, options.priority)
-    execFile(
+    const child = execFile(
       command.command,
       command.args,
       {
@@ -51,6 +57,7 @@ const git = (
         ...(env === undefined ? {} : { env })
       },
       (error, stdout, stderr) => {
+        signal?.removeEventListener("abort", stop)
         if (error !== null) {
           reject(new GitError(operation, gitFailureMessage(error, stderr)))
           return
@@ -58,6 +65,8 @@ const git = (
         resolve(stdout.trim())
       }
     )
+    const stop = (): void => void child.kill()
+    signal?.addEventListener("abort", stop, { once: true })
   })
 
 const gitRaw = (

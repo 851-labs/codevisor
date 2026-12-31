@@ -20,12 +20,14 @@ import {
   type CodevisorServerServices,
   type EventFanout
 } from "../server-context.js"
+import { requireStorage } from "../storage/storage-connection.js"
 import { probeProject } from "./project-probe.js"
 
 const allocateScratchWorkspaceFolder = async (
   services: CodevisorServerServices,
   config: CodevisorServerConfig
 ): Promise<string> => {
+  requireStorage()
   const name = await services.checkouts.claimNamedFolder({
     root: scratchWorkspacesRoot(),
     alsoTakenIn: [legacyScratchWorkspacesRoot()],

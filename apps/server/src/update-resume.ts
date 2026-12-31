@@ -117,13 +117,13 @@ const resumedNatively = async (
   services: CodevisorServerServices,
   fanout: EventFanout,
   serverId: string,
-  { sessionId, stoppedTasks = [], resumesInterruptedTurn }: PausedTurn
+  { sessionId, stoppedTasks = [], resumesInterruptedTurn, move }: PausedTurn
 ): Promise<boolean> => {
   if (resumesInterruptedTurn !== true || (await agentSessionLoaded(services, sessionId))) {
     return false
   }
 
-  const notice = updateResumeNotice(stoppedTasks)
+  const notice = updateResumeNotice(stoppedTasks, move)
   const started = watchTurnStart(fanout, sessionId)
   try {
     await ensureAgentSessionFor(services, fanout, serverId, sessionId, {
@@ -181,7 +181,7 @@ const isTurnStart = (event: EventEnvelope, sessionId: string): boolean =>
 
 const queueResumeFirst = async (
   services: CodevisorServerServices,
-  { sessionId, stoppedTasks = [] }: PausedTurn
+  { sessionId, stoppedTasks = [], move }: PausedTurn
 ): Promise<void> => {
-  await queueRestartResumeOnce(services, sessionId, updateResumeNotice(stoppedTasks))
+  await queueRestartResumeOnce(services, sessionId, updateResumeNotice(stoppedTasks, move))
 }

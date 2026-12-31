@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -68,7 +68,7 @@ describe("project setup on another machine", () => {
   it("clones with env files and the repository's settings, then reuses the project", async () => {
     const origin = await makeOrigin()
     const { server, services } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
     const url = `file://${origin}`
 
     const created = await jsonRequest(server, "/v1/projects/from-git", {
@@ -123,7 +123,7 @@ describe("project setup on another machine", () => {
     await git(["commit", "--allow-empty", "-m", "ahead of main"], origin)
     await git(["checkout", "main"], origin)
     const { server } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
 
     const created = await jsonRequest(server, "/v1/projects/from-git", {
       body: JSON.stringify({
@@ -147,7 +147,7 @@ describe("project setup on another machine", () => {
     const url = `file://${await makeOrigin()}`
     const cloned = async () => {
       const { server } = await startServer()
-      const folder = join(await useBaseFolder(server), "widget")
+      const folder = join(useBaseFolder(), "widget")
       const created = await jsonRequest(server, "/v1/projects/from-git", {
         body: JSON.stringify({ url }),
         method: "POST"
@@ -172,32 +172,6 @@ describe("project setup on another machine", () => {
     expect(saved.body).toEqual({ branch: "codevisor/pear" })
     expect(putBack).toMatchObject({ status: 200, body: { restored: true } })
     expect(await checkoutState(restored.folder)).toEqual({ ...pushed, changes: "" })
-  })
-
-  it("expands, validates, and resets the clone base folder", async () => {
-    const { server } = await startServer()
-    const put = (baseFolder: string | null) =>
-      jsonRequest(server, "/v1/projects/clone-settings", {
-        body: JSON.stringify({ baseFolder }),
-        method: "PUT"
-      })
-
-    const initial = await jsonRequest(server, "/v1/projects/clone-settings")
-    const home = await put("~")
-    const nested = await put("~/src/")
-    const relative = await put("src")
-    const cleared = await put("  ")
-    const defaulted = await put(String(field(cleared.body, "defaultBaseFolder")))
-    await put("/tmp/elsewhere")
-    const reset = await put(null)
-
-    expect(field(initial.body, "baseFolder")).toBe(field(initial.body, "defaultBaseFolder"))
-    expect(field(home.body, "baseFolder")).toBe(homedir())
-    expect(field(nested.body, "baseFolder")).toBe(join(homedir(), "src"))
-    expect(relative.status).toBe(400)
-    expect(field(cleared.body, "baseFolder")).toBe(field(cleared.body, "defaultBaseFolder"))
-    expect(field(defaulted.body, "baseFolder")).toBe(field(defaulted.body, "defaultBaseFolder"))
-    expect(field(reset.body, "baseFolder")).toBe(field(reset.body, "defaultBaseFolder"))
   })
 
   it("answers only known git sign-in routes", async () => {

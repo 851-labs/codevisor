@@ -10,6 +10,7 @@ import {
 import { Effect } from "effect"
 
 import type { RestartCoordinator } from "./restart-drain.js"
+import type { StorageMover } from "./storage/storage-mover.js"
 import type { UpdateRun } from "./update-run.js"
 
 export const goalUpdate = (status: GoalStatus) => ({
@@ -143,6 +144,15 @@ export const idleRestartCoordinator = (): RestartCoordinator => {
     close: () => {}
   }
 }
+
+export const idleStorage = (): StorageMover => ({
+  state: async () => ({ diskId: "home", connected: true, disks: [] }),
+  move: async () => {},
+  cancel: async () => {},
+  resume: () => {},
+  holdsChats: () => false,
+  close: async () => {}
+})
 
 export const idleUpdateRun = (): UpdateRun => {
   const idle = {

@@ -22,11 +22,15 @@ public extension CodevisorServerClienting {
     throw CodevisorServerClientError.invalidResponse
   }
 
-  func projectCloneSettings() async throws -> ServerProjectCloneSettings {
+  func storage() async throws -> ServerStorage {
     throw CodevisorServerClientError.invalidResponse
   }
 
-  func updateProjectCloneSettings(baseFolder: String?) async throws -> ServerProjectCloneSettings {
+  func moveStorage(toDisk diskId: String) async throws -> ServerStorage {
+    throw CodevisorServerClientError.invalidResponse
+  }
+
+  func cancelStorageMove() async throws -> ServerStorage {
     throw CodevisorServerClientError.invalidResponse
   }
 

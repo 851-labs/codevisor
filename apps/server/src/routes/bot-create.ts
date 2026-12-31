@@ -25,6 +25,7 @@ import {
   type EventFanout,
   type RouteState
 } from "../server-context.js"
+import { requireStorage } from "../storage/storage-connection.js"
 import { greetNewBot } from "./bot-greeting.js"
 import { copyBotHome, type BotHome } from "./bot-home-files.js"
 import { writeInstructions, type BotRepository } from "./bot-instructions.js"
@@ -72,6 +73,7 @@ const allocateBotFolder = async (
   services: CodevisorServerServices,
   name: string
 ): Promise<string> => {
+  requireStorage()
   const slug = await services.checkouts.claimNamedFolder({
     root: botsRoot(),
     alsoTakenIn: [legacyBotsRoot()],

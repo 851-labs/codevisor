@@ -9,7 +9,7 @@ import { chooseCloneDestination } from "./clone-destination.js"
 import { directorySize } from "./directory-size.js"
 import { claimNamedFolder, removeEmptyDirectory } from "./folder-claims.js"
 import { publishToRemote } from "./git-publish.js"
-import { gitDiff, gitRefs, recordTurnStartSnapshot } from "./git-review.js"
+import { gitDiff, gitRefs } from "./git-review.js"
 import {
   addWorktree,
   checkoutNewBranch,
@@ -30,6 +30,7 @@ import { listProjectGitBranches, worktreeStartPoint } from "./project-branches.j
 import { folderSetupSource, readEnvFiles, writeEnvFiles } from "./project-env-files.js"
 import { checkoutPushedBranch, pushedBranch } from "./pushed-branch.js"
 import { restoreSavedWork } from "./saved-work.js"
+import { recordTurnStartSnapshot } from "./turn-start-snapshot.js"
 import {
   deleteSnapshot,
   listSnapshotRefWorktreeIds,

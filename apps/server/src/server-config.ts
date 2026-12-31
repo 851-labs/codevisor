@@ -26,6 +26,7 @@ export const defaultServerConfig = (
   updater: overrides.updater,
   restartSnapshotPath: overrides.restartSnapshotPath,
   pausedTurnsPath: overrides.pausedTurnsPath,
+  storageMovePath: overrides.storageMovePath,
   sessionActivity: overrides.sessionActivity,
   screenSharing: overrides.screenSharing,
   desktops: overrides.desktops,

@@ -36,6 +36,7 @@ export interface UpdateRunDeps {
   readonly harnesses: HarnessUpdateSteps | undefined
   readonly server: ServerUpdateSteps | undefined
   readonly pausedSessionIds: () => ReadonlyArray<string>
+  readonly movesFiles?: () => boolean
   readonly onChange: () => void
   readonly log?: ((line: string) => void) | undefined
 }
@@ -170,7 +171,14 @@ export const makeUpdateRun = (deps: UpdateRunDeps): UpdateRun => {
     if (requested.kind === "restartServer" || ending.kind === "continue") ending = requested
   }
 
+  const refuseWhileMovingFiles = (): void => {
+    if (deps.movesFiles?.() === true) {
+      throw new HttpFailure(409, "Codevisor is moving your files. Update again in a moment.")
+    }
+  }
+
   const start = async (request: UpdateRunRequest): Promise<UpdateRunStarted> => {
+    refuseWhileMovingFiles()
     if (isBusy()) return join(request)
 
     if (request.serverChannel === undefined) return launch(request, undefined)
@@ -178,6 +186,7 @@ export const makeUpdateRun = (deps: UpdateRunDeps): UpdateRun => {
   }
 
   const startServerUpdate = async (channel: ServerUpdateChannel): Promise<ServerUpdateAccepted> => {
+    refuseWhileMovingFiles()
     if (acceptingHarnesses) return joinServerUpdate(channel)
     if (isBusy() && !awaitsRestart(progress)) {
       throw new HttpFailure(409, "An update is already running")

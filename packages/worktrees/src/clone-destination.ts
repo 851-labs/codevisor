@@ -25,6 +25,9 @@ export interface CloneDestination {
 export const chooseCloneDestination = async (
   request: CloneDestinationRequest
 ): Promise<CloneDestination | undefined> => {
+  const mirrored = await mirroredClone(request)
+  if (mirrored !== undefined) return { path: mirrored, adopt: true }
+
   for (const path of destinationCandidates(request)) {
     if (!existsSync(path)) return { path, adopt: false }
     if (await isCloneOf(path, request.repoUrl, request.env)) return { path, adopt: true }
@@ -36,17 +39,21 @@ export const sameRepository = (left: string | undefined, right: string): boolean
   left !== undefined && (repoIdentityKey(left) ?? left) === (repoIdentityKey(right) ?? right)
 
 const destinationCandidates = (request: CloneDestinationRequest): ReadonlyArray<string> => [
-  ...mirroredHomePath(request.homeRelativePath),
   join(request.baseFolder, request.name),
   ...Array.from({ length: MAX_CLONE_FOLDER_SUFFIX - 1 }, (_, index) =>
     join(request.baseFolder, `${request.name}-${String(index + 2)}`)
   )
 ]
 
-const mirroredHomePath = (homeRelativePath: string | undefined): ReadonlyArray<string> => {
-  if (homeRelativePath === undefined || !isSafeRelativePath(homeRelativePath)) return []
+const mirroredClone = async ({
+  homeRelativePath,
+  repoUrl,
+  env
+}: CloneDestinationRequest): Promise<string | undefined> => {
+  if (homeRelativePath === undefined || !isSafeRelativePath(homeRelativePath)) return undefined
 
-  return [join(homedir(), homeRelativePath)]
+  const path = join(homedir(), homeRelativePath)
+  return (await isCloneOf(path, repoUrl, env)) ? path : undefined
 }
 
 const isCloneOf = async (path: string, repoUrl: string, env: NodeJS.ProcessEnv): Promise<boolean> =>

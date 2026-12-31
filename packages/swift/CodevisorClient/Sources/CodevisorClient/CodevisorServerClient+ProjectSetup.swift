@@ -73,16 +73,6 @@ public struct ServerProjectSetupRequest: Encodable, Equatable, Sendable {
   }
 }
 
-public struct ServerProjectCloneSettings: Decodable, Equatable, Sendable {
-  public var baseFolder: String
-  public var defaultBaseFolder: String
-
-  public init(baseFolder: String, defaultBaseFolder: String) {
-    self.baseFolder = baseFolder
-    self.defaultBaseFolder = defaultBaseFolder
-  }
-}
-
 public struct ServerProjectCloneAccess: Decodable, Equatable, Sendable {
   public var ok: Bool
   public var code: String?
@@ -191,19 +181,6 @@ private struct ReadProjectEnvFilesResponse: Decodable {
   var files: [ServerProjectEnvFileContent]
 }
 
-private struct UpdateProjectCloneSettingsBody: Encodable {
-  var baseFolder: String?
-
-  private enum CodingKeys: String, CodingKey {
-    case baseFolder
-  }
-
-  func encode(to encoder: any Encoder) throws {
-    var container = encoder.container(keyedBy: CodingKeys.self)
-    try container.encode(baseFolder, forKey: .baseFolder)
-  }
-}
-
 private struct ProjectCloneAccessBody: Encodable {
   var url: String
 }
@@ -253,18 +230,6 @@ extension CodevisorServerClient {
 
   public func cancelProjectSetup(id: UUID) async throws {
     try await sendNoResponse("/v1/projects/from-git/\(id.uuidString)", method: "DELETE")
-  }
-
-  public func projectCloneSettings() async throws -> ServerProjectCloneSettings {
-    try await get("/v1/projects/clone-settings")
-  }
-
-  public func updateProjectCloneSettings(baseFolder: String?) async throws -> ServerProjectCloneSettings {
-    try await send(
-      "/v1/projects/clone-settings",
-      method: "PUT",
-      body: UpdateProjectCloneSettingsBody(baseFolder: baseFolder)
-    )
   }
 
   public func projectCloneAccess(url: String) async throws -> ServerProjectCloneAccess {

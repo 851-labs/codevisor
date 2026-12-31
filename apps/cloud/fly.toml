@@ -35,8 +35,8 @@ path = "/health"
 timeout = "5s"
 
 [[vm]]
-size = "shared-cpu-1x"
-memory = "512mb"
+size = "performance-1x"
+memory = "2gb"
 
 [deploy]
 strategy = "rolling"

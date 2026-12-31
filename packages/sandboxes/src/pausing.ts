@@ -15,6 +15,7 @@ export interface WokenMachine {
 }
 
 export interface SandboxPausing {
+  readonly refusal?: string
   readonly pause: (providerMachineId: string) => Promise<PausedMachine>
   readonly wake: (
     paused: PausedMachine,

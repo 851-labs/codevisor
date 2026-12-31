@@ -113,7 +113,7 @@ const forkTo = (machine: FleetMachine, source: Bot, body: Record<string, unknown
 describe("forking a bot onto another machine", () => {
   it("clones its projects there and carries its notes, conversation, files and agents", async () => {
     const { home, remote } = await startFleet()
-    await useBaseFolder(remote.server)
+    useBaseFolder()
     await checkedOutProject(home, await publishedRepo())
     const source = await botOn(home, ["widget"])
     writeFileSync(join(source.projects[0]!.path, "untracked"), "Checkout only")
@@ -216,7 +216,7 @@ describe("forking a bot onto another machine", () => {
 
   it("returns the same fork without overwriting its files when the request is sent again", async () => {
     const { home, remote } = await startFleet()
-    await useBaseFolder(remote.server)
+    useBaseFolder()
     await checkedOutProject(home, await publishedRepo())
     const source = await botOn(home, ["widget"])
     const id = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b"
@@ -244,7 +244,7 @@ describe("forking a bot onto another machine", () => {
 
   it("fails without leaving a bot behind when the other machine can't clone a project", async () => {
     const { home, remote } = await startFleet()
-    await useBaseFolder(remote.server)
+    useBaseFolder()
     const repoUrl = await publishedRepo()
     await checkedOutProject(home, repoUrl)
     const source = await botOn(home, ["widget"])

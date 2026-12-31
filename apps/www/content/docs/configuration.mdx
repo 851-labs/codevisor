@@ -61,7 +61,11 @@ Paths are relative to the home directory of the account running the server.
 | `~/codevisor/bots.noindex`       | New bot folders                                                        |
 
 `CODEVISOR_DATA_DIR` changes the default data directory. `CODEVISOR_WORKTREES_ROOT`
-changes the `~/codevisor` root. `CODEVISOR_REPOS_ROOT` sets the default clone folder
-separately. You can also choose a clone location per machine in **Settings → Projects**.
+changes the `~/codevisor` root. `CODEVISOR_REPOS_ROOT` sets the clone folder
+separately.
+
+To keep all of these on another disk, choose it under **Storage** in
+**Settings → Projects**. Codevisor moves everything there, and `~/codevisor` becomes a
+link to the new location, so every path keeps working.
 
 Keep data outside the runtime folder so a reinstall can replace the runtime safely.

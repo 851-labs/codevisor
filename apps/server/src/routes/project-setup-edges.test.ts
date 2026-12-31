@@ -75,12 +75,13 @@ describe("project setup sources", () => {
 })
 
 describe("project setup destinations", () => {
-  it("clones into the mirrored home path, ignoring unsafe ones, and reuses projects by remote", async () => {
+  it("adopts a clone at the same home path, ignoring unsafe ones, and reuses projects by remote", async () => {
     const origin = await makeOrigin()
     const { server, services } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
     const mirror = tempDir(".codevisor-setup-mirror-", homedir())
     const url = `file://${origin}`
+    await git(["clone", url, join(mirror, "widget")], tmpdir())
     await jsonRequest(server, "/v1/projects", {
       body: JSON.stringify({ folderPath: tempDir("codevisor-setup-unrelated-") }),
       method: "POST"
@@ -118,7 +119,7 @@ describe("project setup destinations", () => {
   it("adopts a later clone after skipping a repository with no remote and a plain folder", async () => {
     const origin = await makeOrigin()
     const { server } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
     const url = `file://${origin}`
     mkdirSync(join(baseFolder, "widget"))
     await git(["init"], join(baseFolder, "widget"))
@@ -141,7 +142,7 @@ describe("project setup destinations", () => {
   it("gives up when every candidate folder is taken", async () => {
     const origin = await makeOrigin()
     const { server, services } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
     mkdirSync(join(baseFolder, "widget"))
     for (let suffix = 2; suffix <= MAX_CLONE_FOLDER_SUFFIX; suffix += 1) {
       mkdirSync(join(baseFolder, `widget-${String(suffix)}`))
@@ -163,7 +164,7 @@ describe("project setup destinations", () => {
     await git(["add", "linked"], origin)
     await git(["commit", "-m", "link"], origin)
     const { server, services } = await startServer()
-    const baseFolder = await useBaseFolder(server)
+    const baseFolder = useBaseFolder()
     const url = `file://${origin}`
 
     const request = (path: string, contents: string) =>
@@ -193,7 +194,7 @@ describe("project setup transport", () => {
     const env = fakeCli("fake-ssh", 'for last; do :; done\ncd / && exec sh -c "$last"')
     const sshEnv = { ...env, GIT_SSH_COMMAND: "fake-ssh" }
     const { server, services } = await startServer(sshEnv)
-    await useBaseFolder(server)
+    useBaseFolder()
     const https = `https://localhost${bare}`
 
     const cloned = await jsonRequest(server, "/v1/projects/from-git", {
@@ -219,7 +220,7 @@ describe("project setup transport", () => {
   it("reports the more telling failure when both transports fail and logs each without credentials", async () => {
     const env = fakeCli("fake-ssh", 'echo "ERROR: Repository not found." >&2\nexit 1')
     const { server, services } = await startServer({ ...env, GIT_SSH_COMMAND: "fake-ssh" })
-    await useBaseFolder(server)
+    useBaseFolder()
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
     onTestFinished(() => logged.mockRestore())
 
@@ -258,7 +259,7 @@ describe("project setup transport", () => {
       rmSync(join(objects, entry), { recursive: true })
     }
     const { server, services } = await startServer()
-    await useBaseFolder(server)
+    useBaseFolder()
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
     onTestFinished(() => logged.mockRestore())
 
@@ -281,7 +282,7 @@ describe("project setup transport", () => {
   it("keeps a background clone observable and cancellable after the start request ends", async () => {
     const { url, connected } = await silentGitDaemon()
     const { server } = await startServer()
-    await useBaseFolder(server)
+    useBaseFolder()
     const started = await jsonRequest(server, "/v1/projects/from-git?background=1", {
       body: JSON.stringify({ id: "background", url }),
       method: "POST"
@@ -307,7 +308,7 @@ describe("project setup transport", () => {
   it("cancels a setup in progress and refuses a second one for the same repository", async () => {
     const { url, connected } = await silentGitDaemon()
     const { server, services } = await startServer()
-    await useBaseFolder(server)
+    useBaseFolder()
 
     const first = jsonRequest(server, "/v1/projects/from-git", {
       body: JSON.stringify({ id: "slow-setup", url }),
