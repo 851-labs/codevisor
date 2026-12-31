@@ -18,7 +18,7 @@ pub fn Connection.tunnel(mut connection: Connection, far: std.os.Fd) needs { Wir
         let far_wants = back.wants_to_read() | out.wants_to_write()
         let patience = if out.flow != .Open && back.flow != .Open { LAST_WORDS_MS } else { FOREVER }
         let watched = pair_of(connection.fd, near_wants, far, far_wants)
-        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(2), patience) ?? 0) <= 0 { return }
+        if server.wire.wait_for_sockets(mut watched, 2, patience) <= 0 { return }
         if !out.move_on(connection.fd, far, watched.items[0].revents) || !back.move_on(far, connection.fd, watched.items[1].revents) { return }
     }
 }

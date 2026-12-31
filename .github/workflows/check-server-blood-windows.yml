@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - apps/server-blood/**
+      - apps/server-conformance/runner/**
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
       - .github/workflows/check-server-blood-windows.yml
@@ -15,7 +16,7 @@ permissions:
 jobs:
   check:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,3 +25,17 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node apps/server-blood/dev.mjs check .
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun x tsc -b apps/server/tsconfig.json
+      - name: Build the Windows runner and database desk
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk
+      - name: Exercise a terminal and restart the runner
+        run: node apps/server-conformance/run.mjs runner windows

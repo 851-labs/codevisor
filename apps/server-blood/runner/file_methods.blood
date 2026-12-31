@@ -38,7 +38,7 @@ pub fn FileMethod.named(name: str) -> Option<FileMethod> {
 pub fn answer_file_method(
     method: FileMethod,
     request: Request,
-    home: str,
+    settings: Settings,
     previews: server.previews.Previews,
     is_cancelled: () -> bool,
 ) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
@@ -53,11 +53,15 @@ pub fn answer_file_method(
             let entries = server.files.document_entries(request.text(0)?, request.flag(1))?
             answer(id) { mut e => write_entries(mut e, entries) }
         },
-        .HomeDirectory => answer_text(id, home),
+        .HomeDirectory => answer_text(id, settings.home),
         .ListFolders => answer_folders(id, server.files.list_folders(request.text(0)?, request.flag(1))?),
         .MakeFolder => answer_text(id, server.files.make_folder(request.text(0)?, request.flag(1))?),
         .MoveItem => answer_text(id, server.files.move_item(request.text(0)?, request.text(1)?)?),
-        .PathInfo => answer_path_info(id, server.files.path_info(request.text(0)?)?),
+        .PathInfo => {
+            let path = request.text(0)?
+            let target = if std.os.target() == .Windows { server.files.join(settings.folder, path) } else { path }
+            answer_path_info(id, server.files.path_info(target)?)
+        },
         .Preview => {
             let picture = previews.of(server.previews.Subject { path: request.text(0)?, mime: request.text(1)?, version: request.text(2)? })?
             answer(id) { mut e => e.bytes(picture.view_of()) }

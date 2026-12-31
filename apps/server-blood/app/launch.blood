@@ -13,6 +13,7 @@ pub fn main() -> u8 {
         server.environment.Account,
         server.processes.ChildHost,
         server.terminals.PtyDevice,
+        server.conpty.Host,
         server.secrets.Sealing,
         server.crypto.Locks,
         server.http.Dialler,

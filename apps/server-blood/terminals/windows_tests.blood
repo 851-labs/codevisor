@@ -1,0 +1,57 @@
+namespace server.terminals
+
+@tag("live")
+test "the Windows terminal pump passes commands, output and exit events" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.processes.ProcessTable, PtyDevice, server.conpty.Host } {
+        let changes = std.sync.Channel.unbounded<()>()
+        defer std.sync.Channel.release(move changes)
+        let (trees, sampler) = server.processes.open_trees(changes.sink())
+        defer server.processes.Sampler.release(move sampler)
+        defer server.processes.Trees.release(move trees)
+        let events = std.sync.Channel.unbounded<TerminalEvent>()
+        defer std.sync.Channel.release(move events)
+        let sink = events.sink()
+        defer std.sync.Sink.release(move sink)
+        let folder = std.sys.Env.var("SystemRoot") ?? ""
+        let launch = ShellLaunch {
+            folder,
+            shell: std.sys.Env.var("ComSpec") ?? "cmd.exe",
+            args: ["/d", "/q"],
+            env: server.environment.Environment.of(["SystemRoot=$folder", "MARK=pump-ready"]),
+            size: Size { cols: 80, rows: 24 },
+            token: .None,
+            resumes_program: false,
+        }
+        let shell = Shell.start(1, launch, trees, sink)?
+        defer {
+            shell.stop_reading()
+            shell.hang_up()
+            Shell.release(move shell)
+        }
+        shell.resize(Size { cols: 100, rows: 30 })
+        shell.write("echo %MARK%\r")
+        let output = ""
+        let until = std.sys.Clock.now() + 10000000000
+        while !output.contains("pump-ready") {
+            assert std.sys.Clock.now() < until
+            let .Ok(.Output { text, .. }) = events.recv_timeout(5000000000) else { assert false; return }
+            output.push(text)
+            shell.read_more()
+        }
+        shell.write("exit 27\r")
+        loop {
+            assert std.sys.Clock.now() < until
+            match events.recv_timeout(5000000000) {
+                .Ok(.Exited { code, .. }) => {
+                    shell.note_exited(code)
+                    assert code == 27
+                    break
+                },
+                .Ok(.Output { .. }) => shell.read_more(),
+                .Ok(_) => {},
+                .Err(_) => { assert false; return },
+            }
+        }
+    }
+}

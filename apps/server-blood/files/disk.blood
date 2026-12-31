@@ -1,6 +1,8 @@
 namespace server.files
 
 pub shareable extern service Access {
+    @target(os: "windows")
+    fn allows(path: std.ffi.CStr, mode: i32) -> i32 = "codevisor_disk_allows"
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
     fn chmod(path: std.ffi.CStr, mode: i32) -> i32 = "chmod"
     fn free_bytes(path: std.ffi.CStr) -> u64 = "codevisor_disk_free_bytes"
@@ -64,7 +66,7 @@ pub fn can_write(path: str) -> bool needs { Access } { allows(path, WRITABLE) }
 priv fn allows(path: str, mode: i32) -> bool needs { Access } {
     provide { std.mem.Arena } {
         match try std.ffi.CStr.from_str(path) {
-            .Ok(name) => Access.access(name, mode) == 0,
+            .Ok(name) => if std.os.target() == .Windows { Access.allows(name, mode) == 0 } else { Access.access(name, mode) == 0 },
             .Err(_) => false,
         }
     }
@@ -183,7 +185,11 @@ pub fn create_folders(path: str) needs { std.sys.Fs } fails { server.thrown.Thro
     try { create_folder(path)? } catch {
         error => {
             if error.is_code("ENOENT") && folder_of(path) != path {
-                create_folders(folder_of(path))?
+                let parent = folder_of(path)
+                if std.os.target() == .Windows && exists(parent) && !is_folder(parent) {
+                    fail server.thrown.Thrown.at(.NotDir, "mkdir", parent)
+                }
+                create_folders(parent)?
                 create_folder(path)?
                 return
             }

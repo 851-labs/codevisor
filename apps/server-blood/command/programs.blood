@@ -14,14 +14,16 @@ fn become(desk: Desk, program: str, args: Vec<str>) -> u8 needs { server.app.App
     let .Some(path) = server.harness.locate(program, desk.env) else { return refuse("$program isn't installed on this machine") }
     let words = [path.clone()].to_vec()
     words.append_cloned(args)
+    if std.os.target() == .Windows { return run_here(words, .Some(desk.env.entries())) }
     let _ = try std.sys.ProcSys.execve(path, words, desk.env.entries())
     refuse("$program couldn't be started")
 }
 
 priv fn code_of(exit: std.sys.Exit) -> u8 { if exit is .Code(code) { code } else { FAILED } }
 
-fn run_here(words: Vec<str>) -> u8 needs { std.sys.Process } {
+fn run_here(words: Vec<str>, env: Option<Vec<str>> = .None) -> u8 needs { std.sys.Process } {
     let command = std.sys.command(words[0])
+    command.env = env.clone()
     command.args = words[1..].to_vec()
     let spawned = move try std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })
     let .Ok(child) = move spawned else { return NOT_FOUND }

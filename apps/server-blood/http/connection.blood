@@ -1,6 +1,6 @@
 namespace server.http
 
-pub bundle Wire = { std.sys.Net, std.os.Libc, std.sys.Clock, std.sys.Poll }
+pub bundle Wire = { server.wire.SocketControl, std.sys.Net, std.os.Libc, std.sys.Clock, std.sys.Poll }
 
 pub linear struct Connection {
     fd: std.os.Fd,
@@ -23,7 +23,7 @@ priv const CONTINUE: str = "HTTP/1.1 100 Continue\r\n\r\n"
 
 pub fn Connection.new(move fd: std.os.Fd) -> Connection needs { Wire } {
     let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, NO_DELAY)
-    Connection { peer: peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
+    Connection { peer: server.wire.peer_of(fd), fd: move fd, rx: std.bytes.Bytes.new(), unread: .Nothing, owes_continue: false, greeted: false }
 }
 
 pub fn Connection.close(move connection: Connection) needs { Wire } {
@@ -152,25 +152,8 @@ priv fn Connection.is_readable(connection: Connection, patience_ms: i32) -> bool
     is_readable_fd(connection.fd, patience_ms)
 }
 
-fn is_readable_fd(fd: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
-    let watched = std.os.poll_batch(fd.borrow().raw_fd(), std.os.POLLIN)
-    loop {
-        match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) {
-            .Ok(count) => { return count > 0 },
-            .Err(errno) => { if errno.code != std.os.EINTR { return false } },
-        }
-    }
-}
-
-priv fn peer_of(fd: std.os.Fd) -> str needs { std.os.Libc } {
-    let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
-    let length = std.os.SockLen { len: 128 }
-    if (try std.os.Libc.getpeername(fd.borrow().raw_fd(), mut address, mut length)) is .Err(_) { return "" }
-    match try std.os.sockaddr_decode(address, length.len) {
-        .Ok(.V4 { ip, .. }) => ip.text(),
-        .Ok(.V6 { ip, .. }) => ip.text(),
-        .Err(_) => "",
-    }
+fn is_readable_fd(fd: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
+    server.wire.wait_for_socket(fd.borrow().raw_fd(), std.os.POLLIN, patience_ms)
 }
 
 pub fn Connection.write_message(connection: Connection, text: str) needs { Wire } fails { Gone } { connection.write(frame(TEXT, std.bytes.of_str(text).view_of()).view_of())? }

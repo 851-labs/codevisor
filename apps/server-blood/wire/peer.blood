@@ -1,0 +1,14 @@
+namespace server.wire
+
+pub fn peer_of(fd: std.os.Fd) -> str needs { std.os.Libc, SocketControl } {
+    let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0; 120] }
+    let length = std.os.SockLen { len: 128 }
+    if std.os.target() == .Windows {
+        if !peer_on_windows(fd, mut address, mut length) { return "" }
+    } else if (try std.os.Libc.getpeername(fd.borrow().raw_fd(), mut address, mut length)) is .Err(_) { return "" }
+    match try std.os.sockaddr_decode(address, length.len) {
+        .Ok(.V4 { ip, .. }) => ip.text(),
+        .Ok(.V6 { ip, .. }) => ip.text(),
+        .Err(_) => "",
+    }
+}

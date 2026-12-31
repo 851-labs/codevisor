@@ -5,11 +5,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 
 import { startBloodRunner, startNodeRunner } from "./blood-runner.mjs"
 
 const fromRunner = createRequire(new URL("../../../packages/runner/package.json", import.meta.url))
-const { Effect } = await import(fromRunner.resolve("effect"))
+const { Effect } = await import(pathToFileURL(fromRunner.resolve("effect")).href)
 
 const ids = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g
 const WAIT_MS = 20_000

@@ -1,0 +1,30 @@
+namespace server.conpty
+
+@tag("live")
+test "ConPTY runs a shell with its environment, input, resize and exit status" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, Host } {
+        let folder = std.sys.Env.var("SystemRoot") ?? ""
+        let shell = std.sys.Env.var("ComSpec") ?? "cmd.exe"
+        let pid: i32 = 0
+        let console = open(folder, shell, ["/d", "/q"], ["SystemRoot=$folder", "MARK=terminal-ready"], 80, 24, mut pid)?
+        defer Host.close(console)
+        assert pid > 0
+        assert Host.resize(console, 100, 32) == 0
+        assert Host.poll(console, 4, 5000) == 4
+        assert Host.write(console, b"echo %MARK%\r") > 0
+        let deadline = std.sys.Clock.now() + 5000000000
+        let output: Vec<u8> = []
+        while !std.text.from_utf8_lossy(output).contains("terminal-ready") {
+            assert std.sys.Clock.now() < deadline
+            assert Host.poll(console, 1, 5000) == 1
+            let chunk: Vec<u8> = Vec.filled(1024, 0)
+            let count = Host.read(console, mut chunk)
+            assert count > 0
+            output.append_copy(chunk[..count.to_u64()].to_vec())
+        }
+        assert Host.poll(console, 4, 5000) == 4
+        assert Host.write(console, b"exit 13\r") > 0
+        assert Host.wait(console, 5000) == 13
+    }
+}

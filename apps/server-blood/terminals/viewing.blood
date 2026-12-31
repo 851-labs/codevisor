@@ -59,7 +59,7 @@ pub fn Terminals.read_screen(mut terminals: Terminals, request: u64, id: str, as
     terminals.effects.push(.Text { request, text: if as_text { screen.text() } else { screen.redraw() } })
 }
 
-pub fn Terminals.resize_host(mut terminals: Terminals, at: u64, size: Size) needs { PtyDevice } {
+pub fn Terminals.resize_host(mut terminals: Terminals, at: u64, size: Size) needs { server.conpty.Host, PtyDevice } {
     match terminals.list[at].host.clone() {
         .Shell { key } => { if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].resize(size) } },
         .Elsewhere { .. } => {
@@ -69,7 +69,7 @@ pub fn Terminals.resize_host(mut terminals: Terminals, at: u64, size: Size) need
     }
 }
 
-priv fn Terminals.apply_size(mut terminals: Terminals, at: u64, changed: Option<Size>) needs { PtyDevice, ScreenEngine } {
+priv fn Terminals.apply_size(mut terminals: Terminals, at: u64, changed: Option<Size>) needs { server.conpty.Host, PtyDevice, ScreenEngine } {
     let .Some(size) = changed else { return }
     terminals.resize_host(at, size)
     terminals.list[at].screen.resize(size)
@@ -82,7 +82,7 @@ priv fn Terminals.clear(mut terminals: Terminals, at: u64) needs { TerminalHost 
     if is_at_prompt { terminals.type_into(at, REDRAW_KEY) }
 }
 
-priv fn Terminals.is_at_prompt(terminals: Terminals, at: u64) -> bool needs { PtyDevice } {
+priv fn Terminals.is_at_prompt(terminals: Terminals, at: u64) -> bool needs { server.conpty.Host, PtyDevice } {
     let .Some(key) = terminals.list[at].shell_key() else { return false }
     let .Some(shell) = terminals.shell_position(key) else { return false }
     terminals.shells[shell].is_at_prompt()

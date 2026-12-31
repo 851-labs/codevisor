@@ -1,0 +1,8 @@
+namespace server.runner
+
+// The parent owns both pipes. EOF triggers the normal save and shutdown path.
+fn serve_windows(settings: Settings) needs { Machine } fails { std.os.Errno, std.sys.IoError } {
+    let connection = server.wire.Connection.pipes(std.os.from_raw(0), std.os.from_raw(1))
+    let crew = start_serving(move connection, settings)?
+    server.processes.Crew.release(move crew)
+}

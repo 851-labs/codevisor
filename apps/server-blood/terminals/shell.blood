@@ -6,7 +6,7 @@ pub shareable extern service PtyDevice {
     fn foreground(device: i32, mut out: [u8]) -> u64 = "codevisor_pty_foreground"
 }
 
-pub bundle ShellHost = { PtyDevice, server.processes.StopHost, std.os.Libc, std.sys.Threads }
+pub bundle ShellHost = { server.conpty.Host, PtyDevice, server.processes.StopHost, std.os.Libc, std.sys.Threads }
 
 priv const LONGEST_NAME: u64 = 4096
 priv const EXIT_GRACE_NS: u64 = 200000000
@@ -19,8 +19,7 @@ pub linear struct Shell {
     priv pid: i32,
     pub tree: u64,
     priv name: str,
-    priv device: std.os.Fd,
-    priv waker: std.os.Fd,
+    priv line: Line,
     priv orders: std.sync.Channel<Order>,
     priv threads: Vec<std.sys.Thread<()>>,
     priv exit_code: Option<i64>,
@@ -35,29 +34,14 @@ pub fn Shell.start(
     trees: server.processes.Trees,
     events: std.sync.Sink<TerminalEvent>,
 ) -> Shell needs { ShellHost } fails { std.os.Errno } {
-    let (waker, wakes) = std.os.unix_pair_nonblocking()?
-    errdefer std.os.close_quiet(move waker)
-    errdefer std.os.close_quiet(move wakes)
-    std.sys.close_on_exec(waker.borrow().raw_fd())?
-    std.sys.close_on_exec(wakes.borrow().raw_fd())?
-
     let pid: i32 = 0
-    let env = launch.env.clone()
-    env.set("PWD", launch.folder)
-    let words: Vec<str> = [launch.shell.clone()]
-    words.append_cloned(launch.args)
-    let raw = PtyDevice.start(server.processes.c_words([launch.folder.clone()]), server.processes.c_words(words), server.processes.c_words(env.entries()), launch.size.cols.to_u32(), launch.size.rows.to_u32(), mut pid)?
-    let device = std.os.from_raw(raw)
-    errdefer std.os.close_quiet(move device)
-    let copy = duplicate(device)?
-
+    let (line, pump) = open_lines(launch, mut pid)?
     let shell = Shell {
         key,
         pid,
         tree: trees.track(pid),
         name: server.files.name_of(launch.shell),
-        device: move device,
-        waker: move waker,
+        line: move line,
         orders: std.sync.Channel.unbounded<Order>(),
         threads: Vec.new_linear<std.sys.Thread<()>>(),
         exit_code: .None,
@@ -65,33 +49,38 @@ pub fn Shell.start(
         stop: .NotAsked,
         end_by: .None,
     }
-    shell.start_pump(move copy, move wakes, events)
+    shell.start_pump(move pump, events)
     shell.start_waiter(events)
     shell
 }
 
-pub fn Shell.release(move shell: Shell) needs { std.os.Libc } {
-    let Shell { key, pid, tree, name, device, waker, orders, threads, exit_code, has_ended, stop, end_by } = move shell
+pub fn Shell.release(move shell: Shell) needs { std.os.Libc, server.conpty.Host } {
+    let Shell { key, pid, tree, name, line, orders, threads, exit_code, has_ended, stop, end_by } = move shell
     std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
     std.sync.Channel.release(move orders)
-    std.os.close_quiet(move waker)
-    std.os.close_quiet(move device)
+    if std.os.target() == .Windows { server.conpty.Host.close(line.console()) }
+    Line.release(move line)
 }
 
-pub fn Shell.write(shell: Shell, text: str) needs { std.os.Libc } { shell.order(.Write { text: text.clone() }) }
+pub fn Shell.write(shell: Shell, text: str) needs { std.os.Libc, server.conpty.Host } { shell.order(.Write { text: text.clone() }) }
 
-pub fn Shell.read_more(shell: Shell) needs { std.os.Libc } { shell.order(.Credit) }
+pub fn Shell.read_more(shell: Shell) needs { std.os.Libc, server.conpty.Host } { shell.order(.Credit) }
 
-pub fn Shell.stop_reading(shell: Shell) needs { std.os.Libc } { shell.order(.Stop) }
+pub fn Shell.stop_reading(shell: Shell) needs { std.os.Libc, server.conpty.Host } { shell.order(.Stop) }
 
-pub fn Shell.resize(shell: Shell, size: Size) needs { PtyDevice } {
+pub fn Shell.resize(shell: Shell, size: Size) needs { PtyDevice, server.conpty.Host } {
     if shell.exit_code is .Some(_) { return }
-    let _ = PtyDevice.resize(shell.device.borrow().raw_fd(), size.cols.to_u32(), size.rows.to_u32())
+    if std.os.target() == .Windows {
+        let _ = server.conpty.Host.resize(shell.line.console(), size.cols.to_u32(), size.rows.to_u32())
+        return
+    }
+    let _ = PtyDevice.resize(shell.line.raw(), size.cols.to_u32(), size.rows.to_u32())
 }
 
-pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice } {
+pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice, server.conpty.Host } {
+    if std.os.target() == .Windows { return server.conpty.Host.at_prompt(shell.line.console()) != 0 }
     let out: Vec<u8> = Vec.filled(LONGEST_NAME, 0)
-    let length = PtyDevice.foreground(shell.device.borrow().raw_fd(), mut out)
+    let length = PtyDevice.foreground(shell.line.raw(), mut out)
     let running = server.files.name_of(std.text.from_utf8_lossy(out[..length]))
     let name = if running.starts_with("-") { running[1..].clone() } else { running }
     name == shell.name
@@ -143,16 +132,16 @@ pub fn Shell.code(shell: Shell) -> i64 { shell.exit_code ?? 0 }
 
 pub fn Shell.is_over(shell: Shell) -> bool { shell.has_ended && shell.has_exited() && shell.stop is .Stopped { .. } }
 
-priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc } {
+priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc, server.conpty.Host } {
     let _ = shell.orders.send(move order)
-    let _ = try std.os.Libc.write(shell.waker.borrow().raw_fd(), std.bytes.of_str("."))
+    if std.os.target() == .Windows { return server.conpty.Host.wake(shell.line.console()) }
+    let _ = try std.os.Libc.write(shell.line.wake_fd(), std.bytes.of_str("."))
 }
 
-priv fn Shell.start_pump(mut shell: Shell, move device: std.os.Fd, move wakes: std.os.Fd, events: std.sync.Sink<TerminalEvent>) needs { std.os.Libc, std.sys.Threads } {
+priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sink<TerminalEvent>) needs { std.os.Libc, std.sys.Threads, server.conpty.Host } {
     let pump = Pump {
         key: shell.key,
-        device: move device,
-        wakes: move wakes,
+        line: move line,
         orders: shell.orders.with_receiver(|receiver| { receiver.share() }),
         events: events.share(),
         unwritten: std.bytes.Bytes.new(),
@@ -172,10 +161,10 @@ priv fn Shell.start_pump(mut shell: Shell, move device: std.os.Fd, move wakes: s
     }
 }
 
-priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent>) needs { std.sys.ProcSys, std.sys.Threads } {
-    let waiter = Waiter { key: shell.key, pid: shell.pid, events: events.share() }
+priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent>) needs { std.sys.ProcSys, std.sys.Threads, server.conpty.Host } {
+    let waiter = Waiter { key: shell.key, console: shell.line.console(), pid: shell.pid, events: events.share() }
     let started = std.sys.Thread.spawn<Waiter, ()>(move waiter, std.sys.Thread.Options {}, |move waiter| {
-        let _ = waiter.events.send(.Exited { key: waiter.key, code: exit_code_of(waiter.pid) })
+        let _ = waiter.events.send(.Exited { key: waiter.key, code: if std.os.target() == .Windows { server.conpty.Host.wait(waiter.console, -1) } else { exit_code_of(waiter.pid) } })
         Waiter.release(move waiter)
     })
     match move started {
@@ -184,10 +173,10 @@ priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent
     }
 }
 
-priv linear struct Waiter { key: u64, pid: i32, events: std.sync.Sink<TerminalEvent> }
+priv linear struct Waiter { key: u64, console: u64, pid: i32, events: std.sync.Sink<TerminalEvent> }
 
 priv fn Waiter.release(move waiter: Waiter) {
-    let Waiter { key, pid, events } = move waiter
+    let Waiter { key, console, pid, events } = move waiter
     std.sync.Sink.release(move events)
 }
 
@@ -221,3 +210,23 @@ priv fn duplicate(fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.
 }
 
 priv const F_DUPFD_CLOEXEC: i32 = if std.os.linux() { 1030 } else { 67 }
+
+fn open_lines(launch: ShellLaunch, mut pid: i32) -> (Line, Line) needs { ShellHost } fails { std.os.Errno } {
+    if std.os.target() == .Windows { return windows_lines(launch, mut pid)? }
+    let (waker, wakes) = std.os.unix_pair_nonblocking()?
+    errdefer std.os.close_quiet(move waker)
+    errdefer std.os.close_quiet(move wakes)
+    std.sys.close_on_exec(waker.borrow().raw_fd())?
+    std.sys.close_on_exec(wakes.borrow().raw_fd())?
+
+    let env = launch.env.clone()
+    env.set("PWD", launch.folder)
+    let words: Vec<str> = [launch.shell.clone()]
+    words.append_cloned(launch.args)
+    let raw = PtyDevice.start(server.processes.c_words([launch.folder.clone()]), server.processes.c_words(words), server.processes.c_words(env.entries()), launch.size.cols.to_u32(), launch.size.rows.to_u32(), mut pid)?
+    let device = std.os.from_raw(raw)
+    errdefer std.os.close_quiet(move device)
+    let copy = duplicate(device)?
+
+    (.Unix { device: move device, wake: move waker }, .Unix { device: move copy, wake: move wakes })
+}

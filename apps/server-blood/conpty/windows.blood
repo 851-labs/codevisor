@@ -1,0 +1,38 @@
+namespace server.conpty
+
+pub shareable extern service Host {
+    @target(os: "windows")
+    fn open(folder: [u16], mut command: [u16], env: [u16], cols: u32, rows: u32, mut pid: i32) -> u64 = "codevisor_pty_open"
+
+    @target(os: "windows")
+    fn close(console: u64) = "codevisor_pty_close"
+
+    @target(os: "windows")
+    fn resize(console: u64, cols: u32, rows: u32) -> i32 = "codevisor_pty_resize_console"
+
+    @target(os: "windows")
+    fn at_prompt(console: u64) -> i32 = "codevisor_pty_at_prompt"
+
+    @target(os: "windows")
+    fn wake(console: u64) = "codevisor_pty_wake"
+
+    @target(os: "windows")
+    fn poll(console: u64, interest: i32, timeout: i32) -> i32 = "codevisor_pty_poll"
+
+    @target(os: "windows")
+    fn read(console: u64, mut bytes: [u8]) -> i32 = "codevisor_pty_read"
+
+    @target(os: "windows")
+    fn write(console: u64, bytes: [u8]) -> i32 = "codevisor_pty_write"
+
+    @target(os: "windows")
+    fn wait(console: u64, timeout: i32) -> i64 = "codevisor_pty_wait"
+}
+
+pub fn open(folder: str, program: str, args: Vec<str>, entries: Vec<str>, cols: u32, rows: u32, mut pid: i32) -> u64 needs { Host } fails { std.os.Errno } {
+    let command = std.sys.utf8_to_utf16_nul(std.sys.win_build_command_line(program, args))
+    let env = std.sys.win_build_env_block(entries)
+    let console = Host.open(std.sys.utf8_to_utf16_nul(folder), mut command, env, cols, rows, mut pid)
+    if console == 0 { fail std.os.Errno { code: std.os.EINVAL } }
+    console
+}

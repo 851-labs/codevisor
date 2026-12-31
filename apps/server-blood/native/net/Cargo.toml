@@ -22,6 +22,10 @@ curl-sys = { version = "0.4", features = ["static-curl", "static-ssl"] }
 libz-sys = { version = "1", default-features = false, features = ["static"] }
 openssl-sys = { version = "0.9", features = ["vendored"] }
 
+[target.'cfg(windows)'.dependencies]
+curl-sys = { version = "0.4", features = ["static-curl"] }
+libz-sys = { version = "1", default-features = false, features = ["static"] }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

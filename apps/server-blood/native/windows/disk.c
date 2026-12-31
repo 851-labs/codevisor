@@ -47,3 +47,18 @@ uint64_t codevisor_disk_inode(const char *path) {
   if (!found) return 0;
   return ((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow;
 }
+
+int32_t codevisor_disk_allows(const char *path, int32_t mode) {
+  wchar_t *wide = wide_path(path);
+  if (!wide) return -1;
+  DWORD access = 0;
+  if (mode & 1) access |= FILE_EXECUTE;
+  if (mode & 2) access |= FILE_WRITE_DATA;
+  if (mode & 4) access |= FILE_READ_DATA;
+  HANDLE item = CreateFileW(wide, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  free(wide);
+  if (item == INVALID_HANDLE_VALUE) return -1;
+  CloseHandle(item);
+  return 0;
+}

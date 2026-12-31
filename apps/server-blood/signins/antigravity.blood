@@ -80,7 +80,7 @@ priv fn Attempt.google_link(attempt: Attempt, mut screen: Screen) -> str needs {
     fail server.harness.failed(NO_LINK_IN_TIME.clone())
 }
 
-priv fn Screen.answer_queries(screen: Screen, piece: str) needs { std.os.Libc } {
+priv fn Screen.answer_queries(screen: Screen, piece: str) needs { server.conpty.Host, std.os.Libc } {
     for (query, answer) in TERMINAL_ANSWERS.to_vec() { if piece.contains(query) { screen.type_text(answer) } }
 }
 
@@ -96,7 +96,7 @@ priv fn Attempt.agy_problem(attempt: Attempt, mut screen: Screen, place: Place, 
     .Some(NOT_ACCEPTED.clone())
 }
 
-priv fn Screen.listen_for(mut screen: Screen, how_long_ns: u64) needs { std.os.Libc, std.sys.Clock } {
+priv fn Screen.listen_for(mut screen: Screen, how_long_ns: u64) needs { server.conpty.Host, std.os.Libc, std.sys.Clock } {
     let until = std.sys.Clock.now() + how_long_ns
     while std.sys.Clock.now() < until {
         let _ = screen.hear(AGY_LOOK_MS)
