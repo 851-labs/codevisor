@@ -255,6 +255,9 @@ Node on PATH (see the `running-dev` skill).
    `bun run swift:test` instead).
 2. Typecheck affected TypeScript packages with
    `bunx turbo run typecheck --filter=<package> ...`.
+   After a change to a package that others import, check those too:
+   `bun run typecheck --filter=...@codevisor/devtools` takes `devtools` and
+   every package that depends on it.
 3. Run `git diff --check` and tophat the affected workflow.
 
 The pre-push hook runs only static checks against `origin/main`. Preview

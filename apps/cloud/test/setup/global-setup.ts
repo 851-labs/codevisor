@@ -10,9 +10,10 @@ import {
 import { ensurePostgresBinaries } from "@codevisor/devtools/postgres-artifact"
 import type { TestProject } from "vitest/node"
 
-import { cloudTestTemplate } from "./database-names.ts"
+import { cloudTestTemplate } from "../database-names.ts"
+import { cloudTestDatabase } from "./provided-context.ts"
 
-const repoRoot = path.resolve(import.meta.dirname, "../../..")
+const repoRoot = path.resolve(import.meta.dirname, "../../../..")
 const runsRoot = path.join(repoRoot, "tmp", "cloud-test-postgres")
 const startAttempts = 3
 const abandonedAfterMs = 60 * 60 * 1000
@@ -27,7 +28,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     await stopRun(server, dataDirectory)
     throw cause
   }
-  project.provide("cloudTestDatabase", { adminUrl: server.url("postgres") })
+  project.provide(cloudTestDatabase, { adminUrl: server.url("postgres") })
   return () => stopRun(server, dataDirectory)
 }
 
@@ -83,9 +84,3 @@ const isAlive = (pid: number): boolean => {
 }
 
 const createTemplateSql = `CREATE DATABASE "${cloudTestTemplate}"`
-
-declare module "vitest" {
-  export interface ProvidedContext {
-    cloudTestDatabase: { adminUrl: string }
-  }
-}
