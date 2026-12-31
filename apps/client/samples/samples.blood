@@ -75,3 +75,11 @@ pub fn long_snapshot(count: u64) -> client.workspaces.Snapshot {
     for i in 0..count { out.workspaces.push(workspace("laptop", "archive ${i % 12}", "Earlier work $i", .None)) }
     out
 }
+
+/// Lets the made-up machines say something, which the window hears in its next turn.
+pub service SampleWorld { fn say(update: client.workspaces.MachineUpdate) }
+pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
+    let updates: std.sync.Mutex<Vec<client.workspaces.MachineUpdate>> = std.sync.Mutex.new([])
+    fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
+    fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
+}

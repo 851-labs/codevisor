@@ -1,0 +1,81 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunClaudeCodeLogin {
+    @std.Json(omit_empty: true) pub email: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum FirstRunClaudeCodeLoginAnswerChoice { Transfer, SignIn, NotNow, Unrecognized(str) }
+pub fn FirstRunClaudeCodeLoginAnswerChoice.text(x: FirstRunClaudeCodeLoginAnswerChoice) -> str {
+    match x { .Transfer => "transfer", .SignIn => "signIn", .NotNow => "notNow", .Unrecognized(text) => text.clone() }
+}
+pub fn FirstRunClaudeCodeLoginAnswerChoice.from_text(text: str) -> FirstRunClaudeCodeLoginAnswerChoice {
+    match text { "transfer" => .Transfer, "signIn" => .SignIn, "notNow" => .NotNow, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for FirstRunClaudeCodeLoginAnswerChoice {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FirstRunClaudeCodeLoginAnswerChoice>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FirstRunClaudeCodeLoginAnswerChoice.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("FirstRunClaudeCodeLoginAnswerChoice")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunClaudeCodeLoginAnswer {
+    pub choice: FirstRunClaudeCodeLoginAnswerChoice
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunFolder {
+    pub id: str
+    pub name: str
+    pub path: str
+    pub projects: Vec<str>
+}
+
+@derive(Eq, Show) pub enum FirstRunFolderAnswerAccess { Allow, Decline, Unrecognized(str) }
+pub fn FirstRunFolderAnswerAccess.text(x: FirstRunFolderAnswerAccess) -> str {
+    match x { .Allow => "allow", .Decline => "decline", .Unrecognized(text) => text.clone() }
+}
+pub fn FirstRunFolderAnswerAccess.from_text(text: str) -> FirstRunFolderAnswerAccess {
+    match text { "allow" => .Allow, "decline" => .Decline, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for FirstRunFolderAnswerAccess {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FirstRunFolderAnswerAccess>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FirstRunFolderAnswerAccess.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("FirstRunFolderAnswerAccess")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunFolderAnswer {
+    pub access: FirstRunFolderAnswerAccess
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunHarness {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunProject {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq, Show) pub enum FirstRunState { NotApplicable, Running, Done, Failed, Unrecognized(str) }
+pub fn FirstRunState.text(x: FirstRunState) -> str {
+    match x { .NotApplicable => "notApplicable", .Running => "running", .Done => "done", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn FirstRunState.from_text(text: str) -> FirstRunState {
+    match text { "notApplicable" => .NotApplicable, "running" => .Running, "done" => .Done, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for FirstRunState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FirstRunState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FirstRunState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("FirstRunState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FirstRunStatus {
+    pub state: FirstRunState
+    @std.Json(omit_empty: true) pub harnesses: Option<Vec<FirstRunHarness>> = .None
+    @std.Json(omit_empty: true) pub projects: Option<Vec<FirstRunProject>> = .None
+    @std.Json(omit_empty: true) pub folders: Option<Vec<FirstRunFolder>> = .None
+    @std.Json(omit_empty: true) pub claude_code_login: Option<FirstRunClaudeCodeLogin> = .None
+}

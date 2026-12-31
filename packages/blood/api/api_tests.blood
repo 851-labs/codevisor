@@ -1,0 +1,45 @@
+/// What the server sends has to be read whatever else is in it, and what it gets has to be what `packages/api` says.
+namespace api
+
+priv const SNAPSHOT: str = r#"{
+    "eventCursor": 41, "projects": [], "checkouts": [], "panes": [], "sessions": [{
+        "id": "s", "projectId": "p", "serverId": "local", "harnessId": "codex", "title": "Fix it", "origin": "codevisor",
+        "createdAt": "2026-01-02T03:04:05.000Z", "sidebarState": "napping", "usage": { "costAmount": 0.25, "used": 7 },
+        "fromTheFuture": { "a": [1, 2] }
+    }], "workspaces": [{
+        "id": "w", "serverId": "local", "projectId": "p", "name": "Fix it", "handle": "fix-it", "hasCustomName": false,
+        "isArchived": false, "createdAt": "2026-01-02T03:04:05.000Z"
+    }]
+}"#
+
+test "a snapshot is read, with what this version doesn't know in it" {
+    let s = Json { text: SNAPSHOT }.read<NavigationSnapshot>()?
+    assert s.event_cursor == 41
+    assert s.sessions[0].sidebar_state == .Some(.Unrecognized("napping"))
+    assert s.sessions[0].is_archived is .None
+    let .Some(usage) = s.sessions[0].usage else { assert false; return }
+    assert usage.cost_amount == .Some(0.25) && usage.used == .Some(7)
+    assert s.workspaces[0].handle == "fix-it"
+}
+test "a field that isn't there says which one" {
+    let r = Reply.Answered(Json { text: r#"{"cursor":"x"}"# }).read<EventCursorResponse>()
+    assert r is .Err(.Unreadable { .. })
+    let r = Reply.Failed(.Refused { status: 404, message: "No such workspace" }).read<EventCursorResponse>()
+    assert r == .Err(.Refused { status: 404, message: "No such workspace" })
+}
+test "one of several kinds is told by its tag, and an unknown kind is kept" {
+    let text = r#"{"type":"deleted","postId":"p","at":"2026-01-02T03:04:05.000Z"}"#
+    let known = Json { text: text.clone() }.read<FeedChange>()?
+    assert known is .Deleted(FeedChangeDeleted { post_id: "p", .. })
+    assert Json.of(known).text == text
+    let unknown = Json { text: r#"{"type":"painted","postId":"p"}"# }.read<FeedChange>()?
+    assert unknown == .Unrecognized(Json { text: r#"{"type":"painted","postId":"p"}"# })
+}
+test "calls have their path, their query and their body" {
+    assert get_navigation() == Request { method: .Get, path: "/v1/navigation" }
+    assert get_workspace_git("a/b c", GetWorkspaceGitQuery {}).path == "/v1/workspaces/a%2Fb%20c/git"
+    let r = get_session_transcript("s", GetSessionTranscriptQuery { before: .Some("a&b"), limit: .Some(20) })
+    assert r.path == "/v1/sessions/s/transcript?before=a%26b&limit=20"
+    let r = patch_project("p", UpdateProjectRequest { name: .Some("New"), worktree_base: .Some(.None) })
+    assert r.method is .Patch && r.body == r#"{"name":"New","worktreeBase":null}"#
+}

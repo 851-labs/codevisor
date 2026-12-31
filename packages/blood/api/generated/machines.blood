@@ -1,0 +1,103 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AddMachineRequest {
+    pub ssh: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub ssh_port: Option<i64> = .None
+    @std.Json(omit_empty: true) pub desktop: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineSummary {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub os: Option<str> = .None
+    pub online: bool
+    @std.Json(omit_empty: true) pub last_seen: Option<str> = .None
+    pub is_current: bool
+    @std.Json(omit_empty: true) pub added_by: Option<str> = .None
+    @std.Json(omit_empty: true) pub ephemeral: Option<SandboxOrigin> = .None
+}
+
+@derive(Eq, Show) pub enum AddedDesktop { Ready, NotSetUp, Unrecognized(str) }
+pub fn AddedDesktop.text(x: AddedDesktop) -> str {
+    match x { .Ready => "ready", .NotSetUp => "not-set-up", .Unrecognized(text) => text.clone() }
+}
+pub fn AddedDesktop.from_text(text: str) -> AddedDesktop {
+    match text { "ready" => .Ready, "not-set-up" => .NotSetUp, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for AddedDesktop {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AddedDesktop>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AddedDesktop.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("AddedDesktop")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AddMachineResponse {
+    pub machine: MachineSummary
+    @std.Json(omit_empty: true) pub desktop: Option<AddedDesktop> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineCallOrigin {
+    pub machine_id: str
+    pub machine_name: str
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_title: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_harness_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub bot_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub client_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GatewayInvokeRequest {
+    pub path: str
+    @std.Json(omit_empty: true) pub args: Option<Json> = .None
+    pub origin: MachineCallOrigin
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GatewayInvokeResponse {
+    pub result: Json
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineInviteResponse {
+    pub code: str
+    pub expires_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineLoadSample {
+    pub at: str
+    pub used_percent: f64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineStatsCpu {
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    pub cores: i64
+    @std.Json(omit_empty: true) pub used_percent: Option<f64> = .None
+    pub history: Vec<MachineLoadSample>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineStatsGpu {
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    @std.Json(omit_empty: true) pub cores: Option<i64> = .None
+    @std.Json(omit_empty: true) pub used_percent: Option<f64> = .None
+    pub history: Vec<MachineLoadSample>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineStatsUsage {
+    pub used_bytes: i64
+    pub total_bytes: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineStats {
+    pub sampled_at: str
+    pub uptime_seconds: f64
+    pub cpu: MachineStatsCpu
+    @std.Json(omit_empty: true) pub gpu: Option<MachineStatsGpu> = .None
+    pub memory: MachineStatsUsage
+    @std.Json(omit_empty: true) pub disk: Option<MachineStatsUsage> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachinesResponse {
+    pub machines: Vec<MachineSummary>
+}

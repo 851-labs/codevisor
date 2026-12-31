@@ -99,6 +99,11 @@ const staticSteps = [
     "apps/cloud/migration-contracts.json",
     "scripts/check-cloud-migrations.mjs"
   ]),
+  pathStep("blood:api:check", "javascript", [
+    "packages/api/src/**",
+    "packages/api/blood/**",
+    "packages/blood/api/generated/**"
+  ]),
   pathStep("swift:format:check", "swift-style", [
     "**/*.swift",
     ".swift-format",

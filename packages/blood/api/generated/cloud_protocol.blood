@@ -1,0 +1,463 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum CloudDeviceKind { App, Machine, Unrecognized(str) }
+pub fn CloudDeviceKind.text(x: CloudDeviceKind) -> str {
+    match x { .App => "app", .Machine => "machine", .Unrecognized(text) => text.clone() }
+}
+pub fn CloudDeviceKind.from_text(text: str) -> CloudDeviceKind {
+    match text { "app" => .App, "machine" => .Machine, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CloudDeviceKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CloudDeviceKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CloudDeviceKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CloudDeviceKind")? }
+}
+
+@derive(Eq, Show) pub enum CloudDeviceInfoReleaseChannel { Stable, Alpha, Unrecognized(str) }
+pub fn CloudDeviceInfoReleaseChannel.text(x: CloudDeviceInfoReleaseChannel) -> str {
+    match x { .Stable => "stable", .Alpha => "alpha", .Unrecognized(text) => text.clone() }
+}
+pub fn CloudDeviceInfoReleaseChannel.from_text(text: str) -> CloudDeviceInfoReleaseChannel {
+    match text { "stable" => .Stable, "alpha" => .Alpha, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CloudDeviceInfoReleaseChannel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CloudDeviceInfoReleaseChannel>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CloudDeviceInfoReleaseChannel.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CloudDeviceInfoReleaseChannel")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudDeviceInfo {
+    pub device_id: str
+    pub kind: CloudDeviceKind
+    pub name: str
+    @std.Json(omit_empty: true) pub os: Option<str> = .None
+    @std.Json(omit_empty: true) pub icon: Option<str> = .None
+    @std.Json(omit_empty: true) pub app_version: Option<str> = .None
+    pub public_key: str
+    @std.Json(omit_empty: true) pub server_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub tunnel_endpoint_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub release_channel: Option<CloudDeviceInfoReleaseChannel> = .None
+    @std.Json(omit_empty: true) pub tunnel_only: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AppHello {
+    pub t: str = "hello"
+    pub protocol: i64
+    pub device: CloudDeviceInfo
+    @std.Json(omit_empty: true) pub resume: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AppPing {
+    pub t: str = "ping"
+}
+
+@derive(Eq) pub enum AppToHub { Hello(AppHello), Ping(AppPing), Unrecognized(Json) }
+fn AppToHub.to_text(x: AppToHub) -> Json {
+    match x {
+        .Hello(it) => Json { text: std.json.encode(it) }
+        .Ping(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn AppToHub.from_text(move it: Json) -> AppToHub fails { std.json.Bad } {
+    match it.text_field("t") {
+        "hello" => .Hello(std.json.decode(it.text)?)
+        "ping" => .Ping(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for AppToHub {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AppToHub>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AppToHub.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("AppToHub")? }
+}
+
+@derive(Eq, Show) pub enum ChannelCloseReason { Done, Rejected, Unsupported, PeerDisconnected, ProtocolError, CryptoError, Unrecognized(str) }
+pub fn ChannelCloseReason.text(x: ChannelCloseReason) -> str {
+    match x { .Done => "done", .Rejected => "rejected", .Unsupported => "unsupported", .PeerDisconnected => "peer-disconnected", .ProtocolError => "protocol-error", .CryptoError => "crypto-error", .Unrecognized(text) => text.clone() }
+}
+pub fn ChannelCloseReason.from_text(text: str) -> ChannelCloseReason {
+    match text { "done" => .Done, "rejected" => .Rejected, "unsupported" => .Unsupported, "peer-disconnected" => .PeerDisconnected, "protocol-error" => .ProtocolError, "crypto-error" => .CryptoError, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ChannelCloseReason {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ChannelCloseReason>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ChannelCloseReason.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ChannelCloseReason")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudTunnelInfo {
+    pub endpoint_id: str
+    @std.Json(omit_empty: true) pub relay_url: Option<str> = .None
+    pub direct_addrs: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudMachinePresenceAddedBy {
+    pub device_id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudMachinePresence {
+    pub device_id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub icon: Option<str> = .None
+    @std.Json(omit_empty: true) pub os: Option<str> = .None
+    @std.Json(omit_empty: true) pub app_version: Option<str> = .None
+    pub public_key: str
+    @std.Json(omit_empty: true) pub server_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub machine_peers: Option<bool> = .None
+    @std.Json(omit_empty: true) pub connected_agents: Option<bool> = .None
+    @std.Json(omit_empty: true) pub tunnel: Option<CloudTunnelInfo> = .None
+    @std.Json(omit_empty: true) pub added_by: Option<CloudMachinePresenceAddedBy> = .None
+    @std.Json(omit_empty: true) pub ephemeral: Option<SandboxOrigin> = .None
+    pub online: bool
+    pub last_seen_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudRelayInfo {
+    pub url: str
+    @std.Json(omit_empty: true) pub quic_port: Option<i64> = .None
+}
+
+@derive(Eq, Show) pub enum RoleAvailability { AlwaysOn, Portable, Ephemeral, Unrecognized(str) }
+pub fn RoleAvailability.text(x: RoleAvailability) -> str {
+    match x { .AlwaysOn => "always-on", .Portable => "portable", .Ephemeral => "ephemeral", .Unrecognized(text) => text.clone() }
+}
+pub fn RoleAvailability.from_text(text: str) -> RoleAvailability {
+    match text { "always-on" => .AlwaysOn, "portable" => .Portable, "ephemeral" => .Ephemeral, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for RoleAvailability {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<RoleAvailability>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { RoleAvailability.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("RoleAvailability")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudRoleCandidate {
+    pub device_id: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    pub availability: RoleAvailability
+    pub online: bool
+    @std.Json(omit_empty: true) pub online_since: Option<str> = .None
+    pub recent_drops: i64
+    @std.Json(omit_empty: true) pub rank: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudRoleStatus {
+    pub role: str
+    pub version: i64
+    @std.Json(omit_empty: true) pub holder: Option<str> = .None
+    @std.Json(omit_empty: true) pub lease_expires_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub handing_off: Option<bool> = .None
+    pub candidates: Vec<CloudRoleCandidate>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudRolesResponse {
+    pub roles: Vec<CloudRoleStatus>
+}
+
+@derive(Eq, Show) pub enum CloudTunnelRollout { Off, On, Unrecognized(str) }
+pub fn CloudTunnelRollout.text(x: CloudTunnelRollout) -> str {
+    match x { .Off => "off", .On => "on", .Unrecognized(text) => text.clone() }
+}
+pub fn CloudTunnelRollout.from_text(text: str) -> CloudTunnelRollout {
+    match text { "off" => .Off, "on" => .On, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CloudTunnelRollout {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CloudTunnelRollout>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CloudTunnelRollout.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CloudTunnelRollout")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloudVouchedDevice {
+    pub device_id: str
+    pub public_key: str
+    pub endpoint_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubChatChanged {
+    pub t: str = "chat-changed"
+    pub chat_id: str
+    pub revision: i64
+}
+
+@derive(Eq, Show) pub enum HubErrorCode { UnsupportedProtocol, MachineOffline, UnknownMachine, InvalidFrame, RateLimited, Unrecognized(str) }
+pub fn HubErrorCode.text(x: HubErrorCode) -> str {
+    match x { .UnsupportedProtocol => "unsupported-protocol", .MachineOffline => "machine-offline", .UnknownMachine => "unknown-machine", .InvalidFrame => "invalid-frame", .RateLimited => "rate-limited", .Unrecognized(text) => text.clone() }
+}
+pub fn HubErrorCode.from_text(text: str) -> HubErrorCode {
+    match text { "unsupported-protocol" => .UnsupportedProtocol, "machine-offline" => .MachineOffline, "unknown-machine" => .UnknownMachine, "invalid-frame" => .InvalidFrame, "rate-limited" => .RateLimited, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HubErrorCode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HubErrorCode>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HubErrorCode.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HubErrorCode")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubError {
+    pub t: str = "error"
+    pub code: HubErrorCode
+    pub message: str
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub channel_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HubInboxItemKind { Webhook, Oauth, ChatCommand, Unrecognized(str) }
+pub fn HubInboxItemKind.text(x: HubInboxItemKind) -> str {
+    match x { .Webhook => "webhook", .Oauth => "oauth", .ChatCommand => "chat-command", .Unrecognized(text) => text.clone() }
+}
+pub fn HubInboxItemKind.from_text(text: str) -> HubInboxItemKind {
+    match text { "webhook" => .Webhook, "oauth" => .Oauth, "chat-command" => .ChatCommand, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HubInboxItemKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HubInboxItemKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HubInboxItemKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HubInboxItemKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubInboxItem {
+    pub t: str = "inbox-item"
+    pub item_id: str
+    pub kind: HubInboxItemKind
+    pub sender: str
+    pub ephemeral_key: str
+    pub sealed: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubMachineReset {
+    pub t: str = "machine-reset"
+    pub machine_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubMachineWelcome {
+    pub t: str = "welcome"
+    pub protocol: i64
+    pub connection_id: str
+    @std.Json(omit_empty: true) pub resume: Option<str> = .None
+    @std.Json(omit_empty: true) pub resumed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub machines: Option<Vec<CloudMachinePresence>> = .None
+    @std.Json(omit_empty: true) pub relays: Option<Vec<CloudRelayInfo>> = .None
+    @std.Json(omit_empty: true) pub tunnel: Option<str> = .None
+    @std.Json(omit_empty: true) pub features: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubPeerDevices {
+    pub t: str = "peer-devices"
+    pub devices: Vec<CloudVouchedDevice>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubPeerGone {
+    pub t: str = "peer-gone"
+    pub peer_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubPong {
+    pub t: str = "pong"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubPresence {
+    pub t: str = "presence"
+    pub machine: CloudMachinePresence
+    @std.Json(omit_empty: true) pub removed: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RoleHolderView {
+    pub role: str
+    pub version: i64
+    @std.Json(omit_empty: true) pub holder: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubRoleHolders {
+    pub t: str = "role-holders"
+    pub roles: Vec<RoleHolderView>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubRoleLease {
+    pub t: str = "role-lease"
+    pub role: str
+    pub version: i64
+    @std.Json(omit_empty: true) pub seq: Option<i64> = .None
+    pub held: bool
+    pub lease_ms: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HubWelcome {
+    pub t: str = "welcome"
+    pub protocol: i64
+    pub connection_id: str
+    pub machines: Vec<CloudMachinePresence>
+    @std.Json(omit_empty: true) pub resume: Option<str> = .None
+    @std.Json(omit_empty: true) pub resumed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub relays: Option<Vec<CloudRelayInfo>> = .None
+    @std.Json(omit_empty: true) pub tunnel: Option<str> = .None
+}
+
+@derive(Eq) pub enum HubToApp { Welcome(HubWelcome), Presence(HubPresence), MachineReset(HubMachineReset), Error(HubError), Pong(HubPong), ChatChanged(HubChatChanged), Unrecognized(Json) }
+fn HubToApp.to_text(x: HubToApp) -> Json {
+    match x {
+        .Welcome(it) => Json { text: std.json.encode(it) }
+        .Presence(it) => Json { text: std.json.encode(it) }
+        .MachineReset(it) => Json { text: std.json.encode(it) }
+        .Error(it) => Json { text: std.json.encode(it) }
+        .Pong(it) => Json { text: std.json.encode(it) }
+        .ChatChanged(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn HubToApp.from_text(move it: Json) -> HubToApp fails { std.json.Bad } {
+    match it.text_field("t") {
+        "welcome" => .Welcome(std.json.decode(it.text)?)
+        "presence" => .Presence(std.json.decode(it.text)?)
+        "machine-reset" => .MachineReset(std.json.decode(it.text)?)
+        "error" => .Error(std.json.decode(it.text)?)
+        "pong" => .Pong(std.json.decode(it.text)?)
+        "chat-changed" => .ChatChanged(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for HubToApp {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HubToApp>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HubToApp.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("HubToApp")? }
+}
+
+@derive(Eq) pub enum HubToMachine { InboxItem(HubInboxItem), Welcome(HubMachineWelcome), PeerGone(HubPeerGone), Presence(HubPresence), MachineReset(HubMachineReset), PeerDevices(HubPeerDevices), RoleHolders(HubRoleHolders), RoleLease(HubRoleLease), Error(HubError), Pong(HubPong), Unrecognized(Json) }
+fn HubToMachine.to_text(x: HubToMachine) -> Json {
+    match x {
+        .InboxItem(it) => Json { text: std.json.encode(it) }
+        .Welcome(it) => Json { text: std.json.encode(it) }
+        .PeerGone(it) => Json { text: std.json.encode(it) }
+        .Presence(it) => Json { text: std.json.encode(it) }
+        .MachineReset(it) => Json { text: std.json.encode(it) }
+        .PeerDevices(it) => Json { text: std.json.encode(it) }
+        .RoleHolders(it) => Json { text: std.json.encode(it) }
+        .RoleLease(it) => Json { text: std.json.encode(it) }
+        .Error(it) => Json { text: std.json.encode(it) }
+        .Pong(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn HubToMachine.from_text(move it: Json) -> HubToMachine fails { std.json.Bad } {
+    match it.text_field("t") {
+        "inbox-item" => .InboxItem(std.json.decode(it.text)?)
+        "welcome" => .Welcome(std.json.decode(it.text)?)
+        "peer-gone" => .PeerGone(std.json.decode(it.text)?)
+        "presence" => .Presence(std.json.decode(it.text)?)
+        "machine-reset" => .MachineReset(std.json.decode(it.text)?)
+        "peer-devices" => .PeerDevices(std.json.decode(it.text)?)
+        "role-holders" => .RoleHolders(std.json.decode(it.text)?)
+        "role-lease" => .RoleLease(std.json.decode(it.text)?)
+        "error" => .Error(std.json.decode(it.text)?)
+        "pong" => .Pong(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for HubToMachine {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HubToMachine>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HubToMachine.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("HubToMachine")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct InboxOAuthResult {
+    pub item_id: str
+    pub ok: bool
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineHello {
+    pub t: str = "hello"
+    pub protocol: i64
+    pub device: CloudDeviceInfo
+    @std.Json(omit_empty: true) pub resume: Option<str> = .None
+    @std.Json(omit_empty: true) pub features: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineInboxAck {
+    pub t: str = "inbox-ack"
+    pub item_ids: Vec<str>
+    @std.Json(omit_empty: true) pub results: Option<Vec<InboxOAuthResult>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachinePing {
+    pub t: str = "ping"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineRoleMembership {
+    pub t: str = "role-members"
+    pub availability: RoleAvailability
+    pub candidate: Vec<str>
+    pub watch: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineRoleRelease {
+    pub t: str = "role-release"
+    pub role: str
+    pub version: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineRoleRenew {
+    pub t: str = "role-renew"
+    pub role: str
+    pub version: i64
+    pub seq: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineRoleView {
+    pub role: str
+    pub version: i64
+    @std.Json(omit_empty: true) pub holder: Option<str> = .None
+    pub held: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineRolesResponse {
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    pub roles: Vec<MachineRoleView>
+    @std.Json(omit_empty: true) pub cloud: Option<Vec<CloudRoleStatus>> = .None
+    @std.Json(omit_empty: true) pub cloud_error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineTunnelAddr {
+    pub t: str = "tunnel-addr"
+    pub tunnel: CloudTunnelInfo
+}
+
+@derive(Eq) pub enum MachineToHub { Hello(MachineHello), Ping(MachinePing), TunnelAddr(MachineTunnelAddr), InboxAck(MachineInboxAck), RoleMembers(MachineRoleMembership), RoleRenew(MachineRoleRenew), RoleRelease(MachineRoleRelease), Unrecognized(Json) }
+fn MachineToHub.to_text(x: MachineToHub) -> Json {
+    match x {
+        .Hello(it) => Json { text: std.json.encode(it) }
+        .Ping(it) => Json { text: std.json.encode(it) }
+        .TunnelAddr(it) => Json { text: std.json.encode(it) }
+        .InboxAck(it) => Json { text: std.json.encode(it) }
+        .RoleMembers(it) => Json { text: std.json.encode(it) }
+        .RoleRenew(it) => Json { text: std.json.encode(it) }
+        .RoleRelease(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn MachineToHub.from_text(move it: Json) -> MachineToHub fails { std.json.Bad } {
+    match it.text_field("t") {
+        "hello" => .Hello(std.json.decode(it.text)?)
+        "ping" => .Ping(std.json.decode(it.text)?)
+        "tunnel-addr" => .TunnelAddr(std.json.decode(it.text)?)
+        "inbox-ack" => .InboxAck(std.json.decode(it.text)?)
+        "role-members" => .RoleMembers(std.json.decode(it.text)?)
+        "role-renew" => .RoleRenew(std.json.decode(it.text)?)
+        "role-release" => .RoleRelease(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for MachineToHub {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<MachineToHub>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { MachineToHub.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("MachineToHub")? }
+}

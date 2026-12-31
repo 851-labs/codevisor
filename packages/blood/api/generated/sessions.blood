@@ -1,0 +1,597 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum AttachmentKind { Image, File, Unrecognized(str) }
+pub fn AttachmentKind.text(x: AttachmentKind) -> str {
+    match x { .Image => "image", .File => "file", .Unrecognized(text) => text.clone() }
+}
+pub fn AttachmentKind.from_text(text: str) -> AttachmentKind {
+    match text { "image" => .Image, "file" => .File, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for AttachmentKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AttachmentKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AttachmentKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("AttachmentKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FileMetadata {
+    pub id: str
+    pub name: str
+    pub mime_type: str
+    pub size_bytes: i64
+    pub sha256: str
+    pub kind: AttachmentKind
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AttachmentRef {
+    pub file_id: str
+    pub name: str
+    pub mime_type: str
+    pub size_bytes: i64
+    pub kind: AttachmentKind
+}
+
+@derive(Eq, Show) pub enum SessionSidebarState { Idle, InProgress, WaitingForUser, Unread, Errored, Unrecognized(str) }
+pub fn SessionSidebarState.text(x: SessionSidebarState) -> str {
+    match x { .Idle => "idle", .InProgress => "inProgress", .WaitingForUser => "waitingForUser", .Unread => "unread", .Errored => "errored", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionSidebarState.from_text(text: str) -> SessionSidebarState {
+    match text { "idle" => .Idle, "inProgress" => .InProgress, "waitingForUser" => .WaitingForUser, "unread" => .Unread, "errored" => .Errored, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionSidebarState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionSidebarState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionSidebarState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionSidebarState")? }
+}
+
+@derive(Eq, Show) pub enum SessionUsageCostKind { Reported, Estimated, Unrecognized(str) }
+pub fn SessionUsageCostKind.text(x: SessionUsageCostKind) -> str {
+    match x { .Reported => "reported", .Estimated => "estimated", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionUsageCostKind.from_text(text: str) -> SessionUsageCostKind {
+    match text { "reported" => .Reported, "estimated" => .Estimated, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionUsageCostKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionUsageCostKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionUsageCostKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionUsageCostKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionUsage {
+    @std.Json(omit_empty: true) pub used: Option<i64> = .None
+    @std.Json(omit_empty: true) pub size: Option<i64> = .None
+    @std.Json(omit_empty: true) pub input_tokens: Option<i64> = .None
+    @std.Json(omit_empty: true) pub cached_input_tokens: Option<i64> = .None
+    @std.Json(omit_empty: true) pub output_tokens: Option<i64> = .None
+    @std.Json(omit_empty: true) pub reasoning_output_tokens: Option<i64> = .None
+    @std.Json(omit_empty: true) pub total_tokens: Option<i64> = .None
+    @std.Json(omit_empty: true) pub cost_amount: Option<f64> = .None
+    @std.Json(omit_empty: true) pub cost_currency: Option<str> = .None
+    @std.Json(omit_empty: true) pub cost_kind: Option<SessionUsageCostKind> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMessagePreview {
+    pub text: str
+    pub attachment_names: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionSummary {
+    pub id: str
+    pub project_id: str
+    pub server_id: str
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub harness_account_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent_session_id: Option<str> = .None
+    pub title: str
+    pub origin: SessionOrigin
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub cwd: Option<str> = .None
+    @std.Json(omit_empty: true) pub checkout_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub is_archived: Option<bool> = .None
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub is_detached: Option<bool> = .None
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub unavailable_config_selections: Option<std.Map<str, str>> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_state: Option<SessionSidebarState> = .None
+    @std.Json(omit_empty: true) pub sidebar_state_changed_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub working_started_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub usage: Option<SessionUsage> = .None
+    @std.Json(omit_empty: true) pub latest_attention_sequence: Option<i64> = .None
+    @std.Json(omit_empty: true) pub last_seen_attention_sequence: Option<i64> = .None
+    @std.Json(omit_empty: true) pub unread_count: Option<i64> = .None
+    @std.Json(omit_empty: true) pub has_unread_error: Option<bool> = .None
+    @std.Json(omit_empty: true) pub action_required: Option<bool> = .None
+    @std.Json(omit_empty: true) pub action_required_kind: Option<ActionRequiredKind> = .None
+    @std.Json(omit_empty: true) pub pending_plan_approval: Option<bool> = .None
+    @std.Json(omit_empty: true) pub last_turn_failure: Option<TurnFailure> = .None
+    @std.Json(omit_empty: true) pub talking_to_agent: Option<bool> = .None
+    @std.Json(omit_empty: true) pub latest_bot_message: Option<BotMessagePreview> = .None
+    @std.Json(omit_empty: true) pub created_by: Option<SessionCreator> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub forked_from_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub forked_from_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateSessionRequest {
+    @std.Json(omit_empty: true) pub sidebar_order_head: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_position: Option<str> = .None
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub project_id: str
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub harness_account_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent_session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub defer_agent_session: Option<bool> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub origin: Option<SessionOrigin> = .None
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by: Option<SessionCreator> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub forked_from_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub forked_from_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum UpdateSessionRequestTitleIntent { Fallback, Rename, Unrecognized(str) }
+pub fn UpdateSessionRequestTitleIntent.text(x: UpdateSessionRequestTitleIntent) -> str {
+    match x { .Fallback => "fallback", .Rename => "rename", .Unrecognized(text) => text.clone() }
+}
+pub fn UpdateSessionRequestTitleIntent.from_text(text: str) -> UpdateSessionRequestTitleIntent {
+    match text { "fallback" => .Fallback, "rename" => .Rename, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for UpdateSessionRequestTitleIntent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<UpdateSessionRequestTitleIntent>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { UpdateSessionRequestTitleIntent.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("UpdateSessionRequestTitleIntent")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateSessionRequest {
+    @std.Json(omit_empty: true) pub sidebar_order_head: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_position: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent_session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub title_intent: Option<UpdateSessionRequestTitleIntent> = .None
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum TranscriptItemRole { User, Assistant, Unrecognized(str) }
+pub fn TranscriptItemRole.text(x: TranscriptItemRole) -> str {
+    match x { .User => "user", .Assistant => "assistant", .Unrecognized(text) => text.clone() }
+}
+pub fn TranscriptItemRole.from_text(text: str) -> TranscriptItemRole {
+    match text { "user" => .User, "assistant" => .Assistant, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TranscriptItemRole {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TranscriptItemRole>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TranscriptItemRole.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TranscriptItemRole")? }
+}
+
+@derive(Eq, Show) pub enum TranscriptItemOrigin { Event, Fork, Unrecognized(str) }
+pub fn TranscriptItemOrigin.text(x: TranscriptItemOrigin) -> str {
+    match x { .Event => "event", .Fork => "fork", .Unrecognized(text) => text.clone() }
+}
+pub fn TranscriptItemOrigin.from_text(text: str) -> TranscriptItemOrigin {
+    match text { "event" => .Event, "fork" => .Fork, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TranscriptItemOrigin {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TranscriptItemOrigin>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TranscriptItemOrigin.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TranscriptItemOrigin")? }
+}
+
+@derive(Eq, Show) pub enum TranscriptBodyResourceFieldEncoding { Text, Json, Unrecognized(str) }
+pub fn TranscriptBodyResourceFieldEncoding.text(x: TranscriptBodyResourceFieldEncoding) -> str {
+    match x { .Text => "text", .Json => "json", .Unrecognized(text) => text.clone() }
+}
+pub fn TranscriptBodyResourceFieldEncoding.from_text(text: str) -> TranscriptBodyResourceFieldEncoding {
+    match text { "text" => .Text, "json" => .Json, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TranscriptBodyResourceFieldEncoding {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TranscriptBodyResourceFieldEncoding>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TranscriptBodyResourceFieldEncoding.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TranscriptBodyResourceFieldEncoding")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptBodyResourceField {
+    pub name: str
+    pub revision: i64
+    pub encoding: TranscriptBodyResourceFieldEncoding
+    pub size_bytes: i64
+    @std.Json(omit_empty: true) pub page_count: Option<i64> = .None
+    @std.Json(omit_empty: true) pub generation: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptBodyResource {
+    pub item_id: str
+    pub entry_key: str
+    pub fields: Vec<TranscriptBodyResourceField>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptQuestionInteractionPayload {
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    pub questions: Vec<QuestionSpec>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptQuestionInteractionAnswer {
+    pub outcome: QuestionOutcome
+    @std.Json(omit_empty: true) pub answers: Option<std.Map<str, QuestionAnswerEntry>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptQuestionInteraction {
+    pub id: str
+    pub kind: str = "question"
+    pub payload: TranscriptQuestionInteractionPayload
+    @std.Json(omit_empty: true) pub answer: Option<TranscriptQuestionInteractionAnswer> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptPluginApp {
+    pub view_id: str
+    pub machine_id: str
+    pub server_id: str
+    pub server_name: str
+    pub tool_name: str
+    pub resource_uri: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptItem {
+    pub id: str
+    pub session_id: str
+    pub sequence: i64
+    pub role: TranscriptItemRole
+    pub text: str
+    pub created_at: str
+    pub updated_at: str
+    pub is_generating: bool
+    pub has_details: bool
+    @std.Json(omit_empty: true) pub turn_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub started_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub ended_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub stop_reason: Option<str> = .None
+    @std.Json(omit_empty: true) pub stop_detail: Option<str> = .None
+    @std.Json(omit_empty: true) pub stop_kind: Option<TurnStopKind> = .None
+    @std.Json(omit_empty: true) pub retryable: Option<bool> = .None
+    @std.Json(omit_empty: true) pub plan_document: Option<str> = .None
+    @std.Json(omit_empty: true) pub plan_proposed_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub plan_resumed_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+    @std.Json(omit_empty: true) pub message_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub phase: Option<MessagePhase> = .None
+    @std.Json(omit_empty: true) pub origin: Option<TranscriptItemOrigin> = .None
+    @std.Json(omit_empty: true) pub attribution: Option<PromptAttribution> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub text_resource: Option<TranscriptBodyResource> = .None
+    @std.Json(omit_empty: true) pub plan_resource: Option<TranscriptBodyResource> = .None
+    @std.Json(omit_empty: true) pub text_generation: Option<i64> = .None
+    @std.Json(omit_empty: true) pub text_revision: Option<i64> = .None
+    @std.Json(omit_empty: true) pub text_position: Option<i64> = .None
+    @std.Json(omit_empty: true) pub setup_requests: Option<Vec<TranscriptSetupRequest>> = .None
+    @std.Json(omit_empty: true) pub interactions: Option<Vec<TranscriptQuestionInteraction>> = .None
+    @std.Json(omit_empty: true) pub ios_builds: Option<Vec<TranscriptIOSBuild>> = .None
+    @std.Json(omit_empty: true) pub plugin_setups: Option<Vec<TranscriptPluginSetup>> = .None
+    @std.Json(omit_empty: true) pub apps: Option<Vec<TranscriptPluginApp>> = .None
+    @std.Json(omit_empty: true) pub compaction: Option<ContextCompactionStatus> = .None
+    pub revision: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionUpdateGate {
+    pub harness_id: str
+    pub harness_name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptPage {
+    pub items: Vec<TranscriptItem>
+    @std.Json(omit_empty: true) pub next_before: Option<str> = .None
+    @std.Json(omit_empty: true) pub next_after: Option<str> = .None
+    pub has_newer: bool
+    pub has_more: bool
+    pub event_cursor: i64
+    pub state_updates: Vec<Json>
+    pub setup_activities: Vec<Json>
+    @std.Json(omit_empty: true) pub pending_question: Option<QuestionPayload> = .None
+    @std.Json(omit_empty: true) pub pending_plan_approval: Option<bool> = .None
+    @std.Json(omit_empty: true) pub background_tasks: Option<Vec<BackgroundTask>> = .None
+    @std.Json(omit_empty: true) pub goal: Option<SessionGoal> = .None
+    @std.Json(omit_empty: true) pub skills: Option<SessionSkills> = .None
+    @std.Json(omit_empty: true) pub session_plan: Option<SessionPlan> = .None
+    @std.Json(omit_empty: true) pub usage: Option<SessionUsage> = .None
+    @std.Json(omit_empty: true) pub update_gate: Option<SessionUpdateGate> = .None
+    @std.Json(omit_empty: true) pub auto_resume: Option<SessionAutoResume> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AssistantMessageFinalizedPayload {
+    pub session_update: str = "assistant_message_finalized"
+    pub markdown: str
+    @std.Json(omit_empty: true) pub message_id: Option<str> = .None
+    pub attachments: Vec<AttachmentRef>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BranchDiffTotals {
+    pub added: i64
+    pub removed: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CancelRequest {
+    @std.Json(omit_empty: true) pub client_action_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum ConversationRole { User, Assistant, System, Unrecognized(str) }
+pub fn ConversationRole.text(x: ConversationRole) -> str {
+    match x { .User => "user", .Assistant => "assistant", .System => "system", .Unrecognized(text) => text.clone() }
+}
+pub fn ConversationRole.from_text(text: str) -> ConversationRole {
+    match text { "user" => .User, "assistant" => .Assistant, "system" => .System, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ConversationRole {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ConversationRole>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ConversationRole.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ConversationRole")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ConversationItem {
+    pub id: str
+    pub role: ConversationRole
+    @std.Json(omit_empty: true) pub message_id: Option<str> = .None
+    pub text: str
+    pub created_at: str
+    pub is_generating: bool
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessUsageCredits {
+    pub has_credits: bool
+    pub unlimited: bool
+    @std.Json(omit_empty: true) pub balance: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessUsageLimitsState { Available, Unavailable, Unrecognized(str) }
+pub fn HarnessUsageLimitsState.text(x: HarnessUsageLimitsState) -> str {
+    match x { .Available => "available", .Unavailable => "unavailable", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessUsageLimitsState.from_text(text: str) -> HarnessUsageLimitsState {
+    match text { "available" => .Available, "unavailable" => .Unavailable, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessUsageLimitsState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessUsageLimitsState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessUsageLimitsState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessUsageLimitsState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessUsageWindow {
+    pub id: str
+    pub label: str
+    pub used_percent: f64
+    @std.Json(omit_empty: true) pub duration_minutes: Option<i64> = .None
+    @std.Json(omit_empty: true) pub resets_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessUsageLimits {
+    pub state: HarnessUsageLimitsState
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub account_label: Option<str> = .None
+    @std.Json(omit_empty: true) pub account_email: Option<str> = .None
+    @std.Json(omit_empty: true) pub plan: Option<str> = .None
+    pub windows: Vec<HarnessUsageWindow>
+    @std.Json(omit_empty: true) pub credits: Option<HarnessUsageCredits> = .None
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    pub fetched_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MarkSessionReadRequest {
+    pub through_sequence: i64
+}
+
+@derive(Eq, Show) pub enum PromptDelivered { Sent, Steered, Queued, Unrecognized(str) }
+pub fn PromptDelivered.text(x: PromptDelivered) -> str {
+    match x { .Sent => "sent", .Steered => "steered", .Queued => "queued", .Unrecognized(text) => text.clone() }
+}
+pub fn PromptDelivered.from_text(text: str) -> PromptDelivered {
+    match text { "sent" => .Sent, "steered" => .Steered, "queued" => .Queued, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PromptDelivered {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PromptDelivered>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PromptDelivered.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PromptDelivered")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromptAcceptedResponse {
+    pub accepted: bool
+    pub session_id: str
+    @std.Json(omit_empty: true) pub queue_item_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub delivered: Option<PromptDelivered> = .None
+    @std.Json(omit_empty: true) pub steer_declined: Option<bool> = .None
+}
+
+@derive(Eq, Show) pub enum PromptDelivery { Steer, Queue, Unrecognized(str) }
+pub fn PromptDelivery.text(x: PromptDelivery) -> str {
+    match x { .Steer => "steer", .Queue => "queue", .Unrecognized(text) => text.clone() }
+}
+pub fn PromptDelivery.from_text(text: str) -> PromptDelivery {
+    match text { "steer" => .Steer, "queue" => .Queue, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PromptDelivery {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PromptDelivery>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PromptDelivery.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PromptDelivery")? }
+}
+
+@derive(Eq, Show) pub enum PromptOrigin { User, System, Unrecognized(str) }
+pub fn PromptOrigin.text(x: PromptOrigin) -> str {
+    match x { .User => "user", .System => "system", .Unrecognized(text) => text.clone() }
+}
+pub fn PromptOrigin.from_text(text: str) -> PromptOrigin {
+    match text { "user" => .User, "system" => .System, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PromptOrigin {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PromptOrigin>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PromptOrigin.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PromptOrigin")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromptQueueItem {
+    pub id: str
+    pub session_id: str
+    pub text: str
+    pub created_at: str
+    pub updated_at: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+    @std.Json(omit_empty: true) pub client_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub origin: Option<PromptOrigin> = .None
+    @std.Json(omit_empty: true) pub attribution: Option<PromptAttribution> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub steered: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromptRequest {
+    pub text: str
+    @std.Json(omit_empty: true) pub delivery: Option<PromptDelivery> = .None
+    @std.Json(omit_empty: true) pub client_action_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+    @std.Json(omit_empty: true) pub message_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub client_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub sent_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub attribution: Option<PromptAttribution> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ReorderQueuedPromptsRequest {
+    pub queue_item_ids: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionContextCategory {
+    pub name: str
+    pub tokens: i64
+    @std.Json(omit_empty: true) pub color: Option<str> = .None
+    @std.Json(omit_empty: true) pub is_deferred: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionContextTool {
+    pub name: str
+    pub server_name: str
+    pub tokens: i64
+    @std.Json(omit_empty: true) pub is_loaded: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionContext {
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    pub total_tokens: i64
+    pub max_tokens: i64
+    pub categories: Vec<SessionContextCategory>
+    pub mcp_tools: Vec<SessionContextTool>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionDetail {
+    pub has_more: bool
+    @std.Json(omit_empty: true) pub next_before: Option<str> = .None
+    pub session: SessionSummary
+    pub conversation: Vec<ConversationItem>
+    pub prompt_queue: Vec<PromptQueueItem>
+    pub event_cursor: i64
+    @std.Json(omit_empty: true) pub pending_question: Option<QuestionPayload> = .None
+    @std.Json(omit_empty: true) pub pending_plan_approval: Option<bool> = .None
+    @std.Json(omit_empty: true) pub background_tasks: Option<Vec<BackgroundTask>> = .None
+    @std.Json(omit_empty: true) pub goal: Option<SessionGoal> = .None
+    @std.Json(omit_empty: true) pub session_plan: Option<SessionPlan> = .None
+    @std.Json(omit_empty: true) pub update_gate: Option<SessionUpdateGate> = .None
+    @std.Json(omit_empty: true) pub auto_resume: Option<SessionAutoResume> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SetGoalRequest {
+    @std.Json(omit_empty: true) pub objective: Option<str> = .None
+    @std.Json(omit_empty: true) pub status: Option<GoalStatus> = .None
+    @std.Json(omit_empty: true) pub token_budget: Option<Option<i64>> = .None
+    @std.Json(omit_empty: true) pub client_action_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum SetQuestionAnswerRequestOutcome { Answered, Cancelled, Unrecognized(str) }
+pub fn SetQuestionAnswerRequestOutcome.text(x: SetQuestionAnswerRequestOutcome) -> str {
+    match x { .Answered => "answered", .Cancelled => "cancelled", .Unrecognized(text) => text.clone() }
+}
+pub fn SetQuestionAnswerRequestOutcome.from_text(text: str) -> SetQuestionAnswerRequestOutcome {
+    match text { "answered" => .Answered, "cancelled" => .Cancelled, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SetQuestionAnswerRequestOutcome {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SetQuestionAnswerRequestOutcome>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SetQuestionAnswerRequestOutcome.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SetQuestionAnswerRequestOutcome")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SetQuestionAnswerRequest {
+    pub outcome: SetQuestionAnswerRequestOutcome
+    @std.Json(omit_empty: true) pub answers: Option<std.Map<str, QuestionAnswerEntry>> = .None
+    @std.Json(omit_empty: true) pub client_action_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum TranscriptBodyPageEncoding { Text, Json, Unrecognized(str) }
+pub fn TranscriptBodyPageEncoding.text(x: TranscriptBodyPageEncoding) -> str {
+    match x { .Text => "text", .Json => "json", .Unrecognized(text) => text.clone() }
+}
+pub fn TranscriptBodyPageEncoding.from_text(text: str) -> TranscriptBodyPageEncoding {
+    match text { "text" => .Text, "json" => .Json, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TranscriptBodyPageEncoding {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TranscriptBodyPageEncoding>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TranscriptBodyPageEncoding.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TranscriptBodyPageEncoding")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptBodyPage {
+    pub revision: i64
+    pub encoding: TranscriptBodyPageEncoding
+    pub text: str
+    pub position: i64
+    @std.Json(omit_empty: true) pub next_position: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptItemDetailsEntry {
+    pub key: str
+    pub position: i64
+    pub revision: i64
+    pub payload: Json
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct TranscriptItemDetails {
+    pub item_id: str
+    pub revision: i64
+    pub event_cursor: i64
+    pub entries: Vec<TranscriptItemDetailsEntry>
+    @std.Json(omit_empty: true) pub next_after: Option<str> = .None
+    @std.Json(omit_empty: true) pub previous_before: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateQueuedPromptRequest {
+    pub text: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+}

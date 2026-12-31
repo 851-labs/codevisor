@@ -1045,7 +1045,7 @@ pub fn on_live_reentry_probe(target_host: u64, modal_ev: ui.engine.HostEvent, bo
         let os: u8 = std.os.target_os()
         if os == 1u8 {
             let opath: str = td.join("shell_mac.o")?
-            let obj = run(["xcrun", "clang", "-c", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Ipkg/ui", "-Ipkg/ui/mac", "packages/blood/ui/mac/shell_mac.m", "-o", opath.clone()])?
+            let obj = run(["xcrun", "clang", "-c", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-Ipackages/blood/ui", "-Ipackages/blood/ui/mac", "packages/blood/ui/mac/shell_mac.m", "-o", opath.clone()])?
             assert obj.status is std.sys.Exit.Code { code: 0 }
             let nm = run(["nm", "-gU", opath])?
             assert nm.status is std.sys.Exit.Code { code: 0 }
@@ -2277,7 +2277,7 @@ int main(void) {
             let cmd = std.sys.command("xcrun")
             for a in [
                 "clang", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
-                "-Ipkg/ui/mac", "-Ipkg/ui",
+                "-Ipackages/blood/ui/mac", "-Ipackages/blood/ui",
                 src.clone(), "packages/blood/ui/mac/shell_mac.m", "packages/blood/ui/mac/metal_mac.m", "packages/blood/ui/mac/a11y_mac.m", "packages/blood/ui/mac/probe_mac.m", "packages/blood/ui/mac/stacks_mac.c",
                 "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "CoreText",
                 "-framework", "ImageIO", "-framework", "UniformTypeIdentifiers", "-framework", "Carbon",

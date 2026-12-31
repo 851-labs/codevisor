@@ -1,0 +1,77 @@
+/// A small feature from its service to the server, as an example. A real one has the service among its words, and the
+/// layer in a package of its own. See "Asking a machine" in apps/client/AGENTS.md.
+namespace client.calls
+
+// The words.
+priv enum FeedEvent {
+    Loaded { id: core.RequestId, page: Result<api.FeedPage, api.Failure> }
+    Removed { id: core.RequestId, done: Result<(), api.Failure> }
+}
+priv service FeedService {
+    fn load(machine: client.workspaces.MachineId) -> core.RequestId
+    fn remove(machine: client.workspaces.MachineId, post: str) -> core.RequestId
+    fn take_events() -> Vec<FeedEvent>
+}
+
+// The live layer.
+priv enum FeedQuestion { Load, Remove { post: str } }
+impl Question<FeedEvent> for FeedQuestion {
+    fn request(q: Self) -> api.Request {
+        match q { .Load => api.get_feed(api.GetFeedQuery {}), .Remove { post } => api.delete_feed_post(post) }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> FeedEvent {
+        match q { .Load => .Loaded { id, page: reply.read() }, .Remove { .. } => .Removed { id, done: reply.done() } }
+    }
+}
+priv layer FeedOnMachines(line: view Mutex<Line<FeedQuestion, FeedEvent>>): FeedService {
+    fn load(machine: client.workspaces.MachineId) -> core.RequestId { line.with { mut l => l.ask(machine, .Load) } }
+    fn remove(machine: client.workspaces.MachineId, post: str) -> core.RequestId {
+        line.with { mut l => l.ask(machine, .Remove { post: post.clone() }) }
+    }
+    fn take_events() -> Vec<FeedEvent> { line.with { mut l => l.take_events() } }
+}
+
+// The test, with a server that isn't there.
+priv layer OnlyLaptop: Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        if machine.text != "laptop" { return .Err(.Unreachable { reason: "It’s asleep" }) }
+        .Ok(api.Address { url: "http://laptop" })
+    }
+}
+priv fn words(e: FeedEvent) -> str {
+    match e {
+        .Loaded { id, page: .Ok(page) } => "${id.number} has ${page.threads.len()}"
+        .Loaded { id, page: .Err(why) } | .Removed { id, done: .Err(why) } => "${id.number} failed: ${why.message()}"
+        .Removed { id, done: .Ok(_) } => "${id.number} removed"
+    }
+}
+@tag("live") test "each question has one answer, whether the machine is there or not" {
+    let (line, worker_end) = Line.open<FeedQuestion, FeedEvent>()
+    let shared = std.sync.Mutex.new(move line)
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyLaptop, api.testing.FakeServer
+        FeedOnMachines(shared)
+    } {
+        api.testing.Server.answer(.Get, "/v1/feed", r#"{"threads":[]}"#)
+        api.testing.Server.answer(.Delete, "/v1/feed/posts/a", "{}")
+        api.testing.Server.fail_with(.Delete, "/v1/feed/posts/b", .Refused { status: 404, message: "It’s gone" })
+        let (laptop, studio) = (
+            client.workspaces.MachineId { text: "laptop" }, client.workspaces.MachineId { text: "studio" }
+        )
+        scope {
+            let work = fork { run_worker<FeedQuestion, FeedEvent>(worker_end) }
+            let _ = FeedService.load(laptop)
+            let _ = FeedService.remove(laptop, "a")
+            let _ = FeedService.remove(laptop, "b")
+            let _ = FeedService.load(studio)
+            let deadline = worker.now_ms() + 5000
+            assert shared.with({ mut l => l.flush(deadline) })
+            let said = [words(e) for e in FeedService.take_events()]
+            said.sort()
+            assert said == ["1 has 0", "2 removed", "3 failed: It’s gone", "4 failed: It’s asleep"]
+            assert api.testing.Server.asked().len() == 3
+            std.tasks.Task.cancel(move work)
+        }
+    }
+    Line.close(std.sync.Mutex.into_inner(move shared), move worker_end)
+}

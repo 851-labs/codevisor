@@ -1,0 +1,40 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum NavigationDeltaDeletedTable { Projects, Sessions, Workspaces, WorkspacePanes, Checkouts, Unrecognized(str) }
+pub fn NavigationDeltaDeletedTable.text(x: NavigationDeltaDeletedTable) -> str {
+    match x { .Projects => "projects", .Sessions => "sessions", .Workspaces => "workspaces", .WorkspacePanes => "workspace_panes", .Checkouts => "checkouts", .Unrecognized(text) => text.clone() }
+}
+pub fn NavigationDeltaDeletedTable.from_text(text: str) -> NavigationDeltaDeletedTable {
+    match text { "projects" => .Projects, "sessions" => .Sessions, "workspaces" => .Workspaces, "workspace_panes" => .WorkspacePanes, "checkouts" => .Checkouts, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for NavigationDeltaDeletedTable {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<NavigationDeltaDeletedTable>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NavigationDeltaDeletedTable.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("NavigationDeltaDeletedTable")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NavigationDeltaDeleted {
+    pub table: NavigationDeltaDeletedTable
+    pub id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NavigationDelta {
+    pub event_cursor: i64
+    pub projects: Vec<Project>
+    pub sessions: Vec<SessionSummary>
+    pub workspaces: Vec<Workspace>
+    pub panes: Vec<WorkspacePane>
+    pub checkouts: Vec<Checkout>
+    pub deleted: Vec<NavigationDeltaDeleted>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NavigationSnapshot {
+    pub event_cursor: i64
+    pub projects: Vec<Project>
+    pub sessions: Vec<SessionSummary>
+    pub workspaces: Vec<Workspace>
+    pub panes: Vec<WorkspacePane>
+    pub checkouts: Vec<Checkout>
+}

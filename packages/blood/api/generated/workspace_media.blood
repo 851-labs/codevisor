@@ -1,0 +1,89 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum WorkspaceFileChangeStatus { Added, Modified, Deleted, Unrecognized(str) }
+pub fn WorkspaceFileChangeStatus.text(x: WorkspaceFileChangeStatus) -> str {
+    match x { .Added => "added", .Modified => "modified", .Deleted => "deleted", .Unrecognized(text) => text.clone() }
+}
+pub fn WorkspaceFileChangeStatus.from_text(text: str) -> WorkspaceFileChangeStatus {
+    match text { "added" => .Added, "modified" => .Modified, "deleted" => .Deleted, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorkspaceFileChangeStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorkspaceFileChangeStatus>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorkspaceFileChangeStatus.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorkspaceFileChangeStatus")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceFileChange {
+    pub path: str
+    pub added: i64
+    pub removed: i64
+    @std.Json(omit_empty: true) pub status: Option<WorkspaceFileChangeStatus> = .None
+    pub uncommitted: bool
+    @std.Json(omit_empty: true) pub changed_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceFileChanges {
+    pub files: Vec<WorkspaceFileChange>
+    pub truncated: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceLink {
+    pub url: str
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    pub session_id: str
+    pub item_id: str
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceLinkPage {
+    pub links: Vec<WorkspaceLink>
+    @std.Json(omit_empty: true) pub next_before: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum WorkspacePhotoSource { Message, Tool, Unrecognized(str) }
+pub fn WorkspacePhotoSource.text(x: WorkspacePhotoSource) -> str {
+    match x { .Message => "message", .Tool => "tool", .Unrecognized(text) => text.clone() }
+}
+pub fn WorkspacePhotoSource.from_text(text: str) -> WorkspacePhotoSource {
+    match text { "message" => .Message, "tool" => .Tool, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorkspacePhotoSource {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorkspacePhotoSource>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorkspacePhotoSource.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorkspacePhotoSource")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMediaItem {
+    pub attachment: AttachmentRef
+    pub session_id: str
+    pub item_id: str
+    pub created_at: str
+    pub source: WorkspacePhotoSource
+    @std.Json(omit_empty: true) pub duration_seconds: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMediaPage {
+    pub media: Vec<WorkspaceMediaItem>
+    @std.Json(omit_empty: true) pub next_before: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspacePhoto {
+    pub attachment: AttachmentRef
+    pub session_id: str
+    pub item_id: str
+    pub created_at: str
+    pub source: WorkspacePhotoSource
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspacePhotoPage {
+    pub photos: Vec<WorkspacePhoto>
+    @std.Json(omit_empty: true) pub next_before: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceSize {
+    @std.Json(omit_empty: true) pub bytes: Option<i64> = .None
+}

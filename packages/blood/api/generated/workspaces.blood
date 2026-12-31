@@ -1,0 +1,267 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Workspace {
+    pub id: str
+    pub server_id: str
+    pub project_id: str
+    pub name: str
+    pub handle: str
+    pub has_custom_name: bool
+    @std.Json(omit_empty: true) pub root_directory: Option<str> = .None
+    pub is_archived: bool
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_position: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_order_revision: Option<i64> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub git: Option<WorkspaceGit> = .None
+    @std.Json(omit_empty: true) pub main_session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub default_checkout_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum TerminalActivity { Working, Idle, Done, Blocked, Error, Unrecognized(str) }
+pub fn TerminalActivity.text(x: TerminalActivity) -> str {
+    match x { .Working => "working", .Idle => "idle", .Done => "done", .Blocked => "blocked", .Error => "error", .Unrecognized(text) => text.clone() }
+}
+pub fn TerminalActivity.from_text(text: str) -> TerminalActivity {
+    match text { "working" => .Working, "idle" => .Idle, "done" => .Done, "blocked" => .Blocked, "error" => .Error, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TerminalActivity {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TerminalActivity>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TerminalActivity.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TerminalActivity")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspacePane {
+    pub id: str
+    pub workspace_id: str
+    pub provider_id: str
+    pub pane_type: str
+    pub title: str
+    @std.Json(omit_empty: true) pub resource_kind: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_server_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub checkout_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub metadata: Option<str> = .None
+    @std.Json(omit_empty: true) pub live_title: Option<str> = .None
+    @std.Json(omit_empty: true) pub terminal_activity: Option<TerminalActivity> = .None
+    pub revision: i64
+    @std.Json(omit_empty: true) pub position: Option<str> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ArchiveWorkspaceRequest {
+    @std.Json(omit_empty: true) pub caller_agent_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ArchivedWorkspace {
+    pub workspace_id: str
+    pub archived: bool
+    @std.Json(omit_empty: true) pub scheduled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum ArchivedWorktreeState { Pending, Complete, Unrecognized(str) }
+pub fn ArchivedWorktreeState.text(x: ArchivedWorktreeState) -> str {
+    match x { .Pending => "pending", .Complete => "complete", .Unrecognized(text) => text.clone() }
+}
+pub fn ArchivedWorktreeState.from_text(text: str) -> ArchivedWorktreeState {
+    match text { "pending" => .Pending, "complete" => .Complete, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ArchivedWorktreeState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ArchivedWorktreeState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ArchivedWorktreeState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ArchivedWorktreeState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ArchivedWorktree {
+    pub id: str
+    pub project_id: str
+    pub server_id: str
+    pub original_name: str
+    pub branch: str
+    pub parent_sha: str
+    pub snapshot_ref: str
+    pub created_at: str
+    pub state: ArchivedWorktreeState
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CloseWorkspacePaneResponse {
+    @std.Json(omit_empty: true) pub pane: Option<WorkspacePane> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpsertWorkspaceRequest {
+    @std.Json(omit_empty: true) pub sidebar_order_head: Option<str> = .None
+    @std.Json(omit_empty: true) pub sidebar_position: Option<str> = .None
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub project_id: str
+    pub name: str
+    pub has_custom_name: bool
+    @std.Json(omit_empty: true) pub root_directory: Option<str> = .None
+    @std.Json(omit_empty: true) pub is_archived: Option<bool> = .None
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateWorkspaceRequestPane {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateWorkspaceRequest {
+    pub workspace: UpsertWorkspaceRequest
+    pub session: CreateSessionRequest
+    @std.Json(omit_empty: true) pub pane: Option<CreateWorkspaceRequestPane> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateWorkspaceResponse {
+    pub workspace: Workspace
+    pub session: SessionSummary
+    pub pane: WorkspacePane
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateWorktreeRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromoteWorkspacePaneToChatRequest {
+    pub session: CreateSessionRequest
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromoteWorkspacePaneToChatResponse {
+    pub pane: WorkspacePane
+    pub session: SessionSummary
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ReorderWorkspacePanesRequest {
+    pub pane_ids: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartWorktreeSetupRequest {
+    pub id: str
+    @std.Json(omit_empty: true) pub session_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateWorkspacePaneRequest {
+    @std.Json(omit_empty: true) pub provider_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub pane_type: Option<str> = .None
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_kind: Option<Option<str>> = .None
+    @std.Json(omit_empty: true) pub resource_id: Option<Option<str>> = .None
+    @std.Json(omit_empty: true) pub metadata: Option<Option<str>> = .None
+    @std.Json(omit_empty: true) pub position: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateWorkspaceRequestSidebarOrder {
+    pub position: str
+    @std.Json(omit_empty: true) pub expected_revision: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateWorkspaceRequest {
+    @std.Json(omit_empty: true) pub sidebar_order: Option<UpdateWorkspaceRequestSidebarOrder> = .None
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub has_custom_name: Option<bool> = .None
+    @std.Json(omit_empty: true) pub root_directory: Option<str> = .None
+    @std.Json(omit_empty: true) pub is_archived: Option<bool> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpsertWorkspacePaneRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub provider_id: str
+    pub pane_type: str
+    pub title: str
+    @std.Json(omit_empty: true) pub resource_kind: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub resource_server_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub checkout_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub metadata: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceSnapshot {
+    pub workspaces: Vec<Workspace>
+    pub panes: Vec<WorkspacePane>
+    pub checkouts: Vec<Checkout>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Worktree {
+    pub id: str
+    pub project_id: str
+    pub server_id: str
+    pub name: str
+    pub branch: str
+    pub path: str
+    pub created_at: str
+}
+
+@derive(Eq, Show) pub enum WorktreeSetupProgress { Running, Completed, Failed, Unrecognized(str) }
+pub fn WorktreeSetupProgress.text(x: WorktreeSetupProgress) -> str {
+    match x { .Running => "running", .Completed => "completed", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn WorktreeSetupProgress.from_text(text: str) -> WorktreeSetupProgress {
+    match text { "running" => .Running, "completed" => .Completed, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorktreeSetupProgress {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorktreeSetupProgress>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorktreeSetupProgress.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorktreeSetupProgress")? }
+}
+
+@derive(Eq, Show) pub enum WorktreeSetupState { Started, Log, Completed, Failed, Unrecognized(str) }
+pub fn WorktreeSetupState.text(x: WorktreeSetupState) -> str {
+    match x { .Started => "started", .Log => "log", .Completed => "completed", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn WorktreeSetupState.from_text(text: str) -> WorktreeSetupState {
+    match text { "started" => .Started, "log" => .Log, "completed" => .Completed, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorktreeSetupState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorktreeSetupState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorktreeSetupState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorktreeSetupState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorktreeSetupStatus {
+    pub worktree_id: str
+    pub state: WorktreeSetupProgress
+    @std.Json(omit_empty: true) pub worktree: Option<Worktree> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum WorktreeSetupUpdateStream { Stdout, Stderr, Unrecognized(str) }
+pub fn WorktreeSetupUpdateStream.text(x: WorktreeSetupUpdateStream) -> str {
+    match x { .Stdout => "stdout", .Stderr => "stderr", .Unrecognized(text) => text.clone() }
+}
+pub fn WorktreeSetupUpdateStream.from_text(text: str) -> WorktreeSetupUpdateStream {
+    match text { "stdout" => .Stdout, "stderr" => .Stderr, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorktreeSetupUpdateStream {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorktreeSetupUpdateStream>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorktreeSetupUpdateStream.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorktreeSetupUpdateStream")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorktreeSetupUpdate {
+    pub state: WorktreeSetupState
+    pub worktree_id: str
+    pub project_id: str
+    pub name: str
+    pub branch: str
+    @std.Json(omit_empty: true) pub stream: Option<WorktreeSetupUpdateStream> = .None
+    @std.Json(omit_empty: true) pub line: Option<str> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    @std.Json(omit_empty: true) pub duration_ms: Option<i64> = .None
+}

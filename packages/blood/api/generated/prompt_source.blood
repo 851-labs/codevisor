@@ -1,0 +1,8 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PromptAttribution {
+    pub kind: str = "app"
+    pub view_id: str
+    pub plugin: str
+}

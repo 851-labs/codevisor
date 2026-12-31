@@ -1,0 +1,77 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AppliedGitSignIn {
+    pub host: str
+    pub signed_in: bool
+    @std.Json(omit_empty: true) pub account: Option<str> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitSignIn {
+    pub host: str
+    pub token: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ApplyGitSignInsRequest {
+    pub sign_ins: Vec<GitSignIn>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ApplyGitSignInsResponse {
+    pub applied: Vec<AppliedGitSignIn>
+}
+
+@derive(Eq, Show) pub enum GitHostProvider { Github, Gitlab, Bitbucket, Unrecognized(str) }
+pub fn GitHostProvider.text(x: GitHostProvider) -> str {
+    match x { .Github => "github", .Gitlab => "gitlab", .Bitbucket => "bitbucket", .Unrecognized(text) => text.clone() }
+}
+pub fn GitHostProvider.from_text(text: str) -> GitHostProvider {
+    match text { "github" => .Github, "gitlab" => .Gitlab, "bitbucket" => .Bitbucket, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitHostProvider {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitHostProvider>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitHostProvider.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitHostProvider")? }
+}
+
+@derive(Eq, Show) pub enum GitAuthFlowState { Starting, Waiting, Complete, Error, Cancelled, Unrecognized(str) }
+pub fn GitAuthFlowState.text(x: GitAuthFlowState) -> str {
+    match x { .Starting => "starting", .Waiting => "waiting", .Complete => "complete", .Error => "error", .Cancelled => "cancelled", .Unrecognized(text) => text.clone() }
+}
+pub fn GitAuthFlowState.from_text(text: str) -> GitAuthFlowState {
+    match text { "starting" => .Starting, "waiting" => .Waiting, "complete" => .Complete, "error" => .Error, "cancelled" => .Cancelled, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitAuthFlowState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitAuthFlowState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitAuthFlowState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitAuthFlowState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitAuthFlow {
+    pub id: str
+    pub host: str
+    pub provider: GitHostProvider
+    pub state: GitAuthFlowState
+    @std.Json(omit_empty: true) pub installing: Option<bool> = .None
+    @std.Json(omit_empty: true) pub user_code: Option<str> = .None
+    @std.Json(omit_empty: true) pub verification_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub account: Option<str> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitHostAuthStatus {
+    pub host: str
+    @std.Json(omit_empty: true) pub provider: Option<GitHostProvider> = .None
+    @std.Json(omit_empty: true) pub cli: Option<str> = .None
+    pub cli_installed: bool
+    pub supported: bool
+    pub signed_in: bool
+    @std.Json(omit_empty: true) pub account: Option<str> = .None
+    @std.Json(omit_empty: true) pub copies_to_sandboxes: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartGitAuthRequest {
+    pub host: str
+}

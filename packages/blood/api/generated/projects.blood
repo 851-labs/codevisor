@@ -1,0 +1,240 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectLocation {
+    pub id: str
+    pub project_id: str
+    pub server_id: str
+    pub folder_path: str
+    pub created_at: str
+    @std.Json(omit_empty: true) pub is_git_repository: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectWorktreeBase {
+    pub remote: str
+    pub branch: str
+}
+
+@derive(Eq, Show) pub enum ProjectRunLocation { ProjectDirectory, NewWorktree, Unrecognized(str) }
+pub fn ProjectRunLocation.text(x: ProjectRunLocation) -> str {
+    match x { .ProjectDirectory => "projectDirectory", .NewWorktree => "newWorktree", .Unrecognized(text) => text.clone() }
+}
+pub fn ProjectRunLocation.from_text(text: str) -> ProjectRunLocation {
+    match text { "projectDirectory" => .ProjectDirectory, "newWorktree" => .NewWorktree, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ProjectRunLocation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ProjectRunLocation>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ProjectRunLocation.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ProjectRunLocation")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Project {
+    pub id: str
+    pub name: str
+    pub origin: SessionOrigin
+    pub created_at: str
+    pub locations: Vec<ProjectLocation>
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_key: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_base: Option<ProjectWorktreeBase> = .None
+    @std.Json(omit_empty: true) pub default_run_location: Option<ProjectRunLocation> = .None
+    @std.Json(omit_empty: true) pub is_scratch: Option<bool> = .None
+    @std.Json(omit_empty: true) pub is_bot: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CheckProjectCloneAccessRequest {
+    pub url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectEnvFileContent {
+    pub path: str
+    pub contents: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateProjectFromGitRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub url: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub home_relative_path: Option<str> = .None
+    @std.Json(omit_empty: true) pub env_files: Option<Vec<ProjectEnvFileContent>> = .None
+    @std.Json(omit_empty: true) pub worktree_base: Option<ProjectWorktreeBase> = .None
+    @std.Json(omit_empty: true) pub default_run_location: Option<ProjectRunLocation> = .None
+    @std.Json(omit_empty: true) pub starts_on_new_branch: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateProjectRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub folder_path: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub origin: Option<SessionOrigin> = .None
+    @std.Json(omit_empty: true) pub created_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateScratchProjectRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsDeleteRequest {
+    pub paths: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsEntry {
+    pub name: str
+    pub path: str
+    pub is_git_repo: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsListResponse {
+    pub path: str
+    pub parent: Option<str>
+    pub entries: Vec<FsEntry>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsMkdirRequest {
+    pub path: str
+    @std.Json(omit_empty: true) pub conflict: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsMkdirResponse {
+    pub path: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FsMoveRequest {
+    pub from_: str
+    pub to: str
+}
+
+@derive(Eq, Show) pub enum ProjectSetupErrorCode { AuthFailed, RepoNotFound, Network, DiskFull, InvalidUrl, AlreadyExists, Cancelled, InProgress, PushRejected, IdentityMissing, Unrecognized(str) }
+pub fn ProjectSetupErrorCode.text(x: ProjectSetupErrorCode) -> str {
+    match x { .AuthFailed => "auth_failed", .RepoNotFound => "repo_not_found", .Network => "network", .DiskFull => "disk_full", .InvalidUrl => "invalid_url", .AlreadyExists => "already_exists", .Cancelled => "cancelled", .InProgress => "in_progress", .PushRejected => "push_rejected", .IdentityMissing => "identity_missing", .Unrecognized(text) => text.clone() }
+}
+pub fn ProjectSetupErrorCode.from_text(text: str) -> ProjectSetupErrorCode {
+    match text { "auth_failed" => .AuthFailed, "repo_not_found" => .RepoNotFound, "network" => .Network, "disk_full" => .DiskFull, "invalid_url" => .InvalidUrl, "already_exists" => .AlreadyExists, "cancelled" => .Cancelled, "in_progress" => .InProgress, "push_rejected" => .PushRejected, "identity_missing" => .IdentityMissing, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ProjectSetupErrorCode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ProjectSetupErrorCode>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ProjectSetupErrorCode.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ProjectSetupErrorCode")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectCloneAccess {
+    pub ok: bool
+    @std.Json(omit_empty: true) pub code: Option<ProjectSetupErrorCode> = .None
+}
+
+@derive(Eq, Show) pub enum ProjectCloneStage { Connecting, Counting, Receiving, Resolving, Checkout, Copying, Unrecognized(str) }
+pub fn ProjectCloneStage.text(x: ProjectCloneStage) -> str {
+    match x { .Connecting => "connecting", .Counting => "counting", .Receiving => "receiving", .Resolving => "resolving", .Checkout => "checkout", .Copying => "copying", .Unrecognized(text) => text.clone() }
+}
+pub fn ProjectCloneStage.from_text(text: str) -> ProjectCloneStage {
+    match text { "connecting" => .Connecting, "counting" => .Counting, "receiving" => .Receiving, "resolving" => .Resolving, "checkout" => .Checkout, "copying" => .Copying, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ProjectCloneStage {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ProjectCloneStage>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ProjectCloneStage.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ProjectCloneStage")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectCloneProgress {
+    pub stage: ProjectCloneStage
+    @std.Json(omit_empty: true) pub percent: Option<f64> = .None
+    @std.Json(omit_empty: true) pub completed: Option<i64> = .None
+    @std.Json(omit_empty: true) pub total: Option<i64> = .None
+    @std.Json(omit_empty: true) pub bytes: Option<i64> = .None
+    @std.Json(omit_empty: true) pub bytes_per_second: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectEnvFile {
+    pub path: str
+    pub size: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectGitBranch {
+    pub remote: str
+    pub branch: str
+    pub is_default: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectRecommendation {
+    pub path: str
+    pub name: str
+    pub session_count: i64
+    @std.Json(omit_empty: true) pub last_activity: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectSetupSource {
+    pub project_id: str
+    pub folder_path: str
+    @std.Json(omit_empty: true) pub home_relative_path: Option<str> = .None
+    pub env_files: Vec<ProjectEnvFile>
+    pub needs_initial_commit: bool
+}
+
+@derive(Eq, Show) pub enum ProjectSetupState { Started, Log, Progress, Completed, Failed, Unrecognized(str) }
+pub fn ProjectSetupState.text(x: ProjectSetupState) -> str {
+    match x { .Started => "started", .Log => "log", .Progress => "progress", .Completed => "completed", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn ProjectSetupState.from_text(text: str) -> ProjectSetupState {
+    match text { "started" => .Started, "log" => .Log, "progress" => .Progress, "completed" => .Completed, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ProjectSetupState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ProjectSetupState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ProjectSetupState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ProjectSetupState")? }
+}
+
+@derive(Eq, Show) pub enum ProjectSetupUpdateStream { Stdout, Stderr, Unrecognized(str) }
+pub fn ProjectSetupUpdateStream.text(x: ProjectSetupUpdateStream) -> str {
+    match x { .Stdout => "stdout", .Stderr => "stderr", .Unrecognized(text) => text.clone() }
+}
+pub fn ProjectSetupUpdateStream.from_text(text: str) -> ProjectSetupUpdateStream {
+    match text { "stdout" => .Stdout, "stderr" => .Stderr, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ProjectSetupUpdateStream {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ProjectSetupUpdateStream>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ProjectSetupUpdateStream.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ProjectSetupUpdateStream")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ProjectSetupUpdate {
+    pub state: ProjectSetupState
+    pub project_id: str
+    pub url: str
+    @std.Json(omit_empty: true) pub stream: Option<ProjectSetupUpdateStream> = .None
+    @std.Json(omit_empty: true) pub line: Option<str> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    @std.Json(omit_empty: true) pub code: Option<ProjectSetupErrorCode> = .None
+    @std.Json(omit_empty: true) pub host: Option<str> = .None
+    @std.Json(omit_empty: true) pub progress: Option<ProjectCloneProgress> = .None
+    @std.Json(omit_empty: true) pub folder_path: Option<str> = .None
+    @std.Json(omit_empty: true) pub duration_ms: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PublishProjectRemoteRequest {
+    pub url: str
+    @std.Json(omit_empty: true) pub initialize: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PushedProjectBranch {
+    @std.Json(omit_empty: true) pub branch: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ReadProjectEnvFilesRequest {
+    pub paths: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ReadProjectEnvFilesResponse {
+    pub files: Vec<ProjectEnvFileContent>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateProjectRequest {
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_base: Option<Option<ProjectWorktreeBase>> = .None
+    @std.Json(omit_empty: true) pub default_run_location: Option<Option<ProjectRunLocation>> = .None
+}

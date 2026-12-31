@@ -9,6 +9,7 @@ The code:
   ./b style                                   the rules for our code, --help lists them
   ./b tree [FOLDER]                           what each package of the client is
   ./b speed [--save-baseline]                 how fast and how large the client is, against the baseline
+  ./b api                                     write the types and calls of the server's API from packages/api
   ./b upstream status | add | merge           follow the releases of Miso and Blood, see packages/blood/docs/ENGINE.md
   ./b headers                                 write the headers that C and Metal share with Blood
   ./b lint, map, show, build                  the compiler's own; the rest is in ./b --help

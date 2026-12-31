@@ -1,0 +1,40 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum SessionAutoResumeState { Scheduled, Resuming, Failed, Unrecognized(str) }
+pub fn SessionAutoResumeState.text(x: SessionAutoResumeState) -> str {
+    match x { .Scheduled => "scheduled", .Resuming => "resuming", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionAutoResumeState.from_text(text: str) -> SessionAutoResumeState {
+    match text { "scheduled" => .Scheduled, "resuming" => .Resuming, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionAutoResumeState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionAutoResumeState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionAutoResumeState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionAutoResumeState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionAutoResume {
+    @std.Json(omit_empty: true) pub state: Option<SessionAutoResumeState> = .None
+    @std.Json(omit_empty: true) pub resumes_at: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum SessionAutoResumeUpdateState { Scheduled, Resuming, Failed, Cleared, Unrecognized(str) }
+pub fn SessionAutoResumeUpdateState.text(x: SessionAutoResumeUpdateState) -> str {
+    match x { .Scheduled => "scheduled", .Resuming => "resuming", .Failed => "failed", .Cleared => "cleared", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionAutoResumeUpdateState.from_text(text: str) -> SessionAutoResumeUpdateState {
+    match text { "scheduled" => .Scheduled, "resuming" => .Resuming, "failed" => .Failed, "cleared" => .Cleared, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionAutoResumeUpdateState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionAutoResumeUpdateState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionAutoResumeUpdateState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionAutoResumeUpdateState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionAutoResumeUpdate {
+    pub state: SessionAutoResumeUpdateState
+    @std.Json(omit_empty: true) pub resumes_at: Option<str> = .None
+}

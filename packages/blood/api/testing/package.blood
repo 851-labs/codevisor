@@ -1,0 +1,2 @@
+/// Adapter: a server that isn't there, for tests. It answers what the test says and remembers what it was asked.
+Package { name: "api.testing", caps: [], deps: [Dep { name: "api" }] }

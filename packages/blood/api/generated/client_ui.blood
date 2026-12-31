@@ -1,0 +1,161 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientSplitContext {
+    pub branch_path: Vec<i64>
+    pub orientation: str
+    pub fractions: Vec<i64>
+    pub children: Vec<Vec<str>>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPageContext {
+    pub page: str
+    @std.Json(omit_empty: true) pub settings_section: Option<str> = .None
+    @std.Json(omit_empty: true) pub presentation: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientCapabilities {
+    pub pages: Vec<str>
+    pub settings_sections: Vec<str>
+    pub layout_actions: Vec<str>
+    pub window_actions: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientWindowContext {
+    pub x: f64
+    pub y: f64
+    pub width: i64
+    pub height: i64
+    pub is_minimized: bool
+    pub is_fullscreen: bool
+    pub sidebar_visible: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionNewTab {
+    pub kind: str = "new_tab"
+}
+
+@derive(Eq, Show) pub enum ClientLayoutActionSplitEdge { Leading, Trailing, Top, Bottom, Unrecognized(str) }
+pub fn ClientLayoutActionSplitEdge.text(x: ClientLayoutActionSplitEdge) -> str {
+    match x { .Leading => "leading", .Trailing => "trailing", .Top => "top", .Bottom => "bottom", .Unrecognized(text) => text.clone() }
+}
+pub fn ClientLayoutActionSplitEdge.from_text(text: str) -> ClientLayoutActionSplitEdge {
+    match text { "leading" => .Leading, "trailing" => .Trailing, "top" => .Top, "bottom" => .Bottom, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ClientLayoutActionSplitEdge {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientLayoutActionSplitEdge>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientLayoutActionSplitEdge.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientLayoutActionSplitEdge")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionSplit {
+    pub kind: str = "split"
+    pub leaf_id: str
+    pub edge: ClientLayoutActionSplitEdge
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionMove {
+    pub kind: str = "move"
+    pub leaf_id: str
+    pub target_leaf_id: str
+    pub edge: ClientLayoutActionSplitEdge
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionDetach {
+    pub kind: str = "detach"
+    pub leaf_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionResize {
+    pub kind: str = "resize"
+    pub tab_id: str
+    pub branch_path: Vec<i64>
+    pub fractions: Vec<i64>
+    pub expected_children: Vec<Vec<str>>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutActionReorderTabs {
+    pub kind: str = "reorder_tabs"
+    pub tab_ids: Vec<str>
+}
+
+@derive(Eq) pub enum ClientLayoutAction { NewTab(ClientLayoutActionNewTab), Split(ClientLayoutActionSplit), Move(ClientLayoutActionMove), Detach(ClientLayoutActionDetach), Resize(ClientLayoutActionResize), ReorderTabs(ClientLayoutActionReorderTabs), Unrecognized(Json) }
+fn ClientLayoutAction.to_text(x: ClientLayoutAction) -> Json {
+    match x {
+        .NewTab(it) => Json { text: std.json.encode(it) }
+        .Split(it) => Json { text: std.json.encode(it) }
+        .Move(it) => Json { text: std.json.encode(it) }
+        .Detach(it) => Json { text: std.json.encode(it) }
+        .Resize(it) => Json { text: std.json.encode(it) }
+        .ReorderTabs(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn ClientLayoutAction.from_text(move it: Json) -> ClientLayoutAction fails { std.json.Bad } {
+    match it.text_field("kind") {
+        "new_tab" => .NewTab(std.json.decode(it.text)?)
+        "split" => .Split(std.json.decode(it.text)?)
+        "move" => .Move(std.json.decode(it.text)?)
+        "detach" => .Detach(std.json.decode(it.text)?)
+        "resize" => .Resize(std.json.decode(it.text)?)
+        "reorder_tabs" => .ReorderTabs(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for ClientLayoutAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientLayoutAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientLayoutAction.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientLayoutAction")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientLayoutRequest {
+    pub workspace_id: str
+    pub action: ClientLayoutAction
+    @std.Json(omit_empty: true) pub focus: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPageRequestHome {
+    pub page: str = "home"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPageRequestNewChat {
+    pub page: str = "new_chat"
+    @std.Json(omit_empty: true) pub project_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPageRequestSettings {
+    pub page: str = "settings"
+    @std.Json(omit_empty: true) pub section: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClientPageRequestDismiss {
+    pub page: str = "dismiss"
+}
+
+@derive(Eq) pub enum ClientPageRequest { Home(ClientPageRequestHome), NewChat(ClientPageRequestNewChat), Settings(ClientPageRequestSettings), Dismiss(ClientPageRequestDismiss), Unrecognized(Json) }
+fn ClientPageRequest.to_text(x: ClientPageRequest) -> Json {
+    match x {
+        .Home(it) => Json { text: std.json.encode(it) }
+        .NewChat(it) => Json { text: std.json.encode(it) }
+        .Settings(it) => Json { text: std.json.encode(it) }
+        .Dismiss(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn ClientPageRequest.from_text(move it: Json) -> ClientPageRequest fails { std.json.Bad } {
+    match it.text_field("page") {
+        "home" => .Home(std.json.decode(it.text)?)
+        "new_chat" => .NewChat(std.json.decode(it.text)?)
+        "settings" => .Settings(std.json.decode(it.text)?)
+        "dismiss" => .Dismiss(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for ClientPageRequest {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ClientPageRequest>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ClientPageRequest.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("ClientPageRequest")? }
+}

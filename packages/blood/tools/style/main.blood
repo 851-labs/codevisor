@@ -1,5 +1,6 @@
 /// Checks what the compiler doesn't: ./b style. It takes a second or two, and lets nothing pass. The packages that
-/// packages/blood/upstream.json names follow Miso and Blood, so no rule counts there.
+/// packages/blood/upstream.json names follow Miso and Blood, so no rule counts there. None does in a folder called
+/// `generated` either, which a program writes.
 ///
 ///   states     in apps/client, a struct with several bools, or with a bool beside an optional value. What excludes
 ///              each other is one enum whose cases carry their data. Where they really have nothing to do with each

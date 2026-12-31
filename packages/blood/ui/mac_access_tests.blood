@@ -11,7 +11,7 @@ priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { 
 priv fn heard(bin: str, define: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let built = run([
         "xcrun", "clang", "-std=c23", "-fobjc-arc", "-mmacosx-version-min=15.0", "-Wall", "-Wextra", "-Werror",
-        "-Ipkg/ui/mac", "-Ipkg/ui", define.clone(), "packages/blood/ui/mac/access_probe_mac.m", "-framework", "Cocoa",
+        "-Ipackages/blood/ui/mac", "-Ipackages/blood/ui", define.clone(), "packages/blood/ui/mac/access_probe_mac.m", "-framework", "Cocoa",
         "-o", bin.clone()
     ])?
     assert built.status is std.sys.Exit.Code { code: 0 }

@@ -33,6 +33,7 @@ Run them from the root of the repository. They wait in the repository's queue fo
 | `new_tab`, `sidebar`, `inspector`, `panes`   | What a person sees and would name                                                |
 | `workspaces`                                 | The words for machines, workspaces and tabs                                      |
 | `icons`                                      | Every icon, by what it means                                                     |
+| `calls`                                      | A feature's questions to the machines, and the answers                           |
 | `samples`                                    | The made-up world for tests, pictures and speed                                  |
 
 What the server could use too, or a second program, goes to `packages/blood`. Its `README.md` says how.
@@ -50,6 +51,7 @@ What the server could use too, or a second program, goes to `packages/blood`. It
    | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                         |
    | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                         |
    | An option of the command line               | `args.blood`                                                                                                    |
+   | A service that answers                      | `take_news` in `window/news.blood`, its message in `window/state.blood`, and its layer in `main.blood`          |
 
 3. **Keep what you change elsewhere small.** Someone else is in the same file. If your feature needs more than a few lines in `window` or `pages`, the way they join parts is wrong: say so before you work around it.
 4. **Show it in `samples`,** so that it can be seen without a server, and add a case to `Picture` if it has a look of its own.
@@ -60,7 +62,7 @@ The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`.
 
 - **No implicit state machines.** What excludes each other is one enum with named cases that carry their data: `Load { Waiting(since), Failed(reason), Ready(items) }`, never `is_loading` with `error: Option<str>`. The only bools in a `State` are answers that have nothing to do with each other.
 - **`State`, `Msg`, `Out`, `on`, `draw`.** Only `on` changes the state. `draw` reads it, and does no work that `on` could have done once.
-- **Everything outside goes through a service:** the server, files, processes, the clock. `on` asks and never waits, and the answer comes back as a message. The live layer is given in `main.blood`, the mock is in `samples`. See `packages/blood/docs/SERVICES.md`.
+- **Everything outside goes through a service:** the server, files, processes, the clock. `on` asks and never waits, and the answer comes back as a message. The live layer is given in `main.blood`, the mock is in `samples`. What goes to a server goes through `client.calls`: see "Asking a server" in `packages/blood/docs/SERVICES.md`, and copy `calls/calls_tests.blood`.
 - **Platform code has its own files.** Native code is in a folder called `mac`, `linux` or `windows` of a package that wraps just that one thing, behind a service. Nothing else asks which platform it is on.
 - **Icons by meaning.** `icons.Icon.Terminal.symbol()`, never `kit.Symbol.…`. The whole set will be switched there.
 - **Look and controls come from `packages/blood/kit`.** Colors, sizes and springs are its tokens. A control that two parts need goes there.

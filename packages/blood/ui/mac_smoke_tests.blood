@@ -47,7 +47,7 @@ priv fn run_mac_probe(
     let source_path = td.join("${name}.m")?
     let bin_path = td.join("${name}.bin")?
     std.sys.write_text(source_path, source)?
-    let flags: Vec<str> = ["-I.", "-Ipkg/ui", "-Ipkg/ui/mac"]
+    let flags: Vec<str> = ["-I.", "-Ipackages/blood/ui", "-Ipackages/blood/ui/mac"]
     for flag in extra_flags { flags.push(flag.clone()) }
     build_mac_host(source_path, flags, bin_path)?
     let ran = run([bin_path])?
@@ -68,7 +68,7 @@ priv fn check_math_mode_poison(
     for arg in sdk_args { base.push(arg.clone()) }
     for arg in [
         "clang", "-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
-        "-target", target.clone(), min_def.clone(), "-I.", "-Ipkg/ui/mac", "-fsyntax-only",
+        "-target", target.clone(), min_def.clone(), "-I.", "-Ipackages/blood/ui/mac", "-fsyntax-only",
     ] { base.push(arg.clone()) }
     let old_argv = base.clone()
     old_argv.push(old_max_def.clone())

@@ -682,7 +682,7 @@ priv fn compile_mac_shell_probe(
         std.sys.arg(mut cmd, arg)
     }
     for flag in extra_flags { std.sys.arg(mut cmd, flag) }
-    for arg in ["-Ipkg/ui/mac", "-Ipkg/ui"] { std.sys.arg(mut cmd, arg) }
+    for arg in ["-Ipackages/blood/ui/mac", "-Ipackages/blood/ui"] { std.sys.arg(mut cmd, arg) }
     std.sys.arg(mut cmd, src)
     for host in extra_sources { std.sys.arg(mut cmd, host) }
     for host in [

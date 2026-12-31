@@ -1,0 +1,54 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum DataUpgradeProgressState { Running, Completed, Failed, Unrecognized(str) }
+pub fn DataUpgradeProgressState.text(x: DataUpgradeProgressState) -> str {
+    match x { .Running => "running", .Completed => "completed", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn DataUpgradeProgressState.from_text(text: str) -> DataUpgradeProgressState {
+    match text { "running" => .Running, "completed" => .Completed, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for DataUpgradeProgressState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<DataUpgradeProgressState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { DataUpgradeProgressState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("DataUpgradeProgressState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DataUpgradeProgress {
+    pub state: DataUpgradeProgressState
+    pub id: str
+    pub name: str
+    pub completed: i64
+    pub total: i64
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct EventCursorResponse {
+    pub cursor: i64
+}
+
+@derive(Eq, Show) pub enum EventKind { NavigationChanged, ProjectCreated, ProjectUpdated, ProjectDeleted, ProjectSetup, FirstRunUpdated, WorktreeCreated, WorktreeSetup, SandboxSetup, WorkspaceUpdated, WorkspaceDeleted, WorkspacePaneUpdated, WorkspacePaneDeleted, SessionCreated, SessionUpdated, SessionAttentionUpdated, SessionArchived, SessionUnarchived, SessionDeleted, SessionOutput, SessionQueueUpdated, SessionError, SessionAuthRequired, HarnessAuthUpdated, HarnessAccountUpdated, HarnessAuthFlowUpdated, HarnessLifecycleUpdated, HarnessNotice, SessionUpdateGateUpdated, SessionAutoResumeUpdated, TerminalOutput, TerminalExit, UpdateChanged, ServerFeaturesUpdated, RestartDrainUpdated, UpdateRunUpdated, McpUpdated, PluginSubscriptionsUpdated, BotUpdated, BotMessage, ThreadMessage, FeedChanged, SyncChanged, Unrecognized(str) }
+pub fn EventKind.text(x: EventKind) -> str {
+    match x { .NavigationChanged => "navigation.changed", .ProjectCreated => "project.created", .ProjectUpdated => "project.updated", .ProjectDeleted => "project.deleted", .ProjectSetup => "project.setup", .FirstRunUpdated => "firstRun.updated", .WorktreeCreated => "worktree.created", .WorktreeSetup => "worktree.setup", .SandboxSetup => "sandbox.setup", .WorkspaceUpdated => "workspace.updated", .WorkspaceDeleted => "workspace.deleted", .WorkspacePaneUpdated => "workspace.pane.updated", .WorkspacePaneDeleted => "workspace.pane.deleted", .SessionCreated => "session.created", .SessionUpdated => "session.updated", .SessionAttentionUpdated => "session.attention.updated", .SessionArchived => "session.archived", .SessionUnarchived => "session.unarchived", .SessionDeleted => "session.deleted", .SessionOutput => "session.output", .SessionQueueUpdated => "session.queue.updated", .SessionError => "session.error", .SessionAuthRequired => "session.authRequired", .HarnessAuthUpdated => "harness.auth.updated", .HarnessAccountUpdated => "harness.account.updated", .HarnessAuthFlowUpdated => "harness.authFlow.updated", .HarnessLifecycleUpdated => "harness.lifecycle.updated", .HarnessNotice => "harness.notice", .SessionUpdateGateUpdated => "session.updateGate.updated", .SessionAutoResumeUpdated => "session.autoResume.updated", .TerminalOutput => "terminal.output", .TerminalExit => "terminal.exit", .UpdateChanged => "update.changed", .ServerFeaturesUpdated => "server.features.updated", .RestartDrainUpdated => "restart.drain.updated", .UpdateRunUpdated => "update.run.updated", .McpUpdated => "mcp.updated", .PluginSubscriptionsUpdated => "plugin.subscriptions.updated", .BotUpdated => "bot.updated", .BotMessage => "bot.message", .ThreadMessage => "thread.message", .FeedChanged => "feed.changed", .SyncChanged => "sync.changed", .Unrecognized(text) => text.clone() }
+}
+pub fn EventKind.from_text(text: str) -> EventKind {
+    match text { "navigation.changed" => .NavigationChanged, "project.created" => .ProjectCreated, "project.updated" => .ProjectUpdated, "project.deleted" => .ProjectDeleted, "project.setup" => .ProjectSetup, "firstRun.updated" => .FirstRunUpdated, "worktree.created" => .WorktreeCreated, "worktree.setup" => .WorktreeSetup, "sandbox.setup" => .SandboxSetup, "workspace.updated" => .WorkspaceUpdated, "workspace.deleted" => .WorkspaceDeleted, "workspace.pane.updated" => .WorkspacePaneUpdated, "workspace.pane.deleted" => .WorkspacePaneDeleted, "session.created" => .SessionCreated, "session.updated" => .SessionUpdated, "session.attention.updated" => .SessionAttentionUpdated, "session.archived" => .SessionArchived, "session.unarchived" => .SessionUnarchived, "session.deleted" => .SessionDeleted, "session.output" => .SessionOutput, "session.queue.updated" => .SessionQueueUpdated, "session.error" => .SessionError, "session.authRequired" => .SessionAuthRequired, "harness.auth.updated" => .HarnessAuthUpdated, "harness.account.updated" => .HarnessAccountUpdated, "harness.authFlow.updated" => .HarnessAuthFlowUpdated, "harness.lifecycle.updated" => .HarnessLifecycleUpdated, "harness.notice" => .HarnessNotice, "session.updateGate.updated" => .SessionUpdateGateUpdated, "session.autoResume.updated" => .SessionAutoResumeUpdated, "terminal.output" => .TerminalOutput, "terminal.exit" => .TerminalExit, "update.changed" => .UpdateChanged, "server.features.updated" => .ServerFeaturesUpdated, "restart.drain.updated" => .RestartDrainUpdated, "update.run.updated" => .UpdateRunUpdated, "mcp.updated" => .McpUpdated, "plugin.subscriptions.updated" => .PluginSubscriptionsUpdated, "bot.updated" => .BotUpdated, "bot.message" => .BotMessage, "thread.message" => .ThreadMessage, "feed.changed" => .FeedChanged, "sync.changed" => .SyncChanged, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for EventKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<EventKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { EventKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("EventKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct EventEnvelope {
+    pub id: i64
+    @std.Json(omit_empty: true) pub global_event_id: Option<i64> = .None
+    @std.Json(omit_empty: true) pub subject_revision: Option<i64> = .None
+    pub server_id: str
+    pub kind: EventKind
+    pub subject_id: str
+    pub created_at: str
+    pub payload: Json
+}

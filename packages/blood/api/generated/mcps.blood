@@ -1,0 +1,293 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum BrowserUseConfigurationExtensionSetupMode { Development, WebStore, Unrecognized(str) }
+pub fn BrowserUseConfigurationExtensionSetupMode.text(x: BrowserUseConfigurationExtensionSetupMode) -> str {
+    match x { .Development => "development", .WebStore => "webStore", .Unrecognized(text) => text.clone() }
+}
+pub fn BrowserUseConfigurationExtensionSetupMode.from_text(text: str) -> BrowserUseConfigurationExtensionSetupMode {
+    match text { "development" => .Development, "webStore" => .WebStore, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for BrowserUseConfigurationExtensionSetupMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<BrowserUseConfigurationExtensionSetupMode>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BrowserUseConfigurationExtensionSetupMode.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("BrowserUseConfigurationExtensionSetupMode")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserUseConfiguration {
+    pub chrome_available: bool
+    pub chrome_connected: bool
+    pub managed_available: bool
+    @std.Json(omit_empty: true) pub extension_flow_supported: Option<bool> = .None
+    @std.Json(omit_empty: true) pub extension_setup_mode: Option<BrowserUseConfigurationExtensionSetupMode> = .None
+    @std.Json(omit_empty: true) pub unpacked_extension_installed: Option<bool> = .None
+    @std.Json(omit_empty: true) pub development_extension_path: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum McpTransport { Http, Stdio, Unrecognized(str) }
+pub fn McpTransport.text(x: McpTransport) -> str {
+    match x { .Http => "http", .Stdio => "stdio", .Unrecognized(text) => text.clone() }
+}
+pub fn McpTransport.from_text(text: str) -> McpTransport {
+    match text { "http" => .Http, "stdio" => .Stdio, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for McpTransport {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<McpTransport>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { McpTransport.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("McpTransport")? }
+}
+
+@derive(Eq, Show) pub enum McpAuthType { None, Bearer, Oauth, Unrecognized(str) }
+pub fn McpAuthType.text(x: McpAuthType) -> str {
+    match x { .None => "none", .Bearer => "bearer", .Oauth => "oauth", .Unrecognized(text) => text.clone() }
+}
+pub fn McpAuthType.from_text(text: str) -> McpAuthType {
+    match text { "none" => .None, "bearer" => .Bearer, "oauth" => .Oauth, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for McpAuthType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<McpAuthType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { McpAuthType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("McpAuthType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateMcpServerRequest {
+    pub name: str
+    @std.Json(omit_empty: true) pub catalog_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub catalog_version: Option<str> = .None
+    pub transport: McpTransport
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    @std.Json(omit_empty: true) pub args: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub env: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub headers: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub auth_type: Option<McpAuthType> = .None
+    @std.Json(omit_empty: true) pub bearer_token: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_scope: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_client_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_client_secret: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DetectMcpAuthRequest {
+    pub url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ImportNativeMcpsRequest {
+    pub identities: Vec<str>
+}
+
+@derive(Eq, Show) pub enum NativeMcpImportOutcomeStatus { Imported, Skipped, Failed, Unrecognized(str) }
+pub fn NativeMcpImportOutcomeStatus.text(x: NativeMcpImportOutcomeStatus) -> str {
+    match x { .Imported => "imported", .Skipped => "skipped", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn NativeMcpImportOutcomeStatus.from_text(text: str) -> NativeMcpImportOutcomeStatus {
+    match text { "imported" => .Imported, "skipped" => .Skipped, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for NativeMcpImportOutcomeStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<NativeMcpImportOutcomeStatus>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NativeMcpImportOutcomeStatus.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("NativeMcpImportOutcomeStatus")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpImportOutcome {
+    pub identity: str
+    pub status: NativeMcpImportOutcomeStatus
+    @std.Json(omit_empty: true) pub server_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub server_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    pub warnings: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpImportCandidate {
+    pub identity: str
+    pub name: str
+    pub transport: McpTransport
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    pub args: Vec<str>
+    pub found_in: Vec<str>
+    pub already_managed: bool
+}
+
+@derive(Eq, Show) pub enum NativeMcpServerScope { Global, Project, Unrecognized(str) }
+pub fn NativeMcpServerScope.text(x: NativeMcpServerScope) -> str {
+    match x { .Global => "global", .Project => "project", .Unrecognized(text) => text.clone() }
+}
+pub fn NativeMcpServerScope.from_text(text: str) -> NativeMcpServerScope {
+    match text { "global" => .Global, "project" => .Project, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for NativeMcpServerScope {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<NativeMcpServerScope>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { NativeMcpServerScope.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("NativeMcpServerScope")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpServer {
+    pub harness_id: str
+    pub harness_name: str
+    pub server_name: str
+    pub scope_: NativeMcpServerScope
+    pub config_path: str
+    pub transport: McpTransport
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    pub args: Vec<str>
+    pub env_names: Vec<str>
+    pub header_names: Vec<str>
+    @std.Json(omit_empty: true) pub enabled: Option<bool> = .None
+    pub supports_disable: bool
+    pub supports_remove: bool
+    pub identity: str
+    pub already_managed: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpHarnessServers {
+    pub harness_id: str
+    pub harness_name: str
+    pub harness_symbol: str
+    pub config_path: str
+    pub exists: bool
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+    pub servers: Vec<NativeMcpServer>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpScan {
+    pub candidates: Vec<NativeMcpImportCandidate>
+    pub harnesses: Vec<NativeMcpHarnessServers>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ImportNativeMcpsResult {
+    pub outcomes: Vec<NativeMcpImportOutcome>
+    pub scan: NativeMcpScan
+}
+
+@derive(Eq, Show) pub enum McpServerKind { Managed, BrowserUse, ComputerUse, Codevisor, Unrecognized(str) }
+pub fn McpServerKind.text(x: McpServerKind) -> str {
+    match x { .Managed => "managed", .BrowserUse => "browserUse", .ComputerUse => "computerUse", .Codevisor => "codevisor", .Unrecognized(text) => text.clone() }
+}
+pub fn McpServerKind.from_text(text: str) -> McpServerKind {
+    match text { "managed" => .Managed, "browserUse" => .BrowserUse, "computerUse" => .ComputerUse, "codevisor" => .Codevisor, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for McpServerKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<McpServerKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { McpServerKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("McpServerKind")? }
+}
+
+@derive(Eq, Show) pub enum McpConnectionState { Disconnected, Connecting, Connected, NeedsSetup, Unavailable, NeedsAuthorization, Expired, Error, Unrecognized(str) }
+pub fn McpConnectionState.text(x: McpConnectionState) -> str {
+    match x { .Disconnected => "disconnected", .Connecting => "connecting", .Connected => "connected", .NeedsSetup => "needsSetup", .Unavailable => "unavailable", .NeedsAuthorization => "needsAuthorization", .Expired => "expired", .Error => "error", .Unrecognized(text) => text.clone() }
+}
+pub fn McpConnectionState.from_text(text: str) -> McpConnectionState {
+    match text { "disconnected" => .Disconnected, "connecting" => .Connecting, "connected" => .Connected, "needsSetup" => .NeedsSetup, "unavailable" => .Unavailable, "needsAuthorization" => .NeedsAuthorization, "expired" => .Expired, "error" => .Error, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for McpConnectionState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<McpConnectionState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { McpConnectionState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("McpConnectionState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct McpServer {
+    pub id: str
+    pub name: str
+    pub kind: McpServerKind
+    pub can_edit: bool
+    pub can_remove: bool
+    pub transport: McpTransport
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    pub args: Vec<str>
+    @std.Json(omit_empty: true) pub header_names: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub environment_names: Option<Vec<str>> = .None
+    pub enabled: bool
+    pub auth_type: McpAuthType
+    @std.Json(omit_empty: true) pub oauth_scope: Option<str> = .None
+    pub connection_state: McpConnectionState
+    pub tool_count: i64
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    @std.Json(omit_empty: true) pub catalog_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub catalog_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub capabilities: Option<PluginCapabilities> = .None
+    @std.Json(omit_empty: true) pub age_rating: Option<Json> = .None
+    pub created_at: str
+    pub updated_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineMcpState {
+    pub machine_id: str
+    pub server: McpServer
+    pub disabled_here: bool
+    pub enabled: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct McpAuthDetection {
+    pub auth_type: McpAuthType
+    pub detail: str
+    @std.Json(omit_empty: true) pub suggested_name: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct McpOAuthStartResponse {
+    pub authorization_url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct McpTool {
+    pub server_id: str
+    pub server_name: str
+    pub name: str
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub input_schema: Json
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct NativeMcpRemoval {
+    pub id: str
+    pub harness_id: str
+    pub config_path: str
+    pub server_name: str
+    pub removed_at: str
+    @std.Json(omit_empty: true) pub restored_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RemoveNativeMcpRequest {
+    pub harness_id: str
+    pub server_name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RemoveNativeMcpResult {
+    pub removal: NativeMcpRemoval
+    pub scan: NativeMcpScan
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SetMachineMcpEnabledRequest {
+    pub enabled: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SetNativeMcpEnabledRequest {
+    pub harness_id: str
+    pub server_name: str
+    pub enabled: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateMcpServerRequest {
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub command: Option<str> = .None
+    @std.Json(omit_empty: true) pub args: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub env: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub headers: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub remove_env: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub remove_headers: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub auth_type: Option<McpAuthType> = .None
+    @std.Json(omit_empty: true) pub bearer_token: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_scope: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_client_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth_client_secret: Option<str> = .None
+}

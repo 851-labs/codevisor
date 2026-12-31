@@ -1,0 +1,45 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum ExecutionJobState { Running, Completed, Failed, Cancelled, Unrecognized(str) }
+pub fn ExecutionJobState.text(x: ExecutionJobState) -> str {
+    match x { .Running => "running", .Completed => "completed", .Failed => "failed", .Cancelled => "cancelled", .Unrecognized(text) => text.clone() }
+}
+pub fn ExecutionJobState.from_text(text: str) -> ExecutionJobState {
+    match text { "running" => .Running, "completed" => .Completed, "failed" => .Failed, "cancelled" => .Cancelled, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ExecutionJobState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ExecutionJobState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ExecutionJobState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ExecutionJobState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExecutionJob {
+    pub job_id: str
+    pub session_id: str
+    pub description: str
+    pub state: ExecutionJobState
+    pub started_at: str
+    @std.Json(omit_empty: true) pub finished_at: Option<str> = .None
+    pub elapsed_ms: i64
+    pub running: Vec<str>
+    @std.Json(omit_empty: true) pub progress: Option<str> = .None
+    pub logs: Vec<str>
+    pub output_path: str
+    @std.Json(omit_empty: true) pub result: Option<Json> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExecutionJobList {
+    pub jobs: Vec<ExecutionJob>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForExecutionJobRequest {
+    @std.Json(omit_empty: true) pub timeout_ms: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForExecutionJobResponse {
+    pub job: ExecutionJob
+    pub timed_out: bool
+}

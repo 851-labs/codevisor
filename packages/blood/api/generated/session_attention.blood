@@ -1,0 +1,30 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum ActionRequiredKind { Question, Approval, PlanApproval, Unrecognized(str) }
+pub fn ActionRequiredKind.text(x: ActionRequiredKind) -> str {
+    match x { .Question => "question", .Approval => "approval", .PlanApproval => "planApproval", .Unrecognized(text) => text.clone() }
+}
+pub fn ActionRequiredKind.from_text(text: str) -> ActionRequiredKind {
+    match text { "question" => .Question, "approval" => .Approval, "planApproval" => .PlanApproval, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ActionRequiredKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ActionRequiredKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ActionRequiredKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ActionRequiredKind")? }
+}
+
+@derive(Eq, Show) pub enum TurnFailure { Error, UsageLimit, Unrecognized(str) }
+pub fn TurnFailure.text(x: TurnFailure) -> str {
+    match x { .Error => "error", .UsageLimit => "usageLimit", .Unrecognized(text) => text.clone() }
+}
+pub fn TurnFailure.from_text(text: str) -> TurnFailure {
+    match text { "error" => .Error, "usageLimit" => .UsageLimit, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for TurnFailure {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<TurnFailure>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { TurnFailure.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("TurnFailure")? }
+}

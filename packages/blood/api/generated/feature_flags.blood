@@ -1,0 +1,17 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeatureFlagState {
+    pub id: str
+    pub title: str
+    pub description: str
+    pub enabled: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeatureFlagsResponse {
+    pub flags: Vec<FeatureFlagState>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SetFeatureFlagRequest {
+    pub enabled: bool
+}

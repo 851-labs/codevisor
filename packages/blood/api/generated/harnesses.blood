@@ -1,0 +1,559 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AnswerHarnessAuthRequest {
+    pub code: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AnswerOpenCodeAuthRequest {
+    pub code: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AnswerPiAuthRequest {
+    pub value: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateHarnessAccountRequest {
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessLaunchKind { Executable, Npx, Uvx, Unknown, Unrecognized(str) }
+pub fn HarnessLaunchKind.text(x: HarnessLaunchKind) -> str {
+    match x { .Executable => "executable", .Npx => "npx", .Uvx => "uvx", .Unknown => "unknown", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessLaunchKind.from_text(text: str) -> HarnessLaunchKind {
+    match text { "executable" => .Executable, "npx" => .Npx, "uvx" => .Uvx, "unknown" => .Unknown, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessLaunchKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessLaunchKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessLaunchKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessLaunchKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessPreference {
+    @std.Json(omit_empty: true) pub enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub installed: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessSettings {
+    @std.Json(omit_empty: true) pub global: Option<HarnessPreference> = .None
+    @std.Json(omit_empty: true) pub override: Option<HarnessPreference> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessReadinessState { Ready, Unavailable, Unrecognized(str) }
+pub fn HarnessReadinessState.text(x: HarnessReadinessState) -> str {
+    match x { .Ready => "ready", .Unavailable => "unavailable", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessReadinessState.from_text(text: str) -> HarnessReadinessState {
+    match text { "ready" => .Ready, "unavailable" => .Unavailable, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessReadinessState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessReadinessState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessReadinessState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessReadinessState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessReadiness {
+    pub state: HarnessReadinessState
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    @std.Json(omit_empty: true) pub path: Option<str> = .None
+    @std.Json(omit_empty: true) pub version: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessAuthState { Checking, Authenticated, Unauthenticated, Expired, NotRequired, Unavailable, Error, Unrecognized(str) }
+pub fn HarnessAuthState.text(x: HarnessAuthState) -> str {
+    match x { .Checking => "checking", .Authenticated => "authenticated", .Unauthenticated => "unauthenticated", .Expired => "expired", .NotRequired => "notRequired", .Unavailable => "unavailable", .Error => "error", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessAuthState.from_text(text: str) -> HarnessAuthState {
+    match text { "checking" => .Checking, "authenticated" => .Authenticated, "unauthenticated" => .Unauthenticated, "expired" => .Expired, "notRequired" => .NotRequired, "unavailable" => .Unavailable, "error" => .Error, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessAuthState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessAuthState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessAuthState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessAuthState")? }
+}
+
+@derive(Eq, Show) pub enum HarnessAccountProfileKind { Default, Managed, Unrecognized(str) }
+pub fn HarnessAccountProfileKind.text(x: HarnessAccountProfileKind) -> str {
+    match x { .Default => "default", .Managed => "managed", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessAccountProfileKind.from_text(text: str) -> HarnessAccountProfileKind {
+    match text { "default" => .Default, "managed" => .Managed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessAccountProfileKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessAccountProfileKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessAccountProfileKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessAccountProfileKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAccount {
+    pub id: str
+    pub harness_id: str
+    pub profile_kind: HarnessAccountProfileKind
+    pub label: str
+    @std.Json(omit_empty: true) pub email: Option<str> = .None
+    @std.Json(omit_empty: true) pub organization_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub auth_method: Option<str> = .None
+    pub auth_state: HarnessAuthState
+    pub is_active: bool
+    pub can_login: bool
+    pub can_logout: bool
+    @std.Json(omit_empty: true) pub last_checked_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessAuthMethodKind { Browser, DeviceCode, Terminal, Agent, ApiKey, Unrecognized(str) }
+pub fn HarnessAuthMethodKind.text(x: HarnessAuthMethodKind) -> str {
+    match x { .Browser => "browser", .DeviceCode => "deviceCode", .Terminal => "terminal", .Agent => "agent", .ApiKey => "apiKey", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessAuthMethodKind.from_text(text: str) -> HarnessAuthMethodKind {
+    match text { "browser" => .Browser, "deviceCode" => .DeviceCode, "terminal" => .Terminal, "agent" => .Agent, "apiKey" => .ApiKey, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessAuthMethodKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessAuthMethodKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessAuthMethodKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessAuthMethodKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthMethod {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub kind: HarnessAuthMethodKind
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessNotice {
+    pub id: str
+    pub message: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuth {
+    pub state: HarnessAuthState
+    @std.Json(omit_empty: true) pub active_account_id: Option<str> = .None
+    pub accounts: Vec<HarnessAccount>
+    pub login_methods: Vec<HarnessAuthMethod>
+    pub supports_multiple_accounts: bool
+    @std.Json(omit_empty: true) pub detail: Option<str> = .None
+    @std.Json(omit_empty: true) pub notice: Option<HarnessNotice> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessInstallMethodKind { Brew, Npm, Curl, Uv, Unrecognized(str) }
+pub fn HarnessInstallMethodKind.text(x: HarnessInstallMethodKind) -> str {
+    match x { .Brew => "brew", .Npm => "npm", .Curl => "curl", .Uv => "uv", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessInstallMethodKind.from_text(text: str) -> HarnessInstallMethodKind {
+    match text { "brew" => .Brew, "npm" => .Npm, "curl" => .Curl, "uv" => .Uv, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessInstallMethodKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessInstallMethodKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessInstallMethodKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessInstallMethodKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessInstallMethod {
+    pub id: str
+    pub kind: HarnessInstallMethodKind
+    pub label: str
+    pub command: str
+    pub available: bool
+    pub recommended: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessUpdateInfo {
+    @std.Json(omit_empty: true) pub installed_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub latest_version: Option<str> = .None
+    pub update_available: bool
+    @std.Json(omit_empty: true) pub source: Option<str> = .None
+    @std.Json(omit_empty: true) pub install_origin: Option<str> = .None
+    @std.Json(omit_empty: true) pub channel: Option<str> = .None
+    @std.Json(omit_empty: true) pub checked_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub notes: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum HarnessLifecycleStatePhase { Idle, Installing, Uninstalling, Updating, Failed, Unrecognized(str) }
+pub fn HarnessLifecycleStatePhase.text(x: HarnessLifecycleStatePhase) -> str {
+    match x { .Idle => "idle", .Installing => "installing", .Uninstalling => "uninstalling", .Updating => "updating", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessLifecycleStatePhase.from_text(text: str) -> HarnessLifecycleStatePhase {
+    match text { "idle" => .Idle, "installing" => .Installing, "uninstalling" => .Uninstalling, "updating" => .Updating, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessLifecycleStatePhase {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessLifecycleStatePhase>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessLifecycleStatePhase.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessLifecycleStatePhase")? }
+}
+
+@derive(Eq, Show) pub enum HarnessOperationPhase { Installing, Uninstalling, Updating, Unrecognized(str) }
+pub fn HarnessOperationPhase.text(x: HarnessOperationPhase) -> str {
+    match x { .Installing => "installing", .Uninstalling => "uninstalling", .Updating => "updating", .Unrecognized(text) => text.clone() }
+}
+pub fn HarnessOperationPhase.from_text(text: str) -> HarnessOperationPhase {
+    match text { "installing" => .Installing, "uninstalling" => .Uninstalling, "updating" => .Updating, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for HarnessOperationPhase {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessOperationPhase>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessOperationPhase.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessOperationPhase")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessLifecycleState {
+    pub phase: HarnessLifecycleStatePhase
+    @std.Json(omit_empty: true) pub failed_phase: Option<HarnessOperationPhase> = .None
+    @std.Json(omit_empty: true) pub target_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub method_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub terminal_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+    @std.Json(omit_empty: true) pub started_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Harness {
+    pub id: str
+    pub name: str
+    pub symbol_name: str
+    pub source: str
+    pub launch_kind: HarnessLaunchKind
+    pub enabled: bool
+    @std.Json(omit_empty: true) pub desired_enabled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub settings: Option<HarnessSettings> = .None
+    pub readiness: HarnessReadiness
+    @std.Json(omit_empty: true) pub auth: Option<HarnessAuth> = .None
+    @std.Json(omit_empty: true) pub install_hint: Option<str> = .None
+    @std.Json(omit_empty: true) pub install_methods: Option<Vec<HarnessInstallMethod>> = .None
+    @std.Json(omit_empty: true) pub update_info: Option<HarnessUpdateInfo> = .None
+    @std.Json(omit_empty: true) pub lifecycle: Option<HarnessLifecycleState> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthFlowBrowser {
+    pub id: str
+    pub account_id: str
+    pub kind: str = "browser"
+    pub url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthFlowDeviceCode {
+    pub id: str
+    pub account_id: str
+    pub kind: str = "deviceCode"
+    pub verification_url: str
+    pub user_code: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthFlowTerminal {
+    pub id: str
+    pub account_id: str
+    pub kind: str = "terminal"
+    pub terminal_id: str
+    @std.Json(omit_empty: true) pub terminal_key: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthFlowPasteCode {
+    pub id: str
+    pub account_id: str
+    pub kind: str = "pasteCode"
+    pub url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessAuthFlowComplete {
+    pub id: str
+    pub account_id: str
+    pub kind: str = "complete"
+}
+
+@derive(Eq) pub enum HarnessAuthFlow { Browser(HarnessAuthFlowBrowser), DeviceCode(HarnessAuthFlowDeviceCode), Terminal(HarnessAuthFlowTerminal), PasteCode(HarnessAuthFlowPasteCode), Complete(HarnessAuthFlowComplete), Unrecognized(Json) }
+fn HarnessAuthFlow.to_text(x: HarnessAuthFlow) -> Json {
+    match x {
+        .Browser(it) => Json { text: std.json.encode(it) }
+        .DeviceCode(it) => Json { text: std.json.encode(it) }
+        .Terminal(it) => Json { text: std.json.encode(it) }
+        .PasteCode(it) => Json { text: std.json.encode(it) }
+        .Complete(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn HarnessAuthFlow.from_text(move it: Json) -> HarnessAuthFlow fails { std.json.Bad } {
+    match it.text_field("kind") {
+        "browser" => .Browser(std.json.decode(it.text)?)
+        "deviceCode" => .DeviceCode(std.json.decode(it.text)?)
+        "terminal" => .Terminal(std.json.decode(it.text)?)
+        "pasteCode" => .PasteCode(std.json.decode(it.text)?)
+        "complete" => .Complete(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for HarnessAuthFlow {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<HarnessAuthFlow>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { HarnessAuthFlow.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("HarnessAuthFlow")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct HarnessBundledApp {
+    pub app_name: str
+    pub bundle_path: str
+    @std.Json(omit_empty: true) pub installed_version: Option<str> = .None
+    @std.Json(omit_empty: true) pub latest_version: Option<str> = .None
+    pub update_available: bool
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthAuthorizationMethod { Auto, Code, Unrecognized(str) }
+pub fn OpenCodeAuthAuthorizationMethod.text(x: OpenCodeAuthAuthorizationMethod) -> str {
+    match x { .Auto => "auto", .Code => "code", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthAuthorizationMethod.from_text(text: str) -> OpenCodeAuthAuthorizationMethod {
+    match text { "auto" => .Auto, "code" => .Code, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthAuthorizationMethod {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthAuthorizationMethod>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthAuthorizationMethod.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthAuthorizationMethod")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthAuthorization {
+    pub url: str
+    pub method: OpenCodeAuthAuthorizationMethod
+    pub instructions: str
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthFlowState { Running, Waiting, Complete, Error, Unrecognized(str) }
+pub fn OpenCodeAuthFlowState.text(x: OpenCodeAuthFlowState) -> str {
+    match x { .Running => "running", .Waiting => "waiting", .Complete => "complete", .Error => "error", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthFlowState.from_text(text: str) -> OpenCodeAuthFlowState {
+    match text { "running" => .Running, "waiting" => .Waiting, "complete" => .Complete, "error" => .Error, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthFlowState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthFlowState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthFlowState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthFlowState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthFlow {
+    pub id: str
+    pub account_id: str
+    pub provider_id: str
+    pub state: OpenCodeAuthFlowState
+    @std.Json(omit_empty: true) pub authorization: Option<OpenCodeAuthAuthorization> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_name: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthMethodType { Api, Oauth, Unrecognized(str) }
+pub fn OpenCodeAuthMethodType.text(x: OpenCodeAuthMethodType) -> str {
+    match x { .Api => "api", .Oauth => "oauth", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthMethodType.from_text(text: str) -> OpenCodeAuthMethodType {
+    match text { "api" => .Api, "oauth" => .Oauth, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthMethodType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthMethodType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthMethodType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthMethodType")? }
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthPromptType { Text, Select, Unrecognized(str) }
+pub fn OpenCodeAuthPromptType.text(x: OpenCodeAuthPromptType) -> str {
+    match x { .Text => "text", .Select => "select", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthPromptType.from_text(text: str) -> OpenCodeAuthPromptType {
+    match text { "text" => .Text, "select" => .Select, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthPromptType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthPromptType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthPromptType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthPromptType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthPromptOption {
+    pub value: str
+    pub label: str
+    @std.Json(omit_empty: true) pub hint: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthPromptConditionOp { Eq, Neq, Unrecognized(str) }
+pub fn OpenCodeAuthPromptConditionOp.text(x: OpenCodeAuthPromptConditionOp) -> str {
+    match x { .Eq => "eq", .Neq => "neq", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthPromptConditionOp.from_text(text: str) -> OpenCodeAuthPromptConditionOp {
+    match text { "eq" => .Eq, "neq" => .Neq, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthPromptConditionOp {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthPromptConditionOp>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthPromptConditionOp.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthPromptConditionOp")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthPromptCondition {
+    pub key: str
+    pub op: OpenCodeAuthPromptConditionOp
+    pub value: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthPrompt {
+    pub type_: OpenCodeAuthPromptType
+    pub key: str
+    pub message: str
+    @std.Json(omit_empty: true) pub placeholder: Option<str> = .None
+    pub options: Vec<OpenCodeAuthPromptOption>
+    @std.Json(omit_empty: true) pub required: Option<bool> = .None
+    @std.Json(omit_empty: true) pub default_value: Option<str> = .None
+    @std.Json(omit_empty: true) pub when: Option<OpenCodeAuthPromptCondition> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthMethod {
+    pub id: str
+    pub type_: OpenCodeAuthMethodType
+    pub label: str
+    pub prompts: Vec<OpenCodeAuthPrompt>
+}
+
+@derive(Eq, Show) pub enum OpenCodeAuthProviderCredentialType { Api, Oauth, Wellknown, Unrecognized(str) }
+pub fn OpenCodeAuthProviderCredentialType.text(x: OpenCodeAuthProviderCredentialType) -> str {
+    match x { .Api => "api", .Oauth => "oauth", .Wellknown => "wellknown", .Unrecognized(text) => text.clone() }
+}
+pub fn OpenCodeAuthProviderCredentialType.from_text(text: str) -> OpenCodeAuthProviderCredentialType {
+    match text { "api" => .Api, "oauth" => .Oauth, "wellknown" => .Wellknown, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for OpenCodeAuthProviderCredentialType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<OpenCodeAuthProviderCredentialType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { OpenCodeAuthProviderCredentialType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("OpenCodeAuthProviderCredentialType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct OpenCodeAuthProvider {
+    pub id: str
+    pub name: str
+    pub methods: Vec<OpenCodeAuthMethod>
+    @std.Json(omit_empty: true) pub credential_type: Option<OpenCodeAuthProviderCredentialType> = .None
+    @std.Json(omit_empty: true) pub account_label: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum PiAuthEventType { Info, AuthUrl, DeviceCode, Progress, Unrecognized(str) }
+pub fn PiAuthEventType.text(x: PiAuthEventType) -> str {
+    match x { .Info => "info", .AuthUrl => "auth_url", .DeviceCode => "device_code", .Progress => "progress", .Unrecognized(text) => text.clone() }
+}
+pub fn PiAuthEventType.from_text(text: str) -> PiAuthEventType {
+    match text { "info" => .Info, "auth_url" => .AuthUrl, "device_code" => .DeviceCode, "progress" => .Progress, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PiAuthEventType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PiAuthEventType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PiAuthEventType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PiAuthEventType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PiAuthEvent {
+    pub type_: PiAuthEventType
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub user_code: Option<str> = .None
+    @std.Json(omit_empty: true) pub verification_url: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum PiAuthMethod { ApiKey, Oauth, Unrecognized(str) }
+pub fn PiAuthMethod.text(x: PiAuthMethod) -> str {
+    match x { .ApiKey => "api_key", .Oauth => "oauth", .Unrecognized(text) => text.clone() }
+}
+pub fn PiAuthMethod.from_text(text: str) -> PiAuthMethod {
+    match text { "api_key" => .ApiKey, "oauth" => .Oauth, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PiAuthMethod {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PiAuthMethod>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PiAuthMethod.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PiAuthMethod")? }
+}
+
+@derive(Eq, Show) pub enum PiAuthPromptType { Text, Secret, Select, ManualCode, Unrecognized(str) }
+pub fn PiAuthPromptType.text(x: PiAuthPromptType) -> str {
+    match x { .Text => "text", .Secret => "secret", .Select => "select", .ManualCode => "manual_code", .Unrecognized(text) => text.clone() }
+}
+pub fn PiAuthPromptType.from_text(text: str) -> PiAuthPromptType {
+    match text { "text" => .Text, "secret" => .Secret, "select" => .Select, "manual_code" => .ManualCode, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PiAuthPromptType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PiAuthPromptType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PiAuthPromptType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PiAuthPromptType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PiAuthPromptOption {
+    pub id: str
+    pub label: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PiAuthPrompt {
+    pub id: str
+    pub type_: PiAuthPromptType
+    pub message: str
+    @std.Json(omit_empty: true) pub placeholder: Option<str> = .None
+    pub options: Vec<PiAuthPromptOption>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PiAuthProvider {
+    pub id: str
+    pub name: str
+    pub methods: Vec<PiAuthMethod>
+    @std.Json(omit_empty: true) pub credential_type: Option<PiAuthMethod> = .None
+}
+
+@derive(Eq, Show) pub enum PiAuthProviderFlowState { Running, Waiting, Complete, Error, Unrecognized(str) }
+pub fn PiAuthProviderFlowState.text(x: PiAuthProviderFlowState) -> str {
+    match x { .Running => "running", .Waiting => "waiting", .Complete => "complete", .Error => "error", .Unrecognized(text) => text.clone() }
+}
+pub fn PiAuthProviderFlowState.from_text(text: str) -> PiAuthProviderFlowState {
+    match text { "running" => .Running, "waiting" => .Waiting, "complete" => .Complete, "error" => .Error, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PiAuthProviderFlowState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PiAuthProviderFlowState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PiAuthProviderFlowState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PiAuthProviderFlowState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PiAuthProviderFlow {
+    pub id: str
+    pub provider_id: str
+    pub state: PiAuthProviderFlowState
+    @std.Json(omit_empty: true) pub prompt: Option<PiAuthPrompt> = .None
+    @std.Json(omit_empty: true) pub event: Option<PiAuthEvent> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartHarnessLoginRequest {
+    @std.Json(omit_empty: true) pub method_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub api_key: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartOpenCodeAuthRequest {
+    pub method_id: str
+    @std.Json(omit_empty: true) pub inputs: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub api_key: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartPiAuthRequest {
+    pub method: PiAuthMethod
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateHarnessAccountRequest {
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateHarnessRequest {
+    pub enabled: bool
+}

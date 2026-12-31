@@ -1,0 +1,190 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum SimulatorAppearance { Light, Dark, Unrecognized(str) }
+pub fn SimulatorAppearance.text(x: SimulatorAppearance) -> str {
+    match x { .Light => "light", .Dark => "dark", .Unrecognized(text) => text.clone() }
+}
+pub fn SimulatorAppearance.from_text(text: str) -> SimulatorAppearance {
+    match text { "light" => .Light, "dark" => .Dark, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SimulatorAppearance {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SimulatorAppearance>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SimulatorAppearance.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SimulatorAppearance")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorAudioDevice {
+    pub uid: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorChrome {
+    pub identifier: str
+    pub definition: Json
+    pub images: std.Map<str, str>
+}
+
+@derive(Eq, Show) pub enum SimulatorColorFilter { None, Protanopia, Deuteranopia, Tritanopia, Grayscale, Unrecognized(str) }
+pub fn SimulatorColorFilter.text(x: SimulatorColorFilter) -> str {
+    match x { .None => "none", .Protanopia => "protanopia", .Deuteranopia => "deuteranopia", .Tritanopia => "tritanopia", .Grayscale => "grayscale", .Unrecognized(text) => text.clone() }
+}
+pub fn SimulatorColorFilter.from_text(text: str) -> SimulatorColorFilter {
+    match text { "none" => .None, "protanopia" => .Protanopia, "deuteranopia" => .Deuteranopia, "tritanopia" => .Tritanopia, "grayscale" => .Grayscale, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SimulatorColorFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SimulatorColorFilter>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SimulatorColorFilter.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SimulatorColorFilter")? }
+}
+
+@derive(Eq, Show) pub enum SimulatorContentSize { ExtraSmall, Small, Medium, Large, ExtraLarge, ExtraExtraLarge, ExtraExtraExtraLarge, AccessibilityMedium, AccessibilityLarge, AccessibilityExtraLarge, AccessibilityExtraExtraLarge, AccessibilityExtraExtraExtraLarge, Unrecognized(str) }
+pub fn SimulatorContentSize.text(x: SimulatorContentSize) -> str {
+    match x { .ExtraSmall => "extra-small", .Small => "small", .Medium => "medium", .Large => "large", .ExtraLarge => "extra-large", .ExtraExtraLarge => "extra-extra-large", .ExtraExtraExtraLarge => "extra-extra-extra-large", .AccessibilityMedium => "accessibility-medium", .AccessibilityLarge => "accessibility-large", .AccessibilityExtraLarge => "accessibility-extra-large", .AccessibilityExtraExtraLarge => "accessibility-extra-extra-large", .AccessibilityExtraExtraExtraLarge => "accessibility-extra-extra-extra-large", .Unrecognized(text) => text.clone() }
+}
+pub fn SimulatorContentSize.from_text(text: str) -> SimulatorContentSize {
+    match text { "extra-small" => .ExtraSmall, "small" => .Small, "medium" => .Medium, "large" => .Large, "extra-large" => .ExtraLarge, "extra-extra-large" => .ExtraExtraLarge, "extra-extra-extra-large" => .ExtraExtraExtraLarge, "accessibility-medium" => .AccessibilityMedium, "accessibility-large" => .AccessibilityLarge, "accessibility-extra-large" => .AccessibilityExtraLarge, "accessibility-extra-extra-large" => .AccessibilityExtraExtraLarge, "accessibility-extra-extra-extra-large" => .AccessibilityExtraExtraExtraLarge, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SimulatorContentSize {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SimulatorContentSize>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SimulatorContentSize.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SimulatorContentSize")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorCreateDevice {
+    pub name: str
+    pub device_type_identifier: str
+    pub runtime_identifier: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDeviceRuntime {
+    pub identifier: str
+    pub name: str
+    pub platform: str
+    pub version: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDeviceType {
+    pub identifier: str
+    pub name: str
+    pub product_family: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDevice {
+    pub udid: str
+    pub name: str
+    pub state: str
+    pub runtime: SimulatorDeviceRuntime
+    pub device_type: SimulatorDeviceType
+    @std.Json(omit_empty: true) pub last_booted_at: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum SimulatorDeviceActionAction { Boot, Shutdown, Restart, Delete, Unrecognized(str) }
+pub fn SimulatorDeviceActionAction.text(x: SimulatorDeviceActionAction) -> str {
+    match x { .Boot => "boot", .Shutdown => "shutdown", .Restart => "restart", .Delete => "delete", .Unrecognized(text) => text.clone() }
+}
+pub fn SimulatorDeviceActionAction.from_text(text: str) -> SimulatorDeviceActionAction {
+    match text { "boot" => .Boot, "shutdown" => .Shutdown, "restart" => .Restart, "delete" => .Delete, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SimulatorDeviceActionAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SimulatorDeviceActionAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SimulatorDeviceActionAction.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SimulatorDeviceActionAction")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDeviceAction {
+    pub udid: str
+    pub action: SimulatorDeviceActionAction
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDisplay {
+    pub name: str
+    pub width: i64
+    pub height: i64
+    pub scale: f64
+    pub corner_radii: Vec<i64>
+    @std.Json(omit_empty: true) pub chrome_identifier: Option<str> = .None
+    @std.Json(omit_empty: true) pub mask: Option<str> = .None
+    pub has_digitizer: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorDeviceTypeDetail {
+    pub identifier: str
+    pub name: str
+    pub product_family: str
+    pub features: Vec<str>
+    @std.Json(omit_empty: true) pub chrome_identifier: Option<str> = .None
+    pub displays: Vec<SimulatorDisplay>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorRuntime {
+    pub identifier: str
+    pub name: str
+    pub platform: str
+    pub version: str
+    pub device_type_identifiers: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorList {
+    pub devices: Vec<SimulatorDevice>
+    pub device_types: Vec<SimulatorDeviceType>
+    pub runtimes: Vec<SimulatorRuntime>
+}
+
+@derive(Eq, Show) pub enum SimulatorLocation { None, Apple, CityRun, CityBicycleRide, FreewayDrive, Unrecognized(str) }
+pub fn SimulatorLocation.text(x: SimulatorLocation) -> str {
+    match x { .None => "none", .Apple => "apple", .CityRun => "city-run", .CityBicycleRide => "city-bicycle-ride", .FreewayDrive => "freeway-drive", .Unrecognized(text) => text.clone() }
+}
+pub fn SimulatorLocation.from_text(text: str) -> SimulatorLocation {
+    match text { "none" => .None, "apple" => .Apple, "city-run" => .CityRun, "city-bicycle-ride" => .CityBicycleRide, "freeway-drive" => .FreewayDrive, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SimulatorLocation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SimulatorLocation>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SimulatorLocation.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SimulatorLocation")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorRenameDevice {
+    pub udid: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorSettings {
+    @std.Json(omit_empty: true) pub appearance: Option<SimulatorAppearance> = .None
+    @std.Json(omit_empty: true) pub liquid_glass: Option<i64> = .None
+    @std.Json(omit_empty: true) pub color_filter: Option<SimulatorColorFilter> = .None
+    @std.Json(omit_empty: true) pub content_size: Option<SimulatorContentSize> = .None
+    @std.Json(omit_empty: true) pub increase_contrast: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reduce_motion: Option<bool> = .None
+    @std.Json(omit_empty: true) pub show_borders: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reduce_transparency: Option<bool> = .None
+    @std.Json(omit_empty: true) pub voice_over: Option<bool> = .None
+    pub location: SimulatorLocation
+    @std.Json(omit_empty: true) pub volume: Option<f64> = .None
+    @std.Json(omit_empty: true) pub audio_output: Option<str> = .None
+    @std.Json(omit_empty: true) pub audio_input: Option<str> = .None
+    @std.Json(omit_empty: true) pub audio_outputs: Option<Vec<SimulatorAudioDevice>> = .None
+    @std.Json(omit_empty: true) pub audio_inputs: Option<Vec<SimulatorAudioDevice>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SimulatorSettingsChange {
+    pub udid: str
+    @std.Json(omit_empty: true) pub appearance: Option<SimulatorAppearance> = .None
+    @std.Json(omit_empty: true) pub liquid_glass: Option<i64> = .None
+    @std.Json(omit_empty: true) pub color_filter: Option<SimulatorColorFilter> = .None
+    @std.Json(omit_empty: true) pub content_size: Option<SimulatorContentSize> = .None
+    @std.Json(omit_empty: true) pub increase_contrast: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reduce_motion: Option<bool> = .None
+    @std.Json(omit_empty: true) pub show_borders: Option<bool> = .None
+    @std.Json(omit_empty: true) pub reduce_transparency: Option<bool> = .None
+    @std.Json(omit_empty: true) pub voice_over: Option<bool> = .None
+    @std.Json(omit_empty: true) pub location: Option<SimulatorLocation> = .None
+    @std.Json(omit_empty: true) pub volume: Option<f64> = .None
+    @std.Json(omit_empty: true) pub audio_output: Option<str> = .None
+    @std.Json(omit_empty: true) pub audio_input: Option<str> = .None
+}

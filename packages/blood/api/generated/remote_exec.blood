@@ -1,0 +1,206 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExecRequest {
+    pub command: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    @std.Json(omit_empty: true) pub timeout: Option<i64> = .None
+    @std.Json(rename: "run_in_background", omit_empty: true) pub run_in_background: Option<bool> = .None
+    @std.Json(omit_empty: true) pub cwd: Option<str> = .None
+    @std.Json(omit_empty: true) pub caller_agent_id: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum ExecTaskState { Running, Exited, Stopped, Unrecognized(str) }
+pub fn ExecTaskState.text(x: ExecTaskState) -> str {
+    match x { .Running => "running", .Exited => "exited", .Stopped => "stopped", .Unrecognized(text) => text.clone() }
+}
+pub fn ExecTaskState.from_text(text: str) -> ExecTaskState {
+    match text { "running" => .Running, "exited" => .Exited, "stopped" => .Stopped, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for ExecTaskState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<ExecTaskState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { ExecTaskState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("ExecTaskState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExecTask {
+    pub task_id: str
+    pub command: str
+    pub description: str
+    pub cwd: str
+    pub state: ExecTaskState
+    @std.Json(omit_empty: true) pub exit_code: Option<Option<i64>> = .None
+    pub started_at: str
+    @std.Json(omit_empty: true) pub finished_at: Option<str> = .None
+    pub output_path: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ExecTaskEvent {
+    pub session_id: str
+    pub task: ExecTask
+    pub output_tail: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetExecControlStop {
+    pub action: str = "stop"
+    pub task_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetExecControlOutput {
+    pub action: str = "output"
+    pub task_id: str
+    pub lines: i64
+}
+
+@derive(Eq) pub enum FleetExecControl { Stop(FleetExecControlStop), Output(FleetExecControlOutput), Unrecognized(Json) }
+fn FleetExecControl.to_text(x: FleetExecControl) -> Json {
+    match x {
+        .Stop(it) => Json { text: std.json.encode(it) }
+        .Output(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn FleetExecControl.from_text(move it: Json) -> FleetExecControl fails { std.json.Bad } {
+    match it.text_field("action") {
+        "stop" => .Stop(std.json.decode(it.text)?)
+        "output" => .Output(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for FleetExecControl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FleetExecControl>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FleetExecControl.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("FleetExecControl")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetMirrorActionPrepare {
+    pub action: str = "prepare"
+    pub mirror_id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetMirrorActionWrite {
+    pub action: str = "write"
+    pub mirror_id: str
+    pub offset: i64
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MirrorSourceHead {
+    pub commit: str
+    @std.Json(omit_empty: true) pub branch: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetMirrorActionApply {
+    pub action: str = "apply"
+    pub mirror_id: str
+    pub commit: str
+    @std.Json(omit_empty: true) pub head: Option<MirrorSourceHead> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetMirrorActionRemove {
+    pub action: str = "remove"
+    pub mirror_id: str
+}
+
+@derive(Eq) pub enum FleetMirrorAction { Prepare(FleetMirrorActionPrepare), Write(FleetMirrorActionWrite), Apply(FleetMirrorActionApply), Remove(FleetMirrorActionRemove), Unrecognized(Json) }
+fn FleetMirrorAction.to_text(x: FleetMirrorAction) -> Json {
+    match x {
+        .Prepare(it) => Json { text: std.json.encode(it) }
+        .Write(it) => Json { text: std.json.encode(it) }
+        .Apply(it) => Json { text: std.json.encode(it) }
+        .Remove(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn FleetMirrorAction.from_text(move it: Json) -> FleetMirrorAction fails { std.json.Bad } {
+    match it.text_field("action") {
+        "prepare" => .Prepare(std.json.decode(it.text)?)
+        "write" => .Write(std.json.decode(it.text)?)
+        "apply" => .Apply(std.json.decode(it.text)?)
+        "remove" => .Remove(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for FleetMirrorAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FleetMirrorAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FleetMirrorAction.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("FleetMirrorAction")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetUploadFile {
+    pub name: str
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetUploadFiles {
+    pub files: Vec<FleetUploadFile>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetUploadFilesRequest {
+    pub session_id: str
+    pub paths: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RemoteExecTaskMachine {
+    pub machine_id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RemoteExecTask {
+    pub task_id: str
+    pub session_id: str
+    pub machine: RemoteExecTaskMachine
+    pub description: str
+    pub command: str
+    pub started_at: str
+    pub output_path: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMirrorStartRequest {
+    pub machine: str
+}
+
+@derive(Eq, Show) pub enum WorkspaceMirrorState { Syncing, Synced, Failed, Unrecognized(str) }
+pub fn WorkspaceMirrorState.text(x: WorkspaceMirrorState) -> str {
+    match x { .Syncing => "syncing", .Synced => "synced", .Failed => "failed", .Unrecognized(text) => text.clone() }
+}
+pub fn WorkspaceMirrorState.from_text(text: str) -> WorkspaceMirrorState {
+    match text { "syncing" => .Syncing, "synced" => .Synced, "failed" => .Failed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for WorkspaceMirrorState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<WorkspaceMirrorState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { WorkspaceMirrorState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("WorkspaceMirrorState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMirrorStatusMachine {
+    pub machine_id: str
+    pub name: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMirrorStatusLastSync {
+    pub files: i64
+    pub bytes: i64
+    pub ms: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMirrorStatus {
+    pub workspace_id: str
+    pub machine: WorkspaceMirrorStatusMachine
+    @std.Json(omit_empty: true) pub path: Option<str> = .None
+    pub state: WorkspaceMirrorState
+    pub pending_changes: bool
+    @std.Json(omit_empty: true) pub last_synced_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub last_sync: Option<WorkspaceMirrorStatusLastSync> = .None
+    pub skipped: Vec<str>
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WorkspaceMirrorWaitRequest {
+    @std.Json(omit_empty: true) pub timeout_ms: Option<i64> = .None
+}

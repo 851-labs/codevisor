@@ -43,7 +43,7 @@
     "test": "node scripts/heavy.mjs turbo run test --concurrency=4",
     "test:coverage": "node scripts/heavy.mjs turbo run test:coverage --concurrency=4",
     "test:chrome": "node scripts/heavy.mjs turbo run test:chrome",
-    "check:js": "bun run format:check && bun run lint && bun run comments:check && bun run ratchet:check && bun run boundaries && bun run typecheck && bun run typecheck:configs && bun run test:coverage && bun run dev:scripts:test && bun run release:scripts:test",
+    "check:js": "bun run format:check && bun run lint && bun run comments:check && bun run ratchet:check && bun run boundaries && bun run typecheck && bun run typecheck:configs && bun run blood:api:check && bun run test:coverage && bun run dev:scripts:test && bun run release:scripts:test",
     "check": "node scripts/check.mjs",
     "check:all": "node scripts/check.mjs --all",
     "ship": "node packages/devtools/src/ship.ts",
@@ -67,6 +67,8 @@
     "ratchet:check": "node scripts/check-size-ratchet.mjs",
     "comments:check": "node scripts/check-comments.mjs",
     "cloud:migrations:check": "node scripts/check-cloud-migrations.mjs",
+    "blood:api": "bun packages/api/blood/generate.ts",
+    "blood:api:check": "bun packages/api/blood/generate.ts --check",
     "ios-simulator": "bun scripts/ios-simulator.mjs",
     "mascots:export-art": "bun --conditions=@codevisor/source scripts/export-bot-mascot-art.mjs",
     "mascots:export-crew": "bun --conditions=@codevisor/source scripts/export-bots-empty-crew.mjs"

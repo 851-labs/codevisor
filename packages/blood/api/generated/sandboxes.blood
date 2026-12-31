@@ -1,0 +1,506 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum SandboxState { Creating, Bootstrapping, Syncing, Cloning, Ready, Destroying, Failed, Archived, Unrecognized(str) }
+pub fn SandboxState.text(x: SandboxState) -> str {
+    match x { .Creating => "creating", .Bootstrapping => "bootstrapping", .Syncing => "syncing", .Cloning => "cloning", .Ready => "ready", .Destroying => "destroying", .Failed => "failed", .Archived => "archived", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxState.from_text(text: str) -> SandboxState {
+    match text { "creating" => .Creating, "bootstrapping" => .Bootstrapping, "syncing" => .Syncing, "cloning" => .Cloning, "ready" => .Ready, "destroying" => .Destroying, "failed" => .Failed, "archived" => .Archived, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxOrigin {
+    pub provider: str
+    pub owner_device_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ChooseSandboxHarnessRequest {
+    pub harness_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ClaimSandboxWorkspaceRequest {
+    pub workspace_id: str
+}
+
+@derive(Eq, Show) pub enum CreateSandboxRequestReleaseChannel { Stable, Alpha, Unrecognized(str) }
+pub fn CreateSandboxRequestReleaseChannel.text(x: CreateSandboxRequestReleaseChannel) -> str {
+    match x { .Stable => "stable", .Alpha => "alpha", .Unrecognized(text) => text.clone() }
+}
+pub fn CreateSandboxRequestReleaseChannel.from_text(text: str) -> CreateSandboxRequestReleaseChannel {
+    match text { "stable" => .Stable, "alpha" => .Alpha, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CreateSandboxRequestReleaseChannel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CreateSandboxRequestReleaseChannel>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CreateSandboxRequestReleaseChannel.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CreateSandboxRequestReleaseChannel")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAgentStart {
+    pub prompt: str
+    pub title: str
+    pub harness: str
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub standalone: Option<bool> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_machine_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateSandboxRequest {
+    @std.Json(omit_empty: true) pub release_channel: Option<CreateSandboxRequestReleaseChannel> = .None
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub profile_id: str
+    pub project_id: str
+    @std.Json(omit_empty: true) pub project_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub defers_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent: Option<SandboxAgentStart> = .None
+    @std.Json(omit_empty: true) pub restores_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub has_saved_work: Option<bool> = .None
+    @std.Json(omit_empty: true) pub has_saved_chats: Option<bool> = .None
+    @std.Json(omit_empty: true) pub restore_from: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DestroySandboxResponse {
+    pub destroyed: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetSandboxActionDestroy {
+    pub action: str = "destroy"
+    pub id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetSandboxActionWake {
+    pub action: str = "wake"
+    pub id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetSandboxActionClaimWorkspace {
+    pub action: str = "claim-workspace"
+    pub id: str
+    pub workspace_id: str
+}
+
+@derive(Eq) pub enum FleetSandboxAction { Destroy(FleetSandboxActionDestroy), Wake(FleetSandboxActionWake), ClaimWorkspace(FleetSandboxActionClaimWorkspace), Unrecognized(Json) }
+fn FleetSandboxAction.to_text(x: FleetSandboxAction) -> Json {
+    match x {
+        .Destroy(it) => Json { text: std.json.encode(it) }
+        .Wake(it) => Json { text: std.json.encode(it) }
+        .ClaimWorkspace(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn FleetSandboxAction.from_text(move it: Json) -> FleetSandboxAction fails { std.json.Bad } {
+    match it.text_field("action") {
+        "destroy" => .Destroy(std.json.decode(it.text)?)
+        "wake" => .Wake(std.json.decode(it.text)?)
+        "claim-workspace" => .ClaimWorkspace(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for FleetSandboxAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FleetSandboxAction>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FleetSandboxAction.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("FleetSandboxAction")? }
+}
+
+@derive(Eq, Show) pub enum SandboxProviderKind { Tart, TartOrchard, AppleContainer, E2b, Modal, Vercel, Daytona, Instabox, Runpod, Unrecognized(str) }
+pub fn SandboxProviderKind.text(x: SandboxProviderKind) -> str {
+    match x { .Tart => "tart", .TartOrchard => "tart-orchard", .AppleContainer => "apple-container", .E2b => "e2b", .Modal => "modal", .Vercel => "vercel", .Daytona => "daytona", .Instabox => "instabox", .Runpod => "runpod", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxProviderKind.from_text(text: str) -> SandboxProviderKind {
+    match text { "tart" => .Tart, "tart-orchard" => .TartOrchard, "apple-container" => .AppleContainer, "e2b" => .E2b, "modal" => .Modal, "vercel" => .Vercel, "daytona" => .Daytona, "instabox" => .Instabox, "runpod" => .Runpod, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxProviderKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxProviderKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxProviderKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxProviderKind")? }
+}
+
+@derive(Eq, Show) pub enum SandboxPlatform { Linux, Darwin, Win32, Unrecognized(str) }
+pub fn SandboxPlatform.text(x: SandboxPlatform) -> str {
+    match x { .Linux => "linux", .Darwin => "darwin", .Win32 => "win32", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxPlatform.from_text(text: str) -> SandboxPlatform {
+    match text { "linux" => .Linux, "darwin" => .Darwin, "win32" => .Win32, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxPlatform {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxPlatform>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxPlatform.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxPlatform")? }
+}
+
+@derive(Eq, Show) pub enum SandboxSetupStage { Tart, Container, Image, Create, Boot, Install, SignIn, Sync, Clone, Unrecognized(str) }
+pub fn SandboxSetupStage.text(x: SandboxSetupStage) -> str {
+    match x { .Tart => "tart", .Container => "container", .Image => "image", .Create => "create", .Boot => "boot", .Install => "install", .SignIn => "signIn", .Sync => "sync", .Clone => "clone", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxSetupStage.from_text(text: str) -> SandboxSetupStage {
+    match text { "tart" => .Tart, "container" => .Container, "image" => .Image, "create" => .Create, "boot" => .Boot, "install" => .Install, "signIn" => .SignIn, "sync" => .Sync, "clone" => .Clone, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxSetupStage {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxSetupStage>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxSetupStage.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxSetupStage")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxSetupStep {
+    pub stage: SandboxSetupStage
+    pub started_at: str
+    @std.Json(omit_empty: true) pub ended_at: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum SandboxPower { Paused, Waking, Unrecognized(str) }
+pub fn SandboxPower.text(x: SandboxPower) -> str {
+    match x { .Paused => "paused", .Waking => "waking", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxPower.from_text(text: str) -> SandboxPower {
+    match text { "paused" => .Paused, "waking" => .Waking, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxPower {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxPower>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxPower.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxPower")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxArchiveMigrationPending {
+    pub state: str = "pending"
+    pub retry_at: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxArchiveMigrationComplete {
+    pub state: str = "complete"
+}
+
+@derive(Eq) pub enum SandboxArchiveMigration { Pending(SandboxArchiveMigrationPending), Complete(SandboxArchiveMigrationComplete), Unrecognized(Json) }
+fn SandboxArchiveMigration.to_text(x: SandboxArchiveMigration) -> Json {
+    match x {
+        .Pending(it) => Json { text: std.json.encode(it) }
+        .Complete(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn SandboxArchiveMigration.from_text(move it: Json) -> SandboxArchiveMigration fails { std.json.Bad } {
+    match it.text_field("state") {
+        "pending" => .Pending(std.json.decode(it.text)?)
+        "complete" => .Complete(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for SandboxArchiveMigration {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxArchiveMigration>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxArchiveMigration.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxArchiveMigration")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Sandbox {
+    @std.Json(omit_empty: true) pub release_channel: Option<CreateSandboxRequestReleaseChannel> = .None
+    pub id: str
+    pub provider: SandboxProviderKind
+    pub name: str
+    pub project_id: str
+    @std.Json(omit_empty: true) pub project_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub profile_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub profile_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub state: SandboxState
+    pub created_at: str
+    @std.Json(omit_empty: true) pub created_on: Option<str> = .None
+    @std.Json(omit_empty: true) pub provider_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub platform: Option<SandboxPlatform> = .None
+    @std.Json(omit_empty: true) pub expires_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub device_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub remote_project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub restores_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub has_saved_work: Option<bool> = .None
+    @std.Json(omit_empty: true) pub work_lost: Option<str> = .None
+    @std.Json(omit_empty: true) pub has_saved_chats: Option<bool> = .None
+    @std.Json(omit_empty: true) pub chats_lost: Option<str> = .None
+    @std.Json(omit_empty: true) pub backup_error: Option<str> = .None
+    @std.Json(omit_empty: true) pub defers_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub workspace_opened_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub placeholder_pending: Option<bool> = .None
+    @std.Json(omit_empty: true) pub plan: Option<Vec<SandboxSetupStage>> = .None
+    @std.Json(omit_empty: true) pub steps: Option<Vec<SandboxSetupStep>> = .None
+    @std.Json(omit_empty: true) pub clone_progress: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent: Option<SandboxAgentStart> = .None
+    @std.Json(omit_empty: true) pub agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub power: Option<SandboxPower> = .None
+    @std.Json(omit_empty: true) pub last_active_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub paused_snapshot: Option<str> = .None
+    @std.Json(omit_empty: true) pub leftover_snapshots: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub cloud_recovery: Option<bool> = .None
+    @std.Json(omit_empty: true) pub kept_in_cloud: Option<bool> = .None
+    @std.Json(omit_empty: true) pub destroy_waits_for_device: Option<bool> = .None
+    @std.Json(omit_empty: true) pub archive_migration: Option<SandboxArchiveMigration> = .None
+    @std.Json(omit_empty: true) pub destroying_for_archive: Option<bool> = .None
+    @std.Json(omit_empty: true) pub destroying_since: Option<str> = .None
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub restore_from: Option<str> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetSandboxAnswer {
+    @std.Json(omit_empty: true) pub sandbox: Option<Sandbox> = .None
+    pub record: SyncEntry
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetSandboxRequest {
+    pub request: FleetSandboxAction
+    pub record: SyncEntry
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RecordSandboxAgentRequest {
+    pub agent_id: str
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAccount {
+    pub id: str
+    pub provider: SandboxProviderKind
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    @std.Json(omit_empty: true) pub identity: Option<str> = .None
+    pub values: std.Map<str, std.json.Value>
+    pub secrets_set: Vec<str>
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAccountMaximumsResponseChoice {
+    pub value: str
+    pub label: str
+    @std.Json(rename: "hourlyRateUSD", omit_empty: true) pub hourly_rate_usd: Option<f64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAccountMaximumsResponse {
+    pub maximums: std.Map<str, i64>
+    @std.Json(omit_empty: true) pub choices: Option<std.Map<str, Vec<SandboxAccountMaximumsResponseChoice>>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAccountsResponse {
+    pub accounts: Vec<SandboxAccount>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProfileAvailability {
+    pub profile_id: str
+    @std.Json(omit_empty: true) pub disabled_reason: Option<str> = .None
+    @std.Json(omit_empty: true) pub full: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxAvailabilityResponse {
+    pub profiles: Vec<SandboxProfileAvailability>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxConsentRequest {
+    pub statement_version: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxConsentResponse {
+    pub agreed: bool
+    pub statement_version: i64
+    @std.Json(omit_empty: true) pub agreed_version: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxDeviceRequest {
+    pub public_key: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum SandboxFieldType { String, Secret, Url, Number, Boolean, Choice, Machine, Unrecognized(str) }
+pub fn SandboxFieldType.text(x: SandboxFieldType) -> str {
+    match x { .String => "string", .Secret => "secret", .Url => "url", .Number => "number", .Boolean => "boolean", .Choice => "choice", .Machine => "machine", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxFieldType.from_text(text: str) -> SandboxFieldType {
+    match text { "string" => .String, "secret" => .Secret, "url" => .Url, "number" => .Number, "boolean" => .Boolean, "choice" => .Choice, "machine" => .Machine, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxFieldType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxFieldType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxFieldType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxFieldType")? }
+}
+
+@derive(Eq, Show) pub enum SandboxFieldSection { Advanced, Lifecycle, Unrecognized(str) }
+pub fn SandboxFieldSection.text(x: SandboxFieldSection) -> str {
+    match x { .Advanced => "advanced", .Lifecycle => "lifecycle", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxFieldSection.from_text(text: str) -> SandboxFieldSection {
+    match text { "advanced" => .Advanced, "lifecycle" => .Lifecycle, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxFieldSection {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxFieldSection>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxFieldSection.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxFieldSection")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxFieldVisibleWhen {
+    pub key: str
+    pub value: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxField {
+    pub key: str
+    pub label: str
+    pub type_: SandboxFieldType
+    pub required: bool
+    @std.Json(omit_empty: true) pub section: Option<SandboxFieldSection> = .None
+    @std.Json(omit_empty: true) pub default_: Option<std.json.Value> = .None
+    @std.Json(omit_empty: true) pub choices: Option<Vec<SandboxAccountMaximumsResponseChoice>> = .None
+    @std.Json(omit_empty: true) pub placeholder: Option<str> = .None
+    @std.Json(omit_empty: true) pub help: Option<str> = .None
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    @std.Json(omit_empty: true) pub min: Option<f64> = .None
+    @std.Json(omit_empty: true) pub max: Option<f64> = .None
+    @std.Json(omit_empty: true) pub steps: Option<Vec<i64>> = .None
+    @std.Json(omit_empty: true) pub fallback_max: Option<f64> = .None
+    @std.Json(omit_empty: true) pub unit: Option<str> = .None
+    @std.Json(omit_empty: true) pub capability: Option<str> = .None
+    @std.Json(omit_empty: true) pub visible_when: Option<SandboxFieldVisibleWhen> = .None
+    @std.Json(omit_empty: true) pub replaced_by: Option<str> = .None
+    @std.Json(omit_empty: true) pub supports_image_install: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProfile {
+    pub id: str
+    pub name: str
+    pub provider: SandboxProviderKind
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub values: std.Map<str, std.json.Value>
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProfilesResponse {
+    pub profiles: Vec<SandboxProfile>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProviderInfo {
+    pub id: SandboxProviderKind
+    pub display_name: str
+    @std.Json(omit_empty: true) pub setup_instructions: Option<str> = .None
+    pub sandbox_noun: str
+    pub platform: SandboxPlatform
+    pub tested: bool
+    pub account_fields: Vec<SandboxField>
+    pub profile_fields: Vec<SandboxField>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxProvidersResponse {
+    pub providers: Vec<SandboxProviderInfo>
+    pub capabilities: Vec<str>
+    pub maximums: std.Map<str, std.Map<str, i64>>
+}
+
+@derive(Eq, Show) pub enum SandboxSetupLogStream { Stdout, Stderr, Unrecognized(str) }
+pub fn SandboxSetupLogStream.text(x: SandboxSetupLogStream) -> str {
+    match x { .Stdout => "stdout", .Stderr => "stderr", .Unrecognized(text) => text.clone() }
+}
+pub fn SandboxSetupLogStream.from_text(text: str) -> SandboxSetupLogStream {
+    match text { "stdout" => .Stdout, "stderr" => .Stderr, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SandboxSetupLogStream {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SandboxSetupLogStream>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SandboxSetupLogStream.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SandboxSetupLogStream")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxSetupLog {
+    pub machine_id: str
+    pub stage: SandboxSetupStage
+    pub stream: SandboxSetupLogStream
+    pub line: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SandboxSetupLogResponse {
+    pub lines: Vec<SandboxSetupLog>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SaveSandboxAccountRequest {
+    pub provider: SandboxProviderKind
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    pub values: std.Map<str, Json>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SaveSandboxProfileRequest {
+    pub name: str
+    pub provider: SandboxProviderKind
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub values: std.Map<str, Json>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForSandboxRequest {
+    @std.Json(omit_empty: true) pub timeout_ms: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForSandboxResponse {
+    @std.Json(omit_empty: true) pub release_channel: Option<CreateSandboxRequestReleaseChannel> = .None
+    pub id: str
+    pub provider: SandboxProviderKind
+    pub name: str
+    pub project_id: str
+    @std.Json(omit_empty: true) pub project_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub profile_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub profile_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub state: SandboxState
+    pub created_at: str
+    @std.Json(omit_empty: true) pub created_on: Option<str> = .None
+    @std.Json(omit_empty: true) pub provider_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub platform: Option<SandboxPlatform> = .None
+    @std.Json(omit_empty: true) pub expires_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub device_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub remote_project_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub workspace_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub restores_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub has_saved_work: Option<bool> = .None
+    @std.Json(omit_empty: true) pub work_lost: Option<str> = .None
+    @std.Json(omit_empty: true) pub has_saved_chats: Option<bool> = .None
+    @std.Json(omit_empty: true) pub chats_lost: Option<str> = .None
+    @std.Json(omit_empty: true) pub backup_error: Option<str> = .None
+    @std.Json(omit_empty: true) pub defers_workspace: Option<bool> = .None
+    @std.Json(omit_empty: true) pub workspace_opened_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub placeholder_pending: Option<bool> = .None
+    @std.Json(omit_empty: true) pub plan: Option<Vec<SandboxSetupStage>> = .None
+    @std.Json(omit_empty: true) pub steps: Option<Vec<SandboxSetupStep>> = .None
+    @std.Json(omit_empty: true) pub clone_progress: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub agent: Option<SandboxAgentStart> = .None
+    @std.Json(omit_empty: true) pub agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub power: Option<SandboxPower> = .None
+    @std.Json(omit_empty: true) pub last_active_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub paused_snapshot: Option<str> = .None
+    @std.Json(omit_empty: true) pub leftover_snapshots: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub cloud_recovery: Option<bool> = .None
+    @std.Json(omit_empty: true) pub kept_in_cloud: Option<bool> = .None
+    @std.Json(omit_empty: true) pub destroy_waits_for_device: Option<bool> = .None
+    @std.Json(omit_empty: true) pub archive_migration: Option<SandboxArchiveMigration> = .None
+    @std.Json(omit_empty: true) pub destroying_for_archive: Option<bool> = .None
+    @std.Json(omit_empty: true) pub destroying_since: Option<str> = .None
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub restore_from: Option<str> = .None
+    @std.Json(omit_empty: true) pub error: Option<str> = .None
+    pub timed_out: bool
+}

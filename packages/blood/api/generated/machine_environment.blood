@@ -1,0 +1,33 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AccountProject {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub repo_key: Option<str> = .None
+    pub machine_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AccountProjectsResponse {
+    pub projects: Vec<AccountProject>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AccountSkill {
+    pub name: str
+    pub hash: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AccountSkillsResponse {
+    pub skills: Vec<AccountSkill>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UploadedProject {
+    pub id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub repo_url: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UploadProjectsRequest {
+    pub projects: Vec<UploadedProject>
+}

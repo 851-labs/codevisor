@@ -7,7 +7,7 @@ pub enum Msg {
     /// The window is there.
     Start
     /// Something is different on the machines.
-    Known(client.workspaces.Snapshot)
+    Machines(Vec<client.workspaces.MachineUpdate>)
     /// A command of the menu bar, by its name.
     Run(str), Keys(kit.commands.KeySequenceMsg), Palette(kit.CommandPaletteMsg)
     Sidebar(client.sidebar.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
@@ -80,13 +80,13 @@ fn State.step_workspace(mut s: State, back: bool, now: u64) {
     s.open(ids[next], now)
 }
 
-pub fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
+fn State.review(s: State) -> Option<Msg> needs { client.workspaces.Review } {
     let i = s.page_index() ?? return .None
     let m = s.pages[i].review() ?? return .None
     .Some(.Page(s.pages[i].id().to_owned(), move m))
 }
 
-pub fn State.files(s: State) -> Option<Msg> needs { client.workspaces.Files } {
+fn State.files(s: State) -> Option<Msg> needs { client.workspaces.Files } {
     let .Workspace(id) = s.shown else { return .None }
     let m = s.inspector.answer(id) ?? return .None
     .Some(.Inspector(move m))
@@ -94,7 +94,7 @@ pub fn State.files(s: State) -> Option<Msg> needs { client.workspaces.Files } {
 
 pub fn Msg.files() -> Msg { .Inspector(.Show(.Files)) }
 
-pub fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
+fn State.document(s: State) -> Option<Msg> needs { client.workspaces.Documents } {
     let i = s.page_index() ?? return .None
     let m = s.pages[i].document() ?? return .None
     .Some(.Page(s.pages[i].id().to_owned(), move m))

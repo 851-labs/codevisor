@@ -1,0 +1,57 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum StorageDiskInfoKind { Internal, External, Network, Unrecognized(str) }
+pub fn StorageDiskInfoKind.text(x: StorageDiskInfoKind) -> str {
+    match x { .Internal => "internal", .External => "external", .Network => "network", .Unrecognized(text) => text.clone() }
+}
+pub fn StorageDiskInfoKind.from_text(text: str) -> StorageDiskInfoKind {
+    match text { "internal" => .Internal, "external" => .External, "network" => .Network, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for StorageDiskInfoKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<StorageDiskInfoKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { StorageDiskInfoKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("StorageDiskInfoKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StorageDiskInfo {
+    pub id: str
+    pub name: str
+    pub kind: StorageDiskInfoKind
+    pub folder: str
+    @std.Json(omit_empty: true) pub free_bytes: Option<i64> = .None
+}
+
+@derive(Eq, Show) pub enum StorageMoveState { Copying, Switching, Cleaning, Unrecognized(str) }
+pub fn StorageMoveState.text(x: StorageMoveState) -> str {
+    match x { .Copying => "copying", .Switching => "switching", .Cleaning => "cleaning", .Unrecognized(text) => text.clone() }
+}
+pub fn StorageMoveState.from_text(text: str) -> StorageMoveState {
+    match text { "copying" => .Copying, "switching" => .Switching, "cleaning" => .Cleaning, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for StorageMoveState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<StorageMoveState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { StorageMoveState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("StorageMoveState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StorageMove {
+    pub state: StorageMoveState
+    pub disk_id: str
+    pub copied_bytes: i64
+    pub total_bytes: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MachineStorage {
+    pub disk_id: str
+    pub connected: bool
+    pub disks: Vec<StorageDiskInfo>
+    @std.Json(omit_empty: true) pub move_: Option<StorageMove> = .None
+    @std.Json(omit_empty: true) pub failure: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct MoveStorageRequest {
+    pub disk_id: str
+}

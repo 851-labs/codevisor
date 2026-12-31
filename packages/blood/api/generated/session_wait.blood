@@ -1,0 +1,20 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForSessionsRequest {
+    pub ids: Vec<str>
+    @std.Json(omit_empty: true) pub until: Option<Vec<SessionSidebarState>> = .None
+    @std.Json(omit_empty: true) pub timeout_ms: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitedSession {
+    pub id: str
+    pub sidebar_state: SessionSidebarState
+    @std.Json(omit_empty: true) pub action_required_kind: Option<ActionRequiredKind> = .None
+    @std.Json(omit_empty: true) pub pending_question: Option<QuestionPayload> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForSessionsResponse {
+    pub sessions: Vec<WaitedSession>
+    pub timed_out: bool
+}

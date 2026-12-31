@@ -1,0 +1,144 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum FeedPersonKind { User, Agent, Bot, Unrecognized(str) }
+pub fn FeedPersonKind.text(x: FeedPersonKind) -> str {
+    match x { .User => "user", .Agent => "agent", .Bot => "bot", .Unrecognized(text) => text.clone() }
+}
+pub fn FeedPersonKind.from_text(text: str) -> FeedPersonKind {
+    match text { "user" => .User, "agent" => .Agent, "bot" => .Bot, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for FeedPersonKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FeedPersonKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FeedPersonKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("FeedPersonKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedPerson {
+    pub kind: FeedPersonKind
+    pub handle: str
+    pub name: str
+    @std.Json(omit_empty: true) pub agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub bot_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub harness_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateFeedPostRequest {
+    pub text: str
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub reply_to_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub media: Option<Vec<Json>> = .None
+    @std.Json(omit_empty: true) pub mentions: Option<Vec<FeedPerson>> = .None
+    @std.Json(omit_empty: true) pub agent_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedMedia {
+    pub file_id: str
+    pub name: str
+    pub mime_type: str
+    pub size_bytes: i64
+    pub sha256: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedPost {
+    pub id: str
+    pub root_id: str
+    @std.Json(omit_empty: true) pub reply_to_id: Option<str> = .None
+    pub machine_id: str
+    pub author: FeedPerson
+    pub text: str
+    pub media: Vec<FeedMedia>
+    pub mentions: Vec<FeedPerson>
+    pub likes: Vec<FeedPerson>
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreatedFeedPost {
+    pub post: FeedPost
+    pub pinged: Vec<str>
+    pub unknown_mentions: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedChangePost {
+    pub type_: str = "post"
+    pub post: FeedPost
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedLike {
+    pub post_id: str
+    pub by: FeedPerson
+    pub liked: bool
+    pub at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedChangeLike {
+    pub type_: str = "like"
+    pub like: FeedLike
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedChangeDeleted {
+    pub type_: str = "deleted"
+    pub post_id: str
+    pub at: str
+}
+
+@derive(Eq) pub enum FeedChange { Post(FeedChangePost), Like(FeedChangeLike), Deleted(FeedChangeDeleted), Unrecognized(Json) }
+fn FeedChange.to_text(x: FeedChange) -> Json {
+    match x {
+        .Post(it) => Json { text: std.json.encode(it) }
+        .Like(it) => Json { text: std.json.encode(it) }
+        .Deleted(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn FeedChange.from_text(move it: Json) -> FeedChange fails { std.json.Bad } {
+    match it.text_field("type") {
+        "post" => .Post(std.json.decode(it.text)?)
+        "like" => .Like(std.json.decode(it.text)?)
+        "deleted" => .Deleted(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for FeedChange {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<FeedChange>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { FeedChange.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("FeedChange")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedThread {
+    pub root_id: str
+    pub bumped_at: str
+    pub posts: Vec<FeedPost>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedPage {
+    pub threads: Vec<FeedThread>
+    @std.Json(omit_empty: true) pub next: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedPeople {
+    pub people: Vec<FeedPerson>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetFeedChange {
+    pub change: FeedChange
+    @std.Json(omit_empty: true) pub thread: Option<Vec<FeedPost>> = .None
+    @std.Json(omit_empty: true) pub wakes: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetFeedMediaChunk {
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetFeedMediaRequest {
+    pub file_id: str
+    pub offset: i64
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct LikeFeedPostRequest {
+    pub liked: bool
+    @std.Json(omit_empty: true) pub agent_id: Option<str> = .None
+}

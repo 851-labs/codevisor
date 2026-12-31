@@ -1,0 +1,174 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentProjectSource {
+    pub name: str
+    pub repo_url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentCallerDefaults {
+    pub harness: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub project: Option<AgentProjectSource> = .None
+}
+
+@derive(Eq, Show) pub enum AgentCheckout { Worktree, Shared, Project, None, Unrecognized(str) }
+pub fn AgentCheckout.text(x: AgentCheckout) -> str {
+    match x { .Worktree => "worktree", .Shared => "shared", .Project => "project", .None => "none", .Unrecognized(text) => text.clone() }
+}
+pub fn AgentCheckout.from_text(text: str) -> AgentCheckout {
+    match text { "worktree" => .Worktree, "shared" => .Shared, "project" => .Project, "none" => .None, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for AgentCheckout {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AgentCheckout>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AgentCheckout.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("AgentCheckout")? }
+}
+
+@derive(Eq, Show) pub enum AgentItemKind { User, Assistant, Tool, Event, Unrecognized(str) }
+pub fn AgentItemKind.text(x: AgentItemKind) -> str {
+    match x { .User => "user", .Assistant => "assistant", .Tool => "tool", .Event => "event", .Unrecognized(text) => text.clone() }
+}
+pub fn AgentItemKind.from_text(text: str) -> AgentItemKind {
+    match text { "user" => .User, "assistant" => .Assistant, "tool" => .Tool, "event" => .Event, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for AgentItemKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AgentItemKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AgentItemKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("AgentItemKind")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentItem {
+    pub item_id: str
+    pub kind: AgentItemKind
+    @std.Json(omit_empty: true) pub at: Option<str> = .None
+    @std.Json(omit_empty: true) pub text: Option<str> = .None
+    @std.Json(omit_empty: true) pub tool: Option<str> = .None
+    @std.Json(omit_empty: true) pub status: Option<str> = .None
+    @std.Json(omit_empty: true) pub input: Option<Json> = .None
+    @std.Json(omit_empty: true) pub output: Option<Json> = .None
+}
+
+@derive(Eq, Show) pub enum AgentState { Working, WaitingForUser, Idle, Errored, Unrecognized(str) }
+pub fn AgentState.text(x: AgentState) -> str {
+    match x { .Working => "working", .WaitingForUser => "waitingForUser", .Idle => "idle", .Errored => "errored", .Unrecognized(text) => text.clone() }
+}
+pub fn AgentState.from_text(text: str) -> AgentState {
+    match text { "working" => .Working, "waitingForUser" => .WaitingForUser, "idle" => .Idle, "errored" => .Errored, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for AgentState {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<AgentState>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { AgentState.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("AgentState")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentSummary {
+    pub agent_id: str
+    pub title: str
+    pub state: AgentState
+    pub project_id: str
+    pub harness: str
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub created_by_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub archived: Option<bool> = .None
+    @std.Json(omit_empty: true) pub standalone: Option<bool> = .None
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentList {
+    pub items: Vec<AgentSummary>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentSearchHit {
+    pub item_id: str
+    pub kind: AgentItemKind
+    @std.Json(omit_empty: true) pub tool: Option<str> = .None
+    pub at: str
+    pub snippet: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentSearchResult {
+    pub items: Vec<AgentSearchHit>
+    @std.Json(omit_empty: true) pub next: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AgentStatus {
+    pub agent_id: str
+    pub title: str
+    pub state: AgentState
+    @std.Json(omit_empty: true) pub last_reply: Option<str> = .None
+    @std.Json(omit_empty: true) pub pending_question: Option<QuestionPayload> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ArchiveAgentRequest {
+    @std.Json(omit_empty: true) pub caller_agent_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ArchivedAgent {
+    pub agent_id: str
+    pub archived: bool
+    @std.Json(omit_empty: true) pub scheduled: Option<bool> = .None
+    @std.Json(omit_empty: true) pub message: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DetachedAgent {
+    pub agent_id: str
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    pub detached: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartAgentRequest {
+    pub prompt: str
+    pub title: str
+    @std.Json(omit_empty: true) pub checkout: Option<AgentCheckout> = .None
+    @std.Json(omit_empty: true) pub standalone: Option<bool> = .None
+    @std.Json(omit_empty: true) pub harness: Option<str> = .None
+    @std.Json(omit_empty: true) pub model: Option<str> = .None
+    @std.Json(omit_empty: true) pub project: Option<str> = .None
+    @std.Json(omit_empty: true) pub labels: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub caller_agent_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub caller_agent_machine_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub caller_defaults: Option<AgentCallerDefaults> = .None
+    @std.Json(omit_empty: true) pub sandbox: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartedAgent {
+    pub agent_id: str
+    pub title: str
+    pub project_id: str
+    @std.Json(omit_empty: true) pub workspace_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub worktree_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub delivered: Option<str> = .None
+    pub subscribed: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartedSandboxAgent {
+    pub sandbox_id: str
+    pub title: str
+    pub project_id: str
+    pub profile_id: str
+    pub state: SandboxState
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForAgentsRequest {
+    pub agent_ids: Vec<str>
+    @std.Json(omit_empty: true) pub until: Option<Vec<AgentState>> = .None
+    @std.Json(omit_empty: true) pub timeout_ms: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitedAgent {
+    pub agent_id: str
+    pub state: AgentState
+    @std.Json(omit_empty: true) pub pending_question: Option<QuestionPayload> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct WaitForAgentsResponse {
+    pub items: Vec<WaitedAgent>
+    pub timed_out: bool
+}

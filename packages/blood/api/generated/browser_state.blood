@@ -1,0 +1,57 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum BrowserCookieSameSite { Unspecified, None, Lax, Strict, Unrecognized(str) }
+pub fn BrowserCookieSameSite.text(x: BrowserCookieSameSite) -> str {
+    match x { .Unspecified => "unspecified", .None => "none", .Lax => "lax", .Strict => "strict", .Unrecognized(text) => text.clone() }
+}
+pub fn BrowserCookieSameSite.from_text(text: str) -> BrowserCookieSameSite {
+    match text { "unspecified" => .Unspecified, "none" => .None, "lax" => .Lax, "strict" => .Strict, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for BrowserCookieSameSite {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<BrowserCookieSameSite>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BrowserCookieSameSite.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("BrowserCookieSameSite")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserCookie {
+    pub name: str
+    pub value: str
+    pub domain: str
+    pub path: str
+    pub secure: bool
+    pub http_only: bool
+    pub same_site: BrowserCookieSameSite
+    @std.Json(omit_empty: true) pub expires: Option<i64> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserCookieEntry {
+    pub key: str
+    pub revision: i64
+    pub cookie: Option<BrowserCookie>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserCookieMutation {
+    pub key: str
+    pub expected_revision: i64
+    pub cookie: Option<BrowserCookie>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserCookieExchange {
+    pub mutations: Vec<BrowserCookieMutation>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserCookieSnapshot {
+    pub revision: i64
+    pub entries: Vec<BrowserCookieEntry>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserFaviconUpload {
+    pub data: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BrowserNavigation {
+    pub url: str
+    pub title: str
+}

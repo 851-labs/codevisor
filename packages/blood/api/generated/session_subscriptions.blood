@@ -1,0 +1,35 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum SessionEventType { TurnEnded, WaitingForUser, Errored, JobFinished, UserMessage, Unrecognized(str) }
+pub fn SessionEventType.text(x: SessionEventType) -> str {
+    match x { .TurnEnded => "turn_ended", .WaitingForUser => "waiting_for_user", .Errored => "errored", .JobFinished => "job_finished", .UserMessage => "user_message", .Unrecognized(text) => text.clone() }
+}
+pub fn SessionEventType.from_text(text: str) -> SessionEventType {
+    match text { "turn_ended" => .TurnEnded, "waiting_for_user" => .WaitingForUser, "errored" => .Errored, "job_finished" => .JobFinished, "user_message" => .UserMessage, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for SessionEventType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<SessionEventType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { SessionEventType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("SessionEventType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateSessionSubscriptionRequest {
+    pub target_session_id: str
+    @std.Json(omit_empty: true) pub events: Option<Vec<SessionEventType>> = .None
+    @std.Json(omit_empty: true) pub once: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionSubscription {
+    pub id: str
+    pub subscriber_session_id: str
+    pub target_session_id: str
+    pub events: Vec<SessionEventType>
+    pub once: bool
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SessionSubscriptionList {
+    pub subscriptions: Vec<SessionSubscription>
+}

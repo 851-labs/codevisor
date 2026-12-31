@@ -1,0 +1,182 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascot {
+    pub color: str
+    pub hat: str
+    @std.Json(omit_empty: true) pub hat_color: Option<str> = .None
+    pub eyewear: str
+    @std.Json(omit_empty: true) pub eyewear_color: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum BotMessageSender { User, Bot, Notice, Unrecognized(str) }
+pub fn BotMessageSender.text(x: BotMessageSender) -> str {
+    match x { .User => "user", .Bot => "bot", .Notice => "notice", .Unrecognized(text) => text.clone() }
+}
+pub fn BotMessageSender.from_text(text: str) -> BotMessageSender {
+    match text { "user" => .User, "bot" => .Bot, "notice" => .Notice, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for BotMessageSender {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<BotMessageSender>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { BotMessageSender.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("BotMessageSender")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct AddBotProjectRequest {
+    pub project_id: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotProject {
+    pub project_id: str
+    pub folder_name: str
+    pub branch: str
+    pub path: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Bot {
+    pub id: str
+    pub server_id: str
+    pub name: str
+    pub symbol_name: str
+    pub mascot: BotMascot
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    pub project_id: str
+    pub session_id: str
+    pub workspace_id: str
+    pub root_path: str
+    pub projects: Vec<BotProject>
+    pub is_archived: bool
+    @std.Json(omit_empty: true) pub archived_at: Option<str> = .None
+    pub created_at: str
+    @std.Json(omit_empty: true) pub updated_at: Option<str> = .None
+    @std.Json(omit_empty: true) pub about: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMessage {
+    pub id: str
+    pub session_id: str
+    pub sequence: i64
+    pub sender: BotMessageSender
+    pub text: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<AttachmentRef>> = .None
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotConversationPage {
+    pub messages: Vec<BotMessage>
+    pub has_more: bool
+    pub working: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascotSwatch {
+    pub id: str
+    pub title: str
+    pub hex: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascotChoice {
+    pub id: str
+    pub title: str
+    @std.Json(omit_empty: true) pub swatches: Option<Vec<BotMascotSwatch>> = .None
+    @std.Json(omit_empty: true) pub has_auto: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascotColorChoice {
+    pub id: str
+    pub title: str
+    pub gradient: Vec<str>
+    @std.Json(omit_empty: true) pub accent: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascotOptions {
+    pub colors: Vec<BotMascotColorChoice>
+    pub hats: Vec<BotMascotChoice>
+    pub eyewear: Vec<BotMascotChoice>
+    pub next_bot_mascot: BotMascot
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMascotPatch {
+    @std.Json(omit_empty: true) pub color: Option<str> = .None
+    @std.Json(omit_empty: true) pub hat: Option<str> = .None
+    @std.Json(omit_empty: true) pub hat_color: Option<str> = .None
+    @std.Json(omit_empty: true) pub eyewear: Option<str> = .None
+    @std.Json(omit_empty: true) pub eyewear_color: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMessageAttachmentInput {
+    pub path: str
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct BotMessageEventPayload {
+    pub message: BotMessage
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateBotRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    pub name: str
+    pub symbol_name: str
+    @std.Json(omit_empty: true) pub mascot: Option<BotMascotPatch> = .None
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    pub project_ids: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DescribeBotRequest {
+    pub about: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FleetBot {
+    pub machine_id: str
+    pub machine_name: str
+    pub bot_id: str
+    pub name: str
+    @std.Json(omit_empty: true) pub about: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ForkBotRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub mascot: Option<BotMascotPatch> = .None
+    pub harness_id: str
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub move_agents: Option<bool> = .None
+    @std.Json(omit_empty: true) pub to_machine: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum PreviewBotMascotRequestFraming { Portrait, Figure, Unrecognized(str) }
+pub fn PreviewBotMascotRequestFraming.text(x: PreviewBotMascotRequestFraming) -> str {
+    match x { .Portrait => "portrait", .Figure => "figure", .Unrecognized(text) => text.clone() }
+}
+pub fn PreviewBotMascotRequestFraming.from_text(text: str) -> PreviewBotMascotRequestFraming {
+    match text { "portrait" => .Portrait, "figure" => .Figure, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PreviewBotMascotRequestFraming {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PreviewBotMascotRequestFraming>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PreviewBotMascotRequestFraming.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PreviewBotMascotRequestFraming")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PreviewBotMascotRequest {
+    @std.Json(omit_empty: true) pub bot_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub mascot: Option<BotMascotPatch> = .None
+    @std.Json(omit_empty: true) pub framing: Option<PreviewBotMascotRequestFraming> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SendBotMessageRequest {
+    pub text: str
+    @std.Json(omit_empty: true) pub attachments: Option<Vec<BotMessageAttachmentInput>> = .None
+    @std.Json(omit_empty: true) pub thread_id: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateBotRequest {
+    @std.Json(omit_empty: true) pub name: Option<str> = .None
+    @std.Json(omit_empty: true) pub symbol_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub mascot: Option<BotMascotPatch> = .None
+    @std.Json(omit_empty: true) pub is_archived: Option<bool> = .None
+    @std.Json(omit_empty: true) pub config_selections: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub about: Option<str> = .None
+}

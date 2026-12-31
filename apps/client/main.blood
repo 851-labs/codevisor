@@ -28,9 +28,11 @@ pub fn main() -> u8 {
         }
         defer dev_tools.tools.close_headless()
         let r = dev_tools.start.runner<window.WindowId, window.Msg>(a.window.tools)
-        while r.next(mut a, windows, draw_window, on, { (mut a, _id, mut sh, mut w, move t) -> (bool, u64) =>
-            a.run_turn(mut sh, mut w, t)
-        }) {}
+        provide { samples.SampleMachines, samples.Documents, samples.Files, samples.Review } {
+            while r.next(mut a, windows, draw_window, on, { (mut a, _id, mut sh, mut w, move t) -> (bool, u64) =>
+                a.run_turn(mut sh, mut w, t)
+            }) {}
+        }
         r.close()
         if a.window.tools.pictures.is_on { a.window.tools.pictures.finish(picture_names()) } else { 0 }
     }
@@ -50,21 +52,14 @@ priv fn App.run_turn(
     mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
 ) -> (bool, u64)
     needs {
+        workspaces.MachineService, workspaces.Documents, workspaces.Files, workspaces.Review
         ui.WindowHost, ui.ProbeHost, dev_tools.film.Encoder, dev_tools.drive.Socket, std.sys.Process, std.sys.Clock
         std.sys.Fs, std.sys.Stdio
     } {
     provide { LiveDesktop(sh.host_handle()) } { a.window.update_desktop() }
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
-    provide { samples.Documents } {
-        if a.window.document() is .Some(m) { a.send(mut w, move m) }
-    }
-    provide { samples.Files } {
-        if a.window.files() is .Some(m) { a.send(mut w, move m) }
-    }
-    provide { samples.Review } {
-        if a.window.review() is .Some(m) { a.send(mut w, move m) }
-    }
+    for m in move a.window.take_news() { a.send(mut w, move m) }
     if a.window.tools.pictures.is_on && !a.next_picture(sh) {
         let _ = sh.post_event(ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
     }

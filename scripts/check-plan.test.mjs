@@ -104,6 +104,12 @@ test("release tests follow the release scripts, the installer, and the modules t
   assert.deepEqual(planned(["scripts/dev.mjs"]), {})
 })
 
+test("API changes check that the Blood client's types were written again", () => {
+  assert.deepEqual(planned(["packages/blood/api/generated/feed.blood"]), { "blood:api:check": [] })
+  assert.ok("blood:api:check" in planned(["packages/api/src/feed.ts"]))
+  assert.ok(!("blood:api:check" in planned(["packages/blood/api/api.blood"])))
+})
+
 test("Cloud migration changes run the additive-migration check", () => {
   for (const file of [
     "apps/cloud/drizzle/0001_add_column.sql",

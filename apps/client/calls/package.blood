@@ -1,0 +1,10 @@
+/// Adapter: a feature's line to the machines. It sends calls, and brings the answers back as events of the feature.
+Package {
+    name: "client.calls"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "worker", caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "api.testing" }]
+}

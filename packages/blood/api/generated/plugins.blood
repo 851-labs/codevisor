@@ -1,0 +1,471 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, Show) pub enum PluginToolEffects { Read, Write, ExternalWrite, Unrecognized(str) }
+pub fn PluginToolEffects.text(x: PluginToolEffects) -> str {
+    match x { .Read => "read", .Write => "write", .ExternalWrite => "external-write", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginToolEffects.from_text(text: str) -> PluginToolEffects {
+    match text { "read" => .Read, "write" => .Write, "external-write" => .ExternalWrite, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginToolEffects {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginToolEffects>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginToolEffects.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginToolEffects")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginToolDigest {
+    pub name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    @std.Json(omit_empty: true) pub effects: Option<PluginToolEffects> = .None
+    @std.Json(omit_empty: true) pub app: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginEventDigest {
+    pub name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginSkillDigest {
+    pub name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginPane {
+    pub type_: str
+    pub title: str
+    pub resource_uri: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginIngress {
+    pub name: str
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub route: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginCapabilities {
+    pub tools: Vec<PluginToolDigest>
+    pub events: Vec<PluginEventDigest>
+    pub skills: Vec<PluginSkillDigest>
+    pub panes: Vec<PluginPane>
+    pub ingress: Vec<PluginIngress>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CompletePluginAccountOAuthRequest {
+    pub callback_url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CompletePluginAccountOAuthResponse {
+    pub completed: bool
+}
+
+@derive(Eq, Show) pub enum CreatePluginEventSubscriptionRequestCreatedBy { Agent, User, Unrecognized(str) }
+pub fn CreatePluginEventSubscriptionRequestCreatedBy.text(x: CreatePluginEventSubscriptionRequestCreatedBy) -> str {
+    match x { .Agent => "agent", .User => "user", .Unrecognized(text) => text.clone() }
+}
+pub fn CreatePluginEventSubscriptionRequestCreatedBy.from_text(text: str) -> CreatePluginEventSubscriptionRequestCreatedBy {
+    match text { "agent" => .Agent, "user" => .User, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for CreatePluginEventSubscriptionRequestCreatedBy {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<CreatePluginEventSubscriptionRequestCreatedBy>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { CreatePluginEventSubscriptionRequestCreatedBy.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("CreatePluginEventSubscriptionRequestCreatedBy")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreatePluginEventSubscriptionRequest {
+    pub session_id: str
+    pub plugin: str
+    pub event: str
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub arguments: Option<std.Map<str, Json>> = .None
+    @std.Json(omit_empty: true) pub filter: Option<str> = .None
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+    @std.Json(omit_empty: true) pub once: Option<bool> = .None
+    @std.Json(omit_empty: true) pub created_by: Option<CreatePluginEventSubscriptionRequestCreatedBy> = .None
+}
+
+@derive(Eq, Show) pub enum GitHubInstallationKind { User, Organization, Unrecognized(str) }
+pub fn GitHubInstallationKind.text(x: GitHubInstallationKind) -> str {
+    match x { .User => "user", .Organization => "organization", .Unrecognized(text) => text.clone() }
+}
+pub fn GitHubInstallationKind.from_text(text: str) -> GitHubInstallationKind {
+    match text { "user" => .User, "organization" => .Organization, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitHubInstallationKind {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitHubInstallationKind>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitHubInstallationKind.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitHubInstallationKind")? }
+}
+
+@derive(Eq, Show) pub enum GitHubInstallationRepositorySelection { All, Selected, Unrecognized(str) }
+pub fn GitHubInstallationRepositorySelection.text(x: GitHubInstallationRepositorySelection) -> str {
+    match x { .All => "all", .Selected => "selected", .Unrecognized(text) => text.clone() }
+}
+pub fn GitHubInstallationRepositorySelection.from_text(text: str) -> GitHubInstallationRepositorySelection {
+    match text { "all" => .All, "selected" => .Selected, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for GitHubInstallationRepositorySelection {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<GitHubInstallationRepositorySelection>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { GitHubInstallationRepositorySelection.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("GitHubInstallationRepositorySelection")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct GitHubInstallation {
+    pub id: str
+    pub login: str
+    pub kind: GitHubInstallationKind
+    @std.Json(omit_empty: true) pub avatar_url: Option<str> = .None
+    pub repository_selection: GitHubInstallationRepositorySelection
+    pub suspended: bool
+}
+
+@derive(Eq, Show) pub enum InstallCatalogPluginRequestAuthType { None, Oauth, Unrecognized(str) }
+pub fn InstallCatalogPluginRequestAuthType.text(x: InstallCatalogPluginRequestAuthType) -> str {
+    match x { .None => "none", .Oauth => "oauth", .Unrecognized(text) => text.clone() }
+}
+pub fn InstallCatalogPluginRequestAuthType.from_text(text: str) -> InstallCatalogPluginRequestAuthType {
+    match text { "none" => .None, "oauth" => .Oauth, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for InstallCatalogPluginRequestAuthType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<InstallCatalogPluginRequestAuthType>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { InstallCatalogPluginRequestAuthType.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("InstallCatalogPluginRequestAuthType")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct InstallCatalogPluginRequest {
+    @std.Json(omit_empty: true) pub values: Option<std.Map<str, Json>> = .None
+    @std.Json(omit_empty: true) pub auth_type: Option<InstallCatalogPluginRequestAuthType> = .None
+}
+
+@derive(Eq, Show) pub enum PluginAccountMethod { Oauth2, Fields, McpOAuth, Unrecognized(str) }
+pub fn PluginAccountMethod.text(x: PluginAccountMethod) -> str {
+    match x { .Oauth2 => "oauth2", .Fields => "fields", .McpOAuth => "mcpOAuth", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginAccountMethod.from_text(text: str) -> PluginAccountMethod {
+    match text { "oauth2" => .Oauth2, "fields" => .Fields, "mcpOAuth" => .McpOAuth, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginAccountMethod {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginAccountMethod>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginAccountMethod.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginAccountMethod")? }
+}
+
+@derive(Eq, Show) pub enum PluginAccountStatus { Ok, Reauthorize, Unrecognized(str) }
+pub fn PluginAccountStatus.text(x: PluginAccountStatus) -> str {
+    match x { .Ok => "ok", .Reauthorize => "reauthorize", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginAccountStatus.from_text(text: str) -> PluginAccountStatus {
+    match text { "ok" => .Ok, "reauthorize" => .Reauthorize, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginAccountStatus {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginAccountStatus>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginAccountStatus.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginAccountStatus")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccount {
+    pub id: str
+    pub plugin: str
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    @std.Json(omit_empty: true) pub identity: Option<str> = .None
+    pub method: PluginAccountMethod
+    pub values: std.Map<str, std.json.Value>
+    pub secrets_set: Vec<str>
+    @std.Json(omit_empty: true) pub scopes: Option<Vec<str>> = .None
+    @std.Json(omit_empty: true) pub github_installations: Option<Vec<GitHubInstallation>> = .None
+    pub status: PluginAccountStatus
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountGuideLink {
+    pub title: str
+    pub url: str
+    @std.Json(omit_empty: true) pub query: Option<std.Map<str, Json>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountGuideStep {
+    pub title: str
+    pub detail: str
+    @std.Json(omit_empty: true) pub hint: Option<str> = .None
+    @std.Json(omit_empty: true) pub symbol: Option<str> = .None
+    @std.Json(omit_empty: true) pub link: Option<PluginAccountGuideLink> = .None
+    @std.Json(omit_empty: true) pub fields: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountGuide {
+    pub title: str
+    pub summary: str
+    pub steps: Vec<PluginAccountGuideStep>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountOAuthStart {
+    pub flow_id: str
+    pub authorization_url: str
+    @std.Json(omit_empty: true) pub callback_scheme: Option<str> = .None
+}
+
+@derive(Eq, Show) pub enum PluginOAuthSpecClient { Byo, Managed, Installed, Unrecognized(str) }
+pub fn PluginOAuthSpecClient.text(x: PluginOAuthSpecClient) -> str {
+    match x { .Byo => "byo", .Managed => "managed", .Installed => "installed", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginOAuthSpecClient.from_text(text: str) -> PluginOAuthSpecClient {
+    match text { "byo" => .Byo, "managed" => .Managed, "installed" => .Installed, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginOAuthSpecClient {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginOAuthSpecClient>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginOAuthSpecClient.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginOAuthSpecClient")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginOAuthSpec {
+    pub provider: str
+    pub authorize_url: str
+    pub token_url: str
+    pub scopes: Vec<str>
+    @std.Json(omit_empty: true) pub scope_delimiter: Option<str> = .None
+    pub client: PluginOAuthSpecClient
+    @std.Json(omit_empty: true) pub authorize_params: Option<std.Map<str, str>> = .None
+    @std.Json(omit_empty: true) pub userinfo_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub userinfo_query: Option<str> = .None
+    @std.Json(omit_empty: true) pub identity_field: Option<str> = .None
+    @std.Json(omit_empty: true) pub route_key_field: Option<str> = .None
+    @std.Json(omit_empty: true) pub setup_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub redirect_url: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountSpec {
+    pub label: str
+    @std.Json(omit_empty: true) pub noun: Option<str> = .None
+    @std.Json(omit_empty: true) pub oauth: Option<PluginOAuthSpec> = .None
+    pub fields: Vec<ConfigField>
+    @std.Json(omit_empty: true) pub guide: Option<PluginAccountGuide> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginAccountsResponse {
+    pub accounts: Vec<PluginAccount>
+}
+
+@derive(Eq, Show) pub enum PluginCatalogSource { FirstParty, Popular, Unrecognized(str) }
+pub fn PluginCatalogSource.text(x: PluginCatalogSource) -> str {
+    match x { .FirstParty => "first-party", .Popular => "popular", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginCatalogSource.from_text(text: str) -> PluginCatalogSource {
+    match text { "first-party" => .FirstParty, "popular" => .Popular, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginCatalogSource {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginCatalogSource>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginCatalogSource.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginCatalogSource")? }
+}
+
+@derive(Eq, Show) pub enum PluginCatalogEntryTransport { Http, Stdio, Unrecognized(str) }
+pub fn PluginCatalogEntryTransport.text(x: PluginCatalogEntryTransport) -> str {
+    match x { .Http => "http", .Stdio => "stdio", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginCatalogEntryTransport.from_text(text: str) -> PluginCatalogEntryTransport {
+    match text { "http" => .Http, "stdio" => .Stdio, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginCatalogEntryTransport {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginCatalogEntryTransport>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginCatalogEntryTransport.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginCatalogEntryTransport")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginInstallSpecBundled {
+    pub kind: str = "bundled"
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginInstallSpecPackage {
+    pub kind: str = "package"
+    pub registry_type: str
+    pub command: str
+    pub args: Vec<str>
+    pub fields: Vec<ConfigField>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginInstallSpecRemote {
+    pub kind: str = "remote"
+    pub url: str
+    pub fields: Vec<ConfigField>
+}
+
+@derive(Eq) pub enum PluginInstallSpec { Bundled(PluginInstallSpecBundled), Package(PluginInstallSpecPackage), Remote(PluginInstallSpecRemote), Unrecognized(Json) }
+fn PluginInstallSpec.to_text(x: PluginInstallSpec) -> Json {
+    match x {
+        .Bundled(it) => Json { text: std.json.encode(it) }
+        .Package(it) => Json { text: std.json.encode(it) }
+        .Remote(it) => Json { text: std.json.encode(it) }
+        .Unrecognized(it) => it.clone()
+    }
+}
+fn PluginInstallSpec.from_text(move it: Json) -> PluginInstallSpec fails { std.json.Bad } {
+    match it.text_field("kind") {
+        "bundled" => .Bundled(std.json.decode(it.text)?)
+        "package" => .Package(std.json.decode(it.text)?)
+        "remote" => .Remote(std.json.decode(it.text)?)
+        _ => .Unrecognized(move it)
+    }
+}
+impl std.Json for PluginInstallSpec {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.to_text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginInstallSpec>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginInstallSpec.from_text(std.Json.from_json_at<Json>(bytes, mut at, depth)?)? }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginInstallSpec")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginCatalogEntry {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub publisher: str
+    pub version: str
+    pub source: PluginCatalogSource
+    pub transport: PluginCatalogEntryTransport
+    @std.Json(omit_empty: true) pub url: Option<str> = .None
+    @std.Json(omit_empty: true) pub icon_url: Option<str> = .None
+    @std.Json(omit_empty: true) pub docs_url: Option<str> = .None
+    pub install: PluginInstallSpec
+    @std.Json(omit_empty: true) pub age_rating: Option<Json> = .None
+    @std.Json(omit_empty: true) pub accounts: Option<PluginAccountSpec> = .None
+    @std.Json(omit_empty: true) pub feature_flag: Option<str> = .None
+    pub capabilities: PluginCapabilities
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginCatalogResponse {
+    pub entries: Vec<PluginCatalogEntry>
+}
+
+@derive(Eq, Show) pub enum PluginCatalogSignInOauth { None, Optional, Required, Unrecognized(str) }
+pub fn PluginCatalogSignInOauth.text(x: PluginCatalogSignInOauth) -> str {
+    match x { .None => "none", .Optional => "optional", .Required => "required", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginCatalogSignInOauth.from_text(text: str) -> PluginCatalogSignInOauth {
+    match text { "none" => .None, "optional" => .Optional, "required" => .Required, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginCatalogSignInOauth {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginCatalogSignInOauth>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginCatalogSignInOauth.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginCatalogSignInOauth")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginCatalogSignIn {
+    pub oauth: PluginCatalogSignInOauth
+}
+
+@derive(Eq, Show) pub enum PluginEventDelivery { Poll, Push, Webhook, Unrecognized(str) }
+pub fn PluginEventDelivery.text(x: PluginEventDelivery) -> str {
+    match x { .Poll => "poll", .Push => "push", .Webhook => "webhook", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginEventDelivery.from_text(text: str) -> PluginEventDelivery {
+    match text { "poll" => .Poll, "push" => .Push, "webhook" => .Webhook, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginEventDelivery {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginEventDelivery>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginEventDelivery.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginEventDelivery")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginEventRecord {
+    pub id: str
+    pub plugin: str
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub event: str
+    pub source_event_id: str
+    pub occurred_at: str
+    pub received_at: str
+    pub data: Json
+}
+
+@derive(Eq, Show) pub enum PluginEventSubscriptionCreatedBy { Agent, User, Unrecognized(str) }
+pub fn PluginEventSubscriptionCreatedBy.text(x: PluginEventSubscriptionCreatedBy) -> str {
+    match x { .Agent => "agent", .User => "user", .Unrecognized(text) => text.clone() }
+}
+pub fn PluginEventSubscriptionCreatedBy.from_text(text: str) -> PluginEventSubscriptionCreatedBy {
+    match text { "agent" => .Agent, "user" => .User, _ => .Unrecognized(text.clone()) }
+}
+impl std.Json for PluginEventSubscriptionCreatedBy {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.text().to_json(mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<PluginEventSubscriptionCreatedBy>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { PluginEventSubscriptionCreatedBy.from_text(std.Json.from_json_at<str>(bytes, mut at, depth)?) }
+    fn absent() -> Self fails { std.json.Bad } { missing("PluginEventSubscriptionCreatedBy")? }
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginEventSubscription {
+    pub id: str
+    pub session_id: str
+    pub plugin: str
+    pub plugin_name: str
+    @std.Json(omit_empty: true) pub symbol_name: Option<str> = .None
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    pub event: str
+    @std.Json(omit_empty: true) pub event_title: Option<str> = .None
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    @std.Json(omit_empty: true) pub fires_at: Option<str> = .None
+    pub arguments: std.Map<str, Json>
+    @std.Json(omit_empty: true) pub filter: Option<str> = .None
+    pub explained: str
+    @std.Json(omit_empty: true) pub note: Option<str> = .None
+    pub once: bool
+    pub created_by: PluginEventSubscriptionCreatedBy
+    @std.Json(omit_empty: true) pub paused_reason: Option<str> = .None
+    pub created_at: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginEventSubscriptionsResponse {
+    pub subscriptions: Vec<PluginEventSubscription>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct PluginEventType {
+    pub plugin: str
+    pub plugin_name: str
+    pub name: str
+    @std.Json(omit_empty: true) pub title: Option<str> = .None
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub delivery: Vec<PluginEventDelivery>
+    @std.Json(omit_empty: true) pub input_schema: Option<Json> = .None
+    @std.Json(omit_empty: true) pub payload_schema: Option<Json> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ResolvedPluginAccountGuideStepLink {
+    pub title: str
+    pub url: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ResolvedPluginAccountGuideStep {
+    pub title: str
+    pub detail: str
+    @std.Json(omit_empty: true) pub hint: Option<str> = .None
+    @std.Json(omit_empty: true) pub symbol: Option<str> = .None
+    @std.Json(omit_empty: true) pub link: Option<ResolvedPluginAccountGuideStepLink> = .None
+    pub fields: Vec<str>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ResolvedPluginAccountGuide {
+    pub account_id: str
+    pub title: str
+    pub summary: str
+    pub steps: Vec<ResolvedPluginAccountGuideStep>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SavePluginAccountRequest {
+    @std.Json(omit_empty: true) pub id: Option<str> = .None
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+    pub values: std.Map<str, Json>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct StartPluginAccountOAuthRequest {
+    @std.Json(omit_empty: true) pub account_id: Option<str> = .None
+    @std.Json(omit_empty: true) pub label: Option<str> = .None
+}

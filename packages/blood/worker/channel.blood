@@ -291,6 +291,11 @@ pub fn JobReceiver.next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<J
 pub fn JobReceiver.try_next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<Job, Event>) -> Option<Job> {
     q.worker_end.try_next()
 }
+/// For the tasks of the worker, which can give it a job too. While one is held, the queue doesn't close, so such a
+/// worker ends by being cancelled.
+pub fn JobReceiver.job_sender<Job: std.Storable, Event: std.Storable>(
+    q: JobReceiver<Job, Event>
+) -> std.sync.Sink<Job> { q.worker_end.jobs.sink() }
 /// Posts what the shared state doesn't know of, for a worker that only passes events on.
 pub fn JobReceiver.post<Job: std.Storable, Event: std.Storable>(
     q: JobReceiver<Job, Event>, move event: Event

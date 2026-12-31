@@ -1,9 +1,6 @@
 /// The panes of the selected tab, and the tabs in the toolbar.
 namespace client.pages
 
-/// No tab in the toolbar is wider.
-priv const MAX_TAB_WIDTH: f32 = 240.0
-
 /// The page, in the open container of this size.
 pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let tab = s.tabs[s.selected]
@@ -40,11 +37,9 @@ priv fn Tab.draw_leaf(
         }
     }
 }
-/// The tabs, in the open container that is `w` wide and as tall as the buttons of the toolbar.
+/// The tabs, in the open container that is `w` wide and as tall as the buttons of the toolbar. They share all of it.
 pub fn State.draw_tabs(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let bar = kit.tab_bar.TabBar {
-        label: "Tabs", tabs: s.strip, selected: s.tabs[s.selected].id.text, w, max_tab_width_pt: .Some(MAX_TAB_WIDTH)
-    }
+    let bar = kit.tab_bar.TabBar { label: "Tabs", tabs: s.strip, selected: s.tabs[s.selected].id.text, w }
     kit.tab_bar.draw(mut v, "tabs", s.bar, s.drag, bar, p) { move m => .TabBar(move m) }
 }
 /// What is dragged, over everything in the window. Call it at the end of the window's root.

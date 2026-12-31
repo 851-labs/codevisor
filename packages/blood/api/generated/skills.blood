@@ -1,0 +1,59 @@
+/// Written by ./b api from packages/api. Change it there.
+namespace api
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ComposerSkill {
+    pub name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub builtin: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ComposerSkills {
+    pub skills: Vec<ComposerSkill>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct CreateSkillRequest {
+    pub name: str
+    pub description: str
+    @std.Json(omit_empty: true) pub content: Option<str> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DiscoverRemoteSkillsRequest {
+    pub source: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct RemoteSkillCandidate {
+    pub name: str
+    pub directory_name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub already_exists: bool
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct DiscoverRemoteSkillsResult {
+    pub skills: Vec<RemoteSkillCandidate>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct ImportRemoteSkillRequest {
+    pub source: str
+    @std.Json(omit_empty: true) pub skill_names: Option<Vec<str>> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct Skill {
+    pub name: str
+    pub directory_name: str
+    @std.Json(omit_empty: true) pub description: Option<str> = .None
+    pub path: str
+    @std.Json(omit_empty: true) pub invalid: Option<bool> = .None
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SkillContent {
+    pub content: str
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct SkillsList {
+    pub dir: str
+    pub skills: Vec<Skill>
+}
+
+@derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct UpdateSkillRequest {
+    pub content: str
+}

@@ -1,0 +1,102 @@
+/// `generated` has a type for each schema of `packages/api` and a function for each call, such as `get_navigation()` or
+/// `post_session_prompt(id, body)`. This file has what they stand on. `./b api` writes them again after a change there.
+namespace api
+
+@derive(Copy, Eq, Show) pub enum Method { Get, Post, Put, Patch, Delete, Head }
+pub fn Method.text(m: Method) -> str {
+    match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Patch => "PATCH", .Delete => "DELETE", .Head => "HEAD" }
+}
+/// Whether asking twice does no more than asking once. When the connection ends in the middle of another one, nobody
+/// knows whether it was done.
+pub fn Method.only_reads(m: Method) -> bool { m is .Get || m is .Head }
+
+/// One question to a server. `path` has its query, and `body` is JSON, or empty.
+@derive(Eq, Show) pub struct Request { pub method: Method, pub path: str, pub body: str = "" }
+pub fn Request.new(method: Method, path: str) -> Request { Request { method, path: path.clone() } }
+pub fn Request.add_query(mut r: Request, name: str, value: str) {
+    r.path.push(if std.text.contains(r.path, "?") { "&" } else { "?" })
+    r.path.push(name)
+    r.path.push("=")
+    r.path.push(segment(value))
+}
+/// What it is about: `/v1/sessions/ID` for all that is asked of one session.
+pub fn Request.subject(r: Request) -> str {
+    let path = r.path[..r.path.find("?") ?? r.path.len()]
+    let end = path.len()
+    let slashes: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) != '/' { continue }
+        slashes += 1
+        if slashes == 4 { end = i; break }
+    }
+    path[..end].clone()
+}
+/// `text` as one part of a path or a query.
+pub fn segment(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+/// Any JSON, for what the API leaves open. `read` makes a type of it.
+@derive(Eq, Show) pub struct Json { pub text: str }
+pub fn Json.read<T: std.Json>(j: Json) -> T fails { std.json.Bad } { std.json.decode<T>(j.text)? }
+pub fn Json.of<T: std.Json>(value: T) -> Json { Json { text: std.json.encode(value) } }
+/// The text of a field, or nothing when it isn't there or no text.
+fn Json.text_field(j: Json, name: str) -> str { std.json.Cursor.new(j.text).str_or(name, "") ?? "" }
+impl std.Json for Json {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_raw_or_null(mut out, mut at, x.text) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Json>(bytes, mut at, 0)?
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        Json { text: std.json.raw_value_at(bytes, mut at, depth)? }
+    }
+    fn absent() -> Self fails { std.json.Bad } { missing("Json")? }
+}
+/// What a required field of a generated type says when it isn't there.
+fn missing<T>(expected: str) -> T fails { std.json.Bad } {
+    fail std.json.Bad { at: 0, field: .None, expected: expected.clone(), found: .Missing }
+}
+
+/// Where a server is. `url` has no slash at its end. A server on this machine asks for no token.
+@derive(Eq) pub struct Address { pub url: str, pub token: Option<str> = .None }
+
+/// Sends requests to servers. It waits for the answer, so only a worker calls it. `api.live` does it over HTTP, and
+/// `api.testing` answers from what a test says.
+pub shareable service Transport { fn send(to: Address, request: Request) -> Reply }
+
+/// Why there is no answer.
+@derive(Eq, Show) pub enum Failure {
+    /// Nobody took the request, so nothing was done.
+    Unreachable { reason: str }
+    /// The connection ended before the answer. Whether it was done is not known.
+    Interrupted { reason: str }
+    /// The server said no, and why.
+    Refused { status: u16, message: str }
+    /// The answer isn't what the API says.
+    Unreadable { reason: str }
+}
+/// For a person, in a sentence.
+pub fn Failure.message(f: Failure) -> str {
+    match f {
+        .Unreachable { reason } | .Interrupted { reason } | .Unreadable { reason } => reason.clone()
+        .Refused { message, .. } => message.clone()
+    }
+}
+
+/// What came back for a request. `read` makes the type of it that the call names.
+@derive(Eq, Show) pub enum Reply { Answered(Json), Failed(Failure) }
+pub fn Reply.read<T: std.Json>(r: Reply) -> Result<T, Failure> {
+    match r {
+        .Failed(why) => .Err(why.clone())
+        .Answered(json) => match try json.read<T>() {
+            .Ok(value) => .Ok(move value)
+            .Err(bad) => .Err(.Unreadable { reason: "The server’s answer can’t be read: ${bad.format()}" })
+        }
+    }
+}
+/// For a call without an answer.
+pub fn Reply.done(r: Reply) -> Result<(), Failure> {
+    match r { .Answered(_) => .Ok(()), .Failed(why) => .Err(why.clone()) }
+}
