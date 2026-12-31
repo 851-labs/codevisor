@@ -2,6 +2,9 @@ namespace server.wire
 
 pub shareable extern service SocketControl {
     @target(os: "windows")
+    fn peer(socket: u64, mut address: std.os.SockAddrIn, mut length: std.os.SockLen) -> i32 = "getpeername"
+
+    @target(os: "windows")
     fn shutdown(socket: u64, direction: i32) -> i32 = "shutdown"
 }
 
@@ -9,4 +12,35 @@ fn shut_down_windows(raw: i32, direction: i32) needs { SocketControl } {
     let socket = std.os.from_raw(raw)
     let _ = std.os.with_win32_socket(socket.borrow(), { handle => SocketControl.shutdown(handle, direction) })
     let _ = std.os.into_raw(move socket)
+}
+
+fn wait_on_windows(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) -> i32 needs { std.sys.Poll } fails { std.sys.IoError } {
+    let queue = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut queue) }
+    for at in 0..count {
+        watched.items[at].revents = 0
+        let item = watched.items[at]
+        if item.fd < 0 || item.events == 0 { continue }
+        let interest = std.sys.Interest.empty()
+        if (item.events & std.os.POLLIN) != 0 { interest = interest.with(.Readable) }
+        if (item.events & std.os.POLLOUT) != 0 { interest = interest.with(.Writable) }
+        std.sys.Poll.register(mut queue, item.fd, std.sys.Token { raw: at }, interest)?
+    }
+    let timeout: Option<u64> = if patience_ms < 0 { .None } else { .Some(patience_ms.to_u64() * 1000000) }
+    let events: Vec<std.sys.PollEvent> = []
+    let ready = std.sys.Poll.wait(mut queue, mut events, timeout)?
+    for event in events {
+        let seen: i16 = 0
+        if event.readable { seen = seen | std.os.POLLIN }
+        if event.writable { seen = seen | std.os.POLLOUT }
+        if event.hangup { seen = seen | std.os.POLLHUP }
+        if event.error { seen = seen | std.os.POLLERR }
+        watched.items[event.token.raw].revents = seen
+    }
+    ready.to_i32()
+}
+
+fn peer_on_windows(fd: std.os.Fd, mut address: std.os.SockAddrIn, mut length: std.os.SockLen) -> bool needs { SocketControl } {
+    let result = std.os.with_win32_socket(fd.borrow(), { socket => SocketControl.peer(socket, mut address, mut length) })
+    result is .Some(0)
 }

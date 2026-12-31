@@ -1,0 +1,32 @@
+namespace server.wire
+
+@tag("live")
+test "waiting on sockets tells the reader which peer has data" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (left, right) = test_pair()?
+        defer std.os.close_quiet(move left)
+        defer std.os.close_quiet(move right)
+        let watched = std.os.poll_batch(left.borrow().raw_fd(), std.os.POLLIN)
+        watched.items[1] = std.os.poll_batch(right.borrow().raw_fd(), std.os.POLLIN).items[0]
+        assert wait_for_sockets(mut watched, 2, 0) == 0
+        assert wait_for_socket(left.borrow().raw_fd(), std.os.POLLOUT, 1000)
+        std.sys.Net.send(left, b"x")?
+        assert wait_for_sockets(mut watched, 2, 1000) == 1
+        assert watched.items[0].revents == 0
+        assert (watched.items[1].revents & std.os.POLLIN) != 0
+    }
+}
+
+@tag("live")
+test "the accepted socket reports its loopback peer" {
+    provide { std.os.Libc, SocketControl } {
+        let loopback = 0x7f00_0001u32
+        let listener = std.os.tcp_listen(loopback, 0, 1)?
+        defer std.os.close_quiet(move listener)
+        let client = std.os.tcp_connect(loopback, std.os.port_of(listener)?, .None)?
+        defer std.os.close_quiet(move client)
+        let peer = std.os.accept(listener)?
+        defer std.os.close_quiet(move peer)
+        assert peer_of(peer) == "127.0.0.1"
+    }
+}

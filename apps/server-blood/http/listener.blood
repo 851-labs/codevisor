@@ -15,7 +15,7 @@ pub fn open_listener(host: str, port: u16) -> Listener needs { std.sys.Net } fai
 pub fn Listener.next(listener: Listener, keeps_on: () -> bool) -> Option<std.os.Fd> needs { Wire } {
     while keeps_on() {
         let watched = std.os.poll_batch(listener.fd.borrow().raw_fd(), std.os.POLLIN)
-        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), LOOK_MS) ?? 0) <= 0 { continue }
+        if server.wire.wait_for_sockets(mut watched, 1, LOOK_MS) <= 0 { continue }
         if (try std.sys.Net.accept(listener.fd)) is .Ok(fd) { return .Some(move fd) }
         std.sys.Clock.sleep(std.time.nanos(BUSY_PAUSE_NS))
     }

@@ -47,7 +47,7 @@ pub fn GitHelper.release(move helper: GitHelper) needs { std.os.Libc } {
 pub fn GitHelper.serve(helper: GitHelper, keeps_on: () -> bool, token: () -> Option<str>) needs { server.http.Wire } {
     while keeps_on() {
         let watched = std.os.poll_batch(helper.listener.borrow().raw_fd(), std.os.POLLIN)
-        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), HELPER_LOOK_MS) ?? 0) <= 0 { continue }
+        if server.wire.wait_for_sockets(mut watched, 1, HELPER_LOOK_MS) <= 0 { continue }
         let .Ok(caller) = move try std.os.unix_accept(helper.listener) else { continue }
         let connection = server.http.Connection.new(move caller)
         connection.serve_once(PATIENCE_MS, { request, mut connection => server.http.bytes_reply(200, "text/plain", std.bytes.of_str(answer_to(helper.repository, request, mut connection, token))).with_header("Cache-Control", "no-store") })
