@@ -12,6 +12,12 @@ Voice choice and credential state come from `voice` sync. User defaults `voice.c
 
 **Reconsider** A second call immediately ends the first, even if setup fails. Indicate the current call before switching.
 
+## Parity check
+
+Stop a preview and replay after natural completion. Interrupt call startup, retry, mute and hang up. Late levels and disconnects from a replaced call must leave the current one intact.
+
+Related Swift tests include [VoiceCallCenter](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/VoiceCallCenterTests.swift), [VoicePreviewPlayer](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/VoicePreviewPlayerTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Voice` — [VoiceSettingsView.swift](../../../apps/macos/Codevisor/Features/Voice/VoiceSettingsView.swift), [VoiceApiKeySection.swift](../../../apps/macos/Codevisor/Features/Voice/VoiceApiKeySection.swift), [VoicePickerSection.swift](../../../apps/macos/Codevisor/Features/Voice/VoicePickerSection.swift), [VoicePreviewButton.swift](../../../apps/macos/Codevisor/Features/Voice/VoicePreviewButton.swift), [VoiceCallPillPanel.swift](../../../apps/macos/Codevisor/Features/Voice/VoiceCallPillPanel.swift), [VoiceCallPillContent.swift](../../../apps/macos/Codevisor/Features/Voice/VoiceCallPillContent.swift)

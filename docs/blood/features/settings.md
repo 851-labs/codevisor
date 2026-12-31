@@ -7,14 +7,20 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 - Account, Machines, Projects, Sandboxes each have their own workflow. Projects also includes Storage disk per machine. Show not connected, destination choice, preparing, copying, brief chat pause to finish and old-copy removal. Report errors and keep unavailable volumes identifiable.
 - General, Updates, Notifications, Shortcuts are separate pages. Harnesses, Plugins, Skills and optional Voice manage integrations. Developer is a settings destination even before Developer Mode enables extra palette commands.
 - General includes Open at login outside development builds, menu bar mode, Ask before quitting and Ask before closing a working chat (both on initially). Retain archived chats for 7, 30 (default), 90 days or forever. Explain cross-machine deletion of archived chats, attachments and draft images.
-- Permissions show Full Disk Access, Screen Recording, Accessibility and Notifications with grant/setup, restart or granted states. Privacy independently controls usage analytics and crash/error reports, both default on. Delete app data requires explicit Delete and Restart on this Mac. Tear down local clients, caches, credentials and website data. Surface failures.
-- Developer chooses Stable (default) or Alpha, disabled during check/update. Experimental flags for Connected Agents, Developer Mode, Feed, iOS Distribution, Sentry Integration Plugin and Voice default off. Hide unavailable pages. Long forms scroll. Avoid treating a cloud outage as a reset of local settings.
+- Permissions show Full Disk Access, Screen Recording, Accessibility and Notifications with grant/setup, restart or granted states. Privacy independently controls usage analytics and crash/error reports, both default on. Apply account-wide. Exclude prompts, responses, code, paths, browser content and terminal commands as promised in the privacy footer. Delete app data requires explicit Delete and Restart on this Mac. Tear down local clients, caches, credentials and website data. Surface failures.
+- Developer chooses Stable (default) or Alpha, disabled during check/update. Experimental flags for Connected Agents, Developer Mode, Feed, iOS Distribution, Sentry Integration Plugin and Voice default off. iOS Distribution enables project build scripts and signing on Mac with an iPhone handoff. The alternate Sentry plugin uses immediate events in place of polling. Hide unavailable pages. Long forms scroll. Avoid treating a cloud outage as a reset of local settings.
 
 ## Storage and service
 
 `client.sqlite` stores `settings` (including legacy beta fallback) and client preferences. OS owns login item and permissions. Sync privacy, retention, feature flags and selected preferences including row details, grouping, pins, heading order, Feed seen, favorite models/projects. GET `/v1/storage`, move via `/v1/storage/move`, PUT `/v1/sync/{namespace}`, follow `sync.changed` and `server.features.updated`. Page-specific calls belong to the respective area.
 
 **Reconsider** Local deletion and automatic retention have very different scopes. Repeat device scope on the final action.
+
+## Parity check
+
+Follow a management link into a nested settings page. Navigate back, change a switch and verify its device or account scope after restart. A disappearing destination must leave valid navigation.
+
+Related Swift tests include [ArchivedChatRetentionSetting](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ArchivedChatRetentionSettingTests.swift), [FeatureFlagSync](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/FeatureFlagSyncTests.swift), [DeviceDataWipe](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/DeviceDataWipeTests.swift).
 
 ## Swift references
 
@@ -26,5 +32,7 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 - `packages/swift/CodevisorCore/Sources/CodevisorCore` — [AppSettings.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/AppSettings.swift)
 - `packages/swift/CodevisorUI/Sources/CodevisorUI` — [StorageSection.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/StorageSection.swift), [StorageDiskPicker.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/StorageDiskPicker.swift)
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Storage.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Storage.swift)
+
+- Additional sources — [DiagnosticsPrivacyFilter.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Diagnostics/DiagnosticsPrivacyFilter.swift), [AnalyticsClient.swift](../../../packages/swift/CodevisorCoreMac/Sources/CodevisorCoreMac/Analytics/AnalyticsClient.swift), [PrivacySettingsSync.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/PrivacySettingsSync.swift)
 
 [All areas](README.md)

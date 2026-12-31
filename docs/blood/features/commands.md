@@ -26,6 +26,12 @@ No palette endpoint. Derive actions from active scene, focus, available machines
 
 **Reconsider** A static shortcut list cannot explain every focus collision. Surface the current meaning of ⌘K, ⌘W, ⌘L and ⌘S in context.
 
+## Parity check
+
+Change focus from an editor to a chat while a find action is available. Reopen the palette and check its action, hint and destination together. Clear a search with no matches and verify grouped results return.
+
+Related Swift tests include [Catalog](../../../packages/swift/Autocomplete/Tests/AutocompleteTests/CatalogTests.swift), [SidebarItemStepRoute](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/SidebarItemStepRouteTests.swift), [SearchHighlight](../../../packages/swift/Autocomplete/Tests/AutocompleteTests/SearchHighlightTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor` — [MainWindowScene.swift](../../../apps/macos/Codevisor/MainWindowScene.swift)

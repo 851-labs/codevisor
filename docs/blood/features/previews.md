@@ -13,6 +13,12 @@ Downloads and sent copies survive. Temporary share material, preview caches, lig
 
 **Reconsider** Saving, sharing and annotating can act on different representations of the same item. Identify the exact page, frame or original before export.
 
+## Parity check
+
+Open an extensionless file with a declared type. Resolve linked model resources, try markup before the first frame and after it loads, then navigate to another item without carrying over the previous item’s marks.
+
+Related Swift tests include [FilePreviewKind](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/FilePreviewKindTests.swift), [FileModelResources](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/FileModelResourcesTests.swift), [ZoomableImage](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/ZoomableImageTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/FileLightbox` — [FileLightboxPanel.swift](../../../apps/macos/Codevisor/Features/FileLightbox/FileLightboxPanel.swift), [FileLightboxWindowOverlay.swift](../../../apps/macos/Codevisor/Features/FileLightbox/FileLightboxWindowOverlay.swift), [FileDownloads.swift](../../../apps/macos/Codevisor/Features/FileLightbox/FileDownloads.swift), [FileDownloadPopover.swift](../../../apps/macos/Codevisor/Features/FileLightbox/FileDownloadPopover.swift)

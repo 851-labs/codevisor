@@ -5,7 +5,7 @@
 - File → New Project opens Add Project. Choose the machine first. Show recent folders with finding, empty, error and Try Again states. Choose Folder browses that host, including parents, hidden folders, direct path, home shortcut and New Folder. Report unreadable paths, files masquerading as folders, invalid relative paths, no subfolders and permission failures. Choose then Add or Cancel.
 - Clone Repository accepts a repository URL and optional name. Check access, launch Git sign-in when needed, show code/copy and waiting state. Handle incomplete sign-in, invalid or inaccessible repository, duplicate target and disk full. Offer adding an existing folder. Keep progress while cloning in background.
 - ⌘N or New Chat from a heading seeds the machine/project. Search machines, sandbox profiles, projects and run locations. Distinguish loading from no matches, no project (scratch), project directory and a fresh worktree. Manage links open the corresponding settings. Preserve target through setup, first send and replacement of the draft pane.
-- A project missing on this machine can require setup. Show source, remote and sign-in steps, empty-repository and paste-link paths, optional copying of environment files and progress. Keep credentials out of displayed logs. Surface failure before allowing a send to the wrong checkout.
+- A project missing on this machine can require setup. Allow a ready CLI to bypass redundant confirmation. Support publishing before clone, retrying after Git sign-in and explaining unsupported hosts or a missing remote. Show source, remote and sign-in steps, empty-repository and paste-link paths, optional copying of environment files and progress. Keep credentials out of displayed logs. Surface failure before allowing a send to the wrong checkout.
 - Settings → Projects groups related copies, shows repository and locations, offline/unavailable machines and a removed-project fallback. Search remote base branches, show Default, loading, unavailable, empty and Reload Branches. New worktrees use latest base commit. Remember the default run location. Distinguish Delete Project from Delete Project and Files and confirm destructive scope. No project-specific default chord.
 
 ## Saved state and transport
@@ -16,6 +16,12 @@ Under `/v1` use `/projects` list/create, `/projects/{id}` PATCH/DELETE, `/projec
 
 **Reconsider** An ambiguous “Unavailable” can mean a deleted project, an offline location or absent branch. Preserve the cause and the user’s typed path on retry.
 
+## Parity check
+
+Remote browser keys include ⌘⇧N New Folder, ⌘⇧. hidden files, ⌘⇧G Go to Folder and ⌘↑ parent. A shared run-location choice wins across machines. Switching to No project resets worktree preference. Offer importing discovered harness sessions when adding a project.
+
+Related Swift tests include [RemoteDirectoryBrowserModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/RemoteDirectoryBrowserModelTests.swift), [ProjectRunLocation](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ProjectRunLocationTests.swift), [SessionControllerNoProject](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerNoProjectTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Projects` — [NewProjectSheet.swift](../../../apps/macos/Codevisor/Features/Projects/NewProjectSheet.swift), [RemoteDirectoryBrowserSheet.swift](../../../apps/macos/Codevisor/Features/Projects/RemoteDirectoryBrowserSheet.swift)
@@ -24,5 +30,7 @@ Under `/v1` use `/projects` list/create, `/projects/{id}` PATCH/DELETE, `/projec
 - `apps/macos/Codevisor/Features/Session/NewChat` — [ProjectSetupSheet.swift](../../../apps/macos/Codevisor/Features/Session/NewChat/ProjectSetupSheet.swift), [NewChatView.swift](../../../apps/macos/Codevisor/Features/Session/NewChat/NewChatView.swift), [NewChatView+RunPickers.swift](../../../apps/macos/Codevisor/Features/Session/NewChat/NewChatView+RunPickers.swift), [NewChatSendLanding.swift](../../../apps/macos/Codevisor/Features/Session/NewChat/NewChatSendLanding.swift), [NewChatPanePromoter.swift](../../../apps/macos/Codevisor/Features/Session/NewChat/NewChatPanePromoter.swift)
 - `apps/macos/Codevisor/Features/Settings` — [ProjectSettingsDetailView.swift](../../../apps/macos/Codevisor/Features/Settings/ProjectSettingsDetailView.swift)
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [WorktreeCreator.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/WorktreeCreator.swift), [WorktreeSetupFollower.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/WorktreeSetupFollower.swift), [CodevisorServerClient+Projects.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Projects.swift), [CodevisorServerClient+ProjectSetup.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+ProjectSetup.swift), [CodevisorServerClient+ProjectRecommendations.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+ProjectRecommendations.swift), [CodevisorServerClient+ProjectWorktreeSettings.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+ProjectWorktreeSettings.swift)
+
+- Additional sources — [SessionImporter.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/SessionImporter.swift)
 
 [All areas](README.md)

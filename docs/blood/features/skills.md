@@ -4,13 +4,19 @@
 
 - Settings → Skills. Handle initial load, failure with retry, offline, no skills and a long list. Add Manually collects name, description and instructions. Edit loads SKILL.md and allows full multiline changes. Validate structure, show invalid content, saving or creating, close on success. Cancel without changing saved copy.
 - Add from URL → enter source → Find Skills. Show finding, no skills at source, error, available names/descriptions and Already added. Exclude existing entries from bulk selection. Select All, Deselect All, individual toggles, return to source and import the selected count. Prevent another submission during import.
-- Confirm Remove Skill affects every device. Composer’s session catalog can differ from installed library. Refresh after configuration changes. Use `/` or `$` in composer. No dedicated settings shortcut.
+- Confirm Remove Skill affects every device. Composer’s session catalog can differ from installed library. Merge Built-in, Project, Personal, Plugin and Codevisor sources. Native names win case-insensitive collisions and the harness supplies the invocation prefix. Skip invalid or reserved legacy entries. Refresh after configuration changes. Use `/` or `$` in composer. No dedicated settings shortcut.
 
 ## Persistence and service
 
 Server library and `codevisor-skills` sync namespace persist content by directory. Candidate selection and editor buffer are temporary. GET/POST `/v1/skills`, GET/PUT/DELETE `/v1/skills/{directory}`, POST `/v1/skills/discover-remote`, `/v1/skills/import-remote`, `/v1/sync/skills/reconcile`, GET `/v1/composer-skills`. Observe `sync.changed` and session skill updates.
 
 **Reconsider** An installed skill absent from one agent’s choices looks lost. Surface the current machine and harness scope.
+
+## Parity check
+
+Compare a new draft, live chat and placeholder project on an older server. Keep session scope through fallback. Reopen the picker after importing a skill and after removing it on another machine.
+
+Related Swift tests include [ServerComposerSkill](../../../packages/swift/CodevisorClient/Tests/CodevisorClientTests/ServerComposerSkillTests.swift), [SessionControllerSkills](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SessionControllerSkillsTests.swift), [SkillsWireModel](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/SkillsWireModelTests.swift).
 
 ## Swift references
 

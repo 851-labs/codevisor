@@ -8,8 +8,8 @@
 
 ## Row inventory
 
-- Render author, user text and attachments, quoted prompts, pending send and queue states. Stream assistant prose, headings, nested lists, tables, links, code with language highlighting and copy, inline media and file references. Keep very wide code readable. File rows handle loading, missing, offline, preview and Open. Image generation has progress, cancel, failed and result. Builds may expire or require iPhone.
-- Thinking, Working, elapsed Worked for, compacted context and earlier steps have distinct disclosure behavior. Expand a turn, implementation, earlier history, grouped calls or individual call independently. Fetch input/output details lazily. Show truncated start, Show full/less, no output, exit status, diff preparation, running, blocked, success, failure and cancellation. Preserve nested tool relationships and child agent navigation.
+- Render author, user text and attachments, quoted prompts, pending send and queue states. Stream assistant prose, headings, nested lists, tables, links, code with language highlighting and copy, inline media and file references. Keep very wide code readable. File rows handle loading, missing, offline, preview and Open. Image generation has progress, cancel, failed and result. Developer → iOS Distribution enables build cards. On Mac show title, version and iPhone handoff. At expiry replace the action with a request for a new build. The iPhone owns the actual download.
+- Thinking, Working, elapsed Worked for, compacted context and earlier steps have distinct disclosure behavior. Expand a turn, implementation, earlier history, grouped calls or individual call independently. Fetch input/output details lazily. Show truncated start, Show full/less, no output, exit status, diff preparation, running, blocked, success, failure and cancellation. Preserve nested tool relationships and [child agent navigation](agents.md). Show workflow steps, app and skill identity, failure detail, compaction and fork markers.
 - Show plans, goals, answer summaries, setup and plugin cards, inline apps, sandbox starting/logs, paused/Wake, authentication and quota notices. Surface job and background-task completion/failure, restart, plugin events, answer delivery, bot creation, thread messages and limit reset without treating these as user prompts.
 
 ## Storage and service
@@ -17,6 +17,12 @@
 Server history plus local client transcript and attachment caches survive restart. Disclosure flags live per presentation, search and selection are transient. GET `/v1/sessions/{id}/transcript?before=…&limit=…`, item `/{item}/details` and `/{item}/body` for large content. Session `events/socket` supplies `session.output`, `session.updated`, errors and attention. GET `/v1/files/{id}`, `/v1/tool-icons/site`, `/v1/tool-icons/app` and `/v1/tool-icons/mcp/{id}`.
 
 **Reconsider** Missing quoted originals and unloaded originals can feel identical. Preserve a path to load older content before declaring the target lost.
+
+## Parity check
+
+Search ignores case and skips assistant worked narration while including final answer code. Start near the viewport, wrap both ways and preserve current match during streaming. Locate quotes across rows and whitespace changes. Restore above-bottom reading position after resizing with new messages.
+
+Related Swift tests include [TranscriptFindEngine](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/TranscriptFindEngineTests.swift), [TranscriptFindResults](../../../packages/swift/TranscriptKit/Tests/TranscriptKitTests/TranscriptFindResultsTests.swift), [TranscriptRestoration](../../../apps/macos/Tests/Transcript/TranscriptRestorationTests.swift), [TranscriptQuoteLocator](../../../packages/swift/TranscriptKit/Tests/TranscriptKitTests/TranscriptQuoteLocatorTests.swift).
 
 ## Swift references
 
@@ -26,5 +32,7 @@ Server history plus local client transcript and attachment caches survive restar
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels` — [TranscriptDisclosureStore.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/TranscriptDisclosureStore.swift), [TranscriptDetailsLoader.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/TranscriptDetailsLoader.swift), [SessionModel+CachedHistory.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/SessionModel+CachedHistory.swift), [SessionHistoryPaging.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/SessionHistoryPaging.swift), [SessionModel+TranscriptStorage.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/ViewModels/SessionModel+TranscriptStorage.swift)
 - `packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/Events` — [TranscriptEventRow.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/Events/TranscriptEventRow.swift)
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Transcript.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Transcript.swift), [CodevisorServerClient+ToolIcons.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+ToolIcons.swift)
+
+- Additional sources — [TranscriptFindResults.swift](../../../packages/swift/TranscriptKit/Sources/TranscriptKit/TranscriptFindResults.swift), [TranscriptQuoteLocator.swift](../../../packages/swift/TranscriptKit/Sources/TranscriptKit/TranscriptQuoteLocator.swift), [SessionScrollState.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionScrollState.swift), [IOSBuildCard.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/IOSBuildCard.swift), [IOSBuildHandoffCard.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/IOSBuildHandoffCard.swift), [CodevisorWorkflowDetailView.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/CodevisorWorkflowDetailView.swift), [SessionController+TranscriptCache.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Session/SessionController+TranscriptCache.swift)
 
 [All areas](README.md)

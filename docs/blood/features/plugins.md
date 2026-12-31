@@ -15,6 +15,12 @@ Under `/v1` use `/plugins/catalog` and `/{id}` with install/sign-in, `/sign-in/{
 
 **Reconsider** An account can be configured while a particular machine still lacks access. Keep installation, authentication and subscription status distinct.
 
+## Parity check
+
+Start setup from a remote card. Handle sign-in on the local machine, missing local machine, rejected cross-device setup and interruption. Close on successful connection or new account. Preserve outstanding consent for retry when the service cannot record it.
+
+Related Swift tests include [PluginSetupModel](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/PluginSetupModelTests.swift), [PluginAccountGuideModel](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/PluginAccountGuideModelTests.swift), [PluginConsentOutbox](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/PluginConsentOutboxTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Settings` — [McpSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/McpSettingsView.swift), [McpPluginListPage.swift](../../../apps/macos/Codevisor/Features/Settings/McpPluginListPage.swift), [McpPluginDetailForm.swift](../../../apps/macos/Codevisor/Features/Settings/McpPluginDetailForm.swift), [PluginSettingsModel.swift](../../../apps/macos/Codevisor/Features/Settings/PluginSettingsModel.swift)
@@ -22,5 +28,7 @@ Under `/v1` use `/plugins/catalog` and `/{id}` with install/sign-in, `/sign-in/{
 - `packages/swift/CodevisorUI/Sources/CodevisorUI` — [PluginConnectSheet.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginConnectSheet.swift), [PluginAccountGuideModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginAccountGuideModel.swift), [PluginAccountsModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginAccountsModel.swift), [McpGlobalModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/McpGlobalModel.swift), [PluginSubscriptionsModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginSubscriptionsModel.swift)
 - `packages/swift/CodevisorCore/Sources/CodevisorCore/Services` — [McpFleet.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/McpFleet.swift)
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Mcps.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Mcps.swift), [CodevisorServerClient+Plugins.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Plugins.swift), [CodevisorServerClient+PluginAccounts.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+PluginAccounts.swift)
+
+- Additional sources — [PluginConsentOutbox.swift](../../../packages/swift/CodevisorCore/Sources/CodevisorCore/Services/PluginConsentOutbox.swift), [PluginConnectModel.swift](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/PluginConnectModel.swift)
 
 [All areas](README.md)

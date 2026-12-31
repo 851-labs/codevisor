@@ -13,6 +13,12 @@ Standard user defaults `CodevisorRunsInMenuBar` or legacy `CodevisorRunsAsSandbo
 
 **Reconsider** The Dock icon can disappear on closing the final window. Make continued background operation and the menu’s Quit action discoverable.
 
+## Parity check
+
+Launch in menu bar mode, open only Settings, then close it. Verify status item remains, Dock presence follows windows, reopening targets the existing instance and canceling quit leaves it available.
+
+Related Swift tests include [AppInstanceLease](../../../packages/swift/CodevisorCoreMac/Tests/CodevisorCoreMacTests/AppInstanceLeaseTests.swift), [AppSettingsQuitConfirmation](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/AppSettingsQuitConfirmationTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor` — [main.swift](../../../apps/macos/Codevisor/main.swift), [MenuBarMode.swift](../../../apps/macos/Codevisor/MenuBarMode.swift), [MenuBarCodevisorApp.swift](../../../apps/macos/Codevisor/MenuBarCodevisorApp.swift), [MenuBarMenu.swift](../../../apps/macos/Codevisor/MenuBarMenu.swift), [MenuBarIcon.swift](../../../apps/macos/Codevisor/MenuBarIcon.swift), [MenuBarDockIcon.swift](../../../apps/macos/Codevisor/MenuBarDockIcon.swift), [MainWindowOpener.swift](../../../apps/macos/Codevisor/MainWindowOpener.swift), [MainWindowScene.swift](../../../apps/macos/Codevisor/MainWindowScene.swift), [AppDelegate.swift](../../../apps/macos/Codevisor/AppDelegate.swift)

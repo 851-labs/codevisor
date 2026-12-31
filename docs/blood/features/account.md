@@ -13,6 +13,12 @@ Mac credentials use Keychain-backed storage. Account roster, identity and sessio
 
 **Reconsider** A provider sign-in can either link or switch identity. Name the intended account before redirecting.
 
+## Parity check
+
+Sign out after registering a local machine. Explicit sign-out deregisters an app-managed machine. Expired sessions and externally managed registrations have different lifetimes. A second browser sign-in supersedes the first. A late callback can bring back the window without completing the newer attempt.
+
+Related Swift tests include [CloudAccountSignOut](../../../packages/swift/CodevisorCloud/Tests/CodevisorCloudTests/CloudAccountSignOutTests.swift), [CloudEmailAuth](../../../packages/swift/CodevisorCloud/Tests/CodevisorCloudTests/CloudEmailAuthTests.swift), [BrowserSignIn](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/BrowserSignInTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Settings` — [CloudSettingsView.swift](../../../apps/macos/Codevisor/Features/Settings/CloudSettingsView.swift)

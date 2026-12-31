@@ -9,9 +9,15 @@
 
 ## State and wire
 
-Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, change `/like` on a post, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
+Server machines own posts, likes, deletion and files. Client syncs `feed.lastSeen`. Composer and media staging are temporary. GET `/v1/feed`, `/v1/feed/people`, `/v1/feed/posts/{id}`, POST `/v1/feed/posts`, DELETE `/v1/feed/posts/{id}`, PUT `/like` on a post with the desired liked state, upload/read `/v1/files`. Refresh on `feed.changed` and machine reconnect. Resolve media against available copies.
 
 **Reconsider** A scalar counter charges some visible characters multiple units. Retain server validation while explaining why a seemingly short post cannot send.
+
+## Parity check
+
+Read one thread while other posts arrive. Keep its reply attribution, leave other threads unread and hold the divider steady away from the top. A refused draft remains editable.
+
+Related Swift tests include [FeedDraft](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/Feed/FeedDraftTests.swift), [FeedUnread](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/Feed/FeedUnreadTests.swift), [FeedThread](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/Feed/FeedThreadTests.swift).
 
 ## Swift references
 

@@ -12,6 +12,12 @@ Pane preferences keep comparison mode, base and viewed path-to-fingerprint mappi
 
 **Reconsider** An unrenderable diff must still count as a changed file. Don’t let a binary or size placeholder resemble a clean comparison.
 
+## Parity check
+
+Mark a file viewed, refresh with the same path and changed fingerprint, then change comparison. Confirm the new content needs review and expansion of a large hidden gap preserves neighboring lines.
+
+Related Swift tests include [ReviewPanePreferences](../../../packages/swift/CodevisorCore/Tests/CodevisorCoreTests/ReviewPanePreferencesTests.swift), [ReviewDiffSegment](../../../packages/swift/CodevisorUI/Tests/CodevisorUITests/ReviewDiffSegmentTests.swift).
+
 ## Swift references
 
 - `apps/macos/Codevisor/Features/Panes` — [ReviewPane.swift](../../../apps/macos/Codevisor/Features/Panes/ReviewPane.swift)
