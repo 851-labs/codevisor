@@ -4,7 +4,6 @@ import { assistantReferences } from "./assistant-media.mjs"
 import { record } from "./capability-fields.mjs"
 import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import {
-  pluginLabels,
   progressText,
   publicSnapshot,
   queueText,
@@ -18,6 +17,7 @@ import { unrestricted } from "./provisional-answer.mjs"
 import { identifier } from "./question-fields.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
+import { pluginLabels } from "./transcript-cards.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 import { publicPlan } from "./working-plan.mjs"
 

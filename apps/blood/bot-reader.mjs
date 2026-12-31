@@ -47,7 +47,10 @@ export async function botReader(
   if (calls) {
     view.bot_calls = true
     Object.assign(view, await featureAvailability(get))
-  } else if (mode === "read-only" && !frame)
-    view.feed_enabled = (await featureAvailability(get)).feed_enabled
+  } else if (mode === "read-only" && !frame) {
+    const flags = await featureAvailability(get)
+    view.feed_enabled = flags.feed_enabled
+    if (flags.ios_distribution) view.ios_distribution = true
+  }
   return { bots, readBot, calls, media }
 }

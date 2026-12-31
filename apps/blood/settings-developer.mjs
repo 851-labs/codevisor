@@ -9,6 +9,7 @@ export async function serverReport(get) {
   const availability = await featureAvailability(get)
   if (availability.voice_enabled) server.voice_enabled = true
   if (availability.feed_enabled) server.feed_enabled = true
+  if (availability.ios_distribution) server.ios_distribution = true
   return { ok: true, route: "@server-preferences", server }
 }
 
@@ -159,7 +160,7 @@ function page({ flags, channel }, editor, reload) {
       {
         title: "Experimental Features",
         rows: features.map((feature) => flagRow(feature, flags, editor)),
-        note: "These are server flags. Enable Voice to show its settings. The debug overlay and live calls require the main Mac app."
+        note: "These are server flags. Enable Voice to show its settings. Enable iOS Distribution to see signed builds in chat. The debug overlay requires the main Mac app."
       }
     ],
     actions: [{ title: "Refresh", run: reload }]
@@ -241,6 +242,11 @@ export async function feedEnabled(get) {
   return flags.get("feed")?.enabled === true
 }
 
+export async function iosDistributionEnabled(get) {
+  const flags = await readFlags(get)
+  return flags.get("iosDistribution")?.enabled === true
+}
+
 export async function connectedAgentsEnabled(get) {
   const flags = await readFlags(get)
   return flags.get("connectedAgents")?.enabled === true
@@ -254,7 +260,8 @@ export async function featureAvailability(get) {
 function availabilityFromFlags(flags) {
   return {
     voice_enabled: flags?.get("voice")?.enabled === true,
-    feed_enabled: flags?.get("feed")?.enabled === true
+    feed_enabled: flags?.get("feed")?.enabled === true,
+    ...(flags?.get("iosDistribution")?.enabled === true ? { ios_distribution: true } : {})
   }
 }
 

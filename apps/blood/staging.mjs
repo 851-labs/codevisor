@@ -182,7 +182,7 @@ async function imageBytes({ file, imageLength }) {
   return bytes
 }
 
-async function decodeRaster(bytes, maxWidth, maxHeight) {
+export async function decodeRaster(bytes, maxWidth, maxHeight) {
   const { original } = checkedRaster(bytes)
   const { pixels, width, height, channels } = await raster.decode(original, maxWidth, maxHeight)
 

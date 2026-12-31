@@ -10,10 +10,12 @@ import {
   userFork
 } from "./conversation-visibility.mjs"
 import { completedPlan } from "./delivery-turn.mjs"
+import { matchingBuilds } from "./ios-builds.mjs"
 import { ambiguousLinks, answerLabels, linkLabels } from "./markdown-links.mjs"
 import { maxPromptBytes } from "./prompt-input.mjs"
 import { confirmedAnswer, safeDraft, unrestricted } from "./provisional-answer.mjs"
 import { createQuoteBinder, hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
+import { pluginLabels } from "./transcript-cards.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
 const messageLimit = 32
@@ -38,7 +40,21 @@ export function conversation(expected, page, options = {}) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
-  const answer = streamingAnswer(expected, page, streaming, provisional)
+  let answer = streamingAnswer(expected, page, streaming, provisional)
+  const index = page.items.length - 1
+  const item = page.items[index]
+  const builds = matchingBuilds(options.builds, page, index)
+  if (
+    builds &&
+    generatingAssistant(item) &&
+    page.hasNewer !== true &&
+    publicSnapshot(page, index) &&
+    readable(item) &&
+    publicStream(page, item)
+  ) {
+    answer ??= { line: { user: false, text: "", streaming: true }, bytes: 0 }
+    answer.line.builds = builds
+  }
   const { rows, truncated, start } = settledRows(page, "live", { ...options, answer })
   bindQuotes(rows)
   const lines = rows.map(({ line }) => line)
@@ -156,7 +172,9 @@ function settledRows(page, mode, options) {
       else truncated = true
       break
     }
-    const row = parentPrompt?.(index) ?? settledRow(page, index, mode, budget, positions, body)
+    const builds = matchingBuilds(options.builds, page, index)
+    const row =
+      parentPrompt?.(index) ?? settledRow(page, index, mode, budget, positions, body, builds)
     if (!row) continue
 
     if (positions) row.line.position = item.sequence
@@ -178,7 +196,7 @@ function wireSize(value) {
   return Buffer.byteLength(JSON.stringify(value)) + 1
 }
 
-function settledRow(page, index, mode, budget, positions, body) {
+function settledRow(page, index, mode, budget, positions, body, builds) {
   const item = page.items[index]
   if (
     item.origin === "fork" &&
@@ -217,11 +235,12 @@ function settledRow(page, index, mode, budget, positions, body) {
   }
   const files = prompt.media ? displayFiles(prompt.media) : userFiles(item)
   const apps = pluginLabels(item)
-  if (!prompt.text.trim() && !files.length && !apps.length) return undefined
+  if (!prompt.text.trim() && !files.length && !apps.length && !builds) return undefined
 
   const text = apps.length && !prompt.text.trim() ? "" : prompt.text
   const line = { user: item.role === "user", text, seconds: elapsed(item) }
   if (prompt.quotes.length) line.quotes = prompt.quotes.map(({ mark }) => mark)
+  if (builds) line.builds = builds
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
   if (mode === "live") addLiveFields(line, item, files)
   else if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
@@ -465,26 +484,4 @@ function elapsed(item) {
   if (item.role !== "assistant") return -1
   const duration = Date.parse(item.endedAt) - Date.parse(item.startedAt)
   return Number.isFinite(duration) && duration >= 0 ? Math.floor(duration / 1000) : -1
-}
-
-function label(value) {
-  if (typeof value !== "string" || value.length > 256 || /\p{Cc}/u.test(value)) return ""
-  if (hasHiddenTag(value)) return ""
-  return value.trim().toWellFormed()
-}
-
-export function pluginLabels(item) {
-  if (item.role !== "assistant" || !Array.isArray(item.apps)) return []
-  const result = []
-  for (const app of item.apps.slice(0, 16)) {
-    if (!publicSource(app, "assistant")) continue
-    const view = label(app?.viewId)
-    const provider = label(app?.serverId)
-    const title = label(app?.serverName)
-    if (!view || !provider || !title || !/^ui:\/\/\S/.test(label(app?.resourceUri))) continue
-    if (app?.machineId != null && !label(app.machineId)) continue
-    if (result.some((entry) => entry.view === view)) continue
-    result.push({ view, title, tool: label(app.toolName) })
-  }
-  return result
 }

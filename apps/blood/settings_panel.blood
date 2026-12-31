@@ -56,6 +56,7 @@ namespace codevisor
     watch_ms: u64 = 0
     storage_progress: Option<u64> = .None
     feed_enabled: bool = false
+    ios_distribution: bool = false
     voice_enabled: bool = false
     tab: str
     token: str
@@ -147,7 +148,10 @@ fn reset_settings_panel(mut server: ServerRead) {
 }
 
 fn install_settings_panel(mut settings: SettingsState, move page: SettingsPanel) {
-    if page.tab == "developer" { settings.server.feed_enabled = page.feed_enabled }
+    if page.tab == "developer" {
+        settings.server.feed_enabled = page.feed_enabled
+        settings.server.ios_distribution = page.ios_distribution
+    }
     if page.tab == "developer" || (page.tab == "privacy" && !page.back) {
         set_voice_available(mut settings, page.voice_enabled)
     }

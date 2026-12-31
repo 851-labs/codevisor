@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(std.Json) struct ServerPreferences {
     feed_enabled: bool = false
+    ios_distribution: bool = false
     voice_enabled: bool = false
     retention: str
     analytics: str
@@ -12,6 +13,7 @@ struct ServerRead {
     models_changed: bool = false
     inline_privacy: bool = false
     feed_enabled: bool = false
+    ios_distribution: bool = false
     voice_enabled: bool = false
     flow: PanelFlow = PanelFlow {}
     connected: bool = false
@@ -124,6 +126,7 @@ fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, rep
                 reply.server is .Some(p) && valid_server_prefs(p) {
                 settings.server.value = .Some(p.clone())
                 settings.server.feed_enabled = p.feed_enabled
+                settings.server.ios_distribution = p.ios_distribution
                 set_voice_available(mut settings, p.voice_enabled)
             }
         }

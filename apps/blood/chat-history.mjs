@@ -7,6 +7,7 @@ import { parentPrompts, parentVisibility } from "./bot-parent-prompt.mjs"
 import { completeResource, publicSource } from "./conversation-visibility.mjs"
 import { conversation, publicSnapshot, verifiedSession } from "./conversation.mjs"
 import { validHistory } from "./delivery-echo.mjs"
+import { iosBuildRows } from "./ios-builds.mjs"
 import {
   quoteLine,
   quoteOffers,
@@ -337,9 +338,10 @@ export class ChatHistory {
       return load(detail)
     }
     const bodies = await this.answers(route, source, reload, { earlier: true })
+    const builds = await iosBuildRows(this.#read, source, route.id)
     if (source.eventCursor < state.cursor) throw changed()
     const parentPrompt = parentPrompts(route, source)
-    const view = conversation(route, source, { positions: true, bodies, parentPrompt })
+    const view = conversation(route, source, { positions: true, bodies, parentPrompt, builds })
     const reply = {
       route: route.id,
       ok: true,

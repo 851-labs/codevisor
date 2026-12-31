@@ -100,6 +100,7 @@ namespace codevisor
     bot_calls: bool = false
     voice_enabled: bool = false
     feed_enabled: bool = false
+    ios_distribution: bool = false
     bot_edit: bool = false
     bot_access: bool = false
     project_access: bool = false

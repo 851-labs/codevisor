@@ -23,6 +23,7 @@ struct State {
     find: FindPanel = FindPanel {}
     recent_finds: Vec<FindPanel> = []
     attachments: Attachments = Attachments {}
+    build_art: BuildArt = BuildArt {}
     lightbox: Lightbox = Lightbox {}
     bot_band: BotBand = BotBand {}
     file_images: Vec<ui.ImageId> = []

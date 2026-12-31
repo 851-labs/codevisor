@@ -1,4 +1,5 @@
 import { publicSource } from "./conversation-visibility.mjs"
+import { addBotBuilds, iosBuildRows } from "./ios-builds.mjs"
 import { validId } from "./records.mjs"
 
 const voice = "5ca11ed0-0000-4000-8000-000000000001"
@@ -30,6 +31,14 @@ export function botTyping(owner, context) {
     publicSource(tail, "assistant") &&
     items.every((item) => item.sequence <= tail.sequence)
   )
+}
+
+export async function botActivity(owner, context, get) {
+  const events = botEvents(owner, context)
+  const items = verifiedItems(owner, context)
+  if (!items.length) return events
+  const rows = await iosBuildRows(get, context, owner.session)
+  return rows.size ? addBotBuilds(events, items, rows) : events
 }
 
 export function botEvents(owner, context) {
@@ -113,6 +122,11 @@ export function insertBotEvents(events, lines, messages, clipped) {
   let index = 0
   let pending
   function append(event) {
+    if (event.builds) {
+      flush()
+      rows.push({ message: event.message, user: false, text: "", builds: event.builds })
+      return
+    }
     const { marker, thread, author, message } = event
     if (thread && pending?.thread === thread && pending.marker === marker) {
       pending.count++

@@ -186,6 +186,7 @@ function prepare(tab, page, editable, secureFields, authEnabled) {
     panel.voice_enabled = true
   if (tab === "developer" && typeof page.feed_enabled === "boolean")
     panel.feed_enabled = page.feed_enabled
+  if (tab === "developer" && page.ios_distribution === true) panel.ios_distribution = true
   if (tab === "deleteProject" && page.impact) panel.impact = page.impact
   if (tab === "storage" && page.storageProgress !== undefined) {
     const done = page.storageProgress

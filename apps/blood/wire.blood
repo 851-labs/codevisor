@@ -24,6 +24,7 @@ namespace codevisor
     assistant_files: bool = false
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
+    builds: Vec<IPhoneBuild> = []
 }
 
 @derive(std.Json, Eq) struct QueueReceipt {

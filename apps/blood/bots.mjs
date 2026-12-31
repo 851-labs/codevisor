@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import { validName } from "./bot-create.mjs"
 import { directoryEditors } from "./bot-delivery.mjs"
-import { botEvents, botTyping } from "./bot-events.mjs"
+import { botActivity, botTyping } from "./bot-events.mjs"
 import { botRows } from "./bot-history.mjs"
 import { botLifecycle, offerRemoval } from "./bot-lifecycle.mjs"
 import { alertRows, botMarks } from "./bot-marks.mjs"
@@ -207,7 +207,7 @@ export function botDirectory(info, get, delivery, readPost, files = false, quest
     const initial = await verify(expected)
     const path = "sessions/" + expected.session
     const context = await get(path + "/transcript?limit=32").catch(() => undefined)
-    const events = botEvents(expected, context)
+    const events = await botActivity(expected, context, files ? get : undefined)
     const threadId = await places.restore(home, context, events)
     const page = await get(path + "/conversation?limit=32")
     const rows = botRows(expected, page)

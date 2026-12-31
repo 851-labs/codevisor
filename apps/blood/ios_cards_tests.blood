@@ -1,0 +1,107 @@
+namespace codevisor
+
+priv const BUILD_ICON_KEY: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+priv fn build_reply(route: str) -> Reply {
+    let icon = IPhoneIcon { key: BUILD_ICON_KEY, width: 1, height: 1, rgba: "Il7//w==" }
+    let latest = IPhoneBuild { title: "Field Guide", version: "1.8 (42)", expires_ms: 10000, icon: .Some(move icon) }
+    let prior = IPhoneBuild { title: "Park Map", version: "Build 28", expires_ms: 4000 }
+    let answer = Line { user: false, text: "", builds: [move latest, move prior] }
+    Reply { route: route.clone(), ok: true, lines: [move answer] }
+}
+
+priv fn build_sample() -> State {
+    let s = State {}
+    s.settings.server.ios_distribution = true
+    s.navigation.observed_ms = 5000
+    s.reader.wanted = "test"
+    s.reader.reply = .Some(build_reply("test"))
+    move s
+}
+
+priv fn render_ios_sample(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let width = v.width()
+    if s.bots { bot_message(s, mut v, page.lines[0], width, "test", 0) }
+    else { message_row(s, mut v, page.lines[0], width, "test", 0) }
+}
+
+priv fn build_path(bot: bool) -> ui.Id {
+    let parent = if bot { ui.key("iphone-builds") } else { ui.key("answer").child("iphone-builds") }
+    parent.index(0)
+}
+
+test "Signed iOS handoffs display a version and expire in chat and personal bot messages" {
+    for bot in [false, true] {
+        let s = build_sample()
+        s.bots = bot
+        let scene = ui.Scene.new<Msg>(680.0, 450.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, render_ios_sample)
+        let card = build_path(bot)
+        let title = card.child("labels").child("title")
+        let detail = card.child("labels").child("instructions")
+        assert scene.rect_of(card) is .Some(rect) && rect.w == 520.0
+        assert declared_text(scene, title) == "Field Guide 1.8 (42)"
+        assert declared_text(scene, detail) == "Open Codevisor on your iPhone to download."
+        assert scene.control(card) is .None
+        s.navigation.observed_ms = 10000
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, render_ios_sample)
+        assert declared_text(scene, title) == "Field Guide"
+        assert declared_text(scene, detail) == "Build expired. Ask for a new build."
+    }
+}
+
+test "Signed iOS handoffs omit accessories in a small split and respect a disabled flag" {
+    let s = build_sample()
+    let scene = ui.Scene.new<Msg>(228.0, 550.0)
+    let host = ui.FakeShell {}
+    let card = build_path(false)
+    let next = ui.key("answer").child("iphone-builds").index(1)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, render_ios_sample)
+    assert scene.rect_of(card.child("app-icon")) is .Some && scene.rect_of(card.child("handoff")) is .None
+    assert scene.rect_of(card) is .Some(first) && scene.rect_of(next) is .Some(second) && first.bottom() <= second.y
+    assert declared_text(scene, next.child("labels").child("title")) == "Park Map"
+    s.settings.server.ios_distribution = false
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, render_ios_sample)
+    assert scene.rect_of(card) is .None && scene.rect_of(next) is .None
+}
+
+test "Signed iOS handoffs never present a user prompt or notice as a build" {
+    let s = build_sample()
+    let .Some(page) = s.reader.reply else { assert false; return }
+    let line = page.lines[0].clone()
+    assert has_build_cards(s, line)
+    line.user = true
+    assert !has_build_cards(s, line)
+    line.user = false
+    line.notice = true
+    assert !has_build_cards(s, line)
+}
+
+test "Signed iOS icons reuse a texture in a split and invalidate exactly at expiration" {
+    provide { ui.WindowHost } {
+        let s = build_sample()
+        let window = ui.Window.open(800.0, 520.0, "Signed builds", .Light, .Headless { scale: .Scale1x })
+        defer window.close()
+        assert refresh_build_art(mut s, mut window)
+        let image = s.build_art.find(BUILD_ICON_KEY)
+        assert !image.is_none() && s.build_art.deadline == 10000
+        let peer = Reader { wanted: "side", reply: .Some(build_reply("side")) }
+        s.split = .Some(PanePair { workspace: "projects", anchor: "test", folder: "/demo", peer: move peer,
+            activity: Activity {}, selected: "test", axis: .Across })
+        assert !refresh_build_art(mut s, mut window)
+        assert s.build_art.textures.len() == 1 && s.build_art.find(BUILD_ICON_KEY) == image
+        s.reader.reply = .None
+        s.navigation.observed_ms = 9999
+        assert !refresh_build_art(mut s, mut window)
+        s.navigation.observed_ms = 10000
+        assert refresh_build_art(mut s, mut window) && s.build_art.deadline == 0
+        assert !refresh_build_art(mut s, mut window)
+        s.settings.server.ios_distribution = false
+        assert refresh_build_art(mut s, mut window) && s.build_art.textures.is_empty()
+        release_build_art(mut s.build_art, mut window)
+    }
+}

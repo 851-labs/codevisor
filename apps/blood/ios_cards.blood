@@ -1,0 +1,129 @@
+namespace codevisor
+
+@derive(std.Json) struct IPhoneIcon {
+    key: str
+    width: u64
+    height: u64
+    rgba: str
+}
+
+@derive(std.Json) struct IPhoneBuild {
+    title: str
+    version: str
+    expires_ms: i64
+    icon: Option<IPhoneIcon> = .None
+}
+
+struct BuildTexture {
+    key: str
+    image: ui.ImageId
+}
+
+struct BuildArt {
+    textures: Vec<BuildTexture> = []
+    deadline: i64 = 0
+}
+
+fn has_build_cards(s: State, line: Line) -> bool {
+    s.settings.server.ios_distribution && !line.user && !line.notice && !line.builds.is_empty()
+}
+
+fn BuildArt.find(art: BuildArt, key: str) -> ui.ImageId {
+    for asset in art.textures {
+        if asset.key == key { return asset.image }
+    }
+    ui.ImageId.none()
+}
+
+priv fn collect_builds(reader: Reader, now: i64, previous: BuildArt, mut next: BuildArt, mut window: ui.Window) needs { ui.WindowHost } {
+    let .Some(reply) = reader.reply else { return }
+    if !reply.ok || reply.route != reader.wanted { return }
+    for line in reply.lines {
+        if line.user || line.notice { continue }
+        for build in line.builds {
+            if build.expires_ms > now && (next.deadline == 0 || build.expires_ms < next.deadline) {
+                next.deadline = build.expires_ms
+            }
+            let .Some(icon) = build.icon else { continue }
+            if next.textures.len() >= 24 || icon.key.len() != 64 || !next.find(icon.key).is_none() { continue }
+            if icon.width == 0 || icon.width > 68 || icon.height == 0 || icon.height > 68 { continue }
+            let image = previous.find(icon.key)
+            if image.is_none() { image = bot_texture(mut window, icon.rgba, icon.width, icon.height) }
+            if !image.is_none() { next.textures.push(BuildTexture { key: icon.key.clone(), image }) }
+        }
+    }
+}
+
+fn refresh_build_art(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let next = BuildArt {}
+    let now = s.navigation.observed_ms
+    if s.settings.server.ios_distribution && !s.feed.shown {
+        collect_builds(s.reader, now, s.build_art, mut next, mut window)
+        if s.split is .Some(pair) {
+            collect_builds(pair.peer, now, s.build_art, mut next, mut window)
+            for parked in pair.parked {
+                collect_builds(parked.reader, now, s.build_art, mut next, mut window)
+            }
+        }
+    }
+    let changed = next.deadline != s.build_art.deadline || next.textures.len() != s.build_art.textures.len()
+    for art in s.build_art.textures {
+        if next.find(art.key).is_none() {
+            window.release_image(art.image)
+            changed = true
+        }
+    }
+    s.build_art = move next
+    changed
+}
+
+fn release_build_art(mut art: BuildArt, mut window: ui.Window) needs { ui.WindowHost } {
+    for asset in art.textures { window.release_image(asset.image) }
+    art = BuildArt {}
+}
+
+fn ios_cards(s: State, line: Line, width: f32, preceding: bool, mut v: ui.View<Msg>) {
+    if !has_build_cards(s, line) || width < 60.0 { return }
+    let cap = std.num.min(520.0, width)
+    let colors = s.colors
+    let style = v.style(ui.Style {
+        bg: .Some(ink(colors.card)), radius: 14.0, squircle: true
+        border_w: 1.0, border: .Some(ink(colors.rule)), clip_children: true
+    })
+    let show_icon = cap >= 195.0
+    let accessory = cap >= 300.0
+    let limit = cap - 24.0 - (if show_icon { 52.0 } else { 0.0 }) - (if accessory { 32.0 } else { 0.0 })
+    let pad = ui.Insets { top: if preceding { 12.0 } else { 0.0 } }
+    v.col("iphone-builds", ui.Box { w: .Fixed(cap), gap: 10.0, pad }) { mut v =>
+        for i in 0..line.builds.len() {
+            let build = line.builds[i]
+            let expired = build.expires_ms <= s.navigation.observed_ms
+            let title = if expired { build.title.clone() } else { "${build.title} ${build.version}" }
+            let text = if expired { "Build expired. Ask for a new build." } else { "Open Codevisor on your iPhone to download." }
+            v.row_ix(i, ui.Box { w: .Fixed(cap), align: .Center, gap: 12.0, pad: ui.Insets.all(12.0), style }) { mut v =>
+                if show_icon { ios_app_icon(s, build, mut v) }
+                v.col("labels", ui.Box { w: .Fixed(limit), gap: 3.0 }) { mut v =>
+                    compact(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, limit, colors.label)
+                    let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
+                    let paint = v.style(ui.Style { font, color: .Some(ink(colors.secondary_label)) })
+                    v.text_box("instructions", text, .Fill, .Hug, paint)
+                }
+                if accessory {
+                    let glyph = if expired { "hourglass" } else { "iphone" }
+                    symbol(mut v, "handoff", glyph, 16.0, 20.0, colors.secondary_label)
+                    v.decorative()
+                }
+            }
+        }
+    }
+}
+
+priv fn ios_app_icon(s: State, build: IPhoneBuild, mut v: ui.View<Msg>) {
+    let image = if build.icon is .Some(asset) { s.build_art.find(asset.key) } else { ui.ImageId.none() }
+    let face = v.style(ui.Style { bg: .Some(ink(s.colors.bubble)), radius: 9.0, squircle: true, clip_children: true })
+    v.col("app-icon", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: face }) { mut v =>
+        if image.is_none() { symbol(mut v, "outline", "square.dashed", 21.0, 22.0, s.colors.accent) }
+        else { v.image("icon", ui.Size { w: 40.0, h: 40.0 }, image) }
+        v.decorative()
+    }
+}
