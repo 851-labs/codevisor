@@ -72,9 +72,9 @@ export function zigRelease(
 
   return {
     version,
-    url: `${zigDownloads}/${version}/${archive.name}.tar.xz`,
+    url: `${zigDownloads}/${version}/${archive.name}.${platform === "win32" ? "zip" : "tar.xz"}`,
     sha256: archive.sha256,
-    executable: `${archive.name}/zig`
+    executable: `${archive.name}/${platform === "win32" ? "zig.exe" : "zig"}`
   }
 }
 
