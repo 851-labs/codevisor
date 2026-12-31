@@ -192,19 +192,17 @@ pub fn create_folder(path: str) needs { std.sys.Fs } fails { server.thrown.Throw
 }
 
 pub fn create_folders(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let made = try create_unless_there(path)
+    let .Err(error) = made else { return }
+    if !error.is_code("ENOENT") || folder_of(path) == path { fail error.clone() }
+
+    create_folders(folder_of(path))?
+    create_unless_there(path)?
+}
+
+priv fn create_unless_there(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
     try { create_folder(path)? } catch {
-        error => {
-            if error.is_code("ENOENT") && folder_of(path) != path {
-                let parent = folder_of(path)
-                if std.os.target() == .Windows && exists(parent) && !is_folder(parent) {
-                    fail server.thrown.Thrown.at(.NotDir, "mkdir", parent)
-                }
-                create_folders(parent)?
-                create_folder(path)?
-                return
-            }
-            if !error.is_code("EEXIST") || !is_folder(path) { fail error }
-        }
+        error => { if !error.is_code("EEXIST") || !is_folder(path) { fail error } },
     }
 }
 
