@@ -273,13 +273,20 @@ int main(void) {
     UnhookWindowsHookEx(hook);
     assert(opened == 2);
     test_provider(host);
+    extern void blood_ui_stop_clock(uint64_t);
+    blood_ui_stop_clock(123456789);
+    assert(blood_ui_post_event(host, UI_INBOX_EV_MENU, 0, 0, 0));
     SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
     SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
     HostEvent ev[32];
     int n = blood_ui_poll(host, 0, ev, 32);
+    blood_ui_stop_clock(0);
+    int timed = 0;
     bool typed = false, moved = false, invoked = false, refreshed = false;
     for (int i = 0; i < n; i++) {
+        if (ev[i].t_ns == 123456789 && (ev[i].kind == UI_INBOX_EV_MENU || ev[i].kind == UI_INBOX_EV_TEXT))
+            ++timed;
         if (ev[i].kind == UI_EV_LOOK)
             refreshed = true;
         if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
@@ -289,6 +296,7 @@ int main(void) {
         if (ev[i].kind == 3)
             moved = true;
     }
+    assert(timed == 2);
     assert(typed && moved && invoked && refreshed);
     blood_ui_close(host);
 }

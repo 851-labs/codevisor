@@ -455,7 +455,7 @@ static void ensure_qpc_init(void) {
     InitOnceExecuteOnce(&g_qpc_once, win_qpc_init_cb, NULL, NULL);
 }
 
-static uint64_t mono_ns(void) {
+static uint64_t real_ns(void) {
     ensure_qpc_init();
     LARGE_INTEGER now = { 0 };
     if (!QueryPerformanceCounter(&now) || g_qpc_freq.QuadPart <= 0) return 0uLL;
@@ -464,6 +464,14 @@ static uint64_t mono_ns(void) {
     uint64_t sec = ticks / freq;
     uint64_t rem = ticks % freq;
     return sec * 1000000000uLL + (rem * 1000000000uLL) / freq;
+}
+
+// Events and animation share the clock controlled by film and pictures.
+// Scheduling Win32 waits must always use the real performance counter.
+static _Atomic uint64_t stopped_ns, hidden_ns;
+static uint64_t mono_ns(void) {
+    uint64_t stopped = stopped_ns;
+    return stopped ? stopped : real_ns() - hidden_ns;
 }
 
 static float monitor_dpi_scale(HMONITOR mon, HWND fallback_hwnd) {
@@ -3810,8 +3818,7 @@ static bool match_scripted_headless(void *ptr, void *ctx) {
 
 #include "probe.inc"
 uint64_t blood_ui_now_ns(void) {
-    if(stopped_ns)return stopped_ns;
-    return ui_host_table_for_each(&g_shells, match_scripted_headless, NULL) ? 0uLL : mono_ns() - hidden_ns;
+    return ui_host_table_for_each(&g_shells, match_scripted_headless, NULL) ? 0uLL : mono_ns();
 }
 
 static void close_shell_discard(void *ptr) { destroy_shell((WinShell *)ptr, false); }
@@ -4339,7 +4346,7 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
     pump_win_messages();
     if (ui_shell_core_is_closing(&s->core)) return 0uLL;
 
-    uint64_t now = mono_ns();
+    uint64_t now = real_ns();
     AcquireSRWLockExclusive(&s->mu);
     bool empty = (s->head == s->tail) && !s->quit_pending;
     bool explicit_wake = s->wake_signaled;
@@ -4407,9 +4414,9 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
         if (ui_shell_core_is_closing(&s->core)) return 0uLL;
     }
 
-    now = mono_ns();
+    now = real_ns();
     if (drive_ticks && (now >= s->next_tick_ns)) {
-        (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = now });
+        (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
         s->next_tick_ns = now + TICK_NS;
     }
     return drain_inbox(s, ev_buf, ev_cap);
@@ -5385,7 +5392,7 @@ uint64_t blood_ui_present_frame(
     bool offscreen_only = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
     if (!offscreen_only) {
         bool active = (flags & 1uLL) != 0uLL;
-        if (active && !s->animating) s->next_tick_ns = mono_ns() + TICK_NS;
+        if (active && !s->animating) s->next_tick_ns = real_ns() + TICK_NS;
         s->animating = active;
     }
     uint32_t qn = (uint32_t)(quad_count < UINT32_MAX ? quad_count : UINT32_MAX);
