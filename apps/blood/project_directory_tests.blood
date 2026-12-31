@@ -1,0 +1,125 @@
+namespace codevisor
+
+priv const DIRECTORY_ONE: str = "c63b83ea-7669-4670-9f37-dfec72ffb7b2"
+priv const DIRECTORY_TWO: str = "c4b04ef7-53a5-4780-aa81-3b11abae4303"
+
+priv fn directory_app() -> ContinuityPicker {
+    let app = joined_app()
+    app.models_reply(Reply { route: "@models-refresh", ok: true })
+    app.state.draft.files.push("keep my file")
+    app.input(.Activate { id: picker_anchor(.Projects) })
+    assert app.state.menu == .Projects && has_project_footer(app.state)
+    app.input(.Activate { id: picker_id().child("projects").child("manage") })
+    assert app.state.menu == .AddProject && app.state.project_form.loading
+    assert app.state.project_link.jobs.len() == 1
+    assert app.state.project_link.jobs[0].kind == .Directory
+    assert app.state.project_link.jobs[0].relay == app.state.machines.key
+    assert app.state.project_link.jobs[0].payload == "{\"op\":\"browse\"}"
+    move app
+}
+
+priv fn directory_reply(mut app: ContinuityPicker, move reply: Reply) {
+    let .Ok(job) = try app.state.project_link.jobs.remove(0) else { assert false; return }
+    let cmds = ui.Cmds.new<Msg>()
+    finish_project_work(mut app.state, job, move reply, mut cmds)
+    app.scene.invalidate()
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn listed_directory_app() -> ContinuityPicker {
+    let app = directory_app()
+    let page = DirectoryPage {
+        key: DIRECTORY_ONE.clone(), path: "/srv/a studio", total: 2
+        entries: [HostFolder { name: "Project", git: true }, HostFolder { name: "Garden", git: false }]
+    }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, directory: .Some(move page) })
+    assert !app.state.project_form.loading && app.state.project_form.directory.page.total == 2
+    assert app.scene.rect_of(directory_sheet_id().child("list").child("folder-1")) is .Some
+    move app
+}
+
+test "connected project folder navigation selects only the verified remote project and retains the opening" {
+    let app = listed_directory_app()
+    let host = app.state.machines.key.clone()
+    let previous = app.state.project
+    let count = app.state.navigation.projects.len()
+    app.input(.Key { key: .Down })
+    assert app.state.project_form.directory.cursor == 1
+    app.input(.Key { key: .Right })
+    assert app.state.project_link.jobs.len() == 1
+    assert app.state.project_link.jobs[0].payload.contains("\"index\":1")
+    assert !app.state.project_link.jobs[0].payload.contains("/srv")
+    let page = DirectoryPage { key: DIRECTORY_TWO.clone(), path: "/srv/a studio/Garden" }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_ONE.clone(), directory: .Some(move page) })
+    app.input(.Activate { id: directory_sheet_id().child("buttons").child("choose") })
+    assert app.state.project_form.saving && app.state.project_link.jobs.len() == 1
+    let request = app.state.project_link.jobs[0]
+    assert request.payload.contains("\"op\":\"use\"") && request.payload.contains("\"confirmed\":true")
+    assert request.payload.contains(DIRECTORY_TWO) && !request.payload.contains("/srv")
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .AddProject
+    let result = ProjectPage { selected: "garden", projects: [
+        Project { id: "lake", name: "Lake" }, Project { id: "garden", name: "Garden" }
+    ] }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_TWO.clone(), project_page: .Some(move result) })
+    assert app.state.menu == .Closed && run_project(app.state) == .Some(1)
+    assert app.state.machines.key == host && run_nav(app.state).projects[1].id == "garden"
+    assert app.state.project == previous && app.state.navigation.projects.len() == count
+    assert app.state.draft.value() == "Keep this" && app.state.draft.files == ["keep my file"]
+    assert app.state.project_link.jobs.is_empty()
+}
+
+test "connected project Go to Folder keeps typed paths and never submits a creation" {
+    let app = listed_directory_app()
+    app.input(.Activate { id: directory_sheet_id().child("places").child("go") })
+    assert app.scene.focused() == directory_field_id()
+    app.input(.Commit { text: "~/Photos & sketches" })
+    app.input(.Key { key: .Enter })
+    assert app.state.project_link.jobs.len() == 1 && !app.state.project_form.saving
+    let payload = app.state.project_link.jobs[0].payload.clone()
+    assert payload.contains("~/Photos & sketches") && payload.contains("\"op\":\"go\"")
+    assert !payload.contains("confirmed")
+    directory_reply(mut app, Reply { route: "@directory", ok: false })
+    assert !app.state.project_form.note.is_empty() && app.state.project_form.directory.input.value == "~/Photos & sketches"
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .AddProject && app.state.project_form.directory.field.is_empty()
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.state.draft.value() == "Keep this"
+}
+
+test "connected project new folder never repeats an uncertain creation" {
+    let app = listed_directory_app()
+    app.input(.Activate { id: directory_sheet_id().child("buttons").child("create") })
+    assert app.scene.focused() == directory_field_id()
+    app.input(.Commit { text: "Garden plans" })
+    app.input(.Activate { id: directory_sheet_id().child("edit").child("submit") })
+    assert app.state.project_form.saving && app.state.project_link.jobs.len() == 1
+    assert app.state.project_link.jobs[0].payload.contains("Garden plans")
+    assert app.state.project_link.jobs[0].payload.contains("\"op\":\"create\"")
+    directory_reply(mut app, Reply { route: "@directory", ok: false })
+    app.input(.Key { key: .Enter })
+    assert app.state.project_link.jobs.is_empty() && !app.state.project_form.saving
+    assert app.state.project_form.directory.page.key.is_empty()
+    assert !app.state.project_form.note.is_empty() && app.state.draft.value() == "Keep this"
+}
+
+test "connected project browser rejects stale replies, switched hosts, sandbox and read-only launches" {
+    let app = listed_directory_app()
+    let choose = app.state.project_form.folder_message(.Request { op: "use" })
+    let _ = on(mut app.state, move choose, ui.Cmds.new<Msg>())
+    assert app.state.project_form.saving
+    app.state.machines.key = DIRECTORY_TWO.clone()
+    let result = ProjectPage { selected: "garden", projects: [Project { id: "garden", name: "Garden" }] }
+    directory_reply(mut app, Reply { route: "@directory", ok: true, key: DIRECTORY_ONE.clone(), project_page: .Some(move result) })
+    assert app.state.menu == .AddProject && !app.state.project_form.saving
+    assert run_nav(app.state).projects[0].id == "lake"
+    let s = joined_app()
+    s.state.menu = .Projects
+    s.state.machines.sandbox = true
+    assert !has_project_footer(s.state)
+    s.state.machines.sandbox = false
+    s.state.navigation.connection = "read-only"
+    assert !has_project_footer(s.state)
+    let _ = on(mut s.state, .ManageProjects, ui.Cmds.new<Msg>())
+    assert s.state.project_link.jobs.is_empty()
+}

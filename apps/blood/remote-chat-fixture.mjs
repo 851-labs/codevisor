@@ -34,6 +34,20 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (
+      data.directories &&
+      (route.startsWith("fs/list") ||
+        route.startsWith("fs/entries?") ||
+        route === "fs/mkdir" ||
+        (method === "POST" && route === "projects"))
+    ) {
+      const result = await data.directories(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      value = result.value
+      status = result.status
+    } else if (
       data.agentChange &&
       ((method === "PUT" && route.includes("/panes/")) ||
         (method === "PATCH" && route.startsWith("sessions/")) ||

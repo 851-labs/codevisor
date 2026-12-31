@@ -5,6 +5,7 @@ import { feedMutation } from "./feed-actions.mjs"
 import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
+import { directoryWrite } from "./remote-directories.mjs"
 import { workspaceNameChange } from "./rename-workspace.mjs"
 import { validSandboxStart } from "./sandbox-request.mjs"
 import { Selections } from "./staging.mjs"
@@ -124,6 +125,10 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
       )
         throw new Error("Invalid sandbox setup")
       mutation = { payload: jsonPayload(body), status: 202 }
+    } else if (scope === "remote-project") {
+      if (live !== true || typeof validate !== "function" || !directoryWrite(method, path, body))
+        throw new Error("Invalid remote project")
+      mutation = { payload: { ...jsonPayload(body), remoteFolders: true }, status: 201 }
     } else if (scope === "feed" || path.startsWith("feed/")) {
       if (scope !== "feed" || live !== true || typeof validate !== "function")
         throw new Error("Invalid Feed request")
@@ -181,7 +186,7 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
       if (validate) {
         if (!prompt && !answer && !mutation) throw new Error("Invalid chat action")
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
-        if (relative || scope === "feed" || sandbox) await validate()
+        if (relative || scope === "feed" || scope === "remote-project" || sandbox) await validate()
         else if (renaming || attention) {
           if (validate(await current("navigation", signal)) !== true)
             throw new Error("Workspace changed")

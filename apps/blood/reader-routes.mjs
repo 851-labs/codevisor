@@ -72,3 +72,21 @@ export function openRoute(route) {
     )
   )
 }
+
+export const changeCallbacks = {
+  "@directory": "directory",
+  "@call": "call",
+  "@relative": "relative",
+  "@selection": "selection",
+  "@defaults": "defaults",
+  "@draft": "draft",
+  "@toggle": "toggle",
+  "@pin": "pin",
+  "@section": "section",
+  "@project-star": "star",
+  "@rename": "rename",
+  "@attention": "attention",
+  "@bot-read": "botRead",
+  "@archive": "archive",
+  "@favorite": "favorite"
+}

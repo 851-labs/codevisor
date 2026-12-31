@@ -1,6 +1,7 @@
 import { validAttentionChange } from "./attention.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
+import { directoryWrite } from "./remote-directories.mjs"
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteSession } from "./remote-side.mjs"
@@ -89,13 +90,16 @@ export async function remoteTransport(
 
   async function send(path, options) {
     requireLive()
-    requireCurrent(remoteRoute(path, options.method, target.origin))
+    requireCurrent(remoteRoute(path, options.method, target.origin, options.remoteFolders === true))
     if (options.method === "PATCH" && path.startsWith("workspaces/"))
       requireCurrent(
         !sandbox && workspaceNameChange(options.method, path, JSON.parse(options.body))
       )
     if (/^sessions\/[\w-]+\/(unread|read)$/.test(path))
       requireCurrent(validAttentionChange(options.method, path, JSON.parse(options.body)))
+    if (options.method !== "GET" && (path === "projects" || path === "fs/mkdir")) {
+      requireCurrent(!sandbox && directoryWrite(options.method, path, JSON.parse(options.body)))
+    }
     if (path === "terminals") requireCurrent(terminalMutation(path, options, sandbox))
     if (terminalPaneRoute(path) && !terminalMutation(path, options, sandbox)) {
       requireCurrent(!sandbox || path.split("/")[1] === sandbox.workspaceId)
@@ -119,9 +123,13 @@ export async function remoteTransport(
     return response
   }
 
-  async function read(path, limit, deadline) {
+  async function read(path, limit, deadline, folders = false) {
     const signals = deadline ? [signal, deadline] : [signal]
-    const response = await send(path, { method: "GET", signal: AbortSignal.any(signals) })
+    const response = await send(path, {
+      method: "GET",
+      signal: AbortSignal.any(signals),
+      ...(folders && { remoteFolders: true })
+    })
     if (response.status !== 200) {
       await response.body?.cancel()
       throw Object.assign(new Error("Remote read failed."), { status: response.status })
@@ -196,6 +204,7 @@ export async function remoteTransport(
     checkMachine,
     get,
     read,
+    folderListing: (path) => read(path, undefined, undefined, true),
     write,
     terminal(path) {
       requireLive()

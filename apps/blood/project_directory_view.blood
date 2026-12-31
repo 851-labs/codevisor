@@ -1,0 +1,184 @@
+namespace codevisor
+
+fn directory_sheet_id() -> ui.Id {
+    ui.key("root").child("directory-form").child("sheet")
+}
+
+fn directory_field_id() -> ui.Id {
+    directory_sheet_id().child("edit").child("input")
+}
+
+fn reveal_directory_row(b: ProjectForm, mut scene: ui.Scene<Msg>) -> bool {
+    if b.directory.page.entries.is_empty() { return false }
+    let index = b.directory.cursor
+    let port = directory_sheet_id().child("list")
+    reveal_row(port, "folder-${index}", 4.0, index == 0, mut scene) ?? false
+}
+
+fn directory_sheet(s: State, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let d = b.directory
+    let bounds = sheet_bounds(s.windows_caption, 540.0, mut v)
+    let frame = bounds.frame(442.0)
+    let margin: f32 = if frame.w < 450.0 || frame.h < 360.0 { 10.0 } else { 18.0 }
+    let body = frame.w - margin * 2.0
+    let backdrop = sheet_backdrop(s.colors, mut v)
+    let style = setup_sheet_style(s.colors, mut v)
+    let panel = ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad: ui.Insets.all(margin), gap: 10.0, style }
+    let available = directory_current(s, d.relay)
+    let active = available && !b.loading && !b.saving
+    let editing = !d.field.is_empty()
+    let enabled = active && !editing && !d.page.key.is_empty()
+    v.col("directory-form", sheet_container(frame, backdrop)) { mut v =>
+        if !b.saving {
+            if editing && !b.loading { v.key(.Escape, ui.Mods {}, b.folder_message(.Back)) }
+            else { v.key(.Escape, ui.Mods {}, b.message(.Cancel)) }
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, b.message(.Cancel))
+        }
+        v.col("sheet", panel) { mut v =>
+            v.describe_dialog()
+            pane_name(mut v, "Add Project")
+            if enabled {
+                let keys: Vec<ui.KeyIn> = [.Left, .Right, .Up, .Down, .Home, .End, .Enter]
+                for key in keys { v.key(key, ui.Mods {}, b.folder_message(.Navigate { key })) }
+                v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, b.folder_message(.Entry { create: false }))
+                v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }, b.folder_message(.Entry { create: true }))
+            }
+            directory_header(s, body, enabled, mut v)
+            if editing { directory_editor(s, active, mut v) }
+            directory_list(s, enabled, body, mut v)
+            directory_hint(s, available, body, mut v)
+            directory_buttons(s, enabled, body, mut v)
+        }
+    }
+}
+
+priv fn directory_header(s: State, width: f32, enabled: bool, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let b = s.project_form
+    let page = b.directory.page
+    let machine = s.machines.remote.machine
+    v.row("title", ui.Box { h: .Fixed(20.0), gap: 6.0, align: .Center }) { mut v =>
+        label(mut v, "action", "Add Project", 14.0, ui.FACE_BOLD, c.primary)
+        v.space()
+        symbol(mut v, "host", s.machines.remote.symbol, 13.0, 18.0, c.secondary_label)
+        compact(mut v, "machine", machine, 13.0, ui.FACE_REGULAR, width - 130.0, c.secondary_label)
+    }
+    if page.key.is_empty() { return }
+    v.row("path", ui.Box { h: .Fixed(20.0), align: .Center, gap: 6.0 }) { mut v =>
+        symbol(mut v, "folder", "folder.fill", 15.0, 19.0, c.action)
+        file_title(mut v, page.path, ui.FACE_REGULAR, width - 26.0, c.primary)
+    }
+    if !b.directory.field.is_empty() { return }
+    let wide = width >= 380.0
+    v.row("places", ui.Box { h: .Fixed(26.0), gap: 6.0, align: .Center }) { mut v =>
+        sheet_pill(c, "home", "Home", 58.0, .Cancel, enabled, b.folder_message(.Request { op: "home" }), mut v, 26.0)
+        sheet_pill(c, "up", "Up", 42.0, .Cancel, enabled && page.path != "/", b.folder_message(.Request { op: "up" }), mut v, 26.0)
+        sheet_pill(c, "go", if wide { "Go to Folder…" } else { "Go…" }, if wide { 112.0 } else { 51.0 }, .Cancel, enabled, b.folder_message(.Entry { create: false }), mut v, 26.0)
+        v.space()
+        let text = if page.hidden { "Hide Hidden" } else { "Show Hidden" }
+        sheet_pill(c, "hidden", text, 105.0, .Cancel, enabled, b.folder_message(.Request { op: "hidden" }), mut v, 26.0)
+    }
+}
+
+priv fn directory_list(s: State, enabled: bool, width: f32, mut v: ui.View<Msg>) {
+    let c = s.colors
+    let b = s.project_form
+    let d = b.directory
+    let style = v.style(ui.Style { bg: .Some(ink(c.segment)), radius: 8.0, clip_children: true })
+    v.scroll("list", ui.Box { h: .Fill, style, pad: ui.Insets.all(4.0) }) { mut v =>
+        if d.page.entries.is_empty() {
+            let text = if b.loading { "Loading folders…" } else if d.page.key.is_empty() { "Folders unavailable" } else { "No subfolders" }
+            v.row("empty", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                label(mut v, "info", text, 13.0, ui.FACE_REGULAR, c.secondary_label)
+            }
+        }
+        for i in 0..d.page.entries.len() {
+            let child = d.page.entries[i]
+            let selected = enabled && i == d.cursor
+            let row = selection(c, mut v, selected)
+            let pad = ui.Insets.xy(9.0, 0.0)
+            v.row("folder-${i}", ui.Box { h: .Fixed(30.0), style: row, pad, gap: 7.0, align: .Center }) { mut v =>
+                if enabled { v.on_click(b.folder_message(.Visit { index: i })) }
+                action_name(mut v, "Open ${child.name}")
+                symbol(mut v, "folder", "folder.fill", 15.0, 18.0, if enabled { c.action } else { c.muted })
+                let reserved: f32 = if child.git { 127.0 } else { 94.0 }
+                compact(mut v, "name", child.name, 13.0, ui.FACE_REGULAR, width - reserved, c.primary)
+                v.space()
+                if child.git { label(mut v, "git", "Git", 11.0, ui.FACE_REGULAR, c.secondary_label) }
+                symbol(mut v, "more", "chevron.right", 10.0, 13.0, c.secondary_label)
+            }
+        }
+    }
+}
+
+priv fn directory_editor(s: State, active: bool, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let c = s.colors
+    let generation = b.generation
+    let visit = b.directory.visit
+    let create = b.directory.field == "create"
+    let hint = if create { "Folder name" } else { "Path on this machine, such as ~/Projects" }
+    let can = active && directory_ready(b)
+    v.row("edit", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+        let style = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(8.0, 5.0)
+            color: .Some(ink(c.primary)), caret_ink: .Some(ink(c.action))
+            bg: .Some(ink(c.segment)), radius: 6.0
+        })
+        let field = ui.FieldSpec { h: .Fixed(28.0), style }
+        v.text_field("input", hint, b.directory.input, field, |move change| .Directory {
+            generation, visit, action: .Edit { change: move change }
+        })
+        if can { v.on_key(.Enter, ui.Mods {}, b.folder_message(.Submit)) }
+        sheet_pill(c, "back", "Back", 56.0, .Cancel, active, b.folder_message(.Back), mut v)
+        sheet_pill(c, "submit", if create { "Create" } else { "Go" }, 69.0, .Primary, can, b.folder_message(.Submit), mut v)
+    }
+}
+
+priv fn directory_hint(s: State, available: bool, width: f32, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let page = b.directory.page
+    let c = s.colors
+    let enabled = !b.loading && b.directory.field.is_empty()
+    v.row("hint", ui.Box { h: .Fixed(24.0), gap: 6.0, align: .Center }) { mut v =>
+        if !available || !b.note.is_empty() {
+            let text = if !available { "This machine is no longer selected." } else { b.note.clone() }
+            truncated(mut v, "notice", text, 12.0, ui.FACE_REGULAR, width, c.failure)
+            announce_change(mut v)
+        } else if b.loading {
+            let text = if b.saving { "Checking the result…" } else { "Opening folder…" }
+            label(mut v, "pending", text, 12.0, ui.FACE_REGULAR, c.secondary_label)
+        } else if page.total > 64 {
+            let from = page.offset + 1
+            let to = page.offset + page.entries.len()
+            let count = page.total
+            label(mut v, "range", "${from}–${to} of ${count}", 12.0, ui.FACE_REGULAR, c.secondary_label)
+            v.space()
+            sheet_pill(c, "previous", "Previous", 71.0, .Cancel, enabled && page.offset > 0, b.folder_message(.Request { op: "previous" }), mut v, 24.0)
+            sheet_pill(c, "next", "Next", 54.0, .Cancel, enabled && to < count, b.folder_message(.Request { op: "next" }), mut v, 24.0)
+        } else {
+            label(mut v, "directions", "Open a subfolder or add the current folder.", 12.0, ui.FACE_REGULAR, c.secondary_label)
+        }
+    }
+}
+
+priv fn directory_buttons(s: State, enabled: bool, width: f32, mut v: ui.View<Msg>) {
+    let b = s.project_form
+    let c = s.colors
+    let page = b.directory.page
+    v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, gap: 7.0 }) { mut v =>
+        if page.key.is_empty() {
+            let retry = !b.loading && directory_current(s, b.directory.relay)
+            sheet_pill(c, "try", "Browse…", 87.0, .Cancel, retry, b.folder_message(.Request { op: "browse" }), mut v)
+        } else {
+            sheet_pill(c, "create", "New Folder…", 108.0, .Cancel, enabled, b.folder_message(.Entry { create: true }), mut v)
+            if width > 420.0 {
+                sheet_pill(c, "reload", "Refresh", 74.0, .Cancel, enabled, b.folder_message(.Request { op: "refresh" }), mut v)
+            }
+        }
+        v.space()
+        sheet_pill(c, "cancel", "Cancel", 70.0, .Cancel, !b.saving, b.message(.Cancel), mut v)
+        sheet_pill(c, "choose", "Add Project", 102.0, .Primary, enabled && page.path != "/", b.folder_message(.Request { op: "use" }), mut v)
+    }
+}

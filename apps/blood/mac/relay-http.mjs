@@ -41,11 +41,11 @@ export function relayRequest(
   opener,
   target,
   path,
-  { method = "GET", signal, body: content, upload, download } = {},
+  { method = "GET", signal, body: content, upload, download, remoteFolders } = {},
   timeout,
   buffered = () => 0
 ) {
-  requireValid(remoteRoute(path, method, target.origin))
+  requireValid(remoteRoute(path, method, target.origin, remoteFolders === true))
   signal?.throwIfAborted()
   if (downloadPath(path) || download !== undefined) {
     return relayAttachment(opener, target, path, {

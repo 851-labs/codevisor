@@ -17,6 +17,7 @@ const peerActions = new Set([
   "@save-document",
   "@relative",
   "@rename",
+  "@directory",
   "@attention",
   "@fork",
   "@send",

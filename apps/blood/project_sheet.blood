@@ -19,6 +19,7 @@ priv fn project_buttons_id() -> ui.Id {
 fn project_sheet(s: State, mut v: ui.View<Msg>) {
     if s.menu != .AddProject { return }
     let b = s.project_form
+    if !b.directory.relay.is_empty() { directory_sheet(s, mut v); return }
     if b.repository.visible { repository_sheet(s, mut v); return }
     let ready = !browsing(s) && can_register_project(s)
 
@@ -81,6 +82,7 @@ fn move_project_tile(mut b: ProjectForm, key: ui.KeyIn, columns: u64, mut cmds: 
 fn reveal_project_folder(mut b: ProjectForm, mut scene: ui.Scene<Msg>) -> bool {
     if !b.reveal { return false }
     b.reveal = false
+    if !b.directory.relay.is_empty() { return reveal_directory_row(b, mut scene) }
     let .Some(index) = b.selected else { return false }
     let port = suggestions_id()
     let .Some(rect) = scene.rect_of(port) else { return false }

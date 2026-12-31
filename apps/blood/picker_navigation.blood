@@ -14,13 +14,13 @@ fn highlight_picker(mut s: State, direction: Option<bool>, edge: bool = false) {
         highlight_results(mut s, count, false, direction)
     } else if s.menu == .Projects {
         let count = ordered_projects(run_nav(s), s.query).choices.len()
-        highlight_results(mut s, count, !remote_start(s), direction)
+        highlight_results(mut s, count, has_project_footer(s), direction)
     } else if s.menu == .Machines {
         let count = machine_results(s).len()
         highlight_results(mut s, count, false, direction, edge)
     } else if s.menu == .Locations {
         let count = available_locations(s.query).len()
-        highlight_results(mut s, count, !remote_start(s), direction)
+        highlight_results(mut s, count, has_project_footer(s), direction)
     } else if s.menu == .Parameters {
         let count = parameter_rows(s, s.query).len()
         highlight_results(mut s, count, false, direction, edge)

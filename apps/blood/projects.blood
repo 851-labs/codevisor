@@ -85,7 +85,7 @@ fn project_keys(mut v: ui.View<Msg>, s: State, rows: ProjectKeys) {
             v.on_key(.Tab, ui.Mods {}, .FocusProjectStar)
             v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .ProjectStar { id: move id, favorite })
         }
-    } else if !remote_start(s) && s.picker.active == .Some(rows.count) {
+    } else if has_project_footer(s) && s.picker.active == .Some(rows.count) {
         v.on_key(.Enter, ui.Mods {}, .ManageProjects)
     }
 }

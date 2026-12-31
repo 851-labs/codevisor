@@ -2,9 +2,9 @@ import { isDeepStrictEqual } from "node:util"
 
 import { sidebarAttention } from "./attention.mjs"
 import { launchProjects } from "./launch-project.mjs"
-import { machineProjectGroups } from "./project-choices.mjs"
 import { sidebarPacket } from "./project-packets.mjs"
 import { remoteNotices } from "./remote-notices.mjs"
+import { connectedProjects } from "./remote-projects.mjs"
 import { completeListing } from "./sidebar-arrivals.mjs"
 import { verifyTab, workspaceTabLimit } from "./workspaces.mjs"
 
@@ -62,6 +62,14 @@ export function machineRegistry({
   const notices = remoteNotices(info)
   notices.stage(navigation, view.workspaces, routes).register()
 
+  function installProjects(listing, projects, next) {
+    folders.clear()
+    for (const [key, folder] of next) folders.set(key, folder)
+    view.projects = projects
+    settings.extend(listing, projects)
+    settings.refresh()
+  }
+
   async function prepare(select) {
     const previous = revision
     await transport.ready()
@@ -88,9 +96,7 @@ export function machineRegistry({
     const changed = events.changed || !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
-      projects = machineProjectGroups(info.id, listing, transport.sandbox).map(
-        (group) => group.choice
-      )
+      projects = connectedProjects(info, listing, transport.sandbox)
       next = launchProjects(projects, info.id, listing, transport.sandbox)
     }
     await transport.checkMachine()
@@ -112,18 +118,23 @@ export function machineRegistry({
       applyAttention()
       events.apply()
       view.workspaces = visible
-      if (select) {
-        folders.clear()
-        for (const [key, folder] of next) folders.set(key, folder)
-        view.projects = projects
-        settings.extend(listing, projects)
-        settings.refresh()
-      }
+      if (select) installProjects(listing, projects, next)
     }
     return { visible, changed, apply, publish: notices.publish }
   }
   return {
     prepare,
+    checkProjects(listing) {
+      requireCurrent(cursor(listing) >= through)
+    },
+    installProjects(listing, projects, next) {
+      transport.requireLive()
+      const at = cursor(listing)
+      requireCurrent(at >= through)
+      revision++
+      through = at
+      installProjects(listing, projects, next)
+    },
     attention: attention.change,
     listed,
     get destinations() {

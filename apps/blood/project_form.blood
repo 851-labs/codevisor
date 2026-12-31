@@ -16,6 +16,7 @@ namespace codevisor
 
 struct ProjectForm {
     generation: u64 = 0
+    directory: DirectoryBrowser = DirectoryBrowser {}
     repository: RepositoryForm = RepositoryForm {}
     origin: ui.Id = ui.Id.none()
     key: str = ""
@@ -71,8 +72,9 @@ fn dismiss_project_form(mut s: State, mut cmds: ui.Cmds<Msg>) {
     restore_command_focus(s, origin, true, mut cmds)
 }
 
-priv fn close_project_form(mut s: State) {
-    if !s.project_form.key.is_empty() {
+fn close_project_form(mut s: State) {
+    if !s.project_form.directory.relay.is_empty() { close_directory(mut s) }
+    else if !s.project_form.key.is_empty() {
         let close = FolderClose { op: "close", key: s.project_form.key.clone() }
         queue_project(mut s, .Close, std.json.encode<FolderClose>(close))
     }
@@ -83,6 +85,7 @@ priv fn close_project_form(mut s: State) {
 fn project_setup(mut s: State, generation: u64, action: ProjectFormAction, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .AddProject || generation != s.project_form.generation || s.project_form.saving || s.project_form.repository.visible { return }
     if action == .Cancel { dismiss_project_form(mut s, mut cmds); return }
+    if !s.project_form.directory.relay.is_empty() { return }
     if browsing(s) || s.project_form.loading || s.project_form.checking || s.project_form.choosing { return }
     let open = action is .OpenFolder { index } && !s.project_form.uncertain && s.project_form.selected == .Some(index)
     if action == .Add || open {

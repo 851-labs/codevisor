@@ -98,7 +98,7 @@ priv fn spoken_choice(s: State) -> SpokenChoice {
     }
     if s.menu == .Projects {
         let rows = ordered_projects(run_nav(s), s.query)
-        let row = SpokenChoice { results: rows.choices.len(), footer: if remote_start(s) { "" } else { project_footer_title(s.menu) } }
+        let row = SpokenChoice { results: rows.choices.len(), footer: if has_project_footer(s) { project_footer_label(s) } else { "" } }
         if s.picker.active is .Some(i) && i < row.results {
             let choice = rows.choices[i]
             row.title = choice.title(run_nav(s))
@@ -118,7 +118,7 @@ priv fn spoken_choice(s: State) -> SpokenChoice {
     }
     if s.menu == .Locations {
         let rows = available_locations(s.query)
-        let row = SpokenChoice { results: rows.len(), footer: if remote_start(s) { "" } else { project_footer_title(s.menu) } }
+        let row = SpokenChoice { results: rows.len(), footer: if has_project_footer(s) { project_footer_label(s) } else { "" } }
         if s.picker.active is .Some(i) && i < row.results {
             row.title = location_title(rows[i])
             row.checked = rows[i] == wants_worktree(s)

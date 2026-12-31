@@ -33,6 +33,7 @@ fn composition_blocks(m: Msg) -> bool {
         return true
     }
     if m is .Edit { change, .. } { return !(change.operation is .Commit) }
+    if m is .Directory { action, .. } { return !(action is .Edit { .. }) }
     if m is .Repository { action, .. } { return action is .Submit || action is .Back }
     if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }

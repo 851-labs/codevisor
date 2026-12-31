@@ -67,7 +67,7 @@ fn ContinuityPicker.machine_reply(mut app: ContinuityPicker, move reply: Reply) 
     picker_step(mut app.state, mut app.scene, mut app.shell)
 }
 
-priv fn joined_app() -> ContinuityPicker {
+fn joined_app() -> ContinuityPicker {
     let app = machine_app()
     app.machine_reply(machine_list())
     app.input(.Commit { text: "upST" })

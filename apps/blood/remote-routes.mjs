@@ -1,4 +1,5 @@
 import { providerId } from "./question-fields.mjs"
+import { directoryRead } from "./remote-directories.mjs"
 import { terminalPaneRoute } from "./remote-terminal.mjs"
 import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
@@ -57,11 +58,12 @@ const creates = [
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal|read|unread)$/,
   /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
 ]
-export function remoteRoute(path, method, sandbox) {
+export function remoteRoute(path, method, sandbox, folders = false) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   switch (method) {
     case "GET":
       return (
+        (folders && !sandbox && directoryRead(path)) ||
         taskOperation(path, "output") ||
         treePath(path) ||
         downloadPath(path) ||
@@ -70,6 +72,7 @@ export function remoteRoute(path, method, sandbox) {
     case "PUT":
       return terminalPaneRoute(path) || (path.startsWith("fs/document?") && treePath(path))
     case "POST":
+      if (path === "projects" || path === "fs/mkdir") return folders && !sandbox
       if (!sandbox && /^sessions\/[\w-]{1,128}\/fork$/.test(path)) return true
       if (
         sandbox &&
