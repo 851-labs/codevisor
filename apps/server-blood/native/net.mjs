@@ -68,10 +68,12 @@ function compiled(root, target, compiler) {
 }
 
 function triple() {
+  if (process.platform === "win32") return `${MACHINE}-pc-windows-msvc`
   return `${MACHINE}-${process.platform === "darwin" ? "apple-darwin" : "unknown-linux-gnu"}`
 }
 
 function compilerFor(compiler) {
+  if (!compiler) return {}
   const target = triple().replaceAll("-", "_")
   return {
     [`CC_${target}`]: compiler,
