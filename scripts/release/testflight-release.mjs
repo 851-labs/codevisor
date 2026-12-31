@@ -1,4 +1,4 @@
-import { AppStoreConnectError, assignBuildToGroup, findBuild } from "./app-store-connect.mjs"
+import { addBuildToGroup, AppStoreConnectError, findBuild } from "./app-store-connect.mjs"
 
 const reviewPending = new Set(["WAITING_FOR_REVIEW", "IN_REVIEW"])
 const externalPending = new Set(["WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW"])
@@ -108,6 +108,13 @@ async function saveNotes(client, buildId, locale, notes) {
   })
 }
 
+async function groupListsBuild(client, buildId, groupId) {
+  const { data } = await client("builds", {
+    query: { "filter[id]": buildId, "filter[betaGroups]": groupId, limit: "1" }
+  })
+  return data.some(({ type, id }) => type === "builds" && id === buildId)
+}
+
 async function ensureSubmission(client, buildId, existing) {
   if (existing) return existing
   try {
@@ -211,7 +218,8 @@ export async function promoteTestFlightBuild(
     })
     group = data
   }
-  await assignBuildToGroup(client, build, group, assignmentOptions)
+  if (!(await groupListsBuild(client, build.id, group.id)))
+    await addBuildToGroup(client, build, group, assignmentOptions)
   const current = await findBuild(client, configuration)
   let submission = await submissionForBuild(client, build.id)
   const state = requireReviewable(current, submission)

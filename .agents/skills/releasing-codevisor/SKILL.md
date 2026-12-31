@@ -17,9 +17,9 @@ Stable is a promotion, never a rebuild. Three workflows produce every release:
   Alpha Sparkle and server feeds, then creates the `vVERSION-alpha.BUILD`
   prerelease with every artifact plus `release-provenance.json`. That
   prerelease is the release record. Its TestFlight job then uploads iOS to the
-  internal group and attaches `ios-testflight-build.json`; a missing marker is
-  retried on the next run. Builds superseded between runs are never published
-  and cannot be promoted.
+  internal group and, once Apple has the build in testing, attaches
+  `ios-testflight-build.json`; a missing marker is retried on the next run.
+  Builds superseded between runs are never published and cannot be promoted.
 - `Release stable` (`release-stable.yml`) takes a published Alpha tag, verifies
   it, and ships the same bytes as Stable: tag, Stable Sparkle and server feeds,
   Homebrew, and a versioned Chrome extension package. After that it calls

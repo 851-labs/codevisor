@@ -32,26 +32,24 @@ function buildResponse(internalBuildState = "READY_FOR_BETA_TESTING") {
   }
 }
 
-function deliveryFixture({ post = () => {}, membership } = {}) {
-  let assigned = false
-  const counts = { posts: 0, reads: 0 }
+function deliveryFixture({ post = () => {}, inTesting = (reads) => reads > 0 } = {}) {
+  const counts = { posts: 0, readsAfterAdding: 0 }
+  let added = false
   const client = async (path, options = {}) => {
-    if (path === "builds" && options.query["filter[betaGroups]"]) {
-      assert.equal(options.query["filter[id]"], "build")
-      assert.equal(options.query["filter[betaGroups]"], "group")
-      counts.reads += 1
-      let present = assigned
-      if (membership) present = await membership(counts.reads)
-      return { data: present ? [validBuild] : [] }
+    if (path === "builds" && options.query["filter[betaGroups]"]) return { data: [] }
+    if (path === "builds") {
+      if (added) counts.readsAfterAdding += 1
+      return buildResponse(
+        inTesting(counts.readsAfterAdding) ? "IN_BETA_TESTING" : "READY_FOR_BETA_TESTING"
+      )
     }
-    if (path === "builds") return buildResponse()
     if (path === "betaGroups") return { data: [group] }
     assert.equal(path, "betaGroups/group/relationships/builds")
     assert.equal(options.method, "POST")
     assert.deepEqual(options.body, { data: [{ type: "builds", id: "build" }] })
     counts.posts += 1
     post(counts.posts, options)
-    assigned = true
+    added = true
     return undefined
   }
   const run = (options) =>
@@ -190,15 +188,15 @@ test("readiness cannot switch builds between preflight and assignment", async ()
   await assert.rejects(deliverInternalBuild(client, build, assert.fail, fakeClock()), /build ID/)
 })
 
-test("delivery uploads an App Store eligible build once and assigns only an internal group", async () => {
+test("delivery uploads an App Store eligible build once and adds it only to an internal group", async () => {
   const operations = []
   let uploaded = false
-  let assigned = false
+  let added = false
   const client = async (path, options = {}) => {
     operations.push([path, options.method ?? "GET"])
-    if (path === "builds" && options.query["filter[betaGroups]"])
-      return { data: assigned ? [validBuild] : [] }
-    if (path === "builds") return uploaded ? buildResponse() : { data: [] }
+    if (path === "builds" && !uploaded) return { data: [] }
+    if (path === "builds")
+      return buildResponse(added ? "IN_BETA_TESTING" : "READY_FOR_BETA_TESTING")
     if (path === "betaGroups" && options.method !== "POST") return { data: [] }
     if (path === "betaGroups") {
       assert.deepEqual(options.body.data.attributes, {
@@ -212,7 +210,7 @@ test("delivery uploads an App Store eligible build once and assigns only an inte
     }
     assert.equal(path, "betaGroups/group/relationships/builds")
     assert.deepEqual(options.body, { data: [{ type: "builds", id: "build" }] })
-    assigned = true
+    added = true
     return undefined
   }
   await deliverInternalBuild(client, build, async () => {
@@ -225,25 +223,21 @@ test("delivery uploads an App Store eligible build once and assigns only an inte
     ["builds", "GET"],
     ["betaGroups", "GET"],
     ["betaGroups", "POST"],
-    ["builds", "GET"],
     ["betaGroups/group/relationships/builds", "POST"],
     ["builds", "GET"]
   ])
 })
 
-test("a delivery retry reuses an uploaded build and its existing internal group", async () => {
+test("a build in testing is delivered even when Apple's group lookup never lists it", async () => {
   const fixture = deliveryFixture()
-  await fixture.run(fakeClock())
-  assert.deepEqual(fixture.counts, { posts: 1, reads: 2 })
+  const { build: delivered } = await fixture.run({
+    sleep: async () => assert.fail("A build in testing must not sleep")
+  })
+  assert.equal(delivered.betaDetail.attributes.internalBuildState, "IN_BETA_TESTING")
+  assert.equal(fixture.counts.posts, 1)
 })
 
-test("rerunning an assigned build verifies membership without another write", async () => {
-  const fixture = deliveryFixture({ membership: () => true })
-  await fixture.run(fakeClock())
-  assert.deepEqual(fixture.counts, { posts: 0, reads: 1 })
-})
-
-test("assignment retries the known build's 404 with capped backoff then verifies membership", async () => {
+test("adding the build retries its 404 with capped backoff", async () => {
   const clock = fakeClock()
   const fixture = deliveryFixture({
     post: (attempt) => {
@@ -252,15 +246,15 @@ test("assignment retries the known build's 404 with capped backoff then verifies
   })
   await fixture.run(clock)
   assert.deepEqual(clock.delays, [15_000, 30_000, 60_000, 60_000])
-  assert.deepEqual(fixture.counts, { posts: 5, reads: 6 })
+  assert.equal(fixture.counts.posts, 5)
 })
 
-test("accepted assignment waits for visible membership without repeating the POST", async () => {
+test("delivery waits until Apple puts the build in testing without adding it again", async () => {
   const clock = fakeClock()
-  const fixture = deliveryFixture({ membership: (read) => read >= 4 })
+  const fixture = deliveryFixture({ inTesting: (reads) => reads >= 3 })
   await fixture.run(clock)
-  assert.deepEqual(clock.delays, [15_000, 30_000])
-  assert.deepEqual(fixture.counts, { posts: 1, reads: 4 })
+  assert.deepEqual(clock.delays, [15_000, 15_000])
+  assert.deepEqual(fixture.counts, { posts: 1, readsAfterAdding: 3 })
 })
 
 test("a persistent build 404 stops at the deadline and preserves Apple's error", async () => {
@@ -272,7 +266,7 @@ test("a persistent build 404 stops at the deadline and preserves Apple's error",
     }
   })
   await assert.rejects(fixture.run({ ...clock, assignmentTimeout: 40_000 }), (failure) => {
-    assert.match(failure.message, /Timed out assigning TestFlight build build to Alpha/)
+    assert.match(failure.message, /Timed out adding TestFlight build build to Alpha/)
     assert.match(failure.message, /Last error: App Store Connect POST.*404/)
     assert.equal(failure.cause, error)
     return true
@@ -282,11 +276,11 @@ test("a persistent build 404 stops at the deadline and preserves Apple's error",
   assert.equal(fixture.counts.posts, 2)
 })
 
-test("unconfirmed membership times out even when Apple accepted the assignment", async () => {
-  const fixture = deliveryFixture({ membership: () => false })
+test("a build Apple accepts but never puts in testing is not delivered", async () => {
+  const fixture = deliveryFixture({ inTesting: () => false })
   await assert.rejects(
-    fixture.run({ ...fakeClock(), assignmentTimeout: 40_000 }),
-    /assignment accepted, membership not visible/
+    fixture.run({ ...fakeClock(), testingTimeout: 40_000 }),
+    /Timed out waiting for iOS 1\.2\.3 \(42\) TestFlight internal testing.*READY_FOR_BETA_TESTING/
   )
   assert.equal(fixture.counts.posts, 1)
 })
@@ -314,7 +308,7 @@ test("assignment remains pending before the deadline and does not retry at the d
     .finally(() => {
       settled = true
     })
-  const rejected = assert.rejects(delivery, /Timed out assigning/)
+  const rejected = assert.rejects(delivery, /Timed out adding/)
   await sleeping.promise
   elapsed = 14_999
   assert.equal(settled, false)
@@ -338,12 +332,12 @@ test("assignment includes request time in the deadline and limits the request bu
   await assert.rejects(
     fixture.run({ assignmentTimeout: 40_000, now: () => elapsed }),
     (failure) => {
-      assert.match(failure.message, /Timed out assigning.*Request timed out/)
+      assert.match(failure.message, /Timed out adding.*Request timed out/)
       assert.equal(failure.cause, error)
       return true
     }
   )
-  assert.deepEqual(fixture.counts, { posts: 1, reads: 1 })
+  assert.equal(fixture.counts.posts, 1)
 })
 
 test("assignment does not retry unrelated resources, authorization, validation, or malformed errors", async () => {
@@ -444,19 +438,16 @@ test("a configured group ID must name an internal group in the app", async () =>
 })
 
 test("delivery assigns the configured group", async () => {
-  let assigned = false
+  let added = false
   const client = async (path, options = {}) => {
-    if (path === "builds" && options.query["filter[betaGroups]"]) {
-      assert.equal(options.query["filter[betaGroups]"], "second")
-      return { data: assigned ? [validBuild] : [] }
-    }
-    if (path === "builds") return buildResponse()
+    if (path === "builds")
+      return buildResponse(added ? "IN_BETA_TESTING" : "READY_FOR_BETA_TESTING")
     if (path === "betaGroups") {
       assert.equal(options.query["filter[id]"], "second")
       return { data: [betaGroup("second", "Alpha", true)] }
     }
     assert.equal(path, "betaGroups/second/relationships/builds")
-    assigned = true
+    added = true
     return undefined
   }
   const result = await deliverInternalBuild(

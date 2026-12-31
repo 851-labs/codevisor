@@ -72,7 +72,7 @@ timers.setTimeout = async ms => { elapsed += ms }
 syncBuiltinESMExports()
 Object.defineProperty(performance, "now", { value: () => elapsed })
 let reads = 0
-let assigned = false
+let added = false
 const build = {
   type: "builds", id: "build",
   attributes: { processingState: "VALID", expired: false, version: "3131", buildAudienceType: "APP_STORE_ELIGIBLE" }
@@ -82,17 +82,17 @@ globalThis.fetch = async url => {
   switch (url.pathname) {
     case "/v1/apps": return result([{id: "app"}])
     case "/v1/builds":
-      if (url.searchParams.has("filter[betaGroups]"))
-        return result(assigned && process.env.FAIL !== "membership" ? [build] : [])
+      if (url.searchParams.has("filter[betaGroups]")) return result([])
       if (++reads === 1 || process.env.FAIL === "hidden") return result([])
       return result([build])
     case "/v1/builds/build/buildBetaDetail":
       if (process.env.FAIL === "denied")
         return Response.json({errors:[{code:"FORBIDDEN",detail:"secret-sentinel"}]}, {status:403})
-      return result({type:"buildBetaDetails", id:"detail", attributes:{internalBuildState:"IN_BETA_TESTING"}})
+      const internalBuildState = added && process.env.FAIL !== "testing" ? "IN_BETA_TESTING" : "READY_FOR_BETA_TESTING"
+      return result({type:"buildBetaDetails", id:"detail", attributes:{internalBuildState}})
     case "/v1/betaGroups": return result([{id:"alpha", attributes:{name:"Alpha",isInternalGroup:true}}])
     case "/v1/betaGroups/alpha/relationships/builds":
-      assigned = true
+      added = true
       return new Response(null, { status: 204 })
     default: throw new Error("unexpected Apple request")
   }
@@ -150,7 +150,7 @@ async function fixture(t) {
   return { run, write }
 }
 
-test("a hidden upload survives a new scheduled job and a rerun without marking delivery until membership", async (t) => {
+test("a hidden upload survives a new scheduled job and a rerun without marking delivery until testing starts", async (t) => {
   const { run } = await fixture(t)
   const first = run({ FAIL: "hidden", GITHUB_RUN_ID: "101" })
   assert.match(first.log, /Timed out.*processing=not found/)
@@ -159,8 +159,8 @@ test("a hidden upload survives a new scheduled job and a rerun without marking d
   assert.deepEqual(JSON.parse(first.receipt), { tag, ...record })
   assert.doesNotMatch(first.log, /example-issuer/)
 
-  const next = run({ FAIL: "membership", GITHUB_RUN_ID: "102" })
-  assert.match(next.log, /membership not visible/)
+  const next = run({ FAIL: "testing", GITHUB_RUN_ID: "102" })
+  assert.match(next.log, /Timed out waiting.*internal testing.*READY_FOR_BETA_TESTING/)
   assert.equal(next.status, 1)
   assert.equal(next.outputs, "")
   const retry = run({ GITHUB_RUN_ID: "102", GITHUB_RUN_ATTEMPT: "2" })

@@ -28,6 +28,7 @@ function fixture(overrides = {}) {
     submission: undefined,
     group: undefined,
     assigned: false,
+    listsAssignedBuild: true,
     localization: undefined,
     review,
     localizations: [
@@ -59,7 +60,7 @@ function fixture(overrides = {}) {
       if (options.query["filter[betaGroups]"]) {
         assert.equal(options.query["filter[id]"], "build")
         assert.equal(options.query["filter[betaGroups]"], "public")
-        return { data: state.assigned ? [resource()] : [] }
+        return { data: state.assigned && state.listsAssignedBuild ? [resource()] : [] }
       }
       assert.equal(options.query["filter[app]"], "app")
       assert.equal(options.query["filter[version]"], "42")
@@ -201,6 +202,12 @@ test("release promotion configures only the exact build and submits without wait
   f.requests.length = 0
   assert.equal((await f.run()).status, "submitted")
   assert.deepEqual(f.writes(), [])
+})
+
+test("promotion submits a build Apple accepted into the group but never lists there", async () => {
+  const f = fixture({ listsAssignedBuild: false })
+  assert.equal((await f.run()).status, "submitted")
+  assert.equal(f.state.assigned, true)
 })
 
 test("preflight reads the live setup without writing metadata, assigning groups, or submitting", async () => {
