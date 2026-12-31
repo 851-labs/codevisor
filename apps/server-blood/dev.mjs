@@ -39,6 +39,18 @@ async function buildPrograms(options) {
     buildDesktop(join(output, "bin"))
     buildBrowserHost(join(output, "bin"))
   }
+  if (
+    process.platform === "win32" &&
+    programs.some((name) => name === "codevisor-server" || name === "codevisor-tooldesk")
+  ) {
+    blood([
+      "build",
+      "server.sandbox.main",
+      ...(isRelease ? [] : ["--dev"]),
+      "-o",
+      join(output, "bin", "codevisor-sandbox.exe")
+    ])
+  }
   for (const name of programs) buildProgram(name, isRelease)
 }
 

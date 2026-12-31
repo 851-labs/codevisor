@@ -27,6 +27,7 @@ async function windowsLibrary(repo, output, ghostty, net) {
     join(native, "sandbox_engine.c"),
     join(native, "windows/engine_host.c"),
     join(native, "windows/confinement.c"),
+    join(native, "windows/container.c"),
     join(sqlite.folder, "sqlite3.c"),
     join(native, "sqlite_host.c"),
     join(native, "screen_host.c"),

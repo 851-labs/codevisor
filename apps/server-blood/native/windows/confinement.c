@@ -12,19 +12,17 @@ static bool inside_container(void) {
 
 bool confine_process(void) {
   if (!inside_container()) return false;
-  HANDLE job = CreateJobObjectW(NULL, NULL);
-  if (!job) return false;
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
-  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
-    JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  limits.BasicLimitInformation.ActiveProcessLimit = 1;
-  limits.ProcessMemoryLimit = 512ull * 1024 * 1024;
-  JOBOBJECT_BASIC_UI_RESTRICTIONS ui = { JOB_OBJECT_UILIMIT_ALL };
-  if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
-      !SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui)) ||
-      !AssignProcessToJobObject(job, GetCurrentProcess())) {
-    CloseHandle(job);
-    return false;
-  }
-  return true;
+  const DWORD required = JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY |
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (!QueryInformationJobObject(NULL, JobObjectExtendedLimitInformation, &limits, sizeof(limits), NULL) ||
+      (limits.BasicLimitInformation.LimitFlags & required) != required ||
+      limits.BasicLimitInformation.ActiveProcessLimit != 1 ||
+      limits.ProcessMemoryLimit > 512ull * 1024 * 1024) return false;
+  PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY ui = {0};
+  PROCESS_MITIGATION_DYNAMIC_CODE_POLICY code = {0};
+  return GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSystemCallDisablePolicy, &ui, sizeof(ui)) &&
+         ui.DisallowWin32kSystemCalls &&
+         GetProcessMitigationPolicy(GetCurrentProcess(), ProcessDynamicCodePolicy, &code, sizeof(code)) &&
+         code.ProhibitDynamicCode && !code.AllowThreadOptOut;
 }

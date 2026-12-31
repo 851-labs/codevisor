@@ -1,8 +1,8 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
 
@@ -84,5 +84,31 @@ describe.runIf(process.platform === "linux")("the system call filter around agen
       child.kill("SIGKILL")
       await once(child, "exit")
     }
+  })
+})
+
+describe.runIf(process.platform === "win32")("the Windows code sandbox", () => {
+  const worker = join(dirname(program), "codevisor-sandbox.exe")
+  const input =
+    JSON.stringify({
+      method: "run",
+      params: { kind: "execute", code: "async () => 6 * 7", budgetMs: 2000 }
+    }) + "\n"
+  const env = { SystemRoot: process.env["SystemRoot"] }
+  it("refuses to read a script outside the container", () => {
+    const result = spawnSync(worker, [], { env, input, encoding: "utf8", timeout: 10000 })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("couldn't be locked down")
+    expect(result.stdout).toBe("")
+  })
+  it("refuses to start without the Windows application data directory", () => {
+    const result = spawnSync(program, ["run-code"], {
+      env,
+      input,
+      encoding: "utf8",
+      timeout: 10000
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe("")
   })
 })
