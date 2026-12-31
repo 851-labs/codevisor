@@ -18,9 +18,22 @@ fn ping_agents_here(app: server.app.App, post: server.values.Value, parent: Opti
     let attachments = server.values.list(media_attachments(app, post)?)
     for person in here {
         let chat = listening_chat(app, person.owned("agentId"))? ?? continue
-        let _ = app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), attachments: .Some(attachments.clone()), origin: .Some("system") })? })?
-        server.prompts.drain_later(app, chat)
+        if server.managed.is_managed(app) { server.managed.notify_chat(app, chat, cloud_notice(app, post, text)) } else { queue_event(app, chat, text, attachments)? }
     }
+}
+
+priv fn queue_event(app: server.app.App, chat: str, text: str, attachments: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), attachments: .Some(attachments.clone()), origin: .Some("system") })? })?
+    server.prompts.drain_later(app, chat)
+}
+
+priv fn cloud_notice(app: server.app.App, post: server.values.Value, text: str) -> server.managed.Notice {
+    server.managed.Notice { id: "feed-${post.said("id")}", text: text.clone(), files: [notice_file(app, item) for item in post.items_of("media")] }
+}
+
+priv fn notice_file(app: server.app.App, item: server.values.Value) -> server.managed.NoticeFile {
+    let path: Option<str> = try app.cabinet.object_path(item.said("sha256"))
+    server.managed.NoticeFile { name: item.said("name"), mime_type: item.said("mimeType"), path: path ?? "" }
 }
 
 fn feed_event(post: server.values.Value, parent: Option<server.values.Value>) -> str {

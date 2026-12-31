@@ -37,7 +37,7 @@ priv fn exchange_plugins(app: server.app.App) needs { server.app.AppHost } fails
 }
 
 priv fn fetch_and_apply(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
-    let environment = try ask_cloud(app, "GET", sandbox_path(app, "environment"), .None, { => false })
+    let environment = try ask_cloud(app, "GET", sandbox_path(app, "environment?include=${server.settings.FLAGS_GROUP}"), .None, { => false })
     if app.is_closing() { return }
     let snapshot = match environment {
         .Ok(answer) => try snapshot_in(app, answer),
@@ -90,6 +90,7 @@ priv fn replace_groups(mut db: server.db.Database, device: str, snapshot: Plugin
     replace_group(mut db, device, server.plugins.accounts.GROUP, snapshot.accounts)?
     replace_group(mut db, device, server.syncing.SERVERS, snapshot.servers)?
     replace_group(mut db, device, server.syncing.APPLIED_SERVERS, applied)?
+    if snapshot.flags is .Some(flags) { replace_group(mut db, device, server.settings.FLAGS_GROUP, flags)? }
 }
 
 priv fn replace_group(mut db: server.db.Database, device: str, group: str, wanted: Map<str, server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {

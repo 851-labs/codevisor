@@ -2,7 +2,7 @@ namespace server.managed
 
 fn skill_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
     if request.is("GET", "/v1/composer-skills") {
-        return .Some(server.http.ok(server.values.object().with("skills", server.gateway.composer_skills(all_skills(app)))))
+        return .Some(server.http.ok(server.values.object().with("skills", server.gateway.composer_skills(all_skills(app, server.feeddesk.is_on(app))))))
     }
     if request.is("GET", "/v1/skills") {
         return .Some(server.http.ok(server.values.object().with_text("dir", "").with("skills", server.values.list([shown_skill(skill) for skill in saved_skills(app)]))))

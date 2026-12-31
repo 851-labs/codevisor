@@ -2,7 +2,9 @@ namespace server.managed
 
 pub linear struct PluginShelf { priv state: std.sync.Shared<std.sync.Mutex<PluginState>> }
 
-priv struct PluginState { finished: u64 = 0, trouble: Option<Trouble> = .None, rejected: Vec<str> = [] }
+priv struct PluginState { finished: u64 = 0, trouble: Option<Trouble> = .None, rejected: Vec<str> = [], flags_checked_ns: u64 = 0 }
+
+priv const FLAGS_AGE_NS: u64 = 30000000000
 
 pub fn PluginShelf.new() -> PluginShelf { PluginShelf { state: std.sync.Shared.new_mutex(PluginState {}) } }
 
@@ -11,6 +13,16 @@ pub fn PluginShelf.share(shelf: PluginShelf) -> PluginShelf { PluginShelf { stat
 pub fn PluginShelf.release(move shelf: PluginShelf) {
     let PluginShelf { state } = move shelf
     std.sync.Shared.release_mutex(move state)
+}
+
+fn PluginShelf.note_flags_checked(shelf: PluginShelf, now_ns: u64) { shelf.state.with_mutex({ mut state => state.flags_checked_ns = now_ns }) }
+
+fn PluginShelf.is_recheck_due(shelf: PluginShelf, now_ns: u64) -> bool {
+    shelf.state.with_mutex({ mut state =>
+        if now_ns < state.flags_checked_ns + FLAGS_AGE_NS { return false }
+        state.flags_checked_ns = now_ns
+        true
+    })
 }
 
 fn PluginShelf.finished(shelf: PluginShelf) -> u64 { shelf.state.with_mutex({ mut state => state.finished }) }

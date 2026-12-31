@@ -1,6 +1,7 @@
 namespace server.feeddesk
 
 pub fn is_on(app: server.app.App) -> bool needs { server.app.AppHost } {
+    if server.managed.is_managed(app) { server.managed.recheck_flags(app) }
     let flags: Option<Vec<str>> = try app.with_store({ mut store => server.settings.flags_on(mut store.db)? })
     (flags ?? []).contains(server.settings.FEED_FLAG)
 }

@@ -142,7 +142,7 @@ priv fn skill_answer(app: server.app.App, door: Door, args: server.values.Value)
 }
 
 priv fn readable_skills(app: server.app.App, door: Door, name: Option<str>) -> Vec<SkillEntry> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
-    if server.managed.is_managed(app) { return server.managed.skills_for_reading(app, name) }
+    if server.managed.is_managed(app) { return server.managed.skills_for_reading(app, name, server.feeddesk.is_on(app)) }
     chat_skills(app, door.project, .Some(door.chat.clone()))?
 }
 

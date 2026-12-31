@@ -25,16 +25,22 @@ pub fn steer_through(app: server.app.App, chat: str, id: str) -> bool needs { se
 }
 
 fn steer_waiting(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
-    app.in_lane(steer_lane(chat), { => while next_to_steer(app, chat)? is .Some(id) { if !claim_and_steer(app, chat, id)? { return () } } })?
+    app.in_lane(steer_lane(chat), { =>
+        loop {
+            let waiting = steerable(app, chat)?
+            if waiting.len() == 0 { return () }
+            app.with_store({ mut store => store.atomic({ mut store => merge_leading_events(mut store, chat, waiting)? })? })?
+            if !claim_and_steer(app, chat, waiting[0].said("id"))? { return () }
+        }
+    })?
 }
 
-priv fn next_to_steer(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+priv fn steerable(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
     let queue = queue_of(app, chat)?
-    if queue.len() == 0 { return .None }
+    if queue.len() == 0 { return [] }
     let steers_messages = server.sessions.bot_of_chat(app, chat)? is .Some(_)
     let steers_events = parked_question(app, chat)? is .None
-    for item in queue { if (if is_event(item) { steers_events } else { steers_messages }) { return item.owned("id") } }
-    .None
+    [item.clone() for item in queue if (if is_event(item) { steers_events } else { steers_messages })]
 }
 
 priv fn claim_and_steer(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {

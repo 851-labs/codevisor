@@ -1,6 +1,6 @@
 namespace server.managed
 
-pub struct LiveRequest { pub action: str, pub body: server.values.Value }
+pub struct LiveRequest { pub action: str, pub body: server.values.Value, pub query: str = "" }
 
 priv struct RunningTurn { chat: str, id: str, agent: str, takes_steps: bool }
 
@@ -11,7 +11,7 @@ priv const SETTLE_LOOK_MS: i64 = 5
 pub fn deliver_live(app: server.app.App, chat: str, request: LiveRequest) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { app.in_lane(chat_lane(chat), { => deliver_in_turn(app, chat, request)? })? }
 
 priv fn deliver_in_turn(app: server.app.App, chat: str, request: LiveRequest) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
-    let .Some(turn) = running_turn(app, chat) else { return change_session(app, chat, request.action, request.body)? }
+    let .Some(turn) = running_turn(app, chat) else { return change_session(app, chat, request.action, request.body, request.query)? }
     let answer = submit(app, turn, request, request.body)?
     if answer.object_of("step") is .Some(_) { return take_step(app, turn, request, answer.record("step"))? }
     if answer.object_of("steer") is .Some(_) { return steer_into(app, turn, answer.record("steer"))? }
@@ -26,7 +26,7 @@ priv fn running_turn(app: server.app.App, chat: str) -> Option<RunningTurn> {
     .Some(RunningTurn { chat: chat.clone(), id, agent, takes_steps: binding.is_text("harnessId", CLAUDE) })
 }
 
-priv fn submit(app: server.app.App, turn: RunningTurn, request: LiveRequest, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { change_session(app, turn.chat, request.action, body, "?steerTurn=${server.text.uri_component(turn.id)}")? }
+priv fn submit(app: server.app.App, turn: RunningTurn, request: LiveRequest, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { change_session(app, turn.chat, request.action, body, steering_query(request.query, turn.id))? }
 
 priv fn RunningTurn.is_current(turn: RunningTurn, app: server.app.App) -> bool { is_running(app, turn.chat, turn.id) && !is_paused(app, turn.chat) }
 
@@ -115,6 +115,8 @@ priv fn release_held(app: server.app.App, chat: str) needs { server.app.AppHost 
         app.managed.live.drop_held(chat, held.len())
     }
 }
+
+fn steering_query(query: str, turn: str) -> str { "$query${if query == "" { "?" } else { "&" }}steerTurn=${server.text.uri_component(turn)}" }
 
 fn settlement_first(held: Vec<server.link.Arrived>, steer: str) -> Vec<server.link.Arrived> {
     let .Some(at) = held.find_index({ arrived => settles(arrived, steer) }) else { return held.clone() }

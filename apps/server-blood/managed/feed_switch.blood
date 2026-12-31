@@ -1,0 +1,13 @@
+namespace server.managed
+
+priv const RECHECK_WAIT_NS: u64 = 2000000000
+priv const RECHECK_LOOK_MS: i64 = 20
+
+pub fn recheck_flags(app: server.app.App) needs { server.app.AppHost } {
+    let started = std.sys.Clock.now()
+    if !app.managed.plugins.is_recheck_due(started) { return }
+
+    let seen = app.managed.plugins.finished()
+    app.later(.RefreshSandboxPlugins, server.values.object())
+    while !app.is_closing() && app.managed.plugins.finished() == seen && std.sys.Clock.now() < started + RECHECK_WAIT_NS { std.sys.Clock.sleep(std.time.millis(RECHECK_LOOK_MS)) }
+}

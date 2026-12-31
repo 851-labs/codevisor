@@ -6,7 +6,7 @@ priv const LOOKS: [str; 2] = ["status", "list"]
 
 pub fn act_on_session(app: server.app.App, chat: str, action: str, body: server.values.Value, query: str = "") -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
     if only_looks(action, body) { return change_session(app, chat, action, body, query)? }
-    let result = if is_live(action, body) { deliver_live(app, chat, LiveRequest { action: action.clone(), body: body.clone() })? } else { change_session(app, chat, action, body, query)? }
+    let result = if is_live(action, body) { deliver_live(app, chat, LiveRequest { action: action.clone(), body: body.clone(), query: query.clone() })? } else { change_session(app, chat, action, body, query)? }
     if action == "archive" { return archived(app, result)? }
     note_change(app, chat)
     result

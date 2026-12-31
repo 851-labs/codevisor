@@ -6,6 +6,7 @@ pub fn open_desk(app: server.app.App) needs { server.app.AppHost } {
     let assignment = assignment_of(app)
     server.cloud.refresh_endpoints(app.settings.data, assignment.address)
     app.managed.records.open(app.settings.data)
+    app.managed.plugins.note_flags_checked(std.sys.Clock.now())
     if app.settings.awaits_commit { app.managed.gate.require_commit() }
 }
 
