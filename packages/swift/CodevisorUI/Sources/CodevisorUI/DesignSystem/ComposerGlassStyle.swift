@@ -60,7 +60,11 @@ private struct ComposerGlassSurfaceModifier<S: Shape>: ViewModifier {
 
   @ViewBuilder
   func body(content: Content) -> some View {
-    let surface = content.contentShape(shape).glassEffect(.regular.interactive(interactive), in: shape)
+    let surface =
+      content
+      .background { ComposerGlassEdge(shape: shape) }
+      .contentShape(shape)
+      .glassEffect(.regular.interactive(interactive), in: shape)
     if let id, let namespace {
       surface
         .glassEffectID(id.rawValue, in: namespace)
