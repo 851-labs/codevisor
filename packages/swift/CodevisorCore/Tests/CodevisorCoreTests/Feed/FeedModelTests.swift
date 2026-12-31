@@ -47,6 +47,23 @@ struct FeedModelTests {
     #expect(feed.thread("old")?.replies.map(\.id) == ["chatter", "question", "answer"])
   }
 
+  @Test("A picture or video that is still on its way counts as missing, not as refused")
+  func mediaStillOnItsWay() async throws {
+    localFake.feed.setPage([])
+    studioFake.feed.setPage([])
+    await feed.activate()
+
+    await #expect(throws: FeedMediaMissing.self) {
+      var answers = [404, 422]
+      _ = try await feed.readMedia("clip") { _ in
+        throw CodevisorServerClientError.httpStatus(answers.removeFirst(), "")
+      }
+    }
+    await #expect(throws: CodevisorServerClientError.self) {
+      _ = try await feed.readMedia("clip") { _ in throw CodevisorServerClientError.httpStatus(422, "") }
+    }
+  }
+
   @Test("A post every machine has is listed once, and stays while one of them still has it")
   func mergesMachines() async {
     let post = ServerFeedPost.fixture("shared", by: remote, at: "2026-01-01T01")

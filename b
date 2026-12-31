@@ -17,7 +17,6 @@ if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}" ]; then
         exit $result
     fi
 fi
-# Keep tools on the pinned x64 compiler's architecture. Build the client natively on Windows on Arm.
 build_app() (
     mkdir -p build
     case "$platform:${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in

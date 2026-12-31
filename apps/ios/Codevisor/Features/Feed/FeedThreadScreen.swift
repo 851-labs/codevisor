@@ -8,7 +8,7 @@ struct FeedThreadScreen: View {
   var body: some View {
     FeedThreadView(target: target)
       .modifier(FeedLightboxHost())
-      .navigationTitle("Post")
+      .navigationTitle("")
       .navigationBarTitleDisplayMode(.inline)
   }
 }

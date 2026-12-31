@@ -21,15 +21,10 @@ struct FeedDraftTests {
     await feed.loadPeople()
   }
 
-  @Test("A post can hold 280 characters, and spaces around it don't count")
-  func lengthLimit() {
-    draft.text = "  \(String(repeating: "a", count: 280))\n"
-    #expect(draft.charactersLeft == 0)
+  @Test("A post can be as long as you like, but not blank")
+  func length() {
+    draft.text = String(repeating: "a long story ", count: 500)
     #expect(draft.canPost)
-
-    draft.text += "é"
-    #expect(draft.charactersLeft == -2)
-    #expect(!draft.canPost)
 
     draft.text = " \n"
     #expect(!draft.canPost)

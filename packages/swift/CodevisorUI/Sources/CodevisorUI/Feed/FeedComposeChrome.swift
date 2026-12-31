@@ -13,6 +13,7 @@ import SwiftUI
 
     func body(content: Content) -> some View {
       VStack(spacing: 0) {
+        SheetTitle(title: title, accessory: EmptyView())
         content
           .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .topLeading)
           .padding(.horizontal, 20)
@@ -22,7 +23,7 @@ import SwiftUI
           .padding(.horizontal, 20)
           .padding(.vertical, 12)
       }
-      .sheetTitle(title)
+      .sheetBackground()
       .frame(width: Self.width)
     }
 
@@ -30,8 +31,6 @@ import SwiftUI
       HStack(spacing: 10) {
         FeedMediaPicker(draft: draft)
         Spacer()
-        FeedCharacterCount(left: draft.charactersLeft)
-          .padding(.trailing, 4)
         Button("Cancel", role: .cancel, action: cancel)
           .keyboardShortcut(.cancelAction)
         Button("Post", action: post)
@@ -71,7 +70,6 @@ import SwiftUI
       HStack {
         FeedMediaPicker(draft: draft)
         Spacer()
-        FeedCharacterCount(left: draft.charactersLeft)
       }
       .padding(.horizontal, FeedLayout.horizontalPadding)
       .padding(.vertical, 4)
