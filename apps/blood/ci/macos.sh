@@ -54,8 +54,14 @@ verify_signature() {
   grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" "$work/signature"
   grep -Eq '^Timestamp=.' "$work/signature"
   if [[ "$bundle" == com.851labs.Codevisor.Blood ]]; then
-    codesign --display --entitlements - "$1" >"$work/entitlements"
-    [[ ! -s "$work/entitlements" ]]
+    codesign --display --entitlements - --xml "$1" >"$work/entitlements"
+    if [[ "$identity" == "$bundle" ]]; then
+      local permissions
+      permissions="$(plutil -convert json -o - "$work/entitlements")"
+      [[ "$permissions" == '{"com.apple.security.device.audio-input":true}' ]]
+    else
+      [[ ! -s "$work/entitlements" ]]
+    fi
   fi
 }
 
@@ -114,6 +120,13 @@ sign() {
     verify_signature "$imaging" "$bundle.Imaging"
     "${signer[@]}" --identifier "$bundle.Reader" "$reader"
     verify_signature "$reader" "$bundle.Reader"
+    cat >"$work/call.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict><key>com.apple.security.device.audio-input</key><true/></dict>
+</plist>
+PLIST
+    signer+=(--entitlements "$work/call.plist")
   fi
   "${signer[@]}" "$app"
   verify_app "$app"

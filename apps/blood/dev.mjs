@@ -112,7 +112,7 @@ function executable() {
   <key>CFBundleIconFile</key><string>Preview.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSDownloadsFolderUsageDescription</key><string>Codevisor Blood saves images here when you choose Download.</string>
+${!preview && !playground && useKit ? "  <key>NSMicrophoneUsageDescription</key><string>Use your microphone when you start a voice call with a bot.</string>\n" : ""}  <key>NSDownloadsFolderUsageDescription</key><string>Codevisor Blood saves images here when you choose Download.</string>
 </dict>
 </plist>
 `

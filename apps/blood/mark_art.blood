@@ -23,7 +23,7 @@ fn mark_catalog() -> Vec<MarkGroup> {
             "star.slash", "lock", "questionmark", "sliders",
             "layers", "typography", "wave", "sun",
             "moon", "mirror", "play.fill", "pause.fill",
-            "stop.fill", "accessibility"
+            "stop.fill", "accessibility", "phone", "phone.end", "mic", "mic.slash"
         ] }
         MarkGroup { title: "Panes", names: [
             "sidebar.leading", "sidebar.trailing", "rectangle.split.1x2", "rectangle.split.2x1",
@@ -203,6 +203,10 @@ fn mark_path(name: str) -> str {
         "paperplane" => "M 3 9.6 L 21 3 L 14.4 21 L 10.4 13.6 Z A W 1.8 M 10.4 13.6 L 14.4 9.6"
         "pause.fill" => "W 3.6 M 7.6 5.8 L 7.6 18.2 M 16.4 5.8 L 16.4 18.2"
         "pc" => "R 5.8 2.8 12.4 18.4 3.3 A M 10 7.4 L 14 7.4 D 10 16.6 1.2"
+        "mic" => "W 2 R 8.4 2.1 7.2 12.2 3.6 M 5.1 10.2 Q 5.1 17.5 12 17.5 Q 18.9 17.5 18.9 10.2 M 12 17.6 L 12 21.8 M 8.7 21.8 L 15.3 21.8"
+        "mic.slash" => "W 2 M 3 3.3 L 21 21.3 M 9.2 3.5 Q 10 2 12 2 Q 15.6 2 15.6 5.6 L 15.6 11.7 M 18.9 10.2 Q 19 12.3 18 13.8 M 8.4 9 L 8.4 10.7 Q 8.4 15.2 13.3 14 M 5.1 10.2 Q 5.1 17.5 12 17.5 Q 14.4 17.5 15.7 16.5 M 12 17.6 L 12 21.8 M 8.7 21.8 L 15.3 21.8"
+        "phone.end" => "W 2 M 1.6 12.6 Q 1.5 10.3 4 9.2 Q 12 5.6 20 9.2 Q 22.5 10.3 22.4 12.6 L 22 15 Q 21.8 16.8 20 16.3 L 16.5 15.1 Q 15.5 14.8 15.5 13.6 L 15.5 11.8 Q 12 10.8 8.5 11.8 L 8.5 13.6 Q 8.5 14.8 7.5 15.1 L 4 16.3 Q 2.2 16.8 2 15 Z"
+        "phone" => "W 1.8 M 7.2 3 Q 8 3 8.4 4 L 9.7 7.4 Q 10 8.4 9.3 9.1 L 7.8 10.6 Q 9.9 14.3 13.6 16.2 L 15 14.7 Q 15.7 14 16.7 14.4 L 20.2 15.7 Q 21.1 16 21.1 17 L 21 19.1 Q 20.9 21.4 18.3 21 Q 11.7 20.1 7.3 15.3 Q 3.5 11.3 3 5.6 Q 2.8 3.2 5 3 Z"
         "pencil" => "M 4.4 15.4 L 15.4 4.4 Q 17.5 2.4 19.6 4.4 Q 21.6 6.5 19.6 8.6 L 8.6 19.6 L 4.3 20.5 Q 3.3 20.7 3.5 19.7 Z A M 13.3 6.5 L 17.5 10.7"
         "person.crop.circle" => "O 12 12 8.8 A W 1.6 O 12 9.3 2.4 M 5.8 18.2 Q 7.8 15.2 12 15.2 Q 16.2 15.2 18.2 18.2"
         "person.crop.circle.fill" => "A D 12 9.3 2.9 W 1.6 M 5.8 18.2 Q 7.8 15.2 12 15.2 Q 16.2 15.2 18.2 18.2 B 8.8 15.5 6.4 4.9 T 5.9 18.2 9.5 15.2 9.5 20.4 T 18.1 18.2 14.5 15.2 14.5 20.4 P W 1.9 O 12 12 8.8"

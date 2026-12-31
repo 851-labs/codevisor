@@ -135,6 +135,10 @@ export function connectedPlist(env) {
 function applicationPlist(env, identifier) {
   const run = runValue(env, "GITHUB_RUN_NUMBER")
   const attempt = runValue(env, "GITHUB_RUN_ATTEMPT")
+  const microphone =
+    identifier === "com.851labs.Codevisor.Blood"
+      ? "  <key>NSMicrophoneUsageDescription</key><string>Use your microphone when you start a voice call with a bot.</string>\n"
+      : ""
   return `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
@@ -147,7 +151,7 @@ function applicationPlist(env, identifier) {
   <key>CFBundleShortVersionString</key><string>0.1.${run}</string>
   <key>CFBundleVersion</key><string>${run}.${attempt}</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSDownloadsFolderUsageDescription</key><string>${product} saves images here when you choose Download.</string>
+${microphone}  <key>NSDownloadsFolderUsageDescription</key><string>${product} saves images here when you choose Download.</string>
 </dict>
 </plist>
 `

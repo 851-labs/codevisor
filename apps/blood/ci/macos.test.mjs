@@ -91,6 +91,13 @@ esac`
   )
 
   stub(
+    join(cwd, "plutil"),
+    `
+[[ "$1" == -convert && "$2" == json && "$3" == -o && "$4" == - ]]
+cat "$5"`
+  )
+
+  stub(
     join(cwd, "codesign"),
     `
 case "$1" in
@@ -105,15 +112,26 @@ case "$1" in
     fi
     echo verified >>log ;;
   --display)
-    [[ "$*" == *"--entitlements"* ]] || exit 11
-    if [[ "$FAILURE" == entitled ]]; then echo entitlements; fi ;;
+    [[ "$*" == *"--entitlements - --xml"* ]] || exit 11
+    if [[ "$FAILURE" == entitled ]]; then echo entitlements; fi
+    if [[ "$*" == *"Codevisor Blood.app" ]]; then
+      case "$FAILURE" in
+        missing-audio) ;;
+        extra-access) echo '{"com.apple.security.device.audio-input":true,"com.apple.security.device.camera":true}' ;;
+        denied) echo '{"com.apple.security.device.audio-input":false}' ;;
+        *) echo '{"com.apple.security.device.audio-input":true}' ;;
+      esac
+    fi ;;
   -dvvv)
     echo 'CodeDirectory v=20500 size=64068 flags=0x10000(runtime) hashes=1995' >&2
     echo 'Authority=Developer ID Application: Preview (${team})' >&2
     echo 'TeamIdentifier=${team}' >&2
     if [[ "$FAILURE" != timestamp ]]; then echo 'Timestamp=2026' >&2; fi ;;
   --force)
-    [[ "$*" != *"--deep"* && "$*" != *"--entitlements"* ]] || exit 10
+    [[ "$*" != *"--deep"* ]] || exit 10
+    if [[ "$LOCAL" != yes || "$*" != *"Codevisor Blood.app" ]]; then
+      [[ "$*" != *"--entitlements"* ]] || exit 10
+    fi
     [[ -f visible && "$*" == *"--sign ${signer} --options runtime --timestamp "* ]] || exit 1
     case "$*" in
       *" --identifier com.851labs.Codevisor.Blood.Imaging dist/sign/Codevisor Blood.app/Contents/Frameworks/BloodImaging.node")
@@ -121,7 +139,13 @@ case "$1" in
       *" --identifier com.851labs.Codevisor.Blood.Reader dist/sign/Codevisor Blood.app/Contents/Helpers/CodevisorReader")
         echo reader >>log
         [[ "$FAILURE" != reader ]] || exit 10 ;;
+      *"--timestamp --entitlements "*"call.plist dist/sign/Codevisor Blood.app")
+        [[ "$LOCAL" == yes ]] || exit 10
+        [[ "$7" == "--entitlements" && -f "$8" ]] || exit 10
+        grep -Fq '<key>com.apple.security.device.audio-input</key><true/>' "$8"
+        echo signing >>log ;;
       *"--timestamp dist/sign/Codevisor Blood.app")
+        [[ "$LOCAL" != yes ]] || exit 10
         echo signing >>log ;;
       *) exit 2 ;;
     esac
@@ -166,6 +190,15 @@ test("the local client signs each nested binary before sealing the app", shell, 
   )
   assert.ok(job.calls.filter((line) => line === "verified").length >= 3)
   assert.deepEqual(job.calls.slice(-2), ["restored", "delete-keychain"])
+})
+
+test("the local app has only the audio input entitlement after signing", shell, (t) => {
+  for (const failure of ["missing-audio", "denied", "extra-access"]) {
+    const job = run(t, failure, true)
+    assert.notEqual(job.status, 0)
+    assert.ok(job.calls.includes("signing"))
+    assert.deepEqual(job.calls.slice(-2), ["restored", "delete-keychain"])
+  }
 })
 
 test("the local signer refuses a failed nested signature or privileged entitlement", shell, (t) => {

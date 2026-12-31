@@ -93,6 +93,7 @@ fn finish_bots(mut s: State) -> bool {
         if s.navigation.selected_place is .Some { restore_bot_selection(mut s.directory, reply) }
         adopt_bots(mut s.directory, reply.bots, reply.bot_list, reply.layout, reply.bot_sections)
         check_opening_alert(mut s)
+        check_call_return(mut s)
         if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
         s.directory.images.dirty = true
     } else { s.directory.phase = .Failed }

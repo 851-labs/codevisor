@@ -97,6 +97,7 @@ priv struct BotTools {
     edit: bool
     archive: Option<BotArchive>
     refresh: bool
+    phone: bool
     inspector: bool
     panel_gap: f32
     reserve: f32
@@ -110,13 +111,15 @@ priv fn bot_tools(s: State, viewport: f32) -> BotTools {
     let panel_gap: f32 = if refresh || edit || connection.is_empty() { 11.0 } else { 6.0 }
     let reserve = workspace_caption_width(s, viewport)
     let archive = bot_archive_target(s)
-    BotTools { connection: move connection, edit, archive: move archive, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
+    let phone = !refresh && can_call_bot(s)
+    BotTools { phone, connection: move connection, edit, archive: move archive, refresh, inspector: show_inspector_button(s), panel_gap, reserve }
 }
 
 priv fn BotTools.trailing(tools: BotTools, mut v: ui.View<Msg>) -> f32 {
     let connected = !tools.connection.is_empty()
     let archive = tools.archive is .Some
     let extra = if archive && tools.edit { BOT_REFRESH_SIZE + BOT_REFRESH_GAP } else { 0.0 }
+    if tools.phone { extra += BOT_REFRESH_SIZE + BOT_REFRESH_GAP }
     if tools.reserve == 0.0 {
         if (tools.refresh || tools.edit || archive) && connected { return 102.0 + extra + connection_width(tools.connection, mut v) }
         return 102.0 + extra
@@ -161,6 +164,10 @@ priv fn bot_toolbar(s: State, sidebar: bool, tools: BotTools, mut v: ui.View<Msg
         if !tools.connection.is_empty() {
             connection_label(s.colors, tools.connection, mut v)
             if tools.refresh || tools.edit || tools.archive is .Some { v.spacer("refresh-gap", .Fixed(BOT_REFRESH_GAP), .Fill) }
+        }
+        if tools.phone {
+            call_button(s, mut v)
+            v.spacer("call-gap", .Fixed(BOT_REFRESH_GAP), .Fill)
         }
         if tools.archive is .Some(a) {
             let button = IconButton {

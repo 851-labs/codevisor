@@ -48,6 +48,7 @@ export function readerSession(
       original: client.original,
       workspaceOriginal: client.workspaceOriginal,
       close: client.close,
+      call: browsing ? undefined : client.call,
       botForm: client.botForm,
       addProject: client.addProject,
       submit: client.submit,

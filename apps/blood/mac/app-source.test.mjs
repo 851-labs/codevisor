@@ -123,6 +123,10 @@ test("only Ghostty-enabled Mac stages link the live terminal", (t) => {
     assert.match(mac, /"codevisor_ghostty"/)
     assert.equal(mac.split('"Security"').length, 2)
     assert.ok(!mac.includes('"terminal_stub.c"'))
+    assert.ok(!mac.includes('"voice_stub.c"'))
+    assert.ok(mac.includes('"voice_audio.m"'))
+    assert.equal(data(output, "voice_audio.m"), data(join(root, "mac/kit"), "voice_audio.m"))
+    assert.match(data(output, "voice_peer.h"), /installVoicePeer/)
     assert.equal(data(output, "ghostty.h"), readFileSync(header, "utf8"))
     assert.equal(text.split("linux: Link {")[1], source.split("linux: Link {")[1])
     for (const part of ["host", "keyboard", "ghostty", "surface"]) {
@@ -133,6 +137,12 @@ test("only Ghostty-enabled Mac stages link the live terminal", (t) => {
     appSources(root, output, installed)
     assert.ok(!existsSync(join(output, "ghostty.h")))
     assert.ok(!existsSync(join(output, "terminal_host.m")))
+    assert.ok(!existsSync(join(output, "voice_audio.m")))
+    assert.ok(!existsSync(join(output, "voice_peer.h")))
+    assert.ok(!existsSync(join(output, "voice_pill.m")))
+    assert.ok(!existsSync(join(output, "voice_pill.h")))
+    assert.equal(data(output, "voice_preview.m"), data(root, "voice_preview.m"))
+    assert.equal(data(output, "voice_stub.c"), data(root, "voice_stub.c"))
     assert.ok(!data(output, "package.blood").includes("codevisor_ghostty"))
     assert.equal(data(output, "terminal_stub.c"), data(root, "terminal_stub.c"))
   }

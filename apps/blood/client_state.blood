@@ -1,6 +1,7 @@
 namespace codevisor
 
 struct State {
+    call: BotCall = BotCall {}
     native_titlebar: bool = false
     windows_caption: bool = false
     reduce_transparency: bool = false

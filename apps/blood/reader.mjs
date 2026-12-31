@@ -35,6 +35,7 @@ const carriageReturn = 13
 const disconnected = Symbol("disconnected")
 const disconnectCodes = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"])
 const changeCallbacks = {
+  "@call": "call",
   "@selection": "selection",
   "@defaults": "defaults",
   "@draft": "draft",

@@ -1,0 +1,178 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum BotCallPhase { Idle, Review, Starting, Offered, Connecting, Live, Ending }
+
+struct BotCall {
+    phase: BotCallPhase = .Idle
+    token: u64 = 0
+    generation: u64 = 0
+    bot: str = ""
+    scope: str = ""
+    attention: str = ""
+    name: str = ""
+    key: str = ""
+    offer: str = ""
+    answer: str = ""
+    ticket: str = ""
+    pending: bool = false
+    failure: str = ""
+    check: u64 = 0
+    expires: u64 = 0
+    opening: Option<u64> = .None
+}
+
+@derive(std.Json) struct CallRequest {
+    action: str
+    @std.Json(omit_empty) bot: str = ""
+    @std.Json(omit_empty) scope: str = ""
+    @std.Json(omit_empty) sdp: str = ""
+    @std.Json(omit_empty) ticket: str = ""
+    @std.Json(omit_empty) key: str = ""
+}
+
+fn bot_calls_available(s: State) -> bool {
+    s.navigation.bot_calls && s.navigation.connection == "interactive" && s.navigation.bot_access &&
+        !s.demonstration && s.settings.server.connected && s.settings.server.voice_enabled
+}
+
+fn can_call_bot(s: State) -> bool {
+    bot_calls_available(s) && s.call.phase == .Idle && !bot_scope(s).is_empty() && s.opening is .None
+}
+
+fn offer_bot_call(mut s: State, generation: u64, scope: str) {
+    if s.menu != .Closed || s.closing is .Some || showing_picture(s) || s.preediting || !can_call_bot(s) { return }
+    if s.generation != generation || bot_scope(s) != scope || s.settings.prompt != .None { return }
+    let .Some(i) = bot_index(s.directory, s.directory.selected) else { return }
+    let bot = s.directory.rows[i]
+    let attention = if bot.attention is .Some(a) { a.key.clone() } else { "" }
+    let token = s.call.token + 1
+    s.call = BotCall {
+        phase: .Review, token, generation, bot: bot.id.clone(),
+        name: bot.name.clone(), scope: scope.clone(), attention: move attention
+    }
+}
+
+fn current_callee(s: State) -> bool {
+    if !bot_calls_available(s) || s.directory.selected != s.call.bot ||
+        s.generation != s.call.generation || bot_scope(s) != s.call.scope { return false }
+    let .Some(i) = bot_index(s.directory, s.call.bot) else { return false }
+    s.directory.rows[i].name == s.call.name
+}
+
+fn call_error(reason: str) -> str {
+    match reason {
+        "key" => "Add an OpenAI API key in Settings → Voice to call this bot."
+        "bot" => "The bot changed. Open its conversation to call again."
+        "disabled" => "Voice is turned off. Check Developer settings."
+        "busy" => "A previous call is still being closed."
+        "permission" => "Allow microphone access in System Settings to call a bot."
+        "missing" => "Connect a microphone to start a voice call."
+        "expired" => "Your voice session expired."
+        "timeout" => "The voice call timed out."
+        "content" => "The voice service ended this call."
+        "hangup" => "Audio stopped. The server didn’t confirm the end of the call."
+        _ => "Couldn’t connect the voice call. Check Voice settings and try again."
+    }
+}
+
+fn BotCall.reset(mut line: BotCall) {
+    let next = BotCall { token: line.token, failure: line.failure.clone() }
+    line = move next
+}
+
+fn BotCall.end(mut line: BotCall, reason: str = "") {
+    if !reason.is_empty() { line.failure = call_error(reason) }
+    line.phase = .Ending
+    line.offer = ""
+    line.answer = ""
+    line.check = 0
+    if !line.pending && line.ticket.is_empty() && line.key.is_empty() { line.reset() }
+}
+
+fn BotCall.request(line: BotCall, now: u64) -> Option<CallRequest> {
+    if line.pending || line.check > now { return .None }
+    let ending = line.phase == .Ending
+    if !line.ticket.is_empty() {
+        let action = if ending && line.key.is_empty() { "cancel" } else { "poll" }
+        return .Some(CallRequest { action: move action, ticket: line.ticket.clone() })
+    }
+    if ending && !line.key.is_empty() {
+        return .Some(CallRequest { action: "hangup", key: line.key.clone() })
+    }
+    if line.phase == .Offered && !line.offer.is_empty() {
+        return .Some(CallRequest { action: "start", bot: line.bot.clone(), scope: line.scope.clone(), sdp: line.offer.clone() })
+    }
+    .None
+}
+
+fn BotCall.receive(mut line: BotCall, reply: Reply, now: u64) {
+    if !line.pending { return }
+    line.pending = false
+    let bound = reply.route == "@call" && (line.ticket.is_empty() || line.ticket == reply.ticket)
+    if bound && reply.ok && reply.waiting && !reply.ticket.is_empty() && reply.ticket.len() <= 128 {
+        line.ticket = reply.ticket.clone()
+        line.check = now + 60
+        return
+    }
+    let polled = !line.ticket.is_empty()
+    line.ticket = ""
+    if line.phase == .Ending {
+        if bound && polled && reply.ok && !reply.key.is_empty() && line.key.is_empty() {
+            line.key = reply.key.clone()
+            return
+        }
+        if !bound || (!line.key.is_empty() && !reply.ok) { line.failure = call_error("hangup") }
+        line.reset()
+        return
+    }
+    if !bound || !polled || !reply.ok || reply.key.is_empty() || reply.key.len() > 128 {
+        line.end(if bound { reply.reason } else { "failed" })
+        if line.failure.is_empty() { line.failure = call_error("failed") }
+        return
+    }
+    line.key = reply.key.clone()
+    if reply.call_answer.len() > 131072 || !reply.call_answer.starts_with("v=0") {
+        line.end("failed")
+        return
+    }
+    line.answer = reply.call_answer.clone()
+    line.phase = .Connecting
+    line.expires = now + 15000
+}
+
+fn BotCall.dispatch(mut line: BotCall, requests: std.sync.Channel<str>, now: u64) {
+    let .Some(payload) = line.request(now) else { return }
+    let json = std.json.encode<CallRequest>(payload)
+    if requests.try_send("@call:${json}") is .Ok {
+        line.pending = true
+        line.offer = ""
+    }
+}
+
+fn return_to_call(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.closing is .Some || showing_picture(s) || s.settings.prompt != .None ||
+        s.preediting || s.opening is .Some || saving_workspace(s) || deleting_project(s) { return }
+    if s.call.phase == .Idle || s.call.phase == .Ending { return }
+    dismiss_drawer(mut s)
+    if !s.bots { switch_mode(mut s, true, mut cmds) }
+    if !s.bots { return }
+    if s.directory.phase == .Loading {
+        s.call.opening = .Some(s.generation)
+        return
+    }
+    let .Some(i) = bot_index(s.directory, s.call.bot) else { return }
+    if call_matches(s.call, s.directory.rows[i]) { choose_bot_home(mut s, i) }
+}
+
+fn call_matches(line: BotCall, row: BotRow) -> bool {
+    if row.archived || row.id != line.bot { return false }
+    if row.attention is .Some(a) { return a.key == line.attention }
+    line.attention.is_empty() && row.name == line.name
+}
+
+fn check_call_return(mut s: State) {
+    let .Some(generation) = std.mem.replace(mut s.call.opening, .None) else { return }
+    if generation != s.generation || s.call.phase == .Idle || s.call.phase == .Ending { return }
+    let .Some(i) = bot_index(s.directory, s.call.bot) else { return }
+    if call_matches(s.call, s.directory.rows[i]) { s.directory.selected = s.call.bot.clone() }
+}

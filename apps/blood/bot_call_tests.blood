@@ -1,0 +1,215 @@
+namespace codevisor
+
+priv fn phone_state() -> State {
+    let s = slim_test_state()
+    s.navigation.bot_edit = true
+    s.navigation.connection = "interactive"
+    s.navigation.bot_calls = true
+    s.settings.server.connected = true
+    s.settings.server.voice_enabled = true
+    s.drafts[0].field.insert("Keep my draft")
+    move s
+}
+
+priv fn dialing_state() -> State {
+    let s = phone_state()
+    let generation = s.generation
+    offer_bot_call(mut s, generation, "scope")
+    assert s.call.phase == .Review && s.call.bot == "a" && s.call.name == "Garden"
+    s.call.phase = .Starting
+    move s
+}
+
+priv fn offered_line() -> BotCall {
+    let line = BotCall { phase: .Starting, bot: "fern", scope: "selected", token: 8 }
+    let bytes = std.bytes.of_str("v=0\r\ns=offer")
+    audio_event(mut line, (2u64 << 32) + bytes.len(), bytes, 10)
+    assert line.phase == .Offered && line.offer == "v=0\r\ns=offer"
+    move line
+}
+
+priv fn dispatch_voice(mut line: BotCall, now: u64) -> str {
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    line.dispatch(requests, now)
+    let .Ok(request) = requests.try_recv() else { return "" }
+    assert line.pending
+    move request
+}
+
+priv fn voice_waiting(mut line: BotCall, ticket: str, now: u64) {
+    line.receive(Reply { route: "@call", ok: true, waiting: true, ticket: ticket.clone() }, now)
+    assert !line.pending && line.ticket == ticket
+}
+
+priv fn ringing_line() -> BotCall {
+    let line = offered_line()
+    let sent = dispatch_voice(mut line, 20)
+    assert sent.starts_with("@call:") && sent.contains("selected") && sent.contains("fern")
+    assert sent.contains("start") && sent.contains("s=offer")
+    assert line.offer.is_empty()
+    voice_waiting(mut line, "dial", 30)
+    move line
+}
+
+priv fn answered_line() -> BotCall {
+    let line = ringing_line()
+    assert dispatch_voice(mut line, 89) == ""
+    let check = dispatch_voice(mut line, 90)
+    assert check.contains("poll") && check.contains("dial") && !check.contains("offer")
+    line.receive(Reply {
+        route: "@call", ok: true, ticket: "dial", key: "line", call_answer: "v=0\r\ns=answer"
+    }, 100)
+    assert line.phase == .Connecting && line.key == "line" && line.answer.contains("s=answer")
+    move line
+}
+
+test "bot voice call toolbar targets one verified home and does not disturb the draft" {
+    let s = phone_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let bar = center_id().child("bot").child("tools")
+    let target = bar.child("call").child("button")
+    assert scene.a11y.speak(target).contains("Call Garden")
+    let box = scene.rect_of(target) ?? ui.Rect.zero()
+    assert box.w == 32.0 && box.h == 32.0 && box.y == 10.0
+    let edit = scene.rect_of(bar.child("edit")) ?? ui.Rect.zero()
+    assert box.x + box.w <= edit.x
+    scene.input_with(mut s, .Down { x: box.x + 16.0, y: 26.0 }, draw, on)
+    scene.input_with(mut s, .Up { x: box.x + 16.0, y: 26.0 }, draw, on)
+    assert s.call.phase == .Review && s.call.name == "Garden"
+    assert !can_call_bot(s) && s.call.offer.is_empty()
+    assert s.drafts[0].field.value() == "Keep my draft"
+}
+
+test "bot voice calls require an active connected interactive bot with the voice flag" {
+    for reason in ["preview", "disabled", "read", "thread", "missing", "archived", "nohost", "offline", "old", "foreign", "ime"] {
+        let s = phone_state()
+        let generation = s.generation
+        if reason == "preview" { s.demonstration = true }
+        if reason == "disabled" { s.settings.server.voice_enabled = false }
+        if reason == "read" { s.navigation.connection = "read-only" }
+        if reason == "thread" { s.directory.thread = "thread" }
+        if reason == "missing" { s.reader.reply = .None }
+        if reason == "archived" { s.directory.rows[0].archived = true }
+        if reason == "nohost" { s.navigation.bot_calls = false }
+        if reason == "offline" { s.settings.server.connected = false }
+        if reason == "old" { s.generation += 1 }
+        if reason == "ime" { s.preediting = true }
+        offer_bot_call(mut s, generation, if reason == "foreign" { "stale" } else { "scope" })
+        assert s.call.phase == .Idle
+    }
+}
+
+test "bot voice activation checks the owner again before dialing and on each pending frame" {
+    let s = dialing_state()
+    assert current_callee(s)
+    assert bot_archive_target(s) is .None
+    s.directory.selected = "b"
+    assert !current_callee(s)
+    s.directory.selected = "a"
+    s.directory.rows[0].name = "Someone else"
+    assert !current_callee(s)
+    s.directory.rows[0].name = "Garden"
+    s.generation += 1
+    assert !current_callee(s)
+}
+
+test "bot voice signaling sends a single offer and only polls with its private ticket" {
+    let line = answered_line()
+    let empty = std.bytes.of_str("")
+    line.answer = ""
+    audio_event(mut line, 3u64 << 32, empty, 110)
+    assert line.phase == .Connecting
+    audio_event(mut line, 4u64 << 32, empty, 120)
+    assert line.phase == .Live
+    audio_event(mut line, 4u64 << 32, empty, 3000000)
+    assert line.phase == .Live && line.request(3000010) is .None
+    line.end()
+    let stop = dispatch_voice(mut line, 3000020)
+    assert stop.contains("hangup") && stop.contains("line")
+    assert line.request(3000020) is .None
+    voice_waiting(mut line, "ending", 3000021)
+    assert dispatch_voice(mut line, 3000090).contains("poll")
+    line.receive(Reply { route: "@call", ok: true, ticket: "ending" }, 3000091)
+    assert line.phase == .Idle && line.key.is_empty() && line.failure.is_empty() && line.token == 8
+}
+
+test "bot voice hangup while awaiting the dial callback drains a late key once" {
+    let line = ringing_line()
+    assert dispatch_voice(mut line, 100).contains("poll")
+    line.end()
+    assert line.phase == .Ending && line.pending
+    line.receive(Reply { route: "@call", ok: true, ticket: "dial", key: "late", call_answer: "v=0" }, 103)
+    assert line.phase == .Ending && line.answer.is_empty()
+    let stop = dispatch_voice(mut line, 104)
+    assert stop.contains("hangup") && stop.contains("late")
+    line.receive(Reply { route: "@call", ok: false }, 106)
+    assert line.phase == .Idle && !line.failure.is_empty() && line.request(500) is .None
+}
+
+test "bot voice hangup while a start is pending cancels its exact job" {
+    let line = offered_line()
+    assert dispatch_voice(mut line, 20).contains("start")
+    line.end()
+    voice_waiting(mut line, "delayed", 40)
+    let stop = dispatch_voice(mut line, 120)
+    assert stop.contains("cancel") && stop.contains("delayed") && !stop.contains("s=offer")
+    line.receive(Reply { route: "@call", ok: true, ticket: "delayed" }, 121)
+    assert line.phase == .Idle && line.answer.is_empty()
+}
+
+test "bot voice ignores a mismatched answer and does not inherit its identifier" {
+    let line = ringing_line()
+    assert dispatch_voice(mut line, 90).contains("poll")
+    line.receive(Reply { route: "@call", ok: true, ticket: "other", key: "alien", call_answer: "v=0" }, 100)
+    assert line.phase == .Idle && line.key.is_empty() && !line.failure.is_empty()
+    assert line.answer.is_empty() && line.request(120) is .None
+}
+
+test "bot voice rejects malformed offers, bounds setup and stops after losing the device" {
+    for code in [0u64, 2u64 << 32, (2u64 << 32) + 99, 4u64 << 32, 6u64 << 32, 7u64 << 32, 9u64 << 32] {
+        let line = BotCall { phase: .Starting }
+        audio_event(mut line, code, std.bytes.of_str("bogus"), 1)
+        assert line.phase == .Idle && !line.failure.is_empty() && line.offer.is_empty()
+    }
+    let starting = BotCall { phase: .Starting, expires: 10 }
+    audio_event(mut starting, 1u64 << 32, std.bytes.of_str(""), 11)
+    assert starting.phase == .Idle && starting.failure == call_error("timeout")
+    let line = answered_line()
+    audio_event(mut line, 7u64 << 32, std.bytes.of_str(""), 150)
+    assert line.phase == .Ending && line.failure == call_error("missing")
+    assert line.request(151) is .Some(x) && x.action == "hangup"
+}
+
+test "bot voice return restores the calling chat across modes and rejects a replacement" {
+    let s = dialing_state()
+    let cmds = ui.Cmds.new<Msg>()
+    s.call.phase = .Live
+    choose_bot_home(mut s, 1)
+    assert s.directory.selected == "b"
+    return_to_call(mut s, mut cmds)
+    assert s.directory.selected == "a"
+    choose_bot_home(mut s, 1)
+    s.call.attention = "bot:old"
+    s.directory.rows[0].attention = .Some(BotAttention { key: "bot:new", unread: false, action: false, error: false, seen: 2, through: 3 })
+    return_to_call(mut s, mut cmds)
+    assert s.directory.selected == "b"
+}
+
+test "bot voice pending uses the shared reader slot until its response has been drained" {
+    let s = dialing_state()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.call.pending = true
+    let cmds = ui.Cmds.new<Msg>()
+    assert !idle_reader(s)
+    assert replies.try_send(Reply { route: "@call", ok: true, waiting: true, ticket: "test" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert replies.try_recv() is .Ok(reply) && reply.route == "@call"
+    assert requests.try_recv() is .Err
+}

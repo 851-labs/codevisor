@@ -150,3 +150,16 @@ const accessKey = /\b(?:(?:AKIA|ASIA)[A-Z0-9]{16}|sk_(?:test|live)_[\w-]+)/i
 function sensitive(value) {
   return credential.test(value) || token.test(value) || accessKey.test(value)
 }
+
+export async function readProjectSettings(route, projects, get) {
+  const folder = await get("projects/clone-settings")
+    .then((data) => data?.baseFolder)
+    .catch(() => undefined)
+  const rows = await projects.inspectProjects()
+  return {
+    ok: true,
+    route,
+    project_rows: rows,
+    clone_folder: safeProjectPath(folder) ? folder : ""
+  }
+}

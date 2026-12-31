@@ -61,6 +61,7 @@ fn receive(requests: std.sync.Receiver<str>, replies: std.sync.Sink<Reply>, imag
             else if route.starts_with("@bot-read:") { "@bot-read" }
             else if route.starts_with("@attention:") { "@attention" }
             else if route.starts_with("@add-project:") { "@add-project" }
+            else if route.starts_with("@call:") { "@call" }
             else if route.starts_with("@bot-form:") { "@bot-form" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }

@@ -1,6 +1,12 @@
 namespace codevisor
 
 extern service HtmlHost {
+    fn call_controls(host: u64, generation: u64) -> u64 = "codevisor_call_controls"
+    fn call_start(host: u64, generation: u64, name: [u8], avatar: [u8]) -> u64 = "codevisor_call_start"
+    fn call_poll(host: u64, generation: u64, mut out: [u8]) -> u64 = "codevisor_call_poll"
+    fn call_answer(host: u64, generation: u64, sdp: [u8]) -> u64 = "codevisor_call_answer"
+    fn call_mute(host: u64, generation: u64, muted: u64) -> u64 = "codevisor_call_mute"
+    fn call_stop(host: u64, generation: u64) = "codevisor_call_stop"
     fn video_available() -> u64 = "codevisor_video_available"
     fn video_begin(host: u64, visit: u64, size: u64, format: u64) -> u64 = "codevisor_video_begin"
     fn video_feed(host: u64, visit: u64, offset: u64, data: [u8]) -> u64 = "codevisor_video_feed"

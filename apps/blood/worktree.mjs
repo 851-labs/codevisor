@@ -23,7 +23,7 @@ import { workspaceRename } from "./rename-workspace.mjs"
 import { workspaceDocuments } from "./save-document.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
 import { voiceEnabled } from "./settings-developer.mjs"
-import { safeProjectPath } from "./settings-projects.mjs"
+import { readProjectSettings } from "./settings-projects.mjs"
 import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.mjs"
 import { sideTargets } from "./side-targets.mjs"
 import { sidebarMemory } from "./sidebar-memory.mjs"
@@ -35,6 +35,7 @@ import { treeActions } from "./tree-actions.mjs"
 import { treeCommand } from "./tree-commands.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
 import { updateReport } from "./updates.mjs"
+import { voiceChannel } from "./voice-channel.mjs"
 import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
@@ -276,6 +277,12 @@ async function openClient(
   const botWriter = managedEditing ? post : undefined
   const botQuestions = interactive && actions?.questions
   const bots = botDirectory(after, checkedRead, delivery, botWriter, !frame, botQuestions)
+  const calls =
+    managedEditing && process.platform === "darwin" && voiceChannel(bots, checkedRead, write)
+  if (calls) {
+    view.bot_calls = true
+    view.voice_enabled = await voiceEnabled(checkedRead).catch(() => false)
+  }
   const drafts = managedEditing && draftService(storage, after, routes, bots, { home: repo, files })
   if (drafts) view.draft_storage = true
   const memory = sidebarMemory(
@@ -331,18 +338,8 @@ async function openClient(
     if (pictures.media && workspaceMediaRoute(id)) return pictures.media.open(id)
     if (id.startsWith("@workspace-picture:")) return images.open(id)
     if (panel && id.startsWith("@settings-panel:")) return panel(id)
-    if (id === "@settings-projects" && !frame && projects.inspectProjects) {
-      const folder = await checkedRead("projects/clone-settings")
-        .then((data) => data?.baseFolder)
-        .catch(() => undefined)
-      const rows = await projects.inspectProjects()
-      return {
-        ok: true,
-        route: id,
-        project_rows: rows,
-        clone_folder: safeProjectPath(folder) ? folder : ""
-      }
-    }
+    if (id === "@settings-projects" && !frame && projects.inspectProjects)
+      return readProjectSettings(id, projects, checkedRead)
     if (id === "@server-preferences" && !frame) {
       const server = serverPreferences(await checkedRead("sync/settings"))
       const voice = await voiceEnabled(checkedRead).catch(() => false)
@@ -485,6 +482,7 @@ async function openClient(
     archive: actions?.archive,
     attention: browsing ? undefined : sidebar?.attention,
     botRead: bots.read,
+    call: calls?.request,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : (line) => pins.change(line, groups.pinContext),
     section: frame ? undefined : groups.change,
@@ -492,6 +490,7 @@ async function openClient(
     addProject: browsing ? undefined : projects.addProject,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
+      if (calls) await calls.close()
       stop.abort()
       await pictures.close()
       await files.close()
