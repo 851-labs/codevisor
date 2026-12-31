@@ -40,6 +40,10 @@ jobs:
           "%RUNNER_TEMP%\text-test.exe" || exit /b 1
           clang --target=aarch64-pc-windows-msvc -std=c23 -fsyntax-only text_win.c text_test.c || exit /b 1
           popd
+          clang -std=c23 packages\blood\dev_tools\windows\film_test.c -o "%RUNNER_TEMP%\film-test.exe" -lmfplat -lmfreadwrite -lmfuuid -lole32 || exit /b 1
+          pushd "%RUNNER_TEMP%"
+          film-test.exe || exit /b 1
+          popd
           call b.cmd check --all || exit /b 1
           call b.cmd style || exit /b 1
           call b.cmd test packages/blood/tools/without_tests --live || exit /b 1
