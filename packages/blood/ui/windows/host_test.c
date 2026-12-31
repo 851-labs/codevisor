@@ -181,6 +181,13 @@ int main(void) {
     uint64_t host = blood_ui_open(640, 400, (void *)"Window", 6, UI_WINDOW_HEADLESS_DAEMON | UI_WINDOW_SCALE_1X);
     assert(host);
     assert(!ui_win_hwnd_for_host(host));
+    float colors[128];
+    assert(blood_ui_set_appearance(host, 1));
+    assert(!(blood_ui_look(host, colors, 128) & 1));
+    assert(blood_ui_set_appearance(host, 2));
+    assert(blood_ui_look(host, colors, 128) & 1);
+    assert(!blood_ui_set_appearance(host, 3));
+    assert(!blood_ui_look(host, colors, 127));
     assert(!blood_ui_ask(host, 7, 0, (void *)"Window", 6));
     assert(!blood_ui_ask(host, 8, 0, (void *)"Test", 4));
     assert(blood_ui_read_pixels(host, NULL, 0) == ((640ull << 32) | 400));
@@ -238,12 +245,15 @@ int main(void) {
     UnhookWindowsHookEx(hook);
     assert(opened == 2);
     test_provider(host);
+    SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
     SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
     HostEvent ev[32];
     int n = blood_ui_poll(host, 0, ev, 32);
-    bool typed = false, moved = false, invoked = false;
+    bool typed = false, moved = false, invoked = false, refreshed = false;
     for (int i = 0; i < n; i++) {
+        if (ev[i].kind == UI_EV_LOOK)
+            refreshed = true;
         if (ev[i].kind == UI_EV_A11Y_ACTION && ev[i].mods == UI_A11Y_ACT_PRESS && ev[i].a == 42)
             invoked = true;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
@@ -251,6 +261,6 @@ int main(void) {
         if (ev[i].kind == 3)
             moved = true;
     }
-    assert(typed && moved && invoked);
+    assert(typed && moved && invoked && refreshed);
     blood_ui_close(host);
 }

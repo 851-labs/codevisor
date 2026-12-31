@@ -590,6 +590,7 @@ typedef struct WinShell {
     uint8_t           buttons_down; // bit 0 left, bit 1 right, bit 2 middle
     bool              focused;
     bool              has_origin;
+    enum { FOLLOW_SYSTEM, FORCE_LIGHT, FORCE_DARK } appearance;
     bool              theme_light;
 
     // Unified titlebar configuration & per-window icons (owner thread only)
@@ -1572,10 +1573,13 @@ static HICON win_create_hicon_from_rgba(const uint8_t *rgba, uint32_t sw, uint32
 static void win_redraw_caption(WinShell *s);
 static void win_notify_caption_change(WinShell *s);
 
+#include "look.inc"
+
 static void win_set_active_state(WinShell *s, bool active, bool resync_dwm) {
     if (!s) return;
     bool changed = (s->win_active != active);
     s->win_active = active;
+    if (changed) look_changed(s);
     if (!active && (s->nc_hover != 0 || s->nc_pressed != 0)) {
         s->nc_hover = 0;
         s->nc_pressed = 0;
@@ -1813,6 +1817,7 @@ static uint64_t toggle_fullscreen_shell(WinShell *s) {
         s->cap_frame.valid = false;
     }
     (void)apply_dwm_attributes(s);
+    look_changed(s);
     return win_shell_alive(s) ? 1uLL : 0uLL;
 }
 
@@ -2354,6 +2359,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         }
 
         case WM_SETTINGCHANGE:
+            refresh_appearance(s);
             if (wp == SPI_SETHIGHCONTRAST || wp == SPI_SETCLIENTAREAANIMATION ||
                 (lp != 0 && wcscmp((const wchar_t *)lp, L"ImmersiveColorSet") == 0)) {
                 (void)apply_dwm_attributes(s);
@@ -2372,7 +2378,10 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             signal_wake(s);
             return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
 
+        case WM_THEMECHANGED:
+        case WM_SYSCOLORCHANGE:
         case WM_DWMCOLORIZATIONCOLORCHANGED:
+            refresh_appearance(s);
             apply_dwm_border(s);
             (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
             signal_wake(s);
@@ -6103,7 +6112,6 @@ uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t l
 
 #include "host.inc"
 uint64_t blood_ui_set_own_keys(uint64_t host, const uint32_t *keys_ptr, uint64_t keys_len) { return 0; }
-uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len) { return 0; }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
