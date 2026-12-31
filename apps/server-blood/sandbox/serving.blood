@@ -12,6 +12,11 @@ priv const NS_PER_MS: u64 = 1000000
 priv const NO_MEMORY: str = "out of memory"
 
 pub fn serve_code() -> u8 needs { Engine, std.sys.Stdio } {
+    if std.os.target() == .Windows { return Engine.launch_sandbox().to_u8() }
+    serve_worker()
+}
+
+fn serve_worker() -> u8 needs { Engine, std.sys.Stdio } {
     if Engine.lock_down() != 0 {
         std.sys.Stdio.eprintln("The code sandbox couldn't be locked down")
         return 1

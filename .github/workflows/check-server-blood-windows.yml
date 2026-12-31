@@ -6,6 +6,7 @@ on:
     paths:
       - apps/server-blood/**
       - apps/server-conformance/runner/**
+      - apps/server-conformance/sandbox/**
       - apps/server-conformance/app/serve.test.ts
       - packages/devtools/src/blood-*.ts
       - scripts/blood.lock.json
@@ -38,6 +39,15 @@ jobs:
           if not defined VSROOT exit /b 1
           call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           node apps/server-blood/dev.mjs programs codevisor-runner codevisor-desk codevisor-server
+      - name: Check script isolation and the Blood executor
+        env:
+          HOME: ${{ runner.temp }}\sandbox-home
+          USERPROFILE: ${{ runner.temp }}\sandbox-home
+          LOCALAPPDATA: ${{ runner.temp }}\sandbox-home\Local
+          APPDATA: ${{ runner.temp }}\sandbox-home\Roaming
+        run: |
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA,$env:APPDATA
+          node apps/server-conformance/run.mjs sandbox confinement.test.ts code-executor.test.ts
       - name: Exercise a terminal and restart the runner
         run: node apps/server-conformance/run.mjs runner windows
       - name: Compare local Git operations with the TypeScript runner

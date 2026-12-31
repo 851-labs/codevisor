@@ -31,7 +31,12 @@ interface Message {
 type Listener = (message: Message | "exited") => void
 
 class BloodSandbox {
-  private readonly child: ChildProcessWithoutNullStreams = spawn(program, ["run-code"], { env: {} })
+  private readonly child: ChildProcessWithoutNullStreams = spawn(program, ["run-code"], {
+    env:
+      process.platform === "win32"
+        ? { SystemRoot: process.env["SystemRoot"], LOCALAPPDATA: process.env["LOCALAPPDATA"] }
+        : {}
+  })
   private listener: Listener = () => undefined
 
   constructor() {
@@ -50,6 +55,13 @@ class BloodSandbox {
   }
 
   stop(): void {
+    if (process.platform === "win32") {
+      this.child.stdin.end()
+      const force = setTimeout(() => this.child.kill("SIGKILL"), 2000)
+      force.unref()
+      this.child.once("exit", () => clearTimeout(force))
+      return
+    }
     this.child.kill("SIGKILL")
   }
 }

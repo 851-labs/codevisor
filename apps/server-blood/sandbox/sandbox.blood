@@ -31,7 +31,9 @@ priv const CANCELLED: str = "QuickJS execution was cancelled"
 priv const CRASHED: str = "The code sandbox stopped unexpectedly"
 
 pub fn open_sandbox(trees: server.processes.Trees, crew: server.processes.Crew, program: str) -> Sandbox needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone()], env: .Some(server.environment.Environment.of([])) }
+    let env = server.environment.Environment.of([])
+    if std.os.target() == .Windows { add_container_folders(mut env) }
+    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone()], env: .Some(env) }
     let (client, incoming) = server.harness.connect_with(trees, crew, launch, server.harness.Dialect { exit_message: CRASHED.clone() })?
     Sandbox { client: move client, incoming: move incoming, budget_ms: DEFAULT_BUDGET_MS }
 }

@@ -1,0 +1,12 @@
+namespace server.sandbox
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Engine } { serve_worker() }
+}
+
+fn add_container_folders(mut env: server.environment.Environment) needs { std.sys.ProcSys } {
+    let inherited = server.environment.Environment.inherited()
+    for key in ["SystemRoot", "LOCALAPPDATA"] {
+        if inherited.filled(key) is .Some(folder) { env.set(key, folder) }
+    }
+}

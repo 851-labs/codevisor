@@ -9,6 +9,8 @@ pub shareable extern service Engine {
     fn run(room: u64, script: [u8]) -> i32 = "codevisor_sandbox_run"
     fn posted(room: u64) -> u64 = "codevisor_sandbox_posted"
     fn take(room: u64, mut out: [u8]) -> u64 = "codevisor_sandbox_take"
+    @target(os: "windows")
+    fn launch_sandbox() -> i32 = "codevisor_sandbox_launch"
     fn lock_down() -> i32 = "codevisor_sandbox_lock_down"
 }
 

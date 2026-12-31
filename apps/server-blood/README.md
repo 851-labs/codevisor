@@ -236,8 +236,12 @@ network or start programs. It reaches tools by asking the server over a pipe.
 that allows only the calls a running script needs and never lets memory become executable. If the lock
 can't be put on, no code runs. QEMU's user mode has no seccomp, so agents' code can't run there.
 
-On Windows, the engine requires an AppContainer and a single-process job with
-memory and UI limits. Without that container the engine refuses to run code.
+On Windows, the launcher creates a fresh AppContainer profile without capabilities.
+It passes only the three standard streams and the two Windows folder variables
+and assigns a single-process job with a 512 MiB limit at creation. The worker
+in `bin/codevisor-sandbox.exe` checks its container, job and process restrictions
+including disabled Win32k calls and dynamic code before
+reading input. If any restriction fails, the engine refuses to run.
 
 ### Sandboxes
 
