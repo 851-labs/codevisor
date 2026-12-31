@@ -53,7 +53,7 @@ priv fn wish_in(mut connection: server.http.Connection) -> server.values.Value n
 
 priv fn answer(app: server.app.App, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
     if !["workspaceId", "paneId", "viewerId"].to_vec().all({ name => server.text.matches(wish.said(name), ID) }) { fail server.http.bad_request(BAD_IDENTITY) }
-    let offer = server.vnc.offer_of(app)
+    let offer = server.vnc.offer_of(app, wish.said("displayId"))
     if offer is .None && !is_identified(wish) { return update_needed(app) }
     if complaint_about(wish, offer is .Some(_)) is .Some(complaint) { fail server.http.bad_request(complaint) }
     if offer is .Some(shared) { return server.vnc.answer(app, shared, with_clean_name(wish)) }

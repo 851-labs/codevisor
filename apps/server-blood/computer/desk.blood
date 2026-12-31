@@ -1,8 +1,8 @@
 namespace server.computer
 
-pub linear struct Desk { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
+pub linear struct Desk { table: std.sync.Shared<std.sync.Mutex<Table>> }
 
-priv linear struct Table { open: Vec<Held>, has_helper: bool, display: Option<Observation> }
+linear struct Table { previews: Map<str, PreviewState>, open: Vec<Held>, has_helper: bool, display: Option<Observation> }
 
 priv linear struct Held { chat: str, line: server.companion.Line }
 
@@ -10,14 +10,14 @@ priv linear struct Farewell { line: server.companion.Line, message: server.value
 
 priv const SHARED: str = "shared"
 
-pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { open: Vec.new_linear<Held>(), has_helper: false, display: .None }) } }
+pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { previews: Map.new<str, PreviewState>(), open: Vec.new_linear<Held>(), has_helper: false, display: .None }) } }
 
 pub fn Desk.share(desk: Desk) -> Desk { Desk { table: desk.table.share() } }
 
 pub fn Desk.release(move desk: Desk) needs { std.os.Libc } {
     let Desk { table } = move desk
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { open, has_helper, display } = move last
+        let Table { previews, open, has_helper, display } = move last
         std.Vec.drain_with(move open, { move held => Held.release(move held) })
     })
 }
@@ -28,6 +28,7 @@ fn line_for(app: server.app.App, chat: str) -> server.companion.Line needs { ser
 }
 
 fn close_line(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.computer.end_preview(chat)
     let taken = app.computer.take(key_of(chat))
     if move taken is .Some(line) {
         line.close()
