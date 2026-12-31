@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <objbase.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <assert.h>
 #include "ui_win.h"
@@ -37,6 +38,32 @@ static void test_panels(void) {
     free(paths.data);
 }
 
+extern IDropTarget *ui_win_drop_target(uint64_t);
+static void test_drop(uint64_t host) {
+    IDropTarget *target = ui_win_drop_target(host);
+    IDataObject *data = NULL;
+    assert(target && SUCCEEDED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&data)));
+    const WCHAR value[] = L"hello";
+    FORMATETC fmt = {CF_UNICODETEXT, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium = {.tymed = TYMED_HGLOBAL, .hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof value)};
+    memcpy(GlobalLock(medium.hGlobal), value, sizeof value);
+    GlobalUnlock(medium.hGlobal);
+    assert(SUCCEEDED(IDataObject_SetData(data, &fmt, &medium, TRUE)));
+    POINTL at = {32, 64};
+    DWORD effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    assert(SUCCEEDED(IDropTarget_DragEnter(target, data, 0, at, &effect)) && effect == DROPEFFECT_COPY);
+    assert(blood_ui_answer_drop(host, 0));
+    assert(SUCCEEDED(IDropTarget_DragOver(target, 0, at, &effect)) && !effect);
+    assert(blood_ui_answer_drop(host, 1));
+    effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    assert(SUCCEEDED(IDropTarget_Drop(target, data, 0, at, &effect)) && effect == DROPEFFECT_COPY);
+    uint8_t bytes[64];
+    assert(blood_ui_parcels(host, 2, bytes, sizeof bytes) == 28 && bytes[4] == 0);
+    assert(blood_ui_parcels(host, 3, bytes, sizeof bytes) == 33 && bytes[4] == 1 && !memcmp(bytes + 24, "hello", 5));
+    IDataObject_Release(data);
+    IDropTarget_Release(target);
+}
+
 static unsigned opened;
 static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
@@ -67,6 +94,11 @@ int main(void) {
     uint8_t copy[sizeof(sample)];
     assert(blood_ui_clipboard_read(host, copy, sizeof(copy)) == sizeof(sample) - 1);
     assert(!memcmp(copy, sample, sizeof(sample) - 1));
+    uint8_t parcel[128];
+    size_t need = blood_ui_parcels(host, 1, NULL, 0);
+    assert(need == sizeof(ParcelHead) + 8 + sizeof(sample) - 1);
+    assert(blood_ui_parcels(host, 1, parcel, sizeof parcel) == need);
+    assert(parcel[0] == 4 && parcel[4] == 1 && !memcmp(parcel + sizeof(ParcelHead) + 4, sample, sizeof(sample) - 1));
     assert(blood_ui_private_board(NULL, 0, NULL, 0, 0));
     assert(!blood_ui_clipboard_read(host, copy, sizeof(copy)));
     assert(blood_ui_present_frame(host, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0, 0));
@@ -79,6 +111,7 @@ int main(void) {
     HWND hwnd = ui_win_hwnd_for_host(host);
     assert(hwnd && !IsWindowVisible(hwnd));
     test_panels();
+    test_drop(host);
     RECT rc;
     GetClientRect(hwnd, &rc);
     float scale = GetDpiForWindow(hwnd) / 96.f;
