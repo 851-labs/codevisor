@@ -13,13 +13,12 @@ import { openTab, selectedTab } from "./launch-tab.mjs"
 import { appSources } from "./mac/app-source.mjs"
 import { connectionChoice } from "./mac/choice.mjs"
 import { ghosttyKit, ghosttyNotices } from "./mac/ghostty.mjs"
-import { fetchKit, kitArgs, kitNotices, workspace } from "./mac/giftapfel.mjs"
+import { fetchKit, fetchLocked, kitArgs, kitNotices, workspace } from "./mac/giftapfel.mjs"
 import { playgroundOptions, playgroundPlan, runPlayground } from "./playground.mjs"
 import { readerSession } from "./reader-session.mjs"
 import { windowsCompile } from "./windows-build.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
-const tool = process.env.BLOOD_BIN || "blood"
 const [command = "run", ...options] = process.argv.slice(2)
 const launch = command === "run" || command === "frame"
 let frames = {}
@@ -65,6 +64,10 @@ const repo = resolve(cwd, "../..")
 const output = join(repo, "tmp/blood", build.directory)
 
 const useKit = process.platform === "darwin" && !values.portable
+const commands = ["run", "frame", "playground", "preview", "build", "check", "lint", "test"]
+const compiles = commands.includes(command) && !values["no-build"]
+let tool
+if (compiles) tool = await pinnedBlood()
 const terminal =
   useKit &&
   !preview &&
@@ -74,6 +77,15 @@ const terminal =
     ? ghosttyKit(repo)
     : undefined
 let stage
+
+async function pinnedBlood() {
+  const { ensureBlood } = await import("../../packages/devtools/src/blood-artifact.ts")
+  const blood = await ensureBlood(useKit ? "mac" : "portable")
+  Object.assign(process.env, blood.environment)
+  if (!useKit) fetchLocked(blood.tool, cwd)
+  return blood.tool
+}
+
 function compile(args, libraries = []) {
   const env = nativeBuildEnv(terminal ? [...libraries, terminal.dir] : libraries)
   if (useKit) {

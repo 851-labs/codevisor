@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
+import { ensureBlood } from "../../../packages/devtools/src/blood-artifact.ts"
 import { buildApp } from "./build-app.mjs"
 
 const { values } = parseArgs({
@@ -11,9 +12,11 @@ const { values } = parseArgs({
 const folder = resolve(import.meta.dirname, "../../../tmp/blood")
 mkdirSync(folder, { recursive: true })
 const output = mkdtempSync(join(folder, "local-"))
+const blood = await ensureBlood("mac")
+Object.assign(process.env, blood.environment)
 const contents = await buildApp(output, {
   dev: values.dev,
-  env: { BLOOD_BIN: process.env.BLOOD_BIN, GITHUB_RUN_NUMBER: "1", GITHUB_RUN_ATTEMPT: "1" }
+  env: { BLOOD_BIN: blood.tool, GITHUB_RUN_NUMBER: "1", GITHUB_RUN_ATTEMPT: "1" }
 })
 const app = resolve(contents, "..")
 execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", app], { stdio: "inherit" })
