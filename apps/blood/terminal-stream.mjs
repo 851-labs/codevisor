@@ -161,6 +161,13 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
     return result.promise
   }
 
+  async function clear() {
+    if (state !== "ready" || !focused) return "changed"
+    const result = Promise.withResolvers()
+    enqueue({ type: "clear" }, 0, result.resolve)
+    return result.promise
+  }
+
   function resize(cols, rows) {
     if (!positive(cols) || !positive(rows)) return
     size = { type: "resize", cols, rows }
@@ -191,7 +198,8 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
   async function dispatch() {
     while (queue.length) {
       const item = queue[0]
-      if (item.frame.type === "input") await verify()
+      if (item.resolve) await verify()
+      if (item.frame.type === "clear" && !focused) return fail()
       if (!writable()) return fail()
       queue.shift()
       clientSeq++
@@ -254,7 +262,7 @@ export function terminalStream({ port, signal }, { terminalId, nextOutputSeq = 0
     pendingBytes = 0
   }
 
-  return { connect, send, resize, focus, drain, close }
+  return { connect, send, clear, resize, focus, drain, close }
 }
 
 function positive(value) {

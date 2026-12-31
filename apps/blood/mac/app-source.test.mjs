@@ -136,7 +136,7 @@ test("only Ghostty-enabled Mac stages link the live terminal", (t) => {
     assert.match(data(output, "voice_peer.h"), /installVoicePeer/)
     assert.equal(data(output, "ghostty.h"), readFileSync(header, "utf8"))
     assert.equal(text.split("linux: Link {")[1], source.split("linux: Link {")[1])
-    for (const part of ["host", "keyboard", "ghostty", "surface"]) {
+    for (const part of ["host", "keyboard", "ghostty", "surface", "drop"]) {
       const file = "terminal_" + part + ".m"
       assert.match(mac, new RegExp(file))
       assert.equal(data(output, file), data(join(root, "mac/kit"), file))

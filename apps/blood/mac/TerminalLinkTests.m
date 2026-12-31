@@ -2,6 +2,38 @@
 #import "kit/terminal_surface.h"
 #include <assert.h>
 
+void CheckTerminalDrops(void);
+
+@interface BloodGhostty (QueuedInput)
+- (void)appendInput:(const uint8_t *)bytes length:(size_t)length;
+@end
+
+static NSEvent *key(NSString *text, NSEventModifierFlags flags, BOOL repeated) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:1 windowNumber:0 context:nil characters:text charactersIgnoringModifiers:text
+        isARepeat:repeated keyCode:40];
+}
+
+static void checkClear(BloodGhostty *host) {
+    NSEventModifierFlags command = NSEventModifierFlagCommand;
+    assert(![host clearShortcut:key(@"k", 0, NO)]);
+    assert(![host clearShortcut:key(@"c", command, NO)]);
+    assert(![host clearShortcut:key(@"k", command | NSEventModifierFlagShift, NO)]);
+    assert([host clearShortcut:key(@"k", command, YES)]);
+    assert(![host takeClear]);
+    [host appendInput:(const uint8_t *)"first" length:5];
+    assert([host clearShortcut:key(@"k", command, NO)]);
+    [host appendInput:(const uint8_t *)"next" length:4];
+    assert(![host takeClear]);
+    assert([[host takeInput:100] isEqual:[@"first" dataUsingEncoding:NSUTF8StringEncoding]]);
+    assert(![host takeInput:100].length);
+    assert([host takeClear] && ![host takeClear]);
+    assert([[host takeInput:100] isEqual:[@"next" dataUsingEncoding:NSUTF8StringEncoding]]);
+    assert([host clearShortcut:key(@"k", command, NO)]);
+    [host cancelClear];
+    assert(![host takeClear]);
+}
+
 static NSString *follow(BloodGhostty *host, CGFloat scale, unsigned row, BOOL command, BOOL consent) {
     ghostty_surface_t surface = host.surface;
     ghostty_surface_size_s size = ghostty_surface_size(surface);
@@ -44,6 +76,8 @@ int main(void) {
         [window.contentView addSubview:canvas];
         BloodGhostty *host = [[BloodGhostty alloc] initWithCanvas:canvas dark:NO];
         assert(host.surface);
+        CheckTerminalDrops();
+        checkClear(host);
         checkScale(host, 1.0);
         checkScale(host, 2.0);
         [host close];

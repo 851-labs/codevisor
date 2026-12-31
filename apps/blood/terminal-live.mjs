@@ -25,7 +25,7 @@ function parse(line) {
     return undefined
   const { action, tab, visit, serial, key, cols, rows, focused, input } = value
   if (
-    !["open", "poll", "reply", "batch", "close"].includes(action) ||
+    !["open", "poll", "reply", "batch", "clear", "close"].includes(action) ||
     typeof tab !== "string" ||
     !/^terminal:[a-zA-Z0-9_-]{1,128}$/.test(tab) ||
     !positive(visit) ||
@@ -39,6 +39,7 @@ function parse(line) {
     cols > 2048 ||
     typeof focused !== "boolean" ||
     typeof input !== "string" ||
+    (action === "clear" && (!focused || input !== "")) ||
     (input !== "" && (["open", "close"].includes(action) || !focused)) ||
     (input === "" && ["reply", "batch"].includes(action))
   )
@@ -211,8 +212,10 @@ export function liveTerminal(connection, owners, verify, attach, onVisit) {
     clearTimeout(session.expiry)
     session.expiry = setTimeout(end, idleTimeout, session).unref()
     await configure(session, message)
-    if (bytes.length) {
-      const status = await transmit(session.stream, bytes, action !== "reply")
+    if (bytes.length || action === "clear") {
+      let status
+      if (action === "clear") status = await session.stream.clear()
+      else status = await transmit(session.stream, bytes, action !== "reply")
       if (status !== "sent") {
         end(session)
         return result(session, status)

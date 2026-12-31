@@ -243,6 +243,7 @@ test("a pane reassigned during the handshake discards replay before taking focus
 for (const [operation, changes] of Object.entries({
   output: {},
   input: { input: base64("private") },
+  clear: { action: "clear" },
   resize: { cols: 120 }
 })) {
   test("a replaced checkout blocks live terminal " + operation, async (t) => {
@@ -262,7 +263,7 @@ test("browsing rejects live requests through the reader without terminal writes 
   const s = await fixture(t, { mode: "read-only" })
   const input = poll("forged", 2, { input: base64("private") })
   const close = { ...initial, action: "close", key: "forged", serial: 3 }
-  const messages = [initial, input, close]
+  const messages = [initial, input, poll("forged", 2, { action: "clear" }), close]
   const replies = await exchange(s.client, ...messages)
   for (const [index, reply] of replies.entries()) failure(reply, messages[index])
   assert.deepEqual(s.calls(), [])
@@ -359,4 +360,49 @@ test("a batch interruption stops delivery with no automatic repeat", async (t) =
   assert.equal(count, 2)
   failure(await s.send(paste), paste)
   assert.equal(count, 2)
+})
+
+test("Clear uses the connected client sequence and never sends shell input", async (t) => {
+  const s = await fixture(t)
+  const key = await s.ready()
+  await s.ready(poll(key, 2, { input: base64("before") }))
+  const command = poll(key, 3, { action: "clear" })
+  await s.ready(command)
+  failure(await s.send(command))
+  await s.ready(poll(key, 4, { input: base64("after") }))
+  assert.deepEqual(inputs(s.frames), ["before", "after"])
+  const [first, , , frame] = s.frames
+  assert.deepEqual(frame, { type: "clear", clientId: first.clientId, clientSeq: 4 })
+  assert.deepEqual(frameTypes(s.frames), ["resize", "focus", "input", "clear", "input"])
+})
+
+test("Clear rejects hidden, forged and mixed commands without taking input", async (t) => {
+  const s = await fixture(t)
+  const key = await s.ready()
+  for (const change of [
+    { focused: false },
+    { key: "expired" },
+    { visit: 2 },
+    { input: base64("ls") }
+  ]) {
+    failure(await s.send(poll(key, 2, { action: "clear", ...change })))
+  }
+  await s.ready(poll(key, 2))
+  assert.deepEqual(frameTypes(s.frames), ["resize", "focus"])
+})
+
+test("an interrupted Clear is never repeated on another connection", async (t) => {
+  const s = await fixture(t)
+  const key = await s.ready()
+  const sent = []
+  t.mock.method(s.sockets[0], "send", (text) => {
+    sent.push(JSON.parse(text).type)
+    s.sockets[0].dispatchEvent(new Event("error"))
+  })
+  const command = poll(key, 2, { action: "clear" })
+  failure(await s.send(command), command, "unconfirmed")
+  failure(await s.send(command))
+  await s.ready({ ...initial, visit: 2 })
+  assert.deepEqual(sent, ["clear"])
+  assert.deepEqual(frameTypes(s.frames), ["resize", "focus", "resize", "focus"])
 })

@@ -244,6 +244,7 @@ static NSUInteger completePrefix(const uint8_t *bytes, NSUInteger count) {
     BOOL _acceptingLink;
     NSData *_pendingLink;
     NSMutableData *_input;
+    NSUInteger _clearAfter;
     NSUInteger _queuedBytes;
     NSUInteger _queuedFrames;
     BOOL _overflow;
@@ -416,14 +417,39 @@ static NSUInteger completePrefix(const uint8_t *bytes, NSUInteger count) {
     }
 }
 
+- (BOOL)clearShortcut:(NSEvent *)event {
+    if (event.type != NSEventTypeKeyDown ||
+        (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) != NSEventModifierFlagCommand ||
+        ![event.charactersIgnoringModifiers isEqual:@"k"]) return NO;
+    @synchronized (self) {
+        if (_input && !_overflow && !event.isARepeat && !_clearAfter) _clearAfter = 1 + _input.length;
+    }
+    return YES;
+}
+
+- (void)cancelClear {
+    @synchronized (self) { _clearAfter = 0; }
+}
+
+- (BOOL)takeClear {
+    @synchronized (self) {
+        if (_clearAfter != 1 || !_input || _overflow) return NO;
+        _clearAfter = 0;
+        return YES;
+    }
+}
+
 - (void)finishInput {
-    @synchronized (self) { _input = nil; }
+    @synchronized (self) { _input = nil; _clearAfter = 0; }
 }
 
 - (NSData *)takeInput:(NSUInteger)limit {
     @synchronized (self) {
         if (_overflow || !_input.length || !limit) return [NSData data];
+        if (_clearAfter) limit = MIN(limit, _clearAfter - 1);
+        if (!limit) return [NSData data];
         NSUInteger count = completePrefix(_input.bytes, MIN(limit, _input.length));
+        if (_clearAfter) _clearAfter -= count;
         NSRange range = NSMakeRange(0, count);
         NSData *data = [_input subdataWithRange:range];
         [_input replaceBytesInRange:range withBytes:NULL length:0];

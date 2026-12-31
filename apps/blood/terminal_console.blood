@@ -270,6 +270,10 @@ fn console_step(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     let focused = s.console.focused && html_preview_interactive(s)
     let code = if focused { HtmlHost.console_take(host, s.console.visit, mut out) } else { 0u64 }
     let count = code & 4294967295u64
+    if (code >> 32) == 4 {
+        if !focused || count != 0 { return false }
+        return console_dispatch(mut s, requests, "clear", true, "")
+    }
     if (code >> 32) == 3 {
         if count == 0 || count > out.len() || count > 8192 { return false }
         let link = std.bytes.to_str(out[0..count]) ?? ""

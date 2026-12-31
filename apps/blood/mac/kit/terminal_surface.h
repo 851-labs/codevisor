@@ -15,7 +15,11 @@
 @property(nonatomic, readonly) BOOL overflow;
 - (void)finishInput;
 - (NSData *)takeLink;
+- (BOOL)takeClear;
 - (NSData *)takeInput:(NSUInteger)limit;
+@end
+
+@interface BloodDropTerminal : BloodTerminalSurface
 @end
 
 #ifdef BLOOD_TERMINAL_INTERNAL
@@ -32,6 +36,9 @@
 - (void)setDark:(BOOL)dark;
 - (void)releaseCommandClick:(ghostty_input_mods_e)mods;
 - (NSData *)takeLink;
+- (BOOL)clearShortcut:(NSEvent *)event;
+- (void)cancelClear;
+- (BOOL)takeClear;
 - (void)pasteText:(NSString *)text;
 - (void)receiveBytes:(NSData *)data replay:(BOOL)replay;
 - (void)finishInput;

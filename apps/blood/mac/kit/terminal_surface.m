@@ -101,6 +101,8 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
         self.window.isKeyWindow && self.window.firstResponder == self;
 }
 
+- (BOOL)takeClear { return self.hasLinkFocus && [_terminal takeClear]; }
+
 - (NSData *)takeLink {
     NSData *link = [_terminal takeLink];
     return self.hasLinkFocus ? link : nil;
@@ -235,6 +237,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 }
 
 - (void)resetInteraction {
+    [_terminal cancelClear];
     [_terminal takeLink];
     [self releaseButtons];
     [_keyboard reset];
@@ -419,7 +422,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if (!self.acceptsFirstResponder || event.type != NSEventTypeKeyDown || ![self ownsKeyEvent:event]) return NO;
-    if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return YES;
+    if (_host && !_keyboard.hasMarkedText && ([_terminal clearShortcut:event] || CodevisorPostPaneShortcut(_host, event))) return YES;
     _lastInput = NSProcessInfo.processInfo.systemUptime;
     return [_keyboard performKeyEquivalent:event];
 }
@@ -427,7 +430,7 @@ extern BOOL CodevisorPostPaneShortcut(uint64_t host, NSEvent *event);
 - (void)keyDown:(NSEvent *)event {
     if (!self.acceptsFirstResponder) return;
     if ([self ownsKeyEvent:event]) {
-        if (_host && !_keyboard.hasMarkedText && CodevisorPostPaneShortcut(_host, event)) return;
+        if (_host && !_keyboard.hasMarkedText && ([_terminal clearShortcut:event] || CodevisorPostPaneShortcut(_host, event))) return;
         _lastInput = NSProcessInfo.processInfo.systemUptime;
         if ([_keyboard handleKeyDown:event]) return;
     }

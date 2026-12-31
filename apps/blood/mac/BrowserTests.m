@@ -76,6 +76,7 @@ static void CheckInput(void) {
 @property(nonatomic, strong) NSURL *URL;
 @property(nonatomic) NSUInteger loads;
 @property(nonatomic) NSUInteger stops;
+@property(nonatomic) NSUInteger refreshes;
 @end
 
 @implementation RecordingWebView
@@ -87,6 +88,7 @@ static void CheckInput(void) {
     return nil;
 }
 - (void)stopLoading { self.stops++; }
+- (id)reloadFromOrigin { self.refreshes++; return nil; }
 @end
 
 @interface BrowserTestWindow : NSWindow
@@ -101,10 +103,12 @@ static void CheckInput(void) {
 
 @interface BrowserTestEvent : NSObject
 @property(nonatomic, copy) NSString *charactersIgnoringModifiers;
+@property(nonatomic) NSEventModifierFlags additional;
+@property(nonatomic) BOOL isARepeat;
 @end
 @implementation BrowserTestEvent
 - (NSWindow *)window { return first; }
-- (NSEventModifierFlags)modifierFlags { return NSEventModifierFlagCommand; }
+- (NSEventModifierFlags)modifierFlags { return NSEventModifierFlagCommand | self.additional; }
 @end
 
 static NSEvent *HistoryShortcut(NSString *key) {
@@ -178,11 +182,23 @@ static void CheckRestore(void) {
         assert(![pane shortcut:event]);
         assert([first makeFirstResponder:one]);
     }
+    BrowserTestEvent *refresh = (id)HistoryShortcut(@"R");
+    refresh.additional = NSEventModifierFlagShift;
+    assert([pane shortcut:(id)refresh] && one.refreshes == 1 && !one.stops);
+    refresh.isARepeat = YES;
+    assert([pane shortcut:(id)refresh] && one.refreshes == 1);
+    refresh.isARepeat = NO;
+    refresh.additional |= NSEventModifierFlagOption;
+    assert(![pane shortcut:(id)refresh] && one.refreshes == 1);
+    refresh.additional = NSEventModifierFlagShift;
+    one.URL = [NSURL URLWithString:@"about:blank"];
+    assert([pane shortcut:(id)refresh] && one.refreshes == 1);
     one.URL = [NSURL URLWithString:@"https://example.test/reading"];
     assert(Place(6, UINT64_MAX, link, 1) == 1);
     RecordingWebView *two = Visible(first);
     assert(two != one && two.loads == 1 && [two.URL.fragment isEqual:@"part"]);
     assert(one.superview.hidden && !one.stops);
+    assert(![pane shortcut:(id)refresh] && one.refreshes == 1);
     codevisor_browser_park(6, 1);
     assert(first.firstResponder == two && Visible(first) == two);
     assert(Place(6, 1, home, 1) == 1);

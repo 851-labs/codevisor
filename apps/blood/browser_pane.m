@@ -282,6 +282,10 @@ static NSButton *icon(NSImage *glyph, NSString *name, id owner, SEL action) {
         NSEventModifierFlagOption | NSEventModifierFlagControl);
     if (!(mods & NSEventModifierFlagCommand)) return NO;
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"r"]) {
+        if (CodevisorWebAddress(_web.URL) && !event.isARepeat) [_web reloadFromOrigin];
+        return YES;
+    }
     if (mods == NSEventModifierFlagCommand) {
         if ([key isEqual:@"l"]) { [_address selectText:nil]; return YES; }
         if ([key isEqual:@"f"]) {
