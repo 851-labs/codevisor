@@ -27,9 +27,11 @@ export class ChatPictures {
   #download
   #verify
   #documents
+  #recheck
   #botMedia
 
-  constructor({ inspect, download, verify, documents = false, botMedia }) {
+  constructor({ inspect, download, verify, documents = false, botMedia, recheck = false }) {
+    this.#recheck = recheck
     this.#inspect = inspect
     this.#download = download
     this.#verify = verify
@@ -71,6 +73,10 @@ export class ChatPictures {
     const handles = new Map()
     for (const [token, handle] of saved.handles) handles.set(token, { ...handle })
     return { ...saved, handles }
+  }
+
+  owns(token) {
+    return this.#views.some((view) => view.handles.has(token))
   }
 
   read(token) {
@@ -179,10 +185,11 @@ export class ChatPictures {
 
       let deadline
       if (thumbnail) deadline = AbortSignal.timeout(thumbnailTimeoutMs)
-      const response = await this.#download(fileId, deadline)
+      const response = await this.#download(fileId, deadline, sizeBytes)
       const bytes = await originalBytes(response, handle.identity, requireCurrent, deadline)
       requireCurrent()
-      if (handle.verify) await handle.verify()
+      if (this.#recheck) await this.#revalidate(handle, requireCurrent)
+      else if (handle.verify) await handle.verify()
       requireCurrent(await this.#verify())
       if (kind === "markup") return { bytes, name: handle.identity.name }
       if (!thumbnail) return bytes

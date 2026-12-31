@@ -7,7 +7,8 @@ import {
   emptyBodyBuffer,
   concatBodyBuffer
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
-import { remoteRoute, uploadPath } from "../remote-routes.mjs"
+import { remoteRoute, uploadPath, downloadPath } from "../remote-routes.mjs"
+import { relayAttachment } from "./relay-attachment.mjs"
 
 const maxResponse = 16 * 1024 * 1024
 const invalid = () => new Error("Incomplete response from the remote machine.")
@@ -40,12 +41,21 @@ export function relayRequest(
   opener,
   target,
   path,
-  { method = "GET", signal, body: content, upload } = {},
+  { method = "GET", signal, body: content, upload, download } = {},
   timeout,
   buffered = () => 0
 ) {
   requireValid(remoteRoute(path, method))
   signal?.throwIfAborted()
+  if (downloadPath(path) || download !== undefined) {
+    return relayAttachment(opener, target, path, {
+      method,
+      signal,
+      body: content,
+      upload,
+      download
+    })
+  }
   const headers = { accept: "application/json" }
   if (uploadPath(path)) {
     requireValid(method === "POST" && typeof content?.[Symbol.asyncIterator] === "function")

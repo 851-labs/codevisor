@@ -138,6 +138,16 @@ export async function remoteTransport(
     return data
   }
 
+  async function download(id, preview, deadline, size) {
+    requireCurrent(preview === false && /^[a-z0-9_-]{1,128}$/i.test(id))
+    await ready()
+    return send("files/" + id, {
+      method: "GET",
+      signal: AbortSignal.any([signal, deadline]),
+      download: size
+    })
+  }
+
   function close() {
     stop.abort()
     peer?.close()
@@ -152,6 +162,7 @@ export async function remoteTransport(
     read,
     write,
     upload,
+    download,
     checkedChat,
     close,
     signal,

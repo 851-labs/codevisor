@@ -444,7 +444,7 @@ async function openClient(
   }
   return {
     profiles: storage,
-    fleet: machineReader(api, view, { files, home: repo }),
+    fleet: machineReader(api, view, { files, home: repo, pictures: pictures.remote }),
     snapshot: { ...view, workspaces: archiveRows },
     memory,
     defaults: models.change,

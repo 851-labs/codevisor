@@ -13,6 +13,10 @@ export function uploadPath(path) {
   }
 }
 
+export function downloadPath(path) {
+  return typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path)
+}
+
 const reads = [
   /^(info|navigation|projects)$/,
   /^capabilities(?:\?[\w%.~+=&*-]+)?$/,
@@ -33,7 +37,7 @@ export function remoteRoute(path, method) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   switch (method) {
     case "GET":
-      return reads.some((pattern) => pattern.test(path))
+      return downloadPath(path) || reads.some((pattern) => pattern.test(path))
     case "POST":
       return uploadPath(path) || creates.some((pattern) => pattern.test(path))
     case "PATCH":

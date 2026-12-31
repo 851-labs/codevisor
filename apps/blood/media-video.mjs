@@ -112,7 +112,7 @@ function transfer(key, download, verify) {
     inspect = movieInspector(file)
     if (file.sha256 !== undefined) digest = createHash("sha256")
 
-    const response = await download(file.fileId, false, signal)
+    const response = await download(file.fileId, false, signal, file.sizeBytes)
     if (signal.aborted || response.bodyUsed || !response.body) {
       void response.body?.cancel().catch(() => {})
       throw unavailable()

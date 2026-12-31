@@ -107,6 +107,18 @@ async function room(transport, target, storage, assets) {
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
   const history = new ChatHistory(get, inspect)
+  const pictures = assets?.pictures?.({
+    signal: transport.signal,
+    async verify() {
+      await transport.ready()
+      if (transport.signal.aborted) throw new Error("Session closed.")
+    },
+    async inspect(expected, locator) {
+      await transport.checkMachine()
+      return history.picture(expected, locator, routes)
+    },
+    download: transport.download
+  }) ?? { offer() {} }
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
   const actions = liveActions({
@@ -159,7 +171,7 @@ async function room(transport, target, storage, assets) {
       actions,
       read,
       checkMachine: requireLive,
-      pictures: { offer() {} },
+      pictures,
       inspector: { links: () => [] }
     })
   }

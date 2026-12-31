@@ -26,7 +26,7 @@ export function chatTransfers(pictures, download, signal) {
   }
 
   function start(key, action, path) {
-    const { file, verify, type } = pictures.document(key)
+    const { file, verify, type, download: owner = download } = pictures.document(key)
     const preview = action === "preview"
     if (preview && type !== "preview") return failure
     const abort = new AbortController()
@@ -35,7 +35,7 @@ export function chatTransfers(pictures, download, signal) {
     const stop = AbortSignal.any([signal, abort.signal])
     job.done = copyChatFile({
       file,
-      download,
+      download: owner,
       verify,
       signal: stop,
       beforePublish: preview
