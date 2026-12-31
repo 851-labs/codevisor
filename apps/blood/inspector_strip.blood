@@ -117,7 +117,7 @@ fn inspector_chat(s: State) -> Option<str> {
 }
 
 fn Section.on_machine(tab: Section) -> bool {
-    tab == .Files || tab == .Info || tab == .Harness || tab == .Machine
+    tab != .Media
 }
 
 fn active_section(p: FilesPanel) -> Section {

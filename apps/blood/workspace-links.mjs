@@ -3,18 +3,18 @@ import { hash, randomUUID } from "node:crypto"
 import { linkEntry } from "./gallery.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
-import { gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
+import { galleryRoot, gallerySnapshot, publicRow } from "./workspace-gallery.mjs"
 
-const links = /^links:(tree:\d{1,4})$/
 const action =
   /^@(link-target|links-more):([a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12})$/
 const maximum = 2048
 
 export function workspaceLinkRoute(line) {
-  return typeof line === "string" && (links.test(line) || action.test(line))
+  return typeof line === "string" && (!!galleryRoot(line, "links") || action.test(line))
 }
 
-export function workspaceLinks({ info, navigation, routes, inspector }, get) {
+export function workspaceLinks(context, get) {
+  const { info, navigation, routes, inspector } = context
   let sheet
 
   async function page(list, cursor) {
@@ -34,7 +34,7 @@ export function workspaceLinks({ info, navigation, routes, inspector }, get) {
   }
 
   function snapshot(list) {
-    return gallerySnapshot({ info, routes, inspector }, get, list, () => list === sheet)
+    return gallerySnapshot(context, get, list, () => list === sheet)
   }
 
   async function read(route, list, cursor) {
@@ -79,7 +79,7 @@ export function workspaceLinks({ info, navigation, routes, inspector }, get) {
   return async function open(route) {
     const denied = { route, ok: false }
     try {
-      const root = links.exec(route)?.[1]
+      const root = galleryRoot(route, "links")
       if (root) {
         const owner = inspector.owner(root, routes)
         if (!validId(owner.workspace) || owner.server !== info.id) return denied

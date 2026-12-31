@@ -160,3 +160,53 @@ test "workspace link rejects invalid replies including a similar origin and cred
         assert s.files_panel.links.failed && s.files_panel.links.address.is_empty()
     }
 }
+
+priv fn connected_guide() -> State {
+    let s = guide_fixture()
+    s.navigation.workspaces[0].relay = GUIDE_TOKEN
+    s.navigation.workspaces[0].browser_disabled = true
+    s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Mountains", folder: "@folder:${GUIDE_NEXT}" })
+    sync_files(mut s)
+    show_section(mut s, .Links)
+    assert s.files_panel.read.wanted == "links:@folder:${GUIDE_NEXT}"
+    s.files_panel.read.reply = .Some(Reply {
+        route: "links:@folder:${GUIDE_NEXT}", ok: true, entries: [guide_tab(GUIDE_TOKEN)], links_next: GUIDE_NEXT
+    })
+    finish_files(mut s.files_panel)
+    move s
+}
+
+test "workspace link controls read the target from the connected workspace only" {
+    let s = connected_guide()
+    let generation = s.generation
+    workspace_link(mut s, generation, GUIDE_TOKEN, .InApp)
+    assert s.files_panel.read.wanted.is_empty()
+    workspace_link(mut s, generation, GUIDE_TOKEN, .Copy)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let relay = current_relay(s).to_owned()
+    pump(mut s.files_panel.read, requests, replies, false, mut cmds, relay)
+    assert requests.try_recv() is .Ok(route) && route == "@peer:${GUIDE_TOKEN}:@link-target:${GUIDE_TOKEN}"
+    assert replies.try_send(Reply { route: "@link-target:${GUIDE_TOKEN}", ok: true, link_address: GUIDE_URL }) is .Ok
+    pump(mut s.files_panel.read, requests, replies, true, mut cmds, relay)
+    finish_files(mut s.files_panel)
+    let .Some(link) = take_workspace_link(mut s) else { assert false; return }
+    assert link.intent == .Copy && link.address == GUIDE_URL && !browser_open(s)
+}
+
+test "workspace link resolution ends when the connected machine changes" {
+    let s = connected_guide()
+    let generation = s.generation
+    workspace_link(mut s, generation, GUIDE_TOKEN, .Copy)
+    assert s.files_panel.links.pending is .Some
+    s.navigation.workspaces[0].relay = GUIDE_NEXT
+    receive_guide(mut s)
+    assert take_workspace_link(mut s) is .None
+    assert s.files_panel.links.pending is .None && s.files_panel.links.address.is_empty()
+    s.navigation.workspaces[0].relay = ""
+    workspace_link(mut s, generation, GUIDE_NEXT, .More)
+    assert s.files_panel.read.wanted.is_empty()
+}

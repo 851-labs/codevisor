@@ -44,6 +44,13 @@ struct FilesPanel {
     read: Reader = Reader {}
 }
 
+fn current_gallery(s: State) -> bool {
+    let root = s.files_panel.root
+    let relay = current_relay(s)
+    if relay.is_empty() { return root.starts_with("tree:") }
+    valid_reader_ticket(relay) && root.starts_with("@folder:") && root == selected_root(s)
+}
+
 fn selected_root(s: State) -> str {
     if s.bots {
         if !can_browse_bots(s) || s.directory.phase != .Ready { return "" }

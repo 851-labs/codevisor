@@ -22,6 +22,7 @@ import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { terminalScreens } from "./terminal-screens.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
+import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 
@@ -142,6 +143,14 @@ async function room(transport, target, storage, assets) {
     return get("sessions/" + expected.id)
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
+  const gallery = {
+    info,
+    navigation,
+    routes,
+    projectNavigation: project,
+    inspector: { owner: (root, scopeRoutes) => tree.owner(root, scopeRoutes, undefined, false) }
+  }
+  const links = workspaceLinks(gallery, get)
   const history = new ChatHistory(get, inspect)
   const review = gitReview(tree, info, get)
   const agents = subagentViews(routes, get, inspect)
@@ -216,6 +225,7 @@ async function room(transport, target, storage, assets) {
     if (route.startsWith("@idle:")) return idle(route)
     if (reviewRoute(route)) return review(route)
     if (inspectorRoute(route)) return overview.poll(route)
+    if (workspaceLinkRoute(route)) return links(route)
     if (treeInfo(route))
       return verifiedDetails(route, get, async () => {
         const listing = await get("navigation")
