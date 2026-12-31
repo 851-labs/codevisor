@@ -1,0 +1,29 @@
+namespace client.samples
+
+pub layer Documents: client.workspaces.Documents {
+    fn read(id: client.workspaces.WorkspaceId, path: str) -> client.workspaces.Read {
+        if path == "logo.png" { return .Binary }
+        let content = match path {
+            "README.md" => "# Emoji picker\n\nFind a symbol by name.\n"
+            "src/search.ts" => "export const limit = 20\n"
+            "package.json" => "{\n  \"name\": \"picker\"\n}\n"
+            "src/picker.ts" => "export function tones(id: string) {\n  const values = all[id]\n  return values ?? []\n}\n"
+            "generated/shade0.ts" => {
+                let lines = ""
+                for i in 0..180_000 { lines.push("export const shade$i = $i\n") }
+                lines
+            }
+            _ => "export const shade = 0\n"
+        }
+        let language = if path == "README.md" { "markdown" } else if path == "package.json" { "json" } else { "typescript" }
+        .Open(client.workspaces.Document { content, version: "original", language })
+    }
+    fn write(id: client.workspaces.WorkspaceId, path: str, version: str, content: str) -> client.workspaces.Write {
+        if path == "src/search.ts" && version == "original" {
+            return .Conflict(client.workspaces.Document {
+                content: "export const limit = 50\n", version: "changed", language: "typescript"
+            })
+        }
+        .Saved("sample")
+    }
+}

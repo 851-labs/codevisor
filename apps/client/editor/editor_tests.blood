@@ -1,0 +1,57 @@
+namespace client.editor
+
+priv fn document(content: str) -> client.workspaces.Document {
+    client.workspaces.Document { content: content.clone(), version: "base", language: "typescript" }
+}
+test "saving an older revision leaves later typing dirty and undo returns to the save point" {
+    let s = State.new("test")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Read(.Open(document(""))), mut cmds)
+    s.on(.Insert("a"), mut cmds)
+    s.on(.Save, mut cmds)
+    let .Saving(ticket) = s.sync else { assert false; return }
+    s.on(.Insert("b"), mut cmds)
+    s.on(.Written(ticket, .Saved("new")), mut cmds)
+    assert s.sync is .Draft && s.buffer.to_str() == "ab"
+    s.on(.Undo, mut cmds)
+    assert s.sync is .Current && s.buffer.to_str() == "a"
+}
+test "a conflict retains edits and keeping them writes against the competing version" {
+    let s = State.new("test")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Read(.Open(document("original"))), mut cmds)
+    s.on(.Insert("local "), mut cmds)
+    s.on(.Save, mut cmds)
+    let .Saving(ticket) = s.sync else { assert false; return }
+    let disk = document("other")
+    disk.version = "other"
+    s.on(.Written(ticket, .Conflict(disk)), mut cmds)
+    assert s.buffer.to_str() == "local original"
+    s.on(.Keep, mut cmds)
+    assert s.sync is .Saving(_) && s.version == "other"
+}
+test "two cursors insert and undo together across a multibyte character" {
+    let s = State.new("test")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Read(.Open(document("é"))), mut cmds)
+    s.on(.Place(2, ui.Mods { opt: true }), mut cmds)
+    s.on(.Insert("!"), mut cmds)
+    assert s.buffer.to_str() == "!é!"
+    s.on(.Undo, mut cmds)
+    assert s.buffer.to_str() == "é" && s.carets.len() == 2
+}
+test "typing near the end of a five megabyte file leaves preceding lines intact" {
+    let source = ""
+    let line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"
+    for _ in 0..82_000 { source.push(line) }
+    let s = State.new("large")
+    let cmds = ui.Cmds.new<Msg>()
+    s.on(.Read(.Open(document(source))), mut cmds)
+    let at = s.buffer.line_start(81_999)
+    s.on(.Place(at, ui.Mods {}), mut cmds)
+    s.on(.Insert("new"), mut cmds)
+    assert s.buffer.len() == source.len() + 3
+    assert s.buffer.slice(at - 1, at + 4) == "\nnew0"
+    s.on(.Undo, mut cmds)
+    assert s.buffer.len() == source.len()
+}

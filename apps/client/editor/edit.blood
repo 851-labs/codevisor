@@ -1,0 +1,100 @@
+namespace client.editor
+
+/// Keep edits ordered and disjoint, even when cursors meet after a deletion.
+priv fn State.normalize(mut s: State) {
+    s.carets.sort_by { a, b => std.Ord.cmp(a.lo(), b.lo()) }
+    let result: Vec<text.Caret> = []
+    for c in s.carets {
+        if !result.is_empty() && result[result.len() - 1].hi() >= c.lo() {
+            let i = result.len() - 1
+            result[i] = text.Caret { anchor: result[i].lo(), head: std.num.max(c.hi(), result[i].hi()) }
+        } else { result.push(c) }
+    }
+    s.carets = move result
+}
+fn State.place(mut s: State, offset: u64, mods: ui.Mods) {
+    let at = s.buffer.floor(offset)
+    s.history.end_step()
+    if mods.opt { s.carets.push(text.Caret.at(at)); s.normalize() }
+    else if mods.shift { s.carets = [text.Caret { anchor: s.carets[0].anchor, head: at }] }
+    else { s.carets = [text.Caret.at(at)] }
+}
+priv fn next(b: text.Buffer, at: u64) -> u64 {
+    let i = at
+    while i < b.len() {
+        i += 1
+        if b.floor(i) == i { break }
+    }
+    i
+}
+fn State.move_carets(mut s: State, key: ui.KeyIn, mods: ui.Mods) {
+    s.history.end_step()
+    for c in mut s.carets {
+        let line = s.buffer.line_of(c.head)
+        let start = s.buffer.line_start(line)
+        let column = c.head - start
+        c.head = match key {
+            .Left => if mods.cmd { start } else { s.buffer.floor(c.head.saturating_sub(1)) }
+            .Right => if mods.cmd { s.buffer.line_end(line) } else { next(s.buffer, c.head) }
+            .Up | .Down => {
+                let to = if key is .Up { line.saturating_sub(1) } else {
+                    std.num.min(line + 1, s.buffer.line_count() - 1)
+                }
+                s.buffer.floor(std.num.min(s.buffer.line_start(to) + column, s.buffer.line_end(to)))
+            }
+            _ => c.head
+        }
+        if !mods.shift { c.anchor = c.head }
+    }
+    s.normalize()
+}
+fn State.replace(mut s: State, with: str, kind: text.EditKind) {
+    let value = text.normalize_line_endings(with)
+    let edits: Vec<text.Edit> = []
+    let after: Vec<text.Caret> = []
+    let removed: u64 = 0
+    for c in s.carets {
+        let lo = if c.is_empty() && kind is .Deleting { s.buffer.floor(c.head.saturating_sub(1)) } else { c.lo() }
+        let hi = c.hi()
+        if lo == hi && value.is_empty() { continue }
+        edits.push(text.Edit { lo, hi, with: value.clone() })
+        after.push(text.Caret.at(lo - removed + edits.len() * value.len()))
+        removed += hi - lo
+    }
+    if edits.is_empty() { return }
+    let tx = text.Transaction { edits, before: std.mem.take(mut s.carets), after: after.clone(), kind }
+    let changes = s.history.apply(mut s.buffer, move tx)
+    for line in changes { s.colors.edited(line) }
+    s.carets = move after
+    s.normalize()
+}
+fn State.on_find(mut s: State, move msg: kit.FindMsg) -> bool {
+    let action = s.find.on(move msg)
+    if action is .Close { s.search = .None; return false }
+    if action is .Nothing { return false }
+    let query = s.find.to_query().query()
+    if query.text.is_empty() { s.search = .Some([]); return false }
+    if action is .ReplaceAll {
+        let all = s.buffer.find(query, 0, s.buffer.len())
+        if all.is_empty() { return false }
+        s.carets = [text.Caret { anchor: m.lo, head: m.hi } for m in all]
+        s.replace(s.find.replacement(), .Other)
+        s.carets = [s.carets[0]]
+        return true
+    }
+    if action is .Search { s.search = .Some(s.buffer.find(query, 0, 1001)) }
+    let .Some(items) = s.search else { return false }
+    if items.is_empty() { return false }
+    let c = s.carets[0]
+    let current = items.find_index({ m => m.lo == c.lo() && m.hi == c.hi() })
+    if action is .Replace && current is .Some(_) {
+        s.replace(s.find.replacement(), .Other)
+        return true
+    }
+    let i = if action is .Previous {
+        ((current ?? 0) + items.len() - 1) % items.len()
+    } else if action is .Next && current is .Some(n) { (n + 1) % items.len() } else { 0 }
+    s.place(items[i].lo, ui.Mods {})
+    s.carets[0].head = items[i].hi
+    false
+}

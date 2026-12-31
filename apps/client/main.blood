@@ -55,6 +55,9 @@ priv fn App.run_turn(
     } {
     let first = std.mem.take(mut a.first)
     for m in move first { a.send(mut w, move m) }
+    provide { samples.Documents } {
+        if a.window.document() is .Some(m) { a.send(mut w, move m) }
+    }
     provide { samples.Files } {
         if a.window.files() is .Some(m) { a.send(mut w, move m) }
     }

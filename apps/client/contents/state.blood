@@ -4,11 +4,11 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
-    Review(client.review.State), NewTab(client.new_tab.State)
+    Editor(client.editor.State), Review(client.review.State), NewTab(client.new_tab.State)
     /// A kind that has no part of its own yet.
     Placeholder(client.workspaces.TabContent)
 }
-pub enum Msg { Review(client.review.Msg), NewTab(client.new_tab.Msg) }
+pub enum Msg { Editor(client.editor.Msg), Review(client.review.Msg), NewTab(client.new_tab.Msg) }
 pub enum Out {
     /// The pane shows something else from now on.
     Becomes { title: str, content: client.workspaces.TabContent }
@@ -16,13 +16,15 @@ pub enum Out {
 
 pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
+        .File { path } => .Editor(client.editor.State.new(path))
         .Changes => .Review(client.review.State.new())
         .Empty => .NewTab(client.new_tab.State {})
-        .Chat { .. } | .Terminal | .Browser { .. } | .File { .. } => .Placeholder(content.clone())
+        .Chat { .. } | .Terminal | .Browser { .. } => .Placeholder(content.clone())
     }
 }
 pub fn State.symbol(s: State) -> kit.Symbol {
     let icon = match s {
+        .Editor(_) => client.icons.Icon.File
         .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab,
         .Placeholder(content) => client.icons.for_tab(content)
     }
@@ -36,6 +38,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let .Chosen { title, content } = part.on(m)
             s = State.new(content)
             .Some(.Becomes { title, content })
+        }
+        (.Editor(part), .Editor(m)) => {
+            cmds.scope({ (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut c => part.on(move m, mut c) }
+            s = .Editor(move part)
+            .None
         }
         (.Review(part), .Review(m)) => {
             cmds.scope({ (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut c => part.on(move m, mut c) }
@@ -53,6 +60,14 @@ pub fn Msg.loaded(mode: client.workspaces.Compare, move diff: client.workspaces.
     .Review(.Loaded(mode, move diff))
 }
 
-pub fn State.file(s: State) -> Option<view str> {
-    if s is .Placeholder(.File { path }) { .Some(path) } else { .None }
+pub fn State.file(s: State) -> Option<str> {
+    if s is .Editor(e) { .Some(e.path().to_owned()) } else { .None }
 }
+
+pub fn State.document(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg>
+    needs { client.workspaces.Documents } {
+    let .Editor(e) = s else { return .None }
+    let m = e.answer(id) ?? return .None
+    .Some(.Editor(move m))
+}
+pub fn State.has_edits(s: State) -> bool { if s is .Editor(e) { e.has_edits() } else { false } }

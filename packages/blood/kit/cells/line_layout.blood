@@ -62,7 +62,7 @@ pub fn LineLayout.visible_part(m: LineLayout, i: u64, seen: Viewport) -> RowSlic
     m.part_in_columns(i, lo, lo + count)
 }
 /// The part around column `col` of row `i`.
-fn LineLayout.part_around_column(m: LineLayout, i: u64, col: u64) -> RowSlice {
+pub fn LineLayout.part_around_column(m: LineLayout, i: u64, col: u64) -> RowSlice {
     RowSlice { target_column: col, ..m.part_in_columns(i, col, col) }
 }
 /// The byte nearest that column. `words` are the bytes of the part.
