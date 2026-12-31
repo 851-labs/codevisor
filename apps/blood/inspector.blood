@@ -17,6 +17,7 @@ struct FilesPanel {
     root: str = ""
     create_key: str = ""
     section: Section = .Info
+    local_section: Option<Section> = .None
     harness: bool = false
     changes: ChangePanel = ChangePanel {}
     overview: OverviewPanel = OverviewPanel {}
@@ -42,7 +43,7 @@ struct FilesPanel {
     read: Reader = Reader {}
 }
 
-priv fn selected_root(s: State) -> str {
+fn selected_root(s: State) -> str {
     if s.bots {
         if !can_browse_bots(s) || s.directory.phase != .Ready { return "" }
         let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
@@ -51,7 +52,7 @@ priv fn selected_root(s: State) -> str {
         return "bot:${s.directory.selected}"
     }
     let .Some(i) = s.workspace else { return "" }
-    if s.navigation.workspaces[i].archived { return "" }
+    if s.navigation.workspaces[i].archived || missing_machine_chat(s) { return "" }
     if s.tab is .Some(j) { return s.navigation.workspaces[i].tabs[j].folder.clone() }
     if s.navigation.workspaces[i].home is .Some(home) { return home.folder.clone() }
     ""
@@ -74,8 +75,11 @@ fn sync_files(mut s: State) {
     let harness = inspector_chat(s) is .Some
     if next != s.files_panel.root {
         let pending = s.files_panel.read.pending
-        let section = s.files_panel.section
-        s.files_panel = FilesPanel { root: move next, section, harness, read: Reader { pending, superseded: pending } }
+        let preferred = s.files_panel.local_section ?? s.files_panel.section
+        let remote = next.starts_with("@folder:")
+        let section = if remote { Section.Files } else { preferred }
+        let local_section: Option<Section> = if remote { .Some(preferred) } else { .None }
+        s.files_panel = FilesPanel { root: move next, section, local_section, harness, read: Reader { pending, superseded: pending } }
         if s.drawer == .Inspector { s.drawer = .Closed }
         sync_inspector(mut s)
     } else if harness != s.files_panel.harness {
@@ -111,7 +115,7 @@ fn reload_files(mut p: FilesPanel) {
 }
 
 fn select_section(mut p: FilesPanel, section: Section) {
-    if !p.visible { return }
+    if !p.visible || (p.root.starts_with("@folder:") && section != .Files) { return }
     clear_usage(mut p)
     clear_machine_stats(mut p)
     p.overview = OverviewPanel {}

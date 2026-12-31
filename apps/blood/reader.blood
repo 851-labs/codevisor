@@ -109,7 +109,7 @@ fn request(mut s: State, feed: bool = false) {
 }
 
 fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, relay: str = "") {
-    if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds); return }
+    if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds, relay); return }
     if r.pending {
         if !tick { return }
         if replies.try_recv() is .Ok(reply) {

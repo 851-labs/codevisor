@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn pump_tab(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+fn pump_tab(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, relay: str = "") {
     let .Some(page) = std.mem.replace(mut r.blank, .None) else { return }
     if r.pending && tick && replies.try_recv() is .Ok(reply) {
         r.pending = false
@@ -9,7 +9,7 @@ fn pump_tab(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Ch
     if !r.pending {
         r.superseded = false
         if !page.loading.is_empty() {
-            r.pending = requests.try_send(page.loading.clone()) is .Ok
+            r.pending = requests.try_send(machine_query(relay, page.loading.clone())) is .Ok
             if !r.pending { page.accept(Reply { ok: false, route: "" }) }
         }
     }

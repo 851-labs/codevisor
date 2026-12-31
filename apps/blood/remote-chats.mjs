@@ -13,6 +13,7 @@ import { remoteCheckouts } from "./remote-checkout.mjs"
 import { machineRegistry } from "./remote-navigation.mjs"
 import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
+import { remoteTree, treeRead } from "./remote-tree.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
@@ -62,6 +63,14 @@ async function room(transport, target, storage, assets) {
     return body
   }
   const project = workspaceReader(scope)
+  const tree = remoteTree({
+    get,
+    current: (id) => routes.get(id),
+    async inspect(expected) {
+      const fresh = project(info, await get("navigation"))
+      verifyTab(expected, fresh.routes.get(expected.id))
+    }
+  })
   const navigation = await get("navigation")
   const { routes, ...view } = project(info, navigation)
   view.projects = machineProjectGroups(info.id, navigation, transport.sandbox).map(
@@ -86,6 +95,7 @@ async function room(transport, target, storage, assets) {
     defaults
   })
   const registry = machineRegistry({
+    tree,
     transport,
     info,
     view,
@@ -151,6 +161,7 @@ async function room(transport, target, storage, assets) {
       return models.open(route)
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
+    if (treeRead(route)) return tree.open(route)
     if (route.startsWith("@subagent:")) return agents.poll(route)
     const earlier = historyRoute(route)
     const detail = route.startsWith("work:") ? route : undefined

@@ -24,6 +24,7 @@ function unique(list) {
 }
 
 export function machineRegistry({
+  tree,
   transport,
   info,
   view,
@@ -33,6 +34,7 @@ export function machineRegistry({
   folders,
   settings
 }) {
+  for (const row of view.workspaces) tree.assign(row, routes)
   const listed = new Set(view.workspaces.map((w) => w.id))
   const known = new Map(routes)
   let through = cursor(navigation)
@@ -55,6 +57,7 @@ export function machineRegistry({
       members.set(key, saved ?? route)
     }
     const visible = fresh.workspaces
+    for (const row of visible) tree.assign(row, fresh.routes)
     const changed = !isDeepStrictEqual(view.workspaces, visible)
     let projects, next
     if (select) {
@@ -97,6 +100,7 @@ export function machineRegistry({
       through = Math.max(through, cursor(listing))
       revision++
       known.set(route.id, route)
+      tree.assign(row, routes)
       view.workspaces.unshift(row)
       listed.add(row.id)
     },

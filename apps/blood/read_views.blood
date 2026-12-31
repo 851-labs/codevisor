@@ -72,7 +72,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.activity.read.pending { return }
     }
     if s.files_panel.read.pending {
-        pump(mut s.files_panel.read, requests, replies, tick, mut cmds)
+        let relay = current_relay(s).to_owned()
+        pump(mut s.files_panel.read, requests, replies, tick, mut cmds, relay)
         finish_files(mut s.files_panel)
         if s.files_panel.read.pending { return }
     }
@@ -166,7 +167,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             finish_activity(mut s.activity)
             if s.activity.read.pending { return }
         }
-        pump(mut s.files_panel.read, requests, replies, false, mut cmds)
+        let relay = current_relay(s).to_owned()
+        pump(mut s.files_panel.read, requests, replies, false, mut cmds, relay)
         finish_files(mut s.files_panel)
         if !s.files_panel.read.pending && !read_companion(mut s, requests, replies, false, mut cmds) {
             request_thumbnail(mut s, requests, mut cmds)

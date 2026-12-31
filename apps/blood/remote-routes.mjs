@@ -1,3 +1,4 @@
+import { treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
 
 export const remoteUploadLimit = 32 * 1024 * 1024
@@ -37,7 +38,7 @@ export function remoteRoute(path, method, sandbox) {
   if (typeof path !== "string" || path.length > 16384 || /[\p{Cc}#\\]/u.test(path)) return false
   switch (method) {
     case "GET":
-      return downloadPath(path) || reads.some((pattern) => pattern.test(path))
+      return treePath(path) || downloadPath(path) || reads.some((pattern) => pattern.test(path))
     case "POST":
       if (sandbox && path === "sessions") return true
       if (sandbox && (path === "workspaces" || path.startsWith("projects/"))) return false

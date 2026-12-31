@@ -29,9 +29,9 @@ priv fn install_document(mut w: Workspace, move tab: Tab, temporary: bool) -> Op
             if !temporary { w.tabs[j].temporary = false }
             return .Some(j)
         }
-        if open.kind == "file" && open.temporary && open.id.starts_with("preview:") { slot = .Some(j) }
+        if open.kind == "file" && open.temporary && (open.id.starts_with("preview:") || open.id.starts_with("@source:")) { slot = .Some(j) }
     }
-    tab.temporary = temporary && tab.id.starts_with("preview:")
+    tab.temporary = temporary && (tab.id.starts_with("preview:") || tab.id.starts_with("@source:"))
     if tab.temporary && slot is .Some(j) {
         w.tabs[j] = move tab
         return .Some(j)
