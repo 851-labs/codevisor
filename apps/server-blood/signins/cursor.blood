@@ -1,0 +1,89 @@
+namespace server.signins
+
+priv const CURSOR_PATIENCE_NS: u64 = 10000000000
+priv const LINK_PATIENCE_NS: u64 = 30000000000
+priv const CURSOR_LINK: str = r"https://\S*cursor\.com/\S+"
+priv const NO_LINK: str = "cursor-agent login ended before it produced a sign-in link"
+
+fn cursor_standing(place: Place) -> server.values.Value needs { server.app.AppHost } {
+    let asked = server.processes.Launch { program: place.program.clone(), args: ["status", "--format", "json"], folder: place.folder.clone(), env: .Some(place.env.clone()), timeout_ns: CURSOR_PATIENCE_NS }
+    let .Ok(output) = try asked.asked() else { return signed_out_of_cursor(unknown_standing("Unable to check Cursor sign-in")) }
+    let status = server.values.parse_json_text(output.stdout) ?? server.values.object()
+    if output.status != .Code(0) {
+        let is_signed_out = status.flag_of("isAuthenticated") == .Some(false) || std.text.lower("${output.stdout}${output.stderr}").contains("not authenticated")
+        if !is_signed_out { return signed_out_of_cursor(unknown_standing("Unable to check Cursor sign-in${exit_note(output, "cursor-agent")}")) }
+        return signed_out_of_cursor(check_result("unauthenticated").with("detail", server.values.null()))
+    }
+    if !status.is_on("isAuthenticated") { return signed_out_of_cursor(check_result("unauthenticated").with("detail", server.values.null())) }
+
+    let email = status.record("userInfo").owned("email")
+    check_result("authenticated")
+        .with_text("authMethod", "cursor.com")
+        .with("email", server.values.maybe_text(email))
+        .with_some_text("label", email)
+        .with("detail", server.values.null())
+}
+
+fn Attempt.sign_in_to_cursor(attempt: Attempt, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let env = place.env.clone()
+    env.set("NO_OPEN_BROWSER", "1")
+    let command = std.sys.command(place.program)
+    command.args = ["login"]
+    command.cwd = place.folder.clone()
+    command.env = .Some(env.entries())
+    let streams = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = match move try std.sys.spawn_io(command, streams) {
+        .Ok(started) => move started,
+        .Err(error) => fail server.harness.Failure.of(server.thrown.Thrown.spawn(error.kind, place.program)),
+    }
+    let group = child.pid().to_i32()
+    let followed = try attempt.follow_cursor(mut child)
+    let _ = server.processes.signal_group(group, std.sys.SIGKILL)
+    std.sys.IoChild.abort(move child)
+    if followed? { let _ = attempt.adopt() }
+}
+
+priv fn Attempt.follow_cursor(attempt: Attempt, mut child: std.sys.IoChild) -> bool needs { server.app.AppHost } fails { server.harness.Failure } {
+    let link = attempt.cursor_link(mut child)?
+    attempt.show(server.values.object().with_text("kind", "browser").with_text("url", link))
+    while !attempt.app.is_closing() {
+        if move attempt.next_word(0) is .Some(word) {
+            Word.release(move word)
+            return false
+        }
+        if next_piece(mut child) is .Some(piece) { if piece.len() == 0 { return has_ended_well(mut child) } }
+    }
+    false
+}
+
+priv fn Attempt.cursor_link(attempt: Attempt, mut child: std.sys.IoChild) -> str needs { server.app.AppHost } fails { server.harness.Failure } {
+    let until = std.sys.Clock.now() + LINK_PATIENCE_NS
+    let said = ""
+    while std.sys.Clock.now() < until && !attempt.app.is_closing() {
+        let .Some(piece) = next_piece(mut child) else { continue }
+        if piece.len() == 0 { fail server.harness.failed(early_end(mut child, said)) }
+        said = "$said${std.text.from_utf8_lossy(piece)}"
+        if server.text.first_match(said, CURSOR_LINK) is .Some(found) { return found.said(0) }
+    }
+    fail server.harness.failed("Cursor sign-in did not start")
+}
+
+priv fn next_piece(mut child: std.sys.IoChild) -> Option<Vec<u8>> {
+    let piece = std.bytes.Bytes.new()
+    match try child.read_stdout_within(mut piece, QUIET_LOOK_NS) {
+        .Ok(_) => .Some(piece.view_of().to_vec()),
+        .Err(error) => if error.kind == .TimedOut { .None } else { .Some([]) },
+    }
+}
+
+priv fn early_end(mut child: std.sys.IoChild, said: str) -> str needs { std.sys.Process } {
+    let .Ok(.Some(exit)) = try child.wait_within(QUIET_LOOK_NS) else { return NO_LINK.clone() }
+    if exit == .Code(0) { return NO_LINK.clone() }
+    let shown = std.text.trim(said).clone()
+    if shown != "" { return shown }
+    if exit is .Code { code } { "cursor-agent login exited with status $code" } else { NO_LINK.clone() }
+}
+
+priv fn has_ended_well(mut child: std.sys.IoChild) -> bool needs { std.sys.Process } { (try child.wait_within(QUIET_LOOK_NS)) is .Ok(.Some(.Code { code: 0 })) }
+
+priv fn signed_out_of_cursor(standing: server.values.Value) -> server.values.Value { standing.clone().with("authMethod", server.values.null()).with("email", server.values.null()) }

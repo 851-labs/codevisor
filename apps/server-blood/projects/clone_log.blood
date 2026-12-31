@@ -1,0 +1,19 @@
+namespace server.projects
+
+priv const USER_INFO: str = r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+@"
+priv const TOKENS: str = r"\b(gh[pousr]_|github_pat_|glpat-)[\w-]+"
+
+pub fn log_clone_failure(url: str, code: Option<str>, message: str) needs { std.sys.Stdio } {
+    let entry = server.values.object()
+        .with_text("event", "project_clone_failed")
+        .with_some_text("code", code)
+        .with_some_text("host", host_of(url))
+        .with_text("scheme", scheme_of(url))
+        .with_text("stderr", without_credentials(message))
+    std.sys.Stdio.eprintln(entry.to_json())
+}
+
+pub fn without_credentials(text: str) -> str {
+    let hidden = server.text.replaced(text, USER_INFO, { found => "${found.said(1)}<redacted>@" })
+    server.text.replaced(hidden, TOKENS, { found => "${found.said(1)}<redacted>" })
+}

@@ -1,0 +1,128 @@
+namespace server.installs
+
+pub struct Plan { pub target: str = "", pub command: str = "", pub env: Vec<str> = [], pub problem: Option<str> = .None }
+
+priv const FROM_APP: str = "Included with a desktop app. Disable this harness or uninstall the app separately."
+priv const FROM_ELSEWHERE: str = "Uninstall this installation with its original installer."
+
+pub fn can_uninstall(app: server.app.App, found: server.values.Value) -> bool needs { server.app.AppHost } { if server.catalog.find(found.said("id")) is .Some(definition) { plan_for(app, definition, .Some(found.clone())).problem is .None } else { false } }
+
+pub fn begin_uninstall(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let definition = known_harness(harness)?
+    if is_busy(app, harness) { fail server.http.refused(409, "Finish or stop active chats before uninstalling") }
+    if is_occupied(app, harness) || !app.installs.uninstalling.add(harness) { fail server.http.refused(409, "Another operation is in progress") }
+    errdefer release_uninstall(app, harness)
+    let plan = match try seen_harness(app, harness) {
+        .Ok(found) => plan_for(app, definition, found),
+        .Err(refused) => fail failed_uninstall(app, harness, refused),
+    }
+    if plan.problem is .Some(problem) { fail server.http.refused(409, problem) }
+    let operation = Operation { harness: harness.clone(), phase: "uninstalling", command: plan.command, env: plan.env, removes: .Some(plan.target) }
+    if (try begin_operation(app, operation)) is .Err(refused) { fail failed_uninstall(app, harness, refused) }
+}
+
+fn release_uninstall(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    let _ = app.installs.uninstalling.drop(harness)
+    release_gate(app, harness)
+}
+
+priv fn failed_uninstall(app: server.app.App, harness: str, refused: server.http.Refused) -> server.http.Refused needs { server.app.AppHost } {
+    set_operation(app, harness, .Some(failed_operation("uninstalling", refused.message)))
+    refused.clone()
+}
+
+priv fn is_busy(app: server.app.App, harness: str) -> bool {
+    for turn in app.prompt_turns.values() { if turn.said("harnessId") == harness { return true } }
+    false
+}
+
+priv fn plan_for(app: server.app.App, definition: server.values.Value, found: Option<server.values.Value>) -> Plan needs { server.app.AppHost } {
+    let readiness = (found ?? server.values.object()).record("readiness")
+    let .Some(program) = readiness.owned("path") else { return impossible("Not installed") }
+    if readiness.said("state") != "ready" { return impossible("Not installed") }
+    let .Ok(target) = try server.files.canonical(program) else { return impossible("Installation not found") }
+    let env = app.environments.of_shell()
+    let home = env.filled("HOME") ?? app.settings.home
+    let harness = definition.said("id")
+    with_brew(definition, program, target, env)
+        ?? with_packages(definition, target, env)
+        ?? own_codex(harness, program, target, home, env)
+        ?? own_claude(harness, program, target, home)
+        ?? impossible(if target.contains(BUNDLE_MARK) { FROM_APP } else { FROM_ELSEWHERE })
+}
+
+priv fn impossible(problem: str) -> Plan { Plan { problem: .Some(problem.clone()) } }
+
+priv fn with_brew(definition: server.values.Value, program: str, target: str, env: server.environment.Environment) -> Option<Plan> needs { std.sys.Fs, server.harness.Locating } {
+    let package = brew_package(program)?
+    let base = unversioned(package.formula)
+    let is_ours = definition.items_of("installMethods").to_vec().any({ method => method.said("kind") == "brew" && unversioned(method.said("formula")) == base })
+    if !is_ours { return .None }
+    let args: Vec<str> = ["uninstall"]
+    if package.is_cask { args.push("--cask") }
+    args.push(package.formula)
+    .Some(tool_plan("brew", args, target, [], env))
+}
+
+priv fn with_packages(definition: server.values.Value, target: str, env: server.environment.Environment) -> Option<Plan> needs { server.harness.Locating } {
+    for method in definition.items_of("installMethods") {
+        let .Some(package) = method.owned("packageName") else { continue }
+        let plan = match method.said("kind") {
+            "npm" => with_npm(package, target, env),
+            "uv" => with_uv(package, target, env),
+            _ => Option<Plan>.None,
+        }
+        if plan is .Some(_) { return plan }
+    }
+    .None
+}
+
+priv fn with_npm(package: str, target: str, env: server.environment.Environment) -> Option<Plan> needs { server.harness.Locating } {
+    let prefix = folder_before(target, "/lib/node_modules/$package/")?
+    if prefix == "" { return .None }
+    .Some(tool_plan("npm", ["uninstall", "--global", "--ignore-scripts", "--prefix", prefix, package.clone()], target, [], env))
+}
+
+priv fn with_uv(package: str, target: str, env: server.environment.Environment) -> Option<Plan> needs { server.harness.Locating } {
+    let root = folder_before(target, "/uv/tools/$package/")?
+    .Some(tool_plan("uv", ["tool", "uninstall", package.clone()], target, ["UV_TOOL_DIR=$root/uv/tools"], env))
+}
+
+priv fn own_codex(harness: str, program: str, target: str, home: str, env: server.environment.Environment) -> Option<Plan> needs { server.files.Access, std.sys.Fs } {
+    if harness != "codex" || home == "" { return .None }
+    let root = server.files.join(env.get("CODEX_HOME") ?? "$home/.codex", "packages/standalone")
+    let releases = "$root/releases/"
+    let link = server.files.join(env.get("CODEX_INSTALL_DIR") ?? "$home/.local/bin", "codex")
+    if program != link || !target.starts_with(releases) || !is_itself(root) { return .None }
+    let links: Vec<str> = [quoted(program)]
+    let companion = server.files.join(server.files.folder_of(program), "codex-code-mode-host")
+    if server.files.canonical_or_same(companion).starts_with(releases) { links.push(quoted(companion)) }
+    .Some(removal(links, root, target))
+}
+
+priv fn own_claude(harness: str, program: str, target: str, home: str) -> Option<Plan> needs { std.sys.Fs } {
+    if harness != "claude-code" || home == "" || program != "$home/.local/bin/claude" { return .None }
+    let root = "$home/.local/share/claude"
+    if !target.starts_with("$root/versions/") || !is_itself(root) { return .None }
+    .Some(removal([quoted(program)], root, target))
+}
+
+priv fn removal(links: Vec<str>, root: str, target: str) -> Plan { Plan { target: target.clone(), command: "/bin/rm -f -- ${std.text.join(links, " ")} && /bin/rm -rf -- ${quoted(root)}" } }
+
+priv fn tool_plan(tool: str, args: Vec<str>, target: str, extra: Vec<str>, env: server.environment.Environment) -> Plan needs { server.harness.Locating } {
+    let .Some(program) = server.harness.locate(tool, env) else { return impossible("$tool is required to uninstall this installation") }
+    let words: Vec<str> = [quoted(program)]
+    for arg in args { words.push(quoted(arg)) }
+    Plan { target: target.clone(), command: std.text.join(words, " "), env: extra.clone() }
+}
+
+priv fn is_itself(folder: str) -> bool needs { std.sys.Fs } { if (try server.files.canonical(folder)) is .Ok(real) { real == folder } else { false } }
+
+priv fn folder_before(path: str, marker: str) -> Option<str> {
+    let .Ok(at) = try path.find(marker) else { return .None }
+    .Some(path[..at].clone())
+}
+
+priv fn unversioned(formula: str) -> str { formula.split("@")[0].clone() }
+
+priv fn quoted(word: str) -> str { "'${server.text.replaced(word, "'", { _ => "'\\''" })}'" }

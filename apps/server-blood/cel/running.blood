@@ -1,0 +1,296 @@
+namespace server.cel
+
+priv struct Held { name: str, value: Datum }
+
+struct Run { program: Program, given: Vec<Entry>, held: Vec<Held> = [] }
+
+pub fn Program.run(program: Program, given: Vec<Entry>) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let run = Run { program: program.clone(), given: given.clone() }
+    run.at(program.tree.root)?
+}
+
+priv fn Run.at(mut run: Run, at: u64) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let node = run.program.tree.node(at)
+    if node.macro != .None { return run.macro(node)? }
+    match node.op {
+        .Value => node.value.clone(),
+        .Name => run.named(at, node.name)?,
+        .Field => {
+            let subject = run.at(node.kids[0])?
+            run.member(node.kids[0], subject, .Text { text: node.name })?
+        },
+        .Index => {
+            let subject = run.at(node.kids[0])?
+            let key = run.at(node.kids[1])?
+            run.member(node.kids[0], subject, key)?
+        },
+        .Call => run.call(node)?,
+        .Method => run.method(node)?,
+        .List => .List { items: run.all(node.kids)? },
+        .Map => run.entries(node)?,
+        .Choice => if run.condition(node.kids[0])? { run.at(node.kids[1])? } else { run.at(node.kids[2])? },
+        .Or => run.logic(node, true)?,
+        .And => run.logic(node, false)?,
+        .Not | .Negative => run.prefix(node)?,
+        _ => run.pair(node)?,
+    }
+}
+
+priv fn Run.all(mut run: Run, kids: Vec<u64>) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+    let values: Vec<Datum> = []
+    for kid in kids { values.push(run.at(kid)?) }
+    values
+}
+
+priv fn Run.named(run: Run, at: u64, name: str) -> Datum fails { Problem } {
+    let local: Option<Datum> = .None
+    for held in run.held { if held.name == name { local = .Some(held.value.clone()) } }
+    if local is .Some(value) { return value.clone() }
+    if is_type_constant(name) { return .Kind { name: if name == "null_type" { "null" } else { name.clone() } } }
+    if name == "google" { return google_types() }
+    let value = entry_in(run.given, name) ?? fail trouble("Unknown variable: $name")
+    let type = run.program.type_at(at)
+    if type.holds(value) { return value }
+    if type.kind == .Record { if value is .Map { entries } { if run.program.scope.shape(type.name) is .Some(_) { return run.program.scope.record(type.name, entries) } } }
+    fail trouble("Variable '$name' is not of type '${type.name}', got '${value.type().name}'")
+}
+
+priv fn google_types() -> Datum {
+    let kinds = [Entry { name: "Duration", value: .Kind { name: DURATION } }, Entry { name: "Timestamp", value: .Kind { name: MOMENT } }]
+    .Map { entries: [Entry { name: "protobuf", value: .Map { entries: kinds.to_vec() } }] }
+}
+
+priv fn Scope.record(scope: Scope, name: str, entries: Vec<Entry>) -> Datum {
+    let kept: Vec<Entry> = []
+    let shape = scope.shape(name) ?? Shape { name: name.clone(), fields: [] }
+    for entry in entries {
+        let .Some(type) = shape.type_of(entry.name) else { continue }
+        let inner: Option<Datum> = if entry.value is .Map { entries: nested } { if type.kind == .Record && scope.shape(type.name) is .Some(_) { .Some(scope.record(type.name, nested)) } else { .None } } else { .None }
+        kept.push(Entry { name: entry.name.clone(), value: inner ?? entry.value.clone() })
+    }
+    .Record { type_name: name.clone(), entries: kept }
+}
+
+priv fn Run.member(run: Run, at: u64, subject: Datum, key: Datum) -> Datum fails { Problem } {
+    let known = run.program.type_at(at)
+    let found = run.member_of(if known.kind == .Any { subject.type() } else { known }, subject, key)?
+    found ?? fail trouble("No such key: ${key.key()}")
+}
+
+priv fn Run.member_of(run: Run, type: Type, subject: Datum, key: Datum) -> Option<Datum> fails { Problem } {
+    match subject {
+        .Map { entries } => {
+            let .Some(value) = entry_in(entries, key.key()) else { return .None }
+            if type.kind == .Map && !type.value().holds(value) { fail trouble("Field '${key.key()}' is not of type '${type.value().name}', got '${value.type().name}'") }
+            .Some(value)
+        },
+        .Record { type_name, entries } => {
+            let .Some(shape) = run.program.scope.shape(type_name) else { return .None }
+            let .Some(declared) = shape.type_of(key.key()) else { return .None }
+            let .Some(value) = entry_in(entries, key.key()) else { return .None }
+            if !declared.holds(value) { fail trouble("Field '${key.key()}' is not of type '${declared.name}', got '${value.type().name}'") }
+            .Some(value)
+        },
+        .List { items } => {
+            let .Some(index) = index_in(key, items.len())? else { return .None }
+            if type.kind == .List && !type.value().holds(items[index]) { fail trouble("List item with index '$index' is not of type '${type.value().name}'") }
+            .Some(items[index].clone())
+        },
+        _ => .None,
+    }
+}
+
+priv fn index_in(key: Datum, count: u64) -> Option<u64> fails { Problem } {
+    let wanted: f64 = match key {
+        .Whole { number } => number.to_f64(),
+        .Real { number } => number,
+        _ => return .None,
+    }
+    if wanted < 0.0 || wanted >= count.to_f64() || wanted.trunc() != wanted { fail trouble("No such key: index out of bounds, index ${server.text.number_text(wanted)}") }
+    .Some(wanted.to_u64())
+}
+
+priv fn Run.entries(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let entries: Vec<Entry> = []
+    for index in 0..node.kids.len() / 2 {
+        let key = run.at(node.kids[index * 2])?
+        let value = run.at(node.kids[index * 2 + 1])?
+        put(mut entries, key.key(), value)
+    }
+    .Map { entries }
+}
+
+priv fn Run.condition(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+    let .Flag { on } = run.at(at)? else { fail trouble(CONDITION) }
+    on
+}
+
+priv fn Run.logic(mut run: Run, node: Node, settles: bool) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let left = try run.side(node.kids[0])
+    if left is .Ok(on) && on == settles { return .Flag { on: settles } }
+    let right = run.side(node.kids[1])?
+    if right == settles { return .Flag { on: settles } }
+    if left is .Err(problem) { fail problem.clone() }
+    .Flag { on: right }
+}
+
+priv fn Run.side(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+    let value = run.at(at)?
+    let .Flag { on } = value else { fail trouble("Logical operator requires bool operands, got '${value.deep_type().name}'") }
+    on
+}
+
+priv fn Run.prefix(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let operand = run.at(node.kids[0])?
+    if node.op == .Not { if operand is .Flag { on } { return .Flag { on: !on } } } else {
+        if operand is .Whole { number } { return whole(try std.i64.checked_sub(0, number))? }
+        if operand is .Real { number } { return .Real { number: -number } }
+    }
+    fail trouble("no such overload: ${prefix_sign(node.op)}${operand.deep_type().name}")
+}
+
+priv fn Run.pair(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let left = run.at(node.kids[0])?
+    let right = run.at(node.kids[1])?
+    let known_left = run.program.type_at(node.kids[0])
+    let known_right = run.program.type_at(node.kids[1])
+    if known_left.has_any() || known_right.has_any() { fits_pair(node.op, seen_type(known_left, left), seen_type(known_right, right))? }
+    applied(node.op, left, right)?
+}
+
+priv fn seen_type(known: Type, value: Datum) -> Type { if known.has_any() { wrapped(value.deep_type()) } else { known.clone() } }
+
+priv fn fits_pair(op: Op, left: Type, right: Type) fails { Problem } {
+    let sides = aligned(left, right)
+    if overloads_of(op, sides.0, sides.1).len() != 1 { fail trouble("no such overload: ${left.name} ${op.sign()} ${right.name}") }
+}
+
+priv fn Run.call(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let given = run.all(node.kids)?
+    if node.name == "type" && given.len() == 1 { return .Kind { name: given[0].type().family() } }
+    let types = [run.runtime_type(node.kids[index], given[index]) for index in 0..given.len()]
+    let found = signature_for(signatures_of(node.name, false, given.len()), .None, types)
+    let .Some(signature) = found else { fail trouble("found no matching overload for '${node.name}(${shown_types(types)})'") }
+    called(signature.code, given)?
+}
+
+priv fn Run.method(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let given = run.all(node.kids)?
+    let known = run.program.type_at(node.kids[0])
+    let types = [run.runtime_type(node.kids[index], given[index]) for index in 1..given.len()]
+    let is_settled = known.kind != .Any && !known.has_open() && !node.kids.any({ kid => kid != node.kids[0] && run.program.type_at(kid).has_any() })
+    let receiver = if is_settled { known } else { run.runtime_type(node.kids[0], given[0]) }
+    let found = signature_for(signatures_of(node.name, true, given.len() - 1), .Some(receiver.clone()), types)
+    let .Some(signature) = found else { fail trouble("found no matching overload for '${receiver.family()}.${node.name}(${shown_types(types)})'") }
+    called(signature.code, given)?
+}
+
+priv fn Run.runtime_type(run: Run, at: u64, value: Datum) -> Type {
+    let known = run.program.type_at(at)
+    if known.has_any() { value.deep_type() } else { known }
+}
+
+priv fn Run.macro(mut run: Run, node: Node) -> Datum needs { std.sys.Fs } fails { Problem } {
+    if node.macro == .Has { return .Flag { on: run.has(node.kids[0])? } }
+    let name = run.program.tree.node(node.kids[1]).name
+    if node.macro == .Bind {
+        let value = run.at(node.kids[2])?
+        return run.with(name, value, node.kids[3])?
+    }
+    let range = run.at(node.kids[0])?
+    let items = items_of(range)?
+    let type = item_type_of(run.program.type_at(node.kids[0]))
+    match node.macro {
+        .All => .Flag { on: !run.finds(name, items, type, node.kids[2], false)? },
+        .Exists => .Flag { on: run.finds(name, items, type, node.kids[2], true)? },
+        .ExistsOne => .Flag { on: run.kept(name, items, type, node.kids[2])?.len() == 1 },
+        .Filter => .List { items: run.kept(name, items, type, node.kids[2])? },
+        .TransformWhere => .List { items: run.changed(name, run.kept(name, items, type, node.kids[2])?, type, node.kids[3])? },
+        _ => .List { items: run.changed(name, items, type, node.kids[2])? },
+    }
+}
+
+priv fn item_type_of(range: Type) -> Type {
+    match range.kind {
+        .List => range.value(),
+        .Map => range.key(),
+        _ => any(),
+    }
+}
+
+priv fn items_of(range: Datum) -> Vec<Datum> fails { Problem } {
+    match range {
+        .List { items } => items.clone(),
+        .Map { entries } => [Datum.Text { text: entry.name.clone() } for entry in entries],
+        .Record { entries, .. } => [Datum.Text { text: entry.name.clone() } for entry in entries],
+        _ => fail trouble("Expression of type '${range.type().name}' cannot be range of a comprehension (must be list, map, or dynamic)."),
+    }
+}
+
+priv fn Run.with(mut run: Run, name: str, value: Datum, body: u64) -> Datum needs { std.sys.Fs } fails { Problem } {
+    run.held.push(Held { name: name.clone(), value: value.clone() })
+    let result = try run.at(body)
+    run.held.truncate(run.held.len() - 1)
+    match result {
+        .Ok(given) => given.clone(),
+        .Err(problem) => fail problem.clone(),
+    }
+}
+
+priv fn Run.finds(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64, wanted: bool) -> bool needs { std.sys.Fs } fails { Problem } {
+    let first: Option<Problem> = .None
+    for item in items {
+        expect_type(name, type, item)?
+        match try run.answer(name, item, body) {
+            .Ok(on) => if on == wanted { return true },
+            .Err(problem) => if first is .None { first = .Some(problem.clone()) },
+        }
+    }
+    if first is .Some(problem) { fail problem.clone() }
+    false
+}
+
+priv fn Run.kept(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+    let kept: Vec<Datum> = []
+    for item in items {
+        expect_type(name, type, item)?
+        if run.answer(name, item, body)? { kept.push(item.clone()) }
+    }
+    kept
+}
+
+priv fn Run.changed(mut run: Run, name: str, items: Vec<Datum>, type: Type, body: u64) -> Vec<Datum> needs { std.sys.Fs } fails { Problem } {
+    let changed: Vec<Datum> = []
+    for item in items {
+        expect_type(name, type, item)?
+        changed.push(run.with(name, item, body)?)
+    }
+    changed
+}
+
+priv fn expect_type(name: str, type: Type, item: Datum) fails { Problem } { if !type.holds(item) { fail trouble("Variable '$name' is not of type '${type.name}', got '${item.type().name}'") } }
+
+priv fn Run.answer(mut run: Run, name: str, item: Datum, body: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+    let .Flag { on } = run.with(name, item, body)? else { fail trouble(CONDITION) }
+    on
+}
+
+priv fn Run.has(mut run: Run, at: u64) -> bool needs { std.sys.Fs } fails { Problem } {
+    let names: Vec<str> = []
+    let root = at
+    while run.program.tree.op(root) == .Field {
+        names.push(run.program.tree.node(root).name.clone())
+        root = run.program.tree.kid(root, 0)
+    }
+    let subject = run.at(root)?
+    let left = names.len()
+    while left > 0 {
+        left -= 1
+        let .Some(value) = run.member_of(any(), subject, .Text { text: names[left].clone() })? else {
+            if left > 0 { fail trouble("No such key: ${names[left]}") }
+            return false
+        }
+        subject = value
+    }
+    true
+}

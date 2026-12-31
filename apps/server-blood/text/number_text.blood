@@ -1,0 +1,61 @@
+namespace server.text
+
+pub fn number_text(number: f64) -> str {
+    if std.f64.is_nan(number) { return "NaN" }
+    if number < 0.0 { return "-${number_text(0.0 - number)}" }
+    if std.f64.is_infinite(number) { return "Infinity" }
+    let whole = number.to_i64()
+    if number < EXACT_INTEGERS && whole.to_f64() == number { return "$whole" }
+    Digits.of("$number").placed()
+}
+
+priv const EXACT_INTEGERS: f64 = 9007199254740992.0
+priv const MOST_PLAIN_PLACES: i64 = 21
+priv const MOST_LEADING_ZEROS: i64 = 6
+
+priv struct Digits {
+    text: str,
+    point: i64,
+}
+
+priv fn Digits.of(written: str) -> Digits {
+    let exponent: i64 = 0
+    let mantissa = written.clone()
+    let split: Option<std.text.Pair> = try std.text.split_once(written, "e")
+    if split is .Some(parts) {
+        mantissa = "${parts.before}"
+        let parsed: Option<i64> = try std.num.parse_i64(parts.after)
+        exponent = parsed ?? 0
+    }
+    let whole_places = mantissa.len
+    let point: Option<u64> = try std.text.find(mantissa, ".")
+    if point is .Some(at) { whole_places = at }
+    without_edges(std.text.replace(mantissa, ".", ""), whole_places.to_i64() + exponent)
+}
+
+priv fn without_edges(written: str, places: i64) -> Digits {
+    let text = written.clone()
+    while text.ends_with("0") { text = "${text[..text.len - 1]}" }
+    let point = places
+    while text.starts_with("0") {
+        text = "${text[1..]}"
+        point -= 1
+    }
+    Digits { text, point }
+}
+
+priv fn Digits.placed(digits: Digits) -> str {
+    let count = digits.text.len.to_i64()
+    let point = digits.point
+    if point > MOST_PLAIN_PLACES || point <= -MOST_LEADING_ZEROS { return digits.scientific() }
+    if point <= 0 { return "0.${std.text.repeat("0", (0 - point).to_u64())}${digits.text}" }
+    if point >= count { return "${digits.text}${std.text.repeat("0", (point - count).to_u64())}" }
+    "${digits.text[..point.to_u64()]}.${digits.text[point.to_u64()..]}"
+}
+
+priv fn Digits.scientific(digits: Digits) -> str {
+    let power = digits.point - 1
+    let shown = if power < 0 { "$power" } else { "+$power" }
+    if digits.text.len == 1 { return "${digits.text}e$shown" }
+    "${digits.text[..1]}.${digits.text[1..]}e$shown"
+}

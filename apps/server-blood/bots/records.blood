@@ -1,0 +1,195 @@
+namespace server.bots
+
+priv const BOTS: str = """
+    select bots.*, sessions.harness_id as harness_id,
+      sessions.config_selections as config_selections
+    from bots join sessions on sessions.id = bots.session_id
+    """
+priv const BOT_COLUMNS: str = "id server_id name symbol_name harness_id project_id session_id workspace_id archived_at created_at updated_at"
+priv const MASCOT_COLUMNS: str = "mascot_color=color mascot_hat=hat mascot_hat_color=hatColor mascot_eyewear=eyewear mascot_eyewear_color=eyewearColor"
+priv const AUTO_COLOR: str = "auto"
+priv const INSERT_BOT: str = """
+    insert into bots (
+      id, server_id, name, about, symbol_name, mascot_color, mascot_hat, mascot_hat_color,
+      mascot_eyewear, mascot_eyewear_color, slug, project_id, session_id, workspace_id,
+      created_at
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const UPDATE_BOT: str = """
+    update bots set name = ?, symbol_name = ?, mascot_color = ?, mascot_hat = ?,
+      mascot_hat_color = ?, mascot_eyewear = ?, mascot_eyewear_color = ?,
+      archived_at = ?, about = ?, updated_at = ? where id = ?
+    """
+priv const TOUCH_BOT: str = "update bots set updated_at = ? where id = ?"
+priv const DELETE_BOT: str = "delete from bots where id = ?"
+priv const OWNING: str = """
+    where bots.project_id = ?1 collate nocase
+      or bots.workspace_id = ?2 collate nocase
+      or bots.session_id = ?3 collate nocase
+      or exists (
+        select 1 from bot_projects
+        where bot_projects.bot_id = bots.id and bot_projects.project_id = ?1 collate nocase
+      )
+    order by bots.created_at asc limit 1
+    """
+priv const BOT_PROJECTS: str = "select * from bot_projects where bot_id = ? order by position asc"
+priv const INSERT_BOT_PROJECT: str = "insert into bot_projects (bot_id, project_id, folder_name, branch, position) values (?, ?, ?, ?, ?)"
+priv const APPEND_BOT_PROJECT: str = """
+    insert into bot_projects (bot_id, project_id, folder_name, branch, position)
+      select ?1, ?2, ?3, ?4, coalesce(max(position), -1) + 1 from bot_projects where bot_id = ?1
+    """
+priv const REMOVE_BOT_PROJECT: str = "delete from bot_projects where bot_id = ? and project_id = ? collate nocase"
+
+pub fn bots(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let found: Vec<server.values.Value> = []
+    for row in db.rows("$BOTS order by bots.created_at asc, bots.id asc", [])? { found.push(bot_of(mut db, row)?) }
+    found
+}
+
+pub fn bot(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = bot_row(mut db, id)? else { return .None }
+    .Some(bot_of(mut db, row)?)
+}
+
+pub fn require_bot(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } { bot_of(mut db, require_row(mut db, id)?)? }
+
+pub fn bot_owning(mut db: server.db.Database, project: Option<str>, workspace: Option<str>, session: Option<str>) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let values = [server.db.maybe(project), server.db.maybe(workspace), server.db.maybe(session)]
+    let .Some(row) = db.row("$BOTS $OWNING", values)? else { return .None }
+    .Some(bot_of(mut db, row)?)
+}
+
+pub fn create_bot(mut db: server.db.Database, new: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.canonical_id(new.said("id"))
+    db.atomic({ mut db => try insert_bot(mut db, id, new) })?
+    require_bot(mut db, id)?
+}
+
+pub fn update_bot(mut db: server.db.Database, id: str, change: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let row = require_row(mut db, id)?
+    let mascot = patched_mascot(mascot_of(row), change.record("mascot"))
+    let values = [
+        sql.text(change.owned("name") ?? row.said("name")),
+        sql.text(change.owned("symbolName") ?? row.said("symbol_name")),
+        sql.text(mascot.said("color")),
+        sql.text(mascot.said("hat")),
+        sql.text(mascot.said("hatColor")),
+        sql.text(mascot.said("eyewear")),
+        sql.text(mascot.said("eyewearColor")),
+        server.db.maybe(next_archived_at(row.owned("archived_at"), change.flag_of("isArchived"))),
+        server.db.maybe(server.text.either(change.owned("about"), row.owned("about"))),
+        sql.text(server.db.now()),
+        sql.text(row.said("id")),
+    ]
+    let _ = db.run(UPDATE_BOT, values)?
+    require_bot(mut db, id)?
+}
+
+pub fn add_bot_project(mut db: server.db.Database, id: str, project: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let bot = require_row(mut db, id)?.said("id")
+    let values = [sql.text(bot), sql.text(server.db.canonical_id(project.said("projectId"))), sql.text(project.said("folderName")), sql.text(project.said("branch"))]
+    let _ = db.run(APPEND_BOT_PROJECT, values)?
+    touched_bot(mut db, bot)?
+}
+
+pub fn remove_bot_project(mut db: server.db.Database, id: str, project: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let bot = require_row(mut db, id)?.said("id")
+    let _ = db.run(REMOVE_BOT_PROJECT, [sql.text(bot), sql.text(project)])?
+    touched_bot(mut db, bot)?
+}
+
+pub fn delete_bot(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try forget_bot(mut db, id) })?
+}
+
+priv fn forget_bot(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    close_conversation(mut db, id)?
+    let _ = db.run(DELETE_BOT, [sql.text(id)])?
+}
+
+priv fn insert_bot(mut db: server.db.Database, id: str, new: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let mascot = new.record("mascot")
+    let server_id = db.server_id.clone()
+    let values = [
+        sql.text(id),
+        sql.text(server_id),
+        sql.text(new.said("name")),
+        server.db.maybe(new.owned("about")),
+        sql.text(new.said("symbolName")),
+        sql.text(mascot.said("color")),
+        sql.text(mascot.said("hat")),
+        sql.text(mascot.owned("hatColor") ?? AUTO_COLOR),
+        sql.text(mascot.said("eyewear")),
+        sql.text(mascot.owned("eyewearColor") ?? AUTO_COLOR),
+        sql.text(new.said("slug")),
+        sql.text(server.db.canonical_id(new.said("projectId"))),
+        sql.text(server.db.canonical_id(new.said("sessionId"))),
+        sql.text(server.db.canonical_id(new.said("workspaceId"))),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(INSERT_BOT, values)?
+    let _ = open_conversation(mut db, id, server_id, server.db.now())?
+    let position: i64 = 0
+    for project in new.items_of("projects") {
+        let _ = db.run(INSERT_BOT_PROJECT, [
+            sql.text(id),
+            sql.text(server.db.canonical_id(project.said("projectId"))),
+            sql.text(project.said("folderName")),
+            sql.text(project.said("branch")),
+            .Int(position),
+        ])?
+        position += 1
+    }
+}
+
+priv fn touched_bot(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(TOUCH_BOT, [sql.text(server.db.now()), sql.text(id)])?
+    require_bot(mut db, id)?
+}
+
+priv fn bot_row(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { db.row("$BOTS where bots.id = ?", [sql.text(id)])? }
+
+priv fn require_row(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = bot_row(mut db, id)? else { fail server.db.missing("Bot", id) }
+    row
+}
+
+priv fn bot_of(mut db: server.db.Database, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let root = db.places.bot(row.said("slug"))
+    let selections = server.chats.text_selections(row.said("config_selections"))
+    let projects = [bot_project(project, root) for project in db.rows(BOT_PROJECTS, [sql.text(row.said("id"))])?]
+    let shown = server.db.shown(row, BOT_COLUMNS)
+        .with("mascot", mascot_of(row))
+        .with_text("rootPath", root)
+        .with("projects", server.values.list(projects))
+        .with_flag("isArchived", row.text_of("archived_at") is .Some(_))
+        .with_some_text("about", row.filled("about"))
+    if selections.names().len == 0 { shown } else { shown.with("configSelections", selections) }
+}
+
+priv fn bot_project(row: server.values.Value, root: str) -> server.values.Value {
+    server.db.shown(row, "project_id folder_name branch").with_text("path", "$root/${row.said("folder_name")}")
+}
+
+priv fn mascot_of(row: server.values.Value) -> server.values.Value { server.db.shown(row, MASCOT_COLUMNS) }
+
+pub fn patched_mascot(current: server.values.Value, patch: server.values.Value) -> server.values.Value {
+    let hat = patch.owned("hat") ?? current.said("hat")
+    let eyewear = patch.owned("eyewear") ?? current.said("eyewear")
+    server.values.object()
+        .with_text("color", patch.owned("color") ?? current.said("color"))
+        .with_text("hat", hat)
+        .with_text("hatColor", patch.owned("hatColor") ?? kept_color(current, "hat", hat))
+        .with_text("eyewear", eyewear)
+        .with_text("eyewearColor", patch.owned("eyewearColor") ?? kept_color(current, "eyewear", eyewear))
+}
+
+priv fn kept_color(current: server.values.Value, item: str, next: str) -> str {
+    if current.is_text(item, next) { current.owned("${item}Color") ?? AUTO_COLOR } else { AUTO_COLOR }
+}
+
+priv fn next_archived_at(current: Option<str>, wanted: Option<bool>) -> Option<str> needs { std.sys.Clock } {
+    let .Some(is_archived) = wanted else { return current.clone() }
+    if is_archived == (current is .Some(_)) { return current.clone() }
+    if is_archived { .Some(server.db.now()) } else { .None }
+}

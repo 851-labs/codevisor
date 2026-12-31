@@ -1,0 +1,34 @@
+namespace server.managed
+
+priv const OWNER_ONLY: u32 = 0x180
+priv const WAITING_CALLERS: i32 = 4
+
+fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { Trouble } {
+    server.files.remove_quietly(path)
+    match move try std.os.unix_listen_with_mode(path, WAITING_CALLERS, OWNER_ONLY) {
+        .Ok(listener) => move listener,
+        .Err(errno) => fail trouble(0, "Couldn't listen on $path: ${errno.message()}"),
+    }
+}
+
+fn next_caller(listener: std.os.Fd, patience_ms: i32) -> Option<std.os.Fd> needs { std.os.Libc } {
+    if !has_news(listener, patience_ms) { return .None }
+    let accepted: Option<std.os.Fd> = move try std.os.unix_accept(listener)
+    move accepted
+}
+
+fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
+    let watched = std.os.poll_batch(line.borrow().raw_fd(), std.os.POLLIN)
+    (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) ?? 0) > 0
+}
+
+fn say_to(line: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
+    let said = try std.sys.Net.send(line, std.bytes.of_str(text))
+    said is .Ok(_)
+}
+
+fn heard_from(line: std.os.Fd, most: u64) -> Option<str> needs { std.sys.Net } {
+    let bytes = std.bytes.Bytes.new()
+    let count = std.sys.Net.recv_upto(line, mut bytes, most) ?? 0
+    if count == 0 { .None } else { .Some(std.text.from_utf8_lossy(bytes.view_of())) }
+}

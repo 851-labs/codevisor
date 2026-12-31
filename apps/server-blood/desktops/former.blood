@@ -1,0 +1,43 @@
+namespace server.desktops
+
+pub struct Former { pub units: Vec<str>, pub removal: Vec<Vec<str>> }
+
+priv const UNIT_FILE: str = "/etc/systemd/system/vncserver@.service"
+priv const ENABLED: str = "/etc/systemd/system/multi-user.target.wants"
+priv const INSTANCE: str = r"^vncserver@(\d+)\.service$"
+priv const ROOT_SERVER: str = r"^root\s+(\d+)\s+\S*X(?:tiger)?vnc\s+:(\d+)(?:\s|$)"
+
+pub fn Machine.former_desktop(machine: Machine) -> Option<Former> needs { std.sys.Fs, std.sys.Process } {
+    let unit = machine.system_text(UNIT_FILE) ?? return .None
+    if !unit.contains("Codevisor desktop") { return .None }
+    let units = [name.clone() for name in machine.system_names(ENABLED) if server.text.matches(name, INSTANCE)]
+    units.append_cloned(machine.loaded_instances())
+    let known = server.chats.unique(units)
+    known.sort_by({ left, right => std.text.cmp(left, right) })
+
+    let removal: Vec<Vec<str>> = [["systemctl", "disable", "--now", unit.clone()] for unit in known]
+    removal.push(["rm", "-f", UNIT_FILE.clone()])
+    removal.push(["systemctl", "daemon-reload"])
+    .Some(Former { units: known, removal })
+}
+
+pub fn Machine.leftovers_of(machine: Machine, former: Former) -> Vec<str> needs { std.sys.Process } {
+    let displays: Vec<str> = []
+    for unit in former.units { if server.text.first_match(unit, INSTANCE) is .Some(found) { displays.push(found.said(1)) } }
+    let left: Vec<str> = []
+    for line in std.text.split(machine.run("ps", ["-eo", "user=,pid=,args="]).output, "\n") {
+        let found = server.text.first_match(std.text.trim(line), ROOT_SERVER) ?? continue
+        if displays.contains(found.said(2)) { left.push("a root X server on :${found.said(2)} (pid ${found.said(1)})") }
+    }
+    left
+}
+
+priv fn Machine.loaded_instances(machine: Machine) -> Vec<str> needs { std.sys.Process } {
+    let listed = machine.run("systemctl", ["list-units", "--all", "--plain", "--no-legend", "vncserver@*.service"])
+    let names: Vec<str> = []
+    for line in std.text.split(listed.output, "\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() > 0 && server.text.matches(words[0], INSTANCE) { names.push(words[0].clone()) }
+    }
+    names
+}

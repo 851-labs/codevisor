@@ -1,0 +1,18 @@
+namespace server.harness
+
+pub linear struct Memory { priv known: std.sync.Shared<std.sync.Mutex<std.Map<str, server.values.Value>>> }
+
+pub fn Memory.new() -> Memory { Memory { known: std.sync.Shared.new_mutex(std.Map.new<str, server.values.Value>()) } }
+
+pub fn Memory.share(memory: Memory) -> Memory { Memory { known: memory.known.share() } }
+
+pub fn Memory.release(move memory: Memory) {
+    let Memory { known } = move memory
+    std.sync.Shared.release_mutex(move known)
+}
+
+pub fn Memory.recall(memory: Memory, key: str) -> Option<server.values.Value> { std.sync.Shared.with_mutex(memory.known, { mut known => known.get_cloned(key) }) }
+
+pub fn Memory.keep(memory: Memory, key: str, value: server.values.Value) {
+    std.sync.Shared.with_mutex(memory.known, { mut known => { let _ = known.put(key.clone(), value.clone()) } })
+}

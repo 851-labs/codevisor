@@ -1,0 +1,23 @@
+namespace server.plugins.discovery
+
+priv const RETIRED: [str; 1] = ["dev.codevisor/gmail"]
+
+fn remove_retired(app: server.app.App) needs { server.app.AppHost } {
+    for id in RETIRED.to_vec() {
+        if app.catalog.entry(id) is .Some(_) { continue }
+        let removed = try { remove_plugin(app, id)? } catch {
+            server.upstream.Problem { message, .. } => log_trouble(message),
+            server.db.Failure { message, .. } => log_trouble(message),
+        }
+    }
+}
+
+priv fn remove_plugin(app: server.app.App, catalog_id: str) needs { server.app.AppHost } fails { server.upstream.Problem, server.db.Failure } {
+    for entry in server.upstream.all_records(app)? {
+        if !entry.is_text("catalogId", catalog_id) { continue }
+        let id = entry.said("id")
+        server.plugins.accounts.remove_all(app, catalog_id, .Some(id.clone()))?
+        server.upstream.remove_server(app, id)?
+    }
+    server.plugins.accounts.remove_all(app, catalog_id, .None)?
+}

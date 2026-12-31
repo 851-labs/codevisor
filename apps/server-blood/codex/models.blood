@@ -1,0 +1,199 @@
+namespace server.codex
+
+pub const DEFAULT_MODE: str = "agent-full-access"
+priv const FAST_TIER: str = "priority"
+priv const STANDARD_TIER: str = "default"
+priv const USUAL_EFFORT: str = "medium"
+
+pub struct Model {
+    pub value: str,
+    pub name: str,
+    pub efforts: Vec<str>,
+    pub default_effort: str,
+    pub supports_fast: bool,
+    pub defaults_to_fast: bool,
+}
+
+pub struct Choices {
+    pub models: Vec<Model> = [],
+    pub model: str = "",
+    pub effort: Option<str> = .None,
+    pub speed: Option<str> = .None,
+    pub mode: str = "agent-full-access",
+    pub uses_collaboration: bool = false,
+}
+
+priv struct Mode { id: str, name: str, description: str, canonical: str, approval: str, sandbox: server.values.Value, plans: bool = false }
+
+pub fn models_from(listed: server.values.Value) -> Vec<Model> {
+    let models: Vec<Model> = []
+    for model in listed.items_of("data") {
+        if model.is_on("hidden") { continue }
+        if model.text_of("model") is .Some(value) { models.push(model_from(model, value.to_owned())) }
+    }
+    models
+}
+
+pub fn is_known_mode(id: str) -> bool { modes().any { mode => mode.id == id } }
+
+pub fn Choices.current(mut choices: Choices) -> Option<Model> {
+    if choices.models.len() == 0 {
+        choices.model = server.harness.sanitized_model(choices.model)
+        return .None
+    }
+    let values: Vec<str> = [model.value.clone() for model in choices.models]
+    if server.harness.known_model(values, choices.model) is .Some(at) {
+        choices.model = values[at].clone()
+        return .Some(choices.models[at].clone())
+    }
+    let first = choices.models[0].clone()
+    choices.model = first.value.clone()
+    choices.effort = .Some(server.harness.highest_thinking_level(first.efforts) ?? first.default_effort.clone())
+    choices.speed = .None
+    .Some(first)
+}
+
+pub fn Choices.adopt_default_effort(mut choices: Choices) {
+    let .Some(current) = choices.current() else { return }
+    if choices.effort is .None { choices.effort = .Some(current.default_effort.clone()) }
+}
+
+pub fn Choices.pick_model(mut choices: Choices, value: str) {
+    choices.model = value.clone()
+    if choices.current() is .Some(model) {
+        let keeps_effort = model.efforts.contains(choices.effort.clone() ?? "")
+        if !keeps_effort { choices.effort = .Some(model.default_effort.clone()) }
+    }
+    choices.speed = .None
+}
+
+pub fn Choices.current_speed(mut choices: Choices) -> Option<str> {
+    let model = choices.current()?
+    if !model.supports_fast { return .None }
+    let usual: str = if model.defaults_to_fast { "fast" } else { "standard" }
+    .Some(choices.speed.clone() ?? usual)
+}
+
+pub fn Choices.options(mut choices: Choices) -> server.values.Value {
+    let options: Vec<server.values.Value> = []
+    let .Some(model) = choices.current() else { return server.values.list(options) }
+    let models: Vec<server.values.Value> = [server.harness.choice(known.name, known.value) for known in choices.models]
+    options.push(server.harness.named_option("model", "Model", "model", model.value, models))
+    if model.efforts.len() > 0 { options.push(choices.effort_option(model)) }
+    if choices.current_speed() is .Some(speed) { options.push(speed_option(speed)) }
+    server.values.list(options)
+}
+
+pub fn Choices.modes(choices: Choices) -> server.values.Value {
+    let available: Vec<server.values.Value> = [server.harness.mode_choice(mode.canonical, mode.description, mode.id, mode.name) for mode in modes()]
+    server.values.object().with("availableModes", server.values.list(available)).with_text("currentModeId", choices.mode)
+}
+
+pub fn Choices.turn_settings(mut choices: Choices, asks_for_summaries: bool) -> server.values.Value {
+    let speed = choices.current_speed()
+    let settings = server.values.object()
+    if choices.model != "" { settings = settings.with_text("model", choices.model) }
+    settings = settings.with_some_text("effort", choices.effort)
+    if asks_for_summaries { settings = settings.with_text("summary", "auto") }
+    if speed is .Some(known) { settings = settings.with_text("serviceTier", if known == "fast" { FAST_TIER } else { STANDARD_TIER }) }
+    let .Some(mode) = mode_named(choices.mode) else { return settings }
+    if mode.plans { choices.uses_collaboration = true }
+    settings = settings.with_text("approvalPolicy", mode.approval).with("sandboxPolicy", mode.sandbox.clone())
+    if choices.model == "" || !choices.uses_collaboration { return settings }
+    settings.with("collaborationMode", choices.collaboration(mode.plans))
+}
+
+priv fn Choices.collaboration(choices: Choices, plans: bool) -> server.values.Value {
+    let effort = match choices.effort {
+        .Some(known) => server.values.text(known),
+        .None => server.values.null(),
+    }
+    let settings = server.values.object()
+        .with("developer_instructions", server.values.null())
+        .with_text("model", choices.model)
+        .with("reasoning_effort", effort)
+    server.values.object().with_text("mode", if plans { "plan" } else { "default" }).with("settings", settings)
+}
+
+priv fn Choices.effort_option(choices: Choices, model: Model) -> server.values.Value {
+    let picked = choices.effort.clone() ?? ""
+    let current = if model.efforts.contains(picked) { picked } else { model.default_effort.clone() }
+    let efforts: Vec<server.values.Value> = [server.harness.choice(effort_name(effort), effort) for effort in model.efforts]
+    server.harness.named_option("effort", "Reasoning", "thought_level", current, efforts)
+}
+
+priv fn effort_name(effort: str) -> str {
+    if effort == "xhigh" { return "X-High" }
+    if effort == "" { return "" }
+    "${std.text.upper(effort[..1])}${effort[1..]}"
+}
+
+priv fn speed_option(current: str) -> server.values.Value {
+    let fast = server.harness.choice("Fast", "fast").with_text("description", "Prioritized, faster responses")
+    server.harness.named_option("speed", "Speed", "speed", current, [server.harness.choice("Standard", "standard"), fast])
+}
+
+priv fn model_from(model: server.values.Value, value: str) -> Model {
+    let efforts: Vec<str> = []
+    for option in model.items_of("supportedReasoningEfforts") { if option.text_of("reasoningEffort") is .Some(effort) { efforts.push(effort.to_owned()) } }
+    let supports_fast = false
+    for tier in model.items_of("serviceTiers") { if tier.is_text("id", FAST_TIER) { supports_fast = true } }
+    Model {
+        name: (model.text_of("displayName") ?? value).to_owned(),
+        value: value.clone(),
+        efforts,
+        default_effort: (model.text_of("defaultReasoningEffort") ?? USUAL_EFFORT).to_owned(),
+        supports_fast,
+        defaults_to_fast: model.is_text("defaultServiceTier", FAST_TIER),
+    }
+}
+
+priv fn mode_named(id: str) -> Option<Mode> {
+    for mode in modes() { if mode.id == id { return .Some(mode.clone()) } }
+    .None
+}
+
+priv fn modes() -> Vec<Mode> {
+    let anywhere = server.values.object().with_text("type", "dangerFullAccess")
+    let workspace = server.values.object()
+        .with_flag("excludeSlashTmp", false)
+        .with_flag("excludeTmpdirEnvVar", false)
+        .with_flag("networkAccess", false)
+        .with_text("type", "workspaceWrite")
+        .with("writableRoots", server.values.list([]))
+    [
+        Mode {
+            id: "plan",
+            name: "Plan",
+            description: "Plans first with full system access and no command approvals.",
+            canonical: "plan",
+            approval: "never",
+            sandbox: anywhere.clone(),
+            plans: true,
+        },
+        Mode {
+            id: "read-only",
+            name: "Read-only",
+            description: "Requires approval to edit files and run commands.",
+            canonical: "readOnly",
+            approval: "on-request",
+            sandbox: server.values.object().with_flag("networkAccess", false).with_text("type", "readOnly"),
+        },
+        Mode {
+            id: "agent",
+            name: "Agent",
+            description: "Read and edit files, and run commands.",
+            canonical: "ask",
+            approval: "on-request",
+            sandbox: workspace,
+        },
+        Mode {
+            id: "agent-full-access",
+            name: "Agent (full access)",
+            description: "Codex can edit files outside this workspace and run commands with network access.",
+            canonical: "fullAccess",
+            approval: "never",
+            sandbox: anywhere,
+        },
+    ]
+}

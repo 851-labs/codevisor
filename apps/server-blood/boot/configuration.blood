@@ -1,0 +1,97 @@
+namespace server.boot
+
+priv const CLOUD_SIGN_INS: str = "cloud-sign-ins"
+
+pub struct Given { pub flags: Flags, pub env: server.environment.Environment, pub places: Places, pub modes: Modes, pub runtime: Runtime, pub host: str, pub boot_id: str, pub is_app_owned: bool, pub is_service_managed: bool, pub hostname: str }
+
+pub fn Given.identity(given: Given) -> server.values.Value needs { std.sys.Process } {
+    server.values.object()
+        .with_some_text("version", given.runtime.version)
+        .with_text("bootId", given.boot_id)
+        .with_number("processId", std.sys.Process.pid().to_u64())
+        .with_flag("appOwned", given.is_app_owned)
+        .with_flag("serviceManaged", given.is_service_managed)
+        .with_all(given.runtime.build.clone())
+}
+
+pub fn Given.configuration(given: Given, id: str, plan: Plan, port: u16) -> server.values.Value needs { server.app.AppHost } {
+    let data = given.places.data
+    let is_dev = given.env.get("CODEVISOR_DEV_INSTANCE_ID") is .Some(_) || given.env.get("HERDMAN_DEV_INSTANCE_ID") is .Some(_)
+    let auth = server.values.object().with_flag("allowLocalhostWithoutAuth", given.modes.needs_token()).with_flag("requireBearerToken", given.modes.needs_token())
+    given.identity()
+        .with_text("id", id)
+        .with_text("name", given.flags.get("name") ?? if given.host == THIS_MACHINE { "Local Codevisor" } else { given.hostname.clone() })
+        .with_text("kind", given.modes.kind)
+        .with_text("host", given.host)
+        .with_number("port", port.to_u64())
+        .with_flag("directPathEnabled", given.modes.direct_path == "enabled")
+        .with_text("worktreeNameStyle", if is_dev { "development" } else { "production" })
+        .with("auth", auth)
+        .with_text("icon", machine_icon())
+        .with_text("hostname", given.hostname)
+        .with_text("dataDirectory", data)
+        .with_text("databasePath", given.places.database)
+        .with_text("homeDirectory", given.places.home)
+        .with_text("worktreesRoot", worktrees_root(given.places.home, given.env))
+        .with_some_text("repositoriesRoot", given.env.get("CODEVISOR_REPOS_ROOT"))
+        .with_text("videoTool", given.runtime.video_tool(given.env))
+        .with_some_text("pluginsFolder", given.runtime.plugins_folder(given.env))
+        .with_text("runtimeFolder", given.runtime.root)
+        .with_text("logsFolder", logs_folder(given.env, given.places.home))
+        .with_some_text("desktopFolder", if server.desktops.machine_with(data, "").has_desktops() { .Some(data.clone()) } else { Option<str>.None })
+        .with_text("nodeProgram", given.runtime.node_program(given.env))
+        .with_flag("showsDevPlugins", given.env.get("CODEVISOR_DEV_INSTANCE_ID") is .Some(_))
+        .with_text("skillsFolder", server.files.join(data, "skills"))
+        .with_text("sharedFilesFolder", server.files.join(data, "sync-blobs"))
+        .with_text("restartSnapshotPath", server.files.join(data, "restart-resume.json"))
+        .with_text("pausedTurnsPath", server.files.join(data, "paused-for-update.json"))
+        .with_text("storageMovePath", storage_journal(data))
+        .with_flag("sharesCredentials", true)
+        .with_flag("sharesAccounts", true)
+        .with_flag("usesKeychain", true)
+        .with_flag("installsNativeHost", given.modes.kind == "local" || !is_dev)
+        .with_flag("signInsFromCloud", (given.env.get("CODEVISOR_CLOUD_SIGN_INS") ?? "") == "1" || server.files.exists(server.files.join(data, CLOUD_SIGN_INS)))
+        .with_flag("workspaceGit", true)
+        .with_flag("adoptsFormerSkills", true)
+        .with_flag("machineStats", true)
+        .with_flag("desktop", true)
+        .with_flag("webPages", true)
+        .with_flag("cloud", true)
+        .with_flag("stressesTranscripts", (given.env.get("TRANSCRIPT_STRESS") ?? "") == "1")
+        .with("reporting", server.telemetry.destinations_for(given.env, is_dev))
+        .with_flag("keepsAwake", std.os.target() == .MacOs)
+        .with("firstRunProjects", server.values.object())
+        .with_some("updater", if given.runtime.version is .Some(_) { Option<server.values.Value>.Some(given.updater(id, plan)) } else { .None })
+}
+
+fn storage_journal(data: str) -> str { server.files.join(data, "storage-move.json") }
+
+fn logs_folder(env: server.environment.Environment, home: str) -> str { env.get("CODEVISOR_LOGS_DIR") ?? server.files.join(home, ".codevisor/logs") }
+
+priv fn Given.updater(given: Given, id: str, plan: Plan) -> server.values.Value {
+    server.values.object()
+        .with_flag("appHosted", given.is_named("APP_HOSTED"))
+        .with_some_text("requestPath", given.env.get("CODEVISOR_APP_UPDATE_REQUEST_PATH"))
+        .with_some_text("repository", given.env.get("CODEVISOR_GITHUB_REPOSITORY"))
+        .with_some_text("legacyBaseUrl", given.first(["CODEVISOR_LEGACY_RELEASE_BASE_URL", "CODEVISOR_RELEASE_BASE_URL", "HERDMAN_RELEASE_BASE_URL"]))
+        .with_text("program", given.runtime.program)
+        .with_some_text("invocationId", given.env.get("INVOCATION_ID"))
+        .with("serveArgs", server.values.texts(given.next_flags(id, plan)))
+}
+
+priv fn Given.next_flags(given: Given, id: str, plan: Plan) -> Vec<str> {
+    let words: Vec<str> = ["--host", given.host.clone()]
+    words.append_cloned(plan.flags())
+    words.append_cloned(["--db", given.places.database.clone(), "--serverId", id.clone(), "--auth", given.modes.auth.clone(), "--direct-path", given.modes.direct_path.clone()])
+    for name in ["name", "kind"] {
+        if given.flags.get(name) is .Some(value) { words.append_cloned(["--$name", value]) }
+    }
+    words
+}
+
+priv fn Given.is_named(given: Given, name: str) -> bool { (given.env.get("CODEVISOR_$name") ?? "") == "1" || (given.env.get("HERDMAN_$name") ?? "") == "1" }
+
+priv fn Given.first(given: Given, names: Vec<str>) -> Option<str> {
+    for name in names { if given.env.get(name) is .Some(value) { return .Some(value) } }
+    .None
+}

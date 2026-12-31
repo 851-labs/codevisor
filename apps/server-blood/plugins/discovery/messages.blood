@@ -1,0 +1,34 @@
+namespace server.plugins.discovery
+
+fn outcome(kind: str, item: server.values.Value) -> server.values.Value {
+    let needs: Option<str> = if kind == "requested" { .Some(need_of(item)) } else { .None }
+    server.values.object()
+        .with_text("outcome", kind)
+        .with_copy("plugin", item)
+        .with_copy("name", item)
+        .with_copy("accounts", item)
+        .with_some_text("needs", needs)
+        .with_text("next", next_step(kind, item))
+}
+
+fn finished_message(app: server.app.App, item: server.values.Value) -> str needs { server.app.AppHost } {
+    let name = item.said("name")
+    let plugin = item.said("plugin")
+    let accounts = item.texts_of("accounts")
+    let lines: Vec<str> = ["The user finished setting up $name from the card you showed. It's installed and ready to use."]
+    if accounts.len() > 0 { lines.push("Signed-in accounts: ${std.text.join(accounts, ", ")}.") }
+    lines.push("Carry on with what you needed it for. plugins.describe({ plugin: ${server.values.text(plugin).to_json()} }) lists its tools.")
+    let header = "type=\"plugin.setup_finished\" plugin=\"${server.reports.attribute(name)}\" pluginId=\"${server.reports.attribute(plugin)}\""
+    server.reports.from_machine(server.reports.event_block(header, std.text.join(lines, "\n")), app.settings.id, server.fleet.own_name(app))
+}
+
+priv fn need_of(item: server.values.Value) -> str { if item.is_on("installed") { "connect" } else { "install" } }
+
+priv fn next_step(kind: str, item: server.values.Value) -> str {
+    let name = item.said("name")
+    match kind {
+        "ready" => "$name is ready to use. No card was shown.",
+        "disabled" => "$name is installed but turned off, so no card was shown. Ask the user to turn it on in Settings › Plugins.",
+        _ => "A card to ${need_of(item)} $name is in the chat and stays there. Tell the user in one sentence what it's for, then end your turn. A hidden <codevisor-event type=\"plugin.setup_finished\"> arrives when $name is ready, so don't wait, poll, or call this again.",
+    }
+}

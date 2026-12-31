@@ -1,0 +1,68 @@
+namespace server.harness
+
+priv const LONGEST_DETAIL: u64 = 240
+priv const MINIFIED_LENGTH: u64 = 180
+priv const MINIFIED_SPACES: f64 = 0.12
+priv const LEAST_KEPT: f64 = 0.6
+
+pub fn clamped(text: str, limit: u64) -> str {
+    let collapsed = server.text.collapsed(text)
+    if server.text.unit_length(collapsed) <= limit { return collapsed }
+    let end = server.text.first_units(collapsed, limit - 1).len
+    if (try collapsed[..end].rfind(" ")) is .Ok(space) {
+        if server.text.unit_length(collapsed[..space]).to_f64() > limit.to_f64() * LEAST_KEPT { end = space }
+    }
+    "${std.text.trim_end(collapsed[..end])}…"
+}
+
+pub fn failure_detail(text: str) -> Option<str> {
+    let detail = clamped(text, LONGEST_DETAIL)
+    if detail == "" { .None } else { .Some(detail) }
+}
+
+pub fn process_failure(stderr: str, fallback: str, is_harmless: (str) -> bool) -> str {
+    let meaningful: Vec<str> = []
+    for raw in std.text.split(plain_text(stderr), "\n") {
+        let line = std.text.trim(raw).clone()
+        if !is_noise(line) && !is_harmless(line) { meaningful.push(line) }
+    }
+    if missing_library(meaningful) is .Some(message) { return clamped(message, LONGEST_DETAIL) }
+    for line in meaningful {
+        if error_message(line) is .Some(message) { return clamped(message, LONGEST_DETAIL) }
+    }
+    if meaningful.len() == 0 { fallback.clone() } else { clamped(meaningful[0], LONGEST_DETAIL) }
+}
+
+pub fn plain_text(text: str) -> str {
+    if !text.contains("\u{1b}") && !text.contains("\u{9b}") { return text.clone() }
+    server.text.replaced(text, "[\\x{1B}\\x{9B}][\\[\\]()#;?]*(?:(?:(?:[a-zA-Z\\d]*(?:;[a-zA-Z\\d]*)*)?\\x{07})|(?:(?:\\d{1,4}(?:;\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]))", { found => "" })
+}
+
+priv fn missing_library(lines: Vec<str>) -> Option<str> {
+    let at = lines.find_index({ line => library_message(line) is .Some(_) })?
+    let message = library_message(lines[at])?
+    if at + 1 >= lines.len() { return .Some(message) }
+    let .Some(reference) = server.text.first_match(lines[at + 1], "^Referenced from:\\s*(?:<[^>]*>\\s*)?(\\S.*)$") else { return .Some(message) }
+    .Some("$message, needed by ${reference.said(1)}")
+}
+
+priv fn library_message(line: str) -> Option<str> {
+    if !line.starts_with("dyld[") { return .None }
+    .Some(server.text.first_match(line, "^dyld\\[\\d+\\]:\\s*(Library not loaded:\\s*\\S.*)$")?.said(1))
+}
+
+priv fn error_message(line: str) -> Option<str> {
+    if !line.contains("Error:") { return .None }
+    .Some(server.text.first_match(line, "^(?:Uncaught\\s+)?(?:[A-Za-z_$][\\w$]*)?Error:\\s*(\\S.*)$")?.said(1))
+}
+
+priv fn is_noise(line: str) -> bool {
+    line == "" || line.starts_with("at ") || server.text.matches(line, "^Node\\.js\\s+v\\d") || is_minified(line)
+}
+
+priv fn is_minified(line: str) -> bool {
+    let length = server.text.unit_length(line)
+    if length <= MINIFIED_LENGTH { return false }
+    let spaces = line.count(" ") + line.count("\t")
+    spaces.to_f64() / length.to_f64() < MINIFIED_SPACES
+}

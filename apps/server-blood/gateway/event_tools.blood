@@ -1,0 +1,76 @@
+namespace server.gateway
+
+priv const SUBSCRIPTIONS: str = "/v1/plugins/events/subscriptions"
+
+fn event_tool_answer(run: Run, tool: str, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    match tool {
+        "events.topics" => .Some(topics(run, checked(run.app, tool, args)?)?),
+        "events.subscribe" => .Some(subscribed_to_event(run, checked(run.app, tool, args)?)?),
+        "events.preview" => .Some(call_api(run, tool, ApiRequest { method: "POST", path: "/v1/plugins/events/preview", body: .Some(event_wish(checked(run.app, tool, args)?)) })?),
+        "events.subscriptions" => .Some(held_events(run)?),
+        "events.unsubscribe" => .Some(left_event(run, checked(run.app, tool, args)?.said("subscriptionId"))?),
+        "events.get" => .Some(call_api(run, tool, ApiRequest { method: "GET", path: "/v1/plugins/events/${part_of(checked(run.app, tool, args)?, "eventId")}" })?),
+        "plugins.search" => .Some(call_api(run, tool, ApiRequest { method: "GET", path: "/v1/plugins/search", query: asked_pairs(checked(run.app, tool, args)?, ["query"]) })?),
+        "plugins.describe" => .Some(call_api(run, tool, ApiRequest { method: "GET", path: "/v1/plugins/describe/${part_of(checked(run.app, tool, args)?, "plugin")}" })?),
+        "plugins.request_setup" => .Some(requested_setup(run, checked(run.app, tool, args)?)?),
+        _ => .None,
+    }
+}
+
+priv fn topics(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let listed = call_api(run, "events.topics", ApiRequest { method: "GET", path: "/v1/plugins/events/types", query: asked_pairs(args, ["query"]) })?
+    server.values.object().with("items", server.values.list([shown_topic(topic) for topic in listed.items_of("types")]))
+}
+
+priv fn shown_topic(topic: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy_as("plugin", topic, "pluginName")
+        .with_copy_as("event", topic, "name")
+        .with_copy("description", topic)
+        .with_copy("payloadSchema", topic)
+        .with_copy_as("arguments", topic, "inputSchema")
+}
+
+priv fn event_wish(args: server.values.Value) -> server.values.Value {
+    without_nulls(server.values.object()
+        .with_copy("plugin", args)
+        .with_copy("event", args)
+        .with_copy("filter", args)
+        .with_copy_as("accountId", args, "account"))
+}
+
+priv fn subscribed_to_event(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let caller = local_caller(run, "events.subscribe")?
+    let more = without_nulls(server.values.object().with_copy("note", args).with_copy("arguments", args).with_copy("once", args))
+    let body = event_wish(args).with_text("sessionId", caller).with_all(more)
+    shown_event_subscription(call_api(run, "events.subscribe", ApiRequest { method: "POST", path: SUBSCRIPTIONS.clone(), body: .Some(body) })?)
+}
+
+priv fn held_events(run: Run) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let caller = local_caller(run, "events.subscriptions")?
+    let held = call_api(run, "events.subscriptions", ApiRequest { method: "GET", path: SUBSCRIPTIONS.clone(), query: [("sessionId", caller)] })?
+    server.values.object().with("items", server.values.list([shown_event_subscription(entry) for entry in held.items_of("subscriptions")]))
+}
+
+priv fn left_event(run: Run, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let _ = local_caller(run, "events.unsubscribe")?
+    let _ = call_api(run, "events.unsubscribe", ApiRequest { method: "DELETE", path: "$SUBSCRIPTIONS/${server.text.uri_component(id)}" })?
+    server.values.object().with_text("subscriptionId", id).with_flag("removed", true)
+}
+
+priv fn shown_event_subscription(entry: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy_as("subscriptionId", entry, "id")
+        .with_copy_as("plugin", entry, "pluginName")
+        .with_copy("event", entry)
+        .with_copy("filter", entry)
+        .with_copy("explained", entry)
+        .with_copy("note", entry)
+        .with_copy("once", entry)
+        .with_copy("pausedReason", entry)
+}
+
+priv fn requested_setup(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let body = server.values.object().with_text("sessionId", local_caller(run, "plugins.request_setup")?).with_copy("plugin", args).with_copy("reason", args)
+    call_api(run, "plugins.request_setup", ApiRequest { method: "POST", path: "/v1/plugins/setup-requests", body: .Some(body) })?
+}

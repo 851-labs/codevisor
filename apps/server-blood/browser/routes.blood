@@ -1,0 +1,51 @@
+namespace server.browser
+
+priv const ROOT: str = "/v1/browser-use"
+priv const PLACES: [str; 4] = ["install", "folder", "chrome", "web-store"]
+priv const ARCHIVE_NAME: str = "Codevisor Chrome Extension.zip"
+
+pub fn browser_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if !request.path.starts_with(ROOT) { return .None }
+    if !app.settings.has_tools { fail server.http.refused(501, "Browser Use is unavailable") }
+    if request.is("GET", ROOT) { return .Some(server.http.ok(configuration(app))) }
+    if request.is("GET", "$ROOT/extension/archive") { return .Some(archive_reply(app)?) }
+    if request.is("GET", "$ROOT/extension/icon") { return .Some(file_reply(server.chrome.icon_path(app), "image/png")?) }
+    let found = request.at("POST", "$ROOT/extension/:place")? ?? fail no_route()
+    let place = found.said("place")
+    if !PLACES.to_vec().contains(place) { fail no_route() }
+    server.http.allowed(try show(app, place))?
+    .Some(server.http.ok(configuration(app)))
+}
+
+priv fn show(app: server.app.App, place: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match place {
+        "install" => server.chrome.show_installer(app)?,
+        "folder" => server.chrome.show_folder(app)?,
+        "chrome" => server.chrome.show_extensions_page(app)?,
+        "web-store" => server.chrome.show_web_store()?,
+        _ => {},
+    }
+}
+
+priv fn configuration(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let folder: Option<str> = if server.chrome.is_prepared(app) { .Some(server.chrome.extension_folder(app)) } else { .None }
+    server.values.object()
+        .with_flag("chromeAvailable", server.chrome.has_chrome())
+        .with_flag("chromeConnected", server.chrome.is_connected(app))
+        .with_flag("managedAvailable", is_ready(app))
+        .with_flag("extensionFlowSupported", app.settings.kind != "remote")
+        .with_text("extensionSetupMode", server.chrome.setup_mode())
+        .with_flag("unpackedExtensionInstalled", server.chrome.has_unpacked_copy())
+        .with_some_text("developmentExtensionPath", folder)
+}
+
+priv fn archive_reply(app: server.app.App) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    file_reply(server.chrome.archive_path(app), "application/zip")?.with_header("Content-Disposition", "attachment; filename=\"$ARCHIVE_NAME\"")
+}
+
+priv fn file_reply(path: str, kind: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let bytes = server.http.allowed(try server.files.bytes_of(path))?
+    server.http.bytes_reply(200, kind, bytes.view_of().to_vec()).with_header("Cache-Control", "no-store")
+}
+
+priv fn no_route() -> server.http.Refused { server.http.not_found("Browser Use route not found") }

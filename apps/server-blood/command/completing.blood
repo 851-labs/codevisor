@@ -1,0 +1,69 @@
+namespace server.command
+
+priv struct Place { path: Vec<str>, command: Command }
+
+pub fn completions(shell: str) -> str {
+    let places = places_below([], tree())
+    if shell == "fish" { return for_fish(places) }
+    if shell == "zsh" { return "autoload -U +X bashcompinit && bashcompinit\n${for_bash(places)}" }
+    for_bash(places)
+}
+
+priv fn places_below(path: Vec<str>, command: Command) -> Vec<Place> {
+    let places = [Place { path: path.clone(), command: command.clone() }].to_vec()
+    for child in command.children {
+        let below = path.clone()
+        below.push(child.name.clone())
+        places.append_cloned(places_below(below, child))
+    }
+    places
+}
+
+priv fn for_bash(places: Vec<Place>) -> str {
+    let known = ["\"${full_name(place.path)}\"" for place in places if !place.path.is_empty()]
+    let choices = ["    \"${full_name(place.path)}\") words=\"${std.text.join(place.words(), " ")}\" ;;" for place in places]
+    let lines: Vec<str> = [
+        "_codevisor() {",
+        "  local place=\"codevisor\" words=\"\" i",
+        "  for ((i = 1; i < COMP_CWORD; i++)); do",
+        "    case \"$$place $${COMP_WORDS[i]}\" in",
+        "      ${std.text.join(known, "|")}) place=\"$$place $${COMP_WORDS[i]}\" ;;",
+        "    esac",
+        "  done",
+        "  case \"$$place\" in",
+    ]
+    lines.append_cloned(choices)
+    lines.append_cloned(["  esac", "  COMPREPLY=($$(compgen -W \"$$words\" -- \"$${COMP_WORDS[COMP_CWORD]}\"))", "}", "complete -F _codevisor codevisor"])
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn Place.words(place: Place) -> Vec<str> {
+    let words = [child.name.clone() for child in place.command.children]
+    for flag in place.command.flags { words.push("--${flag.name}") }
+    words.append_cloned(["--help"])
+    words
+}
+
+priv fn for_fish(places: Vec<Place>) -> str {
+    let lines: Vec<str> = []
+    for place in places {
+        let when = place.fish_condition()
+        for child in place.command.children { lines.push("complete -c codevisor -n '$when' -f -a '${child.name}' -d '${fish_text(child.about)}'") }
+        for flag in place.command.flags { lines.push("complete -c codevisor -n '$when' -f -l ${flag.name}${fish_options(flag)} -d '${fish_text(flag.about)}'") }
+    }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn Place.fish_condition(place: Place) -> str {
+    if place.path.is_empty() { return "__fish_use_subcommand" }
+    let seen = std.text.join(["__fish_seen_subcommand_from $name" for name in place.path], "; and ")
+    if place.command.children.is_empty() { return seen }
+    "$seen; and not __fish_seen_subcommand_from ${std.text.join([child.name.clone() for child in place.command.children], " ")}"
+}
+
+priv fn fish_options(flag: Flag) -> str {
+    let short = if flag.short == "" { "" } else { " -s ${flag.short}" }
+    if flag.kind == .Switch { short } else { "$short -r" }
+}
+
+priv fn fish_text(text: str) -> str { std.text.replace(std.text.replace(text, "\\", "\\\\"), "'", "\\'") }

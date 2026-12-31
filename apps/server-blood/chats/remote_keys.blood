@@ -1,0 +1,39 @@
+namespace server.chats
+
+priv const REMOTE_KEY: str = "remote2:"
+priv const LEGACY_REMOTE_KEY: str = "remote:"
+priv const LEGACY_NO_SESSION: str = "none"
+
+pub fn remote_key(machine: str, session: Option<str>) -> str {
+    "$REMOTE_KEY${server.text.uri_component(machine)}:${server.text.uri_component(session ?? "")}"
+}
+
+pub fn parse_remote_key(key: str) -> Option<AgentRef> {
+    if key.starts_with(REMOTE_KEY) { return parse_encoded(key.strip_prefix(REMOTE_KEY) ?? "") }
+    if key.starts_with(LEGACY_REMOTE_KEY) { return parse_legacy(key.strip_prefix(LEGACY_REMOTE_KEY) ?? "") }
+    .None
+}
+
+pub fn is_relayed_without_agent(key: str) -> bool {
+    if !key.starts_with(REMOTE_KEY) { return false }
+    let parts = (key.strip_prefix(REMOTE_KEY) ?? "").split(":")
+    parts.len() == 2 && parts[0] != "" && parts[1] == ""
+}
+
+priv fn parse_encoded(key: str) -> Option<AgentRef> {
+    let parts = key.split(":")
+    if parts.len() != 2 { return .None }
+    remote_ref(server.text.decoded_component(parts[0])?, server.text.decoded_component(parts[1])?)
+}
+
+priv fn parse_legacy(key: str) -> Option<AgentRef> {
+    let parts = key.split(":")
+    let session = parts[parts.len() - 1].clone()
+    if session == LEGACY_NO_SESSION { return .None }
+    let machine = key.strip_suffix(":$session") ?? ""
+    remote_ref(machine, session)
+}
+
+priv fn remote_ref(machine: str, session: str) -> Option<AgentRef> {
+    if machine == "" || session == "" { .None } else { .Some(AgentRef { agent: session.clone(), machine: machine.clone() }) }
+}

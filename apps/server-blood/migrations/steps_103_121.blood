@@ -1,0 +1,260 @@
+namespace server.migrations
+
+priv fn steps_103_121() -> Vec<Migration> {
+    [
+        Migration { id: 103, name: "every machine uses the shared harness accounts, with no machine-only overrides", script: """
+            delete from sync_entries where namespace = 'local.harness-account-overrides';
+            delete from sync_entries
+              where namespace = 'local.shared-accounts' and key like 'disabled:%';
+            delete from sync_entries
+              where namespace = 'local.shared-provider-accounts' and key like 'provider:%';
+            """ },
+        Migration { id: 104, name: "a bot's messages belong to a conversation that records who is in it", then: .Some(.MoveBotMessages), script: """
+            create table conversations (
+              id text primary key,
+              server_id text not null,
+              created_at text not null
+            );
+            create table conversation_participants (
+              id text primary key,
+              conversation_id text not null references conversations(id) on delete cascade,
+              kind text not null check(kind in ('user', 'bot', 'agent')),
+              bot_id text references bots(id) on delete cascade,
+              agent_id text,
+              agent_machine_id text,
+              created_at text not null
+            );
+            create index conversation_participants_conversation_idx
+              on conversation_participants(conversation_id);
+            create index conversation_participants_bot_idx on conversation_participants(bot_id);
+            create table conversation_messages (
+              id text primary key,
+              conversation_id text not null references conversations(id) on delete cascade,
+              sequence integer not null,
+              sender_id text references conversation_participants(id) on delete set null,
+              text text not null,
+              attachments text,
+              created_at text not null
+            );
+            create unique index conversation_messages_sequence_idx
+              on conversation_messages(conversation_id, sequence);
+            alter table bots add column conversation_id text references conversations(id) on delete set null;
+            create index bots_session_idx on bots(session_id);
+            """ },
+        Migration { id: 105, name: "claude runs only on accounts codevisor manages, never the machine's own claude profile", script: """
+                  update sessions set harness_account_id = null
+                    where harness_account_id in (
+              select id from harness_accounts
+                where harness_id = 'claude-code' and profile_kind = 'default' and removed_at is null
+            );
+                  delete from harness_account_selection
+                    where account_id in (
+              select id from harness_accounts
+                where harness_id = 'claude-code' and profile_kind = 'default' and removed_at is null
+            );
+                  update harness_accounts set removed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    where id in (
+              select id from harness_accounts
+                where harness_id = 'claude-code' and profile_kind = 'default' and removed_at is null
+            );
+            """ },
+        Migration { id: 106, name: "a conversation can include a bot or an agent that lives on another machine", script: """
+            alter table conversation_participants add column remote_bot_id text;
+            alter table conversation_participants add column name text;
+            """ },
+        Migration { id: 107, name: "a chat releases its files however it is deleted", then: .Some(.LinkChatFiles), script: """
+            create trigger session_files_release_file after delete on session_files
+            begin
+              delete from files where id = old.file_id and purge_with_chats = 1
+                and not exists (select 1 from session_files where file_id = old.file_id);
+            end;
+            """ },
+        Migration { id: 108, name: "event subscriptions and events can come from a built-in source, not only a plugin", script: """
+            create table plugin_event_subscriptions_next (
+              id text primary key,
+              session_id text not null references sessions(id) on delete cascade,
+              server_id text not null,
+              account_id text,
+              event_name text not null,
+              arguments text not null default '{}',
+              filter text,
+              explained text not null,
+              note text,
+              once integer not null default 0,
+              created_by text not null check(created_by in ('agent', 'user')),
+              paused_reason text,
+              created_at text not null
+            );
+            insert into plugin_event_subscriptions_next select
+              id, session_id, server_id, account_id, event_name, arguments, filter, explained, note, once,
+              created_by, paused_reason, created_at
+              from plugin_event_subscriptions;
+            drop table plugin_event_subscriptions;
+            alter table plugin_event_subscriptions_next rename to plugin_event_subscriptions;
+            create index plugin_event_subscriptions_source
+              on plugin_event_subscriptions(server_id, event_name);
+            create index plugin_event_subscriptions_session on plugin_event_subscriptions(session_id);
+
+            create table plugin_events_next (
+              id text primary key,
+              server_id text not null,
+              account_id text not null default '',
+              event_name text not null,
+              source_event_id text not null,
+              occurred_at text not null,
+              received_at text not null,
+              data text not null,
+              unique(server_id, account_id, event_name, source_event_id)
+            );
+            insert into plugin_events_next select
+              id, server_id, account_id, event_name, source_event_id, occurred_at, received_at, data
+              from plugin_events;
+            drop table plugin_events;
+            alter table plugin_events_next rename to plugin_events;
+            create index plugin_events_recent on plugin_events(server_id, event_name, received_at);
+            """ },
+        Migration { id: 109, name: "checkouts: one per worktree, retired when the worktree is archived, so a reused name starts a new one", then: .Some(.SplitCheckouts), script: """
+            create table checkouts_next (
+              id text primary key,
+              server_id text not null,
+              project_id text not null references projects(id) on delete cascade,
+              worktree_id text,
+              worktree_name text,
+              path text not null,
+              git_branch text,
+              git_detached_head text,
+              git_pull_request text,
+              git_known integer not null default 0,
+              created_at text not null,
+              updated_at text,
+              retired_at text
+            );
+            insert into checkouts_next select
+              id, server_id, project_id, worktree_id, worktree_name, path, git_branch, git_detached_head,
+              git_pull_request, git_known, created_at, updated_at, null
+              from checkouts;
+            drop table checkouts;
+            alter table checkouts_next rename to checkouts;
+            create unique index checkouts_current_place_idx
+              on checkouts(server_id, path) where retired_at is null;
+            create index checkouts_worktree_idx on checkouts(worktree_id);
+            """ },
+        Migration { id: 110, name: "workspaces and chats keep their folder, branch and worktree on the checkout only", script: """
+            drop trigger if exists navigation_sessions_update;
+            alter table workspaces drop column root_directory;
+            alter table workspaces drop column git_branch;
+            alter table workspaces drop column git_detached_head;
+            alter table workspaces drop column git_pull_request;
+            alter table workspaces drop column git_known;
+            alter table sessions drop column worktree_name;
+            """ },
+        Migration { id: 111, name: "a bot's sub-agents made before sub-agents lost their workspace lose theirs too", script: """
+            create temp table bot_agent_workspaces as
+              with recursive bot_agents(id) as (
+                select sessions.id from sessions
+                  where sessions.is_detached = 0
+                    and sessions.created_by_agent_id in (select session_id from bots)
+                union
+                select sessions.id from sessions
+                  join bot_agents on sessions.created_by_agent_id = bot_agents.id
+                  where sessions.is_detached = 0
+              )
+              select workspaces.id from workspaces
+                where workspaces.main_session_id in (select id from bot_agents)
+                  and workspaces.id not in (select workspace_id from bots)
+                  and not exists (
+                    select 1 from sessions
+                      where sessions.workspace_id = workspaces.id
+                        and sessions.id not in (select id from bot_agents)
+                  );
+            delete from workspace_panes
+              where workspace_id in (select id from bot_agent_workspaces);
+            update sessions set workspace_id = null
+              where workspace_id in (select id from bot_agent_workspaces);
+            delete from workspaces where id in (select id from bot_agent_workspaces);
+            drop table bot_agent_workspaces;
+            """ },
+        Migration { id: 112, name: "bots say what they do, and each machine keeps the list of bots on the others", script: """
+            alter table bots add column about text;
+            create table fleet_bots (
+              machine_id text not null,
+              bot_id text not null,
+              machine_name text not null,
+              name text not null,
+              about text,
+              primary key (machine_id, bot_id)
+            );
+            """ },
+        Migration { id: 113, name: "find the plugin setup cards shown in chats", script: """
+            create index transcript_entries_plugin_setup on transcript_entries(item_id)
+              where category = 'plugin_setup';
+            """ },
+        Migration { id: 114, name: "an agent can ask to archive itself or its workspace once its turn ends", script: """
+            create table deferred_archives (
+              session_id text primary key references sessions(id) on delete cascade,
+              target text not null check(target in ('chat', 'workspace')),
+              workspace_id text,
+              scheduled_at text not null,
+              due integer not null default 0 check(due in (0, 1)),
+              check(target = 'chat' or workspace_id is not null)
+            );
+            create index deferred_archives_workspace on deferred_archives(workspace_id);
+            create index deferred_archives_due on deferred_archives(due) where due = 1;
+            """ },
+        Migration { id: 115, name: "every chat has a harness: drop empty chats without one, and give the rest Claude Code", then: .Some(.DropHarnesslessChats) },
+        Migration { id: 116, name: "remember the last runner event saved for each chat, so a resent event is never saved twice", script: """
+            create table runner_event_receipts (
+              journal_id text not null,
+              route text not null,
+              seq integer not null,
+              primary key (journal_id, route)
+            ) without rowid;
+            """ },
+        Migration { id: 117, name: "remember replies whose file links still need capturing, so a crash can't skip them", script: """
+            create table pending_text_captures (
+              item_id text not null references chat_items(id) on delete cascade,
+              entry_key text not null,
+              parent_id text not null,
+              primary key (item_id, entry_key)
+            ) without rowid;
+            """ },
+        Migration { id: 118, name: "remember the harness of an agent on another machine so its thread avatar can show it", script: """
+            alter table conversation_participants add column harness_id text;
+            """ },
+        Migration { id: 119, name: "remember chats being erased so an interrupted delete finishes after a restart", script: """
+            create table session_erasures (
+              session_id text primary key references sessions(id) on delete cascade,
+              requested_at text not null
+            );
+            """ },
+        Migration { id: 120, name: "keep each chat's live turn, and the queued prompt it runs, in the database", script: """
+            create table if not exists session_turns (
+              session_id text primary key references sessions(id) on delete cascade,
+              turn_id text,
+              started_at text not null
+            );
+            alter table prompt_queue_items add column app_contexts text;
+            alter table prompt_queue_items add column claim_order integer;
+            """ },
+        Migration { id: 121, name: "keep what a chat still has to tell the agents watching it in the database", script: """
+            create table if not exists session_announcements (
+              id integer primary key autoincrement,
+              session_id text not null references sessions(id) on delete cascade,
+              type text not null,
+              detail text not null,
+              created_at text not null
+            );
+            create index if not exists session_announcements_by_session
+              on session_announcements(session_id, id);
+            create table if not exists session_announced_actions (
+              session_id text primary key references sessions(id) on delete cascade,
+              action_kind text
+            );
+            create table if not exists session_event_wakes (
+              subscriber_id text not null references sessions(id) on delete cascade,
+              source_id text not null,
+              primary key (subscriber_id, source_id)
+            );
+            """ },
+    ]
+}

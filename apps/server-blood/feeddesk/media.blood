@@ -1,0 +1,114 @@
+namespace server.feeddesk
+
+pub const MEDIA_PATH: str = "fleet.feed_media"
+
+priv const MOST_ITEMS: u64 = 4
+priv const CHUNK_BYTES: u64 = 4194304
+priv const CALL_NS: u64 = 60000000000
+
+fn captured_media(app: server.app.App, inputs: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if inputs.len() > MOST_ITEMS { fail server.http.refused(422, "A post can carry at most $MOST_ITEMS images or videos") }
+    let media: Vec<server.values.Value> = []
+    for input in inputs { media.push(captured_item(app, input)?) }
+    media
+}
+
+fn media_attachments(app: server.app.App, post: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let attachments: Vec<server.values.Value> = []
+    for item in post.items_of("media") {
+        if metadata_of(app, item.said("fileId"))? is .None { continue }
+        attachments.push(server.values.object().with_copy("fileId", item).with_copy("name", item).with_copy("mimeType", item).with_copy("sizeBytes", item).with_text("kind", kind_of(item.said("mimeType"))))
+    }
+    attachments
+}
+
+fn copy_missing_media(app: server.app.App, holder: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !app.settings.joins_cloud || holder.is_text("machineId", app.settings.id) { return }
+    for item in holder.items_of("media") {
+        let known = metadata_of(app, item.said("fileId")) catch { failure => fail server.thrown.Thrown.plain(failure.message) }
+        if known is .None { copy_item(app, holder.said("machineId"), item)? }
+    }
+}
+
+pub fn copy_missed_media(app: server.app.App) needs { server.app.AppHost } {
+    let online = [peer.id.clone() for peer in server.fleet.peers(app) if peer.presence.is_on("online")]
+    if online.is_empty() { return }
+    let holders: Option<Vec<server.values.Value>> = try app.with_store({ mut store => server.feed.media_holders(mut store.db)? })
+    for holder in holders ?? [] {
+        if app.is_closing() { return }
+        if online.contains(holder.said("machineId")) { let _: Option<()> = try copy_missing_media(app, holder) }
+    }
+}
+
+pub fn read_media(app: server.app.App, call: server.fleet.FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    call.require_verified("read the feed")?
+    if !server.shapes.matches("FleetFeedMediaRequest", args) { fail server.http.bad_request("Expected { fileId, offset }") }
+    let id = args.said("fileId")
+    let holders = app.with_store({ mut store => server.feed.media_holders(mut store.db)? })?
+    if !holders.any({ holder => holder.items_of("media").to_vec().any({ item => item.is_text("fileId", id) }) }) { fail not_in_feed() }
+    let file = metadata_of(app, id)? ?? fail not_in_feed()
+    let bytes = server.http.allowed(try app.cabinet.read(file))?
+    let from = std.num.min(std.num.max(args.number_of("offset") ?? 0.0, 0.0).to_u64(), bytes.len())
+    let to = std.num.min(from + CHUNK_BYTES, bytes.len())
+    server.values.object().with_text("data", std.enc.base64_str(bytes.view_of()[from..to], .Standard))
+}
+
+priv fn not_in_feed() -> server.http.Refused { server.http.not_found("That file isn't in the feed here") }
+
+priv fn copy_item(app: server.app.App, machine: str, item: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let intake = app.cabinet.start()?
+    if (try pour(app, machine, item, mut intake)) is .Err(problem) {
+        server.attachments.Intake.abandon(move intake)
+        fail problem
+    }
+    let stored = server.attachments.Intake.finish(move intake)?
+    if stored.sha256 != item.said("sha256") { fail server.thrown.Thrown.plain("${item.said("name")} changed while copying") }
+    let file = server.attachments.NewFile {
+        id: item.said("fileId"),
+        name: item.said("name"),
+        mime_type: item.said("mimeType"),
+        kind: kind_of(item.said("mimeType")),
+        size: stored.size.to_i64(),
+        sha256: stored.sha256,
+        created_at: server.db.now(),
+    }
+    app.with_store({ mut store => server.attachments.create_disk_file(mut store.db, file)? }) catch { failure => fail server.thrown.Thrown.plain(failure.message) }
+}
+
+priv fn pour(app: server.app.App, machine: str, item: server.values.Value, mut intake: server.attachments.Intake) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let total = (item.number_of("sizeBytes") ?? 0.0).to_u64()
+    let received: u64 = 0
+    while received < total {
+        let chunk = fetched_chunk(app, machine, item.said("fileId"), received)?
+        if chunk.is_empty() { fail server.thrown.Thrown.plain("${item.said("name")} ended early") }
+        intake.take(chunk)?
+        received += chunk.len()
+    }
+}
+
+priv fn fetched_chunk(app: server.app.App, machine: str, file: str, offset: u64) -> Vec<u8> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let args = server.values.object().with_text("fileId", file).with_number("offset", offset)
+    let until = std.sys.Clock.now() + CALL_NS
+    let answer = server.fleet.call_machine(app, machine, MEDIA_PATH, args, server.fleet.own_origin(app), { => app.is_closing() || std.sys.Clock.now() >= until }) catch { trouble => fail server.thrown.Thrown.plain(trouble.message) }
+    std.enc.base64_decode_vec_with(std.bytes.of_str(answer.said("data")), .Standard, .Lenient) ?? []
+}
+
+priv fn captured_item(app: server.app.App, input: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let file = metadata_of(app, file_for(app, input)?)? ?? fail server.http.refused(422, "That file isn't on this machine")
+    if !is_showable(file.said("mimeType")) { fail server.http.refused(422, "${file.said("name")} isn't an image or a video") }
+    server.values.object().with_copy_as("fileId", file, "id").with_copy("name", file).with_copy("mimeType", file).with_copy("sizeBytes", file).with_copy("sha256", file)
+}
+
+priv fn file_for(app: server.app.App, input: server.values.Value) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    if input.owned("fileId") is .Some(id) && !input.has("path") { return id }
+    let path = input.said("path")
+    if !path.starts_with("/") { fail server.http.refused(422, "Media paths must be absolute: $path") }
+    let kept = server.delivery.capture_file(app, .Path { path: path.clone() }, [], .None) catch { thrown => fail server.http.refused(422, "Could not attach $path: ${thrown.message}") }
+    kept.said("fileId")
+}
+
+priv fn metadata_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })? }
+
+priv fn is_showable(mime: str) -> bool { mime.starts_with("image/") || mime.starts_with("video/") }
+
+priv fn kind_of(mime: str) -> str { if mime.starts_with("image/") { "image" } else { "file" } }

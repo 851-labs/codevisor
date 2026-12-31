@@ -1,0 +1,50 @@
+namespace server.webpages
+
+priv const SVG_START: str = "(?i)^\\s*(?:<\\?xml[^>]*>\\s*)?(?:<!--[\\s\\S]*?-->\\s*)*<svg[\\s>]"
+priv const SVG_LOOK_BYTES: u64 = 1024
+priv const ACTIVE_TAGS: str = "(?i)<(?:script|foreignObject|iframe|object|embed)\\b"
+priv const OUTSIDE_RULES: str = "(?i)<!DOCTYPE|<!ENTITY|@import\\b"
+priv const HREF: str = "(?i)(?:href|xlink:href)\\s*=\\s*[\"']([^\"']*)[\"']"
+priv const CSS_URL: str = "(?i)url\\(\\s*[\"']?([^)'\"\\s]+)[\"']?\\s*\\)"
+
+fn is_picture_bytes(bytes: Vec<u8>) -> bool { picture_kind(bytes) is .Some(_) }
+
+fn picture_kind(bytes: Vec<u8>) -> Option<str> {
+    if starts(bytes, [0x89, 0x50, 0x4e, 0x47], 0) { return .Some("png") }
+    if starts(bytes, [0xff, 0xd8, 0xff], 0) { return .Some("jpeg") }
+    if starts(bytes, [0x47, 0x49, 0x46, 0x38], 0) { return .Some("gif") }
+    if starts(bytes, [0x52, 0x49, 0x46, 0x46], 0) && starts(bytes, [0x57, 0x45, 0x42, 0x50], 8) { return .Some("webp") }
+    if starts(bytes, [0x00, 0x00, 0x01, 0x00], 0) { return .Some("ico") }
+    let head = std.text.from_utf8_lossy(bytes[..std.num.min(bytes.len(), SVG_LOOK_BYTES)].to_vec())
+    if server.text.matches(head, SVG_START) { .Some("svg") } else { .None }
+}
+
+fn is_inert_svg(source: str) -> bool {
+    if server.text.matches(source, ACTIVE_TAGS) || server.text.matches(source, OUTSIDE_RULES) { return false }
+    let links = server.text.all_matches(source, HREF)
+    links.append_cloned(server.text.all_matches(source, CSS_URL))
+    links.all({ link => link.said(1).starts_with("#") })
+}
+
+fn icon_from(bytes: Vec<u8>) -> Option<Picture> needs { server.app.AppHost } {
+    let kind = picture_kind(bytes)?
+    if kind == "ico" { return .Some(Picture { mime: "image/x-icon", bytes: bytes.clone() }) }
+    if kind == "svg" && !is_inert_svg(std.text.from_utf8_lossy(bytes)) { return .None }
+    .Some(drawn_picture(bytes, server.previews.FOR_ICON)?.0)
+}
+
+fn drawn_picture(bytes: Vec<u8>, purpose: str) -> Option<(Picture, server.previews.WebPicture)> needs { server.app.AppHost } {
+    let suffix = if picture_kind(bytes) == .Some("svg") { ".svg" } else { "" }
+    let source = "${server.files.temporary_folder()}/codevisor-web-${server.db.new_id()}$suffix"
+    let output = "$source.out"
+    let .Ok(_) = try server.files.write_bytes(source, bytes.view_of()) else { return .None }
+    defer server.files.remove_quietly(source)
+    defer server.files.remove_quietly(output)
+
+    let program = std.sys.Process.self_path() ?? return .None
+    let drawn = server.previews.picture_for_web(program, source, output, purpose)?
+    let .Ok(result) = try server.files.bytes_of(output) else { return .None }
+    .Some((Picture { mime: drawn.mime.clone(), bytes: result.view_of().to_vec() }, drawn))
+}
+
+priv fn starts(bytes: Vec<u8>, mark: Vec<u8>, at: u64) -> bool { bytes.len() >= at + mark.len() && bytes[at..at + mark.len()].to_vec() == mark }

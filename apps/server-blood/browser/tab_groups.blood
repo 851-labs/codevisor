@@ -1,0 +1,94 @@
+namespace server.browser
+
+priv const COLORS: [str; 9] = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
+priv const LONGEST_NAME: u64 = 100
+priv const OWN_COLOR: str = "blue"
+priv const CHROME_ONLY: str = "Tab groups are only available with the user Chrome backend"
+
+fn name_chat(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let name = std.text.trim(act.text("name")?)
+    if name == "" || server.text.unit_length(name) > LONGEST_NAME { fail plain("Session name must contain 1–100 characters") }
+    act.change({ mut held => held.name = .Some(name.clone()) })
+    group_created(act)?
+    server.tabs.json_result(server.values.object().with_text("name", name))
+}
+
+fn group_created(act: Act) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.place.kind != .Extension { return }
+    let held = act.held()
+    let name = held.name ?? return
+    let ids: Vec<str> = [tab.id.clone() for tab in held.tabs if tab.origin == .Created]
+    if ids.is_empty() { return }
+    let groups = ask_groups(act, "list", server.values.object())?.items_of("groups").to_vec()
+    let known = held.group
+    if known is .Some(id) && groups.any({ group => group.number_of("id") == .Some(id) }) {
+        let _ = ask_groups(act, "add", server.values.object().with_real("groupId", id).with("tabIds", server.values.texts(ids)))?
+        let _ = ask_groups(act, "update", server.values.object().with_real("groupId", id).with_text("title", name))?
+        return
+    }
+    let made = ask_groups(act, "create", server.values.object().with("tabIds", server.values.texts(ids)).with_text("title", name).with_text("color", OWN_COLOR))?
+    act.change({ mut held => held.group = made.record("group").number_of("id") })
+}
+
+fn change_groups(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_chrome(act, CHROME_ONLY)?
+    let action = act.text("action")?
+    let result = match action {
+        "ensure" => ensure_group(act)?,
+        "list" => ask_groups(act, "list", server.values.object())?,
+        "create" => ask_groups(act, "create", server.values.object().with("tabIds", tab_ids(act)?).with_all(looks(act)?))?,
+        "add" => ask_groups(act, "add", server.values.object().with_real("groupId", group_id(act)?).with("tabIds", tab_ids(act)?))?,
+        "update" => ask_groups(act, "update", server.values.object().with_real("groupId", group_id(act)?).with_all(looks(act)?))?,
+        "ungroup" => ungroup(act)?,
+        _ => fail plain("tab_groups.action must be list, create, ensure, add, update, or ungroup"),
+    }
+    server.tabs.json_result(result)
+}
+
+fn require_chrome(act: Act, message: str) fails { server.thrown.Thrown } { if act.place.kind != .Extension { fail plain(message) } }
+
+priv fn ungroup(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let ids = tab_ids(act)?
+    let _ = ask_groups(act, "ungroup", server.values.object().with("tabIds", ids.clone()))?
+    server.values.object().with("ungrouped", ids)
+}
+
+priv fn ensure_group(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let title = act.text("title")?
+    let ids = tab_ids(act)?
+    let looks = looks(act)?
+    let groups = ask_groups(act, "list", server.values.object())?.items_of("groups").to_vec()
+    let at = groups.find_index({ group => group.is_text("title", title) }) ?? return ask_groups(act, "create", server.values.object().with("tabIds", ids).with_all(looks))?.with_flag("created", true)
+    let id = groups[at].number_of("id") ?? 0.0
+    let known = groups[at].texts_of("tabIds")
+    let missing: Vec<str> = [wanted.clone() for wanted in ids.texts() if !known.contains(wanted)]
+    if !missing.is_empty() { let _ = ask_groups(act, "add", server.values.object().with_real("groupId", id).with("tabIds", server.values.texts(missing)))? }
+    ask_groups(act, "update", server.values.object().with_real("groupId", id).with_all(looks.without("title")))?.with_flag("created", false)
+}
+
+priv fn ask_groups(act: Act, method: str, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { act.browser.send("Codevisor.tabGroups.$method", params, .None)? }
+
+priv fn tab_ids(act: Act) -> server.values.Value fails { server.thrown.Thrown } {
+    let ids = act.args.texts_of("tabIds")
+    let is_whole = !ids.is_empty() && ids.len() == act.args.items_of("tabIds").len && ids.all({ id => server.text.matches(id, "^\\d+$$") })
+    if !is_whole { fail plain("tabIds must be a non-empty array of tab ids from tabs") }
+    server.values.texts(ids)
+}
+
+priv fn group_id(act: Act) -> f64 fails { server.thrown.Thrown } {
+    let id = act.args.number_of("groupId") ?? -1.0
+    if id < 0.0 || id.trunc() != id { fail plain("groupId must be the id of a group returned by tab_groups") }
+    id
+}
+
+priv fn looks(act: Act) -> server.values.Value fails { server.thrown.Thrown } {
+    let properties = server.values.object()
+    if act.args.has("title") { properties = move properties.with_text("title", act.text("title")?) }
+    if act.args.has("color") {
+        let color = act.args.said("color")
+        if !COLORS.to_vec().contains(color) { fail plain("color must be one of ${std.text.join(COLORS.to_vec(), ", ")}") }
+        properties = move properties.with_text("color", color)
+    }
+    if act.args.has("collapsed") { properties = move properties.with_flag("collapsed", server.tabs.flag_argument(act.args, "collapsed")?) }
+    properties
+}

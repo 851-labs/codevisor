@@ -1,0 +1,84 @@
+namespace server.muse
+
+priv const GATEWAY_TOOLS: str = "mcp__codevisor__"
+priv const TITLE_ARGUMENTS: [str; 6] = ["description", "command", "path", "pattern", "query", "url"]
+
+pub struct FileChange { pub block: Option<server.values.Value> = .None, pub stats: Option<server.values.Value> = .None }
+
+priv struct ShellResult { output: Option<str>, exit_code: Option<f64> = .None }
+
+pub fn is_hidden_tool(tool: str) -> bool { tool == "write_todos" || tool == "request_user_input" || tool.starts_with("subagent_") }
+
+pub fn described_call(update: str, item: Item, tool: str, args: server.values.Value) -> server.values.Value {
+    let described = update_of(update)
+        .with_text("kind", tool_kind(tool))
+        .with("rawInput", args.clone())
+        .with_text("title", tool_title(tool, args))
+        .with_text("toolCallId", item.id)
+    let .Some(path) = args.filled("path") else { return described }
+    described.with("locations", server.values.list([server.values.object().with_text("path", path)]))
+}
+
+pub fn settled_call(item: Item, tool: str, args: server.values.Value) -> server.values.Value {
+    let output = item.said("visibleOutput")
+    let is_failed = item.status != "completed"
+    let shell = if tool_kind(tool) == "execute" { shell_result(output) } else { ShellResult { output: output.clone() } }
+    let change = if is_failed { FileChange {} } else { file_change(item, tool, args) }
+    let said = if is_failed { server.text.either(item.said("failureReason"), shell.output) } else { shell.output.clone() }
+    let content = content_of(said)
+    if change.block is .Some(block) { content.push(block.clone()) }
+    let settled = described_call("tool_call_update", item, tool, args)
+        .with_text("status", item.shown_status())
+        .with("content", server.values.list(content))
+        .with_some_real("exitCode", shell.exit_code)
+        .with("rawOutput", if output is .Some(text) { server.values.text(text) } else { server.values.null() })
+    if change.stats is .Some(stats) { settled.with("diffStats", server.values.list([stats.clone()])) } else { settled }
+}
+
+pub fn file_change(item: Item, tool: str, args: server.values.Value) -> FileChange {
+    let .Some(path) = args.filled("path") else { return FileChange {} }
+    let summary = summary_stats(path, item.value.record("patchSummary"))
+    if tool == "write_file" && args.owned("content") is .Some(content) {
+        return FileChange {
+            block: .Some(server.harness.diff_block(path, .None, content)),
+            stats: .Some(summary ?? server.harness.stats_from_texts(path, "", content)),
+        }
+    }
+    if tool != "edit_file" { return FileChange { stats: summary } }
+    let .Some(find) = args.owned("find") else { return FileChange { stats: summary } }
+    let .Some(replacement) = args.owned("replace") else { return FileChange { stats: summary } }
+    FileChange {
+        block: .Some(server.harness.diff_block(path, .Some(find.clone()), replacement)),
+        stats: .Some(summary ?? server.harness.stats_from_texts(path, find, replacement)),
+    }
+}
+
+priv fn summary_stats(path: str, summary: server.values.Value) -> Option<server.values.Value> {
+    let added = summary.number_of("added")?
+    let removed = summary.number_of("removed")?
+    .Some(server.values.object().with_real("added", added).with_text("path", path).with_real("removed", removed))
+}
+
+priv fn shell_result(output: Option<str>) -> ShellResult {
+    let .Some(visible) = output else { return ShellResult { output: .None } }
+    if !visible.starts_with("{") { return ShellResult { output: output.clone() } }
+    let envelope = arguments_in(.Some(visible.clone()))
+    ShellResult { output: .Some(envelope.owned("output") ?? visible.clone()), exit_code: envelope.number_of("exit_code") }
+}
+
+priv fn tool_kind(tool: str) -> str {
+    match tool {
+        "read_file" | "read_skill" | "read_memory" => "read",
+        "write_file" | "edit_file" | "add_memory" | "edit_memory" => "edit",
+        "bash" | "bash_input" | "monitor" => "execute",
+        "search" => "search",
+        "web_fetch" | "web_search" => "fetch",
+        _ => "other",
+    }
+}
+
+priv fn tool_title(tool: str, args: server.values.Value) -> str {
+    if tool.starts_with(GATEWAY_TOOLS) { return tool.clone() }
+    for name in TITLE_ARGUMENTS { if args.filled(name) is .Some(title) { return title } }
+    tool.clone()
+}

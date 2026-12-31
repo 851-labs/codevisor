@@ -1,0 +1,36 @@
+namespace server.db
+
+priv const READ_META: str = "select value from instance_meta where key = ?"
+priv const WRITE_META: str = "insert into instance_meta (key, value) values (?, ?) on conflict(key) do update set value = excluded.value"
+priv const DELETE_META: str = "delete from instance_meta where key = ?"
+priv const FIRST_RUN_PROJECTS: str = "first-run-projects"
+priv const ARCHIVE_RETENTION_SINCE: str = "archive-retention-since"
+
+pub fn Database.meta(mut db: Database, key: str) -> Option<str> needs { server.sqlite.Engine } fails { Failure } { db.text(READ_META, [sql.text(key)])? }
+
+pub fn Database.set_meta(mut db: Database, key: str, value: str) needs { server.sqlite.Engine } fails { Failure } {
+    let _ = db.run(WRITE_META, [sql.text(key), sql.text(value)])?
+}
+
+pub fn Database.forget_meta(mut db: Database, key: str) needs { server.sqlite.Engine } fails { Failure } {
+    let _ = db.run(DELETE_META, [sql.text(key)])?
+}
+
+pub fn Database.setting(mut db: Database, key: str) -> Option<str> needs { server.sqlite.Engine } fails { Failure } { db.meta(setting_key(key))? }
+
+pub fn Database.set_setting(mut db: Database, key: str, value: Option<str>) needs { server.sqlite.Engine } fails { Failure } {
+    match value {
+        .Some(known) => db.set_meta(setting_key(key), known)?,
+        .None => db.forget_meta(setting_key(key))?,
+    }
+}
+
+pub fn Database.expect_first_run_projects(mut db: Database) needs { server.sqlite.Engine } fails { Failure } {
+    db.set_setting(FIRST_RUN_PROJECTS, .Some("pending"))?
+}
+
+pub fn Database.start_archive_grace(mut db: Database) needs { Host } fails { Failure } {
+    db.set_setting(ARCHIVE_RETENTION_SINCE, .Some(now()))?
+}
+
+priv fn setting_key(key: str) -> str { "machine-setting:$key" }

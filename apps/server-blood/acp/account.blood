@@ -1,0 +1,151 @@
+namespace server.acp
+
+priv const PROBE_PATIENCE_MS: u64 = 10000
+priv const USAGE_PATIENCE_MS: u64 = 15000
+priv const NS_IN_A_MS: u64 = 1000000
+
+priv enum SignInCheck { Accepted { session: str }, SignedOut, Broken { message: str }, TooSlow }
+
+pub fn probe_sign_in(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, at_home_of(host, opening))?
+    let check = session.check_sign_in(session.about.folder)
+    session.leave()
+    let facts = session.facts()
+    Session.release(move session)
+    let described = server.values.object().with_flag("canLogout", facts.can_logout).with("methods", server.values.list(facts.methods.clone()))
+    match check {
+        .Accepted { .. } => described.with_text("state", if facts.methods.len() == 0 { "notRequired" } else { "authenticated" }),
+        .SignedOut => described.with_text("state", "unauthenticated"),
+        .Broken { message } => described.with_text("state", "error").with_some_text("detail", server.harness.failure_detail(message)),
+        .TooSlow => fail server.harness.refused("probeAuth", "ACP authentication probe timed out after ${PROBE_PATIENCE_MS}ms"),
+    }
+}
+
+pub fn authenticate(host: server.harness.Host, opening: server.harness.Opening, method: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, at_home_of(host, opening))?
+    let outcome = try session.sign_in(method)
+    session.leave()
+    Session.release(move session)
+    server.harness.passed(outcome)?
+}
+
+pub fn log_out(host: server.harness.Host, opening: server.harness.Opening) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, at_home_of(host, opening))?
+    let outcome = try session.log_out()
+    session.leave()
+    Session.release(move session)
+    server.harness.passed(outcome)?
+}
+
+pub fn saved_sessions(host: server.harness.Host, opening: server.harness.Opening, options: server.harness.ListOptions) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let visited = try visit(host, at_home_of(host, opening))
+    let .Ok(session) = move visited else { return [] }
+    let listed = try session.list_saved(options.limit)
+    session.leave()
+    Session.release(move session)
+    match listed {
+        .Ok(sessions) => sessions.clone(),
+        .Err(_) => [],
+    }
+}
+
+pub fn read_usage_limits(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match flavour_of(opening.definition.id) {
+        .Plain | .OpenCode => server.harness.no_usage_limits(opening.definition.id),
+        .Cursor => server.cursor.read_usage_limits(with_account_env(opening, host.env_for(opening.folder)?), host.home),
+        .Grok => match try read_grok_billing(host, opening) {
+            .Ok(limits) => limits.clone(),
+            .Err(failure) => server.harness.unavailable_limits(opening.definition.id, failure.message),
+        },
+    }
+}
+
+pub fn Session.discard(session: Session) needs { server.harness.HarnessHost } {
+    let id = session.id()
+    if session.facts().can_delete { let _ = try session.client.request("session/delete", server.values.object().with_text("sessionId", id)) }
+    session.close()
+}
+
+priv fn at_home_of(host: server.harness.Host, opening: server.harness.Opening) -> server.harness.Opening {
+    let moved = opening.clone()
+    moved.folder = host.folder.clone()
+    moved
+}
+
+priv fn with_account_env(opening: server.harness.Opening, move env: server.environment.Environment) -> server.environment.Environment {
+    if opening.account is .Some(account) { env.set_all(account.env) }
+    env
+}
+
+priv fn read_grok_billing(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let session = visit(host, opening)?
+    let read = try session.ask_billing(host.folder)
+    session.leave()
+    Session.release(move session)
+    server.grok.usage_limits_from(server.harness.passed(read)?)
+}
+
+priv fn Session.ask_billing(session: Session, folder: str) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let deadline = std.sys.Clock.now() + USAGE_PATIENCE_MS * NS_IN_A_MS
+    if (try session.billing_within(deadline)) is .Ok(answer) { return answer.clone() }
+    let _ = session.check_sign_in(folder)
+    if session.facts().external_method() is .Some(method) { session.sign_in(method)? }
+    session.billing_within(deadline)?
+}
+
+priv fn Session.billing_within(session: Session, deadline: u64) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let patience = deadline.saturating_sub(std.sys.Clock.now())
+    match try session.client.request_within("_x.ai/billing", server.values.object(), patience) {
+        .Ok(.Some(answer)) => answer.clone(),
+        .Ok(.None) => fail server.harness.failed("${session.about.name} usage limits are unavailable."),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+priv fn Session.check_sign_in(session: Session, folder: str) -> SignInCheck {
+    let asked = server.values.object().with_text("cwd", folder).with("mcpServers", server.values.list([]))
+    match try session.client.request_within("session/new", asked, PROBE_PATIENCE_MS * NS_IN_A_MS) {
+        .Ok(.Some(response)) => {
+            let id = owned_text(response, "sessionId") ?? ""
+            if session.facts().can_delete {
+                let _ = try session.client.request_within("session/delete", server.values.object().with_text("sessionId", id), PROBE_PATIENCE_MS * NS_IN_A_MS)
+            }
+            .Accepted { session: id }
+        },
+        .Ok(.None) => .TooSlow,
+        .Err(refusal) => if is_signed_out(refusal) { .SignedOut } else { .Broken { message: refusal.message.clone() } },
+    }
+}
+
+priv fn Session.sign_in(session: Session, method: str) fails { server.harness.Failure } {
+    let _ = session.request("authenticate", server.values.object().with_text("methodId", method), "authenticate")?
+}
+
+priv fn Session.log_out(session: Session) fails { server.harness.Failure } {
+    if !session.facts().can_logout { fail server.harness.refused("logout", "ACP agent did not advertise logout support") }
+    let _ = session.request("logout", server.values.object(), "logout")?
+}
+
+priv fn Session.list_saved(session: Session, limit: Option<u64>) -> Vec<server.harness.SavedSession> fails { server.harness.Failure } {
+    let sessions: Vec<server.harness.SavedSession> = []
+    let cursor: Option<str> = .None
+    loop {
+        let listed = session.request("session/list", server.values.object().with_some_text("cursor", cursor), "listSessions")?
+        for item in listed.items_of("sessions") { if saved_session(item) is .Some(saved) { sessions.push(saved) } }
+        let next = owned_text(listed, "nextCursor")
+        let has_enough = limit is .Some(most) && sessions.len() >= most
+        if next is .None || next == cursor || has_enough { return sessions }
+        cursor = next
+    }
+}
+
+priv fn saved_session(item: server.values.Value) -> Option<server.harness.SavedSession> {
+    let updated = owned_text(item, "updatedAt")
+    .Some(server.harness.SavedSession {
+        id: owned_text(item, "sessionId")?,
+        folder: owned_text(item, "cwd")?,
+        title: owned_text(item, "title"),
+        updated_ms: if updated is .Some(text) { server.text.moment_of(text) } else { .None },
+        updated_text: updated,
+    })
+}

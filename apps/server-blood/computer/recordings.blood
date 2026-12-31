@@ -1,0 +1,55 @@
+namespace server.computer
+
+priv const FOLDER: str = "computer-use-recordings"
+priv const VIDEO: str = "video/mp4"
+priv const NOT_ATTACHABLE: str = "Only completed Computer Use MP4 recordings can be attached"
+priv const SHOW: str = "Embed markdown in your reply to display the video in chat. Read the attaching-files skill (through the `skills` tool) for file delivery."
+priv const RETRY: str = "The video is saved locally. Call recording_status again to retry creating its chat attachment."
+
+fn with_attachments(run: server.gateway.Run, result: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if result.is_on("isError") { return result.clone() }
+    let blocks = [attached_block(run, block) for block in result.items_of("content")]
+    result.clone().with("content", server.values.list(blocks))
+}
+
+fn forget_recordings(app: server.app.App, chat: str) { for name in app.recordings.names() { if name.starts_with("$chat:") { app.recordings.drop(name) } } }
+
+priv fn attached_block(run: server.gateway.Run, block: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if !block.is_text("type", "text") { return block.clone() }
+    let said = server.values.parse_json_text(block.said("text")) ?? return block.clone()
+    if !said.is_object() { return block.clone() }
+    if !said.has("recordings") { return block.clone().with_text("text", attached(run, said).to_json()) }
+    let recordings = [attached(run, entry) for entry in said.items_of("recordings")]
+    block.clone().with_text("text", said.with("recordings", server.values.list(recordings)).to_json())
+}
+
+priv fn attached(run: server.gateway.Run, entry: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let file = entry.record("file")
+    if !entry.is_text("status", "stopped") || file.owned("path") is .None || file.owned("name") is .None { return entry.clone() }
+    let name = "${run.door.chat}:${file.said("path")}"
+    match try run.app.in_lane("recording:$name", { => published(run, name, file)? }) {
+        .Ok(attachment) => entry.clone()
+            .with("file", file.with_all(attachment).with_text("mimeType", VIDEO))
+            .with_text("markdown", "![Recording of the fix](<${attachment.said("path")}>)")
+            .with_text("showToUser", SHOW),
+        .Err(thrown) => entry.clone().with_text("attachmentError", "Error: ${thrown.message}").with_text("next", RETRY),
+    }
+}
+
+priv fn published(run: server.gateway.Run, name: str, file: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if run.app.recordings.get(name) is .Some(known) { return known }
+    let path = finished_video(run.app, file.said("path"))?
+    let stored = run.app.cabinet.put_file(path)?
+    let saved = server.gateway.save_artifact(run.app, stored, server.files.name_of(file.said("name")), VIDEO) catch { problem => fail server.thrown.Thrown.plain(problem.message) }
+    let attachment = server.values.object().with_text("fileId", saved.id).with_text("path", saved.path).with_number("sizeBytes", saved.size)
+    run.app.recordings.put(name, attachment)
+    attachment
+}
+
+priv fn finished_video(app: server.app.App, asked: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = server.files.real_path(server.files.join(app.settings.data, FOLDER))?
+    let path = server.files.real_path(asked)?
+    let info = server.files.target_info(path)?
+    if server.files.folder_of(path) != folder || !path.ends_with(".mp4") || info.kind != .File || info.len == 0 { fail server.thrown.Thrown.plain(NOT_ATTACHABLE.clone()) }
+    path
+}

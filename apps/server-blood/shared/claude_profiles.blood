@@ -1,0 +1,28 @@
+namespace server.shared
+
+priv const CHECK_EVERY_MS: f64 = 300000.0
+
+fn clear_profile(app: server.app.App, folder: str) needs { server.app.AppHost } {
+    if folder == "" { return }
+    match try forget_profile_sign_in(app, folder) {
+        .Ok(true) => std.sys.Stdio.eprintln("Removed a duplicate Claude sign-in from $folder"),
+        .Ok(false) => {},
+        .Err(refusal) => std.sys.Stdio.eprintln("Could not remove the Claude sign-in in $folder: ${refusal.message}"),
+    }
+}
+
+fn clear_profile_when_due(app: server.app.App, id: str) needs { server.app.AppHost } {
+    let folder = "${app.settings.data}/harness-profiles/$CLAUDE/$id"
+    let now = server.text.now_ms()
+    if app.shared.checked_profiles.get(folder) is .Some(checked) { if now - (checked.as_number() ?? 0.0) < CHECK_EVERY_MS { return } }
+    app.shared.checked_profiles.put(folder, server.values.real(now))
+    clear_profile(app, folder)
+}
+
+fn sweep_profiles_once(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.shared.swept.add(CLAUDE) { return }
+    for row in rows_of(app, CLAUDE)? {
+        if !row.is_text("profileKind", "managed") { continue }
+        if is_shared_id(row.said("id")) || alias_of(app, row.said("id"))? is .Some(_) { clear_profile(app, server.signins.profile_folder(app, row) ?? "") }
+    }
+}

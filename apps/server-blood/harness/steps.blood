@@ -1,0 +1,83 @@
+namespace server.harness
+
+priv const NS_IN_MS: f64 = 1000000.0
+
+pub linear enum Steps {
+    Untracked,
+    Reported { ref: u64, to_server: server.wire.Outgoing },
+    Logged { log: std.sync.Shared<std.sync.Mutex<Vec<Step>>> },
+}
+
+pub struct Step { name: str, started_at: u64 }
+
+pub fn Steps.untracked() -> Steps { .Untracked }
+
+pub fn Steps.reported(ref: u64, to_server: server.wire.Outgoing) -> Steps { .Reported { ref, to_server: to_server.share() } }
+
+pub fn Steps.logged() -> Steps {
+    let none: Vec<Step> = []
+    .Logged { log: std.sync.Shared.new_mutex(none) }
+}
+
+pub fn Steps.share(steps: Steps) -> Steps {
+    match steps {
+        .Untracked => .Untracked,
+        .Reported { ref, to_server } => .Reported { ref, to_server: to_server.share() },
+        .Logged { log } => .Logged { log: log.share() },
+    }
+}
+
+pub fn Steps.release(move steps: Steps) needs { std.sys.Fs } {
+    match move steps {
+        .Untracked => {},
+        .Reported { ref, to_server } => server.wire.Outgoing.close(move to_server),
+        .Logged { log } => std.sync.Shared.release_mutex(move log),
+    }
+}
+
+pub fn Steps.is_tracked(steps: Steps) -> bool {
+    match steps {
+        .Untracked => false,
+        .Reported { .. } | .Logged { .. } => true,
+    }
+}
+
+pub fn Steps.enter(steps: Steps, name: str) needs { std.sys.Fs, std.sys.Clock } {
+    match steps {
+        .Untracked => {},
+        .Reported { ref, to_server } => to_server.send(step_message(ref, name)),
+        .Logged { log } => {
+            let now = std.sys.Clock.now()
+            std.sync.Shared.with_mutex(log, { mut entries => entries.push(Step { name: name.clone(), started_at: now }) })
+        },
+    }
+}
+
+pub fn Steps.progress(steps: Steps) -> Option<str> needs { std.sys.Clock } {
+    let .Logged { log } = steps else { return .None }
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(log, { mut entries => describe(entries, now) })
+}
+
+priv fn describe(entries: Vec<Step>, now: u64) -> Option<str> {
+    if entries.len() == 0 { return .None }
+    let last = entries.len() - 1
+    let stuck = "stuck in ${entries[last].name} for ${elapsed(entries[last].started_at, now)}ms"
+    let finished: Vec<str> = ["${entries[at].name} ${elapsed(entries[at].started_at, entries[at + 1].started_at)}ms" for at in 0..last]
+    if finished.len() == 0 { return .Some(stuck) }
+    .Some("$stuck, after ${std.text.join(finished, ", ")}")
+}
+
+priv fn elapsed(from: u64, to: u64) -> u64 { (to.saturating_sub(from).to_f64() / NS_IN_MS + 0.5).to_u64() }
+
+priv fn step_message(ref: u64, name: str) -> server.wire.Frame {
+    server.wire.frame_of { mut e =>
+        e.map(3)
+        e.text("type")
+        e.text("step")
+        e.text("ref")
+        e.u64(ref)
+        e.text("step")
+        e.text(name)
+    }
+}

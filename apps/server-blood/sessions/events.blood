@@ -1,0 +1,37 @@
+namespace server.sessions
+
+pub const DEFAULT_EVENTS: [str; 3] = ["turn_ended", "waiting_for_user", "errored"]
+
+fn event_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/subscriptions")? is .Some(chat) {
+        return .Some(server.http.ok(server.values.object().with("subscriptions", server.values.list(app.with_store({ mut store => server.chats.subscriptions_of(mut store.db, chat)? })?))))
+    }
+    if request.id_at("POST", "/v1/sessions/:id/subscriptions")? is .Some(chat) {
+        return .Some(server.http.created(subscribed(app, chat, connection.shaped("CreateSessionSubscriptionRequest")?)?))
+    }
+    if request.at("DELETE", "/v1/sessions/:id/subscriptions/:subscriptionId")? is .Some(found) {
+        drop_subscription(app, found.said("id"), found.said("subscriptionId"))?
+        return .Some(server.http.no_content())
+    }
+    server.jobs.job_reply(app, request, mut connection)?
+}
+
+priv fn subscribed(app: server.app.App, chat: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let target = payload.said("targetSessionId")
+    if is_same(chat, target) { fail server.http.refused(422, "A session can't subscribe to its own events") }
+    let _ = summary_of(app, chat)?
+    if session_of(app, target)? is .None { fail server.http.not_found("Session not found: $target") }
+    let events = if payload.has("events") { payload.texts_of("events") } else { DEFAULT_EVENTS.to_vec() }
+    let record = server.values.object()
+        .with_text("subscriberSessionId", chat)
+        .with_text("targetSessionId", target)
+        .with("events", server.values.texts(events))
+        .with_flag("once", payload.is_on("once"))
+    app.with_store({ mut store => server.chats.subscribe(mut store.db, record)? })?
+}
+
+priv fn drop_subscription(app: server.app.App, chat: str, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let held = app.with_store({ mut store => server.chats.subscriptions_of(mut store.db, chat)? })?
+    if held.find_index({ known => known.said("id") == id }) is .None { fail server.http.not_found("Subscription not found: $id") }
+    let _ = app.with_store({ mut store => server.chats.unsubscribe(mut store.db, id)? })?
+}

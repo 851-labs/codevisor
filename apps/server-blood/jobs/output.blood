@@ -1,0 +1,29 @@
+namespace server.jobs
+
+priv const FOLDER: str = "execution-jobs"
+
+pub fn clear_outputs(data: str) needs { std.sys.Fs } {
+    let folder = server.files.join(data, FOLDER)
+    server.files.remove_tree_quietly(folder)
+    let _: Option<()> = try server.files.create_folders(folder)
+}
+
+fn output_path(data: str, id: str) -> str { "$data/$FOLDER/$id.log" }
+
+fn Job.write_down(job: Job, text: str) needs { std.sys.Fs } {
+    if !job.is_detached { return }
+    let _: Option<()> = try server.files.append(job.output_path, std.bytes.of_str(text))
+}
+
+fn Job.history(job: Job) -> str {
+    let lines = ["# Codevisor background job ${job.id}: ${job.description}", "# started ${job.started_at}"].to_vec()
+    if job.progress is .Some(progress) { lines.push("[status] $progress") }
+    lines.append_cloned(job.logs)
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+fn Job.ending(job: Job) -> str {
+    if job.error is .Some(error) { return "[${job.state}] $error\n" }
+    "[$COMPLETED] ${job.report_body()}\n"
+}

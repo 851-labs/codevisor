@@ -1,0 +1,17 @@
+namespace server.sandboxes
+
+pub fn restore_when_unarchived(app: server.app.App, workspace: server.values.Value, was_archived: bool) needs { server.app.AppHost } {
+    if !was_archived || workspace.is_on("isArchived") || !app.settings.joins_cloud { return }
+    let sandbox = workspace.record("labels").owned(RESTORE_LABEL) ?? return
+    app.later(.RestoreSandbox, server.values.object().with_text("sandboxId", sandbox).with_copy_as("workspaceId", workspace, "id").with_copy("name", workspace))
+}
+
+pub fn restore_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    if (try restore_wherever(app, about)) is .Err(refused) { server.cloud.log("Restoring sandbox ${about.said("sandboxId")} failed: ${refused.message}") }
+}
+
+priv fn restore_wherever(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let workspace = std.text.lower(about.said("workspaceId"))
+    if record(app, about.said("sandboxId"))? is .Some(_) { return restore_archived(app, workspace)? }
+    restore_from_cloud(app, workspace, about.said("sandboxId"), about.said("name"))?
+}

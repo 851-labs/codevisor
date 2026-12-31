@@ -1,0 +1,98 @@
+namespace server.grok
+
+pub const MODEL_OPTION: str = "model"
+pub const EFFORT_OPTION: str = "reasoning_effort"
+
+pub struct Models { pub current: str, pub available: Vec<Model> }
+
+pub struct Model { pub id: str, pub name: str, pub description: Option<str> = .None, pub reasoning: Option<Reasoning> = .None }
+
+pub struct Reasoning { pub current: str, pub options: Vec<Effort> }
+
+pub struct Effort { pub id: str, pub value: str, pub name: str, pub description: Option<str> = .None, pub is_default: bool = false }
+
+pub fn Models.options(models: Models) -> server.values.Value {
+    let options: Vec<server.values.Value> = [models.model_option()]
+    if models.effort_option() is .Some(option) { options.push(option) }
+    server.values.list(options)
+}
+
+pub fn Models.merged_into(models: Models, native: server.values.Value) -> server.values.Value {
+    let options = native.items().to_vec()
+    if !options.any({ option => option.is_text("category", "model") }) { options.push(models.model_option()) }
+    let has_effort = options.any({ option => option.is_text("id", EFFORT_OPTION) })
+    if models.effort_option() is .Some(option) && !has_effort { options.push(option) }
+    server.values.list(options)
+}
+
+pub fn Models.effort(models: Models, id: str) -> Option<Effort> {
+    let reasoning = models.running()?.reasoning?
+    let at = reasoning.options.find_index({ option => option.id == id })?
+    .Some(reasoning.options[at].clone())
+}
+
+pub fn Models.pick_effort(mut models: Models, id: str) {
+    let current = models.current.clone()
+    let .Some(at) = models.available.find_index({ model => model.id == current }) else { return }
+    let .Some(reasoning) = models.available[at].reasoning.clone() else { return }
+    models.available[at].reasoning = .Some(Reasoning { current: id.clone(), options: reasoning.options })
+}
+
+pub fn Grok.pick_model(mut grok: Grok, id: str) -> server.values.Value {
+    let models = grok.models.clone() ?? Models { current: id.clone(), available: [Model { id: id.clone(), name: id.clone() }] }
+    models.current = id.clone()
+    grok.models = .Some(models.clone())
+    models.options()
+}
+
+pub fn Grok.pick_effort(mut grok: Grok, id: str) -> server.values.Value {
+    let .Some(models) = grok.models.clone() else { return server.values.list([]) }
+    models.pick_effort(id)
+    grok.models = .Some(models.clone())
+    models.options()
+}
+
+pub fn Grok.chooses(grok: Grok, option: str) -> bool {
+    server.harness.is_one_of(option, [MODEL_OPTION, EFFORT_OPTION]) && !grok.native_options.contains(option)
+}
+
+pub fn Grok.adopt(mut grok: Grok, response: server.values.Value, move metadata: server.values.Value) -> server.values.Value {
+    grok.native_options = []
+    for option in response.items_of("configOptions") { if server.acp.owned_text(option, "id") is .Some(id) { grok.native_options.push(id) } }
+    if models_from(response) is .Some(models) {
+        grok.models = .Some(models.clone())
+        metadata.put("configOptions", models.merged_into(server.harness.field_of(metadata, "configOptions") ?? server.values.list([])))
+    }
+    if !metadata.has("modes") { metadata.put("modes", modes()) }
+    metadata.with_flag("supportsGoals", true)
+}
+
+pub fn set_model_refusal(result: server.values.Value) -> Option<str> {
+    let error = server.harness.field_of(set_model_outcome(result), "Err")?
+    let detail = if error.as_text() is .Some(text) { text.to_owned() } else { error.to_json() }
+    .Some("session/set_model failed: $detail")
+}
+
+pub fn set_model_id(result: server.values.Value) -> Option<str> { server.acp.owned_text(set_model_outcome(result), "Ok") }
+
+priv fn set_model_outcome(result: server.values.Value) -> server.values.Value { server.acp.object_in(server.acp.object_in(result, "_meta"), "model") }
+
+priv fn Models.running(models: Models) -> Option<Model> {
+    let at = models.available.find_index({ model => model.id == models.current })?
+    .Some(models.available[at].clone())
+}
+
+priv fn Models.model_option(models: Models) -> server.values.Value {
+    let choices: Vec<server.values.Value> = [described_choice(model.name, model.id, model.description) for model in models.available]
+    server.harness.named_option(MODEL_OPTION, "Model", "model", models.current, choices)
+}
+
+priv fn Models.effort_option(models: Models) -> Option<server.values.Value> {
+    let reasoning = models.running()?.reasoning?
+    let choices: Vec<server.values.Value> = [described_choice(option.name, option.id, option.description) for option in reasoning.options]
+    .Some(server.harness.named_option(EFFORT_OPTION, "Reasoning", "thought_level", reasoning.current, choices))
+}
+
+priv fn described_choice(name: str, value: str, description: Option<str>) -> server.values.Value {
+    server.harness.choice(name, value).with_some_text("description", description)
+}

@@ -1,0 +1,112 @@
+namespace server.providers
+
+priv linear struct Errand { engine: server.opencode.Server, path: str, body: server.values.Value, done: std.sync.Sink<Option<str>> }
+
+priv const UNKNOWN_METHOD: str = "Unknown OpenCode authentication method"
+priv const KEY_NEEDED: str = "API key is required"
+priv const UNUSABLE: str = "OpenCode did not return a usable authorization flow"
+priv const LASTS_NS: u64 = 1800000000000
+priv const GAVE_UP: str = "Sign-in timed out. Try again."
+priv const SLICE: u64 = 100000000
+
+fn OpenLogin.old_sign_in(mut login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let .Some(at) = method_number(login.asked.said("methodId")) else { fail server.opencode.Problem { message: UNKNOWN_METHOD.clone() } }
+    let engine = login.place.start(login.app)?
+    let app = login.app.share()
+    login.begin_flow()
+    let ended = try login.old_connect(engine, at)
+    Engine.end(move engine, app)
+    server.app.App.release(move app)
+    ended?
+}
+
+priv fn method_number(id: str) -> Option<u64> {
+    if server.text.first_match(id, "^[0-9]{1,9}$$") is .None { return .None }
+    server.text.leading_number(id)
+}
+
+priv fn OpenLogin.old_connect(mut login: OpenLogin, engine: Engine, at: u64) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let methods = old_methods(engine.server.get("/provider/auth${login.place.query()}")?, login.provider)
+    let kind = if at < methods.len() { methods[at].said("type") } else { "" }
+    if kind != "api" && kind != "oauth" { fail server.opencode.Problem { message: UNKNOWN_METHOD.clone() } }
+    if kind == "api" { return login.save_old_key(engine)? }
+
+    let path = "/provider/${server.text.uri_component(login.provider)}/oauth"
+    let asked = server.values.object().with_number("method", at).with_copy("inputs", login.asked)
+    let offer = engine.server.post("$path/authorize${login.place.query()}", asked)?
+    let way = offer.said("method")
+    let .Some(url) = offer.owned("url") else { fail server.opencode.Problem { message: UNUSABLE.clone() } }
+    if way != "auto" && way != "code" { fail server.opencode.Problem { message: UNUSABLE.clone() } }
+
+    let shown = server.values.object().with_text("url", url).with_text("method", way).with_text("instructions", offer.said("instructions"))
+    login.show(if way == "code" { "waiting" } else { "running" }, server.values.object().with("authorization", shown))
+    login.say_started()
+    let finished = server.values.object().with_number("method", at)
+    if way == "code" {
+        let .Some(code) = login.next_code()? else { return }
+        finished = finished.with_text("code", code)
+    }
+    login.finish_old(engine, "$path/callback${login.place.query()}", finished)?
+}
+
+priv fn OpenLogin.save_old_key(mut login: OpenLogin, engine: Engine) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let key = login.key()
+    if key == "" { fail server.opencode.Problem { message: KEY_NEEDED.clone() } }
+    let inputs = login.inputs()
+    let metadata = if inputs.names().len == 0 { Option<server.values.Value>.None } else { Option<server.values.Value>.Some(inputs) }
+    let body = server.values.object().with_text("type", "api").with_text("key", key).with_some("metadata", metadata)
+    let _ = engine.server.ask(server.opencode.Ask { path: "/auth/${server.text.uri_component(login.provider)}", method: "PUT", body: .Some(body) })?
+    login.forget_shared()?
+    login.show("complete", server.values.object())
+    login.say_started()
+}
+
+priv fn OpenLogin.next_code(login: OpenLogin) -> Option<str> needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let until = std.sys.Clock.now() + LASTS_NS
+    while std.sys.Clock.now() < until {
+        match login.words.recv_timeout(SLICE) {
+            .Ok(.Said { text }) => return .Some(text.clone()),
+            .Ok(.Stopped) => return .None,
+            .Err(_) => { if login.app.is_closing() { return .None } },
+        }
+    }
+    fail server.opencode.Problem { message: GAVE_UP.clone() }
+}
+
+priv fn OpenLogin.finish_old(mut login: OpenLogin, engine: Engine, path: str, body: server.values.Value) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let done = std.sync.Channel.unbounded<Option<str>>()
+    defer std.sync.Channel.release(move done)
+    let errand = Errand { engine: engine.server.share(), path: path.clone(), body: body.clone(), done: done.sink() }
+    login.app.crew.keep(std.sys.Thread.spawn<Errand, ()>(move errand, std.sys.Thread.Options {}, |move errand| {
+        errand.run()
+        Errand.end(move errand)
+    }), { move refused => Errand.end(move refused) })
+    loop {
+        match done.recv_timeout(SLICE) {
+            .Ok(.Some(problem)) => fail server.opencode.Problem { message: problem.clone() },
+            .Ok(.None) => break,
+            .Err(.Closed) => fail server.opencode.Problem { message: GAVE_UP.clone() },
+            .Err(.Timeout) => {},
+        }
+        if login.app.is_closing() || login.words.try_recv() is .Ok(.Stopped) {
+            engine.server.stop()
+            return
+        }
+    }
+    login.capture_from_file()?
+    login.show("complete", server.values.object())
+}
+
+priv fn Errand.run(errand: Errand) needs { server.https.Https } {
+    let problem: Option<str> = match try errand.engine.post(errand.path, errand.body.clone()) {
+        .Ok(_) => .None,
+        .Err(refused) => .Some(refused.message),
+    }
+    let _ = errand.done.send(problem)
+}
+
+priv fn Errand.end(move errand: Errand) {
+    let Errand { engine, path, body, done } = move errand
+    server.opencode.Server.release(move engine)
+    std.sync.Sink.release(move done)
+}

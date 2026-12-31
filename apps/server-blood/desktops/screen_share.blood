@@ -1,0 +1,237 @@
+namespace server.desktops
+
+const SCREEN_LANE: str = "screen"
+const SCREEN_BUSY: str = "screen.busy"
+const SCREEN_FAILURE: str = "screen.failure"
+
+priv const PROBLEM: str = "screen.problem"
+priv const RETRY: str = "screen.retry"
+priv const STARTED: str = "screen.started"
+priv const NOTIFIED: str = "screen.notified"
+priv const SCREEN_SUDO: str = "screen.sudo"
+priv const RETRY_AFTER_MS: u64 = 30000
+priv const TOO_SOON_MS: u64 = 30000
+priv const NOTIFY_EVERY_MS: u64 = 30000
+priv const SUDO_KNOWN_MS: u64 = 30000
+priv const DIED_SOON: str = "the screen's VNC server stopped right after it started; see its log"
+priv const NOT_RUNNING: str = "the helper that shares the screen isn't running"
+priv const UNREADABLE: str = "screen-sharing.json in the server's data folder can't be read as a config, so Codevisor won't change it. Fix or remove it, then run this again."
+pub const WAYLAND_NOT_SHARED: str = "This account's session at the screen runs a Wayland desktop that Codevisor can't share yet; it shares X11 sessions and wlroots ones such as Sway and Hyprland."
+
+pub fn follow_screen(app: server.app.App) needs { server.app.AppHost } {
+    if !can_set_up(app) || !app.rounds.add(SCREEN_LANE) { return }
+    let machine = machine_of(app)
+    app.in_lane(SCREEN_LANE, { => follow(app, machine) })
+    let _ = app.rounds.drop(SCREEN_LANE)
+}
+
+pub fn greet_screen(app: server.app.App) needs { server.app.AppHost } {
+    if is_recent(app, NOTIFIED, NOTIFY_EVERY_MS) { return }
+    app.desktops.put(NOTIFIED, server.values.number(now_ms()))
+    let machine = machine_of(app)
+    let look = look_at_screen(app, machine)
+    let session = look.found ?? return app.desktops.drop(NOTIFIED)
+    let words = ["$name=$value" for (name, value) in session.env]
+    words.append_cloned([NOTIFIER.clone(), "-a", "Codevisor", "Codevisor", "Someone started viewing this screen."].to_vec())
+    let _ = machine.run("env", words)
+}
+
+fn screen_status(app: server.app.App, machine: Machine, asks_sudo: bool) -> server.values.Value needs { server.app.AppHost } {
+    let look = look_at_screen(app, machine)
+    let shown = server.values.object().with_text("state", "none").with_all(about_screen(app, machine, look, asks_sudo))
+    let socket = recorded_socket(machine) ?? return shown
+    if look.found is .None { return (move shown).with_text("state", "waiting") }
+    if is_sharing(machine, socket) { return (move shown).with_text("state", "running") }
+    let problem = if app.desktops.get(PROBLEM) is .Some(known) { known.clone() } else { server.values.text(NOT_RUNNING) }
+    (move shown).with_text("state", "stopped").with("problem", problem)
+}
+
+fn share_screen(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let text = text_at(machine.config())
+    if text is .Some(written) && !is_config(written) { fail server.http.refused(409, UNREADABLE) }
+
+    let look = look_at_screen(app, machine)
+    refuse_unshareable(look)?
+    look_again_for_programs(app)
+    let kinds = screen_kinds(app, machine, look.found)
+    let missing = missing_screen_programs(app, machine, kinds)
+    if !missing.is_empty() { fail server.http.refused(409, "The screen can't be shared until these are installed: ${std.text.join(missing, ", ")}") }
+    if why_all_too_old(app, machine, kinds) is .Some(reason) { fail server.http.refused(409, reason.clone()) }
+
+    let vnc = server.values.object().with_text("socket", recorded_socket(machine) ?? own_screen_socket(machine)).with_text("name", "Screen")
+    let entry = server.values.object().with_text("id", server.vnc.SCREEN_ENTRY).with("vnc", vnc).with_text("service", "server")
+    server.http.allowed(try machine.write_config(.Some(server.vnc.with_entry(machine.config_text(), entry))))?
+    app.desktops.drop(RETRY)
+    follow(app, machine)
+    app.vnc_seats.look_again()
+}
+
+fn unshare_screen(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let socket = recorded_socket(machine) ?? return
+    if machine.screen_helper() is .Some(running) && !stop_sharing(app, machine, running) { fail server.http.refused(500, still_running(running.pid)) }
+    server.http.allowed(try machine.write_config(server.vnc.without_entry(machine.config_text(), server.vnc.SCREEN_ENTRY)))?
+    nothing_to_share(app, machine, socket)
+    app.vnc_seats.look_again()
+}
+
+fn install_screen_packages(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    if !app.desktops.claim(SCREEN_BUSY, server.values.text(INSTALLING)) { return }
+    app.desktops.drop(SCREEN_FAILURE)
+    match try screen_commands(app, machine) {
+        .Ok(commands) => app.later(.InstallDesktopPackages, server.values.object().with_text("lane", SCREEN_LANE).with("commands", commands_value(commands))),
+        .Err(refusal) => {
+            app.desktops.drop(SCREEN_BUSY)
+            fail refusal.clone()
+        },
+    }
+}
+
+pub fn someone_else_text(accounts: Vec<str>, account: str) -> str {
+    "${std.text.join(accounts, " and ")} ${if accounts.len() == 1 { "is" } else { "are" }} logged in at this machine's screen, and Codevisor runs as $account here, so it can't share that screen. Set up a separate desktop instead: codevisor desktop setup"
+}
+
+priv fn screen_commands(app: server.app.App, machine: Machine) -> Vec<Vec<str>> needs { server.app.AppHost } fails { server.http.Refused } {
+    let family = machine.install_family(machine.release()) ?? fail server.http.refused(501, UNKNOWN_SYSTEM)
+    if machine.sudo_kind() != "passwordless" { fail server.http.refused(403, "$INSTALLING needs an administrator on this machine") }
+    let look = look_at_screen(app, machine)
+    if look.found is .Some(session) && shown_from(session) is .None { fail server.http.refused(409, WAYLAND_NOT_SHARED) }
+    look_again_for_programs(app)
+    family.screen_commands(missing_screen_programs(app, machine, screen_kinds(app, machine, look.found)))
+}
+
+priv fn refuse_unshareable(look: ScreenLook) fails { server.http.Refused } {
+    let others = look.present.others()
+    let session = look.found ?? {
+        if others.is_empty() { return }
+        fail server.http.refused(409, someone_else_text(others, look.present.account))
+    }
+    if shown_from(session) is .None { fail server.http.refused(409, WAYLAND_NOT_SHARED) }
+}
+
+priv fn follow(app: server.app.App, machine: Machine) needs { server.app.AppHost } {
+    let socket = recorded_socket(machine) ?? return stop_what_we_started(app, machine)
+    let found = look_at_screen(app, machine).found
+    let running = machine.screen_helper()
+    if running is .Some(helper) {
+        if is_still_shown(helper, found, socket) || !stop_sharing(app, machine, helper) { return }
+    } else {
+        note_quick_death(app, found)
+    }
+    let session = found ?? return nothing_to_share(app, machine, socket)
+    if !waits_to_retry(app, session) { start_sharing(app, machine, socket, session) }
+}
+
+priv fn start_sharing(app: server.app.App, machine: Machine, socket: str, session: Session) needs { server.app.AppHost } {
+    let problem = why_not_started(app, machine, socket, session)
+    if problem is .Some(reason) {
+        app.desktops.put(PROBLEM, server.values.text(reason))
+        app.desktops.drop(STARTED)
+        retry_later(app, session.process)
+    } else {
+        app.desktops.drop(PROBLEM)
+        app.desktops.drop(RETRY)
+        app.desktops.put(STARTED, server.values.number(now_ms()))
+    }
+    app.vnc_seats.look_again()
+}
+
+priv fn why_not_started(app: server.app.App, machine: Machine, socket: str, session: Session) -> Option<str> needs { server.app.AppHost } {
+    let shown = shown_from(session) ?? return .Some(WAYLAND_NOT_SHARED.clone())
+    let scraper = known_scraper(app, machine, shown.is_x11) ?? return .Some(no_scraper_for(shown.is_x11))
+    if scraper.old_text() is .Some(old) { return .Some(old.clone()) }
+    machine.start_helper(socket, shown, scraper)
+}
+
+priv fn stop_sharing(app: server.app.App, machine: Machine, running: Helper) -> bool needs { server.app.AppHost } {
+    app.desktops.drop(STARTED)
+    let has_stopped = machine.stop_helper(running)
+    if !has_stopped { app.desktops.put(PROBLEM, server.values.text(still_running(running.pid))) }
+    app.vnc_seats.look_again()
+    has_stopped
+}
+
+priv fn stop_what_we_started(app: server.app.App, machine: Machine) needs { server.app.AppHost } {
+    app.desktops.drop(PROBLEM)
+    app.desktops.drop(RETRY)
+    if machine.screen_helper() is .Some(running) {
+        let _ = stop_sharing(app, machine, running)
+    } else if machine.has_started_helper() {
+        let _ = machine.forget_helper(own_screen_socket(machine))
+    }
+}
+
+priv fn nothing_to_share(app: server.app.App, machine: Machine, socket: str) needs { server.app.AppHost } {
+    app.desktops.drop(PROBLEM)
+    app.desktops.drop(RETRY)
+    app.desktops.drop(STARTED)
+    if machine.forget_helper(socket) { app.vnc_seats.look_again() }
+}
+
+priv fn note_quick_death(app: server.app.App, found: Option<Session>) needs { server.app.AppHost } {
+    let died_soon = is_recent(app, STARTED, TOO_SOON_MS)
+    app.desktops.drop(STARTED)
+    if !died_soon { return }
+    app.desktops.put(PROBLEM, server.values.text(DIED_SOON))
+    retry_later(app, if found is .Some(session) { session.process } else { 0 })
+}
+
+priv fn retry_later(app: server.app.App, process: u64) needs { server.app.AppHost } {
+    app.desktops.put(RETRY, server.values.object().with_number("at", now_ms() + RETRY_AFTER_MS).with_number("process", process))
+}
+
+priv fn waits_to_retry(app: server.app.App, session: Session) -> bool needs { server.app.AppHost } {
+    let retry = app.desktops.get(RETRY) ?? return false
+    now_ms().to_f64() < (retry.number_of("at") ?? 0.0) && retry.number_of("process") == .Some(session.process.to_f64())
+}
+
+priv fn is_still_shown(helper: Helper, found: Option<Session>, socket: str) -> bool needs { std.sys.Fs, server.files.Access, server.environment.Account } {
+    let session = found ?? return false
+    let shown = shown_from(session) ?? return false
+    let shows = helper.shows ?? return false
+    let is_same = if shown.is_x11 { is_same_display(shows, shown.shows) } else { shows == shown.shows }
+    helper.socket == socket && is_same && server.vnc.private_socket(socket) is .Private { .. }
+}
+
+priv fn is_sharing(machine: Machine, socket: str) -> bool needs { MachineHost } {
+    let running = machine.screen_helper() ?? return false
+    running.socket == socket && server.vnc.private_socket(socket) is .Private { .. }
+}
+
+priv fn about_screen(app: server.app.App, machine: Machine, look: ScreenLook, asks_sudo: bool) -> server.values.Value needs { server.app.AppHost } {
+    let missing = missing_screen_programs(app, machine, screen_kinds(app, machine, look.found))
+    if missing.is_empty() { app.desktops.drop(SCREEN_FAILURE) }
+    let shown = server.values.object().with("missing", server.values.texts(missing)).with("others", server.values.texts(look.present.others()))
+    if asks_sudo && !missing.is_empty() { shown.put("sudo", server.values.text(screen_sudo(app, machine))) }
+    if app.desktops.get(SCREEN_BUSY) is .Some(busy) { shown.put("busy", busy.clone()) }
+    if app.desktops.get(SCREEN_FAILURE) is .Some(failure) { shown.put("failure", failure.clone()) }
+    if look.found is .Some(session) {
+        shown.put("session", server.values.text(session.kind_name()))
+        let shows: Option<str> = if shown_from(session) is .Some(screen) { .Some(screen.shows.clone()) } else { session.display.clone() }
+        if shows is .Some(display) { shown.put("display", server.values.text(display)) }
+    }
+    shown
+}
+
+priv fn screen_sudo(app: server.app.App, machine: Machine) -> str needs { server.app.AppHost } {
+    if is_recent(app, "$SCREEN_SUDO.at", SUDO_KNOWN_MS) && app.desktops.get(SCREEN_SUDO) is .Some(known) { return "${known.as_text() ?? "none"}" }
+    let kind = machine.sudo_kind()
+    app.desktops.put(SCREEN_SUDO, server.values.text(kind))
+    app.desktops.put("$SCREEN_SUDO.at", server.values.number(now_ms()))
+    kind
+}
+
+priv fn recorded_socket(machine: Machine) -> Option<str> needs { std.sys.Fs } {
+    if server.vnc.screen_in(machine.config_text()) is .Some(display) { return .Some(display.socket.clone()) }
+    .None
+}
+
+priv fn is_recent(app: server.app.App, name: str, within_ms: u64) -> bool needs { server.app.AppHost } {
+    let known = app.desktops.get(name) ?? return false
+    let at = known.as_number() ?? return false
+    now_ms().to_f64() - at < within_ms.to_f64()
+}
+
+priv fn is_config(text: str) -> bool { server.values.parse_json_text(text) is .Some(parsed) && parsed.is_object() }

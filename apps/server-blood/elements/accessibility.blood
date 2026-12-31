@@ -1,0 +1,66 @@
+namespace server.elements
+
+struct Tree { session: str, nodes: Vec<Branch>, places: std.Map<str, u64>, roots: Vec<u64>, frames: Vec<Framed> }
+
+struct Branch { id: str, children: Vec<str>, info: server.values.Value }
+
+struct Framed { owner: str, tree: Vec<Tree> }
+
+priv struct FramePlace { session: str, frame: Option<str> }
+
+priv const MOST_FRAMES: u64 = 40
+priv const DEEPEST_FRAME: u64 = 6
+
+fn read_tree(browser: server.tabs.Browser, page: server.tabs.Page) -> Tree needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let left = MOST_FRAMES
+    read_frame(browser, page, FramePlace { session: page.session.clone(), frame: .None }, mut left, 0)?
+}
+
+fn Branch.role(branch: Branch) -> str {
+    let role = value_words(branch.info, "role")
+    if role == "" { "node" } else { role }
+}
+
+fn Branch.node(branch: Branch) -> Option<u64> { server.relay.whole_number(branch.info, "backendDOMNodeId") }
+
+fn Branch.is_ignored(branch: Branch) -> bool { branch.info.is_on("ignored") }
+
+fn Tree.child(tree: Tree, id: str) -> Option<u64> { try tree.places.get(id) }
+
+priv fn read_frame(browser: server.tabs.Browser, page: server.tabs.Page, place: FramePlace, mut left: u64, depth: u64) -> Tree needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let answer = browser.send("Accessibility.getFullAXTree", server.values.object().with_some_text("frameId", place.frame.clone()), .Some(place.session.clone()))?
+    let tree = Tree { session: place.session.clone(), nodes: [], places: std.Map.new<str, u64>(), roots: [], frames: [] }
+    for info in answer.items_of("nodes").to_vec() { tree.keep(info) }
+    if depth >= DEEPEST_FRAME { return tree }
+    for branch in tree.nodes.clone() {
+        if !branch.owns_frame() || left == 0 { continue }
+        left -= 1
+        let inner: Option<Option<Tree>> = try read_child(browser, page, place, branch, mut left, depth)
+        if inner is .Some(.Some(child)) { tree.frames.push(Framed { owner: branch.id.clone(), tree: [child.clone()] }) }
+    }
+    tree
+}
+
+fn Tree.keep(mut tree: Tree, info: server.values.Value) {
+    let at = tree.nodes.len()
+    let id = info.said("nodeId")
+    let _ = tree.places.insert(id.clone(), at)
+    if !info.has("parentId") { tree.roots.push(at) }
+    tree.nodes.push(Branch { id, children: info.texts_of("childIds"), info: info.clone() })
+}
+
+priv fn Branch.owns_frame(branch: Branch) -> bool {
+    let role = branch.role()
+    !branch.is_ignored() && branch.node() is .Some(_) && (role == "Iframe" || role == "IframePresentational")
+}
+
+priv fn read_child(browser: server.tabs.Browser, page: server.tabs.Page, place: FramePlace, owner: Branch, mut left: u64, depth: u64) -> Option<Tree> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let node = owner.node() ?? return .None
+    let holder = page.clone()
+    holder.session = place.session.clone()
+    let described = describe(browser, holder, node)?
+    let frame = described.owned("frameId") ?? return .None
+    if described.has("contentDocument") { return .Some(read_frame(browser, page, FramePlace { session: place.session.clone(), frame: .Some(frame) }, mut left, depth + 1)?) }
+    let session = browser.attach_frame(frame, place.session)?
+    .Some(read_frame(browser, page, FramePlace { session, frame: .None }, mut left, depth + 1)?)
+}

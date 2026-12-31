@@ -1,0 +1,130 @@
+namespace server.checkouts
+
+priv struct Address { host: str, path: str }
+
+pub fn repository_key(raw: str) -> Option<str> {
+    let url = std.text.trim(raw).clone()
+    let address = if scheme_of(url) is .Some(scheme) { url_address(url[scheme.len() + SCHEME_END.len()..], scheme)? } else { short_address(url)? }
+    let host = std.text.lower(address.host)
+    host = host.strip_prefix("[") ?? host
+    host = host.strip_suffix("]") ?? host
+    let path = plain_path(address.path)
+    if host == "" || path == "" { .None } else { .Some("$host/$path") }
+}
+
+priv const SCHEME_END: str = "://"
+
+priv fn scheme_of(url: str) -> Option<str> {
+    let .Ok(end) = try url.find(SCHEME_END) else { return .None }
+    let scheme = std.text.lower(url[..end])
+    let bytes = std.bytes.of_str(scheme)
+    if bytes.len() == 0 || !is_letter(bytes[0]) { return .None }
+    for byte in bytes { if !is_scheme_byte(byte) { return .None } }
+    .Some(scheme)
+}
+
+priv fn is_letter(byte: u8) -> bool { byte >= 'a' && byte <= 'z' }
+
+priv fn is_scheme_byte(byte: u8) -> bool { is_letter(byte) || (byte >= '0' && byte <= '9') || byte == '+' || byte == '-' || byte == '.' }
+
+priv fn url_address(after_scheme: str, scheme: str) -> Option<Address> {
+    let rest = up_to(up_to(after_scheme, "#"), "?")
+    let authority = up_to(rest, "/")
+    let location = rest[authority.len()..].clone()
+    let host = without_port(after_last(authority, "@"))?
+    if scheme == "file" && host == "localhost" { return .None }
+    .Some(Address { host, path: without_dots(percent_decoded(location)) })
+}
+
+priv fn short_address(url: str) -> Option<Address> {
+    if user_end(url) is .Some(end) {
+        if host_and_path(url[end + 1..].clone()) is .Some(address) { return .Some(address) }
+    }
+    host_and_path(url)
+}
+
+priv fn user_end(url: str) -> Option<u64> {
+    let .Ok(end) = try url.find("@") else { return .None }
+    if end == 0 || has_break(url[..end]) { .None } else { .Some(end) }
+}
+
+priv fn host_and_path(text: str) -> Option<Address> {
+    let .Ok(end) = try text.find(":") else { return .None }
+    let path = text[end + 1..]
+    if end == 0 || has_break(text[..end]) || path == "" || path.starts_with("//") { return .None }
+    .Some(Address { host: text[..end].clone(), path: path.clone() })
+}
+
+priv fn has_break(text: str) -> bool {
+    if text.contains("/") { return true }
+    std.text.split_whitespace(text).len() != 1 || std.text.trim(text) != text
+}
+
+priv fn without_port(authority: str) -> Option<str> {
+    if authority.ends_with("]") { return .Some(authority.clone()) }
+    let port = after_last(authority, ":")
+    if port.len() == authority.len() { return .Some(authority.clone()) }
+    for byte in std.bytes.of_str(port) { if byte < '0' || byte > '9' { return .None } }
+    .Some(authority[..authority.len() - port.len() - 1].clone())
+}
+
+priv fn up_to(text: str, mark: str) -> str {
+    let .Ok(end) = try text.find(mark) else { return text.clone() }
+    text[..end].clone()
+}
+
+priv fn after_last(text: str, mark: str) -> str {
+    let parts = text.split(mark)
+    let last = ""
+    for part in parts { last = part.clone() }
+    last
+}
+
+priv fn percent_decoded(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let decoded: Vec<u8> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        if escaped_byte(bytes, at) is .Some(byte) {
+            decoded.push(byte)
+            at += ESCAPE_BYTES
+            continue
+        }
+        decoded.push(bytes[at])
+        at += 1
+    }
+    std.text.from_utf8_lossy(decoded)
+}
+
+priv const ESCAPE_BYTES: u64 = 3
+
+priv fn escaped_byte(bytes: [u8], at: u64) -> Option<u8> {
+    if bytes[at] != '%' || at + ESCAPE_BYTES > bytes.len { return .None }
+    let high = hex_value(bytes[at + 1])?
+    let low = hex_value(bytes[at + 2])?
+    .Some(high * 16 + low)
+}
+
+priv fn hex_value(byte: u8) -> Option<u8> {
+    if byte >= '0' && byte <= '9' { return .Some(byte - '0') }
+    if byte >= 'a' && byte <= 'f' { return .Some(byte - 'a' + 10) }
+    if byte >= 'A' && byte <= 'F' { return .Some(byte - 'A' + 10) }
+    .None
+}
+
+priv fn without_dots(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in path.split("/") {
+        if part == ".." { let _: Option<str> = try kept.pop() } else if part != "." { kept.push(part.clone()) }
+    }
+    std.text.join(kept, "/")
+}
+
+priv fn plain_path(raw: str) -> str {
+    let path = std.text.lower(std.text.replace(raw, "\\", "/"))
+    while path.ends_with("/") { path = path[..path.len() - 1].clone() }
+    path = path.strip_suffix(".git") ?? path
+    while path.starts_with("/") { path = path[1..].clone() }
+    if path.starts_with("~") { path = path[1..].strip_prefix("/") ?? path[1..].clone() }
+    path
+}

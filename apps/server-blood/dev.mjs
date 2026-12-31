@@ -1,0 +1,62 @@
+import { spawnSync } from "node:child_process"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { ghosttyLibrary } from "./native/ghostty.mjs"
+import { nativeLibrary } from "./native/library.mjs"
+import { netLibrary } from "./native/net.mjs"
+import { quickjsSources } from "./native/quickjs.mjs"
+
+const cwd = fileURLToPath(new URL(".", import.meta.url))
+const repo = resolve(cwd, "../..")
+const output = join(repo, "tmp/blood-server")
+const tool = process.env.BLOOD_BIN || "blood"
+
+const PROGRAMS = {
+  "codevisor-server": "server.app.main",
+  "codevisor-runner": "server.runner.main",
+  "codevisor-tooldesk": "server.tooldesk.main",
+  "codevisor-desk": "server.desk.main"
+}
+
+const environment = await nativeEnvironment()
+run(["pkg", "fetch"], "ignore")
+const [command = "test", ...given] = process.argv.slice(2)
+if (command === "programs") buildPrograms(given)
+else blood([command, ...given])
+
+function buildPrograms(options) {
+  const isRelease = options.includes("--release")
+  const names = options.filter((option) => !option.startsWith("--"))
+  for (const name of names.length > 0 ? names : Object.keys(PROGRAMS)) buildProgram(name, isRelease)
+}
+
+function buildProgram(name, isRelease) {
+  const entry = PROGRAMS[name]
+  if (entry === undefined) throw new Error(`Unknown program ${name}`)
+  const file = join(output, "bin", isRelease ? name : `${name}-dev`)
+  blood(["build", entry, ...(isRelease ? [] : ["--dev"]), "-o", file])
+}
+
+function blood(words) {
+  run(["--frozen", ...words], "inherit")
+}
+
+function run(words, spoken) {
+  const child = spawnSync(tool, words, {
+    cwd,
+    stdio: ["inherit", spoken, "inherit"],
+    env: environment
+  })
+  if (child.error) throw child.error
+  if (child.status !== 0) process.exit(child.status ?? 1)
+}
+
+async function nativeEnvironment() {
+  const ghostty = ghosttyLibrary(repo, output)
+  const net = netLibrary(repo, output)
+  const quickjs = await quickjsSources(output)
+  const native = await nativeLibrary({ cwd, repo, output, ghostty, net, quickjs })
+  const libraries = [native, ghostty, net, process.env.LIBRARY_PATH]
+  return { ...process.env, LIBRARY_PATH: libraries.filter(Boolean).join(":") }
+}

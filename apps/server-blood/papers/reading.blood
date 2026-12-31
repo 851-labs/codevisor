@@ -1,0 +1,53 @@
+namespace server.papers
+
+pub const COMMAND: str = "read-paper"
+
+priv const PATIENCE_NS: u64 = 30000000000
+priv const MOST_DECODED: u64 = 268435456
+priv const MOST_WORDS: u64 = 33554432
+priv const UNREADABLE: str = "The PDF could not be read"
+
+pub fn page_texts(bytes: Vec<u8>) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Random, server.files.Access } fails { server.thrown.Thrown } {
+    let program = std.sys.Process.self_path() ?? fail server.thrown.Thrown.plain(UNREADABLE.clone())
+    let folder = server.files.make_temporary_folder("codevisor-paper-")?
+    defer server.files.remove_tree_quietly(folder)
+    let path = server.files.join(folder, "paper.pdf")
+    server.files.write_bytes(path, bytes.view_of())?
+    read_in_child(program, path)?
+}
+
+pub fn print_pages(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(bytes) = try server.files.bytes_of(path) else { return complain("the file is gone") }
+    match try pages_in(bytes.view_of()) {
+        .Ok(pages) => {
+            let _ = try std.sys.Stdio.write_out(server.values.texts(pages).to_json())
+            0
+        },
+        .Err(problem) => complain(pdf.format_pdf_error(problem)),
+    }
+}
+
+priv fn read_in_child(program: str, path: str) -> Vec<str> needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone(), path.clone()], timeout_ns: PATIENCE_NS }
+    let output = launch.output() catch { problem => fail server.thrown.Thrown.plain("$UNREADABLE: ${problem.message}") }
+    if !(output.status is .Code(0)) { fail server.thrown.Thrown.plain("$UNREADABLE: ${std.text.trim(output.stderr)}") }
+    let pages = server.values.parse_json_text(output.stdout) ?? fail server.thrown.Thrown.plain("The PDF text reader returned no pages")
+    pages.texts()
+}
+
+priv fn pages_in(bytes: [u8]) -> Vec<str> fails { pdf.Error } {
+    let doc = pdf.parse_doc(bytes)?
+    let pages = pdf.collect_pages(bytes, mut doc)?
+    let texts: Vec<str> = []
+    for at in 0..pages.len() {
+        let out = std.bytes.Bytes.new()
+        let read = try pdf.extract_all_text_with_limits(bytes, mut doc, pages[at..at + 1], mut out, MOST_DECODED, MOST_WORDS)
+        texts.push(if read is .Ok(_) { std.text.from_utf8_lossy(out.view_of()) } else { "" })
+    }
+    texts
+}
+
+priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(problem)
+    1
+}

@@ -1,0 +1,86 @@
+namespace server.link
+
+pub linear struct FrameListener { connection: u64, backlog: std.sync.Shared<std.sync.Mutex<Backlog>>, outbox: server.http.Outbox }
+
+pub linear struct Frames { priv connection: u64, priv backlog: std.sync.Shared<std.sync.Mutex<Backlog>>, priv link: Link }
+
+pub struct Backlog { pub frames: Vec<server.values.Value>, pub is_behind: bool, pub is_lost: bool }
+
+priv const MOST_WAITING_FRAMES: u64 = 4096
+
+pub fn Link.connect_terminal(link: Link, terminal: str, last_seq: u64, outbox: server.http.Outbox) -> Frames needs { std.sys.Fs } fails { Failure } {
+    let backlog = std.sync.Shared.new_mutex(empty_backlog())
+    let connection = link.listen(FrameListener { connection: 0, backlog: backlog.share(), outbox: outbox.share() })
+    let params = server.values.object().with_text("terminalId", terminal).with_number("lastOutputSeq", last_seq).with_number("connection", connection)
+    let frames = Frames { connection, backlog: move backlog, link: link.share() }
+    match try link.ask(Request { method: "connectTerminal", params }) {
+        .Ok(_) => frames,
+        .Err(failure) => {
+            Frames.release(move frames)
+            fail failure
+        },
+    }
+}
+
+pub fn Frames.take(frames: Frames) -> Backlog {
+    frames.backlog.with_mutex({ mut backlog =>
+        let fresh = Backlog { frames: [], is_behind: false, is_lost: backlog.is_lost }
+        std.mem.replace(mut backlog, fresh)
+    })
+}
+
+pub fn Frames.close(move frames: Frames) needs { std.sys.Fs } {
+    if frames.link.stop_listening(frames.connection) {
+        let params = server.values.object().with_number("connection", frames.connection)
+        let _ = try frames.link.ask(Request { method: "disconnectTerminal", params })
+    }
+    Frames.release(move frames)
+}
+
+priv fn Frames.release(move frames: Frames) needs { std.sys.Fs } {
+    let Frames { connection, backlog, link } = move frames
+    let _ = link.stop_listening(connection)
+    std.sync.Shared.release_mutex(move backlog)
+    Link.release(move link)
+}
+
+fn FrameListener.release(move listener: FrameListener) {
+    let FrameListener { connection, backlog, outbox } = move listener
+    std.sync.Shared.release_mutex(move backlog)
+    server.http.Outbox.release(move outbox)
+}
+
+fn FrameListener.tell(listener: FrameListener, frames: [server.values.Value]) {
+    listener.backlog.with_mutex({ mut backlog =>
+        for frame in frames {
+            if backlog.frames.len() >= MOST_WAITING_FRAMES { backlog.is_behind = true }
+            if backlog.is_behind { return }
+            backlog.frames.push(frame.clone())
+        }
+    })
+    listener.outbox.wake()
+}
+
+fn FrameListener.lose(listener: FrameListener) {
+    listener.backlog.with_mutex({ mut backlog => backlog.is_lost = true })
+    listener.outbox.wake()
+}
+
+priv fn empty_backlog() -> Backlog { Backlog { frames: [], is_behind: false, is_lost: false } }
+
+priv fn Link.listen(link: Link, move listener: FrameListener) -> u64 {
+    link.state.with_mutex({ mut state =>
+        state.next_ref += 1
+        listener.connection = state.next_ref
+        state.frames.push_linear(move listener)
+        state.next_ref
+    })
+}
+
+priv fn Link.stop_listening(link: Link, connection: u64) -> bool {
+    link.state.with_mutex({ mut state =>
+        let .Some(at) = state.frames.find_index({ known => known.connection == connection }) else { return false }
+        if (try state.frames.swap_remove(at)) is .Ok(listener) { FrameListener.release(move listener) }
+        true
+    })
+}

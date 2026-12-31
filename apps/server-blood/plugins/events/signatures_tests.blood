@@ -1,0 +1,20 @@
+namespace server.plugins.events
+
+test "keyed hashes match RFC 4231" {
+    let first = server.crypto.keyed_hash(std.bytes.of_str("Jefe"), std.bytes.of_str("what do ya want for nothing?"))
+    assert std.enc.hex_str(first) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    let long_key: Vec<u8> = Vec.filled(131, 170)
+    let second = server.crypto.keyed_hash(long_key, std.bytes.of_str("Test Using Larger Than Block-Size Key - Hash Key First"))
+    assert std.enc.hex_str(second) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+}
+
+test "webhooks need a fresh, matching signature" {
+    let secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+    let body = "{\"test\": 2432232314}"
+    let signature = signature_for(secret, "msg_p5jXN8AQM9LWM0D4loKWxJek", "1614265330", body)
+    assert signature == "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    let headers = server.values.object().with_text("Webhook-Id", "msg_p5jXN8AQM9LWM0D4loKWxJek").with_text("webhook-timestamp", "1614265330").with_text("webhook-signature", "v1,nope $signature")
+    assert is_signed(secret, headers, body, 1614265400.0)
+    assert !is_signed(secret, headers, "$body ", 1614265400.0)
+    assert !is_signed(secret, headers, body, 1614265700.0)
+}

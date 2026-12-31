@@ -1,0 +1,63 @@
+namespace server.sandboxes
+
+pub fn receive_agent_order(app: server.app.App, order: server.values.Value, origin: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let has_agent = order.has("projectId") && server.shapes.matches("SandboxAgentStart", order.record("agent"))
+    match order.said("action") {
+        "launch" => {
+            if !has_agent || !order.has("machineId") { fail server.http.bad_request("Invalid sandbox agent action") }
+            launch_on_child(app, order, origin)?
+        },
+        "wake" => {
+            if !order.has("machineId") { fail server.http.bad_request("Invalid sandbox agent action") }
+            server.values.object()
+        },
+        "create" => {
+            if !has_agent || !order.has("workspaceId") || !order.has("projectName") { fail server.http.bad_request("Invalid sandbox agent action") }
+            create_for_bot(app, order, origin)?
+        },
+        _ => fail server.http.bad_request("Invalid sandbox agent action"),
+    }
+}
+
+pub fn wake_machine(app: server.app.App, machine: str) needs { server.app.AppHost } {
+    let target = presence_of(app, machine) ?? return
+    let origin = target.record("ephemeral")
+    if !target.has("ephemeral") || !is_cloud_hosted(origin.said("provider")) { return }
+    let found: Option<Option<server.values.Value>> = try cloud_sandbox_on(app, target.said("deviceId"))
+    let .Some(.Some(sandbox)) = found else { return }
+    if sandbox.is_text("power", "paused") { let _ = try ask_cloud(app, "POST", sandbox_path(sandbox.said("id"), "/wake"), .Some(server.values.object())) }
+}
+
+priv fn create_for_bot(app: server.app.App, order: server.values.Value, origin: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = origin.said("machineId")
+    let chat = origin.owned("sessionId") ?? fail server.http.refused(409, UNPLACED)
+    let parent = parent_of(app, machine, order.said("workspaceId"))? ?? fail server.http.refused(409, UNPLACED)
+    let agent = order.record("agent").with_text("createdByAgentId", chat).with_text("createdByAgentMachineId", machine)
+    let request = copy_links(server.values.object(), order, ["projectId", "projectName", "repoUrl"]).with_copy("profileId", parent).with_copy_as("name", agent, "title").with("agent", agent.clone())
+    let child = create(app, request, server.values.object())?
+    server.values.object().with_copy_as("sandboxId", child, "id").with_copy("profileId", parent).with_copy("projectId", order).with_copy("title", agent).with_copy("state", child)
+}
+
+priv fn parent_of(app: server.app.App, machine: str, workspace: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    for record in records(app)? {
+        if record.is_text("machineId", machine) && record.is_text("workspaceId", workspace) && is_state(record, "ready") && record.has("profileId") { return .Some(record.clone()) }
+    }
+    .None
+}
+
+priv fn launch_on_child(app: server.app.App, order: server.values.Value, origin: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let refusal = server.http.refused(403, "Invalid sandbox agent creator or destination")
+    let agent = order.record("agent")
+    let own = own_presence(app)
+    let child = presence_of(app, order.said("machineId")) ?? fail refusal
+    let chat = agent.owned("createdByAgentId") ?? fail refusal
+    if !own.has("ephemeral") || owner_of(app, own)? != origin.said("machineId") { fail refusal }
+    if !child.has("ephemeral") || child.record("ephemeral").said("ownerDeviceId") != own.record("ephemeral").said("ownerDeviceId") { fail refusal }
+    if child.said("deviceId") == own.said("deviceId") || !agent.is_text("createdByAgentMachineId", app.settings.id) || bot_for(app, chat)? is .None { fail refusal }
+    call_as(app, order.said("machineId"), "codevisor.agents.start", start_words(agent, order.said("projectId")), chat)?
+}
+
+priv fn presence_of(app: server.app.App, machine: str) -> Option<server.values.Value> {
+    for presence in app.cloud.machines() ?? [] { if presence.is_text("serverId", machine) || "cloud:${presence.said("deviceId")}" == machine { return .Some(presence.clone()) } }
+    .None
+}

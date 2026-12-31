@@ -1,0 +1,62 @@
+namespace server.botdesk
+
+priv const FRAMINGS: [str; 2] = ["portrait", "figure"]
+priv const LOOPS: [str; 3] = ["idle", "working", "waiting"]
+priv const KEPT_FOREVER: str = "private, max-age=31536000, immutable"
+priv const NEVER_KEPT: str = "no-store"
+priv const ALWAYS_CHECKED: str = "private, no-cache"
+
+fn mascot_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/bot-mascots/preview") { return .Some(preview(app, mut connection)?) }
+    if request.is("GET", "/v1/bot-mascots") { return .Some(server.http.ok(mascot_options(app)?)) }
+    if request.is("GET", "/v1/bot-mascots/rive") { return .Some(rive_file(request)) }
+    if request.is("GET", "/v1/bot-mascots/rive-values") { return .Some(server.http.ok(server.http.allowed(try server.mascots.rive_values(look_in(request)))?)) }
+    if request.is("GET", "/v1/bot-mascots/image") {
+        let framing = choice_in(request, "framing", FRAMINGS.to_vec())?
+        return .Some(still(look_in(request), framing, KEPT_FOREVER)?)
+    }
+    if request.is("GET", "/v1/bot-mascots/animation") {
+        let name = choice_in(request, "loop", LOOPS.to_vec())?
+        let bytes = server.http.allowed(try server.mascots.loop_of(app, look_in(request), name))?
+        return .Some(art("image/webp", bytes, KEPT_FOREVER))
+    }
+    .None
+}
+
+priv fn preview(app: server.app.App, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = connection.shaped("PreviewBotMascotRequest")?
+    let look = previewed(app, asked)?
+    still(look, asked.owned("framing") ?? FRAMINGS[0].clone(), NEVER_KEPT)?
+}
+
+priv fn previewed(app: server.app.App, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let change = asked.record("mascot")
+    let .Some(id) = asked.owned("botId") else { return new_mascot(app, change)? }
+    let bot = app.with_store({ mut store => server.bots.bot(mut store.db, id)? })? ?? fail server.http.not_found("Bot not found: $id")
+    server.bots.patched_mascot(bot.record("mascot"), change)
+}
+
+priv fn still(look: server.values.Value, framing: str, lasting: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    art("image/png", server.http.allowed(try server.mascots.still(look, framing))?, lasting)
+}
+
+priv fn art(mime: str, bytes: Vec<u8>, lasting: str) -> server.http.Reply { server.http.bytes_reply(200, mime, bytes).with_header("Cache-Control", lasting) }
+
+priv fn rive_file(request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } {
+    let tag = "\"${server.mascots.rive_tag()}\""
+    let is_known = request.header("if-none-match") == .Some(tag.clone())
+    let reply = if is_known { server.http.empty(304) } else { server.http.bytes_reply(200, "application/octet-stream", server.mascots.rive_file()) }
+    reply.with_header("Cache-Control", ALWAYS_CHECKED).with_header("ETag", tag)
+}
+
+priv fn look_in(request: server.http.Request) -> server.values.Value {
+    let look = server.values.object()
+    for name in ["color", "hat", "hatColor", "eyewear", "eyewearColor"] { look.put(name, server.values.text(request.said(name))) }
+    look
+}
+
+priv fn choice_in(request: server.http.Request, name: str, choices: Vec<str>) -> str fails { server.http.Refused } {
+    let wanted = request.asked(name) ?? choices[0].clone()
+    if choices.contains(wanted) { return wanted }
+    fail server.http.bad_request("Unknown $name: $wanted")
+}

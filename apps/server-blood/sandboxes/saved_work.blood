@@ -1,0 +1,63 @@
+namespace server.sandboxes
+
+priv const WORK_FOLDER: str = "sandbox-saved-work"
+priv const STARTS_FRESH: str = "It starts on a new branch. Codevisor keeps a sandbox's chats, not its project files."
+
+pub fn save_work(app: server.app.App, workspace: str, work: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(server.files.join(app.settings.data, WORK_FOLDER))?
+    server.files.write_privately(work_file(app, workspace), work.to_json())?
+}
+
+pub fn saved_work(app: server.app.App, workspace: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let text = server.files.text_of(work_file(app, workspace)) ?? return .None
+    server.shapes.trimmed("SavedProjectWork", server.values.parse_json_text(text)?)
+}
+
+fn keep_branch(app: server.app.App, record: server.values.Value, workspace: str) -> server.values.Value needs { server.app.AppHost } {
+    match try read_branch(app, record) {
+        .Ok(found) => {
+            let .Some(branch) = found else { return server.values.object() }
+            if (try save_work(app, workspace, server.values.object().with_text("branch", branch))) is .Err(thrown) { return branch_unread(record, thrown.message) }
+            server.values.object().with_flag("hasSavedWork", true)
+        },
+        .Err(refused) => branch_unread(record, refused.message),
+    }
+}
+
+fn bring_back_work(app: server.app.App, remote: server.vms.Remote, mut setup: Setup, project: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let record = setup.record.clone()
+    if !is_restoring(record) { return }
+    if !record.is_on("hasSavedWork") {
+        setup.say(app, STARTS_FRESH)
+        if record.has("workLost") { setup.say(app, record.said("workLost")) }
+        return
+    }
+    let work = saved_work(app, record.said("workspaceId")) ?? fail server.http.refused(500, "The work ${record.said("name")} had before it was archived isn't on this Mac. Restore it from the Mac that archived it.")
+    let answer = server.http.allowed(try remote.request(app, "PUT", "/v1/projects/$project/saved-work", work))?
+    setup.say(app, brought_back(work, answer))
+}
+
+fn forget_kept_things(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } {
+    if !is_restoring(record) { return }
+    server.files.remove_quietly(work_file(app, record.said("workspaceId")))
+    server.transfers.forget_chats(app, record.said("workspaceId"))
+}
+
+priv fn read_branch(app: server.app.App, record: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    let project = record.owned("remoteProjectId") ?? fail server.http.refused(500, "the sandbox didn't say where its project is")
+    server.http.allowed(try remote_of(app, record)?.ask(app, "GET", "/v1/projects/$project/pushed-branch"))?.owned("branch")
+}
+
+priv fn branch_unread(record: server.values.Value, reason: str) -> server.values.Value needs { std.sys.Stdio } {
+    server.cloud.log("Sandbox ${record.said("name")} (${record.said("id")}): couldn't read which branch it was on: $reason")
+    server.values.object()
+}
+
+priv fn brought_back(work: server.values.Value, answer: server.values.Value) -> str {
+    let branch = work.said("branch")
+    if work.has("bundle") { return "Brought back ${if branch == "" { "its detached checkout" } else { branch }} with its unpushed work" }
+    if answer.flag_of("restored") == .Some(false) { return "$branch is no longer on the remote, so it starts on a new branch" }
+    "Checked out $branch"
+}
+
+priv fn work_file(app: server.app.App, workspace: str) -> str { server.files.join(server.files.join(app.settings.data, WORK_FOLDER), "${std.text.lower(workspace)}.json") }

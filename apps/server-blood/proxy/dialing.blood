@@ -1,0 +1,40 @@
+namespace server.proxy
+
+priv const PATIENCE_NS: u64 = 15000000000
+priv const NS_PER_SECOND: u64 = 1000000000
+priv const NETWORK_DOWN: [i32; 2] = [50, 100]
+
+struct NoWay { failure: str }
+
+fn dial(place: Place) -> std.os.Fd needs { std.sys.Net, std.sys.Dns, std.sys.Clock } fails { NoWay } {
+    let until = std.sys.Clock.now() + PATIENCE_NS
+    let problem = "failed"
+    for address in addresses_of(place)? {
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 { fail NoWay { failure: "timeout" } }
+        match try std.sys.Net.connect(address, .Some(std.os.Timespec { sec: (left / NS_PER_SECOND).to_i64(), nsec: (left % NS_PER_SECOND).to_i64() })) {
+            .Ok(fd) => return move fd,
+            .Err(error) => problem = failure_name(error.kind),
+        }
+    }
+    fail NoWay { failure: problem }
+}
+
+priv fn addresses_of(place: Place) -> Vec<std.sys.SocketAddr> needs { std.sys.Dns } fails { NoWay } {
+    if (try std.sys.IpAddr.parse(place.host)) is .Ok(ip) { return [std.sys.SocketAddr.from_ip(ip, place.port)] }
+    let known = std.sys.Dns.resolve(place.host) catch { _ => fail NoWay { failure: "dns" } }
+    std.sys.SocketAddr.from_dns(known, place.port) ?? fail NoWay { failure: "dns" }
+}
+
+priv fn failure_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .TimedOut => "timeout",
+        .Other { code } => named_code(code),
+        _ => "failed",
+    }
+}
+
+priv fn named_code(code: i32) -> str {
+    if code == std.os.ECONNREFUSED { return "refused" }
+    if code == std.os.EHOSTUNREACH || code == std.os.ENETUNREACH || code == NETWORK_DOWN[0] || code == NETWORK_DOWN[1] { "unreachable" } else { "failed" }
+}

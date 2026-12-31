@@ -1,0 +1,38 @@
+namespace server.cloud
+
+priv const DISCOVERY_MS: u64 = 10000
+priv const DISCOVERY_BYTES: u64 = 1048576
+priv const DISCOVERY_PATH: str = "/.well-known/codevisor"
+
+pub fn refresh_endpoints(data: str, address: str) needs { std.sys.Fs, server.files.Access, std.sys.Random, std.os.Libc, server.https.Https } {
+    let origin = without_slashes(address)
+    let answer: Option<server.https.Answer> = try server.https.Request { url: "$origin$DISCOVERY_PATH", timeout_ms: DISCOVERY_MS, most_bytes: DISCOVERY_BYTES, is_local: is_plain(origin) }.send()
+    let .Some(known) = answer else { return }
+    if known.status < 200 || known.status >= 300 { return }
+    let .Some(body) = server.values.parse_json(known.body) else { return }
+    let path = server.files.join(data, ENDPOINTS_FILE)
+    let endpoints = body.record("endpoints")
+    let api = web_origin(endpoints.said("api"))
+    let realtime = web_origin(endpoints.said("realtime"))
+    if api is .None || realtime is .None { return server.files.remove_quietly(path) }
+    let stored = server.values.object().with_text("serverUrl", origin).with_some_text("api", api).with_some_text("realtime", realtime)
+    let _ = try server.files.write_text(path, stored.to_pretty_json())
+}
+
+pub fn realtime_address(data: str, address: str) -> str needs { std.sys.Fs } { endpoint_address(data, without_slashes(address), "realtime") }
+
+pub fn api_url(data: str, address: str, path: str) -> str needs { std.sys.Fs } {
+    let origin = without_slashes(address)
+    if path.starts_with("/.well-known/") { "$origin$path" } else { "${api_address(data, origin)}$path" }
+}
+
+pub fn is_plain(address: str) -> bool { address.starts_with("http://") }
+
+fn api_address(data: str, origin: str) -> str needs { std.sys.Fs } { endpoint_address(data, origin, "api") }
+
+priv fn endpoint_address(data: str, origin: str, kind: str) -> str needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(server.files.join(data, ENDPOINTS_FILE)) else { return origin.clone() }
+    let .Some(stored) = server.values.parse_json_text(text) else { return origin.clone() }
+    if !stored.is_text("serverUrl", origin) || web_origin(stored.said("realtime")) is .None || web_origin(stored.said("api")) is .None { return origin.clone() }
+    web_origin(stored.said(kind)) ?? origin.clone()
+}

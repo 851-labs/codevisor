@@ -1,0 +1,46 @@
+namespace server.managed
+
+struct Question { chat: str, action: str, query: str = "", body: Option<server.values.Value> = .None }
+
+priv struct Told { at: u64, answer: Result<server.values.Value, Trouble> }
+
+priv linear struct Asking { app: server.app.App, questions: Vec<Question>, lane: u64, told: std.sync.Sink<Told> }
+
+priv const ASKERS: u64 = 8
+
+fn answers_to(app: server.app.App, questions: Vec<Question>) -> Vec<Result<server.values.Value, Trouble>> needs { server.app.AppHost } {
+    if questions.len() == 1 { return [try questions[0].asked(app)] }
+    let told = std.sync.Channel.unbounded<Told>()
+    let threads = Vec.new_linear<std.sys.Thread<()>>()
+    for lane in 0..std.num.min(ASKERS, questions.len()) {
+        let asking = Asking { app: app.share(), questions: questions.clone(), lane, told: told.sink() }
+        match move std.sys.Thread.spawn<Asking, ()>(move asking, std.sys.Thread.Options {}, |move asking| {
+            asking.run()
+            Asking.end(move asking)
+        }) {
+            .Ok(thread) => threads.push_linear(move thread),
+            .Err(refused) => Asking.end(move refused.arg),
+        }
+    }
+    std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    let answers = [Result<server.values.Value, Trouble>.Err(unreachable("Codevisor Cloud wasn't asked")) for _ in 0..questions.len()]
+    while told.try_recv() is .Ok(one) { answers[one.at] = one.answer.clone() }
+    std.sync.Channel.release(move told)
+    answers
+}
+
+priv fn Question.asked(question: Question, app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { ask_session(app, question.chat, question.action, question.query, question.body, { => app.is_closing() })? }
+
+priv fn Asking.run(asking: Asking) needs { server.app.AppHost } {
+    for at in 0..asking.questions.len() {
+        if at % ASKERS != asking.lane { continue }
+        let answer = try asking.questions[at].asked(asking.app)
+        let _ = asking.told.try_send(Told { at, answer })
+    }
+}
+
+priv fn Asking.end(move asking: Asking) needs { server.app.AppHost } {
+    let Asking { app, questions, lane, told } = move asking
+    std.sync.Sink.release(move told)
+    server.app.App.release(move app)
+}

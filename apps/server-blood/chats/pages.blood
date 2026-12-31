@@ -1,0 +1,144 @@
+namespace server.chats
+
+pub struct PageRequest { pub before: Option<server.values.Value> = .None, pub limit: i64, pub is_forward: bool = false }
+
+@derive(sql.Row) struct PageRow { id: str, position: i64, text: str, plan_document: Option<str> }
+
+@derive(sql.Row) struct PageState { cursor: i64, pending_question: Option<str>, background_tasks: str, session_plan: Option<str> }
+
+priv const LARGEST_PAGE: i64 = 64
+priv const SMALL_PAGE: i64 = 8
+priv const SMALL_PAGE_UNITS: u64 = 24000
+priv const LARGE_PAGE_UNITS: u64 = 64000
+priv const RENDERABLE: str = """
+    session_id = ? and role in ('user', 'assistant') and (
+      chat_items.status = 'streaming'
+      or chat_items.has_details = 1
+      or length(coalesce(chat_items.stop_reason, '')) > 0
+      or length(coalesce(chat_items.stop_detail, '')) > 0
+      or (chat_items.attachments is not null and chat_items.attachments != '[]')
+      or exists (
+        select 1 from chat_parts as renderable_part
+        where renderable_part.item_id = chat_items.id
+          and length(coalesce(renderable_part.text, '')) > 0
+      )
+    )
+    """
+priv const PAGE_COLUMNS: str = """
+    select id, position,
+      coalesce((select substr(text, 1, 24000) from chat_parts
+        where item_id = chat_items.id and kind = 'text' order by position limit 1), '') as text,
+      (select substr(text, 1, 24000) from chat_parts
+        where item_id = chat_items.id and kind = 'plan' order by position limit 1) as plan_document
+    from chat_items
+    """
+priv const ITEM_POSITION: str = "select position from chat_items where session_id = ? and (id = ? or lower(message_id) = ?)"
+priv const PAGE_STATE: str = "select revision as cursor, pending_question, background_tasks, session_plan from sessions where id = ?"
+priv const STATE_UPDATES: str = """
+    select payload from session_state where session_id = ?
+      and state_key in ('available_commands_update', 'config_option_update', 'current_mode_update')
+    """
+priv const SKILLS_STATE: str = "available_skills_update"
+
+pub fn read_page(mut db: server.db.Database, session: str, request: PageRequest) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try requested_page(mut db, session, request) })?
+}
+
+priv fn requested_page(mut db: server.db.Database, session: str, request: PageRequest) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let summary = server.workspaces.session_summary(mut db, session)?
+    let before = page_position(mut db, session, request.before)?
+    let limit = std.num.max(1, std.num.min(LARGEST_PAGE, request.limit))
+    let page = within_budget(page_rows(mut db, session, before, limit, request.is_forward)?, limit)
+    if !request.is_forward { page.reverse() }
+    page_of(mut db, session, summary, page)?
+}
+
+pub fn pending_question_in(raw: Option<str>) -> Option<server.values.Value> {
+    let parsed = server.values.parse_json_text(raw.clone()?)?
+    if server.shapes.matches("QuestionPayload", parsed) { .Some(parsed) } else { .None }
+}
+
+priv fn page_position(mut db: server.db.Database, session: str, before: Option<server.values.Value>) -> Option<i64> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(asked) = before else { return .None }
+    let .Some(item) = asked.as_text() else { return if asked.as_number() is .Some(position) { .Some(position.to_i64()) } else { .None } }
+    let id = server.db.canonical_id(item.to_owned())
+    let found = db.whole(ITEM_POSITION, [sql.text(session), sql.text(id), sql.text(id)])?
+    if found is .None { fail server.db.failed_with("Transcript cursor item no longer exists") }
+    found
+}
+
+priv fn page_rows(mut db: server.db.Database, session: str, before: Option<i64>, limit: i64, is_forward: bool) -> Vec<PageRow> needs { server.db.Host } fails { server.db.Failure } {
+    let (side, order) = if is_forward { (">", "asc") } else { ("<", "desc") }
+    let query = "$PAGE_COLUMNS where $RENDERABLE and (? is null or position $side ?) order by position $order limit ?"
+    db.all<PageRow>(query, [sql.text(session), server.db.maybe_whole(before), server.db.maybe_whole(before), .Int(limit)])?
+}
+
+priv fn within_budget(candidates: Vec<PageRow>, limit: i64) -> Vec<PageRow> {
+    let most = if limit <= SMALL_PAGE { SMALL_PAGE_UNITS } else { LARGE_PAGE_UNITS }
+    let page: Vec<PageRow> = []
+    let units: u64 = 0
+    for row in candidates {
+        let added = server.text.unit_length(row.text) + server.text.unit_length(row.plan_document.clone() ?? "")
+        if page.len() > 0 && units + added > most { break }
+        page.push(row.clone())
+        units += added
+    }
+    page
+}
+
+priv fn page_of(mut db: server.db.Database, session: str, summary: server.values.Value, rows: Vec<PageRow>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(state) = db.first<PageState>(PAGE_STATE, [sql.text(session)])? else { fail server.db.missing("Session", session) }
+    let question = pending_question_in(state.pending_question)
+    let has_more = rows.len() > 0 && has_renderable(mut db, session, "<", rows[0].position)?
+    let has_newer = rows.len() > 0 && has_renderable(mut db, session, ">", rows[rows.len() - 1].position)?
+    let page = server.values.object()
+        .with("items", server.values.list(rendered_rows(mut db, session, rows, question)?))
+        .with("setupActivities", server.values.list(setup_activities(mut db, session)?))
+        .with_flag("hasNewer", has_newer)
+        .with_flag("hasMore", has_more)
+        .with_real("eventCursor", state.cursor.to_f64())
+        .with("stateUpdates", server.values.list(state_updates(mut db, session)?))
+        .with_some("pendingQuestion", question)
+        .with_flag("pendingPlanApproval", summary.is_on("pendingPlanApproval"))
+        .with("backgroundTasks", background_tasks_in(state.background_tasks))
+        .with_some("goal", session_goal(mut db, session)?)
+        .with_some("skills", session_skills(mut db, session)?)
+        .with_some("sessionPlan", stored_session_plan(state.session_plan))
+        .with_copy("usage", summary)
+    if has_more { page = page.with_text("nextBefore", "${rows[0].position}") }
+    if rows.len() > 0 { page = page.with_text("nextAfter", "after:${rows[rows.len() - 1].position}") }
+    page
+}
+
+priv fn rendered_rows(mut db: server.db.Database, session: str, rows: Vec<PageRow>, question: Option<server.values.Value>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let pending: Option<str> = if question is .Some(asked) { asked.owned("questionId") } else { .None }
+    let items: Vec<server.values.Value> = []
+    for row in rows {
+        if render_item(mut db, session, row.id, pending)? is .Some(item) { items.push(item) }
+    }
+    items
+}
+
+priv fn has_renderable(mut db: server.db.Database, session: str, side: str, position: i64) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.has("select 1 from chat_items where $RENDERABLE and position $side ? limit 1", [sql.text(session), .Int(position)])?
+}
+
+priv fn state_updates(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.values.parse_json_text(raw) ?? server.values.null() for raw in db.texts(STATE_UPDATES, [sql.text(session)])?]
+}
+
+priv fn background_tasks_in(raw: str) -> server.values.Value {
+    let tasks = server.values.parse_json_text(raw) ?? server.values.null()
+    server.values.list([task.clone() for task in tasks.items() if tasks.is_list() && server.shapes.matches("BackgroundTask", task)])
+}
+
+priv fn stored_session_plan(raw: Option<str>) -> Option<server.values.Value> { session_plan_in(stored_object(raw.clone()?)) }
+
+pub fn session_skills(mut db: server.db.Database, session: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(raw) = session_state(mut db, session, SKILLS_STATE)? else { return .None }
+    let payload = stored_object(raw)
+    let skills = server.values.object().with_copy("invocationPrefix", payload).with_copy("skills", payload)
+    if !server.shapes.matches("SessionSkills", skills) { return .None }
+    let with_commands = skills.clone().with_copy("commands", payload)
+    .Some(if server.shapes.matches("SessionSkills", with_commands) { with_commands } else { skills })
+}

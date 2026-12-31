@@ -1,0 +1,42 @@
+namespace server.command
+
+priv struct Entry { name: str, about: str }
+
+priv const GAP: u64 = 4
+
+pub fn help(path: Vec<str>) -> str {
+    let command = tree().at(path)
+    let sections: Vec<str> = ["DESCRIPTION\n  ${command.about}", "USAGE\n  ${usage(command, path)}"]
+    if command.argument is .Some(argument) { sections.push(section("ARGUMENTS", [Entry { name: "${argument.name} string", about: argument.about.clone() }])) }
+    if !command.flags.is_empty() { sections.push(section("FLAGS", [Entry { name: flag.described(), about: flag.about.clone() } for flag in command.flags])) }
+    sections.push(section("GLOBAL FLAGS", global_flags()))
+    if !command.children.is_empty() { sections.push(section("SUBCOMMANDS", [Entry { name: child.name.clone(), about: child.about.clone() } for child in command.children])) }
+    "${std.text.join(sections, "\n\n")}\n"
+}
+
+pub fn complaint(problem: str, nearby: Vec<str>) -> str {
+    if nearby.is_empty() { return "\nERROR\n  $problem" }
+    "\nERROR\n  $problem\n\n  Did you mean this?\n    ${std.text.join(nearby, "\n    ")}"
+}
+
+priv fn usage(command: Command, path: Vec<str>) -> str {
+    let name = full_name(path)
+    if !command.children.is_empty() { return "$name <subcommand> [flags]" }
+    if command.argument is .Some(argument) { return "$name [flags] <${argument.name}>" }
+    "$name [flags]"
+}
+
+priv fn global_flags() -> Vec<Entry> {
+    [
+        Entry { name: "--help, -h", about: "Show help information" },
+        Entry { name: "--version, -v", about: "Show version information" },
+        Entry { name: "--completions <${std.text.join(SHELLS.to_vec(), "|")}>", about: "Print shell completion script" },
+    ]
+}
+
+priv fn section(title: str, entries: Vec<Entry>) -> str {
+    let widest: u64 = 0
+    for entry in entries { widest = std.num.max(widest, entry.name.len()) }
+    let lines = ["  ${entry.name}${std.text.repeat(" ", widest + GAP - entry.name.len())}${entry.about}" for entry in entries]
+    "$title\n${std.text.join(lines, "\n")}"
+}

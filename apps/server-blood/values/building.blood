@@ -1,0 +1,60 @@
+namespace server.values
+
+pub fn Value.with(move value: Value, name: str, move added: Value) -> Value {
+    value.put(name, move added)
+    move value
+}
+
+pub fn Value.with_text(move value: Value, name: str, added: str) -> Value { Value.with(move value, name, text(added)) }
+
+pub fn Value.with_flag(move value: Value, name: str, on: bool) -> Value { Value.with(move value, name, flag(on)) }
+
+pub fn Value.with_number(move value: Value, name: str, added: u64) -> Value { Value.with(move value, name, number(added)) }
+
+pub fn Value.with_real(move value: Value, name: str, added: f64) -> Value { Value.with(move value, name, real(added)) }
+
+pub fn Value.with_some(move value: Value, name: str, move added: Option<Value>) -> Value {
+    if move added is .Some(known) { value.put(name, move known) }
+    move value
+}
+
+pub fn Value.with_some_text(move value: Value, name: str, added: Option<str>) -> Value {
+    if added is .Some(known) { value.put(name, text(known)) }
+    move value
+}
+
+pub fn Value.with_some_real(move value: Value, name: str, added: Option<f64>) -> Value {
+    if added is .Some(known) { value.put(name, real(known)) }
+    move value
+}
+
+pub fn Value.with_some_flag(move value: Value, name: str, added: Option<bool>) -> Value {
+    if added is .Some(known) { value.put(name, flag(known)) }
+    move value
+}
+
+pub fn Value.with_copy(move value: Value, name: str, from: Value) -> Value {
+    if from.get(name) is .Some(field) { value.put(name, field.to_owned()) }
+    move value
+}
+
+pub fn Value.with_all(move value: Value, more: Value) -> Value {
+    let index: u64 = 0
+    while index < more.names().len {
+        value.put(more.names()[index], more.items()[index].clone())
+        index += 1
+    }
+    move value
+}
+
+pub fn Value.with_copy_as(move value: Value, name: str, from: Value, field: str) -> Value {
+    match from.get(field) {
+        .Some(known) => Value.with(move value, name, known.to_owned()),
+        .None => move value,
+    }
+}
+
+pub fn Value.without(move value: Value, name: str) -> Value {
+    value.remove(name)
+    value
+}

@@ -1,0 +1,46 @@
+namespace server.sessions
+
+priv const SUFFIX: str = " (fork)"
+priv const FORK_COMMAND: str = "fork"
+
+pub fn fork_session(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let source = summary_of(app, chat)?
+    if has_live_turn(app, chat)? { fail server.http.refused(409, "Wait for the agent to finish before forking this chat") }
+    let agent = source.owned("agentSessionId") ?? ""
+    if agent == "" { fail server.http.refused(409, "Send a message before forking this chat") }
+    if !can_fork(app, chat)? { fail server.http.refused(409, "This agent can't fork chats") }
+    let fork = new_fork(app, source)?.said("id")
+    errdefer discard_fork(app, fork)
+    let marker = server.values.object().with_text("text", "Forked from ${source.said("title")}").with_text("createdAt", server.db.now())
+    app.with_store({ mut store => server.chats.copy_transcript(mut store.db, chat, fork, marker)? })?
+    let _ = started_agent(app, fork, Start { fork_from: .Some(agent) })?
+    let session = summary_of(app, fork)?
+    let _ = app.say("session.created", fork, session)?
+    session
+}
+
+pub fn fork_title(title: str) -> str { if title.ends_with(SUFFIX) { title.clone() } else { "$title$SUFFIX" } }
+
+priv fn can_fork(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if app.with_store({ mut store => server.chats.session_skills(mut store.db, chat)? })? is .Some(skills) { if skills.texts_of("commands").contains(FORK_COMMAND) { return true } }
+    agent_of(app, chat)?.record("skills").texts_of("commands").contains(FORK_COMMAND)
+}
+
+priv fn new_fork(app: server.app.App, source: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let wanted = server.values.object()
+        .with_copy("projectId", source)
+        .with_copy("harnessId", source)
+        .with_text("title", fork_title(source.said("title")))
+        .with_text("workspaceId", server.db.new_id())
+        .with_copy_as("forkedFromAgentId", source, "id")
+        .with_text("forkedFromAgentMachineId", app.settings.id)
+        .with_text("createdBy", "user")
+        .with_flag("deferAgentSession", true)
+        .with_copy("harnessAccountId", source)
+        .with_copy("worktreeName", source)
+    let made = create_if_missing(app, wanted, false)?.session
+    let rename = server.values.object().with_copy("title", made).with_text("titleIntent", "rename")
+    app.with_store({ mut store => server.workspaces.update_session(mut store.db, made.said("id"), rename)? })?
+}
+
+priv fn discard_fork(app: server.app.App, fork: str) needs { server.app.AppHost } { let _: Option<()> = try delete_session(app, fork) }

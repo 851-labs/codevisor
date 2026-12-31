@@ -1,0 +1,46 @@
+namespace server.plugins.catalog
+
+pub const FIRST_PARTY: str = "first-party"
+pub const POPULAR: str = "popular"
+priv const AGE_RATINGS: [f64; 5] = [4.0, 9.0, 13.0, 16.0, 18.0]
+priv const CAPABILITY_KINDS: str = "tools events skills panes ingress"
+
+pub fn entry_of(listed: server.values.Value, source: str) -> Option<server.values.Value> {
+    let install = install_of(listed)?
+    let meta = meta_of(listed)
+    let name = listed.said("name")
+    let icons = listed.items_of("icons").to_vec()
+    let icon: Option<str> = if icons.is_empty() { .None } else { icons[0].owned("src") }
+    .Some(server.values.object()
+        .with_text("id", name)
+        .with_text("name", listed.owned("title") ?? last_segment(name))
+        .with_text("description", listed.said("description"))
+        .with_text("publisher", publisher_of(name))
+        .with_text("version", listed.owned("version") ?? "latest")
+        .with_text("source", source)
+        .with_text("transport", if install.is_text("kind", "remote") { "http" } else { "stdio" })
+        .with_copy("url", install)
+        .with_some_text("iconUrl", icon)
+        .with_copy_as("docsUrl", listed, "websiteUrl")
+        .with("install", install.clone())
+        .with_some_real("ageRating", age_rating_in(meta))
+        .with_copy("accounts", meta)
+        .with_some_text("featureFlag", meta.owned("featureFlag"))
+        .with("capabilities", meta.part("capabilities") ?? no_capabilities()))
+}
+
+pub fn matches_query(entry: server.values.Value, query: str) -> bool {
+    let haystack = std.text.lower("${entry.said("name")} ${entry.said("description")} ${entry.said("publisher")} ${entry.said("id")}")
+    std.text.split_whitespace(std.text.lower(query)).all({ word => haystack.contains(word) })
+}
+
+pub fn no_capabilities() -> server.values.Value {
+    let none = server.values.object()
+    for kind in std.text.split(CAPABILITY_KINDS, " ") { none.put(kind, server.values.list([])) }
+    none
+}
+
+priv fn age_rating_in(meta: server.values.Value) -> Option<f64> {
+    let rating = meta.number_of("ageRating")?
+    if AGE_RATINGS.to_vec().contains(rating) { .Some(rating) } else { .None }
+}

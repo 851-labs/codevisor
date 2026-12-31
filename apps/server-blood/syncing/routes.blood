@@ -1,0 +1,86 @@
+namespace server.syncing
+
+priv const NO_SHELF: str = "Sync blob storage unavailable"
+priv const WRONG_METHOD: str = "Method not allowed"
+priv const GROUP_NAME: str = "^[a-z][a-z0-9-]{0,63}$"
+priv const SHARED_ACCOUNTS: str = "harness-shared-accounts"
+priv const MOST_BUNDLE_BYTES: u64 = 268435456
+
+pub fn sync_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with("/v1/sync/") { return .None }
+    if request.id_along("/v1/sync/blobs/:id")? is .Some(id) { return .Some(bundle_reply(app, request, mut connection, id)?) }
+    if request.id_at("POST", "/v1/sync/:plane/reconcile")? is .Some(name) && plane_named(name) is .Some(plane) { return .Some(server.http.ok(reconcile(app, plane)?)) }
+    if request.is("POST", "/v1/sync/accounts/publish") { return .Some(server.http.ok(server.values.object().with_flag("published", server.standings.publish_accounts(app)?))) }
+    let .Some(group) = request.id_along("/v1/sync/:group")? else { return .None }
+    .Some(group_reply(app, request, mut connection, group)?)
+}
+
+priv fn bundle_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(folder) = app.settings.shared_files_folder else { fail server.http.refused(501, NO_SHELF) }
+    let shelf = Shelf { folder: folder.clone() }
+    if !is_bundle_name(id) { fail server.http.bad_request("Invalid blob id") }
+    match request.method {
+        "GET" => {
+            if !shelf.has(id) { fail server.http.not_found("Blob not found") }
+            server.http.bytes_reply(200, "application/gzip", server.http.allowed(try shelf.read(id))?.view_of().to_vec())
+        },
+        "PUT" => {
+            let bytes = connection.body(MOST_BUNDLE_BYTES)?
+            if !holds_skill(id, bytes.view_of()) { fail server.http.bad_request("Archive contents do not match the blob id") }
+            server.http.allowed(try shelf.write(id, bytes.view_of()))?
+            server.http.ok(server.values.object().with_flag("stored", true))
+        },
+        _ => fail server.http.refused(405, WRONG_METHOD),
+    }
+}
+
+priv fn group_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, group: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.text.matches(group, GROUP_NAME) { fail server.http.bad_request("Invalid sync namespace") }
+    match request.method {
+        "GET" => server.http.ok(shown_group(group, entries_in(app, group)?)),
+        "PUT" => {
+            let entries = admitted(app.settings.signs_in_from_cloud, connection.shaped("PutSyncRequest")?.items_of("entries").to_vec())
+            let merged = app.with_store({ mut store => server.settings.merge_synced_entries(mut store.db, group, entries)? })?
+            if group == SHARED_ACCOUNTS {
+                server.shared.allowed(try server.shared.reconcile_remote(app))?
+                refresh_signed_in(app, merged.changed)
+            }
+            server.standings.say_synced(app, group, merged.changed)
+            if group == OVERLAYS && app.settings.has_tools && merged.changed.len() > 0 { heed_overlays(app) }
+            server.http.ok(shown_group(group, merged.all))
+        },
+        _ => fail server.http.refused(405, WRONG_METHOD),
+    }
+}
+
+priv fn shown_group(group: str, entries: Vec<server.values.Value>) -> server.values.Value { server.values.object().with_text("namespace", group).with("entries", server.values.list(entries.clone())) }
+
+priv fn refresh_signed_in(app: server.app.App, changed: Vec<server.values.Value>) needs { server.app.AppHost } {
+    let harnesses = signed_in_by(changed)
+    if harnesses.len() > 0 { app.later(.RefreshSignIns, server.values.object().with("harnesses", server.values.texts(harnesses)).with("answers", server.values.list(changed.clone()))) }
+}
+
+priv fn signed_in_by(entries: Vec<server.values.Value>) -> Vec<str> {
+    let harnesses: Vec<str> = []
+    for entry in entries { if harness_in(entry) is .Some(harness) && !harnesses.contains(harness) { harnesses.push(harness) } }
+    harnesses
+}
+
+priv fn harness_in(entry: server.values.Value) -> Option<str> {
+    let key = entry.said("key")
+    if server.text.first_match(key, "^provider:(.*)$") is .Some(found) {
+        let parts = server.values.parse_json_text(found.said(1)) ?? server.values.null()
+        for part in parts.items() { return if part.as_text() is .Some(harness) { .Some(harness.to_owned()) } else { .None } }
+        return .None
+    }
+    if key.starts_with("claude-agent:") { return .Some("opencode") }
+    if server.text.first_match(key, "^selected:(.*)$") is .Some(found) { return .Some(found.said(1)) }
+    if key.starts_with("shared-") { entry.record("value").filled("harnessId") } else { .None }
+}
+
+pub fn kept_bundle(app: server.app.App, id: str) -> Option<Vec<u8>> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Some(folder) = app.settings.shared_files_folder else { return .None }
+    let shelf = Shelf { folder: folder.clone() }
+    if !is_bundle_name(id) || !shelf.has(id) { return .None }
+    .Some(shelf.read(id)?.view_of().to_vec())
+}

@@ -1,0 +1,89 @@
+namespace server.delegates
+
+struct Record { id: str, kind: str, at: str, text: str, tool: Option<str> = .None, payload: server.values.Value }
+
+struct Page { records: Vec<Record>, older: Option<f64> }
+
+priv const TOOL_FIELDS: [str; 4] = ["title", "kind", "rawInput", "rawOutput"]
+
+fn records_before(app: server.app.App, chat: str, before: Option<f64>) -> Page needs { server.app.AppHost } fails { server.http.Refused } {
+    let page = transcript_page(app, chat, before)?
+    let items = page.items_of("items")
+    let records: Vec<Record> = []
+    for back in 1..=items.len {
+        let found = records_of(app, chat, items[items.len - back])?
+        found.reverse()
+        records.append_cloned(found)
+    }
+    Page { records, older: if page.is_on("hasMore") { server.text.number_in(page.said("nextBefore")) } else { .None } }
+}
+
+fn with_full_bodies(app: server.app.App, chat: str, record: Record) -> Record needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(resource) = record.payload.object_of("detailResource") else { return record.clone() }
+    if !resource.has("entryKey") || resource.items_of("fields").len == 0 { return record.clone() }
+    let payload = record.payload.clone()
+    for field in resource.items_of("fields") {
+        let name = field.said("name")
+        let body = full_body(app, chat, resource, name)?
+        payload.put(name, if field.is_text("encoding", "json") { server.values.parse_json_text(body) ?? server.values.text(body) } else { server.values.text(body) })
+    }
+    let text = if record.kind == "tool" { tool_text(payload) } else { shown_as_text(payload.get("text")) }
+    Record { id: record.id.clone(), kind: record.kind.clone(), at: record.at.clone(), text, tool: record.tool.clone(), payload }
+}
+
+priv fn records_of(app: server.app.App, chat: str, item: server.values.Value) -> Vec<Record> needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = item.said("id")
+    if item.is_text("role", "user") || !item.is_on("hasDetails") {
+        let payload = server.values.object().with_copy("text", item).with_copy_as("detailResource", item, "textResource")
+        return [Record { id, kind: if item.has("origin") { "event" } else { item.said("role") }, at: item.said("createdAt"), text: item.said("text"), payload }]
+    }
+    let records: Vec<Record> = []
+    for entry in entries_of(app, chat, id)? { if entry_record(item, entry) is .Some(record) { records.push(record) } }
+    records
+}
+
+priv fn entries_of(app: server.app.App, chat: str, item: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let entries = server.values.object()
+    let after: Option<str> = .None
+    loop {
+        let .Some(page) = details_page(app, chat, item, after)? else { break }
+        for entry in page.items_of("entries") { entries.put(entry.said("key"), entry.clone()) }
+        after = page.owned("nextAfter")
+        if after is .None { break }
+    }
+    let ordered = entries.items().to_vec()
+    ordered.sort_by_key({ entry => (entry.number_of("position") ?? 0.0).to_i64() })
+    ordered
+}
+
+priv fn entry_record(item: server.values.Value, entry: server.values.Value) -> Option<Record> {
+    let payload = entry.record("payload")
+    let id = "${item.said("id")}:${entry.said("key")}"
+    let at = item.said("createdAt")
+    match payload.said("sessionUpdate") {
+        "tool_call" | "tool_call_update" => .Some(Record { id, kind: "tool", at, text: tool_text(payload), tool: .Some(shown_as_text(payload.get("title"))), payload }),
+        "agent_message_patch" => .Some(Record { id, kind: "assistant", at, text: shown_as_text(payload.get("text")), payload }),
+        _ => .None,
+    }
+}
+
+priv fn tool_text(payload: server.values.Value) -> str { std.text.join([shown_as_text(payload.get(name)) for name in TOOL_FIELDS], "\n") }
+
+fn shown_as_text(value: Option<view server.values.Value>) -> str {
+    let .Some(known) = value else { return "" }
+    if known.is_null() { return "" }
+    if known.as_text() is .Some(text) { return text.to_owned() }
+    known.to_json()
+}
+
+priv fn full_body(app: server.app.App, chat: str, resource: server.values.Value, field: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let pieces: Vec<str> = []
+    let position: i64 = 0
+    loop {
+        let .Some(page) = body_page(app, chat, resource, field, position)? else { break }
+        pieces.push(page.said("text"))
+        let .Some(next) = page.number_of("nextPosition") else { break }
+        position = next.to_i64()
+    }
+    std.text.join(pieces, "")
+}

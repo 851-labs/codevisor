@@ -1,0 +1,62 @@
+namespace server.migrations
+
+pub struct Job { pub id: str, pub title: str, pub completed: i64, pub total: i64, pub cursor: i64 }
+
+@derive(sql.Row) pub struct JobRow { pub state: str, cursor: Option<str>, pub completed: i64, pub total: i64 }
+
+@derive(sql.Row) struct Sized { id: i64, bytes: i64 }
+
+priv const MOST_BATCH_BYTES: i64 = 2097152
+priv const READ_JOB: str = "select state, cursor, completed, total from backfill_jobs where id = ?"
+priv const CHECKPOINT_JOB: str = "update backfill_jobs set completed = ?, cursor = ?, state = 'running', error = null, updated_at = ? where id = ?"
+priv const FINISH_JOB: str = "update backfill_jobs set state = 'completed', completed = total, error = null, updated_at = ? where id = ?"
+priv const FAIL_JOB: str = "update backfill_jobs set state = 'failed', error = ?, updated_at = ? where id = ?"
+
+pub fn stored_job(mut db: server.db.Database, id: str) -> Option<JobRow> needs { Host } fails { server.db.Failure } { db.first<JobRow>(READ_JOB, [sql.text(id)])? }
+
+pub fn JobRow.place(row: JobRow) -> i64 { std.num.parse_i64(row.cursor.clone() ?? "0") ?? 0 }
+
+pub fn Job.advance(mut job: Job, count: i64) { job.completed = std.num.min(job.total, job.completed + count) }
+
+pub fn Job.checkpoint(job: Job, mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let _ = db.run(CHECKPOINT_JOB, [.Int(job.completed), sql.text("${job.cursor}"), sql.text(server.db.now()), sql.text(job.id)])?
+}
+
+pub fn Job.complete(job: Job, mut db: server.db.Database) needs { Host } fails { server.db.Failure } { let _ = db.run(FINISH_JOB, [sql.text(server.db.now()), sql.text(job.id)])? }
+
+pub fn Job.settle(job: Job, mut db: server.db.Database, outcome: Result<(), server.db.Failure>) needs { Host } fails { server.db.Failure } {
+    match outcome {
+        .Ok(_) => {
+            let done = job.clone()
+            done.completed = job.total
+            done.report("completed")?
+        },
+        .Err(failure) => {
+            let _ = db.run(FAIL_JOB, [sql.text(failure.message), sql.text(server.db.now()), sql.text(job.id)])?
+            job.report("failed", .Some(failure.message.clone()))?
+            fail failure.clone()
+        },
+    }
+}
+
+pub fn Job.report(job: Job, state: str, error: Option<str> = .None) needs { Watcher } fails { server.db.Failure } {
+    let step = server.values.object()
+        .with_text("state", state)
+        .with_text("id", job.id)
+        .with_text("name", job.title)
+        .with_real("completed", job.completed.to_f64())
+        .with_real("total", job.total.to_f64())
+        .with_some_text("error", error)
+    Watcher.upgraded(step)?
+}
+
+pub fn within_batch(rows: Vec<Sized>) -> Vec<i64> {
+    let batch: Vec<i64> = []
+    let bytes: i64 = 0
+    for row in rows {
+        if batch.len() > 0 && bytes + row.bytes > MOST_BATCH_BYTES { return batch }
+        batch.push(row.id)
+        bytes += row.bytes
+    }
+    batch
+}

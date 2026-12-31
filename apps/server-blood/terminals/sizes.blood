@@ -1,0 +1,52 @@
+namespace server.terminals
+
+@derive(Copy, Eq, Show) pub struct Size { pub cols: u64, pub rows: u64 }
+
+pub const UNKNOWN_SIZE: Size = Size { cols: 80, rows: 24 }
+
+pub fn Size.is_possible(size: Size) -> bool { size.cols >= 1 && size.rows >= 1 }
+
+pub struct Sizes { pub current: Size, priv visible: Vec<(str, Size)>, priv owner: Option<str> }
+
+pub fn Sizes.of(size: Size) -> Sizes { Sizes { current: size, visible: [], owner: .None } }
+
+pub fn Sizes.resize(mut sizes: Sizes, client: str, size: Size) -> Option<Size> {
+    match sizes.position(client) {
+        .Some(at) => { sizes.visible[at] = (client.clone(), size) },
+        .None => sizes.visible.push((client.clone(), size)),
+    }
+    if sizes.owner is .None { sizes.owner = .Some(client.clone()) }
+    if sizes.is_owner(client) { sizes.apply(size) } else { .None }
+}
+
+pub fn Sizes.claim(mut sizes: Sizes, client: str) -> Option<Size> {
+    let at = sizes.position(client)?
+    let (_, size) = sizes.visible[at].clone()
+    let _ = try sizes.visible.remove(at)
+    sizes.visible.push((client.clone(), size))
+    sizes.owner = .Some(client.clone())
+    sizes.apply(size)
+}
+
+pub fn Sizes.hide(mut sizes: Sizes, client: str) -> Option<Size> {
+    let at = sizes.position(client)?
+    let _ = try sizes.visible.remove(at)
+    if !sizes.is_owner(client) { return .None }
+    if sizes.visible.len() == 0 {
+        sizes.owner = .None
+        return .None
+    }
+    let (next, size) = sizes.visible[sizes.visible.len() - 1].clone()
+    sizes.owner = .Some(next)
+    sizes.apply(size)
+}
+
+priv fn Sizes.apply(mut sizes: Sizes, size: Size) -> Option<Size> {
+    if size == sizes.current { return .None }
+    sizes.current = size
+    .Some(size)
+}
+
+priv fn Sizes.is_owner(sizes: Sizes, client: str) -> bool { sizes.owner == .Some(client.clone()) }
+
+priv fn Sizes.position(sizes: Sizes, client: str) -> Option<u64> { sizes.visible.find_index { entry => entry.0 == client } }

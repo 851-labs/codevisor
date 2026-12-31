@@ -1,0 +1,75 @@
+namespace server.reports
+
+pub const FLEET_EVENT_PATH: str = "fleet.session_event"
+
+priv struct Recipient { subscriber: str, subscription: Option<server.values.Value> = .None }
+
+pub fn publish(app: server.app.App, target: server.values.Value, kind: str, occurrence: str, message: (Option<str>) -> str) needs { server.app.AppHost } fails { server.db.Failure } {
+    tell_remote_creator(app, target, kind, occurrence, message(.None))?
+    publish_here(app, target, kind, [], message)?
+}
+
+fn publish_here(app: server.app.App, target: server.values.Value, kind: str, more: Vec<str>, message: (Option<str>) -> str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let source = target.said("id")
+    let woken_by = if kind == "turn_ended" { app.with_store({ mut store => server.chats.woken_by(mut store.db, source)? })? } else { [] }
+    for recipient in recipients_of(app, target, kind, more)? {
+        if woken_by.contains(recipient.subscriber) { continue }
+        let subscription: Option<str> = .None
+        if recipient.subscription is .Some(known) {
+            subscription = known.owned("id")
+            if known.is_on("once") { let _ = app.with_store({ mut store => server.chats.unsubscribe(mut store.db, known.said("id"))? })? }
+        }
+        let sent = try send_event(app, recipient.subscriber, message(subscription), source)
+        if sent is .Err(failure) { log_trouble(recipient.subscriber, failure.message) }
+    }
+}
+
+pub fn send_event(app: server.app.App, subscriber: str, text: str, source: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = server.sessions.summary_of(app, subscriber)?
+    if server.sessions.is_archived(app, session)? { return }
+    app.with_store({ mut store => store.atomic({ mut store =>
+        server.chats.note_wake(mut store.db, subscriber, source)?
+        let _ = server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: subscriber.clone(), text: text.clone(), origin: .Some("system") })?
+    })? })?
+    server.prompts.drain_later(app, subscriber)
+}
+
+priv fn recipients_of(app: server.app.App, target: server.values.Value, kind: str, more: Vec<str>) -> Vec<Recipient> needs { server.app.AppHost } fails { server.db.Failure } {
+    let recipients: Vec<Recipient> = []
+    for subscription in app.with_store({ mut store => server.chats.subscriptions_to(mut store.db, target.said("id"))? })? {
+        if subscription.texts_of("events").contains(kind) { recipients.push(Recipient { subscriber: subscription.said("subscriberSessionId"), subscription: .Some(subscription.clone()) }) }
+    }
+    for subscriber in more { if !recipients.any({ known => known.subscriber == subscriber }) { recipients.push(Recipient { subscriber: subscriber.clone() }) } }
+    let .Some(creator) = local_creator(target) else { return recipients }
+    if recipients.any({ known => known.subscriber == creator }) { return recipients }
+    if kind == "user_message" || (kind == "turn_ended" && server.sessions.bot_of_chat(app, creator)? is .Some(_)) { recipients.push(Recipient { subscriber: creator }) }
+    recipients
+}
+
+priv fn local_creator(target: server.values.Value) -> Option<str> {
+    let creator = target.owned("createdByAgentId")?
+    if target.owned("createdByAgentMachineId") != target.owned("serverId") { return .None }
+    .Some(creator)
+}
+
+priv fn tell_remote_creator(app: server.app.App, target: server.values.Value, kind: str, occurrence: str, message: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let creator = target.owned("createdByAgentId") ?? return
+    let machine = target.owned("createdByAgentMachineId") ?? return
+    if machine == app.settings.id || !server.fleet.is_linked(app) { return }
+    let chat = target.said("id")
+    let id = "${app.settings.id}:$kind:$chat:$occurrence"
+    let args = server.values.object().with_text("sessionId", creator).with_text("deliveryId", id).with_text("text", from_machine(message, app.settings.id, server.fleet.own_name(app)))
+    let origin = server.values.object()
+        .with_text("machineId", app.settings.id)
+        .with_text("machineName", server.fleet.own_name(app))
+        .with_text("sessionId", chat)
+        .with_copy("sessionTitle", server.values.object().with_copy_as("sessionTitle", target, "title"))
+    let call = server.values.object()
+        .with_text("id", id)
+        .with_text("machineId", machine)
+        .with_text("path", FLEET_EVENT_PATH)
+        .with("args", args)
+        .with("origin", origin)
+        .with_text("createdAt", server.db.now())
+    server.fleet.queue_call(app, call)?
+}

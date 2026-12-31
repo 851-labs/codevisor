@@ -1,0 +1,35 @@
+namespace server.db
+
+priv const FLAG_MARK: str = "?"
+priv const NULL_MARK: str = "!"
+
+pub fn shown(row: server.values.Value, columns: str) -> server.values.Value { with_columns(server.values.object(), row, columns) }
+
+pub fn with_columns(value: server.values.Value, row: server.values.Value, columns: str) -> server.values.Value {
+    let shown = value.clone()
+    for wanted in std.text.split_whitespace(columns) { add_column(mut shown, row, wanted) }
+    shown
+}
+
+pub fn camel_case(column: str) -> str {
+    let name = ""
+    for part in column.split("_") { name.push(if name == "" { part.clone() } else { server.text.capitalized(part) }) }
+    name
+}
+
+priv fn add_column(mut value: server.values.Value, row: server.values.Value, wanted: str) {
+    let is_flag = wanted.ends_with(FLAG_MARK)
+    let keeps_null = wanted.ends_with(NULL_MARK)
+    let written = if is_flag || keeps_null { wanted[..wanted.len() - 1].clone() } else { wanted.clone() }
+    let names = written.split("=")
+    let field = if names.len() > 1 { names[1].clone() } else { camel_case(names[0]) }
+    let .Some(known) = row.get(names[0]) else { return }
+    if known.is_null() && !keeps_null { return }
+    value.put(field, if is_flag { server.values.flag((known.as_number() ?? 0.0) == 1.0) } else { known.to_owned() })
+}
+
+pub fn stored(shape: str, json: str) -> server.values.Value fails { Failure } {
+    let .Some(value) = server.values.parse_json_text(json) else { fail failed_with("Stored $shape is not valid JSON") }
+    let .Some(trimmed) = server.shapes.trimmed(shape, value) else { fail failed_with("Stored $shape has an unexpected form") }
+    trimmed
+}

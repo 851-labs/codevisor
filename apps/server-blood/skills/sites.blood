@@ -1,0 +1,95 @@
+namespace server.skills
+
+priv struct Index { address: str, entries: Vec<server.values.Value> }
+
+priv const PLACES: [str; 2] = [".well-known/agent-skills", ".well-known/skills"]
+priv const DIGEST_START: str = "sha256:"
+priv const ZIP_START: [u8; 2] = [80u8, 75]
+priv const GZIP_START: [u8; 2] = [31u8, 139]
+
+fn fetch_site(url: str, staging: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let index = site_index(url) ?? fail invalid("No skills found at $url — the site needs a .well-known/agent-skills/index.json")
+    for entry in index.entries {
+        let .Some(name) = entry.filled("name") else { continue }
+        let folder = server.files.join(staging, folder_name_for(name))
+        if (try fetch_entry(entry, name, index.address, folder)) is .Err(_) { server.files.remove_tree_quietly(folder) }
+    }
+}
+
+priv fn site_index(url: str) -> Option<Index> needs { server.https.Https } {
+    let base = server.text.replaced(url, "/+$", { _ => "" })
+    let origin = server.text.first_match(base, "^[a-z]+://[^/?#]+")?.said(0)
+    let bases: Vec<str> = [base.clone()]
+    if origin != base { bases.push(origin) }
+    for known in bases {
+        for place in PLACES {
+            let address = "$known/$place"
+            if entries_at("$address/index.json") is .Some(entries) { return if entries.len() == 0 { .None } else { .Some(Index { address, entries }) } }
+        }
+    }
+    .None
+}
+
+priv fn entries_at(address: str) -> Option<Vec<server.values.Value>> needs { server.https.Https } {
+    let .Ok(bytes) = try downloaded(address) else { return .None }
+    let known = server.values.parse_json(bytes)?
+    let listed = known.get("skills")?
+    if !listed.is_list() { return .None }
+    .Some([entry.clone() for entry in listed.items() if entry.is_object()])
+}
+
+priv fn fetch_entry(entry: server.values.Value, name: str, address: str, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if entry.get("files") is .Some(files) && files.is_list() {
+        server.files.create_folders(folder)?
+        for file in files.texts() { fetch_file(file, "$address/${server.text.uri_component(name)}/$file", folder)? }
+        return
+    }
+    let .Some(artifact) = entry.owned("url") else { return }
+    let bytes = checked_artifact(entry, resolved_address(artifact, address)?)?
+    server.files.create_folders(folder)?
+    if entry.is_text("type", "skill-md") { return server.files.write_bytes(server.files.join(folder, SKILL_FILE), bytes)? }
+    unpack(bytes, folder)?
+}
+
+priv fn fetch_file(file: str, address: str, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let target = server.files.join(folder, file)
+    if !is_inside(folder, target) { return }
+    let bytes = downloaded(address)?
+    server.files.create_folders(server.files.folder_of(target))?
+    server.files.write_bytes(target, bytes)?
+}
+
+priv fn resolved_address(artifact: str, address: str) -> str fails { server.thrown.Thrown } {
+    let resolved: Option<std.url.Url> = try std.url.resolve("$address/", artifact)
+    if resolved is .Some(url) { url.href() } else { fail server.thrown.Thrown.plain("Invalid URL") }
+}
+
+priv fn checked_artifact(entry: server.values.Value, address: str) -> Vec<u8> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let bytes = downloaded(address)?
+    let digest = entry.said("digest")
+    if digest.starts_with(DIGEST_START) && digest != "$DIGEST_START${std.enc.hex_str(std.crypto.sha256(bytes))}" { fail server.thrown.Thrown.plain("Artifact digest mismatch") }
+    bytes
+}
+
+priv fn downloaded(address: str) -> Vec<u8> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let answer = server.https.Request { url: address.clone(), is_web: true }.send()?
+    if !answer.is_ok() { fail server.thrown.Thrown.plain("Failed to fetch $address") }
+    answer.body.clone()
+}
+
+priv fn unpack(bytes: Vec<u8>, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let archive = server.files.join(folder, ".artifact-${server.files.unique_name()}")
+    defer server.files.remove_quietly(archive)
+    server.files.write_bytes(archive, bytes)?
+    let launch = unpacker(bytes, archive, folder)?
+    let output = launch.output()?
+    if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
+}
+
+priv fn unpacker(bytes: Vec<u8>, archive: str, folder: str) -> server.processes.Launch fails { server.thrown.Thrown } {
+    if starts_like(bytes, ZIP_START) && std.os.target() != .Windows { return server.processes.Launch { program: "unzip", args: ["-q", "-o", archive.clone(), "-d", folder.clone()] } }
+    if !starts_like(bytes, ZIP_START) && !starts_like(bytes, GZIP_START) { fail server.thrown.Thrown.plain("Unsupported archive format") }
+    server.processes.Launch { program: "tar", args: ["-xf", archive.clone(), "-C", folder.clone()] }
+}
+
+priv fn starts_like(bytes: Vec<u8>, start: [u8; 2]) -> bool { bytes.len() > 1 && bytes[0] == start[0] && bytes[1] == start[1] }

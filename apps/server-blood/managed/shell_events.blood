@@ -1,0 +1,99 @@
+namespace server.managed
+
+priv struct ShellStream { shown: server.values.Value, rounds: u64, failures: u64, is_over: bool }
+
+priv const SLOW_BYTES: u64 = 4194304
+priv const TRY_AGAIN: u16 = 1013
+priv const BROKEN: u16 = 1011
+priv const IDLE_MS: u64 = 60000
+
+pub fn stream_navigation(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let since = server.text.number_in(request.said("since")) ?? 0.0
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    let watching = app.feed.watch_kinds([NAVIGATED], outbox)
+    let stream = ShellStream { shown: server.values.object(), rounds: 0, failures: 0, is_over: false }
+    stream.open(app, outbox, since)
+    let is_listening = !stream.is_over
+    if is_listening { listen_to_navigation(app) }
+    conversation.hold(mut connection, IDLE_MS, { moment, mut connection =>
+        match moment {
+            .Heard { .. } => {},
+            _ => stream.step(app, outbox),
+        }
+    })
+    if is_listening { app.managed.navigation.stop_listening() }
+    server.app.Watching.end(move watching)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+fn send_frame(outbox: server.http.Outbox, frame: server.values.Value) -> bool {
+    if !outbox.is_open() { return false }
+    if outbox.waiting_bytes() > SLOW_BYTES {
+        outbox.close(TRY_AGAIN, "Reconnect to catch up")
+        return false
+    }
+    outbox.send_json(frame)
+    true
+}
+
+priv fn ShellStream.open(mut stream: ShellStream, app: server.app.App, outbox: server.http.Outbox, since: f64) needs { server.app.AppHost } {
+    let before = app.managed.navigation.look()
+    stream.rounds = before.rounds
+    stream.failures = before.failures
+    match try read_navigation(app) {
+        .Ok(snapshot) => {
+            stream.shown = snapshot.clone()
+            stream.is_over = since != NEWEST && since != cursor_of(snapshot)
+            let _ = send_frame(outbox, navigation_frame(app, snapshot, if stream.is_over { "snapshot_required" } else { "keepalive" }, server.values.object()))
+            if stream.is_over { outbox.close(server.http.NORMAL, "") }
+        },
+        .Err(problem) => {
+            log("The sandbox's navigation couldn't be opened: ${problem.message}")
+            stream.is_over = true
+            outbox.close(BROKEN, "Couldn't open navigation")
+        },
+    }
+}
+
+priv fn ShellStream.step(mut stream: ShellStream, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    if stream.is_over { return }
+    let look = app.managed.navigation.look()
+    let current = look.snapshot ?? return
+    if cursor_of(current) > cursor_of(stream.shown) {
+        let _ = send_frame(outbox, navigation_frame(app, current, "navigation.changed", current.clone().with("deleted", server.values.list(deleted_between(stream.shown, current)))))
+        stream.shown = current.clone()
+    }
+    if look.failures > stream.failures {
+        stream.is_over = true
+        return outbox.close(BROKEN, "Couldn't read navigation")
+    }
+    if look.rounds > stream.rounds {
+        stream.rounds = look.rounds
+        let _ = send_frame(outbox, navigation_frame(app, current, "keepalive", server.values.object()))
+    }
+}
+
+priv fn cursor_of(snapshot: server.values.Value) -> f64 { snapshot.number_of("eventCursor") ?? 0.0 }
+
+priv fn navigation_frame(app: server.app.App, snapshot: server.values.Value, kind: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let assignment = assignment_of(app)
+    server.values.object()
+        .with_text("kind", kind)
+        .with_copy_as("id", snapshot, "eventCursor")
+        .with_text("subjectId", assignment.project.id)
+        .with_text("serverId", assignment.device)
+        .with_text("createdAt", server.db.now())
+        .with("payload", payload.clone())
+}
+
+fn deleted_between(previous: server.values.Value, current: server.values.Value) -> Vec<server.values.Value> {
+    let deleted: Vec<server.values.Value> = []
+    for (field, table) in [("sessions", "sessions"), ("panes", "workspace_panes"), ("workspaces", "workspaces")] {
+        let remaining = [row.said("id") for row in current.items_of(field)]
+        for row in previous.items_of(field) { if !remaining.contains(row.said("id")) { deleted.push(server.values.object().with_text("table", table).with_copy("id", row)) } }
+    }
+    deleted
+}

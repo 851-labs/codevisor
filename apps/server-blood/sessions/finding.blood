@@ -1,0 +1,51 @@
+namespace server.sessions
+
+pub fn is_same(left: str, right: str) -> bool { std.text.lower(left) == std.text.lower(right) }
+
+pub fn all_sessions(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? }
+
+pub fn summary_of(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.session_summary(mut store.db, id)? })? }
+
+pub fn session_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    match try summary_of(app, id) {
+        .Ok(found) => .Some(found),
+        .Err(failure) => {
+            if failure.missing != "Session" { fail failure }
+            .None
+        },
+    }
+}
+
+pub fn known_session(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { session_of(app, id)? ?? fail server.http.not_found("Session not found") }
+
+pub fn workspace_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.workspaces.workspace(mut store.db, std.text.lower(id))? })? }
+
+pub fn known_workspace(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { workspace_of(app, id)? ?? fail server.http.not_found("Workspace not found: $id") }
+
+pub fn refuse_other_id(resource: str, body: server.values.Value, path_id: str) fails { server.http.Refused } {
+    let .Some(id) = body.owned("id") else { return }
+    if !is_same(id, path_id) { fail server.http.bad_request("$resource id in the body ($id) does not match the path ($path_id)") }
+}
+
+pub fn has_live_turn(app: server.app.App, session: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.chats.has_live_turn(mut store.db, session)? })? }
+
+pub fn bot_of_chat(app: server.app.App, session: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(bot) = app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, .None, .Some(session.clone()))? })? else { return .None }
+    if is_same(bot.said("sessionId"), session) { .Some(bot) } else { .None }
+}
+
+pub fn is_archived(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if session.is_on("isArchived") { return true }
+    let .Some(workspace) = session.owned("workspaceId") else { return false }
+    let .Some(bot) = app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, .Some(workspace.clone()), .None)? })? else { return false }
+    bot.is_on("isArchived")
+}
+
+pub fn archived_refusal(app: server.app.App, session: server.values.Value, action: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    if !is_archived(app, session)? { return .None }
+    let is_shown = match workspace_of(app, session.said("workspaceId"))? {
+        .Some(workspace) => workspace.is_on("isArchived"),
+        .None => false,
+    }
+    .Some(if is_shown { "Restore the workspace before $action" } else { "This chat is archived" })
+}

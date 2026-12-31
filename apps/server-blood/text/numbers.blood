@@ -1,0 +1,19 @@
+namespace server.text
+
+pub fn number_in(text: str) -> Option<f64> {
+    let parsed: Option<f64> = try std.num.parse_f64(std.text.trim(text))
+    parsed
+}
+
+pub fn leading_number(text: str) -> Option<u64> {
+    let number: u64 = 0
+    let digits: u64 = 0
+    for byte in std.bytes.of_str(std.text.trim_start(text)) {
+        if byte < '0' || byte > '9' || digits == MOST_DIGITS { break }
+        number = number * 10 + (byte - '0').to_u64()
+        digits += 1
+    }
+    if digits == 0 { .None } else { .Some(number) }
+}
+
+priv const MOST_DIGITS: u64 = 18

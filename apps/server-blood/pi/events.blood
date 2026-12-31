@@ -1,0 +1,218 @@
+namespace server.pi
+
+pub struct Shown { pub is_output: bool, pub payload: server.values.Value }
+
+pub struct Outcome { pub reason: str, pub error: Option<str> }
+
+pub struct Mapper {
+    pub outcome: Option<Outcome> = .None,
+    priv message: str = "",
+    priv messages: u64 = 0,
+    priv compactions: u64 = 0,
+    priv tools: Vec<Tool> = [],
+    priv totals: Totals = Totals {},
+}
+
+priv struct Tool { id: str, name: str, input: server.values.Value }
+
+priv struct Totals { input: f64 = 0.0, cached: f64 = 0.0, output: f64 = 0.0, reasoning: f64 = 0.0, total: f64 = 0.0 }
+
+pub fn Mapper.start_run(mut mapper: Mapper) { mapper.outcome = .None }
+
+pub fn Mapper.take(mut mapper: Mapper, kind: str, event: server.values.Value, context_window: Option<f64>) -> Vec<Shown> {
+    match kind {
+        "message_start" => {
+            mapper.start_message(event.record("message"))
+            []
+        },
+        "message_update" => mapper.stream(event.record("assistantMessageEvent")),
+        "message_end" => mapper.finish_message(event.record("message"), context_window),
+        "tool_execution_start" => [mapper.start_tool(event)],
+        "tool_execution_update" => partial_result(event),
+        "tool_execution_end" => [mapper.finish_tool(event)],
+        "session_info_changed" => renamed(event),
+        "compaction_start" => {
+            mapper.compactions += 1
+            [mapper.compaction("started")]
+        },
+        "compaction_end" => [mapper.compaction(if has_failed(event) { "failed" } else { "completed" })],
+        _ => [],
+    }
+}
+
+priv fn output(move payload: server.values.Value) -> Shown { Shown { is_output: true, payload } }
+
+priv fn updated(move payload: server.values.Value) -> Shown { Shown { is_output: false, payload } }
+
+priv fn Mapper.start_message(mut mapper: Mapper, message: server.values.Value) {
+    if !message.is_text("role", "assistant") { return }
+    mapper.messages += 1
+    mapper.message = "pi-${server.text.number_text(message.number_of("timestamp") ?? 0.0)}-${mapper.messages}"
+}
+
+priv fn Mapper.stream(mut mapper: Mapper, update: server.values.Value) -> Vec<Shown> {
+    let delta = update.owned("delta") ?? ""
+    match update.owned("type") ?? "" {
+        "text_delta" => if delta == "" {
+            []
+        } else {
+            let index = server.text.number_text(finite(update, "contentIndex"))
+            [output(chunk("agent_message_chunk", delta).with_text("messageId", "${mapper.message}:$index"))]
+        },
+        "thinking_start" => [output(chunk("agent_thought_chunk", ""))],
+        "thinking_delta" => if delta == "" { [] } else { [output(chunk("agent_thought_chunk", delta))] },
+        "toolcall_start" => mapper.announce_tool(update),
+        "toolcall_end" => mapper.describe_tool(update.record("toolCall")),
+        _ => [],
+    }
+}
+
+priv fn chunk(kind: str, text: str) -> server.values.Value {
+    server.values.object().with("content", server.harness.text_content(text)).with_text("sessionUpdate", kind)
+}
+
+priv fn Mapper.announce_tool(mut mapper: Mapper, update: server.values.Value) -> Vec<Shown> {
+    let .Some(id) = update.owned("id") else { return [] }
+    let described = mapper.know_tool(id, name_in(update, "toolName"), server.values.object())
+    [output(described.with("rawInput", server.values.object()).with_text("sessionUpdate", "tool_call").with_text("status", "pending"))]
+}
+
+priv fn Mapper.describe_tool(mut mapper: Mapper, call: server.values.Value) -> Vec<Shown> {
+    let .Some(id) = call.owned("id") else { return [] }
+    let input = call.record("arguments")
+    let described = mapper.know_tool(id, name_in(call, "name"), input)
+    [output(described.with("rawInput", input).with_text("sessionUpdate", "tool_call_update"))]
+}
+
+priv fn Mapper.start_tool(mut mapper: Mapper, event: server.values.Value) -> Shown {
+    let input = event.record("args")
+    let described = mapper.know_tool(name_in(event, "toolCallId"), name_in(event, "toolName"), input)
+    output(described.with("rawInput", input).with_text("sessionUpdate", "tool_call_update").with_text("status", "in_progress"))
+}
+
+priv fn Mapper.know_tool(mut mapper: Mapper, id: str, name: str, input: server.values.Value) -> server.values.Value {
+    let _ = mapper.forget_tool(id)
+    mapper.tools.push(Tool { id: id.clone(), name: name.clone(), input: input.clone() })
+    let described = server.values.object()
+        .with_text("kind", tool_kind(name))
+        .with_text("title", input.filled("command") ?? (input.filled("path") ?? (input.filled("pattern") ?? name.clone())))
+        .with_text("toolCallId", id)
+    let .Some(path) = input.filled("path") else { return described }
+    described.with("locations", server.values.list([server.values.object().with_text("path", path)]))
+}
+
+priv fn Mapper.forget_tool(mut mapper: Mapper, id: str) -> Option<Tool> {
+    let at = mapper.tools.find_index({ tool => tool.id == id })?
+    try mapper.tools.remove(at)
+}
+
+priv fn Mapper.finish_tool(mut mapper: Mapper, event: server.values.Value) -> Shown {
+    let id = name_in(event, "toolCallId")
+    let tool = mapper.forget_tool(id) ?? Tool { id, name: name_in(event, "toolName"), input: server.values.object() }
+    let result = event.record("result")
+    let has_failed = event.is_on("isError")
+    let structured = result.record("structuredContent")
+    let content = text_blocks(result_text(result))
+    let shown = server.values.object()
+        .with_some_real("exitCode", structured.number_of("exit_code"))
+        .with("rawOutput", raw_output(result))
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("status", if has_failed { "failed" } else { "completed" })
+        .with_text("toolCallId", tool.id)
+    if !has_failed && tool.file_change(result) is .Some(change) {
+        content.push(change.block.clone())
+        shown = shown.with("diffStats", server.values.list([change.stats.clone()]))
+    }
+    output(shown.with("content", server.values.list(content)))
+}
+
+priv struct FileChange { block: server.values.Value, stats: server.values.Value }
+
+priv fn Tool.file_change(tool: Tool, result: server.values.Value) -> Option<FileChange> {
+    let path = tool.input.filled("path")?
+    if tool.name == "write" && tool.input.owned("content") is .Some(written) {
+        return .Some(FileChange { block: server.harness.diff_block(path, .None, written), stats: server.harness.stats_from_texts(path, "", written) })
+    }
+    let patch = result.record("details").filled("patch")?
+    .Some(FileChange { block: server.harness.block_from_unified(path, patch)?, stats: server.harness.stats_from_unified(path, patch) })
+}
+
+priv fn raw_output(result: server.values.Value) -> server.values.Value {
+    for name in ["details", "structuredContent"] {
+        if server.harness.field_of(result, name) is .Some(raw) && !raw.is_null() { return raw.clone() }
+    }
+    server.values.null()
+}
+
+priv fn partial_result(event: server.values.Value) -> Vec<Shown> {
+    let blocks = text_blocks(result_text(event.record("partialResult")))
+    if blocks.len() == 0 { return [] }
+    [output(server.values.object()
+        .with("content", server.values.list(blocks))
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("toolCallId", name_in(event, "toolCallId")))]
+}
+
+priv fn result_text(result: server.values.Value) -> str {
+    let said = ""
+    for block in result.items_of("content") { if block.is_text("type", "text") { said.push(block.owned("text") ?? "") } }
+    said
+}
+
+priv fn text_blocks(text: str) -> Vec<server.values.Value> {
+    if text == "" { return [] }
+    [server.values.object().with("content", server.harness.text_content(text)).with_text("type", "content")]
+}
+
+priv fn Mapper.finish_message(mut mapper: Mapper, message: server.values.Value, context_window: Option<f64>) -> Vec<Shown> {
+    if !message.is_text("role", "assistant") { return [] }
+    mapper.outcome = .Some(Outcome { reason: message.owned("stopReason") ?? "stop", error: message.filled("errorMessage") })
+    let usage = message.record("usage")
+    mapper.totals.add(usage)
+    let totals = mapper.totals
+    [updated(server.values.object()
+        .with_real("cachedInputTokens", totals.cached)
+        .with_real("inputTokens", totals.input)
+        .with_real("outputTokens", totals.output)
+        .with_real("reasoningOutputTokens", totals.reasoning)
+        .with_text("sessionUpdate", "usage_update")
+        .with_some_real("size", context_window)
+        .with_real("totalTokens", totals.total)
+        .with_real("used", finite(usage, "totalTokens")))]
+}
+
+priv fn Totals.add(mut totals: Totals, usage: server.values.Value) {
+    totals.input += finite(usage, "input")
+    totals.cached += finite(usage, "cacheRead")
+    totals.output += finite(usage, "output")
+    totals.reasoning += finite(usage, "reasoning")
+    totals.total += finite(usage, "totalTokens")
+}
+
+priv fn renamed(event: server.values.Value) -> Vec<Shown> {
+    let .Some(name) = event.owned("name") else { return [] }
+    [updated(server.values.object().with_text("sessionUpdate", "session_info_update").with_text("title", name))]
+}
+
+priv fn Mapper.compaction(mapper: Mapper, status: str) -> Shown {
+    output(server.values.object()
+        .with_text("compactionId", "pi-${mapper.compactions}")
+        .with_text("sessionUpdate", "context_compaction")
+        .with_text("status", status))
+}
+
+priv fn has_failed(compaction: server.values.Value) -> bool { compaction.is_on("aborted") || compaction.owned("errorMessage") is .Some(_) }
+
+priv fn finite(value: server.values.Value, name: str) -> f64 { value.number_of(name) ?? 0.0 }
+
+priv fn name_in(value: server.values.Value, name: str) -> str { value.owned(name) ?? "undefined" }
+
+priv fn tool_kind(name: str) -> str {
+    match name {
+        "read" => "read",
+        "bash" => "execute",
+        "edit" | "write" => "edit",
+        "grep" | "find" | "ls" => "search",
+        _ => "other",
+    }
+}

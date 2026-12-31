@@ -1,0 +1,65 @@
+namespace server.shared
+
+priv const GROK_COMMAND: str = "GROK_AUTH_PROVIDER_COMMAND"
+priv const XAI_KEY: str = "XAI_API_KEY"
+priv const TOKEN_PATIENCE_S: u64 = 6
+
+priv struct GrokPlan { env: server.values.Value, unset: Vec<str>, capability: Option<str> = .None }
+
+fn grok_link(app: server.app.App, profile: str, own: str, base: server.link.Account) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if known_providers(app, GROK, profile)?.len() == 0 { return base.clone() }
+    let root = sign_in_root(app, GROK, profile)
+    let source = server.files.folder_of(own)
+    let _ = provider_document(own)?
+    let providers = server.values.object()
+    let plan = GrokPlan { env: server.values.object().with_text(GROK_COMMAND, "false"), unset: ["GROK_AUTH", XAI_KEY.clone()] }
+    for record in provider_records(app, GROK, profile)? {
+        let capability = capability_for(app, GROK, profile, record)?
+        let .Some(bundle) = fresh_bundle(app, record) else { continue }
+        providers.put(record.said("providerId"), granted(record, capability, bundle))
+        plan = grok_plan(root, capability, bundle)
+    }
+
+    let manifest = "$root/manifest.json"
+    save_document(manifest, server.values.object().with_text("url", token_desk(app)).with("providers", providers))?
+    save_document("$root/auth.json", server.values.object())?
+    server.vault.checked(try server.files.create_private_folder("$source/sessions"))?
+    link_there(source, root, ["sessions"], ["config.toml"])
+    if plan.capability is .Some(capability) {
+        save_privately("$root/curl.conf", curl_settings(token_desk(app), capability))?
+        save_program(token_script(root), token_program("$root/curl.conf"))?
+    }
+
+    let link = with_env(base, server.values.object().with_text("CODEVISOR_PROVIDER_AUTH", manifest).with_text("GROK_HOME", root).with_text("GROK_AUTH_PATH", "$root/auth.json"))
+    link.env = .Some(without_names(link.env ?? server.values.object(), plan.unset).with_all(plan.env))
+    for name in plan.unset { if !link.unset.contains(name) { link.unset.push(name.clone()) } }
+    link
+}
+
+priv fn grok_plan(root: str, capability: str, bundle: server.values.Value) -> GrokPlan {
+    if is_key(bundle) { return GrokPlan { env: server.values.object().with_text(XAI_KEY, bundle.said("accessToken")), unset: ["GROK_AUTH", GROK_COMMAND.clone()] } }
+    GrokPlan {
+        env: server.values.object().with_text(GROK_COMMAND, "/bin/sh ${shell_word(token_script(root))}").with_text("GROK_AUTH_PROVIDER_LABEL", "Codevisor"),
+        unset: ["GROK_AUTH", XAI_KEY.clone()],
+        capability: .Some(capability.clone()),
+    }
+}
+
+priv fn token_script(root: str) -> str { "$root/token.sh" }
+
+priv fn curl_settings(address: str, capability: str) -> str {
+    let place = server.values.text(address).to_json()
+    let bearer = server.values.text("Authorization: Bearer $capability").to_json()
+    "url = $place\nheader = $bearer\nheader = \"Content-Type: application/json\"\nrequest = \"POST\"\nsilent\nshow-error\nfail\nmax-time = $TOKEN_PATIENCE_S\n"
+}
+
+priv fn token_program(settings: str) -> str {
+    let place = shell_word(settings)
+    "#!/bin/sh\nif [ \"$${GROK_AUTH_EXPIRED:-0}\" = \"1\" ]; then\n  exec curl --config $place --data '{\"force\":true}'\nfi\nexec curl --config $place --data '{}'\n"
+}
+
+priv fn without_names(env: server.values.Value, names: Vec<str>) -> server.values.Value {
+    let kept = env.clone()
+    for name in names { let _ = kept.remove(name) }
+    kept
+}

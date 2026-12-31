@@ -1,0 +1,56 @@
+namespace server.acp
+
+priv const HEX: [str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+priv const ENCODED: str = " \"#%<>?[\\]^`{|}~"
+
+pub struct TurnEnd { pub reason: str, pub stop: server.values.Value, pub tokens: Option<server.values.Value> = .None }
+
+pub fn ended(reason: str) -> TurnEnd { TurnEnd { reason: reason.clone(), stop: server.values.object() } }
+
+pub fn stopped(move stop: server.values.Value) -> TurnEnd { TurnEnd { reason: "end_turn", stop } }
+
+pub fn turn_end_from(response: server.values.Value) -> TurnEnd {
+    TurnEnd { reason: owned_text(response, "stopReason") ?? "", stop: server.values.object(), tokens: turn_tokens(response) }
+}
+
+pub fn TurnEnd.to_value(end: TurnEnd) -> server.values.Value { server.values.object().with_text("stopReason", end.reason).with_all(end.stop).with_some("tokens", end.tokens.clone()) }
+
+pub fn prompt_blocks(prompt: server.harness.Prompt, takes_images: bool) -> server.values.Value {
+    let blocks: Vec<server.values.Value> = []
+    if prompt.text != "" || prompt.attachments.len() == 0 { blocks.push(server.harness.text_content(prompt.text)) }
+    for attachment in prompt.attachments {
+        blocks.push(linked_file(attachment))
+        if takes_images && attachment.inline is .Some(inline) && inline.mime_type.starts_with("image/") {
+            blocks.push(server.values.object().with_text("data", inline.base64).with_text("mimeType", inline.mime_type).with_text("type", "image"))
+        }
+    }
+    server.values.list(blocks)
+}
+
+pub fn file_url(path: str) -> str {
+    let url = "file://"
+    let bytes = std.bytes.of_str(std.path.normalize(path))
+    for byte in bytes { if is_plain(byte) { url.push_byte(byte) } else { url.push("%${HEX[byte.to_u64() / 16]}${HEX[byte.to_u64() % 16]}") } }
+    url
+}
+
+priv fn is_plain(byte: u8) -> bool { byte > 32 && byte < 127 && std.text.find_byte_in(ENCODED, 0, ENCODED.len, byte) == ENCODED.len }
+
+priv fn linked_file(attachment: server.harness.Attachment) -> server.values.Value {
+    server.values.object()
+        .with_text("mimeType", attachment.mime_type)
+        .with_text("name", attachment.name)
+        .with_number("size", attachment.size_bytes)
+        .with_text("type", "resource_link")
+        .with_text("uri", file_url(attachment.path))
+}
+
+priv fn turn_tokens(response: server.values.Value) -> Option<server.values.Value> {
+    let usage = response.object_of("usage")?
+    .Some(server.values.object()
+        .with_copy("inputTokens", usage)
+        .with_copy("outputTokens", usage)
+        .with_copy("totalTokens", usage)
+        .with_some_real("cachedInputTokens", usage.number_of("cachedReadTokens"))
+        .with_some_real("reasoningOutputTokens", usage.number_of("thoughtTokens")))
+}

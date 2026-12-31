@@ -1,0 +1,46 @@
+namespace server.managed
+
+pub struct Command { pub chat: str, pub command: server.values.Value }
+
+pub fn chat_key(app: server.app.App, chat: str) -> str needs { server.app.AppHost } fails { Trouble } {
+    if app.managed.keys.get(chat) is .Some(known) { return known.words() }
+    let .Some(sealed) = app.managed.records.sealed_key(chat) else { return assignment_of(app).chat_key }
+    let key = unwrapped_key(app, chat, sealed)?
+    app.managed.keys.put(chat, server.values.text(key))
+    key
+}
+
+pub fn opened_command(app: server.app.App, envelope: server.values.Value) -> Command needs { server.app.AppHost } fails { Trouble } {
+    if !server.shapes.matches("SealedChatCommand", envelope) { fail trouble(400, "Invalid chat command envelope") }
+    let chat = envelope.said("chatId")
+    let given = envelope.owned("sealedKey")
+    let key = if given is .Some(sealed) { unwrapped_key(app, chat, sealed)? } else { chat_key(app, chat)? }
+    let command = open(key, "$chat/command", envelope.said("sealed"))?
+    if !server.shapes.matches("RunnerChatCommand", command) { fail trouble(400, "Invalid chat command") }
+    if given is .Some(sealed) {
+        app.managed.records.keep_key(chat, sealed)
+        app.managed.keys.put(chat, server.values.text(key))
+    }
+    Command { chat, command }
+}
+
+pub fn command_id(command: server.values.Value) -> str {
+    match command.said("type") {
+        "prompt" => command.said("promptId"),
+        "steer" => command.said("steerId"),
+        _ => command.said("commandId"),
+    }
+}
+
+priv fn unwrapped_key(app: server.app.App, chat: str, raw: str) -> str needs { server.app.AppHost } fails { Trouble } {
+    let assignment = assignment_of(app)
+    let text = opened_package(assignment, raw) catch { broken => fail trouble(0, broken.message) }
+    let saved = server.values.parse_json(text) ?? server.values.object()
+    if !saved.is_text("chatId", chat) { fail trouble(0, "This key belongs to another chat") }
+    saved.owned("key") ?? fail trouble(0, "This sealed package has no key")
+}
+
+priv fn opened_package(assignment: Assignment, raw: str) -> Vec<u8> needs { server.crypto.Locks } fails { server.crypto.Broken } {
+    let sealed = server.crypto.package_in(raw)?
+    server.crypto.open_package(assignment.secret_key, assignment.device, sealed.said("sender"), sealed)?
+}

@@ -1,0 +1,92 @@
+namespace server.thrown
+
+pub struct Thrown { pub name: str, pub message: str, pub fields: Vec<Field> }
+
+pub struct Field { pub name: str, pub value: Value }
+
+@derive(Eq, Show) pub enum Value { Text { value: str }, Number { value: i64 }, Null }
+
+pub fn Thrown.plain(move message: str) -> Thrown { Thrown { name: "Error", message, fields: [] } }
+
+pub fn Thrown.named(move name: str, move message: str) -> Thrown { Thrown { name, message, fields: [] } }
+
+pub fn Thrown.coded(move name: str, move message: str, move code: str) -> Thrown {
+    Thrown { name, message, fields: [text_field("code", code)] }
+}
+
+pub fn Thrown.system(kind: std.sys.IoKind, call: str) -> Thrown {
+    let errno = std.os.Errno { code: number_of(kind) }
+    let code = errno.name()
+    Thrown {
+        name: "Error",
+        message: "$code: ${describe(code)}, $call",
+        fields: [
+            number_field("errno", -errno.code.to_i64()),
+            text_field("code", code),
+            text_field("syscall", call.clone()),
+        ],
+    }
+}
+
+pub fn Thrown.spawn(kind: std.sys.IoKind, program: str) -> Thrown { Thrown.refused(std.os.Errno { code: number_of(kind) }, program) }
+
+pub fn Thrown.refused(errno: std.os.Errno, program: str) -> Thrown {
+    let code = errno.name()
+    Thrown {
+        name: "Error",
+        message: "spawn $program $code",
+        fields: [
+            number_field("errno", -errno.code.to_i64()),
+            text_field("code", code),
+            text_field("syscall", "spawn $program"),
+            text_field("path", program.clone()),
+        ],
+    }
+}
+
+pub fn Thrown.at(kind: std.sys.IoKind, call: str, path: str) -> Thrown {
+    let thrown = Thrown.system(kind, call)
+    thrown.message.push(" '$path'")
+    thrown.fields.push(text_field("path", path.clone()))
+    thrown
+}
+
+pub fn Thrown.between(kind: std.sys.IoKind, call: str, from: str, to: str) -> Thrown {
+    let thrown = Thrown.at(kind, call, from)
+    thrown.message.push(" -> '$to'")
+    thrown.fields.push(text_field("dest", to.clone()))
+    thrown
+}
+
+pub fn Thrown.code(thrown: Thrown) -> Option<str> {
+    for field in thrown.fields {
+        if field.name == "code" && field.value is .Text { value } { return .Some(value.clone()) }
+    }
+    .None
+}
+
+pub fn Thrown.is_code(thrown: Thrown, code: str) -> bool { (thrown.code() ?? "") == code }
+
+pub fn text_field(move name: str, move value: str) -> Field { Field { name, value: .Text(value) } }
+
+pub fn number_field(move name: str, value: i64) -> Field { Field { name, value: .Number(value) } }
+
+pub fn null_field(move name: str) -> Field { Field { name, value: .Null } }
+
+priv fn number_of(kind: std.sys.IoKind) -> i32 {
+    match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .Invalid => std.os.EINVAL,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .UnexpectedEof => std.os.EIO,
+        .WouldBlock => std.os.EAGAIN,
+        .NotPermitted => std.os.EPERM,
+        .Other { code } => code,
+    }
+}

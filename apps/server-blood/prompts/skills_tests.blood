@@ -1,0 +1,17 @@
+namespace server.prompts
+
+priv fn skill(name: str, invocation: str) -> server.values.Value { server.values.object().with_text("name", name).with_text("invocation", invocation) }
+
+priv fn expanded(text: str) -> str { expanded_skills(text, ["changes", "repo:review", "release-notes"], native_names([skill("Changes", "/repo:review")])) }
+
+test "leaves an agent's own skills alone, by name and by how they are called" {
+    let text = "/changes $$changes, /repo:review $$repo:review. /release-notes"
+    let rewritten = expanded(text)
+    assert rewritten.starts_with("/changes $$changes, /repo:review $$repo:review. `release-notes`\n\n<codevisor-skills>\n")
+}
+
+test "leaves folders in a path alone" {
+    let rewritten = expanded("🌿 read /release-notes/index.md and $$release-notes/subdir then /release-notes.")
+    assert rewritten.starts_with("🌿 read /release-notes/index.md and $$release-notes/subdir then `release-notes`.\n\n<codevisor-skills>\n")
+    assert expanded("/release-notes/index.md") == "/release-notes/index.md"
+}

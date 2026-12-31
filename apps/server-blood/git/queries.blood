@@ -1,0 +1,47 @@
+namespace server.git
+
+pub fn Git.query(git: Git, operation: str, args: Vec<str>, at: Place, priority: Priority = .Normal) -> str needs { GitHost } fails { server.thrown.Thrown } {
+    std.text.trim(git.query_exactly(operation, args, at, priority)?).clone()
+}
+
+pub fn Git.ask(git: Git, operation: str, args: Vec<str>, at: Place, priority: Priority = .Normal) -> Option<str> needs { GitHost } {
+    let answer: Option<str> = try git.query(operation, args, at, priority)
+    answer
+}
+
+pub fn Git.do_it(git: Git, operation: str, args: Vec<str>, at: Place, priority: Priority = .Normal) needs { GitHost } fails { server.thrown.Thrown } {
+    let _ = git.query_exactly(operation, args, at, priority)?
+}
+
+pub fn Git.query_exactly(git: Git, operation: str, args: Vec<str>, at: Place, priority: Priority = .Normal) -> str needs { GitHost } fails { server.thrown.Thrown } {
+    let launch = git.launch(args, at, priority)?
+    match try launch.output() {
+        .Ok(output) => {
+            if output.status != .Code(0) { fail git_error(operation, launch.complaint(output)) }
+            output.stdout.clone()
+        },
+        .Err(thrown) => fail git_error(operation, thrown.message),
+    }
+}
+
+pub fn Git.query_unless(git: Git, operation: str, args: Vec<str>, at: Place, priority: Priority, is_stopped: () -> bool) -> Option<str> needs { GitHost } fails { server.thrown.Thrown } {
+    let launch = git.launch(args, at, priority)?
+    match try launch.output_unless(is_stopped) {
+        .Ok(finished) => {
+            let output = finished.clone() ?? return .None
+            if output.status != .Code(0) { fail git_error(operation, launch.complaint(output)) }
+            .Some(std.text.trim(output.stdout).clone())
+        },
+        .Err(thrown) => fail git_error(operation, thrown.message),
+    }
+}
+
+pub fn Git.launch(git: Git, args: Vec<str>, at: Place, priority: Priority = .Normal) -> server.processes.Launch needs { GitHost } fails { server.thrown.Thrown } {
+    let (program, words) = prioritized(git.executable(at.env)?, args, priority)
+    server.processes.Launch { program, args: words, folder: at.folder.clone(), env: at.env.clone() }
+}
+
+pub fn lines_of(output: str) -> Vec<str> {
+    let lines: Vec<str> = [std.text.trim(line).clone() for line in output.split("\n")]
+    [line.clone() for line in lines if line != ""]
+}

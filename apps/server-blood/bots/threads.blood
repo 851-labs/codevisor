@@ -1,0 +1,189 @@
+namespace server.bots
+
+priv const PARTICIPANT_COLUMNS: str = """
+    p.kind, p.bot_id, p.agent_id, p.agent_machine_id, p.remote_bot_id,
+      coalesce(p.agent_id, (select session_id from bots where bots.id = p.bot_id), '') as chat_id,
+      coalesce((select name from bots where bots.id = p.bot_id), p.name,
+        (select title from sessions where sessions.id = p.agent_id), '') as name,
+      coalesce(nullif((select harness_id from sessions where sessions.id = p.agent_id), ''),
+        p.harness_id) as harness_id
+    """
+priv const INSERT_THREAD: str = "insert into conversations (id, server_id, created_at) values (?, ?, ?)"
+priv const ADD_PARTICIPANT: str = """
+    insert into conversation_participants (
+        id, conversation_id, kind, bot_id, agent_id, agent_machine_id, remote_bot_id, name, harness_id,
+        created_at
+      ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const THREAD_BETWEEN: str = """
+    select c.id from conversations c
+      where (select count(*) from conversation_participants p where p.conversation_id = c.id) = 2
+        and exists (
+          select 1 from conversation_participants p
+            where p.conversation_id = c.id and p.kind = ?1
+              and coalesce(p.bot_id, '') = ?2
+              and coalesce(p.agent_id, '') = ?3
+              and coalesce(p.agent_machine_id, '') = ?4)
+        and exists (
+          select 1 from conversation_participants p
+            where p.conversation_id = c.id and p.kind = ?5
+              and coalesce(p.bot_id, '') = ?6
+              and coalesce(p.agent_id, '') = ?7
+              and coalesce(p.agent_machine_id, '') = ?8)
+      order by c.created_at, c.id limit 1
+    """
+priv const PARTICIPANT_IN: str = """
+    select id from conversation_participants p
+      where p.conversation_id = ? and p.kind = ?
+        and coalesce(p.bot_id, '') = ? and coalesce(p.agent_id, '') = ?
+        and coalesce(p.agent_machine_id, '') = ?
+    """
+priv const THREADS_OF: str = """
+    select c.id from conversations c
+      join conversation_participants p on p.conversation_id = c.id
+      where p.kind = ? and coalesce(p.bot_id, '') = ?
+        and coalesce(p.agent_id, '') = ? and coalesce(p.agent_machine_id, '') = ?
+        and not exists (select 1 from conversation_participants u
+          where u.conversation_id = c.id and u.kind = 'user')
+      order by (select max(m.rowid) from conversation_messages m
+        where m.conversation_id = c.id) desc nulls last, c.rowid desc
+    """
+priv const INSERT_THREAD_MESSAGE: str = """
+    insert into conversation_messages (
+        id, conversation_id, sequence, sender_id, text, created_at
+      ) values (?1, ?2, (
+        select coalesce(max(sequence), 0) + 1 from conversation_messages
+          where conversation_id = ?2
+      ), ?3, ?4, ?5)
+    """
+
+struct Party { kind: str, bot: str = "", agent: str = "", machine: str = "" }
+
+pub fn open_thread(mut db: server.db.Database, first: server.values.Value, second: server.values.Value, id: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try open_between(mut db, first, second, id) })?
+}
+
+pub fn find_thread(mut db: server.db.Database, first: server.values.Value, second: server.values.Value) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = thread_between(mut db, first, second)? else { return .None }
+    .Some(known_thread(mut db, id)?)
+}
+
+pub fn thread(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let participants = participants_of(mut db, id)?
+    if participants.len() == 0 { return .None }
+    for participant in participants { if participant.is_text("kind", "user") { return .None } }
+    .Some(thread_of(mut db, id, participants)?)
+}
+
+pub fn threads_of(mut db: server.db.Database, party: server.values.Value) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let threads: Vec<server.values.Value> = []
+    for id in db.texts(THREADS_OF, party_in(party).values())? { threads.push(known_thread(mut db, id)?) }
+    threads
+}
+
+pub fn append_thread_message(mut db: server.db.Database, thread: str, from: server.values.Value, record: server.values.Value) -> Appended needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try add_thread_message(mut db, thread, from, record) })?
+}
+
+pub fn thread_messages_before(mut db: server.db.Database, thread: str, before: Option<f64>, most: i64) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let values = [sql.text(thread), server.db.as_number(before ?? server.db.LARGEST_WHOLE), .Int(most + 1)]
+    let rows = db.rows(thread_messages("where m.conversation_id = ? and m.sequence < ? order by m.sequence desc limit ?"), values)?
+    let has_more = rows.len().to_i64() > most
+    if has_more { let _ = try rows.pop() }
+    rows.reverse()
+    message_page([thread_message(row) for row in rows], has_more)
+}
+
+priv fn open_between(mut db: server.db.Database, first: server.values.Value, second: server.values.Value, id: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    if thread_between(mut db, first, second)? is .Some(known) { return known_thread(mut db, known)? }
+    let thread = id ?? server.db.new_id()
+    let now = server.db.now()
+    let server_id = db.server_id.clone()
+    let _ = db.run(INSERT_THREAD, [sql.text(thread), sql.text(server_id), sql.text(now)])?
+    add_participant(mut db, thread, first, now)?
+    add_participant(mut db, thread, second, now)?
+    known_thread(mut db, thread)?
+}
+
+priv fn add_participant(mut db: server.db.Database, thread: str, value: server.values.Value, at: str) needs { server.db.Host } fails { server.db.Failure } {
+    let party = party_in(value)
+    let is_local = value.is_text("kind", "bot")
+    let values = [
+        sql.text(server.db.new_id()),
+        sql.text(thread),
+        sql.text(party.kind),
+        if is_local { sql.text(party.bot) } else { .Null },
+        if is_local { .Null } else { sql.text(party.agent) },
+        if is_local { .Null } else { sql.text(party.machine) },
+        if value.is_text("kind", "remoteBot") { sql.text(server.db.canonical_id(value.said("botId"))) } else { .Null },
+        if is_local { .Null } else { server.db.maybe(value.owned("name")) },
+        if value.is_text("kind", "agent") { server.db.maybe(value.owned("harnessId")) } else { .Null },
+        sql.text(at),
+    ]
+    let _ = db.run(ADD_PARTICIPANT, values)?
+}
+
+priv fn add_thread_message(mut db: server.db.Database, thread: str, from: server.values.Value, record: server.values.Value) -> Appended needs { server.db.Host } fails { server.db.Failure } {
+    let party = party_in(from)
+    let place: Vec<sql.Val> = [sql.text(thread)]
+    place.append_cloned(party.values())
+    let .Some(sender) = db.text(PARTICIPANT_IN, place)? else { fail server.db.failed_with("Not in thread $thread") }
+    let id = record.owned("id") ?? server.db.new_id()
+    if message_with(mut db, id)? is .Some(known) { return Appended { message: thread_message(known), is_new: false } }
+    let values = [sql.text(id), sql.text(thread), sql.text(sender), sql.text(record.said("text")), sql.text(record.owned("createdAt") ?? server.db.now())]
+    let _ = db.run(INSERT_THREAD_MESSAGE, values)?
+    let .Some(saved) = message_with(mut db, id)? else { fail server.db.failed_with("Expected a database row") }
+    Appended { message: thread_message(saved), is_new: true }
+}
+
+priv fn thread_between(mut db: server.db.Database, first: server.values.Value, second: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let values = party_in(first).values()
+    values.append_cloned(party_in(second).values())
+    db.text(THREAD_BETWEEN, values)?
+}
+
+priv fn known_thread(mut db: server.db.Database, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } { thread_of(mut db, id, participants_of(mut db, id)?)? }
+
+priv fn thread_of(mut db: server.db.Database, id: str, participants: Vec<server.values.Value>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let last = db.row(thread_messages("where m.conversation_id = ? order by m.sequence desc limit 1"), [sql.text(id)])?
+    let shown = server.values.object().with_text("threadId", id).with("participants", server.values.list([participant(row) for row in participants]))
+    if last is .Some(row) { shown.with("lastMessage", thread_message(row)) } else { shown }
+}
+
+priv fn participants_of(mut db: server.db.Database, thread: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.rows("select $PARTICIPANT_COLUMNS from conversation_participants p where p.conversation_id = ? order by p.created_at, p.rowid", [sql.text(thread)])?
+}
+
+priv fn message_with(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { db.row(thread_messages("where m.id = ?"), [sql.text(id)])? }
+
+priv fn thread_messages(condition: str) -> str {
+    """
+    select m.id, m.conversation_id, m.sequence, m.text, m.created_at, $PARTICIPANT_COLUMNS
+      from conversation_messages m
+      join conversation_participants p on p.id = m.sender_id
+      $condition
+    """
+}
+
+priv fn participant(row: server.values.Value) -> server.values.Value {
+    let is_bot = row.is_text("kind", "bot")
+    let shown = server.db.shown(row, "name chat_id=agentId agent_machine_id=machineId")
+        .with_text("kind", if is_bot { "bot" } else { "agent" })
+        .with_some_text("botId", server.text.either(row.owned("bot_id"), row.owned("remote_bot_id")))
+    if row.is_text("kind", "agent") { shown.with_some_text("harnessId", row.owned("harness_id")) } else { shown }
+}
+
+priv fn thread_message(row: server.values.Value) -> server.values.Value {
+    server.db.shown(row, "id conversation_id=threadId sequence text created_at").with("from", participant(row))
+}
+
+priv fn party_in(value: server.values.Value) -> Party {
+    if value.is_text("kind", "bot") { return Party { kind: "bot", bot: server.db.canonical_id(value.said("botId")) } }
+    Party {
+        kind: if value.is_text("kind", "agent") { "agent" } else { "bot" },
+        agent: server.db.canonical_id(value.said("agentId")),
+        machine: value.said("machineId"),
+    }
+}
+
+priv fn Party.values(party: Party) -> Vec<sql.Val> { [sql.text(party.kind), sql.text(party.bot), sql.text(party.agent), sql.text(party.machine)] }

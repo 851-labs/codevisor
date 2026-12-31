@@ -1,0 +1,90 @@
+namespace server.gateway
+
+priv linear struct Relaying { run: Run, path: str, args: server.values.Value, done: std.sync.Sink<Result<server.values.Value, server.sandbox.ToolProblem>> }
+
+priv const EXPECTED: str = "Expected { path, args, origin: { machineId, machineName } }"
+priv const ORIGIN_FIELDS: [str; 6] = ["sessionId", "sessionTitle", "botId", "createdByAgentId", "createdByAgentMachineId", "clientId"]
+priv const UNPROCESSABLE: u16 = 422
+priv const PEEK_NS: u64 = 250000000
+priv const NOT_FINISHED: str = "The call ended before it finished"
+
+pub struct Exchange { pub status: u16, pub body: server.values.Value }
+
+pub fn invoke_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Gone } {
+    if !request.is("POST", "/v1/gateway/invoke") { return .None }
+    let given: Option<server.values.Value> = try connection.json()
+    let exchange = answer_call(app, .None, given, { => connection.is_gone() })
+    if connection.is_gone() { fail server.http.Gone {} }
+    .Some(server.http.json(exchange.status, exchange.body))
+}
+
+pub fn answer_call(app: server.app.App, caller: Option<server.relay.Peer>, given: Option<server.values.Value>, is_over: () -> bool) -> Exchange needs { server.app.AppHost } {
+    let body = given ?? server.values.object()
+    let path = body.said("path")
+    let .Some(claimed) = origin_in(body.record("origin")) else { return shown_problem(400, problem(EXPECTED)) }
+    if path == "" { return shown_problem(400, problem(EXPECTED)) }
+    if server.managed.is_managed(app) { if server.managed.caller_problem(app, caller, claimed) is .Some(trouble) { return shown_problem(trouble.status, problem(trouble.message)) } }
+    let call = server.fleet.fleet_call(app, caller, claimed)
+    let args = body.part("args") ?? server.values.missing()
+    if server.fleet.is_fleet_path(path) { return server.fleet.take_call(app, call, path, args) }
+    match relayed(app, call, path, args, is_over) {
+        .Ok(value) => Exchange { status: 200, body: server.values.object().with("result", if value.is_missing() { server.values.null() } else { value.clone() }) },
+        .Err(refusal) => shown_problem(if refusal.status == 0 { UNPROCESSABLE } else { refusal.status }, refusal),
+    }
+}
+
+priv fn origin_in(value: server.values.Value) -> Option<server.values.Value> {
+    if value.said("machineId") == "" || value.owned("machineName") is .None { return .None }
+    let origin = server.values.object().with_copy("machineId", value).with_copy("machineName", value)
+    for name in ORIGIN_FIELDS {
+        let .Some(field) = value.part(name) else { continue }
+        if field.as_text() is .None { return .None }
+        origin.put(name, field)
+    }
+    .Some(origin)
+}
+
+priv fn relayed(app: server.app.App, call: server.fleet.FleetCall, path: str, args: server.values.Value, is_over: () -> bool) -> Result<server.values.Value, server.sandbox.ToolProblem> needs { server.app.AppHost } {
+    let origin = call.origin.clone()
+    let chat = remote_key(origin.said("machineId"), origin.owned("sessionId"))
+    let agent = call.verified_agent()
+    let ticket: Option<str> = if agent is .Some(known) { app.tickets.issue(known) } else { .None }
+    defer app.tickets.revoke(ticket)
+    let job = app.jobs.begin(app.settings.data, server.jobs.NewJob { chat, description: path.clone(), timeout_ms: server.jobs.LONGEST_MS })
+    let done = std.sync.Channel.unbounded<Result<server.values.Value, server.sandbox.ToolProblem>>()
+    defer std.sync.Channel.release(move done)
+    start_relay(Relaying { run: Run.for_machine(app, origin, ticket, job), path: path.clone(), args: args.clone(), done: done.sink() })
+    loop {
+        match done.recv_timeout(PEEK_NS) {
+            .Ok(answer) => return answer.clone(),
+            .Err(.Closed) => return .Err(problem(NOT_FINISHED)),
+            .Err(.Timeout) => if is_over() {
+                app.jobs.withdraw(job)
+                return .Err(problem(NOT_FINISHED))
+            },
+        }
+    }
+}
+
+priv fn start_relay(move relaying: Relaying) needs { server.app.AppHost } {
+    let app = relaying.run.app.share()
+    app.crew.keep(std.sys.Thread.spawn<Relaying, ()>(move relaying, std.sys.Thread.Options {}, |move relaying| {
+        let answer = try call_tool(relaying.run, relaying.path, relaying.args)
+        let _ = relaying.run.app.jobs.settle(relaying.run.job, .None, .None)
+        let _ = relaying.done.try_send(answer)
+        Relaying.end(move relaying)
+    }), { move refused => Relaying.end(move refused) })
+    server.app.App.release(move app)
+}
+
+priv fn Relaying.end(move relaying: Relaying) needs { server.app.Parting } {
+    let Relaying { run, path, args, done } = move relaying
+    Run.release(move run)
+    std.sync.Sink.release(move done)
+}
+
+priv fn shown_problem(status: u16, refusal: server.sandbox.ToolProblem) -> Exchange {
+    let error = server.values.object().with_text("message", refusal.message).with_some_text("code", refusal.code)
+    if refusal.details is .Some(details) { if details.is_object() { error.put("details", details.clone()) } }
+    Exchange { status, body: server.values.object().with("error", error) }
+}

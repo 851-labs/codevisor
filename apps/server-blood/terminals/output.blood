@@ -1,0 +1,73 @@
+namespace server.terminals
+
+pub fn Terminals.push_output(mut terminals: Terminals, at: u64, text: str) needs { TerminalHost } {
+    let seq = terminals.list[at].take_seq()
+    terminals.publish(at, .Output { seq, data: text.clone(), is_reset: false })
+    terminals.list[at].screen.write(text)
+    terminals.answer_queries(at)
+    if terminals.list[at].is_closed { return }
+
+    terminals.follow_title(at, text)
+    let tree = terminals.tree_of(at)
+    if terminals.list[at].resumes.observe(text, terminals.trees, tree) { terminals.saving.save_soon(std.sys.Clock.now()) }
+}
+
+pub fn Terminals.push_exit(mut terminals: Terminals, at: u64, code: Option<i64>) {
+    let seq = terminals.list[at].take_seq()
+    terminals.list[at].exit = .Some(ExitMark { code })
+    terminals.publish(at, .Exit { seq, code })
+    terminals.end_reports(at)
+}
+
+pub fn Terminals.type_into(mut terminals: Terminals, at: u64, text: str) needs { std.os.Libc } {
+    match terminals.list[at].host.clone() {
+        .Nothing => {},
+        .Queued { typed } => { terminals.list[at].host = .Queued { typed: "$typed$text" } },
+        .Shell { key } => { if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].write(text) } },
+        .Elsewhere { .. } => {
+            let _ = terminals.call(.Write { terminal: terminals.list[at].id.clone(), text: text.clone() }, .None)
+        },
+    }
+}
+
+pub fn Terminals.queue(mut terminals: Terminals, connection: u64, move frame: Frame) {
+    let _ = terminals.frames.update_or_insert(connection, { => [frame.clone()] }, { mut frames => frames.push(frame.clone()) })
+}
+
+pub fn Terminals.announce_title(mut terminals: Terminals, at: u64, move status: TitleStatus) {
+    terminals.effects.push(.Title { session: terminals.list[at].session.clone(), status })
+}
+
+pub fn Terminals.end_reports(mut terminals: Terminals, at: u64) {
+    terminals.list[at].resumes = Resumes.new(.None)
+    if terminals.list[at].titles.end() is .Some(status) { terminals.announce_title(at, status) }
+}
+
+pub fn Terminals.tree_of(terminals: Terminals, at: u64) -> Option<u64> {
+    let shell = terminals.shell_position(terminals.list[at].shell_key()?)?
+    .Some(terminals.shells[shell].tree)
+}
+
+pub fn Terminals.take_output(mut terminals: Terminals, key: u64, text: str) needs { TerminalHost } {
+    if terminals.position_of_shell(key) is .Some(at) { terminals.push_output(at, text) }
+    if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].read_more() }
+}
+
+priv fn Terminals.publish(mut terminals: Terminals, at: u64, move frame: Frame) {
+    terminals.saving.note_change()
+    for connection in terminals.list[at].viewers.clone() { terminals.queue(connection, frame.clone()) }
+    terminals.list[at].replay.push(frame)
+}
+
+priv fn Terminals.answer_queries(mut terminals: Terminals, at: u64) needs { ScreenEngine, std.os.Libc } {
+    let answer = terminals.list[at].screen.take_replies()
+    if answer == "" || terminals.list[at].is_closed || terminals.list[at].viewers.len() > 0 { return }
+    terminals.type_into(at, answer)
+}
+
+priv fn Terminals.follow_title(mut terminals: Terminals, at: u64, text: str) needs { ScreenEngine, std.os.Libc, std.sys.Clock } {
+    let answers = terminals.list[at].titles.answers_to(text)
+    for answer in answers { terminals.type_into(at, answer) }
+    let title = terminals.list[at].screen.title()
+    terminals.list[at].titles.show(title, std.sys.Clock.now())
+}

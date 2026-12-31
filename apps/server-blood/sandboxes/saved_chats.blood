@@ -1,0 +1,137 @@
+namespace server.sandboxes
+
+pub fn keep_chats(app: server.app.App, record: server.values.Value, workspace: str, shelf: server.transfers.Shelf) -> server.values.Value needs { server.app.AppHost } {
+    match try save_chats(app, record, workspace, shelf) {
+        .Ok(count) => if count == 0 { server.values.object() } else { server.values.object().with_flag("hasSavedChats", true) },
+        .Err(refused) => {
+            server.files.remove_tree_quietly(shelf.folder)
+            let lost = "Its chats couldn't be saved when it was archived: ${refused.message}"
+            server.cloud.log("Sandbox ${record.said("name")} (${record.said("id")}): $lost")
+            server.values.object().with_text("chatsLost", lost)
+        },
+    }
+}
+
+pub fn bring_back_chats(app: server.app.App, mut setup: Setup, shelf: server.transfers.Shelf) needs { server.app.AppHost } fails { server.http.Refused } {
+    let record = setup.record.clone()
+    if !is_restoring(record) { return }
+    if record.owned("chatsLost") is .Some(lost) { setup.say(app, "Its earlier chats weren't kept. $lost") }
+    if !record.is_on("hasSavedChats") { return }
+    let manifest = shelf.manifest() ?? fail server.http.refused(500, "The chats ${record.said("name")} had before it was archived aren't on this Mac. Restore it from the Mac that archived it.")
+    for line in manifest.texts_of("leftOut") { setup.say(app, line) }
+    let chats = manifest.items_of("chats").to_vec()
+    for chat in chats { put_back_chat(app, mut setup, shelf, manifest, chat)? }
+    for pane in manifest.items_of("panes").to_vec() { let _ = ask_chats(app, record, restoring("restore_pane", manifest).with_copy("workspaceId", record).with("pane", pane.clone()))? }
+    setup.say(app, "Brought back ${if chats.len() == 1 { "1 chat with its" } else { "${chats.len()} chats with their" }} history")
+}
+
+priv fn save_chats(app: server.app.App, record: server.values.Value, workspace: str, shelf: server.transfers.Shelf) -> u64 needs { server.app.AppHost } fails { server.http.Refused } {
+    let list = in_shape("SavedChatList", ask_chats(app, record, chat_act("list").with_text("workspaceId", workspace))?)?
+    let chats = list.items_of("chats").to_vec()
+    if chats.is_empty() { return 0 }
+    server.http.allowed(try shelf.begin())?
+    let fetched: Vec<str> = []
+    for chat in chats { keep_chat(app, record, shelf, chat, mut fetched)? }
+    let kept: Vec<server.values.Value> = []
+    for chat in chats { kept.push(chat.clone().without("itemIds")) }
+    server.http.allowed(try shelf.finish(server.values.object().with_copy("format", list).with("chats", server.values.list(kept)).with_copy("panes", list).with("leftOut", server.values.list([]))))?
+    chats.len()
+}
+
+priv fn keep_chat(app: server.app.App, record: server.values.Value, shelf: server.transfers.Shelf, chat: server.values.Value, mut fetched: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = chat.record("session").said("id")
+    let items = server.http.allowed(try shelf.items_file(id))?
+    for item in chat.texts_of("itemIds") {
+        let saved = in_shape("SavedChatItem", ask_chats(app, record, chat_act("item").with_text("itemId", item))?)?
+        server.http.allowed(try server.transfers.keep(items, std.bytes.of_str("${saved.to_json()}\n")))?
+    }
+    for file in chat.items_of("files").to_vec() {
+        if fetched.contains(file.said("id")) { continue }
+        let place = server.http.allowed(try shelf.attachment(file.said("id")))?
+        fetch(app, record, chat_act("file").with_copy_as("fileId", file, "id"), file.said("name"), size_of(file), place)?
+        fetched.push(file.said("id"))
+    }
+    let resumed = chat.record("resume").items_of("files").to_vec()
+    for index in 0..resumed.len() {
+        let place = server.http.allowed(try shelf.resume_file(id, index))?
+        fetch(app, record, chat_act("resume_file").with_text("sessionId", id).with_copy("path", resumed[index]), resumed[index].said("path"), size_of(resumed[index]), place)?
+    }
+}
+
+priv fn fetch(app: server.app.App, record: server.values.Value, source: server.values.Value, name: str, size: u64, place: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let offset: u64 = 0
+    while offset < std.num.max(size, 1) {
+        let expected = std.num.min(size - offset, server.transfers.CHUNK_BYTES)
+        let wanted = source.clone().with_number("offset", offset).with_number("length", std.num.max(expected, 1))
+        let chunk = in_shape("SavedChatFileChunk", ask_chats(app, record, wanted)?)?
+        let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(chunk.said("data")), .Standard, .Lenient) ?? []
+        if bytes.len() != expected { fail server.http.refused(500, "Incomplete file while saving $name") }
+        server.http.allowed(try server.transfers.keep(place, bytes))?
+        offset = offset + server.transfers.CHUNK_BYTES
+    }
+}
+
+priv fn put_back_chat(app: server.app.App, mut setup: Setup, shelf: server.transfers.Shelf, manifest: server.values.Value, chat: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let record = setup.record.clone()
+    let session = chat.record("session")
+    let id = session.said("id")
+    let _ = ask_chats(app, record, restoring("restore_chat", manifest).with_copy("workspaceId", record).with("session", session.clone()).with_flag("hidden", true))?
+    for item in server.http.allowed(try shelf.items(id))? { let _ = ask_chats(app, record, restoring("restore_item", manifest).with_text("sessionId", id).with("item", item.clone()))? }
+
+    let files = chat.items_of("files").to_vec()
+    for file in files { send_chats_order(app, record, chat_act("restore_file").with("file", file.clone()), size_of(file), server.http.allowed(try shelf.attachment(file.said("id")))?)? }
+    put_back_resume(app, mut setup, shelf, manifest, chat)?
+
+    let story = server.values.object().with_copy_as("startedAt", record, "createdAt").with_text("completedAt", iso_now()).with("lines", server.values.texts(about_chat_first(setup.kept.clone(), session.said("title"))))
+    let done = restoring("finish_chat", manifest)
+        .with_text("sessionId", id)
+        .with("fileIds", server.values.texts([file.said("id") for file in files]))
+        .with_copy("workspaceId", record)
+        .with("restore", story)
+        .with_copy("agentSessionId", session)
+    let _ = ask_chats(app, record, done)?
+}
+
+priv fn put_back_resume(app: server.app.App, mut setup: Setup, shelf: server.transfers.Shelf, manifest: server.values.Value, chat: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let session = chat.record("session")
+    let cold = "The agent in the chat ${session.said("title")} starts a new session with a recap instead of resuming"
+    if !chat.has("resume") {
+        let is_explained = manifest.texts_of("leftOut").any({ line => line.starts_with(cold) })
+        if session.has("agentSessionId") && !is_explained { setup.say(app, cold) }
+        return
+    }
+    let files = chat.record("resume").items_of("files").to_vec()
+    for index in 0..files.len() {
+        let place = server.http.allowed(try shelf.resume_file(session.said("id"), index))?
+        send_chats_order(app, setup.record, restoring("restore_resume_file", manifest).with_copy("harnessId", session).with_copy("path", files[index]), size_of(files[index]), place)?
+    }
+}
+
+priv fn send_chats_order(app: server.app.App, record: server.values.Value, order: server.values.Value, size: u64, place: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let offset: u64 = 0
+    while offset < std.num.max(size, 1) {
+        let bytes: Vec<u8> = if size == 0 { [] } else { server.http.allowed(try server.files.bytes_at(place, offset, server.transfers.CHUNK_BYTES))? }
+        let _ = ask_chats(app, record, order.clone().with_number("offset", offset).with_text("data", std.enc.base64_str(bytes, .Standard)))?
+        offset = offset + server.transfers.CHUNK_BYTES
+    }
+}
+
+priv fn about_chat_first(lines: Vec<str>, title: str) -> Vec<str> {
+    let wanted = "the chat $title"
+    let ordered = [line.clone() for line in lines if line.contains(wanted)]
+    for line in lines { if !line.contains(wanted) { ordered.push(line.clone()) } }
+    ordered
+}
+
+priv fn chat_act(name: str) -> server.values.Value { server.values.object().with_text("action", name) }
+
+priv fn restoring(name: str, manifest: server.values.Value) -> server.values.Value { chat_act(name).with_copy("format", manifest) }
+
+priv fn size_of(file: server.values.Value) -> u64 { std.f64.max(file.number_of("sizeBytes") ?? 0.0, 0.0).to_u64() }
+
+priv fn ask_chats(app: server.app.App, record: server.values.Value, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if record.is_text("machineId", app.settings.id) { return ask_own_chats(app, action)? }
+    ask_sandbox(app, record.said("machineId"), server.transfers.CHATS_PATH, action, true)?
+}
+
+priv fn in_shape(name: str, value: server.values.Value) -> server.values.Value fails { server.http.Refused } { server.shapes.trimmed(name, value) ?? fail server.http.refused(500, "The sandbox answered in a way this Codevisor doesn't understand") }

@@ -1,0 +1,79 @@
+namespace server.desktops
+
+pub const DESKTOP_PROGRAMS: [str; 6] = ["Xvnc", "startxfce4", "xfconf-query", "dbus-run-session", "xclip", "python3"]
+pub const SCREEN_PROGRAMS: [str; 3] = ["x0vncserver", "wayvnc", "notify-send"]
+pub const NOTIFIER: str = "notify-send"
+
+pub struct Family { pub manager: str, pub program: str, pub megabytes: u64 }
+
+priv const APT: str = "tigervnc-standalone-server tigervnc-common xfce4 xfce4-terminal dbus-x11 xclip python3 fonts-dejavu-core adwaita-icon-theme"
+priv const DNF: str = "tigervnc-server-minimal xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-settings xfce4-terminal xfconf dbus-daemon xclip python3 dejavu-sans-fonts adwaita-icon-theme"
+priv const PACMAN: str = "tigervnc xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-settings xfce4-terminal xfconf dbus xclip python ttf-dejavu adwaita-icon-theme"
+priv const ZYPPER: str = "xorg-x11-Xvnc xfce4-session xfwm4 xfce4-panel xfdesktop xfce4-settings xfce4-terminal xfconf dbus-1 dbus-1-daemon xclip python3 dejavu-fonts adwaita-icon-theme"
+
+priv const APT_LISTS: str = r#"for try in $(seq 60); do out=$(apt-get update -q 2>&1) && exit 0; echo "$out"; echo "$out" | grep -q "Could not get lock" || exit 1; sleep 10; done; exit 1"#
+priv const DNF_INSTALL: str = r#"for try in $(seq 60); do seen=$(cat /var/log/dnf5.log 2>/dev/null | wc -l); dnf install -y --setopt=install_weak_deps=False "$@" && exit 0; tail -n +"$((seen + 1))" /var/log/dnf5.log 2>/dev/null | grep -q "transaction lock" || exit 1; echo "Something else is installing packages. Trying again in 10 seconds."; sleep 10; done; exit 1"#
+priv const PACMAN_INSTALL: str = r#"for try in $(seq 60); do { ls /var/lib/pacman/sync/*.db >/dev/null 2>&1 || pacman -Sy --noconfirm; } && pacman -S --needed --noconfirm "$@" && exit 0; [ -e /var/lib/pacman/db.lck ] || { echo "If packages were not found, the package lists here are old. Run pacman -Syu, then RERUN."; exit 1; }; grep -qsx pacman /proc/[0-9]*/comm || { echo "/var/lib/pacman/db.lck exists but no pacman is running. If another package manager is at work, RERUN when it is done. Otherwise the lock was left behind: remove it, then RERUN."; exit 1; }; echo "Another pacman is running. Trying again in 10 seconds."; sleep 10; done; exit 1"#
+priv const ZYPPER_INSTALL: str = r#"env ZYPP_LOCK_TIMEOUT=600 zypper --non-interactive --ignore-unknown install --no-recommends "$@"; code=$?; case $code in 102|103|107) exit 0 ;; 106) for program in PROGRAMS; do command -v "$program" >/dev/null || { echo "zypper skipped a repository it could not refresh, so not everything was installed. Check the repositories with: zypper refresh"; exit $code; }; done; exit 0 ;; esac; exit $code"#
+priv const ZYPPER_PANEL: str = r#"rpm -q xfce4-panel-branding-openSUSE >/dev/null 2>&1 || set -- "$@" xfce4-panel-branding-upstream; "#
+
+fn family_for(release: Release) -> Option<Family> {
+    if release.is_like("debian") || release.is_like("ubuntu") { return .Some(Family { manager: "apt", program: "apt-get", megabytes: 640 }) }
+    if release.is_like("fedora") && !["rhel", "centos", "ol", "amzn"].to_vec().any({ id => release.is_like(id) }) { return .Some(Family { manager: "dnf", program: "dnf", megabytes: 450 }) }
+    if release.is_like("arch") { return .Some(Family { manager: "pacman", program: "pacman", megabytes: 980 }) }
+    if release.is_like("opensuse") { return .Some(Family { manager: "zypper", program: "zypper", megabytes: 740 }) }
+    .None
+}
+
+pub fn Family.desktop_commands(family: Family) -> Vec<Vec<str>> {
+    match family.manager {
+        "apt" => apt_install(std.text.split(APT, " ")),
+        "dnf" => [through_shell(DNF_INSTALL, std.text.split(DNF, " "))],
+        "pacman" => [through_shell(pacman_script("set the desktop up again"), std.text.split(PACMAN, " "))],
+        _ => [through_shell("$ZYPPER_PANEL${zypper_script(DESKTOP_PROGRAMS.to_vec())}", std.text.split(ZYPPER, " "))],
+    }
+}
+
+pub fn Family.screen_commands(family: Family, programs: Vec<str>) -> Vec<Vec<str>> {
+    if programs.is_empty() { return [] }
+    let packages = [package_with(family.manager, program) for program in programs]
+    match family.manager {
+        "apt" => apt_install(packages),
+        "dnf" => [through_shell(DNF_INSTALL, packages)],
+        "pacman" => [through_shell(pacman_script("run codevisor desktop setup --screen again"), packages)],
+        _ => [through_shell(zypper_script(programs), packages)],
+    }
+}
+
+priv fn package_with(manager: str, program: str) -> str {
+    match program {
+        "wayvnc" => "wayvnc",
+        "x0vncserver" => match manager {
+            "apt" => "tigervnc-scraping-server",
+            "dnf" => "tigervnc-x11-server",
+            "pacman" => "tigervnc",
+            _ => "xorg-x11-Xvnc",
+        },
+        _ => match manager {
+            "apt" => "libnotify-bin",
+            "zypper" => "libnotify-tools",
+            _ => "libnotify",
+        },
+    }
+}
+
+priv fn apt_install(packages: Vec<str>) -> Vec<Vec<str>> {
+    let install = std.text.split("env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q --no-install-recommends", " ")
+    install.append_cloned(packages)
+    [["env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c", APT_LISTS.clone()], install]
+}
+
+priv fn through_shell(script: str, packages: Vec<str>) -> Vec<str> {
+    let words: Vec<str> = ["sh", "-c", script.clone(), "sh"]
+    words.append_cloned(packages)
+    words
+}
+
+priv fn pacman_script(rerun: str) -> str { std.text.replace(PACMAN_INSTALL, "RERUN", rerun) }
+
+priv fn zypper_script(programs: Vec<str>) -> str { std.text.replace(ZYPPER_INSTALL, "PROGRAMS", std.text.join(programs, " ")) }

@@ -1,0 +1,69 @@
+namespace server.terminals
+
+pub struct Launch { pub folder: str, pub shell: Option<str>, pub args: Option<Vec<str>> }
+
+pub struct ShellRequest { pub launch: Launch, pub size: Size, pub overrides: Option<server.environment.Environment>, pub resume_file: Option<str> }
+
+pub struct ShellLaunch {
+    pub shell: str,
+    pub args: Vec<str>,
+    pub env: server.environment.Environment,
+    pub folder: str,
+    pub size: Size,
+    pub token: Option<str>,
+    pub resumes_program: bool,
+}
+
+pub struct Launcher { priv inherited: server.environment.Environment, priv shell: str, priv resources: str, pub user: u32 }
+
+pub bundle LaunchHost = { std.sys.Fs, std.sys.Random, server.files.Access, server.environment.Account }
+
+priv const GHOSTTY_TERM: str = "xterm-ghostty"
+priv const PORTABLE_TERM: str = "xterm-256color"
+
+pub fn Launcher.new(inherited: server.environment.Environment, resources: str) -> Launcher needs { server.files.Access, server.environment.Account } {
+    Launcher { inherited: inherited.clone(), shell: default_shell(inherited), resources: resources.clone(), user: server.environment.Account.id() }
+}
+
+pub fn Launcher.prepare(launcher: Launcher, request: ShellRequest) -> ShellLaunch needs { LaunchHost } {
+    let env = launcher.environment(request.overrides)
+    let shell = request.launch.shell.clone() ?? launcher.shell.clone()
+    let args = integrate_shell(shell, request.launch.args.clone() ?? [], mut env, launcher.resources)
+    let launch = ShellLaunch {
+        shell,
+        args,
+        env,
+        folder: request.launch.folder.clone(),
+        size: request.size,
+        token: .None,
+        resumes_program: false,
+    }
+    launch.offer_resuming(launcher, request.resume_file)
+    launch
+}
+
+pub fn Launcher.home(launcher: Launcher) -> str { launcher.inherited.get("HOME") ?? "/" }
+
+priv fn Launcher.environment(launcher: Launcher, overrides: Option<server.environment.Environment>) -> server.environment.Environment {
+    let env = launcher.inherited.clone()
+    env.remove(TOKEN_VARIABLE)
+    env.remove(FILE_VARIABLE)
+    if overrides is .Some(given) { env.set_all(given) }
+    env.set("COLORTERM", "truecolor")
+    env.set("TERM", if std.os.linux() { PORTABLE_TERM } else { GHOSTTY_TERM })
+    env.set("TERM_PROGRAM", "ghostty")
+    if std.os.linux() { env.remove("TERMINFO") } else { env.set("TERMINFO", server.files.join(launcher.resources, "terminfo")) }
+    if needs_locale(env) { env.set("LANG", "en_US.UTF-8") }
+    env
+}
+
+priv fn needs_locale(env: server.environment.Environment) -> bool {
+    if std.os.linux() { return false }
+    env.filled("LC_ALL") is .None && env.filled("LC_CTYPE") is .None && env.filled("LANG") is .None
+}
+
+priv fn default_shell(env: server.environment.Environment) -> str needs { server.files.Access, server.environment.Account } {
+    if env.filled("SHELL") is .Some(shell) { if server.files.can_run(shell) { return shell } }
+    if server.environment.account_shell() is .Some(shell) { if server.files.can_run(shell) { return shell } }
+    "/bin/sh"
+}

@@ -1,0 +1,34 @@
+namespace server.managed
+
+priv const CLOUD_OWNED: str = r"^/v1/(sync|mcps|native-mcps)(/|$)|^/v1/plugins/(catalog/[^/]+/(install|sign-in)|[^/]+/accounts|oauth)(/|$)"
+priv const PLUGIN_READS: str = r"^/v1/mcps$|^/v1/mcps/[^/]+/tools$|^/v1/plugins/(search|describe/[^/]+|catalog/[^/]+/sign-in)$|^/v1/plugins/[^/]+/accounts(/|$)"
+priv const WORKSPACE_PATHS: str = r"^/v1/(workspaces|workspace-snapshot|workspace-panes|agents|terminals)(/|$)"
+priv const OWN_TOOLS: str = "/v1/mcps/codevisor/tools"
+
+pub fn managed_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.method != "GET" && server.text.matches(request.path, CLOUD_OWNED) { fail server.http.refused(403, "Manage this sandbox's configuration through Codevisor Cloud") }
+    if is_registration(request) { fail server.http.refused(409, "Cloud manages this sandbox's registration") }
+    if request.path == "/v1/info" || request.path == "/v1/health" { return .None }
+    if file_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if skill_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if session_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if request.method == "GET" && request.path != OWN_TOOLS && server.text.matches(request.path, PLUGIN_READS) { allowed(try refresh_plugins(app))? }
+    if server.text.matches(request.path, WORKSPACE_PATHS) { let _ = allowed(try read_navigation(app))? }
+    .None
+}
+
+fn uncached(status: u16, body: server.values.Value) -> server.http.Reply { server.http.json(status, body).with_header("Cache-Control", "no-store") }
+
+fn path_parts(request: server.http.Request) -> Vec<str> { [part.clone() for part in request.path.split("/") if part != ""] }
+
+fn query_of(request: server.http.Request) -> str {
+    let at: Option<u64> = try std.text.find(request.target, "?")
+    if at is .Some(start) { "${request.target[start..]}" } else { "" }
+}
+
+fn given_as(mut connection: server.http.Connection, shape: str) -> server.values.Value needs { server.http.Wire } fails { server.http.Refused, server.http.Gone } {
+    let body = connection.json()?
+    server.shapes.trimmed(shape, body) ?? fail server.http.bad_request("Request body does not match $shape")
+}
+
+priv fn is_registration(request: server.http.Request) -> bool { request.is("POST", "/v1/cloud/connect") || request.is("POST", "/v1/cloud/disconnect") }

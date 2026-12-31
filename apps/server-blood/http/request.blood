@@ -1,0 +1,88 @@
+namespace server.http
+
+pub struct Header { pub name: str, pub value: str }
+
+@derive(Copy, Eq) pub enum BodyLength { Known { bytes: u64 }, Chunked }
+
+pub struct Request {
+    pub method: str,
+    pub target: str,
+    pub path: str,
+    pub query: str,
+    pub headers: Vec<Header>,
+    pub peer: str,
+    pub keeps_open: bool,
+    pub length: BodyLength,
+}
+
+priv const FORWARDING_HEADERS: [str; 3] = ["forwarded", "via", "x-real-ip"]
+priv const FORWARDING_PREFIX: str = "x-forwarded-"
+priv const LOCAL_PEERS: [str; 3] = ["127.0.0.1", "::1", "::ffff:127.0.0.1"]
+priv const BEARER: str = "Bearer "
+
+pub fn Request.is(request: Request, method: str, path: str) -> bool { request.method == method && request.path == path }
+
+pub fn Request.header(request: Request, name: str) -> Option<str> {
+    for header in request.headers {
+        if header.name == name { return .Some(header.value.clone()) }
+    }
+    .None
+}
+
+pub fn Request.asked(request: Request, name: str) -> Option<str> {
+    let value: Option<str> = try std.url.query_param(request.query, name)
+    value
+}
+
+pub fn Request.pairs(request: Request) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    let at: u64 = 0
+    while true {
+        let next: Option<std.url.Param> = try std.url.next_param(request.query, mut at)
+        let .Some(found) = next else { return pairs }
+        pairs.push((found.key.clone(), found.value.clone()))
+    }
+    pairs
+}
+
+pub fn Request.all_asked(request: Request, name: str) -> Vec<str> {
+    let values: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let next: Option<std.url.Param> = try std.url.next_param(request.query, mut at)
+        let .Some(found) = next else { return values }
+        if found.key == name { values.push(found.value.clone()) }
+    }
+    values
+}
+
+pub fn Request.said(request: Request, name: str) -> str { request.asked(name) ?? "" }
+
+pub fn Request.bearer(request: Request) -> Option<str> {
+    let given = request.header("authorization")?
+    if !given.starts_with(BEARER) { return .None }
+    .Some(given[BEARER.len..].clone())
+}
+
+pub fn Request.is_direct_local(request: Request) -> bool {
+    if !is_one_of(LOCAL_PEERS, request.peer) { return false }
+    for header in request.headers {
+        if is_forwarding(header.name) { return false }
+    }
+    true
+}
+
+pub fn Request.wants(request: Request, protocol: str) -> bool {
+    let connection = std.text.ascii_lower_str(request.header("connection") ?? "")
+    let upgrade = std.text.ascii_lower_str(request.header("upgrade") ?? "")
+    connection.contains("upgrade") && upgrade == protocol
+}
+
+priv fn is_forwarding(name: str) -> bool { is_one_of(FORWARDING_HEADERS, name) || name.starts_with(FORWARDING_PREFIX) }
+
+priv fn is_one_of(names: [str; 3], name: str) -> bool {
+    for known in names {
+        if known == name { return true }
+    }
+    false
+}

@@ -1,0 +1,100 @@
+namespace server.terminals
+
+@derive(Eq) pub enum Host { Nothing, Queued { typed: str }, Shell { key: u64 }, Elsewhere { can_stop: bool } }
+
+pub struct ExitMark { pub code: Option<i64> }
+
+pub linear struct Terminal {
+    pub id: str,
+    pub session: str,
+    pub is_external: bool,
+    pub is_closed: bool,
+    pub is_closing: bool,
+    pub fixes_newlines: bool,
+    pub host: Host,
+    pub launch: Option<Launch>,
+    pub restoring: Option<SavedResume>,
+    pub resume_file: Option<str>,
+    pub screen: Screen,
+    pub replay: Replay,
+    pub sizes: Sizes,
+    pub titles: Titles,
+    pub resumes: Resumes,
+    pub viewers: Vec<u64>,
+    pub next_seq: u64,
+    pub exit: Option<ExitMark>,
+    priv clients: Map<str, u64>,
+}
+
+pub fn Terminal.new(id: str, session: str, size: Size, host: Host) -> Terminal needs { ScreenEngine } {
+    Terminal {
+        id: id.clone(),
+        session: session.clone(),
+        is_external: false,
+        is_closed: false,
+        is_closing: false,
+        fixes_newlines: false,
+        host: host.clone(),
+        launch: .None,
+        restoring: .None,
+        resume_file: .None,
+        screen: Screen.new(size),
+        replay: Replay.new(),
+        sizes: Sizes.of(size),
+        titles: Titles.new(),
+        resumes: Resumes.new(.None),
+        viewers: [],
+        next_seq: 1,
+        exit: .None,
+        clients: Map.new<str, u64>(),
+    }
+}
+
+pub fn Terminal.free(move terminal: Terminal) needs { ScreenEngine } {
+    let Terminal {
+        id,
+        session,
+        is_external,
+        is_closed,
+        is_closing,
+        fixes_newlines,
+        host,
+        launch,
+        restoring,
+        resume_file,
+        screen,
+        replay,
+        sizes,
+        titles,
+        resumes,
+        viewers,
+        next_seq,
+        exit,
+        clients,
+    } = move terminal
+    Screen.free(move screen)
+}
+
+pub fn Terminal.take_seq(mut terminal: Terminal) -> u64 {
+    let seq = terminal.next_seq
+    terminal.next_seq += 1
+    seq
+}
+
+pub fn Terminal.catch_up(terminal: Terminal, last_seq: u64) -> Vec<Frame> needs { ScreenEngine } {
+    let first = terminal.replay.first_seq() ?? terminal.next_seq
+    if last_seq + 1 >= first { return terminal.replay.since(last_seq) }
+
+    let head = terminal.next_seq - 1
+    let frames: Vec<Frame> = [.Output { seq: head, data: terminal.screen.redraw(), is_reset: true }]
+    if terminal.exit is .Some(mark) { frames.push(.Exit { seq: head, code: mark.code }) }
+    frames
+}
+
+pub fn Terminal.has_seen(mut terminal: Terminal, client: str, seq: u64) -> bool {
+    if (try terminal.clients.get(client)) is .Ok(last) { if seq <= last { return true } }
+    terminal.clients.insert(client.clone(), seq)
+    false
+}
+
+pub fn Terminal.shell_key(terminal: Terminal) -> Option<u64> { match terminal.host { .Shell { key } => .Some(key), _ => .None } }

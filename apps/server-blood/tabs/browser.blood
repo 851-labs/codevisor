@@ -1,0 +1,154 @@
+namespace server.tabs
+
+pub linear struct Browser {
+    pub id: str,
+    pub kind: Kind,
+    pub is_owned: bool,
+    pub is_headless: bool,
+    priv wire: server.cdp.Wire,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv downloads: str,
+}
+
+@derive(Copy, Eq, Show) pub enum Kind { Managed, Extension, Builtin }
+
+pub const VIEW_WIDTH: u64 = 1440
+pub const VIEW_HEIGHT: u64 = 900
+
+priv const UNKNOWN_SESSION: str = "Unknown Codevisor tab session"
+
+pub fn Kind.word(kind: Kind) -> str {
+    match kind {
+        .Managed => "managed",
+        .Extension => "extension",
+        .Builtin => "builtin",
+    }
+}
+
+pub fn kind_named(word: str) -> Option<Kind> {
+    match word {
+        "managed" => .Some(.Managed),
+        "extension" => .Some(.Extension),
+        "builtin" => .Some(.Builtin),
+        _ => .None,
+    }
+}
+
+pub fn Browser.new(move voice: server.cdp.Voice, kind: Kind, host: Option<Host>, downloads: str, is_owned: bool, is_headless: bool) -> Browser needs { std.sys.Random } {
+    let speech: server.cdp.Speech = if kind == .Extension { .Extension } else { .Plain }
+    Browser {
+        id: server.db.new_id(),
+        kind,
+        is_owned,
+        is_headless,
+        wire: server.cdp.Wire.new(move voice, speech),
+        state: std.sync.Shared.new_mutex(State.new(host)),
+        downloads: downloads.clone(),
+    }
+}
+
+pub fn Browser.share(browser: Browser) -> Browser {
+    Browser {
+        id: browser.id.clone(),
+        kind: browser.kind,
+        is_owned: browser.is_owned,
+        is_headless: browser.is_headless,
+        wire: browser.wire.share(),
+        state: browser.state.share(),
+        downloads: browser.downloads.clone(),
+    }
+}
+
+pub fn Browser.release(move browser: Browser) {
+    let Browser { id, kind, is_owned, is_headless, wire, state, downloads } = move browser
+    server.cdp.Wire.release(move wire)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+}
+
+pub fn Browser.is_closed(browser: Browser) -> bool { browser.wire.is_closed() }
+
+pub fn Browser.close(browser: Browser) { browser.wire.close() }
+
+pub fn Browser.end(browser: Browser) { browser.wire.end() }
+
+pub fn Browser.has_lacked_command(browser: Browser) -> bool { browser.wire.has_lacked_command() }
+
+pub fn Browser.is_silent(browser: Browser, patience_ns: u64) -> bool needs { std.sys.Clock } { browser.wire.is_silent(patience_ns) }
+
+pub fn Browser.hope_again(browser: Browser) needs { std.sys.Clock } { browser.wire.hope_again() }
+
+pub fn Browser.host(browser: Browser) -> Option<Host> { browser.look({ mut state => state.host.clone() }) }
+
+pub fn Browser.set_host(browser: Browser, host: Host) { browser.look({ mut state => state.host = .Some(host.clone()) }) }
+
+pub fn Browser.hello(browser: Browser) -> Option<Hello> { browser.look({ mut state => state.hello.clone() }) }
+
+pub fn Browser.downloads_folder(browser: Browser) -> str { browser.downloads.clone() }
+
+pub fn Browser.listen(browser: Browser, id: str, move sink: std.sync.Sink<Seen>) {
+    let ear = Ear { id: id.clone(), sink: move sink }
+    std.sync.Shared.with_mutex(browser.state, { mut state => state.ears.push_linear(move ear) })
+}
+
+pub fn Browser.stop_listening(browser: Browser, id: str) {
+    let left: Option<Ear> = browser.look({ mut state =>
+        let at = state.ears.find_index({ ear => ear.id == id }) ?? return .None
+        try state.ears.swap_remove(at)
+    })
+    if move left is .Some(ear) { Ear.release(move ear) }
+}
+
+pub fn Browser.send(browser: Browser, method: str, params: server.values.Value, session: Option<str>) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_within(method, params, session, server.cdp.PATIENCE_MS)?
+}
+
+pub fn Browser.send_within(browser: Browser, method: str, params: server.values.Value, session: Option<str>, timeout_ms: u64) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    match try browser.wire.ask(method, params, session, timeout_ms) {
+        .Ok(answer) => answer.clone(),
+        .Err(thrown) => {
+            let renewed = browser.recover(session, thrown)? ?? fail thrown.clone()
+            browser.wire.ask(method, params, .Some(renewed), timeout_ms)?
+        },
+    }
+}
+
+pub fn Browser.send_to(browser: Browser, page: Page, method: str, params: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send(method, params, .Some(page.session.clone()))?
+}
+
+pub fn Browser.ask(browser: Browser, method: str, params: server.values.Value, session: Option<str>, timeout_ms: u64) -> server.values.Value fails { server.thrown.Thrown } {
+    browser.wire.ask(method, params, session, timeout_ms)?
+}
+
+pub fn Browser.post(browser: Browser, method: str, params: server.values.Value, session: Option<str>) { browser.wire.post(method, params, session) }
+
+pub fn Browser.send_unless_dialog(browser: Browser, page: Page, method: str, params: server.values.Value, timeout_ms: u64) -> Option<server.values.Value> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let before = browser.sequence()
+    browser.wire.ask_unless(method, params, .Some(page.session.clone()), timeout_ms, { => browser.has_opened_dialog(page, before) })?
+}
+
+pub fn Browser.hear(browser: Browser, text: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let .Some(event) = browser.wire.hear(text) else { return }
+    if browser.kind == .Builtin { browser.keep_download_part(event) }
+    let now = std.sys.Clock.now()
+    let answers = browser.look({ mut state => state.observe(event, browser.downloads, now) })
+    for answer in answers { browser.wire.post(answer.method, answer.params, answer.session) }
+}
+
+pub fn Browser.sequence(browser: Browser) -> u64 { browser.look({ mut state => state.sequence }) }
+
+fn Browser.look<R: ?Discard>(browser: Browser, work: (mut State) -> R) -> R { std.sync.Shared.with_mutex(browser.state, work) }
+
+priv fn Browser.recover(browser: Browser, session: Option<str>, thrown: server.thrown.Thrown) -> Option<str> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if browser.kind != .Extension || thrown.message != UNKNOWN_SESSION { return .None }
+    let lost = session ?? return .None
+    let target = browser.look({ mut state => state.invalidate(lost) }) ?? return .None
+    .Some(browser.attach(target)?)
+}
+
+priv fn Browser.has_opened_dialog(browser: Browser, page: Page, after: u64) -> bool {
+    browser.look({ mut state =>
+        let tab = state.tab_of(page.session)
+        state.seen.any({ seen => seen.sequence > after && seen.method == DIALOG_OPENED && state.tab_of(seen.session ?? "") == tab })
+    })
+}

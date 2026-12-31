@@ -1,0 +1,26 @@
+namespace server.desktops
+
+priv const SYSTEM_FOLDERS: str = "/etc/xdg"
+priv const NOT_STARTED_HERE: [str; 1] = ["xfce-polkit.desktop"]
+priv const HIDDEN: str = "[Desktop Entry]\nType=Application\nName=Not started in the Codevisor desktop\nHidden=true\n"
+
+fn session_config_folders(runtime: str, inherited: Option<str>) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } {
+    let systems = SYSTEM_FOLDERS.clone()
+    if inherited is .Some(given) && given != "" { systems = given.clone() }
+    let folder: Option<str> = try fresh_config_folder(runtime)
+    if folder is .Some(own) { "$own:$systems" } else { systems }
+}
+
+fn remove_session_config(runtime: str) needs { std.sys.Fs } { server.files.remove_tree_quietly(own_config_folder(runtime)) }
+
+priv fn fresh_config_folder(runtime: str) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.thrown.Thrown } {
+    let folder = own_config_folder(runtime)
+    let autostart = server.files.join(folder, "autostart")
+    server.files.remove_tree_quietly(folder)
+    server.files.create_private_folder(folder)?
+    server.files.create_private_folder(autostart)?
+    for entry in NOT_STARTED_HERE { server.files.write_privately(server.files.join(autostart, entry), HIDDEN)? }
+    folder
+}
+
+priv fn own_config_folder(runtime: str) -> str { server.files.join(runtime, "codevisor-desktop-xdg") }

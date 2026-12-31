@@ -1,0 +1,57 @@
+namespace server.plugins.events
+
+priv struct Wording { type: str, opening: str, closing: str, lists_ids: bool }
+
+pub fn tell_of_removal(app: server.app.App, plugin: server.plugins.Account, held: Vec<server.values.Value>) needs { server.app.AppHost } {
+    for subscription in held { app.watching.forget_filter(subscription.said("id")) }
+    tell_each_chat(app, plugin, removed(plugin.label), held)
+}
+
+pub fn tell_of_switch(app: server.app.App, plugin: server.plugins.Account, is_on: bool) needs { server.app.AppHost } {
+    let held = app.with_store({ mut store => server.plugins.subscriptions_of_server(mut store.db, plugin.id)? }) catch { failure => return log_trouble(failure.message) }
+    if !is_on { return tell_each_chat(app, plugin, turned_off_wording(plugin.label), held) }
+    for chat in chats_of(held) { subscriptions_changed(app, chat) }
+}
+
+priv fn tell_each_chat(app: server.app.App, plugin: server.plugins.Account, wording: Wording, held: Vec<server.values.Value>) needs { server.app.AppHost } {
+    for chat in chats_of(held) {
+        subscriptions_changed(app, chat)
+        let lines = [wording.opening.clone()].to_vec()
+        for subscription in held { if subscription.is_text("sessionId", chat) { lines.push(line_for(subscription, wording.lists_ids)) } }
+        lines.push(wording.closing.clone())
+        let header = "type=\"${wording.type}\" plugin=\"${server.reports.attribute(plugin.label)}\" pluginId=\"${server.reports.attribute(plugin.id)}\""
+        let message = server.reports.from_machine(server.reports.event_block(header, std.text.join(lines, "\n")), app.settings.id, server.fleet.own_name(app))
+        if (try server.reports.send_event(app, chat, message, source_mark(plugin.id))) is .Err(failure) { log_trouble(failure.message) }
+    }
+}
+
+priv fn removed(name: str) -> Wording {
+    Wording {
+        type: "plugin.removed",
+        opening: "The user removed the $name plugin, so these subscriptions of yours were deleted and won't wake you again:",
+        closing: "Tell the user which follow-ups stopped. To bring them back, $name has to be installed again (plugins.request_setup shows the user a card), then subscribe again with events.subscribe.",
+        lists_ids: false,
+    }
+}
+
+priv fn turned_off_wording(name: str) -> Wording {
+    Wording {
+        type: "plugin.disabled",
+        opening: "The user turned off $name, so these subscriptions of yours are on hold and won't wake you while it's off:",
+        closing: "They're kept and start again on their own when $name is turned back on in Settings › Plugins. Tell the user which follow-ups are on hold.",
+        lists_ids: true,
+    }
+}
+
+priv fn line_for(subscription: server.values.Value, lists_id: bool) -> str {
+    let parts = ["- ${subscription.said("eventName")}: ${server.values.text(subscription.owned("note") ?? subscription.said("explained")).to_json()}"].to_vec()
+    let args = subscription.record("arguments")
+    if subscription.owned("filter") is .Some(filter) { parts.push("filter $filter") }
+    if args.names().len > 0 { parts.push("arguments ${args.to_json()}") }
+    if subscription.owned("accountId") is .Some(account) { parts.push("account $account") }
+    if subscription.is_on("once") { parts.push("once") }
+    if lists_id { parts.push("subscriptionId ${subscription.said("id")}") }
+    std.text.join(parts, ", ")
+}
+
+priv fn chats_of(held: Vec<server.values.Value>) -> Vec<str> { server.chats.unique([subscription.said("sessionId") for subscription in held]) }

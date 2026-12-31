@@ -1,0 +1,86 @@
+namespace server.text
+
+priv const WEB_ADDRESS: str = r"(?i)^(https?):[/\\]*([^/?#\\]*)([^?#]*)(\?[^#]*)?(#.*)?$"
+priv const AUTHORITY: str = r"^(?:(.*)@)?(\[[0-9a-fA-F:.]+\]|[^:]*)(?::(\d*))?$"
+priv const REFUSED_IN_HOST: str = r##"[\x00-\x20"#%/:<>?@\[\\\]^`{|}\x7f]"##
+priv const PATH_ESCAPES: str = " \"#<>?`{}^"
+priv const QUERY_ESCAPES: str = " \"#<>'"
+priv const FRAGMENT_ESCAPES: str = " \"<>`"
+priv const LARGEST_PORT: f64 = 65535.0
+priv const HEX_DIGITS: str = "0123456789ABCDEF"
+priv const FIRST_PRINTABLE: u8 = 32
+priv const LAST_PRINTABLE: u8 = 126
+
+pub fn web_url(candidate: str) -> Option<str> {
+    let given = replaced(std.text.trim(candidate).clone(), r"[\t\r\n]", { _ => "" })
+    let parts = first_match(given, WEB_ADDRESS)?
+    let scheme = std.text.ascii_lower_str(parts.said(1))
+    let authority = first_match(parts.said(2), AUTHORITY)?
+    let host = web_host(authority.said(2))?
+    let port = web_port(authority.said(3), scheme)?
+    let user = if authority.group(1) is .Some(known) { if known == "" || known == ":" { "" } else { "$known@" } } else { "" }
+    let path = web_path(parts.said(3))
+    let query = percent_escaped(parts.said(4), QUERY_ESCAPES)
+    let fragment = percent_escaped(parts.said(5), FRAGMENT_ESCAPES)
+    .Some("$scheme://$user$host$port$path$query$fragment")
+}
+
+priv fn web_host(given: str) -> Option<str> {
+    if given == "" { return .None }
+    if given.starts_with("[") { return .Some(std.text.ascii_lower_str(given)) }
+    let labels: Vec<str> = []
+    for label in std.text.lower(decoded_component(given) ?? given).split(".") { labels.push(ascii_label(label.clone())?) }
+    let host = std.text.join(labels, ".")
+    if matches(host, REFUSED_IN_HOST) { return .None }
+    .Some(host)
+}
+
+priv fn ascii_label(label: str) -> Option<str> {
+    if std.bytes.of_str(label).all({ byte => byte < 128 }) { return .Some(label.clone()) }
+    let encoded: Option<str> = try std.url.punycode_encode(label)
+    .Some("xn--${encoded?}")
+}
+
+priv fn web_port(given: str, scheme: str) -> Option<str> {
+    if given == "" { return .Some("") }
+    let port = number_in(given)?
+    if port > LARGEST_PORT { return .None }
+    if (scheme == "http" && port == 80.0) || (scheme == "https" && port == 443.0) { return .Some("") }
+    .Some(":${port.to_u64()}")
+}
+
+priv fn web_path(given: str) -> str {
+    let kept: Vec<str> = []
+    let parts = given.replace("\\", "/").split("/")
+    for at in 1..std.num.max(1, parts.len()) {
+        let part = parts[at].clone()
+        let is_last = at + 1 == parts.len()
+        let plain = std.text.ascii_lower_str(part).replace("%2e", ".")
+        if plain == ".." {
+            let _ = try kept.pop()
+        } else if plain != "." {
+            kept.push(percent_escaped(part, PATH_ESCAPES))
+            continue
+        }
+        if is_last { kept.push("") }
+    }
+    "/${std.text.join(kept, "/")}"
+}
+
+priv fn percent_escaped(text: str, refused: str) -> str {
+    let starts_marked = text.starts_with("#") || text.starts_with("?")
+    let encoded = ""
+    let bytes = std.bytes.of_str(text)
+    for at in 0..bytes.len() {
+        let byte = bytes[at]
+        let is_mark = at == 0 && starts_marked
+        if is_mark || (byte >= FIRST_PRINTABLE && byte <= LAST_PRINTABLE && !std.bytes.of_str(refused).contains(byte)) {
+            encoded.push_byte(byte)
+            continue
+        }
+        encoded.push("%")
+        encoded.push_byte(std.bytes.of_str(HEX_DIGITS)[byte.to_u64() / 16])
+        encoded.push_byte(std.bytes.of_str(HEX_DIGITS)[byte.to_u64() % 16])
+    }
+    encoded
+}

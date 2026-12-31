@@ -1,0 +1,62 @@
+namespace server.command
+
+struct DesktopServer { port: u64 }
+
+const DESKTOP_QUICK_MS: u64 = 30000
+const DESKTOP_START_MS: u64 = 120000
+priv const NOT_UNDERSTOOD: str = "The server's answer about the desktop wasn't understood. The server may be older or newer than this command."
+priv const CONTROL: str = r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]"
+priv const ACCOUNT: str = r"^(?i)[a-z_][a-z0-9_.-]{0,31}\$?$"
+priv const SESSION_WORD: str = "^[a-z0-9]{1,16}$$"
+priv const DISPLAY_NAME: str = "^[A-Za-z0-9:._/-]{1,108}$$"
+priv const NEXT_LINE: str = "\n    | "
+priv const FREE_TEXT: [str; 3] = ["problem", "busy", "failure"]
+
+fn DesktopServer.told(server: DesktopServer, method: str, path: str, patience_ms: u64) -> Option<server.values.Value> needs { server.https.Https, std.sys.Stdio } {
+    let answer = ask(server.port, Question { path: "/v1/desktop$path", method: method.clone(), patience_ms })
+    if answer is .Some(heard) && heard.status == 200 {
+        let status = cleaned(heard.body)
+        if status is .None { complain(NOT_UNDERSTOOD) }
+        return status
+    }
+    complain(printable(trouble_with(answer, server.port)))
+    .None
+}
+
+fn DesktopServer.look(server: DesktopServer) -> Option<server.values.Value> needs { server.https.Https } {
+    cleaned(heard_as(ask(server.port, Question { path: "/v1/desktop", patience_ms: DESKTOP_QUICK_MS }), 200) ?? return .None)
+}
+
+fn is_account(name: str) -> bool { server.text.matches(name, ACCOUNT) }
+
+fn printable(text: str) -> str {
+    let lines = [server.text.replaced(std.text.replace(line, "\t", "  "), CONTROL, { _ => "" }) for line in std.text.split(text, "\n")]
+    std.text.join(lines, NEXT_LINE)
+}
+
+priv fn cleaned(body: server.values.Value) -> Option<server.values.Value> {
+    if !server.shapes.matches("DesktopStatus", body) { return .None }
+    let status = with_clean_texts(body)
+    let account = body.said("account")
+    status.put("account", server.values.text(if is_account(account) { account } else { "the server's account" }))
+    status.put("system", server.values.text(printable(body.said("system"))))
+    status.put("logHint", server.values.text(printable(body.said("logHint"))))
+    status.put("missing", server.values.texts([program.clone() for program in body.texts_of("missing") if server.desktops.DESKTOP_PROGRAMS.to_vec().contains(program)]))
+    if body.object_of("screen") is .Some(_) { status.put("screen", cleaned_screen(body.record("screen"))) }
+    .Some(status)
+}
+
+priv fn cleaned_screen(screen: server.values.Value) -> server.values.Value {
+    let shown = with_clean_texts(screen)
+    shown.put("missing", server.values.texts([program.clone() for program in screen.texts_of("missing") if server.desktops.SCREEN_PROGRAMS.to_vec().contains(program)]))
+    shown.put("others", server.values.texts([account.clone() for account in screen.texts_of("others") if is_account(account)]))
+    if !server.text.matches(screen.said("session"), SESSION_WORD) { shown.remove("session") }
+    if !server.text.matches(screen.said("display"), DISPLAY_NAME) { shown.remove("display") }
+    shown
+}
+
+priv fn with_clean_texts(status: server.values.Value) -> server.values.Value {
+    let shown = status.clone()
+    for name in FREE_TEXT { if status.owned(name) is .Some(text) { shown.put(name, server.values.text(printable(text))) } }
+    shown
+}

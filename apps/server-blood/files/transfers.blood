@@ -1,0 +1,35 @@
+namespace server.files
+
+@derive(Copy, Eq, Show) pub enum UploadConflict { KeepBoth, Replace }
+
+pub fn staging_path(target: str) -> str needs { std.sys.Random } {
+    join(folder_of(target), ".${name_of(target)}.${unique_name()}.codevisor-upload")
+}
+
+pub fn create_staging(path: str) -> std.os.Fd needs { std.sys.Fs } fails { server.thrown.Thrown } { create_file(path, FILE_MODE)? }
+
+pub fn place_upload(staged: str, target: str, conflict: UploadConflict) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    errdefer remove_quietly(staged)
+    match conflict {
+        .Replace => {
+            rename(staged, target)?
+            target.clone()
+        },
+        .KeepBoth => {
+            let reserved = claim_kept_both(target, .File)?
+            errdefer remove_quietly(reserved)
+            rename(staged, reserved)?
+            reserved
+        },
+    }
+}
+
+pub fn start_archive(path: str) -> std.sys.IoChild needs { std.sys.Process, std.sys.ProcSys } fails { server.thrown.Thrown } {
+    let environment = server.environment.Environment.inherited()
+    environment.set("COPYFILE_DISABLE", "1")
+    server.processes.Launch {
+        program: "tar",
+        args: ["-c", "-f", "-", "-C", folder_of(path), "./${name_of(path)}"],
+        env: .Some(environment),
+    }.start()?
+}

@@ -1,0 +1,63 @@
+namespace server.botdesk
+
+priv const MOST_MESSAGES: i64 = 40
+priv const LONGEST_MESSAGE: u64 = 2000
+priv const LONGEST_CONVERSATION: u64 = 16000
+priv const OPENING_TAG: str = "<codevisor-event type=\"bot.handoff\">"
+priv const CLOSING_TAG: str = "</codevisor-event>"
+
+fn handoff_text(app: server.app.App, source: server.values.Value, forked: server.values.Value, agents: Vec<server.values.Value>, machine: Option<str>) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let recent = app.with_store({ mut store => server.bots.messages_before(mut store.db, source.said("sessionId"), .None, MOST_MESSAGES, .None)? })?.items_of("messages").to_vec()
+    let parts: Vec<str> = [OPENING_TAG.clone(), introduction(source.said("name"), harness_name(source.said("harnessId")), harness_name(forked.said("harnessId")))]
+    let lines = within_budget([message_line(message) for message in recent])
+    if lines.len() > 0 {
+        parts.push("## Recent conversation")
+        parts.push(std.text.join(lines, "\n"))
+    }
+    let active: Vec<str> = []
+    for agent in agents { if !server.sessions.is_archived(app, agent)? { active.push(agent_line(app, agent, machine)?) } }
+    if active.len() > 0 {
+        parts.push("## Your agents")
+        parts.push("These agents moved to you, so their results now come to you.")
+        parts.push(std.text.join(active, "\n"))
+    }
+    parts.push(CLOSING_TAG.clone())
+    std.text.join(parts, "\n\n")
+}
+
+priv fn introduction(name: str, before: str, after: str) -> str {
+    "You're a fork of the bot $name, which ran on $before. You now run on $after. Your files outside project checkouts and your AGENTS.md notes carried over. Use `messages.list` to see your conversation with the user. Pick up where it left off without announcing the switch, and handle what follows this event."
+}
+
+priv fn harness_name(id: str) -> str { if server.agents.definition_of(id) is .Some(definition) { definition.name } else { id.clone() } }
+
+priv fn within_budget(lines: Vec<str>) -> Vec<str> {
+    let kept: Vec<str> = []
+    let length: u64 = 0
+    for back in 1..=lines.len() {
+        let line = lines[lines.len() - back]
+        length += server.text.unit_length(line)
+        if length > LONGEST_CONVERSATION { break }
+        kept.push(line.clone())
+    }
+    kept.reverse()
+    kept
+}
+
+priv fn message_line(message: server.values.Value) -> str { "[${message.said("sender")} ${message.said("createdAt")}] ${clipped(message.said("text"))}${attachment_note(message)}" }
+
+priv fn clipped(text: str) -> str {
+    let trimmed = std.text.trim(text).clone()
+    if server.text.unit_length(trimmed) <= LONGEST_MESSAGE { trimmed } else { "${server.text.first_units(trimmed, LONGEST_MESSAGE)}…" }
+}
+
+priv fn attachment_note(message: server.values.Value) -> str {
+    let names = [file.said("name") for file in message.items_of("attachments")]
+    if names.len() == 0 { "" } else { " (attached: ${std.text.join(names, ", ")})" }
+}
+
+priv fn agent_line(app: server.app.App, agent: server.values.Value, machine: Option<str>) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let state = if server.sessions.has_live_turn(app, agent.said("id"))? { "working" } else { "idle" }
+    let place = if machine is .Some(name) { " on machine $name" } else { "" }
+    "- ${agent.said("title")} (agentId `${agent.said("id")}`$place): $state"
+}

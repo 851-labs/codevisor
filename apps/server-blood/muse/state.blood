@@ -1,0 +1,100 @@
+namespace server.muse
+
+pub linear struct State {
+    pub key: str,
+    pub is_attached: bool,
+    pub emitter: server.harness.Emitter,
+    pub choices: Choices,
+    pub skills: Option<server.values.Value>,
+    pub skill_changes: u64,
+    pub turn: Option<Turn>,
+    pub starting: Option<u64>,
+    pub questions: Vec<HeldQuestion>,
+    pub mapper: Mapper,
+    pub children: Vec<Child>,
+    pub followed: Vec<str>,
+    pub to_read: Vec<str>,
+    pub errands: std.sync.Sink<Errand>,
+}
+
+pub linear struct Turn {
+    pub id: str,
+    pub initiated_by: str,
+    pub muse_id: Option<str>,
+    pub is_cancelled: bool,
+    pub has_answered: bool,
+    pub finished: Option<std.sync.Sink<str>>,
+}
+
+pub fn State.new(key: str, emitter: server.harness.Emitter, move errands: std.sync.Sink<Errand>) -> State {
+    State {
+        key: key.clone(),
+        is_attached: false,
+        emitter: emitter.share(),
+        choices: Choices {},
+        skills: .None,
+        skill_changes: 0,
+        turn: .None,
+        starting: .None,
+        questions: [],
+        mapper: Mapper.new(key),
+        children: [],
+        followed: [],
+        to_read: [],
+        errands: move errands,
+    }
+}
+
+pub fn State.release(move state: State) {
+    let State { key, is_attached, emitter, choices, skills, skill_changes, turn, starting, questions, mapper, children, followed, to_read, errands } = move state
+    server.harness.Emitter.release(move emitter)
+    std.sync.Sink.release(move errands)
+    release_turn(move turn)
+}
+
+pub fn State.start_turn(mut state: State, initiated_by: str, muse_id: Option<str>, move finished: Option<std.sync.Sink<str>>) needs { server.harness.EmitHost } {
+    let id = server.harness.new_id()
+    let turn = Turn { id: id.clone(), initiated_by: initiated_by.clone(), muse_id: muse_id.clone(), is_cancelled: false, has_answered: false, finished: move finished }
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+    state.emitter.update(server.values.object().with_text("initiatedBy", initiated_by).with_text("turnId", id).with_text("turnState", "started"))
+}
+
+pub fn State.end_turn(mut state: State, outcome: Outcome) needs { server.harness.EmitHost } {
+    let ended: Option<Turn> = std.mem.replace(mut state.turn, .None)
+    let .Some(turn) = move ended else { return }
+    for held in std.mem.replace(mut state.questions, []) { state.show_settled(held, .Cancelled, .None) }
+    let reason = if turn.is_cancelled || outcome.is_cancelled { "cancelled" } else { "end_turn" }
+    state.emitter.update(server.values.object()
+        .with_text("initiatedBy", turn.initiated_by)
+        .with_text("stopReason", reason)
+        .with_all(outcome.stop)
+        .with_text("turnId", turn.id)
+        .with_text("turnState", "ended"))
+    if turn.finished is .Some(finished) { let _ = finished.send(reason) }
+    release_turn(.Some(move turn))
+}
+
+pub fn State.change_turn(mut state: State, act: (mut Turn) -> () from { act }) {
+    let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
+    let .Some(turn) = move taken else { return }
+    act(mut turn)
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+}
+
+pub fn State.turn_id(state: State) -> Option<str> { if state.turn is .Some(turn) { .Some(turn.id.clone()) } else { .None } }
+
+pub fn State.muse_turn(state: State) -> Option<str> { if state.turn is .Some(turn) { turn.muse_id.clone() } else { .None } }
+
+pub fn State.show_all(mut state: State, updates: Vec<server.values.Value>) needs { server.harness.EmitHost } { for update in updates { state.emitter.output(update.clone()) } }
+
+pub fn State.show_options(state: State) needs { server.harness.EmitHost } { state.emitter.update(server.values.object().with("configOptions", state.choices.options())) }
+
+pub fn State.show_settled(state: State, held: HeldQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    state.emitter.output(server.harness.question_resolved(held.id, held.shown(), outcome, answers))
+}
+
+pub fn release_turn(move turn: Option<Turn>) {
+    let .Some(known) = move turn else { return }
+    let Turn { id, initiated_by, muse_id, is_cancelled, has_answered, finished } = move known
+    if move finished is .Some(sink) { std.sync.Sink.release(move sink) }
+}

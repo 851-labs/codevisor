@@ -1,0 +1,39 @@
+namespace server.hands
+
+pub fn send_key(browser: server.tabs.Browser, page: server.tabs.Page, key: Key, is_down: bool) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let _ = browser.send_to(page, "Input.dispatchKeyEvent", key.event(browser, is_down))?
+}
+
+pub fn press_key(browser: server.tabs.Browser, page: server.tabs.Page, chord: str, held: u64) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let key = held_key(chord, held)?
+    send_key(browser, page, key, true)?
+    send_key(browser, page, key, false)?
+}
+
+pub fn insert_text(browser: server.tabs.Browser, page: server.tabs.Page, text: str) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let _ = browser.send_to(page, "Input.insertText", server.values.object().with_text("text", text))?
+}
+
+pub fn key_name(letter: str) -> str {
+    match letter {
+        " " => "Space",
+        "\n" => "Enter",
+        _ => letter.clone(),
+    }
+}
+
+priv fn Key.event(key: Key, browser: server.tabs.Browser, is_down: bool) -> server.values.Value {
+    let event = server.values.object().with_text("type", key.event_kind(is_down)).with_text("key", key.key).with_text("code", key.code).with_number("windowsVirtualKeyCode", key.number).with_number("modifiers", key.modifiers)
+    if !is_down { return event }
+    if key.text is .Some(text) { event = move event.with_text("text", text) }
+    if !edits_like_a_mac(browser) { return event }
+    if key.editing_command() is .Some(command) { event = move event.with("commands", server.values.texts([command])) }
+    event
+}
+
+priv fn Key.event_kind(key: Key, is_down: bool) -> str {
+    if !is_down { return "keyUp" }
+    if key.text is .Some(_) { "keyDown" } else { "rawKeyDown" }
+}
+
+priv fn edits_like_a_mac(browser: server.tabs.Browser) -> bool { browser.kind == .Builtin || std.os.target() == .MacOs }

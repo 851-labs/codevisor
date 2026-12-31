@@ -1,0 +1,34 @@
+namespace server.copies
+
+pub const MIRROR_PATH: str = "fleet.mirror"
+
+pub struct Prepared { pub path: str, pub commit: Option<str>, pub head: Option<str> }
+
+fn ask_to_prepare(app: server.app.App, record: Record) -> Prepared needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    prepared_in(send(app, record.machine, order("prepare", record.mirror).with_text("name", record.workspace_name))?)?
+}
+
+fn ask_to_write(app: server.app.App, record: Record, offset: u64, bytes: [u8]) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let _ = send(app, record.machine, order("write", record.mirror).with_number("offset", offset).with_text("data", std.enc.base64_str(bytes, .Standard)))?
+}
+
+fn ask_to_apply(app: server.app.App, record: Record, commit: str, head: Option<server.mirrors.SourceHead>) -> Prepared needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let shown: Option<server.values.Value> = if head is .Some(source) { .Some(server.values.object().with_text("commit", source.commit).with_some_text("branch", source.branch)) } else { .None }
+    prepared_in(send(app, record.machine, order("apply", record.mirror).with_text("commit", commit).with_some("head", shown))?)?
+}
+
+fn ask_to_remove(app: server.app.App, removal: Removal) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let _ = send(app, removal.machine, order("remove", removal.mirror))?
+}
+
+priv fn order(action: str, mirror: str) -> server.values.Value { server.values.object().with_text("action", action).with_text("mirrorId", mirror) }
+
+priv fn send(app: server.app.App, machine: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.fleet.call_machine(app, machine, MIRROR_PATH, asked, server.fleet.own_origin(app), { => app.is_closing() }) catch { trouble => fail server.thrown.Thrown.plain(trouble.message) }
+}
+
+priv fn prepared_in(answer: server.values.Value) -> Prepared fails { server.thrown.Thrown } {
+    if !answer.has("path") { fail server.thrown.Thrown.plain("The other machine answered without a mirror path") }
+    let path = answer.owned("path") ?? fail server.thrown.Thrown.plain("The other machine sent a bad mirror path")
+    Prepared { path, commit: answer.owned("head"), head: answer.owned("sourceHead") }
+}

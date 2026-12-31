@@ -1,0 +1,141 @@
+namespace server.workspaces
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match answer_projects(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match answer_workspaces(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match answer_sessions(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    answer_navigation(mut db, call)?
+}
+
+priv fn answer_projects(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "createProject" => server.db.found(create_project(mut db, call.value(0))?),
+        "listProjects" => server.db.found_all(projects(mut db)?),
+        "updateProject" => server.db.found(update_project(mut db, call.text(0), call.value(1))?),
+        "setProjectRepoUrl" => server.db.found(set_repo_url(mut db, call.text(0), call.maybe_text(1))?),
+        "setProjectLocationGitState" => {
+            set_git_state(mut db, call.text(0), call.flag(1))?
+            .Nothing
+        },
+        "deleteProject" => {
+            delete_project(mut db, call.text(0))?
+            .Nothing
+        },
+        "createWorktree" => server.db.found(create_worktree(mut db, call.id(0), call.text(1), call.text(2), call.maybe_text(3))?),
+        "listWorktrees" => server.db.found_all(worktrees(mut db, call.id(0))?),
+        "deleteWorktree" => {
+            delete_worktree(mut db, call.id(0))?
+            .Nothing
+        },
+        "createArchivedWorktree" => server.db.found(save_archived_worktree(mut db, call.value(0))?),
+        "listArchivedWorktrees" => server.db.found_all(archived_worktrees(mut db, call.id(0))?),
+        "deleteArchivedWorktree" => {
+            delete_archived_worktree(mut db, call.id(0))?
+            .Nothing
+        },
+        "listCheckouts" => server.db.found_all(checkouts(mut db)?),
+        "isCheckoutInUse" => server.db.found_flag(is_checkout_in_use(mut db, call.id(0))?),
+        "setCheckoutGit" => server.db.found_all(set_checkout_git(mut db, call.id(0), call.value(1), call.maybe_value(2), !call.is_given(2))?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_workspaces(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "listWorkspaceHandles" => server.db.found(server.values.texts(assigned_handles(mut db, call.id(0))?)),
+        "listWorkspaces" => server.db.found_all(workspaces(mut db)?),
+        "upsertWorkspace" => server.db.found(upsert_workspace(mut db, call.value(0))?),
+        "updateWorkspace" => server.db.found(update_workspace(mut db, call.id(0), call.value(1))?),
+        "deleteWorkspace" => {
+            delete_workspace(mut db, call.text(0))?
+            .Nothing
+        },
+        "getWorkspaceSnapshot" => server.db.found(workspace_snapshot(mut db)?),
+        "createWorkspaceWithSession" => server.db.found(create_workspace_with_session(mut db, call.value(0))?),
+        "setWorkspaceGit" => server.db.found_all(set_workspace_git(mut db, call.id(0), call.value(1), call.maybe_value(2), !call.is_given(2))?),
+        "listWorkspacePanes" => server.db.found_all(panes(mut db)?),
+        "upsertWorkspacePane" => server.db.found(upsert_pane(mut db, call.id(0), call.value(1))?),
+        "updateWorkspacePane" => server.db.found(update_pane(mut db, call.id(0), call.id(1), call.value(2))?),
+        "reorderWorkspacePanes" => server.db.found_all(reorder_panes(mut db, call.id(0), call.value(1).texts())?),
+        "deleteWorkspacePane" => {
+            delete_pane(mut db, call.id(0), call.id(1))?
+            .Nothing
+        },
+        "promoteWorkspacePaneToSession" => server.db.found(promote_pane(mut db, call.id(0), call.id(1), call.id(2), call.text(3))?),
+        "setSessionWorkspace" => {
+            set_session_workspace(mut db, call.id(0), canonical_maybe(call.maybe_text(1)))?
+            .Nothing
+        },
+        "setTerminalPaneStatus" => server.db.found_all(set_terminal_status(mut db, call.text(0), call.maybe_text(1), call.maybe_text(2))?),
+        "clearTerminalPaneStatuses" => server.db.found_all(clear_terminal_statuses(mut db)?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_sessions(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "createSession" => server.db.found(create_session(mut db, call.value(0))?),
+        "listSessions" => server.db.found_all(sessions(mut db)?),
+        "getSessionSummary" => server.db.found(session_summary(mut db, call.id(0))?),
+        "getSessionPendingQuestion" => server.db.found_maybe(pending_question(mut db, call.id(0))?),
+        "updateSession" => server.db.found(update_session(mut db, call.id(0), call.value(1))?),
+        "replaceSessionConfigSelections" => {
+            set_config_selections(mut db, call.id(0), call.value(1), call.maybe_value(2))?
+            .Nothing
+        },
+        "updateSessionTitleFromHarness" => server.db.found_maybe(set_harness_title(mut db, call.id(0), call.text(1))?),
+        "deleteSession" => {
+            delete_session(mut db, call.id(0))?
+            .Nothing
+        },
+        "retireSessionTurn" => {
+            retire_turn(mut db, call.id(0), server.db.now())?
+            .Nothing
+        },
+        "archiveSession" => {
+            archive_session(mut db, call.id(0))?
+            .Nothing
+        },
+        "detachSession" => {
+            detach_session(mut db, call.id(0))?
+            .Nothing
+        },
+        "scheduleDeferredArchive" => server.db.found(schedule_archive(mut db, call.value(0))?),
+        "getDueDeferredArchive" => server.db.found_maybe(due_archive(mut db, call.id(0))?),
+        "listDueDeferredArchives" => server.db.found_all(due_archives(mut db)?),
+        "cancelDeferredArchivesFor" => server.db.found(server.values.texts(cancel_archives_for(mut db, call.id(0))?)),
+        "deleteDeferredArchive" => server.db.found_flag(delete_archive(mut db, call.id(0))?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_navigation(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "getNavigationSnapshot" => server.db.found(navigation_snapshot(mut db)?),
+        "readSyncBatch" => server.db.found(sync_batch(mut db, call.whole(0), canonical_maybe(call.maybe_text(1)))?),
+        "listSessionsRequiringResume" => server.db.found(server.values.texts(sessions_requiring_resume(mut db)?)),
+        "getSessionRuntimeState" => server.db.found(runtime_state(mut db, call.id(0))?),
+        "saveSessionRuntimeState" => {
+            save_runtime_state(mut db, call.id(0), call.value(1))?
+            .Nothing
+        },
+        "listWorkspaceMedia" => server.db.found_all(workspace_media(mut db, call.id(0), call.flag(1), call.value(2), call.whole(3))?),
+        "recordMediaDuration" => {
+            save_media_duration(mut db, call.text(0), call.maybe_number(1))?
+            .Nothing
+        },
+        "listWorkspaceMessageTexts" => server.db.found_all(workspace_message_texts(mut db, call.id(0), call.value(1), call.whole(2))?),
+        "listWorkspaceFileEdits" => server.db.found_all(workspace_file_edits(mut db, call.id(0), call.whole(1))?),
+        "findWorkspaceShowingSession" => server.db.found_maybe_text(workspace_showing(mut db, call.id(0))?),
+        _ => .NotMine,
+    }
+}

@@ -1,0 +1,62 @@
+namespace server.tasks
+
+pub linear struct Board { priv held: std.sync.Shared<std.sync.Mutex<Tasks>> }
+
+pub struct Activity { pub running: u64, pub last_active_at: Option<str> }
+
+priv struct Tasks { all: Vec<Task>, last_active_at: Option<str> }
+
+priv const MOST_FINISHED: u64 = 1000
+
+pub fn Board.new() -> Board { Board { held: std.sync.Shared.new_mutex(Tasks { all: [], last_active_at: .None }) } }
+
+pub fn Board.share(board: Board) -> Board { Board { held: board.held.share() } }
+
+pub fn Board.release(move board: Board) {
+    let Board { held } = move board
+    std.sync.Shared.release_mutex(move held)
+}
+
+pub fn Board.get(board: Board, id: str) -> Option<Task> { board.held.with_mutex({ mut tasks => tasks.with_id(id) }) }
+
+pub fn Board.running(board: Board) -> Vec<Task> { board.held.with_mutex({ mut tasks => [task.clone() for task in tasks.all if task.is_running()] }) }
+
+pub fn Board.activity(board: Board) -> Activity {
+    let running = board.running().len()
+    Activity { running, last_active_at: board.held.with_mutex({ mut tasks => tasks.last_active_at.clone() }) }
+}
+
+pub fn Board.stop(board: Board, id: str) {
+    board.held.with_mutex({ mut tasks =>
+        let at = tasks.all.find_index({ task => task.id == id }) ?? return ()
+        if tasks.all[at].is_running() { tasks.all[at].is_stopped = true }
+    })
+}
+
+fn Board.begin(board: Board, task: Task) { board.held.with_mutex({ mut tasks => tasks.all.push(task.clone()) }) }
+
+fn Board.is_stopped(board: Board, id: str) -> bool { if board.get(id) is .Some(task) { task.is_stopped } else { true } }
+
+fn Board.finish(board: Board, id: str, exit_code: Option<u8>, now: str) -> Option<Task> {
+    board.held.with_mutex({ mut tasks =>
+        tasks.last_active_at = .Some(now.clone())
+        let at = tasks.all.find_index({ task => task.id == id }) ?? return Option<Task>.None
+        tasks.all[at].exit_code = exit_code
+        tasks.all[at].finished_at = .Some(now.clone())
+        let finished = tasks.all[at].clone()
+        tasks.drop_oldest()
+        .Some(finished)
+    })
+}
+
+priv fn Tasks.with_id(tasks: Tasks, id: str) -> Option<Task> {
+    for task in tasks.all { if task.id == id { return .Some(task.clone()) } }
+    .None
+}
+
+priv fn Tasks.drop_oldest(mut tasks: Tasks) {
+    let finished = [task.id.clone() for task in tasks.all if !task.is_running()]
+    if finished.len() <= MOST_FINISHED { return }
+    let oldest = finished[0].clone()
+    tasks.all.retain({ task => task.id != oldest })
+}

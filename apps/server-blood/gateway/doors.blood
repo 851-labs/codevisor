@@ -1,0 +1,90 @@
+namespace server.gateway
+
+pub linear struct Gateways {
+    priv book: std.sync.Shared<std.sync.Mutex<Book>>,
+    priv port: std.sync.Shared<std.sync.Atomic<u32>>,
+}
+
+pub struct Door {
+    pub id: str,
+    pub chat: str,
+    pub project: Option<str> = .None,
+    pub client: Option<str> = .None,
+    pub inventory: Inventory,
+    pub visitors: Vec<str> = [],
+    pub stamp: u64 = 0,
+}
+
+pub struct Inventory { pub description: str = "", pub instructions: Option<str> = .None, pub skills_description: str = "" }
+
+priv struct Book { doors: Map<str, Door>, chats: Map<str, str>, calls: Map<str, str> }
+
+pub fn Gateways.new() -> Gateways {
+    Gateways { book: std.sync.Shared.new_mutex(Book { doors: Map.new<str, Door>(), chats: Map.new<str, str>(), calls: Map.new<str, str>() }), port: std.sync.Shared.new_atomic<u32>(0) }
+}
+
+pub fn Gateways.share(gateways: Gateways) -> Gateways { Gateways { book: gateways.book.share(), port: gateways.port.share() } }
+
+pub fn Gateways.release(move gateways: Gateways) {
+    let Gateways { book, port } = move gateways
+    std.sync.Shared.release_mutex(move book)
+    std.sync.Shared.release_atomic(move port)
+}
+
+pub fn Gateways.open_at(gateways: Gateways, port: u16) { gateways.port.with { known => known.store(port.to_u32(), .Release) } }
+
+pub fn Gateways.address(gateways: Gateways) -> str { "http://127.0.0.1:${gateways.port.with { known => known.load(.Acquire) }}" }
+
+pub fn Gateways.door(gateways: Gateways, id: str) -> Option<Door> { gateways.book.with_mutex({ mut book => if book.doors.lookup(id) is .Some(door) { .Some(door.clone()) } else { .None } }) }
+
+pub fn Gateways.door_of(gateways: Gateways, chat: str) -> Option<Door> {
+    gateways.book.with_mutex({ mut book =>
+        let .Some(id) = book.chats.lookup(chat) else { return Option<Door>.None }
+        if book.doors.lookup(id) is .Some(door) { .Some(door.clone()) } else { .None }
+    })
+}
+
+pub fn Gateways.doors(gateways: Gateways) -> Vec<Door> { gateways.book.with_mutex({ mut book => [door.clone() for door in book.doors.values_view()] }) }
+
+pub fn Gateways.add(gateways: Gateways, door: Door) {
+    gateways.book.with_mutex({ mut book =>
+        book.chats.insert(door.chat.clone(), door.id.clone())
+        book.doors.insert(door.id.clone(), door.clone())
+    })
+}
+
+pub fn Gateways.remove(gateways: Gateways, chat: str) {
+    gateways.book.with_mutex({ mut book =>
+        let .Some(known) = book.chats.lookup(chat) else { return }
+        let id = known.clone()
+        let _ = book.chats.remove(chat)
+        let _ = book.doors.remove(id)
+    })
+}
+
+pub fn Gateways.restock(gateways: Gateways, id: str, inventory: Inventory) {
+    gateways.change(id, { mut door =>
+        let is_same = door.inventory.description == inventory.description && door.inventory.skills_description == inventory.skills_description
+        door.inventory = inventory.clone()
+        if !is_same { door.stamp += 1 }
+    })
+}
+
+fn Gateways.admit(gateways: Gateways, id: str, visitor: str) { gateways.change(id, { mut door => door.visitors.push(visitor.clone()) }) }
+
+fn Gateways.dismiss(gateways: Gateways, id: str, visitor: str) { gateways.change(id, { mut door => door.visitors.retain({ known => known != visitor }) }) }
+
+fn Gateways.note_call(gateways: Gateways, call: str, job: str) { gateways.book.with_mutex({ mut book => book.calls.insert(call.clone(), job.clone()) }) }
+
+fn Gateways.forget_call(gateways: Gateways, call: str) { gateways.book.with_mutex({ mut book => let _ = book.calls.remove(call) }) }
+
+fn Gateways.job_of_call(gateways: Gateways, call: str) -> Option<str> { gateways.book.with_mutex({ mut book => if book.calls.lookup(call) is .Some(job) { .Some(job.clone()) } else { .None } }) }
+
+priv fn Gateways.change(gateways: Gateways, id: str, work: (mut Door) -> ()) {
+    gateways.book.with_mutex({ mut book =>
+        let .Some(known) = book.doors.lookup(id) else { return }
+        let door = known.clone()
+        work(mut door)
+        book.doors.insert(id.clone(), door)
+    })
+}

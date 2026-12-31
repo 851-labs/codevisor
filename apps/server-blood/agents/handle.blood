@@ -1,0 +1,293 @@
+namespace server.agents
+
+pub linear enum Handle {
+    Codex { session: server.codex.Session },
+    Acp { session: server.acp.Session },
+    Pi { session: server.pi.Session },
+    Claude { session: server.claude.Session },
+    OpenCode { session: server.opencode.Session },
+    Muse { session: server.muse.Session },
+    Antigravity { session: server.antigravity.Session },
+}
+
+pub fn open_handle(
+    host: server.harness.Host,
+    emitter: server.harness.Emitter,
+    steps: server.harness.Steps,
+    opening: server.harness.Opening,
+) -> Handle needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match adapter_of(opening.definition.id) {
+        .Codex => .Codex { session: server.codex.open(host, emitter, steps, opening)? },
+        .Acp => .Acp { session: server.acp.open(host, emitter, opening)? },
+        .Pi => .Pi { session: server.pi.open(host, emitter, opening)? },
+        .Claude => .Claude { session: server.claude.open(host, emitter, opening)? },
+        .OpenCode => open_opencode(host, emitter, opening)?,
+        .Muse => .Muse { session: server.muse.open(host, emitter, opening)? },
+        .Antigravity => .Antigravity { session: server.antigravity.open(host, emitter, opening)? },
+    }
+}
+
+priv fn open_opencode(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Handle needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match server.opencode.server_program(host) {
+        .Some(program) => .OpenCode { session: server.opencode.open(host, emitter, opening, program)? },
+        .None => .Acp { session: server.acp.open(host, emitter, opening)? },
+    }
+}
+
+pub fn Handle.share(handle: Handle) -> Handle {
+    match handle {
+        .Codex { session } => .Codex { session: session.share() },
+        .Acp { session } => .Acp { session: session.share() },
+        .Pi { session } => .Pi { session: session.share() },
+        .Claude { session } => .Claude { session: session.share() },
+        .OpenCode { session } => .OpenCode { session: session.share() },
+        .Muse { session } => .Muse { session: session.share() },
+        .Antigravity { session } => .Antigravity { session: session.share() },
+    }
+}
+
+pub fn Handle.release(move handle: Handle) needs { server.harness.Leaving } {
+    match move handle {
+        .Codex { session } => server.codex.Session.release(move session),
+        .Acp { session } => server.acp.Session.release(move session),
+        .Pi { session } => server.pi.Session.release(move session),
+        .Claude { session } => server.claude.Session.release(move session),
+        .OpenCode { session } => server.opencode.Session.release(move session),
+        .Muse { session } => server.muse.Session.release(move session),
+        .Antigravity { session } => server.antigravity.Session.release(move session),
+    }
+}
+
+pub fn Handle.metadata(handle: Handle) -> server.values.Value {
+    match handle {
+        .Codex { session } => session.metadata(),
+        .Acp { session } => session.metadata(),
+        .Pi { session } => session.metadata(),
+        .Claude { session } => session.metadata(),
+        .OpenCode { session } => session.metadata(),
+        .Muse { session } => session.metadata(),
+        .Antigravity { session } => session.metadata(),
+    }
+}
+
+pub fn Handle.is_resumable(handle: Handle) -> bool {
+    match handle {
+        .Codex { .. } => true,
+        .Acp { session } => session.facts().can_load,
+        .Pi { .. } => true,
+        .Claude { .. } => true,
+        .OpenCode { .. } => true,
+        .Muse { .. } => true,
+        .Antigravity { .. } => true,
+    }
+}
+
+pub fn Handle.has_exited(handle: Handle) -> bool {
+    match handle {
+        .Codex { session } => session.client.child.has_exited(),
+        .Acp { session } => session.client.child.has_exited(),
+        .Pi { session } => session.client.child.has_exited(),
+        .Claude { session } => session.has_exited(),
+        .OpenCode { session } => session.has_exited(),
+        .Muse { session } => session.client.child.has_exited(),
+        .Antigravity { .. } => false,
+    }
+}
+
+pub fn Handle.can_steer(handle: Handle) -> bool {
+    match handle {
+        .Codex { .. } => true,
+        .Acp { session } => session.can_steer(),
+        .Pi { .. } => true,
+        .Claude { .. } => true,
+        .OpenCode { .. } => true,
+        .Muse { .. } => true,
+        .Antigravity { .. } => false,
+    }
+}
+
+pub fn Handle.prompt(handle: Handle, prompt: server.harness.Prompt, gate: server.harness.Gate) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => server.values.object().with_text("stopReason", session.prompt(prompt, gate)?),
+        .Acp { session } => session.prompt(prompt, gate)?,
+        .Pi { session } => server.values.object().with_text("stopReason", session.prompt(prompt, gate)?),
+        .Claude { session } => server.values.object().with_text("stopReason", session.prompt(prompt, gate)?),
+        .OpenCode { session } => session.prompt(prompt, gate)?,
+        .Muse { session } => server.values.object().with_text("stopReason", session.prompt(prompt, gate)),
+        .Antigravity { session } => server.values.object().with_text("stopReason", session.prompt(prompt, gate)),
+    }
+}
+
+pub fn Handle.steer(handle: Handle, prompt: server.harness.Prompt, id: Option<str>) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.steer(prompt)?,
+        .Acp { session } => session.steer(prompt),
+        .Pi { session } => session.steer(prompt),
+        .Claude { session } => session.steer(prompt, id),
+        .OpenCode { session } => session.steer(prompt),
+        .Muse { session } => session.steer(prompt)?,
+        .Antigravity { .. } => false,
+    }
+}
+
+pub fn Handle.cancel(handle: Handle) -> server.harness.Stopped needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.cancel(),
+        .Acp { session } => session.cancel(),
+        .Pi { session } => session.cancel(),
+        .Claude { session } => session.cancel(),
+        .OpenCode { session } => session.cancel(),
+        .Muse { session } => session.cancel()?,
+        .Antigravity { session } => session.cancel(),
+    }
+}
+
+pub fn Handle.pause_for_restart(handle: Handle) -> server.harness.Stopped needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.pause_for_restart(),
+        .Acp { session } => session.cancel(),
+        .Pi { session } => session.cancel(),
+        .Claude { session } => session.pause_for_restart(),
+        .OpenCode { session } => session.cancel(),
+        .Muse { session } => session.cancel()?,
+        .Antigravity { session } => session.cancel(),
+    }
+}
+
+pub fn Handle.wind_up(handle: Handle) needs { server.harness.HarnessHost } {
+    match handle {
+        .Muse { session } => session.wind_up(),
+        .Antigravity { session } => session.wind_up(),
+        _ => {},
+    }
+}
+
+pub fn Handle.close(handle: Handle) needs { server.harness.HarnessHost } {
+    match handle {
+        .Codex { session } => session.close(),
+        .Acp { session } => session.close(),
+        .Pi { session } => session.close(),
+        .Claude { session } => session.close(),
+        .OpenCode { session } => session.close(),
+        .Muse { session } => session.close(),
+        .Antigravity { session } => session.close(),
+    }
+}
+
+pub fn Handle.discard(handle: Handle) needs { server.harness.HarnessHost } {
+    match handle {
+        .Codex { session } => session.close(),
+        .Acp { session } => session.discard(),
+        .Pi { session } => session.close(),
+        .Claude { session } => session.close(),
+        .OpenCode { session } => session.discard(),
+        .Muse { session } => session.close(),
+        .Antigravity { session } => session.close(),
+    }
+}
+
+pub fn Handle.set_mode(handle: Handle, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.set_mode(mode)?,
+        .Acp { session } => session.set_mode(mode)?,
+        .Pi { .. } => fail server.harness.failed("Pi has no mode named $mode"),
+        .Claude { session } => session.set_mode(mode)?,
+        .OpenCode { session } => session.set_mode(mode)?,
+        .Muse { .. } => fail server.harness.failed("Muse Code has no mode named $mode"),
+        .Antigravity { .. } => fail server.harness.failed("Antigravity has no mode named $mode"),
+    }
+}
+
+pub fn Handle.set_option(handle: Handle, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.set_option(id, value)?,
+        .Acp { session } => session.set_option(id, value)?,
+        .Pi { session } => session.set_option(id, value)?,
+        .Claude { session } => session.set_option(id, value)?,
+        .OpenCode { session } => session.set_option(id, value)?,
+        .Muse { session } => session.set_option(id, value)?,
+        .Antigravity { session } => session.set_option(id, value)?,
+    }
+}
+
+pub fn Handle.set_goal(handle: Handle, change: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.set_goal(change)?,
+        .Acp { session } => session.set_goal(change)?,
+        .Pi { .. } | .OpenCode { .. } | .Muse { .. } | .Antigravity { .. } => fail server.harness.no_goals(),
+        .Claude { session } => session.set_goal(change)?,
+    }
+}
+
+pub fn Handle.clear_goal(handle: Handle) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.clear_goal()?,
+        .Acp { session } => session.clear_goal()?,
+        .Pi { .. } | .OpenCode { .. } | .Muse { .. } | .Antigravity { .. } => fail server.harness.no_goals(),
+        .Claude { session } => session.clear_goal(),
+    }
+}
+
+pub fn Handle.answer_question(handle: Handle, id: str, answer: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.answer_question(id, answer)?,
+        .Acp { session } => session.answer_question(id, answer)?,
+        .Pi { session } => session.answer_question(id, answer)?,
+        .Claude { session } => session.answer_question(id, answer)?,
+        .OpenCode { session } => session.answer_question(id, answer)?,
+        .Muse { session } => session.answer_question(id, answer)?,
+        .Antigravity { .. } => fail server.harness.no_questions(),
+    }
+}
+
+pub fn Handle.reply_to_question(handle: Handle, id: str, reply: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.reply_to_question(id, reply)?,
+        .Acp { session } => session.reply_to_question(id, reply)?,
+        .Pi { session } => session.reply_to_question(id, reply)?,
+        .Claude { session } => session.reply_to_question(id, reply)?,
+        .OpenCode { session } => session.reply_to_question(id, reply)?,
+        .Muse { session } => session.reply_to_question(id, reply)?,
+        .Antigravity { .. } => fail server.harness.no_questions(),
+    }
+}
+
+pub fn Handle.context(handle: Handle) -> Option<server.values.Value> fails { server.harness.Failure } {
+    match handle {
+        .Codex { session } => session.context(),
+        .Acp { .. } => .None,
+        .Pi { .. } | .OpenCode { .. } | .Muse { .. } | .Antigravity { .. } => .None,
+        .Claude { session } => .Some(session.context()?),
+    }
+}
+
+pub fn Handle.interrupt_step(handle: Handle) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match handle {
+        .Claude { session } => session.interrupt_step()?,
+        _ => false,
+    }
+}
+
+pub fn Handle.withdraw_steer(handle: Handle, id: str) -> bool {
+    match handle {
+        .Claude { session } => session.withdraw_steer(id),
+        _ => false,
+    }
+}
+
+pub fn Handle.stop_task(handle: Handle, task: str) -> bool fails { server.harness.Failure } {
+    match handle {
+        .Claude { session } => {
+            session.stop_task(task)?
+            true
+        },
+        _ => false,
+    }
+}
+
+pub fn Handle.task_output(handle: Handle, task: str, most: u64) -> Option<server.values.Value> needs { server.harness.HarnessHost } {
+    match handle {
+        .Claude { session } => .Some(server.values.texts(session.task_output(task, most)?)),
+        _ => .None,
+    }
+}

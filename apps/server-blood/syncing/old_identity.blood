@@ -1,0 +1,40 @@
+namespace server.syncing
+
+pub const OLD_IDENTITY: str = "local"
+
+priv const OWN_ROW_GROUPS: [str; 3] = ["mcp-readiness", "harness-readiness", "harness-accounts"]
+
+pub fn adopt_old_identity(app: server.app.App) needs { server.app.AppHost } {
+    if app.settings.kind != OLD_IDENTITY || app.settings.id == OLD_IDENTITY { return }
+    if (try adopt_entries(app)) is .Err(failure) { std.sys.Stdio.eprintln("Couldn't move this machine's old synced entries: ${failure.message}") }
+    server.upstream.adopt_sign_ins(app, OLD_IDENTITY)
+}
+
+priv fn adopt_entries(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    adopt_switches(app)?
+    for group in OWN_ROW_GROUPS {
+        let entries = entries_in(app, group)?
+        let old = entry_for(entries, OLD_IDENTITY) ?? continue
+        if old.is_on("deleted") { continue }
+        let ledger = open_ledger(app.settings.id, entries, [], [])
+        let farewell = ledger.farewell(OLD_IDENTITY)
+        server.standings.say_synced(app, group, save_entries(app, group, [farewell])?)
+    }
+}
+
+priv fn adopt_switches(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let entries = entries_in(app, OVERLAYS)?
+    let ledger = open_ledger(app.settings.id, entries, [], [])
+    let prefix = "$SWITCH_PREFIX$OLD_IDENTITY|"
+    let writes: Vec<server.values.Value> = []
+    for entry in entries {
+        let key = entry.said("key")
+        if entry.is_on("deleted") || !key.starts_with(prefix) || key == prefix { continue }
+        let own = "$SWITCH_PREFIX${app.settings.id}|${key[prefix.len..]}"
+        if !is_live(entries, own) { writes.push(ledger.entry(own, entry.record("value"))) }
+        writes.push(ledger.farewell(key))
+    }
+    server.standings.say_synced(app, OVERLAYS, save_entries(app, OVERLAYS, writes)?)
+}
+
+priv fn is_live(entries: Vec<server.values.Value>, key: str) -> bool { if entry_for(entries, key) is .Some(entry) { !entry.is_on("deleted") } else { false } }

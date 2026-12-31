@@ -1,0 +1,26 @@
+namespace server.managed
+
+priv const ONLY_PAIRED: str = "Only a paired machine can call this sandbox"
+priv const MISMATCH: str = "Machine identity mismatch"
+
+pub fn caller_problem(app: server.app.App, caller: Option<server.relay.Peer>, origin: server.values.Value) -> Option<Trouble> needs { server.app.AppHost } {
+    let .Some(peer) = caller else { return .Some(trouble(FORBIDDEN, ONLY_PAIRED)) }
+    let .Some(machine) = server.fleet.machine_of(app, peer) else { return .Some(trouble(FORBIDDEN, ONLY_PAIRED)) }
+    if origin.said("machineId") == machine { .None } else { .Some(trouble(FORBIDDEN, MISMATCH)) }
+}
+
+pub fn tell_of_job(app: server.app.App, job: server.jobs.Job) needs { server.app.AppHost } {
+    if app.jobs.is_collected(job.id) { return }
+    tell_chat(app, job.chat, "job-${job.id}", server.reports.job_finished(job, .None))
+}
+
+pub fn tell_of_task(app: server.app.App, event: server.values.Value, machine: server.tasks.Machine) needs { server.app.AppHost } {
+    let text = server.reports.from_machine(server.reports.task_finished(event, .None), machine.id, machine.name)
+    tell_chat(app, event.said("sessionId"), "exec-${event.record("task").said("taskId")}", text)
+}
+
+priv fn tell_chat(app: server.app.App, chat: str, id: str, text: str) needs { server.app.AppHost } {
+    if app.managed.records.binding(chat) is .None { return }
+    let body = server.values.object().with_text("messageId", id).with_text("text", text).with_text("delivery", "queue")
+    if (try act_on_session(app, chat, "prompt", body, "?event=1")) is .Err(problem) { log("Could not deliver task completion to $chat: ${problem.message}") }
+}

@@ -1,0 +1,101 @@
+namespace server.elements
+
+pub struct Element { pub node: u64, pub object: str, pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+priv const LOOK_MS: i64 = 100
+priv const SETTLE_MS: i64 = 50
+priv const NS_PER_MS: u64 = 1000000
+priv const NONE_FOUND: str = "Playwright locator resolved to 0 elements"
+priv const LABEL: str = "Playwright locator"
+
+pub fn element_located(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>, must_act: bool, timeout_ms: u64) -> Element needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + timeout_ms * NS_PER_MS
+    let problem = plain(NONE_FOUND)
+    loop {
+        let nodes = locate(browser, page, locator)?
+        if nodes.len() > 1 { fail too_many(nodes.len()) }
+        if nodes.len() == 1 {
+            match try element_at(browser, page, nodes[0], LABEL, must_act) {
+                .Ok(element) => return element.clone(),
+                .Err(thrown) => problem = thrown.clone(),
+            }
+        }
+        if std.sys.Clock.now() >= deadline { fail problem }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+pub fn element_of_ref(browser: server.tabs.Browser, page: server.tabs.Page, target: Option<server.values.Value>, must_act: bool) -> Element needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let name = normal_ref(target)?
+    let place = browser.ref_place(page, name)
+    if !place.has_snapshot { fail plain("No current Browser Use snapshot; call snapshot first") }
+    let node = place.node ?? fail plain("Unknown or stale target $name; call snapshot again and use a current ref")
+    element_at(browser, page, node, "Target $name", must_act)?
+}
+
+pub fn drop_element(browser: server.tabs.Browser, page: server.tabs.Page, element: Element) { if browser.open_dialog(page) is .None { let_go(browser, page, element.object) } }
+
+pub fn call_located(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>, script: str, args: Vec<server.values.Value>, timeout_ms: u64) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_located(browser, page, locator, timeout_ms)?
+    defer let_go(browser, page, object)
+    call_on(browser, page, object, script, args)?
+}
+
+pub fn is_visible(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let nodes = locate(browser, page, locator)?
+    if nodes.is_empty() { return false }
+    if nodes.len() > 1 { fail too_many(nodes.len()) }
+    call_located(browser, page, locator, IS_SHOWN, [], server.tabs.USUAL_WAIT_MS)?.as_flag() ?? fail plain("Locator visibility must be a boolean")
+}
+
+pub fn evaluate_located(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>, source: str, argument: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_located(browser, page, locator, 0)?
+    defer let_go(browser, page, object)
+    let script = "function(arg){return Promise.resolve(($source)(this,arg));}"
+    let answer = browser.send_to(page, "Runtime.callFunctionOn", function_call(object, script, [argument.clone()]).with_flag("returnByValue", true).with_flag("awaitPromise", true))?
+    if answer.part("exceptionDetails") is .Some(details) { fail plain(server.tabs.page_failure(details)) }
+    answer.record("result").part("value") ?? server.values.missing()
+}
+
+pub fn evaluate_all_located(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>, source: str, argument: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let held: Vec<str> = []
+    defer let_go_all(browser, page, held)
+    for node in locate(browser, page, locator)? { held.push(object_at(browser, page, node)? ?? fail plain("A matching element detached during evaluateAll")) }
+    let document = browser.send_to(page, "Runtime.evaluate", server.values.object().with_text("expression", "document").with_flag("returnByValue", false))?.record("result").said("objectId")
+    let args: Vec<server.values.Value> = [value_argument(argument)]
+    for object in held { args.push(object_argument(object)) }
+    held.push(document.clone())
+    let script = "function(arg, ...elements){return ($source)(elements, arg)}"
+    let request = server.values.object().with_text("objectId", document).with_text("functionDeclaration", script).with("arguments", server.values.list(args)).with_flag("returnByValue", true).with_flag("awaitPromise", true)
+    server.tabs.evaluated(browser.send_to(page, "Runtime.callFunctionOn", request)?)?
+}
+
+priv fn object_located(browser: server.tabs.Browser, page: server.tabs.Page, locator: Option<server.values.Value>, timeout_ms: u64) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + timeout_ms * NS_PER_MS
+    loop {
+        let nodes = locate(browser, page, locator)?
+        if nodes.len() > 1 { fail too_many(nodes.len()) }
+        if nodes.len() == 1 { return object_at(browser, page, nodes[0])? ?? fail plain("$LABEL is no longer attached") }
+        if std.sys.Clock.now() >= deadline { fail plain(NONE_FOUND) }
+        std.sys.Clock.sleep(std.time.millis(LOOK_MS))
+    }
+}
+
+priv fn element_at(browser: server.tabs.Browser, page: server.tabs.Page, node: u64, label: str, must_act: bool) -> Element needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let object = object_at(browser, page, node)? ?? fail plain("$label is no longer attached")
+    errdefer let_go(browser, page, object)
+    let _ = run_on(browser, page, object, SCROLL_TO_CENTER, [])?
+    std.sys.Clock.sleep(std.time.millis(SETTLE_MS))
+    let state = call_on(browser, page, object, ACTION_POINT, [])?
+    if !state.is_on("connected") { fail plain("$label detached") }
+    if !state.is_on("visible") { fail plain("$label is not visible after scrolling") }
+    if must_act && state.is_on("disabled") { fail plain("$label is disabled") }
+    if must_act && !state.is_on("hit") { fail plain("$label is obscured at its action point") }
+    let model = browser.send_to(page, "DOM.getBoxModel", server.values.object().with_number("backendNodeId", node))?.record("model")
+    let border = numbers_of(model, "border")
+    let corners = if border.len() >= 8 { border } else { numbers_of(model, "content") }
+    if corners.len() < 8 { fail plain("$label has no box") }
+    let x = (corners[0] + corners[2] + corners[4] + corners[6]) / 4.0
+    let y = (corners[1] + corners[3] + corners[5] + corners[7]) / 4.0
+    Element { node, object, x, y, width: model.number_of("width") ?? 0.0, height: model.number_of("height") ?? 0.0 }
+}

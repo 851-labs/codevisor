@@ -1,0 +1,84 @@
+namespace server.transfers
+
+priv const PART_NAME: str = "^[0-9a-f]{64}$$"
+priv const KEY_LENGTH: u64 = 32
+
+struct PartShelf { cache: server.values.Value, available: Vec<str>, url: str }
+
+fn upload_files(app: server.app.App, identity: server.cloud.Identity, sandbox: str, root: str, paths: Vec<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let url = parts_url(sandbox)
+    let available = server.sandboxes.ask_cloud(app, "GET", url)?.texts_of("parts")
+    let place = server.files.join(app.settings.data, "archive-cache-${server.shared.digest(sandbox)}.json")
+    let shelf = PartShelf { cache: usable_parts(kept_parts(place, identity), available), available, url }
+    let files: Vec<server.values.Value> = []
+    defer { let _ = try keep_parts(place, shelf.cache, identity) }
+    for path in paths { files.push(upload_file(app, mut shelf, root, path)?) }
+    files
+}
+
+pub fn download_file(app: server.app.App, sandbox: str, file: server.values.Value, target: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    server.http.allowed(try server.files.create_private_folder(server.files.folder_of(target)))?
+    let size: u64 = 0
+    if file.items_of("parts").len == 0 { server.http.allowed(try server.files.write_at(target, 0, [], PRIVATE_FILE))? }
+    for part in file.items_of("parts").to_vec() {
+        let name = part.said("digest")
+        if !server.text.matches(name, PART_NAME) { fail server.http.refused(500, "Invalid archive part") }
+        let hidden = server.sandboxes.download(app, "${parts_url(sandbox)}/$name")?
+        if std.enc.hex_str(std.crypto.sha256(hidden)) != name { fail server.http.refused(500, "Damaged sandbox archive") }
+        let key: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(part.said("key")), .Standard, .Lenient) ?? []
+        let plain = server.secrets.opened_part(key, hidden) ?? fail server.http.refused(500, "Damaged sandbox archive")
+        server.http.allowed(try server.files.write_at(target, size, plain, PRIVATE_FILE))?
+        size = size + plain.len()
+    }
+    if size.to_f64() != (file.number_of("size") ?? -1.0) { fail server.http.refused(500, "Incomplete sandbox archive") }
+}
+
+priv fn upload_file(app: server.app.App, mut shelf: PartShelf, root: str, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let whole = server.files.join(root, path)
+    let parts: Vec<server.values.Value> = []
+    let size: u64 = 0
+    while true {
+        let bytes = server.http.allowed(try server.files.bytes_at(whole, size, CHUNK_BYTES))?
+        if bytes.is_empty() { break }
+        size = size + bytes.len()
+        parts.push(upload_part(app, mut shelf, bytes)?)
+    }
+    server.values.object().with_text("path", path).with("parts", server.values.list(parts)).with_number("size", size)
+}
+
+priv fn upload_part(app: server.app.App, mut shelf: PartShelf, plain: Vec<u8>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let print = std.enc.hex_str(std.crypto.sha256(plain))
+    if shelf.cache.part(print) is .Some(known) { if shelf.available.contains(known.said("digest")) { return known } }
+    let key = std.sys.Random.bytes(KEY_LENGTH) catch { _ => fail server.http.refused(500, "This machine could not make a random key") }
+    let hidden = server.http.allowed(try server.secrets.sealed_part(key.clone(), plain))?
+    let name = std.enc.hex_str(std.crypto.sha256(hidden))
+    server.sandboxes.upload(app, server.sandboxes.Upload { method: "PUT", path: "${shelf.url}/$name", bytes: hidden, mime: "application/octet-stream" })?
+    let part = server.values.object().with_text("digest", name).with_text("key", std.enc.base64_str(key, .Standard))
+    shelf.available.push(name)
+    shelf.cache = shelf.cache.clone().with(print, part.clone())
+    part
+}
+
+priv fn parts_url(sandbox: str) -> str { "/api/machine/sandbox-archive/${server.text.uri_component(sandbox)}/parts" }
+
+priv fn usable_parts(cache: server.values.Value, available: Vec<str>) -> server.values.Value {
+    let usable = server.values.object()
+    for print in cache.names() {
+        let part = cache.record(print)
+        if available.contains(part.said("digest")) { usable.put(print, part) }
+    }
+    usable
+}
+
+priv fn kept_parts(place: str, identity: server.cloud.Identity) -> server.values.Value needs { std.sys.Fs, server.crypto.Locks } {
+    let text = server.files.text_of(place) ?? return server.values.object()
+    let sealed = server.crypto.package_in(text) ?? return server.values.object()
+    let raw = server.crypto.open_package(identity.secret_key, identity.device, identity.public_key, sealed) ?? return server.values.object()
+    server.values.parse_json(raw) ?? server.values.object()
+}
+
+priv fn keep_parts(place: str, cache: server.values.Value, identity: server.cloud.Identity) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let own: Vec<server.crypto.Recipient> = [server.crypto.Recipient { device: identity.device.clone(), public_key: identity.public_key.clone() }]
+    let sealed = server.crypto.seal_for(identity.secret_key, own, std.bytes.of_str(cache.to_json())) catch { broken => fail server.thrown.Thrown.plain(broken.message.clone()) }
+    server.files.write_privately(place, sealed.to_json())?
+}

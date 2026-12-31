@@ -1,0 +1,106 @@
+namespace server.plugins.catalog
+
+pub linear struct Catalog { priv shelves: std.sync.Shared<std.sync.Mutex<Shelves>> }
+
+pub struct Source { pub folder: Option<str>, pub program: str, pub shows_dev: bool }
+
+priv struct Shelves {
+    folder: str = "",
+    program: str = "",
+    shows_dev: bool = false,
+    first_party: Vec<server.values.Value> = [],
+    popular: Vec<server.values.Value> = [],
+    entries: Vec<server.values.Value> = [],
+}
+
+priv const POPULAR_FILE: str = "popular.json"
+priv const SERVER_FILE: str = "server.json"
+priv const USUAL_ENTRY: str = "dist/main.js"
+
+pub fn Catalog.new() -> Catalog { Catalog { shelves: std.sync.Shared.new_mutex(Shelves {}) } }
+
+pub fn Catalog.share(catalog: Catalog) -> Catalog { Catalog { shelves: catalog.shelves.share() } }
+
+pub fn Catalog.release(move catalog: Catalog) {
+    let Catalog { shelves } = move catalog
+    std.sync.Shared.release_mutex(move shelves)
+}
+
+pub fn Catalog.open(catalog: Catalog, source: Source) needs { std.sys.Fs } {
+    let .Some(folder) = source.folder else { return }
+    let first_party = servers_in_folders(folder)
+    let popular = servers_in(document(server.files.join(folder, POPULAR_FILE)))
+    catalog.shelves.with_mutex({ mut shelves =>
+        shelves = Shelves { folder: folder.clone(), program: source.program.clone(), shows_dev: source.shows_dev, entries: featured(first_party, popular, source.shows_dev), first_party, popular }
+    })
+}
+
+pub fn Catalog.publish(catalog: Catalog, servers: Vec<server.values.Value>) {
+    let popular = [listed.clone() for listed in servers if !runs_here(listed)]
+    catalog.shelves.with_mutex({ mut shelves =>
+        shelves.entries = featured(shelves.first_party, popular, shelves.shows_dev)
+        shelves.popular = popular.clone()
+    })
+}
+
+pub fn Catalog.entries(catalog: Catalog) -> Vec<server.values.Value> { catalog.shelves.with_mutex({ mut shelves => shelves.entries.clone() }) }
+
+pub fn Catalog.entry(catalog: Catalog, id: str) -> Option<server.values.Value> { catalog.shelves.with_mutex({ mut shelves => named(shelves.entries, "id", id) }) }
+
+pub fn Catalog.search(catalog: Catalog, query: str) -> Vec<server.values.Value> { [entry.clone() for entry in catalog.entries() if matches_query(entry, query)] }
+
+pub fn Catalog.launch(catalog: Catalog, id: str) -> Option<server.plugins.Launch> {
+    catalog.shelves.with_mutex({ mut shelves => launch_from(shelves, id) })
+}
+
+pub fn Catalog.oauth_client(catalog: Catalog, id: str) -> Option<str> {
+    let listed = catalog.shelves.with_mutex({ mut shelves =>
+        let own = named(shelves.first_party, "name", id)
+        if own is .None { named(shelves.popular, "name", id) } else { own }
+    })?
+    meta_of(listed).owned("oauthClient")
+}
+
+pub fn Catalog.replacement_of(catalog: Catalog, id: str) -> Option<str> {
+    for listed in catalog.shelves.with_mutex({ mut shelves => shelves.first_party.clone() }) { if meta_of(listed).is_text("replaces", id) { return .Some(listed.said("name")) } }
+    .None
+}
+
+priv fn launch_from(shelves: Shelves, id: str) -> Option<server.plugins.Launch> {
+    let meta = meta_of(named(shelves.first_party, "name", id)?)
+    let folder = meta.owned("bundled")?
+    let entry = server.files.join(server.files.join(shelves.folder, folder), meta.owned("entry") ?? USUAL_ENTRY)
+    .Some(.Command { program: shelves.program.clone(), args: [entry] })
+}
+
+priv fn featured(first_party: Vec<server.values.Value>, popular: Vec<server.values.Value>, shows_dev: bool) -> Vec<server.values.Value> {
+    let shown: Vec<server.values.Value> = []
+    for listed in first_party {
+        if !shows_dev && meta_of(listed).is_on("devOnly") { continue }
+        if entry_of(listed, FIRST_PARTY) is .Some(entry) { shown.push(entry.clone()) }
+    }
+    for listed in popular { if entry_of(listed, POPULAR) is .Some(entry) { shown.push(entry.clone()) } }
+    shown
+}
+
+priv fn named(all: Vec<server.values.Value>, field: str, name: str) -> Option<server.values.Value> {
+    for known in all { if known.is_text(field, name) { return .Some(known.clone()) } }
+    .None
+}
+
+priv fn servers_in_folders(folder: str) -> Vec<server.values.Value> needs { std.sys.Fs } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return [] }
+    let names = [entry.name.clone() for entry in entries]
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    let found: Vec<server.values.Value> = []
+    for name in names {
+        let listed = document(server.files.join(server.files.join(folder, name), SERVER_FILE))
+        if listed.said("name") != "" { found.push(listed) }
+    }
+    found
+}
+
+priv fn document(path: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return server.values.object() }
+    server.values.parse_json_text(text) ?? server.values.object()
+}

@@ -1,0 +1,31 @@
+namespace server.harnesses
+
+priv const MOST_KEPT: u64 = 64
+
+pub linear struct Shelf { priv all: std.sync.Shared<std.sync.Mutex<Vec<Kept>>> }
+
+priv struct Kept { key: str, value: server.values.Value }
+
+pub fn Shelf.new() -> Shelf { Shelf { all: std.sync.Shared.new_mutex(Vec.new<Kept>()) } }
+
+pub fn Shelf.share(shelf: Shelf) -> Shelf { Shelf { all: shelf.all.share() } }
+
+pub fn Shelf.release(move shelf: Shelf) {
+    let Shelf { all } = move shelf
+    std.sync.Shared.release_mutex(move all)
+}
+
+fn Shelf.keep(shelf: Shelf, key: str, value: server.values.Value) {
+    shelf.all.with_mutex({ mut all =>
+        all.retain({ kept => kept.key != key })
+        all.push(Kept { key: key.clone(), value: value.clone() })
+        if all.len() > MOST_KEPT { let _ = try all.remove(0) }
+    })
+}
+
+fn Shelf.find(shelf: Shelf, key: str) -> Option<server.values.Value> {
+    shelf.all.with_mutex({ mut all =>
+        for kept in all { if kept.key == key { return Option<server.values.Value>.Some(kept.value.clone()) } }
+        Option<server.values.Value>.None
+    })
+}

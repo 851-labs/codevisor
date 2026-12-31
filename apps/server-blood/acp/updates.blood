@@ -1,0 +1,268 @@
+namespace server.acp
+
+priv const TOOL_KINDS: [str; 10] = ["read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"]
+priv const TOOL_STATES: [str; 4] = ["pending", "in_progress", "completed", "failed"]
+priv const PRIORITIES: [str; 3] = ["high", "medium", "low"]
+priv const PLAN_STATES: [str; 3] = ["pending", "in_progress", "completed"]
+priv const PERMISSION_KINDS: [str; 4] = ["allow_once", "allow_always", "reject_once", "reject_always"]
+priv const HIGHEST_LINE: f64 = 4294967295.0
+
+pub struct Notice { pub session: str, pub update: server.values.Value, pub prompt: Option<str> }
+
+pub fn notice_from(params: server.values.Value) -> Option<Notice> {
+    let shaped = Shaped.of(params)
+    shaped.text("sessionId")
+    shaped.part("update", { update => session_update(update) })
+    let known = shaped.done()?
+    let prompt: Option<str> = if known.object_of("_meta") is .Some(meta) { owned_text(meta, "promptId") } else { .None }
+    .Some(Notice {
+        session: (known.text_of("sessionId") ?? "").to_owned(),
+        update: server.harness.field_of(known, "update")?,
+        prompt,
+    })
+}
+
+pub fn permission_request(params: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(params)
+    shaped.text("sessionId")
+    shaped.part("toolCall", { call => changed_tool_call(Shaped.of(call)) })
+    shaped.part("options", { options => every_item(options, { option => permission_option(option) }) })
+    shaped.done()
+}
+
+pub fn owned_text(value: server.values.Value, name: str) -> Option<str> { .Some(value.text_of(name)?.to_owned()) }
+
+pub fn filled_text(value: server.values.Value, name: str) -> Option<str> {
+    let text = owned_text(value, name)?
+    if text == "" { .None } else { .Some(text) }
+}
+
+pub fn first_filled(value: server.values.Value, names: [str]) -> Option<str> {
+    for name in names { if filled_text(value, name) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+pub fn first_text(value: server.values.Value, names: [str]) -> Option<str> {
+    for name in names { if owned_text(value, name) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+pub fn object_in(value: server.values.Value, name: str) -> server.values.Value {
+    if value.object_of(name) is .Some(field) { field.to_owned() } else { server.values.object() }
+}
+
+priv fn session_update(update: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(update)
+    shaped.text("sessionUpdate")
+    match update.text_of("sessionUpdate")?.to_owned() {
+        "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" => message_chunk(shaped),
+        "tool_call" => tool_call(shaped),
+        "tool_call_update" => changed_tool_call(shaped),
+        "plan" => plan_entries(shaped),
+        "plan_update" => {
+            shaped.part("plan", { plan => plan_change(plan) })
+            shaped.done()
+        },
+        "plan_removed" => with_texts(shaped, ["id"]),
+        "available_commands_update" => {
+            shaped.required_items("availableCommands", { command => available_command(command) })
+            shaped.done()
+        },
+        "current_mode_update" => with_texts(shaped, ["currentModeId"]),
+        "config_option_update" => {
+            shaped.required_items("configOptions", { option => config_option(option) })
+            shaped.done()
+        },
+        "session_info_update" => {
+            shaped.maybe_text("title")
+            shaped.maybe_text("updatedAt")
+            shaped.done()
+        },
+        "usage_update" => usage_update(shaped),
+        _ => .None,
+    }
+}
+
+priv fn with_texts(move shaped: Shaped, names: Vec<str>) -> Option<server.values.Value> {
+    for name in names { shaped.text(name) }
+    shaped.done()
+}
+
+priv fn message_chunk(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.part("content", { content => content_block(content) })
+    shaped.maybe_text("messageId")
+    shaped.done()
+}
+
+priv fn tool_call(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.text("toolCallId")
+    shaped.text("title")
+    shaped.word("kind", .Optional, TOOL_KINDS)
+    shaped.word("status", .Optional, TOOL_STATES)
+    shaped.fitting_items("content", .Empty, { block => tool_content(block) })
+    shaped.fitting_items("locations", .Empty, { location => tool_location(location) })
+    shaped.anything("rawInput")
+    shaped.anything("rawOutput")
+    shaped.done()
+}
+
+priv fn changed_tool_call(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.text("toolCallId")
+    shaped.maybe_text("title")
+    shaped.if_fits("kind", { value => is_word(value, TOOL_KINDS) })
+    shaped.if_fits("status", { value => is_word(value, TOOL_STATES) })
+    shaped.fitting_items("content", .Leave, { block => tool_content(block) })
+    shaped.fitting_items("locations", .Leave, { location => tool_location(location) })
+    shaped.anything("rawInput")
+    shaped.anything("rawOutput")
+    shaped.done()
+}
+
+priv fn tool_content(block: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(block)
+    shaped.text("type")
+    match block.text_of("type")?.to_owned() {
+        "content" => {
+            shaped.part("content", { content => content_block(content) })
+            shaped.done()
+        },
+        "diff" => {
+            shaped.maybe_text("oldText")
+            with_texts(shaped, ["path", "newText"])
+        },
+        "terminal" => with_texts(shaped, ["terminalId"]),
+        _ => .None,
+    }
+}
+
+priv fn tool_location(location: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(location)
+    shaped.text("path")
+    shaped.check("line", .Nullable, { value => is_line(value) })
+    shaped.done()
+}
+
+priv fn is_line(value: server.values.Value) -> bool {
+    let .Some(line) = value.as_number() else { return false }
+    line >= 0.0 && line <= HIGHEST_LINE && std.f64.floor(line) == line
+}
+
+priv fn content_block(block: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(block)
+    shaped.text("type")
+    shaped.part_if_fits("annotations", { value => annotations(value) })
+    match block.text_of("type")?.to_owned() {
+        "text" => with_texts(shaped, ["text"]),
+        "image" => {
+            shaped.maybe_text("uri")
+            with_texts(shaped, ["data", "mimeType"])
+        },
+        "audio" => with_texts(shaped, ["data", "mimeType"]),
+        "resource_link" => {
+            for name in ["description", "mimeType", "title"] { shaped.maybe_text(name) }
+            shaped.maybe_number("size")
+            with_texts(shaped, ["name", "uri"])
+        },
+        "resource" => {
+            shaped.part("resource", { resource => embedded_resource(resource) })
+            shaped.done()
+        },
+        _ => .None,
+    }
+}
+
+priv fn annotations(value: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(value)
+    shaped.fitting_items("audience", .Leave, { role => if is_word(role, ["assistant", "user"]) { .Some(role.clone()) } else { .None } })
+    shaped.maybe_text("lastModified")
+    shaped.maybe_number("priority")
+    shaped.done()
+}
+
+priv fn embedded_resource(resource: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(resource)
+    shaped.maybe_text("mimeType")
+    with_texts(shaped, if resource.text_of("text") is .Some(_) { ["uri", "text"] } else { ["uri", "blob"] })
+}
+
+priv fn plan_entries(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.required_items("entries", { entry => plan_entry(entry) })
+    shaped.done()
+}
+
+priv fn plan_entry(entry: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(entry)
+    shaped.word("priority", .Required, PRIORITIES)
+    shaped.word("status", .Required, PLAN_STATES)
+    with_texts(shaped, ["content"])
+}
+
+priv fn plan_change(plan: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(plan)
+    shaped.text("type")
+    shaped.text("id")
+    match plan.text_of("type")?.to_owned() {
+        "items" => plan_entries(shaped),
+        "file" => with_texts(shaped, ["uri"]),
+        "markdown" => with_texts(shaped, ["content"]),
+        _ => .None,
+    }
+}
+
+priv fn available_command(command: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(command)
+    shaped.part_if_fits("input", { input => with_texts(Shaped.of(input), ["hint"]) })
+    with_texts(shaped, ["name", "description"])
+}
+
+priv fn config_option(option: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(option)
+    shaped.maybe_text("description")
+    shaped.if_fits("category", { value => value.as_text() is .Some(_) })
+    if option.is_text("type", "boolean") {
+        shaped.check("currentValue", .Required, { value => value.as_flag() is .Some(_) })
+    } else if option.is_text("type", "select") {
+        shaped.text("currentValue")
+        shaped.part("options", { choices => config_choices(choices) })
+    } else {
+        return .None
+    }
+    with_texts(shaped, ["type", "id", "name"])
+}
+
+priv fn config_choices(choices: server.values.Value) -> Option<server.values.Value> {
+    let plain = every_item(choices, { choice => config_choice(choice) })
+    if plain is .Some(_) { return plain }
+    every_item(choices, { group => config_group(group) })
+}
+
+priv fn config_choice(choice: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(choice)
+    shaped.maybe_text("description")
+    with_texts(shaped, ["value", "name"])
+}
+
+priv fn config_group(group: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(group)
+    shaped.part("options", { choices => every_item(choices, { choice => config_choice(choice) }) })
+    with_texts(shaped, ["group", "name"])
+}
+
+priv fn usage_update(move shaped: Shaped) -> Option<server.values.Value> {
+    shaped.number("used")
+    shaped.number("size")
+    shaped.part_if_fits("cost", { cost => usage_cost(cost) })
+    shaped.done()
+}
+
+priv fn usage_cost(cost: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(cost)
+    shaped.number("amount")
+    with_texts(shaped, ["currency"])
+}
+
+priv fn permission_option(option: server.values.Value) -> Option<server.values.Value> {
+    let shaped = Shaped.of(option)
+    shaped.word("kind", .Required, PERMISSION_KINDS)
+    with_texts(shaped, ["optionId", "name"])
+}

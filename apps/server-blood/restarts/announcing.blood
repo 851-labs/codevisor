@@ -1,0 +1,49 @@
+namespace server.restarts
+
+priv const UPDATE_CHANGED: str = "update.changed"
+
+pub fn announce_update(app: server.app.App, checked: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let info = with_restart(app, checked)?
+    let signature = signature_of(info)
+    let is_new = app.restarts.with({ mut state => std.mem.replace(mut state.told_update, signature.clone()) != signature })
+    if is_new { let _ = app.say(UPDATE_CHANGED, "server", info)? }
+}
+
+pub fn with_restart(app: server.app.App, info: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let drain = drain_state(app)?
+    if !reports_restart(app, drain) { return info.clone() }
+    let applied = info.record("lastApply")
+    if applied.is_text("state", "failed") || has_installed_since(applied, drain.said("startedAt")) { return info.clone() }
+    info.clone().with("lastApply", restart_progress(app, info, drain))
+}
+
+priv fn reports_restart(app: server.app.App, drain: server.values.Value) -> bool { !drain.is_text("state", IDLE) && (!drain.has("harnessIds") || run_of(app).restarts_server()) }
+
+priv fn has_installed_since(applied: server.values.Value, started: str) -> bool {
+    if !applied.is_text("state", "installing") { return false }
+    (server.text.moment_of(applied.said("at")) ?? 0) >= (server.text.moment_of(started) ?? 0)
+}
+
+priv fn restart_progress(app: server.app.App, info: server.values.Value, drain: server.values.Value) -> server.values.Value {
+    let updating = run_of(app).current
+    let is_draining = drain.is_text("state", DRAINING) || updating is .Some(_)
+    server.values.object()
+        .with_text("state", if is_draining { DRAINING.clone() } else { "installing" })
+        .with_text("message", restart_message(drain, updating))
+        .with_text("targetVersion", info.said("latestVersion"))
+        .with_text("at", drain.said("startedAt"))
+}
+
+priv fn restart_message(drain: server.values.Value, updating: Option<str>) -> str {
+    if updating is .Some(harness) { return "Updating ${server.catalog.name_of(harness)} first" }
+    if !drain.is_text("state", DRAINING) { return "Restarting to install the update" }
+    let count = (drain.number_of("remaining") ?? 0.0).to_u64()
+    "Pausing ${counted(count, "chat")} for the update"
+}
+
+priv fn signature_of(info: server.values.Value) -> str {
+    let applied = info.record("lastApply")
+    let parts = [server.harness.field_of(info, name) ?? server.values.null() for name in ["updateAvailable", "latestVersion", "latestBuildNumber", "currentVersion", "channel"]]
+    for name in ["state", "message", "progress", "at"] { parts.push(server.harness.field_of(applied, name) ?? server.values.null()) }
+    server.values.list(parts).to_json()
+}

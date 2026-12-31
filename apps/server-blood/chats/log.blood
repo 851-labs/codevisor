@@ -1,0 +1,74 @@
+namespace server.chats
+
+struct Logged { bytes: i64, revision: i64, item: Option<str>, payload: server.values.Value }
+
+priv const SESSION_EXISTS: str = "select 1 from sessions where id = ?"
+priv const INSERT_SHELL_EVENT: str = "insert into events (server_id, kind, subject_id, created_at, payload) values (?, ?, ?, ?, ?)"
+priv const STORE_DELIVERED: str = "update session_events set payload = ? where session_id = ? and revision = ?"
+priv const TOUCH_SESSION: str = "update sessions set updated_at = ? where id = ?"
+
+pub fn append_event(mut db: server.db.Database, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.canonical_id(subject)
+    db.atomic({ mut db => try log_event(mut db, kind, id, payload) })?
+}
+
+priv fn log_event(mut db: server.db.Database, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let encoded = payload.to_json()
+    let is_session = db.has(SESSION_EXISTS, [sql.text(subject)])?
+    let global_id: Option<i64> = .None
+    if !is_session || is_shell_event(kind, payload) {
+        let _ = db.run(INSERT_SHELL_EVENT, [sql.text(db.server_id), sql.text(kind), sql.text(subject), sql.text(at), sql.text(encoded)])?
+        global_id = .Some(db.last_rowid())
+    }
+    project_setup(mut db, subject, kind, global_id ?? 0, at, payload)?
+    let event = Event {
+        session_id: subject.clone(),
+        revision: 0,
+        global_event_id: global_id,
+        server_id: db.server_id.clone(),
+        kind: kind.clone(),
+        created_at: at,
+        payload: encoded,
+    }
+    let logged: Option<Logged> = if is_session { .Some(log_session_event(mut db, event, payload)?) } else { .None }
+    if logged is .Some(entry) { trim_journal(mut db, entry.bytes, entry.revision, .Some(subject.clone()))? }
+    if global_id is .Some(id) { trim_journal(mut db, event.payload.len().to_i64(), id, .None)? }
+    envelope(event, payload, logged)
+}
+
+priv fn log_session_event(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Logged needs { server.db.Host } fails { server.db.Failure } {
+    let stored = insert_event(mut db, event)?
+    let item = project_event(mut db, stored)?
+    let bytes = event.payload.len().to_i64()
+    let delivered = delivered_payload(mut db, event.session_id, item, stored.revision, payload)?
+    if delivered is .Some(changed) {
+        let encoded = changed.to_json()
+        bytes = encoded.len().to_i64()
+        let _ = db.run(STORE_DELIVERED, [sql.text(encoded), sql.text(event.session_id), .Int(stored.revision)])?
+    }
+    if payload.is_object() {
+        project_attention(mut db, stored, payload)?
+        project_turn(mut db, stored, payload)?
+        project_announcements(mut db, stored, payload)?
+    }
+    let _ = project_sidebar_state(mut db, event.session_id, event.created_at)?
+    link_session_files(mut db, event.session_id, event.payload)?
+    if event.kind == "session.output" { let _ = db.run(TOUCH_SESSION, [sql.text(event.created_at), sql.text(event.session_id)])? }
+    Logged { bytes, revision: stored.revision, item, payload: delivered.clone() ?? payload.clone() }
+}
+
+priv fn envelope(event: Event, payload: server.values.Value, logged: Option<Logged>) -> server.values.Value {
+    let revision: Option<f64> = if logged is .Some(entry) { .Some(entry.revision.to_f64()) } else { .None }
+    let global_id: Option<f64> = if event.global_event_id is .Some(id) { .Some(id.to_f64()) } else { .None }
+    let delivered = if logged is .Some(entry) { with_chat_item(entry.payload, entry.item) } else { payload.clone() }
+    server.values.object()
+        .with_real("id", global_id ?? revision ?? 0.0)
+        .with_some_real("globalEventId", global_id)
+        .with_some_real("subjectRevision", revision)
+        .with_text("serverId", event.server_id)
+        .with_text("kind", event.kind)
+        .with_text("subjectId", event.session_id)
+        .with_text("createdAt", event.created_at)
+        .with("payload", delivered)
+}

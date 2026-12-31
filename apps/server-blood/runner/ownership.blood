@@ -1,0 +1,56 @@
+namespace server.runner
+
+priv const LEAVING: server.processes.Patience = server.processes.Patience { grace_ns: 2000000000 }
+
+pub linear struct Ownership { pub trees: server.processes.Trees }
+
+pub linear struct Reporter { priv trees: server.processes.Trees, priv changes: std.sync.Channel<()>, priv to_server: server.wire.Outgoing }
+
+pub fn open_ownership(to_server: server.wire.Outgoing) -> (Ownership, server.processes.Sampler, Reporter) {
+    let changes = std.sync.Channel.unbounded<()>()
+    let (trees, sampler) = server.processes.open_trees(move changes.sink())
+    let reporter = Reporter { trees: trees.share(), changes: move changes, to_server: to_server.share() }
+    (Ownership { trees: move trees }, move sampler, move reporter)
+}
+
+pub fn Ownership.share(ownership: Ownership) -> Ownership { Ownership { trees: ownership.trees.share() } }
+
+pub fn Ownership.release(move ownership: Ownership) {
+    let Ownership { trees } = move ownership
+    server.processes.Trees.release(move trees)
+}
+
+pub fn Ownership.stop_everything(ownership: Ownership) needs { server.processes.StopHost } {
+    let own = server.processes.ProcessTable.own()
+    let left = ownership.trees.all()
+    for process in server.processes.list_processes() { if process.group == own && !process.is_zombie { left.push(process) } }
+    let _ = try server.processes.stop_processes(left, LEAVING)
+}
+
+pub fn Reporter.run(reporter: Reporter) needs { std.sys.Fs, server.processes.ProcessTable } {
+    while (try reporter.changes.recv()) is .Ok(_) {
+        while reporter.changes.try_recv() is .Ok(_) {}
+        reporter.to_server.send(processes_message(reporter.trees.all()))
+    }
+}
+
+pub fn Reporter.release(move reporter: Reporter) needs { std.sys.Fs } {
+    let Reporter { trees, changes, to_server } = move reporter
+    server.processes.Trees.release(move trees)
+    std.sync.Channel.release(move changes)
+    server.wire.Outgoing.close(move to_server)
+}
+
+priv fn processes_message(processes: Vec<server.processes.Process>) -> server.wire.Frame needs { server.processes.ProcessTable } {
+    let described = [process_value(process) for process in processes]
+    value_message(server.values.object().with_text("type", "processes").with("processes", server.values.list(described)))
+}
+
+priv fn process_value(process: server.processes.Process) -> server.values.Value needs { server.processes.ProcessTable } {
+    server.values.object()
+        .with_number("pid", process.pid.to_u64())
+        .with_number("ppid", process.parent.to_u64())
+        .with_number("pgid", process.group.to_u64())
+        .with_text("startedAt", process.started())
+        .with_text("state", "S")
+}

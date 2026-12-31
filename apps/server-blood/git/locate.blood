@@ -1,0 +1,32 @@
+namespace server.git
+
+pub bundle Finder = { server.files.Access, std.sys.Fs, std.sys.Process }
+
+priv const APPLE_PLACEHOLDER: str = "/usr/bin/git"
+priv const DEVELOPER_LIMIT_NS: u64 = 5000000000
+
+pub fn locate_git(path: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Finder } {
+    for folder in server.environment.search_folders(path) {
+        let candidate = server.files.join(folder, "git")
+        if server.files.can_run(candidate) && is_real_git(candidate) { return .Some(candidate) }
+    }
+    .None
+}
+
+pub fn has_developer_tool(tool: str) -> bool needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Finder } {
+    let .Some(folder) = developer_folder() else { return false }
+    server.files.can_run(server.files.join(folder, "usr/bin/$tool"))
+}
+
+priv fn is_real_git(candidate: str) -> bool needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Finder } { !is_apple_placeholder(candidate) || has_developer_tool("git") }
+
+priv fn is_apple_placeholder(candidate: str) -> bool needs { std.sys.Fs } {
+    if std.os.target() != .MacOs { return false }
+    (server.files.canonical(candidate) ?? candidate) == APPLE_PLACEHOLDER
+}
+
+priv fn developer_folder() -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let launch = server.processes.Launch { program: "/usr/bin/xcode-select", args: ["-p"], timeout_ns: DEVELOPER_LIMIT_NS }
+    let folder = std.text.trim(launch.answer()?).clone()
+    if folder == "" { .None } else { .Some(folder) }
+}

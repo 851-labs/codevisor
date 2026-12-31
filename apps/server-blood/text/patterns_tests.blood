@@ -1,0 +1,21 @@
+namespace server.text
+
+test "finds text whatever its case" {
+    assert matches("Out of Credits", "(?i)\\bout of (?:usage |extra usage )?credits\\b")
+    assert !matches("about ofcredits", "(?i)\\bout of credits\\b")
+}
+
+test "takes the parts of a match" {
+    let found = first_match("retrying 2/5", "(?i)(?:reconnecting|retrying)[^\\d]*(\\d+)\\s*/\\s*(\\d+)") ?? fail std.NotFound {}
+    assert found.said(1) == "2"
+    assert found.said(2) == "5"
+    assert found.group(3) is .None
+}
+
+test "replaces every match" {
+    assert replaced("a1b22c", "\\d+", { found => "<${found.said(0)}>" }) == "a<1>b<22>c"
+}
+
+test "finds a pattern anywhere in the text" {
+    assert matches("No Rollout found for thread id 1", "(?i)thread not found|no rollout found for thread")
+}

@@ -1,0 +1,115 @@
+namespace server.copies
+
+pub struct Source { pub workspace: str, pub name: str, pub root: str }
+
+pub struct Target { pub id: str, pub name: str }
+
+pub struct Waited { pub copy: Copy, pub timed_out: bool }
+
+priv linear struct Keeper { app: server.app.App, key: str, mirror: str }
+
+priv const EVERY_NS: u64 = 1000000000
+priv const RETRY_NS: u64 = 5000000000
+priv const LOOK_NS: u64 = 50000000
+const NS_PER_MS: u64 = 1000000
+
+pub fn restore(app: server.app.App) needs { server.app.AppHost } {
+    for record in saved_records(app) { if app.copies.claim(record) { keep(app, record) } }
+    retry_removals(app)
+}
+
+pub fn start(app: server.app.App, source: Source, target: Target) -> Copy needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let record = Record {
+        workspace: source.workspace.clone(),
+        workspace_name: source.name.clone(),
+        root: source.root.clone(),
+        machine: target.id.clone(),
+        machine_name: target.name.clone(),
+        mirror: server.db.new_id(),
+    }
+    if app.copies.claim(record) {
+        remember_record(app, record)?
+        keep(app, record)
+    }
+    app.copies.get(record.key()) ?? Copy { record: record.clone() }
+}
+
+pub fn wait(app: server.app.App, key: str, patience_ms: u64, is_given_up: () -> bool) -> Option<Waited> needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + patience_ms * NS_PER_MS
+    let wanted = app.copies.want_pass(key)
+    loop {
+        let copy = app.copies.get(key)?
+        if copy.finished >= wanted || copy.is_stopped { return .Some(Waited { copy, timed_out: false }) }
+        if std.sys.Clock.now() >= until || is_given_up() { return .Some(Waited { copy, timed_out: true }) }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+pub fn stop(app: server.app.App, key: str) -> bool needs { server.app.AppHost } {
+    let copy = app.copies.get(key) ?? return false
+    retire(app, copy.record)
+    remove(app, Removal { machine: copy.record.machine.clone(), mirror: copy.record.mirror.clone() })
+    true
+}
+
+pub fn stop_in_workspace(app: server.app.App, workspace: str) needs { server.app.AppHost } {
+    for copy in app.copies.all() { if std.text.lower(copy.record.workspace) == std.text.lower(workspace) { let _ = stop(app, copy.record.key()) } }
+}
+
+pub fn drop_orphans(app: server.app.App) needs { server.app.AppHost } {
+    for copy in app.copies.all() { if server.fleet.is_gone(app, copy.record.machine) { retire(app, copy.record) } }
+    for removal in removals(app) { if server.fleet.is_gone(app, removal.machine) { let _ = try forget_removal(app, removal) } }
+}
+
+pub fn retry_removals(app: server.app.App) needs { server.app.AppHost } { for removal in removals(app) { remove(app, removal) } }
+
+priv fn remove(app: server.app.App, removal: Removal) needs { server.app.AppHost } {
+    match try ask_to_remove(app, removal) {
+        .Ok(_) => { let _ = try forget_removal(app, removal) },
+        .Err(_) => { let _ = try remember_removal(app, removal) },
+    }
+}
+
+priv fn retire(app: server.app.App, record: Record) needs { server.app.AppHost } {
+    app.copies.change(record.key(), { mut copy => copy.is_stopped = true })
+    app.in_lane(lane_of(record), { =>
+        app.copies.drop(record)
+        let _ = try forget_record(app, record)
+        server.files.remove_tree_quietly(snapshot_folder(app, record))
+    })
+}
+
+priv fn keep(app: server.app.App, record: Record) needs { server.app.AppHost } {
+    let keeper = Keeper { app: app.share(), key: record.key(), mirror: record.mirror.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Keeper, ()>(move keeper, std.sys.Thread.Options {}, |move keeper| {
+        keeper.run()
+        Keeper.end(move keeper)
+    }), { move refused => Keeper.end(move refused) })
+}
+
+priv fn Keeper.end(move keeper: Keeper) needs { server.app.AppHost } {
+    let Keeper { app, key, mirror } = move keeper
+    server.app.App.release(move app)
+}
+
+priv fn Keeper.run(keeper: Keeper) needs { server.app.AppHost } {
+    let app = keeper.app
+    let due: u64 = 0
+    while !app.is_closing() {
+        let copy = app.copies.get(keeper.key) ?? return
+        if copy.is_stopped || copy.record.mirror != keeper.mirror { return }
+        if std.sys.Clock.now() < due && copy.wanted <= copy.finished {
+            std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+            continue
+        }
+        app.copies.change(keeper.key, { mut changed => changed.begun += 1 })
+        app.in_lane(lane_of(copy.record), { => make_pass(app, keeper.key) })
+        app.copies.change(keeper.key, { mut changed => changed.finished += 1 })
+        due = std.sys.Clock.now() + pause_after(app.copies.get(keeper.key))
+    }
+}
+
+priv fn pause_after(copy: Option<Copy>) -> u64 {
+    if copy is .Some(known) { if known.state == .Failed { return RETRY_NS } }
+    EVERY_NS
+}

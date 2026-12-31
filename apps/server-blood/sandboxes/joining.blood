@@ -1,0 +1,54 @@
+namespace server.sandboxes
+
+priv const JOIN_LOOKS: u64 = 180
+priv const JOIN_LOOK_MS: u64 = 1000
+
+fn join_account(app: server.app.App, provider: server.vms.Provider, mut setup: Setup, is_preinstalled: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = setup.record.said("providerMachineId")
+    let before = present_devices(app)
+    let invite = invite_for(app, setup.record.said("provider"))?
+    setup.hide(invite)
+    let wanted = server.vms.Bootstrap { invite, name: setup.record.said("name"), channel: setup.record.owned("releaseChannel") ?? server.vms.STABLE.clone(), is_preinstalled }
+    server.http.allowed(try provider.bootstrap(app, machine, server.vms.Bootstrap.for_this_server(wanted), { told => setup.hear(app, told) }))?
+    setup.flush(app)
+    setup.say(app, "Waiting for ${setup.record.said("name")} to join your account")
+    let joined = wait_for_joined(app, setup.record.said("name"), before)?
+    setup.say(app, "${setup.record.said("name")} joined your account")
+    joined
+}
+
+fn require_owner(app: server.app.App) -> str fails { server.http.Refused } { app.cloud.device() ?? fail server.http.refused(500, "Connect this machine to your Codevisor account first") }
+
+pub fn tear_down(app: server.app.App, provider: server.vms.Provider, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    if record.owned("deviceId") is .Some(device) { remove_device(app, device)? }
+    if record.owned("providerMachineId") is .Some(machine) { server.http.allowed(try provider.destroy(app, machine))? }
+}
+
+priv fn invite_for(app: server.app.App, provider: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let granted = server.cloud.create_invite(app.settings.data, .Some(provider.clone())) catch { failure => fail server.http.refused(500, failure.message) }
+    let address = server.vms.dev_cloud_address() ?? return granted.code
+    let invite = server.cloud.invite_in(granted.code) ?? return granted.code
+    server.cloud.Invite { address, token: invite.token }.code()
+}
+
+priv fn remove_device(app: server.app.App, device: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Err(failure) = try server.cloud.remove_peer(app.settings.data, device) else { return }
+    if failure.status != 404 { fail server.http.refused(500, failure.message) }
+}
+
+priv fn present_devices(app: server.app.App) -> Vec<str> { [presence.said("deviceId") for presence in app.cloud.machines() ?? []] }
+
+priv fn wait_for_joined(app: server.app.App, name: str, before: Vec<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let owner = require_owner(app)?
+    for _ in 0..JOIN_LOOKS {
+        for presence in app.cloud.machines() ?? [] {
+            let is_ours = presence.is_on("online") && presence.is_text("name", name) && presence.record("addedBy").is_text("deviceId", owner)
+            if !is_ours || before.contains(presence.said("deviceId")) { continue }
+            let device = presence.said("deviceId")
+            return server.values.object().with_text("deviceId", device).with_text("machineId", presence.owned("serverId") ?? "cloud:$device")
+        }
+        if app.is_closing() { break }
+        pause(app, JOIN_LOOK_MS)
+    }
+    fail server.http.refused(500, "Codevisor was installed, but the machine never came online on the account")
+}

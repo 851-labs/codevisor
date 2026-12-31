@@ -1,0 +1,7 @@
+namespace server.http
+
+pub const HTTP_DATE: str = "%a, %d %b %Y %H:%M:%S GMT"
+
+pub fn http_date() -> str needs { std.sys.Clock } { http_date_of(std.sys.Clock.wall()) }
+
+pub fn http_date_of(moment: std.time.Timestamp) -> str { std.time.format_civil(std.time.utc(moment), HTTP_DATE) }

@@ -1,0 +1,66 @@
+namespace server.plugins.accounts
+
+priv const GITHUB: str = "dev.codevisor/github"
+priv const GITHUB_CLIENT: str = "github-plugin"
+priv const GITHUB_ORIGIN: str = "https://github.com"
+priv const UNINSTALL_MS: u64 = 15000
+priv const UNCONFIRMED: str = "unconfirmed"
+
+fn github_setup_page(catalog_id: str, oauth: server.values.Value, sign_in: str) -> Option<str> fails { server.http.Refused } {
+    if catalog_id != GITHUB || !oauth.is_text("provider", GITHUB_CLIENT) || !oauth.is_text("client", "managed") { return .None }
+    let .Some(setup) = oauth.filled("setupUrl") else { return .None }
+    let picker: Option<std.url.Url> = try std.url.parse(setup)
+    let page: Option<std.url.Url> = try std.url.parse(sign_in)
+    let state = query_value(page, "state")
+    let challenge = query_value(page, "code_challenge")
+    if !is_github(picker) || state == "" || challenge == "" || query_value(page, "code_challenge_method") != "S256" { fail server.http.refused(500, "GitHub installation isn't configured correctly") }
+    .Some(server.oauth.with_query(setup, "state", "$state.$challenge"))
+}
+
+fn same_github_account(app: server.app.App, record: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let login = std.text.lower(record.said("identity"))
+    if !record.is_text("plugin", GITHUB) || login == "" { return .None }
+    for known in records_of(app, GITHUB)? { if known.is_text("method", "oauth2") && std.text.lower(known.said("identity")) == login { return .Some(known.clone()) } }
+    .None
+}
+
+fn with_installations(app: server.app.App, entry: server.values.Value, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let account = public_account(record)
+    let is_connected = entry.is_text("catalogId", GITHUB) && entry.is_on("enabled") && record.is_text("status", "ok") && record.is_text("method", "oauth2")
+    if !is_connected { return account }
+    let .Ok(context) = try context_of(app, record) else { return account }
+    let .Ok(found) = try checked_account(app, entry, context) else { return account }
+    account.with_copy("githubInstallations", found)
+}
+
+fn uninstalled_from_github(app: server.app.App, record: server.values.Value) -> Option<str> needs { server.app.AppHost } {
+    if !record.is_text("plugin", GITHUB) || !record.is_text("method", "oauth2") { return .None }
+    if record.object_of("credential") is .None { return .Some(UNCONFIRMED.clone()) }
+    let .Ok(bundle) = try server.vault.token_for(app, record.record("credential"), .None) else { return .Some(UNCONFIRMED.clone()) }
+    if !bundle.is_text("harnessId", "plugin") || !bundle.record("credential").is_text("managedClient", GITHUB_CLIENT) { return .Some(UNCONFIRMED.clone()) }
+    let body = server.values.object().with_copy("accessToken", bundle)
+    let call = server.cloud.Call { method: "POST", path: "/api/machine/oauth-clients/$GITHUB_CLIENT/uninstall-personal", body: .Some(body), timeout_ms: UNINSTALL_MS }
+    let .Ok(answer) = try server.cloud.request(app.settings.data, call) else { return .Some(UNCONFIRMED.clone()) }
+    let outcome = (answer ?? server.values.missing()).said("outcome")
+    .Some(if outcome == "uninstalled" || outcome == "absent" { outcome } else { UNCONFIRMED.clone() })
+}
+
+priv fn is_github(url: Option<std.url.Url>) -> bool {
+    let .Some(known) = url else { return false }
+    known.origin() == GITHUB_ORIGIN && known.userinfo == ""
+}
+
+fn query_value(url: Option<std.url.Url>, name: str) -> str {
+    let .Some(known) = url else { return "" }
+    query_said(known, name) ?? ""
+}
+
+pub fn query_said(url: std.url.Url, name: str) -> Option<str> {
+    let wanted = name.clone()
+    for part in std.text.split(url.query ?? "", "&") {
+        let words = std.text.split(part, "=")
+        if server.text.decoded_component(std.text.replace(words[0], "+", " ")) != .Some(wanted.clone()) { continue }
+        return server.text.decoded_component(std.text.replace(if words.len() > 1 { "${part[words[0].len + 1..]}" } else { "" }, "+", " "))
+    }
+    .None
+}

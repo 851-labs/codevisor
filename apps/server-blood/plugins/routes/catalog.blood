@@ -1,0 +1,25 @@
+namespace server.plugins.routes
+
+priv const ROOT: str = "/v1/plugins/catalog"
+
+fn catalog_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.path.starts_with(ROOT) { return .None }
+    if app.settings.plugins.folder is .None { fail server.http.refused(501, UNAVAILABLE) }
+    if request.is("GET", ROOT) { return .Some(server.http.ok(server.values.object().with("entries", server.values.list(server.plugins.catalog.browse(app, request.said("query"))?)))) }
+    if request.id_at("GET", "/v1/plugins/catalog/:id")? is .Some(id) { return .Some(server.http.ok(offered_entry(app, id)?)) }
+    if request.id_at("GET", "/v1/plugins/catalog/:id/sign-in")? is .Some(id) {
+        needs_tools(app)?
+        let offer = server.mcp.answered(try server.plugins.catalog.sign_in_offer(app, offered_entry(app, id)?))?
+        return .Some(server.http.ok(server.values.object().with_text("oauth", offer)))
+    }
+    if request.id_at("POST", "/v1/plugins/catalog/:id/install")? is .Some(id) {
+        let body = connection.shaped("InstallCatalogPluginRequest")?
+        needs_tools(app)?
+        return .Some(server.http.ok(server.plugins.catalog.install(app, offered_entry(app, id)?, body)?))
+    }
+    .None
+}
+
+priv fn offered_entry(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    server.plugins.catalog.browsable(app, id)? ?? fail server.http.not_found("Unknown plugin: $id")
+}

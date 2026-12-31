@@ -1,0 +1,111 @@
+namespace server.clients
+
+struct Refusal { client: str, name: Option<str> = .None, phase: str }
+
+priv const LOOK_PATIENCE_MS: u64 = 1500
+priv const NOT_CONNECTED: str = "Client is not connected. Discover clients again."
+priv const DISCONNECTED: str = "Client disconnected before acknowledging the command; its outcome is unknown."
+priv const TOO_SLOW: str = "Client did not acknowledge the command; its outcome is unknown. Read client context before retrying."
+priv const NO_CONTEXT: str = "Client returned no context"
+
+pub fn ask(app: server.app.App, client: str, command: server.values.Value, patience: Patience) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let heard = std.sync.Channel.unbounded<Answer>()
+    defer std.sync.Channel.release(move heard)
+    let id = server.db.new_id()
+    if !app.clients.begin(client, id, command, heard) { fail unavailable(404, NOT_CONNECTED, Refusal { client: client.clone(), phase: "before-send" }) }
+    match heard.recv_timeout(patience.ms * 1000000) {
+        .Ok(answer) => context_in(answer, client)?,
+        .Err(_) => {
+            app.clients.forget(client, id)
+            if !patience.keeps_client { app.clients.dismiss(client) }
+            fail server.http.refused(504, TOO_SLOW)
+        },
+    }
+}
+
+pub fn describe(app: server.app.App, origin: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let known = app.clients.known()
+    let looks = Vec.new_linear<Look>()
+    for client in known { looks.push_linear(Look.start(app, client)) }
+    let shown: Vec<server.values.Value> = []
+    std.Vec.drain_with(move looks, { move look => shown.push(Look.finish(move look, app, origin)) })
+    shown
+}
+
+priv linear struct Look { client: server.values.Value, id: str, until: u64, heard: std.sync.Channel<Answer> }
+
+priv fn Look.start(app: server.app.App, client: server.values.Value) -> Look needs { server.app.AppHost } {
+    let heard = std.sync.Channel.unbounded<Answer>()
+    let id = server.db.new_id()
+    let _ = app.clients.begin(client.said("clientId"), id, context_command(), heard)
+    Look { client: client.clone(), id, until: std.sys.Clock.now() + LOOK_PATIENCE_MS * 1000000, heard: move heard }
+}
+
+priv fn Look.finish(move look: Look, app: server.app.App, origin: Option<str>) -> server.values.Value needs { server.app.AppHost } {
+    let Look { client, id, until, heard } = move look
+    let name = client.said("clientId")
+    let context: Option<server.values.Value> = match heard.recv_timeout(until.saturating_sub(std.sys.Clock.now())) {
+        .Ok(.Context { context }) => .Some(context),
+        _ => .None,
+    }
+    std.sync.Channel.release(move heard)
+    app.clients.forget(name, id)
+    summary(app, client, origin, context)
+}
+
+priv fn summary(app: server.app.App, client: server.values.Value, origin: Option<str>, context: Option<server.values.Value>) -> server.values.Value {
+    let id = client.said("clientId")
+    let machine = server.values.object().with_text("id", app.settings.id).with_text("name", app.settings.name)
+    let shown = server.values.object()
+        .with_text("id", id)
+        .with_text("clientId", id)
+        .with_copy("name", client)
+        .with_copy("platform", client)
+        .with("machine", machine)
+        .with_copy("runsOn", client)
+        .with_flag("online", true)
+    if origin is .Some(asked) { shown.put("isOrigin", server.values.flag(std.text.lower(id) == std.text.lower(asked))) }
+    if context is .Some(seen) { shown.put("isActive", server.values.flag(seen.is_on("isActive"))) }
+    if app.clients.active_at(id) is .Some(at) { shown.put("lastActiveAt", server.values.text(at)) }
+    let .Some(seen) = context else { return shown }
+    shown.with("viewing", viewing_of(seen)).with_copy("capabilities", seen)
+}
+
+priv fn viewing_of(context: server.values.Value) -> server.values.Value {
+    let workspace = named(context.items_of("workspaces"), context.owned("workspaceId"))
+    let tab = named(workspace.items_of("tabs"), workspace.owned("tabId"))
+    server.values.object()
+        .with_copy("workspaceId", context)
+        .with_copy("sessionId", workspace)
+        .with_some_text("page", context.record("page").owned("page"))
+        .with_copy("panes", tab)
+        .with_copy("layoutActions", workspace)
+}
+
+priv fn named(items: [server.values.Value], id: Option<str>) -> server.values.Value {
+    for item in items { if id is .Some(wanted) { if item.said("id") == wanted { return item.clone() } } }
+    server.values.object()
+}
+
+priv fn context_in(answer: Answer, client: str) -> server.values.Value fails { server.http.Refused } {
+    match answer {
+        .Context { context } => context.clone(),
+        .Refused { message } => fail server.http.refused(409, message),
+        .Empty => fail server.http.refused(502, NO_CONTEXT),
+        .Gone { name } => fail unavailable(503, DISCONNECTED, Refusal { client: client.clone(), name: .Some(name.clone()), phase: "in-flight" }),
+    }
+}
+
+priv fn unavailable(status: u16, message: str, refusal: Refusal) -> server.http.Refused {
+    let details = server.values.object().with_text("clientId", refusal.client).with_some_text("name", refusal.name).with_text("phase", refusal.phase)
+    server.http.Refused { status, message: message.clone(), code: .Some("client_unavailable"), details: .Some(details) }
+}
+
+fn context_command() -> server.values.Value { server.values.object().with_text("method", "context") }
+
+pub fn platform_of(app: server.app.App, id: str) -> Option<str> {
+    let wanted = std.text.lower(id)
+    let known = app.clients.known()
+    let at = known.find_index({ client => std.text.lower(client.said("clientId")) == wanted })?
+    known[at].owned("platform")
+}

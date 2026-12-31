@@ -1,0 +1,72 @@
+namespace server.terminals
+
+priv const ESC: str = "\u{1b}"
+priv const BEL: str = "\u{7}"
+priv const STRING_END: str = "\u{1b}\\"
+
+pub struct Wanted { pub prefix: str, pub longest: u64 }
+
+@derive(Eq, Show) pub enum OscEvent { Osc { body: str, terminator: str }, Reset }
+
+pub struct OscScanner { priv wanted: Vec<Wanted>, priv carry: str }
+
+pub fn OscScanner.new(move wanted: Vec<Wanted>) -> OscScanner { OscScanner { wanted, carry: "" } }
+
+pub fn OscScanner.scan(mut scanner: OscScanner, data: str) -> Vec<OscEvent> {
+    let events: Vec<OscEvent> = []
+    if scanner.carry == "" && !data.contains(ESC) { return events }
+
+    let text = "${scanner.carry}$data"
+    scanner.carry = ""
+    let next = find(text, ESC, 0)
+    while next is .Some(at) { next = scanner.read_escape(text, at, mut events) }
+    events
+}
+
+priv fn OscScanner.read_escape(mut scanner: OscScanner, text: str, at: u64, mut events: Vec<OscEvent>) -> Option<u64> {
+    if at + 1 >= text.len() {
+        scanner.carry = text[at..].clone()
+        return .None
+    }
+    let kind = std.bytes.of_str(text)[at + 1]
+    if kind == 'c' { events.push(.Reset) }
+    if kind != ']' { return find(text, ESC, at + 1) }
+    scanner.read_osc(text, at, mut events)
+}
+
+priv fn OscScanner.read_osc(mut scanner: OscScanner, text: str, at: u64, mut events: Vec<OscEvent>) -> Option<u64> {
+    let start = at + 2
+    let .Some(end) = end_of_osc(text, start) else {
+        if scanner.may_finish(text[start..]) { scanner.carry = text[at..].clone() }
+        return .None
+    }
+    let .Some(terminator) = terminator_at(text, end) else { return .Some(end) }
+    let body = text[start..end].clone()
+    if scanner.wanted.any({ wanted => body.starts_with(wanted.prefix) }) { events.push(.Osc { body, terminator }) }
+    find(text, ESC, end + 1)
+}
+
+priv fn OscScanner.may_finish(scanner: OscScanner, body: str) -> bool {
+    scanner.wanted.any { wanted =>
+        if body.starts_with(wanted.prefix) { body.len() <= wanted.longest } else { wanted.prefix.starts_with(body) }
+    }
+}
+
+priv fn end_of_osc(text: str, start: u64) -> Option<u64> {
+    let bel = find(text, BEL, start)
+    let esc = find(text, ESC, start)
+    if bel is .Some(at) { if at < (esc ?? text.len()) { return .Some(at) } }
+    let at = esc?
+    if at + 1 >= text.len() { .None } else { .Some(at) }
+}
+
+priv fn terminator_at(text: str, end: u64) -> Option<str> {
+    let bytes = std.bytes.of_str(text)
+    if bytes[end] != 0x1b { return .Some(BEL) }
+    if bytes[end + 1] == '\\' { .Some(STRING_END) } else { .None }
+}
+
+priv fn find(text: str, needle: str, from: u64) -> Option<u64> {
+    if from > text.len() { return .None }
+    match try std.text.find_from(text, needle, from) { .Ok(at) => .Some(at), .Err(_) => .None }
+}

@@ -1,0 +1,118 @@
+namespace server.sandboxes
+
+pub struct AgentPlan { pub harness: str, pub chat: Option<str>, pub model: Option<str>, pub project: Option<str> }
+
+const UNPLACED: str = "This bot's sandbox profile is unavailable"
+
+pub fn starts_in_cloud(app: server.app.App, wanted: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } { app.settings.joins_cloud && profile_matching(profiles(app)?, wanted) is .None }
+
+pub fn start_agent_here(app: server.app.App, request: server.values.Value, plan: AgentPlan, project: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if !app.settings.joins_cloud { fail server.http.refused(501, "Sandboxes are unavailable here") }
+    let known = profiles(app)?
+    let profile = profile_matching(known, request.said("sandbox")) ?? fail server.http.refused(422, profile_hint(request.said("sandbox"), known))
+    let order = server.values.object().with_copy_as("profileId", profile, "id").with_text("projectId", project).with_copy_as("name", request, "title").with("agent", sandbox_agent(request, plan))
+    let sandbox = create(app, order, server.values.object())?
+    server.values.object().with_copy_as("sandboxId", sandbox, "id").with_copy("title", request).with_text("projectId", project).with_copy_as("profileId", profile, "id").with_copy("state", sandbox)
+}
+
+pub fn start_agent_in_cloud(app: server.app.App, request: server.values.Value, plan: AgentPlan) -> CloudAnswer needs { server.app.AppHost } fails { server.http.Refused } {
+    let order = copy_links(cloud_project(app, request, plan)?, request, ["prompt", "title", "sandbox", "labels", "checkout"])
+        .with_text("harness", plan.harness)
+        .with_some_text("model", server.text.either(request.owned("model"), plan.model))
+        .with_some_flag("standalone", if request.is_on("standalone") { .Some(true) } else { .None })
+    if plan.chat is .Some(chat) { order = move order.with_text("callerAgentId", chat).with_text("callerAgentMachineId", app.settings.id) }
+    let answer = exchange(app, "POST", "/api/agents", .Some(order))?
+    let sandbox = (answer.body ?? server.values.missing()).owned("sandboxId")
+    if plan.chat is .Some(_) { if sandbox is .Some(id) { app.later(.FollowCloudSandbox, server.values.object().with_text("sandboxId", id)) } }
+    answer
+}
+
+pub fn delegate_from_bot(app: server.app.App, request: server.values.Value, plan: AgentPlan) -> Option<CloudAnswer> needs { server.app.AppHost } fails { server.http.Refused } {
+    let chat = plan.chat ?? return .None
+    if request.has("sandbox") { return .None }
+    let own = own_presence(app)
+    let origin = own.record("ephemeral")
+    if !own.has("ephemeral") && !app.settings.signs_in_from_cloud { return .None }
+    let bot = bot_for(app, chat)? ?? return .None
+    if !own.has("ephemeral") { fail server.http.refused(503, "Waiting for this sandbox to connect") }
+    if request.has("project") && request.is_text("checkout", "none") { fail server.http.refused(422, "Pass either project or checkout: \"none\", not both") }
+    if is_cloud_hosted(origin.said("provider")) {
+        let parent = cloud_sandbox_on(app, own.said("deviceId"))? ?? fail server.http.refused(409, UNPLACED)
+        let profile = parent.owned("profileId") ?? fail server.http.refused(409, UNPLACED)
+        let order = request.clone().without("checkout").with_text("sandbox", profile)
+        if !request.has("project") { order = move order.with_text("checkout", "none") }
+        return .Some(start_agent_in_cloud(app, order, plan)?)
+    }
+    let order = project_for_agent(app, request)?.with_text("action", "create").with_copy("workspaceId", bot).with("agent", sandbox_agent(request, plan))
+    .Some(CloudAnswer { status: 202, body: .Some(call_as(app, owner_of(app, own)?, AGENT_PATH, order, bot.said("sessionId"))?) })
+}
+
+pub fn sandbox_agent(request: server.values.Value, plan: AgentPlan) -> server.values.Value {
+    server.values.object().with_copy("prompt", request)
+        .with_copy("title", request)
+        .with_text("harness", plan.harness)
+        .with_some_text("model", server.text.either(request.owned("model"), plan.model))
+        .with_copy("labels", request)
+        .with_some_flag("standalone", if request.is_on("standalone") { .Some(true) } else { .None })
+        .with_some_text("createdByAgentId", plan.chat)
+}
+
+fn own_presence(app: server.app.App) -> server.values.Value {
+    let device = app.cloud.device() ?? ""
+    for machine in app.cloud.machines() ?? [] { if machine.is_text("deviceId", device) { return machine.clone() } }
+    server.values.missing()
+}
+
+fn owner_of(app: server.app.App, sandbox: server.values.Value) -> str fails { server.http.Refused } {
+    let device = sandbox.record("ephemeral").said("ownerDeviceId")
+    for machine in app.cloud.machines() ?? [] { if machine.is_text("deviceId", device) { return machine.owned("serverId") ?? "cloud:$device" } }
+    fail server.http.refused(503, "The Mac running this sandbox is unavailable")
+}
+
+fn bot_for(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let bot = stored(try server.sessions.bot_of_chat(app, chat))? ?? return .None
+    if bot.is_on("isArchived") { fail server.http.refused(409, "This bot is archived") }
+    .Some(bot)
+}
+
+fn call_as(app: server.app.App, machine: str, path: str, order: server.values.Value, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call_tool(app, machine, path, order, .Some(chat.clone())) catch { trouble => fail manager_refusal(trouble) }
+}
+
+fn cloud_sandbox_on(app: server.app.App, device: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    for sandbox in server.transfers.listed_sandboxes(app)? { if sandbox.is_text("deviceId", device) && is_state(sandbox, "ready") { return .Some(sandbox.clone()) } }
+    .None
+}
+
+priv fn project_for_agent(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let wanted = request.owned("project") ?? return server.values.object().with_text("projectId", server.db.new_id()).with_copy_as("projectName", request, "title")
+    let project = project_matching(app, wanted)? ?? server.values.missing()
+    if !project.has("repoUrl") { fail server.http.refused(422, "A sandbox needs a project with a Git remote") }
+    server.values.object().with_copy_as("projectId", project, "id").with_copy_as("projectName", project, "name").with_copy("repoUrl", project)
+}
+
+priv fn cloud_project(app: server.app.App, request: server.values.Value, plan: AgentPlan) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.is_text("checkout", "none") { return server.values.object() }
+    let wanted = server.text.either(request.owned("project"), plan.project) ?? return server.values.object()
+    let project = project_matching(app, wanted)? ?? return server.values.object().with_text("project", wanted)
+    let named = server.values.object().with_copy_as("project", project, "id")
+    if !project.has("repoUrl") { return named }
+    named.with("callerDefaults", server.values.object().with_text("harness", plan.harness).with("project", server.values.object().with_copy("name", project).with_copy("repoUrl", project)))
+}
+
+priv fn project_matching(app: server.app.App, wanted: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    for project in stored(try app.with_store({ mut store => server.workspaces.projects(mut store.db)? }))? { if server.delegates.is_project(project, wanted) { return .Some(project.clone()) } }
+    .None
+}
+
+priv fn profile_matching(known: Vec<server.values.Value>, wanted: str) -> Option<server.values.Value> {
+    let key = std.text.lower(wanted)
+    for profile in known { if std.text.lower(profile.said("id")) == key || std.text.lower(profile.said("name")) == key { return .Some(profile.clone()) } }
+    .None
+}
+
+priv fn profile_hint(wanted: str, known: Vec<server.values.Value>) -> str {
+    if known.is_empty() { return "There are no sandbox profiles yet; create one first" }
+    let names = ["${profile.said("name")} (${profile.said("id")})" for profile in known]
+    "No sandbox profile matches \"$wanted\". Profiles: ${std.text.join(names, ", ")}"
+}

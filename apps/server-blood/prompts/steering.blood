@@ -1,0 +1,111 @@
+namespace server.prompts
+
+@derive(Copy, Eq) priv enum Timing { Immediate, NextStep, InterruptsStep }
+
+priv enum Steering { Declined, Answered, Joined { timing: Timing, agent: str } }
+
+pub fn steer_one(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    app.in_lane(steer_lane(chat), { =>
+        claim_and_steer(app, chat, id)?
+    })?
+}
+
+pub fn steer_through(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    app.in_lane(steer_lane(chat), { =>
+        let is_sent = true
+        let is_found = false
+        for queued in queue_of(app, chat)? {
+            if is_found || !is_sent { break }
+            if is_event(queued) { continue }
+            is_found = queued.said("id") == id
+            is_sent = claim_and_steer(app, chat, queued.said("id"))?
+        }
+        is_sent && is_found
+    })?
+}
+
+fn steer_waiting(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.in_lane(steer_lane(chat), { => while next_to_steer(app, chat)? is .Some(id) { if !claim_and_steer(app, chat, id)? { return () } } })?
+}
+
+priv fn next_to_steer(app: server.app.App, chat: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let queue = queue_of(app, chat)?
+    if queue.len() == 0 { return .None }
+    let steers_messages = server.sessions.bot_of_chat(app, chat)? is .Some(_)
+    let steers_events = parked_question(app, chat)? is .None
+    for item in queue { if (if is_event(item) { steers_events } else { steers_messages }) { return item.owned("id") } }
+    .None
+}
+
+priv fn claim_and_steer(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(item) = claim_one(app, chat, id)? else { return false }
+    steer_claimed(app, chat, item)?
+}
+
+priv fn steer_claimed(app: server.app.App, chat: str, item: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let steered: Option<Steering> = try steer_into_turn(app, chat, item)
+    let id = item.said("id")
+    match steered ?? .Declined {
+        .Declined => {
+            app.with_store({ mut store => server.chats.release_prompt(mut store.db, chat, id)? })?
+            false
+        },
+        .Answered => {
+            app.with_store({ mut store => server.chats.complete_prompt(mut store.db, chat, id)? })?
+            true
+        },
+        .Joined { timing, agent } => {
+            absorb(app, chat, item, timing)?
+            if timing == .InterruptsStep { let _ = try interrupt_step(app, agent) }
+            true
+        },
+    }
+}
+
+priv fn absorb(app: server.app.App, chat: str, item: server.values.Value, timing: Timing) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = item.said("id")
+    app.with_store({ mut store => store.atomic({ mut store =>
+        if timing == .NextStep {
+            server.chats.mark_steered(mut store.db, chat, id)?
+            server.delivery.write_queue(mut store, chat)?
+        } else {
+            server.delivery.write_prompt(mut store, app.settings.id, chat, server.delivery.queued_prompt(item))?
+            server.chats.complete_prompt(mut store.db, chat, id)?
+        }
+    })? })?
+}
+
+pub fn interrupt_step(app: server.app.App, agent: str) -> bool needs { server.app.AppHost } fails { server.link.Failure } { server.sessions.ask_agent(app, "interruptStep", agent, server.values.object())?.as_flag() ?? false }
+
+priv fn steer_into_turn(app: server.app.App, chat: str, item: server.values.Value) -> Steering needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if is_compact(item.said("text")) { return .Declined }
+    if answers_question(app, chat, item)? { return .Answered }
+    let agent = server.sessions.agent_of(app, chat)?
+    let timing = timing_for(app, chat, agent)?
+    let prompt = prompt_input(app, chat, item)?
+    let details = server.values.object().with("input", prompt.input)
+    if timing != .Immediate { details.put("steerId", server.values.text(item.said("id"))) }
+    let id = agent.said("sessionId")
+    if !(server.sessions.ask_agent(app, "steer", id, details)?.as_flag() ?? false) { return .Declined }
+    mark_contexts_delivered(app, chat, prompt.delivered)?
+    .Joined { timing, agent: id }
+}
+
+priv fn timing_for(app: server.app.App, chat: str, agent: server.values.Value) -> Timing needs { server.app.AppHost } fails { server.db.Failure } {
+    if !agent.is_on("steersAtNextStep") { return .Immediate }
+    if server.sessions.bot_of_chat(app, chat)? is .None { return .NextStep }
+    .InterruptsStep
+}
+
+priv fn answers_question(app: server.app.App, chat: str, item: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if is_event(item) { return false }
+    let .Some(question) = parked_question(app, chat)? else { return false }
+    record_prompt(app, chat, server.delivery.queued_prompt(item))?
+    let agent = server.sessions.agent_of(app, chat)?
+    let details = server.values.object().with_copy("questionId", question).with("reply", input_with(app, item.said("text"), item)?)
+    server.sessions.ask_agent(app, "replyToQuestion", agent.said("sessionId"), details)?.as_flag() ?? false
+}
+
+pub fn record_prompt(app: server.app.App, chat: str, prompt: server.delivery.Prompt) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store => server.delivery.write_prompt(mut store, app.settings.id, chat, prompt)? })? })?
+}

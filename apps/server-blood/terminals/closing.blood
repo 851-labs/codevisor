@@ -1,0 +1,158 @@
+namespace server.terminals
+
+pub struct Closing { pub request: u64, pub operation: str, pub answer: ClosingAnswer, pub waiting: Vec<str>, pub failure: Option<str> }
+
+pub enum ClosingAnswer { Done, Flag { value: bool }, Count { count: u64 } }
+
+pub fn Terminals.close(mut terminals: Terminals, request: u64, operation: str, id: str) needs { TerminalHost } {
+    if terminals.wanted(request, operation, id) is .None { return }
+    terminals.close_all(request, operation, .Done, [id.clone()])
+}
+
+pub fn Terminals.close_session(mut terminals: Terminals, request: u64, session: str) needs { TerminalHost } {
+    let .Some(id) = terminals.terminal_for(session) else { return terminals.effects.push(.Flag { request, value: false }) }
+    let .Some(at) = terminals.wanted(request, "closeTerminalForSession", id) else { return }
+    let was_open = !terminals.list[at].is_closed
+    terminals.close_all(request, "closeTerminalForSession", .Flag { value: was_open }, [id])
+}
+
+pub fn Terminals.close_sessions(mut terminals: Terminals, request: u64, prefix: str) needs { TerminalHost } {
+    let start = std.text.lower(prefix)
+    let ids: Vec<str> = [terminal.id.clone() for terminal in terminals.list if terminals.is_current(terminal) && std.text.lower(terminal.session).starts_with(start)]
+    let count = ids.len()
+    terminals.close_all(request, "closeTerminalsForSessionPrefix", .Count { count }, ids)
+}
+
+pub fn Terminals.take_exit(mut terminals: Terminals, key: u64, code: i64) needs { TerminalHost } {
+    let .Some(at) = terminals.shell_position(key) else { return }
+    terminals.shells[at].note_exited(code)
+    terminals.shells[at].begin_stopping(terminals.trees, terminals.events)
+    terminals.retire_if_over(at)
+}
+
+pub fn Terminals.take_stopped(mut terminals: Terminals, key: u64, failure: Option<str>) needs { TerminalHost } {
+    let .Some(at) = terminals.shell_position(key) else { return }
+    terminals.shells[at].note_stopped(failure)
+    if failure is .Some(message) { if terminals.position_of_shell(key) is .Some(terminal) { terminals.fail_closing(terminal, message) } }
+    terminals.retire_if_over(at)
+}
+
+pub fn Terminals.retire_if_over(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    if !terminals.shells[at].is_over() { return }
+    let .Ok(shell) = try terminals.shells.swap_remove(at) else { return }
+    let key = shell.key
+    let code = shell.code()
+    terminals.trees.forget(shell.tree)
+    Shell.release(move shell)
+    if terminals.position_of_shell(key) is .Some(terminal) { terminals.end_shell(terminal, .Some(code)) }
+}
+
+pub fn Terminals.end_shell(mut terminals: Terminals, at: u64, code: Option<i64>) needs { TerminalHost } {
+    terminals.discard_resume_file(at)
+    terminals.list[at].host = .Nothing
+    terminals.list[at].restoring = .None
+    terminals.push_exit(at, code)
+    if terminals.list[at].is_closing { return terminals.finish_closing(at) }
+
+    terminals.list[at].is_closed = true
+    terminals.forget_session(at)
+    terminals.drop_if_unwatched(at)
+}
+
+pub fn Terminals.finish_closing(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    let id = terminals.list[at].id.clone()
+    terminals.list[at].is_closed = true
+    terminals.forget_session(at)
+    terminals.drop(at)
+    terminals.settle(id, .None)
+}
+
+pub fn Terminals.drop_if_unwatched(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    let terminal = terminals.list[at]
+    if terminal.is_closed && !terminal.is_external && terminal.viewers.len() == 0 { terminals.drop(at) }
+}
+
+pub fn Terminals.drop(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    terminals.end_reports(at)
+    terminals.discard_resume_file(at)
+    if terminals.list[at].shell_key() is .Some(key) {
+        if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].begin_stopping(terminals.trees, terminals.events) }
+    }
+    if (try terminals.list.swap_remove(at)) is .Ok(terminal) { Terminal.free(move terminal) }
+}
+
+pub fn Terminals.forget_session(mut terminals: Terminals, at: u64) {
+    let session = terminals.list[at].session.clone()
+    if (try terminals.sessions.get(session)) is .Ok(id) { if id != terminals.list[at].id { return } } else { return }
+    let _ = terminals.sessions.remove(session)
+}
+
+priv fn Terminals.terminal_for(terminals: Terminals, session: str) -> Option<str> {
+    if (try terminals.sessions.get(session)) is .Ok(id) { return .Some(id.clone()) }
+    let wanted = std.text.lower(session)
+    let at = terminals.list.find_index({ terminal => terminals.is_current(terminal) && std.text.lower(terminal.session) == wanted })?
+    .Some(terminals.list[at].id.clone())
+}
+
+priv fn Terminals.is_current(terminals: Terminals, terminal: Terminal) -> bool {
+    match try terminals.sessions.get(terminal.session) { .Ok(id) => id == terminal.id, .Err(_) => false }
+}
+
+priv fn Terminals.close_all(mut terminals: Terminals, request: u64, operation: str, move answer: ClosingAnswer, ids: Vec<str>) needs { TerminalHost } {
+    let closing = Closing { request, operation: operation.clone(), answer, waiting: ids.clone(), failure: .None }
+    if ids.len() == 0 { return terminals.answer_closing(closing) }
+    terminals.closings.push(closing)
+    for id in ids { if terminals.position(id) is .Some(at) { terminals.begin_closing(at) } }
+}
+
+priv fn Terminals.begin_closing(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    if terminals.list[at].is_closing { return }
+    terminals.list[at].is_closing = true
+    match terminals.list[at].host.clone() {
+        .Shell { key } => {
+            let .Some(shell) = terminals.shell_position(key) else { return terminals.finish_closing(at) }
+            terminals.shells[shell].begin_stopping(terminals.trees, terminals.events)
+        },
+        .Elsewhere { can_stop } => terminals.close_external(at, can_stop),
+        .Nothing | .Queued { .. } => terminals.finish_closing(at),
+    }
+}
+
+priv fn Terminals.close_external(mut terminals: Terminals, at: u64, can_stop: bool) needs { TerminalHost } {
+    let id = terminals.list[at].id.clone()
+    if can_stop {
+        let _ = terminals.call(.Stop { terminal: id.clone() }, .Some(.Stop { terminal: id }))
+        return
+    }
+    if !terminals.list[at].is_closed { let _ = terminals.call(.Kill { terminal: id }, .None) }
+    terminals.finish_closing(at)
+}
+
+priv fn Terminals.fail_closing(mut terminals: Terminals, at: u64, message: str) {
+    terminals.list[at].is_closing = false
+    terminals.settle(terminals.list[at].id.clone(), .Some(message.clone()))
+}
+
+priv fn Terminals.settle(mut terminals: Terminals, id: str, failure: Option<str>) {
+    let finished: Vec<Closing> = []
+    for at in 0..terminals.closings.len() {
+        if !terminals.closings[at].waiting.contains(id) { continue }
+        terminals.closings[at].waiting.retain { waiting => waiting != id }
+        if terminals.closings[at].failure is .None { terminals.closings[at].failure = failure.clone() }
+        if terminals.closings[at].waiting.len() == 0 { finished.push(terminals.closings[at].clone()) }
+    }
+    terminals.closings.retain { closing => closing.waiting.len() > 0 }
+    for closing in finished { terminals.answer_closing(closing) }
+}
+
+priv fn Terminals.answer_closing(mut terminals: Terminals, closing: Closing) {
+    let request = closing.request
+    if closing.failure is .Some(message) { return terminals.refuse(request, closing.operation, message) }
+    match closing.answer {
+        .Done => terminals.done(request),
+        .Flag { value } => terminals.effects.push(.Flag { request, value }),
+        .Count { count } => terminals.effects.push(.Count { request, count }),
+    }
+}
+
+pub fn Terminals.hang_up(terminals: Terminals) needs { std.sys.ProcSys } { for shell in terminals.shells { shell.hang_up() } }

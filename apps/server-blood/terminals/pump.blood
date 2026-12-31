@@ -1,0 +1,111 @@
+namespace server.terminals
+
+priv const CHUNK_BYTES: u64 = 65536
+priv const MOST_UNREAD_CHUNKS: u64 = 4
+priv const FOREVER: i32 = -1
+priv const WAKE: u64 = 0
+priv const DEVICE: u64 = 1
+
+pub enum Order { Write { text: str }, Credit, Stop }
+
+pub linear struct Pump {
+    key: u64,
+    device: std.os.Fd,
+    wakes: std.os.Fd,
+    orders: std.sync.Receiver<Order>,
+    events: std.sync.Sink<TerminalEvent>,
+    unwritten: std.bytes.Bytes,
+    unfinished: Vec<u8>,
+    credits: u64,
+}
+
+pub fn Pump.run(mut pump: Pump) needs { std.os.Libc } {
+    while pump.take_orders() && pump.move_bytes() {}
+    let _ = pump.events.send(.Ended { key: pump.key })
+}
+
+pub fn Pump.release(move pump: Pump) needs { std.os.Libc } {
+    let Pump { key, device, wakes, orders, events, unwritten, unfinished, credits } = move pump
+    std.os.close_quiet(move device)
+    std.os.close_quiet(move wakes)
+    std.sync.Receiver.release(move orders)
+    std.sync.Sink.release(move events)
+}
+
+priv fn Pump.take_orders(mut pump: Pump) -> bool {
+    loop {
+        match pump.orders.try_recv() {
+            .Ok(.Write { text }) => pump.unwritten.push_str(text),
+            .Ok(.Credit) => { pump.credits += 1 },
+            .Ok(.Stop) => { return false },
+            .Err(.Empty) => { return true },
+            .Err(.Closed) => { return false },
+        }
+    }
+}
+
+priv fn Pump.move_bytes(mut pump: Pump) -> bool needs { std.os.Libc } {
+    let ready = pump.wait()
+    if ready.items[WAKE].revents != 0 { forget_wakes(pump.wakes) }
+    if ready.items[DEVICE].revents == 0 { return true }
+    if pump.unwritten.len() > 0 { pump.write_some() }
+    pump.credits == 0 || pump.read_some()
+}
+
+priv fn Pump.wait(pump: Pump) -> std.os.PollBatch needs { std.os.Libc } {
+    let watched = std.os.poll_batch(pump.wakes.borrow().raw_fd(), std.os.POLLIN)
+    let interest = pump.interest()
+    let device = if interest == 0 { -1 } else { pump.device.borrow().raw_fd() }
+    watched.items[DEVICE] = std.os.PollFd { fd: device, events: interest, revents: 0 }
+    let _ = try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(2), FOREVER)
+    watched
+}
+
+priv fn Pump.interest(pump: Pump) -> i16 {
+    let reading = if pump.credits > 0 { std.os.POLLIN } else { 0 }
+    let writing = if pump.unwritten.len() > 0 { std.os.POLLOUT } else { 0 }
+    reading | writing
+}
+
+priv fn Pump.write_some(mut pump: Pump) needs { std.os.Libc } {
+    let waiting = pump.unwritten.view_of()
+    let piece = waiting[..std.num.min(waiting.len(), CHUNK_BYTES)]
+    match try std.os.Libc.write(pump.device.borrow().raw_fd(), piece) {
+        .Ok(written) => pump.unwritten.consume(written.to_u64()),
+        .Err(errno) => { if !can_try_again(errno) { pump.unwritten.clear() } },
+    }
+}
+
+priv fn Pump.read_some(mut pump: Pump) -> bool needs { std.os.Libc } {
+    let chunk: Vec<u8> = Vec.filled(CHUNK_BYTES, 0)
+    match try std.os.Libc.read(pump.device.borrow().raw_fd(), mut chunk) {
+        .Ok(count) => {
+            if count <= 0 { return false }
+            pump.publish(chunk[..count.to_u64()])
+            true
+        },
+        .Err(errno) => can_try_again(errno),
+    }
+}
+
+priv fn Pump.publish(mut pump: Pump, bytes: [u8]) {
+    pump.unfinished.append_copy(bytes.to_vec())
+    let text = take_text(mut pump.unfinished)
+    if text == "" { return }
+    pump.credits -= 1
+    let _ = pump.events.send(.Output { key: pump.key, text })
+}
+
+priv fn take_text(mut bytes: Vec<u8>) -> str {
+    let whole = server.text.whole_characters(bytes)
+    let text = std.text.from_utf8_lossy(bytes[..whole])
+    bytes = bytes[whole..].to_vec()
+    text
+}
+
+priv fn forget_wakes(wakes: std.os.Fd) needs { std.os.Libc } {
+    let sent: Vec<u8> = Vec.filled(64, 0)
+    let _ = try std.os.Libc.read(wakes.borrow().raw_fd(), mut sent)
+}
+
+priv fn can_try_again(errno: std.os.Errno) -> bool { errno.code == std.os.EINTR || errno.code == std.os.EAGAIN }

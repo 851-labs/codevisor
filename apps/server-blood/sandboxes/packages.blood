@@ -1,0 +1,40 @@
+namespace server.sandboxes
+
+priv const CLOUD_ONLY: str = "Only Codevisor Cloud, through this sandbox's provider, can do this"
+
+fn packaging_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let is_archive = request.is("POST", "/v1/sandbox-archive")
+    if !is_archive && !request.is("POST", "/v1/sandbox-restore") { return .None }
+    if !request.is_direct_local() { fail server.http.refused(403, CLOUD_ONLY) }
+    let body = connection.json()?
+    .Some(server.http.ok(if is_archive { server.transfers.store_archive(app, body)? } else { restore_package(app, body)? }))
+}
+
+priv fn restore_package(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if ["archivedId", "sandboxId", "remoteProjectId", "name", "provider"].to_vec().any({ name => !request.has(name) }) { fail server.http.bad_request("Expected a sandbox restore request") }
+    let archived = request.said("archivedId")
+    let claimed = ask_cloud(app, "POST", "/api/machine/sandbox-archives/$archived/claim?format=2")?
+    let payload = server.transfers.opened_archive(app, claimed.said("sealed"))?.payload
+    if payload.said("sandboxId") != archived { fail server.http.refused(500, "that package is for another sandbox") }
+    let is_elsewhere = request.has("workspaceId") && payload.has("workspaceId") && !server.sessions.is_same(payload.said("workspaceId"), request.said("workspaceId"))
+    if is_elsewhere { fail server.http.refused(500, "Wrong workspace for this archive") }
+    let workspace = std.text.lower(server.text.either(payload.owned("workspaceId"), request.owned("workspaceId")) ?? fail server.http.refused(500, "that package has no workspace to restore"))
+
+    let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-sandbox-restore-"))?
+    defer server.files.remove_tree_quietly(folder)
+    let shelf = server.transfers.shelf_in(server.files.join(folder, "chats"))
+    server.transfers.unpack(app, payload, shelf.folder)?
+    let project = request.said("remoteProjectId")
+    if payload.part("work") is .Some(work) {
+        let _ = ask_own_chats(app, server.values.object().with_text("action", "restore_work").with_real("format", server.transfers.FORMAT).with_text("projectId", project).with("work", work))?
+    }
+    let space = server.values.object().with_text("id", workspace).with_text("projectId", server.db.canonical_id(project)).with_text("name", payload.owned("workspaceName") ?? request.said("name")).with_flag("hasCustomName", false).with("labels", server.values.object().with_copy_as(WORKSPACE_LABEL, request, "sandboxId"))
+    let _ = save_workspace_here(app, workspace, space)?
+
+    let has_chats = payload.items_of("chatFiles").len > 0
+    let record = server.values.object().with_copy_as("id", request, "sandboxId").with_copy("provider", request).with_copy("name", request).with_text("projectId", project).with_text("state", "ready").with_text("createdAt", iso_now())
+        .with_text("machineId", app.settings.id).with_flag("restoresWorkspace", true).with_text("workspaceId", workspace).with_flag("hasSavedChats", has_chats)
+    let setup = Setup.new(record)
+    bring_back_chats(app, mut setup, shelf)?
+    server.values.object().with_text("workspaceId", workspace).with_flag("chats", has_chats).with_flag("work", payload.has("work"))
+}

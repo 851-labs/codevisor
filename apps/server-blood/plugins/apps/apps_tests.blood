@@ -1,0 +1,24 @@
+namespace server.plugins.apps
+
+test "puts the preamble inside the head, after the doctype or first" {
+    assert with_preamble("<!doctype html><html><HEAD lang=\"é\"><title>A</title>", "P") == "<!doctype html><html><HEAD lang=\"é\">P<title>A</title>"
+    assert with_preamble(" <!DOCTYPE html><p>A", "P") == " <!DOCTYPE html>P<p>A"
+    assert with_preamble("<header>A", "P") == "P<header>A"
+}
+
+test "writes JSON that can't end its script" {
+    assert script_json(server.values.texts(["</script>\u{2028}\u{2029}"])) == r#"["\u003c/script>\u2028\u2029"]"#
+}
+
+test "allows only web origins an app may name" {
+    let domains = server.values.texts(["https://a.example", "wss://*.b.example:443", "javascript:alert(1)", "http://c.example", "https://d.example/x", "https://e.example; x"])
+    let sound = server.values.object().with("ui", server.values.object().with("csp", server.values.object().with("connectDomains", domains)).with("permissions", server.values.object().with("clipboardWrite", server.values.null())))
+    let sandbox = sandbox_of(sound)
+    assert sandbox.connect == ["https://a.example", "wss://*.b.example:443"]
+    assert sandbox.frame_allow() == "clipboard-write"
+    assert sandbox.app_policy().contains("; connect-src https://a.example wss://*.b.example:443; frame-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'")
+    assert sandbox.shell_policy().contains("connect-src 'self' https://a.example wss://*.b.example:443; frame-src http://127.0.0.1:* http://localhost:*;")
+
+    let unsound = server.values.object().with("ui", server.values.object().with("csp", server.values.object().with("connectDomains", server.values.list([server.values.text("https://a.example"), server.values.number(1)]))))
+    assert sandbox_of(unsound).connect == []
+}

@@ -1,0 +1,131 @@
+namespace server.fleet
+
+priv const SESSION_EVENT: str = "fleet.session_event"
+
+pub fn take_call(app: server.app.App, call: FleetCall, path: str, args: server.values.Value) -> server.gateway.Exchange needs { server.app.AppHost } {
+    if call.is_from_connected_agent { return refused(403, "Connected agents can only call tools", .None) }
+    try {
+        let result = received(app, call, path, args)?
+        server.gateway.Exchange { status: 200, body: server.values.object().with("result", result) }
+    } catch {
+        server.http.Refused { status, message, code, details } => refused(status, message, code),
+        server.http.Gone { .. } => refused(500, "The call ended early", .None),
+        server.db.Failure { message, code, missing } => refused(if missing == "" { 500 } else { 404 }, message, .None),
+        server.link.Failure { message, .. } => refused(500, message, .None),
+    }
+}
+
+priv fn refused(status: u16, message: str, code: Option<str>) -> server.gateway.Exchange {
+    server.gateway.Exchange { status, body: server.values.object().with("error", server.values.object().with_text("message", message).with_some_text("code", code)) }
+}
+
+priv fn received(app: server.app.App, call: FleetCall, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    match path {
+        "fleet.session_event" => server.values.object().with_flag("delivered", take_session_event(app, call, args)?),
+        "fleet.thread_message" => server.values.object().with_flag("delivered", server.botdesk.take_thread_message(app, call, args)?),
+        "fleet.agents_archived" => server.values.object().with_number("archived", take_archived(app, call, args)?),
+        "fleet.agents_moved" => server.values.object().with_number("moved", take_moved(app, call, args)?),
+        "fleet.bot_import" => server.botdesk.take_import(app, call, args)?,
+        "fleet.bots" => server.values.object().with_number("bots", take_bots(app, call, args)?),
+        "fleet.exec_task" => server.values.object().with_flag("delivered", take_task_news(app, call, args)?),
+        "fleet.exec_control" => take_task_order(app, call, args)?,
+        "fleet.feed" => server.values.object().with_flag("saved", server.feeddesk.take_change(app, call, args)?),
+        "fleet.feed_media" => server.feeddesk.read_media(app, call, args)?,
+        "fleet.mirror" => take_mirror_order(app, call, args)?,
+        "fleet.upload_files" => upload_files(app, call, args)?,
+        "fleet.sandbox_action" => take_sandbox_action(app, call, args)?,
+        "fleet.sandbox_agent" => take_agent_order(app, call, args)?,
+        "fleet.sandbox_chats" => take_chats_action(app, call, args)?,
+        _ => fail server.http.not_found("Unknown fleet call: $path"),
+    }
+}
+
+priv fn take_session_event(app: server.app.App, call: FleetCall, args: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("send events")?
+    let session = args.owned("sessionId")
+    let delivery = args.owned("deliveryId")
+    let text = args.owned("text")
+    if session is .None || delivery is .None || text is .None { fail server.http.bad_request("Expected { sessionId, deliveryId, text }") }
+    let .Ok(target) = try server.sessions.summary_of(app, session ?? "") else { fail server.http.not_found("No such session on this machine") }
+    if server.sessions.is_archived(app, target)? { fail server.http.refused(409, "That chat is archived") }
+    let id = target.said("id")
+    let prompt = server.values.object().with_some_text("deliveryId", delivery).with_text("receivedAt", server.db.now()).with_text("sessionId", id).with_some_text("text", text)
+    let is_accepted = app.with_store({ mut store => server.bots.accept_prompt(mut store.db, prompt)? })?
+    if is_accepted { server.prompts.drain_later(app, id) }
+    is_accepted
+}
+
+priv fn take_archived(app: server.app.App, call: FleetCall, args: server.values.Value) -> u64 needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("archive agents")?
+    let given = args.items_of("agentIds").to_vec()
+    if args.part("agentIds") is .None || given.any({ id => id.as_text() is .None }) { fail server.http.bad_request("Expected { agentIds: string[] }") }
+    let creators = args.texts_of("agentIds")
+    let machine = call.origin.said("machineId")
+    server.archives.close_tabs_of_remote(app, creators, machine)?
+    server.archives.archive_children(app, creators, machine)?
+}
+
+priv fn take_moved(app: server.app.App, call: FleetCall, args: server.values.Value) -> u64 needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("move agents")?
+    let from = args.owned("fromAgentId") ?? fail server.http.bad_request("Expected { fromAgentId, toAgentId }")
+    let to = args.owned("toAgentId") ?? fail server.http.bad_request("Expected { fromAgentId, toAgentId }")
+    let move_request = server.values.object().with_text("fromAgentId", from).with_text("toAgentId", to).with_copy("toMachineId", args).with_text("creatorMachineId", call.origin.said("machineId"))
+    server.botdesk.move_local_agents(app, move_request)?.len()
+}
+
+priv fn take_bots(app: server.app.App, call: FleetCall, args: server.values.Value) -> u64 needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("list bots")?
+    let bots: Vec<server.values.Value> = []
+    if args.part("bots") is .None { fail server.http.bad_request("Expected { bots: [{ botId, name }] }") }
+    for bot in args.items_of("bots").to_vec() {
+        if bot.owned("botId") is .None || bot.owned("name") is .None { fail server.http.bad_request("Expected { bots: [{ botId, name }] }") }
+        bots.push(server.values.object().with_copy("botId", bot).with_copy("name", bot).with_some_text("about", bot.owned("about")))
+    }
+    app.with_store({ mut store => server.bots.replace_fleet_bots(mut store.db, call.origin, bots)? })?
+    let _ = server.botdesk.sync_all_instructions(app)
+    bots.len()
+}
+
+priv fn take_task_news(app: server.app.App, call: FleetCall, args: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("send events")?
+    if !server.shapes.matches("ExecTaskEvent", args) { fail server.http.bad_request("Expected { sessionId, task, outputTail }") }
+    server.tasks.take_news(app, args, server.tasks.Machine { id: call.origin.said("machineId"), name: call.origin.said("machineName") })
+    true
+}
+
+priv fn take_task_order(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("do that")?
+    if !server.shapes.matches("FleetExecControl", args) { fail server.http.bad_request("Expected { action, taskId }") }
+    server.tasks.control(app, args)
+}
+
+priv fn take_mirror_order(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("sync here")?
+    if !server.shapes.matches("FleetMirrorAction", args) { fail server.http.bad_request("Expected a mirror action") }
+    server.copies.take_order(app, args, call.origin.said("machineId")) catch { thrown => fail server.http.refused(500, thrown.message) }
+}
+
+priv fn take_sandbox_action(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("manage sandboxes")?
+    if !app.settings.joins_cloud { fail server.http.refused(501, "Sandboxes are unavailable here") }
+    server.sandboxes.receive_action(app, args)?
+}
+
+priv fn take_agent_order(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("delegate")?
+    server.sandboxes.receive_agent_order(app, args, call.origin)?
+}
+
+priv fn take_chats_action(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("move chats")?
+    server.transfers.take_action(app, args)?
+}
+
+priv fn upload_files(app: server.app.App, call: FleetCall, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    call.require_verified("fetch uploads")?
+    if !app.settings.has_tools { fail server.http.refused(501, "Browser uploads aren't available here") }
+    let chat = args.owned("sessionId")
+    let paths = args.items_of("paths").to_vec()
+    if chat is .None || !args.has("paths") || paths.any({ path => path.as_text() is .None }) { fail server.http.bad_request("Expected { sessionId, paths }") }
+    server.browser.files_for_machine(app, server.db.canonical_id(chat ?? ""), args.texts_of("paths")) catch { thrown => fail server.http.refused(500, thrown.message) }
+}

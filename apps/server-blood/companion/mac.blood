@@ -1,0 +1,62 @@
+namespace server.companion
+
+pub const NO_APP: str = "Computer Use requires the native Codevisor app on macOS"
+
+priv struct Door { place: str, token: str }
+
+priv const TOKEN_FILE: str = "computer-use-token"
+priv const PLACE_NAME: str = "CODEVISOR_COMPUTER_USE_SOCKET"
+priv const TOKEN_NAME: str = "CODEVISOR_COMPUTER_USE_TOKEN"
+priv const HASH_START: u32 = 2166136261
+priv const HASH_STEP: u32 = 16777619
+
+pub fn is_app_open(app: server.app.App) -> bool needs { server.app.AppHost } { door_of(app) is .Some(_) }
+
+pub fn line_to_app(app: server.app.App) -> Line needs { server.app.AppHost } fails { Refusal } {
+    let door = door_of(app) ?? fail Refusal { message: NO_APP.clone() }
+    let .Ok(fd) = move try std.os.unix_connect(door.place) else { fail Refusal { message: NO_APP.clone() } }
+    let line = line_over(app.crew, move fd)?
+    let greeted = try line.tidy(server.values.object().with_text("type", "authenticate").with_text("token", door.token))
+    if greeted is .Err(refusal) {
+        line.close()
+        Line.release(move line)
+        fail refusal.clone()
+    }
+    move line
+}
+
+pub fn ask_app(app: server.app.App, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    let line = line_to_app(app)?
+    let answer = try line.tidy(payload)
+    line.close()
+    Line.release(move line)
+    match answer {
+        .Ok(value) => value.clone(),
+        .Err(refusal) => fail refusal.clone(),
+    }
+}
+
+pub fn app_socket(data: str) -> str needs { server.environment.Account } { "/tmp/codevisor-cu-${server.environment.account_id()}-${place_hash(data)}.sock" }
+
+fn place_hash(text: str) -> str {
+    let hash = HASH_START
+    for byte in std.bytes.of_str(text) { hash = (hash ^ byte.to_u32()).wrapping_mul(HASH_STEP) }
+    without_zeros(std.enc.hex_str([(hash >> 24).to_u8(), (hash >> 16 & 255).to_u8(), (hash >> 8 & 255).to_u8(), (hash & 255).to_u8()]))
+}
+
+priv fn without_zeros(hex: str) -> str {
+    let digits = [digit for digit in hex.chars()]
+    let start: u64 = 0
+    while start + 1 < digits.len() && digits[start] == '0' { start += 1 }
+    "${hex[start..]}"
+}
+
+priv fn door_of(app: server.app.App) -> Option<Door> needs { server.app.AppHost } {
+    let env = server.environment.Environment.inherited()
+    if env.get(PLACE_NAME) is .Some(place) && env.get(TOKEN_NAME) is .Some(token) { return .Some(Door { place, token }) }
+    let place = app_socket(app.settings.data)
+    if !server.files.exists(place) { return .None }
+    let token = std.text.trim(server.files.text_of(server.files.join(app.settings.data, TOKEN_FILE)) ?? return .None)
+    if token == "" { return .None }
+    .Some(Door { place, token })
+}

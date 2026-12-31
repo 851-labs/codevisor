@@ -1,0 +1,114 @@
+namespace server.qr
+
+pub struct Code { pub size: u64, priv is_dark: Vec<bool> }
+
+priv const MASKS: u64 = 8
+priv const LIGHT_LIGHT: str = "█"
+priv const LIGHT_DARK: str = "▀"
+priv const DARK_LIGHT: str = "▄"
+priv const DARK_DARK: str = " "
+priv const RUN: u64 = 5
+
+pub fn code_of(text: str) -> Option<Code> {
+    let content = std.bytes.of_str(text).clone()
+    let version = version_for(content.len())?
+    let grid = empty_grid(version)
+    grid.fill(words_of(content, version))
+    let best = grid.clone()
+    let least: Option<u64> = .None
+    for mask in 0..MASKS {
+        let tried = grid.masked(mask)
+        let burden = tried.burden()
+        if burden < (least ?? burden + 1) {
+            least = .Some(burden)
+            best = tried
+        }
+    }
+    .Some(Code { size: best.size, is_dark: best.is_dark.clone() })
+}
+
+pub fn Code.is_dark_at(code: Code, row: u64, column: u64) -> bool { row < code.size && column < code.size && code.is_dark[row * code.size + column] }
+
+pub fn Code.lines(code: Code) -> Vec<str> {
+    let lines = [std.text.repeat(DARK_LIGHT, code.size + 2)].to_vec()
+    let row: u64 = 0
+    while row < code.size {
+        let cells = [pair(code.is_dark_at(row, column), code.is_dark_at(row + 1, column)) for column in 0..code.size]
+        lines.push("$LIGHT_LIGHT${std.text.join(cells, "")}$LIGHT_LIGHT")
+        row += 2
+    }
+    lines
+}
+
+priv fn pair(is_top_dark: bool, is_bottom_dark: bool) -> str {
+    match (is_top_dark, is_bottom_dark) {
+        (true, true) => DARK_DARK.clone(),
+        (true, false) => DARK_LIGHT.clone(),
+        (false, true) => LIGHT_DARK.clone(),
+        (false, false) => LIGHT_LIGHT.clone(),
+    }
+}
+
+priv fn Grid.masked(grid: Grid, mask: u64) -> Grid {
+    let result = grid.clone()
+    result.draw_format(mask)
+    for row in 0..grid.size {
+        for column in 0..grid.size {
+            if !grid.fixed(row, column) && flips(mask, row, column) { result.set(row, column, !grid.dark(row, column)) }
+        }
+    }
+    result
+}
+
+priv fn flips(mask: u64, row: u64, column: u64) -> bool {
+    match mask {
+        0 => (row + column) % 2 == 0,
+        1 => row % 2 == 0,
+        2 => column % 3 == 0,
+        3 => (row + column) % 3 == 0,
+        4 => (row / 2 + column / 3) % 2 == 0,
+        5 => row * column % 2 + row * column % 3 == 0,
+        6 => (row * column % 2 + row * column % 3) % 2 == 0,
+        _ => ((row + column) % 2 + row * column % 3) % 2 == 0,
+    }
+}
+
+priv fn Grid.burden(grid: Grid) -> u64 { grid.lines_burden(false) + grid.lines_burden(true) + grid.squares_burden() + grid.balance_burden() }
+
+priv fn Grid.lines_burden(grid: Grid, is_turned: bool) -> u64 {
+    let total: u64 = 0
+    for line in 0..grid.size {
+        let run: u64 = 0
+        let recent: u64 = 0
+        let last = false
+        for at in 0..grid.size {
+            let is_dark = if is_turned { grid.dark(at, line) } else { grid.dark(line, at) }
+            run = if at > 0 && is_dark == last { run + 1 } else { 1 }
+            last = is_dark
+            if run == RUN { total += 3 }
+            if run > RUN { total += 1 }
+            recent = ((recent << 1) | (if is_dark { 1 } else { 0 })) & 2047
+            if at >= 10 && (recent == 93 || recent == 1488) { total += 40 }
+        }
+    }
+    total
+}
+
+priv fn Grid.squares_burden(grid: Grid) -> u64 {
+    let total: u64 = 0
+    for row in 0..grid.size - 1 {
+        for column in 0..grid.size - 1 {
+            let is_dark = grid.dark(row, column)
+            if is_dark == grid.dark(row, column + 1) && is_dark == grid.dark(row + 1, column) && is_dark == grid.dark(row + 1, column + 1) { total += 3 }
+        }
+    }
+    total
+}
+
+priv fn Grid.balance_burden(grid: Grid) -> u64 {
+    let dark: u64 = 0
+    for is_dark in grid.is_dark { if is_dark { dark += 1 } }
+    let percent = dark * 100 / grid.is_dark.len()
+    let off = if percent > 50 { percent - 50 } else { 50 - percent }
+    off / 5 * 10
+}

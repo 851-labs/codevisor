@@ -1,0 +1,50 @@
+namespace server.sessions
+
+pub fn update_session(app: server.app.App, chat: str, changes: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if changes.owned("projectId") is .Some(id) { refuse_moving(app, chat, id, changes)? }
+    apply_update(app, chat, changes)?
+}
+
+pub fn apply_update(app: server.app.App, chat: str, changes: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let workspace = changes.owned("workspaceId")
+    if workspace is .Some(id) { if session_of(app, chat)? is .Some(before) { ensure_workspace(app, id, before, changes)? } }
+    let session = app.with_store({ mut store => server.workspaces.update_session(mut store.db, chat, changes)? })?
+    if workspace is .Some(id) {
+        app.with_store({ mut store => server.workspaces.set_session_workspace(mut store.db, chat, .Some(id.clone()))? })?
+        session = summary_of(app, chat)?
+    }
+    let _ = app.say("session.updated", session.said("id"), session)?
+    session
+}
+
+pub fn delete_session(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let workspace: Option<str> = if session_of(app, chat)? is .Some(session) { session.owned("workspaceId") } else { .None }
+    server.delivery.close_tools(app, chat)
+    server.projects.erase_chat(app, chat)?
+    app.with_store({ mut store => server.workspaces.delete_session(mut store.db, chat)? })?
+    let _ = app.say("session.deleted", chat, server.values.object().with_text("id", chat))?
+    let .Some(id) = workspace else { return }
+    for other in all_sessions(app)? { if other.owned("workspaceId") == .Some(id.clone()) { return } }
+    app.with_store({ mut store => server.workspaces.delete_workspace(mut store.db, id)? })?
+    let _ = app.say("workspace.deleted", id, server.values.object().with_text("id", id))?
+}
+
+priv fn refuse_moving(app: server.app.App, chat: str, project_id: str, changes: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if summary_of(app, chat)?.said("agentSessionId") != "" { fail server.http.refused(409, "Session agent already started; its working directory can no longer move") }
+    let project = server.projects.project_or_fail(app, project_id)?
+    let _ = session_folder(app, project, changes.owned("worktreeName"))?
+}
+
+priv fn ensure_workspace(app: server.app.App, id: str, before: server.values.Value, changes: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let project = server.projects.project_or_fail(app, changes.owned("projectId") ?? before.said("projectId"))?
+    if has_workspace_in(app, id, project)? { return }
+    let name = changes.owned("worktreeName") ?? before.owned("worktreeName") ?? project.said("name")
+    let request = workspace_order(changes)
+        .with_text("id", std.text.lower(id))
+        .with_copy_as("projectId", project, "id")
+        .with_text("name", name)
+        .with_flag("hasCustomName", false)
+        .with_copy_as("rootDirectory", before, "cwd")
+    let workspace = app.with_store({ mut store => server.workspaces.upsert_workspace(mut store.db, request)? })?
+    let _ = app.say("workspace.updated", workspace.said("id"), workspace)?
+}

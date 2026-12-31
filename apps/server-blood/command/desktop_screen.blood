@@ -1,0 +1,62 @@
+namespace server.command
+
+priv const SHARE_SCREEN: str = "codevisor desktop setup --screen"
+priv const TOO_OLD: str = "Codevisor on this machine is too old to share its screen. Update it, then run this again."
+
+fn set_up_screen(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port: port_of(desk, port) }
+    let machine = machine_of(desk)
+    say("==> Checking this machine")
+    let found = at.told("GET", "?screen=1", DESKTOP_QUICK_MS) ?? return FAILED
+    if found.object_of("screen") is .None { return refuse(TOO_OLD) }
+    say("    ${machine.release().name}, ${who_is_there(found)}")
+
+    let screen = found.record("screen")
+    if !screen.has("session") && !screen.texts_of("others").is_empty() { return refuse(server.desktops.someone_else_text(screen.texts_of("others"), found.said("account"))) }
+    if screen.is_text("session", "wayland") { return refuse(server.desktops.WAYLAND_NOT_SHARED) }
+    if !has_screen_programs(at, machine, found) { return FAILED }
+    share_screen(at)
+}
+
+fn remove_screen(desk: Desk, port: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let at = DesktopServer { port: port_of(desk, port) }
+    let found = at.told("GET", "", DESKTOP_QUICK_MS) ?? return FAILED
+    if found.object_of("screen") is .None || found.record("screen").is_text("state", "none") {
+        say("This machine's screen isn't shared.")
+        return OK
+    }
+    let _ = at.told("DELETE", "/screen", DESKTOP_START_MS) ?? return FAILED
+    say("The screen is no longer shared. Nothing on it was closed.")
+    OK
+}
+
+priv fn has_screen_programs(at: DesktopServer, machine: server.desktops.Machine, status: server.values.Value) -> bool needs { server.app.AppHost } {
+    let missing = status.record("screen").texts_of("missing")
+    if missing.is_empty() { return true }
+    let family = machine.install_family(machine.release()) ?? {
+        complain("Codevisor can't install packages on this system. Install these yourself, then run `$SHARE_SCREEN` again: ${std.text.join(missing, ", ")} (TigerVNC's x0vncserver for X11 or wayvnc for Wayland, and notify-send from libnotify).")
+        return false
+    }
+    say("==> Installing ${std.text.join(missing, " and ")} with ${family.manager}")
+    let step = RootStep { what: "Installing packages", path: "/screen/packages", commands: family.screen_commands(missing), rerun: SHARE_SCREEN, is_screen: true }
+    let equipped = step.taken(at, status) ?? return false
+    let still = equipped.record("screen").texts_of("missing")
+    if still.is_empty() { return true }
+    complain("Still missing after the install: ${std.text.join(still, ", ")}")
+    false
+}
+
+priv fn share_screen(at: DesktopServer) -> u8 needs { server.app.AppHost } {
+    let shared = at.told("POST", "/screen", DESKTOP_START_MS) ?? return FAILED
+    let screen = shared.record("screen")
+    match screen.said("state") {
+        "" => return FAILED,
+        "stopped" => {
+            complain("The screen is set up, but isn't shared yet: ${screen.owned("problem") ?? "no reason found"}.")
+            return refuse("Codevisor tries again every 30 seconds. To undo the setup: codevisor desktop remove --screen")
+        },
+        "running" => say("==> The screen is shared. Open this machine in Codevisor and choose the display named Screen."),
+        _ => say("==> Set up. The screen is shared whenever ${shared.said("account")} is logged in at this machine, and nobody is right now."),
+    }
+    OK
+}

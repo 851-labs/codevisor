@@ -1,0 +1,44 @@
+namespace server.tasks
+
+pub fn control(app: server.app.App, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let id = order.said("taskId")
+    if order.is_text("action", "stop") { return if stop(app, id) is .Some(task) { task.shown() } else { server.values.null() } }
+    let task = app.tasks.get(id) ?? return server.values.list([])
+    server.values.texts(last_lines(task, (order.number_of("lines") ?? 0.0).to_u64()))
+}
+
+pub fn of_workspace(app: server.app.App, workspace: str) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let wanted = std.text.lower(workspace)
+    let owned: Vec<server.values.Value> = []
+    for task in app.remote_tasks.values() {
+        let chat: Option<server.values.Value> = try server.sessions.summary_of(app, task.said("sessionId"))
+        if chat is .Some(owner) { if std.text.lower(owner.said("workspaceId")) == wanted { owned.push(task.clone()) } }
+    }
+    owned.sort_by({ left, right => std.text.cmp(left.said("startedAt"), right.said("startedAt")) })
+    owned
+}
+
+pub fn stop_in_workspace(app: server.app.App, workspace: str) needs { server.app.AppHost } {
+    for task in of_workspace(app, workspace) { let _ = try stop_remote(app, task) }
+}
+
+pub fn drop_orphans(app: server.app.App) needs { server.app.AppHost } {
+    for task in app.tasks.running() {
+        if task.command.owner is .Some(owner) { if server.fleet.is_gone(app, owner) { let _ = stop(app, task.id) } }
+    }
+    for task in app.remote_tasks.values() {
+        if server.fleet.is_gone(app, task.record("machine").said("machineId")) { app.remote_tasks.drop(task.said("taskId")) }
+    }
+}
+
+fn stop_remote(app: server.app.App, task: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = task.said("taskId")
+    let _ = ask_machine(app, task, server.values.object().with_text("action", "stop").with_text("taskId", id))?
+    app.remote_tasks.drop(id)
+}
+
+fn ask_machine(app: server.app.App, task: server.values.Value, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = task.record("machine").said("machineId")
+    if machine == app.settings.id { return control(app, order) }
+    server.fleet.call_machine(app, machine, CONTROL_PATH, order, server.fleet.own_origin(app), { => app.is_closing() }) catch { trouble => fail server.fleet.refusal_of(trouble) }
+}

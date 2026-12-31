@@ -1,0 +1,32 @@
+namespace server.http
+
+pub struct Refused {
+    pub status: u16,
+    pub message: str,
+    pub code: Option<str> = .None,
+    pub details: Option<server.values.Value> = .None,
+}
+
+@derive(Copy) pub struct Gone {}
+
+pub fn refused(status: u16, message: str) -> Refused { Refused { status, message: message.clone() } }
+
+pub fn coded(status: u16, message: str, code: str) -> Refused { Refused { status, message: message.clone(), code: .Some(code.clone()) } }
+
+pub fn not_found(message: str) -> Refused { refused(404, message) }
+
+pub fn bad_request(message: str) -> Refused { refused(400, message) }
+
+pub fn Refused.shown(refusal: Refused) -> server.values.Value {
+    server.values.object()
+        .with_text("error", refusal.message)
+        .with_some_text("code", refusal.code)
+        .with_some("details", refusal.details.clone())
+}
+
+pub fn allowed<T>(move outcome: Result<T, server.thrown.Thrown>) -> T fails { Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail refused(500, thrown.message),
+    }
+}

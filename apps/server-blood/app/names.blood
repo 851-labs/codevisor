@@ -1,0 +1,34 @@
+namespace server.app
+
+pub linear struct Names { priv all: std.sync.Shared<std.sync.Mutex<std.Set<str>>> }
+
+pub fn Names.new() -> Names { Names { all: std.sync.Shared.new_mutex(std.Set.new<str>()) } }
+
+pub fn Names.share(names: Names) -> Names { Names { all: names.all.share() } }
+
+pub fn Names.release(move names: Names) {
+    let Names { all } = move names
+    std.sync.Shared.release_mutex(move all)
+}
+
+pub fn Names.has(names: Names, name: str) -> bool { names.all.with_mutex({ mut all => all.contains(name) }) }
+
+pub fn Names.add(names: Names, name: str) -> bool {
+    names.all.with_mutex({ mut all =>
+        let is_new = !all.contains(name)
+        if is_new { all.insert(name.clone()) }
+        is_new
+    })
+}
+
+pub fn Names.drop(names: Names, name: str) -> bool {
+    names.all.with_mutex({ mut all =>
+        let is_known = all.contains(name)
+        if is_known { let _ = all.remove(name) }
+        is_known
+    })
+}
+
+pub fn Names.clear(names: Names) { names.all.with_mutex({ mut all => all = std.Set.new<str>() }) }
+
+pub fn Names.list(names: Names) -> Vec<str> { names.all.with_mutex({ mut all => all.items() }) }

@@ -1,0 +1,105 @@
+namespace server.cdp
+
+pub linear struct Wire { priv voice: Voice, priv waiting: server.harness.Waiting, priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>, priv speech: Speech, priv lacks_command: std.sync.Shared<std.sync.Atomic<bool>> }
+
+pub struct Event { pub method: str, pub params: server.values.Value, pub session: Option<str> }
+
+@derive(Copy, Eq) pub enum Speech { Plain, Extension }
+
+pub const PATIENCE_MS: u64 = 30000
+pub const GONE: str = "Browser debugging connection closed"
+pub const TIMED_OUT: str = "Browser command timed out"
+
+priv const NS_PER_MS: u64 = 1000000
+
+pub fn Wire.new(move voice: Voice, speech: Speech) -> Wire {
+    Wire {
+        voice: move voice,
+        waiting: server.harness.Waiting.new(1),
+        is_closed: std.sync.Shared.new_atomic<bool>(false),
+        speech,
+        lacks_command: std.sync.Shared.new_atomic<bool>(false),
+    }
+}
+
+pub fn Wire.share(wire: Wire) -> Wire {
+    Wire { voice: wire.voice.share(), waiting: wire.waiting.share(), is_closed: wire.is_closed.share(), speech: wire.speech, lacks_command: wire.lacks_command.share() }
+}
+
+pub fn Wire.release(move wire: Wire) {
+    let Wire { voice, waiting, is_closed, speech, lacks_command } = move wire
+    Voice.release(move voice)
+    server.harness.Waiting.release(move waiting)
+    std.sync.Shared.release_atomic(move is_closed)
+    std.sync.Shared.release_atomic(move lacks_command)
+}
+
+pub fn Wire.is_closed(wire: Wire) -> bool { wire.is_closed.with { flag => flag.load(.Acquire) } }
+
+pub fn Wire.has_lacked_command(wire: Wire) -> bool { wire.lacks_command.with { flag => flag.load(.Acquire) } }
+
+pub fn Wire.close(wire: Wire) {
+    if wire.is_closed() { return }
+    wire.end()
+    wire.voice.close()
+}
+
+pub fn Wire.end(wire: Wire) {
+    wire.is_closed.with { flag => flag.store(true, .Release) }
+    wire.waiting.close(server.harness.Refusal { message: GONE.clone() })
+}
+
+pub fn Wire.ask(wire: Wire, method: str, params: server.values.Value, session: Option<str>, timeout_ms: u64) -> server.values.Value fails { server.thrown.Thrown } {
+    let pending = wire.begin(method, params, session)
+    let answer = server.harness.Pending.receive_within(move pending, wire.waiting, timeout_ms.saturating_mul(NS_PER_MS)) catch { refusal => fail server.thrown.Thrown.plain(refusal.message.clone()) }
+    answer ?? fail server.thrown.Thrown.plain("$TIMED_OUT: $method")
+}
+
+pub fn Wire.ask_unless(wire: Wire, method: str, params: server.values.Value, session: Option<str>, timeout_ms: u64, is_over: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let pending = wire.begin(method, params, session)
+    let answer = server.harness.Pending.receive_unless(move pending, wire.waiting, timeout_ms.saturating_mul(NS_PER_MS), is_over) catch { refusal => fail server.thrown.Thrown.plain(refusal.message.clone()) }
+    if answer is .None && !is_over() { fail server.thrown.Thrown.plain("$TIMED_OUT: $method") }
+    answer
+}
+
+pub fn Wire.post(wire: Wire, method: str, params: server.values.Value, session: Option<str>) { server.harness.Pending.drop(wire.begin(method, params, session)) }
+
+pub fn Wire.hear(wire: Wire, text: str) -> Option<Event> {
+    let message = server.values.parse_json_text(text)?
+    let id = server.relay.whole_number(message, "id")
+    wire.voice.note_heard(id is .Some(_))
+    if id is .Some(number) {
+        let _ = wire.waiting.settle(number, wire.reply_in(message))
+        return .None
+    }
+    let method = message.owned("method")?
+    .Some(Event { method, params: message.record("params"), session: message.owned("sessionId") })
+}
+
+pub fn Wire.is_silent(wire: Wire, patience_ns: u64) -> bool needs { std.sys.Clock } { !wire.is_closed() && wire.voice.is_silent(patience_ns) }
+
+pub fn Wire.hope_again(wire: Wire) needs { std.sys.Clock } { wire.voice.hope_again() }
+
+priv fn Wire.begin(wire: Wire, method: str, params: server.values.Value, session: Option<str>) -> server.harness.Pending {
+    let pending = wire.waiting.begin()
+    let message = server.values.object().with_number("id", pending.id).with_text("method", method).with("params", params.clone()).with_some_text("sessionId", session.clone())
+    wire.voice.say(message.to_json())
+    move pending
+}
+
+priv fn Wire.reply_in(wire: Wire, message: server.values.Value) -> server.harness.Reply {
+    if !message.has("error") { return .Given { value: message.part("result") ?? server.values.object() } }
+    let problem = message.record("error")
+    let summary = problem.owned("message") ?? "Browser command failed"
+    let told = wire.described(summary)
+    let detail = problem.owned("data")
+    let text = if detail is .Some(more) { "$told: $more" } else { told }
+    .Refused { refusal: server.harness.Refusal { message: text } }
+}
+
+priv fn Wire.described(wire: Wire, summary: str) -> str {
+    if wire.speech != .Extension { return summary.clone() }
+    let .Some(command) = unknown_command(summary) else { return summary.clone() }
+    wire.lacks_command.with { flag => flag.store(true, .Release) }
+    "The Codevisor Chrome extension is out of date: it doesn't know $command. $HOW_TO_UPDATE"
+}

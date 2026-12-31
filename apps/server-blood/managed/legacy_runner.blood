@@ -1,0 +1,49 @@
+namespace server.managed
+
+priv const LOCKS: str = "/proc/locks"
+priv const LEGACY_NAME: str = "codevisor-runne"
+priv const LOCK_KIND_AT: u64 = 1
+priv const LOCK_MODE_AT: u64 = 3
+priv const LOCK_OWNER_AT: u64 = 4
+priv const LOCK_FILE_AT: u64 = 5
+
+fn stop_idle_legacy_runner(data: str) -> bool needs { server.app.AppHost } fails { Trouble } {
+    let lock = server.files.canonical_or_same(server.files.join(data, "runner.lock"))
+    let holders = [pid for pid in lock_owners(checked(try server.files.text_of(LOCKS))?, server.files.inode_of(lock)) if is_legacy_runner(pid) && has_open(pid, lock)]
+    if holders.len() != 1 { fail trouble(0, "Cannot identify the old runner") }
+    if has_running_chat(data) { return false }
+    if (try std.sys.Process.kill(holders[0], std.os.SIGTERM)) is .Err(errno) { fail trouble(0, "The old runner can't be stopped: ${errno.message()}") }
+    true
+}
+
+fn lock_owners(table: str, inode: u64) -> Vec<u64> {
+    let owners: Vec<u64> = []
+    for line in table.split("\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() <= LOCK_FILE_AT || words[LOCK_KIND_AT] != "FLOCK" || words[LOCK_MODE_AT] != "WRITE" || !words[LOCK_FILE_AT].ends_with(":$inode") { continue }
+        let pid = std.num.parse_i64(words[LOCK_OWNER_AT]) ?? 0
+        if pid > 1 { owners.push(pid.to_u64()) }
+    }
+    owners
+}
+
+priv fn is_legacy_runner(pid: u64) -> bool needs { server.app.AppHost } {
+    let .Owned { by } = server.files.owner_of("/proc/$pid") else { return false }
+    by.uid == server.environment.account_id() && std.text.trim(server.files.text_of("/proc/$pid/comm") ?? "") == LEGACY_NAME
+}
+
+priv fn has_open(pid: u64, path: str) -> bool needs { std.sys.Fs } {
+    let folder = "/proc/$pid/fd"
+    for entry in server.files.entries_of(folder) ?? [] {
+        let opened: Option<str> = try std.sys.Fs.read_link("$folder/${entry.name}")
+        if opened is .Some(target) { if target == path { return true } }
+    }
+    false
+}
+
+priv fn has_running_chat(data: str) -> bool needs { std.sys.Fs } {
+    let stored = server.values.parse_json_text(server.files.text_of(server.files.join(data, "chats.json")) ?? "") ?? server.values.missing()
+    let chats = stored.record("chats")
+    for id in chats.names() { if chats.record(id).has("promptId") { return true } }
+    false
+}

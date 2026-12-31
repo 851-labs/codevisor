@@ -1,0 +1,102 @@
+namespace server.cel
+
+priv struct Escape { source: Vec<u8>, at: u64, offset: u64, is_bytes: bool }
+
+priv const LAST_SCALAR: u64 = 1114111
+priv const FIRST_SURROGATE: u64 = 55296
+priv const LAST_SURROGATE: u64 = 57343
+priv const LAST_BYTE: u64 = 255
+priv const OCTAL_BASE: u64 = 8
+
+fn unescaped(raw: Vec<u8>, offset: u64, is_bytes: bool) -> Vec<u8> fails { Problem } {
+    let result: Vec<u8> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        if raw[at] != '\\' || at + 1 >= raw.len() {
+            result.push(raw[at])
+            at += 1
+            continue
+        }
+        at += Escape { source: raw.clone(), at, offset, is_bytes }.write(mut result)?
+    }
+    result
+}
+
+priv fn Escape.write(escape: Escape, mut result: Vec<u8>) -> u64 fails { Problem } {
+    let kind = escape.source[escape.at + 1]
+    if plain_escape(kind) is .Some(byte) {
+        result.push(byte)
+        return 2
+    }
+    match kind {
+        'u' => escape.write_scalar(mut result, 4)?,
+        'U' => escape.write_scalar(mut result, 8)?,
+        'x' | 'X' => escape.write_hex(mut result)?,
+        '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' => escape.write_octal(mut result)?,
+        _ => fail escape.refused("Invalid escape sequence: \\${escape.written(1, 1)}", 2),
+    }
+}
+
+priv fn plain_escape(kind: u8) -> Option<u8> {
+    match kind {
+        '\\' | '?' | '"' | '\'' | '`' => .Some(kind),
+        'a' => .Some(7),
+        'b' => .Some(8),
+        't' => .Some(9),
+        'n' => .Some(10),
+        'v' => .Some(11),
+        'f' => .Some(12),
+        'r' => .Some(13),
+        _ => .None,
+    }
+}
+
+priv fn Escape.write_scalar(escape: Escape, mut result: Vec<u8>, digits: u64) -> u64 fails { Problem } {
+    let kind = escape.written(1, 1)
+    if escape.is_bytes { fail escape.refused("\\$kind not allowed in bytes literals", 2) }
+    let written = escape.written(2, digits)
+    let scalar = hex_in(written, digits) ?? LAST_SCALAR + 1
+    if scalar > LAST_SCALAR { fail escape.refused("Invalid Unicode escape: \\$kind$written", 2 + digits) }
+    if scalar >= FIRST_SURROGATE && scalar <= LAST_SURROGATE { fail escape.refused("Invalid Unicode surrogate: \\$kind$written", 2 + digits) }
+    escape.push_scalar(mut result, scalar)
+    2 + digits
+}
+
+priv fn Escape.write_hex(escape: Escape, mut result: Vec<u8>) -> u64 fails { Problem } {
+    let written = escape.written(2, 2)
+    let value = hex_in(written, 2) ?? fail escape.refused("Invalid hex escape: \\${escape.written(1, 1)}$written", 4)
+    escape.push_scalar(mut result, value)
+    4
+}
+
+priv fn Escape.write_octal(escape: Escape, mut result: Vec<u8>) -> u64 fails { Problem } {
+    let written = escape.written(1, 3)
+    if !server.text.matches(written, "^[0-7]{3}$$") { fail escape.refused("Octal escape must be 3 digits", 4) }
+    let value: u64 = 0
+    for digit in std.bytes.of_str(written) { value = value * OCTAL_BASE + digit_value(digit) }
+    if value > LAST_BYTE { fail escape.refused("Octal escape out of range: \\$written", 4) }
+    escape.push_scalar(mut result, value)
+    4
+}
+
+priv fn Escape.push_scalar(escape: Escape, mut result: Vec<u8>, scalar: u64) {
+    if escape.is_bytes { return result.push(scalar.to_u8()) }
+    result.append_cloned(std.bytes.of_str(std.text.from_scalar(scalar.to_u32())))
+}
+
+priv fn Escape.written(escape: Escape, from: u64, count: u64) -> str {
+    let start = std.num.min(escape.at + from, escape.source.len())
+    let end = std.num.min(start + count, escape.source.len())
+    std.text.from_utf8_lossy(escape.source.view_of()[start..end])
+}
+
+priv fn Escape.refused(escape: Escape, message: str, length: u64) -> Problem {
+    let start = escape.offset + escape.at
+    problem_at(message, start, std.num.min(start + length, escape.offset + escape.source.len()))
+}
+
+priv fn hex_in(written: str, digits: u64) -> Option<u64> {
+    let bytes = std.bytes.of_str(written)
+    if bytes.len() != digits || !bytes.all({ byte => is_hex(byte) }) { return .None }
+    count_in(written, true)
+}

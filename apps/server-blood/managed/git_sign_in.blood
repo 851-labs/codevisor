@@ -1,0 +1,170 @@
+namespace server.managed
+
+pub linear struct GitHelper { listener: std.os.Fd, repository: str, pub config: str }
+
+priv linear struct HelperRun { app: server.app.App, helper: GitHelper }
+
+priv const REPOSITORY: str = "(?i)^https://github\\.com/([a-z0-9_.-]+/[a-z0-9_.-]+)/?$$"
+priv const DECLINED: str = "quit=true\n\n"
+priv const OTHERS: u32 = 0x3f
+priv const SOCKET_MODE: u32 = 0x180
+priv const BACKLOG: i32 = 16
+priv const HELPER_LOOK_MS: i32 = 100
+priv const PATIENCE_MS: i32 = 5000
+priv const MOST_REQUEST_BYTES: u64 = 16384
+priv const LONGEST_SOCKET_ON_MAC: u64 = 103
+priv const LONGEST_SOCKET: u64 = 107
+priv const GIT_TOKEN_MS: u64 = 30000
+priv const TOKEN: str = "^[!-~]+$$"
+
+pub fn keep_git_signed_in(app: server.app.App) needs { server.app.AppHost } {
+    let .Some(repository) = assignment_of(app).project.repository else { return }
+    match move try started_helper(app, repository) {
+        .Ok(helper) => {
+            let run = HelperRun { app: app.share(), helper: move helper }
+            app.crew.keep(std.sys.Thread.spawn<HelperRun, ()>(move run, std.sys.Thread.Options {}, |move run| {
+                run.serve()
+                HelperRun.end(move run)
+            }), { move refused => HelperRun.end(move refused) })
+        },
+        .Err(problem) => log("Could not configure GitHub authentication for this project: ${problem.message}"),
+    }
+}
+
+pub fn open_git_helper(data: str, url: str) -> GitHelper needs { server.app.AppHost } fails { Trouble } {
+    let repository = github_path(url)?
+    let path = private_socket(data)?
+    let config = write_config(path, url)?
+    let .Ok(listener) = move try std.os.unix_listen_with_mode(path, BACKLOG, SOCKET_MODE) else { fail trouble(0, "The Git sign-in helper couldn't listen") }
+    GitHelper { listener: move listener, repository, config }
+}
+
+pub fn GitHelper.release(move helper: GitHelper) needs { std.os.Libc } {
+    let GitHelper { listener, repository, config } = move helper
+    std.os.close_quiet(move listener)
+}
+
+pub fn GitHelper.serve(helper: GitHelper, keeps_on: () -> bool, token: () -> Option<str>) needs { server.http.Wire } {
+    while keeps_on() {
+        let watched = std.os.poll_batch(helper.listener.borrow().raw_fd(), std.os.POLLIN)
+        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), HELPER_LOOK_MS) ?? 0) <= 0 { continue }
+        let .Ok(caller) = move try std.os.unix_accept(helper.listener) else { continue }
+        let connection = server.http.Connection.new(move caller)
+        connection.serve_once(PATIENCE_MS, { request, mut connection => server.http.bytes_reply(200, "text/plain", std.bytes.of_str(answer_to(helper.repository, request, mut connection, token))).with_header("Cache-Control", "no-store") })
+        server.http.Connection.close(move connection)
+    }
+}
+
+pub fn repository_config(folder: str) -> str needs { server.files.Access, server.environment.Account } fails { Trouble } {
+    let own = server.environment.account_id()
+    for path in [folder.clone(), server.files.join(folder, ".git")] {
+        let .Owned { by } = server.files.owner_of(path) else { fail trouble(0, "The checkout must belong to the runner") }
+        if !by.is_folder || by.uid != own { fail trouble(0, "The checkout must belong to the runner") }
+    }
+    let local = server.files.join(folder, ".git/config")
+    let .Owned { by } = server.files.owner_of(local) else { fail trouble(0, "Git configuration must belong to the runner") }
+    if !by.is_file || by.uid != own { fail trouble(0, "Git configuration must belong to the runner") }
+    local
+}
+
+pub fn include_sign_in(git: server.git.Git, folder: str, local: str, config: str) needs { server.git.GitHost } fails { Trouble } {
+    checked(try git.do_it("runner-credentials", ["config", "--file", local.clone(), "--fixed-value", "--replace-all", "include.path", config.clone(), config.clone()], server.git.Place { folder: folder.clone() }))?
+}
+
+priv fn started_helper(app: server.app.App, url: str) -> GitHelper needs { server.app.AppHost } fails { Trouble } {
+    let folder = assignment_of(app).project.folder
+    let local = repository_config(folder)?
+    let helper = open_git_helper(app.settings.data, url)?
+    let config = helper.config.clone()
+    if (try with_git(app, { git => include_sign_in(git, folder, local, config)? })) is .Err(problem) {
+        GitHelper.release(move helper)
+        fail problem
+    }
+    move helper
+}
+
+priv fn HelperRun.serve(run: HelperRun) needs { server.app.AppHost } { run.helper.serve({ => !run.app.is_closing() }, { => cloud_token(run.app) }) }
+
+priv fn HelperRun.end(move run: HelperRun) needs { server.app.AppHost } {
+    let HelperRun { app, helper } = move run
+    GitHelper.release(move helper)
+    server.app.App.release(move app)
+}
+
+priv fn cloud_token(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let project = assignment_of(app).project
+    let body = server.values.object().with_text("projectId", project.id).with_some_text("repoUrl", project.repository)
+    let .Ok(heard) = try reach(app, Call { method: "POST", path: sandbox_path(app, "git-credential"), body: .Some(body), timeout_ms: GIT_TOKEN_MS }) else { return .None }
+    if heard.status == 200 { heard.body.owned("gitToken") } else { .None }
+}
+
+priv fn github_path(url: str) -> str fails { Trouble } {
+    let found = server.text.first_match(url, REPOSITORY) ?? fail trouble(0, "Invalid runner repository")
+    let path = std.text.lower(found.said(1))
+    for part in path.split("/") { if part == "." || part == ".." { fail trouble(0, "Invalid runner repository") } }
+    path
+}
+
+priv fn private_socket(data: str) -> str needs { server.app.AppHost } fails { Trouble } {
+    let folder = server.files.join(data, "git")
+    if !server.files.exists_itself(folder) { checked(try server.files.create_private_folder(folder))? }
+    let .Owned { by } = server.files.owner_of(folder) else { fail unsafe_folder() }
+    if !by.is_folder || by.uid != server.environment.account_id() || by.mode & OTHERS != 0 { fail unsafe_folder() }
+
+    let path = server.files.join(folder, "auth.sock")
+    let longest = if std.os.target() == .MacOs { LONGEST_SOCKET_ON_MAC } else { LONGEST_SOCKET }
+    if path.len() > longest { fail trouble(0, "Git socket path is too long") }
+    if server.files.owner_of(path) is .Owned { by } && by.is_socket { server.files.remove_quietly(path) }
+    path
+}
+
+priv fn unsafe_folder() -> Trouble { trouble(0, "Git credentials need a private directory owned by the runner") }
+
+priv fn write_config(socket: str, url: str) -> str needs { server.app.AppHost } fails { Trouble } {
+    let address = server.values.text(url.strip_suffix("/") ?? url).to_json()
+    let lines: Vec<str> = [
+        "[http $address]",
+        "  followRedirects = false",
+        "[credential $address]",
+        "  useHttpPath = true",
+        "  helper =",
+        "  helper = ${server.values.text(helper_command(socket)).to_json()}",
+        "",
+    ]
+    let config = server.files.join(server.files.folder_of(socket), "github.config")
+    checked(try server.files.write_privately(config, std.text.join(lines, "\n")))?
+    config
+}
+
+priv fn helper_command(socket: str) -> str {
+    let quoted = "'${std.text.replace(socket, "'", "'\\''")}'"
+    let request = "curl -q -fs --noproxy '*' --unix-socket $quoted --data-binary @- http://localhost/get"
+    "!f() { if test \"$$1\" = get; then $request || echo quit=true; fi; }; f"
+}
+
+priv fn answer_to(repository: str, request: server.http.Request, mut connection: server.http.Connection, token: () -> Option<str>) -> str needs { server.http.Wire } {
+    if request.method != "POST" || request.path != "/get" { return DECLINED.clone() }
+    let heard: Option<std.bytes.Bytes> = try connection.body(MOST_REQUEST_BYTES)
+    let .Some(body) = heard else { return DECLINED.clone() }
+    let .Some(fields) = fields_in(std.text.from_utf8_lossy(body.view_of())) else { return DECLINED.clone() }
+    if !is_for(fields, repository) { return DECLINED.clone() }
+    let secret = token() ?? ""
+    if server.text.matches(secret, TOKEN) { "username=x-access-token\npassword=$secret\n\n" } else { DECLINED.clone() }
+}
+
+priv fn fields_in(input: str) -> Option<server.values.Value> {
+    let fields = server.values.object()
+    for line in input.split("\n") {
+        if line == "" { break }
+        let pair: Option<std.text.Pair> = try std.text.split_once(line, "=")
+        let .Some(field) = pair else { return .None }
+        if field.before == "" || fields.has(field.before) { return .None }
+        if !field.before.ends_with("[]") { fields.put(field.before, server.values.text(field.after)) }
+    }
+    .Some(fields)
+}
+
+priv fn is_for(fields: server.values.Value, repository: str) -> bool {
+    let path = std.text.lower(fields.said("path"))
+    fields.is_text("protocol", "https") && std.text.lower(fields.said("host")) == "github.com" && (path.strip_suffix("/") ?? path) == repository
+}

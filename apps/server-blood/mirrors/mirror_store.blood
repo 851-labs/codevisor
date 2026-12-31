@@ -1,0 +1,135 @@
+namespace server.mirrors
+
+pub struct PreparedMirror { pub path: str, pub head: Option<str>, pub source_head: Option<str> }
+
+pub struct OwnedMirror { pub mirror_id: str, pub owner: str }
+
+@derive(std.Json) priv struct MirrorMeta {
+    path: str,
+    @std.Json(rename: "mirrorId", omit_empty) mirror_id: Option<str>,
+    @std.Json(omit_empty) owner: Option<str>,
+}
+
+priv struct MirrorLayout { store: str, git_folder: str, meta: str, pending_pack: str }
+
+pub fn prepare_mirror(git: server.git.Git, root: str, mirror_id: str, name: str, owner: str) -> PreparedMirror needs { MirrorHost } fails { server.thrown.Thrown } {
+    let layout = MirrorLayout.of(root, mirror_id)
+    let known = read_meta(layout.meta)?
+    let meta: MirrorMeta = match known {
+        .Some(existing) => existing.clone(),
+        .None => create_mirror(git, root, layout, name)?,
+    }
+    if (meta.owner.clone() ?? "") != owner {
+        write_meta(layout.meta, MirrorMeta { path: meta.path.clone(), mirror_id: .Some(mirror_id.clone()), owner: .Some(owner.clone()) })?
+    }
+    server.files.remove_if_there(layout.pending_pack)?
+    link_checkout(git, layout.git_folder, meta.path)?
+    prepared_at(git, layout.git_folder, meta.path)
+}
+
+pub fn write_mirror(root: str, mirror_id: str, offset: u64, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let pack = MirrorLayout.of(root, mirror_id).pending_pack
+    let size = size_of(pack)
+    if size != offset { fail server.thrown.Thrown.plain("Mirror upload expected offset $size, got $offset") }
+    server.files.append(pack, bytes)?
+}
+
+pub fn apply_mirror(git: server.git.Git, root: str, mirror_id: str, commit: str, head: Option<SourceHead>) -> PreparedMirror needs { MirrorHost } fails { server.thrown.Thrown } {
+    let layout = MirrorLayout.of(root, mirror_id)
+    let .Some(meta) = read_meta(layout.meta)? else {
+        fail server.thrown.Thrown.plain("No mirror $mirror_id on this machine; prepare it first")
+    }
+    index_pending_pack(git, layout)?
+    check_out(git, layout.git_folder, meta.path, commit)?
+    link_checkout(git, layout.git_folder, meta.path)?
+    point_head(git, layout.git_folder, head)?
+    prepared_at(git, layout.git_folder, meta.path)
+}
+
+pub fn remove_mirror(root: str, mirror_id: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let layout = MirrorLayout.of(root, mirror_id)
+    if read_meta(layout.meta)? is .Some(meta) { server.files.remove_if_there(meta.path)? }
+    server.files.remove_if_there(layout.store)?
+}
+
+pub fn owned_mirrors(root: str) -> Vec<OwnedMirror> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let owned: Vec<OwnedMirror> = []
+    let .Ok(stores) = try server.files.entries_of(server.files.join(root, ".store")) else { return owned }
+    for store in stores {
+        let .Some(meta) = read_meta(MirrorLayout.of(root, store.name).meta)? else { continue }
+        let .Some(mirror_id) = meta.mirror_id else { continue }
+        let .Some(owner) = meta.owner else { continue }
+        owned.push(OwnedMirror { mirror_id: mirror_id.clone(), owner: owner.clone() })
+    }
+    owned
+}
+
+pub fn safe_segment(value: str) -> str {
+    let segment = ""
+    let is_replacing = false
+    for letter in value.chars() {
+        if is_safe(letter) { segment.push_char(letter) }
+        if !is_safe(letter) && !is_replacing { segment.push("-") }
+        is_replacing = !is_safe(letter)
+    }
+    let trimmed = std.text.trim_matches(segment, "-").clone()
+    if trimmed == "" { "workspace" } else { trimmed }
+}
+
+priv fn MirrorLayout.of(root: str, mirror_id: str) -> MirrorLayout {
+    let store = server.files.join(server.files.join(root, ".store"), safe_segment(mirror_id))
+    MirrorLayout {
+        git_folder: server.files.join(store, "git"),
+        meta: server.files.join(store, "mirror.json"),
+        pending_pack: server.files.join(store, "incoming.pack"),
+        store,
+    }
+}
+
+priv fn create_mirror(git: server.git.Git, root: str, layout: MirrorLayout, name: str) -> MirrorMeta needs { MirrorHost } fails { server.thrown.Thrown } {
+    let store = safe_segment(layout.store)
+    let suffix = store[store.len().saturating_sub(SUFFIX_LENGTH)..].clone()
+    let path = server.files.join(root, "${safe_segment(name)}-$suffix")
+    server.files.create_folders(path)?
+    server.files.create_folders(layout.store)?
+    git.perform(["init", "--bare", "--quiet", layout.git_folder.clone()])?
+    let meta = MirrorMeta { path, mirror_id: .None, owner: .None }
+    write_meta(layout.meta, meta)?
+    meta
+}
+
+priv fn index_pending_pack(git: server.git.Git, layout: MirrorLayout) needs { MirrorHost } fails { server.thrown.Thrown } {
+    if size_of(layout.pending_pack) == 0 { return }
+    let args: Vec<str> = ["--git-dir", layout.git_folder.clone(), "index-pack", "--stdin", "--fix-thin"]
+    let _ = git.run_with_file(args, layout.pending_pack)?
+    server.files.remove_if_there(layout.pending_pack)?
+}
+
+priv fn prepared_at(git: server.git.Git, git_folder: str, path: str) -> PreparedMirror needs { MirrorHost } {
+    PreparedMirror { path: path.clone(), head: sync_head_of(git, git_folder), source_head: source_head_of(git, git_folder) }
+}
+
+priv fn write_meta(path: str, meta: MirrorMeta) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.write_text(path, std.json.encode(meta))?
+}
+
+priv fn read_meta(path: str) -> Option<MirrorMeta> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let .Ok(text) = try server.files.text_of(path) else { return .None }
+    match try std.json.decode<MirrorMeta>(text) {
+        .Ok(meta) => .Some(meta.clone()),
+        .Err(_) => fail server.thrown.Thrown.plain("$path isn't a mirror description"),
+    }
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    match try server.files.target_info(path) {
+        .Ok(info) => info.len,
+        .Err(_) => 0,
+    }
+}
+
+priv fn is_safe(letter: std.text.Char) -> bool {
+    letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter >= '0' && letter <= '9' || letter == '.' || letter == '_' || letter == '-'
+}
+
+priv const SUFFIX_LENGTH: u64 = 8

@@ -1,0 +1,223 @@
+namespace server.terminals
+
+pub shareable extern service PtyDevice {
+    fn start(folder: [u8], args: [u8], env: [u8], cols: u32, rows: u32, mut pid: i32) -> i32 fails { std.os.Errno } = "codevisor_pty_start"
+    fn resize(device: i32, cols: u32, rows: u32) -> i32 = "codevisor_pty_resize"
+    fn foreground(device: i32, mut out: [u8]) -> u64 = "codevisor_pty_foreground"
+}
+
+pub bundle ShellHost = { PtyDevice, server.processes.StopHost, std.os.Libc, std.sys.Threads }
+
+priv const LONGEST_NAME: u64 = 4096
+priv const EXIT_GRACE_NS: u64 = 200000000
+priv const STOP_PATIENCE: server.processes.Patience = server.processes.Patience { grace_ns: 10000000000, hangs_up: true }
+
+@derive(Eq) priv enum Stop { NotAsked, Stopping, Stopped { failure: Option<str> } }
+
+pub linear struct Shell {
+    pub key: u64,
+    priv pid: i32,
+    pub tree: u64,
+    priv name: str,
+    priv device: std.os.Fd,
+    priv waker: std.os.Fd,
+    priv orders: std.sync.Channel<Order>,
+    priv threads: Vec<std.sys.Thread<()>>,
+    priv exit_code: Option<i64>,
+    priv has_ended: bool,
+    priv stop: Stop,
+    pub end_by: Option<u64>,
+}
+
+pub fn Shell.start(
+    key: u64,
+    launch: ShellLaunch,
+    trees: server.processes.Trees,
+    events: std.sync.Sink<TerminalEvent>,
+) -> Shell needs { ShellHost } fails { std.os.Errno } {
+    let (waker, wakes) = std.os.unix_pair_nonblocking()?
+    errdefer std.os.close_quiet(move waker)
+    errdefer std.os.close_quiet(move wakes)
+    std.sys.close_on_exec(waker.borrow().raw_fd())?
+    std.sys.close_on_exec(wakes.borrow().raw_fd())?
+
+    let pid: i32 = 0
+    let env = launch.env.clone()
+    env.set("PWD", launch.folder)
+    let words: Vec<str> = [launch.shell.clone()]
+    words.append_cloned(launch.args)
+    let raw = PtyDevice.start(server.processes.c_words([launch.folder.clone()]), server.processes.c_words(words), server.processes.c_words(env.entries()), launch.size.cols.to_u32(), launch.size.rows.to_u32(), mut pid)?
+    let device = std.os.from_raw(raw)
+    errdefer std.os.close_quiet(move device)
+    let copy = duplicate(device)?
+
+    let shell = Shell {
+        key,
+        pid,
+        tree: trees.track(pid),
+        name: server.files.name_of(launch.shell),
+        device: move device,
+        waker: move waker,
+        orders: std.sync.Channel.unbounded<Order>(),
+        threads: Vec.new_linear<std.sys.Thread<()>>(),
+        exit_code: .None,
+        has_ended: false,
+        stop: .NotAsked,
+        end_by: .None,
+    }
+    shell.start_pump(move copy, move wakes, events)
+    shell.start_waiter(events)
+    shell
+}
+
+pub fn Shell.release(move shell: Shell) needs { std.os.Libc } {
+    let Shell { key, pid, tree, name, device, waker, orders, threads, exit_code, has_ended, stop, end_by } = move shell
+    std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    std.sync.Channel.release(move orders)
+    std.os.close_quiet(move waker)
+    std.os.close_quiet(move device)
+}
+
+pub fn Shell.write(shell: Shell, text: str) needs { std.os.Libc } { shell.order(.Write { text: text.clone() }) }
+
+pub fn Shell.read_more(shell: Shell) needs { std.os.Libc } { shell.order(.Credit) }
+
+pub fn Shell.stop_reading(shell: Shell) needs { std.os.Libc } { shell.order(.Stop) }
+
+pub fn Shell.resize(shell: Shell, size: Size) needs { PtyDevice } {
+    if shell.exit_code is .Some(_) { return }
+    let _ = PtyDevice.resize(shell.device.borrow().raw_fd(), size.cols.to_u32(), size.rows.to_u32())
+}
+
+pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice } {
+    let out: Vec<u8> = Vec.filled(LONGEST_NAME, 0)
+    let length = PtyDevice.foreground(shell.device.borrow().raw_fd(), mut out)
+    let running = server.files.name_of(std.text.from_utf8_lossy(out[..length]))
+    let name = if running.starts_with("-") { running[1..].clone() } else { running }
+    name == shell.name
+}
+
+pub fn Shell.hang_up(shell: Shell) needs { std.sys.ProcSys } {
+    if shell.exit_code is .None { let _ = std.sys.ProcSys.kill(shell.pid, std.sys.Signal.Hup.number()) }
+}
+
+pub fn Shell.begin_stopping(mut shell: Shell, trees: server.processes.Trees, events: std.sync.Sink<TerminalEvent>) needs { ShellHost } {
+    if shell.is_stopping_or_stopped() { return }
+    shell.stop = .Stopping
+    let stopper = Stopper { key: shell.key, tree: shell.tree, trees: trees.share(), events: events.share() }
+    let started = std.sys.Thread.spawn<Stopper, ()>(move stopper, std.sys.Thread.Options {}, |move stopper| {
+        stopper.run()
+        Stopper.release(move stopper)
+    })
+    match move started {
+        .Ok(thread) => shell.threads.push_linear(move thread),
+        .Err(refused) => Stopper.release(move refused.arg),
+    }
+}
+
+pub fn Shell.note_ended(mut shell: Shell) {
+    shell.has_ended = true
+    shell.end_by = .None
+}
+
+pub fn Shell.note_exited(mut shell: Shell, code: i64) needs { std.sys.Clock } {
+    shell.exit_code = .Some(code)
+    if !shell.has_ended { shell.end_by = .Some(std.sys.Clock.now() + EXIT_GRACE_NS) }
+}
+
+pub fn Shell.note_stopped(mut shell: Shell, failure: Option<str>) { shell.stop = .Stopped { failure: failure.clone() } }
+
+priv fn Shell.is_stopping_or_stopped(shell: Shell) -> bool {
+    match shell.stop {
+        .Stopping => true,
+        .Stopped { failure } => failure is .None,
+        .NotAsked => false,
+    }
+}
+
+pub fn Shell.has_exited(shell: Shell) -> bool { shell.exit_code is .Some(_) }
+
+pub fn Shell.failure(shell: Shell) -> Option<str> { match shell.stop { .Stopped { failure } => failure.clone(), .NotAsked | .Stopping => .None } }
+
+pub fn Shell.code(shell: Shell) -> i64 { shell.exit_code ?? 0 }
+
+pub fn Shell.is_over(shell: Shell) -> bool { shell.has_ended && shell.has_exited() && shell.stop is .Stopped { .. } }
+
+priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc } {
+    let _ = shell.orders.send(move order)
+    let _ = try std.os.Libc.write(shell.waker.borrow().raw_fd(), std.bytes.of_str("."))
+}
+
+priv fn Shell.start_pump(mut shell: Shell, move device: std.os.Fd, move wakes: std.os.Fd, events: std.sync.Sink<TerminalEvent>) needs { std.os.Libc, std.sys.Threads } {
+    let pump = Pump {
+        key: shell.key,
+        device: move device,
+        wakes: move wakes,
+        orders: shell.orders.with_receiver(|receiver| { receiver.share() }),
+        events: events.share(),
+        unwritten: std.bytes.Bytes.new(),
+        unfinished: [],
+        credits: MOST_UNREAD_CHUNKS,
+    }
+    let started = std.sys.Thread.spawn<Pump, ()>(move pump, std.sys.Thread.Options {}, |move pump| {
+        pump.run()
+        Pump.release(move pump)
+    })
+    match move started {
+        .Ok(thread) => shell.threads.push_linear(move thread),
+        .Err(refused) => {
+            let _ = refused.arg.events.send(.Ended { key: shell.key })
+            Pump.release(move refused.arg)
+        },
+    }
+}
+
+priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent>) needs { std.sys.ProcSys, std.sys.Threads } {
+    let waiter = Waiter { key: shell.key, pid: shell.pid, events: events.share() }
+    let started = std.sys.Thread.spawn<Waiter, ()>(move waiter, std.sys.Thread.Options {}, |move waiter| {
+        let _ = waiter.events.send(.Exited { key: waiter.key, code: exit_code_of(waiter.pid) })
+        Waiter.release(move waiter)
+    })
+    match move started {
+        .Ok(thread) => shell.threads.push_linear(move thread),
+        .Err(refused) => Waiter.release(move refused.arg),
+    }
+}
+
+priv linear struct Waiter { key: u64, pid: i32, events: std.sync.Sink<TerminalEvent> }
+
+priv fn Waiter.release(move waiter: Waiter) {
+    let Waiter { key, pid, events } = move waiter
+    std.sync.Sink.release(move events)
+}
+
+priv linear struct Stopper { key: u64, tree: u64, trees: server.processes.Trees, events: std.sync.Sink<TerminalEvent> }
+
+priv fn Stopper.run(stopper: Stopper) needs { server.processes.StopHost } {
+    let failure: Option<str> = match try stopper.trees.stop(stopper.tree, STOP_PATIENCE) {
+        .Ok(_) => .None,
+        .Err(thrown) => .Some(thrown.message.clone()),
+    }
+    let _ = stopper.events.send(.TreeStopped { key: stopper.key, failure })
+}
+
+priv fn Stopper.release(move stopper: Stopper) {
+    let Stopper { key, tree, trees, events } = move stopper
+    server.processes.Trees.release(move trees)
+    std.sync.Sink.release(move events)
+}
+
+priv fn exit_code_of(pid: i32) -> i64 needs { std.sys.ProcSys } {
+    let status = std.sys.SpawnStatus { value: 0 }
+    while (try std.sys.ProcSys.wait(pid, mut status, 0)) is .Err(errno) { if errno.code != std.os.EINTR { return 0 } }
+    match std.sys.wait_exit(status.value) {
+        .Code { code } => code.to_i64(),
+        .Signal { .. } | .Unknown => 0,
+    }
+}
+
+priv fn duplicate(fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.from_raw(std.os.Libc.fcntl(fd.borrow().raw_fd(), F_DUPFD_CLOEXEC, 0)?)
+}
+
+priv const F_DUPFD_CLOEXEC: i32 = if std.os.linux() { 1030 } else { 67 }

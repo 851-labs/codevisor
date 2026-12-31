@@ -1,0 +1,205 @@
+namespace server.managed
+
+pub struct KeptFile { pub file: server.values.Value, pub path: str }
+
+priv linear struct Staging { folder: str, path: str, handle: std.os.Fd, hash: std.crypto.Sha256, size: u64 }
+
+priv struct Staged { folder: str, path: str, size: u64, sha256: str }
+
+priv const FOLDER: str = "runner-files"
+priv const FOLDER_PREFIX: str = "file-"
+priv const LONGEST_NAME: u64 = 60
+priv const LONGEST_TYPE: u64 = 255
+priv const UNKNOWN_TYPE: str = "application/octet-stream"
+priv const MIME: str = r"^[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+$"
+priv const MOST_KEPT: u64 = 64
+priv const FRESH_MS: f64 = 86400000.0
+priv const SWEEP_EVERY_MS: f64 = 3600000.0
+priv const FILE_MODE: u32 = 0x180
+priv const INLINE_BUDGET: u64 = 8388608
+priv const LARGEST_INLINE: u64 = 4194304
+priv const TOO_LARGE: str = "Attachment too large"
+
+pub fn save_bytes(app: server.app.App, bytes: [u8], name: str, mime: str, keeps: bool) -> KeptFile needs { server.app.AppHost } fails { Trouble } {
+    let staging = start_staging(app, name)?
+    if (try staging.take(bytes)) is .Err(problem) {
+        Staging.abandon(move staging)
+        fail problem
+    }
+    keep_staged(app, Staging.finish(move staging), mime, keeps)?
+}
+
+pub fn save_path(app: server.app.App, path: str, name: str, mime: str, keeps: bool = false) -> KeptFile needs { server.app.AppHost } fails { Trouble } {
+    let staging = start_staging(app, name)?
+    if (try staging.take_file(path)) is .Err(problem) {
+        Staging.abandon(move staging)
+        fail problem
+    }
+    keep_staged(app, Staging.finish(move staging), mime, keeps)?
+}
+
+pub fn kept_artifact(app: server.app.App, stored: server.attachments.Stored, name: str, mime: str) -> server.gateway.StoredArtifact needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let kept = for_tool(try save_path(app, stored.path, name, mime, true))?
+    server.gateway.StoredArtifact { id: kept.file.said("id"), path: kept.path, name: name.clone(), size: stored.size }
+}
+
+pub fn save_body(app: server.app.App, mut connection: server.http.Connection, name: str, mime: str) -> KeptFile needs { server.app.AppHost } fails { Trouble, server.http.Gone } {
+    let staging = start_staging(app, name)?
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let .Ok(has_more) = try connection.next_part(mut piece) else {
+            Staging.abandon(move staging)
+            fail server.http.Gone {}
+        }
+        if (try staging.take(piece.view_of())) is .Err(problem) {
+            Staging.abandon(move staging)
+            fail problem
+        }
+        if !has_more { break }
+    }
+    keep_staged(app, Staging.finish(move staging), mime, true)?
+}
+
+pub fn resolve_file(app: server.app.App, id: str) -> KeptFile needs { server.app.AppHost } fails { Trouble } {
+    if kept_upload(app, id) is .Some(kept) { return kept }
+    let stored = load_file(app, id)?
+    let staging = start_staging(app, stored.file.said("name"))?
+    if (try download_into(app, stored, mut staging)) is .Err(problem) {
+        Staging.abandon(move staging)
+        fail problem
+    }
+    let staged = Staging.finish(move staging)
+    if !stored.file.is_text("sha256", staged.sha256) {
+        server.files.remove_tree_quietly(staged.folder)
+        fail trouble(502, "Damaged attachment")
+    }
+    KeptFile { file: stored.file.clone(), path: staged.path }
+}
+
+pub fn prompt_files(app: server.app.App, refs: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Trouble } {
+    let shown: Vec<server.values.Value> = []
+    let budget = INLINE_BUDGET
+    for wanted in refs {
+        let kept = resolve_file(app, wanted.said("fileId"))?
+        let size = size_of(kept.file)
+        let input = server.values.object().with_text("path", kept.path).with_copy("name", kept.file).with_copy("mimeType", kept.file).with_copy("kind", kept.file).with_copy("sizeBytes", kept.file)
+        if kept.file.is_text("kind", "image") && size <= std.num.min(budget, LARGEST_INLINE) {
+            budget -= size
+            let bytes = server.files.bytes_of(kept.path) catch { thrown => fail machine_trouble(thrown) }
+            input.put("inline", server.values.object().with_copy("mimeType", kept.file).with("data", server.values.bytes_of_base64(std.enc.base64_str(bytes.view_of(), .Standard))))
+        }
+        shown.push(input)
+    }
+    shown
+}
+
+pub fn attachment_ref(file: server.values.Value) -> server.values.Value { server.delivery.attachment_of(file) }
+
+pub fn safe_type(value: str) -> str {
+    let mime = std.text.trim(value)
+    if mime.len() <= LONGEST_TYPE && server.text.matches(mime, MIME) { std.text.lower(mime) } else { UNKNOWN_TYPE.clone() }
+}
+
+pub fn too_large() -> Trouble { trouble(413, TOO_LARGE) }
+
+priv fn kept_upload(app: server.app.App, id: str) -> Option<KeptFile> needs { std.sys.Fs } {
+    let known = app.managed.uploaded.get(id)?
+    app.managed.uploaded.drop(id)
+    let path = known.said("path")
+    let digest: Option<str> = try server.attachments.digest_of_file(path)
+    if digest != known.record("file").owned("sha256") { return .None }
+    .Some(KeptFile { file: known.record("file"), path })
+}
+
+priv fn download_into(app: server.app.App, stored: StoredFile, mut staging: Staging) needs { server.app.AppHost } fails { Trouble } {
+    let size = size_of(stored.file)
+    if size == 0 { return }
+    for index in parts_between(stored, false, 0, size - 1) { staging.take(part_between(app, stored, false, index, 0, size - 1)?)? }
+}
+
+priv fn keep_staged(app: server.app.App, staged: Staged, mime: str, keeps: bool) -> KeptFile needs { server.app.AppHost } fails { Trouble } {
+    let file = server.values.object()
+        .with_text("id", server.db.new_id())
+        .with_text("name", server.files.name_of(staged.path))
+        .with_text("mimeType", mime)
+        .with_number("sizeBytes", staged.size)
+        .with_text("sha256", staged.sha256)
+        .with_text("kind", if mime.starts_with("image/") { "image" } else { "file" })
+        .with_text("createdAt", server.db.now())
+    if (try store_file(app, file, staged.path, preview_for(app, staged, mime))) is .Err(problem) {
+        server.files.remove_tree_quietly(staged.folder)
+        fail problem
+    }
+    if keeps { remember_upload(app, file, staged.path) } else { server.files.remove_tree_quietly(staged.folder) }
+    KeptFile { file, path: staged.path.clone() }
+}
+
+priv fn preview_for(app: server.app.App, staged: Staged, mime: str) -> Vec<u8> needs { server.app.AppHost } {
+    let drawn: Option<server.values.Value> = try app.runner.files("preview", [server.values.text(staged.path), server.values.text(mime), server.values.text(staged.sha256)])
+    let .Some(picture) = drawn else { return [] }
+    let bytes = picture.raw_bytes()
+    if bytes.len() <= PART_BYTES { bytes } else { [] }
+}
+
+priv fn remember_upload(app: server.app.App, file: server.values.Value, path: str) {
+    let known = app.managed.uploaded.names()
+    if known.len() >= MOST_KEPT { app.managed.uploaded.drop(known[0]) }
+    app.managed.uploaded.put(file.said("id"), server.values.object().with("file", file.clone()).with_text("path", path))
+}
+
+priv fn start_staging(app: server.app.App, name: str) -> Staging needs { server.app.AppHost } fails { Trouble } {
+    let parent = server.files.join(app.settings.data, FOLDER)
+    server.files.create_private_folder(parent) catch { thrown => fail machine_trouble(thrown) }
+    sweep_old_files(app, parent)
+    let folder = server.files.join(parent, "$FOLDER_PREFIX${server.files.unique_name()}")
+    server.files.create_private_folder(folder) catch { thrown => fail machine_trouble(thrown) }
+    let path = server.files.join(folder, safe_file_name(name))
+    let handle = server.files.create_file(path, FILE_MODE) catch { thrown => fail machine_trouble(thrown) }
+    Staging { folder, path, handle, hash: std.crypto.Sha256.new(), size: 0 }
+}
+
+priv fn Staging.take(mut staging: Staging, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
+    staging.size += bytes.len
+    if staging.size > server.delivery.MOST_UPLOAD_BYTES { fail too_large() }
+    server.files.write_all(staging.handle, bytes) catch { thrown => fail machine_trouble(thrown) }
+    staging.hash.update(bytes)
+}
+
+priv fn Staging.take_file(mut staging: Staging, path: str) needs { std.sys.Fs } fails { Trouble } {
+    let at: u64 = 0
+    loop {
+        let bytes = server.files.bytes_at(path, at, PART_BYTES) catch { thrown => fail machine_trouble(thrown) }
+        if bytes.is_empty() { return }
+        staging.take(bytes)?
+        at += bytes.len()
+    }
+}
+
+priv fn Staging.finish(move staging: Staging) -> Staged needs { std.sys.Fs } {
+    let Staging { folder, path, handle, hash, size } = move staging
+    std.sys.Fs.close_quiet(move handle)
+    Staged { folder, path, size, sha256: std.enc.hex_str(hash.finish()) }
+}
+
+priv fn Staging.abandon(move staging: Staging) needs { std.sys.Fs } { server.files.remove_tree_quietly(Staging.finish(move staging).folder) }
+
+priv fn safe_file_name(raw: str) -> str {
+    let plain = std.text.trim(server.text.replaced(raw, r"[\\/:\p{Cc}]", { _ => "_" }))
+    let letters = server.text.letters(server.text.replaced(plain, r"^\.+", { _ => "" }))
+    letters.truncate(LONGEST_NAME)
+    if letters.is_empty() { "attachment" } else { std.text.join(letters, "") }
+}
+
+priv fn sweep_old_files(app: server.app.App, parent: str) needs { std.sys.Fs, std.sys.Clock } {
+    let now = server.text.now_ms()
+    if app.managed.facts.get("next sweep") is .Some(due) && now < (due.as_number() ?? 0.0) { return }
+    app.managed.facts.put("next sweep", server.values.real(now + SWEEP_EVERY_MS))
+    let entries: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(parent)
+    for entry in entries ?? [] {
+        if entry.kind != .Dir || !entry.name.starts_with(FOLDER_PREFIX) { continue }
+        let path = server.files.join(parent, entry.name)
+        let info: Option<std.sys.Stat> = try server.files.target_info(path)
+        if info is .Some(known) && server.files.modified_ms(known) < now - FRESH_MS { server.files.remove_tree_quietly(path) }
+    }
+}

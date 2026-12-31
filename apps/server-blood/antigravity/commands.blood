@@ -1,0 +1,90 @@
+namespace server.antigravity
+
+priv const FOLDER_VARIABLE: str = "CODEVISOR_AGY_GEMINI_DIR"
+priv const OLDEST_VERSION: [u64; 3] = [1, 3, 0]
+priv const COMMAND_PATIENCE_NS: u64 = 30000000000
+priv const CATALOG_LIFETIME_MS: f64 = 3600000.0
+
+pub struct AccountLaunch { pub args: Vec<str>, pub env: server.environment.Environment, pub folder: Option<str> }
+
+pub fn definition() -> server.harness.Definition {
+    server.harness.Definition { id: "antigravity", name: "Antigravity", binaries: ["agy"], other_paths: ["~/.local/bin/agy"] }
+}
+
+pub fn program_of(host: server.harness.Host, opening: server.harness.Opening) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(program) = opening.definition.located(host.shell_env()) else { fail server.harness.failed("agy not found on PATH") }
+    program
+}
+
+pub fn account_launch(move env: server.environment.Environment) -> AccountLaunch {
+    let folder = env.get(FOLDER_VARIABLE)
+    env.remove(FOLDER_VARIABLE)
+    env.set("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+    if folder is .Some(known) && known != "" {
+        env.set("SSH_CLIENT", "127.0.0.1 0 0")
+        return AccountLaunch { args: ["--gemini_dir=$known"], env, folder: .Some(known) }
+    }
+    AccountLaunch { args: [], env, folder: .None }
+}
+
+pub fn run(host: server.harness.Host, opening: server.harness.Opening, args: Vec<str>, patience_ns: u64) -> std.sys.Output needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let launch = account_launch(opening.launch_env(host.shell_env()))
+    let all = launch.args.clone()
+    all.append_cloned(args)
+    let asked = server.processes.Launch { program: program_of(host, opening)?, args: all, folder: host.home.clone(), env: .Some(launch.env), timeout_ns: patience_ns }
+    match try asked.asked() {
+        .Ok(output) => output.clone(),
+        .Err(problem) => fail server.harness.Failure.of(problem),
+    }
+}
+
+pub fn run_shortly(host: server.harness.Host, opening: server.harness.Opening, args: Vec<str>) -> std.sys.Output needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    run(host, opening, args, COMMAND_PATIENCE_NS)?
+}
+
+pub fn check_version(host: server.harness.Host, opening: server.harness.Opening) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let program = program_of(host, opening)?
+    let key = "antigravity/version/$program/${server.harness.program_identity(program)}"
+    if host.memory.recall(key) is .Some(_) { return }
+    let plain = server.harness.Opening { definition: opening.definition.clone(), folder: opening.folder.clone() }
+    let version = std.text.trim(run_shortly(host, plain, ["--version"])?.stdout).clone()
+    if !is_new_enough(version) {
+        let named = if version == "" { "unknown" } else { version }
+        fail server.harness.failed("This version of Antigravity CLI ($named) is too old for Codevisor. Update it to ${oldest_version()} or newer.")
+    }
+    host.memory.keep(key, server.values.text(version))
+}
+
+pub fn available_models(host: server.harness.Host, opening: server.harness.Opening) -> Vec<Model> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let known = host.memory.recall(catalog_key(opening))
+    if known is .Some(kept) && server.text.now_ms() - (kept.number_of("at") ?? 0.0) < CATALOG_LIFETIME_MS { return models_from(kept.owned("listed") ?? "") }
+    let earlier: Vec<Model> = if known is .Some(kept) { models_from(kept.owned("listed") ?? "") } else { [] }
+    let .Ok(output) = try run_shortly(host, opening, ["models"]) else { return earlier }
+    if output.status == .Code(0) {
+        remember_models(host, opening, output.stdout)
+        return models_from(output.stdout)
+    }
+    if is_signed_out(output.stderr) { fail server.harness.failed(SIGN_IN_DETAIL.clone()) }
+    earlier
+}
+
+pub fn remember_models(host: server.harness.Host, opening: server.harness.Opening, listed: str) needs { std.sys.Clock } {
+    if models_from(listed).len() == 0 { return }
+    host.memory.keep(catalog_key(opening), server.values.object().with_real("at", server.text.now_ms()).with_text("listed", listed))
+}
+
+priv fn catalog_key(opening: server.harness.Opening) -> str {
+    let account = if opening.account is .Some(known) { known.id.clone() } else { "" }
+    "antigravity/models/$account"
+}
+
+priv fn oldest_version() -> str { std.text.join(["$part" for part in OLDEST_VERSION], ".") }
+
+priv fn is_new_enough(version: str) -> bool {
+    let have = [server.text.leading_number(part) ?? 0 for part in std.text.replace(version, "-", ".").split(".")]
+    for at in 0..OLDEST_VERSION.len {
+        let part: u64 = if at < have.len() { have[at] } else { 0 }
+        if part != OLDEST_VERSION[at] { return part > OLDEST_VERSION[at] }
+    }
+    true
+}

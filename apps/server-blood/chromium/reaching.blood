@@ -1,0 +1,34 @@
+namespace server.chromium
+
+linear struct Reached { connection: server.http.Connection, conversation: server.http.Conversation }
+
+priv const PORT_FILE: str = "DevToolsActivePort"
+priv const DIAL_MS: u64 = 5000
+
+fn reach_profile(profile: str) -> Option<Reached> needs { server.app.AppHost } {
+    let .Ok(contents) = try server.files.text_of(server.files.join(profile, PORT_FILE)) else { return .None }
+    let lines = std.text.split(std.text.replace(std.text.trim(contents), "\r", ""), "\n")
+    if lines.len() < 2 || lines[0] == "" || lines[1] == "" { return .None }
+    match move try reach("127.0.0.1:${lines[0]}", lines[1]) {
+        .Ok(reached) => .Some(move reached),
+        .Err(_) => .None,
+    }
+}
+
+fn reach(host: str, path: str) -> Reached needs { server.app.AppHost } fails { server.http.Gone } {
+    let connection = server.http.dial("http://$host", true, DIAL_MS)?
+    errdefer server.http.Connection.close(move connection)
+    let conversation = try { connection.ask_socket(host, path, [], DIAL_MS)? } catch {
+        server.http.Rejected { .. } => fail server.http.Gone {},
+        server.http.Gone {} => fail server.http.Gone {},
+    }
+    Reached { connection: move connection, conversation: move conversation }
+}
+
+fn Reached.close(move reached: Reached) needs { server.http.Wire } {
+    let Reached { connection, conversation } = move reached
+    server.http.Conversation.close(move conversation)
+    server.http.Connection.close(move connection)
+}
+
+fn forget_endpoint(profile: str) needs { std.sys.Fs } { server.files.remove_quietly(server.files.join(profile, PORT_FILE)) }

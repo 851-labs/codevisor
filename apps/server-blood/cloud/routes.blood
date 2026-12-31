@@ -1,0 +1,98 @@
+namespace server.cloud
+
+priv const LONGEST_NAME: u64 = 120
+priv const STILL_LISTED: str = "Codevisor Cloud could not be reached, so this machine is still listed on your account. Remove it from the machine list in the Codevisor app."
+priv const NOT_JOINED_YET: str = "This machine isn't connected to Codevisor Cloud"
+priv const ROLES_MS: u64 = 15000
+priv const NO_IDENTITY: u16 = 1013
+
+pub fn cloud_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.is("GET", "/v1/net/direct") { return .Some(server.http.ok(direct_view(app))) }
+    if request.is("GET", "/v1/roles") { return .Some(server.http.ok(roles_view(app))) }
+    if request.is("GET", "/v1/cloud") { return .Some(server.http.ok(standing_view(app))) }
+    if !request.path.starts_with("/v1/cloud/") { return .None }
+    if request.is("GET", "/v1/cloud/local-network") { return .Some(server.http.ok(server.values.object().with_text("permission", server.lan.permission()))) }
+    if !app.settings.joins_cloud { fail server.http.refused(501, "This server cannot manage its cloud connection") }
+    if request.is("POST", "/v1/cloud/connect") { return .Some(connect_reply(app, mut connection)?) }
+    if request.is("POST", "/v1/cloud/disconnect") { return .Some(disconnect_reply(app)) }
+    if request.is("PUT", "/v1/cloud/direct-paths") { return .Some(direct_paths_reply(app, mut connection)?) }
+    fail server.http.refused(404, "Cloud route not found")
+}
+
+pub fn answer_direct_socket(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let conversation = connection.accept_socket(request)?
+    let member = app.cloud.member()
+    if member is .Some(known) && move app.cloud.pins() is .Some(pins) {
+        server.relay.serve_line(app, known.device, known.secret_key, pins, "direct-${server.db.new_id()}", mut conversation, mut connection, { greeting => pins.of(greeting.device) == .Some(greeting.public_key.clone()) })
+        server.relay.Pins.release(move pins)
+    } else {
+        conversation.outbox.close(NO_IDENTITY, "no cloud identity to serve direct connections")
+        conversation.hold(mut connection, ROLES_MS, { moment, mut connection => {} })
+    }
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv fn standing_view(app: server.app.App) -> server.values.Value {
+    let .Some(member) = app.cloud.member() else { return server.values.object().with_flag("connected", false) }
+    server.values.object()
+        .with_flag("connected", true)
+        .with_text("deviceId", member.device)
+        .with_text("state", member.standing)
+        .with_text("serverUrl", member.address)
+        .with_text("managedBy", member.manager)
+}
+
+priv fn connect_reply(app: server.app.App, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let body = connection.json()?
+    let grant = grant_in(body) ?? fail server.http.bad_request("serverUrl and sessionToken (or inviteCode) are required")
+    let manager = body.part("managedBy")
+    if manager is .Some(value) && value.as_text() != .Some("app") && value.as_text() != .Some("external") { fail server.http.bad_request("managedBy must be app or external") }
+    let name = body.part("machineName")
+    if name is .Some(value) && !is_name(body.owned("machineName")) { fail server.http.bad_request("machineName must contain 1 to 120 characters") }
+    let trimmed: Option<str> = if body.owned("machineName") is .Some(text) { .Some(std.text.trim(text)) } else { .None }
+    let device = join(app, grant, !body.is_text("managedBy", "external"), trimmed) catch { failure => fail server.http.refused(502, "Cloud connect failed: ${failure.message}") }
+    server.http.ok(server.values.object().with_text("deviceId", device))
+}
+
+priv fn is_name(given: Option<str>) -> bool { if given is .Some(text) { !std.text.trim(text).is_empty() && server.text.unit_length(text) <= LONGEST_NAME } else { false } }
+
+priv fn grant_in(body: server.values.Value) -> Option<Grant> {
+    if body.owned("inviteCode") is .Some(code) { return .Some(.Invite { code: code.clone() }) }
+    .Some(.Session { address: body.owned("serverUrl")?, token: body.owned("sessionToken")? })
+}
+
+priv fn disconnect_reply(app: server.app.App) -> server.http.Reply needs { server.app.AppHost } {
+    let is_removed = leave(app)
+    let view = server.values.object().with_flag("ok", true).with_flag("removedFromAccount", is_removed)
+    server.http.ok(if is_removed { view } else { view.with_text("warning", STILL_LISTED) })
+}
+
+priv fn direct_paths_reply(app: server.app.App, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let is_allowed = connection.json()?.flag_of("allowed") ?? fail server.http.bad_request("allowed must be a boolean")
+    app.cloud.remember_direct_paths(is_allowed)
+    if app.cloud.member() is .None { return server.http.ok(server.values.object()) }
+    let policy = app.cloud.gate.allow_direct(is_allowed)
+    app.later(.OpenTunnel, server.values.object())
+    server.http.ok(server.values.object().with_text("pathPolicy", policy))
+}
+
+priv fn direct_view(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let device = app.cloud.device()
+    let has_hosts = device is .Some(_) && app.settings.allows_direct_paths && app.settings.host != "127.0.0.1" && app.settings.host != "localhost"
+    let hosts = if has_hosts { server.lan.addresses() } else { [] }
+    server.values.object()
+        .with("deviceId", if device is .Some(id) { server.values.text(id) } else { server.values.null() })
+        .with_number("port", app.cloud.port().to_u64())
+        .with("hosts", server.values.texts(hosts))
+}
+
+priv fn roles_view(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let device = app.cloud.device()
+    let view = server.values.object().with_some_text("machineId", device).with("roles", app.cloud.roles.views())
+    if device is .None { return view.with_text("cloudError", NOT_JOINED_YET) }
+    match try server.cloud.request(app.settings.data, Call { method: "GET", path: "/api/machine/roles", timeout_ms: ROLES_MS }) {
+        .Ok(answer) => view.with("cloud", server.values.list((answer ?? server.values.object()).items_of("roles").to_vec())),
+        .Err(failure) => view.with_text("cloudError", failure.message),
+    }
+}

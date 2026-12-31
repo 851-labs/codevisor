@@ -1,0 +1,30 @@
+namespace server.settings
+
+pub struct Flag { pub id: str, pub title: str, pub about: str }
+
+pub const FLAGS_GROUP: str = "feature-flags"
+pub const FEED_FLAG: str = "feed"
+
+pub fn flags() -> Vec<Flag> {
+    [
+        Flag { id: "connectedAgents", title: "Connected Agents", about: "Adds Connected Agents to Account settings, with the MCP URL to add Codevisor to Claude, ChatGPT or any MCP client and the agents you've connected." },
+        Flag { id: "developerMode", title: "Developer Mode", about: "Adds a Developer section to the command palette with tools such as the debug overlay." },
+        Flag { id: FEED_FLAG, title: "Feed", about: "Adds a Feed where your agents and bots post short updates with screenshots and videos, and you can post, reply and @mention them." },
+        Flag { id: "iosDistribution", title: "iOS Distribution", about: "Build and install signed iPhone apps from chat using Xcode on your Mac. Requires an Apple Developer Program team and Codevisor Cloud." },
+        Flag { id: "sentryIntegrationPlugin", title: "Sentry Integration Plugin", about: "Shows the unreleased Sentry plugin that gets instant events from Sentry organizations that installed the Codevisor integration, in place of the Sentry plugin that checks Sentry every 30 seconds." },
+        Flag { id: "voice", title: "Voice", about: "Adds a Voice section to Settings and a call button to bot chats, so you can talk to a bot out loud. Needs your own OpenAI API key." },
+    ]
+}
+
+pub fn Flag.shown(flag: Flag, is_on: bool) -> server.values.Value {
+    server.values.object().with_text("id", flag.id).with_text("title", flag.title).with_text("description", flag.about).with_flag("enabled", is_on)
+}
+
+pub fn flags_on(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
+    [entry.said("key") for entry in synced_entries(mut db, FLAGS_GROUP)? if entry.is_on("value") && !entry.is_on("deleted")]
+}
+
+pub fn set_flag(mut db: server.db.Database, device: str, id: str, is_on: bool) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let stamp = next_stamp(device, synced_entries(mut db, FLAGS_GROUP)?, server.text.now_ms())
+    merge_synced_entries(mut db, FLAGS_GROUP, [synced_entry(id, server.values.flag(is_on), stamp)])?.changed
+}

@@ -1,0 +1,26 @@
+namespace server.sandbox
+
+pub linear struct Studio { priv handle: u64 }
+
+priv const DRAWING: i32 = 2
+priv const DRAWING_BYTES: u64 = 536870912
+priv const DRAWING_STACK: u64 = 4194304
+priv const DRAWING_NS: i64 = 60000000000
+
+pub fn open_studio() -> Option<Studio> needs { Engine } {
+    let handle = Engine.open(DRAWING, DRAWING_BYTES, DRAWING_STACK, DRAWING_NS)
+    if handle == 0 { .None } else { .Some(Studio { handle }) }
+}
+
+pub fn Studio.draw(studio: Studio, wish: server.values.Value) -> Option<server.values.Value> needs { Engine } {
+    Engine.allow(studio.handle, DRAWING_NS)
+    if Engine.tell(studio.handle, std.bytes.of_str(wish.to_json())) != 0 { return .None }
+    let posted: Vec<u8> = Vec.filled(Engine.posted(studio.handle), 0)
+    let _ = Engine.take(studio.handle, mut posted)
+    server.values.parse_json(posted)
+}
+
+pub fn Studio.close(move studio: Studio) needs { Engine } {
+    let Studio { handle } = move studio
+    Engine.close(handle)
+}

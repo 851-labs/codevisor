@@ -1,0 +1,36 @@
+namespace server.antigravity
+
+priv const EDITING: [str; 3] = ["write_to_file", "replace_file_content", "multi_replace_file_content"]
+
+pub struct FileChange { pub content: Vec<server.values.Value>, pub stats: server.values.Value }
+
+pub fn file_change(tool: str, parameters: server.values.Value) -> Option<FileChange> {
+    let path = text_parameter(parameters, ["TargetFile", "AbsolutePath"])?
+    if !server.harness.is_one_of(tool, EDITING) { return .None }
+    let whole = parameter(parameters, ["CodeContent"]) ?? server.values.null()
+    if whole.as_text() is .Some(text) {
+        return .Some(FileChange { content: [server.harness.diff_block(path, .None, text)], stats: server.harness.stats_from_texts(path, "", text) })
+    }
+    replacements(path, parameters)
+}
+
+priv fn replacements(path: str, parameters: server.values.Value) -> Option<FileChange> {
+    let content: Vec<server.values.Value> = []
+    let added: u64 = 0
+    let removed: u64 = 0
+    for chunk in listed_parameter(parameters, "ReplacementChunks") {
+        let .Some(new) = said_parameter(chunk, "ReplacementContent") else { continue }
+        let old = said_parameter(chunk, "TargetContent")
+        let stats = server.harness.stats_from_texts(path, old.clone() ?? "", new)
+        content.push(server.harness.diff_block(path, old, new))
+        added += (stats.number_of("added") ?? 0.0).to_u64()
+        removed += (stats.number_of("removed") ?? 0.0).to_u64()
+    }
+    if content.len() == 0 { return .None }
+    .Some(FileChange { content, stats: server.harness.diff_stat(path, added, removed) })
+}
+
+priv fn said_parameter(parameters: server.values.Value, name: str) -> Option<str> {
+    let value = parameter(parameters, [name.clone()])?
+    .Some(value.as_text()?.to_owned())
+}

@@ -1,0 +1,131 @@
+namespace server.runner
+
+priv const FIRST_STREAM: u64 = 2147483648
+
+pub enum Flow { Credit { bytes: u64 }, Cancel }
+
+pub enum Piece { Data { bytes: Vec<u8> }, End { error: Option<server.thrown.Thrown> } }
+
+priv linear struct Inbox<T> { stream: u64, messages: std.sync.Channel<T> }
+
+priv linear struct OpenStreams { next: u64, sending: Vec<Inbox<Flow>>, receiving: Vec<Inbox<Piece>> }
+
+pub linear struct Streams { priv open: std.sync.Shared<std.sync.Mutex<OpenStreams>> }
+
+pub linear struct Sending { pub stream: u64, priv flow: std.sync.Receiver<Flow>, priv granted: u64, priv sent: u64 }
+
+pub fn Streams.new() -> Streams {
+    let open = OpenStreams { next: FIRST_STREAM, sending: Vec.new_linear<Inbox<Flow>>(), receiving: Vec.new_linear<Inbox<Piece>>() }
+    Streams { open: std.sync.Shared.new_mutex(move open) }
+}
+
+pub fn Streams.share(streams: Streams) -> Streams { Streams { open: streams.open.share() } }
+
+pub fn Streams.release(move streams: Streams) {
+    let Streams { open } = move streams
+    std.sync.Shared.release_mutex_with(move open, { move last =>
+        let OpenStreams { next, sending, receiving } = move last
+        close_all(move sending)
+        close_all(move receiving)
+    })
+}
+
+pub fn Streams.close_all(streams: Streams) {
+    std.sync.Shared.with_mutex(streams.open, { mut open =>
+        for inbox in open.sending { inbox.messages.close() }
+        for inbox in open.receiving { inbox.messages.close() }
+    })
+}
+
+pub fn Streams.begin_sending(streams: Streams) -> Sending {
+    std.sync.Shared.with_mutex(streams.open, { mut open =>
+        let stream = open.next
+        open.next += 1
+        let messages = std.sync.Channel.unbounded<Flow>()
+        let flow = messages.with_receiver(|receiver| { receiver.share() })
+        open.sending.push_linear(Inbox { stream, messages: move messages })
+        Sending { stream, flow: move flow, granted: 0, sent: 0 }
+    })
+}
+
+pub fn Streams.end_sending(streams: Streams, move sending: Sending) {
+    let Sending { stream, flow, granted, sent } = move sending
+    std.sync.Receiver.release(move flow)
+    std.sync.Shared.with_mutex(streams.open, { mut open => forget(mut open.sending, stream) })
+}
+
+pub fn Sending.wait_for_room(mut sending: Sending) -> bool {
+    while sending.sent >= sending.granted || sending.flow.len() > 0 {
+        if !sending.take_flow() { return false }
+    }
+    true
+}
+
+pub fn Sending.wait_for_reader(mut sending: Sending) -> bool { sending.granted > 0 || sending.take_flow() }
+
+pub fn Sending.note_sent(mut sending: Sending, bytes: u64) { sending.sent += bytes }
+
+priv fn Sending.take_flow(mut sending: Sending) -> bool {
+    match try sending.flow.recv() {
+        .Ok(.Credit { bytes }) => {
+            sending.granted += bytes
+            true
+        },
+        .Ok(.Cancel) | .Err(_) => false,
+    }
+}
+
+pub fn Streams.expect(streams: Streams, stream: u64) {
+    std.sync.Shared.with_mutex(streams.open, { mut open =>
+        open.receiving.push_linear(Inbox { stream, messages: std.sync.Channel.unbounded<Piece>() })
+    })
+}
+
+pub fn Streams.receiver(streams: Streams, stream: u64) -> Option<std.sync.Receiver<Piece>> {
+    std.sync.Shared.with_mutex(streams.open, { mut open =>
+        match position(open.receiving, stream) {
+            .Some(at) => .Some(open.receiving[at].messages.with_receiver(|receiver| { receiver.share() })),
+            .None => .None,
+        }
+    })
+}
+
+pub fn Streams.end_receiving(streams: Streams, stream: u64) {
+    std.sync.Shared.with_mutex(streams.open, { mut open => forget(mut open.receiving, stream) })
+}
+
+pub fn Streams.is_receiving(streams: Streams, stream: u64) -> bool {
+    std.sync.Shared.with_mutex(streams.open, { mut open => position(open.receiving, stream) is .Some(_) })
+}
+
+pub fn Streams.deliver_piece(streams: Streams, stream: u64, move piece: Piece) {
+    std.sync.Shared.with_mutex(streams.open, { mut open => deliver(open.receiving, stream, move piece) })
+}
+
+pub fn Streams.deliver_flow(streams: Streams, stream: u64, move flow: Flow) -> bool {
+    if stream < FIRST_STREAM { return false }
+    std.sync.Shared.with_mutex(streams.open, { mut open => deliver(open.sending, stream, move flow) })
+    true
+}
+
+priv fn position<T: ?Discard + std.Portable>(inboxes: Vec<Inbox<T>>, stream: u64) -> Option<u64> {
+    inboxes.find_index { inbox => inbox.stream == stream }
+}
+
+priv fn deliver<T: std.Portable>(inboxes: Vec<Inbox<T>>, stream: u64, move message: T) {
+    if position(inboxes, stream) is .Some(at) { let _ = inboxes[at].messages.send(move message) }
+}
+
+priv fn forget<T: std.Portable>(mut inboxes: Vec<Inbox<T>>, stream: u64) {
+    let .Some(at) = position(inboxes, stream) else { return }
+    if (try inboxes.swap_remove(at)) is .Ok(inbox) { Inbox.release(move inbox) }
+}
+
+priv fn Inbox.release<T: std.Portable>(move inbox: Inbox<T>) {
+    let Inbox { stream, messages } = move inbox
+    std.sync.Channel.release(move messages)
+}
+
+priv fn close_all<T: std.Portable>(move inboxes: Vec<Inbox<T>>) {
+    std.Vec.drain_with(move inboxes, { move inbox => Inbox.release(move inbox) })
+}

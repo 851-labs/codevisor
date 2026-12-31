@@ -1,0 +1,92 @@
+namespace server.terminals
+
+priv fn scan_all(mut scanner: OscScanner, pieces: Vec<str>) -> Vec<OscEvent> {
+    let events: Vec<OscEvent> = []
+    for piece in pieces { events.append_move(scanner.scan(piece)) }
+    events
+}
+
+test "a report that arrives in pieces is read once, with what ended it" {
+    let scanner = status_scanner()
+    let events = scan_all(mut scanner, ["ls\u{1b}", "]75", "01;state=idle\u{1b}", "\\ more \u{1b}c"])
+    assert events == [.Osc { body: "7501;state=idle", terminator: "\u{1b}\\" }, .Reset]
+}
+
+test "a report nobody asked for, or one that never ends, isn't kept" {
+    let scanner = status_scanner()
+    assert scanner.scan("\u{1b}]0;a title\u{7}").len() == 0
+    assert scanner.scan("\u{1b}]7501;${std.text.repeat("x", LONGEST_STATUS + 1)}").len() == 0
+    assert scanner.scan("\u{7}").len() == 0
+}
+
+test "a shell is running a program between its two marks" {
+    let prompt = ShellPrompt.new()
+    assert prompt.is_running == .None
+    prompt.observe("\u{1b}]13")
+    prompt.observe("3;C")
+    assert prompt.is_running == .Some(true)
+    prompt.observe("\u{1b}]133;D;0\u{7}\u{1b}]133;A")
+    assert prompt.is_running == .Some(false)
+}
+
+test "a title says what a program is doing" {
+    assert title_status("✳ Fix the bug") == TitleStatus { title: .Some("Fix the bug"), activity: .Some(.Idle) }
+    assert title_status("⠋ Fix the bug") == TitleStatus { title: .Some("Fix the bug"), activity: .Some(.Working) }
+    assert title_status("◐ Busy") == TitleStatus { title: .Some("Busy"), activity: .Some(.Working) }
+    assert title_status("codex ⠙ repo") == TitleStatus { title: .Some("codex ⠙ repo"), activity: .Some(.Working) }
+    assert title_status("  vim  ") == TitleStatus { title: .Some("vim"), activity: .None }
+    assert title_status("✳") == TitleStatus { title: .None, activity: .None }
+}
+
+test "only a well-formed status report counts" {
+    assert read_status("id=a/b:state=blocked:kind=permission", "\u{7}") == .Some(.Report { state: .Blocked, id: "a/b" })
+    assert read_status("state=clear", "\u{7}") == .Some(.Clear { id: .None })
+    assert read_status("state=idle:title=aGk=", "\u{7}") == .Some(.Report { state: .Idle, id: "" })
+    for refused in ["state=sleeping", "id=a", "state=idle:id=a//b", "state=idle:title=a", "state=idle:title=Gw=="] {
+        assert read_status(refused, "\u{7}") == .None
+    }
+}
+
+test "the most urgent report is shown, and a prompt ends the ones that were running" {
+    let records = StatusRecords.new()
+    records.apply(.Report { state: .Working, id: "a" })
+    records.apply(.Report { state: .Blocked, id: "a/b" })
+    records.apply(.Report { state: .Done, id: "c" })
+    assert records.summary() == .Some(.Blocked)
+    records.apply(.Clear { id: .Some("a") })
+    assert records.summary() == .Some(.Done)
+    records.apply(.Report { state: .Working, id: "a" })
+    records.apply(.Prompt)
+    assert records.summary() == .Some(.Done)
+    records.apply(.Reset)
+    assert records.summary() == .None
+}
+
+test "the folder a shell reports is read from any of its spellings" {
+    assert shell_directory("/tmp/a b") == .Some("/tmp/a b")
+    assert shell_directory("file://host/tmp/a%20b") == .Some("/tmp/a b")
+    assert shell_directory("kitty-shell-cwd://host/tmp/a%20b") == .Some("/tmp/a%20b")
+    assert shell_directory("file://host") == .None
+    assert shell_directory("file://host/%zz") == .None
+    assert shell_directory("") == .None
+}
+
+priv const NOW: u64 = 1800000000
+
+priv fn signed(body: str, token: str) -> str { "$body:mac=${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$body:$token")))}" }
+
+test "a program can ask to be started again only with the terminal's own token" {
+    let body = "pid=42:time=$NOW:argv=L2Jpbi9zaA==,LWM=:cwd=L3RtcA=="
+    let expected: ResumeReport = .Record { pid: 42, time: NOW, argv: ["/bin/sh", "-c"], folder: .Some("/tmp") }
+    assert read_resume(signed(body, "secret"), "secret", NOW) == .Some(expected)
+    assert read_resume(signed(body, "guess"), "secret", NOW) == .None
+    assert read_resume(body, "secret", NOW) == .None
+    assert read_resume(signed(body, "secret"), "secret", NOW + 61) == .None
+}
+
+test "a signed request that isn't understood takes back the program's earlier one" {
+    for body in ["need=magic:argv=L2Jpbi9zaA==", "argv=Li9zaA==", "argv=L2Jpbi9zaA==:clear=1", "argv=L2Jpbi9zaA==:cwd=dG1w"] {
+        assert read_resume(signed("pid=42:time=$NOW:$body", "secret"), "secret", NOW) == .Some(.Rejected { pid: .Some(42), time: NOW })
+    }
+    assert read_resume(signed("pid=42:time=$NOW:clear=1", "secret"), "secret", NOW) == .Some(.Clear { pid: 42, time: NOW })
+}

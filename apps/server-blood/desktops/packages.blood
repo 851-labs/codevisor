@@ -1,0 +1,72 @@
+namespace server.desktops
+
+pub struct Release { pub name: str, pub ids: Vec<str> }
+
+priv const RELEASE_LINE: str = r"^([A-Z_]+)=(.*)$"
+priv const PLAIN_WORD: str = r"^[A-Za-z0-9_@%+=:,./-]+$"
+priv const MOUNT_FIELDS: u64 = 4
+
+pub fn Machine.release(machine: Machine) -> Release needs { std.sys.Fs } {
+    let fields = Map.new<str, str>()
+    for line in std.text.split(machine.system_text("/etc/os-release") ?? "", "\n") {
+        if server.text.first_match(std.text.trim(line), RELEASE_LINE) is .Some(found) { fields.insert(found.said(1), unquoted(found.said(2))) }
+    }
+    let ids: Vec<str> = []
+    if fields.lookup("ID") is .Some(id) { if id != "" { ids.push(id.clone()) } }
+    if fields.lookup("ID_LIKE") is .Some(like) { ids.append_cloned(std.text.split_whitespace(like)) }
+    let name = named(fields, "PRETTY_NAME") ?? named(fields, "NAME") ?? "this system"
+    Release { name, ids }
+}
+
+pub fn Release.is_like(release: Release, id: str) -> bool { release.ids.contains(id) }
+
+pub fn Machine.missing_programs(machine: Machine) -> Vec<str> needs { std.sys.Process } { [program.clone() for program in DESKTOP_PROGRAMS if !machine.has_program(program)] }
+
+pub fn Machine.install_family(machine: Machine, release: Release) -> Option<Family> needs { std.sys.Fs, std.sys.Process } {
+    let family = family_for(release) ?? return .None
+    if machine.has_fixed_system() || !machine.has_program(family.program) { return .None }
+    .Some(family)
+}
+
+fn Machine.sudo_kind(machine: Machine) -> str needs { std.sys.Process } {
+    if machine.uid == 0 || machine.run("sudo", ["-n", "true"]).code == 0 { return "passwordless" }
+    if machine.has_program("sudo") { return "password" }
+    "none"
+}
+
+pub fn why_not_installable(release: Release) -> str {
+    let family = family_for(release) ?? return "it only installs with apt on Debian and Ubuntu, dnf on Fedora, pacman on Arch and zypper on openSUSE"
+    "it would use ${family.manager}, which is missing here or can't change this system's files"
+}
+
+pub fn shell_text(command: Vec<str>) -> str { std.text.join([shell_word(word) for word in command], " ") }
+
+fn last_lines(text: str, most: u64) -> str {
+    let lines = std.text.split(text, "\n")
+    std.text.join(lines[lines.len().saturating_sub(most)..].to_vec(), "\n")
+}
+
+priv fn shell_word(word: str) -> str {
+    if server.text.matches(word, PLAIN_WORD) { return word.clone() }
+    "'${std.text.replace(word, "'", "'\\''")}'"
+}
+
+priv fn Machine.has_fixed_system(machine: Machine) -> bool needs { std.sys.Fs } {
+    let whole: Option<str> = .None
+    let programs: Option<str> = .None
+    for line in std.text.split(machine.system_text("/proc/mounts") ?? "", "\n") {
+        let fields = std.text.split(line, " ")
+        if fields.len() < MOUNT_FIELDS { continue }
+        if fields[1] == "/" { whole = .Some(fields[3].clone()) }
+        if fields[1] == "/usr" { programs = .Some(fields[3].clone()) }
+    }
+    let options = programs ?? whole ?? return false
+    std.text.split(options, ",").contains("ro")
+}
+
+priv fn named(fields: Map<str, str>, name: str) -> Option<str> {
+    let value: Option<str> = if fields.lookup(name) is .Some(known) { .Some(known.clone()) } else { .None }
+    value
+}
+
+priv fn unquoted(value: str) -> str { server.text.replaced(value, r#"^["']|["']$"#, { _ => "" }) }

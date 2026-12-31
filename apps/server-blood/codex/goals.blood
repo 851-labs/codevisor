@@ -1,0 +1,81 @@
+namespace server.codex
+
+priv const ACCOUNTING_INTERVAL_NS: u64 = 2000000000
+priv const STATUSES: [str; 6] = ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"]
+
+pub fn goal_from(value: Option<server.values.Value>) -> Option<server.values.Value> {
+    let given = value?
+    let objective = text_in(given, "objective")?
+    let status = text_in(given, "status")?
+    if !server.harness.is_one_of(status, STATUSES) { return .None }
+    let budget = match given.number_of("tokenBudget") {
+        .Some(tokens) => server.values.real(tokens),
+        .None => server.values.null(),
+    }
+    .Some(server.values.object()
+        .with_text("createdAt", moment_in(given, "createdAt"))
+        .with_text("objective", objective)
+        .with_text("status", status)
+        .with_real("timeUsedSeconds", given.number_of("timeUsedSeconds") ?? 0.0)
+        .with("tokenBudget", budget)
+        .with_real("tokensUsed", given.number_of("tokensUsed") ?? 0.0)
+        .with_text("updatedAt", moment_in(given, "updatedAt")))
+}
+
+pub fn State.show_goal(mut state: State, goal: server.values.Value) needs { server.harness.EmitHost } {
+    state.goal = .Some(goal.clone())
+    state.goal_sent_at = std.sys.Clock.now()
+    state.waiting_goal = .None
+    state.emitter.update(server.values.object().with("goal", goal.clone()))
+}
+
+pub fn State.clear_goal(mut state: State) needs { server.harness.EmitHost } {
+    state.goal = .None
+    state.waiting_goal = .None
+    state.emitter.update(server.values.object().with_flag("goalCleared", true))
+}
+
+pub fn State.hear_goal(mut state: State, notice: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(goal) = goal_from(server.harness.field_of(notice, "goal")) else { return }
+    let is_from_turn = text_in(notice, "turnId") is .Some(_)
+    let is_recent = std.sys.Clock.now().saturating_sub(state.goal_sent_at) < ACCOUNTING_INTERVAL_NS
+    if is_from_turn && is_recent && !state.goal_changed(goal) {
+        state.waiting_goal = .Some(goal)
+        return
+    }
+    state.show_goal(goal)
+}
+
+pub fn State.flush_goal(mut state: State) needs { server.harness.EmitHost } {
+    if state.waiting_goal.clone() is .Some(goal) { state.show_goal(goal) }
+}
+
+pub fn Session.set_goal(session: Session, change: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let asked = server.values.object()
+        .with_text("threadId", session.thread())
+        .with_copy("objective", change)
+        .with_copy("status", change)
+        .with_copy("tokenBudget", change)
+    let response = session.request("thread/goal/set", asked)?
+    let .Some(goal) = goal_from(server.harness.field_of(response, "goal")) else {
+        fail server.harness.failed("codex app-server returned no goal for thread/goal/set")
+    }
+    session.change { mut state => state.show_goal(goal) }
+    goal
+}
+
+pub fn Session.clear_goal(session: Session) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let _ = session.request("thread/goal/clear", server.values.object().with_text("threadId", session.thread()))?
+    session.change { mut state => state.clear_goal() }
+}
+
+priv fn State.goal_changed(state: State, goal: server.values.Value) -> bool {
+    let .Some(known) = state.goal.clone() else { return true }
+    for name in ["objective", "status", "tokenBudget"] {
+        let before = server.harness.field_of(known, name) ?? server.values.null()
+        if !before.same_as(server.harness.field_of(goal, name) ?? server.values.null()) { return true }
+    }
+    false
+}
+
+priv fn moment_in(goal: server.values.Value, name: str) -> str { server.text.moment_text((goal.number_of(name) ?? 0.0) * MS_IN_SECOND) }

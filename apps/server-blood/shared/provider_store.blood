@@ -1,0 +1,88 @@
+namespace server.shared
+
+priv const PROVIDER_GROUP: str = "local.shared-provider-accounts"
+priv const SLOT: str = "provider:"
+priv const NO_PROFILE: str = "OpenCode profile not found"
+
+fn provider_slot(harness: str, profile: str, provider: str) -> str { "$SLOT${server.values.texts([harness.clone(), profile.clone(), provider.clone()]).to_json()}" }
+
+fn provider_profile(app: server.app.App, harness: str, id: str) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if harness != OPENCODE || id == "default" { return "default" }
+    let row = row_of(app, id)? ?? fail server.vault.outage(NO_PROFILE)
+    if !row.is_text("harnessId", harness) { fail server.vault.outage(NO_PROFILE) }
+    if row.is_text("profileKind", "default") { "default" } else { row.said("id") }
+}
+
+fn local_provider_entries(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { stored(try server.syncing.entries_in(app, PROVIDER_GROUP))? }
+
+fn provider_noted(app: server.app.App, key: str) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } { noted(app, key, PROVIDER_GROUP)?.record("value") }
+
+fn note_provider(app: server.app.App, key: str, value: server.values.Value) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if provider_noted(app, key)?.to_json() == value.to_json() { return }
+    note(app, key, value, PROVIDER_GROUP)?
+}
+
+fn provider_record(app: server.app.App, slot: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { record_in(entries(app)?, slot) }
+
+fn provider_records(app: server.app.App, harness: str, profile: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let known = entries(app)?
+    let found: Vec<server.values.Value> = []
+    for entry in known {
+        let .Some(record) = record_in(known, entry.said("key")) else { continue }
+        if record.is_text("harnessId", harness) && record.is_text("profileId", profile) { found.push(record) }
+    }
+    found
+}
+
+fn known_providers(app: server.app.App, harness: str, profile: str) -> Vec<str> needs { server.app.AppHost } fails { server.vault.Refusal } { [provider for entry in entries(app)? if provider_in(entry.said("key"), harness, profile) is .Some(provider)] }
+
+fn keep_provider(app: server.app.App, bundle: server.values.Value, profile: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let slot = provider_slot(bundle.said("harnessId"), profile, bundle.said("providerId"))
+    replace_provider(app, slot, provider_record(app, slot)?, bundle, profile)?
+}
+
+fn adopt_provider(app: server.app.App, bundle: server.values.Value, profile: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let slot = provider_slot(bundle.said("harnessId"), profile, bundle.said("providerId"))
+    if was_signed_out(app, slot)? { return }
+    let .Some(current) = provider_record(app, slot)? else { return replace_provider(app, slot, .None, bundle, profile)? }
+    if is_same_person(current, bundle) && bundle.is_text("ownership", "external") { server.vault.publish_external(app, current.record("credential"), bundle)? }
+}
+
+fn drop_provider(app: server.app.App, harness: str, profile: str, provider: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let slot = provider_slot(harness, profile, provider)
+    let record = provider_record(app, slot)? ?? return false
+    server.vault.revoke(app, record.record("credential"))?
+    write(app, slot, server.values.null(), true)?
+    true
+}
+
+fn is_same_person(record: server.values.Value, bundle: server.values.Value) -> bool { record.is_text("subject", bundle.said("subject")) && record.owned("organizationId") == bundle.owned("organizationId") }
+
+priv fn replace_provider(app: server.app.App, slot: str, current: Option<server.values.Value>, bundle: server.values.Value, profile: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let credential = server.vault.store_bundle(app, bundle)?
+    let record = server.values.object()
+        .with_text("harnessId", bundle.said("harnessId"))
+        .with_text("profileId", profile)
+        .with_text("providerId", bundle.said("providerId"))
+        .with_text("subject", bundle.said("subject"))
+        .with("credential", credential.shown())
+        .with_some_text("organizationId", bundle.filled("organizationId"))
+    write(app, slot, record)?
+    if current is .Some(old) { server.vault.revoke(app, old.record("credential"))? }
+}
+
+priv fn record_in(entries: Vec<server.values.Value>, slot: str) -> Option<server.values.Value> {
+    if !slot.starts_with(SLOT) { return .None }
+    let entry = server.syncing.entry_for(entries, slot)?
+    let record = value_of(entry)
+    if entry.is_on("deleted") || !is_provider_harness(record.said("harnessId")) || server.syncing.pointer_in(record.record("credential")) is .None { return .None }
+    let is_whole = record.owned("profileId") is .Some(_) && record.owned("providerId") is .Some(_) && record.owned("subject") is .Some(_) && (!record.has("organizationId") || record.owned("organizationId") is .Some(_))
+    if is_whole && provider_slot(record.said("harnessId"), record.said("profileId"), record.said("providerId")) == slot { .Some(record) } else { .None }
+}
+
+priv fn provider_in(key: str, harness: str, profile: str) -> Option<str> {
+    if !key.starts_with(SLOT) { return .None }
+    let parts = server.values.parse_json_text("${key[SLOT.len..]}")?.items().to_vec()
+    if parts.len() != 3 || parts[0].as_text() != .Some(harness) || parts[1].as_text() != .Some(profile) { return .None }
+    .Some((parts[2].as_text()?).to_owned())
+}

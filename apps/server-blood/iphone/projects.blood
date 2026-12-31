@@ -1,0 +1,31 @@
+namespace server.iphone
+
+struct Place { pub root: str, pub project: str }
+
+priv const SCHEME: str = r"^[^\p{Cc}/]{1,160}$"
+priv const UNWELCOME_START: str = r"^[-\s]"
+priv const CONTROL: str = r"\p{Cc}"
+priv const PROJECT: str = r"\.(xcodeproj|xcworkspace)$"
+
+fn checked_project(root: str, project: str, scheme: str) -> Place needs { std.sys.Fs } fails { server.http.Refused } {
+    if !server.text.matches(scheme, SCHEME) || server.text.matches(scheme, UNWELCOME_START) { fail trouble("Choose a valid Xcode scheme.") }
+    if project.starts_with("/") || server.text.matches(project, CONTROL) { fail trouble("Use a relative project path.") }
+    let base = server.http.allowed(try server.files.real_path(root))?
+    let path = server.http.allowed(try server.files.real_path(server.files.join(base, project)))?
+    if !path.starts_with("$base/") || !server.text.matches(path, PROJECT) || !server.files.is_folder(path) { fail trouble("Choose an Xcode project or workspace in this chat's checkout.") }
+    Place { root: base, project: path.strip_prefix("$base/") ?? path }
+}
+
+fn chat_folder(app: server.app.App, chat: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let session = try { server.sessions.summary_of(app, chat)? } catch { server.db.Failure { message, .. } => fail trouble(message) }
+    if session.is_on("isArchived") { fail trouble("Restore this chat before building.") }
+    let folder = try {
+        server.sessions.session_folder(app, server.projects.project_or_fail(app, session.said("projectId"))?, session.owned("worktreeName"))?
+    } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone {} => fail trouble("The chat's folder can't be read"),
+        server.db.Failure { message, .. } => fail trouble(message),
+        server.link.Failure { message, .. } => fail trouble(message),
+    }
+    server.http.allowed(try server.files.real_path(folder))?
+}

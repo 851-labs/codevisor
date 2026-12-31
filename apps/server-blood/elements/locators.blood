@@ -1,0 +1,72 @@
+namespace server.elements
+
+priv const TEXT_MODES: [str; 5] = ["label", "placeholder", "text", "altText", "title"]
+priv const WORD_MODES: [str; 4] = ["ref", "css", "role", "testId"]
+priv const DEEPEST: u64 = 12
+priv const BAD_FRAME: str = "locator.frame must be an array of frame selectors"
+
+pub fn check_locator(locator: server.values.Value, depth: u64) fails { server.thrown.Thrown } {
+    if depth > DEEPEST { fail plain("locator composition is too deeply nested") }
+    if !locator.is_object() { fail plain("locator must be a Playwright-style locator object") }
+    check_mode(locator)?
+    check_frame(locator.part("frame"))?
+    check_index(locator.part("index"))?
+    for name in ["scope", "and", "or"] { if locator.part(name) is .Some(inner) { check_locator(inner, depth + 1)? } }
+    for name in ["name", "label", "placeholder", "text", "altText", "title"] { check_matcher(locator.part(name), "locator.$name")? }
+    check_filters(locator.part("filters"), depth)?
+}
+
+pub fn check_frame(frame: Option<server.values.Value>) fails { server.thrown.Thrown } {
+    let steps = frame ?? return
+    if !steps.is_list() { fail plain(BAD_FRAME) }
+    for step in steps.items().to_vec() {
+        if css_of(step) == "" { fail plain(BAD_FRAME) }
+        check_index(step.part("index"))?
+    }
+}
+
+fn css_of(step: server.values.Value) -> str { if step.as_text() is .Some(text) { text.to_owned() } else { step.said("css") } }
+
+fn picked(nodes: Vec<u64>, index: Option<server.values.Value>) -> Vec<u64> {
+    let wanted = index ?? return nodes.clone()
+    if nodes.is_empty() { return [] }
+    let at = if wanted.as_number() is .Some(number) { number.to_u64() } else { nodes.len() - 1 }
+    if at < nodes.len() { [nodes[at]] } else { [] }
+}
+
+fn unique_nodes(nodes: Vec<u64>) -> Vec<u64> {
+    let seen = std.Set.new<u64>()
+    let kept: Vec<u64> = []
+    for node in nodes { if seen.insert(node) { kept.push(node) } }
+    kept
+}
+
+priv fn check_mode(locator: server.values.Value) fails { server.thrown.Thrown } {
+    let words: Vec<str> = [mode.clone() for mode in WORD_MODES if locator.said(mode) != ""]
+    let texts: Vec<str> = [mode.clone() for mode in TEXT_MODES if locator.said(mode) != "" || locator.record(mode).has("regex")]
+    if words.len() + texts.len() != 1 { fail plain("locator must contain exactly one of ref, css, role, label, placeholder, text, altText, title, or testId") }
+    if !locator.has("role") && locator.has("name") { fail plain("locator.name is only valid with locator.role") }
+}
+
+priv fn check_index(index: Option<server.values.Value>) fails { server.thrown.Thrown } {
+    let given = index ?? return
+    if given.as_text() is .Some(text) { if text == "last" { return } }
+    let number = given.as_number() ?? -1.0
+    if number < 0.0 || number.trunc() != number { fail plain("locator.index must be a non-negative integer or last") }
+}
+
+priv fn check_matcher(matcher: Option<server.values.Value>, label: str) fails { server.thrown.Thrown } {
+    let given = matcher ?? return
+    if given.as_text() is .Some(_) { return }
+    if !given.is_object() { fail plain("$label must be a string or regular expression") }
+    let has_bad_flags = given.has("flags") && given.owned("flags") is .None
+    if given.owned("regex") is .None || has_bad_flags { fail plain("$label must contain regex and optional flags strings") }
+}
+
+priv fn check_filters(filters: Option<server.values.Value>, depth: u64) fails { server.thrown.Thrown } {
+    let given = filters ?? return
+    if !given.is_object() { fail plain("locator.filters must be an object") }
+    if given.has("visible") && given.flag_of("visible") is .None { fail plain("locator.filters.visible must be a boolean") }
+    for name in ["has", "hasNot"] { if given.part(name) is .Some(inner) { check_locator(inner, depth + 1)? } }
+    for name in ["hasText", "hasNotText"] { check_matcher(given.part(name), "locator.filters.$name")? }
+}

@@ -1,0 +1,153 @@
+namespace server.plugins.events
+
+pub const SUBJECT: str = "plugin-event-subscriptions"
+pub const CHANGED: str = "plugin.subscriptions.updated"
+priv const PREVIEW_LIMIT: i64 = 50
+priv const PREPARES: str = "x-codevisor-prepare"
+priv const PREPARE: str = "codevisor/events/prepare"
+
+pub fn subscribe(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let type = required_type(app, request.said("plugin"), request.said("event"))?
+    let is_clock = type.is_text("plugin", server.plugins.clock.PLUGIN)
+    let known = request.clone().with_text("event", type.said("name"))
+    let ready = if is_clock { server.plugins.clock.prepared(known, server.text.now_ms())? } else { server.plugins.clock.Prepared { request: with_account(app, type, known)?, explained: "" } }
+    let filter = required_filter(ready.request.owned("filter"), type)?
+    let record = new_record(type, ready, filter.explained)
+    let created = app.with_store({ mut store => server.plugins.create_subscription(mut store.db, record)? })?
+    subscriptions_changed(app, created.said("sessionId"))
+    public_subscription(app, created, .Some(type))
+}
+
+pub fn listed_subscriptions(app: server.app.App, session: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let records = app.with_store({ mut store => server.plugins.subscriptions(mut store.db, session)? })?
+    let off = if records.len() == 0 { [] } else { turned_off(app)? }
+    let shown: Vec<server.values.Value> = []
+    for record in records {
+        let type = type_named(app, record.said("serverId"), record.said("eventName"))?
+        let entry = public_subscription(app, record, type)
+        if record.owned("pausedReason") is .None && off.contains(record.said("serverId")) { entry.put("pausedReason", server.values.text(turned_off_reason(entry.said("pluginName")))) }
+        shown.push(entry)
+    }
+    shown
+}
+
+pub fn unsubscribe(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = app.with_store({ mut store => server.plugins.subscription(mut store.db, id)? })?
+    let is_removed = app.with_store({ mut store => server.plugins.delete_subscription(mut store.db, id)? })?
+    app.watching.forget_filter(id)
+    if known is .Some(record) { subscriptions_changed(app, record.said("sessionId")) }
+    is_removed
+}
+
+pub fn copy_to(app: server.app.App, source: str, target: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let copied = app.with_store({ mut store => server.plugins.copy_subscriptions(mut store.db, source, target)? })?
+    if copied > 0 { subscriptions_changed(app, target) }
+}
+
+pub fn preview(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let type = required_type(app, request.said("plugin"), request.said("event"))?
+    let filter = required_filter(request.owned("filter"), type)?
+    let recent = app.with_store({ mut store => server.plugins.recent_events(mut store.db, type.said("plugin"), type.said("name"), PREVIEW_LIMIT)? })?
+    let account = request.owned("accountId")
+    let candidates = [event.clone() for event in recent if account is .None || event.owned("accountId") == account]
+    let matched = [event.clone() for event in candidates if filter.matches(event.part("data") ?? server.values.missing(), context_of(event, false))]
+    server.values.object()
+        .with_text("explained", filter.explained)
+        .with_number("scanned", candidates.len())
+        .with("matched", server.values.list([server.values.object().with_text("eventId", event.said("id")).with_text("occurredAt", event.said("occurredAt")) for event in matched]))
+}
+
+pub fn public_event(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let event = app.with_store({ mut store => server.plugins.event(mut store.db, id)? })? ?? return .None
+    .Some(server.values.object()
+        .with_copy("id", event)
+        .with_copy_as("plugin", event, "serverId")
+        .with_copy("accountId", event)
+        .with_copy_as("event", event, "eventName")
+        .with_copy("sourceEventId", event)
+        .with_copy("occurredAt", event)
+        .with_copy("receivedAt", event)
+        .with_copy("data", event))
+}
+
+fn subscriptions_changed(app: server.app.App, session: str) needs { server.app.AppHost } {
+    refresh_soon(app)
+    let _ = try app.say(CHANGED, SUBJECT, server.values.object().with_text("sessionId", session))
+}
+
+fn turned_off_reason(name: str) -> str { "$name is turned off" }
+
+fn context_of(event: server.values.Value, has_account: bool) -> server.plugins.filters.Context {
+    server.plugins.filters.Context { event_id: event.said("sourceEventId"), name: event.said("eventName"), at: event.said("occurredAt"), account: if has_account { event.owned("accountId") } else { .None } }
+}
+
+priv fn required_type(app: server.app.App, plugin: str, event: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    type_named(app, plugin, event)? ?? fail server.http.not_found("No event \"$event\" on plugin $plugin. List available events with events.topics.")
+}
+
+priv fn required_filter(expression: Option<str>, type: server.values.Value) -> server.plugins.filters.Filter fails { server.http.Refused } {
+    server.plugins.filters.compiled(expression, type.part("payloadSchema")) catch { rejected => fail server.http.bad_request("Invalid filter: ${rejected.message}") }
+}
+
+priv fn new_record(type: server.values.Value, ready: server.plugins.clock.Prepared, filter: str) -> server.values.Value {
+    let request = ready.request.clone()
+    let expression = std.text.trim(request.said("filter"))
+    server.values.object()
+        .with_copy("sessionId", request)
+        .with_text("serverId", type.said("plugin"))
+        .with_some_text("accountId", request.owned("accountId"))
+        .with_text("eventName", type.said("name"))
+        .with("arguments", request.record("arguments"))
+        .with_some_text("filter", if expression == "" { Option<str>.None } else { Option<str>.Some(expression.clone()) })
+        .with_text("explained", explanation(ready.explained, filter, expression != ""))
+        .with_some_text("note", request.owned("note"))
+        .with_flag("once", request.is_on("once"))
+        .with_text("createdBy", request.owned("createdBy") ?? "agent")
+}
+
+priv fn explanation(schedule: str, filter: str, is_filtered: bool) -> str {
+    if schedule == "" { return filter.clone() }
+    if is_filtered { "$schedule, when $filter" } else { schedule.clone() }
+}
+
+priv fn with_account(app: server.app.App, type: server.values.Value, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let plugin = type.said("plugin")
+    let account = resolved_account(app, plugin, request.owned("accountId"))?
+    let known = request.clone().with_some_text("accountId", server.text.either(account, request.owned("accountId")))
+    if !type.record("inputSchema").has(PREPARES) { return known }
+    let asked = server.values.object().with_text("name", type.said("name")).with("arguments", request.record("arguments"))
+    known.with("arguments", ask_plugin(app, plugin, account, PREPARE, asked, { => app.is_closing() }) catch { problem => fail server.http.bad_request(problem.message) })
+}
+
+priv fn resolved_account(app: server.app.App, plugin: str, wanted: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    let accounts = server.plugins.accounts_of(app, plugin)
+    let .Some(asked) = wanted else { return if accounts.len() == 0 { .None } else { .Some(accounts[0].id.clone()) } }
+    let name = std.text.lower(std.text.trim(asked))
+    for account in accounts { if account.id == asked || std.text.lower(account.label) == name { return .Some(account.id.clone()) } }
+    fail server.http.not_found("No account \"$asked\". Accounts: ${std.text.join([account.label.clone() for account in accounts], ", ")}")
+}
+
+priv fn public_subscription(app: server.app.App, record: server.values.Value, type: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } {
+    let is_clock = record.is_text("serverId", server.plugins.clock.PLUGIN)
+    let display = if is_clock { server.plugins.clock.display(record) } else { server.values.object() }
+    let known = type ?? server.values.object()
+    server.values.object()
+        .with_copy("id", record)
+        .with_copy("sessionId", record)
+        .with_copy_as("plugin", record, "serverId")
+        .with_text("pluginName", known.owned("pluginName") ?? plugin_name(app, record.said("serverId")))
+        .with_some_text("symbolName", if is_clock { Option<str>.Some(server.plugins.clock.SYMBOL.clone()) } else { Option<str>.None })
+        .with_some_text("label", display.owned("label"))
+        .with_some_text("firesAt", display.owned("firesAt"))
+        .with_some_text("accountId", record.owned("accountId"))
+        .with_copy_as("event", record, "eventName")
+        .with_some_text("eventTitle", known.owned("title"))
+        .with("arguments", record.record("arguments"))
+        .with_some_text("filter", record.owned("filter"))
+        .with_copy("explained", record)
+        .with_some_text("note", record.owned("note"))
+        .with_flag("once", record.is_on("once"))
+        .with_copy("createdBy", record)
+        .with_some_text("pausedReason", record.owned("pausedReason"))
+        .with_copy("createdAt", record)
+}

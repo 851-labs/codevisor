@@ -1,0 +1,61 @@
+namespace server.grok
+
+priv const CENTS: f64 = 100.0
+priv const MOST_PERCENT: f64 = 100.0
+
+pub fn usage_limits_from(response: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let config = server.acp.object_in(response, "config")
+    let windows: Vec<server.values.Value> = []
+    if used_percent(config) is .Some(percent) { windows.push(credit_window(config, percent)) }
+    let is_known = windows.len() > 0
+    let described = server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(server.text.now_ms()))
+        .with_text("harnessId", "grok-build")
+        .with_some_text("plan", server.acp.first_text(response, ["subscriptionTier", "subscription_tier"]))
+        .with_text("state", if is_known { "available" } else { "unavailable" })
+        .with("windows", server.values.list(windows))
+        .with_some("credits", prepaid_credits(config))
+    if is_known { described } else { described.with_text("detail", "Grok Build did not report credit usage.") }
+}
+
+priv fn credit_window(config: server.values.Value, percent: f64) -> server.values.Value {
+    let period = server.acp.object_in(config, "currentPeriod")
+    let period_end = moment_in(period, "end")
+    server.values.object()
+        .with_text("id", "credits")
+        .with_text("label", period_label(server.acp.owned_text(period, "type") ?? ""))
+        .with_real("usedPercent", std.f64.max(0.0, std.f64.min(MOST_PERCENT, percent)))
+        .with_some_text("resetsAt", if period_end is .Some(_) { period_end } else { moment_in(config, "billingPeriodEnd") })
+}
+
+priv fn period_label(period: str) -> str {
+    if period.ends_with("WEEKLY") { return "Weekly credits" }
+    if period.ends_with("MONTHLY") { return "Monthly credits" }
+    "Credits"
+}
+
+priv fn used_percent(config: server.values.Value) -> Option<f64> {
+    if config.number_of("creditUsagePercent") is .Some(percent) { return .Some(percent) }
+    let limit = cents_in(config, "monthlyLimit")?
+    let used = cents_in(config, "used")?
+    if limit > 0.0 { .Some(used / limit * MOST_PERCENT) } else { .None }
+}
+
+priv fn prepaid_credits(config: server.values.Value) -> Option<server.values.Value> {
+    let prepaid = cents_in(config, "prepaidBalance")?
+    if prepaid <= 0.0 { return .None }
+    .Some(server.values.object()
+        .with_flag("hasCredits", true)
+        .with_flag("unlimited", false)
+        .with_text("balance", "$$${std.text.fmt_f64_fixed(prepaid / CENTS, 2)}"))
+}
+
+priv fn cents_in(config: server.values.Value, name: str) -> Option<f64> {
+    let amount = config.object_of(name)?
+    .Some(amount.number_of("val") ?? 0.0)
+}
+
+priv fn moment_in(value: server.values.Value, name: str) -> Option<str> {
+    let moment = server.text.moment_of(value.text_of(name)?.to_owned())?
+    .Some(server.text.moment_text(moment.to_f64()))
+}

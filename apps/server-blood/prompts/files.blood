@@ -1,0 +1,73 @@
+namespace server.prompts
+
+priv const INLINE_PICTURES: [str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"]
+priv const PDF: str = "application/pdf"
+priv const LARGEST_INLINE_PDF: f64 = 20971520.0
+priv const MOST_ATTACHMENTS: u64 = 10
+
+pub fn require_known_files(app: server.app.App, files: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if files.len() > MOST_ATTACHMENTS { fail server.http.refused(422, "A prompt may carry at most $MOST_ATTACHMENTS attachments") }
+    for file in files {
+        let id = file.said("fileId")
+        if app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })? is .None { fail server.http.refused(422, "Unknown attachment file: $id") }
+    }
+}
+
+pub fn resolved_files(app: server.app.App, files: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let resolved: Vec<server.values.Value> = []
+    for file in files { resolved.push(resolved_file(app, file)?) }
+    server.values.list(resolved)
+}
+
+priv fn resolved_file(app: server.app.App, file: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = file.said("fileId")
+    let known = app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })?
+    if known is .None { fail server.http.refused(422, "Attachment file missing: $id") }
+    let stored = server.attachments.verified_file(app, id)?
+    let path = working_copy(stored.path, id, file.said("name")) ?? fail server.http.refused(500, "Couldn't prepare the attachment ${file.said("name")}")
+    let size = stored.metadata.number_of("sizeBytes") ?? 0.0
+    let shown = server.values.object().with_copy("kind", file).with_copy("mimeType", file).with_copy("name", file).with_text("path", path).with_real("sizeBytes", size)
+    shown.with_all(inline_part(file, path, size))
+}
+
+priv fn working_copy(source: str, id: str, name: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = "${server.files.temporary_folder()}/codevisor-attachments/$id"
+    let path = "$folder/${file_name(name)}"
+    server.files.create_folders(folder)?
+    if server.files.exists(path) { return path }
+    let partial = "$path.${server.files.unique_name()}.partial"
+    server.files.copy_file(source, partial)?
+    server.files.rename(partial, path)?
+    path
+}
+
+priv fn file_name(name: str) -> str {
+    let cleaned = server.text.replaced(server.text.replaced(name, "[/\\\\:\\x00]", { _ => "_" }), "^\\.+", { _ => "" })
+    if cleaned == "" { "attachment" } else { cleaned }
+}
+
+priv fn inline_part(file: server.values.Value, path: str, size: f64) -> server.values.Value needs { server.app.AppHost } {
+    let mime = file.said("mimeType")
+    if mime == PDF && size <= LARGEST_INLINE_PDF { return inline_data(path, mime) }
+    if mime == PDF { return left_out() }
+    if !file.is_text("kind", "image") || !is_inline_picture(mime) { return server.values.object() }
+    let program = std.sys.Process.self_path() ?? return left_out()
+    let output = "$path.${server.files.unique_name()}.inline"
+    let fitted = server.previews.picture_for_agents(program, path, output) ?? return left_out()
+    let .Some(smaller) = fitted.path else { return inline_data(path, mime) }
+    defer server.files.remove_quietly(output)
+    inline_data(smaller, fitted.mime)
+}
+
+priv fn inline_data(path: str, mime: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Ok(bytes) = try server.files.bytes_of(path) else { return left_out() }
+    let data = server.values.bytes_of_base64(std.enc.base64_str(bytes.view_of(), .Standard))
+    server.values.object().with("inline", server.values.object().with("data", data).with_text("mimeType", mime))
+}
+
+priv fn left_out() -> server.values.Value { server.values.object().with_flag("inlineOmitted", true) }
+
+priv fn is_inline_picture(mime: str) -> bool {
+    for known in INLINE_PICTURES { if known == mime { return true } }
+    false
+}

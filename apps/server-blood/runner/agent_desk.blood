@@ -1,0 +1,151 @@
+namespace server.runner
+
+priv const EARLIER_PATIENCE_NS: u64 = 2000000000
+priv const RECORD: str = "recordEvent"
+priv const SETTLE: str = "settleEvents"
+priv const AGENT_METHODS: [str; 31] = [
+    RECORD,
+    SETTLE,
+    "discoverHarnesses",
+    "refreshEnvironment",
+    "refreshHarnessVersions",
+    "listAgentSessions",
+    "placeConfigValue",
+    "readHarnessUsageLimits",
+    "createAgentSession",
+    "loadAgentSession",
+    "inspectHarness",
+    "prompt",
+    "steer",
+    "cancel",
+    "interruptStep",
+    "withdrawSteer",
+    "pauseForRestart",
+    "closeAgentSession",
+    "setMode",
+    "setConfigOption",
+    "setGoal",
+    "clearGoal",
+    "answerQuestion",
+    "replyToQuestion",
+    "readSessionContext",
+    "readAgentMetadata",
+    "stopTask",
+    "readTaskOutput",
+    "probeHarnessAuth",
+    "authenticateHarness",
+    "logoutHarness",
+]
+
+pub linear struct AgentDesk {
+    priv agents: server.agents.Agents,
+    priv loaded: Loaded,
+    priv events: server.journal.Journal,
+    priv running: Running,
+    priv to_server: server.wire.Outgoing,
+}
+
+priv linear struct AgentJob { desk: AgentDesk, id: u64, call: server.agents.Call, place: Option<server.harness.Place> }
+
+pub fn AgentDesk.open(settings: Settings, git: server.git.Git, events: server.journal.Journal, ownership: Ownership, move loaded: Loaded, to_server: server.wire.Outgoing) -> AgentDesk {
+    let places = server.harness.Places { home: settings.home.clone(), data: settings.data.clone(), folder: settings.folder.clone() }
+    let host = server.harness.Host.new(git.environments, ownership.trees, events, server.harness.Callbacks.new(to_server), places)
+    AgentDesk {
+        agents: server.agents.Agents.new(move host, to_server),
+        loaded: move loaded,
+        events: events.share(),
+        running: Running.new(),
+        to_server: to_server.share(),
+    }
+}
+
+pub fn AgentDesk.knows(method: str) -> bool { server.harness.is_one_of(method, AGENT_METHODS) }
+
+pub fn AgentDesk.take(desk: AgentDesk, id: u64, method: str, frame: server.wire.Frame) needs { Machine } {
+    let params = server.harness.field_of(message_value(frame), "params") ?? server.values.object()
+    let call = server.agents.Call { method: method.clone(), params }
+    desk.running.begin(id)
+    let job = AgentJob { desk: desk.share(), id, call: call.clone(), place: desk.agents.line_up(call) }
+    desk.agents.host.crew.keep(std.sys.Thread.spawn<AgentJob, ()>(move job, std.sys.Thread.Options {}, |move job| {
+        job.run()
+        AgentJob.release(move job)
+    }), { move refused => AgentJob.refuse(move refused) })
+}
+
+pub fn AgentDesk.note_reply(desk: AgentDesk, call: u64, reply: server.values.Value) { desk.agents.host.callbacks.note_reply(call, reply) }
+
+pub fn AgentDesk.cancel(desk: AgentDesk, id: u64) -> bool { desk.running.cancel(id) }
+
+pub fn AgentDesk.close_all(desk: AgentDesk) needs { Machine } {
+    desk.agents.host.callbacks.close()
+    desk.agents.close_all()
+}
+
+pub fn AgentDesk.share(desk: AgentDesk) -> AgentDesk {
+    AgentDesk {
+        agents: desk.agents.share(),
+        loaded: desk.loaded.share(),
+        events: desk.events.share(),
+        running: desk.running.share(),
+        to_server: desk.to_server.share(),
+    }
+}
+
+pub fn AgentDesk.release(move desk: AgentDesk) needs { server.harness.Leaving } {
+    let AgentDesk { agents, loaded, events, running, to_server } = move desk
+    server.agents.Agents.release(move agents)
+    Loaded.release(move loaded)
+    server.journal.Journal.release(move events)
+    Running.release(move running)
+    server.wire.Outgoing.close(move to_server)
+}
+
+priv fn AgentJob.run(job: AgentJob) needs { Machine } {
+    if job.place is .Some(place) { place.wait_within(EARLIER_PATIENCE_NS) }
+    if job.call.method == RECORD || job.call.method == SETTLE { return job.answer_from_journal() }
+    let gate = job.gate()
+    let outcome = try job.desk.agents.answer(job.call, gate, { => job.desk.running.is_cancelled(job.id) })
+    gate.open()
+    server.harness.Gate.release(move gate)
+    job.desk.running.end(job.id)
+    job.desk.loaded.publish(job.desk.agents, job.desk.events, job.desk.to_server)
+    if job.desk.events.fence(job.response(outcome)) is .Some(frame) { job.desk.to_server.send(frame) }
+}
+
+priv fn AgentJob.answer_from_journal(job: AgentJob) needs { Machine } {
+    let events = job.desk.events
+    if job.call.method == RECORD {
+        let event = job.call.params.record("event")
+        events.accept(job.call.params.said("route"), server.journal.Event { kind: event.said("kind"), subject: event.said("subjectId"), payload: event.record("payload") }, .None)
+    }
+    let mark = events.mark()
+    job.desk.running.end(job.id)
+    let result = server.values.object().with_text("journal", mark.journal).with_number("seq", mark.backlog)
+    if events.fence(job.response(.Ok(.Some(result)))) is .Some(frame) { job.desk.to_server.send(frame) }
+}
+
+priv fn AgentJob.gate(job: AgentJob) -> server.harness.Gate {
+    match job.place {
+        .Some(place) => place.gate(),
+        .None => server.harness.Gate.new(),
+    }
+}
+
+priv fn AgentJob.response(job: AgentJob, outcome: Result<Option<server.values.Value>, server.harness.Failure>) -> server.wire.Frame {
+    let response = server.values.object().with_text("type", "response").with_number("id", job.id)
+    match outcome {
+        .Ok(result) => value_message(response.with_some("result", result.clone())),
+        .Err(failure) => value_message(response.with("error", failure.to_value(job.call.method))),
+    }
+}
+
+priv fn AgentJob.refuse(move job: AgentJob) needs { server.harness.Leaving } {
+    job.desk.to_server.send(job.response(.Err(server.harness.failed("The runner can't take on more work right now"))))
+    AgentJob.release(move job)
+}
+
+priv fn AgentJob.release(move job: AgentJob) needs { server.harness.Leaving } {
+    let AgentJob { desk, id, call, place } = move job
+    if move place is .Some(taken) { server.harness.Place.leave(move taken) }
+    AgentDesk.release(move desk)
+}

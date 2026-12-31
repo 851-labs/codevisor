@@ -1,0 +1,45 @@
+namespace server.attach
+
+struct Options { server: str, session: str, folder: str, shell: Option<str>, client: str, token: Option<str>, only_attaches: bool }
+
+fn options_in(words: Vec<str>) -> Options needs { std.sys.Random } fails { server.thrown.Thrown } {
+    let given = flags_in(words)
+    Options {
+        server: needed(given, "server")?,
+        session: needed(given, "session-id")?,
+        folder: needed(given, "cwd")?,
+        shell: filled(given, "shell"),
+        client: filled(given, "client-id") ?? server.db.new_id(),
+        token: filled(given, "token"),
+        only_attaches: (filled(given, "attach-only") ?? "") == "true",
+    }
+}
+
+fn Options.address(options: Options) -> str { without_slashes(options.server) }
+
+fn Options.is_plain(options: Options) -> bool { options.server.starts_with("http://") }
+
+fn without_slashes(text: str) -> str { server.text.replaced(text, "/+$$", { _ => "" }) }
+
+priv fn flags_in(words: Vec<str>) -> std.Map<str, str> {
+    let given = std.Map.new<str, str>()
+    let at: u64 = 0
+    while at < words.len() {
+        if words[at].starts_with("--") {
+            let value = if at + 1 < words.len() { words[at + 1].clone() } else { "" }
+            let _ = given.insert("${words[at][2..]}", value)
+            at += 1
+        }
+        at += 1
+    }
+    given
+}
+
+priv fn needed(given: std.Map<str, str>, name: str) -> str fails { server.thrown.Thrown } {
+    filled(given, name) ?? fail server.thrown.Thrown.plain("Missing --$name")
+}
+
+priv fn filled(given: std.Map<str, str>, name: str) -> Option<str> {
+    if given.lookup(name) is .Some(value) && value.clone() != "" { return .Some(value.clone()) }
+    .None
+}

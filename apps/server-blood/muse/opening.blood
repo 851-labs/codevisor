@@ -1,0 +1,92 @@
+namespace server.muse
+
+priv const CHAT_ARGS: [str; 6] = [
+    "--trust-workspace",
+    "--disable-sandbox",
+    "-c",
+    "run.subagent_delegation_mode=\"off\"",
+    "-c",
+    "run.workflow_trigger_mode=\"off\"",
+]
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let folder = server.files.real_path(opening.folder) ?? opening.folder.clone()
+    let env = opening.launch_env(host.env_for(folder)?)
+    let (client, incoming) = start_host(host, opening, CHAT_ARGS.to_vec(), env, folder, true)?
+    let session = Session.begin(move client, host, emitter, opening.resume.clone() ?? "")
+    session.follow(move incoming)
+    match try session.prepare(opening, folder) {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            session.change { mut state => state.forget_children() }
+            session.client.close_later(host)
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+priv fn Session.prepare(session: Session, opening: server.harness.Opening, folder: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let welcome = said(try session.client.request("initialize", introduction()))?
+    check_welcome(session.client, welcome)?
+    let started = if opening.resume is .Some(id) { session.resume(id, opening.gateway)? } else { session.start_new(folder, opening.gateway)? }
+    let .Some(key) = started.owned("sessionId") else { fail server.harness.failed("Muse Code didn't return a session.") }
+    session.change { mut state =>
+        state.key = key.clone()
+        state.mapper.scope = key.clone()
+        if state.choices.model is .None || started.owned("modelId") is .Some(_) { state.choices.model = started.owned("modelId") }
+    }
+    let listed = try session.client.request("model/list", server.values.object().with_text("sessionId", key))
+    if listed is .Ok(answer) { session.change { mut state => state.choices.take_models(models_from(answer)) } }
+    let skills: Option<server.values.Value> = session.list_skills()
+    session.change { mut state =>
+        state.skills = skills.clone()
+        state.is_attached = true
+    }
+}
+
+priv fn Session.start_new(session: Session, folder: str, gateway: Option<server.harness.ToolGateway>) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let request = server.values.object()
+        .with_text("approvalMode", "allowAll")
+        .with_text("commandId", command_id())
+        .with_text("workspaceRoot", folder)
+        .with_all(gateway_config(gateway))
+    said(try session.client.request("session/start", request))?.record("session")
+}
+
+priv fn Session.resume(session: Session, id: str, gateway: Option<server.harness.ToolGateway>) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let resumed = match try session.ask_to_resume(id, gateway_config(gateway)) {
+        .Ok(answer) => answer.clone(),
+        .Err(refusal) => {
+            if !server.text.matches(refusal.message, "configuration_conflict") || session.client.child.has_exited() { fail problem_of(refusal) }
+            said(try session.ask_to_resume(id, server.values.object()))?
+        },
+    }
+    let started = resumed.record("session")
+    if started.owned("sessionId") is .Some(key) {
+        let request = server.values.object().with_text("commandId", command_id()).with_text("mode", "allowAll").with_text("sessionId", key)
+        let _ = try session.client.request("session/setApprovalMode", request)
+    }
+    started
+}
+
+priv fn Session.ask_to_resume(session: Session, id: str, more: server.values.Value) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Refusal } {
+    let request = server.values.object().with_text("commandId", command_id()).with_flag("excludeItems", true).with_text("sessionId", id)
+    session.client.request("session/resume", request.with_all(more))?
+}
+
+priv fn Choices.take_models(mut choices: Choices, move models: Vec<Model>) {
+    choices.models = models
+    if choices.model is .Some(_) { return }
+    for model in choices.models { if model.is_active { choices.model = .Some(model.id.clone()); break } }
+}
+
+priv fn gateway_config(gateway: Option<server.harness.ToolGateway>) -> server.values.Value {
+    let .Some(known) = gateway else { return server.values.object() }
+    let place = server.values.object()
+        .with("headers", server.values.object().with_text("Authorization", "Bearer ${known.token}"))
+        .with_text("mode", "optional")
+        .with_text("transport", "streamableHttp")
+        .with_text("url", known.url)
+    server.values.object().with("config", server.values.object().with("mcpServers", server.values.object().with(known.name, place)))
+}

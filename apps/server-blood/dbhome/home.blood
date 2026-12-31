@@ -1,0 +1,90 @@
+namespace server.dbhome
+
+pub bundle HomeHost = { server.db.Host, server.files.Access, server.storage.DiskHost, std.os.Libc }
+
+@derive(Eq, Show) pub struct Home { pub database: str, pub saved_copy: Option<str> = .None }
+
+pub struct Ground { pub machine_folder: str, pub table: server.storage.Table, pub free_bytes: Option<u64> = .None }
+
+struct Places { database: str, saved_copy: str }
+
+priv const MACHINE_FOLDER: str = "/opt/codevisor"
+priv const NAME_LETTERS: u64 = 12
+priv const SPARE_BYTES: u64 = 1073741824
+
+pub fn Ground.of_machine() -> Ground needs { std.sys.Fs, std.sys.Process } {
+    let table = if std.os.target() == .MacOs { server.storage.Table { platform: .Mac, mounts: [] } } else { server.storage.mount_table(.None) }
+    Ground { machine_folder: MACHINE_FOLDER.clone(), table }
+}
+
+pub fn open_home(path: str, ground: Ground) -> Home needs { HomeHost } {
+    let network_home = Home { database: path.clone() }
+    if !belongs_on_machine_disk(path, ground) { return network_home }
+
+    let places = places_for(path, ground)
+    let machine_home = Home { database: places.database.clone(), saved_copy: .Some(path.clone()) }
+    let prepared = try prepare(places, ground)
+    if prepared is .Err(problem) {
+        std.sys.Stdio.eprintln("Could not prepare the database on the machine's disk: ${problem.message}")
+        if !server.files.exists(places.database) { return network_home }
+    }
+    machine_home
+}
+
+fn places_for(path: str, ground: Ground) -> Places {
+    let folder = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(path)))[..NAME_LETTERS].clone()
+    Places { database: server.files.join("${ground.machine_folder}/data/$folder", server.files.name_of(path)), saved_copy: path.clone() }
+}
+
+priv fn belongs_on_machine_disk(path: str, ground: Ground) -> bool needs { HomeHost } {
+    if ground.table.platform != .Linux || !server.files.can_write(ground.machine_folder) { return false }
+    server.storage.is_on_network_disk(path, ground.table) && !server.storage.is_on_network_disk(ground.machine_folder, ground.table)
+}
+
+priv fn prepare(places: Places, ground: Ground) needs { HomeHost } fails { server.thrown.Thrown } {
+    let folder = server.files.folder_of(places.database)
+    server.files.create_private_folder(server.files.folder_of(folder))?
+    server.files.create_private_folder(folder)?
+    if places.are_current()? { return }
+
+    places.require_space(ground)?
+    places.restore()?
+}
+
+priv fn Places.are_current(places: Places) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if !server.files.exists(places.saved_copy) { return true }
+    if !server.files.exists(places.database) || server.files.exists("${places.saved_copy}-wal") { return false }
+
+    let current = saved_copy_at(places.saved_copy)?
+    remembered_copies(places.database).any({ known => known == current })
+}
+
+priv fn Places.require_space(places: Places, ground: Ground) needs { HomeHost } fails { server.thrown.Thrown } {
+    let bytes = server.files.target_info(places.saved_copy)?.len
+    let free = ground.free_bytes ?? server.files.free_bytes(server.files.folder_of(places.database))
+    if free < bytes * 2 + SPARE_BYTES { fail server.thrown.Thrown.plain("Not enough free space") }
+}
+
+priv fn Places.restore(places: Places) needs { HomeHost } fails { server.thrown.Thrown } {
+    let incoming = "${places.database}.next"
+    remove_database(incoming)?
+    fold_in_log(places.saved_copy)?
+    server.files.copy_file(places.saved_copy, incoming)?
+    skip_lost_revisions(incoming)?
+
+    remove_database(places.database)?
+    server.files.rename(incoming, places.database)?
+    remember_copies(places.database, [saved_copy_at(places.saved_copy)?])?
+}
+
+priv fn fold_in_log(path: str) needs { HomeHost } fails { server.thrown.Thrown } {
+    if !server.files.exists("$path-wal") { return }
+
+    let outcome = try use_database(path, { mut db => try db.script("pragma journal_mode = DELETE") })
+    outcome?
+    if server.files.exists("$path-wal") { fail server.thrown.Thrown.plain("$path is still in use") }
+}
+
+priv fn remove_database(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    for part in ["-wal", "-shm", ""] { server.files.remove_if_there("$path$part")? }
+}

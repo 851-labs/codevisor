@@ -1,0 +1,59 @@
+namespace server.installs
+
+pub struct AppRelease {
+    pub version: Option<str>,
+    pub url: str,
+    pub size: Option<u64>,
+    pub signature: Option<str>,
+    pub build: Option<str> = .None,
+    pub channel: Option<str> = .None,
+    pub page: Option<str> = .None,
+}
+
+priv const ITEM_END: str = "</item>"
+priv const DELTAS: str = "<sparkle:deltas>[\\s\\S]*?</sparkle:deltas>"
+priv const ENCLOSURE: str = "<enclosure\\b[^>]*/?>"
+
+pub fn latest_release(feed: str) -> Option<AppRelease> {
+    let latest: Option<AppRelease> = .None
+    for release in releases_in(feed) { if is_later_release(release, latest) { latest = .Some(release.clone()) } }
+    latest
+}
+
+pub fn releases_in(feed: str) -> Vec<AppRelease> {
+    let releases: Vec<AppRelease> = []
+    for part in feed.split("<item>")[1..] {
+        let .Ok(end) = try part.find(ITEM_END) else { continue }
+        if release_in(server.text.replaced(part[..end].clone(), DELTAS, { _ => "" })) is .Some(release) { releases.push(release) }
+    }
+    releases
+}
+
+priv fn release_in(item: str) -> Option<AppRelease> {
+    let enclosure = server.text.first_match(item, ENCLOSURE)?.said(0)
+    let size = server.text.number_in(attribute(enclosure, "length") ?? "") ?? 0.0
+    .Some(AppRelease {
+        version: tag_text(item, "sparkle:shortVersionString"),
+        url: attribute(enclosure, "url")?,
+        size: if size > 0.0 { .Some(size.to_u64()) } else { .None },
+        signature: attribute(enclosure, "sparkle:edSignature"),
+        build: tag_text(item, "sparkle:version"),
+        channel: tag_text(item, "sparkle:channel"),
+        page: tag_text(item, "link"),
+    })
+}
+
+priv fn is_later_release(release: AppRelease, latest: Option<AppRelease>) -> bool {
+    let .Some(known) = latest else { return true }
+    if release.version is .Some(mine) { if known.version is .Some(theirs) { return is_newer(mine, theirs) } }
+    false
+}
+
+priv fn tag_text(item: str, tag: str) -> Option<str> { filled(server.text.first_match(item, "<$tag>([^<]*)</$tag>")?.said(1)) }
+
+priv fn attribute(element: str, name: str) -> Option<str> { filled(server.text.first_match(element, "$name=\"([^\"]*)\"")?.said(1)) }
+
+priv fn filled(text: str) -> Option<str> {
+    let value = std.text.trim(text).clone()
+    if value == "" { .None } else { .Some(value) }
+}

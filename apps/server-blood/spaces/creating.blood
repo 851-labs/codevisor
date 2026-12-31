@@ -1,0 +1,28 @@
+namespace server.spaces
+
+fn created_space(app: server.app.App, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let space = payload.record("workspace")
+    let chat = payload.record("session")
+    let .Some(space_id) = space.owned("id") else { fail server.http.bad_request("Workspace id is required") }
+    let project = server.projects.project_or_fail(app, chat.said("projectId"))?
+    let project_id = project.said("id")
+    if !server.sessions.is_same(space.said("projectId"), project_id) { fail server.http.refused(409, "Chat and workspace must belong to the same project") }
+    server.sessions.refuse_unverified(app, server.sessions.creator_in(chat), .None)?
+
+    let id = std.text.lower(chat.owned("id") ?? server.db.new_id())
+    let is_new = server.sessions.session_of(app, id)? is .None
+    let wanted = chat.clone().with_text("id", id).with_text("projectId", project_id)
+    let session = if is_new { server.sessions.prepared_session(app, wanted, project)? } else { wanted }
+    let request = server.values.object()
+        .with("workspace", space.clone().with_text("id", std.text.lower(space_id)).with_text("projectId", project_id))
+        .with("session", session)
+        .with_copy("pane", payload)
+    let made = app.with_store({ mut store => store.atomic({ mut store =>
+        let made = server.workspaces.create_workspace_with_session(mut store.db, request)?
+        let _ = store.say("workspace.updated", made.record("workspace").said("id"), made.record("workspace"))?
+        let _ = store.say(if is_new { "session.created" } else { "session.updated" }, made.record("session").said("id"), made.record("session"))?
+        let _ = store.say("workspace.pane.updated", made.record("pane").said("id"), made.record("pane"))?
+        made
+    })? })?
+    server.http.json(if is_new { 201 } else { 200 }, made)
+}

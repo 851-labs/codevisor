@@ -1,0 +1,70 @@
+namespace server.shared
+
+priv const RUNNABLE: i32 = 448
+priv const CAPABILITY_BYTES: u64 = 32
+priv const TOKEN_DESK: str = "/harness/provider-token"
+
+fn provider_document(path: str) -> server.values.Value needs { std.sys.Fs } fails { server.vault.Refusal } {
+    let unreadable = "Saved provider credentials could not be read"
+    let .Ok(found) = try server.files.text_unless_missing(path) else { fail server.vault.outage(unreadable) }
+    let text = found ?? return server.values.object()
+    let document = server.values.parse_json_text(text) ?? fail server.vault.outage(unreadable)
+    if !document.is_object() { fail server.vault.outage(unreadable) }
+    document
+}
+
+fn unshared_document(path: str, harness: str, known: Vec<str>) -> server.values.Value needs { std.sys.Fs } fails { server.vault.Refusal } {
+    let document = provider_document(path)?
+    for name in document.names().to_vec() {
+        if harness == GROK || !document.record(name).is_text("type", "oauth") || is_shared_provider(harness, name) { continue }
+        fail server.vault.outage("$name uses local OAuth. Use a separate profile for shared accounts.")
+    }
+    for name in known { if document.record(name).is_text("type", "oauth") { let _ = document.remove(name) } }
+    document
+}
+
+fn sign_in_root(app: server.app.App, harness: str, profile: str) -> str { "${app.settings.data}/provider-auth/$harness/${digest(profile)}" }
+
+fn token_desk(app: server.app.App) -> str { "${app.gateways.address()}$TOKEN_DESK" }
+
+fn capability_for(app: server.app.App, harness: str, profile: str, record: server.values.Value) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let slot = provider_slot(harness, profile, record.said("providerId"))
+    let key = "cap:${digest(slot)}"
+    let credential = record.record("credential").said("id")
+    let previous = provider_noted(app, key)?
+    if previous.is_text("credentialId", credential) && previous.filled("capability") is .Some(known) { return known }
+    let .Ok(bytes) = try std.sys.Random.bytes(CAPABILITY_BYTES) else { fail server.vault.outage("This machine could not make a random key") }
+    let capability = std.enc.base64_str(bytes, .UrlNoPad)
+    note_provider(app, key, server.values.object().with_text("capability", capability).with_text("slot", slot).with_text("credentialId", credential))?
+    capability
+}
+
+fn fresh_bundle(app: server.app.App, record: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } { try server.vault.token_for(app, record.record("credential"), .None) }
+
+fn granted(record: server.values.Value, capability: str, bundle: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("capability", capability)
+        .with_text("access", bundle.said("accessToken"))
+        .with_some_text("endpoint", provider_endpoint(record.said("providerId")))
+}
+
+fn save_document(path: str, document: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.vault.Refusal } { save_privately(path, "${document.to_pretty_json()}\n")? }
+
+fn save_program(path: str, text: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.vault.Refusal } {
+    save_privately(path, text)?
+    server.files.set_mode(path, RUNNABLE)
+}
+
+fn link_there(from: str, to: str, folders: Vec<str>, files: Vec<str>) needs { std.sys.Fs, std.os.Libc } {
+    for name in folders { let _: Option<()> = try server.files.link_unless_there("$from/$name", "$to/$name") }
+    for name in files { let _: Option<()> = try server.files.link_unless_there("$from/$name", "$to/$name") }
+}
+
+fn shell_word(value: str) -> str { "'${std.text.replace(value, "'", "'\\''")}'" }
+
+fn with_env(base: server.link.Account, added: server.values.Value) -> server.link.Account {
+    let link = base.clone()
+    let known = if base.env is .Some(env) { env.clone() } else { server.values.object() }
+    link.env = .Some(known.with_all(added))
+    link
+}

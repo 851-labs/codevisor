@@ -1,0 +1,59 @@
+namespace server.managed
+
+pub fn fork_chat(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let session = app.in_lane(chat_lane(chat), { =>
+        let source = app.managed.records.binding(chat) ?? server.values.missing()
+        if source.has("promptId") { fail trouble(409, "Wait for the agent to finish before forking this chat") }
+        let fork = change_session(app, chat, "fork", server.values.object())?
+        if !is_fork_of(chat, fork) { fail trouble(502, "Invalid fork returned by Cloud") }
+        let session = fork.record("session")
+        if source_thread(source, fork) is .Some(thread) { app.in_lane(chat_lane(session.said("id")), { => bind_fork(app, session.said("id"), fork.record("start"), thread) }) }
+        session
+    })?
+    note_change(app, session.said("id"))
+    session
+}
+
+priv fn is_fork_of(chat: str, fork: server.values.Value) -> bool {
+    let session = fork.record("session")
+    let start = fork.record("start")
+    if !server.shapes.matches("SessionSummary", session) || !server.shapes.matches("RunnerChatStartCommand", start) { return false }
+    let is_new = session.said("id") != "" && session.said("id") != chat && session.is_text("createdBy", "user") && session.filled("createdByAgentId") is .None
+    let is_ours = session.is_text("forkedFromAgentId", chat) && session.said("forkedFromAgentMachineId") == session.said("serverId") && session.is_text("harnessId", CODEX)
+    let is_same_place = start.is_text("harnessId", CODEX) && start.said("cwd") == session.said("cwd")
+    let command = start.said("commandId")
+    is_new && is_ours && is_same_place && command != "" && fork.said("sourceAssignmentId") != "" && command != fork.said("sourceAssignmentId")
+}
+
+priv fn source_thread(source: server.values.Value, fork: server.values.Value) -> Option<str> {
+    let start = fork.record("start")
+    let is_assigned = source.is_text("assignmentId", fork.said("sourceAssignmentId")) && source.is_text("harnessId", start.said("harnessId")) && source.is_text("cwd", start.said("cwd"))
+    if !is_assigned || source.is_on("needsRecap") { return .None }
+    source.filled("agentSessionId")
+}
+
+priv fn bind_fork(app: server.app.App, chat: str, start: server.values.Value, thread: str) needs { server.app.AppHost } {
+    if app.managed.records.binding(chat) is .Some(_) { return }
+    if (try forked_thread(app, chat, binding_for(start), thread)) is .Err(problem) {
+        forget_tools(app, chat)
+        log("Chat $chat will recover from Cloud history after a failed Codex fork: ${problem.message}")
+    }
+}
+
+priv fn forked_thread(app: server.app.App, chat: str, binding: server.values.Value, thread: str) needs { server.app.AppHost } fails { Trouble } {
+    let params = server.values.object()
+        .with_copy("harnessId", binding)
+        .with_copy("cwd", binding)
+        .with_text("events", chat)
+        .with("toolGateway", tool_gateway(app, chat))
+        .with("sessionOptions", server.values.object().with_text("forkFrom", thread).with_copy("configSelections", binding))
+    let account = account_for(app, chat, binding)?
+    let answer = ask_runner(app, server.link.Request { method: "createAgentSession", params, account: .Some(account) })?
+    let agent = (answer.as_text() ?? "").to_owned()
+    if agent == "" || agent == thread { fail trouble(0, "Codex didn't fork the thread") }
+    if (try restore_settings(app, binding, agent, false)) is .Err(problem) {
+        close_quietly(app, agent)
+        fail problem
+    }
+    app.managed.records.keep(chat, binding.clone().with_text("agentSessionId", agent))
+}

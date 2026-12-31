@@ -1,0 +1,140 @@
+namespace server.migrations
+
+priv const ADOPT_WORKSPACE_FOLDERS: str = """
+    insert into project_locations (id, project_id, server_id, folder_path, created_at)
+      select id, id, ?, folder_path, created_at from workspaces
+    """
+priv const DETAIL_EVENTS: str = """
+    select chat_item_id, payload from session_events
+    where chat_item_id is not null and kind = 'session.output'
+    order by session_id, revision asc
+    """
+priv const ASSISTANT_ITEMS: str = "select id from chat_items where role = 'assistant'"
+priv const SET_HAS_DETAILS: str = "update chat_items set has_details = ?1, revision = revision + 1 where id = ?2 and has_details != ?1"
+priv const NEXT_PLAN_EVENT: str = """
+    select session_id, revision, payload from session_events
+    where (session_id, revision) > (?, ?) and kind = 'session.output'
+      and json_valid(payload) and json_extract(payload, '$$.sessionUpdate') = 'plan'
+    order by session_id, revision limit 1
+    """
+priv const SET_PLAN: str = "update sessions set session_plan = ? where id = ?"
+priv const WORKSPACE_AGES: str = "select id, created_at from workspaces"
+priv const PLACE_WORKSPACE: str = "update workspaces set sidebar_position = ? where id = ?"
+priv const PANE_AGES: str = "select id, created_at from workspace_panes"
+priv const PLACE_PANE: str = "update workspace_panes set position = ? where id = ?"
+priv const REMEMBER_MODES: str = """
+    insert into session_attention_state (session_id, current_mode_id)
+    select s.id, (
+      select json_extract(se.payload, '$$.modeId')
+      from session_events se
+      where se.session_id = s.id
+        and se.kind = 'session.updated'
+        and json_type(se.payload, '$$.modeId') = 'text'
+      order by se.revision desc limit 1
+    )
+    from sessions s
+    where exists (
+      select 1 from session_events se
+      where se.session_id = s.id
+        and se.kind = 'session.updated'
+        and json_type(se.payload, '$$.modeId') = 'text'
+    )
+    on conflict(session_id) do update set current_mode_id = excluded.current_mode_id;
+    """
+priv const STAMP_ARCHIVES: str = """
+    update projects set archived_at = coalesce(created_at, '1970-01-01T00:00:00.000Z')
+      where is_archived = 1 and archived_at is null;
+    update workspaces set archived_at = coalesce(created_at, '1970-01-01T00:00:00.000Z')
+      where is_archived = 1 and archived_at is null;
+    update sessions set archived_at = coalesce(updated_at, created_at, '1970-01-01T00:00:00.000Z')
+      where is_archived = 1 and archived_at is null;
+    """
+priv const NEXT_SIDEBAR_STATE: str = """
+    case
+      when (select errored from session_attention sa where sa.session_id = sessions.id) = 1
+        then 'errored'
+      when sessions.pending_question is not null
+        or (select pending_plan_approval from session_attention sa
+            where sa.session_id = sessions.id) = 1
+        then 'waitingForUser'
+      when (select turn_active from session_attention sa where sa.session_id = sessions.id) = 1
+        or (select pending_finish from session_attention sa
+            where sa.session_id = sessions.id) = 1
+        or exists (
+          select 1 from json_each(sessions.background_tasks)
+          where json_extract(value, '$$.taskType') = 'subagent'
+        )
+        or (select case when has_runtime_state = 1 and runtime_state = 'running'
+              then 1 else 0 end
+            from session_attention sa where sa.session_id = sessions.id) = 1
+        then 'inProgress'
+      when coalesce((
+          select manually_unread from session_read_state rs
+          where rs.session_id = sessions.id and rs.reader_id = 'owner'
+        ), 0) = 1
+        or (select attention_revision from session_attention sa
+            where sa.session_id = sessions.id) > coalesce((
+          select last_seen_sequence from session_read_state rs
+          where rs.session_id = sessions.id and rs.reader_id = 'owner'
+        ), 0)
+        then 'unread'
+      else 'idle'
+    end
+    """
+
+@derive(sql.Row) struct DetailEvent { chat_item_id: str, payload: str }
+
+@derive(sql.Row) struct PlanEvent { session_id: str, revision: i64, payload: str }
+
+@derive(sql.Row) struct Aged { id: str, created_at: str }
+
+priv fn fill_project_locations(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let _ = db.run(ADOPT_WORKSPACE_FOLDERS, [sql.text(db.server_id)])?
+    db.script("drop table workspaces")?
+}
+
+priv fn mark_worked_details(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let detailed = std.Set.new<str>()
+    for event in db.all<DetailEvent>(DETAIL_EVENTS, [])? {
+        let payload = server.values.parse_json_text(event.payload) ?? server.values.null()
+        if payload.is_object() && server.chats.is_worked_event(payload) { detailed.insert(event.chat_item_id.clone()) }
+    }
+    for id in db.texts(ASSISTANT_ITEMS, [])? { let _ = db.run(SET_HAS_DETAILS, [server.db.flag(detailed.contains(id)), sql.text(id)])? }
+}
+
+priv fn derive_sidebar_states() -> str {
+    """
+    update sessions
+    set sidebar_state_changed_at = case
+          when sidebar_state = ($NEXT_SIDEBAR_STATE) then sidebar_state_changed_at
+          else coalesce(updated_at, created_at, sidebar_state_changed_at)
+        end,
+        sidebar_state = ($NEXT_SIDEBAR_STATE)
+    """
+}
+
+priv fn keep_session_plans(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let session = ""
+    let revision: i64 = -1
+    loop {
+        let .Some(event) = db.first<PlanEvent>(NEXT_PLAN_EVENT, [sql.text(session), .Int(revision)])? else { return }
+        session = event.session_id.clone()
+        revision = event.revision
+        let payload = server.values.parse_json_text(event.payload) ?? server.values.object()
+        if server.chats.session_plan_in(payload) is .Some(plan) { let _ = db.run(SET_PLAN, [sql.text(plan.to_json()), sql.text(session)])? }
+    }
+}
+
+priv fn place_workspaces(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for row in db.all<Aged>(WORKSPACE_AGES, [])? {
+        let position = server.db.initial_workspace_position(server.text.moment_of(row.created_at) ?? 0, row.id)
+        let _ = db.run(PLACE_WORKSPACE, [sql.text(position), sql.text(row.id)])?
+    }
+}
+
+priv fn place_panes(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for row in db.all<Aged>(PANE_AGES, [])? {
+        let position = server.db.initial_pane_position(server.text.moment_of(row.created_at) ?? 0, row.id)
+        let _ = db.run(PLACE_PANE, [sql.text(position), sql.text(row.id)])?
+    }
+}

@@ -1,0 +1,54 @@
+namespace server.desktops
+
+struct Seen { state: str, number: Option<u64>, problem: Option<str> }
+
+const ANOTHER_SERVERS: str = "Another Codevisor server on this account already runs a desktop (codevisor-desktop.service). Remove that desktop first."
+
+fn Machine.setup(machine: Machine) -> server.vnc.Setup needs { std.sys.Fs } { server.vnc.desktop_in(machine.config_text()) }
+
+fn Machine.display(machine: Machine) -> Option<server.vnc.Display> needs { std.sys.Fs } {
+    if machine.setup() is .Ready { display } { return .Some(display.clone()) }
+    .None
+}
+
+fn Machine.recorded_keeper(machine: Machine) -> Option<str> needs { std.sys.Fs } { server.vnc.service_in(machine.config_text(), server.vnc.DESKTOP_ENTRY) }
+
+fn Machine.is_unmanaged(machine: Machine, keepers: Keepers) -> bool needs { MachineHost } {
+    if machine.setup() is .Absent { return false }
+    machine.recorded_keeper() is .None && !keepers.current.is_set_up(machine) && !keepers.other.is_set_up(machine)
+}
+
+fn Machine.keeper_of(machine: Machine, keepers: Keepers) -> Keeper needs { MachineHost } {
+    if machine.is_kept_by_other(keepers) { keepers.other.clone() } else { keepers.current.clone() }
+}
+
+fn Machine.is_kept_by_other(machine: Machine, keepers: Keepers) -> bool needs { MachineHost } { keepers.current.belongs_to_another(machine) && keepers.other.is_set_up(machine) }
+
+fn Machine.seen(machine: Machine, keepers: Keepers) -> Seen needs { MachineHost } {
+    let seen = machine.seen_from_outside()
+    let has_desktop = seen.state == "running" || seen.state == "stopped"
+    let is_anothers = keepers.current.belongs_to_another(machine) && !keepers.other.is_set_up(machine)
+    if has_desktop && is_anothers && machine.recorded_keeper() is .Some(_) { return Seen { state: "stopped", number: seen.number, problem: .Some(ANOTHER_SERVERS.clone()) } }
+    if seen.state != "running" { return seen }
+    let problem = machine.why_ours_is_down(keepers.current)
+    if problem is .None { return seen }
+    Seen { state: "stopped", number: seen.number, problem }
+}
+
+priv fn Machine.seen_from_outside(machine: Machine) -> Seen needs { MachineHost } {
+    match machine.setup() {
+        .Outdated => Seen { state: "outdated", number: .None, problem: .None },
+        .Ready { display } => match server.vnc.private_socket(display.socket) {
+            .Private { .. } => Seen { state: "running", number: display.number, problem: .None },
+            .Refused { detail, .. } => Seen { state: "stopped", number: display.number, problem: .Some(detail.clone()) },
+        },
+        _ => Seen { state: "none", number: .None, problem: .None },
+    }
+}
+
+priv fn Machine.why_ours_is_down(machine: Machine, current: Keeper) -> Option<str> needs { MachineHost } {
+    let display = machine.display() ?? return .None
+    let recorded = machine.recorded_keeper() ?? return .None
+    if current is .Process && recorded == "process" && !current.is_set_up(machine) { return .Some("the desktop's process isn't running") }
+    machine.why_down(display.socket)
+}

@@ -1,0 +1,152 @@
+namespace server.upstream
+
+pub struct Wish { pub allows_disabled: bool = false, pub keeps_state: bool = false }
+
+pub const PLUGIN_COMMAND: str = "codevisor-plugin"
+pub const DISCONNECTED: str = "disconnected"
+priv const CONNECTION_FIELDS: str = "transport url command authType oauthScope args"
+
+priv struct Attempt { turn: Turn, wish: Wish, entry: server.values.Value, secrets: server.values.Value }
+
+pub fn connected(app: server.app.App, id: str) -> Upstream needs { server.app.AppHost } fails { Problem } { connected_as(app, id, Wish {})? }
+
+pub fn connected_as(app: server.app.App, id: str, wish: Wish) -> Upstream needs { server.app.AppHost } fails { Problem } {
+    if app.upstreams.find(id) is .Some(line) { return move line }
+    let turn = app.upstreams.turn(id)
+    let ready = try app.in_lane("mcp:$id", { => connect_in_turn(app, turn, wish)? })
+    if ready is .Err(refused) { fail refused.clone() }
+    app.upstreams.find(id) ?? fail problem(CLOSED)
+}
+
+priv fn connect_in_turn(app: server.app.App, turn: Turn, wish: Wish) needs { server.app.AppHost } fails { Problem } {
+    if app.upstreams.is_live(turn.id) { return }
+    if app.upstreams.failure_since(turn) is .Some(failure) { fail failure.clone() }
+    let now = app.upstreams.turn(turn.id)
+    let outcome = try attempt(app, now, wish)
+    app.upstreams.finish(now, if outcome is .Err(failure) { .Some(failure.clone()) } else { .None })
+    if outcome is .Err(failure) { fail failure.clone() }
+}
+
+priv fn attempt(app: server.app.App, turn: Turn, wish: Wish) needs { server.app.AppHost } fails { Problem } {
+    let entry = record_of(app, turn.id)?
+    app.check_owner(turn)?
+    let name = entry.said("name")
+    if !entry.is_text("kind", "managed") { fail problem("$name is an internal provider") }
+    if !entry.is_on("enabled") && !wish.allows_disabled { fail setup_problem("$name is disabled", .Disabled) }
+    if app.suppressed.has(name) { fail setup_problem("$name is disabled on this machine", .Disabled) }
+    let secrets = secrets_of(app, entry)?
+    if entry.is_text("authType", "oauth") && secrets.filled("bearerToken") is .None && !has_sign_in(secrets) {
+        if !entry.is_text("connectionState", "needsAuthorization") { let _ = save_record(app, turn.id, state_patch("needsAuthorization").with_number("toolCount", 0))? }
+        fail setup_problem("$name needs authorization", .Authorization)
+    }
+    if !wish.keeps_state { let _ = save_record(app, turn.id, state_patch("connecting"))? }
+    app.check_owner(turn)?
+
+    let known = Attempt { turn: turn.clone(), wish: wish.clone(), entry, secrets }
+    let outcome = try known.open(app)
+    let .Err(failure) = outcome else { return }
+    fail known.note_failure(app, failure)?
+}
+
+pub fn state_patch(state: str) -> server.values.Value { server.values.object().with_text("connectionState", state) }
+
+priv fn Attempt.open(attempt: Attempt, app: server.app.App) needs { server.app.AppHost } fails { Failure } {
+    let hub = Hub.new()
+    defer Hub.release(move hub)
+    let line = match move try attempt.line(app, hub) {
+        .Ok(line) => move line,
+        .Err(refused) => fail Failure { phase: "initialize", problem: refused.clone() },
+    }
+    defer Upstream.release(move line)
+    errdefer line.close(app)
+    during("initialize", try line.greet(app, { => attempt.is_abandoned(app) }))?
+    let capabilities = during("capability discovery", try line.discover(app, { => attempt.is_abandoned(app) }))?
+    during("capability discovery", try attempt.check_unchanged(app))?
+    app.upstreams.keep(line)
+    let tools = line.about().tools.len()
+    let patch = state_patch("connected").with_number("toolCount", tools).with("capabilities", capabilities)
+    let saved = try save_record(app, attempt.turn.id, patch)
+    if saved is .Err(refused) {
+        let _ = app.upstreams.forget(attempt.turn.id, line.serial)
+        fail Failure { phase: "initialize", problem: refused.clone() }
+    }
+    server.plugins.events.connection_changed(app, attempt.turn.id)
+}
+
+priv fn Attempt.is_abandoned(attempt: Attempt, app: server.app.App) -> bool { app.is_closing() || !app.upstreams.is_current(attempt.turn) }
+
+priv struct Failure { phase: str, problem: Problem }
+
+priv fn during<T: ?Discard>(phase: str, move outcome: Result<T, Problem>) -> T fails { Failure } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(refused) => fail Failure { phase: phase.clone(), problem: refused },
+    }
+}
+
+priv fn Attempt.line(attempt: Attempt, app: server.app.App, hub: Hub) -> Upstream needs { server.app.AppHost } fails { Problem } {
+    let entry = attempt.entry.clone()
+    let id = attempt.turn.id.clone()
+    let serial = app.upstreams.next_serial()
+    match attempt.launch(app)? {
+        .Command { program, args } => {
+            let env = server.desktops.with_desktop(app, server.environment.Environment.inherited())
+            for (name, value) in attempt.secrets.record("env").pairs_of_text() { env.set(name, value) }
+            let running = start_program(app, hub, Command { program, args, env }, id, serial)?
+            Upstream.over_command(id, serial, hub, move running)
+        },
+        .Web { url } => Upstream.over_web(id, serial, hub, Site.new(url, attempt.headers(), attempt.proof(entry))),
+    }
+}
+
+priv fn Attempt.launch(attempt: Attempt, app: server.app.App) -> server.plugins.Launch fails { Problem } {
+    let entry = attempt.entry.clone()
+    if entry.is_text("command", PLUGIN_COMMAND) {
+        if entry.owned("catalogId") is .Some(catalog) { return server.plugins.launch_of(app, catalog) ?? fail problem("${entry.said("name")} isn't available in this version of Codevisor") }
+    }
+    if entry.is_text("transport", "stdio") { return .Command { program: entry.said("command"), args: entry.texts_of("args") } }
+    .Web { url: server_url(entry.owned("url"))? }
+}
+
+priv fn Attempt.headers(attempt: Attempt) -> Vec<server.https.Header> {
+    let pairs = attempt.secrets.record("headers").pairs_of_text()
+    let headers: Vec<server.https.Header> = []
+    for (name, value) in pairs { headers.push(server.https.Header { name: name.clone(), value: value.clone() }) }
+    headers
+}
+
+priv fn Attempt.proof(attempt: Attempt, entry: server.values.Value) -> Proof {
+    if attempt.secrets.filled("bearerToken") is .Some(token) { return .Token { token: token.clone() } }
+    if entry.is_text("authType", "oauth") { .SignedIn { id: attempt.turn.id.clone() } } else { .Open }
+}
+
+priv fn Attempt.check_unchanged(attempt: Attempt, app: server.app.App) needs { server.app.AppHost } fails { Problem } {
+    let latest = record_of(app, attempt.turn.id)?
+    app.check_owner(attempt.turn)?
+    let name = latest.said("name")
+    let is_off = (!latest.is_on("enabled") && !attempt.wish.allows_disabled) || app.suppressed.has(name)
+    let is_same = std.text.split(CONNECTION_FIELDS, " ").all({ field => same_field(latest, attempt.entry, field) })
+    if is_off || !is_same || !has_same_connection(secrets_of(app, latest)?, attempt.secrets) { fail Problem { message: "$name changed while connecting", is_superseded: true } }
+}
+
+priv fn same_field(one: server.values.Value, other: server.values.Value, field: str) -> bool {
+    let mine = one.part(field) ?? server.values.missing()
+    mine.same_as(other.part(field) ?? server.values.missing())
+}
+
+priv fn Attempt.note_failure(attempt: Attempt, app: server.app.App, failure: Failure) -> Problem needs { server.app.AppHost } fails { Problem } {
+    let refused = failure.problem.clone()
+    if refused.is_superseded || !app.upstreams.is_current(attempt.turn) { return refused }
+    std.sys.Stdio.eprintln("MCP connection failed for ${attempt.entry.said("name")} during ${failure.phase}: ${refused.message}")
+    let latest = record_of(app, attempt.turn.id)?
+    app.check_owner(attempt.turn)?
+    let waits_for_sign_in = latest.is_text("authType", "oauth") && (latest.is_text("connectionState", "expired") || latest.is_text("connectionState", "needsAuthorization"))
+    if waits_for_sign_in { return refused }
+    let _ = save_record(app, attempt.turn.id, state_patch("error").with_text("detail", refused.message))?
+    if refused.reason == .Some(.Executable) && attempt.entry.is_text("command", PLUGIN_COMMAND) { return problem(refused.message) }
+    refused
+}
+
+priv fn server.app.App.check_owner(app: server.app.App, turn: Turn) fails { Problem } {
+    if !app.upstreams.is_current(turn) { fail Problem { message: "MCP connection ${turn.id} was superseded", is_superseded: true } }
+}

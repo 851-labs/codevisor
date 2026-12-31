@@ -1,0 +1,26 @@
+namespace server.plugins
+
+pub enum Launch { Command { program: str, args: Vec<str> }, Web { url: str } }
+
+pub fn launch_of(app: server.app.App, catalog_id: str) -> Option<Launch> { app.catalog.launch(catalog_id) }
+
+pub fn managed_client(app: server.app.App, catalog_id: Option<str>) -> Option<str> { app.catalog.oauth_client(catalog_id?) }
+
+pub fn age_rating(app: server.app.App, catalog_id: Option<str>) -> Option<f64> {
+    let id = catalog_id?
+    app.catalog.entry(id)?.number_of("ageRating")
+}
+
+pub fn server_was_switched(app: server.app.App, id: str, is_on: bool) needs { server.app.AppHost } {
+    server.plugins.events.tell_of_switch(app, Account { id: id.clone(), label: name_of(app, id) }, is_on)
+}
+
+pub fn server_was_removed(app: server.app.App, id: str, name: str, subscriptions: Vec<server.values.Value>) needs { server.app.AppHost } {
+    server.plugins.events.tell_of_removal(app, Account { id: id.clone(), label: name.clone() }, subscriptions)
+}
+
+priv fn name_of(app: server.app.App, id: str) -> str needs { server.app.AppHost } {
+    let entry: Option<server.values.Value> = try server.upstream.record_of(app, id)
+    let known = entry ?? return id.clone()
+    known.said("name")
+}

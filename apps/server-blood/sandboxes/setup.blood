@@ -1,0 +1,108 @@
+namespace server.sandboxes
+
+struct Setup { record: server.values.Value, steps: Vec<server.values.Value>, secrets: Vec<str>, kept: Vec<str>, stdout: Vec<u8>, stderr: Vec<u8> }
+
+priv const LONGEST_LINE: u64 = 2000
+priv const MOST_KEPT: u64 = 400
+priv const COLOUR_CODES: str = r"\x1b\[[0-9;?]*[A-Za-z]"
+
+fn Setup.new(record: server.values.Value) -> Setup { Setup { record: record.clone(), steps: [], secrets: [], kept: [], stdout: [], stderr: [] } }
+
+fn Setup.id(setup: Setup) -> str { setup.record.said("id") }
+
+fn Setup.advance(mut setup: Setup, app: server.app.App, patch: server.values.Value) needs { server.app.AppHost } {
+    setup.record = setup.record.clone().with_all(patch.clone())
+    if (try save_record(app, setup.record)) is .Err(refused) { server.cloud.log("Saving sandbox ${setup.id()} failed: ${refused.message}") }
+}
+
+fn Setup.stage(mut setup: Setup, app: server.app.App, stage: str) needs { server.app.AppHost } {
+    let now = iso_now()
+    setup.close_step(now)
+    setup.steps.push(server.values.object().with_text("stage", stage).with_text("startedAt", now))
+    setup.kept.push("==> ${title_of(stage)}")
+    setup.save_steps(app)
+}
+
+fn Setup.finish(mut setup: Setup, app: server.app.App) needs { server.app.AppHost } {
+    setup.close_step(iso_now())
+    setup.save_steps(app)
+}
+
+fn Setup.hide(mut setup: Setup, secret: str) { if secret != "" { setup.secrets.push(secret.clone()) } }
+
+fn Setup.say(mut setup: Setup, app: server.app.App, line: str) needs { server.app.AppHost } { setup.note(app, line, .Stdout) }
+
+fn Setup.warn(mut setup: Setup, app: server.app.App, line: str) needs { server.app.AppHost } { setup.note(app, line, .Stderr) }
+
+fn Setup.hear(mut setup: Setup, app: server.app.App, told: server.vms.Told) needs { server.app.AppHost } {
+    match told {
+        .Stage { stage } => setup.stage(app, stage),
+        .Line { line } => setup.say(app, line),
+        .Output { voice, bytes } => setup.take(app, voice, bytes),
+    }
+}
+
+fn Setup.flush(mut setup: Setup, app: server.app.App) needs { server.app.AppHost } {
+    setup.take_rest(app, .Stdout)
+    setup.take_rest(app, .Stderr)
+}
+
+priv fn Setup.take(mut setup: Setup, app: server.app.App, voice: server.processes.Voice, bytes: Vec<u8>) needs { server.app.AppHost } {
+    for byte in bytes {
+        if byte == '\r' || byte == '\n' {
+            setup.take_rest(app, voice)
+            continue
+        }
+        if voice == .Stdout { setup.stdout.push(byte) } else { setup.stderr.push(byte) }
+    }
+}
+
+priv fn Setup.take_rest(mut setup: Setup, app: server.app.App, voice: server.processes.Voice) needs { server.app.AppHost } {
+    let line = std.text.from_utf8_lossy(if voice == .Stdout { setup.stdout.clone() } else { setup.stderr.clone() })
+    if voice == .Stdout { setup.stdout.clear() } else { setup.stderr.clear() }
+    if line == "" { return }
+    if std.text.trim(line) == server.vms.SIGN_IN_MARK { return setup.stage(app, "signIn") }
+    setup.note(app, line, voice)
+}
+
+priv fn Setup.note(mut setup: Setup, app: server.app.App, raw: str, voice: server.processes.Voice) needs { server.app.AppHost } {
+    let line = setup.cleaned(raw)
+    if line == "" || setup.steps.is_empty() { return }
+    setup.kept.push(line.clone())
+    if setup.kept.len() > MOST_KEPT { setup.kept = setup.kept[setup.kept.len() - MOST_KEPT..].to_vec() }
+    let log = server.values.object()
+        .with_text("machineId", setup.id())
+        .with_copy("stage", setup.steps[setup.steps.len() - 1])
+        .with_text("stream", if voice == .Stdout { "stdout" } else { "stderr" })
+        .with_text("line", line)
+    app.sandboxes.record_line(setup.id(), log)
+    let _: Option<server.values.Value> = try app.say("sandbox.setup", setup.id(), log)
+}
+
+priv fn Setup.cleaned(setup: Setup, raw: str) -> str {
+    let line = std.text.trim_end(server.text.replaced(raw, COLOUR_CODES, { _ => "" }))
+    for secret in setup.secrets { line = std.text.replace(line, secret, "[invite]") }
+    server.text.first_units(line, LONGEST_LINE).to_owned()
+}
+
+priv fn Setup.close_step(mut setup: Setup, now: str) {
+    if setup.steps.is_empty() { return }
+    let at = setup.steps.len() - 1
+    if !setup.steps[at].has("endedAt") { setup.steps[at] = setup.steps[at].clone().with_text("endedAt", now) }
+}
+
+priv fn Setup.save_steps(mut setup: Setup, app: server.app.App) needs { server.app.AppHost } { setup.advance(app, server.values.object().with("steps", server.values.list(setup.steps.clone()))) }
+
+priv fn title_of(stage: str) -> str {
+    match stage {
+        "tart" => "Installing Tart",
+        "container" => "Installing Apple's container tool",
+        "image" => "Preparing the image",
+        "create" => "Creating the sandbox",
+        "boot" => "Booting the sandbox",
+        "install" => "Installing Codevisor",
+        "signIn" => "Signing in to Codevisor",
+        "sync" => "Syncing your setup",
+        _ => "Preparing the project",
+    }
+}

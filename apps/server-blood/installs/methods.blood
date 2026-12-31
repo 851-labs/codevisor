@@ -1,0 +1,77 @@
+namespace server.installs
+
+priv const PREFERRED: [str; 4] = ["brew", "curl", "npm", "uv"]
+
+pub fn install_command(method: server.values.Value) -> str {
+    match method.said("kind") {
+        "brew" => trimmed("brew install ${cask_flag(method)}${method.said("formula")}"),
+        "npm" => npm_install(method, ""),
+        "uv" => trimmed("uv tool install ${method.said("packageName")}${python_flag(method)}"),
+        _ => method.said("command"),
+    }
+}
+
+pub fn upgrade_command(method: server.values.Value) -> str {
+    match method.said("kind") {
+        "brew" => trimmed("brew upgrade ${cask_flag(method)}${method.said("formula")}"),
+        "npm" => npm_install(method, "@latest"),
+        "uv" => trimmed("uv tool upgrade ${method.said("packageName")}"),
+        _ => method.said("command"),
+    }
+}
+
+pub fn method_of(harness: server.values.Value, kind: str) -> Option<server.values.Value> {
+    for method in harness.items_of("installMethods") { if method.said("kind") == kind { return .Some(method.clone()) } }
+    .None
+}
+
+pub fn install_methods(harness: server.values.Value, env: server.environment.Environment) -> Vec<server.values.Value> needs { server.harness.Locating } {
+    let methods: Vec<server.values.Value> = harness.items_of("installMethods").to_vec()
+    let usable = [method.said("kind") for method in methods if is_usable(method, env)]
+    let recommended = recommended_kind(methods, usable)
+    [shown_method(method, usable, recommended) for method in methods]
+}
+
+priv fn shown_method(method: server.values.Value, usable: Vec<str>, recommended: str) -> server.values.Value {
+    let kind = method.said("kind")
+    server.values.object()
+        .with_flag("available", usable.contains(kind))
+        .with_text("command", install_command(method))
+        .with_text("id", kind)
+        .with_text("kind", kind)
+        .with_text("label", label_of(kind))
+        .with_flag("recommended", kind == recommended)
+}
+
+priv fn is_usable(method: server.values.Value, env: server.environment.Environment) -> bool needs { server.harness.Locating } {
+    if method.is_on("cask") && std.os.target() != .MacOs { return false }
+    server.harness.locate(method.said("kind"), env) is .Some(_)
+}
+
+priv fn recommended_kind(methods: Vec<server.values.Value>, usable: Vec<str>) -> str {
+    for method in methods { if method.is_on("recommended") && usable.contains(method.said("kind")) { return method.said("kind") } }
+    for kind in PREFERRED { if usable.contains(kind) { return kind.clone() } }
+    ""
+}
+
+priv fn label_of(kind: str) -> str {
+    match kind {
+        "brew" => "Homebrew",
+        "curl" => "Installer script",
+        _ => kind.clone(),
+    }
+}
+
+priv fn npm_install(method: server.values.Value, suffix: str) -> str {
+    let words: Vec<str> = ["npm", "install", "-g"]
+    if method.is_on("ignoreScripts") { words.push("--ignore-scripts") }
+    if method.owned("packageName") is .Some(name) { words.push("$name$suffix") }
+    for name in method.texts_of("additionalPackages") { words.push("$name$suffix") }
+    std.text.join(words, " ")
+}
+
+priv fn cask_flag(method: server.values.Value) -> str { if method.is_on("cask") { "--cask " } else { "" } }
+
+priv fn python_flag(method: server.values.Value) -> str { if method.owned("python") is .Some(version) { " --python $version" } else { "" } }
+
+priv fn trimmed(command: str) -> str { std.text.trim(command).clone() }

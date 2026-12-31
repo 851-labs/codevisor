@@ -1,0 +1,35 @@
+namespace server.opencode
+
+priv const OLD_PATIENCE_NS: u64 = 15000000000
+priv const OLD_ADDRESS: str = "opencode server listening on (http://[^\\s]+)\\s"
+priv const OLD_TOO_SLOW: str = "OpenCode auth server did not start within 15 seconds"
+
+pub fn start_old_server(trees: server.processes.Trees, crew: server.processes.Crew, program: str, folder: str, env: server.environment.Environment) -> Server needs { server.harness.HarnessHost } fails { Problem } {
+    let password = "${server.harness.new_id()}${server.harness.new_id()}"
+    let private = env.clone()
+    private.set("OPENCODE_DB", ":memory:")
+    private.set("OPENCODE_SERVER_PASSWORD", password)
+    let launch = server.processes.Launch { program: program.clone(), args: ["serve", "--hostname", "127.0.0.1", "--port", "0", "--no-mdns"], folder: folder.clone(), env: .Some(private) }
+    let (child, output) = begin(trees, crew, launch)?
+    let news = std.sync.Channel.unbounded<News>()
+    defer std.sync.Channel.release(move news)
+    listen(crew, child, move output, .Some(OLD_ADDRESS.clone()), news)
+
+    match try old_address(news.recv_timeout(OLD_PATIENCE_NS)) {
+        .Ok(url) => Server { child: move child, url: url.clone(), token: token_for(password), is_old: true },
+        .Err(problem) => {
+            let unready = Server { child: move child, url: "", token: "", is_old: true }
+            unready.stop()
+            Server.release(move unready)
+            fail problem.clone()
+        },
+    }
+}
+
+priv fn old_address(news: Result<News, std.sync.RecvTimeoutError>) -> str fails { Problem } {
+    match news {
+        .Ok(.Said { line }) => line.clone(),
+        .Ok(.Exited { message }) => fail Problem { message: message.clone() },
+        _ => fail Problem { message: OLD_TOO_SLOW.clone() },
+    }
+}

@@ -1,0 +1,149 @@
+namespace server.attachments
+
+pub struct NewFile { pub id: str, pub name: str, pub mime_type: str, pub kind: str, pub size: i64, pub sha256: str, pub created_at: str }
+
+pub struct SavedFile { pub metadata: server.values.Value, pub state: str, pub bytes: Vec<u8> }
+
+priv const METADATA_COLUMNS: str = "id name mime_type size_bytes sha256 kind created_at"
+priv const UNUSED_COLUMNS: str = "id created_at"
+priv const INSERT_FILE: str = """
+    insert into files (
+      id, name, mime_type, size_bytes, sha256, kind, created_at, data, storage_state
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const FILE_METADATA: str = "select id, name, mime_type, size_bytes, sha256, kind, created_at, storage_state from files where id = ?"
+priv const FILE_BYTES: str = "select data from files where id = ?"
+priv const FILES_IN_STATE: str = """
+    select id, name, mime_type, size_bytes, sha256, kind, created_at, storage_state from files
+      where storage_state = ? order by rowid asc limit ?
+    """
+priv const FILE_COUNTS: str = "select storage_state, count(*) as count from files group by storage_state"
+priv const MARK_DUAL: str = "update files set storage_state = 'dual' where id = ? and storage_state = 'sqlite'"
+priv const MARK_DISK: str = "update files set storage_state = 'disk', data = x'' where id = ? and storage_state = 'dual'"
+priv const FILE_STATE: str = "select storage_state from files where id = ?"
+priv const UNLINKED_FILES: str = """
+    select id, created_at from files
+      where not exists (select 1 from session_files where file_id = files.id)
+    """
+priv const PENDING_ATTACHMENTS: str = """
+    select attachments as encoded from prompt_queue_items where attachments like '%fileId%'
+    union all
+    select attachments as encoded from conversation_messages where attachments like '%fileId%'
+    union all
+    select media as encoded from feed_posts where media like '%fileId%'
+    """
+priv const DELETE_FILE: str = "delete from files where id = ?"
+
+pub fn create_file(mut db: server.db.Database, name: str, mime_type: str, kind: str, bytes: Vec<u8>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let file = NewFile {
+        id: server.db.new_id(),
+        name: name.clone(),
+        mime_type: mime_type.clone(),
+        kind: kind.clone(),
+        size: bytes.len().to_i64(),
+        sha256: digest_of(bytes),
+        created_at: server.db.now(),
+    }
+    insert_file(mut db, file, bytes, "sqlite")?
+    file.metadata()
+}
+
+pub fn create_disk_file(mut db: server.db.Database, file: NewFile) needs { server.db.Host } fails { server.db.Failure } { insert_file(mut db, file, [], "disk")? }
+
+pub fn digest_of(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+pub fn file_metadata(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(FILE_METADATA, [sql.text(id)])? else { return .None }
+    .Some(server.db.shown(row, METADATA_COLUMNS))
+}
+
+pub fn saved_file(mut db: server.db.Database, id: str) -> Option<SavedFile> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(FILE_METADATA, [sql.text(id)])? else { return .None }
+    .Some(with_bytes(mut db, row)?)
+}
+
+pub fn saved_files(mut db: server.db.Database, state: str, most: i64) -> Vec<SavedFile> needs { server.db.Host } fails { server.db.Failure } {
+    let files: Vec<SavedFile> = []
+    for row in db.rows(FILES_IN_STATE, [sql.text(state), .Int(std.num.max(1, most))])? { files.push(with_bytes(mut db, row)?) }
+    files
+}
+
+pub fn file_counts(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let counts = server.values.object().with_number("disk", 0).with_number("dual", 0).with_number("sqlite", 0)
+    for row in db.rows(FILE_COUNTS, [])? { counts.put(row.said("storage_state"), server.values.real(row.number_of("count") ?? 0.0)) }
+    counts
+}
+
+pub fn mark_dual(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if db.run(MARK_DUAL, [sql.text(id)])? > 0 { return }
+    let state = db.text(FILE_STATE, [sql.text(id)])? ?? ""
+    if state != "dual" && state != "disk" { fail server.db.failed_with("File not found while marking dual storage: $id") }
+}
+
+pub fn mark_disk(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    if db.run(MARK_DISK, [sql.text(id)])? > 0 { return }
+    let state = db.text(FILE_STATE, [sql.text(id)])? ?? ""
+    if state != "disk" { fail server.db.failed_with("File is not ready for disk-only storage: $id") }
+}
+
+pub fn unused_files(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let pending = std.Set.new<str>()
+    for encoded in db.texts(PENDING_ATTACHMENTS, [])? {
+        for id in server.chats.referenced_files(encoded) { pending.insert(id.clone()) }
+    }
+    [server.db.shown(row, UNUSED_COLUMNS) for row in db.rows(UNLINKED_FILES, [])? if !pending.contains(row.said("id"))]
+}
+
+pub fn delete_files(mut db: server.db.Database, ids: Vec<str>) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try delete_each(mut db, ids) })?
+}
+
+pub fn NewFile.metadata(file: NewFile) -> server.values.Value {
+    server.values.object()
+        .with_text("id", file.id)
+        .with_text("name", file.name)
+        .with_text("mimeType", file.mime_type)
+        .with_real("sizeBytes", file.size.to_f64())
+        .with_text("sha256", file.sha256)
+        .with_text("kind", file.kind)
+        .with_text("createdAt", file.created_at)
+}
+
+pub fn new_file_in(value: server.values.Value) -> NewFile {
+    NewFile {
+        id: value.said("id"),
+        name: value.said("name"),
+        mime_type: value.said("mimeType"),
+        kind: value.said("kind"),
+        size: (value.number_of("sizeBytes") ?? 0.0).to_i64(),
+        sha256: value.said("sha256"),
+        created_at: value.said("createdAt"),
+    }
+}
+
+priv fn insert_file(mut db: server.db.Database, file: NewFile, bytes: Vec<u8>, state: str) needs { server.db.Host } fails { server.db.Failure } {
+    let values: Vec<sql.Val> = [
+        sql.text(file.id),
+        sql.text(file.name),
+        sql.text(file.mime_type),
+        .Int(file.size),
+        sql.text(file.sha256),
+        sql.text(file.kind),
+        sql.text(file.created_at),
+        .Bytes(bytes.clone()),
+        sql.text(state),
+    ]
+    let _ = db.run(INSERT_FILE, values)?
+}
+
+priv fn with_bytes(mut db: server.db.Database, row: server.values.Value) -> SavedFile needs { server.db.Host } fails { server.db.Failure } {
+    SavedFile {
+        metadata: server.db.shown(row, METADATA_COLUMNS),
+        state: row.said("storage_state"),
+        bytes: db.bytes(FILE_BYTES, [sql.text(row.said("id"))])? ?? [],
+    }
+}
+
+priv fn delete_each(mut db: server.db.Database, ids: Vec<str>) needs { server.db.Host } fails { server.db.Failure } {
+    for id in ids { let _ = db.run(DELETE_FILE, [sql.text(id)])? }
+}

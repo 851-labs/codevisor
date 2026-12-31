@@ -1,0 +1,52 @@
+namespace server.vnc
+
+priv const COMMAND_NS: u64 = 10000000000
+priv const FACTOR: str = "/Gdk/WindowScalingFactor"
+priv const THEME: str = "/general/theme"
+priv const LARGE_THEME: str = "Default-xhdpi"
+priv const BUS: str = "DBUS_SESSION_BUS_ADDRESS"
+
+priv struct Session { env: server.environment.Environment }
+
+fn set_scale(display: Display, scale: u64) needs { server.processes.ProcessTable, std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.sys.Fs } fails { server.thrown.Thrown } {
+    let session = session_of(display)?
+    let previous = std.text.trim(session.setting("xsettings", FACTOR) ?? "1")
+    session.set("xsettings", FACTOR, "int", "$scale")?
+
+    let theme = std.text.trim(session.setting("xfwm4", THEME) ?? "")
+    if scale == 2 && theme != LARGE_THEME { session.set("xfwm4", THEME, "string", LARGE_THEME)? }
+    if scale == 1 && theme == LARGE_THEME { session.set("xfwm4", THEME, "string", "Default")? }
+    if previous != "$scale" { session.redraw_desktop()? }
+}
+
+priv fn session_of(display: Display) -> Session needs { server.processes.ProcessTable, std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.sys.Fs } fails { server.thrown.Thrown } {
+    let panel = std.text.trim(command("pgrep", ["-o", "xfce4-panel"], server.environment.Environment.inherited()).answer() ?? "")
+    if panel == "" { fail server.thrown.Thrown.plain("The desktop session isn't running") }
+
+    let entries = std.text.split(server.files.text_of("/proc/$panel/environ")?, "\0")
+    let bus = server.environment.Environment.of(entries).filled(BUS) ?? fail server.thrown.Thrown.plain("The desktop session has no D-Bus address")
+    let env = x11_environment(display.x11() ?? [])
+    env.set(BUS, bus)
+    Session { env }
+}
+
+priv fn Session.setting(session: Session, channel: str, name: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    command("xfconf-query", ["-c", channel.clone(), "-p", name.clone()], session.env).answer()
+}
+
+priv fn Session.set(session: Session, channel: str, name: str, kind: str, value: str) needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let asked = command("xfconf-query", ["-c", channel.clone(), "-p", name.clone(), "-n", "-t", kind.clone(), "-s", value.clone()], session.env)
+    let output = asked.output()?
+    if !(output.status is .Code { code: 0 }) { fail server.thrown.Thrown.plain(asked.complaint(output)) }
+}
+
+priv fn Session.redraw_desktop(session: Session) needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } fails { server.thrown.Thrown } {
+    let _ = command("xfdesktop", ["--quit"], session.env).answer()
+    let started = std.sys.command("xfdesktop")
+    started.env = .Some(session.env.entries())
+    let _ = server.processes.leave_running(started, .Null)?
+}
+
+priv fn command(program: str, args: Vec<str>, env: server.environment.Environment) -> server.processes.Launch {
+    server.processes.Launch { program: program.clone(), args: args.clone(), folder: "/", env: .Some(env.clone()), timeout_ns: COMMAND_NS }
+}

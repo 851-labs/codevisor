@@ -1,0 +1,112 @@
+namespace server.attach
+
+struct Terminal { id: str, path: str }
+
+struct Screen { terminal: str = "", seen: u64 = 0, size: Size = Size {}, code: Option<u8> = .None }
+
+@derive(Copy, Eq) struct Size { cols: u64 = 80, rows: u64 = 24 }
+
+priv const DIAL_MS: u64 = 10000
+priv const LOOK_AT_SIZE_MS: u64 = 250
+priv const HIGHEST_CODE: f64 = 255.0
+
+fn open_terminal(options: Options) -> Terminal needs { AttachHost } fails { server.thrown.Thrown } {
+    let size = window_size()
+    let asked = server.values.object()
+        .with_text("sessionId", options.session)
+        .with_text("cwd", options.folder)
+        .with_number("cols", size.cols)
+        .with_number("rows", size.rows)
+        .with_some_text("shell", options.shell.clone())
+    if options.only_attaches { asked = move asked.with_flag("attachOnly", true) }
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: "application/json" }, server.https.Header { name: "content-type", value: "application/json" }]
+    if options.token is .Some(token) { headers.push(server.https.Header { name: "authorization", value: "Bearer $token" }) }
+    let request = server.https.Request { url: "${options.address()}/v1/terminals", method: "POST", headers, body: asked.to_json(), is_local: options.is_plain() }
+    let answer = request.send()?
+    if !answer.is_ok() { fail server.thrown.Thrown.plain("Terminal create failed: HTTP ${answer.status}") }
+    let made = server.values.parse_json(answer.body) ?? server.values.object()
+    let id = made.filled("terminalId") ?? fail server.thrown.Thrown.plain("The server didn't say which terminal it opened")
+    Terminal { id, path: made.said("websocketPath") }
+}
+
+fn Screen.turn_to(mut screen: Screen, terminal: str) {
+    if screen.terminal == terminal { return }
+    screen.terminal = terminal.clone()
+    screen.seen = 0
+}
+
+fn Seat.follow(seat: Seat, terminal: Terminal, mut screen: Screen) -> bool needs { AttachHost } {
+    let options = seat.options.clone()
+    let connection = server.http.dial(options.address(), options.is_plain(), DIAL_MS) catch { _ => return refused("Couldn't connect to ${options.address()}") }
+    defer server.http.Connection.close(move connection)
+    let asked = try { connection.ask_socket(options.host(), options.path_of(terminal, screen.seen), options.passes(), DIAL_MS)? } catch {
+        server.http.Rejected { status } => return refused("Unexpected server response: $status"),
+        server.http.Gone {} => return refused("The server closed the connection"),
+    }
+    seat.show(mut asked, mut connection, mut screen)
+    server.http.Conversation.close(move asked)
+    true
+}
+
+priv fn refused(line: str) -> bool needs { std.sys.Stdio } {
+    complain(line)
+    false
+}
+
+priv fn Seat.show(seat: Seat, mut conversation: server.http.Conversation, mut connection: server.http.Connection, mut screen: Screen) needs { AttachHost } {
+    let outbox = conversation.outbox.share()
+    seat.keyboard.connect(outbox)
+    screen.size = window_size()
+    seat.keyboard.send(resized(screen.size))
+    conversation.hold(mut connection, LOOK_AT_SIZE_MS, { moment, mut connection =>
+        match moment {
+            .Heard { message: .Text { text } } => screen.take(text, outbox),
+            .Quiet => if !seat.is_leaving() { screen.tell_size(seat.keyboard) },
+            _ => {},
+        }
+    })
+    seat.keyboard.disconnect()
+    server.http.Outbox.release(move outbox)
+}
+
+priv fn Screen.take(mut screen: Screen, text: str, outbox: server.http.Outbox) needs { std.sys.Stdio } {
+    let frame = server.values.parse_json_text(text) ?? return
+    let at = (frame.number_of("seq") ?? 0.0).to_u64()
+    if at > screen.seen { screen.seen = at }
+    if frame.is_text("type", "output") { let _ = try std.sys.Stdio.write_out(frame.said("data")) }
+    if frame.is_text("type", "error") { complain(frame.said("message")) }
+    if frame.is_text("type", "exit") {
+        screen.code = .Some(std.num.min(frame.number_of("exitCode") ?? 0.0, HIGHEST_CODE).to_u8())
+        outbox.close(server.http.NORMAL, "")
+    }
+}
+
+priv fn Screen.tell_size(mut screen: Screen, keyboard: Keyboard) needs { std.sys.Tty } {
+    let size = window_size()
+    if size == screen.size { return }
+    screen.size = size
+    keyboard.send(resized(size))
+}
+
+priv fn resized(size: Size) -> server.values.Value { server.values.object().with_text("type", "resize").with_number("cols", size.cols).with_number("rows", size.rows) }
+
+priv fn Options.passes(options: Options) -> Vec<server.http.Header> {
+    if options.token is .Some(token) { [server.http.Header { name: "Authorization", value: "Bearer $token" }] } else { [] }
+}
+
+priv fn Options.path_of(options: Options, terminal: Terminal, seen: u64) -> str {
+    let start = "${options.prefix()}${terminal.path}"
+    let joint = if start.contains("?") { "&" } else { "?" }
+    "$start${joint}lastOutputSeq=$seen"
+}
+
+priv fn Options.prefix(options: Options) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(options.address())
+    if parsed is .Some(url) { without_slashes(url.path) } else { "" }
+}
+
+priv fn Options.host(options: Options) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(options.address())
+    let .Some(url) = parsed else { return "" }
+    if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() }
+}

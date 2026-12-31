@@ -1,0 +1,10 @@
+namespace server.checkouts
+
+priv const NUMBER_BYTES: u64 = 8
+
+pub fn number_below(limit: u64) -> u64 needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(NUMBER_BYTES) else { return 0 }
+    let number: u64 = 0
+    for byte in bytes { number = (number << 8) | byte.to_u64() }
+    number % limit
+}

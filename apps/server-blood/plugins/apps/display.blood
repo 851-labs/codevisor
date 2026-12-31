@@ -1,0 +1,27 @@
+namespace server.plugins.apps
+
+pub struct Display { theme: str, platform: str, modes: Vec<str>, mode: Option<str>, locale: Option<str>, max_height: Option<u64> }
+
+priv const MODES: [str; 3] = ["inline", "fullscreen", "pip"]
+priv const LOCALE: str = "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$$"
+priv const TALLEST: f64 = 4096.0
+
+pub fn display_in(request: server.http.Request) -> Display {
+    let locale = request.said("locale")
+    Display {
+        theme: if request.said("theme") == "dark" { "dark" } else { "light" },
+        platform: if request.said("platform") == "mobile" { "mobile" } else { "desktop" },
+        modes: [std.text.trim(mode) for mode in std.text.split(request.said("modes"), ",") if is_mode(std.text.trim(mode))],
+        mode: if is_mode(request.said("displayMode")) { .Some(request.said("displayMode")) } else { .None },
+        locale: if server.text.matches(locale, LOCALE) { .Some(locale) } else { .None },
+        max_height: height_in(request.said("maxHeight")),
+    }
+}
+
+priv fn is_mode(name: str) -> bool { MODES.to_vec().contains(name) }
+
+priv fn height_in(written: str) -> Option<u64> {
+    let height = server.text.number_in(written) ?? return .None
+    if height != height.trunc() || height <= 0.0 || height > TALLEST { return .None }
+    .Some(height.to_u64())
+}

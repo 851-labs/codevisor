@@ -1,0 +1,56 @@
+namespace server.shared
+
+priv const NEW_ACCOUNT: str = "New Account"
+priv const NOT_FOUND_ACCOUNT: str = "Account not found"
+
+pub fn create(app: server.app.App, harness: str, label: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let wanted = std.text.trim(label ?? "").clone()
+    let account = server.values.object()
+        .with_text("id", "shared-${server.db.new_id()}")
+        .with_text("harnessId", harness)
+        .with_text("label", if wanted == "" { NEW_ACCOUNT.clone() } else { wanted })
+        .with_real("createdAt", server.text.now_ms())
+    save_account(app, account)?
+    shown(save_row(app, account, .None)?)
+}
+
+pub fn prepare_login(app: server.app.App, id: str, method: Option<str>) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts || method == .Some("apiKey") { return id.clone() }
+    let row = row_of(app, id)? ?? return id.clone()
+    if !is_shared_harness(row.said("harnessId")) { return id.clone() }
+    let made = new_profile(app, row)?
+    await_login(app, made, id)?
+    made
+}
+
+pub fn log_out(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return .None }
+    let account = account_of(app, id)? ?? return .None
+    let known = account.said("id")
+    if account.has("credential") { server.vault.revoke(app, account.record("credential"))? }
+    remove_account(app, known)?
+    forget_bearers(app, known)
+    let profile = "${app.settings.data}/harness-profiles/${account.said("harnessId")}/$known"
+    match account.said("harnessId") {
+        "muse-code" => server.files.remove_quietly(muse_path(profile)),
+        "antigravity" => server.files.remove_quietly(antigravity_path(profile)),
+        _ => {},
+    }
+    probe(app, known)?
+}
+
+pub fn rename(app: server.app.App, id: str, label: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let account = account_of(app, id)? ?? fail server.vault.outage(NOT_FOUND_ACCOUNT)
+    let wanted = std.text.trim(label).clone()
+    let renamed = if wanted == "" { account } else { account.with_text("label", wanted) }
+    save_account(app, renamed)?
+    refresh_row(app, renamed.said("id"))?
+    probe(app, renamed.said("id"))?
+}
+
+priv fn new_profile(app: server.app.App, row: server.values.Value) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {
+    try { server.signins.new_account(app, row.said("harnessId"), row.owned("label"))?.said("id") } catch {
+        server.http.Refused { message, .. } => fail server.vault.outage(message),
+        server.db.Failure { message, .. } => fail server.vault.outage(message),
+    }
+}

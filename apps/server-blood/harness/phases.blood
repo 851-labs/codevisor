@@ -1,0 +1,96 @@
+namespace server.harness
+
+pub struct Phases { priv run: Option<str> = .None, priv latest: Option<Latest> = .None, priv labeled: Vec<str> = [] }
+
+priv struct Latest { id: str, is_commentary: bool }
+
+pub fn Phases.label(mut phases: Phases, move event: server.journal.Event) -> Vec<server.journal.Event> needs { std.sys.Random } {
+    if event.kind == "session.updated" {
+        if event.payload.has("turnState") { phases = Phases {} }
+        return [move event]
+    }
+    if event.kind != "session.output" || event.payload.text_of("parentToolCallId") is .Some(_) { return [move event] }
+    if event.payload.is_text("sessionUpdate", "agent_message_chunk") { return [phases.label_text(move event)] }
+
+    phases.run = .None
+    if !event.payload.is_text("sessionUpdate", "tool_call") { return [move event] }
+    let .Some(id) = phases.turn_to_commentary() else { return [move event] }
+    [correction(event.subject, id), move event]
+}
+
+priv fn Phases.turn_to_commentary(mut phases: Phases) -> Option<str> {
+    let latest = phases.latest.clone()?
+    if latest.is_commentary { return .None }
+    phases.latest = .Some(Latest { id: latest.id.clone(), is_commentary: true })
+    .Some(latest.id)
+}
+
+priv fn Phases.label_text(mut phases: Phases, move event: server.journal.Event) -> server.journal.Event needs { std.sys.Random } {
+    let has_text = has_chunk_text(event.payload)
+    if event.payload.text_of("messageId") is .None {
+        if !has_text { return move event }
+        event.payload.put("messageId", server.values.text(phases.current_run()))
+    } else {
+        phases.run = .None
+    }
+    let id = (event.payload.text_of("messageId") ?? "").to_owned()
+    if event.payload.has("phase") {
+        phases.note_labeled(id)
+        return move event
+    }
+    if !has_text || phases.labeled.contains(id) { return move event }
+    if phases.is_latest(id) && (phases.latest ?? Latest { id: "", is_commentary: false }).is_commentary {
+        phases.latest = .Some(Latest { id, is_commentary: false })
+        event.payload.put("phase", server.values.text("final"))
+        return move event
+    }
+    phases.latest = .Some(Latest { id, is_commentary: false })
+    move event
+}
+
+priv fn Phases.current_run(mut phases: Phases) -> str needs { std.sys.Random } {
+    if phases.run is .Some(known) { return known.clone() }
+    let id = new_id()
+    phases.run = .Some(id.clone())
+    id
+}
+
+priv fn Phases.note_labeled(mut phases: Phases, id: str) {
+    if !phases.labeled.contains(id) { phases.labeled.push(id.clone()) }
+    if phases.is_latest(id) { phases.latest = .None }
+}
+
+priv fn Phases.is_latest(phases: Phases, id: str) -> bool {
+    match phases.latest {
+        .Some(latest) => latest.id == id,
+        .None => false,
+    }
+}
+
+priv fn has_chunk_text(payload: server.values.Value) -> bool {
+    let .Some(content) = payload.object_of("content") else { return false }
+    content.is_text("type", "text") && (content.text_of("text") ?? "") != ""
+}
+
+priv fn correction(subject: str, id: str) -> server.journal.Event {
+    server.journal.Event {
+        kind: "session.output",
+        subject: subject.clone(),
+        payload: server.values.object()
+            .with("content", text_content(""))
+            .with_text("messageId", id)
+            .with_text("phase", "commentary")
+            .with_text("sessionUpdate", "agent_message_chunk"),
+    }
+}
+
+pub fn shown_text(text: str) -> server.values.Value { server.values.object().with("content", text_content(text)).with_text("type", "content") }
+
+pub fn text_content(text: str) -> server.values.Value { server.values.object().with_text("text", text).with_text("type", "text") }
+
+pub fn new_id() -> str needs { std.sys.Random } {
+    match try std.Uuid.v4() {
+        .Ok(id) => "$id",
+        .Err(_) => "",
+    }
+}

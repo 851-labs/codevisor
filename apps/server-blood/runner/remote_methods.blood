@@ -1,0 +1,183 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum RemoteMethod {
+    ChooseCloneDestination,
+    ClaimNamedFolder,
+    CloneRepository,
+    FindPullRequest,
+    FolderSetupSource,
+    ProbeRemote,
+    PublishToRemote,
+    ReadEnvFiles,
+    WriteEnvFiles,
+}
+
+pub fn RemoteMethod.named(name: str) -> Option<RemoteMethod> {
+    match name {
+        "checkouts.chooseCloneDestination" => .Some(.ChooseCloneDestination),
+        "checkouts.claimNamedFolder" => .Some(.ClaimNamedFolder),
+        "checkouts.cloneRepository" => .Some(.CloneRepository),
+        "checkouts.findPullRequest" => .Some(.FindPullRequest),
+        "checkouts.folderSetupSource" => .Some(.FolderSetupSource),
+        "checkouts.probeRemote" => .Some(.ProbeRemote),
+        "checkouts.publishToRemote" => .Some(.PublishToRemote),
+        "checkouts.readEnvFiles" => .Some(.ReadEnvFiles),
+        "checkouts.writeEnvFiles" => .Some(.WriteEnvFiles),
+        _ => .None,
+    }
+}
+
+pub fn answer_remote_method(
+    method: RemoteMethod,
+    request: Request,
+    git: server.git.Git,
+    settings: Settings,
+    to_server: server.wire.Outgoing,
+    is_cancelled: () -> bool,
+) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .ChooseCloneDestination => {
+            let wanted = server.checkouts.DestinationRequest {
+                name: request.required_field(0, "name")?,
+                url: request.required_field(0, "repoUrl")?,
+                path_in_home: request.text_field(0, "homeRelativePath"),
+                base: request.required_field(0, "baseFolder")?,
+            }
+            answer_destination(id, server.checkouts.choose_destination(git, wanted, request.environment_field(0, "env"), settings.home)?)
+        },
+        .ClaimNamedFolder => answer_text_if_any(id, folder_claim(request)?.claim()?),
+        .CloneRepository => {
+            let env = request.environment(3) ?? server.environment.Environment.inherited()
+            let listener = request.callback(2)
+            let wanted = server.checkouts.NewClone { url: request.text(0)?, destination: request.text(1)?, env }
+            server.checkouts.clone_repository(git, wanted, is_cancelled) { stream, line => tell(to_server, listener, stream, line) }?
+            answer_done(id)
+        },
+        .FindPullRequest => {
+            let env = request.environment(1) ?? server.environment.Environment.inherited()
+            answer_lookup(id, server.githosts.find_pull_request(request.text(0)?, env, request.text(2)?, owned_branch(request), settings.tools()))
+        },
+        .FolderSetupSource => answer_setup_source(id, request.text(0)?, server.checkouts.setup_source(git, settings.home, request.place(0, 1)?)?),
+        .ProbeRemote => {
+            let env = request.environment(1) ?? server.environment.Environment.inherited()
+            let patience = if request.given(3) is .Some(_) { request.number(3)? } else { server.checkouts.PROBE_PATIENCE_MS }
+            answer_probe(id, server.checkouts.probe_remote(git, request.text(0)?, env, patience, is_cancelled))
+        },
+        .PublishToRemote => {
+            let publication = server.checkouts.Publication { url: request.text(1)?, is_new: request.flag_field(2, "initialize") }
+            server.checkouts.publish(git, publication, server.git.Place { folder: request.text(0)?, env: request.environment_field(2, "env") })?
+            answer_done(id)
+        },
+        .ReadEnvFiles => answer_env_files(id, server.checkouts.read_env_files(git, request.texts(1), request.place(0, 2)?)?),
+        .WriteEnvFiles => {
+            server.checkouts.write_env_files(request.text(0)?, env_files(request))?
+            answer_done(id)
+        },
+    }
+}
+
+priv fn folder_claim(request: Request) -> server.checkouts.FolderClaim fails { server.thrown.Thrown } {
+    let naming = request.nested(0, "naming")
+    let style = naming.text("style") ?? ""
+    server.checkouts.FolderClaim {
+        root: request.required_field(0, "root")?,
+        also_taken_in: request.texts_field(0, "alsoTakenIn"),
+        taken: request.texts_field(0, "takenNames"),
+        naming: if naming.text("base") is .Some(base) { .After(base) } else if style == "development" { .Development } else { .Production },
+    }
+}
+
+priv fn owned_branch(request: Request) -> Option<server.githosts.OwnedBranch> {
+    .Some(server.githosts.OwnedBranch { name: request.text_field(3, "name")?, since: request.text_field(3, "ownedSince")? })
+}
+
+priv fn env_files(request: Request) -> Vec<server.checkouts.EnvFileContent> {
+    let files: Vec<server.checkouts.EnvFileContent> = []
+    for item in request.items(1) {
+        let path = item.text("path") ?? ""
+        files.push(server.checkouts.EnvFileContent { path, contents: item.text("contents") ?? "" })
+    }
+    files
+}
+
+priv fn answer_destination(id: u64, chosen: Option<server.checkouts.Destination>) -> server.wire.Frame {
+    let .Some(destination) = chosen else { return answer_done(id) }
+    answer(id) { mut e =>
+        e.map(2)
+        e.text("path")
+        e.text(destination.path)
+        e.text("adopt")
+        e.bool(destination.is_clone_already)
+    }
+}
+
+priv fn answer_lookup(id: u64, lookup: server.githosts.Lookup) -> server.wire.Frame {
+    match lookup {
+        .Unavailable => answer_done(id),
+        .Nothing => answer_text_or_null(id, .None),
+        .Found { pull_request } => answer_pull_request(id, pull_request),
+    }
+}
+
+priv fn answer_pull_request(id: u64, found: server.githosts.PullRequest) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(6)
+        e.text("number")
+        e.u64(found.number)
+        e.text("title")
+        e.text(found.title)
+        e.text("state")
+        e.text(found.state)
+        e.text("isDraft")
+        e.bool(found.is_draft)
+        e.text("url")
+        e.text(found.url)
+        e.text("checks")
+        e.text(found.checks)
+    }
+}
+
+priv fn answer_setup_source(id: u64, folder: str, source: server.checkouts.SetupSource) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(if source.path_in_home is .Some(_) { 4 } else { 3 })
+        e.text("folderPath")
+        e.text(folder)
+        if source.path_in_home is .Some(path) {
+            e.text("homeRelativePath")
+            e.text(path)
+        }
+        e.text("envFiles")
+        e.array(source.env_files.len())
+        for file in source.env_files {
+            e.map(2)
+            e.text("path")
+            e.text(file.path)
+            e.text("size")
+            e.u64(file.size)
+        }
+        e.text("needsInitialCommit")
+        e.bool(source.needs_first_commit)
+    }
+}
+
+priv fn answer_probe(id: u64, probe: server.checkouts.Probe) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(if probe.code is .Some(_) { 3 } else { 2 })
+        e.text("ok")
+        e.bool(probe.is_ok)
+        if probe.code is .Some(code) {
+            e.text("code")
+            e.text(code)
+        }
+        e.text("message")
+        e.text(probe.message)
+    }
+}
+
+priv fn answer_env_files(id: u64, files: Vec<server.checkouts.EnvFileContent>) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.array(files.len())
+        for file in files { write_present(mut e, [("path", .Some(file.path.clone())), ("contents", .Some(file.contents.clone()))]) }
+    }
+}

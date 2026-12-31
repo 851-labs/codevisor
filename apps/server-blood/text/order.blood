@@ -1,0 +1,21 @@
+namespace server.text
+
+priv const FIRST_PAIRED: u32 = 65536
+priv const HIGH_HALF: u32 = 55296
+priv const LOW_HALF: u32 = 56320
+priv const HALF_SIZE: u32 = 1024
+
+pub fn code_units(text: str) -> Vec<u32> {
+    let units: Vec<u32> = []
+    for letter in text.chars() {
+        let code: u32 = letter
+        if code < FIRST_PAIRED {
+            units.push(code)
+            continue
+        }
+        let offset = code - FIRST_PAIRED
+        units.push(HIGH_HALF + offset / HALF_SIZE)
+        units.push(LOW_HALF + offset % HALF_SIZE)
+    }
+    units
+}

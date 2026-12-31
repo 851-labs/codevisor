@@ -1,0 +1,126 @@
+namespace server.managed
+
+pub linear struct Records { priv state: std.sync.Shared<std.sync.Mutex<Stored>> }
+
+priv struct Stored { path: str, chats: Map<str, server.values.Value>, keys: Map<str, str>, handled: Vec<str>, swallowed: Vec<str> }
+
+pub struct Record { pub chat: str, pub binding: server.values.Value }
+
+pub bundle Keeping = { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Stdio }
+
+pub const RECORDS_FILE: str = "chats.json"
+priv const MOST_HANDLED: u64 = 2000
+priv const MOST_SWALLOWED: u64 = 64
+
+pub fn Records.new() -> Records { Records { state: std.sync.Shared.new_mutex(nothing_stored("")) } }
+
+pub fn Records.share(records: Records) -> Records { Records { state: records.state.share() } }
+
+pub fn Records.release(move records: Records) {
+    let Records { state } = move records
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Records.open(records: Records, data: str) needs { std.sys.Fs } {
+    let path = server.files.join(data, RECORDS_FILE)
+    let opened = stored_in(path)
+    records.state.with_mutex({ mut stored => stored = opened.clone() })
+}
+
+pub fn Records.binding(records: Records, chat: str) -> Option<server.values.Value> { records.state.with_mutex({ mut stored => stored.chats.lookup(chat) }) }
+
+pub fn Records.all(records: Records) -> Vec<Record> { records.state.with_mutex({ mut stored => [Record { chat: chat.clone(), binding: stored.chats.lookup(chat) ?? server.values.object() } for chat in [known.clone() for known in stored.chats.keys_view()]] }) }
+
+pub fn Records.keep(records: Records, chat: str, binding: server.values.Value) needs { Keeping } {
+    records.state.with_mutex({ mut stored =>
+        stored.chats.insert(chat.clone(), binding.clone())
+        stored.save()
+    })
+}
+
+pub fn Records.amend(records: Records, chat: str, change: (mut server.values.Value) -> bool) -> bool needs { Keeping } {
+    records.state.with_mutex({ mut stored =>
+        let .Some(known) = stored.chats.lookup(chat) else { return false }
+        let binding = known.clone()
+        if !change(mut binding) { return false }
+        stored.chats.insert(chat.clone(), binding)
+        stored.save()
+        true
+    })
+}
+
+pub fn Records.drop(records: Records, chat: str) needs { Keeping } {
+    records.state.with_mutex({ mut stored => if stored.chats.remove(chat) is .Some(_) { stored.save() } })
+}
+
+pub fn Records.folder_of(records: Records, session: str) -> Option<str> {
+    let wanted = std.text.lower(session)
+    for record in records.all() {
+        let is_named = std.text.lower(record.chat) == wanted || std.text.lower(record.binding.said("agentSessionId")) == wanted
+        if is_named { return record.binding.owned("cwd") }
+    }
+    .None
+}
+
+pub fn Records.sealed_key(records: Records, chat: str) -> Option<str> { records.state.with_mutex({ mut stored => stored.keys.lookup(chat) }) }
+
+pub fn Records.keep_key(records: Records, chat: str, sealed: str) needs { Keeping } {
+    records.state.with_mutex({ mut stored =>
+        stored.keys.insert(chat.clone(), sealed.clone())
+        stored.save()
+    })
+}
+
+pub fn Records.is_handled(records: Records, command: str) -> bool { records.state.with_mutex({ mut stored => stored.handled.contains(command) }) }
+
+pub fn Records.mark_handled(records: Records, command: str) needs { Keeping } {
+    records.state.with_mutex({ mut stored =>
+        if !stored.handled.contains(command) { stored.handled.push(command.clone()) }
+        stored.handled = newest(stored.handled, MOST_HANDLED)
+        stored.save()
+    })
+}
+
+pub fn Records.was_swallowed(records: Records, mark: str) -> bool { records.state.with_mutex({ mut stored => stored.swallowed.contains(mark) }) }
+
+pub fn Records.swallow(records: Records, mark: str) needs { Keeping } {
+    records.state.with_mutex({ mut stored =>
+        stored.swallowed.push(mark.clone())
+        stored.swallowed = newest(stored.swallowed, MOST_SWALLOWED)
+        stored.save()
+    })
+}
+
+priv fn newest(items: Vec<str>, most: u64) -> Vec<str> { if items.len() <= most { items.clone() } else { items[items.len() - most..].to_vec() } }
+
+priv fn nothing_stored(path: str) -> Stored { Stored { path: path.clone(), chats: Map.new<str, server.values.Value>(), keys: Map.new<str, str>(), handled: [], swallowed: [] } }
+
+priv fn stored_in(path: str) -> Stored needs { std.sys.Fs } {
+    let stored = nothing_stored(path)
+    let text: Option<str> = try server.files.text_of(path)
+    let raw = server.values.parse_json_text(text ?? "") ?? server.values.object()
+    let chats = raw.record("chats")
+    for chat in chats.names() { if is_binding(chats.record(chat)) { stored.chats.insert(chat.clone(), chats.record(chat)) } }
+    let keys = raw.record("sealedKeys")
+    for chat in keys.names() { if keys.owned(chat) is .Some(sealed) { stored.keys.insert(chat.clone(), sealed) } }
+    stored.handled = raw.texts_of("handled")
+    stored.swallowed = raw.texts_of("swallowed")
+    stored
+}
+
+priv fn is_binding(binding: server.values.Value) -> bool { binding.owned("harnessId") is .Some(_) && binding.owned("cwd") is .Some(_) }
+
+priv fn Stored.save(stored: Stored) needs { Keeping } {
+    let keys = server.values.object()
+    for chat in stored.keys.keys_view() { keys.put(chat, server.values.text(stored.keys.lookup(chat) ?? "")) }
+    let chats = server.values.object()
+    for chat in stored.chats.keys_view() { chats.put(chat, stored.chats.lookup(chat) ?? server.values.object()) }
+    let whole = server.values.object()
+        .with("sealedKeys", keys)
+        .with("chats", chats)
+        .with("handled", server.values.texts(stored.handled))
+        .with("swallowed", server.values.texts(stored.swallowed))
+    if (try server.files.write_privately(stored.path, whole.to_json())) is .Err(thrown) { log("The chat records couldn't be saved: ${thrown.message}") }
+}
+
+pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("[runner] $line") }

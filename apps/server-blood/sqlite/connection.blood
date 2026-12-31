@@ -1,0 +1,273 @@
+namespace server.sqlite
+
+priv const OK: i32 = 0
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+priv const STATEMENT_CACHE_LIMIT: u64 = 256
+priv const MESSAGE_LIMIT: u64 = 4096
+
+pub struct Connection {
+    priv db: u64
+    priv statements: Map<str, u64>
+    priv transaction: u64 = 0
+    priv last_transaction: u64 = 0
+    priv failure: str = ""
+}
+
+pub fn open_connection(path: str, options: OpenOptions) -> Connection needs { Engine } fails { sql.Error } {
+    let status: i32 = OK
+    let read_only: i32 = if options.read_only { 1 } else { 0 }
+    let db = Engine.open(std.bytes.of_str(path), read_only, options.busy_ms, mut status)
+    if db == 0 { fail error_for(status) }
+    let connection = Connection { db, statements: Map.new<str, u64>() }
+    errdefer close_connection(move connection)
+    if !options.read_only && !options.keeps_settings { configure(mut connection)? }
+    connection
+}
+
+priv fn configure(mut c: Connection) needs { Engine } fails { sql.Error } {
+    run_script(mut c, "pragma auto_vacuum = INCREMENTAL")?
+    run_script(mut c, "pragma foreign_keys = ON")?
+    run_script(mut c, "pragma journal_mode = WAL")?
+    run_script(mut c, "pragma temp_store = MEMORY")?
+}
+
+pub fn close_connection(move c: Connection) needs { Engine } {
+    forget_statements(mut c)
+    let _ = Engine.close(c.db)
+}
+
+pub fn back_up(mut c: Connection, path: str) needs { Engine } fails { sql.Error } {
+    let status = Engine.back_up(c.db, std.bytes.of_str(path))
+    if status == OK { return }
+    c.failure = "Couldn't copy the database: ${code_name(status)}"
+    fail error_for(status)
+}
+
+pub fn forget_statements(mut c: Connection) needs { Engine } {
+    for stmt in c.statements.values_view() { let _ = Engine.finalize(stmt) }
+    c.statements.clear()
+}
+
+priv fn begin(mut c: Connection, mode: sql.TxMode) -> u64 needs { Engine } fails { sql.Error } {
+    if c.transaction != 0 { fail .Transaction }
+    run_script(mut c, begin_statement(mode))?
+    c.last_transaction = c.last_transaction + 1
+    c.transaction = c.last_transaction
+    c.transaction
+}
+
+priv fn begin_statement(mode: sql.TxMode) -> str {
+    match mode {
+        .Deferred | .ReadOnly => "begin deferred",
+        .Immediate => "begin immediate",
+        .Exclusive => "begin exclusive",
+    }
+}
+
+priv fn finish(mut c: Connection, id: u64, statement: str) needs { Engine } fails { sql.Error } {
+    require_scope(c, .In(id))?
+    run_script(mut c, statement)?
+    c.transaction = 0
+}
+
+priv fn require_scope(c: Connection, scope: sql.TxScope) fails { sql.Error } {
+    let expected = match scope { .Auto => 0u64, .In(id) => id }
+    if c.transaction != expected { fail .Transaction }
+}
+
+priv fn run_statement(
+    mut c: Connection,
+    scope: sql.TxScope,
+    kind: sql.BatchKind,
+    text: str,
+    params: [sql.Val],
+) -> sql.BatchOut needs { Engine } fails { sql.Error } {
+    require_scope(c, scope)?
+    execute(mut c, kind, text, params)?
+}
+
+pub fn execute(mut c: Connection, kind: sql.BatchKind, text: str, params: [sql.Val]) -> sql.BatchOut needs { Engine } fails { sql.Error } {
+    let stmt = cached_statement(mut c, text)?
+    defer { let _ = Engine.reset(stmt) }
+    bind_all(mut c, stmt, params)?
+    let out = match kind {
+        .Exec => sql.BatchOut.Exec { changes: run_to_end(mut c, stmt)? },
+        .Query | .Returning => sql.BatchOut.Rows { rows: read_rows(mut c, stmt)? },
+    }
+    notice_rollback(mut c)
+    out
+}
+
+priv fn notice_rollback(mut c: Connection) needs { Engine } {
+    if c.transaction != 0 && Engine.autocommit(c.db) != 0 { c.transaction = 0 }
+}
+
+priv fn cached_statement(mut c: Connection, text: str) -> u64 needs { Engine } fails { sql.Error } {
+    if c.statements.get_cloned_str(text) is .Some(stmt) { return stmt }
+    if c.statements.len() >= STATEMENT_CACHE_LIMIT { forget_statements(mut c) }
+    let stmt = prepare_only(mut c, text)?
+    c.statements.insert(text.clone(), stmt)
+    stmt
+}
+
+priv fn prepare_only(mut c: Connection, text: str) -> u64 needs { Engine } fails { sql.Error } {
+    let source = std.bytes.of_str(text)
+    let used: u64 = 0
+    let stmt = prepare_next(mut c, source, mut used)?
+    if stmt == 0 { fail .Usage }
+    if !is_blank(source[used..]) {
+        let _ = Engine.finalize(stmt)
+        fail .Usage
+    }
+    stmt
+}
+
+priv fn is_blank(text: [u8]) -> bool {
+    for byte in text { if byte > 32u8 && byte != 59u8 { return false } }
+    true
+}
+
+priv fn prepare_next(mut c: Connection, source: [u8], mut used: u64) -> u64 needs { Engine } fails { sql.Error } {
+    let status: i32 = OK
+    let stmt = Engine.prepare(c.db, source, mut used, mut status)
+    if status != OK { fail failed(mut c, status) }
+    stmt
+}
+
+priv fn run_scripts(mut c: Connection, script: str) needs { Engine } fails { sql.Error } {
+    require_scope(c, .Auto)?
+    run_script(mut c, script)?
+}
+
+pub fn run_script(mut c: Connection, script: str) needs { Engine } fails { sql.Error } {
+    let source = std.bytes.of_str(script)
+    let at: u64 = 0
+    while at < source.len() {
+        let used: u64 = 0
+        let stmt = prepare_next(mut c, source[at..], mut used)?
+        at = at + used
+        if stmt == 0 { continue }
+        defer { let _ = Engine.finalize(stmt) }
+        let _ = run_to_end(mut c, stmt)?
+    }
+    notice_rollback(mut c)
+}
+
+priv fn run_to_end(mut c: Connection, stmt: u64) -> i64 needs { Engine } fails { sql.Error } {
+    while step(mut c, stmt)? {}
+    Engine.changes(c.db)
+}
+
+priv fn step(mut c: Connection, stmt: u64) -> bool needs { Engine } fails { sql.Error } {
+    let status = Engine.step(stmt)
+    if status == ROW { return true }
+    if status == DONE { return false }
+    let error = failed(mut c, status)
+    notice_rollback(mut c)
+    fail error
+}
+
+priv fn bind_all(mut c: Connection, stmt: u64, params: [sql.Val]) needs { Engine } fails { sql.Error } {
+    if params.len() != Engine.parameters(stmt).to_u64() { fail .Usage }
+    for index in 0..params.len() {
+        let status = bind_one(stmt, index.to_i32() + 1, params[index])?
+        if status != OK { fail failed(mut c, status) }
+    }
+}
+
+priv fn bind_one(stmt: u64, at: i32, value: sql.Val) -> i32 needs { Engine } fails { sql.Error } {
+    match value {
+        .Null => Engine.bind_null(stmt, at),
+        .Bool(flag) => Engine.bind_int(stmt, at, if flag { 1 } else { 0 }),
+        .Int(number) => Engine.bind_int(stmt, at, number),
+        .Real(number) => Engine.bind_real(stmt, at, number),
+        .Text(text) => Engine.bind_text(stmt, at, std.bytes.of_str(text)),
+        .Bytes(bytes) => Engine.bind_blob(stmt, at, bytes.view_of()),
+        .Ext { .. } => fail .Usage,
+    }
+}
+
+priv fn read_rows(mut c: Connection, stmt: u64) -> sql.Rows needs { Engine } fails { sql.Error } {
+    let width = Engine.columns(stmt)
+    let columns: Vec<str> = []
+    for at in 0..width { columns.push(column_name(stmt, at)?) }
+    let items: Vec<sql.Record> = []
+    while step(mut c, stmt)? {
+        let vals: Vec<sql.Val> = []
+        for at in 0..width { vals.push(column_value(stmt, at)?) }
+        items.push(sql.Record { vals })
+    }
+    sql.Rows { columns, items }
+}
+
+priv fn column_name(stmt: u64, at: i32) -> str needs { Engine } fails { sql.Error } {
+    let name = std.bytes.Bytes.new()
+    let length = Engine.column_name(stmt, at, mut name.slice_mut(0, 0))
+    name.resize(length, 0u8)
+    let _ = Engine.column_name(stmt, at, mut name.slice_mut(0, length))
+    decode_text(move name)?
+}
+
+priv fn column_value(stmt: u64, at: i32) -> sql.Val needs { Engine } fails { sql.Error } {
+    match Engine.column_type(stmt, at) {
+        1 => .Int(Engine.column_int(stmt, at)),
+        2 => .Real(Engine.column_real(stmt, at)),
+        3 => .Text(decode_text(column_bytes(stmt, at))?),
+        4 => .Bytes(column_bytes(stmt, at).into_vec()),
+        _ => .Null,
+    }
+}
+
+priv fn column_bytes(stmt: u64, at: i32) -> std.bytes.Bytes needs { Engine } {
+    let length = Engine.column_length(stmt, at)
+    let bytes = std.bytes.Bytes.zeroed(length)
+    let _ = Engine.column_bytes(stmt, at, mut bytes.slice_mut(0, length))
+    bytes
+}
+
+priv fn decode_text(move bytes: std.bytes.Bytes) -> str fails { sql.Error } {
+    try { bytes.into_str()? } catch { std.Malformed { .. } => fail sql.Error.Decode }
+}
+
+priv fn failed(mut c: Connection, status: i32) -> sql.Error needs { Engine } {
+    let message = std.bytes.Bytes.zeroed(MESSAGE_LIMIT)
+    let length = Engine.message(c.db, mut message.slice_mut(0, MESSAGE_LIMIT))
+    message.resize(length, 0u8)
+    c.failure = message.into_str_lossy()
+    let error = error_for(status)
+    if error is .Syntax { .. } {
+        return .Syntax { at: std.num.max(Engine.error_offset(c.db), 0).to_u64() }
+    }
+    error
+}
+
+priv const PRIMARY_KEY_TAKEN: i32 = 1555
+priv const UNIQUE_TAKEN: i32 = 2067
+priv const ROW_ID_TAKEN: i32 = 2579
+priv const FOREIGN_KEY_BROKEN: i32 = 787
+
+priv fn error_for(status: i32) -> sql.Error {
+    match status {
+        PRIMARY_KEY_TAKEN | UNIQUE_TAKEN | ROW_ID_TAKEN => return .UniqueViolation,
+        FOREIGN_KEY_BROKEN => return .ForeignKeyViolation,
+        _ => {}
+    }
+    match status % 256 {
+        1 => .Syntax { at: 0 },
+        5 | 6 => .Busy,
+        10 | 14 => .Connection,
+        19 => .Constraint,
+        20 => .Decode,
+        21 | 25 => .Usage,
+        _ => .Internal,
+    }
+}
+
+pub fn Connection.failure_text(c: Connection) -> str { c.failure.clone() }
+
+pub fn Connection.failure_code(c: Connection) -> str needs { Engine } { code_name(Engine.code(c.db)) }
+
+pub fn Connection.last_rowid(c: Connection) -> i64 needs { Engine } { Engine.last_rowid(c.db) }
+
+pub fn Connection.is_settled(c: Connection) -> bool needs { Engine } { Engine.autocommit(c.db) != 0 }

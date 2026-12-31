@@ -1,0 +1,100 @@
+namespace server.managed
+
+priv const CHAT_ID: str = "(?i)^[a-f0-9-]{36}$$"
+priv const FOREIGN: str = "This agent's checkout doesn't belong to this sandbox."
+priv const WORKTREE: str = "worktree "
+
+pub fn ensure_agent_checkout(app: server.app.App, chat: str, folder: str) needs { server.app.AppHost } fails { Trouble } {
+    let root = assignment_of(app).project.folder
+    if root == folder { return }
+    let parent = checkout_parent(root, chat, folder)?
+    app.in_lane("managed checkouts", { => with_git(app, { git => add_agent_checkout(git, root, parent, chat, folder)? })? })?
+}
+
+pub fn retire_agent_checkout(app: server.app.App, chat: str, folder: str) needs { server.app.AppHost } fails { Trouble } {
+    let root = assignment_of(app).project.folder
+    if folder == root { return }
+    let sessions = read_session(app, assignment_of(app).project.id, "navigation")?.items().to_vec()
+    let users = [session.clone() for session in sessions if session.is_text("cwd", folder)]
+    let is_used = users.any({ session => !session.is_on("isArchived") }) || !users.any({ session => session.is_text("id", chat) })
+    if is_used { return }
+    for owner in users {
+        let id = owner.said("id")
+        if folder != "$root-worktrees/$id" { continue }
+        return app.in_lane("managed checkouts", { => with_git(app, { git => remove_agent_checkout(git, root, id, folder)? })? })?
+    }
+}
+
+pub fn with_git<R: ?Discard>(app: server.app.App, work: (server.git.Git) -> R fails E) -> R needs { server.app.AppHost } fails E {
+    let git = server.git.Git.with(app.environments.share())
+    defer server.git.Git.release(move git)
+    work(git)?
+}
+
+pub fn checked<R: ?Discard>(move outcome: Result<R, server.thrown.Thrown>) -> R fails { Trouble } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail machine_trouble(thrown),
+    }
+}
+
+pub fn codevisor_author(env: server.environment.Environment) -> server.environment.Environment {
+    let own = env.clone()
+    for role in ["AUTHOR", "COMMITTER"] {
+        own.set("GIT_${role}_NAME", "Codevisor")
+        own.set("GIT_${role}_EMAIL", "codevisor@localhost")
+    }
+    own
+}
+
+priv fn foreign() -> Trouble { trouble(409, FOREIGN) }
+
+priv fn checkout_parent(root: str, chat: str, folder: str) -> str fails { Trouble } {
+    let parent = "$root-worktrees"
+    if !server.text.matches(chat, CHAT_ID) || folder != "$parent/$chat" { fail foreign() }
+    parent
+}
+
+priv fn add_agent_checkout(git: server.git.Git, root: str, parent: str, chat: str, folder: str) needs { server.app.AppHost } fails { Trouble } {
+    checked(try server.files.create_private_folder(parent))?
+    if !is_plain_folder(parent) { fail foreign() }
+    if has_checkout(git, root, parent, folder)? { return }
+
+    let branch = "codevisor/agent-$chat"
+    let local = "refs/heads/$branch"
+    let remote = "refs/remotes/origin/$branch"
+    let at = server.git.Place { folder: root.clone() }
+    let references = server.git.lines_of(checked(try git.query("agent-branches", ["for-each-ref", "--format=%(refname)", local.clone(), remote.clone()], at))?)
+    let base = if references.contains(remote) { remote.clone() } else { "HEAD" }
+    let args: Vec<str> = if references.contains(local) { ["worktree", "add", folder.clone(), branch] } else { ["worktree", "add", "-b", branch, folder.clone(), base] }
+    checked(try git.do_it("agent-worktree", args, at))?
+}
+
+priv fn remove_agent_checkout(git: server.git.Git, root: str, chat: str, folder: str) needs { server.app.AppHost } fails { Trouble } {
+    let parent = checkout_parent(root, chat, folder)?
+    if !has_checkout(git, root, parent, folder)? { return }
+    let branch = "codevisor/agent-$chat"
+    if server.checkouts.current_branch(git, server.git.Place { folder: folder.clone() }) != .Some(branch.clone()) { fail foreign() }
+    let repository = server.git.Place { folder: root.clone(), env: .Some(codevisor_author(git.environments.of_shell())) }
+    let _ = checked(try server.checkouts.snapshot_worktree(git, folder, chat, repository))?
+    checked(try server.checkouts.remove_worktree(git, folder, repository))?
+    let _ = server.checkouts.release_branch(git, branch, repository)
+}
+
+priv fn has_checkout(git: server.git.Git, root: str, parent: str, folder: str) -> bool needs { server.app.AppHost } fails { Trouble } {
+    if !server.files.exists_itself(folder) { return false }
+    if !is_plain_folder(folder) || !is_plain_folder(parent) { fail foreign() }
+    let real = checked(try server.files.real_path(folder))?
+    let listed = checked(try git.query_exactly("agent-worktrees", ["worktree", "list", "--porcelain", "-z"], server.git.Place { folder: root.clone() }))?
+    let known = [server.files.canonical_or_same(line[WORKTREE.len..].clone()) for line in std.text.split(listed, "\0") if line.starts_with(WORKTREE)]
+    if !known.contains(real) { fail foreign() }
+    true
+}
+
+priv fn is_plain_folder(path: str) -> bool needs { std.sys.Fs } {
+    let info: Option<std.sys.Stat> = try server.files.item_info(path)
+    let .Some(known) = info else { return false }
+    known.kind == .Dir
+}
+
+pub fn agent_git_environment(app: server.app.App) -> server.values.Value needs { server.app.AppHost } { codevisor_author(app.environments.of_shell()).as_value() }

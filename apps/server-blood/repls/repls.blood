@@ -1,0 +1,78 @@
+namespace server.repls
+
+priv const CUT_SHORT: str = "QuickJS execution was cancelled"
+priv const LOOK_NS: u64 = 250000000
+priv const CROWDED_NS: u64 = 20000000
+priv const MOST_AT_ONCE: u32 = 48
+
+pub fn run_cell(run: server.gateway.Run, kind: server.sandbox.Kind, code: str) -> server.sandbox.Finished needs { server.app.AppHost } {
+    let name = name_of(kind, run.door.chat)
+    run.app.in_lane(lane_of(name), { => run_in_turn(run, kind, name, code) })
+}
+
+pub fn reset(app: server.app.App, kind: server.sandbox.Kind, chat: str) needs { server.app.AppHost } {
+    let name = name_of(kind, chat)
+    app.in_lane(lane_of(name), { => discard(app, name) })
+}
+
+pub fn close_all(app: server.app.App) needs { server.app.AppHost } { for name in app.repls.names() { discard(app, name) } }
+
+pub fn content_of(finished: server.sandbox.Finished) -> Vec<server.values.Value> {
+    [output.record("content") for output in finished.outputs if output.record("content").has("type")]
+}
+
+priv fn run_in_turn(run: server.gateway.Run, kind: server.sandbox.Kind, name: str, code: str) -> server.sandbox.Finished needs { server.app.AppHost } {
+    let sandbox = match move try opened(run.app, name) {
+        .Ok(ready) => move ready,
+        .Err(failure) => return server.sandbox.Finished { error: .Some(failure.message.clone()) },
+    }
+    sandbox.start(server.sandbox.Script { kind, code: code.clone() })
+    let finished = follow(run, kind, sandbox)
+    if !finished.is_spent {
+        run.app.repls.keep(name, move sandbox)
+        if run.app.is_closing() { discard(run.app, name) }
+        return finished
+    }
+    server.sandbox.Sandbox.close(move sandbox)
+    finished.error = .Some("${finished.error ?? CUT_SHORT}. ${kind.title()} bindings were reset.")
+    finished
+}
+
+priv fn opened(app: server.app.App, name: str) -> server.sandbox.Sandbox needs { server.app.AppHost } fails { server.harness.Failure } {
+    let kept = app.repls.take(name)
+    if move kept is .Some(sandbox) { return move sandbox }
+    let program = std.sys.Process.self_path() ?? fail server.harness.failed(CUT_SHORT.clone())
+    server.sandbox.open_sandbox(app.trees, app.crew, program)?
+}
+
+priv fn follow(run: server.gateway.Run, kind: server.sandbox.Kind, sandbox: server.sandbox.Sandbox) -> server.sandbox.Finished needs { server.app.AppHost } {
+    let waiting: Vec<server.sandbox.ToolCall> = []
+    let working = std.sync.Shared.new_atomic<u32>(0)
+    let ended: Option<server.sandbox.Finished> = .None
+    while ended is .None {
+        let event = sandbox.next_within(if waiting.len() > 0 { CROWDED_NS } else { LOOK_NS })
+        if event is .Some(.Ended { finished }) { ended = .Some(finished.clone()) }
+        if event is .Some(.Called { call }) { waiting.push(call.clone()) }
+        if ended is .None && run.is_stopped() { ended = .Some(server.sandbox.Finished { error: .Some(CUT_SHORT.clone()), is_spent: true }) }
+        while waiting.len() > 0 && working.with({ count => count.load(.Acquire) }) < MOST_AT_ONCE {
+            let next: Option<server.sandbox.ToolCall> = try waiting.remove(0)
+            if next is .Some(call) { start_call(run, kind, call, sandbox.caller(call), working.share()) }
+        }
+    }
+    std.sync.Shared.release_atomic(move working)
+    ended ?? server.sandbox.Finished { error: .Some(CUT_SHORT.clone()), is_spent: true }
+}
+
+priv fn discard(app: server.app.App, name: str) needs { server.app.AppHost } {
+    let kept = app.repls.take(name)
+    if move kept is .Some(sandbox) { server.sandbox.Sandbox.close(move sandbox) }
+}
+
+priv fn lane_of(name: str) -> str { "repl:$name" }
+
+priv fn name_of(kind: server.sandbox.Kind, chat: str) -> str {
+    match kind {
+        .Browser => "browser:$chat",
+        _ => "computer:$chat",
+    }
+}

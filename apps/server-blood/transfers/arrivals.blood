@@ -1,0 +1,42 @@
+namespace server.transfers
+
+priv const ARRIVALS: str = "arriving-files"
+
+pub fn missing_files(app: server.app.App, ids: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let missing: Vec<str> = []
+    for id in ids { if metadata_of(app, id)? is .None { missing.push(id.clone()) } }
+    missing
+}
+
+pub fn receive_file(app: server.app.App, chunk: server.values.Value, resend: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let file = chunk.record("file")
+    if metadata_of(app, file.said("id"))? is .Some(_) { return stored_answer(true) }
+    if !is_plain_name(file.said("id")) { fail server.http.bad_request("That file's id isn't valid") }
+    let part = server.files.join(arrivals_folder(app)?, "${file.said("id")}.part")
+    server.http.allowed(try server.files.write_at(part, start_of(chunk), bytes_in(chunk)))?
+    let info = server.http.allowed(try server.files.target_info(part))?
+    if info.len.to_f64() < (file.number_of("sizeBytes") ?? 0.0) { return stored_answer(false) }
+    defer server.files.remove_quietly(part)
+    let stored = server.http.allowed(try app.cabinet.put_file(part))?
+    if stored.sha256 != file.said("sha256") { fail server.http.refused(422, "${file.said("name")} arrived damaged; $resend") }
+    if metadata_of(app, file.said("id"))? is .None { app.with_store({ mut store => server.attachments.create_disk_file(mut store.db, server.attachments.new_file_in(file))? })? }
+    stored_answer(true)
+}
+
+fn metadata_of(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })? }
+
+fn start_of(chunk: server.values.Value) -> u64 { std.f64.max(chunk.number_of("offset") ?? 0.0, 0.0).to_u64() }
+
+fn bytes_in(chunk: server.values.Value) -> Vec<u8> { std.enc.base64_decode_vec_with(std.bytes.of_str(chunk.said("data")), .Standard, .Lenient) ?? [] }
+
+fn encoded(bytes: Vec<u8>) -> server.values.Value { server.values.object().with_text("data", std.enc.base64_str(bytes, .Standard)) }
+
+fn is_plain_name(name: str) -> bool { server.text.matches(name, "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$$") }
+
+priv fn stored_answer(is_stored: bool) -> server.values.Value { server.values.object().with_flag("stored", is_stored) }
+
+priv fn arrivals_folder(app: server.app.App) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let folder = server.files.join(app.settings.data, ARRIVALS)
+    server.http.allowed(try server.files.create_private_folder(folder))?
+    folder
+}

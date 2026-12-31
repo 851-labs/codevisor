@@ -1,0 +1,57 @@
+namespace server.copies
+
+pub struct Removal { pub machine: str, pub mirror: str }
+
+priv const FILE: str = "workspace-mirrors.json"
+priv const FILE_LANE: str = "workspace-mirrors-file"
+
+pub fn saved_records(app: server.app.App) -> Vec<Record> needs { server.app.AppHost } {
+    let records: Vec<Record> = []
+    for saved in stored(app).items_of("syncs").to_vec() { if record_in(saved) is .Some(record) { records.push(record) } }
+    records
+}
+
+pub fn removals(app: server.app.App) -> Vec<Removal> needs { server.app.AppHost } {
+    let found: Vec<Removal> = []
+    for saved in stored(app).items_of("removals").to_vec() {
+        if saved.owned("machineId") is .Some(machine) { if saved.owned("mirrorId") is .Some(mirror) { found.push(Removal { machine, mirror }) } }
+    }
+    found
+}
+
+fn remember_record(app: server.app.App, record: Record) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    rewrite(app, "syncs", { mut syncs => syncs.push(record.saved()) })?
+}
+
+fn forget_record(app: server.app.App, record: Record) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    rewrite(app, "syncs", { mut syncs => syncs.retain({ saved => !saved.is_text("mirrorId", record.mirror) }) })?
+}
+
+fn remember_removal(app: server.app.App, removal: Removal) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if removals(app).any({ known => known.mirror == removal.mirror }) { return }
+    rewrite(app, "removals", { mut all => all.push(server.values.object().with_text("machineId", removal.machine).with_text("mirrorId", removal.mirror)) })?
+}
+
+fn forget_removal(app: server.app.App, removal: Removal) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !removals(app).any({ known => known.mirror == removal.mirror }) { return }
+    rewrite(app, "removals", { mut all => all.retain({ saved => !saved.is_text("mirrorId", removal.mirror) }) })?
+}
+
+priv fn rewrite(app: server.app.App, list: str, change: (mut Vec<server.values.Value>) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    app.in_lane(FILE_LANE, { =>
+        let current = stored(app)
+        let items = current.items_of(list).to_vec()
+        change(mut items)
+        let next = server.values.object().with_copy("syncs", current).with_copy("removals", current).with(list, server.values.list(items))
+        server.files.write_privately(path_in(app), "${next.to_json()}\n")?
+    })?
+}
+
+priv fn stored(app: server.app.App) -> server.values.Value needs { std.sys.Fs } {
+    let empty = server.values.object().with("syncs", server.values.list([])).with("removals", server.values.list([]))
+    let .Ok(text) = try server.files.text_of(path_in(app)) else { return empty }
+    let .Some(saved) = server.values.parse_json_text(text) else { return empty }
+    empty.with("syncs", server.values.list(saved.items_of("syncs").to_vec())).with("removals", server.values.list(saved.items_of("removals").to_vec()))
+}
+
+priv fn path_in(app: server.app.App) -> str { server.files.join(app.settings.data, FILE) }

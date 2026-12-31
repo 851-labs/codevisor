@@ -1,0 +1,79 @@
+namespace server.chats
+
+@derive(sql.Row) struct TurnActivity { turn_active: i64, pending_finish: i64 }
+
+@derive(sql.Row) struct FinishedTurn { session_id: str, turn_end_revision: i64, turn_end_stop_reason: Option<str> }
+
+priv const TURN_ACTIVITY: str = "select turn_active, pending_finish from session_attention where session_id = ?"
+priv const RECORD_TURN_END: str = """
+    update session_attention set turn_end_state = 'ended', turn_end_revision = ?1,
+      turn_end_stop_reason = ?2,
+      turn_end_item_id = coalesce(
+        (select item_id from chat_item_routes where session_id = ?3 and route_key = 'turn:' || ?4),
+        (select current_item_id from session_chat_state where session_id = ?3),
+        (select id from chat_items where session_id = ?3 and role = 'assistant'
+           and status = 'streaming' order by position desc limit 1)
+      ),
+      turn_end_at = ?5
+    where session_id = ?3
+    """
+priv const MARK_FINISHED: str = "update session_attention set turn_end_state = 'finished' where session_id = ? and turn_end_state = 'ended'"
+priv const FINISHED_TURN: str = """
+    select session_id, turn_end_revision, turn_end_stop_reason from session_attention
+    where session_id = ? and turn_end_state = 'finished'
+    """
+priv const FINISHED_TURNS: str = """
+    select session_id, turn_end_revision, turn_end_stop_reason from session_attention
+    where turn_end_state = 'finished'
+    """
+priv const MARK_ANNOUNCED: str = """
+    update session_attention set turn_end_state = null
+    where session_id = ? and turn_end_state = 'finished' and turn_end_revision = ?
+    """
+
+pub fn finished_turn(mut db: server.db.Database, session: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(turn) = db.first<FinishedTurn>(FINISHED_TURN, [sql.text(session)])? else { return .None }
+    .Some(turn.shown())
+}
+
+pub fn finished_turns(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [turn.shown() for turn in db.all<FinishedTurn>(FINISHED_TURNS, [])?]
+}
+
+pub fn mark_turn_announced(mut db: server.db.Database, session: str, revision: i64) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(MARK_ANNOUNCED, [sql.text(session), .Int(revision)])?
+}
+
+priv fn FinishedTurn.shown(turn: FinishedTurn) -> server.values.Value {
+    server.values.object()
+        .with_text("sessionId", turn.session_id)
+        .with_real("revision", turn.turn_end_revision.to_f64())
+        .with_some_text("stopReason", turn.turn_end_stop_reason)
+}
+
+priv fn ends_announced_turn(event: Event, payload: server.values.Value) -> bool {
+    event.kind == "session.updated" && ends_turn(event.kind, payload) && !is_update_pause(payload)
+}
+
+priv fn turn_was_running(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    match db.first<TurnActivity>(TURN_ACTIVITY, [sql.text(session)])? {
+        .Some(activity) => activity.turn_active == 1 || activity.pending_finish == 1,
+        .None => false,
+    }
+}
+
+priv fn record_turn_end(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let values: Vec<sql.Val> = [
+        .Int(event.revision),
+        server.db.maybe(payload.owned("stopReason")),
+        sql.text(event.session_id),
+        server.db.maybe(payload.owned("turnId")),
+        sql.text(event.created_at),
+    ]
+    let _ = db.run(RECORD_TURN_END, values)?
+}
+
+priv fn announce_finished_turn(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(MARK_FINISHED, [sql.text(session)])?
+    server.workspaces.mark_archive_due(mut db, session)?
+}

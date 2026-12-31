@@ -1,0 +1,193 @@
+namespace server.desktops
+
+struct Running { machine: Machine, display: server.vnc.Display, number: u64, xauthority: str }
+
+struct Lookout { signals: std.sys.SignalWatcher, code: Option<u8> }
+
+linear struct Child { program: str, group: i32, process: std.sys.IoChild }
+
+pub bundle RunnerHost = { MachineHost, std.sys.Signals, std.sys.Random, std.sys.Stdio, std.os.Libc }
+
+priv const SESSION: str = "xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false; exec startxfce4"
+priv const NOT_SET_UP: str = "No desktop is set up in this data folder. Run: codevisor desktop setup"
+priv const NEVER_OPENED: str = "Xvnc didn't open its socket"
+priv const NOT_ITS_SOCKET: str = "The process started as Xvnc doesn't hold the desktop's socket, so its TCP ports can't be checked"
+priv const OPENS_LOOKS: u64 = 100
+priv const RUN_LOOK_MS: u64 = 100
+priv const SETTLE_LOOKS: u64 = 10
+priv const SESSION_LOOKS: u64 = 30
+priv const GRACE_LOOKS: u64 = 60
+priv const GRACE_LOOK_MS: u64 = 50
+priv const COOKIE_MODE: u32 = 384
+priv const FAILED: u8 = 1
+
+pub fn run_desktop(data: str) -> u8 needs { RunnerHost } {
+    let machine = machine_with(data, "")
+    let running = running_in(machine) ?? return complain(NOT_SET_UP)
+    let opened = move try std.sys.Signals.open([.Term, .Int, .Hup])
+    let .Ok(signals) = move opened else { return complain("The desktop can't listen for signals") }
+    let code = running.until_it_ends(signals)
+    let _ = try std.sys.Signals.close(move signals)
+    running.clean_up()
+    code
+}
+
+priv fn running_in(machine: Machine) -> Option<Running> needs { std.sys.Fs } {
+    let display = machine.display() ?? return .None
+    let number = display.number ?? return .None
+    .Some(Running { machine: machine.clone(), number, xauthority: server.text.either(display.xauthority, .Some("${display.socket}.xauth")) ?? "", display })
+}
+
+priv fn Running.until_it_ends(running: Running, signals: std.sys.SignalWatcher) -> u8 needs { RunnerHost } {
+    if (try running.write_cookie()) is .Err(thrown) { return complain(thrown.message) }
+    let started = move try start_child("Xvnc", running.server_words(), [])
+    let xvnc = match move started {
+        .Ok(child) => move child,
+        .Err(thrown) => return complain("Xvnc couldn't start: ${thrown.message}"),
+    }
+    let ended = running.with_server(mut xvnc, signals)
+    Child.end(move xvnc)
+    ended
+}
+
+priv fn Running.with_server(running: Running, mut xvnc: Child, signals: std.sys.SignalWatcher) -> u8 needs { RunnerHost } {
+    if running.wait_for_server(mut xvnc, signals) is .Some(code) { return code }
+    let started = move try start_child("dbus-run-session", ["--", "sh", "-c", SESSION.clone()], running.session_environment())
+    let session = match move started {
+        .Ok(child) => move child,
+        .Err(thrown) => return complain("dbus-run-session couldn't start: ${thrown.message}"),
+    }
+    let code = running.with_session(mut xvnc, mut session, signals)
+    stop_groups([xvnc.group, session.group], mut xvnc, mut session)
+    Child.end(move session)
+    code
+}
+
+priv fn Running.wait_for_server(running: Running, mut xvnc: Child, signals: std.sys.SignalWatcher) -> Option<u8> needs { RunnerHost } {
+    let looks: u64 = 0
+    while !running.has_opened() {
+        if looks == OPENS_LOOKS { return .Some(complain(NEVER_OPENED)) }
+        if ending(mut xvnc, signals) is .Some(code) { return .Some(code) }
+        pause(RUN_LOOK_MS)
+        looks += 1
+    }
+    if running.why_not_private(xvnc) is .Some(reason) { return .Some(complain(reason)) }
+    for _ in 0..SETTLE_LOOKS {
+        if ending(mut xvnc, signals) is .Some(code) { return .Some(code) }
+        pause(RUN_LOOK_MS)
+    }
+    if running.why_not_private(xvnc) is .Some(reason) { .Some(complain(reason)) } else { Option<u8>.None }
+}
+
+priv fn Running.with_session(running: Running, mut xvnc: Child, mut session: Child, signals: std.sys.SignalWatcher) -> u8 needs { RunnerHost } {
+    let looks: u64 = 0
+    loop {
+        if ending(mut xvnc, signals) is .Some(code) { return code }
+        if ending(mut session, signals) is .Some(code) { return code }
+        if looks == SESSION_LOOKS && (try server.files.write_privately(ready_mark(running.display.socket), "${std.sys.Process.pid()}\n")) is .Err(thrown) { return complain(thrown.message) }
+        if looks == SESSION_LOOKS { std.sys.Stdio.eprintln("The desktop is running on display :${running.number}") }
+        looks = looks.saturating_add(1)
+        pause(RUN_LOOK_MS)
+    }
+}
+
+priv fn Running.write_cookie(running: Running) needs { RunnerHost } fails { server.thrown.Thrown } {
+    let folder = server.files.folder_of(running.display.socket)
+    if !server.files.exists(folder) { server.files.create_private_folder(folder)? }
+    running.remove_files()
+    server.files.write_at(running.xauthority, 0, fresh_xauthority()?, COOKIE_MODE)?
+}
+
+priv fn Running.remove_files(running: Running) needs { std.sys.Fs } {
+    for path in [running.display.socket.clone(), running.xauthority.clone(), ready_mark(running.display.socket)] { server.files.remove_quietly(path) }
+}
+
+priv fn Running.clean_up(running: Running) needs { std.sys.Fs } {
+    running.remove_files()
+    remove_session_config(server.files.folder_of(running.display.socket))
+}
+
+priv fn Running.server_words(running: Running) -> Vec<str> {
+    [
+        ":${running.number}", "-auth", running.xauthority.clone(), "-rfbunixpath", running.display.socket.clone(), "-rfbunixmode", "0600", "-rfbport", "-1",
+        "-localhost", "-nolisten", "tcp", "-geometry", size_of(.Some(running.display.clone())), "-depth", "24", "-SecurityTypes", "None",
+    ]
+}
+
+priv fn Running.session_environment(running: Running) -> Vec<(str, str)> needs { RunnerHost } {
+    let folder = server.files.folder_of(running.display.socket)
+    let env = server.environment.Environment.inherited()
+    [
+        ("DISPLAY", ":${running.number}"),
+        ("XAUTHORITY", running.xauthority.clone()),
+        ("XDG_SESSION_TYPE", "x11"),
+        ("XDG_RUNTIME_DIR", env.get("XDG_RUNTIME_DIR") ?? folder.clone()),
+        ("XDG_CONFIG_DIRS", session_config_folders(folder, env.get("XDG_CONFIG_DIRS"))),
+    ]
+}
+
+priv fn Running.has_opened(running: Running) -> bool needs { std.sys.Fs } {
+    server.files.exists(running.display.socket) && server.files.exists(running.machine.at(x11_socket(running.number)))
+}
+
+priv fn Running.why_not_private(running: Running, xvnc: Child) -> Option<str> needs { std.sys.Fs } {
+    let pid = xvnc.group
+    if !server.files.exists(running.machine.at("/proc/$pid")) { return .None }
+    match try running.machine.holds_unix_socket(pid.to_u64(), running.display.socket) {
+        .Err(thrown) => return .Some(thrown.message.clone()),
+        .Ok(holds) => if !holds { return .Some(NOT_ITS_SOCKET.clone()) },
+    }
+    match try running.machine.tcp_ports_of(pid.to_u64()) {
+        .Err(thrown) => .Some(thrown.message.clone()),
+        .Ok(ports) => {
+            if ports.is_empty() { return .None }
+            .Some("Xvnc listens on TCP port ${std.text.join(["$port" for port in ports], ", ")}, and the desktop must only listen on its socket")
+        },
+    }
+}
+
+priv fn start_child(program: str, words: Vec<str>, more: Vec<(str, str)>) -> Child needs { RunnerHost } fails { server.thrown.Thrown } {
+    let env = server.environment.Environment.inherited()
+    for (name, value) in more { env.set(name, value) }
+    let command = std.sys.command(program)
+    command.args = words.clone()
+    command.env = .Some(env.entries())
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+    let process = std.sys.spawn_io(command, options) catch { error => fail server.thrown.Thrown.spawn(error.kind, program) }
+    Child { program: program.clone(), group: process.pid().to_i32(), process: move process }
+}
+
+priv fn ending(mut child: Child, signals: std.sys.SignalWatcher) -> Option<u8> needs { RunnerHost } {
+    let told: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(signals)
+    if told is .Some(heard) && heard is .Some(_) { return .Some(0) }
+    let looked: Option<Option<std.sys.Exit>> = try child.process.try_wait()
+    let .Some(answer) = looked else { return .Some(complain("${child.program} can't be watched")) }
+    let .Some(exit) = answer else { return .None }
+    .Some(complain("${child.program} stopped (exit ${if exit is .Code { code } { "$code" } else { "by a signal" }})"))
+}
+
+priv fn stop_groups(groups: Vec<i32>, mut first: Child, mut second: Child) needs { RunnerHost } {
+    signal_groups(groups, std.os.SIGTERM)
+    for _ in 0..GRACE_LOOKS {
+        let _: Option<Option<std.sys.Exit>> = try first.process.try_wait()
+        let _: Option<Option<std.sys.Exit>> = try second.process.try_wait()
+        if !groups.any({ group => server.processes.is_group_running(group) }) { return }
+        pause(GRACE_LOOK_MS)
+    }
+    signal_groups(groups, std.sys.SIGKILL)
+}
+
+priv fn signal_groups(groups: Vec<i32>, number: i32) needs { std.sys.ProcSys } { for group in groups { let _ = server.processes.signal_group(group, number) } }
+
+priv fn Child.end(move child: Child) needs { RunnerHost } {
+    let Child { program, group, process } = move child
+    let _ = server.processes.signal_group(group, std.os.SIGTERM)
+    let _: Option<Option<std.sys.Exit>> = try process.wait_within(GRACE_LOOKS * GRACE_LOOK_MS * 1000000)
+    let _ = server.processes.signal_group(group, std.sys.SIGKILL)
+    let _ = try std.sys.IoChild.close_exit(move process)
+}
+
+priv fn complain(line: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(line)
+    FAILED
+}

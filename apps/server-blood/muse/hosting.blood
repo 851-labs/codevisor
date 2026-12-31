@@ -1,0 +1,104 @@
+namespace server.muse
+
+priv const OLDEST_VERSION: [u64; 3] = [1, 4, 0]
+priv const TESTED_SCHEMA: str = "sha256:6de32db08bbbe0deb478d2bfcaba001e9fb490986bc80db3aceb4d996abf7df9"
+priv const HOW_LONG_NS: u64 = 30000000000
+
+pub linear struct Visit { priv client: server.harness.Client, priv incoming: std.sync.Channel<server.harness.Incoming>, priv deadline: u64 }
+
+pub fn definition() -> server.harness.Definition {
+    server.harness.Definition { id: "muse-code", name: "Muse Code", binaries: ["muse"], other_paths: ["~/.local/bin/muse"] }
+}
+
+pub fn start_host(host: server.harness.Host, opening: server.harness.Opening, args: Vec<str>, env: server.environment.Environment, folder: str, is_chat: bool) -> (server.harness.Client, std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(program) = opening.definition.located(host.shell_env()) else { fail server.harness.failed("muse not found on PATH") }
+    let all: Vec<str> = ["serve"]
+    all.append_cloned(args)
+    server.harness.connect(host, server.processes.Launch { program, args: all, folder: folder.clone(), env: .Some(env.clone()) }, dialect(is_chat))?
+}
+
+pub fn introduction() -> server.values.Value {
+    let info = server.values.object().with_text("name", "codevisor").with_text("title", "Codevisor").with_text("version", "1")
+    let abilities = server.values.object().with_flag("experimentalApi", true).with("requestedCapabilities", server.values.texts(["sessionMcp"]))
+    server.values.object().with("capabilities", abilities).with("clientInfo", info)
+}
+
+pub fn check_welcome(client: server.harness.Client, welcome: server.values.Value) needs { std.sys.Stdio } fails { server.harness.Failure } {
+    let version = welcome.record("serverInfo").filled("version") ?? "0"
+    if !is_new_enough(version) {
+        fail server.harness.failed("This version of Muse Code ($version) is too old for Codevisor. Update Muse Code to 1.4.0 or newer.")
+    }
+    client.notify("initialized", .None)
+    let schema = welcome.record("schema").filled("fingerprint")
+    if schema == .Some(TESTED_SCHEMA) { return }
+    std.sys.Stdio.eprintln("Muse Code $version speaks MSP schema ${schema ?? "unknown"}; Codevisor was tested against $TESTED_SCHEMA.")
+}
+
+pub fn Visit.open(host: server.harness.Host, opening: server.harness.Opening) -> Visit needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let env = opening.launch_env(host.shell_env())
+    let folder = host.shell_env().get("HOME") ?? host.folder.clone()
+    let (client, incoming) = start_host(host, opening, ["--no-session-log"], env, folder, false)?
+    Visit { client: move client, incoming: move incoming, deadline: std.sys.Clock.now() + HOW_LONG_NS }
+}
+
+pub fn Visit.begin(visit: Visit) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let welcome = visit.ask("initialize", introduction())?
+    check_welcome(visit.client, welcome)?
+}
+
+pub fn Visit.ask(visit: Visit, method: str, params: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let patience = visit.deadline.saturating_sub(std.sys.Clock.now())
+    match try visit.client.request_within(method, params.clone(), patience) {
+        .Ok(.Some(answer)) => answer.clone(),
+        .Ok(.None) => fail server.harness.failed("Muse Code didn't respond in time."),
+        .Err(refusal) => fail problem_of(refusal),
+    }
+}
+
+pub fn Visit.has_quit(visit: Visit) -> bool { visit.client.child.has_exited() }
+
+pub fn Visit.end(move visit: Visit, host: server.harness.Host) needs { server.harness.HarnessHost } {
+    let Visit { client, incoming, deadline } = move visit
+    client.close_later(host)
+    server.harness.Client.release(move client)
+    std.sync.Channel.release(move incoming)
+}
+
+pub fn command_id() -> str needs { server.harness.EmitHost } {
+    let bytes = std.sys.Random.bytes(16) ?? [0u8; 16].to_vec()
+    let rest = server.text.now_ms().to_u64()
+    for step in 0..6 {
+        bytes[5 - step] = (rest % 256).to_u8()
+        rest = rest / 256
+    }
+    bytes[6] = bytes[6] % 16 + 0x70
+    bytes[8] = bytes[8] % 64 + 0x80
+    let digits = ""
+    std.enc.push_hex(mut digits, bytes.view_of(), bytes.len())
+    "${digits[..8]}-${digits[8..12]}-${digits[12..16]}-${digits[16..20]}-${digits[20..]}"
+}
+
+priv fn is_new_enough(version: str) -> bool {
+    let have: Vec<u64> = [server.text.leading_number(part) ?? 0 for part in version.split("-")[0].split(".")]
+    for at in 0..OLDEST_VERSION.len {
+        let part: u64 = if at < have.len() { have[at] } else { 0 }
+        if part != OLDEST_VERSION[at] { return part > OLDEST_VERSION[at] }
+    }
+    true
+}
+
+pub fn dialect(is_chat: bool) -> server.harness.Dialect {
+    server.harness.Dialect {
+        is_tagged: true,
+        keeps_replies_in_order: is_chat,
+        exit_message: "muse exited",
+        exit_reasons: [
+            server.harness.ExitReason { code: 3, message: "Muse couldn't load its settings or sign-in. Sign in to Muse again." },
+            server.harness.ExitReason { code: 4, message: "This Muse session is open in another Muse window. Close it there and try again." },
+            server.harness.ExitReason { code: 5, message: "This Muse Code build doesn't include the session host Codevisor needs." },
+        ],
+        closed_message: "muse client closed",
+        gone_message: .Some("muse is no longer running"),
+        error_label: "Muse rejected the request",
+    }
+}

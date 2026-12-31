@@ -1,0 +1,47 @@
+namespace server.checkouts
+
+pub struct NewClone { pub url: str, pub destination: str, pub env: server.environment.Environment }
+
+pub fn clone_repository(
+    git: server.git.Git,
+    wanted: NewClone,
+    is_cancelled: () -> bool,
+    on_line: (str, str) -> (),
+) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let .Some(program) = git.installed(.Some(wanted.env.clone())) else { fail clone_error(server.git.git_missing().message, .None) }
+    let args: Vec<str> = ["clone", "--progress", "--", wanted.url.clone(), wanted.destination.clone()]
+    let launch = server.processes.Launch { program, args, env: .Some(with_progress(wanted.env)) }
+    let followed: server.processes.Followed = match try launch.follow(on_line, is_cancelled) {
+        .Ok(followed) => followed.clone(),
+        .Err(thrown) => fail clone_error(thrown.message, .None),
+    }
+    if followed.was_cancelled { fail clone_cancelled() }
+    if followed.status == .Code(0) { return }
+
+    followed.said = [line.clone() for line in followed.said if !is_progress(line)]
+    let complaint = std.text.join(followed.said, "\n")
+    fail clone_error(complaint_of(followed, "git clone"), remote_failure_code(complaint))
+}
+
+priv fn with_progress(env: server.environment.Environment) -> server.environment.Environment {
+    let own = without_questions(env)
+    own.set("GIT_PROGRESS_DELAY", "0")
+    own.set("LC_ALL", "C")
+    own
+}
+
+priv fn is_progress(line: str) -> bool {
+    let text = std.text.lower(std.text.trim(line))
+    for stage in PROGRESS { if text.starts_with(stage) { return true } }
+    false
+}
+
+priv const PROGRESS: [str; 7] = [
+    "remote: enumerating",
+    "remote: counting",
+    "remote: compressing",
+    "receiving objects",
+    "resolving deltas",
+    "updating files",
+    "checking out files",
+]

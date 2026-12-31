@@ -1,0 +1,16 @@
+namespace server.browsing
+
+pub fn preview_of(app: server.app.App, path: str, mime: str, version: str) -> Vec<u8> needs { server.app.AppHost } fails { server.http.Refused } {
+    match try app.runner.files("preview", [server.values.text(path), server.values.text(mime), server.values.text(version)]) {
+        .Ok(picture) => picture.raw_bytes(),
+        .Err(failure) => fail preview_refusal(failure),
+    }
+}
+
+priv fn preview_refusal(failure: server.link.Failure) -> server.http.Refused {
+    if failure.thrown is .Some(thrown) {
+        if thrown.name == "MediaPreviewBusy" { return server.http.coded(503, thrown.message, "preview_busy") }
+        if thrown.code() is .Some(_) { return server.http.refused(500, thrown.message) }
+    }
+    server.http.coded(422, "Couldn't create a preview of this file.", "preview_unavailable")
+}

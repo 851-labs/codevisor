@@ -1,0 +1,130 @@
+namespace server.storage
+
+priv const MAC_TABLE: str = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n/dev/disk3s3 on /Volumes/Recovery (apfs, local, journaled, nobrowse)\n/dev/disk5s1 on /Volumes/Samsung T7 (2) (apfs, local, nodev, nosuid, journaled, noowners)\n/dev/disk6s1 on /Volumes/CAMERA (exfat, local, nodev, nosuid, noowners)\n/dev/disk7s1 on /Volumes/Installer (hfs, local, nodev, nosuid, read-only)"
+priv const LINUX_TABLE: str = "overlay / overlay rw,relatime 0 0\nproc /proc proc rw,nosuid 0 0\n/dev/sda1 /etc/hosts ext4 rw,relatime 0 0\nmfs#host:9421 /workspace fuse.mfs rw,relatime 0 0\n/dev/sdb1 /mnt/big\\040disk ext4 rw,relatime 0 0\n/dev/sdc1 /mnt/archive ext4 ro,relatime 0 0"
+priv const ALL_TRUSTED: f64 = 9000000000000000.0
+
+priv fn usable(mounts: Vec<Mount>, platform: Platform) -> Vec<str> { [mount.path.clone() for mount in mounts if can_hold_workspaces(mount, platform)] }
+
+priv struct Desk { folder: str, root: str, disk: str }
+
+priv fn new_desk() -> Desk needs { std.sys.Fs, std.sys.Random, std.sys.ProcSys } fails { server.thrown.Thrown } {
+    let folder = server.files.canonical(server.files.make_temporary_folder("codevisor-storage-")?)?
+    let desk = Desk { root: "$folder/home/codevisor", disk: "$folder/disk/codevisor", folder }
+    server.files.create_folders(desk.root)?
+    server.files.create_folders("${desk.folder}/disk")?
+    server.files.write_text("${desk.root}/file", "content")?
+    desk
+}
+
+priv fn stage(destination: str, contents: str) needs { std.sys.Random, std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.create_folders(incoming_folder(destination))?
+    server.files.write_text("${incoming_folder(destination)}/file", contents)?
+}
+
+test "offers writable disks that keep permissions and links" {
+    assert usable(mac_mounts(MAC_TABLE), .Mac) == ["/Volumes/Samsung T7 (2)"]
+    assert usable(linux_mounts(LINUX_TABLE), .Linux) == ["/workspace", "/mnt/big disk"]
+    assert network_mount_holding("/workspace/codevisor", linux_mounts(LINUX_TABLE)) is .Some(_)
+    assert network_mount_holding("/root/codevisor", linux_mounts(LINUX_TABLE)) is .None
+}
+
+test "names a disk that is no longer connected" {
+    let gone = disk_holding(Place { folder: "/Volumes/Backup Drive/codevisor", is_linked: true, is_connected: false }, [])
+    assert gone.id == "/Volumes/Backup Drive"
+    assert gone.name == "Backup Drive"
+}
+
+test "says when a disk is too small" {
+    let disk = Disk { id: "usb", name: "USB", kind: "external", folder: "/usb", free_bytes: .Some(1000000000) }
+    assert space_refusal(disk, 900000000) is .None
+    assert (space_refusal(disk, 2000000000) ?? "") == "“USB” doesn’t have enough space. Your files need 2.1 GB, and 1.0 GB is free."
+}
+
+test "moves the files to a disk and back and keeps the original path working" {
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        stage(desk.disk, "content")?
+        let first = previous_folder(desk.root)
+        switch_to(desk.root, desk.disk)?
+        leave_return_link(first, desk.root)?
+        assert place_of(desk.root).folder == desk.disk
+        assert server.files.text_of("${desk.root}/file")? == "content"
+        assert !server.files.exists_itself(first)
+
+        stage(desk.root, "newer")?
+        let second = previous_folder(desk.root)
+        switch_to(desk.root, desk.root)?
+        leave_return_link(second, desk.root)?
+        assert !place_of(desk.root).is_linked
+        assert server.files.text_of("${desk.root}/file")? == "newer"
+        assert is_free_for_storage(desk.disk, desk.root)
+    }
+}
+
+test "puts the files back when a switch stopped halfway" {
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        server.files.rename(desk.root, "${desk.root}.moved")?
+        recover(desk.root, .None)?
+        assert server.files.text_of("${desk.root}/file")? == "content"
+
+        server.files.create_folders(desk.disk)?
+        server.files.write_text("${desk.disk}/file", "copied")?
+        recover(desk.root, .Some(desk.disk.clone()))?
+        assert !server.files.exists_itself(desk.disk)
+        assert server.files.text_of("${incoming_folder(desk.disk)}/file")? == "copied"
+    }
+}
+
+test "removes a link and never what it points at" {
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        link(desk.root, desk.disk)?
+        remove_everything(desk.disk)?
+        assert !server.files.exists_itself(desk.disk)
+        assert server.files.text_of("${desk.root}/file")? == "content"
+    }
+}
+
+test "copies contents, links, permissions and times, and only what changed" {
+    provide { std.sys.Host, std.sys.ProcSys, server.files.Access, std.sys.Threads.Live } {
+        let desk = new_desk()?
+        defer server.files.remove_tree_quietly(desk.folder)
+        let run = "${desk.root}/bin/run"
+        server.files.create_folders("${desk.root}/bin")?
+        server.files.write_text(run, "#!/bin/sh\n")?
+        server.files.set_mode(run, 493)
+        link("bin/run", "${desk.root}/shortcut")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str(run), std.path.OsPath.from_str("${desk.root}/twin"))?
+        server.files.create_folders("${desk.root}/locked")?
+        server.files.write_text("${desk.root}/locked/file", "kept")?
+        server.files.set_mode("${desk.root}/locked", 365)
+        let request = CopyRequest { source: desk.root.clone(), destination: desk.disk.clone() }
+        let _ = copy_tree(request, { bytes => })?
+
+        let original = server.files.item_info(run)?
+        let copied = server.files.item_info("${desk.disk}/bin/run")?
+        assert copied.mode == original.mode
+        assert copied.modified.ns == original.modified.ns
+        assert copied.nlink == 2
+        assert std.sys.Fs.read_link("${desk.disk}/shortcut")? == "bin/run"
+        assert server.files.item_info("${desk.disk}/locked")?.mode == server.files.item_info("${desk.root}/locked")?.mode
+
+        server.files.write_text("${desk.disk}/extra", "gone")?
+        server.files.write_text("${desk.disk}/file", "CONTENT")?
+        keep_time("${desk.disk}/file", server.files.item_info("${desk.root}/file")?.modified)?
+        let _ = copy_tree(CopyRequest { source: desk.root.clone(), destination: desk.disk.clone(), trust_before: .Some(ALL_TRUSTED) }, { bytes => })?
+        assert !server.files.exists("${desk.disk}/extra")
+        assert server.files.text_of("${desk.disk}/file")? == "CONTENT"
+        let _ = copy_tree(CopyRequest { source: desk.root.clone(), destination: desk.disk.clone(), trust_before: .Some(0.0) }, { bytes => })?
+        assert server.files.text_of("${desk.disk}/file")? == "content"
+        assert tree_bytes(desk.root, { bytes => })? == 7 + 10 + 7 + 4
+        remove_everything(desk.disk)?
+        assert !server.files.exists_itself(desk.disk)
+        server.files.set_mode("${desk.root}/locked", 493)
+    }
+}

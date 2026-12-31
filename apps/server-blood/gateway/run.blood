@@ -1,0 +1,139 @@
+namespace server.gateway
+
+pub linear struct Run {
+    pub app: server.app.App,
+    pub door: Door,
+    pub job: str,
+    pub recorder: Recorder,
+    pub collector: Collector,
+    pub client: Option<str>,
+    pub remote: Option<server.values.Value>,
+    pub ticket: Option<str>,
+    priv surface: std.sync.Shared<std.sync.Mutex<Surface>>,
+}
+
+priv struct Surface { site: Option<server.values.Value> = .None, app: Option<server.values.Value> = .None, used_browser: bool = false }
+
+pub struct StepCall { pub path: str, pub is_internal: bool, pub machine: Option<server.values.Value> }
+
+pub fn Run.new(app: server.app.App, door: Door, job: str, args: server.values.Value) -> Run {
+    let client: Option<str> = if app.turn_clients.get(door.chat) is .Some(known) { known.owned("clientId") } else { .None }
+    Run {
+        app: app.share(),
+        door: door.clone(),
+        job: job.clone(),
+        recorder: Recorder.new(door, args, door.client is .None && !server.managed.is_managed(app)),
+        collector: Collector.new(),
+        client,
+        remote: .None,
+        ticket: .None,
+        surface: std.sync.Shared.new_mutex(Surface {}),
+    }
+}
+
+pub fn Run.for_machine(app: server.app.App, origin: server.values.Value, ticket: Option<str>, job: str) -> Run {
+    let door = Door { id: "", chat: remote_key(origin.said("machineId"), origin.owned("sessionId")), client: .Some(origin.said("machineName")), inventory: Inventory {} }
+    let run = Run.new(app, door, job, server.values.object())
+    run.remote = .Some(origin.clone())
+    run.ticket = ticket.clone()
+    move run
+}
+
+pub fn Run.catalog_chat(run: Run) -> Option<str> { if run.remote is .Some(_) { .None } else { .Some(run.door.chat.clone()) } }
+
+pub fn Run.share(run: Run) -> Run {
+    Run {
+        app: run.app.share(),
+        door: run.door.clone(),
+        job: run.job.clone(),
+        recorder: run.recorder.share(),
+        collector: run.collector.share(),
+        client: run.client.clone(),
+        remote: run.remote.clone(),
+        ticket: run.ticket.clone(),
+        surface: run.surface.share(),
+    }
+}
+
+pub fn Run.release(move run: Run) needs { server.app.Parting } {
+    let Run { app, door, job, recorder, collector, client, remote, ticket, surface } = move run
+    server.app.App.release(move app)
+    Recorder.release(move recorder)
+    Collector.release(move collector)
+    std.sync.Shared.release_mutex(move surface)
+}
+
+pub fn Run.is_stopped(run: Run) -> bool needs { std.sys.Clock } { run.app.is_closing() || run.app.jobs.stop_of(run.job) is .Some(_) }
+
+pub fn Run.show_page(run: Run, address: str) needs { server.app.AppHost } {
+    let .Some(icon) = site_icon(address) else { return }
+    run.surface.with_mutex({ mut surface => surface.site = .Some(icon.clone()) })
+    run.recorder.touch(run.app, icon)
+}
+
+pub fn Run.show_app(run: Run, app: server.values.Value) needs { server.app.AppHost } {
+    let icon = app_icon(app)
+    run.surface.with_mutex({ mut surface => surface.app = .Some(icon.clone()) })
+    run.recorder.touch(run.app, icon)
+}
+
+pub fn Run.note_browser(run: Run) { run.surface.with_mutex({ mut surface => surface.used_browser = true }) }
+
+pub fn Run.has_used_browser(run: Run) -> bool { run.surface.with_mutex({ mut surface => surface.used_browser }) }
+
+fn Run.begin_step(run: Run, step: StepCall) -> Step needs { server.app.AppHost } {
+    let touched: Option<server.values.Value> = if step.is_internal { .None } else { call_icon(run.app, step.path) }
+    if touched is .Some(icon) { run.recorder.touch(run.app, run.closest_icon(icon)) }
+    Step { call: step.clone(), touched, began: std.sys.Clock.now() }
+}
+
+fn Run.end_step(run: Run, step: Step, outcome: Result<server.values.Value, server.sandbox.ToolProblem>) needs { server.app.AppHost } {
+    if step.call.is_internal { return }
+    let shown = server.values.object()
+        .with_text("path", step.call.path)
+        .with_some_text("title", run.tool_title(step.call))
+        .with_some("icon", if step.touched is .Some(icon) { .Some(run.closest_icon(icon)) } else { .None })
+        .with_some_text("machine", if step.call.machine is .Some(machine) { .Some(machine.owned("name") ?? machine.said("id")) } else { .None })
+        .with_flag("ok", outcome is .Ok(_))
+        .with_number("ms", std.sys.Clock.now().saturating_sub(step.began) / NS_PER_MS)
+    let files = run.collector.take_files()
+    match outcome {
+        .Ok(value) => for file in files_in(value) { if !files.any({ known => known.said("fileId") == file.said("fileId") }) { files.push(file.clone()) } },
+        .Err(failure) => shown.put("error", server.values.text(failure.message)),
+    }
+    if files.len() > 0 { shown.put("files", server.values.list(files)) }
+    run.recorder.call(run.app, shown)
+}
+
+struct Step { call: StepCall, touched: Option<server.values.Value>, began: u64 }
+
+priv const NS_PER_MS: u64 = 1000000
+
+priv fn Run.closest_icon(run: Run, icon: server.values.Value) -> server.values.Value {
+    if !icon.is_text("kind", "builtin") { return icon.clone() }
+    run.surface.with_mutex({ mut surface =>
+        let shown: Option<server.values.Value> = .None
+        if icon.is_text("id", "browser") { shown = surface.site.clone() }
+        if icon.is_text("id", "computer") { shown = surface.app.clone() }
+        shown ?? icon.clone()
+    })
+}
+
+priv fn Run.tool_title(run: Run, step: StepCall) -> Option<str> needs { server.app.AppHost } {
+    let place = place_of(step.path)?
+    let fallback = tool_words(if place.tool == "js" { step.path } else { place.tool })
+    if step.machine is .Some(_) { return .Some(fallback) }
+    let tool = declared_tool(run.app, place) ?? return .Some(fallback)
+    .Some(tool.owned("title") ?? tool.record("annotations").owned("title") ?? fallback)
+}
+
+priv fn declared_tool(app: server.app.App, place: ToolPlace) -> Option<server.values.Value> needs { server.app.AppHost } {
+    if app.toolbox.tool_of(place.server, place.tool) is .Some(tool) && is_provider(place.server) { return .Some(tool) }
+    let found: Option<Option<server.values.Value>> = try app.with_store({ mut store => server.mcp.server_with(mut store.db, place.server)? })
+    let .Some(.Some(entry)) = found else { return .None }
+    let .Ok(tools) = try upstream_tools(app, entry) else { return .None }
+    for tool in tools { if tool.is_text("name", place.tool) { return .Some(tool.clone()) } }
+    .None
+}
+
+fn is_provider(id: str) -> bool { id == "browser" || id == "computer" || id == "codevisor" }

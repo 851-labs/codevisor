@@ -1,0 +1,82 @@
+namespace server.managed
+
+const WAIT_TOOL: str = "agents_wait"
+priv const LONGEST_PROMPT: u64 = 1000000
+priv const LONGEST_AGENT_TITLE: u64 = 200
+priv const LONGEST_MODEL: u64 = 128
+priv const USUAL_WAIT_S: f64 = 60.0
+priv const LONGEST_WAIT_S: f64 = 300.0
+priv const NS_PER_SECOND: u64 = 1000000000
+priv const OUT_OF_REACH: str = "Couldn't reach the agent. Check agents_list before retrying."
+priv const TOOLS: str = r##"[
+{"name":"agents_start","description":"Start a Codex or Claude Code subagent (default Claude Code) in this sandbox. Share your current files including uncommitted edits, or request a separate Git worktree based on HEAD. Send a self-contained task. Use agents_wait to get the answer, then agents_archive when you no longer need the helper.","inputSchema":{"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":200},"prompt":{"type":"string","minLength":1,"maxLength":1000000},"checkout":{"type":"string","enum":["shared","worktree"],"default":"shared"},"harness":{"type":"string","enum":["codex","claude-code"]},"labels":{"type":"object","additionalProperties":{"type":"string"}},"model":{"type":"string","minLength":1,"maxLength":128}},"required":["title","prompt"],"additionalProperties":false}},
+{"name":"agents_list","description":"List the unarchived subagents started by this chat, including after a restart.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+{"name":"agents_archive","description":"Archive a subagent you started when you have its reply or its work is merged. This stops active work, clears queued messages and closes the tab. Shared files stay in place. Push work you need from a separate worktree first.","inputSchema":{"type":"object","properties":{"agentId":{"type":"string","format":"uuid"}},"required":["agentId"],"additionalProperties":false}},
+{"name":"agents_message","description":"Send a follow-up task to one of your subagents.","inputSchema":{"type":"object","properties":{"agentId":{"type":"string","format":"uuid"},"prompt":{"type":"string","minLength":1,"maxLength":1000000}},"required":["agentId","prompt"],"additionalProperties":false}},
+{"name":"agents_status","description":"Read a subagent's state, pending question and latest reply.","inputSchema":{"type":"object","properties":{"agentId":{"type":"string","format":"uuid"}},"required":["agentId"],"additionalProperties":false}},
+{"name":"agents_wait","description":"Wait for a subagent's reply. If still working, wait again. Archive the agent with agents_archive when finished.","inputSchema":{"type":"object","properties":{"agentId":{"type":"string","format":"uuid"},"timeoutSeconds":{"type":"integer","minimum":1,"maximum":300,"default":60}},"required":["agentId"],"additionalProperties":false}}
+]"##
+
+pub fn agent_tools() -> Vec<server.values.Value> { (server.values.parse_json_text(TOOLS) ?? server.values.list([])).items().to_vec() }
+
+pub fn is_agent_tool(name: str) -> bool { agent_tools().any({ tool => tool.is_text("name", name) }) }
+
+pub fn agent_tool_fault(name: str, args: server.values.Value) -> Option<str> {
+    for tool in agent_tools() {
+        if !tool.is_text("name", name) { continue }
+        let known = tool.record("inputSchema").record("properties")
+        for given in args.names() { if !known.has(given) { return .Some("$name does not accept `$given`") } }
+        if server.gateway.shape_problem(tool.record("inputSchema"), args) is .Some(fault) { return .Some(fault) }
+    }
+    if args.has("agentId") && !server.text.is_uuid(args.said("agentId")) { return .Some("agentId must be the id of an agent") }
+    if length_fault(args, "title", LONGEST_AGENT_TITLE) is .Some(fault) { return .Some(fault) }
+    if length_fault(args, "prompt", LONGEST_PROMPT) is .Some(fault) { return .Some(fault) }
+    if length_fault(args, "model", LONGEST_MODEL) is .Some(fault) { return .Some(fault) }
+    seconds_fault(args)
+}
+
+pub fn agent_tool_answer(app: server.app.App, chat: str, name: str, args: server.values.Value, is_there: () -> bool) -> server.values.Value needs { server.app.AppHost } {
+    match try answer_for(app, chat, name, args, is_there) {
+        .Ok(answer) => server.gateway.told([server.gateway.text_block(answer.to_json())]),
+        .Err(trouble) => server.gateway.refused_with(if trouble.is_unreachable { OUT_OF_REACH.clone() } else { trouble.refusal().message }),
+    }
+}
+
+priv fn answer_for(app: server.app.App, chat: str, name: str, args: server.values.Value, is_there: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let agent = args.said("agentId")
+    let about = server.values.object().with_text("agentId", agent)
+    match name {
+        "agents_start" => child_call(app, chat, trimmed_order(args))?,
+        "agents_list" => child_call(app, chat, server.values.object().with_text("action", "list"))?,
+        "agents_archive" => archive_child(app, chat, agent)?,
+        "agents_message" => child_call(app, chat, about.with_text("prompt", std.text.trim(args.said("prompt"))).with_text("action", "message"))?,
+        "agents_status" => child_call(app, chat, about.with_text("action", "status"))?,
+        _ => waited_child(app, chat, about.with_text("action", "status"), args.number_of("timeoutSeconds") ?? USUAL_WAIT_S, is_there)?,
+    }
+}
+
+priv fn trimmed_order(args: server.values.Value) -> server.values.Value {
+    let order = args.clone().with_text("action", "start").with_text("checkout", args.filled("checkout") ?? "shared")
+    for name in ["title", "prompt", "model"] { if args.owned(name) is .Some(text) { order.put(name, server.values.text(std.text.trim(text))) } }
+    order
+}
+
+priv fn waited_child(app: server.app.App, chat: str, question: server.values.Value, seconds: f64, is_there: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let deadline = std.sys.Clock.now() + seconds.to_u64() * NS_PER_SECOND
+    loop {
+        let status = child_call(app, chat, question)?
+        if !status.is_text("state", "working") || std.sys.Clock.now() >= deadline { return status }
+        if !is_there() || !rest_until(deadline, { => app.is_closing() }) { return status }
+    }
+}
+
+priv fn length_fault(args: server.values.Value, name: str, most: u64) -> Option<str> {
+    let given = args.owned(name)?
+    if std.text.trim(given) == "" { return .Some("$name is required and can't be empty") }
+    if server.text.unit_length(given) > most { .Some("$name can have at most $most characters") } else { .None }
+}
+
+priv fn seconds_fault(args: server.values.Value) -> Option<str> {
+    let seconds = args.number_of("timeoutSeconds")?
+    if seconds < 1.0 || seconds > LONGEST_WAIT_S { .Some("timeoutSeconds must be a whole number from 1 to 300") } else { .None }
+}

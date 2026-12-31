@@ -1,0 +1,56 @@
+namespace server.browsing
+
+pub struct Download { pub path: str, pub name: str, pub mime: str, pub size: u64, pub caching: str, pub more: Vec<server.http.Header> = [] }
+
+priv const PIECE: u64 = 262144
+
+pub fn send_download(request: server.http.Request, mut connection: server.http.Connection, download: Download) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    match wanted_range(request.header("range"), download.size) {
+        .Unusable => unusable_range(download.size),
+        .Everything => send_range(request, mut connection, download, 200, .None)?,
+        .Part { range } => send_range(request, mut connection, download, 206, .Some(range))?,
+    }
+}
+
+pub fn send_picture(bytes: Vec<u8>, caching: str) -> server.http.Reply { server.http.bytes_reply(200, "image/png", bytes).with_header("Cache-Control", caching) }
+
+priv fn unusable_range(size: u64) -> server.http.Reply { server.http.empty(416).with_header("Accept-Ranges", "bytes").with_header("Content-Range", "bytes */$size") }
+
+priv fn send_range(request: server.http.Request, mut connection: server.http.Connection, download: Download, status: u16, range: Option<Range>) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let headers: Vec<server.http.Header> = [
+        server.http.header("Accept-Ranges", "bytes"),
+        server.http.header("Cache-Control", download.caching),
+        server.http.header("Content-Disposition", "inline; filename*=UTF-8''${server.text.uri_component(download.name)}"),
+    ]
+    headers.append_cloned(download.more)
+    let start: u64 = 0
+    let length = download.size
+    if range is .Some(part) {
+        start = part.start
+        length = part.end - part.start + 1
+        headers.push(server.http.header("Content-Range", "bytes ${part.start}-${part.end}/${download.size}"))
+    }
+    headers.push(server.http.header("Content-Type", download.mime))
+    headers.push(server.http.header("Content-Length", "$length"))
+    if request.method == "HEAD" {
+        connection.start_reply(request, status, headers)?
+        return .Written
+    }
+    let file = server.files.open_file(download.path) catch { thrown => fail refusal_of(thrown, []) }
+    defer std.sys.Fs.close_quiet(move file)
+    connection.start_reply(request, status, headers)?
+    send_bytes(file, mut connection, start, length)?
+    .Written
+}
+
+priv fn send_bytes(file: std.os.Fd, mut connection: server.http.Connection, start: u64, length: u64) needs { server.app.AppHost } fails { server.http.Gone } {
+    let piece = std.bytes.Bytes.new()
+    let sent: u64 = 0
+    while sent < length {
+        piece.clear()
+        let .Ok(count) = try server.files.read_from(file, start + sent, std.num.min(PIECE, length - sent), mut piece) else { fail server.http.Gone {} }
+        if count == 0 { fail server.http.Gone {} }
+        connection.write(piece.view_of())?
+        sent += count
+    }
+}

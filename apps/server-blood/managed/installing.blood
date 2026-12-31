@@ -1,0 +1,47 @@
+namespace server.managed
+
+priv const PATIENCE_NS: u64 = 180000000000
+
+pub fn install_harness(app: server.app.App, harness: str) needs { server.app.AppHost } fails { Trouble } {
+    let name = if harness == CODEX { "Codex" } else { "Claude Code" }
+    app.in_lane("managed install:$harness", { =>
+        if app.managed.installed.has(harness) { return () }
+        if (try prepare_harness(app, harness)) is .Err(problem) {
+            log("$name couldn't be installed: ${problem.message}")
+            fail trouble(503, "Couldn't install $name in this sandbox. Check its network connection and try again.")
+        }
+        let _ = app.managed.installed.add(harness)
+    })?
+}
+
+pub fn discovered_harness(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { Trouble } {
+    let known = ask_runner(app, server.link.Request { method: "discoverHarnesses", params: server.values.object() })?
+    for item in known.items() { if item.is_text("id", harness) { return .Some(item.clone()) } }
+    .None
+}
+
+priv fn prepare_harness(app: server.app.App, harness: str) needs { server.app.AppHost } fails { Trouble } {
+    if is_ready(app, harness)? { return }
+    let definition = server.catalog.find(harness) ?? fail trouble(422, "Harness isn't available on this runner.")
+    let method = server.installs.method_of(definition, "curl") ?? fail trouble(422, "Harness isn't available on this runner.")
+    run_installer(app, method.said("command"))?
+    let _ = ask_runner(app, server.link.Request { method: "refreshEnvironment", params: server.values.object() })?
+    if !is_ready(app, harness)? { fail trouble(0, "Harness isn't on PATH") }
+}
+
+priv fn is_ready(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } fails { Trouble } {
+    let .Some(found) = discovered_harness(app, harness)? else { return false }
+    found.record("readiness").is_text("state", "ready")
+}
+
+priv fn run_installer(app: server.app.App, command: str) needs { server.app.AppHost } fails { Trouble } {
+    let launch = server.processes.Launch {
+        program: "/bin/bash",
+        args: ["-o", "pipefail", "-c", command.clone()],
+        folder: app.settings.home.clone(),
+        env: .Some(app.environments.of_shell()),
+        timeout_ns: PATIENCE_NS,
+    }
+    let output = launch.output() catch { thrown => fail machine_trouble(thrown) }
+    if output.status != .Code(0) { fail trouble(0, launch.complaint(output)) }
+}

@@ -1,0 +1,68 @@
+namespace server.browser
+
+priv const READ_TEXT: str = "async () => await navigator.clipboard.readText()"
+priv const WRITE_TEXT: str = "(text) => navigator.clipboard.writeText(text)"
+
+fn use_clipboard(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "clipboard.readText" => answer(server.values.object().with_text("text", read_text(act, page)?)),
+        "clipboard.writeText" => .Some(write(act, page, "Codevisor.clipboard.writeText", "text", WRITE_TEXT)?),
+        "clipboard.read" => answer(server.values.object().with("items", server.values.list(read_items(act, page)?))),
+        "clipboard.write" => .Some(write_items(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn read_text(act: Act, page: server.tabs.Page) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.place.kind == .Extension { return act.browser.send("Codevisor.clipboard.readText", server.values.object(), .None)?.said("text") }
+    allow_clipboard(act, page)?
+    act.browser.call_checked(page, READ_TEXT, server.values.missing())?.words()
+}
+
+priv fn read_items(act: Act, page: server.tabs.Page) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.place.kind == .Extension { return act.browser.send("Codevisor.clipboard.read", server.values.object(), .None)?.items_of("items").to_vec() }
+    allow_clipboard(act, page)?
+    let raw = act.browser.call_checked(page, server.elements.READ_CLIPBOARD, server.values.missing())?
+    if !raw.is_list() { fail plain("Clipboard read must be an array") }
+    [server.values.object().with("entries", server.values.list(entries_of(item))) for item in raw.items().to_vec()]
+}
+
+priv fn entries_of(item: server.values.Value) -> Vec<server.values.Value> {
+    let data = item.record("data")
+    let entries: Vec<server.values.Value> = []
+    for mime in item.texts_of("types") {
+        let encoded = data.said(mime)
+        let entry = server.values.object().with_text("mimeType", mime)
+        if mime.starts_with("text/") { entries.push(entry.with_text("text", decoded_text(encoded))) } else { entries.push(entry.with_text("base64", encoded)) }
+    }
+    entries
+}
+
+fn decoded(base64: str) -> Vec<u8> { std.enc.base64_decode_vec_with(std.bytes.of_str(base64).view_of(), .Standard, .Lenient) ?? [] }
+
+priv fn decoded_text(base64: str) -> str { std.text.from_utf8_lossy(decoded(base64)) }
+
+priv fn write_items(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !(act.args.part("items") ?? server.values.missing()).is_list() { fail plain("items must be an array") }
+    write(act, page, "Codevisor.clipboard.write", "items", server.elements.WRITE_CLIPBOARD)?
+}
+
+priv fn write(act: Act, page: server.tabs.Page, method: str, name: str, script: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let given = act.args.part(name) ?? server.values.missing()
+    if name == "text" { let _ = act.text(name)? }
+    if act.place.kind == .Extension {
+        let _ = act.browser.send(method, server.values.object().with(name, given), .None)?
+    } else {
+        allow_clipboard(act, page)?
+        let request = server.tabs.evaluation(server.elements.call_with(script, [given])).with_flag("userGesture", true)
+        let answered = act.browser.send_to(page, "Runtime.evaluate", request)?
+        if answered.part("exceptionDetails") is .Some(details) { fail plain(server.tabs.page_failure(details)) }
+    }
+    server.tabs.json_result(server.values.object().with_flag("written", true))
+}
+
+priv fn allow_clipboard(act: Act, page: server.tabs.Page) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let origin = server.tabs.web_origin(act.browser.information(page)?.address)
+    let wanted = server.values.object().with("permissions", server.values.texts(["clipboardReadWrite", "clipboardSanitizedWrite"])).with_some_text("origin", origin)
+    if (try act.browser.send("Browser.grantPermissions", wanted, .None)) is .Err(_) { let _: Option<server.values.Value> = try act.browser.send_to(page, "Browser.grantPermissions", wanted) }
+}

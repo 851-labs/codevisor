@@ -1,0 +1,65 @@
+namespace server.mascots
+
+priv struct Easel { head: str, side: u64, viewport: svg.Viewport, context: svg.Context }
+
+priv const PIXEL_BYTES: u64 = 4
+priv const ALPHA: u64 = 3
+priv const FULL: u64 = 255
+priv const RED_SHARE: u64 = 2126
+priv const GREEN_SHARE: u64 = 7152
+priv const BLUE_SHARE: u64 = 722
+priv const SHARES: u64 = 10000
+
+fn painted(scene: server.values.Value, side: u64) -> Option<Vec<u8>> {
+    let head = scene.said("head")
+    let .Ok(viewport) = try svg.probe_svg_viewport(std.bytes.of_str("$head</svg>").view_of(), side, side) else { return .None }
+    let .Ok(canvas) = try svg.canvas_try_new(side, side) else { return .None }
+    let easel = Easel { head, side, viewport, context: svg.svg_context_new() }
+    easel.paint(scene.items_of("parts").to_vec(), mut canvas)
+    let pixels: Vec<u8> = []
+    svg.canvas_to_rgba8(canvas, mut pixels)
+    .Some(pixels)
+}
+
+priv fn Easel.paint(mut easel: Easel, parts: Vec<server.values.Value>, mut canvas: svg.Canvas) {
+    for part in parts {
+        if part.has("markup") { easel.draw(part.said("markup"), mut canvas) } else { easel.paint_layer(part, mut canvas) }
+    }
+}
+
+priv fn Easel.draw(mut easel: Easel, markup: str, mut canvas: svg.Canvas) {
+    let picture = std.bytes.of_str("${easel.head}$markup</svg>")
+    svg.render_svg_into(picture.view_of(), easel.viewport, 0, false, mut canvas, mut easel.context)
+}
+
+priv fn Easel.paint_layer(mut easel: Easel, layer: server.values.Value, mut canvas: svg.Canvas) {
+    let .Ok(sheet) = try svg.canvas_try_new(easel.side, easel.side) else { return }
+    easel.paint(layer.items_of("parts").to_vec(), mut sheet)
+    if layer.number_of("blur") is .Some(spread) { blur(mut sheet, spread) }
+    if layer.owned("clip") is .Some(shape) { easel.clip(shape, mut sheet) }
+    if layer.has("mask") { easel.mask(layer.items_of("mask").to_vec(), mut sheet) }
+    svg.composite_layer(mut canvas, sheet, layer.number_of("opacity") ?? 1.0)
+}
+
+priv fn Easel.clip(mut easel: Easel, shape: str, mut sheet: svg.Canvas) {
+    let .Ok(outline) = try svg.canvas_try_new(easel.side, easel.side) else { return }
+    easel.draw(shape, mut outline)
+    for at in 0..easel.side * easel.side { fade(mut sheet, at, outline.pixels[at * PIXEL_BYTES + ALPHA].to_u64()) }
+}
+
+priv fn Easel.mask(mut easel: Easel, parts: Vec<server.values.Value>, mut sheet: svg.Canvas) {
+    let .Ok(cover) = try svg.canvas_try_new(easel.side, easel.side) else { return }
+    easel.paint(parts, mut cover)
+    for at in 0..easel.side * easel.side { fade(mut sheet, at, brightness(cover, at)) }
+}
+
+priv fn brightness(canvas: svg.Canvas, pixel: u64) -> u64 {
+    let at = pixel * PIXEL_BYTES
+    let summed = canvas.pixels[at].to_u64() * RED_SHARE + canvas.pixels[at + 1].to_u64() * GREEN_SHARE + canvas.pixels[at + 2].to_u64() * BLUE_SHARE
+    (summed + SHARES / 2) / SHARES
+}
+
+priv fn fade(mut canvas: svg.Canvas, pixel: u64, kept: u64) {
+    if kept == FULL { return }
+    for at in pixel * PIXEL_BYTES..(pixel + 1) * PIXEL_BYTES { canvas.pixels[at] = ((canvas.pixels[at].to_u64() * kept + FULL / 2) / FULL).to_u8() }
+}

@@ -1,0 +1,58 @@
+namespace server.providers
+
+fn old_methods(listed: server.values.Value, provider: str) -> Vec<server.values.Value> {
+    let methods = listed.items_of(provider).to_vec()
+    if methods.len() > 0 { return methods }
+    [server.values.object().with_text("type", "api").with_text("label", "API key")]
+}
+
+fn old_provider(info: server.values.Value, listed: server.values.Value, saved: server.values.Value) -> Option<server.values.Value> {
+    let id = info.owned("id")?
+    let name = info.owned("name")?
+    let methods = old_methods(listed, id)
+    let shown = [method for at in 0..methods.len() if old_method(at, methods[at]) is .Some(method)]
+    .Some(shown_provider(id, name, shown, saved_type(saved, id)))
+}
+
+priv fn saved_type(saved: server.values.Value, id: str) -> Option<str> {
+    for name in saved.names() {
+        if server.text.replaced(name, "/+$$", { found => "" }) != id { continue }
+        let kind = saved.record(name).said("type")
+        if server.harness.is_one_of(kind, ["api", "oauth", "wellknown"]) { return .Some(kind) }
+    }
+    .None
+}
+
+priv fn old_method(at: u64, method: server.values.Value) -> Option<server.values.Value> {
+    let kind = method.said("type")
+    if kind != "api" && kind != "oauth" { return .None }
+    .Some(server.values.object()
+        .with_text("id", "$at")
+        .with_text("type", kind)
+        .with_text("label", if kind == "api" { "API key" } else { method.owned("label") ?? "Provider account" })
+        .with("prompts", server.values.list([prompt for listed in method.items_of("prompts") if old_prompt(listed) is .Some(prompt)])))
+}
+
+priv fn old_prompt(listed: server.values.Value) -> Option<server.values.Value> {
+    let kind = listed.said("type")
+    if kind != "text" && kind != "select" { return .None }
+    let key = listed.owned("key")?
+    let message = listed.owned("message")?
+    .Some(server.values.object()
+        .with_text("type", kind)
+        .with_text("key", key)
+        .with_text("message", message)
+        .with("options", server.values.list(if kind == "select" { old_options(listed) } else { [] }))
+        .with_some_text("placeholder", listed.owned("placeholder"))
+        .with_some("when", condition_from(listed.record("when"))))
+}
+
+priv fn old_options(listed: server.values.Value) -> Vec<server.values.Value> {
+    let shown: Vec<server.values.Value> = []
+    for option in listed.items_of("options") {
+        let value = option.owned("value") ?? continue
+        let label = option.owned("label") ?? continue
+        shown.push(server.values.object().with_text("value", value).with_text("label", label).with_some_text("hint", option.owned("hint")))
+    }
+    shown
+}

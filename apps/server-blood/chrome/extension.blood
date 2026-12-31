@@ -1,0 +1,110 @@
+namespace server.chrome
+
+pub const EXTENSION_ID: str = "clemkifaacpllomplgomnkbeoiindbhl"
+pub const WEB_STORE: str = "https://chromewebstore.google.com/detail/$EXTENSION_ID"
+pub const SOCKET_PATH: str = "/v1/browser-use/extension/socket"
+pub const NATIVE_PATH: str = "/v1/browser-use/extension/native"
+
+priv const WORKTREE: str = "CODEVISOR_DEV_WORKTREE"
+priv const OLD_WORKTREE: str = "HERDMAN_DEV_WORKTREE"
+priv const ICONS: str = "CODEVISOR_DEV_EXTENSION_ICON_DIR"
+priv const BRAND: str = "Codevisor"
+priv const MANIFEST: str = "manifest.json"
+priv const PRIVATE: u32 = 0x180
+priv const READABLE_FILE: u32 = 0x81A40000
+priv const MADE_ON_UNIX: u16 = 0x0314
+priv const BRANDED_ICONS: [(str, str); 3] = [("16.png", "icon_16x16.png"), ("32.png", "icon_16x16@2x.png"), ("128.png", "icon_128x128.png")]
+priv const ICON_SIZES: [str; 3] = ["16", "32", "128"]
+
+pub fn prepare(app: server.app.App, port: u16) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    make_folders(app)?
+    let folder = extension_folder(app)
+    let staged = "$folder.next-${server.files.unique_name()}"
+    errdefer server.files.remove_tree_quietly(staged)
+    for file in packed_files() { place(staged, file)? }
+    brand(staged)?
+    let relay = "ws://127.0.0.1:$port$SOCKET_PATH"
+    let config = "globalThis.CODEVISOR_RELAY = ${server.values.text(relay).to_json()}\nglobalThis.CODEVISOR_NATIVE_HOST = ${server.values.text(native_host_name()).to_json()}\n"
+    server.files.write_privately(server.files.join(staged, "relay-config.js"), config)?
+    replace_folder(staged, folder)?
+    pack(app)?
+}
+
+pub fn is_prepared(app: server.app.App) -> bool needs { std.sys.Fs } { server.files.exists(server.files.join(extension_folder(app), MANIFEST)) }
+
+pub fn extension_folder(app: server.app.App) -> str { server.files.join(server.chromium.browser_folder(app), "extension") }
+
+pub fn archive_path(app: server.app.App) -> str needs { std.sys.ProcSys } {
+    let name = std.text.trim(server.text.replaced(brand_name(), "[/:\\\\]", { _ => "-" }))
+    server.files.join(server.chromium.browser_folder(app), "${if name == "" { BRAND.clone() } else { name }}.zip")
+}
+
+pub fn icon_path(app: server.app.App) -> str { server.files.join(server.files.join(extension_folder(app), "icons"), "128.png") }
+
+pub fn is_from_worktree() -> bool needs { std.sys.ProcSys } {
+    let env = server.environment.Environment.inherited()
+    env.get(WORKTREE) is .Some(_) || env.get(OLD_WORKTREE) is .Some(_)
+}
+
+pub fn setup_mode() -> str needs { std.sys.ProcSys } { if is_from_worktree() { "development" } else { "webStore" } }
+
+fn worktree_name() -> str needs { std.sys.ProcSys } { std.text.trim(server.environment.Environment.inherited().get(WORKTREE) ?? "") }
+
+priv fn brand_name() -> str needs { std.sys.ProcSys } {
+    let name = worktree_name()
+    if name == "" { BRAND.clone() } else { "$BRAND ($name)" }
+}
+
+priv fn make_folders(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = server.chromium.browser_folder(app)
+    for name in ["browsers", "profiles", "downloads", "assets"] { server.files.create_private_folder(server.files.join(folder, name))? }
+}
+
+priv fn place(folder: str, file: Packed) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = server.files.join(folder, file.path)
+    server.files.create_folders(server.files.folder_of(path))?
+    let contents: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(std.text.join(file.pieces, "")), .Standard, .Lenient) ?? []
+    server.files.write_bytes(path, contents)?
+}
+
+priv fn brand(folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = server.files.join(folder, MANIFEST)
+    let manifest = server.values.parse_json_text(server.files.text_of(path)?) ?? fail server.thrown.Thrown.plain("The Codevisor Chrome extension is missing")
+    let name = brand_name()
+    let icons = server.values.object()
+    for size in ICON_SIZES { icons.put(size, server.values.text("icons/$size.png")) }
+    let action = manifest.record("action").with_text("default_title", name).with("default_icon", icons.clone())
+    let branded = manifest.with_text("name", name).with_text("description", "Control Chrome with Codevisor.").with("icons", icons).with("action", action).with_text("version_name", EXTENSION_BUILD)
+    server.files.write_text(path, "${branded.to_pretty_json()}\n")?
+
+    let drawn = server.environment.Environment.inherited().get(ICONS) ?? return
+    for (wanted, given) in BRANDED_ICONS {
+        let icon = server.files.join(drawn, given)
+        if server.files.exists(icon) { server.files.copy_file(icon, server.files.join(server.files.join(folder, "icons"), wanted))? }
+    }
+}
+
+priv fn replace_folder(staged: str, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let stale = "$folder.stale-${server.files.unique_name()}"
+    if server.files.exists(folder) { server.files.rename(folder, stale)? }
+    server.files.rename(staged, folder)?
+    let parent = server.files.folder_of(folder)
+    let prefix = "${server.files.name_of(folder)}.stale-"
+    for entry in server.files.entries_of(parent)? { if entry.name.starts_with(prefix) { server.files.remove_tree_quietly(server.files.join(parent, entry.name)) } }
+}
+
+priv fn pack(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = extension_folder(app)
+    let archive = zip.Archive.new()
+    for file in packed_files() {
+        let contents = server.files.bytes_of(server.files.join(folder, file.path))?.view_of().to_vec()
+        let size = contents.len()
+        let entry = zip.Entry { path: file.path.clone(), method: .Stored, crc32: std.hash.crc32(contents), uncompressed_size: size, raw_compressed: contents, version_made_by: MADE_ON_UNIX, external_attrs: READABLE_FILE }
+        archive.put_entry(entry) catch { _ => fail server.thrown.Thrown.plain("The Codevisor Chrome extension couldn't be packed") }
+    }
+    let path = archive_path(app)
+    let staged = "$path.tmp-${server.files.unique_name()}"
+    server.files.write_bytes(staged, archive.to_bytes())?
+    server.files.set_mode(staged, PRIVATE.to_i32())
+    server.files.rename(staged, path)?
+}

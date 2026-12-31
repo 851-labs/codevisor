@@ -1,0 +1,17 @@
+namespace server.iphone
+
+priv const PLACE: str = "/v1/ios/builds/:id"
+
+pub fn build_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    let chat = request.said("sessionId")
+    if request.id_at("GET", PLACE)? is .Some(id) { return .Some(private(installation(app, chat, offered(app, id)?)?)) }
+    if request.id_at("POST", PLACE)? is .Some(id) { return .Some(private(download(app, chat, offered(app, id)?)?)) }
+    .None
+}
+
+priv fn offered(app: server.app.App, id: str) -> str fails { server.http.Refused } {
+    if !app.settings.uses_desktop { fail server.http.not_found("iOS Distribution is unavailable.") }
+    id.clone()
+}
+
+priv fn private(shown: server.values.Value) -> server.http.Reply { server.http.ok(shown).with_header("Cache-Control", "private, no-store") }

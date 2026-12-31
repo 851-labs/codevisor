@@ -1,0 +1,41 @@
+namespace server.harness
+
+pub bundle Locating = { server.files.Access, std.sys.Fs }
+
+pub fn locate(name: str, env: server.environment.Environment) -> Option<str> needs { Locating } {
+    let found = locate_all(name, env)
+    if found.len() == 0 { .None } else { .Some(found[0].clone()) }
+}
+
+pub fn locate_all(name: str, env: server.environment.Environment) -> Vec<str> needs { Locating } {
+    let candidates: Vec<str> = []
+    if name.starts_with("/") {
+        candidates.push(name.clone())
+    } else if name.starts_with("~/") {
+        if env.get("HOME") is .Some(home) { candidates.push("$home${name[1..]}") }
+    } else {
+        for folder in server.environment.search_folders(env.get("PATH") ?? "") { candidates.push(server.files.join(folder, name)) }
+    }
+    [candidate.clone() for candidate in candidates if is_program(candidate)]
+}
+
+pub fn Definition.located(definition: Definition, env: server.environment.Environment) -> Option<str> needs { Locating } {
+    for place in definition.places() { if locate(place, env) is .Some(path) { return .Some(path) } }
+    .None
+}
+
+priv fn is_program(path: str) -> bool needs { Locating } {
+    if !server.files.can_run(path) { return false }
+    let .Ok(info) = try server.files.target_info(path) else { return false }
+    info.kind == .File
+}
+
+pub fn Definition.missing_program(definition: Definition, env: server.environment.Environment) -> Option<str> needs { Locating } {
+    for name in definition.required { if locate(name, env) is .None { return .Some(name.clone()) } }
+    .None
+}
+
+pub fn Definition.installed_place(definition: Definition, env: server.environment.Environment) -> Option<str> needs { Locating } {
+    for place in definition.places() { if locate(place, env) is .Some(_) { return .Some(place.clone()) } }
+    .None
+}

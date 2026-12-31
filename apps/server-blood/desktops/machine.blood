@@ -1,0 +1,103 @@
+namespace server.desktops
+
+pub struct Machine { pub root: str, pub home: str, pub account: str, pub uid: u32, pub runtime: str, pub data: str, pub logs: str }
+
+pub struct Ran { pub code: i64, pub output: str }
+
+pub bundle MachineHost = { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock, server.files.Access, server.environment.Account, server.processes.ProcessTable }
+
+pub const ROOT_NAME: str = "CODEVISOR_DESKTOP_ROOT"
+
+priv const NOT_FOUND: i64 = 127
+priv const PATIENCE_MS: u64 = 20000
+priv const NS_PER_MS: u64 = 1000000
+priv const PRIVATE_FOLDER: i32 = 448
+priv const OTHERS_MAY_WRITE: u32 = 18
+
+pub fn machine_with(data: str, logs: str) -> Machine needs { std.sys.ProcSys, server.environment.Account } {
+    let env = server.environment.Environment.inherited()
+    Machine {
+        root: env.get(ROOT_NAME) ?? "",
+        home: env.filled("HOME") ?? server.environment.account_home() ?? "/",
+        account: server.environment.account_name() ?? "",
+        uid: server.environment.account_id(),
+        runtime: env.get("XDG_RUNTIME_DIR") ?? "",
+        data: data.clone(),
+        logs: logs.clone(),
+    }
+}
+
+pub fn Machine.has_desktops(machine: Machine) -> bool { machine.root != "" || std.os.target() == .Linux }
+
+fn Machine.at(machine: Machine, path: str) -> str { "${machine.root}$path" }
+
+fn Machine.system_text(machine: Machine, path: str) -> Option<str> needs { std.sys.Fs } { text_at(machine.at(path)) }
+
+fn Machine.system_names(machine: Machine, path: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = server.files.entries_of(machine.at(path)) ?? return []
+    [entry.name.clone() for entry in entries]
+}
+
+fn Machine.config(machine: Machine) -> str { server.vnc.config_path(machine.data) }
+
+fn Machine.config_text(machine: Machine) -> str needs { std.sys.Fs } { text_at(machine.config()) ?? "" }
+
+fn Machine.write_config(machine: Machine, text: Option<str>) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let written = text ?? return server.files.remove_quietly(machine.config())
+    server.files.create_folders(machine.data)?
+    server.files.write_text(machine.config(), written)?
+}
+
+fn Machine.run(machine: Machine, program: str, args: Vec<str>, patience_ms: u64 = PATIENCE_MS) -> Ran needs { std.sys.Process } {
+    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), folder: "/", timeout_ns: patience_ms * NS_PER_MS }
+    let output = launch.output() ?? return Ran { code: NOT_FOUND, output: "" }
+    let code = if output.status is .Code { code } && !output.timed_out { code.to_i64() } else { NOT_FOUND }
+    Ran { code, output: "${output.stdout}${output.stderr}" }
+}
+
+fn Machine.has_program(machine: Machine, program: str) -> bool needs { std.sys.Process } {
+    machine.run("sh", ["-c", r#"command -v "$1""#, "sh", program.clone()]).code == 0
+}
+
+fn Machine.is_alive(machine: Machine, pid: u64) -> bool needs { std.sys.Process, server.processes.ProcessTable } { server.processes.is_running(pid) }
+
+fn Machine.ends_within(machine: Machine, pid: u64, patience_ms: u64) -> bool needs { std.sys.Process, server.processes.ProcessTable, std.sys.Clock } {
+    let until = std.sys.Clock.now() + patience_ms * NS_PER_MS
+    while machine.is_alive(pid) {
+        if std.sys.Clock.now() >= until { return false }
+        pause(100)
+    }
+    true
+}
+
+fn Machine.words_of(machine: Machine, pid: u64) -> Vec<str> needs { std.sys.Fs } {
+    std.text.split(machine.system_text("/proc/$pid/cmdline") ?? "", "\0")
+}
+
+fn Machine.make_private(machine: Machine, socket: str) needs { std.sys.Fs, server.files.Access } {
+    let folder = server.files.folder_of(socket)
+    if folder != own_runtime(machine) { return }
+    let _: Option<()> = try server.files.create_folders(folder)
+    server.files.set_mode(folder, PRIVATE_FOLDER)
+    close_to_others(server.files.folder_of(folder), machine.uid)
+}
+
+fn own_runtime(machine: Machine) -> str { server.files.join(machine.home, ".codevisor/run") }
+
+fn text_at(path: str) -> Option<str> needs { std.sys.Fs } { try server.files.text_of(path) }
+
+fn number_at(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let number = std.num.parse_i64(std.text.trim(text_at(path) ?? return .None)) ?? return .None
+    if number <= 0 { return .None }
+    .Some(number.to_u64())
+}
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.nanos(ms * NS_PER_MS)) }
+
+fn signal(pid: u64, number: i32) needs { std.sys.Process } { let _: Option<()> = try std.sys.Process.kill(pid, number) }
+
+priv fn close_to_others(folder: str, uid: u32) needs { server.files.Access } {
+    if server.files.owner_of(folder) is .Owned { by } {
+        if by.uid == uid { server.files.set_mode(folder, (by.mode & (4095 - OTHERS_MAY_WRITE)).to_i32()) }
+    }
+}

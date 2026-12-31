@@ -1,0 +1,69 @@
+namespace server.sqlite
+
+pub struct OpenOptions {
+    pub read_only: bool = false
+    pub busy_ms: i32 = 5000
+    pub keeps_settings: bool = false
+}
+
+pub service Sqlite {
+    fn failure() -> str
+    fn last_rowid() -> i64
+    fn prepares(statement: str) -> bool
+}
+
+pub layer Open(path: str, options: OpenOptions): sql.Db, Sqlite needs { Engine } fails { sql.Error } {
+    let shared: std.sync.Shared<std.sync.Mutex<Connection>> = open_shared(path, options)?
+    defer close_shared(move shared)
+
+    fn dialect() -> sql.Dialect { .Sqlite }
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        shared_run(shared, tx, kind, s, params)?
+    }
+    fn exec_script(s: str) fails { sql.Error } { shared_script(shared, s)? }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { shared_begin(shared, mode)? }
+    fn commit(tx_id: u64) fails { sql.Error } { shared_finish(shared, tx_id, "commit")? }
+    fn rollback(tx_id: u64) fails { sql.Error } { shared_finish(shared, tx_id, "rollback")? }
+    fn failure() -> str { std.sync.Shared.with_mutex(shared, { mut c => c.failure.clone() }) }
+    fn last_rowid() -> i64 { std.sync.Shared.with_mutex(shared, { mut c => Engine.last_rowid(c.db) }) }
+    fn prepares(statement: str) -> bool { shared_prepares(shared, statement) }
+}
+
+priv fn shared_run(
+    shared: std.sync.Shared<std.sync.Mutex<Connection>>,
+    scope: sql.TxScope,
+    kind: sql.BatchKind,
+    text: str,
+    params: [sql.Val],
+) -> sql.BatchOut needs { Engine } fails { sql.Error } {
+    std.sync.Shared.with_mutex(shared, { mut c => try run_statement(mut c, scope, kind, text, params) })?
+}
+
+priv fn shared_script(shared: std.sync.Shared<std.sync.Mutex<Connection>>, script: str) needs { Engine } fails { sql.Error } {
+    std.sync.Shared.with_mutex(shared, { mut c => try run_scripts(mut c, script) })?
+}
+
+priv fn shared_begin(shared: std.sync.Shared<std.sync.Mutex<Connection>>, mode: sql.TxMode) -> u64 needs { Engine } fails { sql.Error } {
+    std.sync.Shared.with_mutex(shared, { mut c => try begin(mut c, mode) })?
+}
+
+priv fn shared_finish(shared: std.sync.Shared<std.sync.Mutex<Connection>>, id: u64, statement: str) needs { Engine } fails { sql.Error } {
+    std.sync.Shared.with_mutex(shared, { mut c => try finish(mut c, id, statement) })?
+}
+
+priv fn shared_prepares(shared: std.sync.Shared<std.sync.Mutex<Connection>>, statement: str) -> bool needs { Engine } {
+    std.sync.Shared.with_mutex(shared, { mut c =>
+        match try prepare_only(mut c, statement) {
+            .Ok(stmt) => { let _ = Engine.finalize(stmt); true },
+            .Err(_) => false,
+        }
+    })
+}
+
+priv fn open_shared(path: str, options: OpenOptions) -> std.sync.Shared<std.sync.Mutex<Connection>> needs { Engine } fails { sql.Error } {
+    std.sync.Shared.new_mutex<Connection>(open_connection(path, options)?)
+}
+
+priv fn close_shared(move shared: std.sync.Shared<std.sync.Mutex<Connection>>) needs { Engine } {
+    std.sync.Shared.release_mutex_with(move shared, { move c => close_connection(move c) })
+}

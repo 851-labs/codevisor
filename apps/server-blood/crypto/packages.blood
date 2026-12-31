@@ -1,0 +1,90 @@
+namespace server.crypto
+
+pub struct Recipient { pub device: str, pub public_key: str }
+
+priv const BODY_KEY: str = "codevisor-sealed-package-v1"
+priv const WRAP_CHANNEL: str = "codevisor-sealed-package-key"
+priv const NOT_OPENED: str = "invalid tag"
+
+pub fn seal_for(sender_secret: str, recipients: Vec<Recipient>, text: [u8]) -> server.values.Value needs { Crypto } fails { Broken } {
+    if recipients.len() == 0 { fail Broken { message: "a sealed package needs at least one recipient" } }
+    let data_key = new_secret()?
+    let nonce = random_bytes(NONCE_BYTES)?
+    let hidden: Vec<u8> = Vec.filled(text.len + SEAL_BYTES, 0)
+    let _ = Locks.seal(data_key, nonce, std.bytes.of_str(BODY_KEY), text, mut hidden)
+    server.values.object()
+        .with_number("version", 1)
+        .with_text("sender", public_key_for(sender_secret)?)
+        .with("recipients", server.values.list(wrapped_for(sender_secret, recipients, data_key)?))
+        .with_text("nonce", encoded(nonce))
+        .with_text("body", encoded(hidden))
+}
+
+pub fn open_package(secret: str, device: str, expected_sender: str, sealed: server.values.Value) -> Vec<u8> needs { Locks } fails { Broken } {
+    open_body(sealed, data_key_for(secret, device, expected_sender, sealed)?)?
+}
+
+pub fn reshare_for(secret: str, device: str, expected_sender: str, sealed: server.values.Value, recipients: Vec<Recipient>) -> Vec<server.values.Value> needs { Crypto } fails { Broken } {
+    let data_key = data_key_for(secret, device, expected_sender, sealed)?
+    let _ = open_body(sealed, data_key)?
+    let known = [recipient.said("deviceId") for recipient in sealed.items_of("recipients")]
+    let missing = [recipient.clone() for recipient in recipients if !known.contains(recipient.device)]
+    let sender = public_key_for(secret)?
+    [recipient.clone().with_text("sender", sender) for recipient in wrapped_for(secret, missing, data_key)?]
+}
+
+pub fn package_in(raw: str) -> server.values.Value fails { Broken } {
+    let sealed = server.values.parse_json_text(raw) ?? server.values.null()
+    if sealed.number_of("version") != .Some(1.0) { fail Broken { message: "this sealed package is from a newer Codevisor" } }
+    if !sealed.record_part("recipients").is_list() { fail Broken { message: "a sealed package needs recipients" } }
+    let recipients: Vec<server.values.Value> = []
+    for recipient in sealed.items_of("recipients") { recipients.push(recipient_in(recipient)?) }
+    server.values.object()
+        .with_number("version", 1)
+        .with_text("sender", needed(sealed, "sender")?)
+        .with("recipients", server.values.list(recipients))
+        .with_text("nonce", needed(sealed, "nonce")?)
+        .with_text("body", needed(sealed, "body")?)
+}
+
+pub fn recipient_in(recipient: server.values.Value) -> server.values.Value fails { Broken } {
+    let is_odd = recipient.has("sender") && recipient.owned("sender") is .None
+    if is_odd { fail Broken { message: "a recipient's sender must be text" } }
+    server.values.object()
+        .with_text("deviceId", needed(recipient, "deviceId")?)
+        .with_text("ephemeralPublicKey", needed(recipient, "ephemeralPublicKey")?)
+        .with_text("key", needed(recipient, "key")?)
+        .with_some_text("sender", recipient.owned("sender"))
+}
+
+priv fn wrapped_for(secret: str, recipients: Vec<Recipient>, data_key: Vec<u8>) -> Vec<server.values.Value> needs { Crypto } fails { Broken } {
+    let wrapped: Vec<server.values.Value> = []
+    for recipient in recipients {
+        let channel = open_channel(secret, recipient.public_key)?
+        let key = channel.cipher.seal("$WRAP_CHANNEL|${recipient.device}", .FromOpener, 0, data_key)
+        wrapped.push(server.values.object().with_text("deviceId", recipient.device).with_text("ephemeralPublicKey", channel.ephemeral_key).with_text("key", encoded(key)))
+    }
+    wrapped
+}
+
+priv fn data_key_for(secret: str, device: str, expected_sender: str, sealed: server.values.Value) -> Vec<u8> needs { Locks } fails { Broken } {
+    if !sealed.is_text("sender", expected_sender) { fail Broken { message: "this package wasn't sealed by that device" } }
+    for recipient in sealed.items_of("recipients") {
+        if !recipient.is_text("deviceId", device) { continue }
+        let cipher = accept_channel(secret, recipient.owned("sender") ?? sealed.said("sender"), recipient.said("ephemeralPublicKey"))?
+        return cipher.open("$WRAP_CHANNEL|$device", .FromOpener, 0, decoded(recipient.said("key"))?)?
+    }
+    fail Broken { message: "this package wasn't sealed for this device" }
+}
+
+priv fn open_body(sealed: server.values.Value, data_key: Vec<u8>) -> Vec<u8> needs { Locks } fails { Broken } {
+    let hidden = decoded(sealed.said("body"))?
+    if hidden.len() < SEAL_BYTES { fail Broken { message: NOT_OPENED.clone() } }
+    let text: Vec<u8> = Vec.filled(hidden.len() - SEAL_BYTES, 0)
+    if Locks.unseal(data_key, decoded(sealed.said("nonce"))?, std.bytes.of_str(BODY_KEY), hidden, mut text) != DONE { fail Broken { message: NOT_OPENED.clone() } }
+    text
+}
+
+priv fn needed(value: server.values.Value, name: str) -> str fails { Broken } { value.owned(name) ?? fail Broken { message: "a sealed package needs $name" } }
+
+priv fn server.values.Value.record_part(value: server.values.Value, name: str) -> server.values.Value { value.part(name) ?? server.values.missing() }

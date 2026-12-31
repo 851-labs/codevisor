@@ -1,0 +1,72 @@
+namespace server.gateway
+
+const FIRST_DOCUMENT: str = "SKILL.md"
+
+pub fn upstream_tools(app: server.app.App, entry: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let line = reached(try server.upstream.connected(app, entry.said("id")))?
+    let tools = [tool.clone() for tool in line.about().tools if server.upstream.is_visible_to(tool, "model")]
+    server.upstream.Upstream.release(move line)
+    server.plugins.with_account_arguments(app, entry, tools)
+}
+
+fn upstream_skills(app: server.app.App, servers: Vec<server.values.Value>) -> Vec<SkillEntry> needs { server.app.AppHost } {
+    let entries: Vec<SkillEntry> = []
+    for entry in servers {
+        for skill in entry.record("capabilities").items_of("skills") {
+            let name = "${plugin_slug(entry.said("name"))}:${skill.said("name")}"
+            if entries.any({ known => known.name == name }) { continue }
+            let description = skill.owned("description")
+            entries.push(SkillEntry { name, summary: if description is .Some(said) { said.clone() } else { skill.said("name") }, is_builtin: false, composer: description, source: .Plugin { id: entry.said("id"), plugin: entry.said("name"), skill: skill.said("name") } })
+        }
+    }
+    entries
+}
+
+fn upstream_skill_text(app: server.app.App, place: PluginPlace, file: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let line = reached(try server.upstream.connected(app, place.id))?
+    defer server.upstream.Upstream.release(move line)
+    let path = file ?? FIRST_DOCUMENT.clone()
+    let .Some(reading) = reached(try line.skill_file(app, place.plugin, place.skill, path))? else { return .None }
+    if file is .None { return .Some(instructions_text(place, reading)) }
+    if !reading.content.is_binary { return .Some(reading.content.text.clone()) }
+    .Some("$path is a binary file (${reading.content.size} bytes, ${reading.content.mime ?? "unknown type"}) that can't be shown here.")
+}
+
+struct PluginPlace { id: str, plugin: str, skill: str, label: str }
+
+pub fn call_upstream(run: Run, entry: server.values.Value, name: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let id = entry.said("id")
+    let path = "$id.$name"
+    let line = reached(try server.upstream.connected(run.app, id))?
+    defer server.upstream.Upstream.release(move line)
+    let tool = line.tool(name)
+    if tool is .Some(known) { if !server.upstream.is_visible_to(known, "model") { fail problem("$path is only available to the ${entry.said("name")} app") } }
+    let call = reached(try server.plugins.tool_call(run.app, entry, tool, args))?
+    let params = server.values.object().with_text("name", name).with("arguments", call.args.clone()).with_some("_meta", call.meta.clone())
+    let result = reached(try line.request(run.app, "tools/call", params, { => run.is_stopped() }))?
+    if server.plugins.captured_view(run.app, run.catalog_chat(), entry, tool, call, result) is .Some(view) {
+        kept(try server.plugins.save_view(run.app.settings.data, view))?
+        run.recorder.show_app(run.app, server.plugins.view_mark(view))
+    }
+    sandbox_value(run.app, run.collector, result, path)?
+}
+
+pub fn plugin_slug(name: str) -> str {
+    let slug = server.text.replaced(server.text.replaced(std.text.lower(name), "[^a-z0-9]+", { _ => "-" }), "^-+|-+$$", { _ => "" })
+    if slug == "" { "plugin" } else { slug }
+}
+
+priv fn reached<T: ?Discard>(move outcome: Result<T, server.upstream.Problem>) -> T fails { server.sandbox.ToolProblem } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(refused) => fail problem(refused.message),
+    }
+}
+
+priv fn instructions_text(place: PluginPlace, reading: server.upstream.SkillReading) -> str {
+    let body = std.text.trim(server.skills.body_of(reading.content.text))
+    let origin = "This skill comes from the ${place.plugin} plugin."
+    let files = reading.skill.supporting_files()
+    if files.len() == 0 { return "$body\n\n$origin" }
+    "$body\n\n$origin\n\nSupporting files (read one by calling this tool with name \"${place.label}\" and file set to its path): ${std.text.join(files, ", ")}"
+}

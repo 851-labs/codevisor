@@ -1,0 +1,64 @@
+namespace server.command
+
+pub struct Adding { pub ssh: str, pub name: Option<str>, pub ssh_port: Option<u64>, pub has_desktop: bool }
+
+priv const ADD_MS: u64 = 660000
+priv const DESKTOP_MS: u64 = 1020000
+
+pub fn list_machines(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    let answer = ask(port, Question { path: "/v1/machines" })
+    let .Some(body) = heard_as(answer, 200) else { return refuse("Couldn't list machines: ${trouble_with(answer, port)}") }
+    for machine in body.items_of("machines").to_vec() { say(described_machine(machine)) }
+    OK
+}
+
+pub fn invite_machine(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    let answer = ask(port, Question { path: "/v1/machines/invite", method: "POST", patience_ms: SLOW_MS })
+    let .Some(invite) = heard_as(answer, 201) else { return refuse("Couldn't create an invite: ${trouble_with(answer, port)}") }
+    say(invite.said("code"))
+    complain("One-time invite, valid until ${invite.said("expiresAt")}. On the new machine run:")
+    complain("  codevisor auth login --invite <code>   (or pass - and pipe the code on stdin)")
+    OK
+}
+
+pub fn add_machine(desk: Desk, given: Option<u64>, adding: Adding) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    say("Installing Codevisor on ${adding.ssh}${if adding.has_desktop { " with a desktop" } else { "" }} and adding it to your account…")
+    let request = server.values.object().with_text("ssh", adding.ssh).with_some_text("name", adding.name.clone())
+    if adding.ssh_port is .Some(ssh_port) { request.put("sshPort", server.values.number(ssh_port)) }
+    if adding.has_desktop { request.put("desktop", server.values.flag(true)) }
+    let answer = ask(port, Question { path: "/v1/machines/add", method: "POST", patience_ms: ADD_MS + (if adding.has_desktop { DESKTOP_MS } else { 0 }), body: .Some(request) })
+    let .Some(added) = heard_as(answer, 201) else { return refuse("Couldn't add ${adding.ssh}: ${trouble_with(answer, port)}") }
+    let machine = added.record("machine")
+    say("✓ ${machine.said("name")} is on your account (${if machine.is_on("online") { "online" } else { "offline" }}).")
+    if adding.has_desktop { say(desktop_line(added)) }
+    OK
+}
+
+pub fn remove_machine(desk: Desk, given: Option<u64>, machine: str) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    let answer = ask(port, Question { path: "/v1/machines/${server.text.uri_component(machine)}", method: "DELETE", patience_ms: SLOW_MS })
+    if heard_as(answer, 200) is .None { return refuse("Couldn't remove $machine: ${trouble_with(answer, port)}") }
+    say("✓ Removed $machine from your account.")
+    OK
+}
+
+priv fn described_machine(machine: server.values.Value) -> str {
+    let parts: Vec<str> = [machine.said("name"), presence(machine)]
+    if machine.owned("os") is .Some(os) { parts.push(os) }
+    if machine.owned("addedBy") is .Some(name) { parts.push("added by $name") }
+    parts.push(machine.said("id"))
+    std.text.join(parts, "  ")
+}
+
+priv fn presence(machine: server.values.Value) -> str {
+    if machine.is_on("isCurrent") { return "(this machine)" }
+    if machine.is_on("online") { "online" } else { "offline" }
+}
+
+priv fn desktop_line(added: server.values.Value) -> str {
+    if added.is_text("desktop", "ready") { return "  Its desktop is running. Open it from the machine in Codevisor." }
+    "  Its desktop wasn't set up. The Desktop card on the machine in Codevisor says why and offers to try again."
+}

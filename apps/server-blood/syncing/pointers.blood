@@ -1,0 +1,51 @@
+namespace server.syncing
+
+priv const CREDENTIAL_NAME: str = r"^[\w-]{16,100}$"
+priv const CREDENTIAL_KEY: str = r"^[\w-]{43}$"
+
+pub fn admitted(signs_in_from_cloud: bool, entries: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    if !signs_in_from_cloud { return [entry.clone() for entry in entries if !holds_cloud_pointer(entry.record("value"))] }
+    [entry.clone().with("value", with_cloud_pointers(entry.get("value") ?? server.values.null())) for entry in entries]
+}
+
+pub fn pointer_in(value: server.values.Value) -> Option<server.values.Value> {
+    let id = value.owned("id")?
+    if !server.text.matches(id, CREDENTIAL_NAME) { return .None }
+    if value.is_on("cloud") { return .Some(cloud_pointer(id)) }
+    let key = value.owned("key")?
+    if server.text.matches(key, CREDENTIAL_KEY) { .Some(server.values.object().with_text("id", id).with_text("key", key)) } else { .None }
+}
+
+pub fn with_cloud_pointers(value: server.values.Value) -> server.values.Value {
+    if value.is_list() { return server.values.list([with_cloud_pointers(item) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+    let shown = server.values.object()
+    for name in value.names() {
+        let inner = value.get(name) ?? server.values.null()
+        shown.put(name, if holds_credential(name) { sealed_away(inner) } else { with_cloud_pointers(inner) })
+    }
+    shown
+}
+
+pub fn pointers_in(value: server.values.Value) -> Vec<server.values.Value> {
+    let found: Vec<server.values.Value> = []
+    if value.is_list() { for item in value.items() { found.append_cloned(pointers_in(item)) } }
+    if !value.is_object() { return found }
+    for name in value.names() {
+        let inner = value.get(name) ?? server.values.null()
+        let pointer: Option<server.values.Value> = if holds_credential(name) { pointer_in(inner) } else { .None }
+        if pointer is .Some(known) { found.push(known) } else { found.append_cloned(pointers_in(inner)) }
+    }
+    found
+}
+
+priv fn sealed_away(credential: server.values.Value) -> server.values.Value { if pointer_in(credential) is .Some(pointer) { cloud_pointer(pointer.said("id")) } else { with_cloud_pointers(credential) } }
+
+priv fn cloud_pointer(id: str) -> server.values.Value { server.values.object().with_text("id", id).with_flag("cloud", true) }
+
+priv fn holds_credential(name: str) -> bool { name == "credential" || name == "oauthCredential" }
+
+pub fn holds_cloud_pointer(value: server.values.Value) -> bool {
+    for pointer in pointers_in(value) { if pointer.is_on("cloud") { return true } }
+    false
+}

@@ -1,0 +1,71 @@
+namespace server.welcome
+
+priv const MARKER: str = "first-run-projects"
+priv const PENDING: str = "pending"
+priv const FOLDERS: str = "first-run-folders"
+priv const LOGIN_QUESTION: str = "first-run-claude-code-login"
+priv const CLAUDE: str = "claude-code"
+priv const ANSWERED: str = "answered"
+priv const LATEST: str = "first-run"
+priv const CHANGED: str = "firstRun.updated"
+priv const SUBJECT: str = "first-run"
+
+pub fn is_pending(app: server.app.App) -> bool needs { server.app.AppHost } fails { server.db.Failure } { setting_of(app, MARKER)? == .Some(PENDING.clone()) }
+
+pub fn first_run_status(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if app.suggestions.get(LATEST) is .Some(known) { return known }
+    let state = match setting_of(app, MARKER)? {
+        .None => "notApplicable",
+        .Some(marker) => if marker == PENDING { "running" } else { "done" },
+    }
+    with_questions(app, server.values.object().with_text("state", state))?
+}
+
+fn tell_status(app: server.app.App, progress: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let status = with_questions(app, progress)?
+    app.suggestions.put(LATEST, status)
+    let _ = app.say(CHANGED, SUBJECT, status)?
+}
+
+fn tell_failure(app: server.app.App) needs { server.app.AppHost } {
+    let known = app.suggestions.get(LATEST) ?? server.values.object()
+    let _: Option<()> = try tell_status(app, server.values.object().with_text("state", "failed").with_some("harnesses", server.harness.field_of(known, "harnesses")))
+}
+
+fn finish_first_run(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } { save_setting(app, MARKER, .Some("done"))? }
+
+fn waiting_folders(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let stored = setting_of(app, FOLDERS)? ?? ""
+    server.values.parse_json_text(stored) ?? server.values.object().with_number("remaining", 0).with("folders", server.values.list([]))
+}
+
+fn save_waiting_folders(app: server.app.App, remaining: u64, folders: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    if folders.len() == 0 { return save_setting(app, FOLDERS, .None)? }
+    save_setting(app, FOLDERS, .Some(server.values.object().with_number("remaining", remaining).with("folders", server.values.list(folders.clone())).to_json()))?
+}
+
+fn login_question(app: server.app.App) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(stored) = setting_of(app, LOGIN_QUESTION)? else { return .None }
+    if stored == ANSWERED { .None } else { server.values.parse_json_text(stored) }
+}
+
+fn hold_login_question(app: server.app.App, harnesses: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    if !harnesses.any({ harness => harness.said("id") == CLAUDE }) || setting_of(app, LOGIN_QUESTION)? is .Some(_) { return }
+    let offer: Option<Option<server.values.Value>> = try server.shared.transfer_offer(app)
+    if (offer ?? .None) is .Some(question) { save_setting(app, LOGIN_QUESTION, .Some(question.to_json()))? }
+}
+
+fn settle_login_question(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } { save_setting(app, LOGIN_QUESTION, .Some(ANSWERED.clone()))? }
+
+priv fn with_questions(app: server.app.App, progress: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let status = server.values.object().with_copy("state", progress).with_copy("harnesses", progress).with_copy("projects", progress)
+    let folders = waiting_folders(app)?.items_of("folders").to_vec()
+    if folders.len() > 0 { status.put("folders", server.values.list([asked_folder(folder) for folder in folders])) }
+    status.with_some("claudeCodeLogin", login_question(app)?)
+}
+
+priv fn asked_folder(folder: server.values.Value) -> server.values.Value { folder.clone().with("projects", server.values.texts([project.said("name") for project in folder.items_of("projects")])) }
+
+priv fn setting_of(app: server.app.App, name: str) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => store.db.setting(name)? })? }
+
+priv fn save_setting(app: server.app.App, name: str, value: Option<str>) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => store.db.set_setting(name, value)? })? }

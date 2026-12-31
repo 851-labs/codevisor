@@ -1,0 +1,148 @@
+namespace server.syncing
+
+@derive(Copy, Eq) priv enum Move { Install, Uninstall, SignIn, Stay }
+
+priv struct Machine {
+    id: str,
+    name: str,
+    symbol: str,
+    is_enabled: bool,
+    is_installed: bool,
+    is_signed_in: bool,
+    can_uninstall: bool,
+    phase: str,
+    failed_phase: str,
+}
+
+priv const NO_INSTALLS: str = "Harness install unavailable on this machine"
+priv const NO_UNINSTALLS: str = "Uninstall unavailable on this machine"
+priv const SIGN_IN_FIRST: str = "Sign in required"
+
+pub fn reconcile_harnesses(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    app.in_lane("harness-sync", { => reconcile_machine(app)? })?
+}
+
+priv fn reconcile_machine(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let machines = machines_in(app)?
+    let shared = entries_in(app, server.harnesses.PREFERENCES)?
+    let ledger = open_ledger(app.settings.id, shared, [], [])
+    let published: Vec<str> = []
+    for machine in machines {
+        if entry_for(shared, machine.id) is .Some(_) || !is_worth_sharing(machine) { continue }
+        ledger.publish(machine.id, shared_machine(machine), "")
+        published.push(machine.id.clone())
+    }
+    let changed = save_entries(app, server.harnesses.PREFERENCES, ledger.shared_writes)?
+
+    let applied: Vec<str> = []
+    let installing: Vec<str> = []
+    let blocked: Vec<server.values.Value> = []
+    for entry in entries_in(app, server.harnesses.PREFERENCES)? {
+        let .Some(machine) = machine_for(machines, entry.said("key")) else { continue }
+        let .Some(wanted) = wanted_in(entry) else { continue }
+        if has_outdated_failure(machine, wanted) { server.installs.clear_failure(app, machine.id) }
+        if wanted.is_on("enabled") != machine.is_enabled {
+            enable(app, machine.id, wanted.is_on("enabled"))?
+            applied.push(machine.id.clone())
+        }
+        match move_for(machine, wanted) {
+            .Install => if install_problem(app, machine.id) is .Some(problem) { blocked.push(blockage(machine.id, problem)) } else { installing.push(machine.id.clone()) },
+            .Uninstall => if uninstall_problem(app, machine.id) is .Some(problem) { blocked.push(blockage(machine.id, problem)) } else { applied.push(machine.id.clone()) },
+            .SignIn => blocked.push(blockage(machine.id, SIGN_IN_FIRST)),
+            .Stay => {},
+        }
+    }
+    let status = server.values.object()
+        .with("published", server.values.texts(published))
+        .with("applied", server.values.texts(applied))
+        .with("removed", server.values.list([]))
+        .with("installing", server.values.texts(installing))
+        .with("blocked", server.values.list(blocked))
+    Outcome { status, changed }
+}
+
+priv fn machines_in(app: server.app.App) -> Vec<Machine> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let found = server.installs.found_harnesses(app)?
+    let settled = app.with_store({ mut store => server.accounts.with_harness_settings(mut store.db, found)? })?
+    let shown = server.harnesses.listed(app, server.harnesses.Wanted { with_installs: true })?
+    let machines: Vec<Machine> = []
+    for harness in settled {
+        let id = harness.said("id")
+        let details = shown_for(shown, id)
+        let is_installed = harness.record("readiness").said("state") == "ready"
+        let lifecycle = details.record("lifecycle")
+        machines.push(Machine {
+            id,
+            name: harness.said("name"),
+            symbol: harness.said("symbolName"),
+            is_enabled: harness.is_on("enabled"),
+            is_installed,
+            is_signed_in: !app.settings.has_sign_ins || is_signed_in(details),
+            can_uninstall: is_installed && app.settings.has_installs && server.installs.can_uninstall(app, harness),
+            phase: lifecycle.said("phase"),
+            failed_phase: lifecycle.said("failedPhase"),
+        })
+    }
+    machines
+}
+
+priv fn shown_for(shown: Vec<server.values.Value>, id: str) -> server.values.Value {
+    for harness in shown { if harness.said("id") == id { return harness.clone() } }
+    server.values.object()
+}
+
+priv fn is_signed_in(harness: server.values.Value) -> bool {
+    let state = harness.record("auth").said("state")
+    state == "authenticated" || state == "notRequired"
+}
+
+priv fn is_worth_sharing(machine: Machine) -> bool { machine.is_installed && machine.is_enabled && machine.is_signed_in }
+
+priv fn shared_machine(machine: Machine) -> server.values.Value {
+    server.values.object()
+        .with_text("name", machine.name)
+        .with_text("symbolName", machine.symbol)
+        .with_flag("enabled", true)
+        .with_flag("installed", true)
+        .with_flag("uninstall", false)
+}
+
+priv fn machine_for(machines: Vec<Machine>, id: str) -> Option<Machine> {
+    for machine in machines { if machine.id == id { return .Some(machine.clone()) } }
+    .None
+}
+
+priv fn wanted_in(entry: server.values.Value) -> Option<server.values.Value> {
+    if entry.is_on("deleted") { return .None }
+    .Some(server.harnesses.wanted_state(server.harnesses.preference_in(entry.record("value"))?))
+}
+
+priv fn has_outdated_failure(machine: Machine, wanted: server.values.Value) -> bool {
+    match machine.failed_phase {
+        "installing" => !wanted.is_on("installed") || machine.is_installed,
+        "uninstalling" => wanted.is_on("installed") || !machine.is_installed,
+        _ => false,
+    }
+}
+
+priv fn move_for(machine: Machine, wanted: server.values.Value) -> Move {
+    if machine.phase == "installing" || machine.phase == "updating" || machine.phase == "uninstalling" { return .Stay }
+    let is_wanted = wanted.is_on("installed")
+    if is_wanted && !machine.is_installed { return .Install }
+    if !is_wanted && machine.is_installed { return if machine.can_uninstall { .Uninstall } else { .Stay } }
+    if wanted.is_on("enabled") && machine.is_installed && !machine.is_signed_in { .SignIn } else { .Stay }
+}
+
+priv fn enable(app: server.app.App, id: str, is_enabled: bool) needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.accounts.set_harness_enabled(mut store.db, id, is_enabled)? })? }
+
+priv fn install_problem(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } {
+    if !app.settings.has_installs { return .Some(NO_INSTALLS.clone()) }
+    if (try server.installs.begin_install(app, id, .None)) is .Err(refused) { .Some(refused.message.clone()) } else { .None }
+}
+
+priv fn uninstall_problem(app: server.app.App, id: str) -> Option<str> needs { server.app.AppHost } {
+    if !app.settings.has_installs { return .Some(NO_UNINSTALLS.clone()) }
+    if (try server.installs.begin_uninstall(app, id)) is .Err(refused) { .Some(refused.message.clone()) } else { .None }
+}
+
+priv fn blockage(id: str, reason: str) -> server.values.Value { server.values.object().with_text("id", id).with_text("reason", reason) }

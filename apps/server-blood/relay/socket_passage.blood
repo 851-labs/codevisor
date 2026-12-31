@@ -1,0 +1,96 @@
+namespace server.relay
+
+priv const PATIENCE_MS: u64 = 10000
+priv const QUIET_MS: u64 = 60000
+
+fn serve_socket(app: server.app.App, passage: Passage) needs { server.app.AppHost } {
+    let path = passage.params.said("path")
+    if !is_local_path(path) { return passage.voice.close("rejected") }
+    let .Ok(fd) = move try connect_here(app) else { return passage.voice.close("rejected") }
+    let connection = server.http.Connection.new(move fd)
+    passage.voice.guard(connection.fd)
+    let ending = try passage.speak(app, path, mut connection)
+    passage.voice.close(if ending is .Ok(_) { "done" } else { "rejected" })
+    passage.voice.unguard(connection.fd)
+    server.http.Connection.close(move connection)
+}
+
+priv struct Unheard {}
+
+priv fn Passage.speak(passage: Passage, app: server.app.App, path: str, mut connection: server.http.Connection) needs { server.app.AppHost } fails { Unheard } {
+    let conversation = try { connection.ask_socket(host_here(app), path, [], PATIENCE_MS)? } catch {
+        server.http.Rejected { status } => fail Unheard {},
+        server.http.Gone {} => fail Unheard {},
+    }
+    passage.converse(mut conversation, mut connection)
+    server.http.Conversation.close(move conversation)
+}
+
+priv fn Passage.converse(passage: Passage, mut conversation: server.http.Conversation, mut connection: server.http.Connection) needs { server.app.AppHost } {
+    let outbox = conversation.outbox.share()
+    passage.voice.listen_through(outbox)
+    if passage.is_flow_controlled { passage.voice.grant(FIRST_CREDIT) }
+    outbox.wake()
+    conversation.hold(mut connection, QUIET_MS, { moment, mut connection =>
+        match moment {
+            .Heard { message } => passage.pass_back(message, outbox),
+            .Woken => passage.pass_on(outbox),
+            .Quiet => {},
+        }
+    })
+    server.http.Outbox.release(move outbox)
+}
+
+priv fn Passage.pass_back(passage: Passage, message: server.http.Message, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    for frame in frames_of(message) { passage.voice.send(frame) }
+    if !passage.is_flow_controlled || !passage.voice.is_crowded() { return }
+    outbox.stop_hearing()
+    if !passage.voice.is_crowded() { outbox.hear_again() }
+}
+
+priv fn Passage.pass_on(passage: Passage, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    loop {
+        match passage.inbox.try_recv() {
+            .Ok(.Value { value, cost }) => {
+                if !sent_on(value, outbox) {
+                    passage.voice.close("protocol-error")
+                    return outbox.close(server.http.NORMAL, "")
+                }
+                if passage.is_flow_controlled { passage.voice.grant(cost) }
+            },
+            .Ok(_) => return outbox.close(server.http.NORMAL, ""),
+            .Err(_) => return,
+        }
+    }
+}
+
+priv fn sent_on(value: server.values.Value, outbox: server.http.Outbox) -> bool {
+    let .Some(data) = value.owned("data") else { return false }
+    if value.is_text("kind", "text") {
+        outbox.send_text(data)
+        return true
+    }
+    if !value.is_text("kind", "binary") { return false }
+    let bytes: Option<Vec<u8>> = try server.crypto.decoded(data)
+    if bytes is .Some(known) { outbox.send_binary(known) }
+    bytes is .Some(_)
+}
+
+priv fn frames_of(message: server.http.Message) -> Vec<server.values.Value> {
+    match message {
+        .Text { text } => {
+            let bytes = std.bytes.of_str(text)
+            if bytes.len() <= CHUNK_BYTES { [wire_frame("text", text)] } else { pieces_of(bytes, "text-end") }
+        },
+        .Binary { bytes } => if bytes.len() <= CHUNK_BYTES { [wire_frame("binary", std.enc.base64_str(bytes, .UrlNoPad))] } else { pieces_of(bytes, "binary-end") },
+    }
+}
+
+priv fn pieces_of(bytes: Vec<u8>, last: str) -> Vec<server.values.Value> {
+    let slices = slices_of(bytes)
+    let frames: Vec<server.values.Value> = []
+    for slice in slices { frames.push(wire_frame(if frames.len() + 1 == slices.len() { last } else { "part" }, slice)) }
+    frames
+}
+
+priv fn wire_frame(kind: str, data: str) -> server.values.Value { server.values.object().with_text("kind", kind).with_text("data", data) }

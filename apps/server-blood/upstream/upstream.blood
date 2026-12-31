@@ -1,0 +1,112 @@
+namespace server.upstream
+
+pub linear struct Upstream { pub id: str, serial: u64, line: Line, pub hub: Hub, priv about: std.sync.Shared<std.sync.Mutex<About>> }
+
+pub struct About {
+    pub tools: Vec<server.values.Value> = [],
+    pub skills: Vec<PluginSkill> = [],
+    pub capabilities: server.values.Value,
+    pub info: Option<server.values.Value> = .None,
+}
+
+linear enum Line { Command { program: Program }, Web { site: Site } }
+
+pub const PROTOCOL: str = "2025-11-25"
+pub const CLIENT_NAME: str = "Codevisor"
+pub const CLIENT_VERSION: str = "0.1.0"
+priv const APP_MIME: str = "text/html;profile=mcp-app"
+
+fn Upstream.over_command(id: str, serial: u64, hub: Hub, move program: Program) -> Upstream { Upstream { id: id.clone(), serial, line: .Command { program: move program }, hub: hub.share(), about: fresh_about() } }
+
+fn Upstream.over_web(id: str, serial: u64, hub: Hub, move site: Site) -> Upstream { Upstream { id: id.clone(), serial, line: .Web { site: move site }, hub: hub.share(), about: fresh_about() } }
+
+pub fn Upstream.share(upstream: Upstream) -> Upstream {
+    let line: Line = match upstream.line {
+        .Command { program } => .Command { program: program.share() },
+        .Web { site } => .Web { site: site.share() },
+    }
+    Upstream { id: upstream.id.clone(), serial: upstream.serial, line: move line, hub: upstream.hub.share(), about: upstream.about.share() }
+}
+
+pub fn Upstream.release(move upstream: Upstream) {
+    let Upstream { id, serial, line, hub, about } = move upstream
+    match move line {
+        .Command { program } => Program.release(move program),
+        .Web { site } => Site.release(move site),
+    }
+    Hub.release(move hub)
+    std.sync.Shared.release_mutex(move about)
+}
+
+pub fn Upstream.about(upstream: Upstream) -> About { upstream.about.with_mutex({ mut about => about.clone() }) }
+
+pub fn Upstream.tool(upstream: Upstream, name: str) -> Option<server.values.Value> {
+    for tool in upstream.about().tools { if tool.is_text("name", name) { return .Some(tool.clone()) } }
+    .None
+}
+
+fn Upstream.learn(upstream: Upstream, change: (mut About) -> ()) { upstream.about.with_mutex({ mut about => change(mut about) }) }
+
+pub fn Upstream.request(upstream: Upstream, app: server.app.App, method: str, params: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    upstream.request_within(app, method, params, REQUEST_NS, is_stopped)?
+}
+
+pub fn Upstream.request_within(upstream: Upstream, app: server.app.App, method: str, params: server.values.Value, timeout_ns: u64, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let exchange = Exchange { method: method.clone(), params: params.clone(), timeout_ns }
+    let answer = match upstream.line {
+        .Command { program } => try program.request(exchange, is_stopped),
+        .Web { site } => try site.request(app, upstream.hub, exchange, is_stopped),
+    }
+    match answer {
+        .Ok(value) => value.clone(),
+        .Err(refused) => {
+            if refused.has_lost_session { let _ = app.upstreams.forget(upstream.id, upstream.serial) }
+            fail refused.clone()
+        },
+    }
+}
+
+pub fn Upstream.notify(upstream: Upstream, app: server.app.App, method: str, params: server.values.Value) needs { server.app.AppHost } fails { Problem } {
+    match upstream.line {
+        .Command { program } => program.client.notify(method, .Some(params.clone())),
+        .Web { site } => site.tell(app, notice_message(method, params))?,
+    }
+}
+
+fn Upstream.greet(upstream: Upstream, app: server.app.App, is_stopped: () -> bool) needs { server.app.AppHost } fails { Problem } {
+    let answer = upstream.request(app, "initialize", greeting(), is_stopped)?
+    if upstream.line is .Web { site } { site.agree_on(answer.owned("protocolVersion") ?? PROTOCOL.clone()) }
+    let info: Option<server.values.Value> = if answer.object_of("serverInfo") is .Some(known) { .Some(known.to_owned()) } else { .None }
+    upstream.learn({ mut about =>
+        about.capabilities = answer.record("capabilities")
+        about.info = info.clone()
+    })
+    upstream.notify(app, "notifications/initialized", server.values.object())?
+}
+
+fn Upstream.close(upstream: Upstream, app: server.app.App) needs { server.app.AppHost } {
+    match upstream.line {
+        .Command { program } => program.close(app),
+        .Web { .. } => upstream.hub.close(),
+    }
+}
+
+priv fn fresh_about() -> std.sync.Shared<std.sync.Mutex<About>> { std.sync.Shared.new_mutex(About { capabilities: server.values.object() }) }
+
+priv fn greeting() -> server.values.Value {
+    server.values.object()
+        .with_text("protocolVersion", PROTOCOL)
+        .with("capabilities", server.values.object().with("extensions", offered_extensions()))
+        .with("clientInfo", client_info())
+}
+
+pub fn client_info() -> server.values.Value { server.values.object().with_text("name", CLIENT_NAME).with_text("version", CLIENT_VERSION) }
+
+priv fn offered_extensions() -> server.values.Value {
+    server.values.object()
+        .with(EVENTS_EXTENSION, server.values.object())
+        .with(SKILLS_EXTENSION, server.values.object())
+        .with(UI_EXTENSION, server.values.object().with("mimeTypes", server.values.texts([APP_MIME])))
+        .with(PANES_EXTENSION, server.values.object())
+        .with(WEBHOOKS_EXTENSION, server.values.object())
+}

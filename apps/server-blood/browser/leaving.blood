@@ -1,0 +1,53 @@
+namespace server.browser
+
+pub fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.screens.finish(chat)
+    for held in app.browsers.held_by(chat) { if held.has_begun() { finish_place(app, held.place) } }
+}
+
+pub fn close_chat(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    finish_turn(app, chat)
+    app.screens.close(chat)
+    server.repls.reset(app, .Browser, chat)
+    for held in app.browsers.held_by(chat) {
+        leave_tabs(app, held)
+        app.browsers.forget_place(held.place)
+    }
+    app.browsers.forget_chat(chat)
+    app.panes.forget_chat(chat)
+    let pane = app.browsers.take(place_for(chat, .None, .Builtin).key)
+    if move pane is .Some(browser) {
+        shut(app, browser)
+        server.tabs.Browser.release(move browser)
+    }
+}
+
+pub fn close_all(app: server.app.App) needs { server.app.AppHost } {
+    for key in app.browsers.keys() {
+        let kept = app.browsers.take(key)
+        let .Some(browser) = move kept else { continue }
+        synchronize_cookies(app, browser)
+        shut(app, browser)
+        server.tabs.Browser.release(move browser)
+    }
+}
+
+priv fn finish_place(app: server.app.App, place: Place) needs { server.app.AppHost } {
+    let kept = app.browsers.browser(place.key)
+    let .Some(browser) = move kept else { return }
+    defer server.tabs.Browser.release(move browser)
+    if browser.is_closed() { return }
+    let act = Act { app: app.share(), browser: browser.share(), place: place.clone(), tool: "finalizeTabs", args: server.values.object().with_flag("native", true).with_flag("turnEnded", true) }
+    defer Act.release(move act)
+    let _ = app.in_lane("browser:${place.key}", { => try act.run() })
+}
+
+priv fn leave_tabs(app: server.app.App, held: Held) needs { server.app.AppHost } {
+    let kept = app.browsers.browser(held.place.key)
+    let .Some(browser) = move kept else { return }
+    defer server.tabs.Browser.release(move browser)
+    if browser.is_closed() { return }
+    let tabs = [tab.id.clone() for tab in held.tabs]
+    if held.selected is .Some(id) && !tabs.contains(id) { tabs.push(id.clone()) }
+    for id in tabs { let_go_of(browser, id) }
+}

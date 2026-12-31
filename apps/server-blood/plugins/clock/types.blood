@@ -1,0 +1,47 @@
+namespace server.plugins.clock
+
+pub const PLUGIN: str = "codevisor.clock"
+pub const NAME: str = "Clock"
+pub const SYMBOL: str = "clock"
+
+pub fn event_types() -> Vec<server.values.Value> {
+    [
+        event_type("after", "After a delay", "Wakes you once after a delay from now. arguments: any of seconds, minutes, hours, days (they add up), e.g. { minutes: 30 }.", [], AFTER),
+        event_type("at", "At a time", "Wakes you once at a date and time. arguments: at, e.g. \"2026-11-14T09:00\" (read in timezone unless it ends in Z or an offset), and optional timezone.", ["at"], AT),
+        event_type("every", "On a schedule", "Wakes you on a recurring cron schedule until you unsubscribe. arguments: cron (minute hour day-of-month month day-of-week, e.g. \"0 9 * * 1-5\" for weekdays at 9:00) and optional timezone. Runs missed while the machine was off or asleep fire once when it is back, with missedRuns.", ["cron"], EVERY),
+    ]
+}
+
+priv const TIME_ZONE: str = "IANA time zone, e.g. America/New_York. Defaults to this machine's time zone."
+priv const AFTER: [(str, str, str); 4] = [
+    ("seconds", "number", "Seconds to wait."),
+    ("minutes", "number", "Minutes to wait."),
+    ("hours", "number", "Hours to wait."),
+    ("days", "number", "Days to wait."),
+]
+priv const AT: [(str, str, str); 2] = [("at", "string", "Date and time, ISO 8601."), ("timezone", "string", TIME_ZONE)]
+priv const EVERY: [(str, str, str); 2] = [("cron", "string", "Cron expression with 5 fields, or 6 with seconds first."), ("timezone", "string", TIME_ZONE)]
+priv const PAYLOAD: [(str, str, str); 3] = [
+    ("scheduledFor", "string", "When this run was due (ISO 8601)."),
+    ("firedAt", "string", "When it actually fired. Later than scheduledFor if the machine was off or asleep."),
+    ("missedRuns", "integer", "Earlier runs of the schedule skipped while the machine was off or asleep."),
+]
+
+priv fn event_type(name: str, title: str, description: str, required: Vec<str>, inputs: [(str, str, str)]) -> server.values.Value {
+    let schema = object_schema(inputs)
+    server.values.object()
+        .with_text("plugin", PLUGIN)
+        .with_text("pluginName", NAME)
+        .with_text("name", name)
+        .with_text("title", title)
+        .with_text("description", description)
+        .with("delivery", server.values.list([]))
+        .with("inputSchema", if required.len() == 0 { schema } else { schema.with("required", server.values.texts(required)) })
+        .with("payloadSchema", object_schema(PAYLOAD))
+}
+
+priv fn object_schema(fields: [(str, str, str)]) -> server.values.Value {
+    let properties = server.values.object()
+    for (name, kind, description) in fields { properties.put(name, server.values.object().with_text("type", kind).with_text("description", description)) }
+    server.values.object().with_text("type", "object").with("properties", properties)
+}

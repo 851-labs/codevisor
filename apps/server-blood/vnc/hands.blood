@@ -1,0 +1,83 @@
+namespace server.vnc
+
+pub linear struct Hands { priv raw: i32, priv held: std.sync.Shared<std.sync.Mutex<Grip>> }
+
+priv linear struct Grip { fd: std.os.Fd, filter: ClientFilter, is_open: bool }
+
+priv const PATIENCE_MS: i32 = 10000
+priv const FOREVER: i32 = -1
+priv const BOTH_WAYS: i32 = 2
+
+fn Hands.new(move fd: std.os.Fd) -> Hands needs { std.sys.Net } {
+    let raw = fd.borrow().raw_fd()
+    let _: Option<()> = try std.sys.Net.set_nonblocking(fd, true)
+    Hands { raw, held: std.sync.Shared.new_mutex(Grip { fd: move fd, filter: ClientFilter.new(), is_open: true }) }
+}
+
+fn Hands.share(hands: Hands) -> Hands { Hands { raw: hands.raw, held: hands.held.share() } }
+
+fn Hands.release(move hands: Hands) needs { std.os.Libc } {
+    let Hands { raw, held } = move hands
+    std.sync.Shared.release_mutex_with(move held, { move last =>
+        let Grip { fd, filter, is_open } = move last
+        std.os.close_quiet(move fd)
+    })
+}
+
+fn Hands.read(hands: Hands, mut chunk: Vec<u8>) -> Option<u64> needs { std.os.Libc } {
+    loop {
+        if !is_ready(hands.raw, std.os.POLLIN, FOREVER) { return .None }
+        match try std.os.Libc.read(hands.raw, mut chunk) {
+            .Ok(count) => return .Some(std.num.max(count, 0).to_u64()),
+            .Err(errno) => if errno.code != std.os.EINTR && errno.code != std.os.EAGAIN { return .None },
+        }
+    }
+}
+
+fn Hands.pass(hands: Hands, bytes: [u8], allows: (Kind) -> bool) -> bool needs { std.os.Libc, std.sys.Net } {
+    hands.held.with_mutex({ mut grip =>
+        let forward = grip.filter.push(bytes, allows)
+        grip.write(forward)
+        grip.is_open
+    })
+}
+
+fn Hands.let_go(hands: Hands) needs { std.os.Libc, std.sys.Net } {
+    hands.held.with_mutex({ mut grip =>
+        let releases = grip.filter.release_inputs()
+        grip.write(releases)
+    })
+}
+
+fn Hands.hang_up(hands: Hands) needs { std.os.Libc } {
+    hands.held.with_mutex({ mut grip =>
+        grip.is_open = false
+        let _ = try std.os.Libc.shutdown(grip.fd.borrow().raw_fd(), BOTH_WAYS)
+    })
+}
+
+priv fn Grip.write(mut grip: Grip, bytes: Vec<u8>) needs { std.os.Libc, std.sys.Net } {
+    let waiting = std.bytes.Bytes.new()
+    waiting.push_bytes(bytes)
+    let sent: u64 = 0
+    while grip.is_open && sent < waiting.len() {
+        if !is_ready(grip.fd.borrow().raw_fd(), std.os.POLLOUT, PATIENCE_MS) {
+            grip.is_open = false
+            return
+        }
+        match try std.sys.Net.send_from(grip.fd, waiting, sent) {
+            .Ok(count) => sent += count,
+            .Err(error) => if !(error.kind is .WouldBlock) { grip.is_open = false },
+        }
+    }
+}
+
+priv fn is_ready(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc } {
+    let watched = std.os.poll_batch(raw, events)
+    loop {
+        match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) {
+            .Ok(count) => return count > 0,
+            .Err(errno) => if errno.code != std.os.EINTR { return false },
+        }
+    }
+}

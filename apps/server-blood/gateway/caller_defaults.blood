@@ -1,0 +1,38 @@
+namespace server.gateway
+
+priv const REMOTE_START: str = "codevisor.agents.start"
+priv const DEFAULTS: str = "callerDefaults"
+
+fn Run.with_caller_defaults(run: Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if path != REMOTE_START || !args.is_object() || args.has(DEFAULTS) { return args.clone() }
+    let .Ok(defaults) = try run.caller_defaults(args) else { return args.clone() }
+    args.clone().with_some(DEFAULTS, defaults.clone())
+}
+
+priv fn Run.caller_defaults(run: Run, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if run.door.client is .Some(_) { return run.project_defaults(args)? }
+    let chat = server.sessions.summary_of(run.app, run.door.chat)?
+    let runtime = run.app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat.said("id"))? })?
+    let picks = server.sessions.with_running_thought_level(chat.record("configSelections"), runtime)
+    .Some(server.values.object()
+        .with_copy_as("harness", chat, "harnessId")
+        .with_some("configSelections", if picks.names().len > 0 { .Some(picks) } else { .None })
+        .with_some("project", project_source(run.app, args.owned("project") ?? chat.said("projectId"))?))
+}
+
+priv fn Run.project_defaults(run: Run, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if args.is_text("checkout", "none") { return .None }
+    let .Some(wanted) = server.text.either(args.owned("project"), run.door.project) else { return .None }
+    let .Some(project) = project_source(run.app, wanted)? else { return .None }
+    .Some(server.values.object().with("project", project))
+}
+
+priv fn project_source(app: server.app.App, wanted: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let key = std.text.lower(wanted)
+    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+        if std.text.lower(project.said("id")) != key && std.text.lower(project.said("name")) != key { continue }
+        if !project.has("repoUrl") { return .None }
+        return .Some(server.values.object().with_copy("name", project).with_copy("repoUrl", project))
+    }
+    .None
+}

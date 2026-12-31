@@ -1,0 +1,81 @@
+namespace server.harness
+
+priv const VERSION_PATIENCE_NS: u64 = 3000000000
+priv const VERSION_IN_OUTPUT: str = "\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?|\\d+\\.\\d+"
+
+pub linear struct Versions { priv known: std.sync.Shared<std.sync.Mutex<std.Map<str, KnownVersion>>>, priv order: Turnstile }
+
+@derive(Eq, Copy) pub enum Asking { WhenChanged, Always }
+
+priv struct KnownVersion { identity: str, version: Option<str> }
+
+priv linear struct Asker { versions: Versions, program: str, asking: Asking, env: server.environment.Environment, folder: str, place: Place, done: std.sync.Sink<()> }
+
+pub fn Versions.new() -> Versions { Versions { known: std.sync.Shared.new_mutex(std.Map.new<str, KnownVersion>()), order: Turnstile.new() } }
+
+pub fn Versions.share(versions: Versions) -> Versions { Versions { known: versions.known.share(), order: versions.order.share() } }
+
+pub fn Versions.release(move versions: Versions) {
+    let Versions { known, order } = move versions
+    std.sync.Shared.release_mutex(move known)
+    Turnstile.release(move order)
+}
+
+pub fn Versions.of(versions: Versions, program: str) -> Option<str> { versions.recall(program)?.version }
+
+pub fn Versions.ask(versions: Versions, host: Host, programs: Vec<str>, asking: Asking) needs { HarnessHost } {
+    let env = host.shell_env()
+    let done = std.sync.Channel.unbounded<()>()
+    let asked = distinct(programs)
+    for program in asked {
+        let asker = Asker {
+            versions: versions.share(),
+            program: program.clone(),
+            asking,
+            env: env.clone(),
+            folder: host.folder.clone(),
+            place: versions.order.join(program),
+            done: done.sink(),
+        }
+        host.crew.keep(std.sys.Thread.spawn<Asker, ()>(move asker, std.sys.Thread.Options {}, |move asker| {
+            asker.run()
+            Asker.release(move asker)
+        }), { move refused => Asker.release(move refused) })
+    }
+    for _ in asked { let _ = try done.recv() }
+    std.sync.Channel.release(move done)
+}
+
+priv fn Asker.run(asker: Asker) needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    asker.place.wait()
+    let identity = program_identity(asker.program)
+    if asker.asking == .WhenChanged && asker.versions.recall(asker.program) is .Some(known) && known.identity == identity { return }
+    asker.versions.keep(asker.program, KnownVersion { identity, version: asker.answer() })
+}
+
+priv fn Asker.answer(asker: Asker) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let launch = server.processes.Launch { program: asker.program.clone(), args: ["--version"], folder: asker.folder.clone(), env: .Some(asker.env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let .Ok(output) = try launch.asked() else { return .None }
+    if output.status != .Code(0) { return .None }
+    .Some(server.text.first_match("${output.stdout}\n${output.stderr}", VERSION_IN_OUTPUT)?.said(0))
+}
+
+priv fn Asker.release(move asker: Asker) {
+    let Asker { versions, program, asking, env, folder, place, done } = move asker
+    Place.leave(move place)
+    Versions.release(move versions)
+    let _ = done.send(())
+    std.sync.Sink.release(move done)
+}
+
+priv fn Versions.recall(versions: Versions, program: str) -> Option<KnownVersion> { std.sync.Shared.with_mutex(versions.known, { mut known => known.get_cloned(program) }) }
+
+priv fn Versions.keep(versions: Versions, program: str, version: KnownVersion) {
+    std.sync.Shared.with_mutex(versions.known, { mut known => { let _ = known.put(program.clone(), version.clone()) } })
+}
+
+priv fn distinct(programs: Vec<str>) -> Vec<str> {
+    let once: Vec<str> = []
+    for program in programs { if !once.contains(program) { once.push(program.clone()) } }
+    once
+}

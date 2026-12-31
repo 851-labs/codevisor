@@ -1,0 +1,20 @@
+namespace server.mascots
+
+pub shareable extern service Artwork {
+    fn rive_length() -> u64 = "codevisor_mascot_rive_length"
+    fn rive_copy(mut into: [u8]) = "codevisor_mascot_rive_copy"
+    fn rive_tag_length() -> u64 = "codevisor_mascot_rive_tag_length"
+    fn rive_tag(mut into: [u8]) = "codevisor_mascot_rive_tag"
+}
+
+pub fn rive_file() -> Vec<u8> needs { Artwork } {
+    let bytes: Vec<u8> = Vec.filled(Artwork.rive_length(), 0)
+    Artwork.rive_copy(mut bytes)
+    bytes
+}
+
+pub fn rive_tag() -> str needs { Artwork } {
+    let tag: Vec<u8> = Vec.filled(Artwork.rive_tag_length(), 0)
+    Artwork.rive_tag(mut tag)
+    std.text.from_utf8_lossy(tag)
+}

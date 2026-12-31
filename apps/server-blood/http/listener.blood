@@ -1,0 +1,37 @@
+namespace server.http
+
+pub linear struct Listener { priv fd: std.os.Fd, pub port: u16 }
+
+priv const BACKLOG: i32 = 511
+priv const LOOK_MS: i32 = 200
+priv const BUSY_PAUSE_NS: u64 = 50000000
+
+pub fn open_listener(host: str, port: u16) -> Listener needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(address_of(host, port)?, std.sys.ListenOptions { backlog: BACKLOG })?
+    let bound = std.sys.Net.local_port(fd) ?? port
+    Listener { fd: move fd, port: bound }
+}
+
+pub fn Listener.next(listener: Listener, keeps_on: () -> bool) -> Option<std.os.Fd> needs { Wire } {
+    while keeps_on() {
+        let watched = std.os.poll_batch(listener.fd.borrow().raw_fd(), std.os.POLLIN)
+        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), LOOK_MS) ?? 0) <= 0 { continue }
+        if (try std.sys.Net.accept(listener.fd)) is .Ok(fd) { return .Some(move fd) }
+        std.sys.Clock.sleep(std.time.nanos(BUSY_PAUSE_NS))
+    }
+    .None
+}
+
+pub fn Listener.close(move listener: Listener) needs { std.sys.Net } {
+    let Listener { fd, port } = move listener
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn address_of(host: str, port: u16) -> std.sys.SocketAddr fails { std.sys.IoError } {
+    let name = if host == "localhost" { "127.0.0.1" } else { host.clone() }
+    let .Ok(ip) = try std.sys.IpAddr.parse(name) else { fail std.sys.IoError { path: host.clone(), kind: .NotFound } }
+    match ip {
+        .V4(ip) => .V4 { ip, port },
+        .V6(ip) => .V6 { ip, port, scope_id: 0 },
+    }
+}

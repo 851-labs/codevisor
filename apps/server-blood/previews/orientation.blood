@@ -1,0 +1,94 @@
+namespace server.previews
+
+const ORIENTATION_TAG: u64 = 274
+const CHANNELS: u64 = 4
+const ENTRY_BYTES: u64 = 12
+priv const SEGMENT_MARK: u8 = 255
+priv const FIRST_SEGMENT: u64 = 2
+priv const EXIF_SEGMENT: u8 = 225
+priv const EXIF_HEAD: [u8; 6] = [69, 120, 105, 102, 0, 0]
+const LITTLE_ENDIAN: u8 = 73
+
+@derive(Copy, Eq, Show) pub struct Orientation { pub swaps_axes: bool = false, pub flips_x: bool = false, pub flips_y: bool = false }
+
+pub fn orientation_of(jpeg: [u8]) -> Orientation {
+    let .Some(start) = exif_in(jpeg) else { return Orientation {} }
+    turned(orientation_tag(jpeg[start..]) ?? 1)
+}
+
+pub fn Orientation.applied(orientation: Orientation, picture: image.Image) -> image.Image {
+    if orientation.is_upright() { return picture.clone() }
+    let w = picture.w.to_u64()
+    let h = picture.h.to_u64()
+    let (wide, tall) = if orientation.swaps_axes { (h, w) } else { (w, h) }
+    let pixels: Vec<u8> = Vec.with_capacity(picture.pixels.len())
+    for y in 0..tall {
+        for x in 0..wide {
+            let (from_x, from_y) = orientation.source_of(x, y, w, h)
+            let at = (from_y * w + from_x) * CHANNELS
+            for channel in 0..CHANNELS { pixels.push(picture.pixels[at + channel]) }
+        }
+    }
+    image.Image { w: wide.to_u32(), h: tall.to_u32(), pixels }
+}
+
+pub fn Orientation.is_turned(orientation: Orientation) -> bool { !orientation.is_upright() }
+
+priv fn Orientation.is_upright(orientation: Orientation) -> bool { !orientation.swaps_axes && !orientation.flips_x && !orientation.flips_y }
+
+fn turned(tag: u64) -> Orientation {
+    match tag {
+        2 => Orientation { flips_x: true },
+        3 => Orientation { flips_x: true, flips_y: true },
+        4 => Orientation { flips_y: true },
+        5 => Orientation { swaps_axes: true },
+        6 => Orientation { swaps_axes: true, flips_y: true },
+        7 => Orientation { swaps_axes: true, flips_x: true, flips_y: true },
+        8 => Orientation { swaps_axes: true, flips_x: true },
+        _ => Orientation {},
+    }
+}
+
+priv fn Orientation.source_of(orientation: Orientation, x: u64, y: u64, w: u64, h: u64) -> (u64, u64) {
+    let (across, down) = if orientation.swaps_axes { (y, x) } else { (x, y) }
+    (if orientation.flips_x { w - 1 - across } else { across }, if orientation.flips_y { h - 1 - down } else { down })
+}
+
+priv fn exif_in(jpeg: [u8]) -> Option<u64> {
+    let at = FIRST_SEGMENT
+    while at + 4 <= jpeg.len && jpeg[at] == SEGMENT_MARK {
+        let length = number_at(jpeg, at + 2, 2, false)?
+        let body = at + 4
+        if jpeg[at + 1] == EXIF_SEGMENT && has_exif_head(jpeg, body) { return .Some(body + EXIF_HEAD.len()) }
+        at += 2 + length
+    }
+    .None
+}
+
+priv fn has_exif_head(jpeg: [u8], at: u64) -> bool {
+    if at + EXIF_HEAD.len() > jpeg.len { return false }
+    for offset in 0..EXIF_HEAD.len() { if jpeg[at + offset] != EXIF_HEAD[offset] { return false } }
+    true
+}
+
+priv fn orientation_tag(exif: [u8]) -> Option<u64> {
+    if exif.len == 0 { return .None }
+    let is_little = exif[0] == LITTLE_ENDIAN
+    let directory = number_at(exif, 4, 4, is_little)?
+    let count = number_at(exif, directory, 2, is_little)?
+    for entry in 0..count {
+        let at = directory + 2 + entry * ENTRY_BYTES
+        if number_at(exif, at, 2, is_little)? == ORIENTATION_TAG { return number_at(exif, at + 8, 2, is_little) }
+    }
+    .None
+}
+
+fn number_at(bytes: [u8], at: u64, width: u64, is_little: bool) -> Option<u64> {
+    if at + width > bytes.len { return .None }
+    let number: u64 = 0
+    for offset in 0..width {
+        let place = if is_little { width - 1 - offset } else { offset }
+        number = number * 256 + bytes[at + place].to_u64()
+    }
+    .Some(number)
+}

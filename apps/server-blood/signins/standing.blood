@@ -1,0 +1,121 @@
+namespace server.signins
+
+@derive(Copy, Eq) pub enum Looking { Stored, Passive, Settled, Forced }
+
+priv const SIGNS_IN_ITSELF: [str; 5] = ["codex", "cursor", "pi", "opencode", "muse-code"]
+
+pub fn with_sign_ins(app: server.app.App, harnesses: Vec<server.values.Value>, looking: Looking) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if looking != .Stored { let _: Option<()> = try server.shared.reconcile(app) }
+    let wanted: Vec<str> = []
+    for harness in harnesses {
+        if !is_ready(harness) { continue }
+        add_default_account(app, harness)?
+        if active_account(app, harness.said("id"))? is .Some(account) { wanted.push(account.said("id")) }
+    }
+    match looking {
+        .Stored => {},
+        .Passive => for id in wanted { check_later(app, id) },
+        .Settled => refresh_all(app, wanted, false),
+        .Forced => refresh_all(app, wanted, true),
+    }
+    [with_sign_in(app, harness)? for harness in harnesses]
+}
+
+pub fn refresh_everything(app: server.app.App, harness: Option<str>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted: Vec<str> = []
+    let harnesses: Vec<str> = if harness is .Some(only) { [only.clone()] } else { server.catalog.HARNESS_IDS.to_vec() }
+    for id in harnesses { for account in accounts_of(app, id)? { wanted.push(account.said("id")) } }
+    refresh_all(app, wanted, true)
+}
+
+pub fn check_when_due(app: server.app.App, id: str) needs { server.app.AppHost } {
+    refresh_account(app, id, false)
+    let _ = app.signins.checking.drop(id)
+}
+
+pub fn sign_in_standing(app: server.app.App, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let is_shared = app.settings.shares_accounts && server.shared.is_shared_harness(harness)
+    let accounts = if is_shared { kept_accounts(app, harness)? } else { [public_account(account) for account in accounts_of(app, harness)?] }
+    let known = active_of(accounts) ?? server.values.object()
+    server.values.object()
+        .with_text("state", known.owned("authState") ?? if is_shared { "unauthenticated" } else { "unavailable" })
+        .with_some_text("activeAccountId", known.owned("id"))
+        .with_some_text("detail", known.filled("detail"))
+        .with("accounts", server.values.list(accounts))
+        .with("loginMethods", server.values.list(login_methods(app, harness)))
+        .with_flag("supportsMultipleAccounts", MANY_ACCOUNTS.to_vec().contains(harness))
+        .with_some("notice", if is_shared { server.shared.notice_for(app, harness) } else { Option<server.values.Value>.None })
+}
+
+priv fn kept_accounts(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    match try server.shared.stored_accounts(app, harness) {
+        .Ok(accounts) => accounts.clone(),
+        .Err(refusal) => fail server.db.failed_with(refusal.message),
+    }
+}
+
+priv fn active_of(accounts: Vec<server.values.Value>) -> Option<server.values.Value> {
+    for account in accounts { if account.is_on("isActive") { return .Some(account.clone()) } }
+    if accounts.len() == 0 { .None } else { .Some(accounts[0].clone()) }
+}
+
+fn advertised_methods(app: server.app.App, harness: str) -> Vec<server.values.Value> {
+    if app.signins.methods.get(harness) is .Some(known) { known.items().to_vec() } else { [] }
+}
+
+priv fn is_ready(harness: server.values.Value) -> bool { harness.record("readiness").said("state") == "ready" }
+
+priv fn with_sign_in(app: server.app.App, harness: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let is_wanted = harness.flag_of("desiredEnabled") ?? harness.is_on("enabled")
+    let shown = harness.clone().with_flag("desiredEnabled", is_wanted)
+    if !is_ready(harness) { return shown.with_flag("enabled", false) }
+    let standing = sign_in_standing(app, harness.said("id"))?
+    let is_signed_in = standing.said("state") == "authenticated" || standing.said("state") == "notRequired"
+    shown.with_flag("enabled", is_wanted && is_signed_in).with("auth", standing)
+}
+
+priv fn add_default_account(app: server.app.App, harness: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = harness.said("id")
+    if id == CLAUDE { return }
+    for account in accounts_of(app, id)? { if account.is_text("profileKind", "default") { return } }
+    let request = server.values.object()
+        .with_text("harnessId", id)
+        .with_text("profileKind", "default")
+        .with_text("label", default_label(id, harness.said("name")))
+        .with_text("authState", "checking")
+        .with_flag("canLogin", SIGNS_IN_ITSELF.to_vec().contains(id))
+        .with_flag("canLogout", false)
+    let _ = app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? })?
+}
+
+priv fn default_label(id: str, name: str) -> str {
+    match id {
+        "pi" => "Pi configuration",
+        "opencode" => "Existing OpenCode profile",
+        _ => "Existing $name account",
+    }
+}
+
+priv fn check_later(app: server.app.App, id: str) needs { server.app.AppHost } { if app.signins.checking.add(id) { app.later(.CheckSignIn, server.values.text(id)) } }
+
+priv linear struct Round { app: server.app.App, id: str, is_forced: bool, finished: std.sync.Sink<()> }
+
+priv fn refresh_all(app: server.app.App, ids: Vec<str>, is_forced: bool) needs { server.app.AppHost } {
+    let finished = std.sync.Channel.unbounded<()>()
+    for id in ids {
+        let round = Round { app: app.share(), id: id.clone(), is_forced, finished: finished.sink() }
+        app.crew.keep(std.sys.Thread.spawn<Round, ()>(move round, std.sys.Thread.Options {}, |move round| {
+            refresh_account(round.app, round.id, round.is_forced)
+            Round.end(move round)
+        }), { move refused => Round.end(move refused) })
+    }
+    for _ in ids { let _: Option<()> = try finished.recv() }
+    std.sync.Channel.release(move finished)
+}
+
+priv fn Round.end(move round: Round) needs { server.app.AppHost } {
+    let Round { app, id, is_forced, finished } = move round
+    let _ = finished.send(())
+    std.sync.Sink.release(move finished)
+    server.app.App.release(move app)
+}

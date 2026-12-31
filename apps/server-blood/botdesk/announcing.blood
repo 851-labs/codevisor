@@ -1,0 +1,111 @@
+namespace server.botdesk
+
+pub const THREAD_PATH: str = "fleet.thread_message"
+priv const SPOKEN: str = "The user said this to you on a voice call. Your replies in this thread are read aloud to them."
+
+fn announce_message(app: server.app.App, thread: server.values.Value, message: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let from = message.record("from")
+    for participant in thread.items_of("participants") {
+        if is_voice_agent(participant) { continue }
+        let wrote_it = is_same_side(participant, from)
+        if is_elsewhere(app, participant) {
+            send_to_machine(app, participant, thread, message, wrote_it)?
+        } else if wrote_it {
+            note_sent(app, thread, message)?
+        } else {
+            let chat = participant.said("agentId")
+            let _ = server.prompts.queue_from_system(app, chat, thread_event(app, message, "from", from))?
+            server.prompts.drain_later(app, chat)
+        }
+    }
+}
+
+priv fn note_sent(app: server.app.App, thread: server.values.Value, message: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let from = message.record("from")
+    if !from.has("botId") { return }
+    for participant in thread.items_of("participants") {
+        if is_same_side(participant, from) { continue }
+        let prompt = server.delivery.Prompt { message: server.db.new_id(), text: thread_event(app, message, "to", participant), origin: .Some("system") }
+        return app.with_store({ mut store => server.delivery.write_prompt(mut store, app.settings.id, from.said("agentId"), prompt)? })?
+    }
+}
+
+priv fn thread_event(app: server.app.App, message: server.values.Value, direction: str, other: server.values.Value) -> str {
+    let who = if other.has("botId") { "$direction=\"bot\" botId=\"${said_in(other, "botId")}\"" } else { "$direction=\"agent\" agentId=\"${said_in(other, "agentId")}\"" }
+    let machine = server.reports.attribute(other.owned("machineId") ?? app.settings.id)
+    let attributes = "type=\"thread.message\" threadId=\"${said_in(message, "threadId")}\" $who machineId=\"$machine\" name=\"${said_in(other, "name")}\""
+    let is_spoken = direction == "from" && is_voice_agent(other)
+    server.reports.event_block(attributes, if is_spoken { "$SPOKEN\n\n${message.said("text")}" } else { message.said("text") })
+}
+
+priv fn said_in(value: server.values.Value, name: str) -> str { server.reports.attribute(value.said(name)) }
+
+priv fn is_same_side(first: server.values.Value, second: server.values.Value) -> bool { first.said("agentId") == second.said("agentId") && first.owned("machineId") == second.owned("machineId") }
+
+priv fn send_to_machine(app: server.app.App, to: server.values.Value, thread: server.values.Value, message: server.values.Value, wrote_it: bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    if to.has("botId") {
+        let args = server.values.object()
+            .with_copy("threadId", thread)
+            .with("participants", server.values.list([placed(app, participant) for participant in thread.items_of("participants")]))
+            .with("message", message.clone().with("from", placed(app, message.record("from"))))
+        return queue_for(app, to, THREAD_PATH, message.said("id"), args)?
+    }
+    if wrote_it { return }
+    let args = server.values.object()
+        .with_copy_as("sessionId", to, "agentId")
+        .with_text("deliveryId", "thread:${message.said("id")}")
+        .with_text("text", thread_event(app, message, "from", message.record("from")))
+    queue_for(app, to, server.reports.FLEET_EVENT_PATH, message.said("id"), args)?
+}
+
+priv fn placed(app: server.app.App, participant: server.values.Value) -> server.values.Value { participant.clone().with_text("machineId", participant.owned("machineId") ?? app.settings.id) }
+
+priv fn queue_for(app: server.app.App, to: server.values.Value, path: str, message: str, args: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let call = server.values.object()
+        .with_text("id", "${app.settings.id}:$path:${to.said("agentId")}:$message")
+        .with_copy("machineId", to)
+        .with_text("path", path)
+        .with("args", args.clone())
+        .with("origin", server.fleet.own_origin(app))
+        .with_text("createdAt", server.db.now())
+    server.fleet.queue_call(app, call)?
+}
+
+pub fn take_thread_message(app: server.app.App, call: server.fleet.FleetCall, args: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("send messages")?
+    if !server.shapes.matches("FleetThreadMessage", args) { fail server.http.bad_request("Expected { threadId, participants, message }") }
+    let machine = call.origin.said("machineId")
+    let participants = args.items_of("participants").to_vec()
+    let there = party_on(participants, machine)
+    let bot = bot_here(app, party_on(participants, app.settings.id))?
+    if there is .None || bot is .None { fail server.http.not_found("That thread is not between a bot here and a bot there") }
+    let own = bot ?? server.values.object()
+    let other = there ?? server.values.object()
+    let remote = server.values.object().with_text("kind", "remoteBot").with_copy("botId", other).with_copy("agentId", other).with_text("machineId", machine).with_copy("name", other)
+    let thread = app.with_store({ mut store => server.bots.open_thread(mut store.db, bot_party(own), remote, args.owned("threadId"))? })?
+    let sent = args.record("message")
+    let is_theirs = is_same_side(sent.record("from"), other)
+    let record = server.values.object().with_copy("id", sent).with_copy("text", sent).with_copy("createdAt", sent)
+    let id = thread.said("threadId")
+    let appended = app.with_store({ mut store => server.bots.append_thread_message(mut store.db, id, if is_theirs { remote } else { bot_party(own) }, record)? })?
+    if !appended.is_new { return false }
+    let _ = app.say("thread.message", id, server.values.object().with("message", appended.message.clone()))?
+    if !is_theirs {
+        note_sent(app, thread, appended.message)?
+        return true
+    }
+    let chat = own.said("sessionId")
+    let _ = server.prompts.queue_from_system(app, chat, thread_event(app, appended.message, "from", appended.message.record("from")))?
+    server.prompts.drain_later(app, chat)
+    true
+}
+
+priv fn party_on(participants: Vec<server.values.Value>, machine: str) -> Option<server.values.Value> {
+    for participant in participants { if participant.is_text("machineId", machine) && participant.has("botId") { return .Some(participant.clone()) } }
+    .None
+}
+
+priv fn bot_here(app: server.app.App, party: Option<server.values.Value>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(known) = party else { return .None }
+    app.with_store({ mut store => server.bots.bot(mut store.db, server.db.canonical_id(known.said("botId")))? })?
+}

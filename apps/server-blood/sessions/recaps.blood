@@ -1,0 +1,66 @@
+namespace server.sessions
+
+priv const LONGEST_RECAP: u64 = 24000
+priv const PAGE_ITEMS: i64 = 50
+priv const RECAP_OPENING: str = """
+    <codevisor-earlier-conversation>
+    The agent couldn't resume this chat's earlier session, so this is a new session. Here is the conversation so far, for context:
+    """
+
+pub fn with_recap(app: server.app.App, chat: str, text: str) -> str {
+    let .Some(recap) = app.recaps.get(chat) else { return text.clone() }
+    app.recaps.drop(chat)
+    "${recap.said("text")}\n\n$text"
+}
+
+fn remember_recap(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let items = recent_items(app, chat)?
+    let spoken = [item.clone() for item in items if std.text.trim(item.said("text")) != ""]
+    if spoken.len() > 0 && spoken[spoken.len() - 1].is_text("role", "user") { spoken.truncate(spoken.len() - 1) }
+    let recap = recap_of(spoken)
+    if recap != "" { app.recaps.put(chat, server.values.object().with_text("text", recap)) }
+}
+
+pub fn recap_of(items: Vec<server.values.Value>) -> str {
+    let lines: Vec<str> = []
+    let remaining = LONGEST_RECAP
+    for back in 0..items.len() {
+        let item = items[items.len() - 1 - back]
+        let text = std.text.trim(item.said("text")).clone()
+        if text == "" { continue }
+        let role = if item.is_text("role", "user") { "User" } else { "Assistant" }
+        let line = "$role: $text\n"
+        let length = server.text.unit_length(line)
+        if length > remaining {
+            if lines.len() == 0 { lines.push("$role: …${last_units(text, remaining - role.len() - 3)}") }
+            break
+        }
+        lines.push(line)
+        remaining -= length
+    }
+    if lines.len() == 0 { return "" }
+    lines.reverse()
+    "$RECAP_OPENING\n\n${std.text.join(lines, "\n")}\n</codevisor-earlier-conversation>"
+}
+
+priv fn last_units(text: str, most: u64) -> str {
+    let length = server.text.unit_length(text)
+    if length <= most { return text.clone() }
+    text[server.text.first_units(text, length - most).len()..].clone()
+}
+
+priv fn recent_items(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let pages: Vec<server.values.Value> = []
+    let size: u64 = 0
+    let before: Option<server.values.Value> = .None
+    while true {
+        let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { before: before.clone(), limit: PAGE_ITEMS })? })?
+        for item in page.items_of("items") { size += server.text.unit_length(item.said("text")) }
+        before = if page.owned("nextBefore") is .Some(position) { .Some(server.values.real(std.num.parse_f64(position) ?? 0.0)) } else { .None }
+        pages.push(page)
+        if before is .None || size >= LONGEST_RECAP { break }
+    }
+    let items: Vec<server.values.Value> = []
+    for back in 0..pages.len() { items.append_cloned(pages[pages.len() - 1 - back].items_of("items").to_vec()) }
+    items
+}

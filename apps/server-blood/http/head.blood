@@ -1,0 +1,120 @@
+namespace server.http
+
+pub enum Head { More, Whole { request: Request, end: u64 }, Broken { status: u16 } }
+
+priv const MOST_HEAD_BYTES: u64 = 65536
+priv const MOST_HEADERS: u64 = 256
+priv const MOST_LENGTH_DIGITS: u64 = 15
+priv const COLON: u8 = 58
+priv const SPACE: u8 = 32
+priv const TAB: u8 = 9
+priv const DELETE: u8 = 127
+priv const TOKEN_MARKS: str = "!#$%&'*+-.^_`|~"
+
+@derive(Copy) struct Broken { status: u16 }
+
+pub fn read_head(bytes: [u8], peer: str) -> Head {
+    let .Some(end) = head_end(bytes) else {
+        return if bytes.len > MOST_HEAD_BYTES { .Broken(431) } else { .More }
+    }
+    if end > MOST_HEAD_BYTES { return .Broken(431) }
+    match try parsed_head(bytes[..end], peer) {
+        .Ok(request) => .Whole { request, end },
+        .Err(broken) => .Broken { status: broken.status },
+    }
+}
+
+priv fn head_end(bytes: [u8]) -> Option<u64> {
+    let marker = std.bytes.of_str("\r\n\r\n")
+    let at = std.bytes.find(bytes, 0, bytes.len, marker)
+    if at < bytes.len { .Some(at + marker.len()) } else { .None }
+}
+
+priv fn parsed_head(head: [u8], peer: str) -> Request fails { Broken } {
+    let text = std.bytes.to_str(head) ?? fail Broken { status: 400 }
+    let lines = std.text.split(text, "\r\n")
+    let first = std.text.split(lines[0], " ")
+    if first.len() != 3 || !is_token(first[0]) { fail Broken { status: 400 } }
+    let version = first[2].clone()
+    if version != "HTTP/1.1" && version != "HTTP/1.0" { fail Broken { status: 505 } }
+
+    let headers = read_headers(lines)?
+    let (path, query) = split_target(first[1].clone())
+    let request = Request {
+        method: first[0].clone(),
+        target: first[1].clone(),
+        path,
+        query,
+        headers,
+        peer: peer.clone(),
+        keeps_open: true,
+        length: .Known(0),
+    }
+    request.keeps_open = keeps_open(request, version)
+    request.length = body_length(request)?
+    request
+}
+
+priv fn read_headers(lines: Vec<str>) -> Vec<Header> fails { Broken } {
+    let headers: Vec<Header> = []
+    for line in lines[1..] {
+        if line.is_empty() { continue }
+        if headers.len() >= MOST_HEADERS { fail Broken { status: 431 } }
+        let colon = std.text.find(line, ":") ?? fail Broken { status: 400 }
+        let name = line[..colon].clone()
+        let value = std.text.trim(line[colon + 1..])
+        if !is_token(name) || !is_field_value(value) { fail Broken { status: 400 } }
+        headers.push(Header { name: std.text.ascii_lower_str(name), value })
+    }
+    headers
+}
+
+priv fn split_target(target: str) -> (str, str) {
+    let bare = target[..std.text.find(target, "#") ?? target.len].clone()
+    let mark = std.text.find(bare, "?") ?? return (bare, "")
+    let query = bare[mark + 1..].clone()
+    (bare[..mark].clone(), query)
+}
+
+priv fn keeps_open(request: Request, version: str) -> bool {
+    let connection = std.text.ascii_lower_str(request.header("connection") ?? "")
+    if connection.contains("close") { return false }
+    version == "HTTP/1.1" || connection.contains("keep-alive")
+}
+
+priv fn body_length(request: Request) -> BodyLength fails { Broken } {
+    let lengths = [header.value.clone() for header in request.headers if header.name == "content-length"]
+    let encodings = [header.value.clone() for header in request.headers if header.name == "transfer-encoding"]
+    if encodings.len() == 0 { return .Known(known_length(lengths)?) }
+    if lengths.len() > 0 || encodings.len() > 1 { fail Broken { status: 400 } }
+    if std.text.ascii_lower_str(encodings[0]) != "chunked" { fail Broken { status: 501 } }
+    .Chunked
+}
+
+priv fn known_length(lengths: Vec<str>) -> u64 fails { Broken } {
+    if lengths.len() == 0 { return 0 }
+    let given = lengths[0].clone()
+    for other in lengths {
+        if other != given { fail Broken { status: 400 } }
+    }
+    if given.is_empty() || given.len > MOST_LENGTH_DIGITS { fail Broken { status: 400 } }
+    for digit in std.bytes.of_str(given) {
+        if !std.text.is_ascii_digit(digit) { fail Broken { status: 400 } }
+    }
+    std.num.parse_u64(given) ?? fail Broken { status: 400 }
+}
+
+priv fn is_token(text: str) -> bool {
+    if text.is_empty() { return false }
+    for byte in std.bytes.of_str(text) {
+        if !std.text.is_ascii_alnum(byte) && std.text.find_byte_in(TOKEN_MARKS, 0, TOKEN_MARKS.len, byte) >= TOKEN_MARKS.len { return false }
+    }
+    true
+}
+
+priv fn is_field_value(text: str) -> bool {
+    for byte in std.bytes.of_str(text) {
+        if (byte < SPACE && byte != TAB) || byte == DELETE { return false }
+    }
+    true
+}

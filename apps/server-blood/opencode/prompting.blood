@@ -1,0 +1,43 @@
+namespace server.opencode
+
+pub enum Submission { Prompt { body: server.values.Value }, Command { body: server.values.Value }, Compact }
+
+priv struct Slash { name: str, words: str }
+
+pub fn submission_from(prompt: server.harness.Prompt, catalog: Catalog) -> Submission needs { server.files.Access } {
+    let body = prompt_body(prompt)
+    let .Some(slash) = slash_in(prompt.text) else { return .Prompt { body } }
+    if catalog.commands.contains(slash.name) { return .Command { body: body.with_text("name", slash.name).with_text("text", slash.words) } }
+    if slash.name == server.harness.COMPACT_COMMAND { return .Compact }
+    for skill in catalog.skills.items_of("skills") {
+        if !skill.is_text("invocation", "/${slash.name}") { continue }
+        return .Prompt { body: body.with("skills", server.values.list([server.values.object().with_copy("id", server.values.object().with_text("id", skill.owned("name") ?? ""))])) }
+    }
+    .Prompt { body }
+}
+
+pub fn prompt_body(prompt: server.harness.Prompt) -> server.values.Value needs { server.files.Access } {
+    let files: Vec<server.values.Value> = []
+    let said: Vec<str> = if prompt.text == "" { [] } else { [prompt.text.clone()] }
+    for attachment in prompt.attachments {
+        let place = server.acp.file_url(attachment.path)
+        if server.files.can_read(attachment.path) {
+            files.push(named_file(attachment.name, place))
+        } else if attachment.inline is .Some(inline) {
+            files.push(named_file(attachment.name, "data:${inline.mime_type};base64,${inline.base64}"))
+        } else {
+            said.push("[${attachment.name}]($place)")
+        }
+    }
+    let body = server.values.object().with_text("text", std.text.join(said, "\n"))
+    if files.len() == 0 { body } else { body.with("files", server.values.list(files)) }
+}
+
+priv fn named_file(name: str, uri: str) -> server.values.Value { server.values.object().with_text("name", name).with_text("uri", uri) }
+
+priv fn slash_in(text: str) -> Option<Slash> {
+    let .Ok(asked) = try std.text.trim(text).strip_prefix("/") else { return .None }
+    let words: Vec<str> = [word.clone() for word in std.text.split_whitespace(asked)]
+    if words.len() == 0 || !asked.starts_with(words[0]) { return .None }
+    .Some(Slash { name: words[0].clone(), words: std.text.join(words[1..].to_vec(), " ") })
+}

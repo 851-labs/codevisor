@@ -1,0 +1,43 @@
+namespace server.delegates
+
+fn listed_agents(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let state = request.asked("state")
+    if state is .Some(asked) { if !server.shapes.matches("AgentState", server.values.text(asked)) { fail server.http.bad_request("Unknown state: $asked") } }
+    let project = wanted_project(app, request.asked("project"))?
+    let creator: Option<str> = if request.asked("createdByAgentId") is .Some(id) { .Some(std.text.lower(id)) } else { .None }
+    let items: Vec<server.values.Value> = []
+    for agent in server.sessions.all_sessions(app)? {
+        if !is_wanted(agent.said("projectId"), project) || !is_wanted(agent.said("createdByAgentId"), creator) { continue }
+        if !server.sessions.matches_labels(agent.record("labels"), request)? { continue }
+        let shown = agent_summary(app, agent)?
+        if state is .None || shown.owned("state") == state { items.push(shown) }
+    }
+    server.values.object().with("items", server.values.list(items))
+}
+
+priv fn agent_summary(app: server.app.App, agent: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let shown = server.values.object()
+        .with_copy_as("agentId", agent, "id")
+        .with_copy("title", agent)
+        .with_text("state", current_state(app, agent)?)
+        .with_copy("projectId", agent)
+        .with_copy_as("harness", agent, "harnessId")
+        .with_copy("workspaceId", agent)
+        .with_copy("worktreeName", agent)
+        .with_copy("labels", agent)
+        .with_copy("createdByAgentId", agent)
+        .with_copy("createdByAgentMachineId", agent)
+    if agent.is_on("isArchived") { shown.put("archived", server.values.flag(true)) }
+    if agent.is_on("isDetached") { shown.put("standalone", server.values.flag(true)) }
+    shown.with_copy("updatedAt", agent)
+}
+
+priv fn wanted_project(app: server.app.App, asked: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = asked ?? return .None
+    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? { if is_project(project, wanted) { return project.owned("id") } }
+    .Some(wanted.clone())
+}
+
+pub fn is_project(project: server.values.Value, wanted: str) -> bool { server.sessions.is_same(project.said("id"), wanted) || server.sessions.is_same(project.said("name"), wanted) }
+
+priv fn is_wanted(value: str, wanted: Option<str>) -> bool { if wanted is .Some(known) { server.sessions.is_same(value, known) } else { true } }

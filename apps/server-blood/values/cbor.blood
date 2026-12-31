@@ -1,0 +1,74 @@
+namespace server.values
+
+pub fn Value.write(value: Value, mut e: cbor.Encoder) {
+    match value.kind {
+        .Null => e.null(),
+        .Missing => e.undefined(),
+        .Flag => e.bool(value.as_flag() ?? false),
+        .Number => write_number(value.as_number() ?? 0.0, mut e),
+        .Text => e.text(value.as_text() ?? ""),
+        .Bytes => e.bytes(value.raw_bytes().view_of()),
+        .List => write_items(value.items(), mut e),
+        .Set => {
+            e.tag(SET_TAG)
+            write_items(value.items(), mut e)
+        },
+        .Object => {
+            e.map(value.names().len)
+            let index: u64 = 0
+            while index < value.names().len {
+                e.text(value.names()[index])
+                value.items()[index].write(mut e)
+                index += 1
+            }
+        },
+    }
+}
+
+priv const SET_TAG: u64 = 258
+
+priv fn write_items(items: [Value], mut e: cbor.Encoder) {
+    e.array(items.len)
+    for item in items { item.write(mut e) }
+}
+
+priv fn write_number(number: f64, mut e: cbor.Encoder) {
+    if is_exact_integer(number) { e.i64(number.to_i64()) } else { e.f64(number) }
+}
+
+pub fn read_node(doc: cbor.Doc, node: cbor.NodeId, data: [u8]) -> Option<Value> {
+    if doc.is_undefined(node) { return .None }
+    if doc.tag_child(node) is .Some(child) { return read_node(doc, child, data) }
+    match doc.kind(node) {
+        .Text => .Some(owned_text(doc.as_str(node, data) ?? "")),
+        .Bytes => .Some(owned_text(std.enc.base64_str(doc.as_bytes(node, data) ?? data[0..0], .Standard))),
+        .Bool => .Some(flag(doc.as_bool(node) ?? false)),
+        .Unsigned | .Negative | .Float16 | .Float32 | .Float64 => .Some(real(number_at(doc, node))),
+        .Array => .Some(read_list(doc, node, data)),
+        .Map => .Some(read_object(doc, node, data)),
+        _ => .Some(null()),
+    }
+}
+
+priv fn number_at(doc: cbor.Doc, node: cbor.NodeId) -> f64 {
+    if doc.as_i64(node) is .Some(whole) { return whole.to_f64() }
+    if doc.as_u64(node) is .Some(whole) { return whole.to_f64() }
+    doc.as_f64(node) ?? 0.0
+}
+
+priv fn read_list(doc: cbor.Doc, node: cbor.NodeId, data: [u8]) -> Value {
+    let items: Vec<Value> = []
+    let elements = doc.array_iter(node)
+    while elements.next(doc) is .Some(element) { items.push(read_node(doc, element, data) ?? null()) }
+    list(move items)
+}
+
+priv fn read_object(doc: cbor.Doc, node: cbor.NodeId, data: [u8]) -> Value {
+    let value = object()
+    let fields = doc.map_iter(node)
+    while fields.next(doc) is .Some((key, field)) {
+        let .Some(name) = doc.as_str(key, data) else { continue }
+        if read_node(doc, field, data) is .Some(known) { value.put(name, known.clone()) }
+    }
+    move value
+}

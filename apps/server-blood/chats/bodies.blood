@@ -1,0 +1,80 @@
+namespace server.chats
+
+priv const BODY_RESOURCE_FIELDS: str = """
+    select field as name, revision, encoding, size_bytes as sizeBytes,
+      (select position + 1 from transcript_body_chunks c
+       where c.item_id = b.item_id and c.entry_key = b.entry_key and c.field = b.field
+       order by position desc limit 1) as pageCount
+    from transcript_body_fields b where item_id = ? and entry_key = ? order by field
+    """
+priv const BODY_FIELD: str = """
+    select body.revision, body.encoding from transcript_body_fields body
+    join chat_items item on item.id = body.item_id
+    where body.item_id = ? and item.session_id = ? and body.entry_key = ? and body.field = ?
+    """
+priv const BODY_BLOCKS_FROM: str = """
+    select text, position from transcript_body_chunks
+    where item_id = ? and entry_key = ? and field = ? and position >= ? order by position limit 2
+    """
+priv const TEXT_BODY: str = """
+    select e.revision, e.payload from transcript_entries e join chat_items i on i.id = e.item_id
+    where e.item_id = ? and i.session_id = ? and e.entry_key = ? and e.category in ('text', 'plan')
+    """
+priv const TEXT_BLOCKS_FROM: str = """
+    select text, position from transcript_text_chunks where item_id = ? and entry_key = ? and position >= ?
+    order by position limit 2
+    """
+
+pub fn read_body_page(mut db: server.db.Database, session: str, item: str, key: str, field: str, position: i64) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    if item.starts_with(SETUP_ITEM) { return setup_body_page(mut db, session, item, key, position)? }
+    if field == "text" { return text_body_page(mut db, session, item, key, position)? }
+    let .Some(body) = db.row(BODY_FIELD, [sql.text(item), sql.text(session), sql.text(key), sql.text(field)])? else { return .None }
+    let blocks = db.rows(BODY_BLOCKS_FROM, [sql.text(item), sql.text(key), sql.text(field), .Int(position)])?
+    body_page(blocks, body.number_of("revision") ?? 0.0, body.owned("encoding") ?? "text")
+}
+
+pub fn body_resource(mut db: server.db.Database, item: str, key: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let fields = db.rows(BODY_RESOURCE_FIELDS, [sql.text(item), sql.text(key)])?
+    if fields.len() == 0 { return .None }
+    let shown = [server.db.shown(field, "name revision encoding sizeBytes pageCount") for field in fields]
+    .Some(server.values.object().with_text("itemId", item).with_text("entryKey", key).with("fields", server.values.list(shown)))
+}
+
+pub fn tool_snapshot(mut db: server.db.Database, item: str, tool: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let key = "tool:$tool"
+    let .Some(entry) = read_entry(mut db, item, key)? else { return .None }
+    .Some(
+        inline_fields(stored_object(entry.payload))
+            .with_flag("isSnapshot", true)
+            .with_real("stateRevision", entry.revision.to_f64())
+            .with_real("statePosition", entry.position.to_f64())
+            .with_some("detailResource", body_resource(mut db, item, key)?),
+    )
+}
+
+pub fn inline_fields(payload: server.values.Value) -> server.values.Value {
+    let shown = server.values.object()
+    for at in 0..payload.items().len {
+        let value = payload.items()[at]
+        if !value.has(STORED_ELSEWHERE) { shown.put(payload.names()[at], value.clone()) }
+        if value.has(STORED_ELSEWHERE) && value.get("preview") is .Some(preview) { shown.put(payload.names()[at], preview.to_owned()) }
+    }
+    shown
+}
+
+priv fn text_body_page(mut db: server.db.Database, session: str, item: str, key: str, position: i64) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(entry) = db.row(TEXT_BODY, [sql.text(item), sql.text(session), sql.text(key)])? else { return .None }
+    let blocks = db.rows(TEXT_BLOCKS_FROM, [sql.text(item), sql.text(key), .Int(position)])?
+    let revision = generation_in(entry.owned("payload") ?? "", (entry.number_of("revision") ?? 0.0).to_i64())
+    body_page(blocks, revision, "text")
+}
+
+priv fn body_page(blocks: Vec<server.values.Value>, revision: f64, encoding: str) -> Option<server.values.Value> {
+    if blocks.len() == 0 { return .None }
+    let page = server.values.object()
+        .with_real("revision", revision)
+        .with_text("encoding", encoding)
+        .with_copy("text", blocks[0])
+        .with_copy("position", blocks[0])
+    .Some(if blocks.len() > 1 { page.with_copy_as("nextPosition", blocks[1], "position") } else { page })
+}

@@ -1,0 +1,78 @@
+namespace server.chromium
+
+priv linear struct Keeper { app: server.app.App, browser: server.tabs.Browser, reached: Reached, process: Process }
+
+priv linear struct Drain { output: server.processes.ChildOutput }
+
+linear enum Process { Ours { child: server.processes.Child, profile: str }, Theirs }
+
+struct Manner { kind: server.tabs.Kind, is_headless: bool }
+
+priv const QUIET_MS: u64 = 60000
+priv const CLOSING_MS: u64 = 500
+priv const POLITE_NS: u64 = 500000000
+priv const INSISTENT_NS: u64 = 1500000000
+priv const FINAL_NS: u64 = 10000000000
+
+fn keep(app: server.app.App, move reached: Reached, move process: Process, manner: Manner) -> server.tabs.Browser needs { server.app.AppHost } {
+    let is_owned = process is .Ours { .. }
+    let voice = server.cdp.voice_through(reached.conversation.outbox)
+    let browser = server.tabs.Browser.new(move voice, manner.kind, .None, downloads_folder(app), is_owned, manner.is_headless)
+    let keeper = Keeper { app: app.share(), browser: browser.share(), reached: move reached, process: move process }
+    app.crew.keep(std.sys.Thread.spawn<Keeper, ()>(move keeper, std.sys.Thread.Options {}, |move keeper| { Keeper.run(move keeper) }), { move refused => Keeper.end(move refused) })
+    if app.is_closing() { close(browser) }
+    move browser
+}
+
+pub fn close(browser: server.tabs.Browser) needs { server.app.AppHost } {
+    if browser.is_owned && !browser.is_closed() { let _: Option<server.values.Value> = try browser.ask("Browser.close", server.values.object(), .None, CLOSING_MS) }
+    browser.close()
+}
+
+pub fn downloads_folder(app: server.app.App) -> str { server.files.join(browser_folder(app), "downloads") }
+
+pub fn browser_folder(app: server.app.App) -> str { server.files.join(app.settings.data, "browser") }
+
+fn drain(app: server.app.App, move output: server.processes.ChildOutput) needs { server.app.AppHost } {
+    app.crew.keep(std.sys.Thread.spawn<Drain, ()>(Drain { output: move output }, std.sys.Thread.Options {}, |move drain| {
+        let Drain { output } = move drain
+        let _ = output.follow({ _ => })
+        server.processes.ChildOutput.release(move output)
+    }), { move refused =>
+        let Drain { output } = move refused
+        server.processes.ChildOutput.release(move output)
+    })
+}
+
+fn stop(child: server.processes.Child) needs { server.app.AppHost } {
+    if child.wait_exit(POLITE_NS) { return }
+    child.signal(std.sys.Signal.Term.number())
+    if child.wait_exit(INSISTENT_NS) { return }
+    child.signal(std.sys.SIGKILL)
+    let _ = child.wait_exit(FINAL_NS)
+}
+
+priv fn Keeper.run(move keeper: Keeper) needs { server.app.AppHost } {
+    let Keeper { app, browser, reached, process } = move keeper
+    let Reached { connection, conversation } = move reached
+    conversation.hold(mut connection, QUIET_MS, { moment, mut connection =>
+        if moment is .Heard { message: .Text { text } } { browser.hear(text) }
+    })
+    Keeper.end(Keeper { app: move app, browser: move browser, reached: Reached { connection: move connection, conversation: move conversation }, process: move process })
+}
+
+priv fn Keeper.end(move keeper: Keeper) needs { server.app.AppHost } {
+    let Keeper { app, browser, reached, process } = move keeper
+    browser.end()
+    Reached.close(move reached)
+    server.tabs.Browser.release(move browser)
+    match move process {
+        .Ours { child, profile } => {
+            stop(child)
+            server.processes.Child.release(move child)
+            app.browsers.running.drop(profile)
+        },
+        .Theirs => {},
+    }
+    server.app.App.release(move app)
+}

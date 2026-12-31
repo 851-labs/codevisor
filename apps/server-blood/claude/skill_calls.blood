@@ -1,0 +1,60 @@
+namespace server.claude
+
+priv const SKILL_FOLDER: str = "Base directory for this skill:"
+
+pub struct SkillCall { pub name: str, pub parent: Option<str> = .None, pub has_result: bool = false }
+
+pub fn Calls.begin_skill(mut calls: Calls, id: str, input: server.values.Value, parent: Option<str>) -> server.values.Value {
+    let name = std.text.trim(input.owned("skill") ?? "").clone()
+    if name == "" { return server.values.object() }
+    calls.skills.insert(id.clone(), SkillCall { name: name.clone(), parent: parent.clone() })
+    skill_note(name, true)
+}
+
+pub fn Calls.end_skill(mut calls: Calls, id: str, has_failed: bool) -> server.values.Value {
+    let .Some(call) = calls.skills.get_cloned(id) else { return server.values.object() }
+    let note = skill_note(call.name, !has_failed)
+    if has_failed {
+        let _ = calls.skills.remove(id)
+    } else {
+        call.has_result = true
+        calls.skills.insert(id.clone(), call)
+    }
+    note
+}
+
+pub fn State.attach_skill_text(mut state: State, content: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    let text = std.text.join([block.owned("text") ?? "" for block in content.items()], "")
+    let .Ok(rest) = try text.strip_prefix(SKILL_FOLDER) else { return false }
+    let end = rest.find("\n") ?? rest.len
+    let .Some(id) = state.calls.awaiting_skill(last_folder(rest[..end])) else { return true }
+    let removed: Option<SkillCall> = state.calls.skills.remove(id)
+    let call = removed ?? SkillCall { name: "" }
+    let instructions = std.text.trim(rest[end..]).clone()
+    let block = server.values.object().with("content", server.harness.text_content(instructions)).with_text("type", "content")
+    state.emitter.output(tool_update(id)
+        .with_all(skill_note(call.name, true))
+        .with("content", server.values.list([block]))
+        .with_text("rawOutput", instructions)
+        .with_some_text("parentToolCallId", call.parent))
+    true
+}
+
+priv fn Calls.awaiting_skill(calls: Calls, folder: str) -> Option<str> {
+    let first: Option<str> = .None
+    for (id, call) in calls.skills.entries() {
+        if !call.has_result { continue }
+        if call.name == folder || call.name.ends_with(":$folder") { return .Some(id.clone()) }
+        if first is .None { first = .Some(id.clone()) }
+    }
+    first
+}
+
+priv fn last_folder(path: str) -> str {
+    let parts: Vec<str> = [part.clone() for part in std.text.trim(path).split("/") if part != ""]
+    if parts.len() == 0 { "" } else { parts[parts.len() - 1].clone() }
+}
+
+priv fn skill_note(name: str, is_ok: bool) -> server.values.Value {
+    server.values.object().with("_meta", server.values.object().with("codevisorSkill", server.values.object().with_text("name", name).with_flag("ok", is_ok)))
+}

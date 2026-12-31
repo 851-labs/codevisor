@@ -1,0 +1,70 @@
+namespace server.claude
+
+priv const PDF: str = "application/pdf"
+priv const IMAGE_TYPES: [str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"]
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let answers = std.sync.Channel.unbounded<Answer>()
+    defer std.sync.Channel.release(move answers)
+    session.act { mut state => state.take_prompt(server.values.list(content_of(prompt)), answers.sink()) }
+    gate.open()
+    match try answers.recv() {
+        .Ok(.Stopped { reason }) => reason.clone(),
+        .Ok(.Refused { failure }) => fail failure.clone(),
+        .Err(_) => fail retired_failure(),
+    }
+}
+
+pub fn Session.steer(session: Session, prompt: server.harness.Prompt, id: Option<str>) -> bool needs { std.sys.Random } { session.change { mut state => state.steer(content_of(prompt), id) } }
+
+pub fn Session.interrupt_step(session: Session) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let queued: Option<Vec<str>> = session.change { mut state => if state.can_take_steer() && state.steers.len() > 0 { .Some(state.queued_steers()) } else { .None } }
+    let .Some(messages) = queued else { return false }
+    let withdrawn: Vec<str> = [message.clone() for message in messages if session.withdraw_message(message)]
+    if withdrawn.len() == 0 { return true }
+
+    session.change { mut state =>
+        state.is_step_interrupted = true
+        state.requeue_steers(withdrawn)
+    }
+    let _ = session.request("interrupt", server.values.object())?
+    true
+}
+
+pub fn Session.withdraw_steer(session: Session, id: str) -> bool {
+    let message = session.change { mut state => state.message_of(id) }
+    let .Some(queued) = message else { return false }
+    if !session.withdraw_message(queued) { return false }
+    session.change { mut state => state.steers.retain({ steer => steer.id != id }) }
+    true
+}
+
+priv fn Session.withdraw_message(session: Session, message: str) -> bool {
+    match try session.request("cancel_async_message", server.values.object().with_text("message_uuid", message)) {
+        .Ok(answer) => answer.is_on("cancelled"),
+        .Err(_) => false,
+    }
+}
+
+priv fn State.queued_steers(state: State) -> Vec<str> { if state.is_step_interrupted { [] } else { [steer.message.clone() for steer in state.steers] } }
+
+priv fn State.message_of(state: State, id: str) -> Option<str> {
+    let at = state.steers.find_index({ steer => steer.id == id })?
+    .Some(state.steers[at].message.clone())
+}
+
+pub fn content_of(prompt: server.harness.Prompt) -> Vec<server.values.Value> {
+    let media: Vec<server.values.Value> = []
+    for attachment in prompt.attachments { if attachment.inline is .Some(inline) && media_block(inline) is .Some(block) { media.push(block) } }
+    let text = server.harness.with_attachment_notes(prompt.text, prompt.attachments)
+    if text == "" && media.len() > 0 { return media }
+    let blocks: Vec<server.values.Value> = [server.harness.text_content(text)]
+    blocks.append_move(move media)
+    blocks
+}
+
+priv fn media_block(inline: server.harness.Inline) -> Option<server.values.Value> {
+    if inline.mime_type != PDF && !server.harness.is_one_of(inline.mime_type, IMAGE_TYPES) { return .None }
+    let source = server.values.object().with_text("data", inline.base64).with_text("media_type", inline.mime_type).with_text("type", "base64")
+    .Some(server.values.object().with("source", source).with_text("type", if inline.mime_type == PDF { "document" } else { "image" }))
+}

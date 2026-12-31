@@ -1,0 +1,89 @@
+namespace server.terminals
+
+priv const CLEAR_SCREEN_AND_HISTORY: str = "\u{1b}[H\u{1b}[2J\u{1b}[3J"
+priv const CLEAR_HISTORY: str = "\u{1b}[3J"
+priv const REDRAW_KEY: str = "\u{c}"
+
+pub fn Terminals.connect(mut terminals: Terminals, request: u64, id: str, last_seq: u64, connection: u64) needs { ScreenEngine } {
+    let .Some(at) = terminals.wanted(request, "connectTerminal", id) else { return }
+    terminals.done(request)
+    terminals.queue(connection, .Size { size: terminals.list[at].sizes.current })
+    let missed = terminals.list[at].catch_up(last_seq)
+    for frame in move missed { terminals.queue(connection, frame) }
+    terminals.list[at].viewers.push(connection)
+    terminals.connections.insert(connection, id.clone())
+}
+
+pub fn Terminals.disconnect(mut terminals: Terminals, connection: u64) needs { TerminalHost } {
+    let _ = terminals.frames.remove(connection)
+    let .Some(id) = terminals.connections.remove(connection) else { return }
+    let .Some(at) = terminals.position(id) else { return }
+    terminals.list[at].viewers.retain { viewer => viewer != connection }
+    terminals.drop_if_unwatched(at)
+}
+
+pub fn Terminals.take_client_frame(mut terminals: Terminals, request: u64, id: str, frame: ClientFrame) needs { TerminalHost } {
+    let operation = "handleClientFrame"
+    let .Some(at) = terminals.wanted(request, operation, id) else { return }
+    if terminals.list[at].is_closed {
+        if terminals.list[at].is_external { return terminals.done(request) }
+        return terminals.refuse(request, operation, "Terminal already closed: $id")
+    }
+    if terminals.list[at].has_seen(frame.client, frame.seq) { return terminals.done(request) }
+    match frame.action {
+        .Input { text, claims } => {
+            if claims { terminals.apply_size(at, terminals.list[at].sizes.claim(frame.client)) }
+            terminals.type_into(at, text)
+        },
+        .Resize { size } => {
+            if !size.is_possible() { return terminals.refuse(request, operation, "Terminal dimensions must be positive") }
+            terminals.apply_size(at, terminals.list[at].sizes.resize(frame.client, size))
+        },
+        .Focus => terminals.apply_size(at, terminals.list[at].sizes.claim(frame.client)),
+        .Hide => terminals.apply_size(at, terminals.list[at].sizes.hide(frame.client)),
+        .Clear => terminals.clear(at),
+        .Close => { return terminals.close(request, operation, id) },
+    }
+    terminals.done(request)
+}
+
+pub fn Terminals.release_client(mut terminals: Terminals, id: str, client: str) needs { TerminalHost } {
+    let .Some(at) = terminals.position(id) else { return }
+    if terminals.list[at].is_closed { return }
+    terminals.apply_size(at, terminals.list[at].sizes.hide(client))
+}
+
+pub fn Terminals.read_screen(mut terminals: Terminals, request: u64, id: str, as_text: bool) needs { ScreenEngine } {
+    let .Some(at) = terminals.wanted(request, "readScreen", id) else { return }
+    let screen = terminals.list[at].screen
+    terminals.effects.push(.Text { request, text: if as_text { screen.text() } else { screen.redraw() } })
+}
+
+pub fn Terminals.resize_host(mut terminals: Terminals, at: u64, size: Size) needs { PtyDevice } {
+    match terminals.list[at].host.clone() {
+        .Shell { key } => { if terminals.shell_position(key) is .Some(shell) { terminals.shells[shell].resize(size) } },
+        .Elsewhere { .. } => {
+            let _ = terminals.call(.Resize { terminal: terminals.list[at].id.clone(), size }, .None)
+        },
+        .Nothing | .Queued { .. } => {},
+    }
+}
+
+priv fn Terminals.apply_size(mut terminals: Terminals, at: u64, changed: Option<Size>) needs { PtyDevice, ScreenEngine } {
+    let .Some(size) = changed else { return }
+    terminals.resize_host(at, size)
+    terminals.list[at].screen.resize(size)
+    for connection in terminals.list[at].viewers.clone() { terminals.queue(connection, .Size { size }) }
+}
+
+priv fn Terminals.clear(mut terminals: Terminals, at: u64) needs { TerminalHost } {
+    let is_at_prompt = terminals.is_at_prompt(at)
+    terminals.push_output(at, if is_at_prompt { CLEAR_SCREEN_AND_HISTORY } else { CLEAR_HISTORY })
+    if is_at_prompt { terminals.type_into(at, REDRAW_KEY) }
+}
+
+priv fn Terminals.is_at_prompt(terminals: Terminals, at: u64) -> bool needs { PtyDevice } {
+    let .Some(key) = terminals.list[at].shell_key() else { return false }
+    let .Some(shell) = terminals.shell_position(key) else { return false }
+    terminals.shells[shell].is_at_prompt()
+}

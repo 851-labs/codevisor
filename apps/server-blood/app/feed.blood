@@ -1,0 +1,125 @@
+namespace server.app
+
+pub linear struct Feed { priv listeners: std.sync.Shared<std.sync.Mutex<Listeners>> }
+
+pub linear struct Following { priv id: u64, priv events: std.sync.Channel<server.values.Value>, priv feed: Feed }
+
+pub linear struct Watching { priv id: u64, priv feed: Feed }
+
+priv linear struct Listeners { last_id: u64, all: Vec<Listener> }
+
+priv linear struct Listener { id: u64, kinds: Vec<str>, session: Option<str>, ear: Ear }
+
+priv linear enum Ear { Events { sink: std.sync.Sink<server.values.Value> }, Wakes { outbox: server.http.Outbox } }
+
+pub fn Feed.new() -> Feed { Feed { listeners: std.sync.Shared.new_mutex(Listeners { last_id: 0, all: Vec.new_linear<Listener>() }) } }
+
+pub fn Feed.share(feed: Feed) -> Feed { Feed { listeners: feed.listeners.share() } }
+
+pub fn Feed.release(move feed: Feed) {
+    let Feed { listeners } = move feed
+    std.sync.Shared.release_mutex_with(move listeners, { move last => Listeners.release(move last) })
+}
+
+pub fn Feed.publish(feed: Feed, event: server.values.Value) {
+    let kind = event.said("kind")
+    let subject = event.said("subjectId")
+    feed.listeners.with_mutex({ mut listeners =>
+        for listener in listeners.all { if listener.wants(kind, subject) { listener.tell(event) } }
+    })
+}
+
+pub fn Feed.follow(feed: Feed, kinds: Vec<str>) -> Following {
+    let events = std.sync.Channel.unbounded<server.values.Value>()
+    let id = feed.add(kinds, .None, .Events { sink: events.sink() })
+    Following { id, events: move events, feed: feed.share() }
+}
+
+pub fn Feed.watch(feed: Feed, session: Option<str>, outbox: server.http.Outbox) -> Watching {
+    let id = feed.add([], session, .Wakes { outbox: outbox.share() })
+    Watching { id, feed: feed.share() }
+}
+
+pub fn Feed.watch_kinds(feed: Feed, kinds: Vec<str>, outbox: server.http.Outbox) -> Watching {
+    let id = feed.add(kinds, .None, .Wakes { outbox: outbox.share() })
+    Watching { id, feed: feed.share() }
+}
+
+pub fn Feed.close(feed: Feed) {
+    feed.listeners.with_mutex({ mut listeners =>
+        for listener in listeners.all { listener.close() }
+    })
+}
+
+pub fn Following.next(following: Following) -> Option<server.values.Value> { try following.events.recv() }
+
+pub fn Following.next_within(following: Following, patience_ns: u64) -> Option<server.values.Value> {
+    match following.events.recv_timeout(patience_ns) {
+        .Ok(event) => .Some(event.clone()),
+        .Err(_) => .None,
+    }
+}
+
+pub fn Following.is_over(following: Following) -> bool { following.events.is_closed() }
+
+pub fn Following.end(move following: Following) {
+    let Following { id, events, feed } = move following
+    feed.drop(id)
+    std.sync.Channel.release(move events)
+    Feed.release(move feed)
+}
+
+pub fn Watching.end(move watching: Watching) {
+    let Watching { id, feed } = move watching
+    feed.drop(id)
+    Feed.release(move feed)
+}
+
+priv fn Feed.add(feed: Feed, kinds: Vec<str>, session: Option<str>, move ear: Ear) -> u64 {
+    feed.listeners.with_mutex({ mut listeners =>
+        listeners.last_id += 1
+        listeners.all.push_linear(Listener { id: listeners.last_id, kinds: kinds.clone(), session: session.clone(), ear: move ear })
+        listeners.last_id
+    })
+}
+
+priv fn Feed.drop(feed: Feed, id: u64) {
+    feed.listeners.with_mutex({ mut listeners =>
+        let .Some(at) = listeners.all.find_index({ known => known.id == id }) else { return }
+        if (try listeners.all.swap_remove(at)) is .Ok(listener) { Listener.release(move listener) }
+    })
+}
+
+priv fn Listener.wants(listener: Listener, kind: str, subject: str) -> bool {
+    if listener.session is .Some(session) && session != subject { return false }
+    listener.kinds.len() == 0 || listener.kinds.contains(kind)
+}
+
+priv fn Listener.tell(listener: Listener, event: server.values.Value) {
+    match listener.ear {
+        .Events { sink } => { let _ = sink.send(event.clone()) },
+        .Wakes { outbox } => outbox.wake(),
+    }
+}
+
+priv fn Listener.close(listener: Listener) {
+    match listener.ear {
+        .Events { sink } => sink.close(),
+        .Wakes { outbox } => outbox.close(GOING_AWAY, "Server closing"),
+    }
+}
+
+priv fn Listener.release(move listener: Listener) {
+    let Listener { id, kinds, session, ear } = move listener
+    match move ear {
+        .Events { sink } => std.sync.Sink.release(move sink),
+        .Wakes { outbox } => server.http.Outbox.release(move outbox),
+    }
+}
+
+priv fn Listeners.release(move listeners: Listeners) {
+    let Listeners { last_id, all } = move listeners
+    std.Vec.drain_with(move all, { move last => Listener.release(move last) })
+}
+
+priv const GOING_AWAY: u16 = 1001

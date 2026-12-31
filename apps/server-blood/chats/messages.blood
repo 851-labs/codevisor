@@ -1,0 +1,112 @@
+namespace server.chats
+
+pub struct NewMessage {
+    pub session: str,
+    pub role: str,
+    pub message: Option<str>,
+    pub text: str,
+    pub is_generating: bool,
+    pub attachments: Option<server.values.Value>,
+}
+
+priv const LATEST_ITEM: str = "select id from chat_items where session_id = ? order by position desc limit 1"
+priv const SET_STATUS: str = "update chat_items set status = ?, updated_at = ?, revision = revision + 1 where id = ?"
+priv const REPLACE_PART_TEXT: str = "update chat_parts set text = ?, revision = revision + 1 where item_id = ? and kind = 'text'"
+priv const HAS_MESSAGE: str = "select 1 from chat_items where session_id = ? and message_id = ? limit 1"
+priv const ANSWER_AFTER: str = """
+    select 1 from chat_items as input
+    join chat_items as answer
+      on answer.session_id = input.session_id
+     and answer.position > input.position
+     and answer.role = 'assistant'
+     and answer.status != 'streaming'
+    where input.session_id = ? and input.message_id = ?
+    limit 1
+    """
+priv const QUIET_SESSIONS: str = """
+    select distinct item.session_id from chat_items as item join sessions on sessions.id = item.session_id
+      where item.role = 'assistant' and item.status = 'streaming'
+        and coalesce(sessions.last_event_at, sessions.created_at) <= ?1
+    union
+    select id from sessions
+      where pending_question is not null and coalesce(last_event_at, created_at) <= ?1
+    """
+priv const STALE_STREAMING: str = """
+    select id from chat_items
+    where session_id = ? and role = 'assistant' and status = 'streaming' and id != ?
+    order by position asc
+    """
+priv const FORGET_CURRENT: str = "update session_chat_state set current_item_id = null where session_id = ? and current_item_id = ?"
+priv const SAVED_ACTION: str = "select response from session_actions where session_id = ? and client_action_id = ?"
+priv const SAVE_ACTION: str = """
+    insert into session_actions (session_id, client_action_id, action_kind, response, created_at)
+    values (?, ?, ?, ?, ?)
+    on conflict(session_id, client_action_id) do nothing
+    """
+
+pub fn append_message(mut db: server.db.Database, message: NewMessage) needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try write_message(mut db, message) })? }
+
+pub fn has_message(mut db: server.db.Database, session: str, message: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(HAS_MESSAGE, [sql.text(session), sql.text(message)])? }
+
+pub fn has_answer_after(mut db: server.db.Database, session: str, message: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(ANSWER_AFTER, [sql.text(session), sql.text(message)])? }
+
+pub fn quiet_streaming_sessions(mut db: server.db.Database, since: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(QUIET_SESSIONS, [sql.text(since)])? }
+
+pub fn close_stale_answers(mut db: server.db.Database, session: str, except: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    server.workspaces.require_session(mut db, session)?
+    db.atomic({ mut db => try finish_stale(mut db, session, except) })?
+}
+
+pub fn saved_action(mut db: server.db.Database, session: str, action: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(raw) = db.text(SAVED_ACTION, [sql.text(session), sql.text(action)])? else { return .None }
+    server.values.parse_json_text(raw)
+}
+
+pub fn save_action(mut db: server.db.Database, session: str, action: str, kind: str, response: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_ACTION, [sql.text(session), sql.text(action), sql.text(kind), sql.text(response.to_json()), sql.text(server.db.now())])?
+}
+
+priv fn write_message(mut db: server.db.Database, message: NewMessage) needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let has_files = message.attachments is .Some(files) && files.items().len > 0
+    let latest = db.text(LATEST_ITEM, [sql.text(message.session)])?
+    let routed = route_of(mut db, message.session, "message:${message.role}", message.message)?
+    if routed is .Some(id) && !has_files && routed == latest {
+        extend_message(mut db, id, message, at)?
+    } else {
+        create_message(mut db, message, at, has_files)?
+    }
+    let _ = db.run(TOUCH_SESSION, [sql.text(at), sql.text(message.session)])?
+}
+
+priv fn extend_message(mut db: server.db.Database, id: str, message: NewMessage, at: str) needs { server.db.Host } fails { server.db.Failure } {
+    let key = "message::${message.message ?? ""}"
+    append_text(mut db, id, key, message.text)?
+    let _ = db.run(REPLACE_PART_TEXT, [sql.text(read_text(mut db, id, key, PREVIEW_UNITS)?), sql.text(id)])?
+    let _ = db.run(SET_STATUS, [sql.text(message.status()), sql.text(at), sql.text(id)])?
+}
+
+priv fn create_message(mut db: server.db.Database, message: NewMessage, at: str, has_files: bool) needs { server.db.Host } fails { server.db.Failure } {
+    let new = NewItem {
+        role: message.role.clone(),
+        created_at: at.clone(),
+        status: message.status(),
+        text: .Some(message.text.clone()),
+        message: message.message.clone(),
+        attachments: message.attachments.clone(),
+    }
+    let id = create_item(mut db, message.session, new)?
+    if message.message is .Some(known) && !has_files { set_route(mut db, message.session, "message:${message.role}:$known", id)? }
+}
+
+priv fn NewMessage.status(message: NewMessage) -> str { if message.is_generating { "streaming" } else { "complete" } }
+
+priv fn finish_stale(mut db: server.db.Database, session: str, except: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let stale = db.texts(STALE_STREAMING, [sql.text(session), sql.text(except)])?
+    for item in stale {
+        finish_assistant(mut db, session, item, at, Stop { reason: .Some("end_turn") })?
+        let _ = db.run(FORGET_CURRENT, [sql.text(session), sql.text(item)])?
+    }
+    stale.len().to_i64()
+}

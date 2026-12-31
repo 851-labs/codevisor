@@ -1,0 +1,121 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum MirrorMethod {
+    ApplyMirror,
+    ChangedFileCount,
+    CommitSnapshot,
+    EnsureSnapshotRepo,
+    HasCommit,
+    OwnedMirrors,
+    PrepareMirror,
+    RemoveMirror,
+    ShareSourceObjects,
+    SourceCheckout,
+    TakeSnapshot,
+    WriteMirror,
+}
+
+pub fn MirrorMethod.named(name: str) -> Option<MirrorMethod> {
+    match name {
+        "files.applyMirror" => .Some(.ApplyMirror),
+        "files.changedFileCount" => .Some(.ChangedFileCount),
+        "files.commitSnapshot" => .Some(.CommitSnapshot),
+        "files.ensureSnapshotRepo" => .Some(.EnsureSnapshotRepo),
+        "files.hasCommit" => .Some(.HasCommit),
+        "files.ownedMirrors" => .Some(.OwnedMirrors),
+        "files.prepareMirror" => .Some(.PrepareMirror),
+        "files.removeMirror" => .Some(.RemoveMirror),
+        "files.shareSourceObjects" => .Some(.ShareSourceObjects),
+        "files.sourceCheckout" => .Some(.SourceCheckout),
+        "files.takeSnapshot" => .Some(.TakeSnapshot),
+        "files.writeMirror" => .Some(.WriteMirror),
+        _ => .None,
+    }
+}
+
+pub fn answer_mirror_method(method: MirrorMethod, request: Request, git: server.git.Git) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .ApplyMirror => answer_mirror(id, server.mirrors.apply_mirror(git, request.text(0)?, request.text(1)?, request.text(2)?, source_head(request, 3))?),
+        .ChangedFileCount => {
+            let count = server.mirrors.changed_file_count(git, snapshot_repo(request)?, request.optional_text(1), request.text(2)?)?
+            answer(id) { mut e => e.u64(count) }
+        },
+        .CommitSnapshot => answer_text(id, server.mirrors.commit_snapshot(git, snapshot_repo(request)?, request.text(1)?, request.optional_text(2))?),
+        .EnsureSnapshotRepo => {
+            server.mirrors.ensure_snapshot_repo(git, snapshot_repo(request)?)?
+            answer_done(id)
+        },
+        .HasCommit => answer_flag(id, server.mirrors.has_commit(git, snapshot_repo(request)?, request.text(1)?)),
+        .OwnedMirrors => answer_owned(id, server.mirrors.owned_mirrors(request.text(0)?)?),
+        .PrepareMirror => answer_mirror(id, server.mirrors.prepare_mirror(git, request.text(0)?, request.text(1)?, request.text(2)?, request.text(3)?)?),
+        .RemoveMirror => {
+            server.mirrors.remove_mirror(request.text(0)?, request.text(1)?)?
+            answer_done(id)
+        },
+        .ShareSourceObjects => {
+            server.mirrors.share_source_objects(snapshot_repo(request)?, request.text(1)?)?
+            answer_done(id)
+        },
+        .SourceCheckout => answer_source_checkout(id, server.mirrors.source_checkout(git, request.text(0)?)?),
+        .TakeSnapshot => answer_snapshot(id, server.mirrors.take_snapshot(git, snapshot_repo(request)?)?),
+        .WriteMirror => {
+            server.mirrors.write_mirror(request.text(0)?, request.text(1)?, request.number(2)?, request.bytes(3)?.view_of())?
+            answer_done(id)
+        },
+    }
+}
+
+pub fn snapshot_repo(request: Request) -> server.mirrors.SnapshotRepo fails { server.thrown.Thrown } {
+    server.mirrors.SnapshotRepo { git_folder: request.required_field(0, "gitDir")?, work_tree: request.required_field(0, "workTree")? }
+}
+
+pub fn pack_range(request: Request) -> server.mirrors.PackRange fails { server.thrown.Thrown } {
+    server.mirrors.PackRange {
+        commit: request.required_field(1, "commit")?,
+        base: request.text_field(1, "base"),
+        head: request.text_field(1, "head"),
+        base_head: request.text_field(1, "baseHead"),
+    }
+}
+
+priv fn source_head(request: Request, at: u64) -> Option<server.mirrors.SourceHead> {
+    let commit = request.text_field(at, "commit")?
+    .Some(server.mirrors.SourceHead { commit, branch: request.text_field(at, "branch") })
+}
+
+priv fn answer_mirror(id: u64, mirror: server.mirrors.PreparedMirror) -> server.wire.Frame {
+    answer(id) { mut e =>
+        write_present(mut e, [("path", .Some(mirror.path.clone())), ("head", mirror.head.clone()), ("sourceHead", mirror.source_head.clone())])
+    }
+}
+
+priv fn answer_owned(id: u64, mirrors: Vec<server.mirrors.OwnedMirror>) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.array(mirrors.len())
+        for mirror in mirrors {
+            write_present(mut e, [("mirrorId", .Some(mirror.mirror_id.clone())), ("owner", .Some(mirror.owner.clone()))])
+        }
+    }
+}
+
+priv fn answer_source_checkout(id: u64, found: Option<server.mirrors.SourceCheckout>) -> server.wire.Frame {
+    let .Some(checkout) = found else { return answer_done(id) }
+    answer(id) { mut e =>
+        e.map(2)
+        e.text("head")
+        write_present(mut e, [("commit", .Some(checkout.head.commit.clone())), ("branch", checkout.head.branch.clone())])
+        e.text("objects")
+        e.text(checkout.objects)
+    }
+}
+
+priv fn answer_snapshot(id: u64, snapshot: server.mirrors.Snapshot) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(2)
+        e.text("tree")
+        e.text(snapshot.tree)
+        e.text("skipped")
+        write_texts(mut e, snapshot.skipped)
+    }
+}

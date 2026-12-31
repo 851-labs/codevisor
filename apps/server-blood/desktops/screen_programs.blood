@@ -1,0 +1,73 @@
+namespace server.desktops
+
+priv const STAYS_KNOWN_MS: u64 = 30000
+priv const X_SESSIONS: str = "/usr/share/xsessions"
+priv const KNOWN_PROGRAMS: str = "screen.programs"
+
+fn screen_kinds(app: server.app.App, machine: Machine, found: Option<Session>) -> Vec<Kind> needs { server.app.AppHost } {
+    let session = found ?? return kinds_of_machine(app, machine)
+    let shown = shown_from(session) ?? return []
+    [if shown.is_x11 { Kind.X11 } else { Kind.Wlroots }]
+}
+
+fn missing_screen_programs(app: server.app.App, machine: Machine, kinds: Vec<Kind>) -> Vec<str> needs { server.app.AppHost } {
+    if kinds.is_empty() { return [] }
+    let missing: Vec<str> = []
+    if kinds.contains(.X11) && known_scraper(app, machine, true) is .None { missing.push("x0vncserver") }
+    if kinds.contains(.Wlroots) && known_scraper(app, machine, false) is .None { missing.push("wayvnc") }
+    if !has_notifier(app, machine) { missing.push(NOTIFIER.clone()) }
+    missing
+}
+
+priv fn has_notifier(app: server.app.App, machine: Machine) -> bool needs { server.app.AppHost } {
+    remembered(app, NOTIFIER, { => if machine.has_program(NOTIFIER) { Option<server.values.Value>.Some(server.values.flag(true)) } else { Option<server.values.Value>.None } }) is .Some(_)
+}
+
+fn why_all_too_old(app: server.app.App, machine: Machine, kinds: Vec<Kind>) -> Option<str> needs { server.app.AppHost } {
+    let reason: Option<str> = .None
+    for kind in kinds {
+        let scraper = known_scraper(app, machine, kind == .X11) ?? return .None
+        let old = scraper.old_text() ?? return .None
+        if reason is .None { reason = .Some(old) }
+    }
+    reason
+}
+
+fn known_scraper(app: server.app.App, machine: Machine, is_x11: bool) -> Option<Scraper> needs { server.app.AppHost } {
+    let known = remembered(app, if is_x11 { "x11" } else { "wlroots" }, { => scraper_value(machine.scraper_for(is_x11)) }) ?? return .None
+    .Some(Scraper { program: known.said("program"), has_control_socket: known.is_on("hasControlSocket"), too_old: known.owned("tooOld") })
+}
+
+fn look_again_for_programs(app: server.app.App) needs { server.app.AppHost } { app.desktops.drop(KNOWN_PROGRAMS) }
+
+fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+priv fn scraper_value(scraper: Option<Scraper>) -> Option<server.values.Value> {
+    let found = scraper ?? return .None
+    .Some(server.values.object().with_text("program", found.program).with_flag("hasControlSocket", found.has_control_socket).with_some_text("tooOld", found.too_old))
+}
+
+priv fn kinds_of_machine(app: server.app.App, machine: Machine) -> Vec<Kind> needs { server.app.AppHost } {
+    let has_wlroots = remembered(app, "machine-wlroots", { => .Some(server.values.flag(COMPOSITORS.to_vec().any({ program => machine.has_program(program) }))) })
+    let has_x11 = remembered(app, "machine-x11", { => .Some(server.values.flag(machine.has_x11())) })
+    let kinds: Vec<Kind> = []
+    if has_x11 is .Some(yes) && yes.as_flag() == .Some(true) { kinds.push(.X11) }
+    if has_wlroots is .Some(yes) && yes.as_flag() == .Some(true) { kinds.push(.Wlroots) }
+    if kinds.is_empty() { kinds.push(.X11) }
+    kinds
+}
+
+priv fn Machine.has_x11(machine: Machine) -> bool needs { std.sys.Fs, std.sys.Process } {
+    machine.system_names(X_SESSIONS).any({ name => name.ends_with(".desktop") }) || machine.has_program("Xorg")
+}
+
+priv fn remembered(app: server.app.App, name: str, look: () -> Option<server.values.Value>) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let all = app.desktops.get(KNOWN_PROGRAMS) ?? server.values.object()
+    let known = all.record(name)
+    if known.number_of("at") is .Some(at) && now_ms().to_f64() - at < STAYS_KNOWN_MS.to_f64() { return .Some(known.record("found")) }
+    let found = look() ?? return .None
+    let latest = app.desktops.get(KNOWN_PROGRAMS) ?? server.values.object()
+    latest.put(name, server.values.object().with_number("at", now_ms()).with("found", found.clone()))
+    app.desktops.put(KNOWN_PROGRAMS, latest)
+    .Some(found)
+}

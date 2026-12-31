@@ -1,0 +1,86 @@
+namespace server.tunnel
+
+pub shareable extern service Tunnels {
+    fn endpoint_id(secret: [u8], mut out: [u8]) -> u64 = "codevisor_net_endpoint_id"
+    fn plan(secret: [u8], policy: [u8], service: [u8]) -> u64 = "codevisor_net_plan"
+    fn plan_relay(plan: u64, url: [u8], quic_port: u32) = "codevisor_net_plan_relay"
+    fn plan_trust(plan: u64, pem: [u8]) = "codevisor_net_plan_trust"
+    fn plan_address(plan: u64, address: [u8]) = "codevisor_net_plan_address"
+    fn bind(plan: u64, mut problem: [u8]) -> u64 = "codevisor_net_bind"
+    fn share(tunnel: u64) -> u64 = "codevisor_net_share"
+    fn release(tunnel: u64) = "codevisor_net_release"
+    fn close(tunnel: u64) = "codevisor_net_close"
+    fn next_address(tunnel: u64, mut out: [u8]) -> u64 = "codevisor_net_next_address"
+    fn is_reachable(tunnel: u64, patience_ms: u64) -> i32 = "codevisor_net_is_reachable"
+    fn accept(tunnel: u64, mut remote: [u8], mut problem: [u8]) -> i64 = "codevisor_net_accept"
+}
+
+pub linear struct Endpoint { priv handle: u64 }
+
+pub struct Plan { pub secret: Vec<u8>, pub policy: str, pub relays: Vec<server.values.Value>, pub trusted: Vec<str>, pub addresses: Vec<str> }
+
+pub struct Address { pub endpoint: str, pub relay: Option<str>, pub direct: Vec<str> }
+
+pub struct Unbound { pub message: str }
+
+pub linear enum Caller { Arrived { fd: std.os.Fd, endpoint: str }, Refused { message: str }, Over }
+
+priv const SERVICE: str = "codevisor/channels/1"
+priv const LONGEST_ID: u64 = 128
+priv const LONGEST_PROBLEM: u64 = 512
+priv const LONGEST_ADDRESS: u64 = 16384
+priv const OVER: i64 = -1
+
+pub fn endpoint_id_of(secret: Vec<u8>) -> str needs { Tunnels } {
+    let out: Vec<u8> = Vec.filled(LONGEST_ID, 0)
+    let length = Tunnels.endpoint_id(secret, mut out)
+    std.text.from_utf8_lossy(out[..std.num.min(length, LONGEST_ID)])
+}
+
+pub fn Plan.bind(plan: Plan) -> Endpoint needs { Tunnels } fails { Unbound } {
+    let handle = Tunnels.plan(plan.secret, std.bytes.of_str(plan.policy), std.bytes.of_str(SERVICE))
+    if handle == 0 { fail Unbound { message: "the tunnel's key or path policy is invalid" } }
+    for relay in plan.relays { Tunnels.plan_relay(handle, std.bytes.of_str(relay.said("url")), (relay.number_of("quicPort") ?? 0.0).to_u64().to_u32()) }
+    for pem in plan.trusted { Tunnels.plan_trust(handle, std.bytes.of_str(pem)) }
+    for address in plan.addresses { Tunnels.plan_address(handle, std.bytes.of_str(address)) }
+    let problem: Vec<u8> = Vec.filled(LONGEST_PROBLEM, 0)
+    let bound = Tunnels.bind(handle, mut problem)
+    if bound == 0 { fail Unbound { message: ended_text(problem) } }
+    Endpoint { handle: bound }
+}
+
+pub fn Endpoint.share(endpoint: Endpoint) -> Endpoint needs { Tunnels } { Endpoint { handle: Tunnels.share(endpoint.handle) } }
+
+pub fn Endpoint.release(move endpoint: Endpoint) needs { Tunnels } {
+    let Endpoint { handle } = move endpoint
+    Tunnels.release(handle)
+}
+
+pub fn Endpoint.close(endpoint: Endpoint) needs { Tunnels } { Tunnels.close(endpoint.handle) }
+
+pub fn Endpoint.is_same(endpoint: Endpoint, other: Endpoint) -> bool { endpoint.handle == other.handle }
+
+pub fn Endpoint.is_reachable(endpoint: Endpoint, patience_ms: u64) -> bool needs { Tunnels } { Tunnels.is_reachable(endpoint.handle, patience_ms) == 1 }
+
+pub fn Endpoint.next_address(endpoint: Endpoint) -> Option<Address> needs { Tunnels } {
+    let out: Vec<u8> = Vec.filled(LONGEST_ADDRESS, 0)
+    let length = Tunnels.next_address(endpoint.handle, mut out)
+    if length == 0 || length > LONGEST_ADDRESS { return .None }
+    let lines = std.text.split(std.text.from_utf8_lossy(out[..length]), "\n")
+    if lines.len() < 2 { return .None }
+    .Some(Address { endpoint: lines[0].clone(), relay: if lines[1].is_empty() { .None } else { .Some(lines[1].clone()) }, direct: [line.clone() for line in lines[2..]] })
+}
+
+pub fn Endpoint.next_caller(endpoint: Endpoint) -> Caller needs { Tunnels } {
+    let remote: Vec<u8> = Vec.filled(LONGEST_ID, 0)
+    let problem: Vec<u8> = Vec.filled(LONGEST_PROBLEM, 0)
+    let raw = Tunnels.accept(endpoint.handle, mut remote, mut problem)
+    if raw >= 0 { return .Arrived { fd: std.os.from_raw(raw.to_i32()), endpoint: ended_text(remote) } }
+    if raw == OVER { .Over } else { .Refused { message: ended_text(problem) } }
+}
+
+pub fn Address.shown(address: Address) -> server.values.Value {
+    server.values.object().with_text("endpointId", address.endpoint).with_some_text("relayUrl", address.relay).with("directAddrs", server.values.texts(address.direct))
+}
+
+priv fn ended_text(bytes: Vec<u8>) -> str { std.text.from_utf8_lossy(bytes[..std.bytes.find_byte(bytes, 0, bytes.len(), 0)]) }

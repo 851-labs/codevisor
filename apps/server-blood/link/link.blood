@@ -1,0 +1,234 @@
+namespace server.link
+
+pub linear struct Link {
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv inbox: Inbox,
+    priv asks: std.sync.Sink<Ask>,
+    priv news: std.sync.Sink<News>,
+    priv wanted: std.sync.Sink<()>,
+}
+
+pub struct Ask { pub id: u64, pub method: str, pub params: server.values.Value, pub account: Option<Account> }
+
+pub enum News {
+    Titled { session: str, title: Option<str>, activity: Option<str> },
+    Restoring { completed: u64, total: u64 },
+    Fault { origin: str, message: str },
+    Loaded,
+    Lost,
+}
+
+linear struct State {
+    outgoing: Vec<server.wire.Outgoing>,
+    waiting: Vec<server.wire.Frame>,
+    is_ready: bool,
+    is_closing: bool,
+    is_held: bool,
+    has_stopped: bool,
+    generation: u64,
+    next_id: u64,
+    next_ref: u64,
+    pending: Vec<Pending>,
+    loaded: Vec<server.values.Value>,
+    accounts: Map<u64, Account>,
+    session_accounts: Map<str, Vec<u64>>,
+    answers: Map<str, str>,
+    frames: Vec<FrameListener>,
+    owned: Vec<i32>,
+}
+
+priv const NOT_ANSWERED: str = ""
+priv const CALLBACK: str = "$$callback"
+
+pub fn Link.share(link: Link) -> Link {
+    Link { state: link.state.share(), inbox: link.inbox.share(), asks: link.asks.share(), news: link.news.share(), wanted: link.wanted.share() }
+}
+
+pub fn Link.release(move link: Link) needs { std.sys.Fs } {
+    let Link { state, inbox, asks, news, wanted } = move link
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    Inbox.release(move inbox)
+    std.sync.Sink.release(move asks)
+    std.sync.Sink.release(move news)
+    std.sync.Sink.release(move wanted)
+}
+
+pub fn Link.ask(link: Link, request: Request) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    let call = link.begin(request, 0)
+    let outcome = try call.answer()
+    Call.close(move call)
+    match outcome {
+        .Ok(result) => result,
+        .Err(failure) => fail failure,
+    }
+}
+
+pub fn Link.begin(link: Link, request: Request, refs: u64) -> Call needs { std.sys.Fs } {
+    let heard = std.sync.Channel.unbounded<Heard>()
+    let sink = heard.sink()
+    let (id, first_ref, frame) = link.state.with_mutex({ mut state =>
+        let registered = state.register(request, refs, move sink)
+        if state.is_closing { state.fail_last(runner_stopped(request.method)) }
+        if state.is_held { state.fail_last(runner_held()) }
+        registered
+    })
+    if !link.is_held() { link.send_frame(frame) }
+    let _ = link.wanted.try_send(())
+    Call { id, first_ref, heard: move heard, link: link.share() }
+}
+
+pub fn Link.reply(link: Link, id: u64, outcome: Result<server.values.Value, str>) needs { std.sys.Fs } {
+    let reply = server.values.object().with_text("type", "reply").with_number("id", id)
+    match outcome {
+        .Ok(result) => link.send(reply.with("result", result.clone())),
+        .Err(message) => link.send(reply.with_text("error", message)),
+    }
+}
+
+pub fn Link.loaded(link: Link) -> Vec<server.values.Value> { link.state.with_mutex({ mut state => state.loaded.clone() }) }
+
+pub fn Link.is_ready(link: Link) -> bool { link.state.with_mutex({ mut state => state.is_ready }) }
+
+pub fn Link.has_caught_up(link: Link) -> bool { link.inbox.is_caught_up() }
+
+pub fn Link.opening(link: Link) -> Option<Opening> { link.inbox.opening() }
+
+pub fn Link.position(link: Link) -> Position { link.inbox.position() }
+
+pub fn Link.has_applied(link: Link, seq: u64) -> bool { link.inbox.has_applied(seq) }
+
+pub fn Link.next_route(link: Link) -> Option<str> { link.inbox.next_route() }
+
+pub fn Link.next_event(link: Link, route: str) -> Option<Arrived> { link.inbox.next_event(route) }
+
+pub fn Link.applied(link: Link, arrived: Arrived, stop_reason: str) needs { std.sys.Fs } {
+    if arrived.answers is .Some(key) { link.state.with_mutex({ mut state => if state.answers.contains(key) { state.answers.insert(key.clone(), stop_reason.clone()) } }) }
+    let progress = link.inbox.done(arrived)
+    if progress.acked is .Some(seq) {
+        link.send(server.values.object().with_text("type", "ack").with_text("journal", arrived.journal).with_number("seq", seq))
+    }
+    if progress.is_caught_up { link.settle_older() }
+}
+
+pub fn Link.shut(link: Link) needs { std.os.Libc } {
+    link.state.with_mutex({ mut state =>
+        state.is_closing = true
+        for outgoing in state.outgoing { outgoing.finish() }
+        for at in 0..state.pending.len() { state.pending[at].settle(state.late_answer(at)) }
+    })
+    link.wanted.close()
+    link.inbox.close()
+    link.asks.close()
+    link.news.close()
+}
+
+fn Link.send(link: Link, message: server.values.Value) needs { std.sys.Fs } { link.send_frame(server.runner.value_message(message)) }
+
+fn Link.send_frame(link: Link, frame: server.wire.Frame) needs { std.sys.Fs } {
+    let current = link.state.with_mutex({ mut state =>
+        if state.is_ready && state.outgoing.len() > 0 { return Option.Some(state.outgoing[0].share()) }
+        state.waiting.push(frame.clone())
+        Option<server.wire.Outgoing>.None
+    })
+    match move current {
+        .Some(outgoing) => {
+            outgoing.send(frame)
+            server.wire.Outgoing.close(move outgoing)
+        },
+        .None => {},
+    }
+}
+
+fn Link.forget(link: Link, id: u64) {
+    link.state.with_mutex({ mut state =>
+        let .Some(at) = state.position_of(id) else { return }
+        if (try state.pending.swap_remove(at)) is .Ok(pending) { state.drop_pending(move pending) }
+    })
+}
+
+fn Link.settle_older(link: Link) {
+    link.state.with_mutex({ mut state =>
+        let generation = state.generation
+        for at in 0..state.pending.len() {
+            if state.pending[at].generation >= generation { continue }
+            state.pending[at].settle(state.late_answer(at))
+        }
+    })
+}
+
+priv fn State.register(mut state: State, request: Request, refs: u64, move sink: std.sync.Sink<Heard>) -> (u64, u64, server.wire.Frame) {
+    state.next_id += 1
+    let id = state.next_id
+    let params = request.params.clone()
+    let account: Option<u64> = .None
+    if request.account is .Some(known) {
+        state.next_ref += 1
+        account = .Some(state.next_ref)
+        state.accounts.insert(state.next_ref, known.clone())
+        params.put("account", known.wire(state.next_ref))
+    }
+    if request.answer_key is .Some(key) {
+        params.put("answerKey", server.values.text(key))
+        state.answers.insert(key.clone(), NOT_ANSWERED.clone())
+    }
+    let first_ref = state.next_ref + 1
+    state.next_ref += refs
+    if refs > 0 && params.has("args") { params.put("args", with_references(params.items_of("args"), first_ref)) }
+    state.pending.push_linear(Pending {
+        id,
+        generation: state.generation,
+        method: request.method.clone(),
+        account,
+        answer_key: request.answer_key.clone(),
+        refs: Range { from: first_ref, count: refs },
+        reads: [],
+        is_settled: false,
+        sink: move sink,
+    })
+    let message = server.values.object().with_text("type", "request").with_number("id", id).with_text("method", request.method).with("params", params)
+    (id, first_ref, server.runner.value_message(message))
+}
+
+priv fn State.fail_last(mut state: State, failure: Failure) {
+    let last = state.pending.len() - 1
+    state.pending[last].settle(.Failed { failure: failure.clone() })
+}
+
+priv fn with_references(args: [server.values.Value], first_ref: u64) -> server.values.Value {
+    let numbered: Vec<server.values.Value> = []
+    for arg in args {
+        let place = arg.number_of(CALLBACK)
+        numbered.push(if place is .Some(offset) { server.values.object().with_number(CALLBACK, first_ref + offset.to_u64()) } else { arg.clone() })
+    }
+    server.values.list(numbered)
+}
+
+priv fn State.late_answer(state: State, at: u64) -> Heard {
+    let method = state.pending[at].method.clone()
+    let .Some(key) = state.pending[at].answer_key else { return .Failed { failure: runner_stopped(method) } }
+    let reason = state.answers.lookup(key) ?? NOT_ANSWERED
+    if reason == NOT_ANSWERED { return .Failed { failure: runner_stopped(method) } }
+    .Answered { result: server.values.object().with_text("stopReason", reason) }
+}
+
+fn State.position_of(state: State, id: u64) -> Option<u64> { state.pending.find_index({ known => known.id == id }) }
+
+priv fn State.drop_pending(mut state: State, move pending: Pending) {
+    if pending.answer_key is .Some(key) { let _ = state.answers.remove(key) }
+    if pending.account is .Some(ref) && !state.is_adopted(ref) { let _ = state.accounts.remove(ref) }
+    Pending.release(move pending)
+}
+
+priv fn State.is_adopted(state: State, ref: u64) -> bool {
+    for refs in state.session_accounts.values_view() {
+        if refs.contains(ref) { return true }
+    }
+    false
+}
+
+priv fn State.release(move state: State) needs { std.sys.Fs } {
+    let State { outgoing, waiting, is_ready, is_closing, is_held, has_stopped, generation, next_id, next_ref, pending, loaded, accounts, session_accounts, answers, frames, owned } = move state
+    std.Vec.drain_with(move pending, { move last => Pending.release(move last) })
+    std.Vec.drain_with(move frames, { move last => FrameListener.release(move last) })
+    std.Vec.drain_with(move outgoing, { move last => server.wire.Outgoing.close(move last) })
+}

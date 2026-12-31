@@ -1,0 +1,88 @@
+namespace server.gauges
+
+pub linear struct Board { priv readings: std.sync.Shared<std.sync.Mutex<Readings>> }
+
+priv struct Readings { cpu: Vec<server.values.Value>, gpu: Vec<server.values.Value>, latest: Option<Gpu> }
+
+priv const EVERY_MS: i64 = 3000
+priv const NAP_MS: i64 = 100
+priv const MOST_SAMPLES: u64 = 100
+
+pub fn Board.new() -> Board { Board { readings: std.sync.Shared.new_mutex(Readings { cpu: [], gpu: [], latest: .None }) } }
+
+pub fn Board.share(board: Board) -> Board { Board { readings: board.readings.share() } }
+
+pub fn Board.release(move board: Board) {
+    let Board { readings } = move board
+    std.sync.Shared.release_mutex(move readings)
+}
+
+pub fn keep_gauging(app: server.app.App) needs { server.app.AppHost } {
+    let before = ticks_now()
+    let has_gpu = app.gauges.note_gpu(gpu_use())
+    while !app.is_closing() {
+        nap(app, EVERY_MS)
+        let now = ticks_now()
+        app.gauges.note_cpu(now.used_since(before))
+        before = now
+        if has_gpu { let _ = app.gauges.note_gpu(gpu_use()) }
+    }
+}
+
+pub fn gauge_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if !request.is("GET", "/v1/machine/stats") { return .None }
+    if !app.settings.has_gauges { fail server.http.refused(501, "Machine stats unavailable") }
+    .Some(server.http.ok(app.gauges.shown(app.settings.home)))
+}
+
+fn Board.note_cpu(board: Board, percent: f64) needs { std.sys.Clock } {
+    let sample = sample_of(percent)
+    board.readings.with_mutex({ mut readings =>
+        readings.cpu.push(sample.clone())
+        keep_latest(mut readings.cpu)
+    })
+}
+
+fn Board.note_gpu(board: Board, reading: Option<Gpu>) -> bool needs { std.sys.Clock } {
+    let .Some(gpu) = reading else { return false }
+    let sample = sample_of(gpu.used_percent)
+    board.readings.with_mutex({ mut readings =>
+        readings.gpu.push(sample.clone())
+        keep_latest(mut readings.gpu)
+        readings.latest = .Some(gpu.clone())
+    })
+    true
+}
+
+fn Board.shown(board: Board, home: str) -> server.values.Value needs { server.app.AppHost } {
+    let readings: Readings = board.readings.with_mutex({ mut known => known.clone() })
+    let cpu = server.values.object().with_some_text("model", processor_model()).with_number("cores", Machine.cores())
+    let latest = readings.cpu.len()
+    if latest > 0 { cpu.put("usedPercent", server.values.real(readings.cpu[latest - 1].number_of("usedPercent") ?? 0.0)) }
+    let shown = server.values.object()
+        .with_text("sampledAt", server.db.now())
+        .with_number("uptimeSeconds", Machine.uptime())
+        .with("cpu", cpu.with("history", server.values.list(readings.cpu)))
+        .with("memory", memory_use())
+    if readings.latest is .Some(gpu) { shown.put("gpu", gpu_shown(gpu, readings.gpu)) }
+    let disk = server.files.total_bytes(home)
+    if disk == 0 { shown } else { shown.with("disk", usage(disk.saturating_sub(server.files.free_bytes(home)), disk)) }
+}
+
+priv fn gpu_shown(gpu: Gpu, history: Vec<server.values.Value>) -> server.values.Value {
+    let shown = server.values.object().with_some_text("model", gpu.model)
+    if gpu.cores is .Some(cores) { shown.put("cores", server.values.number(cores)) }
+    shown.with_real("usedPercent", gpu.used_percent).with("history", server.values.list(history.clone()))
+}
+
+priv fn sample_of(percent: f64) -> server.values.Value needs { std.sys.Clock } { server.values.object().with_text("at", server.db.now()).with_real("usedPercent", percent) }
+
+priv fn keep_latest(mut samples: Vec<server.values.Value>) { if samples.len() > MOST_SAMPLES { let _ = try samples.remove(0) } }
+
+priv fn nap(app: server.app.App, ms: i64) needs { std.sys.Clock } {
+    let left = ms
+    while left > 0 && !app.is_closing() {
+        std.sys.Clock.sleep(std.time.millis(NAP_MS))
+        left -= NAP_MS
+    }
+}

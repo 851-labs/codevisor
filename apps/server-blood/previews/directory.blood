@@ -1,0 +1,59 @@
+namespace server.previews
+
+priv const DIRECTORY_ADDRESS: u64 = 4
+priv const COUNT_BYTES: u64 = 2
+priv const INLINE_BYTES: u64 = 4
+priv const TIFF_SIGN: u64 = 42
+priv const SHORT_KIND: u64 = 3
+priv const LONG_KIND: u64 = 4
+
+@derive(Copy, Eq, Show) pub struct Directory { is_little: bool, start: u64, count: u64 }
+
+@derive(Copy, Eq, Show) priv struct Field { width: u64, count: u64, at: u64 }
+
+pub fn directory_of(tiff: [u8]) -> Option<Directory> {
+    if tiff.len == 0 { return .None }
+    let is_little = tiff[0] == LITTLE_ENDIAN
+    if number_at(tiff, 2, 2, is_little)? != TIFF_SIGN { return .None }
+    let start = number_at(tiff, DIRECTORY_ADDRESS, 4, is_little)?
+    .Some(Directory { is_little, start: start + COUNT_BYTES, count: number_at(tiff, start, COUNT_BYTES, is_little)? })
+}
+
+pub fn Directory.number(directory: Directory, tiff: [u8], tag: u64) -> Option<u64> {
+    let field = directory.field(tiff, tag)?
+    number_at(tiff, field.at, field.width, directory.is_little)
+}
+
+pub fn Directory.numbers(directory: Directory, tiff: [u8], tag: u64) -> Vec<u64> {
+    let .Some(field) = directory.field(tiff, tag) else { return [] }
+    [number_at(tiff, field.at + index * field.width, field.width, directory.is_little) ?? 0 for index in 0..field.count]
+}
+
+pub fn Directory.bytes(directory: Directory, tiff: [u8], tag: u64) -> Option<Span> {
+    let field = directory.field(tiff, tag)?
+    .Some(Span { start: field.at, len: field.count * field.width })
+}
+
+pub fn Directory.field(directory: Directory, tiff: [u8], tag: u64) -> Option<Field> {
+    for index in 0..directory.count {
+        let at = directory.start + index * ENTRY_BYTES
+        if number_at(tiff, at, 2, directory.is_little)? == tag { return directory.field_at(tiff, at) }
+    }
+    .None
+}
+
+priv fn Directory.field_at(directory: Directory, tiff: [u8], at: u64) -> Option<Field> {
+    let width = width_of(number_at(tiff, at + 2, 2, directory.is_little)?)
+    let count = number_at(tiff, at + 4, 4, directory.is_little)?
+    if count > tiff.len { return .None }
+    if count * width <= INLINE_BYTES { return .Some(Field { width, count, at: at + 8 }) }
+    .Some(Field { width, count, at: number_at(tiff, at + 8, 4, directory.is_little)? })
+}
+
+priv fn width_of(kind: u64) -> u64 {
+    match kind {
+        SHORT_KIND => 2,
+        LONG_KIND => 4,
+        _ => 1,
+    }
+}

@@ -1,0 +1,60 @@
+namespace server.acp
+
+priv const SIGNED_OUT: f64 = -32000.0
+priv const TOO_MANY_REQUESTS: f64 = 429.0
+priv const INTERNAL_ERROR: f64 = -32603.0
+priv const GEMINI_QUOTA: str = "(?i)exhausted your (?:daily quota|capacity)|quota will reset after|INSUFFICIENT_G1_CREDITS|limit:\\s*0(?:[^\\d.]|$)|Suggested retry after \\d"
+priv const CLAUDE_LIMIT: str = "(?i)You[’']ve hit your"
+priv const GEMINI_TIP: str = "\n\n💡 Tip:"
+priv const STATUS_FIELDS: [str; 3] = ["httpStatusCode", "statusCode", "status"]
+priv const CODE_FIELDS: [str; 4] = ["errorKind", "codexErrorInfo", "errorName", "code"]
+
+priv struct Rejection { code: f64, message: str, data: server.values.Value }
+
+pub fn thrown(refusal: server.harness.Refusal, operation: str) -> server.harness.Failure {
+    let failure = server.harness.refused(operation, refusal.message.clone())
+    failure.auth_required = refusal.code == .Some(SIGNED_OUT)
+    failure
+}
+
+pub fn is_signed_out(refusal: server.harness.Refusal) -> bool {
+    refusal.code == .Some(SIGNED_OUT) || std.text.lower(refusal.message).contains("authentication required")
+}
+
+pub fn stop_for(refusal: server.harness.Refusal, flavour: Flavour, now_ms: f64) -> Option<TurnEnd> {
+    if is_signed_out(refusal) { return .Some(stopped(server.values.object().with_text("stopKind", "authRequired"))) }
+    let rejection = Rejection { code: refusal.code?, message: refusal.message.clone(), data: server.values.parse_json_text(refusal.data) ?? server.values.null() }
+    let detail = rejection.detail()
+    if rejection.is_usage_limit() || flavour == .OpenCode && rejection.is_opencode_limit() { return .Some(stopped(server.harness.usage_limit_stop(detail, server.harness.reset_time_in(detail, now_ms)))) }
+
+    let failure = server.harness.HarnessFailure { message: detail, status: .Some(rejection.status()), code: rejection.error_code() }
+    if failure.kind() == "forbidden" { .Some(stopped(failure.stop())) } else { .None }
+}
+
+priv fn Rejection.is_usage_limit(rejection: Rejection) -> bool {
+    let kind = owned_text(rejection.data, "errorKind") ?? ""
+    let is_internal = rejection.code == INTERNAL_ERROR
+    rejection.code == TOO_MANY_REQUESTS && server.text.matches(rejection.message, GEMINI_QUOTA)
+        || is_internal && rejection.data.is_text("codexErrorInfo", "usageLimitExceeded")
+        || is_internal && kind == "rate_limit" && server.text.matches(rejection.message, CLAUDE_LIMIT)
+        || is_internal && kind == "billing_error"
+        || server.harness.is_out_of_credits(rejection.message)
+}
+
+priv fn Rejection.is_opencode_limit(rejection: Rejection) -> bool { rejection.code == INTERNAL_ERROR && server.opencode.is_usage_limit(rejection.message) }
+
+priv fn Rejection.detail(rejection: Rejection) -> str {
+    let plain = server.text.replaced(rejection.message, "^Internal error:\\s*", { found => "" })
+    let end = plain.find(GEMINI_TIP) ?? plain.len
+    std.text.trim(plain[..end]).clone()
+}
+
+priv fn Rejection.status(rejection: Rejection) -> f64 {
+    for name in STATUS_FIELDS { if rejection.data.number_of(name) is .Some(status) { return status } }
+    rejection.code
+}
+
+priv fn Rejection.error_code(rejection: Rejection) -> str {
+    for name in CODE_FIELDS { if owned_text(rejection.data, name) is .Some(code) { return code } }
+    ""
+}

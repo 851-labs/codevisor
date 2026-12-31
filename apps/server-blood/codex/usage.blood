@@ -1,0 +1,99 @@
+namespace server.codex
+
+priv const MS_IN_SECOND: f64 = 1000.0
+priv const MINUTES_IN_HOUR: f64 = 60.0
+priv const MINUTES_IN_DAY: f64 = 1440.0
+priv const FIVE_HOURS: f64 = 300.0
+priv const WEEK: f64 = 10080.0
+priv const FULL: f64 = 100.0
+
+pub fn usage_limits_from(response: server.values.Value, now_ms: f64) -> server.values.Value {
+    let limits = server.harness.field_of(response, "rateLimits") ?? response.clone()
+    let windows: Vec<server.values.Value> = []
+    if usage_window(limits, "primary", "Primary limit") is .Some(window) { windows.push(window) }
+    if usage_window(limits, "secondary", "Secondary limit") is .Some(window) { windows.push(window) }
+    let has_windows = windows.len() > 0
+    let found = server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(now_ms))
+        .with_text("harnessId", "codex")
+        .with_some_text("plan", text_in(limits, "planType"))
+        .with_text("state", if has_windows { "available" } else { "unavailable" })
+        .with("windows", server.values.list(windows))
+    if limits.object_of("credits") is .Some(credits) { found = found.with("credits", credits_from(credits.to_owned())) }
+    if has_windows { return found }
+    found.with_text("detail", "Codex did not return subscription usage limits for this account.")
+}
+
+pub fn exhausted_reset(limits: Option<server.values.Value>) -> Option<str> {
+    let known = limits?
+    let latest: Option<i64> = .None
+    for window in known.items_of("windows") {
+        if (window.number_of("usedPercent") ?? 0.0) < FULL { continue }
+        let .Some(text) = window.text_of("resetsAt") else { continue }
+        let .Some(moment) = server.text.moment_of(text) else { continue }
+        if (latest ?? 0) < moment { latest = .Some(moment) }
+    }
+    .Some(server.text.moment_text(latest?.to_f64()))
+}
+
+pub fn session_context_from(usage: server.values.Value) -> Option<server.values.Value> {
+    let last = usage.object_of("last")?
+    let most = token_count(usage, "modelContextWindow")
+    if most == 0.0 { return .None }
+    let input = token_count(last, "inputTokens")
+    let cached = std.num.min(token_count(last, "cachedInputTokens"), input)
+    let output = token_count(last, "outputTokens")
+    let reasoning = std.num.min(token_count(last, "reasoningOutputTokens"), output)
+    let said_total = token_count(last, "totalTokens")
+    let total = if said_total > 0.0 { said_total } else { input + output }
+    let categories: Vec<server.values.Value> = []
+    for (name, tokens) in [("Input", input - cached), ("Cached input", cached), ("Output", output - reasoning), ("Reasoning", reasoning), ("Free space", most - total)] {
+        if tokens > 0.0 { categories.push(server.values.object().with_text("name", name).with_real("tokens", tokens)) }
+    }
+    .Some(server.values.object()
+        .with_real("totalTokens", total)
+        .with_real("maxTokens", most)
+        .with("categories", server.values.list(categories))
+        .with("mcpTools", server.values.list([])))
+}
+
+pub fn text_in(value: server.values.Value, name: str) -> Option<str> { .Some(value.text_of(name)?.to_owned()) }
+
+priv fn usage_window(limits: server.values.Value, id: str, fallback: str) -> Option<server.values.Value> {
+    let window = limits.object_of(id)?
+    let used = window.number_of("usedPercent")?
+    let minutes = window.number_of("windowDurationMins")
+    let resets_at: Option<str> = match window.number_of("resetsAt") {
+        .Some(seconds) => .Some(server.text.moment_text(seconds * MS_IN_SECOND)),
+        .None => .None,
+    }
+    .Some(server.values.object()
+        .with_text("id", id)
+        .with_text("label", window_label(minutes, fallback))
+        .with_real("usedPercent", std.num.max(0.0, std.num.min(FULL, used)))
+        .with_some_real("durationMinutes", minutes)
+        .with_some_text("resetsAt", resets_at))
+}
+
+priv fn window_label(minutes: Option<f64>, fallback: str) -> str {
+    let .Some(length) = minutes else { return fallback.clone() }
+    if length == FIVE_HOURS { return "5-hour limit" }
+    if length == WEEK { return "Weekly limit" }
+    if is_whole(length / MINUTES_IN_DAY) { return "${server.text.number_text(length / MINUTES_IN_DAY)}-day limit" }
+    if is_whole(length / MINUTES_IN_HOUR) { return "${server.text.number_text(length / MINUTES_IN_HOUR)}-hour limit" }
+    fallback.clone()
+}
+
+priv fn is_whole(number: f64) -> bool { number.floor() == number }
+
+priv fn credits_from(credits: server.values.Value) -> server.values.Value {
+    let described = server.values.object().with_flag("hasCredits", credits.is_on("hasCredits")).with_flag("unlimited", credits.is_on("unlimited"))
+    if credits.text_of("balance") is .Some(balance) { return described.with_text("balance", balance.to_owned()) }
+    if credits.number_of("balance") is .Some(balance) { return described.with_text("balance", server.text.number_text(balance)) }
+    described
+}
+
+priv fn token_count(usage: server.values.Value, name: str) -> f64 {
+    let count = usage.number_of(name) ?? 0.0
+    if count > 0.0 { count } else { 0.0 }
+}

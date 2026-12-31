@@ -1,0 +1,75 @@
+namespace server.restarts
+
+struct Run {
+    state: str,
+    harnesses: Vec<str> = [],
+    current: Option<str> = .None,
+    started_at: str,
+    queue: Vec<str> = [],
+    scope: Scope,
+    ending: Ending = .Continue,
+    is_accepting: bool = false,
+}
+
+enum Ending { Continue, HoldForApp, RestartServer { channel: str, info: server.values.Value } }
+
+const RESTING: str = "idle"
+const PAUSING: str = "pausing"
+const UPDATING: str = "updating"
+const RESTARTING: str = "restarting"
+const HOLDING: str = "holding"
+const CONTINUING: str = "continuing"
+
+priv const RUN_CHANGED: str = "update.run.updated"
+
+fn Run.idle(now: str) -> Run { Run { state: RESTING.clone(), started_at: now.clone(), scope: all_chats() } }
+
+fn Run.is_busy(run: Run) -> bool { run.state != RESTING && run.state != CONTINUING }
+
+fn Run.awaits_restart(run: Run) -> bool { run.state == HOLDING || run.state == RESTARTING }
+
+fn Run.restarts_server(run: Run) -> bool { run.is_busy() && run.ending is .RestartServer { .. } }
+
+fn Run.lead(mut run: Run, ending: Ending) { if ending is .RestartServer { .. } || run.ending is .Continue { run.ending = ending.clone() } }
+
+fn run_of(app: server.app.App) -> Run { app.restarts.with({ mut state => state.run.clone() }) }
+
+pub fn run_state(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let run = run_of(app)
+    let pausing: u64 = if run.state == PAUSING { remaining(app)? } else { 0 }
+    server.values.object()
+        .with_text("state", run.state)
+        .with("harnessIds", server.values.texts(run.harnesses))
+        .with_some_text("currentHarnessId", run.current)
+        .with_text("startedAt", run.started_at)
+        .with_number("pausing", pausing)
+}
+
+fn advance(app: server.app.App, change: (mut Run) -> ()) needs { server.app.AppHost } {
+    app.restarts.with({ mut state => { change(mut state.run) } })
+    say_run(app)
+}
+
+fn note_chats_changed(app: server.app.App) needs { server.app.AppHost } {
+    let is_restart_over = run_of(app).awaits_restart() && !app.restarts.is_active()
+    if is_restart_over { advance(app, { mut run => { run.state = CONTINUING.clone() } }) }
+    if run_of(app).state == PAUSING { say_run(app) }
+    settle_continuing(app)
+}
+
+fn settle_continuing(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.db.now()
+    let has_settled = app.restarts.with({ mut state =>
+        if state.run.state != CONTINUING || state.paused.len() > 0 { return false }
+        state.run = Run.idle(now)
+        true
+    })
+    if has_settled { say_run(app) }
+}
+
+priv fn say_run(app: server.app.App) needs { server.app.AppHost } {
+    let told = try tell_run(app)
+    if told is .Err(failure) { log("Could not announce the update's progress: ${failure.message}") }
+}
+
+priv fn tell_run(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.say(RUN_CHANGED, "server", run_state(app)?)? }

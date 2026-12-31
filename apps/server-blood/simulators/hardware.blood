@@ -1,0 +1,106 @@
+namespace server.simulators
+
+priv const IDENTIFIER: str = r"^[A-Za-z0-9.\-_]{1,200}$"
+priv const IMAGE_NAME: str = r"^[A-Za-z0-9 _\-.]{1,120}$"
+priv const CHROME_PREFIX: str = "com.apple.dt.devicekit.chrome."
+priv const CHROMES: str = "/Library/Developer/DeviceKit/Chrome"
+priv const MASKS: str = "/Library/Developer/DeviceKit/FramebufferMasks"
+priv const RESOURCES: str = "Contents/Resources"
+priv const CORNERS: [str; 4] = ["cornerRadiusUL", "cornerRadiusUR", "cornerRadiusLL", "cornerRadiusLR"]
+
+fn is_identifier(text: str) -> bool { server.text.matches(text, IDENTIFIER) }
+
+fn device_type(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let mark = "type:$id"
+    if app.simulators.get(mark) is .Some(known) { return known }
+    let detail = read_device_type(id)?
+    app.simulators.put(mark, detail)
+    detail
+}
+
+fn chrome(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let mark = "chrome:$id"
+    if app.simulators.get(mark) is .Some(known) { return known }
+    let name = id.strip_prefix(CHROME_PREFIX) ?? id
+    if !is_identifier(name) { fail server.http.bad_request("Invalid chrome") }
+    let resources = "$CHROMES/$name.devicechrome/$RESOURCES"
+    let text: Option<str> = try server.files.text_of("$resources/chrome.json")
+    let definition = server.values.parse_json_text(text ?? fail server.http.not_found("Device chrome not found")) ?? fail server.http.refused(500, "Device chrome is unreadable")
+    let images = server.values.object()
+    for image in image_names(definition) { if pdf_at("$resources/$image.pdf") is .Some(pdf) { images.put(image, server.values.text(pdf)) } }
+    let shown = server.values.object().with_text("identifier", id).with("definition", definition).with("images", images)
+    app.simulators.put(mark, shown)
+    shown
+}
+
+priv fn read_device_type(id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let kind = declared_type(raw_listing()?, id) ?? fail server.http.not_found("Device type not found")
+    let bundle = kind.said("bundlePath")
+    let profile = plist_at("$bundle/$RESOURCES/profile.plist")?
+    let capabilities: Option<server.values.Value> = try plist_at("$bundle/$RESOURCES/capabilities.plist")
+    let screens = (capabilities ?? server.values.object()).record("capabilities").items_of("displays").to_vec()
+    server.values.object()
+        .with_text("identifier", id)
+        .with_copy("name", kind)
+        .with_text("productFamily", kind.owned("productFamily") ?? PHONE)
+        .with("features", server.values.texts(features_in(profile)))
+        .with_some_text("chromeIdentifier", profile.filled("chromeIdentifier"))
+        .with("displays", server.values.list([display_in(screen, bundle) for screen in screens if is_shown(screen)]))
+}
+
+priv fn declared_type(raw: server.values.Value, id: str) -> Option<server.values.Value> {
+    for kind in raw.items_of("devicetypes") {
+        if !kind.is_text("identifier", id) { continue }
+        if kind.owned("bundlePath") is .None || kind.owned("name") is .None { return .None }
+        return .Some(kind.clone())
+    }
+    .None
+}
+
+fn is_shown(screen: server.values.Value) -> bool {
+    if screen.number_of("width") is .None || screen.number_of("height") is .None { return false }
+    screen.is_text("displayType", "integrated") || (screen.number_of("powerState") ?? 0.0) == 1.0
+}
+
+priv fn display_in(screen: server.values.Value, bundle: str) -> server.values.Value needs { std.sys.Fs } {
+    server.values.object()
+        .with_text("name", screen.filled("deviceName") ?? "primary")
+        .with_copy("width", screen)
+        .with_copy("height", screen)
+        .with_real("scale", screen.number_of("scale") ?? 1.0)
+        .with("cornerRadii", server.values.list([server.values.real(screen.number_of(corner) ?? 0.0) for corner in CORNERS]))
+        .with_some_text("chromeIdentifier", screen.filled("chromeIdentifier"))
+        .with_some_text("mask", mask_of(screen.said("framebufferMaskIdentifier"), bundle))
+        .with_flag("hasDigitizer", screen.is_on("hasDigitizer"))
+}
+
+priv fn mask_of(id: str, bundle: str) -> Option<str> needs { std.sys.Fs } {
+    if !is_identifier(id) { return .None }
+    if pdf_at("$bundle/$RESOURCES/$id.pdf") is .Some(own) { return .Some(own) }
+    pdf_at("$MASKS/$id.pdf")
+}
+
+priv fn pdf_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes: Option<std.bytes.Bytes> = try server.files.bytes_of(path)
+    if bytes is .Some(known) { .Some(std.enc.base64_str(known.view_of(), .Standard)) } else { .None }
+}
+
+fn features_in(profile: server.values.Value) -> Vec<str> {
+    let features: Vec<str> = []
+    for table in [profile.record("supportedFeatures"), profile.record("supportedFeaturesConditionalOnRuntime")] {
+        for name in table.names().to_vec() { if table.is_on(name) || table.is_text(name, "1") { features.push(name.clone()) } }
+    }
+    let unique = server.chats.unique(features)
+    unique.sort()
+    unique
+}
+
+fn image_names(definition: server.values.Value) -> Vec<str> {
+    let images = definition.record("images")
+    let names = [images.said(name) for name in images.names().to_vec()]
+    for input in definition.items_of("inputs") {
+        names.push(input.said("image"))
+        names.push(input.said("imageDown"))
+    }
+    [name.clone() for name in server.chats.unique(names) if server.text.matches(name, IMAGE_NAME)]
+}

@@ -1,0 +1,81 @@
+namespace server.antigravity
+
+priv const CANCEL_PATIENCE_NS: u64 = 5000000000
+priv const ONLY_LINE: str = "prompt"
+
+priv linear struct CancelWatch { session: Session, ended: server.harness.Gate, turn: str, cancels: u64 }
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> str needs { server.harness.HarnessHost } {
+    if session.queue.is_busy(ONLY_LINE) { gate.open() }
+    let place = session.queue.join(ONLY_LINE)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    let endings = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move endings)
+    session.change { mut state => state.start_turn(endings.sink()) }
+    gate.open()
+    match try session.renew_if_needed() {
+        .Ok(_) => session.say(prompt),
+        .Err(failure) => session.change { mut state => state.end_turn(Outcome { detail: .Some(failure.message.clone()) }) },
+    }
+    endings.recv() ?? "cancelled"
+}
+
+pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    let watch: Option<CancelWatch> = session.change { mut state => session.interrupt(mut state) }
+    let .Some(known) = move watch else { return server.harness.Stopped {} }
+    session.host.crew.keep(std.sys.Thread.spawn<CancelWatch, ()>(move known, std.sys.Thread.Options {}, |move watch| {
+        watch.ended.wait_within(CANCEL_PATIENCE_NS)
+        watch.stop_by_force()
+        CancelWatch.release(move watch)
+    }), { move refused => CancelWatch.release(move refused) })
+    server.harness.Stopped {}
+}
+
+pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
+    let changed = session.change { mut state =>
+        let changed = try state.choices.pick(id, value)
+        if changed == .Ok(true) { state.is_stale = true }
+        changed
+    }
+    let _ = server.harness.passed(changed)?
+    session.change { mut state => state.choices.options() }
+}
+
+priv fn Session.say(session: Session, prompt: server.harness.Prompt) needs { server.harness.HarnessHost } {
+    let content = server.harness.with_attachment_notes(prompt.text, prompt.attachments)
+    let message = server.values.object().with_text("event", "user").with("message", server.values.object().with_text("content", content))
+    session.change { mut state =>
+        if state.is_cancelled() {
+            state.end_turn(Outcome { is_cancelled: true })
+        } else if state.running is .Some(running) {
+            running.client.tell(message.clone())
+        }
+    }
+}
+
+priv fn Session.interrupt(session: Session, mut state: State) -> Option<CancelWatch> needs { std.sys.ProcSys } {
+    if state.running is .Some(running) && state.turn is .Some(_) { running.client.child.interrupt() }
+    let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
+    let .Some(turn) = move taken else { return .None }
+    turn.cancels += 1
+    let watch = CancelWatch { session: session.share(), ended: turn.ended.share(), turn: turn.id.clone(), cancels: turn.cancels }
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+    .Some(move watch)
+}
+
+priv fn CancelWatch.stop_by_force(watch: CancelWatch) needs { server.harness.HarnessHost } {
+    if watch.ended.is_open() { return }
+    watch.session.change { mut state =>
+        let is_same = if state.turn is .Some(turn) { turn.id == watch.turn && turn.cancels == watch.cancels } else { false }
+        if !is_same { return }
+        state.stop_running(watch.session.host)
+        state.end_turn(Outcome { is_cancelled: true })
+    }
+}
+
+priv fn CancelWatch.release(move watch: CancelWatch) needs { server.harness.Leaving } {
+    let CancelWatch { session, ended, turn, cancels } = move watch
+    Session.release(move session)
+    server.harness.Gate.release(move ended)
+}

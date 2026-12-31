@@ -1,0 +1,5 @@
+namespace server.tabs
+
+const NS_PER_MS: u64 = 1000000
+const LOOK_MS: u64 = 25
+const LOOK_NS: u64 = 50000000

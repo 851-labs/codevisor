@@ -1,0 +1,43 @@
+namespace server.app
+
+pub linear struct Notes { priv all: std.sync.Shared<std.sync.Mutex<Map<str, server.values.Value>>> }
+
+pub fn Notes.new() -> Notes { Notes { all: std.sync.Shared.new_mutex(Map.new<str, server.values.Value>()) } }
+
+pub fn Notes.share(notes: Notes) -> Notes { Notes { all: notes.all.share() } }
+
+pub fn Notes.release(move notes: Notes) {
+    let Notes { all } = move notes
+    std.sync.Shared.release_mutex(move all)
+}
+
+pub fn Notes.get(notes: Notes, name: str) -> Option<server.values.Value> {
+    notes.all.with_mutex({ mut all =>
+        let found: Option<server.values.Value> = if all.lookup(name) is .Some(known) { .Some(known.clone()) } else { .None }
+        found
+    })
+}
+
+pub fn Notes.put(notes: Notes, name: str, value: server.values.Value) { notes.all.with_mutex({ mut all => all.insert(name.clone(), value.clone()) }) }
+
+pub fn Notes.take(notes: Notes, name: str) -> Option<server.values.Value> {
+    notes.all.with_mutex({ mut all =>
+        let found: Option<server.values.Value> = if all.lookup(name) is .Some(known) { .Some(known.clone()) } else { .None }
+        if found is .Some(_) { let _ = all.remove(name) }
+        found
+    })
+}
+
+pub fn Notes.claim(notes: Notes, name: str, value: server.values.Value) -> bool {
+    notes.all.with_mutex({ mut all =>
+        let is_free = !all.contains(name)
+        if is_free { all.insert(name.clone(), value.clone()) }
+        is_free
+    })
+}
+
+pub fn Notes.drop(notes: Notes, name: str) { notes.all.with_mutex({ mut all => let _ = all.remove(name) }) }
+
+pub fn Notes.values(notes: Notes) -> Vec<server.values.Value> { notes.all.with_mutex({ mut all => [known.clone() for known in all.values_view()] }) }
+
+pub fn Notes.names(notes: Notes) -> Vec<str> { notes.all.with_mutex({ mut all => [known.clone() for known in all.keys_view()] }) }

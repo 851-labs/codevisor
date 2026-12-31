@@ -1,0 +1,91 @@
+namespace server.hands
+
+@derive(Copy) pub enum Button { Left, Right, Middle }
+
+pub struct Press { pub x: f64, pub y: f64, pub button: Button, pub count: u64, pub modifiers: u64 }
+
+const PRESS_MS: u64 = 25
+const BETWEEN_CLICKS_MS: u64 = 80
+priv const DRAG_STEPS: u64 = 10
+priv const DRAG_STEP_MS: u64 = 16
+
+pub fn button_named(name: Option<str>) -> Button {
+    match name ?? "left" {
+        "right" => .Right,
+        "middle" => .Middle,
+        _ => .Left,
+    }
+}
+
+pub fn Button.word(button: Button) -> str {
+    match button {
+        .Left => "left",
+        .Right => "right",
+        .Middle => "middle",
+    }
+}
+
+pub fn Button.mask(button: Button) -> u64 {
+    match button {
+        .Left => 1,
+        .Right => 2,
+        .Middle => 4,
+    }
+}
+
+pub fn held_button(buttons: u64) -> Option<Button> {
+    if buttons & 1 != 0 { return .Some(.Left) }
+    if buttons & 2 != 0 { return .Some(.Right) }
+    if buttons & 4 != 0 { return .Some(.Middle) }
+    .None
+}
+
+pub fn mouse_event(kind: str, x: f64, y: f64, modifiers: u64) -> server.values.Value { server.values.object().with_text("type", kind).with_real("x", x).with_real("y", y).with_number("modifiers", modifiers) }
+
+pub fn send_mouse(browser: server.tabs.Browser, page: server.tabs.Page, event: server.values.Value) -> bool needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_unless_dialog(page, "Input.dispatchMouseEvent", event, server.cdp.PATIENCE_MS)? is .Some(_)
+}
+
+pub fn click(browser: server.tabs.Browser, page: server.tabs.Page, cursor: Cursor, press: Press) needs { std.sys.ProcSys, std.sys.Clock } fails { server.thrown.Thrown } {
+    cursor.move_to(browser, page, press.x, press.y)
+    if !send_mouse(browser, page, mouse_event("mouseMoved", press.x, press.y, press.modifiers))? { return }
+    for count in 1..press.count + 1 {
+        let release = press.event("mouseReleased", 0, count)
+        if !send_mouse(browser, page, press.event("mousePressed", press.button.mask(), count))? {
+            browser.send_after_dialog(page, "Input.dispatchMouseEvent", release)
+            return
+        }
+        pause(PRESS_MS)
+        if !send_mouse(browser, page, release)? { return }
+        if count < press.count { pause(BETWEEN_CLICKS_MS) }
+    }
+    cursor.pulse(browser, page, press.x, press.y)
+}
+
+pub fn drag(browser: server.tabs.Browser, page: server.tabs.Page, cursor: Cursor, start: server.elements.Point, end: server.elements.Point) needs { std.sys.ProcSys, std.sys.Clock } fails { server.thrown.Thrown } {
+    let press = Press { x: start.x, y: start.y, button: .Left, count: 1, modifiers: 0 }
+    let release = Press { x: end.x, y: end.y, button: .Left, count: 1, modifiers: 0 }
+    cursor.move_to(browser, page, start.x, start.y)
+    mouse(browser, page, mouse_event("mouseMoved", start.x, start.y, 0))?
+    mouse(browser, page, press.event("mousePressed", 1, 1))?
+    for step in 1..DRAG_STEPS + 1 {
+        let progress = step.to_f64() / DRAG_STEPS.to_f64()
+        let x = start.x + (end.x - start.x) * progress
+        let y = start.y + (end.y - start.y) * progress
+        cursor.track(browser, page, x, y)
+        mouse(browser, page, dragging(x, y, 0))?
+        pause(DRAG_STEP_MS)
+    }
+    mouse(browser, page, release.event("mouseReleased", 0, 1))?
+    cursor.pulse(browser, page, end.x, end.y)
+}
+
+pub fn mouse(browser: server.tabs.Browser, page: server.tabs.Page, event: server.values.Value) needs { std.sys.Clock } fails { server.thrown.Thrown } { let _ = browser.send_to(page, "Input.dispatchMouseEvent", event)? }
+
+pub fn dragging(x: f64, y: f64, modifiers: u64) -> server.values.Value { mouse_event("mouseMoved", x, y, modifiers).with_text("button", "left").with_number("buttons", 1) }
+
+pub fn Press.event(press: Press, kind: str, buttons: u64, count: u64) -> server.values.Value {
+    mouse_event(kind, press.x, press.y, press.modifiers).with_text("button", press.button.word()).with_number("buttons", buttons).with_number("clickCount", count)
+}
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }

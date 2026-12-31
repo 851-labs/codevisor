@@ -1,0 +1,143 @@
+namespace server.muse
+
+pub linear struct Session {
+    pub client: server.harness.Client,
+    pub host: server.harness.Host,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+}
+
+pub enum Aside { ReadUsage, ListSkills { change: u64 } }
+
+priv linear struct Follower { session: Session, incoming: std.sync.Channel<server.harness.Incoming> }
+
+priv linear struct AsideRun { session: Session, aside: Aside }
+
+pub fn Session.begin(move client: server.harness.Client, host: server.harness.Host, emitter: server.harness.Emitter, key: str) -> Session needs { server.harness.HarnessHost } {
+    let errands = std.sync.Channel.unbounded<Errand>()
+    let state = State.new(key, emitter, errands.sink())
+    let session = Session { client: move client, host: host.share(), state: std.sync.Shared.new_mutex(move state) }
+    session.read_children(move errands)
+    move session
+}
+
+pub fn Session.share(session: Session) -> Session { Session { client: session.client.share(), host: session.host.share(), state: session.state.share() } }
+
+pub fn Session.release(move session: Session) needs { server.harness.Leaving } {
+    let Session { client, host, state } = move session
+    server.harness.Client.release(move client)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.command(session: Session, method: str, fields: server.values.Value) -> server.values.Value needs { server.harness.EmitHost } fails { server.harness.Refusal } {
+    let key = session.change { mut state => state.key.clone() }
+    session.client.request(method, server.values.object().with_text("commandId", command_id()).with_text("sessionId", key).with_all(fields))?
+}
+
+pub fn Session.metadata(session: Session) -> server.values.Value {
+    session.change { mut state =>
+        server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.key).with_some("skills", state.skills.clone())
+    }
+}
+
+pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(event) }
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.wind_up(session: Session) needs { server.harness.EmitHost } {
+    session.change { mut state =>
+        state.forget_children()
+        state.end_turn(Outcome { is_cancelled: true })
+    }
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.client.hang_up()
+    session.wind_up()
+    session.client.close_fully()
+}
+
+pub fn Session.list_skills(session: Session) -> Option<server.values.Value> {
+    let key = session.change { mut state => state.key.clone() }
+    let .Ok(listed) = try session.client.request("skill/list", server.values.object().with_text("sessionId", key)) else { return .None }
+    .Some(skills_from(listed))
+}
+
+priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    match event {
+        .Notice { method, params } => {
+            session.wait_until_ready()
+            let aside: Option<Aside> = session.change { mut state => state.hear(method, params) }
+            if aside is .Some(known) { session.run_aside(known) }
+        },
+        .Asked { id, method, params } => {
+            session.wait_until_ready()
+            session.change { mut state => state.ask(method, params) }
+            session.client.answer(id, server.values.object())
+        },
+        .Replied { id, reply } => {
+            session.change { mut state => state.note_start(id, reply) }
+            session.client.settle(id, reply.clone())
+        },
+        .Ended { message } => {
+            session.wait_until_ready()
+            session.change { mut state =>
+                state.emitter.error(message)
+                state.end_turn(stopped_with(message))
+            }
+            session.client.give_up(message)
+        },
+    }
+}
+
+priv fn Session.run_aside(session: Session, aside: Aside) needs { server.harness.HarnessHost } {
+    let run = AsideRun { session: session.share(), aside: aside.clone() }
+    session.host.crew.keep(std.sys.Thread.spawn<AsideRun, ()>(move run, std.sys.Thread.Options {}, |move run| {
+        match run.aside {
+            .ReadUsage => run.session.show_usage(),
+            .ListSkills { change } => run.session.renew_skills(change),
+        }
+        AsideRun.release(move run)
+    }), { move refused => AsideRun.release(move refused) })
+}
+
+priv fn Session.renew_skills(session: Session, change: u64) needs { server.harness.EmitHost } {
+    let listed: Option<server.values.Value> = session.list_skills()
+    let .Some(skills) = listed else { return }
+    session.change { mut state =>
+        if state.skill_changes != change { return }
+        state.skills = .Some(skills.clone())
+        state.emitter.output(server.harness.skills_update(skills))
+    }
+}
+
+priv fn Session.wait_until_ready(session: Session) {
+    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.is_attached { .Some(state.emitter.share()) } else { .None } }
+    let .Some(known) = move emitter else { return }
+    known.wait_until_adopted()
+    server.harness.Emitter.release(move known)
+}
+
+priv fn State.note_start(mut state: State, id: u64, reply: server.harness.Reply) {
+    if state.starting != .Some(id) { return }
+    state.starting = .None
+    let .Given { value } = reply else { return }
+    if value.owned("turnId") is .Some(turn) { state.change_turn { mut running => running.muse_id = .Some(turn.clone()) } }
+}
+
+priv fn Follower.release(move follower: Follower) needs { server.harness.Leaving } {
+    let Follower { session, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}
+
+priv fn AsideRun.release(move run: AsideRun) needs { server.harness.Leaving } {
+    let AsideRun { session, aside } = move run
+    Session.release(move session)
+}

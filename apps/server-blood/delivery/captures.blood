@@ -1,0 +1,193 @@
+namespace server.delivery
+
+pub struct Rewrite { pub text: server.values.Value, pub source: str, pub markdown: str, pub attachments: Vec<server.values.Value> }
+
+pub struct Captured { pub markdown: str, pub attachments: Vec<server.values.Value> }
+
+pub enum FileInput { Path { path: str }, Bytes { bytes: Vec<u8>, name: str, mime: str } }
+
+pub const ATTACHMENT_ORIGIN: str = "https://attachments.codevisor.invalid/"
+pub const MOST_UPLOAD_BYTES: u64 = 524288000
+
+priv const SOURCE_EXTENSIONS: str = "c cc cpp h hpp rs go py rb sh swift js jsx ts tsx java kt css scss sql toml yaml yml md json html htm gltf obj"
+priv const LINE_SUFFIX: str = "(?:#L\\d+(?:-L?\\d+)?|:\\d+(?::\\d+)?)$$"
+priv const SCHEME: str = "^[a-zA-Z][a-zA-Z0-9+.-]*:"
+priv const RECENT_ITEMS: i64 = 8
+
+pub fn text_rewrites(app: server.app.App, session: str, texts: Vec<server.values.Value>) -> Vec<Rewrite> needs { server.app.AppHost } fails { server.db.Failure } {
+    let rewrites: Vec<Rewrite> = []
+    if texts.len() == 0 { return rewrites }
+    let folder = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, session)? })?.owned("cwd")
+    for text in texts {
+        let source = app.with_store({ mut store => server.chats.read_text(mut store.db, text.said("itemId"), text.said("entryKey"))? })?
+        let existing = item_attachments(app, session, text.said("itemId"))?
+        let captured = capture_files(app, source, folder, existing)
+        if captured.markdown == source { continue }
+        rewrites.push(Rewrite { text: text.clone(), source, markdown: captured.markdown, attachments: captured.attachments })
+    }
+    rewrites
+}
+
+pub fn capture_texts(app: server.app.App, session: str, texts: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let rewrites = match try text_rewrites(app, session, texts) {
+        .Ok(found) => found,
+        .Err(failure) => {
+            std.sys.Stdio.eprintln("Could not capture assistant files for $session: ${failure.message}")
+            []
+        },
+    }
+    app.with_store({ mut store =>
+        store.atomic({ mut store =>
+            write_rewrites(mut store, app.settings.id, session, rewrites)?
+            server.chats.clear_captures(mut store.db, server.values.list(texts.clone()))?
+        })?
+    })?
+}
+
+pub fn capture_leftovers(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    let pending = app.with_store({ mut store => server.chats.pending_captures(mut store.db)? })?
+    let sessions = server.chats.unique([text.said("sessionId") for text in pending])
+    for session in sessions { capture_texts(app, session, [text.clone() for text in pending if text.said("sessionId") == session])? }
+}
+
+pub fn write_rewrites(mut store: server.app.Store, server_id: str, session: str, rewrites: Vec<Rewrite>) needs { server.db.Host } fails { server.db.Failure } {
+    for rewrite in rewrites {
+        let item = rewrite.text.said("itemId")
+        let key = rewrite.text.said("entryKey")
+        if server.chats.read_text(mut store.db, item, key)? != rewrite.source { continue }
+        let payload = server.values.object()
+            .with_text("sessionUpdate", "assistant_text_rewritten")
+            .with_text("itemId", item)
+            .with_text("entryKey", key)
+            .with_text("markdown", rewrite.markdown)
+            .with("attachments", server.values.list([file.clone() for file in rewrite.attachments if rewrite.markdown.contains(file.said("fileId"))]))
+            .with_text("serverId", server_id)
+        let _ = store.say("session.output", session, payload)?
+    }
+}
+
+pub fn capture_files(app: server.app.App, source: str, folder: Option<str>, existing: Vec<server.values.Value>) -> Captured needs { server.app.AppHost } {
+    let captured = Captured { markdown: source.clone(), attachments: existing.clone() }
+    let references = file_references(source)
+    while references.len() > 0 {
+        let at = references.len() - 1
+        let reference = references[at].clone()
+        references.truncate(at)
+        if !should_capture(reference) { continue }
+        let .Some(target) = local_path(reference.target, folder, app.settings.home) else { continue }
+        let .Some(path) = capturable(target, folder) else { continue }
+        match try capture_file(app, .Path { path: path.clone() }, captured.attachments, .None) {
+            .Ok(file) => captured.replace(reference, file),
+            .Err(thrown) => std.sys.Stdio.eprintln("Could not preserve assistant file $path: ${thrown.message}"),
+        }
+    }
+    captured
+}
+
+pub fn capture_file(app: server.app.App, input: FileInput, existing: Vec<server.values.Value>, id: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let (stored, name, mime) = match input {
+        .Path { path } => (store_from_runner(app, path)?, server.files.name_of(path), server.files.mime_type_of(path)),
+        .Bytes { bytes, name, mime } => (app.cabinet.put(bytes.view_of())?, name.clone(), mime.clone()),
+    }
+    try { keep_file(app, stored, name, mime, existing, id)? } catch {
+        server.db.Failure { message, .. } => fail server.thrown.Thrown.plain(message),
+    }
+}
+
+pub fn attachment_of(file: server.values.Value) -> server.values.Value {
+    server.values.object().with_copy_as("fileId", file, "id").with_copy("name", file).with_copy("mimeType", file).with_copy("sizeBytes", file).with_copy("kind", file)
+}
+
+priv fn keep_file(app: server.app.App, stored: server.attachments.Stored, name: str, mime: str, existing: Vec<server.values.Value>, id: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        for known in existing {
+            let saved = server.attachments.file_metadata(mut store.db, known.said("fileId"))? ?? server.values.object()
+            if saved.is_text("sha256", stored.sha256) { return known.clone() }
+        }
+        let file = server.attachments.NewFile {
+            id: id.clone() ?? server.db.new_id(),
+            name: name.clone(),
+            mime_type: mime.clone(),
+            kind: if mime.starts_with("image/") { "image" } else { "file" },
+            size: stored.size.to_i64(),
+            sha256: stored.sha256.clone(),
+            created_at: server.db.now(),
+        }
+        server.attachments.create_disk_file(mut store.db, file)?
+        attachment_of(file.metadata())
+    })?
+}
+
+priv fn store_from_runner(app: server.app.App, path: str) -> server.attachments.Stored needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let info = asked_runner(try app.runner.files("pathInfo", [server.values.text(path)]))?
+    if !info.is_text("kind", "file") { fail server.thrown.Thrown.plain("Attachment path is not a regular file") }
+    let intake = app.cabinet.start()?
+    let poured: Option<()> = try app.runner.each_chunk(server.link.service_request("files", "readBytes", [server.values.text(path)]), mut intake)
+    if poured is .None {
+        server.attachments.Intake.abandon(move intake)
+        fail server.thrown.Thrown.plain("The file could not be read")
+    }
+    server.attachments.Intake.finish(move intake)?
+}
+
+priv fn asked_runner(move outcome: Result<server.values.Value, server.link.Failure>) -> server.values.Value fails { server.thrown.Thrown } {
+    match move outcome {
+        .Ok(result) => result,
+        .Err(failure) => fail failure.thrown ?? server.thrown.Thrown.plain(failure.message),
+    }
+}
+
+priv fn Captured.replace(mut captured: Captured, reference: FileReference, file: server.values.Value) {
+    let id = file.said("fileId")
+    if captured.attachments.find_index({ known => known.said("fileId") == id }) is .None { captured.attachments.push(file.clone()) }
+    let name = if reference.is_embedded { "" } else { "?name=${server.text.uri_component(file.said("name"))}" }
+    captured.markdown = "${captured.markdown[..reference.start]}$ATTACHMENT_ORIGIN$id$name${captured.markdown[reference.end..]}"
+}
+
+priv fn item_attachments(app: server.app.App, session: str, item: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = app.with_store({ mut store => server.chats.read_page(mut store.db, session, server.chats.PageRequest { limit: RECENT_ITEMS })? })?
+    for known in page.items_of("items") { if known.is_text("id", item) { return known.items_of("attachments").to_vec() } }
+    []
+}
+
+priv fn should_capture(reference: FileReference) -> bool {
+    if reference.is_embedded { return true }
+    if server.text.matches(reference.target, LINE_SUFFIX) { return false }
+    let .Some(extension) = server.files.extension_of(std.text.ascii_lower_str(server.files.name_of(reference.target))) else { return false }
+    for known in SOURCE_EXTENSIONS.split(" ") { if known == extension { return false } }
+    true
+}
+
+pub fn local_path(target: str, folder: Option<str>, home: str) -> Option<str> {
+    if target.starts_with("#") || target.starts_with("//") { return .None }
+    if target.starts_with("file://") {
+        let path = target["file://".len..].clone()
+        if !path.starts_with("/") { return .None }
+        return server.text.decoded_component(path)
+    }
+    let decoded = server.text.decoded_component(target)?
+    if server.text.matches(decoded, SCHEME) { return .None }
+    if decoded.starts_with("~/") { return .Some(server.files.join(home, decoded[2..].clone())) }
+    if decoded.starts_with("/") { return .Some(decoded) }
+    .Some(server.files.join(folder?, decoded))
+}
+
+priv fn capturable(path: str, folder: Option<str>) -> Option<str> needs { server.app.AppHost } {
+    let real: Option<str> = try server.files.real_path(path)
+    let found = real?
+    if !is_in_reach(found, folder) { return .None }
+    let info: Option<std.sys.Stat> = try server.files.target_info(found)
+    let known = info?
+    if known.kind != .File || known.len > MOST_UPLOAD_BYTES { return .None }
+    .Some(found)
+}
+
+priv fn is_in_reach(path: str, folder: Option<str>) -> bool needs { server.app.AppHost } {
+    let roots: Vec<str> = [server.files.temporary_folder(), "/tmp", "/var/folders"]
+    if folder is .Some(known) { roots.push(known.clone()) }
+    for root in roots {
+        let real: Option<str> = try server.files.real_path(root)
+        if real is .Some(known) && path.starts_with("$known/") { return true }
+    }
+    false
+}

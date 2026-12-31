@@ -1,0 +1,61 @@
+namespace server.terminals
+
+priv const SETTLE_NS: u64 = 500000000
+
+pub struct Titles {
+    priv current: TitleStatus,
+    priv published: TitleStatus,
+    priv prompt: ShellPrompt,
+    priv scanner: OscScanner,
+    priv records: StatusRecords,
+    pub due: Option<u64>,
+}
+
+pub fn Titles.new() -> Titles {
+    Titles {
+        current: NO_TITLE.clone(),
+        published: NO_TITLE.clone(),
+        prompt: ShellPrompt.new(),
+        scanner: status_scanner(),
+        records: StatusRecords.new(),
+        due: .None,
+    }
+}
+
+pub fn Titles.answers_to(mut titles: Titles, data: str) -> Vec<str> {
+    titles.prompt.observe(data)
+    let answers: Vec<str> = []
+    for found in titles.scanner.scan(data) {
+        let .Some(event) = status_event(found) else { continue }
+        if event is .Query { terminator } { answers.push("\u{1b}]$STATUS_PREFIX$STATUS_ANSWER$terminator") }
+        titles.records.apply(event)
+    }
+    answers
+}
+
+pub fn Titles.show(mut titles: Titles, raw_title: str, now: u64) {
+    let shown = if titles.prompt.is_running == .Some(false) { NO_TITLE.clone() } else { title_status(raw_title) }
+    let reported = titles.records.summary()
+    let status = TitleStatus { title: shown.title, activity: if reported is .None { shown.activity } else { reported } }
+    if status == titles.current { return }
+    titles.current = status
+    titles.due = .Some(now + SETTLE_NS)
+}
+
+pub fn Titles.settle(mut titles: Titles, now: u64) -> Option<TitleStatus> {
+    if now < titles.due? { return .None }
+    titles.due = .None
+    titles.publish(titles.current.clone())
+}
+
+pub fn Titles.publish(mut titles: Titles, status: TitleStatus) -> Option<TitleStatus> {
+    if status == titles.published { return .None }
+    titles.published = status.clone()
+    .Some(status.clone())
+}
+
+pub fn Titles.end(mut titles: Titles) -> Option<TitleStatus> {
+    titles.current = NO_TITLE.clone()
+    titles.due = .None
+    titles.publish(NO_TITLE.clone())
+}

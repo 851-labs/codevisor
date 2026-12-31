@@ -1,0 +1,17 @@
+namespace server.qr
+
+test "a code has its three finders and keeps short texts small" {
+    let code = code_of("HELLO") ?? Code { size: 0, is_dark: [] }
+    assert code.size == 21
+    let corners: Vec<(u64, u64)> = [(0, 0), (0, 14), (14, 0)]
+    for (row, column) in corners {
+        assert code.is_dark_at(row, column) && code.is_dark_at(row + 3, column + 3)
+        assert !code.is_dark_at(row + 1, column + 1)
+    }
+}
+
+test "a long address keeps the picture that Apple's reader accepted" {
+    let code = code_of("https://cloud.codevisor.dev/device?user_code=ABCD-EFGH&source=terminal-and-a-long-tail-so-that-version-seven-is-needed-by-this-text-abcdefghijklmnopqrstuvwxyz") ?? Code { size: 0, is_dark: [] }
+    let picture = "${std.text.join(code.lines(), "\n")}\n"
+    assert std.enc.hex_str(std.crypto.sha256(picture).to_vec()) == "b4db67a0ec0a13c88c5f1fb5b48aeba2e63e01bdfdbbe5acc305605b4d1e02ba"
+}

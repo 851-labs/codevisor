@@ -1,0 +1,55 @@
+namespace server.http
+
+pub struct Found { priv names: Vec<str>, priv values: Vec<str> }
+
+priv const NAMED_BY_ID: [str; 5] = ["sessions", "agents", "projects", "workspaces", "worktrees"]
+
+pub fn Request.at(request: Request, method: str, pattern: str) -> Option<Found> fails { Refused } {
+    if request.method != method { return .None }
+    request.along(pattern)?
+}
+
+pub fn Request.along(request: Request, pattern: str) -> Option<Found> fails { Refused } {
+    let given = parts_of(request.path)
+    let wanted = parts_of(pattern)
+    if given.len() != wanted.len() { return .None }
+
+    let found = Found { names: [], values: [] }
+    for at in 0..wanted.len() {
+        if wanted[at].starts_with(":") {
+            let value = server.text.decoded_component(given[at]) ?? fail bad_request("URI malformed")
+            found.names.push(wanted[at][1..].clone())
+            found.values.push(if at > 0 && is_named_by_id(wanted[at - 1]) { std.text.ascii_lower_str(value) } else { value })
+            continue
+        }
+        if wanted[at] != given[at] { return .None }
+    }
+    .Some(found)
+}
+
+pub fn Request.id_at(request: Request, method: str, pattern: str) -> Option<str> fails { Refused } {
+    let .Some(found) = request.at(method, pattern)? else { return .None }
+    .Some(found.last())
+}
+
+pub fn Request.id_along(request: Request, pattern: str) -> Option<str> fails { Refused } {
+    let .Some(found) = request.along(pattern)? else { return .None }
+    .Some(found.last())
+}
+
+pub fn Found.said(found: Found, name: str) -> str {
+    let .Some(at) = found.names.find_index({ known => known == name }) else { return "" }
+    found.values[at].clone()
+}
+
+pub fn Found.last(found: Found) -> str {
+    if found.values.len() == 0 { return "" }
+    found.values[found.values.len() - 1].clone()
+}
+
+priv fn parts_of(path: str) -> Vec<str> { [part.clone() for part in path.split("/") if part != ""] }
+
+priv fn is_named_by_id(part: str) -> bool {
+    for known in NAMED_BY_ID { if known == part { return true } }
+    false
+}

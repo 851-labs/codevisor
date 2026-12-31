@@ -1,0 +1,40 @@
+namespace server.cloud
+
+priv const MOST_REMEMBERED: u64 = 2000
+priv const MALFORMED: str = "The sign-in callback was malformed"
+
+pub fn take_inbox_item(app: server.app.App, item: server.values.Value) needs { server.app.AppHost } {
+    let id = item.said("itemId")
+    if id == "" || app.cloud.seen_items.has(id) { return acknowledge(app, id, .None) }
+    let .Some(member) = app.cloud.member() else { return }
+    let .Ok(payload) = try opened_item(member.secret_key, item) else { return }
+    let outcome = if item.is_text("kind", "oauth") { Option<server.values.Value>.Some(finish_sign_in(app, payload)) } else { Option<server.values.Value>.None }
+    if item.is_text("kind", "webhook") { server.plugins.take_webhook(app, payload) }
+    remember(app, id)
+    acknowledge(app, id, outcome)
+}
+
+pub fn opened_item(secret: str, item: server.values.Value) -> server.values.Value needs { server.crypto.Locks } fails { server.crypto.Broken } {
+    let cipher = server.crypto.accept_channel(secret, item.said("sender"), item.said("ephemeralKey"))?
+    cipher.open_value(item.said("itemId"), .FromOpener, 0, server.crypto.decoded(item.said("sealed"))?)?
+}
+
+priv fn finish_sign_in(app: server.app.App, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let state = payload.owned("state") ?? return refused_sign_in(MALFORMED)
+    let callback = server.values.object().with_text("state", state).with_copy("code", payload).with_copy_as("issuer", payload, "iss").with_copy("error", payload)
+    server.plugins.finish_relayed_sign_in(app, callback)
+}
+
+pub fn refused_sign_in(message: str) -> server.values.Value { server.values.object().with_flag("ok", false).with_text("error", message) }
+
+priv fn remember(app: server.app.App, id: str) {
+    let _ = app.cloud.seen_items.add(id)
+    let known = app.cloud.seen_items.list()
+    if known.len() > MOST_REMEMBERED { let _ = app.cloud.seen_items.drop(known[0]) }
+}
+
+pub fn acknowledge(app: server.app.App, id: str, outcome: Option<server.values.Value>) {
+    let frame = server.values.object().with_text("t", "inbox-ack").with("itemIds", server.values.texts([id.clone()]))
+    if outcome is .Some(result) { frame.put("results", server.values.list([server.values.object().with_text("itemId", id).with_all(result.clone())])) }
+    let _ = app.cloud.say(frame)
+}

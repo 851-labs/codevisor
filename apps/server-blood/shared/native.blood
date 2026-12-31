@@ -1,0 +1,68 @@
+namespace server.shared
+
+priv const UNREADABLE: str = "Saved sign-in could not be read"
+
+fn codex_bundle_at(app: server.app.App, folder: str, ownership: str, env: server.environment.Environment, is_usual: bool) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if is_usual { if env.filled("OPENAI_API_KEY") is .Some(key) { return .Some(key_bundle("codex", key)) } }
+    let document = document_at(server.files.join(folder, "auth.json"))?
+    if has_keychain(app.settings) { if kept_in(codex_item(folder)) is .Some(kept) { document = .Some(kept) } }
+    codex_bundle(document ?? return .None, ownership)
+}
+
+fn claude_bundle_at(app: server.app.App, folder: str, service: str, ownership: str, env: server.environment.Environment, is_usual: bool) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if is_usual { if env.filled("ANTHROPIC_API_KEY") is .Some(key) { return .Some(key_bundle("claude-code", key)) } }
+    let document = document_at(server.files.join(folder, ".credentials.json"))?
+    if has_keychain(app.settings) { if kept_in(claude_item(service, env)) is .Some(kept) { document = .Some(kept) } }
+    if document is .None { return .None }
+    let settings = document_at(server.files.join(folder, ".claude.json"))?
+    if settings is .None && is_usual { if env.filled("HOME") is .Some(home) { settings = document_at(server.files.join(home, ".claude.json"))? } }
+    claude_bundle(document ?? server.values.object(), settings ?? server.values.object(), ownership)
+}
+
+fn profile_bundle(app: server.app.App, row: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let folder = server.signins.profile_folder(app, row) ?? return .None
+    let env = app.environments.latest_of_shell()
+    match row.said("harnessId") {
+        "codex" => codex_bundle_at(app, folder, "managed", env, false)?,
+        "claude-code" => claude_bundle_at(app, folder, claude_service(folder, false), "managed", env, false)?,
+        "muse-code" => if document_at(muse_path(folder))? is .Some(document) { muse_bundle(document, "managed") } else { .None },
+        "antigravity" => if document_at(antigravity_path(folder))? is .Some(document) { antigravity_bundle(document, "managed") } else { .None },
+        _ => .None,
+    }
+}
+
+fn codex_folder(app: server.app.App, env: server.environment.Environment) -> str { env.get("CODEX_HOME") ?? "${env.get("HOME") ?? app.settings.home}/.codex" }
+
+fn muse_path(profile: str) -> str { "$profile/config/muse/auth.json" }
+
+fn antigravity_path(profile: str) -> str { "$profile/gemini/antigravity-cli/antigravity-oauth-token" }
+
+fn document_at(path: str) -> Option<server.values.Value> needs { std.sys.Fs } fails { server.vault.Refusal } {
+    let .Ok(found) = try server.files.text_unless_missing(path) else { fail server.vault.outage(UNREADABLE) }
+    let text = found ?? return .None
+    let document = server.values.parse_json_text(text) ?? fail server.vault.outage(UNREADABLE)
+    .Some(if document.is_object() { document } else { server.values.object() })
+}
+
+fn write_muse_sign_in(profile: str, bundle: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.vault.Refusal } {
+    let document = server.values.object().with_number("schema_version", 1).with("providers", server.values.object().with("meta", bundle.record("credential").record("meta")))
+    save_privately(muse_path(profile), "${document.to_pretty_json()}\n")?
+}
+
+fn write_antigravity_sign_in(profile: str, bundle: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.vault.Refusal } {
+    let path = antigravity_path(profile)
+    let document = bundle.record("credential").record("document")
+    let current: Option<Option<server.values.Value>> = try document_at(path)
+    if (current ?? .None) is .Some(known) { if known.record("token").filled("refresh_token") == document.record("token").filled("refresh_token") { return } }
+    save_privately(path, document.to_json())?
+}
+
+fn save_privately(path: str, text: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random, server.files.Access } fails { server.vault.Refusal } {
+    server.vault.checked(try server.files.create_private_folder(server.files.folder_of(path)))?
+    server.vault.checked(try server.files.write_privately(path, text))?
+}
+
+priv fn kept_in(item: KeychainItem) -> Option<server.values.Value> needs { std.sys.Process } {
+    let found: Option<Option<server.values.Value>> = try item.read()
+    found ?? .None
+}

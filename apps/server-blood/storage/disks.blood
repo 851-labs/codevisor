@@ -1,0 +1,101 @@
+namespace server.storage
+
+pub const HOME: str = "home"
+
+pub struct Disk { pub id: str, pub name: str, pub kind: str, pub folder: str, pub free_bytes: Option<u64> = .None }
+
+pub bundle DiskHost = { std.sys.Fs, std.sys.Process, server.files.Access }
+
+const FOLDER_NAME: str = "codevisor"
+priv const VOLUMES: str = "/Volumes"
+priv const MAC_KINDS: [str; 2] = ["apfs", "hfs"]
+priv const LINUX_KINDS: [str; 8] = ["btrfs", "ceph", "ext4", "fuse", "nfs", "nfs4", "xfs", "zfs"]
+priv const NETWORK_KINDS: [str; 3] = ["ceph", "fuse", "nfs"]
+priv const HIDDEN_ROOTS: [str; 9] = ["/boot", "/dev", "/etc", "/proc", "/run", "/snap", "/sys", "/usr", "/var"]
+priv const REFUSED_OPTIONS: [str; 4] = ["nobrowse", "noexec", "read-only", "ro"]
+
+pub fn disks_for(root: str, table: Table) -> Vec<Disk> needs { DiskHost } {
+    let disks: Vec<Disk> = [home_disk(root, table)]
+    for mount in table.mounts {
+        if !can_hold_workspaces(mount, table.platform) || !server.files.can_write(mount.path) || holds(mount, root) { continue }
+        disks.push(Disk {
+            id: mount.path.clone(),
+            name: server.files.name_of(mount.path),
+            kind: if is_network(mount.kind) { "network" } else { "external" },
+            folder: server.files.join(mount.path, FOLDER_NAME),
+            free_bytes: free_on(mount.path),
+        })
+    }
+    disks
+}
+
+pub fn disk_holding(place: Place, disks: Vec<Disk>) -> Disk {
+    let known = disks.find { disk => if place.is_linked { disk.folder == place.folder } else { disk.id == HOME } }
+    if known is .Some(disk) { return disk }
+    let mount = if server.files.name_of(place.folder) == FOLDER_NAME { server.files.folder_of(place.folder) } else { place.folder.clone() }
+    Disk { name: server.files.name_of(mount), id: mount, kind: "external", folder: place.folder.clone() }
+}
+
+pub fn is_on_network_disk(path: str, table: Table) -> bool { network_mount_holding(path, table.mounts) is .Some(_) }
+
+pub fn Disk.wire(disk: Disk) -> server.values.Value {
+    let shown = server.values.object().with_text("id", disk.id).with_text("name", disk.name).with_text("kind", disk.kind).with_text("folder", disk.folder)
+    if disk.free_bytes is .Some(bytes) { shown.with_number("freeBytes", bytes) } else { shown }
+}
+
+fn can_hold_workspaces(mount: Mount, platform: Platform) -> bool {
+    if mount.options.any({ option => is_among(option, REFUSED_OPTIONS) }) { return false }
+    if platform == .Mac { return is_among(mount.kind, MAC_KINDS) && mount.path.starts_with("$VOLUMES/") }
+    if mount.path == "/" { return false }
+    let family = std.text.split(mount.kind, ".")[0].clone()
+    is_among(family, LINUX_KINDS) && !is_hidden(mount.path)
+}
+
+fn network_mount_holding(path: str, mounts: Vec<Mount>) -> Option<Mount> {
+    let nearest: Option<Mount> = .None
+    for mount in mounts {
+        if mount.path != "/" && !holds(mount, path) { continue }
+        if nearest is .Some(known) && known.path.len >= mount.path.len { continue }
+        nearest = .Some(mount.clone())
+    }
+    let found = nearest?
+    if is_network(found.kind) { .Some(found) } else { .None }
+}
+
+priv fn home_disk(root: str, table: Table) -> Disk needs { DiskHost } {
+    let free_bytes = free_on(server.files.folder_of(root))
+    let network = network_mount_holding(root, table.mounts)
+    if network is .Some(mount) { return Disk { id: HOME.clone(), name: server.files.name_of(mount.path), kind: "network", folder: root.clone(), free_bytes } }
+    Disk { id: HOME.clone(), name: startup_disk_name(), kind: "internal", folder: root.clone(), free_bytes }
+}
+
+priv fn startup_disk_name() -> str needs { std.sys.Fs } {
+    if std.os.target() != .MacOs { return "Machine Disk" }
+    let volumes: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(VOLUMES)
+    for entry in volumes ?? [] {
+        let target: Option<str> = try std.sys.Fs.read_link(server.files.join(VOLUMES, entry.name))
+        if target == .Some("/") { return entry.name.clone() }
+    }
+    "Startup Disk"
+}
+
+priv fn free_on(path: str) -> Option<u64> needs { server.files.Access } { if server.files.total_bytes(path) == 0 { .None } else { .Some(server.files.free_bytes(path)) } }
+
+priv fn is_network(kind: str) -> bool {
+    for known in NETWORK_KINDS { if kind.starts_with(known) { return true } }
+    false
+}
+
+priv fn is_hidden(path: str) -> bool {
+    for root in HIDDEN_ROOTS { if is_inside(path, root) { return true } }
+    false
+}
+
+priv fn is_among(word: str, words: [str]) -> bool {
+    for known in words { if known == word { return true } }
+    false
+}
+
+priv fn holds(mount: Mount, path: str) -> bool { is_inside(path, mount.path) }
+
+fn is_inside(path: str, folder: str) -> bool { path == folder || path.starts_with("$folder/") }

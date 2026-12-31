@@ -1,0 +1,125 @@
+namespace server.sandbox
+
+pub linear struct Sandbox {
+    priv client: server.harness.Client,
+    priv incoming: std.sync.Channel<server.harness.Incoming>,
+    priv budget_ms: u64,
+}
+
+pub linear struct Caller { priv client: server.harness.Client, priv id: server.values.Value }
+
+pub struct Script { pub kind: Kind = .Execute, pub code: str, pub context: Option<server.values.Value> = .None, pub budget_ms: u64 = DEFAULT_BUDGET_MS }
+
+@derive(Eq, Copy) pub enum Kind { Execute, Computer, Browser }
+
+pub fn Kind.title(kind: Kind) -> str {
+    match kind {
+        .Browser => "Browser Use",
+        _ => "Computer Use",
+    }
+}
+
+pub struct ToolCall { pub id: server.values.Value, pub path: str, pub args: server.values.Value, pub target: server.values.Value }
+
+pub struct ToolProblem { pub message: str = "Internal tool error", pub code: Option<str> = .None, pub details: Option<server.values.Value> = .None, pub status: u16 = 0 }
+
+pub struct Finished { pub value: Option<server.values.Value> = .None, pub outputs: Vec<server.values.Value> = [], pub error: Option<str> = .None, pub is_spent: bool = false }
+
+pub enum Event { Called { call: ToolCall }, Logged { line: str }, Noted { text: str }, Ended { finished: Finished } }
+
+priv const CANCELLED: str = "QuickJS execution was cancelled"
+priv const CRASHED: str = "The code sandbox stopped unexpectedly"
+
+pub fn open_sandbox(trees: server.processes.Trees, crew: server.processes.Crew, program: str) -> Sandbox needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone()], env: .Some(server.environment.Environment.of([])) }
+    let (client, incoming) = server.harness.connect_with(trees, crew, launch, server.harness.Dialect { exit_message: CRASHED.clone() })?
+    Sandbox { client: move client, incoming: move incoming, budget_ms: DEFAULT_BUDGET_MS }
+}
+
+pub fn Sandbox.start(mut sandbox: Sandbox, script: Script) {
+    sandbox.budget_ms = script.budget_ms
+    let params = server.values.object()
+        .with_text("kind", kind_name(script.kind))
+        .with_text("code", script.code)
+        .with_some("context", script.context.clone())
+        .with_number("budgetMs", script.budget_ms)
+    sandbox.client.notify(RUN, .Some(params))
+}
+
+pub fn Sandbox.next(sandbox: Sandbox) -> Event {
+    loop {
+        let .Ok(incoming) = try sandbox.incoming.recv() else { return .Ended { finished: gone(CANCELLED) } }
+        if event_in(incoming, sandbox.budget_ms) is .Some(event) { return event }
+    }
+}
+
+pub fn Sandbox.next_within(sandbox: Sandbox, patience_ns: u64) -> Option<Event> {
+    match sandbox.incoming.recv_timeout(patience_ns) {
+        .Ok(incoming) => event_in(incoming, sandbox.budget_ms),
+        .Err(.Timeout) => .None,
+        .Err(.Closed) => .Some(.Ended { finished: gone(CANCELLED) }),
+    }
+}
+
+pub fn Sandbox.caller(sandbox: Sandbox, call: ToolCall) -> Caller { Caller { client: sandbox.client.share(), id: call.id.clone() } }
+
+pub fn Sandbox.stopper(sandbox: Sandbox) -> server.harness.Client { sandbox.client.share() }
+
+pub fn Sandbox.close(move sandbox: Sandbox) needs { server.harness.HarnessHost } {
+    let Sandbox { client, incoming, budget_ms } = move sandbox
+    client.hang_up()
+    client.kill()
+    server.harness.Client.release(move client)
+    std.sync.Channel.release(move incoming)
+}
+
+pub fn Caller.answer(move caller: Caller, value: server.values.Value) {
+    let result = if value.is_missing() { server.values.object() } else { server.values.object().with_text("json", value.to_json()) }
+    caller.client.answer(caller.id, result)
+    Caller.release(move caller)
+}
+
+pub fn Caller.refuse(move caller: Caller, problem: ToolProblem) {
+    let error = server.values.object().with_text("message", problem.message).with_some_text("code", problem.code)
+    if problem.details is .Some(details) { error.put("details", server.values.text(details.to_json())) }
+    caller.client.refuse_with(caller.id, error)
+    Caller.release(move caller)
+}
+
+pub fn Caller.release(move caller: Caller) {
+    let Caller { client, id } = move caller
+    server.harness.Client.release(move client)
+}
+
+priv fn event_in(incoming: server.harness.Incoming, budget_ms: u64) -> Option<Event> {
+    match incoming {
+        .Asked { id, method, params } => .Some(.Called { call: ToolCall { id: id.clone(), path: params.said("path"), args: params.part("args") ?? server.values.missing(), target: params.part("target") ?? server.values.missing() } }),
+        .Notice { method, params } => noticed(method, params, budget_ms),
+        .Ended { message } => .Some(.Ended { finished: gone(message) }),
+        .Replied { .. } => .None,
+    }
+}
+
+priv fn noticed(method: str, params: server.values.Value, budget_ms: u64) -> Option<Event> {
+    match method {
+        "log" => .Some(.Logged { line: params.said("line") }),
+        "status" => .Some(.Noted { text: params.said("text") }),
+        "done" => .Some(.Ended { finished: finished_in(params, budget_ms) }),
+        _ => .None,
+    }
+}
+
+priv fn finished_in(params: server.values.Value, budget_ms: u64) -> Finished {
+    let error: Option<str> = if params.is_on("isUnsettled") { .Some(out_of_time(budget_ms)) } else { params.owned("error") }
+    Finished { value: params.part("value"), outputs: params.items_of("output").to_vec(), error, is_spent: params.is_on("isSpent") }
+}
+
+priv fn gone(message: str) -> Finished { Finished { error: .Some(message.clone()), is_spent: true } }
+
+priv fn kind_name(kind: Kind) -> str {
+    match kind {
+        .Execute => "execute",
+        .Computer => "computer",
+        .Browser => "browser",
+    }
+}

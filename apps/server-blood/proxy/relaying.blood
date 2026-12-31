@@ -1,0 +1,118 @@
+namespace server.proxy
+
+priv struct Aim { place: Place, path: str, host: str }
+
+priv const CONNECTED: str = "HTTP/1.1 200 Connection Established\r\n\r\n"
+priv const PASSWORD_WANTED: str = "Basic realm=\"Codevisor browser\""
+priv const HTTP_PORT: u16 = 80
+
+pub fn is_for_proxy(request: server.http.Request) -> bool { request.method == "CONNECT" || (!request.target.starts_with("/") && request.target != "*") }
+
+pub fn relay(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } {
+    match try aim_of(app, request, connection) {
+        .Err(refused) => turned_away(refused.status),
+        .Ok(aim) => {
+            if app.is_closing() || !app.proxy.enter() { return turned_away(503) }
+            defer app.proxy.leave()
+            carry(app, request, mut connection, aim)
+        },
+    }
+}
+
+pub fn proxy_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    let is_session = request.is("POST", "/v1/browser/proxy-session")
+    if !is_session && !request.is("GET", "/v1/browser/proxy-failure") { return .None }
+    if request.header("origin") is .Some(_) { fail server.http.refused(403, "Native clients only") }
+    let reply = if is_session { server.http.created(app.proxy.session()) } else { server.http.ok(server.values.object().with("failure", failure_shown(app.proxy.failure(request.said("authority"))))) }
+    .Some(reply.with_header("Cache-Control", "no-store"))
+}
+
+priv fn aim_of(app: server.app.App, request: server.http.Request, connection: server.http.Connection) -> Aim needs { std.sys.Net } fails { server.http.Refused } {
+    if !app.proxy.admits(request) { fail server.http.refused(407, "") }
+    let aim = (if request.method == "CONNECT" { tunnel_aim(request) } else { plain_aim(request) }) ?? fail server.http.refused(400, "")
+    if connection.local_port() == .Some(aim.place.port) { fail server.http.refused(403, "") }
+    aim
+}
+
+priv fn tunnel_aim(request: server.http.Request) -> Option<Aim> { .Some(Aim { place: place_in(request.target)?, path: "", host: request.target.clone() }) }
+
+priv fn plain_aim(request: server.http.Request) -> Option<Aim> {
+    let .Ok(url) = try std.url.parse(request.target) else { return .None }
+    if url.scheme != "http" || url.userinfo != "" || url.fragment is .Some(_) { return .None }
+    let host = if url.port is .Some(port) { "${url.host}:$port" } else { url.host.clone() }
+    let query = if url.query is .Some(asked) { "?$asked" } else { "" }
+    let path = if url.path == "" { "/" } else { url.path.clone() }
+    .Some(Aim { place: place_in("${url.host}:${url.port ?? HTTP_PORT}")?, path: "$path$query", host })
+}
+
+priv fn carry(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, aim: Aim) -> server.http.Reply needs { server.app.AppHost } {
+    match move try dial(aim.place) {
+        .Err(no_way) => {
+            app.proxy.note_failure(aim.place, no_way.failure)
+            turned_away(502)
+        },
+        .Ok(fd) => {
+            let far = server.http.Far.new(move fd)
+            app.lines.watch(far.fd)
+            let reply = pass_on(request, mut connection, aim, mut far)
+            app.lines.forget(far.fd)
+            server.http.Far.close(move far)
+            reply
+        },
+    }
+}
+
+priv fn pass_on(request: server.http.Request, mut connection: server.http.Connection, aim: Aim, mut far: server.http.Far) -> server.http.Reply needs { server.app.AppHost } {
+    let passed: Result<server.http.Reply, server.http.Gone> = if request.method == "CONNECT" || request.header("upgrade") is .Some(_) { try open_tunnel(request, mut connection, aim, far) } else { try exchange(request, mut connection, aim, mut far) }
+    match passed {
+        .Ok(reply) => reply.clone(),
+        .Err(_) => .Taken,
+    }
+}
+
+priv fn open_tunnel(request: server.http.Request, mut connection: server.http.Connection, aim: Aim, far: server.http.Far) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    if request.method == "CONNECT" { connection.write_text(CONNECTED)? } else {
+        let headers = server.http.forwarded(request.headers)
+        headers.push(server.http.header("connection", "Upgrade"))
+        headers.push(server.http.header("upgrade", request.header("upgrade") ?? ""))
+        far.write(opening(request, aim, headers))?
+    }
+    connection.tunnel(far.fd)
+    .Taken
+}
+
+priv fn exchange(request: server.http.Request, mut connection: server.http.Connection, aim: Aim, mut far: server.http.Far) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    let headers = server.http.forwarded(request.headers)
+    let is_chunked = request.length is .Chunked
+    headers.push(server.http.header("connection", "close"))
+    if is_chunked { headers.push(server.http.header("transfer-encoding", "chunked")) }
+    far.write(opening(request, aim, headers))?
+    send_body(mut connection, far, is_chunked)?
+
+    let .Ok(answer) = try far.answer(request.method, { => connection.is_gone() }) else { return turned_away(502) }
+    far.relay_body(request, answer, mut connection)?
+    .Written
+}
+
+priv fn send_body(mut connection: server.http.Connection, far: server.http.Far, is_chunked: bool) needs { server.app.AppHost } fails { server.http.Gone } {
+    loop {
+        let piece = std.bytes.Bytes.new()
+        if !connection.next_part(mut piece)? { break }
+        let sent = if is_chunked { try far.write(server.http.chunk_of(piece.view_of()).view_of()) } else { try far.write(piece.view_of()) }
+        if sent is .Err(_) { return }
+    }
+    if is_chunked { let _ = try far.write(std.bytes.of_str(server.http.LAST_CHUNK)) }
+}
+
+priv fn opening(request: server.http.Request, aim: Aim, headers: Vec<server.http.Header>) -> Vec<u8> {
+    let lines: Vec<str> = ["${request.method} ${aim.path} HTTP/1.1", "host: ${aim.host}"]
+    for header in headers { if header.name != "host" { lines.push("${header.name}: ${header.value}") } }
+    std.bytes.of_str("${std.text.join(lines, "\r\n")}\r\n\r\n").view_of().to_vec()
+}
+
+priv fn turned_away(status: u16) -> server.http.Reply {
+    let reply = server.http.empty(status)
+    if status == 407 { reply.with_header("Proxy-Authenticate", PASSWORD_WANTED) } else { reply }
+}
+
+priv fn failure_shown(failure: Option<str>) -> server.values.Value { if failure is .Some(name) { server.values.text(name) } else { server.values.null() } }

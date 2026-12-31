@@ -1,0 +1,32 @@
+namespace server.browsing
+
+pub struct Range { pub start: u64, pub end: u64 }
+
+pub enum Wanted { Everything, Part { range: Range }, Unusable }
+
+priv const RANGE: str = r"^bytes=(\d*)-(\d*)$"
+priv const LARGEST: f64 = 9007199254740991.0
+
+pub fn wanted_range(header: Option<str>, size: u64) -> Wanted {
+    let .Some(text) = header else { return .Everything }
+    let .Some(found) = server.text.first_match(std.text.trim(text), RANGE) else { return .Unusable }
+    if size == 0 { return .Unusable }
+    if range_in(found.said(1), found.said(2), size) is .Some(range) { .Part { range } } else { .Unusable }
+}
+
+priv fn range_in(first: str, last: str, size: u64) -> Option<Range> {
+    if first == "" {
+        let suffix = whole(last)?
+        if suffix == 0 { return .None }
+        return .Some(Range { start: size.saturating_sub(suffix), end: size - 1 })
+    }
+    let start = whole(first)?
+    let end: u64 = if last == "" { size - 1 } else { whole(last)? }
+    if start >= size || end < start { return .None }
+    .Some(Range { start, end: std.num.min(end, size - 1) })
+}
+
+priv fn whole(text: str) -> Option<u64> {
+    let number = server.text.number_in(text)?
+    if text == "" || number > LARGEST { .None } else { .Some(number.to_u64()) }
+}

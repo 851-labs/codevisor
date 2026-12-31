@@ -1,0 +1,70 @@
+namespace server.claude
+
+priv const PREFIXES: [str; 12] = [
+    "You've hit your",
+    "You've reached your",
+    "You're out of usage credits",
+    "Your org is out of usage · add funds to continue",
+    "Your org is out of usage · contact your admin",
+    "Your seat type doesn't include usage credits",
+    "Your seat type doesn't include usage",
+    "Your usage allocation has been disabled by your admin",
+    "Your group's usage limit is set to $$0",
+    "Fable 5 requires usage credits",
+    "You're out of extra usage",
+    "Your seat type doesn't include extra usage",
+]
+priv const API_ERROR: str = "(?i)^\\s*API Error:\\s*(429|5\\d\\d)\\b|^\\s*overloaded\\b"
+
+pub fn limit_text(text: str) -> Option<str> {
+    let trimmed = std.text.trim(text)
+    for prefix in PREFIXES { if trimmed.starts_with(prefix) { return .Some(trimmed.clone()) } }
+    .None
+}
+
+pub fn stopped_reply_text(reply: server.values.Value) -> Option<str> {
+    if !reply.is_text("stop_reason", "stop_sequence") { return .None }
+    let texts: Vec<str> = [block.owned("text") ?? "" for block in reply.items_of("content") if block.is_text("type", "text")]
+    let text = std.text.trim(std.text.join(texts, "")).clone()
+    if text == "" { .None } else { .Some(text) }
+}
+
+pub fn is_api_error(text: str) -> bool { server.text.matches(text, API_ERROR) }
+
+pub fn limit_text_in_result(result: server.values.Value) -> Option<str> {
+    if limit_text(result.owned("result") ?? "") is .Some(text) { return .Some(text) }
+    for error in result.texts_of("errors") { if limit_text(error) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+pub fn rejected_reset(info: Option<server.values.Value>) -> Option<f64> {
+    let known = info?
+    if !known.is_text("status", "rejected") { return .None }
+    server.harness.seconds_moment(known.number_of("resetsAt"))
+}
+
+pub fn rejected_detail(info: Option<server.values.Value>) -> Option<str> {
+    let known = info?
+    if !known.is_text("status", "rejected") { return .None }
+    if overage_detail(known) is .Some(detail) { return .Some(detail) }
+    if known.is_text("errorCode", "credits_required") { return .Some("Claude usage credits are required to continue.") }
+    match known.owned("rateLimitType") ?? "" {
+        "five_hour" => .Some("You've reached your 5-hour Claude usage limit. Try again after it resets."),
+        "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "seven_day_overage_included" => .Some("You've reached your weekly Claude usage limit. Try again after it resets."),
+        _ => .Some("You've reached your Claude usage limit. Try again after it resets."),
+    }
+}
+
+priv fn overage_detail(info: server.values.Value) -> Option<str> {
+    match info.owned("overageDisabledReason") ?? "" {
+        "out_of_credits" => if info.is_on("canUserPurchaseCredits") {
+            .Some("You're out of Claude usage credits. Add credits in Claude to continue.")
+        } else {
+            .Some("Your Claude organization is out of usage credits. Contact your administrator.")
+        },
+        "org_level_disabled" | "org_level_disabled_until" | "org_service_level_disabled" => .Some("Your Claude organization has disabled additional usage. Contact your administrator."),
+        "seat_tier_level_disabled" => .Some("Your Claude plan doesn't include additional usage credits."),
+        "member_level_disabled" | "member_zero_credit_limit" | "group_zero_credit_limit" | "seat_tier_zero_credit_limit" => .Some("Your Claude usage allocation is unavailable. Contact your administrator."),
+        _ => .None,
+    }
+}

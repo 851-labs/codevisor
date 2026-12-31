@@ -1,0 +1,79 @@
+namespace server.plugins.apps
+
+struct Sandbox { connect: Vec<str>, resource: Vec<str>, frame: Vec<str>, base_uri: Vec<str>, writes_clipboard: bool }
+
+priv const ORIGIN: str = r"(?i)^(https|wss)://(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?$"
+priv const DOMAINS: [str; 4] = ["connectDomains", "resourceDomains", "frameDomains", "baseUriDomains"]
+priv const NOTHING: str = "'none'"
+
+fn sandbox_of(meta: server.values.Value) -> Sandbox {
+    let ui = if is_sound(meta) { meta.record("ui") } else { server.values.object() }
+    let csp = ui.record("csp")
+    Sandbox {
+        connect: allowed_origins(csp, DOMAINS[0]),
+        resource: allowed_origins(csp, DOMAINS[1]),
+        frame: allowed_origins(csp, DOMAINS[2]),
+        base_uri: allowed_origins(csp, DOMAINS[3]),
+        writes_clipboard: ui.record("permissions").has("clipboardWrite"),
+    }
+}
+
+fn Sandbox.shown(sandbox: Sandbox) -> server.values.Value {
+    let csp = server.values.object()
+        .with(DOMAINS[0], server.values.texts(sandbox.connect))
+        .with(DOMAINS[1], server.values.texts(sandbox.resource))
+        .with(DOMAINS[2], server.values.texts(sandbox.frame))
+        .with(DOMAINS[3], server.values.texts(sandbox.base_uri))
+    let permissions = server.values.object()
+    if sandbox.writes_clipboard { permissions.put("clipboardWrite", server.values.object()) }
+    server.values.object().with("permissions", permissions).with("csp", csp)
+}
+
+fn Sandbox.app_policy(sandbox: Sandbox) -> str { sandbox.policy(sandbox.connect, sandbox.frame) }
+
+fn Sandbox.shell_policy(sandbox: Sandbox) -> str {
+    let connect: Vec<str> = ["'self'"]
+    connect.append_cloned(sandbox.connect)
+    let frames: Vec<str> = ["http://127.0.0.1:*", "http://localhost:*"]
+    frames.append_cloned(sandbox.frame)
+    sandbox.policy(connect, frames)
+}
+
+fn Sandbox.frame_allow(sandbox: Sandbox) -> str { if sandbox.writes_clipboard { "clipboard-write" } else { "" } }
+
+priv fn Sandbox.policy(sandbox: Sandbox, connect: Vec<str>, frames: Vec<str>) -> str {
+    let directives: Vec<str> = ["default-src 'none'"]
+    for directive in [
+        "script-src 'unsafe-inline' 'unsafe-eval' blob: data:",
+        "style-src 'unsafe-inline' blob: data:",
+        "img-src data: blob:",
+        "font-src data: blob:",
+        "media-src data: blob:",
+        "worker-src blob:",
+    ] {
+        let sources: Vec<str> = [directive.clone()]
+        sources.append_cloned(sandbox.resource)
+        directives.push(std.text.join(sources, " "))
+    }
+    directives.push("connect-src ${sources_of(connect)}")
+    directives.push("frame-src ${sources_of(frames)}")
+    directives.push("base-uri ${sources_of(sandbox.base_uri)}")
+    directives.push("object-src 'none'")
+    directives.push("form-action 'none'")
+    std.text.join(directives, "; ")
+}
+
+priv fn sources_of(values: Vec<str>) -> str { if values.len() == 0 { NOTHING.clone() } else { std.text.join(values, " ") } }
+
+priv fn allowed_origins(csp: server.values.Value, name: str) -> Vec<str> { [domain.clone() for domain in csp.texts_of(name) if server.text.matches(domain, ORIGIN)] }
+
+priv fn is_sound(meta: server.values.Value) -> bool {
+    let ui = meta.record("ui")
+    for name in ["csp", "permissions"] { if ui.has(name) && ui.object_of(name) is .None { return false } }
+    let csp = ui.record("csp")
+    for name in DOMAINS.to_vec() {
+        let domains = csp.part(name) ?? continue
+        if !domains.is_list() || domains.texts().len() != domains.items().len { return false }
+    }
+    true
+}

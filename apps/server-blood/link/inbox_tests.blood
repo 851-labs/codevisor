@@ -1,0 +1,16 @@
+namespace server.link
+
+priv fn arrival(route: str, seq: u64) -> Arrived { Arrived { journal: "j", seq, route: route.clone(), event: server.values.object(), answers: .None } }
+
+test "an event that arrives is handed out by its route and then confirmed" {
+    let inbox = Inbox.new()
+    defer Inbox.release(move inbox)
+    let _ = inbox.begin("j", 0, 0)
+    inbox.arrive(arrival("chat", 1))
+
+    assert inbox.next_route() == .Some("chat")
+    let first = inbox.next_event("chat") ?? arrival("nothing", 0)
+    assert first.seq == 1
+    assert inbox.next_event("chat") is .None
+    assert inbox.done(first).acked == .Some(1)
+}

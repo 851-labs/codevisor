@@ -1,0 +1,123 @@
+namespace server.foreign
+
+priv struct Target { harness: server.values.Value, spec: server.values.Value, path: str }
+
+priv const BACKUPS: str = "native-config-backups"
+priv const DIGEST_LENGTH: u64 = 12
+priv const GONE: str = "Removal not found or already restored"
+priv const REMOVAL_FIELDS: [str; 5] = ["configPath", "harnessId", "id", "removedAt", "serverName"]
+
+pub fn remove_entry(app: server.app.App, harness: str, name: str) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let target = target_for(app, harness)?
+    app.in_lane("config:${target.path}", { => target.removed(app, name)? })?
+}
+
+pub fn set_entry_enabled(app: server.app.App, harness: str, name: str, is_on: bool) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let target = target_for(app, harness)?
+    app.in_lane("config:${target.path}", { => target.switched(app, name, is_on)? })?
+}
+
+pub fn restore_entry(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let target = target_for(app, removal_with(app, id)?.said("harnessId"))?
+    app.in_lane("config:${target.path}", { => target.restored(app, id)? })?
+}
+
+pub fn removals(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    server.values.list([shown_removal(record) for record in saved(try app.with_store({ mut store => server.mcp.removals(mut store.db)? }))?])
+}
+
+priv fn shown_removal(record: server.values.Value) -> server.values.Value {
+    let shown = server.values.object()
+    for name in REMOVAL_FIELDS { shown.put(name.clone(), record.part(name) ?? server.values.missing()) }
+    shown
+}
+
+priv fn removal_with(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    for record in saved(try app.with_store({ mut store => server.mcp.removals(mut store.db)? }))? { if record.is_text("id", id) { return record.clone() } }
+    fail missing(GONE)
+}
+
+priv fn target_for(app: server.app.App, harness: str) -> Target needs { std.sys.ProcSys } fails { Refused } {
+    let known = server.catalog.find(harness) ?? fail missing("$harness has no native MCP support")
+    let spec = server.oauth.owned_object(known, "nativeMcp") ?? fail missing("$harness has no native MCP support")
+    if !spec.is_on("writable") { fail unsupported("Codevisor can't edit ${known.said("name")}'s config safely yet — use Reveal in Finder") }
+    Target { path: config_path(app, spec), harness: known, spec }
+}
+
+priv fn Target.removed(target: Target, app: server.app.App, name: str) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let content = target.content()?
+    let entry = entry_in(content, target.spec, name)? ?? fail target.no_such(name)
+    let edited = match format_of(target.spec) {
+        .Json => server.jsonc.without(content, target.place_of(name)) ?? fail unsupported("No entry named $name to remove"),
+        _ => without_table(content, target.spec.said("key"), name)?,
+    }
+    target.write(app, .Some(content), edited)?
+    let record = server.values.object()
+        .with_text("configPath", target.path)
+        .with_text("fragment", entry.to_json())
+        .with_text("harnessId", target.harness.said("id"))
+        .with_text("serverName", name)
+    let removal = saved(try app.with_store({ mut store => server.mcp.save_removal(mut store.db, record)? }))?
+    server.values.object().with("removal", shown_removal(removal)).with("scan", saved(try scan(app))?)
+}
+
+priv fn Target.restored(target: Target, app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let record = removal_with(app, id)?
+    let name = record.said("serverName")
+    let original = readable(try server.files.text_unless_missing(target.path))?
+    let content = original ?? ""
+    if entry_in(content, target.spec, name)? is .Some(_) { fail conflict("$name already exists in ${target.path} — remove it first") }
+    let fragment = parsed(record.said("fragment"), .Json)?
+    let edited = match format_of(target.spec) {
+        .Json => server.jsonc.with_value(content, target.place_of(name), fragment) ?? fail unsupported("${target.path} has no place for $name — edit it manually"),
+        _ => with_table(content, target.spec.said("key"), name, fragment)?,
+    }
+    target.write(app, original, edited)?
+    saved(try app.with_store({ mut store => server.mcp.mark_restored(mut store.db, id)? }))?
+    saved(try scan(app))?
+}
+
+priv fn Target.switched(target: Target, app: server.app.App, name: str, is_on: bool) -> server.values.Value needs { server.app.AppHost } fails { Refused } {
+    let label = target.harness.said("name")
+    let field = server.oauth.owned_object(target.spec, "disableField") ?? fail unsupported("$label has no per-server enable flag — remove the server instead")
+    if format_of(target.spec) != .Json { fail unsupported("$label's enable flag can't be edited safely yet") }
+    let content = target.content()?
+    if entry_in(content, target.spec, name)? is .None { fail target.no_such(name) }
+    let path = target.place_of(name)
+    path.push(field.said("name"))
+    let edited = server.jsonc.with_value(content, path, server.values.flag(is_on == field.is_on("enabledWhen"))) ?? fail target.no_such(name)
+    target.write(app, .Some(content), edited)?
+    saved(try scan(app))?
+}
+
+priv fn Target.content(target: Target) -> str needs { std.sys.Fs } fails { Refused } {
+    readable(try server.files.text_unless_missing(target.path))? ?? fail missing("${target.path} does not exist")
+}
+
+priv fn Target.place_of(target: Target, name: str) -> Vec<str> {
+    let path = std.text.split(target.spec.said("key"), ".")
+    path.push(name.clone())
+    path
+}
+
+priv fn Target.no_such(target: Target, name: str) -> Refused { missing("No server named $name in ${target.path}") }
+
+priv fn Target.write(target: Target, app: server.app.App, before: Option<str>, after: str) needs { server.app.AppHost } fails { Refused } {
+    target.back_up(app, before ?? "")?
+    match readable(try server.files.replace_text(target.path, after, before))? {
+        .Done => {},
+        .ChangedMeanwhile => fail conflict("${target.path} changed during the edit — try again"),
+    }
+}
+
+priv fn Target.back_up(target: Target, app: server.app.App, content: str) needs { server.app.AppHost } fails { Refused } {
+    let path = target.path.clone()
+    if saved(try app.with_store({ mut store => server.mcp.config_backup(mut store.db, path)? }))? is .Some(_) { return }
+    let digest = std.enc.hex_str(std.crypto.sha1(std.bytes.of_str(path)))
+    let folder = server.files.join(app.settings.data, BACKUPS)
+    let copy = server.files.join(folder, "${digest[..DIGEST_LENGTH]}-${server.files.name_of(path)}")
+    readable(try server.files.create_private_folder(folder))?
+    readable(try server.files.write_privately(copy, content))?
+    let record = server.values.object().with_text("backupPath", copy).with_text("createdAt", server.db.now()).with_text("filePath", path)
+    saved(try app.with_store({ mut store => server.mcp.save_config_backup(mut store.db, record)? }))?
+}

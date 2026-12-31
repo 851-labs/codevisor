@@ -1,0 +1,76 @@
+namespace server.previews
+
+pub const WEB_COMMAND: str = "fit-web-picture"
+pub const FOR_LINK: str = "link"
+pub const FOR_ICON: str = "icon"
+
+priv const LINK_EDGE: u32 = 800
+priv const ICON_EDGE: u32 = 128
+priv const MOST_WEB_PIXELS: u64 = 40000000
+priv const LINK_QUALITY: u32 = 82
+priv const OPAQUE: u8 = 255
+priv const PIXEL_BYTES: u64 = 4
+priv const BINS: u64 = 4096
+priv const BIN_SIZE: u8 = 16
+priv const GROWS: u32 = 1
+
+pub struct WebPicture { pub mime: str, pub w: u32, pub h: u32, pub color: str }
+
+pub fn fit_web_picture(path: str, output: str, purpose: str) -> Option<str> needs { DrawingHost } {
+    let .Ok(bytes) = try server.files.bytes_of(path) else { return .None }
+    let picture = if purpose == FOR_ICON { icon_in(bytes, path, output)? } else { link_picture_in(bytes)? }
+    let is_opaque = is_all_opaque(picture)
+    let is_jpeg = is_opaque && purpose == FOR_LINK
+    let encoded: Option<Vec<u8>> = if is_jpeg { try image.jpeg_encode(picture, LINK_QUALITY) } else { try image.png_encode(picture) }
+    let .Ok(_) = try server.files.write_bytes(output, (encoded?).view_of()) else { return .None }
+    .Some(server.values.object().with_text("mime", if is_jpeg { "image/jpeg" } else { "image/png" }).with_number("width", picture.w.to_u64()).with_number("height", picture.h.to_u64()).with_text("color", main_color(picture)).to_json())
+}
+
+pub fn picture_for_web(program: str, path: str, output: str, purpose: str) -> Option<WebPicture> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let launch = server.processes.Launch { program: program.clone(), args: [WEB_COMMAND.clone(), path.clone(), output.clone(), purpose.clone()], timeout_ns: FITTING_PATIENCE_NS }
+    let said = server.values.parse_json_text(launch.answer()?)?
+    .Some(WebPicture { mime: said.said("mime"), w: (said.number_of("width") ?? 0.0).to_u32(), h: (said.number_of("height") ?? 0.0).to_u32(), color: said.said("color") })
+}
+
+priv fn link_picture_in(bytes: std.bytes.Bytes) -> Option<image.Image> { shrunk(bytes, LINK_EDGE) }
+
+priv fn icon_in(bytes: std.bytes.Bytes, path: str, output: str) -> Option<image.Image> needs { DrawingHost } {
+    if (try image.inspect(bytes.view_of(), image.Caps { max_pixels: MOST_WEB_PIXELS })) is .Ok(_) { return shrunk(bytes, ICON_EDGE) }
+    if native_drawing(path, output, { source, target => Drawing.vector(source, target, ICON_EDGE, GROWS) }) == DRAWN {
+        let .Ok(drawn) = try server.files.bytes_of(output) else { return .None }
+        return shrunk(drawn, ICON_EDGE)
+    }
+    let .Ok(natural) = try svg.probe_svg_viewport(bytes.view_of(), 0, 0) else { return .None }
+    let longest = std.num.max(std.num.max(natural.width, natural.height), 1)
+    let (w, h) = (scaled(natural.width.to_u32(), longest, ICON_EDGE), scaled(natural.height.to_u32(), longest, ICON_EDGE))
+    let .Ok(surface) = try svg.render(bytes.view_of(), w.to_u64(), h.to_u64()) else { return .None }
+    .Some(image.Image { w, h, pixels: surface.pixels.clone() })
+}
+
+priv fn shrunk(bytes: std.bytes.Bytes, edge: u32) -> Option<image.Image> {
+    let caps = image.Caps { max_pixels: MOST_WEB_PIXELS }
+    let .Ok(header) = try image.inspect(bytes.view_of(), caps) else { return .None }
+    if !is_usual(header.format) { return .None }
+    let decoded: Option<image.Image> = if header.format == .Jpeg { try image.jpeg_decode(bytes.view_of(), caps, jpeg_scale(header, edge)) } else { try image.decode(bytes.view_of(), caps) }
+    let (w, h) = fitted(header.w, header.h, edge)
+    let resized: Option<image.Image> = try image.resize(decoded?, w, h)
+    resized
+}
+
+priv fn is_all_opaque(picture: image.Image) -> bool {
+    for at in 0..picture.pixels.len() / PIXEL_BYTES { if picture.pixels[at * PIXEL_BYTES + 3] != OPAQUE { return false } }
+    true
+}
+
+priv fn main_color(picture: image.Image) -> str {
+    let counts: Vec<u64> = Vec.filled(BINS, 0)
+    for at in 0..picture.pixels.len() / PIXEL_BYTES { counts[bin_at(picture.pixels.view_of(), at * PIXEL_BYTES)] += 1 }
+    let most: u64 = 0
+    for at in 0..counts.len() { if counts[at] > counts[most] { most = at } }
+    let bin = most.to_u32()
+    "#${hex_side(bin / 256)}${hex_side(bin / 16 % 16)}${hex_side(bin % 16)}"
+}
+
+priv fn bin_at(pixels: [u8], at: u64) -> u64 { (pixels[at] / BIN_SIZE).to_u64() * 256 + (pixels[at + 1] / BIN_SIZE).to_u64() * 16 + (pixels[at + 2] / BIN_SIZE).to_u64() }
+
+priv fn hex_side(bin: u32) -> str { std.enc.hex_str([bin.to_u8() * BIN_SIZE + BIN_SIZE / 2].to_vec()) }

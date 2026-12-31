@@ -1,0 +1,62 @@
+namespace server.cel
+
+priv const OUT_OF_RANGE: str = "index out of range"
+
+fn text_part(name: str, text: str, given: Vec<Datum>) -> Datum fails { Problem } {
+    let other = if given.len() > 1 { said(given[1]) } else { "" }
+    match name {
+        "string.startsWith" => .Flag { on: text.starts_with(other) },
+        "string.endsWith" => .Flag { on: text.ends_with(other) },
+        "string.contains" => .Flag { on: text.contains(other) },
+        "string.lowerAscii" => .Text { text: std.text.lower(text) },
+        "string.upperAscii" => .Text { text: std.text.upper(text) },
+        "string.trim" => .Text { text: std.text.trim(text) },
+        "string.matches" => .Flag { on: server.text.matches(text, other) },
+        "string.split" => .List { items: [Datum.Text { text: part.clone() } for part in split_up(text, other, given)] },
+        "string.indexOf" => .Whole { number: found_at(text, other, given, false)? },
+        "string.lastIndexOf" => .Whole { number: found_at(text, other, given, true)? },
+        _ => .Text { text: part_of(text, given)? },
+    }
+}
+
+priv fn split_up(text: str, mark: str, given: Vec<Datum>) -> Vec<str> {
+    let parts: Vec<str> = if mark == "" { [std.text.from_scalar(letter) for letter in text.chars()] } else { std.text.split(text, mark) }
+    if given.len() < 3 { return parts }
+    let most = number_in(given[2])
+    if most == 0 { return [] }
+    if most < 0 || parts.len() <= most.to_u64() { return parts }
+    let kept = [parts[index].clone() for index in 0..most.to_u64() - 1]
+    kept.push(std.text.join([parts[index].clone() for index in most.to_u64() - 1..parts.len()], mark))
+    kept
+}
+
+priv fn found_at(text: str, other: str, given: Vec<Datum>, is_last: bool) -> i64 fails { Problem } {
+    let units = server.text.code_units(text)
+    let wanted = server.text.code_units(other)
+    let from = if given.len() > 2 { number_in(given[2]) } else { if is_last { units.len().to_i64() } else { 0 } }
+    if given.len() > 2 {
+        if other == "" { return from }
+        if from < 0 || from.to_u64() >= units.len() { fail trouble(OUT_OF_RANGE) }
+    }
+    if wanted.len() > units.len() { return -1 }
+    let last = units.len() - wanted.len()
+    let starts = if is_last { [std.num.min(last, from.to_u64()) - step for step in 0..std.num.min(last, from.to_u64()) + 1] } else { [at for at in from.to_u64()..last + 1] }
+    for at in starts { if begins_at(units, wanted, at) { return at.to_i64() } }
+    -1
+}
+
+priv fn begins_at(units: Vec<u32>, wanted: Vec<u32>, at: u64) -> bool {
+    for index in 0..wanted.len() { if units[at + index] != wanted[index] { return false } }
+    true
+}
+
+priv fn part_of(text: str, given: Vec<Datum>) -> str fails { Problem } {
+    let units = server.text.unit_length(text)
+    let start = number_in(given[1])
+    if start < 0 || start.to_u64() > units { fail trouble(OUT_OF_RANGE) }
+    let end = if given.len() > 2 { number_in(given[2]) } else { units.to_i64() }
+    if end < start || end.to_u64() > units { fail trouble(OUT_OF_RANGE) }
+    let before = server.text.first_units(text, start.to_u64())
+    let kept = server.text.first_units(text, end.to_u64())
+    "${kept[before.len..]}"
+}

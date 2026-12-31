@@ -1,0 +1,91 @@
+namespace server.botdesk
+
+priv const FORK_SUFFIX: str = " (fork)"
+priv const AGENTS_MOVED_PATH: str = "fleet.agents_moved"
+
+fn fork_bot(app: server.app.App, id: str, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if fork_target(app, payload.owned("toMachine"))? is .Some(target) { return server.http.created(fork_there(app, forkable(app, id)?, payload, target)?) }
+    if payload.owned("id") is .Some(wanted) { if app.with_store({ mut store => server.bots.bot(mut store.db, wanted)? })? is .Some(known) { return server.http.ok(known) } }
+    server.http.created(fork_here(app, forkable(app, id)?, payload)?)
+}
+
+priv fn forkable(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let source = known_bot(app, id)?
+    if source.is_on("isArchived") { fail server.http.refused(409, "Unarchive this bot before forking it") }
+    source
+}
+
+fn fork_spec(source: server.values.Value, payload: server.values.Value) -> Spec needs { std.sys.Random } {
+    Spec {
+        id: std.text.lower(payload.owned("id") ?? server.db.new_id()),
+        name: payload.owned("name") ?? "${source.said("name")}$FORK_SUFFIX",
+        about: source.owned("about"),
+        symbol: source.said("symbolName"),
+        mascot: server.bots.patched_mascot(source.record("mascot"), payload.record("mascot")),
+        harness: payload.said("harnessId"),
+        selections: picks_in(payload),
+        projects: [checkout.said("projectId") for checkout in source.items_of("projects")],
+        files_from: .Some(source.clone()),
+    }
+}
+
+priv fn fork_here(app: server.app.App, source: server.values.Value, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let forked = build_bot(app, fork_spec(source, payload))?
+    let problem = try { carry_over(app, source, forked)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    keep_or_remove(app, forked, problem)?
+    let agents = agents_to_move(app, source, forked, payload, .None)?
+    let _ = server.prompts.queue_from_system(app, forked.said("sessionId"), handoff_text(app, source, forked, agents, .None)?)?
+    forked
+}
+
+fn keep_or_remove(app: server.app.App, bot: server.values.Value, problem: Option<str>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(message) = problem else { return }
+    remove_bot(app, bot)?
+    fail server.http.refused(500, message)
+}
+
+priv fn carry_over(app: server.app.App, source: server.values.Value, forked: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    write_notes(app, forked, notes_of(source))?
+    let from = source.said("sessionId")
+    let to = forked.said("sessionId")
+    app.with_store({ mut store => store.tell(server.bots.copy_messages(mut store.db, from, to)?) })?
+    server.plugins.events.copy_to(app, from, to)?
+}
+
+fn agents_to_move(app: server.app.App, source: server.values.Value, forked: server.values.Value, payload: server.values.Value, machine: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    if payload.flag_of("moveAgents") == .Some(false) { return [] }
+    moved_agents(app, source.said("sessionId"), forked.said("sessionId"), machine)?
+}
+
+priv fn moved_agents(app: server.app.App, from: str, to: str, machine: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let move_request = server.values.object().with_text("fromAgentId", from).with_text("toAgentId", to).with_some_text("toMachineId", machine).with_text("creatorMachineId", app.settings.id)
+    let moved = move_local_agents(app, move_request)?
+    let ids = [std.text.lower(session.said("id")) for session in moved]
+    let stays_here = machine is .None
+    for subscription in app.with_store({ mut store => server.chats.subscriptions_of(mut store.db, from)? })? {
+        if !ids.contains(std.text.lower(subscription.said("targetSessionId"))) { continue }
+        app.with_store({ mut store => store.atomic({ mut store =>
+            let _ = server.chats.unsubscribe(mut store.db, subscription.said("id"))?
+            if stays_here { let _ = server.chats.subscribe(mut store.db, subscription.clone().with_text("subscriberSessionId", to))? }
+        })? })?
+    }
+    server.fleet.tell_machines(app, "agents_moved", AGENTS_MOVED_PATH, server.values.object().with_text("fromAgentId", from).with_text("toAgentId", to).with_some_text("toMachineId", machine))?
+    moved
+}
+
+pub fn move_local_agents(app: server.app.App, move_request: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let moved: Vec<server.values.Value> = []
+    for id in app.with_store({ mut store => server.chats.move_created_agents(mut store.db, move_request)? })? {
+        let session = server.sessions.summary_of(app, id)?
+        let _ = app.say("session.updated", session.said("id"), session)?
+        moved.push(session)
+    }
+    moved
+}

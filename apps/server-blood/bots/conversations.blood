@@ -1,0 +1,45 @@
+namespace server.bots
+
+pub struct Conversation { pub id: str, pub user: str, pub bot: str }
+
+@derive(sql.Row) struct ConversationRow { conversation_id: Option<str>, user_participant_id: Option<str>, bot_participant_id: Option<str> }
+
+priv const INSERT_CONVERSATION: str = "insert into conversations (id, server_id, created_at) values (?, ?, ?)"
+priv const ADD_USER: str = "insert into conversation_participants (id, conversation_id, kind, created_at) values (?, ?, 'user', ?)"
+priv const ADD_BOT: str = "insert into conversation_participants (id, conversation_id, kind, bot_id, created_at) values (?, ?, 'bot', ?, ?)"
+priv const SET_CONVERSATION: str = "update bots set conversation_id = ? where id = ?"
+priv const CONVERSATION_OF_CHAT: str = """
+    select bots.conversation_id,
+        (select id from conversation_participants
+          where conversation_id = bots.conversation_id and kind = 'user') as user_participant_id,
+        (select id from conversation_participants
+          where conversation_id = bots.conversation_id and kind = 'bot' and bot_id = bots.id)
+          as bot_participant_id
+      from bots where bots.session_id = ?
+    """
+priv const DELETE_CONVERSATIONS: str = """
+    delete from conversations where id in (
+        select conversation_id from conversation_participants where bot_id = ?)
+    """
+
+pub fn open_conversation(mut db: server.db.Database, bot: str, server_id: str, created_at: str) -> Conversation needs { server.db.Host } fails { server.db.Failure } {
+    let conversation = Conversation { id: server.db.new_id(), user: server.db.new_id(), bot: server.db.new_id() }
+    let _ = db.run(INSERT_CONVERSATION, [sql.text(conversation.id), sql.text(server_id), sql.text(created_at)])?
+    let _ = db.run(ADD_USER, [sql.text(conversation.user), sql.text(conversation.id), sql.text(created_at)])?
+    let _ = db.run(ADD_BOT, [sql.text(conversation.bot), sql.text(conversation.id), sql.text(bot), sql.text(created_at)])?
+    let _ = db.run(SET_CONVERSATION, [sql.text(conversation.id), sql.text(bot)])?
+    conversation
+}
+
+pub fn conversation_of_chat(mut db: server.db.Database, session: str) -> Option<Conversation> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.first<ConversationRow>(CONVERSATION_OF_CHAT, [sql.text(session)])? else { return .None }
+    row.conversation()
+}
+
+pub fn close_conversation(mut db: server.db.Database, bot: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(DELETE_CONVERSATIONS, [sql.text(bot)])?
+}
+
+priv fn ConversationRow.conversation(row: ConversationRow) -> Option<Conversation> {
+    .Some(Conversation { id: row.conversation_id.clone()?, user: row.user_participant_id.clone()?, bot: row.bot_participant_id.clone()? })
+}

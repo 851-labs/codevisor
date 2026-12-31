@@ -1,0 +1,135 @@
+namespace server.installs
+
+priv struct Replacement { command: str, method: str }
+
+pub fn prepare_update(app: server.app.App, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = known_harness(harness)?
+    if app.installs.uninstalling.has(harness) { fail server.http.refused(409, "Uninstall in progress") }
+    if is_occupied(app, harness) { fail already_running(harness) }
+    let state = server.values.object().with_text("phase", "updating").with_text("startedAt", server.db.now()).with_some_text("targetVersion", latest_version(app, harness))
+    let _ = app.installs.prepared.add(harness)
+    set_operation(app, harness, .Some(state.clone()))
+    state
+}
+
+pub fn apply_update(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } {
+    let target: Option<str> = if app.installs.operations.get(harness) is .Some(known) { known.owned("targetVersion") } else { .None }
+    clear_prepared(app, harness)
+    match try update_now(app, harness) {
+        .Ok(is_done) => is_done,
+        .Err(refused) => {
+            set_operation(app, harness, .Some(failed_operation("updating", refused.message).with_some_text("targetVersion", target)))
+            false
+        },
+    }
+}
+
+pub fn cancel_update(app: server.app.App, harness: str) needs { server.app.AppHost } { if app.installs.prepared.has(harness) { clear_prepared(app, harness) } }
+
+fn known_harness(harness: str) -> server.values.Value fails { server.http.Refused } {
+    let .Some(definition) = server.catalog.find(harness) else { fail server.http.refused(409, "Unknown harness: $harness") }
+    definition
+}
+
+fn already_running(harness: str) -> server.http.Refused { server.http.refused(409, "An operation is already running for $harness") }
+
+fn is_occupied(app: server.app.App, harness: str) -> bool {
+    let phase = app.installs.phase(harness)
+    phase != "" && phase != "failed"
+}
+
+fn seen_harness(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    match try found_harness(app, harness) {
+        .Ok(found) => found.clone(),
+        .Err(failure) => fail server.http.refused(409, failure.message),
+    }
+}
+
+fn latest_version(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } {
+    let .Some(info) = known_update(app, harness) else { return .None }
+    info.owned("latestVersion")
+}
+
+priv fn clear_prepared(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    let _ = app.installs.prepared.drop(harness)
+    set_operation(app, harness, .None)
+}
+
+priv fn update_now(app: server.app.App, harness: str) -> bool needs { server.app.AppHost } fails { server.http.Refused } {
+    let definition = known_harness(harness)?
+    let program = ready_program(seen_harness(app, harness)?, harness)?
+    let origin = origin_of(program, app.settings.home)
+    let .Some(source) = source_for(definition, origin) else { fail server.http.refused(409, "$harness has no update source") }
+    let target = latest_version(app, harness)
+    match source.record("apply").said("kind") {
+        "selfUpdate" => run_operation(app, self_update(harness, program, source.record("apply"), target))?,
+        "reinstall" => run_operation(app, reinstall(definition, origin, program, target)?)?,
+        _ => swap_bundle(app, swap_for(definition, origin, program, source, target)?)?,
+    }
+}
+
+priv fn ready_program(found: Option<server.values.Value>, harness: str) -> str fails { server.http.Refused } {
+    let readiness = (found ?? server.values.object()).record("readiness")
+    let .Some(program) = readiness.owned("path") else { fail server.http.refused(409, "$harness is not installed") }
+    if readiness.said("state") != "ready" { fail server.http.refused(409, "$harness is not installed") }
+    program
+}
+
+priv fn self_update(harness: str, program: str, apply: server.values.Value, target: Option<str>) -> Operation {
+    let words: Vec<str> = [program.clone()]
+    words.append_cloned(apply.texts_of("args"))
+    let extra = apply.record("env")
+    Operation {
+        harness: harness.clone(),
+        phase: "updating",
+        command: std.text.join(words, " "),
+        env: ["$name=${extra.said(name)}" for name in extra.names()],
+        target_version: target.clone(),
+    }
+}
+
+priv fn reinstall(definition: server.values.Value, origin: str, program: str, target: Option<str>) -> Operation needs { std.sys.Fs } fails { server.http.Refused } {
+    let harness = definition.said("id")
+    let package = if origin == "brew" { brew_package(program) } else { Option<BrewPackage>.None }
+    let replacement = replaced_brew(definition, package)
+    if replacement is .None { replacement = replaced_npm(definition, origin, program) }
+    if replacement is .Some(known) {
+        return Operation { harness, phase: "updating", command: known.command, method: .Some(known.method), target_version: target.clone() }
+    }
+    let .Some(method) = method_in_use(definition, origin, package) else { fail server.http.refused(409, "$harness has no reinstall method for $origin") }
+    Operation { harness, phase: "updating", command: upgrade_command(method), method: .Some(method.said("kind")), target_version: target.clone() }
+}
+
+priv fn method_in_use(definition: server.values.Value, origin: str, package: Option<BrewPackage>) -> Option<server.values.Value> {
+    if package is .Some(known) { return .Some(server.values.object().with_text("kind", "brew").with_text("formula", known.formula).with_flag("cask", known.is_cask)) }
+    let is_named = origin == "brew" || origin == "curl" || origin == "uv"
+    method_of(definition, if is_named { origin.clone() } else { "npm" })
+}
+
+priv fn replaced_brew(definition: server.values.Value, package: Option<BrewPackage>) -> Option<Replacement> {
+    let formula = package?.formula
+    let method = method_of(definition, "brew")?
+    let old = definition.record("update").record("replaces").owned("brew")?
+    if server.files.name_of(old) != formula { return .None }
+    .Some(Replacement { command: "brew uninstall $formula && ${install_command(method)}", method: "brew" })
+}
+
+priv fn replaced_npm(definition: server.values.Value, origin: str, program: str) -> Option<Replacement> needs { std.sys.Fs } {
+    let method = method_of(definition, "npm")?
+    let old = definition.record("update").record("replaces").owned("npm")?
+    if origin != "npm" || !server.files.canonical_or_same(program).contains("/node_modules/$old/") { return .None }
+    .Some(Replacement { command: "npm uninstall -g $old && ${install_command(method)}", method: "npm" })
+}
+
+fn bundle_for(source: server.values.Value, program: str) -> Option<str> {
+    if source.record("apply").owned("bundlePath") is .Some(known) { return .Some(known) }
+    app_bundle_of(program)
+}
+
+priv fn swap_for(definition: server.values.Value, origin: str, program: str, source: server.values.Value, target: Option<str>) -> Swap fails { server.http.Refused } {
+    let name = definition.said("name")
+    if std.os.target() != .MacOs || origin != "appBundle" { fail server.http.refused(409, "$name updates via its desktop app") }
+    let .Some(bundle) = bundle_for(source, program) else { fail server.http.refused(409, "$name's app bundle location is unknown") }
+    if source.record("check").said("kind") != "sparkle" { fail server.http.refused(409, "$name's update feed is not a Sparkle appcast") }
+    Swap { harness: definition.said("id"), bundle, feed: appcast_address(source.record("check")), target_version: target.clone(), is_harness: true }
+}

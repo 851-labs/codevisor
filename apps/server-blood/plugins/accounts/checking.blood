@@ -1,0 +1,39 @@
+namespace server.plugins.accounts
+
+priv const CHECK_METHOD: str = "codevisor/account/check"
+priv const CHECK_NS: u64 = 20000000000
+priv const NO_SUCH_METHOD: f64 = -32601.0
+priv const BAD_PARAMS: f64 = -32602.0
+priv const FIELD_REFUSED: str = "accountFieldInvalid"
+
+pub fn checked_account(app: server.app.App, entry: server.values.Value, context: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let name = entry.said("name")
+    if !app.settings.checks_accounts { return server.values.object() }
+    let line = match move try server.upstream.connected(app, entry.said("id")) {
+        .Ok(line) => move line,
+        .Err(problem) => fail server.http.refused(502, "Couldn't start $name to check this account: ${problem.message}"),
+    }
+    defer server.upstream.Upstream.release(move line)
+    let params = server.values.object().with("_meta", server.values.object().with(server.plugins.ACCOUNT_META, context.clone()))
+    match try line.request_within(app, CHECK_METHOD, params, CHECK_NS, { => app.is_closing() }) {
+        .Ok(answer) => findings_in(answer),
+        .Err(problem) => unchecked(problem, name)?,
+    }
+}
+
+priv fn unchecked(problem: server.upstream.Problem, name: str) -> server.values.Value fails { server.http.Refused } {
+    if problem.code == .Some(NO_SUCH_METHOD) { return server.values.object() }
+    if problem.code != .Some(BAD_PARAMS) { fail server.http.refused(502, "$name couldn't check this account: ${problem.message}") }
+    let field = (server.values.parse_json_text(problem.data) ?? server.values.missing()).owned("field") ?? fail server.http.bad_request(problem.message)
+    fail server.http.Refused { status: 400, message: problem.message.clone(), code: .Some(FIELD_REFUSED.clone()), details: .Some(server.values.object().with_text("key", field)) }
+}
+
+priv fn findings_in(answer: server.values.Value) -> server.values.Value {
+    let found = server.values.object().with_some_text("identity", answer.filled("identity")).with_some_text("label", answer.filled("label"))
+    if answer.has("routeKeys") { found.put("routeKeys", server.values.texts([key.clone() for key in answer.texts_of("routeKeys") if key != ""])) }
+    let installations = answer.items_of("githubInstallations").to_vec()
+    if answer.has("githubInstallations") && installations.all({ one => server.shapes.matches("GitHubInstallation", one) }) {
+        found.put("githubInstallations", server.values.list(installations))
+    }
+    found
+}

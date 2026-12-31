@@ -1,0 +1,93 @@
+namespace server.sandboxes
+
+pub fn create_profile(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let profile = server.values.object().with_text("id", server.db.new_id()).with_all(valid_profile(app, request)?).with_text("createdAt", iso_now())
+    save_item(app, PROFILES, profile)?
+    profile
+}
+
+pub fn update_profile(app: server.app.App, id: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let previous = require_profile(app, id)?
+    let profile = server.values.object().with_text("id", id).with_all(valid_profile(app, request)?).with_copy("createdAt", previous)
+    save_item(app, PROFILES, profile)?
+    profile
+}
+
+pub fn delete_profile(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = require_profile(app, id)?
+    remove_item(app, PROFILES, id)?
+}
+
+pub fn availability(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let shown: Vec<server.values.Value> = []
+    for profile in profiles(app)? { shown.push(server.values.object().with_copy_as("profileId", profile, "id").with_all(unavailability(app, profile)?)) }
+    shown
+}
+
+pub fn provider_infos() -> Vec<server.values.Value> { definitions() }
+
+pub fn host_capabilities() -> Vec<str> {
+    let shown: Vec<str> = []
+    for definition in definitions() {
+        if !server.vms.runs_here(definition.said("id")) { continue }
+        for field in server.vms.fields_of(definition) { if is_machine_field(field) && field.has("capability") { shown.push(field.said("capability")) } }
+    }
+    shown
+}
+
+pub fn host_maximums() -> server.values.Value needs { server.gauges.Machine } {
+    let shown = server.values.object()
+    for id in server.vms.PROVIDERS { if server.vms.runs_here(id) { if server.vms.host_maximums(id) is .Some(maximums) { shown.put(id.clone(), maximums.clone()) } } }
+    shown
+}
+
+fn placement_of(app: server.app.App, profile: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { profile.record("values").with_all(account_values(app, connection_of(profile))?) }
+
+fn profile_options(definition: server.values.Value, values: server.values.Value, maximums: server.values.Value) -> server.values.Value fails { server.http.Refused } { read_values(server.vms.capped(definition.items_of("profileFields").to_vec(), maximums), values)? }
+
+priv fn valid_profile(app: server.app.App, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let name = std.text.trim(request.said("name"))
+    if name == "" { fail invalid_field("name", "Name is required") }
+    let definition = require_definition(request.said("provider"))?
+    let account = profile_account(app, definition, request.said("accountId"))?
+    let values = profile_options(definition, request.record("values"), maximums_for(app, definition, account)?)?
+    let id: Option<str> = if account is .Some(known) { known.owned("id") } else { .None }
+    server.values.object().with_text("name", name).with_copy("provider", request).with_some_text("accountId", id).with("values", values)
+}
+
+fn account_maximums(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let account = require_account(app, id)?
+    maximums_for(app, require_definition(account.said("provider"))?, .Some(account))?
+}
+
+priv fn maximums_for(app: server.app.App, definition: server.values.Value, account: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let values = if account is .Some(known) { known.record("values") } else { server.values.object() }
+    if runs_elsewhere(app, definition, values) { return server.values.object() }
+    server.vms.host_maximums(definition.said("id")) ?? server.values.object()
+}
+
+priv fn profile_account(app: server.app.App, definition: server.values.Value, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    if !uses_accounts(definition) { return .None }
+    if stored_account(app, id)? is .Some(account) { if account.said("provider") == definition.said("id") { return .Some(account.clone()) } }
+    fail server.http.refused(400, "Choose a ${definition.said("displayName")} provider")
+}
+
+priv fn unavailability(app: server.app.App, profile: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if disabled_reason(app, profile)? is .Some(reason) { return server.values.object().with_text("disabledReason", reason) }
+    let .Ok(provider) = try connect(app, connection_of(profile)) else { return server.values.object() }
+    let full: Option<str> = provider.full_reason(app, profile.record("values")) catch { _ => .None }
+    if full is .Some(reason) { server.values.object().with_text("disabledReason", reason).with_flag("full", true) } else { server.values.object() }
+}
+
+priv fn disabled_reason(app: server.app.App, profile: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = profile.said("provider")
+    let .Some(definition) = server.vms.definition_of(id) else {
+        return .Some(if is_cloud_hosted(id) { CONSENT_NEEDED.clone() } else { "Update Codevisor to use $id sandboxes" })
+    }
+    if runs_elsewhere(app, definition, placement_of(app, profile)?) { return .Some("Runs on another Mac") }
+    if !server.vms.runs_here(id) { return .Some("${definition.said("displayName")} can't run on this machine") }
+    if uses_accounts(definition) && stored_account(app, profile.said("accountId"))? is .None { return .Some(missing_account_reason(definition)) }
+    let .Ok(provider) = try connect(app, connection_of(profile)) else { return .None }
+    let reason: Option<str> = provider.unavailable_reason(app, profile.record("values")) catch { _ => .None }
+    reason
+}

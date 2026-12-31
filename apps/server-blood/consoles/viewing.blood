@@ -1,0 +1,42 @@
+namespace server.consoles
+
+pub struct Viewing { pub terminal: str, pub last_seq: u64, pub is_modern: bool }
+
+priv const QUIET_MS: u64 = 60000
+const NORMAL: u16 = 1000
+
+pub fn show_console(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, viewing: Viewing) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    let screen = open_screen(app, viewing, outbox)
+    let typist = Typist { terminal: viewing.terminal.clone(), clients: [], is_modern: viewing.is_modern }
+    conversation.hold(mut connection, QUIET_MS, { moment, mut connection =>
+        match moment {
+            .Heard { message } => if typist.hear(app, message, outbox) is .Some(round_trip_ms) { screen.pace(round_trip_ms) },
+            .Woken => screen.draw(app, outbox),
+            .Quiet => {},
+        }
+    })
+    typist.leave(app)
+    Screen.close(move screen)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+fn say_trouble(outbox: server.http.Outbox, message: str) {
+    outbox.send_json(server.values.object().with_text("type", "error").with_number("seq", 0).with_text("message", message))
+}
+
+priv fn open_screen(app: server.app.App, viewing: Viewing, outbox: server.http.Outbox) -> Screen needs { server.app.AppHost } {
+    if viewing.is_modern { outbox.send_json(server.values.object().with_text("type", "ready").with_number("seq", 0).with_number("protocol", 2)) }
+    let connected = try app.runner.connect_terminal(viewing.terminal, viewing.last_seq, outbox)
+    match move connected {
+        .Ok(frames) => Screen.new(viewing, .Some(move frames)),
+        .Err(failure) => {
+            say_trouble(outbox, failure.message)
+            outbox.close(NORMAL, "")
+            Screen.new(viewing, .None)
+        },
+    }
+}

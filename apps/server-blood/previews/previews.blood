@@ -1,0 +1,91 @@
+namespace server.previews
+
+priv const AT_ONCE: u64 = 2
+priv const MOST_WAITING: u64 = 64
+priv const MOST_BYTES: u64 = 1048576
+priv const KEY_PREFIX: str = "480-v1:"
+
+pub linear struct Previews {
+    priv folder: str,
+    priv tools: Tools,
+    priv slots: std.sync.Shared<std.sync.Semaphore>,
+    priv waiting: std.sync.Shared<std.sync.Atomic<u64>>,
+    priv order: server.harness.Turnstile,
+    priv written: std.sync.Shared<std.sync.Atomic<u64>>,
+}
+
+pub struct Tools { pub drawing: str, pub video: str, pub pages: str }
+
+pub struct Subject { pub path: str, pub mime: str, pub version: str }
+
+pub bundle PreviewHost = { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, server.files.Access }
+
+pub fn Previews.new(data: str, tools: Tools) -> Previews {
+    Previews {
+        folder: "$data/attachments/previews",
+        tools: tools.clone(),
+        slots: std.sync.Shared.new(std.sync.Semaphore.new(AT_ONCE)),
+        waiting: std.sync.Shared.new_atomic<u64>(0),
+        order: server.harness.Turnstile.new(),
+        written: std.sync.Shared.new_atomic<u64>(0),
+    }
+}
+
+pub fn Previews.share(previews: Previews) -> Previews {
+    Previews {
+        folder: previews.folder.clone(),
+        tools: previews.tools.clone(),
+        slots: previews.slots.share(),
+        waiting: previews.waiting.share(),
+        order: previews.order.share(),
+        written: previews.written.share(),
+    }
+}
+
+pub fn Previews.release(move previews: Previews) {
+    let Previews { folder, tools, slots, waiting, order, written } = move previews
+    std.sync.Shared.release(move slots)
+    std.sync.Shared.release_atomic(move waiting)
+    server.harness.Turnstile.release(move order)
+    std.sync.Shared.release_atomic(move written)
+}
+
+pub fn Previews.of(previews: Previews, subject: Subject) -> std.bytes.Bytes needs { PreviewHost } fails { server.thrown.Thrown } {
+    let key = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("$KEY_PREFIX${subject.version}")))
+    let target = "${previews.folder}/$key.png"
+    if saved_preview(target)? is .Some(known) { return move known }
+
+    let place = previews.order.join(key)
+    defer server.harness.Place.leave(move place)
+    place.wait()
+    if saved_preview(target)? is .Some(known) { return move known }
+    previews.take_slot()?
+    defer previews.slots.with { slots => slots.release(1) }
+    previews.make(subject, key, target)?
+    server.files.bytes_of(target)?
+}
+
+priv fn Previews.take_slot(previews: Previews) fails { server.thrown.Thrown } {
+    if previews.slots.with({ slots => slots.try_acquire_one() }) { return }
+    let ahead = previews.waiting.with { count => count.fetch_add(1, .AcqRel) }
+    defer { let _ = previews.waiting.with { count => count.fetch_sub(1, .AcqRel) } }
+    if ahead >= MOST_WAITING { fail server.thrown.Thrown.named("MediaPreviewBusy", "Media preview queue is full") }
+    previews.slots.with { slots => slots.acquire(1) }
+}
+
+priv fn Previews.make(previews: Previews, subject: Subject, key: str, target: str) needs { PreviewHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(previews.folder)?
+    let temporary = "${previews.folder}/$key.${server.files.unique_name()}.png"
+    defer server.files.remove_quietly(temporary)
+    previews.tools.draw(subject, temporary)?
+    if server.files.target_info(temporary)?.len > MOST_BYTES { fail server.thrown.Thrown.plain("Media preview exceeds its size limit") }
+    server.files.rename(temporary, target)?
+    if previews.written.with({ count => count.fetch_add(1, .AcqRel) }) % TRIM_EVERY == 0 { trim(previews.folder) }
+}
+
+priv fn saved_preview(path: str) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    match try server.files.bytes_of(path) {
+        .Ok(bytes) => .Some(move bytes),
+        .Err(thrown) => if thrown.is_code("ENOENT") { .None } else { fail thrown.clone() },
+    }
+}

@@ -1,0 +1,214 @@
+namespace server.app
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.sys.Threads.Live,
+        std.sys.ProcSys,
+        std.os.Libc,
+        server.sqlite.Engine,
+        server.processes.ProcessTable,
+        server.link.RunnerStarter,
+        server.files.Access,
+        server.environment.Account,
+        server.processes.ChildHost,
+        server.terminals.PtyDevice,
+        server.secrets.Sealing,
+        server.crypto.Locks,
+        server.http.Dialler,
+        server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
+        server.https.Https,
+        server.gauges.Machine,
+        server.previews.Drawing,
+        server.sandbox.Engine,
+        std.sys.FsSys,
+    } {
+        std.sys.Process.ignore_sigpipe()
+        if (std.sys.Env.arg(0) ?? "") == server.previews.FIT_COMMAND { return fit_picture() }
+        if (std.sys.Env.arg(0) ?? "") == server.previews.WEB_COMMAND { return fit_web_picture() }
+        if (std.sys.Env.arg(0) ?? "") == server.papers.COMMAND { return server.papers.print_pages(std.sys.Env.arg(1) ?? "") }
+        if (std.sys.Env.arg(0) ?? "") == server.sandbox.COMMAND { return server.sandbox.serve_code() }
+        if (std.sys.Env.arg(0) ?? "") == server.chrome.HOST_COMMAND { return server.chrome.relay_native(std.sys.Env.arg(1) ?? "") }
+        if (std.sys.Env.arg(0) ?? "") == server.mascots.COMMAND { return draw_mascot() }
+        let words = words_given()
+        if !words.is_empty() && words[0] == server.storage.COMMAND { return server.storage.run_copy_command(words[1..].to_vec()) }
+        if !words.is_empty() && words[0] == server.dbhome.COMMAND { return server.dbhome.run_save_command(words[1..].to_vec()) }
+        if !words.is_empty() && words[0] == server.attach.COMMAND { return server.attach.run(words[1..].to_vec()) }
+        if !words.is_empty() && words[0] == server.command.COMMAND { return server.command.run(words[1..].to_vec()) }
+        if !words.is_empty() && words[0] == server.boot.SANDBOX_COMMAND { return server.boot.run_sandbox(words[1..].to_vec()) }
+        if words.is_empty() || words[0] != "--config" { return server.boot.run(words) }
+        let .Some(given) = given_config() else {
+            std.sys.Stdio.eprintln("The configuration file couldn't be read")
+            return 2
+        }
+        serve_configured(given)
+    }
+}
+
+pub fn serve_configured(given: server.values.Value) -> u8 needs { AppHost, std.sys.Env, std.sys.Signals } {
+    try {
+        serve(given)?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => complain("$kind $path"),
+        server.db.Failure { message, .. } => complain(message),
+    }
+}
+
+priv fn words_given() -> Vec<str> needs { std.sys.Env } {
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    if !words.is_empty() && words[0].ends_with(NODE_ENTRY) { let _ = try words.remove(0) }
+    words
+}
+
+priv fn fit_picture() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(said) = server.previews.fit_for_agents(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "") else { return 1 }
+    let _ = try std.sys.Stdio.write_out(said)
+    0
+}
+
+priv fn fit_web_picture() -> u8 needs { std.sys.Env, server.previews.DrawingHost, std.sys.Stdio } {
+    let .Some(said) = server.previews.fit_web_picture(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "", std.sys.Env.arg(3) ?? "") else { return 1 }
+    let _ = try std.sys.Stdio.write_out(said)
+    0
+}
+
+priv fn draw_mascot() -> u8 needs { std.sys.Env, server.mascots.DrawingHost } { if server.mascots.draw(std.sys.Env.arg(1) ?? "", std.sys.Env.arg(2) ?? "") { 0 } else { 1 } }
+
+priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("The server couldn't start: $problem")
+    1
+}
+
+priv fn given_config() -> Option<server.values.Value> needs { std.sys.Env, std.sys.Fs } {
+    let .Ok(text) = try std.sys.Fs.read(std.sys.Env.arg(1)?) else { return .None }
+    server.values.parse_json(text.view_of())
+}
+
+priv fn serve(given: server.values.Value) needs { AppHost, std.sys.Env, std.sys.Signals } fails { std.sys.IoError, server.db.Failure } {
+    let settings = settings_in(given.clone().with_text("hostname", std.sys.Env.hostname() ?? ""))
+    let signals = open_signals()?
+    defer close_signals(move signals)
+    let listener = server.http.open_listener(settings.host, settings.port)?
+    let db = match move try open_database(settings) {
+        .Ok(opened) => move opened,
+        .Err(problem) => {
+            server.http.Listener.close(move listener)
+            fail problem
+        },
+    }
+    let app = open_app(settings, move db, way_to_runner(given))
+    let port = listener.port
+    app.start_welcoming(move listener)
+    match move try app.serve_until_told(signals, port) {
+        .Ok(door) => {
+            app.stop()
+            server.managed.UpdateDoor.close(move door)
+        },
+        .Err(problem) => {
+            app.stop()
+            fail problem
+        },
+    }
+}
+
+priv fn App.serve_until_told(app: App, signals: std.sys.SignalWatcher, port: u16) -> server.managed.UpdateDoor needs { AppHost, std.sys.Signals } fails { server.db.Failure } {
+    if app.recover_unless_told(signals, { => })? is .Some(_) { return server.managed.UpdateDoor.none() }
+    app.start_work(port)
+    let door = server.managed.open_update_door(app)
+    let _ = app.wait_for_word(signals)
+    move door
+}
+
+pub fn open_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { std.sys.IoError } { std.sys.Signals.open([.Term, .Int])? }
+
+pub fn close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } { let _ = try std.sys.Signals.close(move signals) }
+
+pub fn open_app(settings: Settings, move db: server.db.Database, way: server.link.Way) -> App needs { AppHost } {
+    let (link, keeper, asks, news) = server.link.open_link(way)
+    let changes = std.sync.Channel.unbounded<()>()
+    let (trees, sampler) = server.processes.open_trees(move changes.sink())
+    std.sync.Channel.release(move changes)
+    let app = App.new(settings, move db, move link, move trees)
+    server.restarts.open(app)
+    if server.managed.is_managed(app) { server.managed.open_desk(app) }
+    app.catalog.open(settings.plugins)
+    app.start_hearing(move keeper, move asks, move news, move sampler)
+    app
+}
+
+pub fn App.recover_unless_told(app: App, signals: std.sys.SignalWatcher, on_look: () -> ()) -> Option<std.sys.Signal> needs { AppHost, std.sys.Signals } fails { server.db.Failure } {
+    let told: Option<std.sys.Signal> = .None
+    app.recover({ =>
+        on_look()
+        if told is .None { told = std.sys.Signals.try_recv(signals) ?? .None }
+        told is .None
+    })?
+    told
+}
+
+pub fn App.start_work(app: App, port: u16) needs { AppHost } {
+    app.open_doors()
+    app.start_routines()
+    server.cloud.open_cloud(app, port)
+    if server.managed.is_managed(app) { server.managed.start_sandbox(app) }
+    server.storage.resume_move(app)
+    server.restarts.resume_paused(app)
+    if server.desktops.can_set_up(app) { app.later(.ResumeDesktop, server.values.object()) }
+    app.later(.ResumeAfterRestart, server.values.object())
+    app.later(.CatchUp, server.values.object())
+    app.later(.FinishGitWork, server.values.object())
+    app.later(.RestoreCopies, server.values.object())
+    if app.settings.has_tools {
+        app.later(.RestoreServers, server.values.object())
+        app.later(.StartEvents, server.values.object())
+        app.later(.AdoptCards, server.values.object())
+    }
+    if app.settings.has_browser() { app.later(.PrepareChrome, server.values.number(port.to_u64())) }
+    if app.settings.has_installs { app.later(.SetUpAgents, server.values.object()) }
+    let _ = try std.sys.Stdio.write_out("Codevisor server listening at http://${app.settings.host}:$port\n")
+}
+
+pub fn App.wait_for_word(app: App, signals: std.sys.SignalWatcher) -> Option<std.sys.Signal> needs { std.sys.Signals } { std.sys.Signals.wait(signals, .None) ?? .None }
+
+pub fn open_database(settings: Settings) -> server.db.Database needs { server.db.Host } fails { server.db.Failure } {
+    let db = server.db.Database.open(settings.database, settings.id, server.db.Places { root: settings.worktrees.clone() })?
+    errdefer server.db.Database.close(move db)
+    db.configure()?
+    provide { QuietUpgrade } { server.migrations.migrate(mut db)? }
+    if settings.sandbox is .Some(assignment) { server.managed.prepare_project(mut db, assignment)? }
+    db
+}
+
+layer QuietUpgrade: server.migrations.Watcher {
+    fn upgraded(step: server.values.Value) {}
+}
+
+priv fn way_to_runner(given: server.values.Value) -> server.link.Way {
+    let runner = given.record("runner")
+    if runner.owned("socket") is .Some(path) { return .Dial { path } }
+    .Start { words: runner.texts_of("command"), env: server.environment.Environment.of(runner.texts_of("environment")) }
+}
+
+pub fn App.stop(move app: App) needs { AppHost } {
+    app.begin_closing()
+    server.processes.leave()
+    app.lines.cut()
+    app.feed.close()
+    app.watching.stop_all()
+    server.cloud.close_cloud(app)
+    app.runner.shut()
+    app.provider_pool.close()
+    app.upstreams.close_all(app)
+    server.computer.close_all(app)
+    server.browser.close_all(app)
+    server.repls.close_all(app)
+    let _ = try server.processes.stop_processes(app.trees.all(), LEAVING)
+    app.trees.close()
+    app.crew.finish()
+    App.release(move app)
+}
+
+priv const NODE_ENTRY: str = "main.js"
+priv const LEAVING: server.processes.Patience = server.processes.Patience { grace_ns: 2000000000 }

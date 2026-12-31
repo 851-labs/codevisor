@@ -1,0 +1,66 @@
+namespace server.tabs
+
+pub struct Download { pub id: str, pub address: str, pub name: str, pub path: Option<str>, pub state: Option<str> }
+
+priv const UNPRINTABLE: str = r"[\x00-\x1f]"
+priv const PANE_ID: str = r"^[\w-]+$"
+
+pub fn Browser.downloads(browser: Browser) -> Vec<Download> { browser.look({ mut state => [download.clone() for download in state.downloads] }) }
+
+pub fn Browser.download(browser: Browser, id: str) -> Option<Download> {
+    for download in browser.downloads() { if download.id == id { return .Some(download.clone()) } }
+    .None
+}
+
+pub fn Browser.download_path(browser: Browser, download: Download) -> str needs { std.sys.Fs } {
+    let stored = server.files.join(browser.downloads, download.id)
+    if download.path is .Some(path) { if path != stored { return path.clone() } }
+    let folder = server.files.join(server.files.join(browser.downloads, "named"), download.id)
+    let named = server.files.join(folder, file_name(download.name, "download"))
+    if server.files.exists(named) { return named }
+    if !server.files.exists(stored) { return stored }
+    let _ = try server.files.create_folders(folder)
+    if (try server.files.rename(stored, named)) is .Ok(_) { named } else { stored }
+}
+
+pub fn file_name(suggested: str, fallback: str) -> str {
+    let last = server.files.name_of(std.text.replace(suggested, "\\", "/"))
+    let name = server.text.replaced(last, UNPRINTABLE, { _ => "" })
+    if name == "" || name == "." || name == ".." { fallback.clone() } else { name }
+}
+
+pub fn Browser.keep_download_part(browser: Browser, event: server.cdp.Event) needs { std.sys.Fs } {
+    if event.method != "Codevisor.downloadData" { return }
+    let id = event.params.said("guid")
+    let data = event.params.owned("data") ?? return
+    if !server.text.matches(id, PANE_ID) { return }
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(data).view_of(), .Standard, .Lenient) ?? return
+    let _ = try server.files.append(server.files.join(browser.downloads, id), bytes)
+}
+
+fn State.observe_downloads(mut state: State, event: server.cdp.Event, folder: str) needs { std.sys.Random } {
+    match event.method {
+        "Browser.downloadWillBegin" => state.start_download(event.params),
+        "Page.downloadWillBegin" => state.start_download(event.params),
+        "Browser.downloadProgress" => state.progress_download(event.params, folder),
+        "Page.downloadProgress" => state.progress_download(event.params, folder),
+        _ => {},
+    }
+}
+
+priv fn State.start_download(mut state: State, params: server.values.Value) needs { std.sys.Random } {
+    let id = params.owned("guid") ?? server.db.new_id()
+    state.downloads.retain({ download => download.id != id })
+    state.downloads.push(Download { id, address: params.said("url"), name: params.owned("suggestedFilename") ?? "download", path: params.owned("filePath"), state: .None })
+}
+
+priv fn State.progress_download(mut state: State, params: server.values.Value, folder: str) {
+    let id = params.said("guid")
+    let at = state.downloads.find_index({ download => download.id == id }) ?? return
+    if params.owned("state") is .Some(word) { state.downloads[at].state = .Some(word) }
+    if params.owned("filePath") is .Some(path) {
+        state.downloads[at].path = .Some(path)
+        return
+    }
+    if params.is_text("state", "completed") && state.downloads[at].path is .None { state.downloads[at].path = .Some(server.files.join(folder, id)) }
+}

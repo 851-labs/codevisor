@@ -1,0 +1,38 @@
+namespace server.harness
+
+pub struct Account {
+    pub ref: u64,
+    pub id: str,
+    pub is_managed: bool,
+    pub env: server.environment.Environment,
+    pub unset_env: Vec<str>,
+    pub has_turn_hook: bool,
+    pub has_oauth: bool,
+}
+
+pub struct ToolGateway { pub name: str, pub url: str, pub token: str }
+
+pub fn account_from(value: Option<server.values.Value>) -> Option<Account> {
+    let given = value?
+    if !given.is_object() { return .None }
+    .Some(Account {
+        ref: (given.number_of("ref") ?? 0.0).to_u64(),
+        id: (given.text_of("id") ?? "").to_owned(),
+        is_managed: given.is_text("profileKind", "managed"),
+        env: environment_from(field_of(given, "env") ?? server.values.object()),
+        unset_env: given.texts_of("unsetEnv"),
+        has_turn_hook: given.is_on("beforeTurn"),
+        has_oauth: given.is_on("oauth"),
+    })
+}
+
+pub fn gateway_from(value: Option<server.values.Value>) -> Option<ToolGateway> {
+    let given = value?
+    .Some(ToolGateway {
+        name: given.text_of("name")?.to_owned(),
+        url: given.text_of("url")?.to_owned(),
+        token: given.text_of("bearerToken")?.to_owned(),
+    })
+}
+
+pub fn field_of(value: server.values.Value, name: str) -> Option<server.values.Value> { .Some(value.get(name)?.to_owned()) }

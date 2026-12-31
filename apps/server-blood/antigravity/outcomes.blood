@@ -1,0 +1,57 @@
+namespace server.antigravity
+
+pub const SIGN_IN_DETAIL: str = "Sign in to Antigravity to continue."
+
+priv const SIGNED_OUT: str = "(?i)authenticat|sign in|not logged in|log in"
+priv const OUT_OF_QUOTA: str = "RESOURCE_EXHAUSTED \\(code 429\\)"
+priv const OWN_QUOTA: str = "(?i)individual quota reached"
+priv const LOW_CREDITS: str = "Your AI credits balance is too low to continue\\."
+
+pub struct Outcome { pub is_cancelled: bool = false, pub detail: Option<str> = .None }
+
+pub fn is_signed_out(message: str) -> bool { server.text.matches(message, SIGNED_OUT) }
+
+pub fn failure_text(message: Option<str>) -> str {
+    let .Some(said) = message else { return "Antigravity stopped with an error." }
+    if is_signed_out(said) { SIGN_IN_DETAIL.clone() } else { said.clone() }
+}
+
+pub fn failed_with(message: Option<str>) -> Outcome { Outcome { detail: .Some(failure_text(message)) } }
+
+pub fn outcome_of(result: server.values.Value) -> Outcome {
+    match result.owned("status") ?? "" {
+        "SUCCESS" => Outcome { detail: skipped_actions(result) },
+        "CANCELED" | "INTERRUPTED" => Outcome { is_cancelled: true },
+        _ => failed_with(result.filled("error")),
+    }
+}
+
+pub fn Outcome.stop(outcome: Outcome) -> server.values.Value needs { std.sys.Clock } {
+    let .Some(detail) = outcome.detail else { return server.values.object() }
+    if detail == SIGN_IN_DETAIL { return server.values.object().with_text("stopDetail", detail).with_text("stopKind", "authRequired") }
+    if is_usage_limit(detail) { return server.harness.usage_limit_stop(detail, server.harness.reset_time_in(detail, server.text.now_ms())) }
+    server.values.object().with_text("stopDetail", detail)
+}
+
+pub fn totals_in(result: server.values.Value) -> Option<server.values.Value> {
+    let usage = result.record("usage")
+    let totals = server.values.object()
+        .with_some_real("cachedInputTokens", usage.number_of("cache_read_tokens"))
+        .with_some_real("inputTokens", usage.number_of("input_tokens"))
+        .with_some_real("outputTokens", usage.number_of("output_tokens"))
+        .with_some_real("reasoningOutputTokens", usage.number_of("thinking_tokens"))
+        .with_some_real("totalTokens", usage.number_of("total_tokens"))
+    if totals.names().len == 0 { .None } else { .Some(totals.with_text("sessionUpdate", "usage_update")) }
+}
+
+priv fn is_usage_limit(detail: str) -> bool {
+    server.text.matches(detail, OUT_OF_QUOTA) && server.text.matches(detail, OWN_QUOTA) || server.text.matches(detail, LOW_CREDITS)
+}
+
+priv fn skipped_actions(result: server.values.Value) -> Option<str> {
+    let names: Vec<str> = []
+    for action in result.items_of("denied_actions") {
+        if server.text.either(action.filled("display_name"), action.filled("action")) is .Some(name) { names.push(name) }
+    }
+    if names.len() == 0 { .None } else { .Some("Antigravity skipped actions it needed permission for: ${std.text.join(names, ", ")}.") }
+}

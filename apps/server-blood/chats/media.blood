@@ -1,0 +1,78 @@
+namespace server.chats
+
+priv const KEEP_MEDIA: str = """
+    insert or ignore into chat_item_media (item_id, file_id, created_at)
+      select ?, id, ? from files
+      where id = ? and (mime_type like 'image/%' or mime_type like 'video/%')
+    """
+priv const KEEP_CHANGE: str = """
+    insert into chat_item_file_changes (
+       item_id, tool_call_id, path, added, removed, status, updated_at
+     ) values (?1, ?2, ?3, ?4, ?5, coalesce(?6, 'pending'), ?7)
+     on conflict(item_id, tool_call_id, path) do update set
+       added = excluded.added,
+       removed = excluded.removed,
+       status = coalesce(?6, status),
+       updated_at = excluded.updated_at
+    """
+priv const SET_CHANGE_STATUS: str = """
+    update chat_item_file_changes set status = ?, updated_at = ?
+      where item_id = ? and tool_call_id = ? and status <> ?
+    """
+
+priv fn record_tool_media(mut db: server.db.Database, event: Event, payload: server.values.Value, item: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !is_tool_update(payload) { return }
+    let files = execution_files(payload)
+    let images = payload.get("toolImages")
+    if images is .Some(known) && is_attachments(known) { files.append_cloned(file_ids(known.items())) }
+    keep_media(mut db, event, item, files)?
+}
+
+priv fn record_text_media(mut db: server.db.Database, event: Event, payload: server.values.Value, item: str) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(attachments) = attachments_in(payload) else { return }
+    keep_media(mut db, event, item, file_ids(attachments.items()))?
+}
+
+priv fn record_file_changes(mut db: server.db.Database, event: Event, payload: server.values.Value, item: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !is_tool_update(payload) { return }
+    let .Some(call) = payload.owned("toolCallId") else { return }
+    let status = payload.owned("status")
+    for change in payload.items_of("diffStats") {
+        let .Some(path) = change.filled("path") else { continue }
+        let values = [
+            sql.text(item),
+            sql.text(call),
+            sql.text(path),
+            .Int(line_count(change, "added")),
+            .Int(line_count(change, "removed")),
+            server.db.maybe(status),
+            sql.text(event.created_at),
+        ]
+        let _ = db.run(KEEP_CHANGE, values)?
+    }
+    let .Some(known) = status else { return }
+    let _ = db.run(SET_CHANGE_STATUS, [sql.text(known), sql.text(event.created_at), sql.text(item), sql.text(call), sql.text(known)])?
+}
+
+priv fn is_tool_update(payload: server.values.Value) -> bool {
+    payload.is_text("sessionUpdate", "tool_call") || payload.is_text("sessionUpdate", "tool_call_update")
+}
+
+priv fn keep_media(mut db: server.db.Database, event: Event, item: str, files: Vec<str>) needs { server.db.Host } fails { server.db.Failure } {
+    for file in files { let _ = db.run(KEEP_MEDIA, [sql.text(item), sql.text(event.created_at), sql.text(file)])? }
+}
+
+priv fn execution_files(payload: server.values.Value) -> Vec<str> {
+    let files: Vec<str> = []
+    let .Some(execution) = payload.at(["_meta", "codevisorExecution"]) else { return files }
+    for call in execution.items_of("calls") { files.append_cloned(file_ids(call.items_of("files"))) }
+    files
+}
+
+priv fn file_ids(files: [server.values.Value]) -> Vec<str> {
+    let ids: Vec<str> = []
+    for file in files { if file.owned("fileId") is .Some(id) { ids.push(id) } }
+    ids
+}
+
+priv fn line_count(change: server.values.Value, name: str) -> i64 { std.num.max((change.number_of(name) ?? 0.0) + 0.5, 0.0).floor().to_i64() }

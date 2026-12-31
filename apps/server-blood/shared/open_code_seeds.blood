@@ -1,0 +1,151 @@
+namespace server.shared
+
+priv const SEED: str = "codevisor-"
+priv const CONSOLE_FACTS: [str; 4] = ["accountID", "email", "orgID", "orgName"]
+priv const NO_ENGINE: str = "OpenCode is not installed"
+
+fn seeded_link(app: server.app.App, profile: str, root: str, base: server.link.Account, env: server.environment.Environment, auth: server.values.Value, claude: Option<ClaudeLaunch>) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let plugin = "$root/plugin"
+    save_privately("$plugin/index.mjs", OPENCODE_PLUGIN)?
+    save_privately("$plugin/package.json", "${plugin_package().to_pretty_json()}\n")?
+    let config = with_plugin(env.filled("OPENCODE_CONFIG_CONTENT"), plugin, token_desk(app))?
+    let added = server.values.object().with_text("XDG_DATA_HOME", "$root/data").with_text("OPENCODE_CONFIG_CONTENT", config.to_json())
+    if claude is .Some(launch) {
+        save_program("$root/claude", CLAUDE_LAUNCHER)?
+        added = added.with_all(launch.variables("$root/claude"))
+    }
+    let link = with_env(base, added)
+    let whole = env.clone()
+    for (name, value) in (link.env ?? server.values.object()).pairs_of_text() { whole.set(name, value) }
+    seed(app, whole, root, seeds_for(app, profile, auth, claude is .Some(_))?)?
+    link
+}
+
+priv fn seeds_for(app: server.app.App, profile: str, auth: server.values.Value, has_claude: bool) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let seeds: Vec<server.values.Value> = []
+    if has_claude { seeds.push(seeded(CLAUDE_AGENT, CLAUDE_AGENT, server.values.object().with_text("type", "external").with_text("methodID", CLAUDE_METHOD))) }
+    for name in auth.names().to_vec() {
+        let known = auth.record(name)
+        if !known.is_text("type", "api") || known.filled("key") is .None { continue }
+        seeds.push(seeded("key-$name", name, server.values.object().with_text("type", "key").with_copy("key", known)))
+    }
+    for record in provider_records(app, OPENCODE, profile)? {
+        let .Some(bundle) = fresh_bundle(app, record) else { continue }
+        let capability: Option<str> = if managed_method(record.said("providerId")) is .Some(_) { .Some(capability_for(app, OPENCODE, profile, record)?) } else { .None }
+        if signed_in_seed(bundle, capability) is .Some(found) { seeds.push(found) }
+    }
+    seeds
+}
+
+priv fn signed_in_seed(bundle: server.values.Value, capability: Option<str>) -> Option<server.values.Value> {
+    let provider = bundle.said("providerId")
+    let known = bundle.record("credential")
+    if provider.starts_with(COPILOT) {
+        let facts = server.values.object().with_some_text("enterpriseUrl", known.filled("enterpriseUrl"))
+        return .Some(seeded(provider, COPILOT, grant("device", bundle.said("accessToken"), bundle, facts)))
+    }
+    let refresh = "$MANAGED_REFRESH${capability?}"
+    let method = managed_method(provider)?
+    let facts = match provider {
+        "openai" => server.values.object().with_some_text("accountID", server.text.either(known.filled("accountId"), bundle.filled("organizationId"))),
+        "opencode" => console_facts(known.record("metadata"))?,
+        _ => server.values.object(),
+    }
+    .Some(seeded(provider, provider, grant(method, refresh, bundle, facts)))
+}
+
+priv fn managed_method(provider: str) -> Option<str> {
+    match provider {
+        "openai" => .Some("chatgpt-browser"),
+        "xai" => .Some("device"),
+        "opencode" => .Some("device"),
+        _ => .None,
+    }
+}
+
+priv fn grant(method: str, refresh: str, bundle: server.values.Value, facts: server.values.Value) -> server.values.Value {
+    let value = server.values.object()
+        .with_text("type", "oauth")
+        .with_text("methodID", method)
+        .with_text("refresh", refresh)
+        .with_text("access", bundle.said("accessToken"))
+        .with_copy_as("expires", bundle, "expiresAt")
+    if facts.names().len == 0 { value } else { value.with("metadata", facts.clone()) }
+}
+
+priv fn console_facts(metadata: server.values.Value) -> Option<server.values.Value> {
+    let facts = server.values.object().with_text("server", console_server(metadata)?)
+    for name in CONSOLE_FACTS { facts = facts.with_some_text(name, metadata.filled(name)) }
+    .Some(facts)
+}
+
+priv fn seeded(id: str, integration: str, value: server.values.Value) -> server.values.Value { server.values.object().with_text("id", "$SEED$id").with_text("integrationID", integration).with("value", value.clone()) }
+
+priv fn seed(app: server.app.App, env: server.environment.Environment, root: str, seeds: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let .Some(program) = server.opencode.newest_program(app.installs.memory, env) else { fail server.vault.outage(NO_ENGINE) }
+    let launch = server.opencode.Launch { program, folder: env.get("HOME") ?? root.clone(), env: env.clone(), gateway: .None }
+    let .Ok((lease, engine)) = move try app.provider_pool.lease(app.trees, app.crew, launch) else { fail server.vault.outage(NO_ENGINE) }
+    let outcome = try plant(engine, seeds)
+    app.provider_pool.give_back(app.crew, lease)
+    server.opencode.Server.release(move engine)
+    if outcome is .Err(problem) { fail server.vault.outage(problem.message) }
+}
+
+priv fn plant(engine: server.opencode.Server, seeds: Vec<server.values.Value>) needs { server.https.Https } fails { server.opencode.Problem } {
+    for known in engine.get("/api/credential")?.items_of("data").to_vec() {
+        let id = known.said("id")
+        if id.starts_with(SEED) { let _ = engine.ask(server.opencode.Ask { path: "/api/credential/${server.text.uri_component(id)}", method: "DELETE" })? }
+    }
+    for wanted in seeds { let _ = engine.post("/api/credential", wanted.clone().with_text("label", "Codevisor").with_flag("activate", true))? }
+}
+
+priv fn with_plugin(known: Option<str>, plugin: str, desk: str) -> server.values.Value fails { server.vault.Refusal } {
+    let config = if known is .Some(text) { server.values.parse_json_text(text) ?? fail server.vault.outage("OPENCODE_CONFIG_CONTENT is not valid JSON") } else { server.values.object() }
+    let plugins = config.items_of("plugins").to_vec()
+    plugins.push(server.values.object().with_text("package", plugin).with("options", server.values.object().with_text("broker", desk)))
+    (if config.is_object() { config } else { server.values.object() }).with("plugins", server.values.list(plugins))
+}
+
+priv fn plugin_package() -> server.values.Value { server.values.object().with_text("name", "codevisor-shared-credentials").with_flag("private", true).with_text("type", "module").with_text("main", "index.mjs") }
+
+priv const OPENCODE_PLUGIN: str = r##"
+const managed = [["openai","chatgpt-browser"],["xai","device"],["opencode","device"]];
+const PREFIX = "codevisor:";
+
+export default {
+  id: "codevisor.shared-credentials",
+  setup: async (ctx) => {
+    const broker = ctx.options && ctx.options.broker;
+    if (typeof broker !== "string") throw new Error("Codevisor's credential plugin needs its broker URL.");
+    await ctx.integration.transform((editor) => {
+      for (const [integrationID, id] of managed) {
+        const method = editor.method.list(integrationID).find((m) => m.type === "oauth" && m.id === id);
+        if (!method) continue;
+        editor.method.update({
+          integrationID,
+          method,
+          authorize: async () => {
+            throw new Error("Sign in to this provider from Codevisor's OpenCode accounts.");
+          },
+          refresh: async (credential) => {
+            if (typeof credential.refresh !== "string" || !credential.refresh.startsWith(PREFIX))
+              throw new Error("Sign in to this provider again from Codevisor's OpenCode accounts.");
+            const response = await fetch(broker, {
+              method: "POST",
+              redirect: "error",
+              headers: {
+                Authorization: "Bearer " + credential.refresh.slice(PREFIX.length),
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ rejectedAccessToken: credential.access })
+            });
+            if (!response.ok) throw new Error("Reconnect this account in Codevisor.");
+            const { credential: fresh } = await response.json();
+            return { ...credential, access: fresh.access, expires: fresh.expires };
+          }
+        });
+      }
+    });
+  }
+};
+"##

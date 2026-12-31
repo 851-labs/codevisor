@@ -1,0 +1,36 @@
+namespace server.iphone
+
+priv const ICON_PIXELS: str = "102"
+priv const MOST_ICON_BYTES: u64 = 49152
+priv const SIZES: [str; 6] = ["@3x~iphone", "@3x", "@2x~iphone", "@2x", "~iphone", ""]
+priv const PNG_ENDING: str = "(?i)\\.png$$"
+
+fn app_icon(app: str, info: server.values.Value, output: str) -> Option<str> needs { server.app.AppHost } {
+    let source = icon_file(app, info)?
+    let made: Option<str> = try printed_by("sips", ["-s", "format", "png", "-Z", ICON_PIXELS.clone(), server.files.join(app, source), "--out", output.clone()], ICON_S)
+    if made is .None { return .None }
+    let bytes: Option<std.bytes.Bytes> = try server.files.bytes_of(output)
+    let known = bytes?
+    if known.len() > MOST_ICON_BYTES { return .None }
+    .Some(std.enc.base64_str(known.view_of(), .Standard))
+}
+
+priv fn icon_file(app: str, info: server.values.Value) -> Option<str> needs { std.sys.Fs } {
+    let entries: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(app)
+    let present = [entry.name.clone() for entry in entries? if entry.kind == .File]
+    for name in icon_names(info) {
+        let base = server.text.replaced(name, PNG_ENDING, { _ => "" })
+        for size in SIZES { if present.contains("$base$size.png") { return .Some("$base$size.png") } }
+    }
+    .None
+}
+
+fn icon_names(info: server.values.Value) -> Vec<str> {
+    let primary = info.record("CFBundleIcons").record("CFBundlePrimaryIcon")
+    let declared = if primary.has("CFBundleIconFiles") { primary.texts_of("CFBundleIconFiles") } else { info.texts_of("CFBundleIconFiles") }
+    let names = [name.clone() for name in declared]
+    names.reverse()
+    if primary.filled("CFBundleIconName") is .Some(catalog) { names.append_cloned(["${catalog}60x60", catalog]) }
+    if info.filled("CFBundleIconFile") is .Some(single) { names.push(single) }
+    [name.clone() for name in names if name != ""]
+}

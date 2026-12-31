@@ -1,0 +1,143 @@
+namespace server.gateway
+
+pub linear struct Collector { priv held: std.sync.Shared<std.sync.Mutex<Held>>, priv most_items: u64, priv most_bytes: u64 }
+
+priv struct Held { content: Vec<server.values.Value> = [], files: Vec<server.values.Value> = [] }
+
+priv const MOST_ITEMS: u64 = 4
+priv const MOST_BYTES: u64 = 10485760
+priv const MOST_FILES_IN_VALUE: u64 = 12
+priv const DEEPEST: u64 = 5
+priv const WIDEST: u64 = 50
+priv const UNKNOWN_TYPE: str = "application/octet-stream"
+priv const NAMELESS: str = "artifact"
+
+pub fn Collector.new() -> Collector { Collector { held: std.sync.Shared.new_mutex(Held {}), most_items: MOST_ITEMS, most_bytes: MOST_BYTES } }
+
+pub fn Collector.share(collector: Collector) -> Collector { Collector { held: collector.held.share(), most_items: collector.most_items, most_bytes: collector.most_bytes } }
+
+pub fn Collector.release(move collector: Collector) {
+    let Collector { held, most_items, most_bytes } = move collector
+    std.sync.Shared.release_mutex(move held)
+}
+
+pub fn Collector.content(collector: Collector) -> Vec<server.values.Value> { collector.held.with_mutex({ mut held => held.content.clone() }) }
+
+pub fn Collector.take_files(collector: Collector) -> Vec<server.values.Value> { collector.held.with_mutex({ mut held => std.mem.replace(mut held.files, []) }) }
+
+pub fn sandbox_value(app: server.app.App, collector: Collector, result: server.values.Value, path: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if result.is_on("isError") { fail problem(error_text(result)) }
+    let texts: Vec<str> = []
+    let artifacts: Vec<server.values.Value> = []
+    for block in result.items_of("content") {
+        if binary_in(block) is .Some(binary) { artifacts.push(collector.keep(app, block, binary, path)) } else if block.is_text("type", "text") { texts.push(block.said("text")) }
+    }
+    let raw = raw_value(result, texts)
+    if artifacts.len() == 0 { return raw }
+    if raw.is_object() { return raw.with("artifacts", server.values.list(artifacts)) }
+    server.values.object().with("value", raw).with("artifacts", server.values.list(artifacts))
+}
+
+pub fn files_in(value: server.values.Value) -> Vec<server.values.Value> {
+    let files: Vec<server.values.Value> = []
+    gather_files(value, 0, mut files)
+    files
+}
+
+pub fn artifact_name(path: str, mime: str) -> str {
+    let base = std.text.lower(server.text.replaced(server.text.replaced(path, "(?i)[^a-z0-9]+", { _ => "-" }), "^-+|-+$$", { _ => "" }))
+    "${if base == "" { NAMELESS.clone() } else { base }}.${extension_for(std.text.trim(std.text.split(mime, ";")[0]))}"
+}
+
+struct Binary { encoded: str, mime: str }
+
+priv fn binary_in(block: server.values.Value) -> Option<Binary> {
+    if block.is_text("type", "image") || block.is_text("type", "audio") { return .Some(Binary { encoded: block.said("data"), mime: block.said("mimeType") }) }
+    if !block.is_text("type", "resource") { return .None }
+    let resource = block.record("resource")
+    .Some(Binary { encoded: resource.owned("blob")?, mime: resource.owned("mimeType") ?? UNKNOWN_TYPE.clone() })
+}
+
+priv fn Collector.keep(collector: Collector, app: server.app.App, block: server.values.Value, binary: Binary, path: str) -> server.values.Value needs { server.app.AppHost } {
+    let size = binary.encoded.len * 3 / 4
+    let was_shown = collector.held.with_mutex({ mut held =>
+        if held.content.len() >= collector.most_items || size > collector.most_bytes { return false }
+        held.content.push(block.clone())
+        true
+    })
+    let note = server.values.object().with_text("type", "artifact_ref")
+    let stored: Option<StoredArtifact> = try store_artifact(app, binary, path)
+    let .Some(known) = stored else {
+        return note.with_text("artifactId", server.db.new_id()).with_text("mediaType", binary.mime).with_number("sizeBytes", size).with_flag("emitted", was_shown)
+    }
+    let file = server.values.object().with_text("fileId", known.id).with_text("name", known.name).with_text("mimeType", binary.mime)
+    collector.held.with_mutex({ mut held => held.files.push(file) })
+    note.with_text("artifactId", known.id).with_text("fileId", known.id).with_text("path", known.path).with_text("name", known.name).with_text("mediaType", binary.mime).with_number("sizeBytes", known.size).with_flag("emitted", was_shown)
+}
+
+pub struct StoredArtifact { pub id: str, pub path: str, pub name: str, pub size: u64 }
+
+priv fn store_artifact(app: server.app.App, binary: Binary, path: str) -> StoredArtifact needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let bytes: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(binary.encoded), .Standard, .Lenient) ?? []
+    let stored = kept(try app.cabinet.put(bytes))?
+    save_artifact(app, stored, artifact_name(path, binary.mime), binary.mime)?
+}
+
+pub fn save_artifact(app: server.app.App, stored: server.attachments.Stored, name: str, mime: str) -> StoredArtifact needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.managed.is_managed(app) { return server.managed.kept_artifact(app, stored, name, mime)? }
+    let file = server.attachments.NewFile {
+        id: server.db.new_id(),
+        name: name.clone(),
+        mime_type: mime.clone(),
+        kind: if mime.starts_with("image/") { "image" } else { "file" },
+        size: stored.size.to_i64(),
+        sha256: stored.sha256.clone(),
+        created_at: server.db.now(),
+    }
+    saved(try app.with_store({ mut store => server.attachments.create_disk_file(mut store.db, file)? }))?
+    let path = kept(try app.cabinet.materialize(file.metadata()))?
+    StoredArtifact { id: file.id.clone(), path, name: name.clone(), size: stored.size }
+}
+
+priv fn raw_value(result: server.values.Value, texts: Vec<str>) -> server.values.Value {
+    if result.part("structuredContent") is .Some(value) { if !value.is_null() { return value } }
+    if texts.len() == 0 { return server.values.missing() }
+    if texts.len() > 1 { return server.values.texts(texts) }
+    server.values.parse_json_text(texts[0]) ?? server.values.text(texts[0])
+}
+
+priv fn error_text(result: server.values.Value) -> str {
+    let messages = [std.text.trim(block.said("text")) for block in result.items_of("content") if block.is_text("type", "text") && std.text.trim(block.said("text")) != ""]
+    if messages.len() == 0 { "Tool call failed" } else { std.text.join(messages, "\n") }
+}
+
+priv fn gather_files(value: server.values.Value, depth: u64, mut files: Vec<server.values.Value>) {
+    if depth > DEEPEST || files.len() >= MOST_FILES_IN_VALUE { return }
+    if value.is_object() && value.owned("fileId") is .Some(id) && !files.any({ file => file.said("fileId") == id }) {
+        files.push(server.values.object().with_text("fileId", id).with_copy("name", value).with_some_text("mimeType", server.text.either(value.owned("mediaType"), value.owned("mimeType"))))
+        return
+    }
+    if value.is_list() { for item in value.items()[..std.num.min(value.items().len, WIDEST)] { gather_files(item, depth + 1, mut files) } }
+    if !value.is_object() { return }
+    for name in value.names()[..std.num.min(value.names().len, WIDEST)] { if value.get(name) is .Some(child) { gather_files(child, depth + 1, mut files) } }
+}
+
+priv fn extension_for(mime: str) -> str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "video/webm" => "webm",
+        "audio/mp4" => "m4a",
+        "application/pdf" => "pdf",
+        "audio/wav" => "wav",
+        "audio/mpeg" => "mp3",
+        "text/plain" => "txt",
+        "application/json" => "json",
+        _ => "bin",
+    }
+}

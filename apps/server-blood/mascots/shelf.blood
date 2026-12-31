@@ -1,0 +1,34 @@
+namespace server.mascots
+
+priv const MOST_KEPT: u64 = 96
+
+fn kept_loop(app: server.app.App, key: str) -> Option<Vec<u8>> needs { server.app.AppHost } {
+    let .Ok(bytes) = try server.files.bytes_of(place_of(app, key)) else { return .None }
+    .Some(bytes.view_of().to_vec())
+}
+
+fn keep_loop(app: server.app.App, key: str, bytes: Vec<u8>) needs { server.app.AppHost } {
+    let folder = shelf_of(app)
+    let _ = try server.files.create_folders(folder)
+    drop_oldest(folder)
+    let _ = try server.files.write_bytes(place_of(app, key), bytes.view_of())
+}
+
+priv fn drop_oldest(folder: str) needs { server.app.AppHost } {
+    let .Ok(entries) = try server.files.entries_of(folder) else { return }
+    if entries.len() < MOST_KEPT { return }
+    let oldest = ""
+    let age = std.f64.INFINITY
+    for entry in entries {
+        let path = server.files.join(folder, entry.name)
+        let .Ok(info) = try server.files.item_info(path) else { continue }
+        if server.files.modified_ms(info) >= age { continue }
+        age = server.files.modified_ms(info)
+        oldest = path
+    }
+    server.files.remove_quietly(oldest)
+}
+
+priv fn place_of(app: server.app.App, key: str) -> str { server.files.join(shelf_of(app), "$key.webp") }
+
+priv fn shelf_of(app: server.app.App) -> str { server.files.join(app.settings.data, "mascot-loops") }

@@ -1,0 +1,133 @@
+namespace server.workspaces
+
+priv const NEWEST_SESSIONS: str = "order by coalesce(sessions.updated_at, sessions.created_at) desc"
+priv const INSERT_SESSION: str = """
+    insert into sessions (
+      id, project_id, server_id, harness_id, harness_account_id, agent_session_id,
+      title, origin, workspace_id, checkout_id, created_at, updated_at,
+      sidebar_state, sidebar_state_changed_at, created_by, created_by_agent_id,
+      created_by_agent_machine_id, forked_from_agent_id, forked_from_agent_machine_id,
+      labels, config_selections
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const UPDATE_SESSION: str = """
+    update sessions set
+      title = case
+        when ?1 = 'fallback' then case
+          when title_is_user_set = 0 and title in ('New Chat', 'New Session') then ?2
+          else title
+        end
+        else ?2
+      end,
+      title_is_user_set = case
+        when ?1 = 'fallback' then title_is_user_set
+        when ?1 = 'rename' and ?3 is not null then 1
+        when ?3 is not null and ?3 <> title then 1
+        else title_is_user_set
+      end,
+      agent_session_id = ?4, project_id = ?5, checkout_id = ?6,
+      harness_id = ?7, harness_account_id = ?8, updated_at = ?9,
+      labels = case when ?10 then ?11 else labels end
+    where id = ?12
+    """
+priv const SET_HARNESS_TITLE: str = "update sessions set title = ?1 where id = ?2 and title_is_user_set = 0 and title <> ?1"
+priv const DELETE_SESSION: str = "delete from sessions where id = ?"
+priv const SET_SELECTIONS: str = "update sessions set config_selections = ? where id = ?"
+priv const SET_ALL_SELECTIONS: str = "update sessions set config_selections = ?, unavailable_config_selections = ? where id = ?"
+
+pub fn sessions(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { session_summaries(mut db, NEWEST_SESSIONS, [])? }
+
+pub fn create_session(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let id = std.text.ascii_lower_str(request.owned("id") ?? server.db.new_id())
+    let project_id = server.db.canonical_id(request.said("projectId"))
+    let checkout = session_checkout_for(mut db, project_id, request.owned("worktreeName"))?
+    let created = agent_reference(db.server_id, request, "createdByAgent")
+    let forked = agent_reference(db.server_id, request, "forkedFromAgent")
+    let selections = request.record("configSelections")
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(project_id),
+        sql.text(db.server_id.clone()),
+        sql.text(request.said("harnessId")),
+        server.db.maybe(request.owned("harnessAccountId")),
+        server.db.maybe(request.owned("agentSessionId")),
+        sql.text(request.owned("title") ?? "New Session"),
+        sql.text(request.owned("origin") ?? "codevisor"),
+        server.db.maybe(canonical_maybe(request.owned("workspaceId"))),
+        server.db.maybe(checkout),
+        sql.text(request.owned("createdAt") ?? at),
+        server.db.maybe(request.owned("updatedAt")),
+        sql.text(request.owned("updatedAt") ?? request.owned("createdAt") ?? at),
+        server.db.maybe(request.owned("createdBy")),
+        created[0].clone(),
+        created[1].clone(),
+        forked[0].clone(),
+        forked[1].clone(),
+        server.db.maybe(serialized_labels(request)),
+        sql.text(selections.to_json()),
+    ]
+    let _ = db.run(INSERT_SESSION, values)?
+    session_summary(mut db, id)?
+}
+
+pub fn update_session(mut db: server.db.Database, id: str, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let current = session_summary(mut db, id)?
+    let project_id = canonical_maybe(request.owned("projectId")) ?? current.said("projectId")
+    let changes_harness = request.has("harnessId") && request.said("harnessId") != current.said("harnessId")
+    let values: Vec<sql.Val> = [
+        server.db.maybe(request.owned("titleIntent")),
+        sql.text(request.owned("title") ?? current.said("title")),
+        server.db.maybe(request.owned("title")),
+        server.db.maybe(server.text.either(request.owned("agentSessionId"), current.owned("agentSessionId"))),
+        sql.text(project_id),
+        server.db.maybe(updated_checkout(mut db, current, request, project_id)?),
+        sql.text(request.owned("harnessId") ?? current.said("harnessId")),
+        server.db.maybe(if changes_harness { Option.None } else { current.owned("harnessAccountId") }),
+        server.db.maybe(server.text.either(request.owned("updatedAt"), current.owned("updatedAt"))),
+        server.db.flag(request.has("labels")),
+        server.db.maybe(serialized_labels(request)),
+        sql.text(id),
+    ]
+    let _ = db.run(UPDATE_SESSION, values)?
+    session_summary(mut db, id)?
+}
+
+pub fn set_harness_title(mut db: server.db.Database, id: str, title: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let changed = db.run(SET_HARNESS_TITLE, [sql.text(title), sql.text(id)])? > 0
+    let summary = session_summary(mut db, id)?
+    if changed { .Some(summary) } else { .None }
+}
+
+pub fn set_config_selections(mut db: server.db.Database, id: str, selections: server.values.Value, unavailable: Option<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    require_session(mut db, id)?
+    let _ = match unavailable {
+        .Some(known) => db.run(SET_ALL_SELECTIONS, [sql.text(selections.to_json()), sql.text(known.to_json()), sql.text(id)])?,
+        .None => db.run(SET_SELECTIONS, [sql.text(selections.to_json()), sql.text(id)])?,
+    }
+}
+
+pub fn delete_session(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try remove_session(mut db, id) })? }
+
+pub fn pending_question(mut db: server.db.Database, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    server.chats.pending_question_in(server.chats.session_value(mut db, id, "pending_question")?)
+}
+
+priv fn remove_session(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(DELETE_SESSION_PANES, [sql.text(id)])?
+    let _ = db.run(DELETE_SESSION, [sql.text(id)])?
+}
+
+priv fn agent_reference(server_id: str, request: server.values.Value, field: str) -> Vec<sql.Val> {
+    let .Some(agent) = request.owned("${field}Id") else { return [.Null, .Null] }
+    [sql.text(server.db.canonical_id(agent)), sql.text(request.owned("${field}MachineId") ?? server_id)]
+}
+
+priv fn updated_checkout(mut db: server.db.Database, current: server.values.Value, request: server.values.Value, project_id: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let current_worktree = current.owned("worktreeName")
+    let keeps_worktree = !request.has("projectId") && !request.has("worktreeName")
+    let worktree = if keeps_worktree { current_worktree.clone() } else { request.owned("worktreeName") }
+    let stays = project_id == current.said("projectId") && worktree == current_worktree
+    if stays && worktree is .Some(_) && current.owned("checkoutId") is .Some(known) { return .Some(known) }
+    session_checkout_for(mut db, project_id, worktree)?
+}

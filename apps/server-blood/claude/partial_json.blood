@@ -1,0 +1,99 @@
+namespace server.claude
+
+priv const HEX_DIGITS: u64 = 4
+priv const HIGH_SURROGATES: u64 = 55296
+priv const LOW_SURROGATES: u64 = 56320
+priv const LAST_SURROGATE: u64 = 57343
+priv const BEYOND_BASIC: u64 = 65536
+priv const SURROGATE_STEP: u64 = 1024
+priv const REPLACEMENT: u32 = 65533
+
+priv struct Decoded { text: str, end: u64 }
+
+pub fn text_so_far(json: str, field: str) -> Option<str> {
+    let start = value_start(json, field, json.find("\"$field\"") ?? json.len)?
+    .Some(decoded_from(json, start).text)
+}
+
+pub fn texts_so_far(json: str, field: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    let cursor: u64 = 0
+    while (try json[cursor..].find("\"$field\"")) is .Ok(offset) {
+        let at = cursor + offset
+        let .Some(start) = value_start(json, field, at) else {
+            cursor = at + field.len + 2
+            continue
+        }
+        let decoded = decoded_from(json, start)
+        cursor = decoded.end
+        texts.push(decoded.text)
+    }
+    texts
+}
+
+priv fn value_start(json: str, field: str, key_at: u64) -> Option<u64> {
+    let bytes = std.bytes.of_str(json)
+    let at = key_at + field.len + 2
+    while at < json.len && (bytes[at] == ' ' || bytes[at] == ':') { at += 1 }
+    if at < json.len && bytes[at] == '"' { .Some(at + 1) } else { .None }
+}
+
+priv fn decoded_from(json: str, start: u64) -> Decoded {
+    let bytes = std.bytes.of_str(json)
+    let out: Vec<u8> = []
+    let at = start
+    while at < json.len {
+        if bytes[at] == '"' { return Decoded { text: std.text.from_utf8_lossy(out), end: at + 1 } }
+        if bytes[at] != '\\' {
+            out.push(bytes[at])
+            at += 1
+            continue
+        }
+        if at + 1 >= json.len { break }
+        at += push_escape(bytes, at, mut out)
+    }
+    Decoded { text: std.text.from_utf8_lossy(out), end: at }
+}
+
+priv fn push_escape(bytes: [u8], at: u64, mut out: Vec<u8>) -> u64 {
+    let kind = bytes[at + 1]
+    if kind == 'u' { return push_unicode(bytes, at, mut out) }
+    out.push(match kind {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        _ => kind,
+    })
+    2
+}
+
+priv fn push_unicode(bytes: [u8], at: u64, mut out: Vec<u8>) -> u64 {
+    let .Some(first) = hex_at(bytes, at + 2) else { return 2 }
+    let length = HEX_DIGITS + 2
+    if first < HIGH_SURROGATES || first > LAST_SURROGATE {
+        let _ = out.push_scalar(first.to_u32())
+        return length
+    }
+    let follows = at + length + 1 < bytes.len && bytes[at + length] == '\\' && bytes[at + length + 1] == 'u'
+    let second: Option<u64> = if follows && first < LOW_SURROGATES { hex_at(bytes, at + length + 2) } else { .None }
+    if second is .Some(low) && low >= LOW_SURROGATES && low <= LAST_SURROGATE {
+        let _ = out.push_scalar((BEYOND_BASIC + (first - HIGH_SURROGATES) * SURROGATE_STEP + (low - LOW_SURROGATES)).to_u32())
+        return length * 2
+    }
+    let _ = out.push_scalar(REPLACEMENT)
+    length
+}
+
+priv fn hex_at(bytes: [u8], at: u64) -> Option<u64> {
+    if at + HEX_DIGITS > bytes.len { return .None }
+    let code: u64 = 0
+    for digit in bytes[at..at + HEX_DIGITS] { code = code * 16 + hex_value(digit)? }
+    .Some(code)
+}
+
+priv fn hex_value(digit: u8) -> Option<u64> {
+    if digit >= '0' && digit <= '9' { return .Some((digit - '0').to_u64()) }
+    if digit >= 'a' && digit <= 'f' { return .Some((digit - 'a').to_u64() + 10) }
+    if digit >= 'A' && digit <= 'F' { return .Some((digit - 'A').to_u64() + 10) }
+    .None
+}

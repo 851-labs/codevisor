@@ -1,0 +1,103 @@
+namespace server.archives
+
+pub fn discard_worktrees(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let id = project.said("id")
+    let .Some(location) = server.projects.local_location(app, project) else { return }
+    let folder = location.said("folderPath")
+    let env = server.projects.git_environment(app)?
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, id)? })? {
+        if worktree.said("serverId") == app.settings.id { let _ = try trash_worktree(app, folder, worktree, env) }
+    }
+    for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, id)? })? {
+        if archived.said("serverId") == app.settings.id { let _ = app.runner.checkouts("deleteSnapshot", [server.values.text(folder), server.values.text(archived.said("id")), env.clone()])? }
+    }
+    let _ = app.runner.checkouts("pruneWorktreeRegistrations", [server.values.text(folder), env])?
+}
+
+pub fn reconcile(app: server.app.App) needs { server.app.AppHost } {
+    if !server.storage.is_connected(app) { return }
+    let problem = try {
+        let env = server.projects.git_environment(app)?
+        let projects = app.with_store({ mut store => server.workspaces.projects(mut store.db)? })?
+        for project in projects { finish_pending(app, project, env)? }
+        for project in projects { drop_vanished(app, project)? }
+        archive_stranded(app)?
+        for project in projects { prune_snapshots(app, project, env)? }
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    log_trouble("tidy up archived worktrees", problem)
+}
+
+priv fn finish_pending(app: server.app.App, project: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(location) = server.projects.local_location(app, project) else { return }
+    let folder = location.said("folderPath")
+    for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, project.said("id"))? })? {
+        if !archived.is_text("state", "pending") || archived.said("serverId") != app.settings.id { continue }
+        let problem = try {
+            finish_archive(app, folder, archived, env)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+        log_trouble("finish archiving a worktree", problem)
+    }
+}
+
+priv fn finish_archive(app: server.app.App, folder: str, archived: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = std.text.lower(archived.said("id"))
+    let worktree: Option<server.values.Value> = .None
+    for candidate in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, archived.said("projectId"))? })? { if std.text.lower(candidate.said("id")) == id { worktree = .Some(candidate.clone()) } }
+    match worktree {
+        .Some(known) => trash_worktree(app, folder, known.clone().with_copy("branch", archived), env)?,
+        .None => {
+            let _ = app.runner.checkouts("pruneWorktreeRegistrations", [server.values.text(folder), env.clone()])?
+            let _ = app.runner.checkouts("releaseBranch", [server.values.text(folder), server.values.text(archived.said("branch")), env.clone()])?
+        },
+    }
+    app.with_store({ mut store =>
+        let _ = server.workspaces.save_archived_worktree(mut store.db, archived.clone().with_text("state", "complete"))?
+        if worktree is .Some(known) { server.workspaces.delete_worktree(mut store.db, known.said("id"))? }
+    })?
+}
+
+priv fn drop_vanished(app: server.app.App, project: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let id = project.said("id")
+    let archived = [std.text.lower(known.said("id")) for known in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, id)? })?]
+    let worktrees = [known.clone() for known in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, id)? })? if known.said("serverId") == app.settings.id]
+    if worktrees.len() == 0 { return }
+    let present = app.runner.checkouts("existingPaths", [server.values.texts([known.said("path") for known in worktrees])])?.texts()
+    for worktree in worktrees {
+        if present.contains(worktree.said("path")) || archived.contains(std.text.lower(worktree.said("id"))) { continue }
+        app.with_store({ mut store => server.workspaces.delete_worktree(mut store.db, worktree.said("id"))? })?
+    }
+}
+
+priv fn archive_stranded(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for workspace in app.with_store({ mut store => server.workspaces.workspaces(mut store.db)? })? {
+        let .Some(root) = workspace.owned("rootDirectory") else { continue }
+        if !workspace.is_on("isArchived") { continue }
+        let is_stranded = false
+        for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, workspace.said("projectId"))? })? {
+            if worktree.said("serverId") == app.settings.id && worktree.said("path") == root { is_stranded = true }
+        }
+        if is_stranded { archive_and_wait(app, workspace, .None)? }
+    }
+}
+
+priv fn prune_snapshots(app: server.app.App, project: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let .Some(location) = server.projects.local_location(app, project) else { return }
+    let folder = location.said("folderPath")
+    let known = [std.text.lower(archived.said("id")) for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, project.said("id"))? })?]
+    let _ = app.runner.checkouts("pruneWorktreeRegistrations", [server.values.text(folder), env.clone()])?
+    for id in app.runner.checkouts("listSnapshotRefWorktreeIds", [server.values.text(folder), env.clone()])?.texts() {
+        if !known.contains(std.text.lower(id)) { let _ = app.runner.checkouts("deleteSnapshot", [server.values.text(folder), server.values.text(id), env.clone()])? }
+    }
+}

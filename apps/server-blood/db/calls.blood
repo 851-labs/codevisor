@@ -1,0 +1,58 @@
+namespace server.db
+
+pub struct Call { pub method: str, priv args: Vec<server.values.Value>, priv nothing: server.values.Value }
+
+pub enum Answer { NotMine, Nothing, Found { value: server.values.Value } }
+
+priv const LEFT_OUT: str = "$$undefined"
+
+pub fn Call.new(method: str, args: Vec<server.values.Value>) -> Call { Call { method: method.clone(), args: args.clone(), nothing: server.values.null() } }
+
+pub fn Call.value(call: Call, at: u64) -> view server.values.Value { if at < call.args.len() { call.args[at] } else { call.nothing } }
+
+pub fn Call.is_given(call: Call, at: u64) -> bool { at < call.args.len() && !call.args[at].has(LEFT_OUT) }
+
+pub fn Call.text(call: Call, at: u64) -> str { call.maybe_text(at) ?? "" }
+
+pub fn Call.maybe_text(call: Call, at: u64) -> Option<str> { if call.value(at).as_text() is .Some(known) { .Some(known.to_owned()) } else { .None } }
+
+pub fn Call.maybe_number(call: Call, at: u64) -> Option<f64> { call.value(at).as_number() }
+
+pub fn Call.whole(call: Call, at: u64) -> i64 { (call.maybe_number(at) ?? 0.0).to_i64() }
+
+pub fn Call.flag(call: Call, at: u64) -> bool { call.value(at).as_flag() ?? false }
+
+pub fn Call.maybe_value(call: Call, at: u64) -> Option<server.values.Value> {
+    let known = call.value(at)
+    if known.is_null() || known.has(LEFT_OUT) { .None } else { .Some(known.to_owned()) }
+}
+
+pub fn found(move value: server.values.Value) -> Answer { .Found { value: move value } }
+
+pub fn found_all(move items: Vec<server.values.Value>) -> Answer { .Found { value: server.values.list(move items) } }
+
+pub fn found_maybe(move value: Option<server.values.Value>) -> Answer {
+    match move value {
+        .Some(known) => .Found { value: move known },
+        .None => .Nothing,
+    }
+}
+
+pub fn found_text(text: str) -> Answer { .Found { value: server.values.text(text) } }
+
+pub fn found_flag(on: bool) -> Answer { .Found { value: server.values.flag(on) } }
+
+pub fn found_whole(number: i64) -> Answer { .Found { value: server.values.real(number.to_f64()) } }
+
+pub fn found_maybe_text(text: Option<str>) -> Answer {
+    match text {
+        .Some(known) => found_text(known),
+        .None => .Nothing,
+    }
+}
+
+pub fn Call.id(call: Call, at: u64) -> str { canonical_id(call.text(at)) }
+
+pub fn Call.bytes(call: Call, at: u64) -> Vec<u8> { std.enc.base64_decode_vec_with(std.bytes.of_str(call.text(at)), .Standard, .Lenient) ?? [] }
+
+pub fn Call.list(call: Call, at: u64) -> Vec<server.values.Value> { [item.clone() for item in call.value(at).items()] }

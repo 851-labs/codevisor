@@ -1,0 +1,29 @@
+namespace server.vault
+
+priv const FINGERPRINT: u64 = 8
+
+fn rotated(app: server.app.App, bundle: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Refusal } {
+    let is_tool_grant = bundle.is_text("harnessId", "mcp") || bundle.is_text("harnessId", "plugin")
+    if !is_tool_grant { return server.shared.renewed(app, bundle)? }
+    if !bundle.is_text("ownership", "managed") || bundle.is_text("authMethod", "apiKey") { fail refused(.Offline) }
+    server.oauth.renewed_grant(app, bundle)?
+}
+
+fn refresh_line(reference: Reference, bundle: server.values.Value, outcome: Result<server.values.Value, Refusal>) -> str {
+    let start = "Shared credential refresh ${bundle.said("harnessId")} login=${fingerprint(.Some(reference.id.clone()))} presented=${fingerprint(bundle.owned("refreshToken"))}"
+    match outcome {
+        .Ok(next) => "$start: rotated, next=${fingerprint(next.owned("refreshToken"))}",
+        .Err(refusal) => "$start: ${refusal.shown_outcome()}",
+    }
+}
+
+pub fn fingerprint(value: Option<str>) -> str {
+    let .Some(known) = value else { return "none" }
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(known)))[..FINGERPRINT].clone()
+}
+
+priv fn Refusal.shown_outcome(refusal: Refusal) -> str {
+    if refusal.status is .Some(status) { return "rejected HTTP $status ${refusal.detail ?? "without an error code"}" }
+    if refusal.detail is .Some(detail) { return "unavailable ($detail)" }
+    "failed (${refusal.reason})"
+}

@@ -1,0 +1,94 @@
+namespace server.codex
+
+priv const LONGEST_LINE_SHOWN: u64 = 48
+priv const LEAST_LINE_KEPT: u64 = 20
+priv const FIRST_LINE: u64 = 80
+
+pub fn State.show_agent_call(mut state: State, item: server.values.Value, is_started: bool) needs { server.harness.EmitHost } {
+    let .Some(id) = text_in(item, "id") else { return }
+    let has_failed = item.is_text("status", "failed")
+    if item.is_text("tool", "spawnAgent") {
+        for receiver in item.texts_of("receiverThreadIds") { let _ = state.agent_runs.put(receiver.clone(), id.clone()) }
+        if is_started { state.emitter.output(agent_started(item, id)) } else if has_failed { state.emitter.output(tool_update(id, "failed")) }
+        return
+    }
+    if !item.is_text("tool", "closeAgent") || is_started || has_failed { return }
+    for receiver in item.texts_of("receiverThreadIds") {
+        if state.agent_runs.get_cloned(receiver) is .Some(run) { state.emitter.output(tool_update(run, "completed")) }
+    }
+}
+
+pub fn State.show_agent_activity(mut state: State, item: server.values.Value, is_started: bool, turn: Option<str>) needs { server.harness.EmitHost } {
+    let .Some(agent) = text_in(item, "agentThreadId") else { return }
+    let run = state.agent_runs.get_cloned(agent)
+    let continues = item.is_text("kind", "interacted")
+    if continues || item.is_text("kind", "started") {
+        let .Some(id) = text_in(item, "id") else { return }
+        if !is_started { return }
+        if continues && run is .Some(known) && state.agent_run_turns.get_cloned(agent) == turn {
+            state.emitter.output(tool_update(known, "in_progress"))
+            return
+        }
+        state.begin_run(agent, id, turn)
+        state.emitter.output(run_started(item, id, agent, continues))
+        return
+    }
+    let .Some(status) = finished_status(text_in(item, "kind") ?? "") else { return }
+    if !is_started && run is .Some(known) { state.emitter.output(tool_update(known, status)) }
+}
+
+priv fn State.begin_run(mut state: State, agent: str, id: str, turn: Option<str>) {
+    let _ = state.agent_runs.put(agent.clone(), id.clone())
+    match turn {
+        .Some(known) => { let _ = state.agent_run_turns.put(agent.clone(), known.clone()) },
+        .None => { let _ = state.agent_run_turns.remove(agent) },
+    }
+}
+
+priv fn run_started(item: server.values.Value, id: str, agent: str, continues: bool) -> server.values.Value {
+    let path = text_in(item, "agentPath")
+    let task = task_name(path)
+    let title = match task {
+        .Some(name) => "Agent: $name",
+        .None => "Agent",
+    }
+    let subagent = server.values.object().with_text("taskId", agent).with_some_flag("continues", if continues { .Some(true) } else { .None })
+    tool_call(id, "agent", title)
+        .with("_meta", server.values.object().with("codevisorSubagent", subagent))
+        .with("rawInput", server.values.object().with_some_text("description", task).with_some_text("agentPath", path))
+}
+
+priv fn finished_status(kind: str) -> Option<str> {
+    if kind == "completed" { return .Some("completed") }
+    if kind == "interrupted" { .Some("cancelled") } else { .None }
+}
+
+priv fn agent_started(item: server.values.Value, id: str) -> server.values.Value {
+    let prompt = text_in(item, "prompt")
+    let input: Option<server.values.Value> = match prompt {
+        .Some(text) => .Some(server.values.object().with_text("prompt", text)),
+        .None => .None,
+    }
+    tool_call(id, "agent", agent_title(prompt ?? "", text_in(item, "model") ?? "")).with_some("rawInput", input)
+}
+
+priv fn agent_title(prompt: str, model: str) -> str {
+    let line = server.text.first_line(std.text.trim(prompt), FIRST_LINE)
+    if line != "" { return "Agent: ${shortened(line)}" }
+    if model == "" { "Agent" } else { "Agent ($model)" }
+}
+
+priv fn shortened(line: str) -> str {
+    if server.text.unit_length(line) <= LONGEST_LINE_SHOWN { return line.clone() }
+    let end = server.text.first_units(line, LONGEST_LINE_SHOWN).len
+    if (try line[..end].rfind(" ")) is .Ok(space) { if server.text.unit_length(line[..space]) > LEAST_LINE_KEPT { end = space } }
+    "${std.text.trim_end(line[..end])}…"
+}
+
+priv fn task_name(path: Option<str>) -> Option<str> {
+    let segments = path?.split("/")
+    let task = std.text.trim(server.text.replaced(segments[segments.len() - 1], "[_-]+", { found => " " })).clone()
+    if task == "" { return .None }
+    let first = std.text.scalar_len(task.byte(0))
+    .Some("${std.text.upper(task[..first])}${task[first..]}")
+}

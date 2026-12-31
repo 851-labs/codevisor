@@ -1,0 +1,62 @@
+namespace server.restarts
+
+priv const TRY_AGAIN: str = "Try again in a moment."
+
+pub fn restart_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.path.starts_with("/v1/update") { return update_reply(app, request, mut connection)? }
+    if request.id_at("POST", "/v1/harnesses/:id/update")? is .Some(harness) { return .Some(update_harness(app, harness)?) }
+    if request.path == "/v1/restart/drain" { return drain_reply(app, request.method)? }
+    if request.is("POST", "/v1/shutdown") {
+        app.ask_to_stop()
+        return .Some(server.http.json(202, server.values.object().with_flag("ok", true)))
+    }
+    .None
+}
+
+priv fn update_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/update") { return .Some(server.http.ok(known_update(app, request)?)) }
+    if request.is("POST", "/v1/update/apply") {
+        let accepted = update_server(app, channel_in(request))?
+        return .Some(server.http.json(if accepted.is_on("accepted") { 202 } else { 200 }, accepted))
+    }
+    if request.path != "/v1/updates/run" { return .None }
+    match request.method {
+        "GET" => .Some(server.http.ok(run_state(app)?)),
+        "POST" => .Some(server.http.json(202, start_updates(app, connection.shaped("UpdateRunRequest")?)?)),
+        "DELETE" => .Some(server.http.ok(cancel_updates(app)?)),
+        _ => .None,
+    }
+}
+
+priv fn known_update(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if !server.updates.is_offered(app) { return app.with_store({ mut store => server.settings.app_update(mut store.db)? })? }
+    let is_forced = request.said("refresh") == "1"
+    let checked = server.http.allowed(try server.updates.check(app, channel_in(request), is_forced))?
+    announce_update(app, checked)?
+    with_restart(app, checked)?
+}
+
+priv fn channel_in(request: server.http.Request) -> str { if request.said("channel") == "alpha" { "alpha" } else { "stable" } }
+
+priv fn update_harness(app: server.app.App, harness: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let started = start_updates(app, server.values.object().with("harnessIds", server.values.texts([harness.clone()])))?
+    let lifecycle = server.values.object().with_text("phase", "updating").with_text("startedAt", started.record("run").said("startedAt"))
+    server.http.json(202, server.values.object().with_flag("accepted", true).with_flag("queued", false).with("lifecycle", lifecycle))
+}
+
+priv fn drain_reply(app: server.app.App, method: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    match method {
+        "GET" => .Some(server.http.ok(drain_state(app)?)),
+        "POST" => {
+            server.storage.refuse_while_moving(app, TRY_AGAIN)?
+            begin_in_background(app, all_chats())
+            .Some(server.http.json(202, drain_state(app)?))
+        },
+        "DELETE" => {
+            server.storage.refuse_while_moving(app, TRY_AGAIN)?
+            cancel(app)
+            .Some(server.http.ok(drain_state(app)?))
+        },
+        _ => .None,
+    }
+}

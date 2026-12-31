@@ -1,0 +1,95 @@
+namespace server.cursor
+
+priv const DASHBOARD: str = "https://api2.cursor.sh/aiserver.v1.DashboardService"
+priv const PATIENCE_MS: u64 = 10000
+priv const SIGNED_OUT: str = "Sign in to Cursor to see its usage."
+priv const UNREACHABLE: str = "Cursor usage is unavailable right now."
+priv const MS_IN_MINUTE: f64 = 60000.0
+priv const UNAUTHORIZED: u64 = 401
+priv const FORBIDDEN: u64 = 403
+
+priv enum Reported { Known { body: server.values.Value }, SignedOut, Failed }
+
+pub fn read_usage_limits(env: server.environment.Environment, home: str) -> server.values.Value needs { server.processes.ProcessTable, std.sys.ProcSys, server.https.Https, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let .Some(token) = access_token(env, home) else { return server.harness.unavailable_limits("cursor", SIGNED_OUT) }
+    match ask_dashboard(token, "GetCurrentPeriodUsage") {
+        .SignedOut => server.harness.unavailable_limits("cursor", SIGNED_OUT),
+        .Failed => server.harness.unavailable_limits("cursor", UNREACHABLE),
+        .Known { body } => {
+            let plan = ask_dashboard(token, "GetPlanInfo")
+            usage_limits_from(body, plan.known())
+        },
+    }
+}
+
+pub fn usage_limits_from(usage: server.values.Value, plan: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let info = server.acp.object_in(plan, "planInfo")
+    let windows = usage_windows(usage, info)
+    let is_known = windows.len() > 0
+    let described = server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(server.text.now_ms()))
+        .with_text("harnessId", "cursor")
+        .with_some_text("plan", server.acp.filled_text(info, "planName"))
+        .with_text("state", if is_known { "available" } else { "unavailable" })
+        .with("windows", server.values.list(windows))
+    if is_known { described } else { described.with_text("detail", "Cursor did not report plan usage.") }
+}
+
+priv fn usage_windows(usage: server.values.Value, info: server.values.Value) -> Vec<server.values.Value> {
+    let used = server.acp.object_in(usage, "planUsage")
+    let .Some(total) = used.number_of("totalPercentUsed") else { return [] }
+    let timing = window_timing(usage, info)
+    let included = usage_window("included", included_label(info), total, timing)
+    let .Some(auto) = used.number_of("autoPercentUsed") else { return [included] }
+    let .Some(api) = used.number_of("apiPercentUsed") else { return [included] }
+    [included, usage_window("auto", "Auto", auto, timing), usage_window("api", "API models", api, timing)]
+}
+
+priv fn usage_window(id: str, label: str, percent: f64, timing: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("id", id).with_text("label", label).with_real("usedPercent", percent).with_all(timing)
+}
+
+priv fn window_timing(usage: server.values.Value, info: server.values.Value) -> server.values.Value {
+    let start = moment_in(usage, "billingCycleStart") ?? 0.0
+    let end = moment_in(usage, "billingCycleEnd") ?? 0.0
+    let resets = moment_in(info, "includedUsageResetsAt") ?? end
+    let has_length = start > 0.0 && end > start
+    server.values.object()
+        .with_some_real("durationMinutes", if has_length { Option.Some(std.f64.floor((end - start) / MS_IN_MINUTE + 0.5)) } else { Option.None })
+        .with_some_text("resetsAt", if resets > 0.0 { Option.Some(server.text.moment_text(resets)) } else { Option.None })
+}
+
+priv fn included_label(info: server.values.Value) -> str {
+    match server.acp.owned_text(info, "includedUsagePeriod") ?? "" {
+        "INCLUDED_USAGE_PERIOD_WEEKLY" => "Weekly usage",
+        "INCLUDED_USAGE_PERIOD_MONTHLY" => "Monthly usage",
+        _ => "Included usage",
+    }
+}
+
+priv fn moment_in(value: server.values.Value, name: str) -> Option<f64> {
+    let field = server.harness.field_of(value, name)?
+    let moment = if field.as_text() is .Some(text) { std.num.parse_f64(text.to_owned()) ?? 0.0 } else { field.as_number() ?? 0.0 }
+    if moment > 0.0 && moment.is_finite() { .Some(moment) } else { .None }
+}
+
+priv fn Reported.known(reported: Reported) -> server.values.Value { if reported is .Known { body } { body.clone() } else { server.values.object() } }
+
+priv fn ask_dashboard(token: str, method: str) -> Reported needs { server.https.Https } {
+    let request = server.https.Request {
+        url: "$DASHBOARD/$method",
+        method: "POST",
+        headers: [
+            server.https.Header { name: "authorization", value: "Bearer $token" },
+            server.https.Header { name: "content-type", value: "application/json" },
+            server.https.Header { name: "connect-protocol-version", value: "1" },
+        ],
+        body: "{}",
+        timeout_ms: PATIENCE_MS,
+    }
+    let .Ok(answer) = try request.send() else { return .Failed }
+    if answer.status == UNAUTHORIZED || answer.status == FORBIDDEN { return .SignedOut }
+    if !answer.is_ok() { return .Failed }
+    let .Some(body) = server.values.parse_json(answer.body.view_of()) else { return .Failed }
+    .Known { body }
+}

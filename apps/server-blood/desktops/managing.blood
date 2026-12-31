@@ -1,0 +1,181 @@
+namespace server.desktops
+
+const LANE: str = "desktop"
+const INSTALLING: str = "Installing packages"
+const BUSY: str = "busy"
+const FAILURE: str = "failure"
+priv const SUDO: str = "sudo"
+priv const START_LOOKS: u64 = 120
+priv const STEADY_LOOKS: u64 = 10
+priv const START_LOOK_MS: u64 = 250
+priv const ORPHAN_MS: u64 = 5000
+
+priv const NOT_OURS: str = "The desktop shared from this machine wasn't set up by Codevisor, so Codevisor can't remove it. It can stop sharing it, which has to be asked for."
+priv const UNMANAGED: str = "A desktop that Codevisor didn't set up is shared from this machine. Replacing it has to be asked for."
+const UNKNOWN_SYSTEM: str = "Codevisor doesn't know how to install packages on this system"
+
+pub fn status(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let machine = machine_of(app)
+    let release = machine.release()
+    let keepers = machine.keepers()
+    let keeper = machine.keeper_of(keepers)
+    let former = machine.former_desktop()
+    let starts_at_boot = keeper.starts_at_boot(machine)
+    let missing = machine.missing_programs()
+    if missing.is_empty() { app.desktops.drop(FAILURE) }
+    let seen = machine.seen(keepers)
+
+    let shown = server.values.object()
+        .with_text("state", seen.state)
+        .with_some("display", if seen.number is .Some(number) { .Some(server.values.number(number)) } else { .None })
+        .with_some_text("problem", seen.problem)
+        .with_flag("unmanaged", machine.is_unmanaged(keepers))
+        .with_flag("keepsRunning", seen.state == "running" && keeper.is_set_up(machine))
+        .with_some_flag("unitOwnedByAnother", if machine.is_kept_by_other(keepers) { .Some(true) } else { .None })
+        .with_some("busy", app.desktops.get(BUSY))
+        .with_some("failure", app.desktops.get(FAILURE))
+        .with_text("account", machine.account)
+        .with_text("system", release.name)
+        .with("missing", server.values.texts(missing))
+        .with_flag("startsAtBoot", starts_at_boot)
+        .with_text("logHint", keeper.log_hint(machine))
+        .with_text("setupCommand", setup_command(machine))
+    if machine.install_family(release) is .Some(family) { shown.put("packageManager", server.values.text(family.manager)) }
+    if former is .Some(old) { shown.put("oldDesktop", server.values.object().with("units", server.values.texts(old.units))) }
+    if !missing.is_empty() || former is .Some(_) { shown.put("sudo", server.values.text(sudo_known(app, machine))) }
+    if keeper is .Systemd { .. } && !starts_at_boot { shown.put("startAtBootHint", server.values.text("sudo loginctl enable-linger ${machine.account}")) }
+    shown
+}
+
+fn install_packages(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let family = machine.install_family(machine.release()) ?? fail server.http.refused(501, UNKNOWN_SYSTEM)
+    if !app.desktops.claim(BUSY, server.values.text(INSTALLING)) { return }
+    if (try require_administrator(app, machine, INSTALLING)) is .Err(refusal) {
+        app.desktops.drop(BUSY)
+        fail refusal.clone()
+    }
+    app.desktops.drop(FAILURE)
+    app.later(.InstallDesktopPackages, server.values.object().with_text("lane", LANE).with("commands", commands_value(family.desktop_commands())))
+}
+
+fn replace_former(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let former = machine.former_desktop() ?? return
+    require_administrator(app, machine, "Removing the older desktop")?
+    let ran = machine.run_as_root(former.removal, { => app.is_closing() })
+    if !ran.is_ok { fail server.http.refused(502, "Removing the older desktop failed:\n${ran.output}") }
+    let left = machine.leftovers_of(former)
+    if !left.is_empty() { fail server.http.refused(502, "The older desktop is still running: ${std.text.join(left, ", ")}. Stop it, then set the desktop up again.") }
+}
+
+fn start(app: server.app.App, replaces_unmanaged: bool) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let missing = machine.missing_programs()
+    if !missing.is_empty() { fail server.http.refused(409, "The desktop can't start until these are installed: ${std.text.join(missing, ", ")}") }
+
+    let keepers = machine.keepers()
+    let seen = machine.seen(keepers)
+    if seen.state == "running" && machine.keeper_of(keepers).is_set_up(machine) { return server.http.allowed(try keepers.current.refresh(machine))? }
+    if keepers.current.belongs_to_another(machine) { fail server.http.refused(409, if keepers.other.is_set_up(machine) { not_started_beside(seen) } else { ANOTHER_SERVERS.clone() }) }
+    if machine.is_unmanaged(keepers) && !replaces_unmanaged { fail server.http.refused(409, UNMANAGED) }
+
+    let layout = start_under(machine, keepers)?
+    let is_up = stays_up(app, machine, layout.socket)
+    app.vnc_seats.look_again()
+    if !is_up { fail server.http.refused(500, "The desktop didn't start.\n${keepers.current.recent_log(machine)}") }
+}
+
+fn remove(app: server.app.App, unshares_unmanaged: bool) needs { server.app.AppHost } fails { server.http.Refused } {
+    let machine = machine_of(app)
+    let keepers = machine.keepers()
+    let is_theirs = machine.is_unmanaged(keepers)
+    if is_theirs && !unshares_unmanaged { fail server.http.refused(409, NOT_OURS) }
+    server.http.allowed(try machine.write_config(server.vnc.without_entry(machine.config_text(), server.vnc.DESKTOP_ENTRY)))?
+    app.vnc_seats.look_again()
+    if is_theirs { return }
+    keepers.current.stop(machine)
+    keepers.other.stop(machine)
+}
+
+fn start_under(machine: Machine, keepers: Keepers) -> Layout needs { MachineHost } fails { server.http.Refused } {
+    stop_orphan(machine, keepers)
+    let layout = layout_to_use(machine)?
+    machine.make_private(layout.socket)
+    keepers.other.stop(machine)
+    server.http.allowed(try machine.write_config(.Some(config_for(machine, layout, keepers.current.kind()))))?
+    server.http.allowed(try keepers.current.start(machine))?
+    layout
+}
+
+fn require_administrator(app: server.app.App, machine: Machine, doing: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let kind = machine.sudo_kind()
+    app.desktops.put(SUDO, server.values.text(kind))
+    if kind != "passwordless" { fail server.http.refused(403, "$doing needs an administrator on this machine") }
+}
+
+fn commands_value(commands: Vec<Vec<str>>) -> server.values.Value { server.values.list([server.values.texts(command) for command in commands]) }
+
+priv fn sudo_known(app: server.app.App, machine: Machine) -> str needs { server.app.AppHost } {
+    if app.desktops.get(BUSY) is .Some(_) && app.desktops.get(SUDO) is .Some(known) { return "${known.as_text() ?? "none"}" }
+    let kind = machine.sudo_kind()
+    app.desktops.put(SUDO, server.values.text(kind))
+    kind
+}
+
+priv fn setup_command(machine: Machine) -> str needs { std.sys.Process } {
+    let words: Vec<str> = [runner_words(machine)[0].clone(), COMMAND.clone(), "desktop", "setup"]
+    if machine.data == server.files.join(machine.home, ".codevisor/data") { return shell_text(words) }
+    let placed: Vec<str> = ["env", "CODEVISOR_DATA_DIR=${machine.data}"]
+    placed.append_cloned(words)
+    shell_text(placed)
+}
+
+priv fn not_started_beside(seen: Seen) -> str {
+    "The desktop is set up but not shared: ${seen.problem ?? "no reason found"}. It can't be started again while another Codevisor server on this account owns the desktop unit ($UNIT). Remove this desktop with `codevisor desktop remove`."
+}
+
+priv fn stop_orphan(machine: Machine, keepers: Keepers) needs { MachineHost } {
+    let display = machine.display() ?? return
+    let number = display.number ?? return
+    if keepers.current.is_set_up(machine) || keepers.other.is_set_up(machine) { return }
+    let orphan = machine.own_server_on(number, display.socket) ?? return
+    signal(orphan, std.os.SIGTERM)
+    let _ = machine.ends_within(orphan, ORPHAN_MS)
+}
+
+priv fn layout_to_use(machine: Machine) -> Layout needs { MachineHost } fails { server.http.Refused } {
+    if machine.recorded_keeper() is .Some(_) && machine.display() is .Some(display) {
+        if display.number is .Some(number) && machine.can_reuse(number, display.socket) { return machine.layout_on(number) }
+    }
+    machine.layout_on(machine.free_number() ?? fail server.http.refused(500, "No X11 display number is free"))
+}
+
+priv fn config_for(machine: Machine, layout: Layout, keeper: str) -> str needs { std.sys.Fs } {
+    let known = machine.display()
+    let name = if known is .Some(display) { display.name.clone() } else { "Desktop" }
+    let vnc = server.values.object()
+        .with_text("socket", layout.socket)
+        .with_number("display", layout.number)
+        .with_text("xauthority", layout.xauthority)
+        .with_text("name", name)
+        .with_text("desktop", "xfce")
+        .with_text("defaultSize", size_of(known))
+    server.vnc.with_entry(machine.config_text(), server.values.object().with_text("id", server.vnc.DESKTOP_ENTRY).with("vnc", vnc).with_text("service", keeper))
+}
+
+fn size_of(known: Option<server.vnc.Display>) -> str {
+    if known is .Some(display) && display.size is .Some(size) { return "${size.width}x${size.height}" }
+    DEFAULT_SIZE.clone()
+}
+
+priv fn stays_up(app: server.app.App, machine: Machine, socket: str) -> bool needs { server.app.AppHost } {
+    let steady: u64 = 0
+    for _ in 0..START_LOOKS {
+        if app.is_closing() { return false }
+        steady = if machine.is_up(socket) { steady + 1 } else { 0 }
+        pause(START_LOOK_MS)
+        if steady >= STEADY_LOOKS { return true }
+    }
+    false
+}

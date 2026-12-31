@@ -1,0 +1,37 @@
+namespace server.delegates
+
+priv const TRANSCRIPT_PAGE: i64 = 16
+
+fn transcript_page(app: server.app.App, chat: str, before: Option<f64>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let place: Option<server.values.Value> = if before is .Some(known) { .Some(server.values.real(known)) } else { .None }
+    if server.managed.is_managed(app) {
+        let from = if place is .Some(known) { "&before=${known.to_json()}" } else { "" }
+        return server.managed.allowed(try server.managed.read_session(app, chat, "transcript", "?limit=$TRANSCRIPT_PAGE$from"))?
+    }
+    stored(try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { before: place.clone(), limit: TRANSCRIPT_PAGE })? }))?
+}
+
+fn details_page(app: server.app.App, chat: str, item: str, after: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    if server.managed.is_managed(app) {
+        let from = if after is .Some(known) { "?after=${server.text.form_component(known)}" } else { "" }
+        return .Some(server.managed.allowed(try server.managed.read_session(app, chat, "transcript/${server.text.uri_component(item)}/details", from))?)
+    }
+    stored(try app.with_store({ mut store => server.chats.read_details(mut store.db, chat, item, after.clone())? }))?
+}
+
+fn body_page(app: server.app.App, chat: str, resource: server.values.Value, field: str, position: i64) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let item = resource.said("itemId")
+    let key = resource.said("entryKey")
+    if server.managed.is_managed(app) {
+        let query = "?key=${server.text.form_component(key)}&field=${server.text.form_component(field)}&position=$position"
+        return .Some(server.managed.allowed(try server.managed.read_session(app, chat, "transcript/${server.text.uri_component(item)}/body", query))?)
+    }
+    stored(try app.with_store({ mut store => server.chats.read_body_page(mut store.db, chat, item, key, field, position)? }))?
+}
+
+priv fn stored<T: std.Clone>(outcome: Result<T, server.db.Failure>) -> T fails { server.http.Refused } {
+    match outcome {
+        .Ok(value) => value.clone(),
+        .Err(failure) => fail server.app.database_refusal(failure),
+    }
+}

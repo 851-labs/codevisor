@@ -1,0 +1,94 @@
+namespace server.terminals
+
+priv const OWNER_EXIT_GRACE_NS: u64 = 2000000000
+priv const MOST_RESUMES: u64 = 16
+
+pub struct ResumeRecord { pub argv: Vec<str>, pub folder: Option<str>, pub is_reported: bool, priv owner: server.processes.Process }
+
+pub struct Resumes {
+    priv token: Option<str>,
+    priv scanner: OscScanner,
+    priv records: Vec<ResumeRecord>,
+    priv accepted: Vec<(u64, u64)>,
+}
+
+pub bundle ResumeHost = { server.processes.ProcessTable, std.sys.Clock }
+
+pub fn Resumes.new(move token: Option<str>) -> Resumes {
+    let wanted = Wanted { prefix: RESUME_PREFIX, longest: RESUME_PREFIX.len() + LONGEST_RESUME }
+    Resumes { token, scanner: OscScanner.new([wanted]), records: [], accepted: [] }
+}
+
+pub fn Resumes.observe(mut resumes: Resumes, data: str, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
+    let .Some(token) = resumes.token.clone() else { return false }
+    let has_changed = false
+    for event in resumes.scanner.scan(data) {
+        let .Osc { body, .. } = event else { continue }
+        let now = (std.time.wall_ns() / 1000000000).to_u64()
+        let .Some(report) = read_resume(body[RESUME_PREFIX.len()..], token, now) else { continue }
+        if resumes.apply(report, trees, tree) { has_changed = true }
+    }
+    has_changed
+}
+
+pub fn Resumes.latest(resumes: Resumes, trees: server.processes.Trees, tree: u64) -> Option<ResumeRecord> needs { std.sys.Clock } {
+    let at = resumes.records.len()
+    while at > 0 {
+        at -= 1
+        if trees.was_alive_within(tree, resumes.records[at].owner, OWNER_EXIT_GRACE_NS) { return .Some(resumes.records[at].clone()) }
+    }
+    .None
+}
+
+priv fn Resumes.apply(mut resumes: Resumes, report: ResumeReport, trees: server.processes.Trees, tree: Option<u64>) -> bool needs { ResumeHost } {
+    match report {
+        .Rejected { pid, time } => {
+            let .Some(sender) = pid else { return false }
+            !resumes.is_out_of_order(sender, time) && resumes.forget(sender)
+        },
+        .Clear { pid, time } => {
+            if resumes.is_out_of_order(pid, time) { return false }
+            if member_of(trees, tree, pid) is .Some(_) { resumes.note_time(pid, time) }
+            resumes.forget(pid)
+        },
+        .Record { pid, time, argv, folder } => {
+            if resumes.is_out_of_order(pid, time) { return false }
+            let .Some(owner) = member_of(trees, tree, pid) else { return resumes.forget(pid) }
+            resumes.note_time(pid, time)
+            resumes.remember(ResumeRecord {
+                owner,
+                argv: argv.clone(),
+                folder: match folder { .Some(known) => .Some(known.clone()), .None => server.processes.folder_of(owner.pid) },
+                is_reported: folder is .Some(_),
+            })
+            true
+        },
+    }
+}
+
+priv fn member_of(trees: server.processes.Trees, tree: Option<u64>, pid: u64) -> Option<server.processes.Process> needs { ResumeHost } {
+    if pid > 0x7fffffff { return .None }
+    trees.member(tree?, pid.to_i32())
+}
+
+priv fn Resumes.is_out_of_order(resumes: Resumes, pid: u64, time: u64) -> bool {
+    resumes.accepted.any { accepted => accepted.0 == pid && time < accepted.1 }
+}
+
+priv fn Resumes.note_time(mut resumes: Resumes, pid: u64, time: u64) {
+    resumes.accepted.retain { accepted => accepted.0 != pid }
+    resumes.accepted.push((pid, time))
+    if resumes.accepted.len() > MOST_RESUMES { let _ = try resumes.accepted.remove(0) }
+}
+
+priv fn Resumes.forget(mut resumes: Resumes, pid: u64) -> bool {
+    let before = resumes.records.len()
+    resumes.records.retain { record => record.owner.pid.to_u64() != pid }
+    resumes.records.len() < before
+}
+
+priv fn Resumes.remember(mut resumes: Resumes, move record: ResumeRecord) {
+    let _ = resumes.forget(record.owner.pid.to_u64())
+    resumes.records.push(record)
+    if resumes.records.len() > MOST_RESUMES { let _ = try resumes.records.remove(0) }
+}

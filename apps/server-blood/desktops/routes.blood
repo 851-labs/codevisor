@@ -1,0 +1,49 @@
+namespace server.desktops
+
+priv const PATH: str = "/v1/desktop"
+priv const CHANGES: [str; 4] = ["POST /v1/desktop/start", "DELETE /v1/desktop", "POST /v1/desktop/screen", "DELETE /v1/desktop/screen"]
+priv const ENDPOINTS: [str; 8] = [
+    "GET /v1/desktop", "POST /v1/desktop/packages", "POST /v1/desktop/replace-old", "POST /v1/desktop/start",
+    "DELETE /v1/desktop", "POST /v1/desktop/screen", "POST /v1/desktop/screen/packages", "DELETE /v1/desktop/screen",
+]
+
+pub fn desktop_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if !request.path.starts_with(PATH) { return .None }
+    let endpoint = "${request.method} ${request.path}"
+    if !ENDPOINTS.to_vec().contains(endpoint) { return .None }
+    if request.header("origin") is .Some(_) || request.header("sec-fetch-site") is .Some(_) { fail server.http.refused(403, "Native clients only") }
+    if !can_set_up(app) { fail server.http.refused(501, "A desktop can only be set up on a Linux machine") }
+
+    let done = try act(app, request, endpoint)
+    if CHANGES.to_vec().contains(endpoint) { let _ = try app.say("server.features.updated", "server", server.values.object()) }
+    if done is .Err(refusal) { fail refusal.clone() }
+    let shown = status(app).with("screen", screen_status(app, machine_of(app), request.said("screen") == "1"))
+    .Some(server.http.ok(shown).with_header("cache-control", "no-store"))
+}
+
+priv fn act(app: server.app.App, request: server.http.Request, endpoint: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    match endpoint {
+        "POST /v1/desktop/packages" => install_packages(app)?,
+        "POST /v1/desktop/replace-old" => {
+            begin(app)?
+            app.in_lane(LANE, { => replace_former(app)? })?
+        },
+        "POST /v1/desktop/start" => {
+            begin(app)?
+            app.in_lane(LANE, { => start(app, request.said("replace") == "1")? })?
+        },
+        "DELETE /v1/desktop" => {
+            begin(app)?
+            app.in_lane(LANE, { => remove(app, request.said("unshare") == "1")? })?
+        },
+        "POST /v1/desktop/screen" => app.in_lane(SCREEN_LANE, { => share_screen(app)? })?,
+        "POST /v1/desktop/screen/packages" => install_screen_packages(app)?,
+        "DELETE /v1/desktop/screen" => app.in_lane(SCREEN_LANE, { => unshare_screen(app)? })?,
+        _ => {},
+    }
+}
+
+priv fn begin(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.desktops.get(BUSY) is .Some(busy) { fail server.http.refused(409, "${busy.as_text() ?? "Something"} is still going on. Try again when it is done.") }
+    app.desktops.drop(FAILURE)
+}

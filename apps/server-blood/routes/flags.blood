@@ -1,0 +1,23 @@
+namespace server.routes
+
+fn flag_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/feature-flags") {
+        let on = app.with_store({ mut store => server.settings.flags_on(mut store.db)? })?
+        return .Some(server.http.ok(server.values.object().with("flags", server.values.list([flag.shown(on.contains(flag.id)) for flag in server.settings.flags()]))))
+    }
+    let .Some(id) = request.id_at("PUT", "/v1/feature-flags/:id")? else { return .None }
+    let is_on = connection.shaped("SetFeatureFlagRequest")?.is_on("enabled")
+    .Some(server.http.ok(turn_flag(app, id, is_on)?))
+}
+
+priv fn turn_flag(app: server.app.App, id: str, is_on: bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let known = server.settings.flags()
+    for flag in known {
+        if flag.id != id { continue }
+        let changed = app.with_store({ mut store => server.settings.set_flag(mut store.db, app.settings.id, id, is_on)? })?
+        server.standings.say_synced(app, server.settings.FLAGS_GROUP, changed)
+        return flag.shown(is_on)
+    }
+    let ids = std.text.join([flag.id.clone() for flag in known], ", ")
+    fail server.http.not_found("Unknown feature flag: $id. Known flags: $ids")
+}

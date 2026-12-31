@@ -1,0 +1,82 @@
+namespace server.checkouts
+
+pub struct ProjectBranch { pub remote: str, pub branch: str, pub is_default: bool }
+
+pub struct WorktreeBase { pub remote: str, pub branch: str }
+
+priv struct RemoteRef { name: str, target: str }
+
+pub fn project_branches(git: server.git.Git, at: server.git.Place) -> Vec<ProjectBranch> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let _ = git.ask("fetch-branches", ["fetch", "--all", "--prune", "--no-tags", "--no-recurse-submodules"], at)
+    let remotes = remote_names(git, at)?
+    let listed = git.query("list-remote-branches", ["for-each-ref", "--format=%(refname)%00%(symref)", "refs/remotes/"], at)?
+    let branches = branches_in(refs_in(listed), remotes)
+    branches.sort_by_key { branch => branch_key(branch) }
+    branches
+}
+
+pub fn worktree_start(git: server.git.Git, base: Option<WorktreeBase>, at: server.git.Place) -> Option<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if base is .Some(configured) { return .Some(configured_start(git, configured, at)?) }
+    fetch_ref(git, "origin", "+refs/heads/main:refs/remotes/origin/main", at)
+    if exists_ref(git, "refs/remotes/origin/main", at) { .Some("origin/main") } else { .None }
+}
+
+priv fn configured_start(git: server.git.Git, base: WorktreeBase, at: server.git.Place) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let name = "Configured worktree base ${base.remote}/${base.branch}"
+    if !remote_names(git, at)?.contains(base.remote) {
+        fail no_start("$name is unavailable because remote ${base.remote} does not exist.")
+    }
+    if git.ask("check-worktree-base", ["check-ref-format", "refs/heads/${base.branch}"], at) is .None {
+        fail no_start("$name is not a valid branch.")
+    }
+    let remote_ref = "refs/remotes/${base.remote}/${base.branch}"
+    fetch_ref(git, base.remote, "+refs/heads/${base.branch}:$remote_ref", at)
+    if !exists_ref(git, remote_ref, at) { fail no_start("$name is unavailable. Choose another branch in Manage Project.") }
+    remote_ref
+}
+
+priv fn no_start(message: str) -> server.thrown.Thrown { server.git.git_error("worktree-start-point", message) }
+
+priv fn fetch_ref(git: server.git.Git, remote: str, mapping: str, at: server.git.Place) needs { server.git.GitHost } {
+    let _ = git.ask("fetch", ["fetch", "--no-tags", "--no-recurse-submodules", remote.clone(), mapping.clone()], at)
+}
+
+priv fn exists_ref(git: server.git.Git, reference: str, at: server.git.Place) -> bool needs { server.git.GitHost } {
+    git.ask("rev-parse", ["rev-parse", "--verify", "--quiet", reference.clone()], at) is .Some(_)
+}
+
+priv fn remote_names(git: server.git.Git, at: server.git.Place) -> Vec<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let names = server.git.lines_of(git.query("list-remotes", ["remote"], at)?)
+    names.sort_by_key { name => LONGEST_NAME.saturating_sub(name.len()) }
+    names
+}
+
+priv fn refs_in(listed: str) -> Vec<RemoteRef> {
+    let refs: Vec<RemoteRef> = []
+    for line in listed.split("\n") {
+        let .Ok(at) = try line.find("\0") else { continue }
+        refs.push(RemoteRef { name: line[..at].clone(), target: line[at + 1..].clone() })
+    }
+    refs
+}
+
+priv fn branches_in(refs: Vec<RemoteRef>, remotes: Vec<str>) -> Vec<ProjectBranch> {
+    let branches: Vec<ProjectBranch> = []
+    for reference in refs {
+        if reference.target != "" { continue }
+        let .Some(remote) = remotes.find({ name => reference.name.starts_with("refs/remotes/$name/") }) else { continue }
+        let branch = reference.name["refs/remotes/$remote/".len()..].clone()
+        if branch == "HEAD" { continue }
+        let is_default = refs.any { other => other.target == reference.name }
+        branches.push(ProjectBranch { remote, branch, is_default })
+    }
+    branches
+}
+
+priv fn branch_key(branch: ProjectBranch) -> Vec<u32> {
+    let key: Vec<u32> = [if branch.is_default { 0 } else { 1 }]
+    for weight in server.text.sort_key("${branch.remote}/${branch.branch}", .Full) { key.push(weight) }
+    key
+}
+
+priv const LONGEST_NAME: u64 = 65535

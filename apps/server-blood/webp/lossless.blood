@@ -1,0 +1,103 @@
+namespace server.webp
+
+priv struct Alphabets { green: Vec<u64>, red: Vec<u64>, blue: Vec<u64>, alpha: Vec<u64>, distance: Vec<u64> }
+
+priv const SIGNATURE: u64 = 47
+priv const LITERALS: u64 = 256
+priv const LENGTH_SYMBOLS: u64 = 24
+priv const DISTANCE_SYMBOLS: u64 = 40
+priv const NEAR_DISTANCES: u64 = 120
+priv const SUBTRACT_GREEN: u64 = 2
+
+fn lossless(pixels: Vec<u8>, width: u64, height: u64) -> Vec<u8> {
+    let steps = steps_in(without_green(pixels), width)
+    let counts = Alphabets { green: Vec.filled(LITERALS + LENGTH_SYMBOLS, 0), red: Vec.filled(LITERALS, 0), blue: Vec.filled(LITERALS, 0), alpha: Vec.filled(LITERALS, 0), distance: Vec.filled(DISTANCE_SYMBOLS, 0) }
+    for step in steps { count(step, width, mut counts) }
+    let green = codes_for(counts.green, LONGEST_CODE)
+    let red = codes_for(counts.red, LONGEST_CODE)
+    let blue = codes_for(counts.blue, LONGEST_CODE)
+    let alpha = codes_for(counts.alpha, LONGEST_CODE)
+    let distance = codes_for(counts.distance, LONGEST_CODE)
+
+    let bits = Bits {}
+    begin(mut bits, width, height)
+    for codes in [green.clone(), red.clone(), blue.clone(), alpha.clone(), distance.clone()] { codes.describe(mut bits) }
+    for step in steps {
+        match step {
+            .Pixel { color } => {
+                green.write(mut bits, side(color, 8))
+                red.write(mut bits, side(color, 16))
+                blue.write(mut bits, side(color, 0))
+                alpha.write(mut bits, side(color, 24))
+            },
+            .Copy { length, distance: back } => {
+                write_number(mut bits, green, LITERALS, length)
+                write_number(mut bits, distance, 0, distance_code(back, width))
+            },
+        }
+    }
+    bits.finished()
+}
+
+priv fn begin(mut bits: Bits, width: u64, height: u64) {
+    bits.put(SIGNATURE, 8)
+    bits.put(width - 1, 14)
+    bits.put(height - 1, 14)
+    bits.put(1, 1)
+    bits.put(0, 3)
+    bits.put(1, 1)
+    bits.put(SUBTRACT_GREEN, 2)
+    bits.put(0, 1)
+    bits.put(0, 1)
+    bits.put(0, 1)
+}
+
+priv fn count(step: Step, width: u64, mut counts: Alphabets) {
+    match step {
+        .Pixel { color } => {
+            counts.green[side(color, 8)] += 1
+            counts.red[side(color, 16)] += 1
+            counts.blue[side(color, 0)] += 1
+            counts.alpha[side(color, 24)] += 1
+        },
+        .Copy { length, distance } => {
+            counts.green[LITERALS + number_code(length).0] += 1
+            counts.distance[number_code(distance_code(distance, width)).0] += 1
+        },
+    }
+}
+
+priv fn write_number(mut bits: Bits, codes: Codes, first: u64, number: u64) {
+    let (symbol, extra, extra_bits) = number_code(number)
+    codes.write(mut bits, first + symbol)
+    bits.put(extra, extra_bits)
+}
+
+priv fn number_code(number: u64) -> (u64, u64, u64) {
+    let rest = number - 1
+    if rest < 4 { return (rest, 0, 0) }
+    let highest: u64 = 0
+    while (rest >> (highest + 1)) > 0 { highest += 1 }
+    let second = (rest >> (highest - 1)) & 1
+    let extra_bits = highest - 1
+    (2 * highest + second, rest & ((1u64 << extra_bits) - 1), extra_bits)
+}
+
+priv fn distance_code(distance: u64, width: u64) -> u64 {
+    if distance == width { return 1 }
+    if distance == 1 { return 2 }
+    distance + NEAR_DISTANCES
+}
+
+priv fn without_green(pixels: Vec<u8>) -> Vec<u32> {
+    let packed: Vec<u32> = []
+    for at in 0..pixels.len() / 4 {
+        let alpha = pixels[at * 4 + 3].to_u32()
+        let green = pixels[at * 4 + 1]
+        let color = if alpha == 0 { 0 } else { (pixels[at * 4].wrapping_sub(green).to_u32() << 16) | (green.to_u32() << 8) | pixels[at * 4 + 2].wrapping_sub(green).to_u32() }
+        packed.push((alpha << 24) | color)
+    }
+    packed
+}
+
+priv fn side(color: u32, shift: u32) -> u64 { ((color >> shift) & 255).to_u64() }

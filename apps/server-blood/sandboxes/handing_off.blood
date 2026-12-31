@@ -1,0 +1,13 @@
+namespace server.sandboxes
+
+fn hand_off(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let moving_accounts = [account.clone() for account in stored_accounts(app)? if is_cloud_hosted(account.said("provider"))]
+    let moving_profiles = [profile.clone() for profile in profiles(app)? if is_cloud_hosted(profile.said("provider"))]
+    let moving = waiting_records(app)?
+    if moving_accounts.is_empty() && moving_profiles.is_empty() && moving.is_empty() { return }
+    let package = server.values.object().with("accounts", server.values.list(moving_accounts.clone())).with("profiles", server.values.list(moving_profiles.clone())).with("sandboxes", server.values.list(moving.clone()))
+    let _ = ask_cloud(app, "POST", "/api/sandboxes/import", .Some(package))?
+    for record in moving { remove_record(app, record.said("id"))? }
+    for profile in moving_profiles { remove_item(app, PROFILES, profile.said("id"))? }
+    for account in moving_accounts { remove_item(app, ACCOUNTS, account.said("id"))? }
+}

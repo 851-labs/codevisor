@@ -1,0 +1,12 @@
+namespace server.checkouts
+
+pub fn folder_names(path: str) -> Vec<str> needs { std.sys.Fs } {
+    match try server.files.entries_of(path) {
+        .Ok(entries) => [entry.name.clone() for entry in entries],
+        .Err(_) => [],
+    }
+}
+
+pub fn existing_folders(paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } { [path.clone() for path in paths if server.files.is_folder(path)] }
+
+pub fn existing_paths(paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } { [path.clone() for path in paths if server.files.exists(path)] }

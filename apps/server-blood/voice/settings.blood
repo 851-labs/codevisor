@@ -1,0 +1,44 @@
+namespace server.voice
+
+pub const GROUP: str = "voice"
+
+struct Chosen { key: Option<str>, voice: str }
+
+priv const API_KEY: str = "apiKey"
+priv const VOICE: str = "voice"
+
+fn chosen(app: server.app.App) -> Chosen needs { server.app.AppHost } fails { server.db.Failure } {
+    let entries = server.syncing.entries_in(app, GROUP)?
+    let voice = stored_text(entries, VOICE) ?? DEFAULT_VOICE
+    Chosen { key: stored_text(entries, API_KEY), voice: if is_known(voice) { voice } else { DEFAULT_VOICE.clone() } }
+}
+
+fn shown_settings(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let known = chosen(app)?
+    server.values.object()
+        .with_flag("hasApiKey", known.key is .Some(_))
+        .with_text("voice", known.voice)
+        .with("voices", server.values.list([voice.shown() for voice in voices()]))
+}
+
+fn change_settings(app: server.app.App, change: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let ledger = server.syncing.open_ledger(app.settings.id, server.syncing.entries_in(app, GROUP)?, [], [])
+    let writes: Vec<server.values.Value> = []
+    if change.owned("apiKey") is .Some(raw) {
+        let key = std.text.trim(raw)
+        writes.push(if key == "" { ledger.farewell(API_KEY) } else { ledger.entry(API_KEY, server.values.text(key)) })
+    }
+    if change.owned("voice") is .Some(voice) { writes.push(ledger.entry(VOICE, server.values.text(known_voice(voice)?))) }
+    server.standings.say_synced(app, GROUP, server.syncing.save_entries(app, GROUP, writes)?)
+    shown_settings(app)?
+}
+
+fn known_voice(voice: str) -> str fails { server.http.Refused } {
+    if !is_known(voice) { fail server.http.refused(422, "Unknown voice: $voice") }
+    voice.clone()
+}
+
+priv fn stored_text(entries: Vec<server.values.Value>, key: str) -> Option<str> {
+    let entry = server.syncing.entry_for(entries, key)?
+    if entry.is_on("deleted") { .None } else { entry.filled("value") }
+}

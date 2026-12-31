@@ -1,0 +1,70 @@
+namespace server.workspaces
+
+priv const DELETE_OTHER_PANES: str = "delete from workspace_panes where id <> ? and resource_kind = 'session' and resource_id = ?"
+priv const SHOW_SESSION_PANE: str = """
+    insert into workspace_panes (
+      id, workspace_id, provider_id, pane_type, title, resource_kind,
+      resource_id, checkout_id, metadata, revision, created_at, updated_at, position
+    ) values (?, ?, 'codevisor', 'chat', ?, 'session', ?, ?, null, 1, ?, null, ?)
+    on conflict(id) do update set
+      position = case when workspace_panes.workspace_id = excluded.workspace_id
+        then workspace_panes.position else excluded.position end,
+      workspace_id = excluded.workspace_id,
+      provider_id = 'codevisor',
+      pane_type = 'chat',
+      title = excluded.title,
+      resource_kind = 'session',
+      resource_id = excluded.resource_id,
+      checkout_id = excluded.checkout_id,
+      metadata = null,
+      revision = workspace_panes.revision + 1,
+      updated_at = ?
+    """
+
+pub fn create_workspace_with_session(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try open_session_in(mut db, request) })?
+}
+
+priv fn open_session_in(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let asked = request.record("session")
+    let session_id = server.db.canonical_id(asked.owned("id") ?? server.db.new_id())
+    let is_known = db.has("select 1 from sessions where id = ?", [sql.text(session_id)])?
+    let existing = if is_known { session_summary(mut db, session_id)? } else { asked.clone() }
+    let home = existing_or_new(mut db, request.record("workspace"), existing.owned("worktreeName"))?
+    let home_id = home.said("id")
+    let new = asked.clone().with_text("id", session_id).with_text("workspaceId", home_id)
+    let session = if is_known { existing } else { create_session(mut db, new)? }
+    if session.said("projectId") != home.said("projectId") { fail split_projects(session_id, home_id) }
+    let _ = db.run(SET_SESSION_WORKSPACE, [sql.text(home_id), sql.text(session_id)])?
+    adopt_default_checkout(mut db, home_id, session_id)?
+    let pane_id = server.db.canonical_id(request.record("pane").owned("id") ?? session_id)
+    show_session_pane(mut db, home_id, pane_id, session, request.record("pane"))?
+    server.values.object()
+        .with("workspace", require_workspace(mut db, home_id)?)
+        .with("session", session_summary(mut db, session_id)?)
+        .with("pane", known_pane(mut db, pane_id)?)
+}
+
+priv fn existing_or_new(mut db: server.db.Database, asked: server.values.Value, worktree: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.canonical_id(asked.owned("id") ?? server.db.new_id())
+    if workspace(mut db, id)? is .Some(known) { return known }
+    upsert_workspace(mut db, asked.clone().with_text("id", id), worktree)?
+}
+
+priv fn show_session_pane(mut db: server.db.Database, home: str, id: str, session: server.values.Value, asked: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let session_id = session.said("id")
+    let title = asked.owned("title") ?? session.filled("title") ?? "Chat"
+    let checkout = pane_checkout(mut db, home, .Some("session"), .Some(session_id.clone()), .None)?
+    let _ = db.run(DELETE_OTHER_PANES, [sql.text(id), sql.text(session_id)])?
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(home),
+        sql.text(title),
+        sql.text(session_id),
+        server.db.maybe(checkout),
+        sql.text(session.said("createdAt")),
+        sql.text(next_position_in(mut db, home, id)?),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(SHOW_SESSION_PANE, values)?
+}

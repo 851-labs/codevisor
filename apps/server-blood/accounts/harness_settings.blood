@@ -1,0 +1,16 @@
+namespace server.accounts
+
+priv const SET_ENABLED: str = """
+    insert into harness_settings (harness_id, enabled) values (?, ?)
+      on conflict(harness_id) do update set enabled = excluded.enabled
+    """
+priv const DISABLED: str = "select harness_id from harness_settings where enabled = 0"
+
+pub fn set_harness_enabled(mut db: server.db.Database, harness: str, on: bool) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SET_ENABLED, [sql.text(harness), server.db.flag(on)])?
+}
+
+pub fn with_harness_settings(mut db: server.db.Database, harnesses: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let disabled = db.texts(DISABLED, [])?
+    [harness.clone().with_flag("enabled", !disabled.contains(harness.said("id"))) for harness in harnesses]
+}

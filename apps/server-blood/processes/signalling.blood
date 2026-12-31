@@ -1,0 +1,12 @@
+namespace server.processes
+
+priv const EVERY_PROCESS: i32 = 1
+
+pub fn signal_child(child: std.sys.IoChild, number: i32) needs { std.sys.Process } {
+    let pid = child.pid()
+    if pid != 0 { let _ = try std.sys.Process.kill(pid.to_u64(), number) }
+}
+
+pub fn signal_group(group: i32, number: i32) -> bool needs { std.sys.ProcSys } { group > EVERY_PROCESS && std.sys.ProcSys.kill(-group, number) == 0 }
+
+pub fn is_group_running(group: i32) -> bool needs { ProcessTable } { group > EVERY_PROCESS && has_group(list_processes(), group) }

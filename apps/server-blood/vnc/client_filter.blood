@@ -1,0 +1,142 @@
+namespace server.vnc
+
+@derive(Copy, Eq) pub enum Kind { Input, Clipboard, Resize, Other }
+
+priv enum Phase { Version, Security, Authentication, Beginning, Messages, Passthrough }
+
+priv struct Held { key: u32, release: Vec<u8> }
+
+pub struct ClientFilter { priv phase: Phase, priv unit: Vec<u8>, priv waiting: Vec<u8>, priv held: Vec<Held>, priv pointer: Option<Vec<u8>> }
+
+priv enum Next { Whole { size: u64, kind: Kind }, Partial, Unknown }
+
+priv const VERSION: str = "RFB 003.008\n"
+priv const NO_SECURITY: u8 = 1
+priv const VNC_SECURITY: u8 = 2
+priv const MOST_KEYS: u64 = 256
+priv const POINTER_EVENT: u8 = 5
+
+pub fn ClientFilter.new() -> ClientFilter { ClientFilter { phase: .Version, unit: [], waiting: [], held: [], pointer: .None } }
+
+pub fn ClientFilter.release_inputs(mut filter: ClientFilter) -> Vec<u8> {
+    let releases: Vec<u8> = []
+    for held in filter.held { releases.append_copy(held.release) }
+    if filter.pointer is .Some(release) { releases.append_copy(release) }
+    filter.held.clear()
+    filter.pointer = .None
+    releases
+}
+
+pub fn ClientFilter.push(mut filter: ClientFilter, chunk: [u8], allows: (Kind) -> bool) -> Vec<u8> {
+    let used = filter.greet(chunk)
+    let out = chunk[..used].to_vec()
+    filter.waiting.append_copy(chunk[used..].to_vec())
+    if filter.greeting_size() is .Some(_) { return out }
+
+    while filter.phase is .Messages {
+        match next_message(filter.waiting) {
+            .Partial => return out,
+            .Unknown => filter.phase = .Passthrough,
+            .Whole { size, kind } => {
+                let message = filter.take(size)
+                if !allows(kind) { continue }
+                if kind == .Input { filter.track(message) }
+                out.append_copy(message)
+            },
+        }
+    }
+    out.append_copy(filter.waiting)
+    filter.waiting.clear()
+    out
+}
+
+priv fn ClientFilter.greet(mut filter: ClientFilter, chunk: [u8]) -> u64 {
+    let used: u64 = 0
+    loop {
+        let size = filter.greeting_size() ?? return used
+        let until = std.num.min(chunk.len, used + size - filter.unit.len())
+        filter.unit.append_copy(chunk[used..until].to_vec())
+        used = until
+        if filter.unit.len() < size { return used }
+        filter.phase = filter.after(filter.unit)
+        filter.unit.clear()
+    }
+}
+
+priv fn ClientFilter.greeting_size(filter: ClientFilter) -> Option<u64> {
+    match filter.phase {
+        .Version => .Some(12),
+        .Security => .Some(1),
+        .Authentication => .Some(16),
+        .Beginning => .Some(1),
+        .Messages => .None,
+        .Passthrough => .None,
+    }
+}
+
+priv fn ClientFilter.after(filter: ClientFilter, unit: Vec<u8>) -> Phase {
+    match filter.phase {
+        .Version => if std.text.from_utf8_lossy(unit) == VERSION { .Security } else { .Passthrough },
+        .Security => match unit[0] {
+            NO_SECURITY => .Beginning,
+            VNC_SECURITY => .Authentication,
+            _ => .Passthrough,
+        },
+        .Authentication => .Beginning,
+        _ => .Messages,
+    }
+}
+
+priv fn ClientFilter.take(mut filter: ClientFilter, size: u64) -> Vec<u8> {
+    let taken = filter.waiting[..size].to_vec()
+    filter.waiting = filter.waiting[size..].to_vec()
+    taken
+}
+
+priv fn ClientFilter.track(mut filter: ClientFilter, message: Vec<u8>) {
+    let is_down = message[1] != 0
+    if message[0] == POINTER_EVENT {
+        filter.pointer = if is_down { .Some(with_button_up(message)) } else { .None }
+        return
+    }
+    let key = big_endian(message, 4, 4)
+    let release = with_button_up(message)
+    filter.held.retain({ held => held.key != key })
+    if is_down && filter.held.len() < MOST_KEYS { filter.held.push(Held { key, release }) }
+}
+
+priv fn next_message(waiting: Vec<u8>) -> Next {
+    let length = waiting.len()
+    if length == 0 { return .Partial }
+    match waiting[0] {
+        0 => needing(length, 20, .Other),
+        2 => if length < 4 { .Partial } else { needing(length, 4 + 4 * big_endian(waiting, 2, 2).to_u64(), .Other) },
+        3 => needing(length, 10, .Other),
+        4 => needing(length, 8, .Input),
+        5 => needing(length, 6, .Input),
+        6 => if length < 8 { .Partial } else { needing(length, 8 + clipboard_size(big_endian(waiting, 4, 4)), .Clipboard) },
+        150 => needing(length, 10, .Other),
+        248 => if length < 9 { .Partial } else { needing(length, 9 + waiting[8].to_u64(), .Other) },
+        251 => if length < 8 { .Partial } else { needing(length, 8 + 16 * waiting[6].to_u64(), .Resize) },
+        _ => .Unknown,
+    }
+}
+
+priv fn needing(length: u64, size: u64, kind: Kind) -> Next { if length < size { .Partial } else { .Whole { size, kind } } }
+
+priv fn clipboard_size(stated: u32) -> u64 {
+    let size = stated.to_u64()
+    if size > 2147483647 { 4294967296 - size } else { size }
+}
+
+priv fn big_endian(bytes: Vec<u8>, at: u64, count: u64) -> u32 {
+    let number: u32 = 0
+    for step in 0..count { number = (number << 8) | bytes[at + step].to_u32() }
+    number
+}
+
+priv fn with_button_up(message: Vec<u8>) -> Vec<u8> {
+    let release = message.clone()
+    release[1] = 0
+    release
+}

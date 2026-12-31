@@ -1,0 +1,145 @@
+namespace server.muse
+
+priv const MESSAGE_TOOLS: [str; 2] = ["subagent_send_message", "subagent_followup_task"]
+priv const FINISHED_CONTROLS: [str; 3] = ["resultReady", "closing", "closed"]
+
+pub struct AgentRows { priv runs: Vec<AgentRun> = [], priv answered: Vec<str> = [] }
+
+priv struct AgentRun {
+    spawn: str,
+    task: str,
+    name: str,
+    path: Option<str>,
+    row: str,
+    turn: Option<str>,
+    messaged_in: Option<str>,
+    runs: u64,
+}
+
+pub fn AgentRows.new() -> AgentRows { AgentRows {} }
+
+pub fn is_message_tool(tool: str) -> bool { server.harness.is_one_of(tool, MESSAGE_TOOLS) }
+
+pub fn Item.is_finished_agent(item: Item) -> bool { !item.is_running() || server.harness.is_one_of(item.said("controlStatus") ?? "", FINISHED_CONTROLS) }
+
+pub fn AgentRows.row_of(rows: AgentRows, spawn: str) -> str {
+    match rows.spawned_by(spawn) {
+        .Some(at) => rows.runs[at].row.clone(),
+        .None => spawn.clone(),
+    }
+}
+
+pub fn AgentRows.has_recipient(rows: AgentRows, item: Item, scope: str) -> bool { rows.recipient(arguments_in(item.said("args")), scope) is .Some(_) }
+
+pub fn AgentRows.message(mut rows: AgentRows, item: Item, edge: Edge, scope: str) -> Vec<server.values.Value> {
+    let args = arguments_in(item.said("args"))
+    let .Some(at) = rows.recipient(args, scope) else { return [] }
+    if edge == .Started {
+        rows.runs[at].messaged_in = item.said("turnId")
+        let body = server.text.either(args.filled("message"), server.text.either(args.filled("task"), args.filled("objective"))) ?? ""
+        return [update_of("tool_call")
+            .with_text("kind", "other")
+            .with_text("status", item.shown_status())
+            .with_text("title", "Messaged agent: ${rows.runs[at].name}")
+            .with_text("toolCallId", item.id)
+            .with("rawInput", server.values.object().with_text("message", body))
+            .with("_meta", rows.runs[at].meta(false))]
+    }
+    if item.is_running() { return [] }
+
+    let result = arguments_in(item.said("visibleOutput"))
+    let settled = call_update(item.id)
+    if !result.is_text("status", "rejected") { return [settled.with_text("status", item.shown_status())] }
+    let reason = if result.filled("reason") is .Some(text) { " ($text)" } else { "" }
+    [settled.with_text("status", "failed").with("content", server.values.list(content_of(.Some("Not delivered$reason"))))]
+}
+
+pub fn AgentRows.agent(mut rows: AgentRows, item: Item, edge: Edge, scope: str) -> Vec<server.values.Value> {
+    if edge == .Started { return [rows.start(item, scope)] }
+    let known = rows.spawned_by(item.id)
+    let row = rows.row_of(item.id)
+    let has_answered = rows.answered.contains(row)
+    if !item.is_finished_agent() {
+        if !has_answered { return [] }
+        rows.answered.retain({ answered => answered != row })
+        return [rows.reopen(known, row)]
+    }
+    if item.is_running() && has_answered { return [] }
+    if !has_answered { rows.answered.push(row.clone()) }
+    let result = item.value.record("result")
+    let said = server.text.either(server.text.either(result.filled("text"), result.filled("summary")), item.said("failureReason"))
+    [call_update(row)
+        .with_text("status", if item.is_running() { "completed" } else { item.shown_status() })
+        .with("content", server.values.list(content_of(said)))]
+}
+
+priv fn AgentRows.start(mut rows: AgentRows, item: Item, scope: str) -> server.values.Value {
+    let shown = update_of("tool_call")
+        .with_text("kind", "agent")
+        .with_text("status", "in_progress")
+        .with_text("title", item.agent_title())
+        .with_text("toolCallId", item.id)
+    if item.filled("objective") is .Some(objective) { shown.put("rawInput", server.values.object().with_text("prompt", objective)) }
+    let .Some(id) = item.said("subagentId") else { return shown }
+    let run = AgentRun {
+        spawn: item.id.clone(),
+        task: "$scope:$id",
+        name: server.text.either(item.agent_name(), item.said("role")) ?? "agent",
+        path: item.said("agentPath"),
+        row: item.id.clone(),
+        turn: item.said("turnId"),
+        messaged_in: item.said("turnId"),
+        runs: 1,
+    }
+    shown.put("_meta", run.meta(false))
+    rows.runs.push(run)
+    shown
+}
+
+priv fn AgentRows.reopen(mut rows: AgentRows, known: Option<u64>, row: str) -> server.values.Value {
+    let same_run = call_update(row).with_text("status", "in_progress")
+    let .Some(at) = known else { return same_run }
+    if rows.runs[at].messaged_in == rows.runs[at].turn { return same_run }
+    rows.runs[at].runs += 1
+    rows.runs[at].row = "${rows.runs[at].spawn}:${rows.runs[at].runs}"
+    rows.runs[at].turn = rows.runs[at].messaged_in.clone()
+    update_of("tool_call")
+        .with_text("kind", "agent")
+        .with("rawInput", server.values.object())
+        .with_text("status", "in_progress")
+        .with_text("title", "Agent: ${rows.runs[at].name}")
+        .with_text("toolCallId", rows.runs[at].row)
+        .with("_meta", rows.runs[at].meta(true))
+}
+
+priv fn AgentRows.spawned_by(rows: AgentRows, spawn: str) -> Option<u64> { rows.runs.find_index({ run => run.spawn == spawn }) }
+
+priv fn AgentRows.recipient(rows: AgentRows, args: server.values.Value, scope: str) -> Option<u64> {
+    if args.filled("subagent_id") is .Some(id) && rows.runs.find_index({ run => run.task == "$scope:$id" }) is .Some(at) { return .Some(at) }
+    let path = args.filled("agent_path")?
+    if rows.runs.find_index({ run => run.path == .Some(path.clone()) }) is .Some(at) { return .Some(at) }
+    let name = task_name(path)?
+    rows.runs.find_index({ run => run.name == name })
+}
+
+priv fn AgentRun.meta(run: AgentRun, continues: bool) -> server.values.Value {
+    let about = server.values.object().with_text("taskId", run.task)
+    server.values.object().with("codevisorSubagent", if continues { about.with_flag("continues", true) } else { about })
+}
+
+priv fn Item.agent_title(item: Item) -> str {
+    if item.agent_name() is .Some(name) { return "Agent: $name" }
+    if item.filled("role") is .Some(role) { "Agent ($role)" } else { "Agent" }
+}
+
+priv fn Item.agent_name(item: Item) -> Option<str> {
+    if task_name(item.said("agentPath") ?? "") is .Some(name) { return .Some(name) }
+    let short = server.harness.task_snippet(item.filled("objective")?)
+    if short == "" { .None } else { .Some(short) }
+}
+
+priv fn task_name(path: str) -> Option<str> {
+    let steps = [step.clone() for step in path.split("/") if std.text.trim(step) != "" && !server.text.matches(step, "^\\d+$$")]
+    if steps.len() < 2 { return .None }
+    .Some(std.text.trim(steps[steps.len() - 1]).clone())
+}

@@ -1,0 +1,123 @@
+namespace server.shapes
+
+pub fn matches(name: str, value: server.values.Value) -> bool { fits(named(name), value) }
+
+pub fn matches_all(name: str, values: [server.values.Value]) -> bool {
+    let shape = named(name)
+    for value in values { if !fits(shape, value) { return false } }
+    true
+}
+
+pub fn trimmed(name: str, value: server.values.Value) -> Option<server.values.Value> {
+    let shape = named(name)
+    if fits(shape, value) { .Some(kept(shape, value)) } else { .None }
+}
+
+priv fn named(name: str) -> server.values.Value { server.values.parse_json_text(definition(name)) ?? server.values.null() }
+
+priv fn fits(shape: server.values.Value, value: server.values.Value) -> bool {
+    if shape.as_text() is .Some(simple) { return fits_simple(simple, value) }
+    let parts = shape.items()
+    if parts.len == 0 { return false }
+    match (parts[0].as_text() ?? "").to_owned() {
+        "l" => is_one_of(parts[1..], value),
+        "a" => is_list_of(parts[1..], value),
+        "r" => is_record_of(parts[1], value),
+        "|" => alternative(parts[1..], value) is .Some(_),
+        "o" => has_fields(parts[1..], value),
+        "c" => fits(parts[1], value) && passes(parts[2..], value),
+        _ => false,
+    }
+}
+
+priv fn fits_simple(simple: str, value: server.values.Value) -> bool {
+    match simple.clone() {
+        "s" => value.kind == .Text,
+        "n" => value.kind == .Number,
+        "b" => value.kind == .Flag,
+        "0" => value.is_null(),
+        "?" => true,
+        _ => simple.starts_with("@") && fits(named(simple[1..]), value),
+    }
+}
+
+priv fn is_one_of(literals: [server.values.Value], value: server.values.Value) -> bool {
+    for literal in literals { if literal.same_as(value) { return true } }
+    false
+}
+
+priv fn is_list_of(shapes: [server.values.Value], value: server.values.Value) -> bool {
+    if !value.is_list() { return false }
+    let items = value.items()
+    if shapes.len > 1 { return is_tuple_of(shapes, items) }
+    for item in items { if !fits(shapes[0], item) { return false } }
+    true
+}
+
+priv fn is_tuple_of(shapes: [server.values.Value], items: [server.values.Value]) -> bool {
+    if items.len != shapes.len { return false }
+    for at in 0..items.len { if !fits(shapes[at], items[at]) { return false } }
+    true
+}
+
+priv fn is_record_of(shape: server.values.Value, value: server.values.Value) -> bool {
+    if !value.is_object() { return false }
+    for item in value.items() { if !fits(shape, item) { return false } }
+    true
+}
+
+priv fn alternative(shapes: [server.values.Value], value: server.values.Value) -> Option<u64> {
+    for at in 0..shapes.len { if fits(shapes[at], value) { return .Some(at) } }
+    .None
+}
+
+priv fn has_fields(fields: [server.values.Value], value: server.values.Value) -> bool {
+    if !value.is_object() { return false }
+    for field in fields {
+        let written = (field.items()[0].as_text() ?? "").to_owned()
+        match value.get(field_name(written)) {
+            .Some(known) => if !fits(field.items()[1], known) { return false },
+            .None => if !written.ends_with("?") { return false },
+        }
+    }
+    true
+}
+
+priv fn field_name(written: str) -> str { written.strip_suffix("?") ?? written }
+
+priv fn kept(shape: server.values.Value, value: server.values.Value) -> server.values.Value {
+    if shape.as_text() is .Some(simple) {
+        if simple.starts_with("@") { return kept(named(simple[1..]), value) }
+        return value.clone()
+    }
+    let parts = shape.items()
+    match (parts[0].as_text() ?? "").to_owned() {
+        "a" => kept_list(parts[1..], value),
+        "r" => kept_record(parts[1], value),
+        "|" => kept(parts[1 + (alternative(parts[1..], value) ?? 0)], value),
+        "o" => kept_fields(parts[1..], value),
+        "c" => kept(parts[1], value),
+        _ => value.clone(),
+    }
+}
+
+priv fn kept_list(shapes: [server.values.Value], value: server.values.Value) -> server.values.Value {
+    let items: Vec<server.values.Value> = []
+    for at in 0..value.items().len { items.push(kept(shapes[std.num.min(at, shapes.len - 1)], value.items()[at])) }
+    server.values.list(items)
+}
+
+priv fn kept_record(shape: server.values.Value, value: server.values.Value) -> server.values.Value {
+    let record = server.values.object()
+    for at in 0..value.items().len { record.put(value.names()[at], kept(shape, value.items()[at])) }
+    record
+}
+
+priv fn kept_fields(fields: [server.values.Value], value: server.values.Value) -> server.values.Value {
+    let object = server.values.object()
+    for field in fields {
+        let name = field_name((field.items()[0].as_text() ?? "").to_owned())
+        if value.get(name) is .Some(known) { object.put(name, kept(field.items()[1], known)) }
+    }
+    object
+}

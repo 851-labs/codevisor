@@ -1,0 +1,91 @@
+namespace server.antigravity
+
+pub linear struct State {
+    pub key: str,
+    pub emitter: server.harness.Emitter,
+    pub choices: Choices,
+    pub steps: Steps,
+    pub running: Option<Running>,
+    pub launches: u64,
+    pub is_stale: bool,
+    pub is_closed: bool,
+    pub turn: Option<Turn>,
+}
+
+pub linear struct Running { pub number: u64, pub client: server.harness.Client }
+
+pub linear struct Turn {
+    pub id: str,
+    pub cancels: u64,
+    pub ended: server.harness.Gate,
+    pub finished: std.sync.Sink<str>,
+}
+
+pub fn State.new(emitter: server.harness.Emitter, choices: Choices, key: str) -> State {
+    State {
+        key: key.clone(),
+        emitter: emitter.share(),
+        choices: choices.clone(),
+        steps: Steps.new(),
+        running: .None,
+        launches: 0,
+        is_stale: false,
+        is_closed: false,
+        turn: .None,
+    }
+}
+
+pub fn State.release(move state: State) {
+    let State { key, emitter, choices, steps, running, launches, is_stale, is_closed, turn } = move state
+    server.harness.Emitter.release(move emitter)
+    release_running(move running)
+    release_turn(move turn)
+}
+
+pub fn State.start_turn(mut state: State, move finished: std.sync.Sink<str>) needs { server.harness.EmitHost } {
+    let id = server.harness.new_id()
+    let turn = Turn { id: id.clone(), cancels: 0, ended: server.harness.Gate.new(), finished: move finished }
+    release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
+    state.emitter.update(server.values.object().with_text("initiatedBy", "user").with_text("turnId", id).with_text("turnState", "started"))
+}
+
+pub fn State.end_turn(mut state: State, outcome: Outcome) needs { server.harness.EmitHost } {
+    let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
+    let .Some(turn) = move taken else { return }
+    let is_cancelled = turn.cancels > 0 || outcome.is_cancelled
+    let reason = if is_cancelled { "cancelled" } else { "end_turn" }
+    state.emitter.update(server.values.object()
+        .with_text("initiatedBy", "user")
+        .with_text("stopReason", reason)
+        .with_all(if is_cancelled { server.values.object() } else { outcome.stop() })
+        .with_text("turnId", turn.id)
+        .with_text("turnState", "ended"))
+    turn.ended.open()
+    let _ = turn.finished.send(reason)
+    release_turn(.Some(move turn))
+}
+
+pub fn State.is_running(state: State, number: u64) -> bool { if state.running is .Some(running) { running.number == number } else { false } }
+
+pub fn State.is_cancelled(state: State) -> bool { if state.turn is .Some(turn) { turn.cancels > 0 } else { true } }
+
+pub fn State.stop_running(mut state: State, host: server.harness.Host) needs { server.harness.HarnessHost } {
+    let taken: Option<Running> = std.mem.replace(mut state.running, .None)
+    if taken is .Some(running) { running.client.close_later(host) }
+    release_running(move taken)
+}
+
+pub fn State.forget_running(mut state: State) { release_running(std.mem.replace(mut state.running, .None)) }
+
+priv fn release_running(move running: Option<Running>) {
+    let .Some(known) = move running else { return }
+    let Running { number, client } = move known
+    server.harness.Client.release(move client)
+}
+
+priv fn release_turn(move turn: Option<Turn>) {
+    let .Some(known) = move turn else { return }
+    let Turn { id, cancels, ended, finished } = move known
+    server.harness.Gate.release(move ended)
+    std.sync.Sink.release(move finished)
+}

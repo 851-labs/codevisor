@@ -1,0 +1,72 @@
+namespace server.shared
+
+priv const LANE: str = "shared-accounts"
+
+pub fn reconcile(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return }
+    let asked = server.text.now_ms()
+    app.in_lane(LANE, { =>
+        if was_done_since(app, LANE, asked) { return }
+        let started = server.text.now_ms()
+        reconcile_all(app)?
+        app.shared.rounds.put(LANE, server.values.real(started))
+    })?
+}
+
+pub fn reconcile_remote(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return }
+    app.vault.forget_all()
+    reconcile(app)?
+}
+
+pub fn reconcile_for_errand(app: server.app.App) needs { server.app.AppHost } {
+    let _: Option<()> = try reconcile(app)
+    refresh_due_sign_ins(app)
+}
+
+pub fn capture_login(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.vault.Refusal } { app.in_lane(LANE, { => capture(app, id)? })? }
+
+priv fn reconcile_all(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    for harness in ["claude-code", "codex"] { let _: Option<()> = try heed_machine_sign_ins(app, harness) }
+    let _: Option<()> = try adopt_antigravity_profiles(app)
+    sweep_profiles_once(app)?
+    for account in accounts(app)? { refresh_row(app, account.said("id"))? }
+    for harness in SHARED_HARNESSES { apply_selection(app, harness)? }
+    reconcile_providers(app)
+}
+
+priv fn heed_machine_sign_ins(app: server.app.App, harness: str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let rows = rows_of(app, harness)?
+    let native = default_row(rows)
+    if harness == "claude-code" { heed_claude_machine(app, native)? } else { heed_codex_machine(app, native)? }
+    for row in rows {
+        let id = row.said("id")
+        if !is_adoptable(app, row) || alias_of(app, id)? is .Some(_) { continue }
+        let found = profile_bundle(app, row)?
+        if login_target(app, id)? is .Some(_) {
+            if found is .Some(bundle) { if bundle.has("refreshToken") { capture(app, id)? } }
+            continue
+        }
+        if found is .Some(bundle) { let _ = import_bundle(app, bundle, .Some(id), false, row.owned("label"))? }
+    }
+}
+
+priv fn heed_codex_machine(app: server.app.App, native: Option<str>) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let env = app.environments.latest_of_shell()
+    if codex_bundle_at(app, codex_folder(app, env), "external", env, true)? is .Some(bundle) { let _ = import_bundle(app, bundle, native)? }
+}
+
+priv fn adopt_antigravity_profiles(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    for row in rows_of(app, "antigravity")? {
+        let id = row.said("id")
+        if !is_adoptable(app, row) || alias_of(app, id)? is .Some(_) || login_target(app, id)? is .Some(_) { continue }
+        if profile_bundle(app, row)? is .Some(bundle) { let _ = import_bundle(app, bundle, .Some(id), false, row.owned("label"))? }
+    }
+}
+
+priv fn is_adoptable(app: server.app.App, row: server.values.Value) -> bool { row.is_text("profileKind", "managed") && !is_shared_id(row.said("id")) && !is_capturing(app, row.said("id")) }
+
+priv fn default_row(rows: Vec<server.values.Value>) -> Option<str> {
+    for row in rows { if row.is_text("profileKind", "default") { return .Some(row.said("id")) } }
+    .None
+}

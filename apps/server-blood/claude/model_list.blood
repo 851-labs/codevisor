@@ -1,0 +1,88 @@
+namespace server.claude
+
+priv const ANTHROPIC: str = "https://api.anthropic.com"
+priv const MODELS_PATH: str = "/v1/models?limit=1000"
+priv const API_VERSION: str = "2023-06-01"
+priv const MODELS_PATIENCE_MS: u64 = 10000
+priv const LINES: [str; 4] = ["opus", "fable", "sonnet", "haiku"]
+pub const OAUTH_BETA: str = "oauth-2025-04-20"
+
+pub struct OnlineModel { id: str, name: str, line: str, created_at: str, efforts: Vec<str> }
+
+pub fn sign_in_headers(env: server.environment.Environment) -> Vec<server.https.Header> {
+    if env.filled("CLAUDE_CODE_OAUTH_TOKEN") is .Some(token) {
+        return [server.https.Header { name: "authorization", value: "Bearer $token" }, server.https.Header { name: "anthropic-beta", value: OAUTH_BETA }]
+    }
+    if env.filled("ANTHROPIC_API_KEY") is .Some(key) { return [server.https.Header { name: "x-api-key", value: key }] }
+    []
+}
+
+pub fn latest_models(env: server.environment.Environment) -> Vec<OnlineModel> needs { server.https.Https } { latest_per_line(online_models(env, sign_in_headers(env))) }
+
+pub fn picker_models(latest: Vec<OnlineModel>, listed: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    if latest.len() == 0 { listed.clone() } else { [model.described(listed) for model in latest] }
+}
+
+priv fn online_models(env: server.environment.Environment, move headers: Vec<server.https.Header>) -> Vec<OnlineModel> needs { server.https.Https } {
+    headers.push(server.https.Header { name: "accept", value: "application/json" })
+    headers.push(server.https.Header { name: "anthropic-version", value: API_VERSION })
+    let request = server.https.Request { url: models_address(env), headers, timeout_ms: MODELS_PATIENCE_MS }
+    let .Ok(answer) = try request.send() else { return [] }
+    if !answer.is_ok() { return [] }
+    let body = server.values.parse_json(answer.body) ?? server.values.object()
+    let models: Vec<OnlineModel> = []
+    for entry in body.items_of("data") { if online_model(entry) is .Some(model) { models.push(model) } }
+    models
+}
+
+priv fn models_address(env: server.environment.Environment) -> str {
+    let origin = env.filled("ANTHROPIC_BASE_URL") ?? ANTHROPIC.clone()
+    while origin.ends_with("/") { origin = origin[..origin.len - 1].clone() }
+    "$origin$MODELS_PATH"
+}
+
+priv fn online_model(entry: server.values.Value) -> Option<OnlineModel> {
+    if entry.has("lifecycle") && !entry.is_text("lifecycle", "active") { return .None }
+    let levels = entry.record("capabilities").record("effort")
+    .Some(OnlineModel {
+        id: entry.owned("id")?,
+        name: entry.owned("display_name")?,
+        line: entry.owned("line")?,
+        created_at: entry.owned("created_at") ?? "",
+        efforts: [level.clone() for level in EFFORTS if levels.record(level).is_on("supported")],
+    })
+}
+
+priv fn latest_per_line(models: Vec<OnlineModel>) -> Vec<OnlineModel> {
+    let newest: Vec<OnlineModel> = []
+    for model in models {
+        match newest.find_index({ known => known.line == model.line }) {
+            .Some(at) => if model.created_at > newest[at].created_at { newest[at] = model.clone() },
+            .None => newest.push(model.clone()),
+        }
+    }
+    newest.sort_by({ left, right => std.text.cmp(right.created_at, left.created_at) })
+    newest.sort_by_key({ model => rank_of(model.line) })
+    newest
+}
+
+priv fn rank_of(line: str) -> u64 {
+    for at in 0..LINES.len { if LINES[at] == line { return at } }
+    LINES.len
+}
+
+priv fn OnlineModel.described(model: OnlineModel, listed: Vec<server.values.Value>) -> server.values.Value {
+    let is_fast = listed.any({ known => known.is_text("resolvedModel", model.id) && known.is_on("supportsFastMode") })
+    let name = match try model.name.strip_prefix("Claude ") {
+        .Ok(rest) => rest.clone(),
+        .Err(_) => model.name.clone(),
+    }
+    server.values.object()
+        .with_text("value", model.id)
+        .with_text("resolvedModel", model.id)
+        .with_text("displayName", name)
+        .with_text("description", "")
+        .with_flag("supportsEffort", model.efforts.len() > 0)
+        .with("supportedEffortLevels", server.values.texts(model.efforts))
+        .with_flag("supportsFastMode", is_fast)
+}

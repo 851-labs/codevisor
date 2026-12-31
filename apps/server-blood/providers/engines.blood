@@ -1,0 +1,76 @@
+namespace server.providers
+
+linear struct Engine { server: server.opencode.Server, lease: Option<server.opencode.Lease> }
+
+priv const PLUGIN_LOOK_MS: i64 = 25
+priv const PLUGIN_LOOKS: u64 = 200
+
+fn OpenPlace.start(place: OpenPlace, app: server.app.App) -> Engine needs { server.app.AppHost } fails { server.opencode.Problem } {
+    if !place.is_current {
+        let started = server.opencode.start_old_server(app.trees, app.crew, place.program, place.folder, place.env)?
+        return Engine { server: move started, lease: .None }
+    }
+    if place.root is .Some(root) { return Engine { server: server.opencode.start_server(app.trees, app.crew, place.program, root, place.env)?, lease: .None } }
+    let launch = server.opencode.Launch { program: place.program.clone(), folder: place.folder.clone(), env: place.env.clone(), gateway: .None }
+    let (lease, shared) = app.provider_pool.lease(app.trees, app.crew, launch)?
+    Engine { server: move shared, lease: .Some(lease) }
+}
+
+fn Engine.end(move engine: Engine, app: server.app.App) needs { server.app.AppHost } {
+    let Engine { server: running, lease } = move engine
+    if lease is .Some(held) { app.provider_pool.give_back(app.crew, held) } else { running.stop() }
+    server.opencode.Server.release(move running)
+}
+
+fn OpenPlace.providers(place: OpenPlace, app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let engine = place.start(app)?
+    defer Engine.end(move engine, app)
+    engine.wait_for_plugins(place.folder)?
+    providers_from(engine.integrations(place.folder)?)
+}
+
+fn OpenPlace.forget(place: OpenPlace, app: server.app.App, provider: str) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let engine = place.start(app)?
+    defer Engine.end(move engine, app)
+    for credential in engine.server.get("/api/credential")?.items_of("data") {
+        if !credential.is_text("integrationID", provider) { continue }
+        let _ = engine.server.ask(server.opencode.Ask { path: "/api/credential/${server.text.uri_component(credential.said("id"))}", method: "DELETE" })?
+    }
+}
+
+fn OpenPlace.old_providers(place: OpenPlace, app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let engine = place.start(app)?
+    defer Engine.end(move engine, app)
+    let known = engine.server.get("/provider${place.query()}")?
+    let methods = engine.server.get("/provider/auth${place.query()}")?
+    let saved = place.saved_credentials()?
+    sorted_providers([shown for info in known.items_of("all") if old_provider(info, methods, saved) is .Some(shown)])
+}
+
+fn OpenPlace.old_forget(place: OpenPlace, app: server.app.App, provider: str) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let engine = place.start(app)?
+    defer Engine.end(move engine, app)
+    let _ = engine.server.ask(server.opencode.Ask { path: "/auth/${server.text.uri_component(provider)}", method: "DELETE" })?
+}
+
+fn OpenPlace.query(place: OpenPlace) -> str { "?directory=${server.text.uri_component(place.folder)}" }
+
+fn Engine.integrations(engine: Engine, folder: str) -> Vec<server.values.Value> needs { server.https.Https } fails { server.opencode.Problem } { engine.server.get_in("/api/integration", folder)?.items_of("data").to_vec() }
+
+priv fn Engine.wait_for_plugins(engine: Engine, folder: str) needs { server.https.Https, std.sys.Clock } fails { server.opencode.Problem } {
+    for _ in 1..PLUGIN_LOOKS {
+        if engine.server.get_in("/api/plugin", folder)?.items_of("data").len > 0 { return }
+        std.sys.Clock.sleep(std.time.millis(PLUGIN_LOOK_MS))
+    }
+}
+
+priv fn OpenPlace.saved_credentials(place: OpenPlace) -> server.values.Value needs { std.sys.Fs } fails { server.opencode.Problem } {
+    let home = place.env.filled("HOME") ?? place.folder
+    let data = place.env.filled("XDG_DATA_HOME") ?? server.files.join(home, ".local/share")
+    let path = server.files.join(data, "opencode/auth.json")
+    if !server.files.exists(path) { return server.values.object() }
+    match try server.files.text_of(path) {
+        .Ok(text) => server.values.parse_json_text(text) ?? server.values.object(),
+        .Err(thrown) => fail server.opencode.Problem { message: thrown.message },
+    }
+}

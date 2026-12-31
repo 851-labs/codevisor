@@ -1,0 +1,88 @@
+namespace server.bots
+
+priv const FLEET_BOTS: str = "select * from fleet_bots order by machine_name, name, bot_id"
+priv const CLEAR_FLEET_BOTS: str = "delete from fleet_bots where machine_id = ?"
+priv const INSERT_FLEET_BOT: str = "insert into fleet_bots (machine_id, bot_id, machine_name, name, about) values (?, ?, ?, ?, ?)"
+priv const QUEUE_CALL: str = """
+    insert into fleet_outbox (id, machine_id, path, args, origin, created_at)
+      values (?, ?, ?, ?, ?, ?)
+      on conflict(id) do nothing
+    """
+priv const QUEUED_CALLS: str = "select * from fleet_outbox order by rowid"
+priv const NEXT_CALL_FOR: str = """
+    select * from fleet_outbox where machine_id = ? and created_at >= ?
+      order by rowid limit 1
+    """
+priv const EXPIRE_CALLS: str = "delete from fleet_outbox where created_at < ?"
+priv const DELETE_CALL: str = "delete from fleet_outbox where id = ?"
+priv const RECORD_DELIVERY: str = """
+    insert into fleet_deliveries (delivery_id, received_at) values (?, ?)
+      on conflict(delivery_id) do nothing
+    """
+priv const PRUNE_DELIVERIES: str = "delete from fleet_deliveries where received_at < ?"
+
+pub fn fleet_bots(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [
+        server.db.shown(row, "machine_id machine_name bot_id name").with_some_text("about", row.filled("about"))
+        for row in db.rows(FLEET_BOTS, [])?
+    ]
+}
+
+pub fn replace_fleet_bots(mut db: server.db.Database, machine: server.values.Value, bots: Vec<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try replace_each(mut db, machine, bots) })?
+}
+
+pub fn queued_calls(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let calls: Vec<server.values.Value> = []
+    for row in db.rows(QUEUED_CALLS, [])? { calls.push(queued_call(row)?) }
+    calls
+}
+
+pub fn next_call_for(mut db: server.db.Database, machine: str, not_before: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(NEXT_CALL_FOR, [sql.text(machine), sql.text(not_before)])? else { return .None }
+    .Some(queued_call(row)?)
+}
+
+pub fn queue_call(mut db: server.db.Database, call: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let values = [
+        sql.text(call.said("id")),
+        sql.text(call.said("machineId")),
+        sql.text(call.said("path")),
+        sql.text(call.record("args").to_json()),
+        sql.text(call.record("origin").to_json()),
+        sql.text(call.said("createdAt")),
+    ]
+    let _ = db.run(QUEUE_CALL, values)?
+}
+
+pub fn delete_call(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DELETE_CALL, [sql.text(id)])? }
+
+pub fn expire_calls_before(mut db: server.db.Database, created_at: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(EXPIRE_CALLS, [sql.text(created_at)])? }
+
+pub fn prune_deliveries_before(mut db: server.db.Database, received_at: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(PRUNE_DELIVERIES, [sql.text(received_at)])? }
+
+pub fn accept_prompt(mut db: server.db.Database, prompt: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try accept_once(mut db, prompt) })?
+}
+
+priv fn accept_once(mut db: server.db.Database, prompt: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    if db.run(RECORD_DELIVERY, [sql.text(prompt.said("deliveryId")), sql.text(prompt.said("receivedAt"))])? == 0 { return false }
+    let session = server.db.canonical_id(prompt.said("sessionId"))
+    let _ = server.chats.queue_prompt(mut db, server.chats.NewPrompt { session, text: prompt.said("text"), origin: .Some("system") })?
+    true
+}
+
+priv fn replace_each(mut db: server.db.Database, machine: server.values.Value, bots: Vec<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    let id = machine.said("machineId")
+    let _ = db.run(CLEAR_FLEET_BOTS, [sql.text(id)])?
+    for bot in bots {
+        let values = [sql.text(id), sql.text(bot.said("botId")), sql.text(machine.said("machineName")), sql.text(bot.said("name")), server.db.maybe(bot.owned("about"))]
+        let _ = db.run(INSERT_FLEET_BOT, values)?
+    }
+}
+
+priv fn queued_call(row: server.values.Value) -> server.values.Value fails { server.db.Failure } {
+    server.db.shown(row, "id machine_id path created_at")
+        .with("args", server.chats.stored_object(row.said("args")))
+        .with("origin", server.db.stored("MachineCallOrigin", row.said("origin"))?)
+}

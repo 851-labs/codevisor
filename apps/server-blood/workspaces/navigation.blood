@@ -1,0 +1,84 @@
+namespace server.workspaces
+
+priv const LATEST_EVENT: str = "select coalesce(max(id), 0) from events"
+priv const CHANGES_AFTER: str = "select * from events where id > ? and kind = 'navigation.changed' order by id"
+priv const REQUIRING_RESUME: str = """
+    select sessions.id from sessions
+      where sessions.is_archived = 0 and (
+      json_extract(goal_state, '$$.status') = 'active'
+      or exists (select 1 from json_each(background_tasks) where json_extract(value, '$$.status') in ('running', 'pending', 'in_progress'))
+      or exists (select 1 from prompt_queue_items where session_id = sessions.id))
+    """
+priv const RUNTIME_STATE: str = """
+    select state_key, payload from session_state
+      where session_id = ? and state_key in ('runtime_metadata', 'config_option_update', 'current_mode_update')
+    """
+priv const SAVE_RUNTIME: str = """
+    insert into session_state (session_id, state_key, revision, payload) values (?, 'runtime_metadata', 0, ?)
+      on conflict(session_id, state_key) do update set payload = excluded.payload
+    """
+
+pub fn navigation_snapshot(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try whole_navigation(mut db) })? }
+
+pub fn workspace_snapshot(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try whole_workspaces(mut db) })? }
+
+pub fn sync_batch(mut db: server.db.Database, since: i64, session: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try batch_after(mut db, since, session) })?
+}
+
+pub fn latest_event(mut db: server.db.Database) -> i64 needs { server.db.Host } fails { server.db.Failure } { db.whole(LATEST_EVENT, [])? ?? 0 }
+
+pub fn navigation_changes_after(mut db: server.db.Database, cursor: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [change_event(row) for row in db.rows(CHANGES_AFTER, [.Int(cursor)])?]
+}
+
+pub fn sessions_requiring_resume(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(REQUIRING_RESUME, [])? }
+
+pub fn runtime_state(mut db: server.db.Database, session: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let summary = session_summary(mut db, session)?
+    let state = server.values.object()
+    for row in db.rows(RUNTIME_STATE, [sql.text(session)])? { state.put(row.said("state_key"), server.chats.stored_object(row.said("payload"))) }
+    let metadata = state.record("runtime_metadata")
+    let shown = server.values.object().with_text("sessionId", summary.owned("agentSessionId") ?? session).with_all(metadata)
+    if metadata.object_of("modes") is .Some(modes) {
+        shown = shown.with("modes", modes.to_owned().with_some_text("currentModeId", state.record("current_mode_update").owned("currentModeId")))
+    }
+    if !shown.has("configOptions") { shown = shown.with("configOptions", server.values.list([])) }
+    shown.with_copy("configOptions", state.record("config_option_update"))
+}
+
+pub fn save_runtime_state(mut db: server.db.Database, session: str, metadata: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_RUNTIME, [sql.text(session), sql.text(metadata.to_json())])?
+}
+
+priv fn change_event(row: server.values.Value) -> server.values.Value {
+    server.db.shown(row, "id id=globalEventId server_id kind subject_id created_at").with_some("payload", server.values.parse_json_text(row.said("payload")))
+}
+
+priv fn whole_workspaces(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    server.values.object()
+        .with("workspaces", server.values.list(workspaces(mut db)?))
+        .with("panes", server.values.list(panes(mut db)?))
+        .with("checkouts", server.values.list(checkouts(mut db)?))
+}
+
+priv fn whole_navigation(mut db: server.db.Database) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    server.values.object()
+        .with_real("eventCursor", server.chats.latest_cursor(mut db)?.to_f64())
+        .with("projects", server.values.list(projects(mut db)?))
+        .with("sessions", server.values.list(sessions(mut db)?))
+        .with_all(whole_workspaces(mut db)?)
+}
+
+priv fn batch_after(mut db: server.db.Database, since: i64, session: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let batch = server.chats.read_batch(mut db, since, session)?
+    if session is .Some(_) || batch.requires_snapshot { return shown_batch(batch) }
+    shown_batch(with_navigation_delta(mut db, batch)?)
+}
+
+priv fn shown_batch(batch: server.chats.Batch) -> server.values.Value {
+    server.values.object()
+        .with("events", server.values.list(batch.events.clone()))
+        .with_real("cursor", batch.cursor.to_f64())
+        .with_flag("requiresSnapshot", batch.requires_snapshot)
+}

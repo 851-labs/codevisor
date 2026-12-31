@@ -1,0 +1,82 @@
+namespace server.claude
+
+priv const SIGN_IN_NAMES: [str; 5] = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+]
+priv const DEBUG_SWITCH: str = "DEBUG_CLAUDE_AGENT_SDK"
+priv const PROTOCOL_VERSION: str = "0.3.211"
+priv const SUBAGENT_TOOLS: str = "Agent,Task,ListAgents,SendMessage,Workflow"
+priv const PLAN_MODE_TOOLS: str = "EnterPlanMode,ExitPlanMode"
+priv const RESUME_REASON: str = "host_draining"
+
+pub struct Recipe {
+    pub program: str,
+    pub folder: str,
+    pub key: str,
+    pub env: server.environment.Environment,
+    pub is_bot: bool,
+    pub gateway_file: Option<str>,
+    pub resumes_turns: bool,
+}
+
+pub enum Begins { Fresh, Resumed, Copied { source: str } }
+
+pub struct Boot { pub begins: Begins, pub choices: StartChoices, pub mode: str, pub interrupted: Option<server.harness.InterruptedTurn> = .None }
+
+pub fn account_env(opening: server.harness.Opening, move env: server.environment.Environment) -> server.environment.Environment {
+    if opening.account is .Some(account) && account.is_managed { for name in SIGN_IN_NAMES { env.remove(name) } }
+    opening.launch_env(move env)
+}
+
+pub fn gateway_file(host: server.harness.Host, gateway: server.harness.ToolGateway, key: str) -> str needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.harness.Failure } {
+    let server_entry = server.values.object()
+        .with_flag("alwaysLoad", true)
+        .with("headers", server.values.object().with_text("Authorization", "Bearer ${gateway.token}"))
+        .with_text("type", "http")
+        .with_text("url", gateway.url)
+    let servers = server.values.object().with(gateway.name, server_entry)
+    server.harness.write_launch_file(host, "claude", "gateway-$key.json", server.values.object().with("mcpServers", servers).to_json())?
+}
+
+pub fn Recipe.launch(recipe: Recipe, boot: Boot) -> server.processes.Launch {
+    server.processes.Launch { program: recipe.program.clone(), args: recipe.args(boot), folder: recipe.folder.clone(), env: .Some(recipe.launch_env(boot.interrupted)) }
+}
+
+priv fn Recipe.args(recipe: Recipe, boot: Boot) -> Vec<str> {
+    let args: Vec<str> = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"]
+    if boot.choices.model is .Some(model) { args.append_cloned(["--model", model.clone()]) }
+    args.append_cloned(["--permission-prompt-tool", "stdio"])
+    if boot.begins.conversation(recipe.key) is .Some(source) { args.push("--resume=$source") }
+    args.append_cloned(["--disallowedTools", if recipe.is_bot { "$SUBAGENT_TOOLS,$PLAN_MODE_TOOLS" } else { SUBAGENT_TOOLS.clone() }])
+    if recipe.gateway_file is .Some(path) { args.append_cloned(["--mcp-config", path.clone(), "--strict-mcp-config"]) }
+    args.append_cloned(["--permission-mode", boot.mode.clone(), "--allow-dangerously-skip-permissions", "--include-partial-messages"])
+    if boot.begins is .Copied { .. } { args.push("--fork-session") }
+    if recipe.gateway_file is .Some(_) { args.push("--no-chrome") }
+    if !(boot.begins is .Resumed) { args.append_cloned(["--session-id", recipe.key.clone()]) }
+    if boot.choices.settings.names().len > 0 { args.append_cloned(["--settings", boot.choices.settings.to_json()]) }
+    args
+}
+
+priv fn Begins.conversation(begins: Begins, key: str) -> Option<str> {
+    match begins {
+        .Fresh => .None,
+        .Resumed => .Some(key.clone()),
+        .Copied { source } => .Some(source.clone()),
+    }
+}
+
+priv fn Recipe.launch_env(recipe: Recipe, interrupted: Option<server.harness.InterruptedTurn>) -> server.environment.Environment {
+    let env = recipe.env.clone()
+    if env.get("CLAUDE_CODE_ENTRYPOINT") is .None { env.set("CLAUDE_CODE_ENTRYPOINT", "sdk-ts") }
+    if env.get("CLAUDE_AGENT_SDK_VERSION") is .None { env.set("CLAUDE_AGENT_SDK_VERSION", PROTOCOL_VERSION) }
+    env.remove("NODE_OPTIONS")
+    env.remove("DEBUG")
+    if env.filled(DEBUG_SWITCH) is .Some(_) { env.set("DEBUG", "1") }
+    env.set("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+    if interrupted is .Some(turn) {
+        env.set("CLAUDE_CODE_RESUME_INTERRUPTED_TURN", "1")
+        env.set("CLAUDE_CODE_RESUME_PROMPT", turn.notice)
+        env.set("CLAUDE_CODE_RESUME_REASON", RESUME_REASON)
+    }
+    env
+}

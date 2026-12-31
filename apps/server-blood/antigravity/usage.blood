@@ -1,0 +1,44 @@
+namespace server.antigravity
+
+priv const COLUMNS: u64 = 4
+
+priv struct Metric { label: str, minutes: u64 }
+
+pub fn usage_limits_from(listed: str) -> server.values.Value needs { std.sys.Clock } {
+    let windows: Vec<server.values.Value> = []
+    for line in listed.split("\n") { if usage_window(line) is .Some(window) { windows.push(window) } }
+    if windows.len() == 0 { return server.harness.unavailable_limits("antigravity", "Antigravity did not report usage limits.") }
+    server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(server.text.now_ms()))
+        .with_text("harnessId", "antigravity")
+        .with_text("state", "available")
+        .with("windows", server.values.list(windows))
+}
+
+priv fn usage_window(line: str) -> Option<server.values.Value> {
+    let columns = [std.text.trim(column).clone() for column in line.split("\t")]
+    if columns.len() != COLUMNS || columns[0] == "" || !columns[2].ends_with("%") { return .None }
+    let metric = metric_named(columns[1])?
+    let left = std.num.parse_f64(server.text.first_match(columns[2], "^[-+]?\\d+(?:\\.\\d+)?")?.said(0)) ?? 0.0
+    let window = server.values.object()
+        .with_number("durationMinutes", metric.minutes)
+        .with_text("id", "${slug(columns[0])}-${slug(metric.label)}")
+        .with_text("label", "${columns[0]} · ${metric.label}")
+        .with_real("usedPercent", std.num.max(0.0, std.num.min(100.0, 100.0 - left)))
+    let .Some(resets) = server.text.moment_of(columns[3]) else { return .Some(window) }
+    .Some(window.with_text("resetsAt", server.text.moment_text(resets.to_f64())))
+}
+
+priv fn metric_named(name: str) -> Option<Metric> {
+    match std.text.lower(name) {
+        "five hour limit remaining" => .Some(Metric { label: "5-hour", minutes: 300 }),
+        "weekly limit remaining" => .Some(Metric { label: "Weekly", minutes: 10080 }),
+        _ => .None,
+    }
+}
+
+priv fn slug(text: str) -> str {
+    let dashed = server.text.replaced(std.text.lower(text), "[^a-z0-9]+", { found => "-" })
+    let started = (dashed.strip_prefix("-") ?? dashed).clone()
+    (started.strip_suffix("-") ?? started).clone()
+}

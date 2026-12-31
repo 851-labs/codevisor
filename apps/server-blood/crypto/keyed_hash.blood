@@ -1,0 +1,9 @@
+namespace server.crypto
+
+pub fn keyed_hash(key: Vec<u8>, message: Vec<u8>) -> Vec<u8> {
+    let keyed = std.crypto.HmacSha256.new(key)
+    keyed.update(message)
+    let hash: Vec<u8> = Vec.filled(std.crypto.HMAC_SHA256_LEN, 0)
+    keyed.finish_into(mut hash)
+    hash
+}

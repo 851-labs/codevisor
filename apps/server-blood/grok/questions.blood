@@ -1,0 +1,121 @@
+namespace server.grok
+
+priv const PLAN_QUESTION: str = "grok_exit_plan_mode"
+priv const IMPLEMENT: str = "Implement plan"
+priv const KEEP_PLANNING: str = "Keep planning"
+priv const ABANDON: str = "Abandon plan"
+
+pub struct Question { text: str, options: Vec<Choice>, is_multiple: bool }
+
+priv struct Choice { label: str, description: Option<str>, preview: Option<str> }
+
+pub fn plan_question(params: server.values.Value) -> Option<server.acp.Asked> {
+    let request = unwrapped(params)
+    let question = server.values.object()
+        .with_flag("allowsOther", true)
+        .with_text("header", "Plan")
+        .with_text("id", PLAN_QUESTION)
+        .with_flag("isApproval", true)
+        .with("options", server.values.list([
+            described_label(IMPLEMENT, .Some("Start building")),
+            described_label(KEEP_PLANNING, .Some("Keep refining the plan")),
+            described_label(ABANDON, .Some("Exit plan mode without implementing")),
+        ]))
+        .with_text("question", "Ready to implement this plan?")
+    .Some(server.acp.Asked {
+        session: server.acp.owned_text(request, "sessionId")?,
+        questions: server.values.list([question]),
+        plan: server.acp.owned_text(request, "planContent"),
+        kind: .GrokPlan,
+    })
+}
+
+pub fn user_question(params: server.values.Value) -> Option<server.acp.Asked> {
+    let request = unwrapped(params)
+    let session = server.acp.owned_text(request, "sessionId")?
+    let questions = questions_from(request)
+    if questions.len() == 0 { return .None }
+    .Some(server.acp.Asked { session, questions: server.values.list([question.to_value() for question in questions]), kind: .GrokAsk { questions } })
+}
+
+pub fn plan_response(answer: server.values.Value) -> server.values.Value {
+    let entry = server.acp.answer_to(answer, PLAN_QUESTION)
+    let picked = entry.picked()
+    if picked == .Some(IMPLEMENT.clone()) { return outcome("approved") }
+    if picked == .Some(ABANDON.clone()) { return outcome("abandoned") }
+    let typed = if picked == .Some(KEEP_PLANNING.clone()) { "" } else { std.text.trim(picked ?? "").clone() }
+    let feedback = if entry.note == "" { typed } else { entry.note.clone() }
+    if feedback == "" { outcome("cancelled") } else { outcome("cancelled").with_text("feedback", feedback) }
+}
+
+pub fn plan_reply(text: Option<str>) -> server.values.Value { outcome("cancelled").with_some_text("feedback", text) }
+
+pub fn ask_response(questions: Vec<Question>, answer: server.values.Value) -> server.values.Value {
+    let answers = server.values.object()
+    let notes = server.values.object()
+    for question in questions { question.note_answer(server.acp.answer_to(answer, question.text), mut answers, mut notes) }
+    let response = outcome("accepted").with("answers", answers)
+    if notes.names().len == 0 { response } else { response.with("annotations", notes) }
+}
+
+pub fn ask_reply(questions: Vec<Question>, text: Option<str>) -> server.values.Value {
+    let .Some(reply) = text else { return outcome("cancelled") }
+    let answers = server.values.object()
+    for at in 0..questions.len() { answers.put(questions[at].text, server.values.texts([server.harness.reply_answer(at, reply)])) }
+    outcome("accepted").with("answers", answers)
+}
+
+priv fn outcome(name: str) -> server.values.Value { server.values.object().with_text("outcome", name) }
+
+priv fn questions_from(request: server.values.Value) -> Vec<Question> {
+    let questions: Vec<Question> = []
+    for asked in request.items_of("questions") {
+        let .Some(text) = server.acp.owned_text(asked, "question") else { continue }
+        if !server.harness.is_list(asked, "options") { continue }
+        questions.push(Question { text, options: choices_from(asked), is_multiple: asked.is_on("multiSelect") })
+    }
+    questions
+}
+
+priv fn choices_from(asked: server.values.Value) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    for option in asked.items_of("options") {
+        let .Some(label) = server.acp.owned_text(option, "label") else { continue }
+        choices.push(Choice { label, description: server.acp.owned_text(option, "description"), preview: server.acp.owned_text(option, "preview") })
+    }
+    choices
+}
+
+priv fn Question.to_value(question: Question) -> server.values.Value {
+    server.values.object()
+        .with_flag("allowsOther", true)
+        .with_text("id", question.text)
+        .with_some_flag("multiSelect", if question.is_multiple { Option.Some(true) } else { Option.None })
+        .with("options", server.values.list([described_label(choice.label, choice.description) for choice in question.options]))
+        .with_text("question", question.text)
+}
+
+priv fn Question.note_answer(question: Question, entry: server.acp.AnswerEntry, mut answers: server.values.Value, mut notes: server.values.Value) {
+    let labels: Vec<str> = [choice.label.clone() for choice in question.options]
+    let selected: Vec<str> = [label.clone() for label in entry.labels if labels.contains(label)]
+    let others: Vec<str> = [label.clone() for label in entry.labels if !labels.contains(label)]
+    let typed = if others.len() == 0 { "" } else { std.text.trim(others[0]).clone() }
+    let note = if entry.note == "" { typed } else { entry.note.clone() }
+    if selected.len() == 0 && note == "" { return }
+
+    answers.put(question.text, server.values.texts(if selected.len() == 0 { ["Other"] } else { selected.clone() }))
+    let annotation = server.values.object()
+        .with_some_text("preview", question.preview_of(selected))
+        .with_some_text("notes", if note == "" { Option.None } else { Option.Some(note) })
+    if annotation.names().len > 0 { notes.put(question.text, annotation) }
+}
+
+priv fn Question.preview_of(question: Question, selected: Vec<str>) -> Option<str> {
+    if question.is_multiple || selected.len() != 1 { return .None }
+    let at = question.options.find_index({ choice => choice.label == selected[0] })?
+    question.options[at].preview.clone()
+}
+
+priv fn described_label(label: str, description: Option<str>) -> server.values.Value {
+    server.values.object().with_some_text("description", description).with_text("label", label)
+}

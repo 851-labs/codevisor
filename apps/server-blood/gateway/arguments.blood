@@ -1,0 +1,54 @@
+namespace server.gateway
+
+fn checked(app: server.app.App, tool: str, args: server.values.Value) -> server.values.Value fails { server.sandbox.ToolProblem } {
+    let definition = app.toolbox.tool_of("codevisor", tool) ?? fail problem("Unknown Codevisor tool: $tool")
+    check_shape(definition.record("inputSchema"), args, "")?
+    args.clone()
+}
+
+priv fn check_shape(schema: server.values.Value, value: server.values.Value, place: str) fails { server.sandbox.ToolProblem } {
+    let choices = if schema.items_of("anyOf").len > 0 { schema.items_of("anyOf") } else { schema.items_of("oneOf") }
+    if choices.len > 0 {
+        for choice in choices { if (try check_shape(choice, value, place)) is .Ok(_) { return } }
+        fail misfit(expected(schema), value, place)
+    }
+    if schema.items_of("enum").len > 0 && !schema.items_of("enum").to_vec().any({ known => known.same_as(value) }) { fail misfit(expected(schema), value, place) }
+    if !fits(schema.said("type"), value) { fail misfit(expected(schema), value, place) }
+    if value.is_list() {
+        let inner = schema.object_of("items") ?? return
+        for at in 0..value.items().len { check_shape(inner, value.items()[at], "$place[$at]")? }
+    }
+    if !value.is_object() { return }
+    for name in schema.texts_of("required") { if !value.has(name) { fail problem("Missing key\n  at $place[\"$name\"]") } }
+    let known = schema.record("properties")
+    for name in value.names() { if known.get(name) is .Some(inner) && value.get(name) is .Some(child) { check_shape(inner, child, "$place[\"$name\"]")? } }
+}
+
+priv fn fits(kind: str, value: server.values.Value) -> bool {
+    match kind {
+        "string" => value.as_text() is .Some(_),
+        "number" => value.as_number() is .Some(_),
+        "integer" => if value.as_number() is .Some(number) { number == number.trunc() } else { false },
+        "boolean" => value.as_flag() is .Some(_),
+        "array" => value.is_list(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+priv fn expected(schema: server.values.Value) -> str {
+    if schema.items_of("enum").len > 0 { return std.text.join([known.to_json() for known in schema.items_of("enum")], " | ") }
+    schema.owned("type") ?? "another value"
+}
+
+priv fn misfit(wanted: str, value: server.values.Value, place: str) -> server.sandbox.ToolProblem {
+    problem(if place == "" { "Expected $wanted, got ${value.to_json()}" } else { "Expected $wanted, got ${value.to_json()}\n  at $place" })
+}
+
+pub fn shape_problem(schema: server.values.Value, value: server.values.Value) -> Option<str> {
+    match try check_shape(schema, value, "") {
+        .Ok(_) => .None,
+        .Err(problem) => .Some(problem.message.clone()),
+    }
+}

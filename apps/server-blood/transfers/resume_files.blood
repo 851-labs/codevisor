@@ -1,0 +1,87 @@
+namespace server.transfers
+
+priv const CLAUDE: str = "claude-code"
+priv const CODEX: str = "codex"
+const PRIVATE_FILE: u32 = 0x180
+
+fn resume_of(app: server.app.App, session: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let agent = session.filled("agentSessionId") ?? return .None
+    let harness = session.said("harnessId")
+    let root = root_of(app, session)? ?? return .None
+    let files: Vec<server.values.Value> = []
+    for path in files_under(root, "") {
+        if !belongs_to(harness, path, agent) { continue }
+        let info = server.files.target_info(server.files.join(root, path)) ?? continue
+        files.push(server.values.object().with_text("path", path).with_number("sizeBytes", info.len))
+    }
+    if files.is_empty() { return .None }
+    .Some(server.values.object().with_text("agentSessionId", agent).with("files", server.values.list(files)))
+}
+
+fn read_resume_file(app: server.app.App, session: server.values.Value, chunk: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let path = chunk.said("path")
+    let missing = server.http.not_found("No saved agent session file: $path")
+    if !server.checkouts.is_safe_relative(path) || !belongs_to(session.said("harnessId"), path, session.said("agentSessionId")) { fail missing }
+    let root = root_of(app, session)? ?? fail missing
+    encoded(server.http.allowed(try server.files.bytes_at(server.files.join(root, path), start_of(chunk), length_of(chunk)))?)
+}
+
+fn write_resume_file(app: server.app.App, chunk: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let harness = chunk.said("harnessId")
+    let path = chunk.said("path")
+    if !is_resumable(harness) || !server.checkouts.is_safe_relative(path) { fail server.http.refused(422, "This sandbox can't place an agent session file at $path") }
+    let account = server.signins.active_account(app, harness)?
+    if harness == CODEX && account is .None { fail server.http.refused(409, "$harness isn't signed in on this sandbox yet") }
+    let target = server.files.join(sessions_folder(app, harness, account)?, path)
+    server.http.allowed(try server.files.create_private_folder(server.files.folder_of(target)))?
+    server.http.allowed(try server.files.write_at(target, start_of(chunk), bytes_in(chunk), PRIVATE_FILE))?
+    if harness != CODEX { return server.values.object() }
+    server.values.object().with_some_text("accountId", id_of(account))
+}
+
+fn length_of(chunk: server.values.Value) -> u64 { std.f64.min(std.f64.max(chunk.number_of("length") ?? 0.0, 0.0), CHUNK_BYTES.to_f64()).to_u64() }
+
+priv fn id_of(account: Option<server.values.Value>) -> Option<str> { account?.owned("id") }
+
+priv fn is_resumable(harness: str) -> bool { harness == CLAUDE || harness == CODEX }
+
+priv fn belongs_to(harness: str, path: str, agent: str) -> bool {
+    if !is_resumable(harness) || agent == "" { return false }
+    if harness == CODEX { return path.ends_with("-$agent.jsonl") }
+    let parts = std.text.split(path, "/")
+    if parts.len() < 2 { return false }
+    if parts.len() == 2 { return parts[1] == "$agent.jsonl" }
+    parts[1] == agent
+}
+
+priv fn root_of(app: server.app.App, session: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let harness = session.said("harnessId")
+    if !is_resumable(harness) { return .None }
+    let account: Option<server.values.Value> = .None
+    if session.owned("harnessAccountId") is .Some(id) { account = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })? }
+    if harness == CODEX && account is .None { return .None }
+    .Some(sessions_folder(app, harness, account)?)
+}
+
+priv fn sessions_folder(app: server.app.App, harness: str, account: Option<server.values.Value>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let env = if account is .Some(known) { server.signins.account_env(app, known)? } else { app.environments.latest_of_shell() }
+    let home = env.filled("HOME") ?? app.settings.home.clone()
+    if harness == CODEX { return server.files.join(env.filled("CODEX_HOME") ?? server.files.join(home, ".codex"), "sessions") }
+    server.files.join(server.signins.claude_folder(env, home), "projects")
+}
+
+priv fn files_under(root: str, inside: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let entries = server.files.entries_of(server.files.join(root, inside)) ?? return found
+    let names = [(entry.name.clone(), entry.kind) for entry in entries]
+    names.sort_by({ left, right => std.text.cmp(left.0, right.0) })
+    for (name, kind) in names {
+        let path = if inside == "" { name.clone() } else { "$inside/$name" }
+        match kind {
+            .Dir => found.append_cloned(files_under(root, path)),
+            .File => found.push(path),
+            _ => {},
+        }
+    }
+    found
+}

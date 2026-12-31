@@ -1,0 +1,34 @@
+namespace server.harness
+
+priv const SKIPPED_FOR_REPLY: str = "Skipped: the user's reply is in the first answer."
+
+pub enum Outcome { Answered, Cancelled, AutoResolved, Replied }
+
+pub fn question_asked(id: str, questions: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("questionId", id).with("questions", questions.clone()).with_text("sessionUpdate", "question")
+}
+
+pub fn question_resolved(id: str, questions: server.values.Value, outcome: Outcome, answers: Option<server.values.Value>) -> server.values.Value {
+    server.values.object()
+        .with_text("outcome", outcome.name())
+        .with_text("questionId", id)
+        .with("questions", questions.clone())
+        .with_text("sessionUpdate", "question_resolved")
+        .with_some("answers", answers.clone())
+}
+
+pub fn reply_text(prompt: Prompt) -> Option<str> {
+    let text = std.text.trim(prompt.text).clone()
+    if text == "" || prompt.attachments.len() > 0 { .None } else { .Some("The user replied instead: $text") }
+}
+
+pub fn reply_answer(index: u64, reply: str) -> str { if index == 0 { reply.clone() } else { SKIPPED_FOR_REPLY.clone() } }
+
+priv fn Outcome.name(outcome: Outcome) -> str {
+    match outcome {
+        .Answered => "answered",
+        .Cancelled => "cancelled",
+        .AutoResolved => "autoResolved",
+        .Replied => "replied",
+    }
+}

@@ -1,0 +1,191 @@
+namespace server.syncing
+
+pub const SERVERS: str = "mcps"
+pub const APPLIED_SERVERS: str = "local.mcps-applied"
+priv const AUTH_TYPES: str = "none bearer oauth"
+
+@derive(Copy, Eq) priv enum ServerStep { Skip, Publish, Adopt, Rename }
+
+priv struct LocalServer { id: str, name: str, entry: server.values.Value }
+
+priv struct ServerRound {
+    ledger: Ledger,
+    shared: Vec<server.values.Value>,
+    locals: Vec<LocalServer>,
+    repairs: Vec<server.values.Value> = [],
+    published: Vec<str> = [],
+    applied: Vec<str> = [],
+    removed: Vec<str> = [],
+    renamed: Vec<server.values.Value> = [],
+}
+
+pub fn reconcile_servers(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.db.Failure, server.upstream.Problem } { app.in_lane("mcps-sync", { => exchange_servers(app)? })? }
+
+pub fn installed_value(app: server.app.App, entry: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.upstream.Problem } { value_of(app, LocalServer { id: entry.said("id"), name: entry.said("name"), entry: entry.clone() })? }
+
+priv fn exchange_servers(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.db.Failure, server.upstream.Problem } {
+    let locals: Vec<LocalServer> = []
+    for entry in server.upstream.listed_servers(app)? { if entry.is_text("kind", "managed") { locals.push(LocalServer { id: entry.said("id"), name: entry.said("name"), entry: entry.clone() }) } }
+    let shared = entries_in(app, SERVERS)?
+    let round = ServerRound { ledger: open_ledger(app.settings.id, shared, entries_in(app, APPLIED_SERVERS)?, []), shared, locals: locals.clone() }
+    for local in locals { share_server(app, mut round, local)? }
+    round.published.append_cloned(round.ledger.retract_unlisted([local.name.clone() for local in round.locals], round.shared))
+    let changed = save_entries(app, SERVERS, round.ledger.shared_writes)?
+
+    for entry in entries_in(app, SERVERS)? { receive_server(app, mut round, entry)? }
+    if round.repairs.len() > 0 { changed.append_cloned(save_entries(app, SERVERS, round.repairs)?) }
+    for repair in round.repairs { round.published.push(repair.said("key")) }
+    let _ = save_entries(app, APPLIED_SERVERS, round.ledger.applied_writes)?
+    Outcome { status: round.shown(), changed }
+}
+
+priv fn share_server(app: server.app.App, mut round: ServerRound, local: LocalServer) needs { server.app.AppHost } fails { server.db.Failure, server.upstream.Problem } {
+    let name = local.name.clone()
+    let existing = entry_for(round.shared, name)
+    let value = value_of(app, local)?
+    let mark = value.to_json()
+    let previous: Option<server.values.Value> = if existing is .Some(entry) { entry.part("value") } else { .None }
+    match server_step(round.ledger, name, mark, wanted_from(existing)) {
+        .Skip => {},
+        .Adopt => round.ledger.mark_applied(name, mark),
+        .Publish => {
+            round.ledger.publish(name, with_former_sign_in(value, previous), mark)
+            round.published.push(name)
+        },
+        .Rename => {
+            let next = free_name(name, { candidate => round.has_name(candidate) })
+            let _ = server.upstream.update_server(app, local.id, server.values.object().with_text("name", next), .None)?
+            let renamed = value.clone()
+            renamed.put("name", server.values.text(next))
+            for known in mut round.locals { if known.id == local.id { known.name = next.clone() } }
+            round.renamed.push(server.values.object().with_text("from", name).with_text("to", next))
+            round.ledger.publish(next, renamed, renamed.to_json())
+            round.published.push(next)
+        },
+    }
+}
+
+priv fn receive_server(app: server.app.App, mut round: ServerRound, entry: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure, server.upstream.Problem } {
+    let name = entry.said("key")
+    let at = round.locals.find_index({ local => local.name == name })
+    let local: Option<LocalServer> = if at is .Some(place) { .Some(round.locals[place].clone()) } else { .None }
+    if entry.is_on("deleted") {
+        let .Some(known) = local else { return }
+        if !round.ledger.has_applied(name, value_of(app, known)?.to_json()) { return }
+        server.upstream.remove_server(app, known.id)?
+        round.ledger.mark_removed(name)
+        round.removed.push(name)
+        return
+    }
+    let .Some(received) = server_value_in(entry.part("value") ?? server.values.null()) else { return }
+    let held: Option<server.values.Value> = .None
+    if local is .Some(known) { if received.is_text("authType", "oauth") { held = server.upstream.sign_in_of(app, known.id)? } }
+    let wanted = with_held(received, held)
+    if !wanted.same_as(received) { round.repairs.push(round.ledger.entry(name, with_former_sign_in(wanted, entry.part("value")))) }
+    let mark = wanted.to_json()
+    if round.ledger.has_applied(name, mark) { return }
+    install(app, local, wanted)?
+    round.ledger.mark_applied(name, mark)
+    round.applied.push(name)
+}
+
+priv fn install(app: server.app.App, local: Option<LocalServer>, wanted: server.values.Value) needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let credential = wanted.part("oauthCredential")
+    let request = wanted.clone().without("oauthCredential")
+    let .Some(known) = local else {
+        let in_background = if credential is .Some(given) { !given.is_null() } else { false }
+        let _ = server.upstream.create_server(app, request, server.upstream.Making { credential, in_background })?
+        return
+    }
+    let _ = server.upstream.update_server(app, known.id, change_for(known.entry, request), credential)?
+}
+
+priv fn change_for(local: server.values.Value, request: server.values.Value) -> server.values.Value {
+    let change = request.clone().without("catalogId").without("catalogVersion").without("transport")
+    if request.is_text("transport", "http") {
+        let headers = request.record("headers")
+        return change.with_text("bearerToken", request.said("bearerToken")).with("removeHeaders", server.values.texts([name.clone() for name in local.texts_of("headerNames") if !headers.has(name)]))
+    }
+    let env = request.record("env")
+    change.with("removeEnv", server.values.texts([name.clone() for name in local.texts_of("environmentNames") if !env.has(name)]))
+}
+
+priv fn value_of(app: server.app.App, local: LocalServer) -> server.values.Value needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let entry = local.entry
+    let secrets = server.upstream.fixed_secrets(app, local.id)?
+    let value = described_server(entry.clone().with_text("name", local.name), secrets)
+    if !entry.is_text("authType", "oauth") { return value }
+    value.with_some("oauthCredential", server.upstream.sign_in_of(app, local.id)?)
+}
+
+priv fn described_server(entry: server.values.Value, secrets: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("name", entry.said("name"))
+        .with_some_text("catalogId", entry.owned("catalogId"))
+        .with_some_text("catalogVersion", entry.owned("catalogVersion"))
+        .with_text("transport", entry.said("transport"))
+        .with_some_text("url", entry.owned("url"))
+        .with_some_text("command", entry.owned("command"))
+        .with("args", server.values.texts(entry.texts_of("args")))
+        .with_flag("enabled", entry.is_on("enabled"))
+        .with_text("authType", entry.said("authType"))
+        .with_some_text("oauthScope", entry.owned("oauthScope"))
+        .with_some_text("bearerToken", secrets.filled("bearerToken"))
+        .with_some("headers", sorted_texts(secrets.record("headers")))
+        .with_some("env", sorted_texts(secrets.record("env")))
+}
+
+pub fn server_value_in(value: server.values.Value) -> Option<server.values.Value> {
+    let is_web = value.is_text("transport", "http")
+    let has_auth = std.text.split(AUTH_TYPES, " ").any({ auth => value.is_text("authType", auth) })
+    if value.owned("name") is .None || (!is_web && !value.is_text("transport", "stdio")) || value.flag_of("enabled") is .None || !has_auth { return .None }
+    let secrets = if is_web { server.values.object().with_copy("bearerToken", value).with_copy("headers", value) } else { server.values.object().with_copy("env", value) }
+    let known = described_server(value, secrets)
+    if !is_web || !value.is_text("authType", "oauth") { return .Some(known) }
+    let credential = value.part("oauthCredential") ?? return .Some(known)
+    if credential.is_null() { return .Some(known.with("oauthCredential", credential)) }
+    .Some(known.with_some("oauthCredential", pointer_in(credential)))
+}
+
+priv fn sorted_texts(values: server.values.Value) -> Option<server.values.Value> {
+    let names = [name.clone() for (name, _) in values.pairs_of_text()]
+    if names.len() == 0 { return .None }
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    let sorted = server.values.object()
+    for name in names { sorted.put(name, server.values.text(values.said(name))) }
+    .Some(sorted)
+}
+
+priv fn with_held(received: server.values.Value, held: Option<server.values.Value>) -> server.values.Value {
+    let .Some(credential) = held else { return received.clone() }
+    if received.has("oauthCredential") || credential.is_null() { return received.clone() }
+    received.clone().with("oauthCredential", credential.clone())
+}
+
+priv fn with_former_sign_in(value: server.values.Value, previous: Option<server.values.Value>) -> server.values.Value {
+    let .Some(known) = previous else { return value.clone() }
+    value.clone().with_some("oauth", known.part("oauth"))
+}
+
+priv fn wanted_from(existing: Option<server.values.Value>) -> Option<server.values.Value> {
+    let entry = existing?
+    if entry.is_on("deleted") { return .None }
+    server_value_in(entry.part("value")?)
+}
+
+priv fn server_step(ledger: Ledger, name: str, mark: str, wanted: Option<server.values.Value>) -> ServerStep {
+    if ledger.has_applied(name, mark) { return .Skip }
+    let .Some(claimed) = wanted else { return .Publish }
+    if ledger.applied.contains(name) { return .Publish }
+    if claimed.to_json() == mark { .Adopt } else { .Rename }
+}
+
+priv fn ServerRound.has_name(round: ServerRound, name: str) -> bool { round.locals.any({ local => local.name == name }) || entry_for(round.shared, name) is .Some(_) }
+
+priv fn ServerRound.shown(round: ServerRound) -> server.values.Value {
+    server.values.object()
+        .with("published", server.values.texts(round.published))
+        .with("applied", server.values.texts(round.applied))
+        .with("removed", server.values.texts(round.removed))
+        .with("renamed", server.values.list(round.renamed.clone()))
+}

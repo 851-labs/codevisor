@@ -1,0 +1,235 @@
+namespace server.projects
+
+pub struct SetUp { pub project: server.values.Value, pub is_adopted: bool }
+
+struct Clone { payload: server.values.Value, id: str, url: str, name: str, files: Vec<server.values.Value>, repository: str, started_ms: f64 }
+
+pub fn clone_reply(app: server.app.App, payload: server.values.Value, in_background: bool) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if in_background { return start_background_clone(app, payload)? }
+    let set_up = set_up_from_git(app, payload)?
+    server.http.json(if set_up.is_adopted { 200 } else { 201 }, probed(app, set_up.project)?)
+}
+
+pub fn set_up_from_git(app: server.app.App, payload: server.values.Value) -> SetUp needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let clone = clone_of(payload)?
+    let key = std.text.lower(clone.id)
+    claim_setup(app, key, clone.repository)?
+    defer release_setup(app, key)
+    let env = git_environment(app)?
+    let existing = existing_project(app, clone.url)?
+    if is_cancelled(app, key) { fail cancelled() }
+    if existing is .Some(found) { return adopt(app, clone, found)? }
+    clone_new(app, clone, key, env)?
+}
+
+pub fn cancel_setup(app: server.app.App, id: str) -> bool {
+    let key = std.text.lower(id)
+    let .Some(setup) = app.setups.get(key) else { return false }
+    app.setups.put(key, setup.with_flag("isCancelled", true))
+    true
+}
+
+priv fn clone_of(payload: server.values.Value) -> Clone needs { std.sys.Random, std.sys.Clock } fails { server.http.Refused } {
+    let given = payload.said("url")
+    let url = std.text.trim(given)
+    if !looks_like_git(url) { fail server.http.coded(400, "Not a git URL: $given", "invalid_url") }
+
+    let asked = std.text.trim(payload.said("name"))
+    let name = if asked == "" { clone_folder_name(url) ?? "" } else { asked }
+    if name == "" { fail server.http.coded(400, "Could not derive a project name from the URL; pass one explicitly", "invalid_url") }
+
+    let files = payload.items_of("envFiles").to_vec()
+    check_files(files)?
+    Clone { payload: payload.clone(), id: payload.owned("id") ?? server.db.new_id(), url, name, files, repository: repository_of(url), started_ms: server.text.now_ms() }
+}
+
+priv const MOST_FILE_BYTES: u64 = 1048576
+
+priv fn check_files(files: Vec<server.values.Value>) fails { server.http.Refused } {
+    for file in files {
+        let path = file.said("path")
+        if !server.checkouts.is_env_file(path) { fail server.http.bad_request("Not an env file path: $path") }
+        if file.said("contents").len() > MOST_FILE_BYTES { fail server.http.bad_request("Env file is too large: $path") }
+    }
+}
+
+priv fn claim_setup(app: server.app.App, key: str, repository: str) fails { server.http.Refused } {
+    let is_busy = app.setups.get(key) is .Some(_)
+    for setup in app.setups.values() { if setup.said("repository") == repository { is_busy = true } }
+    if is_busy || !app.setups.claim(key, server.values.object().with_text("repository", repository)) {
+        fail server.http.coded(409, "This repository is already being set up on this machine", "in_progress")
+    }
+}
+
+priv fn release_setup(app: server.app.App, key: str) { app.setups.drop(key) }
+
+priv fn is_cancelled(app: server.app.App, key: str) -> bool {
+    let .Some(setup) = app.setups.get(key) else { return false }
+    setup.is_on("isCancelled")
+}
+
+priv fn cancelled() -> server.link.Failure {
+    let thrown = server.checkouts.clone_cancelled()
+    server.link.Failure { operation: "clone", message: thrown.message.clone(), thrown: .Some(thrown) }
+}
+
+struct ExistingProject { project: server.values.Value, folder: str }
+
+priv fn existing_project(app: server.app.App, url: str) -> Option<ExistingProject> needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let candidates = [project.clone() for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? if is_same_repository(project.owned("repoUrl"), url)]
+    for project in candidates {
+        for location in project.items_of("locations") {
+            let folder = location.said("folderPath")
+            if location.said("serverId") == app.settings.id && is_folder(app, folder)? { return .Some(ExistingProject { project: project.clone(), folder }) }
+        }
+    }
+    .None
+}
+
+priv fn adopt(app: server.app.App, clone: Clone, existing: ExistingProject) -> SetUp needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    write_files(app, existing.folder, clone.files)?
+    let update = server.values.object().with_text("state", "completed").with_text("folderPath", existing.folder).with_number("durationMs", 0)
+    tell_setup(app, clone.payload.owned("id") ?? existing.project.said("id"), clone.url, update)?
+    SetUp { project: existing.project.clone(), is_adopted: true }
+}
+
+priv fn clone_new(app: server.app.App, clone: Clone, key: str, env: server.values.Value) -> SetUp needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.storage.require_connected(app)?
+    let made: Option<str> = .None
+    try {
+        SetUp { project: clone_into_place(app, clone, key, env, mut made)?, is_adopted: false }
+    } catch {
+        server.http.Refused { status, message, code, details } => {
+            abandon(app, clone, message, code, made)?
+            fail server.http.Refused { status, message, code, details }
+        },
+        server.http.Gone {} => fail server.http.Gone {},
+        server.db.Failure { message, code, missing } => {
+            abandon(app, clone, message, .None, made)?
+            fail server.db.Failure { message, code, missing }
+        },
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
+            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+            abandon(app, clone, failure.message, if failure.is_named("CloneError") { failure.code() } else { .None }, made)?
+            fail failure
+        },
+    }
+}
+
+priv fn abandon(app: server.app.App, clone: Clone, message: str, code: Option<str>, made: Option<str>) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let update = server.values.object()
+        .with_text("state", "failed")
+        .with_text("message", message)
+        .with_some_text("code", shown_code(code))
+        .with_some_text("host", host_of(clone.url))
+        .with_real("durationMs", server.text.now_ms() - clone.started_ms)
+    tell_setup(app, clone.id, clone.url, update)?
+    if made is .Some(folder) { let _ = app.runner.checkouts("removeDirectory", [server.values.text(folder)])? }
+}
+
+priv fn shown_code(code: Option<str>) -> Option<str> {
+    let known = code.clone()?
+    if server.shapes.matches("ProjectSetupErrorCode", server.values.text(known)) { .Some(known) } else { .None }
+}
+
+priv fn clone_into_place(app: server.app.App, clone: Clone, key: str, env: server.values.Value, mut made: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    tell_setup(app, clone.id, clone.url, server.values.object().with_text("state", "started"))?
+    let destination = destination_for(app, clone, env)?
+    let folder = destination.said("path")
+    let url = clone.url.clone()
+    if !destination.is_on("adopt") {
+        tell_stage(app, clone, "connecting")?
+        let reached = reach(app, clone.url, env, { => is_cancelled(app, key) })?
+        if !reached.is_ok { fail unreached(reached) }
+        url = reached.url.clone()
+        let _ = app.runner.checkouts("createDirectory", [server.values.text(server.files.folder_of(folder))])?
+        made = .Some(folder.clone())
+        fetch(app, clone, url, folder, key, env)?
+        if clone.payload.is_on("startsOnNewBranch") { start_on_new_branch(app, folder, clone.payload.part("worktreeBase"), env)? }
+    }
+    if clone.files.len() > 0 {
+        tell_stage(app, clone, "copying")?
+        write_files(app, folder, clone.files)?
+    }
+    let project = saved_project(app, clone, folder, url)?
+    made = .None
+    let done = server.values.object().with_text("state", "completed").with_text("folderPath", folder).with_real("durationMs", server.text.now_ms() - clone.started_ms)
+    tell_setup(app, clone.id, clone.url, done)?
+    let _ = app.say("project.created", project.said("id"), project)?
+    project
+}
+
+priv fn unreached(reached: Reached) -> server.link.Failure {
+    server.link.Failure { operation: "clone", message: reached.message.clone(), thrown: .Some(server.checkouts.clone_error(reached.message, reached.code)) }
+}
+
+priv fn saved_project(app: server.app.App, clone: Clone, folder: str, url: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let request = server.values.object().with_text("id", clone.id).with_text("folderPath", folder).with_text("name", clone.name).with_text("repoUrl", url)
+    let settings = server.values.object().with_copy("worktreeBase", clone.payload).with_copy("defaultRunLocation", clone.payload)
+    app.with_store({ mut store =>
+        let created = server.workspaces.create_project(mut store.db, request)?
+        server.workspaces.update_project(mut store.db, created.said("id"), settings)?
+    })?
+}
+
+priv fn destination_for(app: server.app.App, clone: Clone, env: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let base = app.settings.repositories.clone()
+    let request = server.values.object()
+        .with_text("name", clone.name)
+        .with_text("repoUrl", clone.url)
+        .with_copy("homeRelativePath", clone.payload)
+        .with_text("baseFolder", base)
+        .with("env", env.clone())
+    let chosen = app.runner.checkouts("chooseCloneDestination", [request])?
+    if !chosen.is_object() { fail server.http.coded(409, "No free folder for ${clone.name} in $base", "already_exists") }
+    chosen
+}
+
+priv const PROGRESS_EVERY_MS: f64 = 250.0
+
+priv fn fetch(app: server.app.App, clone: Clone, url: str, folder: str, key: str, env: server.values.Value) needs { server.app.AppHost } fails { server.link.Failure } {
+    let last_ms = 0.0
+    let last_stage = ""
+    let args: Vec<server.values.Value> = [server.values.text(url), server.values.text(folder), server.link.callback_mark(0), env.clone(), server.link.signal_mark()]
+    let outcome = try app.runner.checkouts_heard("cloneRepository", args, { => is_cancelled(app, key) }, { stream, line =>
+        let .Some(progress) = clone_progress(line) else {
+            if !line.starts_with("Cloning into") {
+                let _ = try tell_setup(app, clone.id, clone.url, server.values.object().with_text("state", "log").with_text("stream", stream).with_text("line", line))
+            }
+            return
+        }
+        let now = server.text.now_ms()
+        let is_repeat = progress.said("stage") == last_stage && progress.number_of("percent") != .Some(100.0)
+        if is_repeat && now - last_ms < PROGRESS_EVERY_MS { return }
+        last_ms = now
+        last_stage = progress.said("stage")
+        let _ = try tell_setup(app, clone.id, clone.url, server.values.object().with_text("state", "progress").with("progress", progress))
+    })
+    if outcome is .Err(failure) {
+        log_clone_failure(url, failure.code(), failure.message)
+        fail failure
+    }
+}
+
+priv fn tell_stage(app: server.app.App, clone: Clone, stage: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    tell_setup(app, clone.id, clone.url, server.values.object().with_text("state", "progress").with("progress", server.values.object().with_text("stage", stage)))?
+}
+
+priv fn tell_setup(app: server.app.App, id: str, url: str, detail: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    if detail.get("progress") is .Some(progress) { note_clone_progress(app, id, progress) }
+    let _ = app.say("project.setup", id, server.values.object().with_text("projectId", id).with_text("url", url).with_all(detail))?
+}
+
+priv fn write_files(app: server.app.App, folder: str, files: Vec<server.values.Value>) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if (try app.runner.checkouts("writeEnvFiles", [server.values.text(folder), server.values.list(files.clone())])) is .Err(failure) {
+        if failure.is_named("EnvFileError") { fail refused_file(failure) }
+        fail failure
+    }
+}
+
+priv fn start_on_new_branch(app: server.app.App, folder: str, base: Option<server.values.Value>, env: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let taken = taken_branches(app, folder, env)?
+    let start = app.runner.checkouts("worktreeStartPoint", [server.values.text(folder), server.values.maybe(base.clone()), env.clone()])?
+    let branch = "codevisor/${worktree_naming(app, .None).available(taken)}"
+    let _ = app.runner.checkouts("checkoutNewBranch", [server.values.text(folder), server.values.text(branch), start, env.clone()])?
+}

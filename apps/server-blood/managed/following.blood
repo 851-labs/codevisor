@@ -1,0 +1,18 @@
+namespace server.managed
+
+fn follows_cloud(mut db: server.db.Database, name: str, current: Option<server.values.Value>, incoming: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    let previous = db.setting(name)?
+    let next = sorted_fields(.Some(incoming.clone()))
+    if next == previous { return false }
+    db.set_setting(name, next)?
+    sorted_fields(current) == previous
+}
+
+priv fn sorted_fields(fields: Option<server.values.Value>) -> Option<str> {
+    let known = fields?
+    let names = [name.clone() for name in known.names()]
+    if names.is_empty() { return .None }
+    names.sort_by({ left, right => std.text.cmp(left, right) })
+    let parts = ["${server.values.text(name).to_json()}:${(known.part(name) ?? server.values.null()).to_json()}" for name in names]
+    .Some("{${std.text.join(parts, ",")}}")
+}

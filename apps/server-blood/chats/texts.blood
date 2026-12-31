@@ -1,0 +1,105 @@
+namespace server.chats
+
+pub const TEXT_BLOCK: u64 = 8192
+pub const PREVIEW_UNITS: u64 = 24000
+priv const BLOCKS_AT_ONCE: i64 = 16
+priv const BYTES_IN_UNIT: i64 = 2
+
+@derive(sql.Row) pub struct TextBlock { pub position: i64, pub char_offset: i64, pub text: str }
+
+priv const LAST_BLOCK: str = """
+    select position, char_offset, text from transcript_text_chunks
+    where item_id = ? and entry_key = ? order by position desc limit 1
+    """
+priv const PUT_BLOCK: str = """
+    insert into transcript_text_chunks (item_id, entry_key, position, char_offset, text)
+    values (?, ?, ?, ?, ?)
+    on conflict(item_id, entry_key, position) do update set
+      char_offset = excluded.char_offset, text = excluded.text
+    """
+priv const DELETE_BLOCKS: str = "delete from transcript_text_chunks where item_id = ? and entry_key = ?"
+priv const BLOCKS_FROM: str = """
+    select position, char_offset, text from transcript_text_chunks
+    where item_id = ? and entry_key = ? and position >= ? order by position limit ?
+    """
+priv const SET_TEXT_LENGTH: str = "update transcript_entries set text_length = ? where item_id = ? and entry_key = ?"
+priv const GROW_TEXT_LENGTH: str = "update transcript_entries set text_length = text_length + ? where item_id = ? and entry_key = ?"
+
+pub fn append_text(mut db: server.db.Database, item: str, key: str, text: str, replaces: bool = false) needs { server.db.Host } fails { server.db.Failure } {
+    if replaces { let _ = db.run(DELETE_BLOCKS, [sql.text(item), sql.text(key)])? }
+    let position: i64 = 0
+    let offset: i64 = 0
+    let at: u64 = 0
+    if last_block(mut db, item, key)? is .Some(last) {
+        let length = server.text.unit_length(last.text)
+        position = last.position + 1
+        offset = last.char_offset + length.to_i64()
+        if length < TEXT_BLOCK {
+            let taken = server.text.first_units(text, TEXT_BLOCK - length)
+            put_block(mut db, item, key, TextBlock { position: last.position, char_offset: last.char_offset, text: "${last.text}$taken" })?
+            offset += server.text.unit_length(taken).to_i64()
+            at = taken.len()
+        }
+    }
+    while at < text.len() {
+        let block = server.text.first_units(text[at..], TEXT_BLOCK)
+        put_block(mut db, item, key, TextBlock { position, char_offset: offset, text: block.to_owned() })?
+        position += 1
+        offset += server.text.unit_length(block).to_i64()
+        at += block.len()
+    }
+    let resized = if replaces { SET_TEXT_LENGTH } else { GROW_TEXT_LENGTH }
+    let _ = db.run(resized, [.Int(server.text.unit_length(text).to_i64()), sql.text(item), sql.text(key)])?
+}
+
+pub fn read_text(mut db: server.db.Database, item: str, key: str, most: u64 = u64.MAX) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let text = ""
+    let remaining = most
+    let from: i64 = 0
+    loop {
+        let blocks = db.all<TextBlock>(BLOCKS_FROM, [sql.text(item), sql.text(key), .Int(from), .Int(BLOCKS_AT_ONCE)])?
+        for block in blocks {
+            let taken = server.text.first_units(block.text, remaining)
+            text.push(taken)
+            remaining = remaining.saturating_sub(server.text.unit_length(taken))
+            if remaining == 0 || taken.len() < block.text.len() { return text }
+            from = block.position + 1
+        }
+        if blocks.len().to_i64() < BLOCKS_AT_ONCE { return text }
+    }
+}
+
+pub fn last_block(mut db: server.db.Database, item: str, key: str) -> Option<TextBlock> needs { server.db.Host } fails { server.db.Failure } {
+    db.first<TextBlock>(LAST_BLOCK, [sql.text(item), sql.text(key)])?
+}
+
+pub fn text_resource(mut db: server.db.Database, item: str, key: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(entry) = read_entry(mut db, item, key)? else { return .None }
+    let pages = match last_block(mut db, item, key)? {
+        .Some(last) => last.position + 1,
+        .None => 0,
+    }
+    .Some(text_resource_for(item, key, entry.revision, entry.text_length, entry.payload, pages))
+}
+
+pub fn text_resource_for(item: str, key: str, revision: i64, length: i64, payload: str, pages: i64) -> server.values.Value {
+    let field = server.values.object()
+        .with_text("name", "text")
+        .with_real("revision", revision.to_f64())
+        .with_text("encoding", "text")
+        .with_real("sizeBytes", (length * BYTES_IN_UNIT).to_f64())
+        .with_real("pageCount", pages.to_f64())
+        .with_real("generation", generation_in(payload, revision))
+    server.values.object().with_text("itemId", item).with_text("entryKey", key).with("fields", server.values.list([field]))
+}
+
+pub fn generation_in(payload: str, fallback: i64) -> f64 { stored_object(payload).number_of("generation") ?? fallback.to_f64() }
+
+pub fn stored_object(raw: str) -> server.values.Value {
+    let stored = server.values.parse_json_text(raw) ?? server.values.object()
+    if stored.is_object() { stored } else { server.values.object() }
+}
+
+priv fn put_block(mut db: server.db.Database, item: str, key: str, block: TextBlock) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(PUT_BLOCK, [sql.text(item), sql.text(key), .Int(block.position), .Int(block.char_offset), sql.text(block.text)])?
+}

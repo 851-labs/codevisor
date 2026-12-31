@@ -1,0 +1,41 @@
+namespace server.sandboxes
+
+priv const FOLLOW_LOOKS: u64 = 36
+priv const FOLLOW_MS: f64 = 50000.0
+priv const STARTING: str = "sandbox-agent:"
+
+pub fn start_waiting_agents(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    for sandbox in server.transfers.listed_sandboxes(app)? { if waits_for_agent(app, sandbox) { start_cloud_agent(app, sandbox) } }
+}
+
+pub fn start_when_ready(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let id = about.said("sandboxId")
+    if (try follow_until_ready(app, id)) is .Err(refused) { server.cloud.log("Following sandbox $id failed: ${refused.message}") }
+}
+
+priv fn follow_until_ready(app: server.app.App, id: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    for _ in 0..FOLLOW_LOOKS {
+        if app.is_closing() { return }
+        let answer = ask_cloud(app, "POST", sandbox_path(id, "/wait"), .Some(server.values.object().with_real("timeoutMs", FOLLOW_MS)))?
+        let sandbox = server.shapes.trimmed("Sandbox", answer) ?? return
+        if is_state(sandbox, "failed") || is_state(sandbox, "archived") { return }
+        if !is_state(sandbox, "ready") { continue }
+        if waits_for_agent(app, sandbox) { start_cloud_agent(app, sandbox) }
+        return
+    }
+}
+
+priv fn waits_for_agent(app: server.app.App, sandbox: server.values.Value) -> bool { is_state(sandbox, "ready") && !sandbox.has("agentId") && sandbox.record("agent").is_text("createdByAgentMachineId", app.settings.id) }
+
+priv fn start_cloud_agent(app: server.app.App, sandbox: server.values.Value) needs { server.app.AppHost } {
+    let mark = "$STARTING${sandbox.said("id")}"
+    if !sandbox.has("agent") || !sandbox.has("machineId") || !sandbox.has("remoteProjectId") || !app.rounds.add(mark) { return }
+    defer { let _ = app.rounds.drop(mark) }
+    if (try start_on(app, sandbox)) is .Err(refused) { server.cloud.log("Starting ${sandbox.record("agent").said("title")} on ${sandbox.said("name")} failed: ${refused.message}") }
+}
+
+priv fn start_on(app: server.app.App, sandbox: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let agent = sandbox.record("agent")
+    let started = call_tool(app, sandbox.said("machineId"), "codevisor.agents.start", start_words(agent, sandbox.said("remoteProjectId")), agent.owned("createdByAgentId")) catch { trouble => fail server.fleet.refusal_of(trouble) }
+    let _ = ask_cloud(app, "POST", sandbox_path(sandbox.said("id"), "/agent"), .Some(started_ids(started)?))?
+}

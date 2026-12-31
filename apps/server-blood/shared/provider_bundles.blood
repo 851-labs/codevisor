@@ -1,0 +1,127 @@
+namespace server.shared
+
+const PI: str = "pi"
+const OPENCODE: str = "opencode"
+const GROK: str = "grok-build"
+const MANAGED_REFRESH: str = "codevisor:"
+const COPILOT: str = "github-copilot"
+const GROK_ISSUER: str = "https://auth.x.ai"
+const GROK_CLIENT: str = "b1a00492-073a-47ea-816f-4c329264a828"
+
+priv const OPENAI_AUTH_CLAIMS: str = "https://api.openai.com/auth"
+priv const CONSOLE: str = "https://opencode.ai/console"
+priv const OLD_CONSOLE: str = "https://console.opencode.ai"
+priv const OPENCODE_SHARED: [str; 5] = ["openai", "xai", "opencode", "github-copilot", "github-copilot-enterprise"]
+
+pub fn is_provider_harness(harness: str) -> bool { harness == PI || harness == OPENCODE || harness == GROK }
+
+pub fn is_shared_provider(harness: str, provider: str) -> bool {
+    match harness {
+        "pi" => server.providers.signs_in_to_pi(provider),
+        "grok-build" => provider == "xai",
+        _ => OPENCODE_SHARED.to_vec().contains(provider),
+    }
+}
+
+pub fn console_server(metadata: server.values.Value) -> Option<str> {
+    if !metadata.has("server") { return .Some(CONSOLE.clone()) }
+    let origin = server.text.replaced(metadata.owned("server")?, "/+$$", { _ => "" })
+    if origin == CONSOLE || origin == OLD_CONSOLE { .Some(CONSOLE.clone()) } else { .None }
+}
+
+pub fn odd_console_complaint(provider: str, credential: server.values.Value) -> Option<str> {
+    let metadata = credential.record("metadata")
+    if provider != OPENCODE || console_server(metadata) is .Some(_) { return .None }
+    .Some("OpenCode Console sign-ins must come from $CONSOLE. Codevisor won't share one from ${metadata.owned("server") ?? "undefined"}.")
+}
+
+pub fn provider_endpoint(provider: str) -> Option<str> {
+    match provider {
+        "openai" => .Some("https://auth.openai.com/oauth/token"),
+        "xai" => .Some("https://auth.x.ai/oauth2/token"),
+        _ => .None,
+    }
+}
+
+pub fn provider_bundle(harness: str, provider: str, credential: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    if !is_shared_provider(harness, provider) { return .None }
+    if harness == GROK { grok_bundle(credential, ownership) } else { signed_in_bundle(harness, provider, credential, ownership) }
+}
+
+fn provider_credential(bundle: server.values.Value, refresh: str) -> server.values.Value {
+    let shown = bundle.record("credential")
+    let keeps_token = is_lasting(bundle.said("harnessId"), bundle.said("providerId"))
+    shown.put("type", server.values.text("oauth"))
+    shown.put("access", server.values.text(bundle.said("accessToken")))
+    shown.put("refresh", server.values.text(if keeps_token { bundle.said("accessToken") } else { refresh.clone() }))
+    shown.put("expires", server.values.real(bundle.number_of("expiresAt") ?? 0.0))
+    shown
+}
+
+priv fn signed_in_bundle(harness: str, provider: str, credential: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    if !credential.is_text("type", "oauth") { return .None }
+    let refresh = credential.filled("refresh")?
+    let is_lasting_token = is_lasting(harness, provider)
+    let access = if is_lasting_token { refresh.clone() } else { credential.filled("access")? }
+    if refresh.starts_with(MANAGED_REFRESH) { return .None }
+    let ends = if is_lasting_token { FOREVER } else { credential.number_of("expires")? }
+
+    let is_console = harness == OPENCODE && provider == OPENCODE
+    let account = if is_console { credential.record("metadata") } else { server.values.object() }
+    if is_console && console_server(account) is .None { return .None }
+    let identity = claims_in(access)
+    let auth = identity.record(OPENAI_AUTH_CLAIMS)
+    let subject = first_said([account.filled("accountID"), auth.filled("chatgpt_user_id"), identity.filled("sub"), credential.filled("user_id")]) ?? "grant:${digest(refresh)}"
+    let organization = first_said([account.filled("orgID"), credential.filled("accountId"), auth.filled("chatgpt_account_id"), credential.filled("organization_id")])
+    let email = first_said([credential.filled("email"), account.filled("email"), identity.filled("email")])
+    let owner = if is_lasting_token { "managed" } else { ownership.clone() }
+    let kept: Option<str> = if ownership == "managed" && !is_lasting_token { .Some(refresh.clone()) } else { .None }
+    .Some(assembled(harness, provider, subject, access, ends, owner)
+        .with_some_text("refreshToken", kept)
+        .with_some_text("organizationId", organization)
+        .with_some_text("email", email)
+        .with("credential", without_grants(credential)))
+}
+
+priv fn grok_bundle(credential: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    if credential.is_text("auth_mode", "api_key") {
+        let key = credential.filled("key")?
+        return .Some(key_bundle(GROK, key).with_text("providerId", "xai"))
+    }
+    let is_from_xai = credential.is_text("oidc_issuer", GROK_ISSUER) && credential.is_text("oidc_client_id", GROK_CLIENT)
+    if !credential.is_text("auth_mode", "oidc") || !is_from_xai { return .None }
+    let refresh = credential.filled("refresh_token")?
+    let access = credential.filled("key")?
+    if refresh.starts_with(MANAGED_REFRESH) { return .None }
+    let ends = server.text.moment_of(credential.said("expires_at"))?
+
+    let identity = claims_in(credential.said("id_token")).with_all(claims_in(access))
+    let auth = identity.record(OPENAI_AUTH_CLAIMS)
+    let subject = first_said([auth.filled("chatgpt_user_id"), identity.filled("sub"), credential.filled("user_id")]) ?? "grant:${digest(refresh)}"
+    let organization = first_said([identity.filled("principal_id"), identity.filled("principalId"), credential.filled("accountId"), auth.filled("chatgpt_account_id"), credential.filled("organization_id")])
+    let kept: Option<str> = if ownership == "managed" { .Some(refresh.clone()) } else { .None }
+    .Some(assembled(GROK, "xai", subject, access, ends.to_f64(), ownership)
+        .with_some_text("refreshToken", kept)
+        .with_some_text("organizationId", organization)
+        .with_some_text("email", first_said([credential.filled("email"), identity.filled("email")]))
+        .with("credential", without_grants(credential)))
+}
+
+priv fn assembled(harness: str, provider: str, subject: str, access: str, ends: f64, ownership: str) -> server.values.Value {
+    server.values.object()
+        .with_text("harnessId", harness)
+        .with_text("providerId", provider)
+        .with_text("subject", subject)
+        .with_text("accessToken", access)
+        .with_real("expiresAt", ends)
+        .with_text("ownership", ownership)
+}
+
+priv fn is_lasting(harness: str, provider: str) -> bool { harness == OPENCODE && provider.starts_with(COPILOT) }
+
+priv fn without_grants(credential: server.values.Value) -> server.values.Value { credential.clone().without("refresh").without("refresh_token") }
+
+fn first_said(places: Vec<Option<str>>) -> Option<str> {
+    for place in places { if place is .Some(known) { return .Some(known.clone()) } }
+    .None
+}

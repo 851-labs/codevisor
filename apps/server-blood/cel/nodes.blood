@@ -1,0 +1,83 @@
+namespace server.cel
+
+@derive(Copy, Eq) pub enum Op { Value, Name, Field, Index, Call, Method, List, Map, Choice, Or, And, Not, Negative, Equal, NotEqual, Less, LessOrEqual, More, MoreOrEqual, In, Add, Subtract, Multiply, Divide, Remainder }
+
+@derive(Copy, Eq) enum Macro { None, Has, All, Exists, ExistsOne, Transform, TransformWhere, Filter, Bind }
+
+pub struct Node { pub op: Op, pub kids: Vec<u64> = [], pub name: str = "", pub value: Datum = .Null, pos: u64, start: u64, end: u64, macro: Macro = .None }
+
+pub struct Tree { nodes: Vec<Node> = [], pub root: u64 = 0 }
+
+pub fn Tree.node(tree: Tree, at: u64) -> Node { tree.nodes[at].clone() }
+
+pub fn Tree.kid(tree: Tree, at: u64, index: u64) -> u64 { tree.nodes[at].kids[index] }
+
+pub fn Op.sign(op: Op) -> str {
+    match op {
+        .Or => "||",
+        .And => "&&",
+        .Equal => "==",
+        .NotEqual => "!=",
+        .Less => "<",
+        .LessOrEqual => "<=",
+        .More => ">",
+        .MoreOrEqual => ">=",
+        .In => "in",
+        .Add => "+",
+        .Subtract => "-",
+        .Multiply => "*",
+        .Divide => "/",
+        .Remainder => "%",
+        _ => "",
+    }
+}
+
+fn Tree.op(tree: Tree, at: u64) -> Op { tree.nodes[at].op }
+
+fn Tree.problem(tree: Tree, at: u64, message: str) -> Problem {
+    let node = tree.nodes[at].clone()
+    problem_at(message, node.pos, node.end)
+}
+
+fn Macro.label(macro: Macro) -> str {
+    match macro {
+        .All => "all(var, predicate) predicate must return bool",
+        .Exists => "exists(var, predicate) predicate must return bool",
+        .ExistsOne => "exists_one(var, predicate) predicate must return bool",
+        .Filter => "filter(var, predicate) predicate must return bool",
+        .TransformWhere => "map(var, filter, transform) filter predicate must return bool",
+        _ => "",
+    }
+}
+
+fn Macro.complaint(macro: Macro) -> str {
+    match macro {
+        .All => "all(var, predicate) invalid predicate iteration variable",
+        .Exists => "exists(var, predicate) invalid predicate iteration variable",
+        .ExistsOne => "exists_one(var, predicate) invalid predicate iteration variable",
+        .Filter => "filter(var, predicate) invalid predicate iteration variable",
+        .Transform => "map(var, transform) invalid predicate iteration variable",
+        .TransformWhere => "map(var, filter, transform) invalid predicate iteration variable",
+        _ => "invalid variable argument",
+    }
+}
+
+fn macro_named(name: str, is_method: bool, count: u64) -> Macro {
+    if !is_method { return if name == "has" && count == 1 { .Has } else { .None } }
+    if count == 3 {
+        return match name {
+            "map" => .TransformWhere,
+            "bind" => .Bind,
+            _ => .None,
+        }
+    }
+    if count != 2 { return .None }
+    match name {
+        "all" => .All,
+        "exists" => .Exists,
+        "exists_one" => .ExistsOne,
+        "map" => .Transform,
+        "filter" => .Filter,
+        _ => .None,
+    }
+}

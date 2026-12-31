@@ -1,0 +1,67 @@
+namespace server.opencode
+
+pub const PROGRAM: str = "opencode"
+pub const INSTALLED_PATH: str = "~/.opencode/bin/opencode"
+
+priv const VERSION_PATIENCE_NS: u64 = 5000000000
+priv const VERSION_IN_TEXT: str = "\\bv?(\\d+)\\.(\\d+)\\.(\\d+)"
+priv const FIRST_WITH_SERVER: u64 = 2
+
+pub fn definition() -> server.harness.Definition {
+    server.harness.Definition {
+        id: "opencode",
+        name: "OpenCode",
+        binaries: [PROGRAM.clone()],
+        other_paths: [INSTALLED_PATH.clone()],
+        launch: server.harness.Launching { command: PROGRAM.clone(), args: ["acp"] },
+    }
+}
+
+pub fn newest_program(memory: server.harness.Memory, env: server.environment.Environment) -> Option<str> needs { server.harness.HarnessHost } {
+    let candidates = server.harness.locate_all(PROGRAM, env)
+    candidates.append_cloned(server.harness.locate_all(INSTALLED_PATH, env))
+    if candidates.len() == 0 { return .None }
+    let best = candidates[0].clone()
+    let newest = version_of(memory, best, env)
+    for candidate in candidates {
+        let version = version_of(memory, candidate, env)
+        if !is_newer(version, newest) { continue }
+        best = candidate.clone()
+        newest = version
+    }
+    .Some(best)
+}
+
+pub fn has_server(memory: server.harness.Memory, program: str, env: server.environment.Environment) -> bool needs { server.harness.HarnessHost } {
+    let version = version_of(memory, program, env)
+    version.len() > 0 && version[0] >= FIRST_WITH_SERVER
+}
+
+priv fn version_of(memory: server.harness.Memory, program: str, env: server.environment.Environment) -> Vec<u64> needs { server.harness.HarnessHost } {
+    let key = "opencode/version/$program/${server.harness.program_identity(program)}"
+    let output = match memory.recall(key) {
+        .Some(known) => (known.as_text() ?? "").to_owned(),
+        .None => asked_version(program, env),
+    }
+    memory.keep(key, server.values.text(output))
+    let .Some(found) = server.text.first_match(output, VERSION_IN_TEXT) else { return [] }
+    [server.text.leading_number(found.said(part)) ?? 0 for part in 1..4]
+}
+
+priv fn asked_version(program: str, env: server.environment.Environment) -> str needs { server.harness.HarnessHost } {
+    let asking = server.processes.Launch {
+        program: program.clone(),
+        args: ["--version"],
+        env: .Some(env.clone()),
+        timeout_ns: VERSION_PATIENCE_NS,
+    }
+    let .Ok(output) = try asking.asked() else { return "" }
+    if output.status == .Code(0) { output.stdout.clone() } else { "" }
+}
+
+priv fn is_newer(left: Vec<u64>, right: Vec<u64>) -> bool {
+    if left.len() == 0 { return false }
+    if right.len() == 0 { return true }
+    for at in 0..left.len() { if left[at] != right[at] { return left[at] > right[at] } }
+    false
+}

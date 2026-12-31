@@ -1,0 +1,157 @@
+namespace server.cel
+
+priv const NOT_WHOLE: str = "int() type error: cannot convert to int"
+priv const NOT_COUNT: str = "uint() type error: cannot convert to uint"
+priv const NOT_REAL: str = "double() type error: cannot convert to double"
+priv const MOST_DIGITS: u64 = 20
+
+fn called(code: str, given: Vec<Datum>) -> Datum needs { std.sys.Fs } fails { Problem } {
+    let owner = given[0].type().family()
+    if owner == MOMENT && given.len() <= 2 { if moment_part(code, given)? is .Some(value) { return value.clone() } }
+    if owner == DURATION { if span_part(code, given[0]) is .Some(value) { return value.clone() } }
+    let name = "${code[..std.bytes.find_byte(std.bytes.of_str(code).view_of(), 0, code.len, '(')]}"
+    match name {
+        "dyn" => given[0].clone(),
+        "bool" => to_flag(given[0])?,
+        "size" | "string.size" | "bytes.size" | "list.size" | "map.size" => .Whole { number: size_of(given[0]).to_i64() },
+        "bytes" => to_bytes(given[0]),
+        "double" => to_real(given[0])?,
+        "int" => to_whole(given[0])?,
+        "uint" => to_count(given[0])?,
+        "string" => .Text { text: to_text(given[0]) },
+        "timestamp" => to_moment(given[0])?,
+        "duration" => span_in(said(given[0]))?,
+        "list<string>.join" => .Text { text: joined_texts(given)? },
+        _ => if given[0] is .Bytes { bytes } { bytes_part(name, bytes, given)? } else { text_part(name, said(given[0]), given)? },
+    }
+}
+
+fn said(datum: Datum) -> str { if datum is .Text { text } { text.clone() } else { "" } }
+
+fn number_in(datum: Datum) -> i64 { if datum is .Whole { number } { number } else { 0 } }
+
+priv fn size_of(datum: Datum) -> u64 {
+    match datum {
+        .Text { text } => std.text.char_count(text),
+        .Bytes { bytes } => bytes.len(),
+        .List { items } => items.len(),
+        .Map { entries } => entries.len(),
+        _ => 0,
+    }
+}
+
+priv fn to_flag(datum: Datum) -> Datum fails { Problem } {
+    let .Text { text } = datum else { return datum.clone() }
+    match text {
+        "1" | "t" | "true" | "TRUE" | "True" => .Flag { on: true },
+        "0" | "f" | "false" | "FALSE" | "False" => .Flag { on: false },
+        _ => fail trouble("bool() conversion error: invalid string value \"$text\""),
+    }
+}
+
+priv fn to_bytes(datum: Datum) -> Datum { if datum is .Text { text } { .Bytes { bytes: std.bytes.of_str(text) } } else { datum.clone() } }
+
+priv fn to_real(datum: Datum) -> Datum fails { Problem } {
+    match datum {
+        .Whole { number } => .Real { number: number.to_f64() },
+        .Count { number } => .Real { number: number.to_f64() },
+        .Text { text } => .Real { number: real_in(text) ?? fail trouble(NOT_REAL) },
+        _ => datum.clone(),
+    }
+}
+
+priv fn real_in(text: str) -> Option<f64> {
+    if text == "" || std.text.trim(text) != text { return .None }
+    match std.text.lower(text) {
+        "inf" | "+inf" | "infinity" | "+infinity" => .Some(std.f64.INFINITY),
+        "-inf" | "-infinity" => .Some(std.f64.NEG_INFINITY),
+        "nan" => .Some(std.f64.NAN),
+        _ => server.text.number_in(text),
+    }
+}
+
+priv fn to_whole(datum: Datum) -> Datum fails { Problem } {
+    match datum {
+        .Real { number } => if std.f64.is_finite(number) && number < WHOLE_EDGE && number > 0.0 - WHOLE_EDGE { .Whole { number: number.trunc().to_i64() } } else { fail trouble("int() type error: integer overflow") },
+        .Text { text } => {
+            let is_negative = text.starts_with("-")
+            let size = digits_of(text) ?? fail trouble(NOT_WHOLE)
+            if size > MOST_WHOLE { fail trouble(NOT_WHOLE) }
+            .Whole { number: if is_negative { 0 - size.to_i64() } else { size.to_i64() } }
+        },
+        _ => datum.clone(),
+    }
+}
+
+priv fn digits_of(text: str) -> Option<u64> {
+    if text.len > MOST_DIGITS || !server.text.matches(text, "^([+-]?\\d+)?$$") { return .None }
+    let digits = text.replace("-", "").replace("+", "")
+    if digits == "" { return .Some(0) }
+    count_in(digits, false)
+}
+
+priv fn to_count(datum: Datum) -> Datum fails { Problem } {
+    match datum {
+        .Whole { number } => if number >= 0 { .Count { number: number.to_u64() } } else { fail trouble(NOT_COUNT) },
+        .Real { number } => if number > -1.0 && number < COUNT_EDGE { .Count { number: number.trunc().to_u64() } } else { fail trouble("uint() type error: unsigned integer overflow") },
+        .Text { text } => {
+            let size = digits_of(text) ?? fail trouble(NOT_COUNT)
+            if text.starts_with("-") && size > 0 { fail trouble(NOT_COUNT) }
+            .Count { number: size }
+        },
+        _ => datum.clone(),
+    }
+}
+
+priv const COUNT_EDGE: f64 = 18446744073709551616.0
+
+priv fn to_text(datum: Datum) -> str {
+    match datum {
+        .Real { number } => {
+            let written = server.text.number_text(number)
+            match written {
+                "Infinity" => "+Inf",
+                "-Infinity" => "-Inf",
+                _ => written,
+            }
+        },
+        .Bytes { bytes } => std.text.from_utf8_lossy(bytes.view_of()),
+        _ => datum.key(),
+    }
+}
+
+priv fn joined_texts(given: Vec<Datum>) -> str fails { Problem } {
+    let .List { items } = given[0] else { return "" }
+    let texts: Vec<str> = []
+    for item in items {
+        let .Text { text } = item else { fail trouble("string.join(): list must contain only strings") }
+        texts.push(text.clone())
+    }
+    std.text.join(texts, if given.len() > 1 { said(given[1]) } else { "" })
+}
+
+priv fn bytes_part(name: str, bytes: Vec<u8>, given: Vec<Datum>) -> Datum fails { Problem } {
+    match name {
+        "bytes.hex" => .Text { text: std.enc.hex_str(bytes.view_of()) },
+        "bytes.string" => .Text { text: std.text.from_utf8_lossy(bytes.view_of()) },
+        "bytes.base64" => .Text { text: std.enc.base64_str(bytes.view_of(), .Standard) },
+        "bytes.at" => {
+            let index = number_in(given[1])
+            if index < 0 || index.to_u64() >= bytes.len() { fail trouble("Bytes index out of range") }
+            .Whole { number: bytes[index.to_u64()].to_i64() }
+        },
+        _ => {
+            let parsed: Option<server.values.Value> = server.values.parse_json(bytes)
+            datum_of(parsed ?? fail trouble("Unexpected token in JSON"))
+        },
+    }
+}
+
+pub fn datum_of(value: server.values.Value) -> Datum {
+    if value.is_object() { return .Map { entries: [Entry { name: name.clone(), value: datum_of(value.part(name) ?? server.values.null()) } for name in value.names().to_vec()] } }
+    if value.is_list() { return .List { items: [datum_of(item) for item in value.items().to_vec()] } }
+    if value.as_text() is .Some(text) { return .Text { text: text.to_owned() } }
+    if value.as_number() is .Some(number) { return .Real { number } }
+    if value.as_flag() is .Some(on) { return .Flag { on } }
+    .Null
+}

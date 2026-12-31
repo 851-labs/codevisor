@@ -1,0 +1,26 @@
+namespace server.harness
+
+pub struct LineReader { priv partial: Vec<u8> = [], priv filter: Option<HistoryFilter> = .None }
+
+pub fn LineReader.new() -> LineReader { LineReader {} }
+
+pub fn LineReader.take(mut reader: LineReader, bytes: [u8]) -> Vec<Vec<u8>> {
+    if reader.filter is .None { return reader.split(bytes) }
+    let filter = std.mem.replace(mut reader.filter, .None) ?? HistoryFilter {}
+    let kept = filter.push(bytes)
+    reader.filter = .Some(filter)
+    reader.split(kept)
+}
+
+priv fn LineReader.split(mut reader: LineReader, bytes: [u8]) -> Vec<Vec<u8>> {
+    let lines: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    for at in 0..bytes.len {
+        if bytes[at] != '\n' { continue }
+        reader.partial.append_copy(bytes[start..at].to_vec())
+        lines.push(std.mem.replace(mut reader.partial, []))
+        start = at + 1
+    }
+    reader.partial.append_copy(bytes[start..].to_vec())
+    lines
+}

@@ -1,0 +1,69 @@
+namespace server.command
+
+pub fn status(desk: Desk, given: Option<u64>, is_json: bool) -> u8 needs { server.app.AppHost } {
+    let port = port_of(desk, given)
+    let .Some(info) = heard_as(ask(port, Question { path: "/v1/info" }), 200) else {
+        say(if is_json { absent(desk, port).to_json() } else { absent_text(desk, port) })
+        return FAILED
+    }
+    let harnesses = harnesses_of(port)
+    say(if is_json { present(info, port, harnesses).to_json() } else { present_text(info, port, harnesses) })
+    OK
+}
+
+priv fn harnesses_of(port: u64) -> Vec<server.values.Value> needs { server.https.Https } {
+    let .Some(answer) = ask(port, Question { path: "/v1/harnesses" }) else { return [] }
+    [summary(entry) for entry in answer.body.items() if entry.owned("id") is .Some(_)]
+}
+
+priv fn summary(entry: server.values.Value) -> server.values.Value {
+    let readiness = entry.record("readiness")
+    server.values.object()
+        .with_text("id", entry.said("id"))
+        .with_text("state", readiness.owned("state") ?? "unknown")
+        .with_some_text("detail", readiness.owned("detail"))
+        .with_some_text("version", readiness.owned("version"))
+        .with_some_text("path", readiness.owned("path"))
+}
+
+priv fn absent(desk: Desk, port: u64) -> server.values.Value {
+    let version = if desk.version is .Some(known) { server.values.text(known) } else { server.values.null() }
+    server.values.object().with_flag("running", false).with_number("port", port).with("installedVersion", version)
+}
+
+priv fn absent_text(desk: Desk, port: u64) -> str {
+    let lines = ["Codevisor server is not running on port $port"].to_vec()
+    if desk.version is .Some(version) { lines.push("Installed version: $version") }
+    lines.push("Start it with: codevisor start")
+    std.text.join(lines, "\n")
+}
+
+priv fn present(info: server.values.Value, port: u64, harnesses: Vec<server.values.Value>) -> server.values.Value {
+    let shown = server.values.object().with_flag("running", true).with_number("port", port)
+    for name in ["name", "version"] { shown.put(name, info.part(name) ?? server.values.missing()) }
+    shown.put("serverId", info.part("id") ?? server.values.missing())
+    for name in ["machineId", "platform", "arch", "hostname"] { shown.put(name, info.part(name) ?? server.values.missing()) }
+    shown.put("harnesses", server.values.list(harnesses.clone()))
+    shown
+}
+
+priv fn present_text(info: server.values.Value, port: u64, harnesses: Vec<server.values.Value>) -> str {
+    let lines = [
+        "Codevisor server ${known(info, "version")} is running on port $port",
+        "  name:      ${known(info, "name")}",
+        "  machine:   ${known(info, "hostname")} (${known(info, "machineId")})",
+        "  platform:  ${known(info, "platform")}/${known(info, "arch")}",
+    ].to_vec()
+    if !harnesses.is_empty() { lines.push("  harnesses:") }
+    for harness in harnesses { lines.push(harness_line(harness)) }
+    std.text.join(lines, "\n")
+}
+
+priv fn harness_line(harness: server.values.Value) -> str {
+    let version = if harness.has("version") { " ${harness.said("version")}" } else { "" }
+    let place = if harness.has("path") { " (${harness.said("path")})" } else { "" }
+    let detail = if harness.has("detail") { " — ${harness.said("detail")}" } else { "" }
+    "    ${harness.said("id")}: ${harness.said("state")}$version$place$detail"
+}
+
+priv fn known(info: server.values.Value, name: str) -> str { info.owned(name) ?? "unknown" }

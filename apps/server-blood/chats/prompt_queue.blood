@@ -1,0 +1,163 @@
+namespace server.chats
+
+pub struct NewPrompt {
+    pub session: str,
+    pub text: str,
+    pub attachments: Option<server.values.Value> = .None,
+    pub id: Option<str> = .None,
+    pub client: Option<str> = .None,
+    pub origin: Option<str> = .None,
+    pub attribution: Option<server.values.Value> = .None,
+    pub sender: Option<AgentRef> = .None,
+}
+
+priv const INSERT_PROMPT: str = """
+    insert into prompt_queue_items (
+      id, session_id, text, created_at, updated_at, attachments, client_id, origin,
+      attribution, sent_by_agent_id, sent_by_agent_machine_id, position
+    ) values (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (
+      select coalesce(max(position), -1) + 1 from prompt_queue_items
+      where session_id = ?2 and state = 'pending'
+    ))
+    """
+priv const UPDATE_PROMPT: str = """
+    update prompt_queue_items set text = ?, attachments = iif(?, ?, attachments), updated_at = ?
+    where session_id = ? and id = ?
+    """
+priv const PROMPT_BY_ID: str = "select * from prompt_queue_items where session_id = ? and id = ?"
+priv const PROMPTS_IN_STATE: str = """
+    select * from prompt_queue_items where session_id = ? and state = ?
+    order by position asc, created_at asc, rowid asc
+    """
+priv const PENDING_PROMPT: str = "select * from prompt_queue_items where session_id = ? and state = 'pending' and id = ?"
+priv const PLACE_PROMPT: str = "update prompt_queue_items set position = ? where session_id = ? and state = 'pending' and id = ?"
+priv const DELETE_PROMPT: str = "delete from prompt_queue_items where session_id = ? and id = ?"
+priv const CLAIM_PROMPT: str = """
+    update prompt_queue_items set state = 'processing',
+      claim_order = (select coalesce(max(claim_order), 0) + 1 from prompt_queue_items) where id = ?
+    """
+priv const RELEASE_PROMPT: str = "update prompt_queue_items set state = 'pending' where session_id = ? and id = ? and state = 'processing'"
+priv const STEERED_PROMPTS: str = """
+    select * from prompt_queue_items where session_id = ? and state = 'processing' and steered = 1
+    order by position asc, created_at asc, rowid asc
+    """
+priv const MARK_STEERED: str = "update prompt_queue_items set steered = 1 where session_id = ? and id = ? and state = 'processing'"
+priv const STEERED_PROMPT: str = "select * from prompt_queue_items where session_id = ? and id = ? and state = 'processing' and steered = 1"
+priv const TAKE_STEERED: str = "update prompt_queue_items set steered = 0 where id = ?"
+priv const RELEASE_STEERED: str = "update prompt_queue_items set state = 'pending', steered = 0 where session_id = ? and id = ? and steered = 1"
+priv const RELEASE_ALL_STEERED: str = "update prompt_queue_items set state = 'pending', steered = 0 where session_id = ? and steered = 1"
+
+pub fn queue_prompt(mut db: server.db.Database, new: NewPrompt) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    server.workspaces.require_session(mut db, new.session)?
+    let id = new.id.clone() ?? server.db.new_id()
+    let sender = new.sender
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(new.session),
+        sql.text(new.text),
+        sql.text(server.db.now()),
+        server.db.maybe(serialized_attachments(new.attachments)),
+        server.db.maybe(new.client),
+        sql.text(new.origin ?? "user"),
+        server.db.maybe(json_of(new.attribution)),
+        server.db.maybe(if sender is .Some(known) { Option.Some(known.agent.clone()) } else { Option.None }),
+        server.db.maybe(if sender is .Some(known) { Option.Some(known.machine.clone()) } else { Option.None }),
+    ]
+    let _ = db.run(INSERT_PROMPT, values)?
+    prompt_by_id(mut db, new.session, id)?
+}
+
+pub fn queued_prompts(mut db: server.db.Database, session: str, state: str = "pending") -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [shown_prompt(row) for row in db.rows(PROMPTS_IN_STATE, [sql.text(session), sql.text(state)])?]
+}
+
+pub fn visible_prompts(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let prompts = [shown_prompt(row) for row in db.rows(STEERED_PROMPTS, [sql.text(session)])?]
+    for prompt in queued_prompts(mut db, session)? { prompts.push(prompt.clone()) }
+    prompts
+}
+
+pub fn update_prompt(mut db: server.db.Database, session: str, id: str, text: str, attachments: Option<server.values.Value>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let values: Vec<sql.Val> = [
+        sql.text(text),
+        server.db.flag(attachments is .Some(_)),
+        server.db.maybe(serialized_attachments(attachments)),
+        sql.text(server.db.now()),
+        sql.text(session),
+        sql.text(id),
+    ]
+    if db.run(UPDATE_PROMPT, values)? == 0 { fail unknown_prompt(id) }
+    prompt_by_id(mut db, session, id)?
+}
+
+pub fn reorder_prompts(mut db: server.db.Database, session: str, ids: Vec<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    server.workspaces.require_session(mut db, session)?
+    db.atomic({ mut db => try place_prompts(mut db, session, ids) })?
+}
+
+pub fn delete_prompt(mut db: server.db.Database, session: str, id: str) needs { server.db.Host } fails { server.db.Failure } { if db.run(DELETE_PROMPT, [sql.text(session), sql.text(id)])? == 0 { fail unknown_prompt(id) } }
+
+pub fn claim_prompt(mut db: server.db.Database, session: str, id: Option<str>) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try take_pending(mut db, session, id) })?
+}
+
+pub fn complete_prompt(mut db: server.db.Database, session: str, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(FINISH_PROMPT, [sql.text(session), sql.text(id)])? }
+
+pub fn release_prompt(mut db: server.db.Database, session: str, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(RELEASE_PROMPT, [sql.text(session), sql.text(id)])? }
+
+pub fn mark_steered(mut db: server.db.Database, session: str, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(MARK_STEERED, [sql.text(session), sql.text(id)])? }
+
+pub fn take_steered(mut db: server.db.Database, session: str, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(STEERED_PROMPT, [sql.text(session), sql.text(id)])? else { return .None }
+    let _ = db.run(TAKE_STEERED, [sql.text(id)])?
+    let prompt = shown_prompt(row)
+    prompt.remove("steered")
+    .Some(prompt)
+}
+
+pub fn release_steered(mut db: server.db.Database, session: str, id: Option<str>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = match id {
+        .Some(known) => db.run(RELEASE_STEERED, [sql.text(session), sql.text(known)])?,
+        .None => db.run(RELEASE_ALL_STEERED, [sql.text(session)])?,
+    }
+}
+
+priv fn unknown_prompt(id: str) -> server.db.Failure { server.db.failed_with("Prompt queue item not found: $id") }
+
+priv fn prompt_by_id(mut db: server.db.Database, session: str, id: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(PROMPT_BY_ID, [sql.text(session), sql.text(id)])? else { fail unknown_prompt(id) }
+    shown_prompt(row)
+}
+
+priv fn take_pending(mut db: server.db.Database, session: str, id: Option<str>) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let found = match id {
+        .Some(known) => db.row(PENDING_PROMPT, [sql.text(session), sql.text(known)])?,
+        .None => db.row(PROMPTS_IN_STATE, [sql.text(session), sql.text("pending")])?,
+    }
+    let .Some(row) = found else { return .None }
+    let _ = db.run(CLAIM_PROMPT, [sql.text(row.owned("id") ?? "")])?
+    .Some(shown_prompt(row))
+}
+
+priv fn place_prompts(mut db: server.db.Database, session: str, ids: Vec<str>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let current = [prompt.owned("id") ?? "" for prompt in queued_prompts(mut db, session)?]
+    let placed = std.Set.new<str>()
+    let position: i64 = 0
+    for wanted in [ids.clone(), current.clone()] {
+        for id in wanted {
+            if !current.contains(id) || !placed.insert(id.clone()) { continue }
+            let _ = db.run(PLACE_PROMPT, [.Int(position), sql.text(session), sql.text(id)])?
+            position += 1
+        }
+    }
+    queued_prompts(mut db, session)?
+}
+
+priv fn shown_prompt(row: server.values.Value) -> server.values.Value {
+    let prompt = server.db.shown(row, "id session_id text created_at updated_at client_id")
+        .with_some("attachments", item_attachments(row.owned("attachments")))
+        .with_some("attribution", stored_attribution(row.owned("attribution")))
+    if row.is_text("origin", "system") { prompt = prompt.with_copy("origin", row) }
+    if (row.number_of("steered") ?? 0.0) == 1.0 { prompt = prompt.with_flag("steered", true) }
+    with_sender(move prompt, stored_sender(row))
+}

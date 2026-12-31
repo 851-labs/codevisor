@@ -1,0 +1,80 @@
+namespace server.muse
+
+priv const INVOKED_SKILL: str = "(?s)^/(\\S+)(?:\\s+(.*))?$$"
+
+pub fn token_usage(event: server.values.Value) -> server.values.Value {
+    let usage = event.record("usage")
+    let total = event.record("cumulative")
+    let cached = usage.number_of("cacheReadTokens")
+    update_of("usage_update")
+        .with_some_real("used", event.number_of("totalTokens"))
+        .with_some_real("inputTokens", total.number_of("promptTokens"))
+        .with_some_real("outputTokens", total.number_of("outputTokens"))
+        .with_some_real("totalTokens", total.number_of("totalTokens"))
+        .with_some_real("cachedInputTokens", if cached is .Some(_) { cached } else { usage.number_of("cachedTokens") })
+        .with_some_real("reasoningOutputTokens", usage.number_of("reasoningTokens"))
+}
+
+pub fn context_usage(event: server.values.Value) -> server.values.Value {
+    update_of("usage_update").with_some_real("used", event.number_of("usedTokens")).with_some_real("size", event.number_of("windowTokens"))
+}
+
+pub fn plan(event: server.values.Value) -> server.values.Value {
+    let entries: Vec<server.values.Value> = []
+    for item in event.items_of("items") { if plan_entry(item) is .Some(entry) { entries.push(entry) } }
+    update_of("plan").with("entries", server.values.list(entries))
+}
+
+pub fn skills_from(listed: server.values.Value) -> server.values.Value {
+    let skills: Vec<server.values.Value> = []
+    for row in listed.items_of("skills") { if skill_from(row) is .Some(skill) { skills.push(skill) } }
+    server.harness.session_skills(skills, "/", [])
+}
+
+pub fn turn_input(prompt: server.harness.Prompt, skills: Option<server.values.Value>) -> server.values.Value {
+    let images: Vec<server.values.Value> = []
+    let noted: Vec<server.harness.Attachment> = []
+    for attachment in prompt.attachments {
+        if attachment.is_image && attachment.inline is .Some(inline) {
+            images.push(server.values.object().with_text("base64Data", inline.base64).with_text("mediaType", inline.mime_type).with_text("type", "image"))
+        } else {
+            noted.push(attachment.clone())
+        }
+    }
+    let text = server.harness.with_attachment_notes(prompt.text, noted)
+    let parts: Vec<server.values.Value> = []
+    if invoked_skill(text, skills ?? server.values.object()) is .Some(skill) { parts.push(skill) } else if text != "" { parts.push(text_block(text)) }
+    parts.append_cloned(images)
+    server.values.list(parts)
+}
+
+priv fn invoked_skill(text: str, known: server.values.Value) -> Option<server.values.Value> {
+    let invoked = server.text.first_match(std.text.trim(text), INVOKED_SKILL)?
+    let name = invoked.said(1)
+    if !known.items_of("skills").to_vec().any({ skill => skill.is_text("invocation", "/$name") }) { return .None }
+    let skill = server.values.object().with_text("selector", name).with_text("type", "skill")
+    let args = std.text.trim(invoked.said(2)).clone()
+    .Some(if args == "" { skill } else { skill.with_text("arguments", args) })
+}
+
+priv fn plan_entry(item: server.values.Value) -> Option<server.values.Value> {
+    let status = match item.owned("status") ?? "" {
+        "pending" => "pending",
+        "inProgress" => "in_progress",
+        "completed" => "completed",
+        _ => return .None,
+    }
+    .Some(server.values.object().with_text("content", item.filled("text")?).with_text("priority", "medium").with_text("status", status))
+}
+
+priv fn skill_from(row: server.values.Value) -> Option<server.values.Value> {
+    let selector = row.filled("selector")?
+    let description = std.text.trim(row.owned("description") ?? "").clone()
+    let source = row.owned("source") ?? ""
+    let is_known_source = source == "user" || source == "project"
+    .Some(server.values.object()
+        .with_text("invocation", "/$selector")
+        .with_text("name", row.filled("displayName") ?? selector)
+        .with_some_text("description", if description == "" { Option.None } else { Option.Some(description) })
+        .with_some_text("source", if is_known_source { Option.Some(source) } else { Option.None }))
+}

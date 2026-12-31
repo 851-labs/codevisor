@@ -1,0 +1,121 @@
+namespace server.vault
+
+pub bundle VaultHost = { server.secrets.Sealing, server.https.Https, server.files.Access, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.ProcSys, std.os.Libc }
+
+struct Standing { status: str, credential: Option<server.values.Value> }
+
+struct Cloud { membership: server.cloud.Membership, id: str }
+
+priv const FOLDER: str = "shared-credentials"
+priv const ID: str = r"^[a-zA-Z0-9_-]{16,100}$"
+priv const LOCAL_OWNER: str = "local"
+priv const CLOUD_MS: u64 = 10000
+priv const CONFLICT: u64 = 409
+priv const ACCOUNT_HEADER: str = "x-codevisor-account"
+
+fn coordinate(data: str, id: str, command: Command) -> Standing needs { VaultHost } fails { Refusal } {
+    let path = credential_path(data, id)?
+    checked(try server.files.create_private_folder(server.files.folder_of(path)))?
+    if !server.files.exists(path) { checked(try server.files.write_privately(path, "{}"))? }
+    checked(try server.files.take_lock(path))?
+    defer server.files.give_lock(path)
+    let stored = read_saved(path)?
+    if checked(try server.cloud.membership(data))? is .Some(membership) { return Cloud { membership: membership.clone(), id: id.clone() }.coordinate(path, stored, command)? }
+    if stored.has("cloud") { fail outage("Connect to sync this account") }
+    let next = coordinated(record_in(stored), command, LOCAL_OWNER, server.text.now_ms())
+    save(path, server.values.object().with_some("record", next.record.clone()))?
+    Standing { status: next.status.clone(), credential: shown_credential(next.record) }
+}
+
+fn saved_credential(data: str, id: str) -> Option<server.values.Value> needs { VaultHost } {
+    let .Ok(path) = try credential_path(data, id) else { return .None }
+    let .Ok(stored) = try read_saved(path) else { return .None }
+    if !stored.has("cloud") { return record_in(stored) }
+    let .Ok(membership) = try server.cloud.membership(data) else { return .None }
+    let .Some(known) = membership else { return .None }
+    if stored.is_text("binding", known.binding()) { record_in(stored) } else { .None }
+}
+
+fn credential_path(data: str, id: str) -> str fails { Refusal } {
+    if !server.text.matches(id, ID) { fail outage("Invalid credential id") }
+    server.files.join(server.files.join(data, FOLDER), "$id.json")
+}
+
+fn save(path: str, value: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { Refusal } { checked(try server.files.write_privately(path, value.to_pretty_json()))? }
+
+pub fn checked<T: ?Discard>(move outcome: Result<T, server.thrown.Thrown>) -> T fails { Refusal } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail outage(thrown.message),
+    }
+}
+
+priv fn Cloud.coordinate(cloud: Cloud, path: str, stored: server.values.Value, command: Command) -> Standing needs { VaultHost } fails { Refusal } {
+    let address = cloud.membership.address.clone()
+    if stored.has("cloud") && !stored.is_text("cloud", address) { fail refused(.SignInAgain) }
+    let account = stored.owned("account")
+    if account is .None { account = .Some(cloud.send(.None, Command { action: .Read })?.1) }
+    let answer = cloud.adopt(path, stored, account)?
+    let (standing, owner) = cloud.send(if answer is .Some(known) { .Some(known.clone()) } else { account }, command)?
+    save(path, cloud.saved(owner, standing.credential))?
+    standing
+}
+
+priv fn Cloud.adopt(cloud: Cloud, path: str, stored: server.values.Value, account: Option<str>) -> Option<str> needs { VaultHost } fails { Refusal } {
+    if stored.has("cloud") { return .None }
+    let .Some(record) = record_in(stored) else {
+        save(path, cloud.saved(account ?? "", .None))?
+        return .None
+    }
+    if record.has("operation") { fail outage("Account refresh must finish before connecting") }
+    let command = if record.is_on("revoked") { Command { action: .Revoke } } else { Command { action: .Seed, sealed: record.said("sealed") } }
+    let (seeded, owner) = cloud.send(account, command)?
+    save(path, cloud.saved(owner, seeded.credential))?
+    .Some(owner)
+}
+
+priv fn Cloud.saved(cloud: Cloud, account: str, credential: Option<server.values.Value>) -> server.values.Value {
+    server.values.object()
+        .with_text("cloud", cloud.membership.address)
+        .with_text("account", account)
+        .with_text("binding", cloud.membership.binding())
+        .with_some("record", credential.clone())
+}
+
+priv fn Cloud.send(cloud: Cloud, account: Option<str>, command: Command) -> (Standing, str) needs { VaultHost } fails { Refusal } {
+    let headers: Vec<server.https.Header> = [
+        server.https.Header { name: "x-api-key", value: cloud.membership.api_key.clone() },
+        server.https.Header { name: "content-type", value: "application/json" },
+    ]
+    if account is .Some(known) { headers.push(server.https.Header { name: ACCOUNT_HEADER, value: known.clone() }) }
+    let request = server.https.Request { url: "${cloud.membership.api}/api/machine/credentials/${server.text.uri_component(cloud.id)}", method: "POST", headers, body: command.shown().to_json(), timeout_ms: CLOUD_MS, is_web: true, stays_put: true }
+    let stream = match move try request.open() {
+        .Ok(stream) => move stream,
+        .Err(thrown) => fail outage(thrown.message),
+    }
+    defer server.https.Stream.release(move stream)
+    let body = std.bytes.Bytes.new()
+    stream.follow { bytes => body.push_bytes(bytes) }
+    if stream.problem() is .Some(problem) { fail outage(problem) }
+    if stream.status() == CONFLICT { fail refused(.SignInAgain) }
+    if stream.status() < 200 || stream.status() >= 300 { fail outage("Account sync is unavailable") }
+    let scope = stream.header(ACCOUNT_HEADER) ?? fail refused(.SignInAgain)
+    if account is .Some(known) { if known != scope { fail refused(.SignInAgain) } }
+    let answer = server.values.parse_json(body.view_of()) ?? fail outage("Account sync answered something that can't be read")
+    (Standing { status: answer.said("status"), credential: shown_credential(answer.part("credential")) }, scope)
+}
+
+priv fn read_saved(path: str) -> server.values.Value needs { std.sys.Fs } fails { Refusal } {
+    server.values.parse_json_text(checked(try server.files.text_of(path))?) ?? fail outage("$path can't be read")
+}
+
+priv fn record_in(stored: server.values.Value) -> Option<server.values.Value> {
+    let record = stored.object_of("record")?
+    .Some(record.to_owned())
+}
+
+priv fn shown_credential(record: Option<server.values.Value>) -> Option<server.values.Value> {
+    let known = record?
+    if !known.is_object() { return .None }
+    .Some(server.values.object().with_copy("generation", known).with_copy("sealed", known).with_copy("revoked", known))
+}

@@ -1,0 +1,160 @@
+namespace server.resumes
+
+fn handle(app: server.app.App, subject: str, trigger: Trigger) needs { server.app.AppHost } fails { server.db.Failure } {
+    match trigger {
+        .Stopped { resets_at, account } => schedule_after_stop(app, subject, resets_at, account)?,
+        .TurnStarted => settle_started(app, subject)?,
+        .TurnFinished => finish_resume(app, subject)?,
+        .Archived => { let _ = forget_resume(app, subject)? },
+        .AccountsChanged => follow_active_account(app, subject)?,
+        .SignedIn { account } => recheck_account(app, account)?,
+    }
+}
+
+fn check_due(app: server.app.App) needs { server.app.AppHost } fails { server.db.Failure } {
+    for resume in app.with_store({ mut store => server.chats.waiting_auto_resumes(mut store.db)? })? {
+        if free_slots(app) == 0 { return }
+        if (time_of(resume.said("checkAt")) ?? 0.0) > server.text.now_ms() { return }
+        check(app, resume)?
+    }
+}
+
+fn forget_resume(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let had_progress = app.resuming.get(chat) is .Some(_)
+    app.resuming.drop(chat)
+    app.resume_slots.drop(chat)
+    let is_deleted = app.with_store({ mut store => server.chats.delete_auto_resume(mut store.db, chat)? })?
+    if !is_deleted && !had_progress { return false }
+    tell_resume(app, chat, "cleared", .None)?
+    true
+}
+
+fn save_resume(app: server.app.App, pending: server.values.Value, check_at: f64) needs { server.app.AppHost } fails { server.db.Failure } {
+    let record = pending.clone().with_text("state", "waiting").with_text("checkAt", server.text.moment_text(check_at))
+    let _ = app.with_store({ mut store => server.chats.save_auto_resume(mut store.db, record)? })?
+}
+
+fn mark_resuming(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    if app.resuming.get(chat) is .Some(known) { if known.is_text("state", "resuming") { return } }
+    app.resuming.put(chat, server.values.object().with_text("state", "resuming"))
+    tell_resume(app, chat, "resuming", .None)?
+}
+
+fn without_reset(resume: server.values.Value) -> server.values.Value { resume.clone().without("resetsAt").without("state").without("checkAt") }
+
+fn limits_of(app: server.app.App, chat: str) -> LimitState needs { server.app.AppHost } {
+    let problem: Option<server.values.Value> = try {
+        Option.Some(server.sessions.read_limits(app, server.sessions.summary_of(app, chat)?)?)
+    } catch {
+        server.http.Refused { .. } => .None,
+        server.http.Gone {} => .None,
+        server.db.Failure { .. } => .None,
+        server.link.Failure { .. } => .None,
+    }
+    limit_state(problem ?? server.values.object(), server.text.now_ms())
+}
+
+priv fn check(app: server.app.App, resume: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    match limits_of(app, resume.said("sessionId")) {
+        .Clear => resume_now(app, resume)?,
+        .Blocked { resets_at } => wait_for_reset(app, resume, resets_at)?,
+        .BlockedWithoutReset => wait_again(app, resume)?,
+    }
+}
+
+priv fn wait_for_reset(app: server.app.App, resume: server.values.Value, resets_at: f64) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = resume.said("sessionId")
+    app.resuming.drop(chat)
+    save_resume(app, resume.clone().with_text("resetsAt", server.text.moment_text(resets_at)), check_after_reset(resets_at, server.text.now_ms()))?
+    tell_resume(app, chat, "scheduled", .Some(resets_at))?
+}
+
+priv fn wait_again(app: server.app.App, resume: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = resume.said("sessionId")
+    let checks = (resume.number_of("checks") ?? 0.0) + 1.0
+    if checks > MOST_CHECKS {
+        let _ = forget_resume(app, chat)?
+        return
+    }
+    save_resume(app, without_reset(resume).with_real("checks", checks), check_after_backoff(checks, server.text.now_ms()))?
+    if app.resuming.get(chat) is .None { return }
+    app.resuming.drop(chat)
+    tell_resume(app, chat, "scheduled", .None)?
+}
+
+priv fn resume_now(app: server.app.App, resume: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = resume.said("sessionId")
+    let _ = app.with_store({ mut store => server.chats.save_auto_resume(mut store.db, resume.clone().with_text("state", "resuming"))? })?
+    mark_resuming(app, chat)?
+    hold_slot(app, chat)
+    if (try continue_turn(app, chat)) is .Err(_) { fail_resume(app, chat)? }
+}
+
+priv fn fail_resume(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.resume_slots.drop(chat)
+    let _ = app.with_store({ mut store => server.chats.delete_auto_resume(mut store.db, chat)? })?
+    app.resuming.put(chat, server.values.object().with_text("state", "failed"))
+    tell_resume(app, chat, "failed", .None)?
+}
+
+priv fn schedule_after_stop(app: server.app.App, chat: str, resets_at: Option<str>, account: Option<str>) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.resuming.drop(chat)
+    app.resume_slots.drop(chat)
+    let checks = checks_after_stop(app, chat)?
+    if checks > MOST_CHECKS {
+        let _ = forget_resume(app, chat)?
+        return
+    }
+    let session = server.sessions.summary_of(app, chat)?
+    let pending = server.values.object()
+        .with_text("sessionId", chat)
+        .with_copy("harnessId", session)
+        .with_real("checks", checks)
+        .with_some_text("harnessAccountId", server.text.either(account, session.owned("harnessAccountId")))
+    if active_account(app, session.said("harnessId"))? is .Some(active) {
+        if pending.has("harnessAccountId") && pending.said("harnessAccountId") != active { return check_on_account(app, pending, active)? }
+    }
+    schedule_first_check(app, pending, known_reset(app, chat, resets_at))?
+}
+
+priv fn schedule_first_check(app: server.app.App, pending: server.values.Value, resets_at: Option<f64>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chat = pending.said("sessionId")
+    let now = server.text.now_ms()
+    let .Some(at) = resets_at else {
+        save_resume(app, pending, check_after_backoff(pending.number_of("checks") ?? 0.0, now))?
+        return tell_resume(app, chat, "scheduled", .None)?
+    }
+    save_resume(app, pending.clone().with_text("resetsAt", server.text.moment_text(at)), check_after_reset(at, now))?
+    tell_resume(app, chat, "scheduled", resets_at)?
+}
+
+priv fn known_reset(app: server.app.App, chat: str, told: Option<str>) -> Option<f64> needs { server.app.AppHost } {
+    if future_reset(told, server.text.now_ms()) is .Some(at) { return .Some(at) }
+    if limits_of(app, chat) is .Blocked { resets_at } { .Some(resets_at) } else { .None }
+}
+
+priv fn checks_after_stop(app: server.app.App, chat: str) -> f64 needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(previous) = app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? else { return 0.0 }
+    if previous.is_text("state", "resuming") { (previous.number_of("checks") ?? 0.0) + 1.0 } else { 0.0 }
+}
+
+priv fn finish_resume(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.resume_slots.drop(chat)
+    let .Some(resume) = app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? else { return }
+    if !resume.is_text("state", "resuming") { return }
+    if app.resuming.get(chat) is .Some(progress) { if progress.is_text("state", "resuming") { return fail_resume(app, chat)? } }
+    let _ = app.with_store({ mut store => server.chats.delete_auto_resume(mut store.db, chat)? })?
+}
+
+priv fn settle_started(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.resume_slots.drop(chat)
+    if app.with_store({ mut store => server.chats.auto_resume(mut store.db, chat)? })? is .Some(resume) {
+        if resume.is_text("state", "waiting") {
+            let _ = forget_resume(app, chat)?
+            return
+        }
+    }
+    if app.resuming.get(chat) is .None { return }
+    app.resuming.drop(chat)
+    tell_resume(app, chat, "cleared", .None)?
+}

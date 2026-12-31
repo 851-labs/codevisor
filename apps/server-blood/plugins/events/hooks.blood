@@ -1,0 +1,105 @@
+namespace server.plugins.events
+
+priv const LIFETIME_MS: f64 = 86400000.0
+priv const MARGIN_MS: f64 = 3600000.0
+priv const LEAST_REFRESH_MS: f64 = 60000.0
+priv const MS_IN_SECOND: f64 = 1000.0
+priv const HASH_LENGTH: u64 = 16
+priv const MOST_SEEN: u64 = 2000
+priv const SECRETS_GROUP: str = "local.plugin-webhook-secrets"
+
+pub fn take_webhook(app: server.app.App, request: server.values.Value) needs { server.app.AppHost } {
+    let inbox = request.said("inboxId")
+    if app.watching.routes.get(inbox) is .Some(route) {
+        let told = try deliver_to_ingress(app, route, request)
+        if told is .Err(trouble) { log_source_trouble(trouble.message) }
+    }
+    if app.watching.hooks.get(inbox) is .Some(hook) {
+        let taken = try take_signed(app, hook, request)
+        if taken is .Err(trouble) { log_source_trouble(trouble.message) }
+    }
+}
+
+fn Worker.hold_webhook(worker: Worker, type: server.values.Value) -> f64 needs { server.app.AppHost } fails { Trouble } {
+    let hook = worker.open_hook()?
+    let inbox = hook.said("inboxId")
+    worker.app.watching.hooks.put(inbox, hook)
+    let held = try worker.renew_until_over(hook, type)
+    worker.app.watching.hooks.drop(inbox)
+    if !worker.app.is_closing() { worker.close_hook(hook, type) }
+    if held is .Err(trouble) { fail trouble.clone() }
+    0.0
+}
+
+priv fn Worker.renew_until_over(worker: Worker, hook: server.values.Value, type: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    while !worker.is_over() {
+        let delivery = server.values.object().with_text("mode", "webhook").with_copy("url", hook).with_copy("secret", hook)
+        let wish = worker.wish()?.with_text("name", type.said("name")).with("delivery", delivery).with_real("ttlMs", LIFETIME_MS)
+        let granted = worker.ask("events/subscribe", wish)?
+        worker.save_cursor(granted.owned("cursor"))?
+        worker.stop.wait(refresh_delay(granted.owned("refreshBefore"), server.text.now_ms()))
+    }
+}
+
+priv fn Worker.open_hook(worker: Worker) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let device = worker.app.cloud.device() ?? fail Trouble { message: "Webhook delivery needs Codevisor Cloud" }
+    let entry = server_with(known(try known_servers(worker.app))?, worker.source.said("serverId")) ?? fail Trouble { message: "Webhook delivery needs Codevisor Cloud" }
+    let hash = server.shared.digest(worker.key)
+    let target = server.values.object()
+        .with_text("plugin", server.plugins.accounts.plugin_key(entry))
+        .with_text("accountId", worker.source.said("accountId"))
+        .with_text("ingress", "events.$device.${hash[..HASH_LENGTH]}")
+    let inbox = ensured_inbox(worker.app, target)?
+    subscribe_inbox(worker.app, inbox.id)?
+    server.values.object()
+        .with_text("inboxId", inbox.id)
+        .with_text("url", inbox.url)
+        .with_text("secret", stored(try secret_for(worker.app, inbox.id))?)
+        .with_text("key", worker.key)
+        .with("source", worker.source.clone())
+}
+
+priv fn Worker.close_hook(worker: Worker, hook: server.values.Value, type: server.values.Value) needs { server.app.AppHost } {
+    let wish = server.values.object()
+        .with_text("name", type.said("name"))
+        .with("arguments", worker.source.record("arguments"))
+        .with("delivery", server.values.object().with_copy("url", hook))
+    let _ = try ask_plugin(worker.app, worker.source.said("serverId"), worker.source.owned("accountId"), "events/unsubscribe", wish, { => worker.app.is_closing() })
+    let _ = try unsubscribe_inbox(worker.app, hook.said("inboxId"))
+}
+
+fn refresh_delay(refresh_before: Option<str>, now: f64) -> f64 {
+    let written = refresh_before ?? return LIFETIME_MS - MARGIN_MS
+    let at = server.text.moment_of(written) ?? return LEAST_REFRESH_MS
+    std.f64.max(LEAST_REFRESH_MS, at.to_f64() - MARGIN_MS - now)
+}
+
+priv fn secret_for(app: server.app.App, inbox: str) -> str needs { server.app.AppHost } fails { server.db.Failure } {
+    let fresh = new_webhook_secret() ?? fail server.db.failed_with("This machine couldn't make a webhook secret")
+    app.with_store({ mut store =>
+        for entry in server.settings.synced_entries(mut store.db, SECRETS_GROUP)? { if entry.is_text("key", inbox) && entry.owned("value") is .Some(secret) { return secret.clone() } }
+        let stamp = server.values.object().with_real("wallMs", server.text.now_ms()).with_number("counter", 0).with_text("deviceId", "local")
+        let _ = server.settings.merge_synced_entries(mut store.db, SECRETS_GROUP, [server.settings.synced_entry(inbox, server.values.text(fresh), stamp)])?
+        fresh.clone()
+    })?
+}
+
+priv fn take_signed(app: server.app.App, hook: server.values.Value, request: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    let headers = request.record("headers")
+    let body = std.text.from_utf8_lossy(std.enc.base64_decode_vec_with(std.bytes.of_str(request.said("body")), .Standard, .Lenient) ?? [])
+    if !is_signed(hook.said("secret"), headers, body, (server.text.now_ms() / MS_IN_SECOND).floor()) { return }
+    if app.watching.seen.list().len() >= MOST_SEEN { app.watching.seen.clear() }
+    if !app.watching.seen.add(header_named(headers, "webhook-id") ?? "") { return }
+    let record = server.values.parse_json_text(body) ?? fail Trouble { message: "A webhook's body wasn't JSON" }
+    let is_gap = record.is_text("type", "gap")
+    if !is_gap && record.owned("type") is .Some(_) { return }
+    if !is_gap {
+        let _ = try { take_occurrences(app, hook.record("source"), occurrences_in([record.clone()]))? } catch {
+            server.db.Failure { message, .. } => fail Trouble { message },
+            server.http.Refused { message, .. } => fail Trouble { message },
+        }
+    }
+    let cursor = record.owned("cursor")
+    if cursor is .None { return }
+    stored(try app.with_store({ mut store => server.plugins.save_event_cursor(mut store.db, hook.said("key"), cursor)? }))?
+}

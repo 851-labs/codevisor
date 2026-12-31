@@ -1,0 +1,54 @@
+namespace server.browser
+
+const DEEP_OUTLINE: u64 = 60
+priv const USUAL_OUTLINE: f64 = 30.0
+
+fn visit(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "tab_info" => answer(server.values.object().with_text("id", page.target.id).with_all(act.browser.information_or_known(page)?.shown())),
+        "navigate" => .Some(navigate(act, page)?),
+        "back" => .Some(step(act, page, -1)?),
+        "forward" => .Some(step(act, page, 1)?),
+        "reload" => .Some(reload(act, page)?),
+        "snapshot" => .Some(server.elements.snapshot(act.browser, page, outline_depth(act), act.args.part("root"), act.args.part("offset"))?),
+        "screenshot" => .Some(take_screenshot(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn outline_depth(act: Act) -> u64 { std.f64.max(1.0, std.f64.min(DEEP_OUTLINE.to_f64(), act.args.number_of("depth") ?? USUAL_OUTLINE)).to_u64() }
+
+priv fn navigate(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let address = act.text("url")?
+    let budget = act.budget()?
+    let visit = act.browser.begin_visit(page, address, act.args)?
+    defer act.browser.end_visit(page, visit)
+    let sent: Option<server.values.Value> = act.browser.send_unless_dialog(page, "Page.navigate", server.values.object().with_text("url", address), budget) catch { problem => fail slow_navigation(problem, budget) }
+    let .Some(answered) = sent else { return arrived(act, page)? }
+    if act.browser.visit_failure(page, visit, answered.owned("errorText")) is .Some(problem) { fail problem }
+    act.browser.wait_until_ready(page)?
+    arrived(act, page)?
+}
+
+priv fn step(act: Act, page: server.tabs.Page, by: i64) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let history = act.browser.send_to(page, "Page.getNavigationHistory", server.values.object())?
+    let entries = history.items_of("entries").to_vec()
+    let at = (history.number_of("currentIndex") ?? 0.0).to_i64() + by
+    if at < 0 || at.to_u64() >= entries.len() { fail plain("There is no page to navigate ${act.tool}") }
+    let entry = entries[at.to_u64()].number_of("id") ?? 0.0
+    move_page(act, page, "Page.navigateToHistoryEntry", server.values.object().with_real("entryId", entry))?
+}
+
+priv fn reload(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { move_page(act, page, "Page.reload", server.values.object())? }
+
+priv fn move_page(act: Act, page: server.tabs.Page, method: str, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.browser.send_unless_dialog(page, method, params, server.cdp.PATIENCE_MS)? is .Some(_) { act.browser.wait_until_ready(page)? }
+    arrived(act, page)?
+}
+
+priv fn arrived(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { act.browser.page_result(page, server.tabs.delivered(act.tool))? }
+
+priv fn slow_navigation(problem: server.thrown.Thrown, budget: u64) -> server.thrown.Thrown {
+    if !problem.message.starts_with("${server.cdp.TIMED_OUT}: Page.navigate") { return problem.clone() }
+    plain("The page did not answer within $budget ms. Pass a larger timeoutMs to goto (up to ${server.tabs.LONGEST_WAIT_MS}).")
+}

@@ -1,0 +1,133 @@
+namespace server.opencode
+
+priv const DEFAULT_VARIANT: str = "default"
+priv const CATALOG_ATTEMPTS: u64 = 200
+priv const CATALOG_POLL_NS: u64 = 25000000
+priv const BUILTIN_FOLDER: str = "/builtin/"
+
+pub struct Catalog {
+    pub models: Vec<Model> = [],
+    pub default_model: ModelRef = ModelRef {},
+    pub modes: Vec<server.values.Value> = [],
+    pub default_mode: str = "",
+    pub commands: Vec<str> = [],
+    pub skills: server.values.Value = server.values.object(),
+}
+
+@derive(Eq) pub struct ModelRef { pub provider: str = "", pub id: str = "", pub variant: Option<str> = .None }
+
+pub struct Model { pub provider: str, pub id: str, pub name: str, pub variants: Vec<str>, pub context: Option<f64> }
+
+pub fn Server.load_catalog(engine: Server, folder: str) -> Catalog needs { server.https.Https, std.sys.Clock } fails { Problem } {
+    for attempt in 0..CATALOG_ATTEMPTS {
+        let has_plugins = items_in(engine.get_in("/api/plugin", folder)?).len() > 0
+        if has_plugins && engine.read_catalog(folder)? is .Some(catalog) { return catalog }
+        std.sys.Clock.sleep(std.time.nanos(CATALOG_POLL_NS))
+    }
+    let .Some(late) = engine.read_catalog(folder)? else { fail Problem { message: "OpenCode has no models or agents available for this project." } }
+    late
+}
+
+pub fn model_ref_from(value: server.values.Value) -> Option<ModelRef> {
+    .Some(ModelRef { provider: value.owned("providerID")?, id: value.owned("id")?, variant: value.filled("variant") })
+}
+
+pub fn ModelRef.to_value(model: ModelRef) -> server.values.Value {
+    server.values.object().with_text("id", model.id).with_text("providerID", model.provider).with_some_text("variant", model.variant)
+}
+
+pub fn ModelRef.shown(model: ModelRef) -> str { "${model.provider}/${model.id}" }
+
+pub fn Catalog.model(catalog: Catalog, wanted: ModelRef) -> Option<Model> {
+    for model in catalog.models { if model.provider == wanted.provider && model.id == wanted.id { return .Some(model.clone()) } }
+    .None
+}
+
+pub fn Model.shown(model: Model) -> str { "${model.provider}/${model.id}" }
+
+pub fn items_in(answer: server.values.Value) -> Vec<server.values.Value> { [item.clone() for item in answer.items_of("data") if item.is_object()] }
+
+priv fn Server.read_catalog(engine: Server, folder: str) -> Option<Catalog> needs { server.https.Https } fails { Problem } {
+    let models = known_models(items_in(engine.get_in("/api/model", folder)?))
+    let preferred = model_ref_from(engine.get_in("/api/model/default", folder)?.record("data"))
+    let commands = items_in(engine.get_in("/api/command", folder)?)
+    let skills = items_in(engine.get_in("/api/skill", folder) ?? server.values.object())
+    let modes = known_modes(items_in(engine.get_in("/api/agent", folder)?))
+    if models.len() == 0 || modes.len() == 0 { return .None }
+
+    let default_mode = modes[0].owned("id") ?? ""
+    .Some(Catalog {
+        default_model: default_among(models, preferred),
+        models,
+        modes,
+        default_mode,
+        commands: [command.owned("name") ?? "" for command in commands if command.has("name")],
+        skills: skills_among(skills, folder),
+    })
+}
+
+priv fn default_among(models: Vec<Model>, preferred: Option<ModelRef>) -> ModelRef {
+    let at: u64 = match preferred {
+        .Some(wanted) => models.find_index({ model => model.provider == wanted.provider && model.id == wanted.id }) ?? 0,
+        .None => 0,
+    }
+    let model = models[at]
+    ModelRef {
+        provider: model.provider.clone(),
+        id: model.id.clone(),
+        variant: if model.variants.contains(DEFAULT_VARIANT) { .Some(DEFAULT_VARIANT.clone()) } else { .None },
+    }
+}
+
+priv fn known_models(entries: Vec<server.values.Value>) -> Vec<Model> {
+    let models: Vec<Model> = []
+    for entry in entries { if known_model(entry) is .Some(model) { models.push(model) } }
+    models
+}
+
+priv fn known_model(entry: server.values.Value) -> Option<Model> {
+    if entry.flag_of("enabled") == .Some(false) { return .None }
+    let id = entry.owned("id")?
+    let context = entry.record("limit").number_of("context") ?? 0.0
+    .Some(Model {
+        provider: entry.owned("providerID")?,
+        name: entry.filled("name") ?? id.clone(),
+        id,
+        variants: [variant.owned("id") ?? "" for variant in entry.items_of("variants") if variant.text_of("id") is .Some(_)],
+        context: if context > 0.0 { .Some(context) } else { .None },
+    })
+}
+
+priv fn known_modes(entries: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let modes: Vec<server.values.Value> = []
+    for entry in entries {
+        let .Some(id) = entry.owned("id") else { continue }
+        if entry.is_text("mode", "subagent") || entry.is_on("hidden") { continue }
+        modes.push(server.acp.described_mode(server.values.object()
+            .with_text("id", id)
+            .with_text("name", entry.filled("name") ?? id.clone())
+            .with_some_text("description", entry.filled("description"))))
+    }
+    modes
+}
+
+priv fn skills_among(entries: Vec<server.values.Value>, folder: str) -> server.values.Value {
+    let skills: Vec<server.values.Value> = []
+    for entry in entries {
+        let .Some(id) = entry.owned("id") else { continue }
+        skills.push(server.values.object()
+            .with_text("invocation", "/$id")
+            .with_text("name", id)
+            .with_some_text("description", entry.filled("description"))
+            .with_some_text("source", source_of(entry.filled("path"), folder)))
+    }
+    server.harness.session_skills(skills, "/", [server.harness.COMPACT_COMMAND.clone()])
+}
+
+priv fn source_of(path: Option<str>, folder: str) -> Option<str> {
+    let known = path?
+    if known.starts_with(BUILTIN_FOLDER) { return .Some("builtin") }
+    let place = std.path.normalize(known)
+    let home = std.path.normalize(folder)
+    if place == home || place.starts_with("$home/") { .Some("project") } else { .Some("user") }
+}

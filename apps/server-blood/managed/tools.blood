@@ -1,0 +1,64 @@
+namespace server.managed
+
+priv const CODEVISOR: str = "codevisor."
+priv const JOBS: str = "jobs."
+priv const AGENTS: str = "agents."
+priv const FLEET: str = "fleet."
+priv const CHILD_TOOLS: [str; 6] = ["agents.start", "agents.list", "agents.wait", "agents.status", "agents.archive", "agents.message"]
+priv const OWN_SUBSCRIPTIONS: [str; 2] = ["agents.subscriptions", "agents.unsubscribe"]
+priv const BAD_CALL: u16 = 400
+
+pub fn answer_tool(run: server.gateway.Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let given = if args.is_object() { args.clone() } else { server.values.object() }
+    if run.remote is .Some(_) { return machine_answer(run, path, given)? }
+    if path.starts_with(FLEET) { fail misuse("Unknown tool") }
+    if is_plugin_path(path) { return machine_answer(run, path, given)? }
+    if !path.starts_with(CODEVISOR) { fail misuse("Choose a paired machine for $path with machines.get().") }
+
+    let tool = tool_name(run.app, path)
+    if tool.starts_with(JOBS) { return job_answer(run, tool, given)? }
+    if tool == "agents.start" && given.has("sandbox") { return server.gateway.built_in_answer(run, tool, given)? }
+    if CHILD_TOOLS.to_vec().contains(tool) { return child_answer(run, tool, given)? }
+    if tool.starts_with(AGENTS) && !OWN_SUBSCRIPTIONS.to_vec().contains(tool) { let _ = ask_child(run, "status", server.values.object().with_text("agentId", agent_in(given)?))? }
+    machine_answer(run, path, given)?
+}
+
+fn tool_name(app: server.app.App, path: str) -> str { app.toolbox.current_name(path.strip_prefix(CODEVISOR) ?? path) }
+
+fn misuse(message: str) -> server.sandbox.ToolProblem { server.sandbox.ToolProblem { message: message.clone(), status: BAD_CALL } }
+
+fn for_tool<T: ?Discard>(move outcome: Result<T, Trouble>) -> T fails { server.sandbox.ToolProblem } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(trouble) => {
+            let refusal = trouble.refusal()
+            fail server.sandbox.ToolProblem { message: refusal.message, code: refusal.code, details: refusal.details, status: refusal.status }
+        },
+    }
+}
+
+fn agent_in(args: server.values.Value) -> str fails { server.sandbox.ToolProblem } {
+    let id = args.said("agentId")
+    if server.text.is_uuid(id) { id } else { fail misuse("agentId must be the id of an agent") }
+}
+
+fn text_in(args: server.values.Value, name: str) -> str fails { server.sandbox.ToolProblem } { args.filled(name) ?? fail misuse("$name is required and can't be empty") }
+
+fn one_of(args: server.values.Value, name: str, choices: Vec<str>) -> Option<str> fails { server.sandbox.ToolProblem } {
+    let .Some(given) = args.part(name) else { return .None }
+    if given.is_null() { return .None }
+    let chosen = given.as_text() ?? ""
+    if !choices.contains("$chosen") { fail misuse("$name must be one of ${std.text.join(choices, ", ")}") }
+    .Some("$chosen")
+}
+
+priv fn job_answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let own = run.app.jobs.list(run.door.chat)
+    if tool == "jobs.list" {
+        let now = std.sys.Clock.now()
+        return server.values.object().with("items", server.values.list([job.shown(now).without("result") for job in own]))
+    }
+    let id = args.said("jobId")
+    if !own.any({ job => job.id == id }) { fail misuse(server.jobs.not_found_text(id)) }
+    server.gateway.built_in_answer(run, tool, args)?
+}

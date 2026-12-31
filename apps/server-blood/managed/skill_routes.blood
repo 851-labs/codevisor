@@ -1,0 +1,27 @@
+namespace server.managed
+
+fn skill_reply(app: server.app.App, request: server.http.Request) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.is("GET", "/v1/composer-skills") {
+        return .Some(server.http.ok(server.values.object().with("skills", server.gateway.composer_skills(all_skills(app)))))
+    }
+    if request.is("GET", "/v1/skills") {
+        return .Some(server.http.ok(server.values.object().with_text("dir", "").with("skills", server.values.list([shown_skill(skill) for skill in saved_skills(app)]))))
+    }
+    let parts = path_parts(request)
+    if request.method != "GET" || parts.len() != 3 || parts[0] != "v1" || parts[1] != "skills" { return .None }
+    let content = skill_document(app, server.text.decoded_component(parts[2]) ?? "") ?? fail server.http.not_found("Unknown skill")
+    .Some(server.http.ok(server.values.object().with_text("content", content)))
+}
+
+priv fn shown_skill(skill: server.gateway.SkillEntry) -> server.values.Value {
+    server.values.object().with_text("name", skill.name).with_text("directoryName", skill.name).with_text("description", skill.summary).with_text("path", "")
+}
+
+priv fn skill_document(app: server.app.App, name: str) -> Option<str> needs { server.app.AppHost } {
+    for skill in saved_skills(app) {
+        if skill.name != name { continue }
+        if skill.source is .Archived { body, files } { return server.syncing.file_in(files, DOCUMENT) }
+        return try server.skills.skill_text(app.settings.skills_folder?, name)
+    }
+    .None
+}

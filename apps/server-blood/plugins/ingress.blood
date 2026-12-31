@@ -1,0 +1,11 @@
+namespace server.plugins
+
+pub fn ingress_urls(app: server.app.App, id: str, account: str) -> Vec<server.plugins.accounts.IngressUrl> needs { server.app.AppHost } fails { server.http.Refused } { server.plugins.events.ingress_urls(app, id, account)? }
+
+pub fn guide_urls(app: server.app.App, id: str, account: str) -> Result<Vec<server.plugins.accounts.IngressUrl>, server.http.Refused> needs { server.app.AppHost } {
+    if app.cloud.device() is .None { return .Ok([]) }
+    match try ingress_urls(app, id, account) {
+        .Ok(urls) => .Ok(urls.clone()),
+        .Err(_) => .Err(server.http.coded(502, "Couldn't get this account's webhook URL from Codevisor Cloud. Check your connection and try again.", "cloudUnavailable")),
+    }
+}

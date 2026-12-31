@@ -1,0 +1,15 @@
+namespace server.plugins.catalog
+
+priv const PUBLISHED_PATH: str = "/v0/servers"
+priv const PATIENCE_MS: u64 = 8000
+
+pub fn refresh_published(app: server.app.App) needs { server.app.AppHost } {
+    let .Some(member) = app.cloud.member() else { return }
+    let url = server.cloud.api_url(app.settings.data, member.address, PUBLISHED_PATH)
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "accept", value: "application/json" }]
+    let answer: Option<server.https.Answer> = try server.https.Request { url, headers, timeout_ms: PATIENCE_MS, is_local: server.cloud.is_plain(member.address) }.send()
+    let .Some(published) = answer else { return }
+    if !published.is_ok() { return }
+    let servers = servers_in(server.values.parse_json(published.body) ?? return)
+    if !servers.is_empty() { app.catalog.publish(servers) }
+}

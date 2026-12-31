@@ -1,0 +1,116 @@
+namespace server.muse
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> str needs { server.harness.HarnessHost } {
+    let endings = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move endings)
+    let command = command_id()
+    let (asked, turn) = session.change { mut state => session.start(mut state, prompt, command, endings.sink()) }
+    gate.open()
+    if (try server.harness.Pending.receive(move asked)) is .Err(refusal) {
+        session.change { mut state => if state.turn_id() == .Some(turn.clone()) { state.end_turn(refusal_outcome(refusal)) } }
+    }
+    endings.recv() ?? "cancelled"
+}
+
+pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let known: Option<(str, server.values.Value)> = session.change { mut state => state.steering(prompt) }
+    let .Some((turn, input)) = known else { return false }
+    match try session.command("turn/steer", server.values.object().with_text("expectedTurnId", turn).with("input", input)) {
+        .Ok(accepted) => accepted.owned("turnId") == .Some(turn.clone()),
+        .Err(refusal) => if session.client.child.has_exited() { fail problem_of(refusal) } else { false },
+    }
+}
+
+pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let is_running = session.change { mut state =>
+        state.change_turn { mut turn => turn.is_cancelled = true }
+        state.turn is .Some(_)
+    }
+    if !is_running { return server.harness.Stopped {} }
+    let turn = session.change { mut state => state.muse_turn() }
+    let _ = said(try session.command("turn/interrupt", server.values.object().with_some_text("turnId", turn)))?
+    server.harness.Stopped {}
+}
+
+pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    match id {
+        "model" => session.pick_model(value)?,
+        "thought_level" => session.pick_effort(value)?,
+        _ => fail server.harness.failed("Muse Code has no setting named $id"),
+    }
+    session.change { mut state => state.choices.options() }
+}
+
+pub fn Session.answer_question(session: Session, id: str, answer: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let held = session.take_held(id)?
+    let outcome: server.harness.Outcome = if answer.is_text("outcome", "answered") { .Answered } else { .Cancelled }
+    session.settle(held, held.answered(answer), outcome, server.harness.field_of(answer, "answers"))?
+}
+
+pub fn Session.reply_to_question(session: Session, id: str, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let text = server.harness.reply_text(prompt)
+    let held = session.take_held(id)?
+    session.settle(held, held.replied(text), .Replied, .None)?
+    held.delivers(text)
+}
+
+pub fn said(move outcome: Result<server.values.Value, server.harness.Refusal>) -> server.values.Value fails { server.harness.Failure } {
+    match move outcome {
+        .Ok(value) => value,
+        .Err(refusal) => fail problem_of(refusal),
+    }
+}
+
+priv fn Session.start(session: Session, mut state: State, prompt: server.harness.Prompt, command: str, move finished: std.sync.Sink<str>) -> (server.harness.Pending, str) needs { server.harness.EmitHost } {
+    state.end_turn(Outcome {})
+    state.start_turn("user", .Some(command.clone()), .Some(move finished))
+    let request = server.values.object().with_text("commandId", command).with("input", turn_input(prompt, state.skills)).with_text("sessionId", state.key)
+    let asked = session.client.ask("turn/start", .Some(request))
+    state.starting = .Some(asked.id)
+    (move asked, state.turn_id() ?? "")
+}
+
+priv fn State.steering(state: State, prompt: server.harness.Prompt) -> Option<(str, server.values.Value)> {
+    let .Some(turn) = state.turn else { return .None }
+    if turn.is_cancelled || turn.has_answered { return .None }
+    .Some((turn.muse_id.clone()?, turn_input(prompt, state.skills)))
+}
+
+priv fn Session.pick_model(session: Session, value: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let known: Option<Model> = session.change { mut state => state.choices.named(value) }
+    let .Some(model) = known else { fail server.harness.failed("Unknown model: $value") }
+    let profile = if model.profile is .Some(id) { server.values.text(id) } else { server.values.null() }
+    let wanted = server.values.object().with_text("modelId", model.id).with("profileId", profile).with_text("providerId", model.provider)
+    let _ = said(try session.command("session/setModel", server.values.object().with("model", wanted)))?
+    session.change { mut state =>
+        state.choices.model = .Some(model.id.clone())
+        state.choices.drop_unknown_effort()
+    }
+}
+
+priv fn Session.pick_effort(session: Session, value: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let is_known = session.change { mut state => if state.choices.picked() is .Some(model) { model.tiers.contains(value) } else { false } }
+    if !is_known { fail server.harness.failed("Unknown reasoning level: $value") }
+    let _ = said(try session.command("session/setReasoningEffort", server.values.object().with_text("reasoningEffort", value)))?
+    session.change { mut state => state.choices.effort = .Some(value.clone()) }
+}
+
+priv fn Session.take_held(session: Session, id: str) -> HeldQuestion fails { server.harness.Failure } {
+    let held: Option<HeldQuestion> = session.change { mut state => state.take_question(id) }
+    let .Some(known) = held else { fail server.harness.failed("No pending question: $id") }
+    known
+}
+
+priv fn Session.settle(
+    session: Session,
+    held: HeldQuestion,
+    asked: Asked,
+    outcome: server.harness.Outcome,
+    answers: Option<server.values.Value>,
+) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if (try session.client.request(asked.method, asked.params.clone())) is .Err(refusal) {
+        session.change { mut state => state.questions.push(held.clone()) }
+        fail problem_of(refusal)
+    }
+    session.change { mut state => state.show_settled(held, outcome.clone(), answers.clone()) }
+}

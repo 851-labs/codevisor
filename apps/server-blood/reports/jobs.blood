@@ -1,0 +1,28 @@
+namespace server.reports
+
+priv const JOB_FINISHED: str = "job_finished"
+
+pub fn announce_job(app: server.app.App, job: server.jobs.Job) needs { server.app.AppHost } {
+    if server.managed.is_managed(app) { return server.managed.tell_of_job(app, job) }
+    let told = try tell_of_job(app, job)
+    if told is .Err(failure) { log_trouble(job.chat, failure.message) }
+}
+
+priv fn tell_of_job(app: server.app.App, job: server.jobs.Job) needs { server.app.AppHost } fails { server.db.Failure } {
+    let owner: Option<server.values.Value> = try server.sessions.summary_of(app, job.chat)
+    let .Some(chat) = owner else { return }
+    let caller: Vec<str> = if app.jobs.is_collected(job.id) { [] } else { [chat.said("id")] }
+    publish_here(app, chat, JOB_FINISHED, caller, { subscription => job_finished(job, subscription) })?
+}
+
+pub fn announce_task(app: server.app.App, event: server.values.Value, machine: server.tasks.Machine) needs { server.app.AppHost } {
+    if server.managed.is_managed(app) { return server.managed.tell_of_task(app, event, machine) }
+    let told = try tell_of_task(app, event, machine)
+    if told is .Err(failure) { log_trouble(event.said("sessionId"), failure.message) }
+}
+
+priv fn tell_of_task(app: server.app.App, event: server.values.Value, machine: server.tasks.Machine) needs { server.app.AppHost } fails { server.db.Failure } {
+    let owner: Option<server.values.Value> = try server.sessions.summary_of(app, event.said("sessionId"))
+    let .Some(chat) = owner else { return }
+    publish_here(app, chat, JOB_FINISHED, [chat.said("id")], { subscription => from_machine(task_finished(event, subscription), machine.id, machine.name) })?
+}

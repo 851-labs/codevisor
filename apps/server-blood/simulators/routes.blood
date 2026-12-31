@@ -1,0 +1,43 @@
+namespace server.simulators
+
+priv const ROOT: str = "/v1/simulators"
+priv const UNAVAILABLE: str = "Simulators need Xcode and the Codevisor app on this Mac"
+
+pub fn simulator_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.path != ROOT && !request.path.starts_with("$ROOT/") { return .None }
+    server.companion.refuse_websites(request)?
+    if !are_available(app) { fail server.http.refused(501, UNAVAILABLE) }
+    .Some(answer(app, request, mut connection)?.with_header("Cache-Control", "no-store"))
+}
+
+priv fn answer(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    match "${request.method} ${request.path}" {
+        "GET /v1/simulators" => server.http.ok(listed()?),
+        "GET /v1/simulators/device-type" => server.http.ok(device_type(app, asked(request, "identifier")?)?),
+        "GET /v1/simulators/chrome" => server.http.ok(chrome(app, asked(request, "identifier")?)?),
+        "POST /v1/simulators/devices" => {
+            let wish = connection.shaped("SimulatorCreateDevice")?
+            server.http.created(server.values.object().with_text("udid", create(wish.said("name"), wish.said("deviceTypeIdentifier"), wish.said("runtimeIdentifier"))?))
+        },
+        "POST /v1/simulators/devices/action" => {
+            let wish = connection.shaped("SimulatorDeviceAction")?
+            perform(wish.said("udid"), wish.said("action"))?
+            server.http.ok(server.values.object())
+        },
+        "POST /v1/simulators/devices/rename" => {
+            let wish = connection.shaped("SimulatorRenameDevice")?
+            rename(wish.said("udid"), wish.said("name"))?
+            server.http.ok(server.values.object())
+        },
+        "GET /v1/simulators/settings" => server.http.ok(settings(app, asked(request, "udid")?)?),
+        "POST /v1/simulators/settings" => server.http.ok(change_settings(app, connection.shaped("SimulatorSettingsChange")?)?),
+        "GET /v1/simulators/screenshot" => server.http.bytes_reply(200, "image/png", screenshot(asked(request, "udid")?)?),
+        _ => fail server.http.not_found("Simulator route not found"),
+    }
+}
+
+priv fn asked(request: server.http.Request, name: str) -> str fails { server.http.Refused } {
+    let value = request.said(name)
+    if value == "" { fail server.http.bad_request("Missing $name") }
+    value
+}

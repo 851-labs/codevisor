@@ -1,0 +1,121 @@
+namespace server.qr
+
+priv const CHECK_WORDS: [u64; 40] = [7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]
+priv const BLOCKS: [u64; 40] = [1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25]
+priv const BYTE_MODE: u64 = 4
+priv const MODE_BITS: u64 = 4
+priv const SMALL_VERSION: u64 = 9
+priv const FILLERS: [u8; 2] = [236, 17]
+priv const FIELD: u64 = 285
+priv const TOP_BIT: u64 = 128
+const LAST_VERSION: u64 = 40
+
+struct Bits { bytes: Vec<u8> = [], count: u64 = 0 }
+
+fn version_for(length: u64) -> Option<u64> {
+    for version in 1..LAST_VERSION + 1 {
+        if MODE_BITS + length_bits(version) + length * 8 <= data_words(version) * 8 { return .Some(version) }
+    }
+    .None
+}
+
+fn words_of(content: Vec<u8>, version: u64) -> Vec<u8> {
+    let bits = Bits {}
+    bits.push(BYTE_MODE, MODE_BITS)
+    bits.push(content.len(), length_bits(version))
+    for byte in content { bits.push(byte.to_u64(), 8) }
+    let room = data_words(version)
+    bits.push(0, std.num.min(MODE_BITS, room * 8 - bits.count))
+    let words = bits.bytes.clone()
+    let filler: u64 = 0
+    while words.len() < room {
+        words.push(FILLERS[filler % 2])
+        filler += 1
+    }
+    interleaved(words, version)
+}
+
+fn all_bits(version: u64) -> u64 {
+    let bits = (16 * version + 128) * version + 64
+    if version < 2 { return bits }
+    let marks = version / 7 + 2
+    bits = bits - ((25 * marks - 10) * marks - 55)
+    if version >= 7 { bits - 36 } else { bits }
+}
+
+priv fn length_bits(version: u64) -> u64 { if version <= SMALL_VERSION { 8 } else { 16 } }
+
+priv fn data_words(version: u64) -> u64 { all_bits(version) / 8 - CHECK_WORDS[version - 1] * BLOCKS[version - 1] }
+
+priv fn Bits.push(mut bits: Bits, value: u64, length: u64) {
+    for index in 0..length {
+        if bits.count % 8 == 0 { bits.bytes.push(0) }
+        let bit = (value >> (length - 1 - index)) & 1
+        let last = bits.bytes.len() - 1
+        bits.bytes[last] = (bits.bytes[last].to_u64() | (bit << (7 - bits.count % 8))).to_u8()
+        bits.count += 1
+    }
+}
+
+priv fn interleaved(words: Vec<u8>, version: u64) -> Vec<u8> {
+    let count = BLOCKS[version - 1]
+    let checks = CHECK_WORDS[version - 1]
+    let total = all_bits(version) / 8
+    let short_blocks = count - total % count
+    let short_length = total / count - checks
+    let divisor = divisor_of(checks)
+    let blocks: Vec<Vec<u8>> = []
+    let sums: Vec<Vec<u8>> = []
+    let at: u64 = 0
+    for index in 0..count {
+        let length = short_length + (if index < short_blocks { 0 } else { 1 })
+        let block = words[at..at + length].to_vec()
+        sums.push(remainder(block, divisor))
+        blocks.push(block)
+        at += length
+    }
+    let mixed: Vec<u8> = []
+    for index in 0..short_length + 1 {
+        for block in blocks { if index < block.len() { mixed.push(block[index]) } }
+    }
+    for index in 0..checks { for sum in sums { mixed.push(sum[index]) } }
+    mixed
+}
+
+priv fn divisor_of(degree: u64) -> Vec<u8> {
+    let result: Vec<u8> = Vec.filled(degree, 0)
+    result[degree - 1] = 1
+    let root: u64 = 1
+    for _ in 0..degree {
+        for index in 0..degree {
+            let product = times(result[index].to_u64(), root)
+            let next: u64 = if index + 1 < degree { result[index + 1].to_u64() } else { 0 }
+            result[index] = (product ^ next).to_u8()
+        }
+        root = times(root, 2)
+    }
+    result
+}
+
+priv fn remainder(block: Vec<u8>, divisor: Vec<u8>) -> Vec<u8> {
+    let result: Vec<u8> = Vec.filled(divisor.len(), 0)
+    for byte in block {
+        let factor = byte.to_u64() ^ result[0].to_u64()
+        for index in 0..divisor.len() {
+            let next: u64 = if index + 1 < result.len() { result[index + 1].to_u64() } else { 0 }
+            result[index] = (next ^ times(divisor[index].to_u64(), factor)).to_u8()
+        }
+    }
+    result
+}
+
+priv fn times(left: u64, right: u64) -> u64 {
+    let product: u64 = 0
+    for shift in 0..8 {
+        let is_high = product & TOP_BIT != 0
+        product = (product << 1) & 255
+        if is_high { product = product ^ (FIELD & 255) }
+        if (right >> (7 - shift)) & 1 == 1 { product = product ^ left }
+    }
+    product
+}

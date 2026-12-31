@@ -1,0 +1,55 @@
+namespace server.computer
+
+priv const INVALID: str = "Computer Use helper returned an invalid tool result"
+priv const NO_STATE: str = "Computer Use returned no state"
+priv const INVALID_STATE: str = "Computer Use returned an invalid state"
+
+fn told(text: str) -> server.values.Value { told_with([text_block(text)]) }
+
+fn told_with(blocks: Vec<server.values.Value>) -> server.values.Value { server.values.object().with("content", server.values.list(blocks.clone())) }
+
+fn failed(text: str) -> server.values.Value { server.values.object().with_flag("isError", true).with_all(told(text)) }
+
+fn text_block(text: str) -> server.values.Value { server.values.object().with_text("type", "text").with_text("text", text) }
+
+fn refusal(message: str) -> server.companion.Refusal { server.companion.Refusal { message: message.clone() } }
+
+fn checked_result(reply: server.values.Value) -> server.values.Value fails { server.companion.Refusal } {
+    let content = reply.part("content") ?? server.values.list([])
+    if !reply.is_object() || !content.is_list() || content.items().any({ block => !is_block(block) }) { fail refusal(INVALID) }
+    reply.clone().without("preview").with("content", content)
+}
+
+fn text_of(result: server.values.Value) -> str { std.text.join([block.said("text") for block in result.items_of("content") if block.is_text("type", "text")], "\n") }
+
+fn image_of(result: server.values.Value) -> Option<server.values.Value> {
+    for block in result.items_of("content") { if block.is_text("type", "image") { return .Some(block.clone()) } }
+    .None
+}
+
+fn state_of(result: server.values.Value) -> server.values.Value fails { server.companion.Refusal } {
+    if result.is_on("isError") { fail refusal(text_of(result)) }
+    let at = result.items_of("content").find_index({ block => block.is_text("type", "text") }) ?? fail refusal(NO_STATE)
+    let state = server.values.parse_json_text(result.items_of("content")[at].said("text")) ?? fail refusal(INVALID_STATE)
+    if !state.is_object() { fail refusal(INVALID_STATE) }
+    state
+}
+
+fn app_in(result: server.values.Value) -> Option<server.values.Value> {
+    if result.is_on("isError") || result.items_of("content").len == 0 { return .None }
+    let first = result.items_of("content")[0].clone()
+    if !first.is_text("type", "text") { return .None }
+    let app = (server.values.parse_json_text(first.said("text"))?).record("resolvedApp")
+    if app.filled("id") is .None { return .None }
+    .Some(server.values.object().with_copy_as("bundleId", app, "id").with_some_text("name", app.owned("name")).with_some_text("path", app.owned("path")))
+}
+
+fn is_block(block: server.values.Value) -> bool {
+    match block.said("type") {
+        "text" => block.owned("text") is .Some(_),
+        "image" | "audio" => block.owned("data") is .Some(_) && block.owned("mimeType") is .Some(_),
+        "resource" => block.record("resource").owned("uri") is .Some(_),
+        "resource_link" => block.owned("uri") is .Some(_),
+        _ => false,
+    }
+}

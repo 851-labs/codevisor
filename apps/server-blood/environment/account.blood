@@ -1,0 +1,35 @@
+namespace server.environment
+
+pub shareable extern service Account {
+    fn shell(mut out: [u8]) -> u64 = "codevisor_account_shell"
+    fn home(mut out: [u8]) -> u64 = "codevisor_account_home"
+    fn name(mut out: [u8]) -> u64 = "codevisor_account_name"
+    fn id() -> u32 = "codevisor_account_id"
+}
+
+priv const LONGEST_PATH: u64 = 4096
+
+pub fn account_id() -> u32 needs { Account } { Account.id() }
+
+pub fn account_shell() -> Option<str> needs { Account } {
+    let room: Vec<u8> = Vec.filled(LONGEST_PATH, 0)
+    let length = Account.shell(mut room)
+    path_from(room, length)
+}
+
+pub fn account_home() -> Option<str> needs { Account } {
+    let room: Vec<u8> = Vec.filled(LONGEST_PATH, 0)
+    let length = Account.home(mut room)
+    path_from(room, length)
+}
+
+pub fn account_name() -> Option<str> needs { Account } {
+    let room: Vec<u8> = Vec.filled(LONGEST_PATH, 0)
+    let length = Account.name(mut room)
+    path_from(room, length)
+}
+
+priv fn path_from(room: Vec<u8>, length: u64) -> Option<str> {
+    if length == 0 { return .None }
+    .Some(std.sys.decode_utf8_lossy(room[..length].to_vec()))
+}

@@ -1,0 +1,41 @@
+namespace server.plugins.accounts
+
+struct Redirect { address: str, state: str, scheme: Option<str> = .None }
+
+struct Flow { id: str, nonce: str, app: Option<str>, is_cross_device: bool }
+
+pub const CALLBACK: str = "/v1/plugins/oauth/callback"
+priv const APP_SCHEME: str = "^codevisor(-dev(-[0-9a-f]{10})?)?$"
+priv const NEEDS_MACHINE: str = "signInNeedsMachine"
+priv const ONLY_THIS_MACHINE: str = "This sign-in can only finish in a browser on the machine the plugin runs on, because that machine can't take it through Codevisor Cloud. Sign that machine in to Codevisor Cloud, or sign in from Codevisor on that machine"
+priv const ONLY_THE_APP: str = "Start this sign-in from the Codevisor app, or sign this machine in to Codevisor Cloud so it can finish from any device"
+
+fn redirect_for(app: server.app.App, flow: Flow, oauth: server.values.Value, client: Client) -> Redirect needs { server.app.AppHost } fails { server.http.Refused } {
+    let own = oauth.owned("redirectUrl")
+    let accepted: Option<Vec<str>> = if own is .Some(address) { .Some([address.clone()]) } else { client.redirects.clone() }
+    if relayed(app, flow, accepted) is .Some(redirect) { return redirect.clone() }
+    if own is .Some(address) { return app_redirect(flow, address)? }
+    if flow.is_cross_device { fail server.http.coded(409, ONLY_THIS_MACHINE, NEEDS_MACHINE) }
+    Redirect { address: "${app.upstreams.origin()}$CALLBACK", state: flow.state("local") }
+}
+
+fn Flow.state(flow: Flow, returns_to: str) -> str { "${flow.id}.$returns_to.${flow.nonce}" }
+
+fn flow_in(state: str) -> Option<(str, str)> {
+    let parts = std.text.split(state, ".")
+    if parts.len() != 3 || parts[0] == "" || parts[2] == "" { return .None }
+    .Some((parts[0].clone(), parts[2].clone()))
+}
+
+priv fn relayed(app: server.app.App, flow: Flow, accepted: Option<Vec<str>>) -> Option<Redirect> needs { server.app.AppHost } {
+    if accepted is .None { return .None }
+    let state = flow.state("cloud")
+    let address = server.cloud.sign_in_return(app, server.cloud.ReturnRequest { state: state.clone(), app: flow.app.clone(), accepted: accepted.clone() }) ?? return .None
+    .Some(Redirect { address, state })
+}
+
+priv fn app_redirect(flow: Flow, address: str) -> Redirect fails { server.http.Refused } {
+    let scheme = flow.app ?? fail server.http.bad_request(ONLY_THE_APP)
+    if !server.text.matches(scheme, APP_SCHEME) { fail server.http.bad_request(ONLY_THE_APP) }
+    Redirect { address: address.clone(), state: flow.state(scheme), scheme: .Some(scheme.clone()) }
+}

@@ -1,0 +1,95 @@
+namespace server.plugins.events
+
+priv const MOST_PAGES: u64 = 20
+priv const DELIVERY_MODES: [str; 3] = ["poll", "push", "webhook"]
+
+pub fn types_matching(app: server.app.App, query: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let servers = offering_servers(app)?
+    server.upstream.wake(app, [entry.said("id") for entry in servers if app.watching.types.get(entry.said("id")) is .None])
+    let all = server.plugins.clock.event_types()
+    for entry in servers { all.append_cloned(types_of(app, entry)) }
+    [type.clone() for type in all if matches_query(type, query)]
+}
+
+fn type_named(app: server.app.App, plugin: str, name: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    for type in server.plugins.clock.event_types() { if names_plugin(type, plugin) && type.is_text("name", name) { return .Some(type.clone()) } }
+    for entry in offering_servers(app)? {
+        if entry.said("id") != plugin && !is_same_name(entry.said("name"), plugin) { continue }
+        for type in types_of(app, entry) { if type.is_text("name", name) { return .Some(type.clone()) } }
+    }
+    .None
+}
+
+pub fn types_of_plugin(app: server.app.App, id: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    for entry in offering_servers(app)? { if entry.is_text("id", id) { return types_of(app, entry) } }
+    []
+}
+
+pub fn forget_types(app: server.app.App, id: str) { app.watching.types.drop(id) }
+
+fn plugin_name(app: server.app.App, id: str) -> str needs { server.app.AppHost } {
+    if id == server.plugins.clock.PLUGIN { return server.plugins.clock.NAME.clone() }
+    let entry: Option<server.values.Value> = try server.upstream.record_of(app, id)
+    let known = entry ?? return id.clone()
+    known.said("name")
+}
+
+fn known_servers(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { server.mcp.answered(try server.upstream.listed_servers(app))? }
+
+fn turned_off(app: server.app.App) -> Vec<str> needs { server.app.AppHost } fails { server.http.Refused } { [entry.said("id") for entry in known_servers(app)? if !entry.is_on("enabled")] }
+
+priv fn offering_servers(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    [entry.clone() for entry in known_servers(app)? if entry.is_on("enabled") && entry.record("capabilities").items_of("events").len > 0]
+}
+
+priv fn types_of(app: server.app.App, entry: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let id = entry.said("id")
+    if app.watching.types.get(id) is .Some(known) { return known.items().to_vec() }
+    let listed = listed_types(app, entry) catch { problem => {
+        std.sys.Stdio.eprintln("Couldn't list the events of ${entry.said("name")}: ${problem.message}")
+        return []
+    } }
+    app.watching.types.put(id, server.values.list(listed.clone()))
+    listed
+}
+
+priv fn listed_types(app: server.app.App, entry: server.values.Value) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let line = server.upstream.connected(app, entry.said("id"))?
+    defer server.upstream.Upstream.release(move line)
+    let types: Vec<server.values.Value> = []
+    let cursor: Option<str> = .None
+    for _ in 0..MOST_PAGES {
+        let page = line.request(app, "events/list", server.values.object().with_some_text("cursor", cursor.clone()), { => app.is_closing() })?
+        for raw in page.items_of("events").to_vec() { if raw.owned("name") is .Some(_) { types.push(event_type(entry, raw)) } }
+        cursor = page.owned("nextCursor")
+        if cursor is .None { break }
+    }
+    types
+}
+
+priv fn event_type(entry: server.values.Value, raw: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_text("plugin", entry.said("id"))
+        .with_text("pluginName", entry.said("name"))
+        .with_text("name", raw.said("name"))
+        .with_some_text("title", raw.owned("title"))
+        .with_some_text("description", raw.owned("description"))
+        .with("delivery", server.values.texts([mode.clone() for mode in raw.texts_of("delivery") if DELIVERY_MODES.to_vec().contains(mode)]))
+        .with_copy("inputSchema", raw)
+        .with_copy("payloadSchema", raw)
+}
+
+priv fn names_plugin(type: server.values.Value, plugin: str) -> bool { type.is_text("plugin", plugin) || is_same_name(type.said("pluginName"), plugin) }
+
+priv fn is_same_name(name: str, wanted: str) -> bool { std.text.lower(name) == std.text.lower(std.text.trim(wanted)) }
+
+priv fn matches_query(type: server.values.Value, query: str) -> bool {
+    let needle = std.text.lower(std.text.trim(query))
+    if needle == "" { return true }
+    [type.said("pluginName"), type.said("name"), type.said("description")].to_vec().any({ text => std.text.lower(text).contains(needle) })
+}
+
+fn server_with(servers: Vec<server.values.Value>, id: str) -> Option<server.values.Value> {
+    for entry in servers { if entry.is_text("id", id) { return .Some(entry.clone()) } }
+    .None
+}

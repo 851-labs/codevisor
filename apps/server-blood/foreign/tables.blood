@@ -1,0 +1,112 @@
+namespace server.foreign
+
+priv const ANY_HEADER: str = r"^\s*\["
+priv const UNSAFE: str = "(inline tables and dotted keys can't be edited safely) — edit the file manually"
+priv const BARE_KEY: str = "^[A-Za-z0-9_-]+$$"
+
+fn toml_document(content: str) -> server.values.Value fails { Refused } {
+    let root = toml.parse(content) catch { problem => fail unreadable("Invalid TOML document: ${problem.msg} (line ${problem.line})") }
+    value_of(root)
+}
+
+fn without_table(content: str, parent: str, name: str) -> str fails { Refused } {
+    let before = toml_document(content)?
+    if before.record(parent).part(name) is .None { fail unsupported("No entry named $name to remove") }
+    let after = excised(content, parent, name)?
+    let left = toml_document(after) catch { _ => fail unsupported("Removing $name would corrupt the file — edit it manually") }
+    let rest = before.record(parent).without(name)
+    let is_same = left.same_as(before.clone().with(parent, rest.clone())) || (rest.names().len == 0 && left.same_as(before.clone().without(parent)))
+    if !is_same { fail unsupported("Removing $name would change unrelated configuration — edit the file manually") }
+    after
+}
+
+fn with_table(content: str, parent: str, name: str, fragment: server.values.Value) -> str fails { Refused } {
+    let before = toml_document(content)?
+    let block = std.text.join(table_lines([parent.clone(), name.clone()], fragment), "\n")
+    let start = std.text.trim_end(content)
+    let after = if start == "" { "$block\n" } else { "$start\n\n$block\n" }
+    let now = toml_document(after) catch { _ => fail unsupported("Restoring $name would corrupt the file — edit it manually") }
+    let expected = before.clone().with(parent, before.record(parent).with(name, fragment.clone()))
+    if !now.same_as(expected) { fail unsupported("Restoring $name would change unrelated configuration — edit the file manually") }
+    after
+}
+
+priv fn excised(content: str, parent: str, name: str) -> str fails { Refused } {
+    let own = server.text.escaped_pattern(name)
+    let header = "^\\s*\\[${server.text.escaped_pattern(parent)}\\.(?:$own|\"$own\")(?:\\.[^\\]]+)?\\]\\s*(?:#.*)?$$"
+    let lines = std.text.split(content, "\n")
+    let kept: Vec<str> = []
+    let held: Vec<str> = []
+    let is_inside = false
+    let has_excised = false
+    for line in lines {
+        if server.text.matches(line, header) {
+            is_inside = true
+            has_excised = true
+            kept.append_cloned(held)
+            held.truncate(0)
+            continue
+        }
+        if is_inside && !server.text.matches(line, ANY_HEADER) {
+            let trimmed = std.text.trim(line)
+            if trimmed == "" || trimmed.starts_with("#") { held.push(line.clone()) } else { held.truncate(0) }
+            continue
+        }
+        if is_inside {
+            kept.append_cloned(held)
+            held.truncate(0)
+            is_inside = false
+        }
+        kept.push(line.clone())
+    }
+    kept.append_cloned(held)
+    if !has_excised { fail unsupported("$name is not defined as a standard [$parent.$name] table $UNSAFE") }
+    std.text.join(kept, "\n")
+}
+
+priv fn table_lines(path: Vec<str>, table: server.values.Value) -> Vec<str> {
+    let lines = ["[${std.text.join([key_text(part) for part in path], ".")}]"].to_vec()
+    let deeper: Vec<str> = []
+    for name in table.names().to_vec() {
+        let .Some(value) = table.part(name) else { continue }
+        if !value.is_object() {
+            lines.push("${key_text(name)} = ${toml_text(value)}")
+            continue
+        }
+        let place = path.clone()
+        place.push(name.clone())
+        deeper.push("")
+        deeper.append_cloned(table_lines(place, value))
+    }
+    lines.append_cloned(deeper)
+    lines
+}
+
+priv fn toml_text(value: server.values.Value) -> str {
+    if value.as_text() is .Some(text) { return toml.format_toml_string(text.to_owned()) }
+    if value.is_list() { return "[${std.text.join([toml_text(item) for item in value.items().to_vec()], ", ")}]" }
+    if value.is_object() {
+        let fields: Vec<str> = []
+        for name in value.names().to_vec() { if value.part(name) is .Some(field) { fields.push("${key_text(name)} = ${toml_text(field)}") } }
+        return "{ ${std.text.join(fields, ", ")} }"
+    }
+    value.to_json()
+}
+
+priv fn key_text(name: str) -> str { if server.text.matches(name, BARE_KEY) { name.clone() } else { toml.format_toml_string(name) } }
+
+priv fn value_of(value: toml.Value) -> server.values.Value {
+    match value {
+        .Str { v } => server.values.text(v),
+        .Int { v } => server.values.real(v.to_f64()),
+        .Float { v } => server.values.real(v),
+        .Bool { v } => server.values.flag(v),
+        .DateTime { raw, .. } => server.values.text(raw),
+        .Array { items } => server.values.list([value_of(item) for item in items]),
+        .Table { entries } => {
+            let known = server.values.object()
+            for entry in entries { known.put(entry.key.clone(), value_of(entry.value)) }
+            known
+        },
+    }
+}

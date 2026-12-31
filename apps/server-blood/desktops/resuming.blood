@@ -1,0 +1,47 @@
+namespace server.desktops
+
+pub const RESUMED: str = "resumed"
+
+priv const LIMIT_MS: u64 = 15000
+priv const LOOK_MS_WHILE_RESUMING: u64 = 250
+
+pub fn machine_of(app: server.app.App) -> Machine needs { std.sys.ProcSys, server.environment.Account } {
+    machine_with(app.settings.data, app.settings.logs)
+}
+
+pub fn can_set_up(app: server.app.App) -> bool needs { std.sys.ProcSys, server.environment.Account } { app.settings.desktop_folder is .Some(_) && machine_of(app).has_desktops() }
+
+pub fn resume(app: server.app.App) needs { server.app.AppHost } {
+    let machine = machine_of(app)
+    let is_coming = app.in_lane(LANE, { => comes_up(machine) })
+    let waited: u64 = 0
+    while is_coming && waited < LIMIT_MS && !app.is_closing() && is_still_coming(machine) {
+        pause(LOOK_MS_WHILE_RESUMING)
+        waited += LOOK_MS_WHILE_RESUMING
+    }
+    app.desktops.put(RESUMED, server.values.flag(true))
+}
+
+pub fn wait_until_resumed(app: server.app.App) needs { server.app.AppHost } {
+    let waited: u64 = 0
+    while can_set_up(app) && app.desktops.get(RESUMED) is .None && waited < LIMIT_MS && !app.is_closing() {
+        pause(LOOK_MS_WHILE_RESUMING)
+        waited += LOOK_MS_WHILE_RESUMING
+    }
+}
+
+priv fn comes_up(machine: Machine) -> bool needs { MachineHost } {
+    let keepers = machine.keepers()
+    let _: Option<()> = try keepers.current.refresh(machine)
+    let recorded = machine.recorded_keeper() ?? return false
+    if machine.display() is .None || keepers.current.belongs_to_another(machine) { return false }
+    if keepers.current.is_set_up(machine) { return true }
+    if keepers.other.is_set_up(machine) { return keepers.other is .Process }
+    if recorded != "process" && keepers.current is .Process { return false }
+    (try start_under(machine, keepers)) is .Ok(_)
+}
+
+priv fn is_still_coming(machine: Machine) -> bool needs { MachineHost } {
+    let display = machine.display() ?? return false
+    machine.recorded_keeper() is .Some(_) && !machine.is_up(display.socket)
+}

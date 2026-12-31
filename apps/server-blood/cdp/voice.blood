@@ -1,0 +1,78 @@
+namespace server.cdp
+
+pub linear enum Voice {
+    Socket { outbox: server.http.Outbox },
+    Channel { outbox: server.http.Outbox, id: str, silence: std.sync.Shared<std.sync.Mutex<Silence>> },
+}
+
+pub struct Silence { priv unanswered: u64, priv armed_at: Option<u64>, priv is_heard: bool }
+
+pub fn voice_through(outbox: server.http.Outbox) -> Voice { .Socket { outbox: outbox.share() } }
+
+pub fn voice_in_channel(outbox: server.http.Outbox, id: str) -> Voice {
+    .Channel { outbox: outbox.share(), id: id.clone(), silence: std.sync.Shared.new_mutex(Silence { unanswered: 0, armed_at: .None, is_heard: false }) }
+}
+
+fn Voice.share(voice: Voice) -> Voice {
+    match voice {
+        .Socket { outbox } => .Socket { outbox: outbox.share() },
+        .Channel { outbox, id, silence } => .Channel { outbox: outbox.share(), id: id.clone(), silence: silence.share() },
+    }
+}
+
+fn Voice.release(move voice: Voice) {
+    match move voice {
+        .Socket { outbox } => server.http.Outbox.release(move outbox),
+        .Channel { outbox, id, silence } => {
+            server.http.Outbox.release(move outbox)
+            std.sync.Shared.release_mutex(move silence)
+        },
+    }
+}
+
+fn Voice.say(voice: Voice, message: str) {
+    match voice {
+        .Socket { outbox } => outbox.send_text(message),
+        .Channel { outbox, id, silence } => {
+            silence.with_mutex({ mut state => state.unanswered += 1 })
+            outbox.send_text("${channel_header("data", id).to_json()}\n$message")
+        },
+    }
+}
+
+fn Voice.close(voice: Voice) {
+    match voice {
+        .Socket { outbox } => outbox.close(server.http.NORMAL, ""),
+        .Channel { outbox, id, .. } => outbox.send_json(channel_header("close", id)),
+    }
+}
+
+fn Voice.note_heard(voice: Voice, is_reply: bool) {
+    let .Channel { silence, .. } = voice else { return }
+    silence.with_mutex({ mut state =>
+        if is_reply { state.unanswered = state.unanswered.saturating_sub(1) }
+        state.is_heard = true
+    })
+}
+
+fn Voice.is_silent(voice: Voice, patience_ns: u64) -> bool needs { std.sys.Clock } {
+    let .Channel { silence, .. } = voice else { return false }
+    let now = std.sys.Clock.now()
+    silence.with_mutex({ mut state =>
+        if state.unanswered == 0 {
+            state.armed_at = .None
+            return false
+        }
+        if state.is_heard || state.armed_at is .None { state.armed_at = .Some(now) }
+        state.is_heard = false
+        now >= (state.armed_at ?? now) + patience_ns
+    })
+}
+
+fn Voice.hope_again(voice: Voice) needs { std.sys.Clock } {
+    let .Channel { silence, .. } = voice else { return }
+    let now = std.sys.Clock.now()
+    silence.with_mutex({ mut state => state.armed_at = .Some(now) })
+}
+
+pub fn channel_header(kind: str, id: str) -> server.values.Value { server.values.object().with_text("type", kind).with_text("channel", id) }

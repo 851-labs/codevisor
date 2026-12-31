@@ -1,0 +1,56 @@
+namespace server.muse
+
+@derive(Eq, Copy) pub enum Edge { Started, Updated, Completed }
+
+pub struct Item { pub value: server.values.Value, pub id: str, pub kind: str, pub status: str, pub revision: f64 }
+
+pub fn edge_of(method: str) -> Option<Edge> {
+    match method {
+        "item/started" => .Some(.Started),
+        "item/updated" => .Some(.Updated),
+        "item/completed" => .Some(.Completed),
+        _ => .None,
+    }
+}
+
+pub fn item_from(value: server.values.Value) -> Option<Item> {
+    .Some(Item {
+        id: value.owned("itemId")?,
+        kind: value.owned("kind") ?? "",
+        status: value.owned("status") ?? "",
+        revision: value.number_of("revision") ?? 0.0,
+        value: value.clone(),
+    })
+}
+
+pub fn Item.said(item: Item, name: str) -> Option<str> { item.value.owned(name) }
+
+pub fn Item.filled(item: Item, name: str) -> Option<str> { item.value.filled(name) }
+
+pub fn Item.is_running(item: Item) -> bool { item.status == "inProgress" }
+
+pub fn Item.shown_status(item: Item) -> str { tool_status(item.status) }
+
+pub fn tool_status(status: str) -> str {
+    match status {
+        "inProgress" => "in_progress",
+        "completed" => "completed",
+        _ => "failed",
+    }
+}
+
+pub fn arguments_in(text: Option<str>) -> server.values.Value {
+    let .Some(parsed) = server.values.parse_json_text(text ?? "") else { return server.values.object() }
+    if parsed.is_object() { parsed } else { server.values.object() }
+}
+
+pub fn text_block(text: str) -> server.values.Value { server.values.object().with_text("text", text).with_text("type", "text") }
+
+pub fn content_of(text: Option<str>) -> Vec<server.values.Value> {
+    let .Some(said) = text else { return [] }
+    [server.values.object().with("content", text_block(said)).with_text("type", "content")]
+}
+
+pub fn update_of(kind: str) -> server.values.Value { server.values.object().with_text("sessionUpdate", kind) }
+
+pub fn call_update(id: str) -> server.values.Value { update_of("tool_call_update").with_text("toolCallId", id) }

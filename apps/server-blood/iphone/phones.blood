@@ -1,0 +1,32 @@
+namespace server.iphone
+
+priv const PLATFORM: str = "com.apple.platform.iphoneos"
+priv const UDID: str = "^[a-fA-F0-9-]{24,40}$$"
+priv const REFERENCE_LETTERS: u64 = 16
+
+fn phones_here() -> Vec<server.values.Value> needs { std.sys.Process } fails { server.http.Refused } {
+    let listed = server.values.parse_json_text(printed_by("xcrun", ["xcdevice", "list", "--timeout", "3"], QUICK_S)?) ?? server.values.missing()
+    if !listed.is_list() { fail trouble("Xcode couldn't list the devices on this Mac.") }
+    phones_in(listed)
+}
+
+fn phones_in(listed: server.values.Value) -> Vec<server.values.Value> {
+    let phones: Vec<server.values.Value> = []
+    for device in listed.items() {
+        if device.flag_of("simulator") != .Some(false) || !device.is_text("platform", PLATFORM) || !device.said("modelCode").starts_with("iPhone") { continue }
+        let udid = device.said("identifier")
+        if !server.text.matches(udid, UDID) { continue }
+        let shown = server.values.object()
+            .with_text("deviceId", server.text.first_units(server.shared.digest(udid), REFERENCE_LETTERS).to_owned())
+            .with_text("name", device.filled("name") ?? "iPhone")
+            .with_flag("available", device.is_on("available"))
+            .with_text("udid", udid)
+        phones.push(shown)
+    }
+    phones
+}
+
+fn phone_with(id: str) -> Option<server.values.Value> needs { std.sys.Process } fails { server.http.Refused } {
+    for phone in phones_here()? { if phone.is_text("deviceId", id) { return .Some(phone.clone()) } }
+    .None
+}

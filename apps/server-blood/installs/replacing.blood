@@ -1,0 +1,82 @@
+namespace server.installs
+
+pub bundle ReplacingHost = { server.db.Host, server.crypto.Locks, server.https.Https, server.files.Access, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.ProcSys }
+
+priv const FEED_PATIENCE_MS: u64 = 30000
+priv const DOWNLOAD_PATIENCE_MS: u64 = 600000
+priv const MOST_BYTES: u64 = 4000000000
+priv const TOOL_PATIENCE_NS: u64 = 300000000000
+priv const TEAM: str = "TeamIdentifier=([A-Z0-9]+)"
+priv const APP_ENDING: str = ".app"
+
+fn replace_app(bundle: str, feed: str) -> str needs { server.processes.ProcessTable, ReplacingHost } fails { server.thrown.Thrown } {
+    let text = feed_text(feed)?
+    let release = latest_release(text) ?? AppRelease { version: .None, url: "", size: .None, signature: .None }
+    let version = needed(release.version, "The update feed has no usable release")?
+    let signature = needed(release.signature, "The update feed entry is unsigned")?
+    let key = needed(bundle_value(bundle, "SUPublicEDKey"), "The installed app has no Sparkle public key to verify against")?
+    let team = team_of(bundle)?
+    let staging = "$bundle.codevisor-staging-${server.db.new_id()}"
+    server.files.remove_tree_quietly(staging)
+    server.files.create_folders(staging)?
+    defer server.files.remove_tree_quietly(staging)
+    let archive = "$staging/update.zip"
+    download(release, archive, key, signature)?
+    let replacement = unpacked_app(archive, "$staging/extracted")?
+    run_tool("codesign", ["--verify", "--deep", "--strict", replacement.clone()])?
+    let new_team = team_of(replacement)?
+    if new_team != team { fail server.thrown.Thrown.plain("The download is signed by a different team ($new_team != $team)") }
+    put_in_place(replacement, bundle)?
+    version
+}
+
+priv fn needed(value: Option<str>, problem: str) -> str fails { server.thrown.Thrown } {
+    if value is .Some(known) { return known.clone() }
+    fail server.thrown.Thrown.plain(problem.clone())
+}
+
+priv fn feed_text(address: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let answer = (server.https.Request { url: address.clone(), timeout_ms: FEED_PATIENCE_MS }).send()?
+    if !answer.is_ok() { fail server.thrown.Thrown.plain("Update feed unavailable (HTTP ${answer.status})") }
+    answer.text()
+}
+
+priv fn download(release: AppRelease, archive: str, key: str, signature: str) needs { ReplacingHost } fails { server.thrown.Thrown } {
+    let answer = (server.https.Request { url: release.url.clone(), timeout_ms: DOWNLOAD_PATIENCE_MS, most_bytes: MOST_BYTES }).send()?
+    if !answer.is_ok() { fail server.thrown.Thrown.plain("Download failed: HTTP ${answer.status}") }
+    if release.size is .Some(size) { if answer.body.len() != size { fail server.thrown.Thrown.plain("Download is incomplete (${answer.body.len()} of $size bytes)") } }
+    if !server.signatures.is_signed(answer.body, signature, key) { fail server.thrown.Thrown.plain("The download failed Sparkle signature verification") }
+    server.files.write_bytes(archive, answer.body)?
+}
+
+priv fn unpacked_app(archive: str, folder: str) -> str needs { ReplacingHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(folder)?
+    run_tool("ditto", ["-x", "-k", archive.clone(), folder.clone()])?
+    for entry in server.files.entries_of(folder)? { if entry.name.ends_with(APP_ENDING) { return server.files.join(folder, entry.name) } }
+    fail server.thrown.Thrown.plain("The downloaded archive contains no app bundle")
+}
+
+priv fn put_in_place(replacement: str, bundle: str) needs { ReplacingHost } fails { server.thrown.Thrown } {
+    let previous = "$bundle.codevisor-old"
+    server.files.remove_tree_quietly(previous)
+    server.files.rename(bundle, previous)?
+    if (try server.files.rename(replacement, bundle)) is .Err(thrown) {
+        let _: Option<()> = try server.files.rename(previous, bundle)
+        fail thrown.clone()
+    }
+    server.files.remove_tree_quietly(previous)
+}
+
+priv fn team_of(bundle: str) -> str needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let said = run_tool("codesign", ["-dv", "--verbose=2", bundle.clone()])?
+    let team = if server.text.first_match(said, TEAM) is .Some(found) { found.said(1) } else { "" }
+    if team == "" { fail server.thrown.Thrown.plain("Couldn't read the Team ID of $bundle") }
+    team
+}
+
+priv fn run_tool(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let launch = server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: TOOL_PATIENCE_NS }
+    let output = launch.output()?
+    if output.status != .Code(0) { fail server.thrown.Thrown.plain(launch.complaint(output)) }
+    "${output.stdout}\n${output.stderr}"
+}

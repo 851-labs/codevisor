@@ -1,0 +1,21 @@
+namespace server.runner
+
+pub const PROTOCOL: u64 = 6
+
+pub fn welcome_message(hello: server.wire.Frame) -> server.wire.Frame {
+    let channel = (message_value(hello).text_of("channel") ?? "").to_owned()
+    value_message(server.values.object()
+        .with_text("type", "welcome")
+        .with_text("channel", channel)
+        .with_number("received", 0)
+        .with_flag("resumed", false))
+}
+
+pub fn ready_message(mark: server.journal.Mark) -> server.wire.Frame {
+    value_message(server.values.object()
+        .with_text("type", "ready")
+        .with_number("protocol", PROTOCOL)
+        .with_text("journal", mark.journal)
+        .with_number("confirmed", mark.confirmed)
+        .with_number("backlog", mark.backlog))
+}

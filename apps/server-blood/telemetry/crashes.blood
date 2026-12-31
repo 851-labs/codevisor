@@ -1,0 +1,34 @@
+namespace server.telemetry
+
+pub struct Crash { pub message: str, pub frames: Vec<server.values.Value> }
+
+priv const LOG: str = "server.log"
+priv const LOOK_BYTES: u64 = 32768
+priv const MARK: str = "blood trap: "
+priv const TRAP: str = r"^blood trap: (\S+) in (\S+) at (\S+):(\d+)(?:: (.*))?$"
+priv const FRAME: str = r"^\s+#\d+ (\S+) \("
+
+pub fn crash_in_log(logs: str) -> Option<Crash> needs { std.sys.Fs } {
+    let path = server.files.join(logs, LOG)
+    let .Ok(info) = try server.files.target_info(path) else { return .None }
+    let .Ok(bytes) = try server.files.bytes_at(path, info.len.saturating_sub(LOOK_BYTES), LOOK_BYTES) else { return .None }
+    crash_in(std.text.from_utf8_lossy(bytes))
+}
+
+pub fn report_crash(app: server.app.App, crash: Crash) needs { server.app.AppHost } {
+    report(app, Fault { component: "process", kind: "BloodTrap", message: crash.message.clone(), tags: server.values.object().with_text("origin", "trap"), frames: crash.frames.clone() })
+}
+
+fn crash_in(log: str) -> Option<Crash> {
+    let start: Option<u64> = try std.text.rfind(log, MARK)
+    let lines = std.text.split("${log[start?..]}", "\n")
+    let trap = server.text.first_match(lines[0], TRAP)?
+    let place = server.values.object().with_text("function", trap.said(2)).with_text("filename", trap.said(3)).with_number("lineno", (server.text.number_in(trap.said(4)) ?? 0.0).to_u64()).with_flag("in_app", true)
+    let frames: Vec<server.values.Value> = [place]
+    for line in lines[1..].to_vec() {
+        let frame = server.text.first_match(line, FRAME) ?? continue
+        if frame.said(1) != std.text.replace(trap.said(2), ":", "_") && !frame.said(1).starts_with("0x") { frames.push(server.values.object().with_text("function", frame.said(1)).with_flag("in_app", true)) }
+    }
+    frames.reverse()
+    .Some(Crash { message: "${trap.said(1)}: ${trap.said(5)}", frames })
+}

@@ -1,0 +1,47 @@
+namespace server.vms
+
+priv struct Pull { pending: Vec<u8>, total_gb: Option<f64>, shown: f64 }
+
+priv const PULL_MS: u64 = 10800000
+priv const SHOWN_EVERY: f64 = 5.0
+priv const TOTAL: str = r"^pulling disk \(([\d.]+) GB compressed\)"
+priv const PERCENT: str = r"^(\d+)%$"
+
+fn ensure_pulled(app: server.app.App, image: str, wanted: TartOptions, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_disk(app, wanted, 0.0)?
+    if !is_registry_image(image) || tart_vms(app, "oci")?.any({ vm => vm.name == image }) { return }
+    require_disk(app, wanted, image_disk_bytes(image) ?? 0.0)?
+    say(tell, "tart pull $image")
+    let command = tart_command(app, ["pull", image.clone()])
+    command.timeout_ms = PULL_MS
+    let pull = std.sync.Shared.new_mutex(Pull { pending: [], total_gb: .None, shown: -SHOWN_EVERY })
+    defer std.sync.Shared.release_mutex(move pull)
+    let answered = command.run(app, { told => if told is .Output { bytes, .. } { for line in pull.with_mutex({ mut state => state.take(bytes) }) { say(tell, line) } } })
+    for line in pull.with_mutex({ mut state => state.take([10]) }) { say(tell, line) }
+    if !is_good(answered) { fail trouble("tart pull $image failed (exit ${answered.exit_code}): ${std.text.trim(answered.stderr)}") }
+}
+
+priv fn Pull.take(mut pull: Pull, bytes: [u8]) -> Vec<str> {
+    let lines: Vec<str> = []
+    for byte in bytes {
+        if byte != '\r' && byte != '\n' {
+            pull.pending.push(byte)
+            continue
+        }
+        let said = std.text.trim(server.processes.readable_line(std.text.from_utf8_lossy(pull.pending)))
+        pull.pending.clear()
+        if pull.line_for(said) is .Some(line) { lines.push(line.clone()) }
+    }
+    lines
+}
+
+priv fn Pull.line_for(mut pull: Pull, said: str) -> Option<str> {
+    if server.text.first_match(said, TOTAL) is .Some(found) { pull.total_gb = try std.num.parse_f64(found.said(1)) }
+    let .Some(found) = server.text.first_match(said, PERCENT) else { return if said == "" { .None } else { .Some(said.clone()) } }
+    let percent: f64 = std.num.parse_f64(found.said(1)) ?? 0.0
+    if percent < pull.shown + SHOWN_EVERY && percent < 100.0 { return .None }
+    pull.shown = percent
+    let shown = server.text.number_text(percent)
+    let total = pull.total_gb ?? return .Some("Downloaded $shown%")
+    .Some("Downloaded ${one_decimal(total * percent / 100.0)} of ${one_decimal(total)} GB ($shown%)")
+}

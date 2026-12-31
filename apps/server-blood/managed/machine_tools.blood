@@ -1,0 +1,81 @@
+namespace server.managed
+
+priv const CHILD_EVENTS: [str; 4] = ["agents.detach", "agents.subscribe", "agents.subscriptions", "agents.unsubscribe"]
+priv const LOCAL_TOOLS: [str; 1] = ["plugins.request_setup"]
+priv const LOCAL_GROUPS: [str; 6] = ["ios", "context", "events", "jobs", "messages", "bot"]
+priv const SHELL: str = "shell."
+priv const EVENTS: str = "events."
+const FORBIDDEN: u16 = 403
+priv const UNKNOWN: u16 = 404
+
+fn machine_answer(run: server.gateway.Run, path: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let app = run.app
+    match path {
+        "describe.skills" => return server.gateway.listed_skills(all_skills(app)),
+        "describe.skill" => return server.gateway.skill_told(app, skills_for_reading(app, args.owned("name")), args),
+        "describe.tool" => if own_tool(app, args.said("path")) is .Some(tool) { return tool },
+        _ => {},
+    }
+    if is_plugin_path(path) { return plugin_answer(run, path, args)? }
+    let tool = tool_name(app, path)
+    if tool == "agents.start" && !args.has("sandbox") { return started_from_main(run, args)? }
+    if tool == "agents.wait" { return waited(run, .Chats, args)? }
+    if tool.starts_with(SHELL) { return shell_answer(run, tool, args)? }
+    if agent_request(run, tool, args)? is .Some(answer) { return answer }
+    if app.toolbox.tool_of("codevisor", tool) is .None { fail refused_call(UNKNOWN, "Unknown machine operation") }
+
+    let is_local = run.remote is .None
+    if !is_local && needs_local_chat(tool) { fail refused_call(FORBIDDEN, "This operation requires a local chat") }
+    if CHILD_EVENTS.to_vec().contains(tool) { return child_event(run, tool, args)? }
+    server.gateway.built_in_answer(run, tool, args)?
+}
+
+pub fn whereabouts(run: server.gateway.Run) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let app = run.app
+    let session = for_tool(try read_session(app, run.door.chat, "detail", "?limit=1"))?.record("session")
+    let machine = server.values.object().with_text("machineId", app.settings.id).with_text("name", app.settings.name)
+    server.values.object()
+        .with_text("agentId", run.door.chat)
+        .with_some_text("projectId", run.door.project)
+        .with_some_text("workspaceId", session.filled("workspaceId"))
+        .with_some_text("worktreeName", session.filled("worktreeName"))
+        .with_some_text("createdByAgentId", session.filled("createdByAgentId"))
+        .with_some_text("createdByAgentMachineId", session.filled("createdByAgentMachineId"))
+        .with("machine", machine)
+}
+
+pub fn event_answer(run: server.gateway.Run, tool: str, path: str, query: Vec<(str, str)>, body: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let action = tool.strip_prefix(EVENTS) ?? tool
+    let asked = body ?? server.values.object()
+    let id = server.text.decoded_component(server.files.name_of(path)) ?? ""
+    asked.put("action", server.values.text(action))
+    if action == "get" { asked.put("eventId", server.values.text(id)) }
+    if action == "unsubscribe" { asked.put("subscriptionId", server.values.text(id)) }
+    if action == "topics" { for (name, value) in query { if name == "query" { asked.put("query", server.values.text(value)) } } }
+    for_tool(try act_on_session(run.app, run.door.chat, "plugin-events", asked))?
+}
+
+fn refused_call(status: u16, message: str) -> server.sandbox.ToolProblem { server.sandbox.ToolProblem { message: message.clone(), status } }
+
+fn main_chat(app: server.app.App) -> str needs { server.app.AppHost } fails { Trouble } {
+    let sessions = navigation_sessions(app)?
+    for session in sessions { if session.has("workspace") && !session.is_on("isArchived") { return session.said("id") } }
+    for session in sessions { if session.filled("createdByAgentId") is .None && !session.is_on("isArchived") { return session.said("id") } }
+    fail trouble(UNKNOWN, "No active chat for this workspace")
+}
+
+priv fn own_tool(app: server.app.App, path: str) -> Option<server.values.Value> { app.toolbox.tool_of("codevisor", tool_name(app, path)) }
+
+priv fn needs_local_chat(tool: str) -> bool { LOCAL_TOOLS.to_vec().contains(tool) || LOCAL_GROUPS.to_vec().contains(std.text.split(tool, ".")[0]) }
+
+priv fn started_from_main(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let order = start_order(args)?
+    let main = for_tool(try main_chat(run.app))?
+    for_tool(try act_on_session(run.app, main, "agents", order))?
+}
+
+priv fn child_event(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if run.remote is .Some(_) { fail refused_call(FORBIDDEN, "This operation requires the parent chat") }
+    let action = server.files.name_of(tool.replace(".", "/"))
+    for_tool(try act_on_session(run.app, run.door.chat, "child-events", args.clone().with_text("action", action)))?
+}

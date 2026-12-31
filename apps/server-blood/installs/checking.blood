@@ -1,0 +1,144 @@
+namespace server.installs
+
+priv const FRESH_FOR_MS: f64 = 300000.0
+priv const LAST_CHECK: str = "last"
+
+pub fn check_for_updates(app: server.app.App, is_forced: bool, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
+    if is_forced { forget_failures(app, harnesses) }
+    app.in_lane("harness-updates", { =>
+        if !is_forced && is_fresh(app) { return }
+        run_checks(app, harnesses)
+        if harnesses is .None { app.installs.checks.put(LAST_CHECK, server.values.real(server.text.now_ms())) }
+    })
+}
+
+pub fn known_update(app: server.app.App, harness: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    load_updates(app)
+    app.installs.updates.get(harness)
+}
+
+pub fn with_major_notes(harness: server.values.Value, info: server.values.Value) -> server.values.Value {
+    let is_major = info.is_on("updateAvailable") && major_of(info.said("latestVersion")) > major_of(info.said("installedVersion"))
+    if !is_major { return info.clone() }
+    info.clone().with_some_text("notes", harness.record("update").owned("majorNotes"))
+}
+
+pub fn found_harnesses(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.link.Failure } { app.runner.ask(server.link.Request { method: "discoverHarnesses", params: server.values.object() })?.items().to_vec() }
+
+pub fn found_harness(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.link.Failure } {
+    for harness in found_harnesses(app)? { if harness.said("id") == id { return .Some(harness.clone()) } }
+    .None
+}
+
+pub fn refresh_versions(app: server.app.App, harnesses: Vec<str>) needs { server.app.AppHost } {
+    let _: Option<server.values.Value> = try app.runner.ask(server.link.Request { method: "refreshHarnessVersions", params: server.values.object().with("harnessIds", server.values.texts(harnesses)) })
+}
+
+pub fn refresh_environment(app: server.app.App) needs { server.app.AppHost } {
+    app.environments.forget()
+    let _: Option<server.values.Value> = try app.runner.ask(server.link.Request { method: "refreshEnvironment", params: server.values.object() })
+}
+
+fn check_again(app: server.app.App) needs { server.app.AppHost } {
+    app.installs.checks.drop(LAST_CHECK)
+    check_for_updates(app, true, .None)
+}
+
+fn record_installed(app: server.app.App, harness: str, version: str) needs { server.app.AppHost } {
+    let .Some(previous) = known_update(app, harness) else { return }
+    let latest = previous.owned("latestVersion")
+    let is_behind = if latest is .Some(newest) { is_newer(newest, version) } else { false }
+    save_update(app, harness, previous.with_text("installedVersion", version).with_flag("updateAvailable", is_behind).with_text("checkedAt", server.db.now()))
+}
+
+priv fn run_checks(app: server.app.App, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
+    let chosen = [id.clone() for id in server.catalog.HARNESS_IDS if is_wanted(id, harnesses)]
+    refresh_versions(app, chosen)
+    let .Ok(found) = try found_harnesses(app) else { return }
+    let home = app.settings.home
+    for harness in found {
+        if !chosen.contains(harness.said("id")) { continue }
+        if update_of(harness, home) is .Some(info) { save_update(app, harness.said("id"), info) }
+    }
+}
+
+priv fn update_of(found: server.values.Value, home: str) -> Option<server.values.Value> needs { server.processes.ProcessTable, std.sys.ProcSys, FeedHost, std.sys.Clock, std.sys.Process } {
+    let harness = server.catalog.find(found.said("id"))?
+    let readiness = found.record("readiness")
+    if readiness.said("state") != "ready" { return .None }
+    let program = readiness.owned("path")?
+    let origin = origin_of(program, home)
+    let source = source_for(harness, origin)?
+    let installed = installed_version(source, program, readiness.owned("version"))?
+    let latest = latest_from(source.record("check"), program, home)
+    let is_behind = if latest.version is .Some(newest) { if installed is .Some(current) { is_newer(newest, current) } else { false } } else { false }
+    .Some(with_major_notes(
+        harness,
+        server.values.object()
+            .with_flag("updateAvailable", is_behind)
+            .with_text("installOrigin", origin)
+            .with_text("source", source.record("check").said("kind"))
+            .with_text("checkedAt", server.db.now())
+            .with_some_text("installedVersion", installed)
+            .with_some_text("latestVersion", latest.version)
+            .with_some_text("channel", latest.channel),
+    ))
+}
+
+priv fn installed_version(source: server.values.Value, program: str, known: Option<str>) -> Option<Option<str>> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let apply = source.record("apply")
+    if apply.said("kind") != "appBundleSwap" { return .Some(known.clone()) }
+    if std.os.target() != .MacOs { return .None }
+    let bundle = apply.owned("bundlePath") ?? app_bundle_of(program)?
+    .Some(bundle_version(bundle))
+}
+
+fn bundle_version(bundle: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { bundle_value(bundle, "CFBundleShortVersionString") }
+
+fn bundle_value(bundle: str, key: str) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let answer = (server.processes.Launch {
+        program: "/usr/bin/plutil",
+        args: ["-extract", key.clone(), "raw", "$bundle/Contents/Info.plist"],
+        timeout_ns: PLIST_PATIENCE_NS,
+    }).answer()?
+    let value = std.text.trim(answer).clone()
+    if value == "" { .None } else { .Some(value) }
+}
+
+priv const PLIST_PATIENCE_NS: u64 = 5000000000
+
+priv fn save_update(app: server.app.App, harness: str, info: server.values.Value) needs { server.app.AppHost } {
+    let previous = known_update(app, harness)
+    app.installs.updates.put(harness, info)
+    let _ = try app.with_store({ mut store => server.settings.save_harness_update(mut store.db, server.values.object().with_text("harnessId", harness).with("info", info.clone()))? })
+    if is_news(previous, info) { announce(app, harness, server.values.object().with_text("harnessId", harness).with("updateInfo", info.clone())) }
+}
+
+priv fn is_news(previous: Option<server.values.Value>, info: server.values.Value) -> bool {
+    let .Some(known) = previous else { return true }
+    known.is_on("updateAvailable") != info.is_on("updateAvailable") || known.said("latestVersion") != info.said("latestVersion") || known.said("installedVersion") != info.said("installedVersion")
+}
+
+priv fn load_updates(app: server.app.App) needs { server.app.AppHost } {
+    if !app.installs.checks.claim("loaded", server.values.flag(true)) { return }
+    let .Ok(states) = try app.with_store({ mut store => server.settings.harness_updates(mut store.db)? }) else { return }
+    for state in states { app.installs.updates.put(state.said("harnessId"), state.record("info")) }
+}
+
+priv fn is_fresh(app: server.app.App) -> bool needs { std.sys.Clock } {
+    let .Some(last) = app.installs.checks.get(LAST_CHECK) else { return false }
+    server.text.now_ms() - (last.as_number() ?? 0.0) < FRESH_FOR_MS
+}
+
+priv fn is_wanted(id: str, harnesses: Option<Vec<str>>) -> bool {
+    if harnesses is .Some(asked) { if !asked.contains(id) { return false } }
+    let .Some(harness) = server.catalog.find(id) else { return false }
+    harness.has("update")
+}
+
+priv fn forget_failures(app: server.app.App, harnesses: Option<Vec<str>>) needs { server.app.AppHost } {
+    for id in app.installs.operations.names() {
+        if harnesses is .Some(asked) { if !asked.contains(id) { continue } }
+        clear_failure(app, id)
+    }
+}

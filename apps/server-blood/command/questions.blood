@@ -1,0 +1,30 @@
+namespace server.command
+
+priv const LONGEST_ANSWER: u64 = 1024
+
+fn confirmed(question: str) -> bool needs { std.sys.Stdio } { answered_yes(question) ?? false }
+
+fn answered_yes(question: str) -> Option<bool> needs { std.sys.Stdio } {
+    loop {
+        let _ = try std.sys.Stdio.write_out("$question (y/N) ")
+        let line = next_line() ?? {
+            say("")
+            return .None
+        }
+        match std.text.lower(std.text.trim(line)) {
+            "y" | "yes" => return .Some(true),
+            "" | "n" | "no" => return .Some(false),
+            _ => say("Answer y or n."),
+        }
+    }
+}
+
+priv fn next_line() -> Option<str> needs { std.sys.Stdio } {
+    let line = std.bytes.Bytes.new()
+    while line.len() < LONGEST_ANSWER {
+        let read: Option<u64> = try std.sys.Stdio.read_in_max(mut line, 1)
+        if (read ?? 0) == 0 { return .None }
+        if line.view_of()[line.len() - 1] == 10 { return .Some(std.text.from_utf8_lossy(line.view_of())) }
+    }
+    .None
+}

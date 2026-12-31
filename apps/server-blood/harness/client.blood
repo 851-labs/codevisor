@@ -1,0 +1,237 @@
+namespace server.harness
+
+pub struct Dialect {
+    pub speech: Speech = .JsonRpc,
+    pub is_tagged: bool = false,
+    pub skips_history: bool = false,
+    pub first_id: u64 = 1,
+    pub keeps_replies_in_order: bool = false,
+    pub exit_message: str = "process exited",
+    pub exit_subject: Option<str> = .None,
+    pub exit_reasons: Vec<ExitReason> = [],
+    pub closed_message: str = "The connection is closed",
+    pub gone_message: Option<str> = .None,
+    pub error_label: str = "error",
+    pub harmless: Vec<str> = [],
+}
+
+pub struct ExitReason { pub code: u8, pub message: str }
+
+pub enum Incoming {
+    Notice { method: str, params: server.values.Value },
+    Asked { id: server.values.Value, method: str, params: server.values.Value },
+    Replied { id: u64, reply: Reply },
+    Ended { message: str },
+}
+
+pub linear struct Client {
+    pub child: server.processes.Child,
+    priv waiting: Waiting,
+    priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>,
+    priv dialect: Dialect,
+}
+
+pub linear struct ClientReader {
+    priv client: Client,
+    priv output: server.processes.ChildOutput,
+    priv incoming: std.sync.Sink<Incoming>,
+}
+
+pub fn connect(host: Host, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } { connect_with(host.trees, host.crew, launch, dialect)? }
+
+pub fn connect_with(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch, dialect: Dialect) -> (Client, std.sync.Channel<Incoming>) needs { HarnessHost } fails { Failure } {
+    let (child, output) = start_with(trees, crew, launch)?
+    let incoming = std.sync.Channel.unbounded<Incoming>()
+    let client = Client { child: move child, waiting: Waiting.new(dialect.first_id), is_closed: std.sync.Shared.new_atomic<bool>(false), dialect: dialect.clone() }
+    let reader = ClientReader { client: client.share(), output: move output, incoming: incoming.sink() }
+    crew.keep(std.sys.Thread.spawn<ClientReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { ClientReader.run(move reader) }), { move refused => ClientReader.release(move refused) })
+    (move client, move incoming)
+}
+
+pub fn Client.share(client: Client) -> Client {
+    Client { child: client.child.share(), waiting: client.waiting.share(), is_closed: client.is_closed.share(), dialect: client.dialect.clone() }
+}
+
+pub fn Client.release(move client: Client) {
+    let Client { child, waiting, is_closed, dialect } = move client
+    server.processes.Child.release(move child)
+    Waiting.release(move waiting)
+    std.sync.Shared.release_atomic(move is_closed)
+}
+
+pub fn Client.ask(client: Client, method: str, params: Option<server.values.Value>) -> Pending {
+    let pending = client.reserve()
+    client.ask_as(pending.id, method, params)
+    move pending
+}
+
+pub fn Client.reserve(client: Client) -> Pending { client.waiting.begin() }
+
+pub fn Client.ask_as(client: Client, id: u64, method: str, params: Option<server.values.Value>) { client.send(client.dialect.speech.request(id, method, params)) }
+
+pub fn Client.request(client: Client, method: str, move params: server.values.Value) -> server.values.Value fails { Refusal } {
+    Pending.receive(client.ask(method, .Some(params)))?
+}
+
+pub fn Client.request_within(client: Client, method: str, move params: server.values.Value, timeout_ns: u64) -> Option<server.values.Value> fails { Refusal } {
+    Pending.receive_within(client.ask(method, .Some(params)), client.waiting, timeout_ns)?
+}
+
+pub fn Client.wait_unless(client: Client, move pending: Pending, timeout_ns: u64, is_stopped: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { Refusal } {
+    Pending.receive_unless(move pending, client.waiting, timeout_ns, is_stopped)?
+}
+
+pub fn Client.notify(client: Client, method: str, params: Option<server.values.Value>) {
+    client.send(server.values.object().with_text("method", method).with_some("params", params.clone()))
+}
+
+pub fn Client.answer(client: Client, id: server.values.Value, move result: server.values.Value) {
+    client.send(server.values.object().with("id", id.clone()).with("result", move result))
+}
+
+pub fn Client.refuse(client: Client, id: server.values.Value, code: f64, message: str) {
+    client.refuse_with(id, server.values.object().with_real("code", code).with_text("message", message))
+}
+
+pub fn Client.refuse_with(client: Client, id: server.values.Value, move error: server.values.Value) {
+    client.send(server.values.object().with("error", move error).with("id", id.clone()))
+}
+
+pub fn Client.tell(client: Client, move message: server.values.Value) { client.send(move message) }
+
+pub fn Client.settle(client: Client, id: u64, move reply: Reply) { let _ = client.waiting.settle(id, move reply) }
+
+pub fn Client.give_up(client: Client, message: str) {
+    client.waiting.close(Refusal { message: message.clone() })
+    client.reword_refusals()
+}
+
+pub fn Client.is_closed(client: Client) -> bool { client.is_closed.with { flag => flag.load(.Acquire) } }
+
+pub fn Client.hang_up(client: Client) {
+    client.is_closed.with { flag => flag.store(true, .Release) }
+    client.waiting.close(Refusal { message: client.dialect.closed_message.clone() })
+    client.reword_refusals()
+}
+
+pub fn Client.close(client: Client) needs { std.sys.ProcSys } {
+    client.hang_up()
+    client.child.end_input()
+    client.child.signal(std.sys.Signal.Term.number())
+}
+
+pub fn Refusal.failure(refusal: Refusal) -> Failure { failed(refusal.message.clone()) }
+
+priv fn Client.send(client: Client, move message: server.values.Value) {
+    if client.is_closed() { return }
+    if client.dialect.is_tagged { message.put("jsonrpc", server.values.text("2.0")) }
+    client.child.write(message.to_json_line().view_of().to_vec())
+}
+
+priv fn ClientReader.run(move reader: ClientReader) needs { HarnessHost } {
+    let ClientReader { client, output, incoming } = move reader
+    let lines = LineReader { filter: if client.dialect.skips_history { .Some(HistoryFilter {}) } else { .None } }
+    let stderr = output.follow({ bytes => for line in lines.take(bytes) { deliver(client, incoming, line) } })
+    if !client.is_closed() { let _ = incoming.send(.Ended { message: client.end(stderr) }) }
+    incoming.close()
+    ClientReader.release(ClientReader { client: move client, output: move output, incoming: move incoming })
+}
+
+priv fn Client.end(client: Client, stderr: str) -> str {
+    if client.dialect.exit_subject is .Some(subject) { return client.end_with(exit_text(subject, client.child.exit_status(), stderr)) }
+    let harmless = client.dialect.harmless.clone()
+    let said = process_failure(stderr, client.dialect.exit_message, { line => harmless.any({ pattern => server.text.matches(line, pattern) }) })
+    let message = client.exit_reason() ?? said
+    if !client.dialect.keeps_replies_in_order { client.give_up(message) }
+    message
+}
+
+priv fn Client.exit_reason(client: Client) -> Option<str> {
+    if client.dialect.exit_reasons.len() == 0 { return .None }
+    let .Code { code } = client.child.exit_status() else { return .None }
+    for reason in client.dialect.exit_reasons { if reason.code == code { return .Some(reason.message.clone()) } }
+    .None
+}
+
+priv fn Client.end_with(client: Client, message: str) -> str {
+    client.give_up(if message == "" { client.dialect.closed_message.clone() } else { message.clone() })
+    message.clone()
+}
+
+priv fn exit_text(subject: str, status: std.sys.Exit, stderr: str) -> str {
+    let said = std.text.trim(stderr)
+    let tail = if said == "" { "" } else { ". stderr: $said" }
+    match status {
+        .Code { code } => if code == 0 { "" } else { "$subject exited with code $code$tail" },
+        .Signal { number } => "$subject terminated by signal ${signal_name(number)}$tail",
+        .Unknown => "$subject stopped$tail",
+    }
+}
+
+priv fn signal_name(number: u8) -> str {
+    match number {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        _ => "SIG$number",
+    }
+}
+
+priv fn Client.reword_refusals(client: Client) {
+    if client.dialect.gone_message is .Some(message) { client.waiting.reword(Refusal { message: message.clone() }) }
+}
+
+priv fn deliver(client: Client, incoming: std.sync.Sink<Incoming>, line: [u8]) {
+    let .Some(message) = server.values.parse_json(line) else { return }
+    if !message.is_object() || client.is_closed() { return }
+    match client.dialect.speech.hear(message, client.dialect.error_label) {
+        .Answered { id, reply } => client.pass_reply(incoming, id, reply),
+        .Said { event } => { let _ = incoming.send(event.clone()) },
+        .Nothing => {},
+    }
+}
+
+priv fn Client.pass_reply(client: Client, incoming: std.sync.Sink<Incoming>, id: u64, reply: Reply) {
+    if client.dialect.keeps_replies_in_order {
+        let _ = incoming.send(.Replied { id, reply: reply.clone() })
+    } else {
+        client.settle(id, reply.clone())
+    }
+}
+
+priv fn ClientReader.release(move reader: ClientReader) needs { std.os.Libc } {
+    let ClientReader { client, output, incoming } = move reader
+    Client.release(move client)
+    server.processes.ChildOutput.release(move output)
+    std.sync.Sink.release(move incoming)
+}
+
+pub fn Client.close_fully(client: Client) needs { HarnessHost } {
+    client.child.stop_descendants()
+    client.close()
+    client.child.stop()
+}
+
+pub fn Client.kill(client: Client) needs { HarnessHost } {
+    client.child.signal(std.sys.SIGKILL)
+    let _ = client.child.wait_exit(FOREVER_NS)
+}
+
+pub fn Client.close_later(client: Client, host: Host) needs { HarnessHost } { client.close_soon(host.crew) }
+
+pub fn Client.close_soon(client: Client, crew: server.processes.Crew) needs { HarnessHost } {
+    client.close()
+    crew.keep(std.sys.Thread.spawn<Client, ()>(client.share(), std.sys.Thread.Options {}, |move client| {
+        client.close_fully()
+        Client.release(move client)
+    }), { move refused => Client.release(move refused) })
+}

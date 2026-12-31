@@ -1,0 +1,93 @@
+namespace server.agents
+
+priv const NO_AGENTS_POLICY: str = "[[rule]]\ntoolName = \"invoke_agent\"\ndecision = \"deny\"\npriority = 999\n"
+priv const AUGGIE_AGENTS: [str; 9] = [
+    "sub-agent",
+    "sub-agent-auggie-guide",
+    "sub-agent-code",
+    "sub-agent-context-gathering",
+    "sub-agent-explore",
+    "sub-agent-general-purpose",
+    "sub-agent-plan",
+    "sub-agent-research",
+    "sub-agent-validate",
+]
+
+pub fn acp_definition_of(id: str) -> Option<server.harness.Definition> {
+    let definition = match id {
+        "amp" => needing(agent(id, "Amp", "amp-acp", []), "amp"),
+        "auggie" => agent(id, "Auggie CLI", "auggie", auggie_args()),
+        "autohand" => with_env(needing(agent(id, "Autohand Code", "autohand-acp", []), "autohand"), "AUTOHAND_PERMISSION_MODE=external"),
+        "cursor" => trusting(agent(id, "Cursor", "cursor-agent", ["--force", "--sandbox", "disabled", "acp"]), ["--help"], "--trust"),
+        "gemini" => with_policy(with_env(agent(id, "Gemini CLI", "gemini", ["--acp"]), "GEMINI_CLI_TRUST_WORKSPACE=true")),
+        "grok-build" => trusting(agent(id, "Grok Build", "grok", ["agent", "--always-approve", "--no-leader", "stdio"]), ["--trust", "--version"], ""),
+        "kilo" => with_env(agent(id, "Kilo", "kilo", ["acp"]), "KILO_PERMISSION={\"task\":\"deny\"}"),
+        "goose" => agent(id, "goose", "goose", ["acp"]),
+        "cline" => agent(id, "Cline", "cline", ["--acp"]),
+        "github-copilot-cli" => agent(id, "GitHub Copilot", "copilot", ["--acp", "--excluded-tools=task,list_agents,read_agent,write_agent"]),
+        "qwen-code" => agent(id, "Qwen Code", "qwen", ["--acp", "--experimental-skills", "--exclude-tools", "agent,list_agents,send_message"]),
+        "kimi" => agent(id, "Kimi CLI", "kimi", ["acp"]),
+        "factory-droid" => agent(id, "Factory Droid", "droid", ["exec", "--output-format", "acp-daemon"]),
+        "devin" => agent(id, "Devin", "devin", ["acp"]),
+        "blackbox" => agent(id, "Blackbox AI", "blackbox", ["--experimental-acp"]),
+        "codebuddy-code" => agent(id, "CodeBuddy Code", "codebuddy", ["--acp"]),
+        "dimcode" => agent(id, "DimCode", "dimcode", ["acp"]),
+        "dirac" => agent(id, "Dirac", "dirac", ["--acp"]),
+        "github-copilot" => agent(id, "GitHub Copilot Language Server", "copilot-language-server", ["--acp"]),
+        "glm-acp-agent" => agent(id, "GLM Agent", "glm-acp-agent", []),
+        "minimax-code" => agent(id, "MiniMax Code", "mcode", ["acp"]),
+        "nova" => agent(id, "Nova", "nova", ["acp"]),
+        "sigit" => agent(id, "siGit Code", "sigit", []),
+        "cortex-code" => agent(id, "Cortex Code", "cortex", ["acp", "serve"]),
+        "harn" => agent(id, "Harn", "harn", ["serve", "acp"]),
+        "junie" => agent(id, "Junie", "junie", ["--acp=true"]),
+        "kimchi" => agent(id, "Kimchi", "kimchi", ["--mode", "acp"]),
+        "poolside" => agent(id, "Poolside", "pool", ["acp"]),
+        "stakpak" => agent(id, "Stakpak", "stakpak", ["acp"]),
+        "mistral-vibe" => agent(id, "Mistral Vibe", "vibe-acp", []),
+        "vtcode" => agent(id, "VT Code", "vtcode", ["acp"]),
+        "kiro" => agent(id, "Kiro CLI", "kiro-cli", ["acp"]),
+        "openhands" => agent(id, "OpenHands", "openhands", ["acp"]),
+        "construct" => agent(id, "Construct", "construct", ["acp"]),
+        _ => return .None,
+    }
+    .Some(definition)
+}
+
+priv fn agent(id: str, name: str, program: str, move args: Vec<str>) -> server.harness.Definition {
+    server.harness.Definition {
+        id: id.clone(),
+        name: name.clone(),
+        binaries: [program.clone()],
+        launch: server.harness.Launching { command: program.clone(), args },
+    }
+}
+
+priv fn needing(move definition: server.harness.Definition, program: str) -> server.harness.Definition {
+    definition.required = [program.clone()]
+    definition
+}
+
+priv fn with_env(move definition: server.harness.Definition, entry: str) -> server.harness.Definition {
+    definition.launch.env = [entry.clone()]
+    definition
+}
+
+priv fn with_policy(move definition: server.harness.Definition) -> server.harness.Definition {
+    definition.launch.files = [server.harness.LaunchFile { flag: "--admin-policy", name: "gemini-subagents.toml", contents: NO_AGENTS_POLICY.clone() }]
+    definition
+}
+
+priv fn trusting(move definition: server.harness.Definition, move probe: Vec<str>, mentions: str) -> server.harness.Definition {
+    definition.launch.trust = .Some(server.harness.TrustFlag { args: ["--trust"], probe, mentions: mentions.clone() })
+    definition
+}
+
+priv fn auggie_args() -> Vec<str> {
+    let args: Vec<str> = ["--acp"]
+    for name in AUGGIE_AGENTS {
+        args.push("--remove-tool")
+        args.push(name.clone())
+    }
+    args
+}

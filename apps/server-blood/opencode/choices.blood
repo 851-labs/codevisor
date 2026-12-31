@@ -1,0 +1,102 @@
+namespace server.opencode
+
+pub struct Choice { pub model: Option<ModelRef> = .None, pub agent: Option<str> = .None }
+
+pub enum Change { Model { model: ModelRef }, Agent { agent: str } }
+
+pub fn Catalog.model_for(catalog: Catalog, choice: Choice) -> ModelRef { choice.model.clone() ?? catalog.default_model.clone() }
+
+pub fn Catalog.mode_for(catalog: Catalog, choice: Choice) -> str { choice.agent.clone() ?? catalog.default_mode.clone() }
+
+pub fn Catalog.modes_for(catalog: Catalog, choice: Choice) -> server.values.Value {
+    server.values.object().with_text("currentModeId", catalog.mode_for(choice)).with("availableModes", server.values.list(catalog.modes.clone()))
+}
+
+pub fn Catalog.options_for(catalog: Catalog, choice: Choice) -> server.values.Value {
+    let current = catalog.model_for(choice)
+    let options: Vec<server.values.Value> = [server.harness.named_option("model", "Model", "model", current.shown(), catalog.model_choices())]
+    if catalog.model(current) is .Some(model) && model.variants.len() > 0 { options.push(effort_option(current.variant, model.variants)) }
+    server.values.list(options)
+}
+
+pub fn Catalog.asks_first(catalog: Catalog, choice: Choice) -> bool {
+    let id = catalog.mode_for(choice)
+    let known = server.values.object().with_text("id", id).with_text("name", id)
+    for mode in catalog.modes { if mode.is_text("id", id) { known = mode.clone() } }
+    let canonical = server.acp.described_mode(known).owned("canonicalId") ?? ""
+    canonical == "plan" || canonical == "readOnly"
+}
+
+pub fn Catalog.change_for(catalog: Catalog, choice: Choice, option: str, value: str) -> Change fails { server.harness.Failure } {
+    match option {
+        "model" => .Model { model: catalog.picked_model(catalog.model_for(choice), value)? },
+        "effort" => .Model { model: catalog.picked_effort(catalog.model_for(choice), value)? },
+        "mode" => {
+            let is_known = catalog.modes.any({ mode => mode.is_text("id", value) })
+            if !is_known { fail server.harness.failed("Unknown OpenCode mode: $value") }
+            .Agent { agent: value.clone() }
+        },
+        _ => fail server.harness.failed("Unknown OpenCode config option: $option"),
+    }
+}
+
+pub fn Choice.make(mut choice: Choice, change: Change) {
+    match change {
+        .Model { model } => { choice.model = .Some(model.clone()) },
+        .Agent { agent } => { choice.agent = .Some(agent.clone()) },
+    }
+}
+
+priv fn Catalog.model_choices(catalog: Catalog) -> Vec<server.values.Value> {
+    let models = catalog.models.clone()
+    server.text.sort_by_name(mut models, .Full, { model => model.name.clone() })
+    models.sort_by_key({ model => model.provider.clone() })
+    [server.harness.choice("${model.provider}/${model.name}", model.shown()) for model in models]
+}
+
+priv fn effort_option(picked: Option<str>, variants: Vec<str>) -> server.values.Value {
+    let offered: Vec<str> = []
+    for variant in variants { if !offered.contains(variant) { offered.push(variant.clone()) } }
+    if !offered.contains(DEFAULT_VARIANT) { offered.push(DEFAULT_VARIANT.clone()) }
+    let choices = [server.harness.choice(variant_name(variant), variant) for variant in offered]
+    server.harness.named_option("effort", "Effort", "thought_level", current_variant(picked, variants), choices)
+        .with_text("description", "Available effort levels for this model")
+}
+
+priv fn current_variant(picked: Option<str>, variants: Vec<str>) -> str {
+    let wanted = picked.clone() ?? DEFAULT_VARIANT.clone()
+    if wanted == DEFAULT_VARIANT || variants.contains(wanted) { return wanted }
+    if variants.contains(DEFAULT_VARIANT) { DEFAULT_VARIANT.clone() } else { variants[0].clone() }
+}
+
+priv fn variant_name(variant: str) -> str {
+    let parts: Vec<str> = [server.text.capitalized(part) for part in std.text.replace(variant, "-", "_").split("_")]
+    std.text.join(parts, " ")
+}
+
+priv fn Catalog.picked_model(catalog: Catalog, current: ModelRef, value: str) -> ModelRef fails { server.harness.Failure } {
+    let .Some(picked) = catalog.model_named(value) else { fail server.harness.failed("Unknown OpenCode model: $value") }
+    let is_same = current.provider == picked.provider && current.id == picked.id
+    if picked.variant is .Some(_) || !is_same { return picked }
+    let .Some(variant) = current.variant.clone() else { return picked }
+    let variants = if catalog.model(picked) is .Some(model) { model.variants.clone() } else { [] }
+    if variant == DEFAULT_VARIANT || variants.contains(variant) { picked.variant = .Some(variant) }
+    picked
+}
+
+priv fn Catalog.model_named(catalog: Catalog, value: str) -> Option<ModelRef> {
+    for model in catalog.models { if model.shown() == value { return .Some(ModelRef { provider: model.provider.clone(), id: model.id.clone() }) } }
+    let .Ok(separator) = try value.rfind("/") else { return .None }
+    let variant = value[separator + 1..].clone()
+    for model in catalog.models {
+        if model.shown() != value[..separator] || !model.variants.contains(variant) { continue }
+        return .Some(ModelRef { provider: model.provider.clone(), id: model.id.clone(), variant: .Some(variant) })
+    }
+    .None
+}
+
+priv fn Catalog.picked_effort(catalog: Catalog, current: ModelRef, value: str) -> ModelRef fails { server.harness.Failure } {
+    let is_known = catalog.model(current) is .Some(model) && (value == DEFAULT_VARIANT || model.variants.contains(value))
+    if !is_known { fail server.harness.failed("Unknown OpenCode effort: $value") }
+    ModelRef { provider: current.provider.clone(), id: current.id.clone(), variant: .Some(value.clone()) }
+}

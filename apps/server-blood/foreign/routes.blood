@@ -1,0 +1,38 @@
+namespace server.foreign
+
+priv const PATH: str = "/v1/native-mcps"
+priv const UNAVAILABLE: str = "Native MCP discovery unavailable"
+
+pub fn foreign_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.path.starts_with(PATH) { return .None }
+    if !app.settings.finds_tools { fail server.http.refused(501, UNAVAILABLE) }
+    if request.is("GET", PATH) { return .Some(server.http.ok(scan(app)?)) }
+    if request.is("POST", "/v1/native-mcps/import") { return .Some(server.http.ok(import_servers(app, connection.shaped("ImportNativeMcpsRequest")?.texts_of("identities"))?)) }
+    if request.is("GET", "/v1/native-mcps/removals") { return .Some(edited(try removals(app))?) }
+    if request.is("POST", "/v1/native-mcps/remove") {
+        let asked = connection.shaped("RemoveNativeMcpRequest")?
+        return .Some(edited(try remove_entry(app, asked.said("harnessId"), asked.said("serverName")))?)
+    }
+    if request.is("POST", "/v1/native-mcps/set-enabled") {
+        let asked = connection.shaped("SetNativeMcpEnabledRequest")?
+        return .Some(edited(try set_entry_enabled(app, asked.said("harnessId"), asked.said("serverName"), asked.is_on("enabled")))?)
+    }
+    if request.id_at("POST", "/v1/native-mcps/removals/:id/restore")? is .Some(id) { return .Some(edited(try restore_entry(app, id))?) }
+    .None
+}
+
+priv fn edited(outcome: Result<server.values.Value, Refused>) -> server.http.Reply fails { server.http.Refused } {
+    match outcome {
+        .Ok(answer) => server.http.ok(answer.clone()),
+        .Err(refused) => fail refusal(refused.message, refused.code),
+    }
+}
+
+priv fn refusal(message: str, code: str) -> server.http.Refused {
+    match code {
+        "notFound" => server.http.coded(404, message, code),
+        "conflict" => server.http.coded(409, message, code),
+        "unsupported" => server.http.coded(422, message, code),
+        _ => server.http.refused(500, message),
+    }
+}

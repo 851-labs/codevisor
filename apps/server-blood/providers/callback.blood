@@ -1,0 +1,90 @@
+namespace server.providers
+
+struct Callback { port: u16, path: str, state: str, mismatch: str, success: str, ends_on_error: bool = false, error_title: str = "" }
+
+linear struct Door { callback: Callback, listener: Option<server.http.Listener> }
+
+priv enum Arrival { Nothing, Code { code: str }, TurnedDown }
+
+priv const HOST: str = "127.0.0.1"
+priv const NO_ROUTE: str = "Callback route not found."
+priv const NO_CODE: str = "Missing authorization code"
+priv const TURNED_DOWN: str = "OAuth callback did not complete."
+priv const REQUEST_MS: i32 = 5000
+priv const NAP_MS: i64 = 100
+
+fn Door.open(callback: Callback) -> Door needs { std.sys.Net } {
+    let listener: Option<server.http.Listener> = match move try server.http.open_listener(HOST, callback.port) {
+        .Ok(opened) => .Some(move opened),
+        .Err(_) => .None,
+    }
+    Door { callback: callback.clone(), listener: move listener }
+}
+
+fn Door.is_open(door: Door) -> bool { door.listener is .Some(_) }
+
+fn Door.close(move door: Door) needs { std.sys.Net } {
+    let Door { callback, listener } = move door
+    if move listener is .Some(opened) { server.http.Listener.close(move opened) }
+}
+
+fn Login.code_from(login: Login, door: Door) -> str needs { server.http.Wire } fails { server.harness.Failure } {
+    loop {
+        if login.app.is_closing() { fail stopped() }
+        if login.pasted()? is .Some(text) { return door.callback.code_in(text)? }
+        match door.look() {
+            .Code { code } => return code.clone(),
+            .TurnedDown => fail server.harness.failed(TURNED_DOWN.clone()),
+            .Nothing => {},
+        }
+    }
+}
+
+priv fn Callback.code_in(callback: Callback, text: str) -> str fails { server.harness.Failure } {
+    let pasted = pasted_in(text)
+    if (pasted.state ?? "") != "" && pasted.state != .Some(callback.state.clone()) { fail server.harness.failed(callback.mismatch.clone()) }
+    let code = pasted.code ?? ""
+    if code == "" { fail server.harness.failed(NO_CODE.clone()) }
+    code
+}
+
+priv fn Door.look(door: Door) -> Arrival needs { server.http.Wire } {
+    if door.listener is .Some(listener) { return door.callback.next_visit(listener) }
+    std.sys.Clock.sleep(std.time.millis(NAP_MS))
+    .Nothing
+}
+
+priv fn Callback.next_visit(callback: Callback, listener: server.http.Listener) -> Arrival needs { server.http.Wire } {
+    let looks: u64 = 0
+    let visitor = listener.next({ =>
+        looks += 1
+        looks <= 1
+    })
+    let .Some(fd) = move visitor else { return .Nothing }
+    let arrival = Arrival.Nothing
+    let connection = server.http.Connection.new(move fd)
+    connection.serve_once(REQUEST_MS, { request, mut connection =>
+        arrival = callback.arrival_in(request)
+        callback.page_for(request, arrival)
+    })
+    server.http.Connection.close(move connection)
+    arrival
+}
+
+priv fn Callback.arrival_in(callback: Callback, request: server.http.Request) -> Arrival {
+    if request.path != callback.path || request.said("state") != callback.state { return .Nothing }
+    if request.said("error") != "" { return if callback.ends_on_error { Arrival.TurnedDown } else { Arrival.Nothing } }
+    let code = request.said("code")
+    if code == "" { .Nothing } else { .Code { code } }
+}
+
+priv fn Callback.page_for(callback: Callback, request: server.http.Request, arrival: Arrival) -> server.http.Reply {
+    if arrival is .Code { .. } { return success_page(callback.success) }
+    if request.path != callback.path { return trouble_page(404, NO_ROUTE) }
+
+    let error = request.said("error")
+    if error != "" && callback.error_title != "" { return trouble_page(400, callback.error_title, "Error: $error") }
+    if request.said("state") != callback.state { return trouble_page(400, "${callback.mismatch}.") }
+    if error != "" { return trouble_page(400, request.asked("error_description") ?? error) }
+    trouble_page(400, "$NO_CODE.")
+}

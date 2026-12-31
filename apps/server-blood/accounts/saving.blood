@@ -1,0 +1,58 @@
+namespace server.accounts
+
+priv const DEFAULT_ACCOUNT: str = "select id from harness_accounts where harness_id = ? and profile_kind = 'default' and removed_at is null"
+priv const PROFILE_ACCOUNT: str = "select id from harness_accounts where harness_id = ? and profile_key = ? and removed_at is null"
+priv const SAVE_ACCOUNT: str = """
+    insert into harness_accounts (
+        id, harness_id, profile_kind, profile_key, label, email, organization_id,
+        auth_method, auth_state, can_login, can_logout, last_checked_at, detail,
+        created_at, updated_at, removed_at
+      ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, null)
+      on conflict(id) do update set
+        label = excluded.label,
+        email = excluded.email,
+        organization_id = excluded.organization_id,
+        auth_method = excluded.auth_method,
+        auth_state = excluded.auth_state,
+        can_login = excluded.can_login,
+        can_logout = excluded.can_logout,
+        last_checked_at = excluded.last_checked_at,
+        detail = excluded.detail,
+        updated_at = excluded.updated_at,
+        removed_at = null
+    """
+priv const HAS_SELECTION: str = "select account_id from harness_account_selection where harness_id = ?"
+priv const FIRST_SELECTION: str = "insert into harness_account_selection (harness_id, account_id) values (?, ?)"
+
+pub fn save_account(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let harness = request.said("harnessId")
+    let id = existing_account(mut db, harness, request)? ?? request.owned("id") ?? server.db.new_id()
+    let _ = db.run(SAVE_ACCOUNT, account_values(id, request))?
+    if !db.has(HAS_SELECTION, [sql.text(harness)])? { let _ = db.run(FIRST_SELECTION, [sql.text(harness), sql.text(id)])? }
+    require_account(mut db, id)?
+}
+
+priv fn existing_account(mut db: server.db.Database, harness: str, request: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    if request.is_text("profileKind", "default") { return db.text(DEFAULT_ACCOUNT, [sql.text(harness)])? }
+    let .Some(key) = request.owned("profileKey") else { return .None }
+    db.text(PROFILE_ACCOUNT, [sql.text(harness), sql.text(key)])?
+}
+
+priv fn account_values(id: str, request: server.values.Value) -> Vec<sql.Val> needs { std.sys.Clock } {
+    [
+        sql.text(id),
+        sql.text(request.said("harnessId")),
+        sql.text(request.said("profileKind")),
+        server.db.maybe(request.owned("profileKey")),
+        sql.text(request.said("label")),
+        server.db.maybe(request.owned("email")),
+        server.db.maybe(request.owned("organizationId")),
+        server.db.maybe(request.owned("authMethod")),
+        sql.text(request.said("authState")),
+        server.db.flag(request.is_on("canLogin")),
+        server.db.flag(request.is_on("canLogout")),
+        server.db.maybe(request.owned("lastCheckedAt")),
+        server.db.maybe(request.owned("detail")),
+        sql.text(server.db.now()),
+    ]
+}

@@ -1,0 +1,57 @@
+namespace server.workspaces
+
+priv const HAS_SCHEME: str = r"^[a-zA-Z][a-zA-Z0-9+.\-]*://"
+priv const SCHEME_MARK: u64 = 3
+priv const SHORT_FORM: str = r"^(?:[^@/\s]+@)?([^:/\s]+):(.+)$"
+
+pub fn repo_key(raw: str) -> Option<str> {
+    let url = std.text.trim(raw)
+    let (host, path) = if server.text.matches(url, HAS_SCHEME) { address_parts(url)? } else { short_parts(url)? }
+    let named = std.text.ascii_lower_str(bare_host(host))
+    let kept = std.text.ascii_lower_str(bare_path(path))
+    if named == "" || kept == "" { .None } else { .Some("$named/$kept") }
+}
+
+priv fn address_parts(url: str) -> Option<(str, str)> {
+    let start = (url.find("://") ?? 0) + SCHEME_MARK
+    let rest = std.text.replace(url, "\\", "/")[start..].clone()
+    let end = first_of(rest, ["?", "#"])
+    let address = rest[..end].clone()
+    let slash = address.find("/") ?? address.len()
+    let authority = address[..slash].clone()
+    let path = server.text.decoded_component(address[slash..])?
+    .Some((without_port(without_user(authority)), path))
+}
+
+priv fn short_parts(url: str) -> Option<(str, str)> {
+    let found = server.text.first_match(url, SHORT_FORM)?
+    let path = found.said(2)
+    if path.starts_with("//") { .None } else { .Some((found.said(1), path)) }
+}
+
+priv fn first_of(text: str, marks: Vec<str>) -> u64 {
+    let first = text.len()
+    for mark in marks { first = std.num.min(first, text.find(mark) ?? text.len()) }
+    first
+}
+
+priv fn without_user(authority: str) -> str {
+    let parts = authority.split("@")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn without_port(host: str) -> str {
+    if host.starts_with("[") { return host[..first_of(host, ["]"])].clone() }
+    host[..first_of(host, [":"])].clone()
+}
+
+priv fn bare_host(host: str) -> str { std.text.replace(std.text.replace(host, "[", ""), "]", "") }
+
+priv fn bare_path(path: str) -> str {
+    let kept = std.text.replace(path, "\\", "/")
+    while kept.ends_with("/") { kept = kept[..kept.len() - 1].clone() }
+    if std.text.ascii_lower_str(kept).ends_with(".git") { kept = kept[..kept.len() - 4].clone() }
+    while kept.starts_with("/") { kept = kept[1..].clone() }
+    if !kept.starts_with("~") { return kept }
+    if kept.starts_with("~/") { kept[2..].clone() } else { kept[1..].clone() }
+}

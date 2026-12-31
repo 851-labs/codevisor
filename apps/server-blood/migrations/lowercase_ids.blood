@@ -1,0 +1,92 @@
+namespace server.migrations
+
+priv const SESSION_CHILDREN: [str; 11] = [
+    "conversation_items", "session_actions", "prompt_queue_items", "transcript_items", "transcript_projection_state", "transcript_routes",
+    "chat_items", "session_chat_state", "chat_item_routes", "session_events", "session_mcp_settings",
+]
+priv const TRANSCRIPT_TABLES: [str; 3] = ["chat_items", "transcript_items", "conversation_items"]
+priv const TWIN_GROUPS: str = "select lower(id) as lid from sessions group by lower(id) having count(*) > 1"
+priv const TWINS: str = "select id from sessions where lower(id) = ? order by coalesce(updated_at, created_at) desc"
+priv const MOVE_EVENTS: str = "update events set subject_id = ? where subject_id = ?"
+priv const DELETE_SESSION: str = "delete from sessions where id = ?"
+priv const RENAME_TWIN: str = "update sessions set id = ?, is_archived = 1 where id = ?"
+priv const LOWERCASE_SESSIONS: str = "update sessions set id = lower(id) where id != lower(id)"
+priv const LOWERCASE_REFERENCES: str = """
+    update projects set id = lower(id)
+      where id != lower(id)
+        and not exists (select 1 from projects twin where twin.id = lower(projects.id));
+    update worktrees set id = lower(id)
+      where id != lower(id)
+        and not exists (select 1 from worktrees twin where twin.id = lower(worktrees.id));
+    update workspaces set id = lower(id)
+      where id != lower(id)
+        and not exists (select 1 from workspaces twin where twin.id = lower(workspaces.id));
+    update project_locations set project_id = lower(project_id)
+      where project_id != lower(project_id)
+        and exists (select 1 from projects where projects.id = lower(project_locations.project_id));
+    update worktrees set project_id = lower(project_id)
+      where project_id != lower(project_id)
+        and exists (select 1 from projects where projects.id = lower(worktrees.project_id));
+    update workspaces set project_id = lower(project_id)
+      where project_id != lower(project_id)
+        and exists (select 1 from projects where projects.id = lower(workspaces.project_id));
+    update sessions set project_id = lower(project_id)
+      where project_id != lower(project_id)
+        and exists (select 1 from projects where projects.id = lower(sessions.project_id));
+    update sessions set workspace_id = lower(workspace_id)
+      where workspace_id is not null and workspace_id != lower(workspace_id)
+        and exists (select 1 from workspaces where workspaces.id = lower(sessions.workspace_id));
+    update project_mcp_settings set project_id = lower(project_id)
+      where project_id != lower(project_id)
+        and not exists (
+          select 1 from project_mcp_settings twin
+          where twin.project_id = lower(project_mcp_settings.project_id)
+            and twin.mcp_server_id = project_mcp_settings.mcp_server_id
+        );
+    update events set subject_id = lower(subject_id)
+      where subject_id != lower(subject_id)
+        and subject_id like '________-____-____-____-____________';
+    """
+
+priv fn lowercase_ids(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for group in db.texts(TWIN_GROUPS, [])? { separate_twins(mut db, db.texts(TWINS, [sql.text(group)])?)? }
+    for table in SESSION_CHILDREN {
+        db.script("update $table set session_id = lower(session_id) where session_id != lower(session_id)")?
+    }
+    db.script(LOWERCASE_SESSIONS)?
+    db.script(LOWERCASE_REFERENCES)?
+}
+
+priv fn separate_twins(mut db: server.db.Database, twins: Vec<str>) needs { Host } fails { server.db.Failure } {
+    let kept = first_with_transcript(mut db, twins)?
+    for id in twins {
+        if id == kept { continue }
+        if has_transcript(mut db, id)? { move_twin(mut db, id)? } else { drop_twin(mut db, id)? }
+    }
+}
+
+priv fn first_with_transcript(mut db: server.db.Database, twins: Vec<str>) -> str needs { Host } fails { server.db.Failure } {
+    for id in twins { if has_transcript(mut db, id)? { return id.clone() } }
+    twins[0].clone()
+}
+
+priv fn has_transcript(mut db: server.db.Database, id: str) -> bool needs { Host } fails { server.db.Failure } {
+    for table in TRANSCRIPT_TABLES {
+        if db.has("select 1 from $table where session_id = ? limit 1", [sql.text(id)])? { return true }
+    }
+    false
+}
+
+priv fn drop_twin(mut db: server.db.Database, id: str) needs { Host } fails { server.db.Failure } {
+    for table in SESSION_CHILDREN { let _ = db.run("delete from $table where session_id = ?", [sql.text(id)])? }
+    let _ = db.run(DELETE_SESSION, [sql.text(id)])?
+}
+
+priv fn move_twin(mut db: server.db.Database, id: str) needs { Host } fails { server.db.Failure } {
+    let fresh = server.db.new_id()
+    for table in SESSION_CHILDREN {
+        let _ = db.run("update $table set session_id = ? where session_id = ?", [sql.text(fresh), sql.text(id)])?
+    }
+    let _ = db.run(MOVE_EVENTS, [sql.text(fresh), sql.text(id)])?
+    let _ = db.run(RENAME_TWIN, [sql.text(fresh), sql.text(id)])?
+}

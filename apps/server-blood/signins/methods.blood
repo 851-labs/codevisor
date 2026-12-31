@@ -1,0 +1,41 @@
+namespace server.signins
+
+fn login_methods(app: server.app.App, harness: str) -> Vec<server.values.Value> {
+    match harness {
+        "codex" => codex_methods(app.settings.prefers_device_codes()),
+        "claude-code" => [
+            method("claude-login", "Sign in to Claude", "browser", "Approve in your browser, then paste the code back here."),
+            method("apiKey", "Sign in with Anthropic API Key", "apiKey", "Use Anthropic API billing instead of a Claude subscription."),
+        ],
+        "cursor" => [method("cursor-login", "Sign in to Cursor", "browser", "Continue in your web browser.")],
+        "grok-build" => [
+            server.values.object().with_text("id", "grok.com").with_text("name", "Sign in to Grok").with_text("kind", "deviceCode"),
+            method("apiKey", "Use xAI API Key", "apiKey", "Use xAI API billing."),
+        ],
+        "muse-code" => [
+            method("deviceCode", "Sign in with Meta", "deviceCode", "Confirm a code in your browser."),
+            method("apiKey", "Use a Meta API Key", "apiKey", "Use Meta API billing instead of a Muse subscription."),
+        ],
+        "antigravity" => [
+            method("google", "Sign in with Google", "browser", "Approve in your browser, then paste the code back here."),
+            method("apiKey", "Use a Gemini API Key", "apiKey", "Use Gemini API billing instead of an Antigravity plan."),
+        ],
+        "pi" => [],
+        _ => advertised_methods(app, harness),
+    }
+}
+
+priv fn codex_methods(prefers_device_codes: bool) -> Vec<server.values.Value> {
+    let methods: Vec<server.values.Value> = [
+        method("chatgptDeviceCode", "Sign in with a code", "deviceCode", "Best for a remote Codevisor server."),
+        method("apiKey", "Sign in with OpenAI API Key", "apiKey", "Use API billing instead of a ChatGPT subscription."),
+    ]
+    if prefers_device_codes { return methods }
+    let all: Vec<server.values.Value> = [method("chatgpt", "Sign in with ChatGPT", "browser", "Continue in your web browser.")]
+    all.append_cloned(methods)
+    all
+}
+
+priv fn method(id: str, name: str, kind: str, about: str) -> server.values.Value {
+    server.values.object().with_text("id", id).with_text("name", name).with_text("kind", kind).with_text("description", about)
+}

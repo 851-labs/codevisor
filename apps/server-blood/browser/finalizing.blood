@@ -1,0 +1,104 @@
+namespace server.browser
+
+priv struct Handoff { keeps: Vec<str>, keeps_all: bool, front: Option<str> }
+
+priv struct Finalized { kept: Vec<str>, closed: Vec<str>, released: Vec<str>, failed: Vec<str> }
+
+priv const CLOSING_PATIENCE_NS: u64 = 2000000000
+priv const CLOSING_LOOK_MS: i64 = 50
+priv const HANDOFF: str = "handoff"
+
+fn finalize(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { if act.args.is_on("native") { finalize_all(act)? } else { finalize_selected(act)? } }
+
+fn mark_tab(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let status = act.text("status")?
+    if status != "deliverable" && status != HANDOFF { fail plain("status must be deliverable or handoff") }
+    let id = act.args.owned("id") ?? act.held().selected ?? fail plain("There is no selected tab to mark")
+    act.change({ mut held =>
+        held.lose_mark(id)
+        held.marks.push(Marked { id: id.clone(), status: status.clone() })
+    })
+    server.tabs.json_result(server.values.object().with_text("id", id).with_text("status", status))
+}
+
+priv fn finalize_selected(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let closes = act.args.is_on("close")
+    let id = act.held().selected ?? return server.tabs.json_result(server.values.object().with_flag("finalized", true).with_flag("tabsClosed", false))
+    if closes {
+        require_own_tab(act, id)?
+        close_target(act.browser, id)?
+    } else if act.browser.session_of(id) is .Some(session) {
+        let _ = act.browser.send("Target.detachFromTarget", server.values.object().with_text("sessionId", session), .None)?
+    }
+    forget_target(act, id)
+    act.change({ mut held => held.let_go_of_input() })
+    server.tabs.json_result(server.values.object().with_flag("finalized", true).with_flag("tabsClosed", closes))
+}
+
+priv fn finalize_all(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let handoff = handoff_for(act)?
+    let tabs = act.held().tabs
+    if handoff.front is .Some(front) && tabs.any({ tab => tab.id == front }) { bring_to_front(act.browser, front) }
+    let done = Finalized { kept: [], closed: [], released: [], failed: [] }
+    for tab in tabs {
+        if tab.origin == .Created && !handoff.keeps_all && !handoff.keeps.contains(tab.id) {
+            done.close(act, tab.id)
+            continue
+        }
+        if tab.origin == .Claimed { done.released.push(tab.id.clone()) } else { done.kept.push(tab.id.clone()) }
+        let_go_of(act.browser, tab.id)
+    }
+    wait_until_closed(act.browser, done.closed)
+    act.change({ mut held =>
+        held.tabs = [OwnTab { id: tab.id.clone(), origin: if tab.origin == .Created && !handoff.keeps.contains(tab.id) { .Created } else { .Kept } } for tab in tabs if done.kept.contains(tab.id)]
+        held.marks = []
+        held.let_go_of_input()
+    })
+    server.tabs.json_result(done.shown())
+}
+
+priv fn Finalized.close(mut done: Finalized, act: Act, id: str) needs { server.app.AppHost } {
+    if (try close_target(act.browser, id)) is .Ok(_) { done.closed.push(id.clone()) } else { done.failed.push(id.clone()) }
+    act.browser.discard_target(id)
+}
+
+fn nothing_finalized() -> server.values.Value { server.tabs.json_result(Finalized { kept: [], closed: [], released: [], failed: [] }.shown()) }
+
+priv fn Finalized.shown(done: Finalized) -> server.values.Value {
+    let value = server.values.object().with_flag("finalized", true).with("kept", server.values.texts(done.kept)).with("closed", server.values.texts(done.closed)).with("released", server.values.texts(done.released))
+    if done.failed.is_empty() { value } else { value.with("failed", server.values.texts(done.failed)) }
+}
+
+priv fn handoff_for(act: Act) -> Handoff fails { server.thrown.Thrown } {
+    let keeps = act.args.texts_of("keepIds")
+    if act.args.has("keepIds") && keeps.len() != act.args.items_of("keepIds").len { fail plain("keepIds must be an array of tab ids") }
+    let front: Option<str> = .None
+    for mark in act.held().marks {
+        keeps.push(mark.id.clone())
+        if mark.status == HANDOFF && act.place.kind != .Managed { front = .Some(mark.id.clone()) }
+    }
+    Handoff { keeps, keeps_all: act.args.is_on("turnEnded"), front }
+}
+
+priv fn bring_to_front(browser: server.tabs.Browser, id: str) needs { server.app.AppHost } {
+    if (try browser.send("Target.activateTarget", server.values.object().with_text("targetId", id), .None)) is .Ok(_) { return }
+    let session = browser.session_of(id) ?? return
+    let _: Option<server.values.Value> = try browser.send("Page.bringToFront", server.values.object(), .Some(session))
+}
+
+fn let_go_of(browser: server.tabs.Browser, id: str) needs { server.app.AppHost } {
+    if browser.awaits_dialog_answer(id) { return }
+    if browser.session_of(id) is .Some(session) { let _: Option<server.values.Value> = try browser.send("Target.detachFromTarget", server.values.object().with_text("sessionId", session), .None) }
+    browser.discard_target(id)
+}
+
+priv fn wait_until_closed(browser: server.tabs.Browser, ids: Vec<str>) needs { server.app.AppHost } {
+    if ids.is_empty() { return }
+    let deadline = std.sys.Clock.now() + CLOSING_PATIENCE_NS
+    loop {
+        let listed: Option<server.values.Value> = try browser.send("Target.getTargets", server.values.object(), .None)
+        let left = (listed ?? server.values.object()).items_of("targetInfos").to_vec()
+        if !left.any({ info => ids.contains(info.said("targetId")) }) || std.sys.Clock.now() >= deadline { return }
+        std.sys.Clock.sleep(std.time.millis(CLOSING_LOOK_MS))
+    }
+}

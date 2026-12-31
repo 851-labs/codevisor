@@ -1,0 +1,150 @@
+namespace server.journal
+
+priv const ROUTE: str = "chat-1"
+
+priv fn titled(title: str) -> Event {
+    Event { kind: "session.updated", subject: "s1", payload: server.values.object().with_text("title", title) }
+}
+
+priv fn records(from: u64, to: u64) -> Vec<Record> { [Record.of(seq, ROUTE, titled("event $seq"), .None) for seq in from..to + 1] }
+
+priv fn seqs(found: Vec<Record>) -> Vec<u64> { [record.seq for record in found] }
+
+priv fn scratch_folder() -> str needs { std.sys.Fs, std.sys.Random, std.sys.Env } fails { std.sys.IoError, std.os.Errno } {
+    let folder = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/journal-${std.Uuid.v4()?}"
+    std.sys.Fs.make_dir_all(folder)?
+    folder
+}
+
+priv fn add_to(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .Append) else { return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    (try std.sys.Fs.write_all(fd, bytes)) is .Ok(_)
+}
+
+test "stops at a torn record" {
+    let whole = std.bytes.Bytes.new()
+    for record in records(1, 3) { whole.push_bytes(record.bytes()) }
+    let torn = parse_records(whole.view_of()[0..whole.len() - 1], NO_LIMIT)
+    assert seqs(torn.records) == [1, 2]
+    assert torn.valid_bytes < whole.len()
+    assert seqs(parse_records(whole.view_of(), 3).records) == [1, 2]
+}
+
+test "sends a saved record with its journal" {
+    let message = Record.of(7, ROUTE, titled("é"), .Some("key")).message("journal-1")
+    let doc = cbor.Doc.parse(message.message())?
+    let value = server.values.read_node(doc, doc.root(), message.message()) ?? server.values.null()
+    assert value.to_json() == "{\"type\":\"event\",\"journal\":\"journal-1\",\"seq\":7,\"route\":\"chat-1\",\"event\":{\"kind\":\"session.updated\",\"subjectId\":\"s1\",\"payload\":{\"title\":\"é\"}},\"answers\":\"key\"}"
+}
+
+test "sends saved events in order and holds answers until their events went out" {
+    let state = State.new(0, 0, 0)
+    let answer = server.wire.frame_of { mut e => e.null() }
+    state.is_sending = true
+    for record in records(1, 2) { assert state.append(record.clone()) }
+    assert state.next(10) is .Nothing
+    assert state.fence(answer) is .None
+
+    for record in std.mem.replace(mut state.pending, []) { state.remember(record) }
+    let .Records { records: found } = state.next(10) else { assert false; return }
+    assert seqs(found) == [1, 2]
+    state.sent = 1
+    assert state.passed_fences().len() == 0
+    state.sent = 2
+    assert state.passed_fences().len() == 1
+    assert state.fence(answer) is .Some(_)
+}
+
+test "stops sending when too many events wait for confirmation" {
+    let state = State.new(0, 0, 0)
+    state.is_sending = true
+    for record in records(1, 1030) { state.remember(record) }
+    state.sent = 1024
+    assert state.next(10) is .Nothing
+    state.confirm(4)
+    let .Records { records: found } = state.next(10) else { assert false; return }
+    assert seqs(found) == [1025, 1026, 1027, 1028]
+}
+
+test "finds unconfirmed events again after a restart" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let files = Files.open(folder, 0)?
+        assert (try files.append(records(1, 3))) is .Ok(_)
+        assert (try files.append(records(4, 5))) is .Ok(_)
+        Files.release(move files)
+
+        let reopened = Files.open(folder, 2)?
+        defer Files.release(move reopened)
+        assert reopened.last() == 5
+        assert seqs(reopened.read(2, 2)) == [3, 4]
+        assert seqs(reopened.read(4, 10)) == [5]
+        reopened.drop_through(5)
+        assert reopened.last() == 0
+        assert std.sys.Fs.list(folder)?.len() == 0
+    }
+}
+
+test "moves to a new file after the disk refused the current one" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let files = Files.open(folder, 0)?
+        assert (try files.append(records(1, 2))) is .Ok(_)
+        files.leave_active()
+        let half = joined(records(3, 4))
+        assert add_to("$folder/0000000000000001.events", half.view_of()[0..half.len() - 1])
+        assert (try files.append(records(3, 5))) is .Ok(_)
+        assert seqs(files.read(0, 10)) == [1, 2, 3, 4, 5]
+        Files.release(move files)
+
+        let reopened = Files.open(folder, 0)?
+        defer Files.release(move reopened)
+        assert std.sys.Fs.list(folder)?.len() == 2
+        assert seqs(reopened.read(0, 10)) == [1, 2, 3, 4, 5]
+    }
+}
+
+test "says when the disk refuses a file" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        let files = Files.open(folder, 0)?
+        defer Files.release(move files)
+        std.sys.Fs.remove_tree(folder)?
+        assert (try files.append(records(1, 2))) is .Err(_)
+        std.sys.Fs.make_dir_all(folder)?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert (try files.append(records(1, 2))) is .Ok(_)
+        assert seqs(files.read(0, 10)) == [1, 2]
+    }
+}
+
+test "knows which events were dropped before their confirmation was saved" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        let files = Files.open(folder, 0)?
+        assert files.dropped_through() == 0
+        assert (try files.append(records(1, 3))) is .Ok(_)
+        files.drop_through(3)
+        assert (try files.append(records(4, 5))) is .Ok(_)
+        Files.release(move files)
+
+        let reopened = Files.open(folder, 1)?
+        defer Files.release(move reopened)
+        assert reopened.dropped_through() == 3
+    }
+}
+
+test "keeps its identity and its confirmed mark" {
+    provide { std.sys.Host } {
+        let folder = scratch_folder()?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert identity_in(folder)? == identity_in(folder)?
+        assert confirmed_in(folder) == 0
+        assert write_confirmed(folder, 12)
+        assert confirmed_in(folder) == 12
+    }
+}

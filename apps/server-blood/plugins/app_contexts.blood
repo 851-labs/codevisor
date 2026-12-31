@@ -1,0 +1,43 @@
+namespace server.plugins
+
+priv const SAVE_CONTEXT: str = """
+    insert into plugin_app_contexts
+      (session_id, view_id, plugin, tool, context, revision, updated_at)
+      values (?, ?, ?, ?, ?, 1, ?)
+      on conflict(session_id, view_id) do update set
+        plugin = excluded.plugin,
+        tool = excluded.tool,
+        context = excluded.context,
+        revision = plugin_app_contexts.revision + 1,
+        updated_at = excluded.updated_at
+      where plugin_app_contexts.context != excluded.context
+    """
+priv const CONTEXTS: str = "select * from plugin_app_contexts where session_id = ? order by rowid"
+priv const CLEAR_CONTEXT: str = "delete from plugin_app_contexts where session_id = ? and view_id = ? and revision = ?"
+
+pub fn save_app_context(mut db: server.db.Database, update: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let session = server.db.canonical_id(update.said("sessionId"))
+    server.workspaces.require_session(mut db, session)?
+    let values = [
+        sql.text(session),
+        sql.text(update.said("viewId")),
+        sql.text(update.said("plugin")),
+        sql.text(update.said("tool")),
+        sql.text(update.record("context").to_json()),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(SAVE_CONTEXT, values)?
+}
+
+pub fn app_contexts(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [
+        server.db.shown(row, "session_id view_id plugin tool revision updated_at").with("context", server.chats.stored_object(row.said("context")))
+        for row in db.rows(CONTEXTS, [sql.text(session)])?
+    ]
+}
+
+pub fn clear_app_contexts(mut db: server.db.Database, session: str, delivered: Vec<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    for context in delivered {
+        let _ = db.run(CLEAR_CONTEXT, [sql.text(session), sql.text(context.said("viewId")), server.db.maybe_real(context.number_of("revision"))])?
+    }
+}

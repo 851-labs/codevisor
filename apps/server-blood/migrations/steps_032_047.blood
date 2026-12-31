@@ -1,0 +1,262 @@
+namespace server.migrations
+
+priv fn steps_032_047() -> Vec<Migration> {
+    [
+        Migration { id: 32, name: "archive timestamps and worktree snapshots", then: .Some(.StampArchives), script: """
+            alter table projects add column archived_at text;
+            alter table workspaces add column archived_at text;
+            alter table sessions add column archived_at text;
+
+            alter table workspaces add column archive_cascade_from text;
+            alter table sessions add column archive_cascade_from text;
+
+            create table if not exists archived_worktrees (
+              id text primary key,
+              project_id text not null references projects(id) on delete cascade,
+              server_id text not null,
+              original_name text not null,
+              branch text not null,
+              parent_sha text not null,
+              snapshot_ref text not null,
+              created_at text not null
+            );
+
+            create index if not exists archived_worktrees_project_idx
+              on archived_worktrees(project_id, server_id, original_name);
+
+            create index if not exists sessions_archived_idx
+              on sessions(project_id, archived_at);
+            """ },
+        Migration { id: 33, name: "drop workspace notes", script: """
+            drop table if exists workspace_notes;
+            delete from events where kind = 'workspace.notes.updated';
+            """ },
+        Migration { id: 34, name: "stable native sidebar state ordering", script: """
+            alter table sessions add column sidebar_state text not null default 'idle'
+              check(sidebar_state in ('idle', 'inProgress', 'waitingForUser', 'unread', 'errored'));
+            alter table sessions add column sidebar_state_changed_at text not null default '';
+
+            update sessions
+            set sidebar_state =
+              case
+                when exists (
+                  select 1 from session_attention_events ae
+                  where ae.session_id = sessions.id and ae.has_error = 1
+                    and ae.sequence > coalesce((
+                      select last_seen_sequence from session_read_state rs
+                      where rs.session_id = sessions.id and rs.reader_id = 'owner'
+                    ), 0)
+                ) then 'errored'
+                when pending_question is not null or coalesce((
+                  select pending_plan_approval from session_attention_state ast
+                  where ast.session_id = sessions.id
+                ), 0) = 1 then 'waitingForUser'
+                when coalesce((
+                  select turn_active from session_attention_state ast
+                  where ast.session_id = sessions.id
+                ), 0) = 1
+                  or coalesce((
+                    select case when has_runtime_state = 1 and runtime_state = 'running' then 1 else 0 end
+                    from session_attention_state ast where ast.session_id = sessions.id
+                  ), 0) = 1
+                  or exists (
+                    select 1 from json_each(sessions.background_tasks)
+                    where json_extract(value, '$$.terminalKey') is null
+                  ) then 'inProgress'
+                when exists (
+                  select 1 from session_attention_events ae
+                  where ae.session_id = sessions.id
+                    and ae.sequence > coalesce((
+                      select last_seen_sequence from session_read_state rs
+                      where rs.session_id = sessions.id and rs.reader_id = 'owner'
+                    ), 0)
+                ) or coalesce((
+                  select manually_unread from session_read_state rs
+                  where rs.session_id = sessions.id and rs.reader_id = 'owner'
+                ), 0) = 1 then 'unread'
+                else 'idle'
+              end,
+              sidebar_state_changed_at = coalesce(updated_at, created_at);
+            """ },
+        Migration { id: 35, name: "server owned workspace panes", script: """
+            create table workspace_panes (
+              id text primary key,
+              workspace_id text not null references workspaces(id) on delete cascade,
+              provider_id text not null,
+              pane_type text not null,
+              title text not null,
+              resource_kind text,
+              resource_id text,
+              metadata text check(metadata is null or json_valid(metadata)),
+              created_at text not null,
+              updated_at text,
+              check((resource_kind is null) = (resource_id is null))
+            );
+
+            create index workspace_panes_workspace_idx
+              on workspace_panes(workspace_id, created_at);
+            create unique index workspace_panes_resource_idx
+              on workspace_panes(workspace_id, resource_kind, resource_id)
+              where resource_kind is not null and resource_id is not null;
+            create unique index workspace_panes_session_resource_idx
+              on workspace_panes(resource_kind, resource_id)
+              where resource_kind = 'session';
+
+            -- Session membership was the old implicit chat-pane registry. Promote
+            -- every active assignment so upgraded clients see exactly the tabs an
+            -- older client had already shared.
+            insert into workspace_panes (
+              id, workspace_id, provider_id, pane_type, title,
+              resource_kind, resource_id, metadata, created_at, updated_at
+            )
+            select lower(s.id), lower(s.workspace_id), 'codevisor', 'chat',
+              case when s.title = '' then 'Chat' else s.title end,
+              'session', lower(s.id), null, s.created_at, s.updated_at
+            from sessions s
+            where s.workspace_id is not null and s.is_archived = 0;
+            """ },
+        Migration { id: 36, name: "revisioned workspace pane content", script: """
+            alter table workspace_panes add column revision integer not null default 1;
+            """ },
+        Migration { id: 37, name: "attention transcript receipt targets", script: """
+            alter table session_attention_events add column chat_item_id text
+              references chat_items(id) on delete set null;
+
+            update session_attention_events as ae
+            set chat_item_id = coalesce(
+              (
+                select se.chat_item_id from session_events se
+                where se.session_id = ae.session_id
+                  and se.revision = ae.source_revision
+              ),
+              case when ae.kind = 'finished' then (
+                select se.chat_item_id
+                from session_events se
+                join chat_items ci on ci.id = se.chat_item_id and ci.role = 'assistant'
+                where se.session_id = ae.session_id
+                  and se.revision <= ae.source_revision
+                  and json_extract(se.payload, '$$.turnState') = 'started'
+                  and se.revision > coalesce((
+                    select max(previous.source_revision)
+                    from session_attention_events previous
+                    where previous.session_id = ae.session_id
+                      and previous.sequence < ae.sequence
+                  ), 0)
+                order by se.revision desc
+                limit 1
+              ) end
+            );
+            """ },
+        Migration { id: 38, name: "project worktree base branch", script: """
+            alter table projects add column worktree_base_remote text;
+            alter table projects add column worktree_base_branch text;
+            """ },
+        Migration { id: 39, name: "remove dynamic entity icons", script: """
+            alter table projects drop column symbol_name;
+            alter table workspaces drop column symbol_name;
+            """ },
+        Migration { id: 40, name: "remove persisted plugin icons", script: """
+            update workspace_panes
+            set metadata = null
+            where provider_id like 'plugin:%';
+            """ },
+        Migration { id: 41, name: "reorderable session prompt queue", script: """
+            alter table prompt_queue_items add column position integer not null default 0;
+
+            with ranked as (
+              select rowid as queue_rowid,
+                row_number() over (
+                  partition by session_id, state
+                  order by created_at asc, rowid asc
+                ) - 1 as queue_position
+              from prompt_queue_items
+            )
+            update prompt_queue_items
+            set position = (
+              select queue_position from ranked
+              where ranked.queue_rowid = prompt_queue_items.rowid
+            );
+
+            create index prompt_queue_items_session_state_position_idx
+              on prompt_queue_items(session_id, state, position, created_at);
+            """ },
+        Migration { id: 42, name: "revision-counter session attention", then: .Some(.DeriveSidebarStates), script: """
+            create table session_attention (
+              session_id text primary key references sessions(id) on delete cascade,
+              attention_revision integer not null default 0,
+              turn_active integer not null default 0 check(turn_active in (0, 1)),
+              runtime_state text not null default 'idle'
+                check(runtime_state in ('running', 'idle', 'requires_action')),
+              has_runtime_state integer not null default 0 check(has_runtime_state in (0, 1)),
+              current_mode_id text,
+              pending_plan_approval integer not null default 0
+                check(pending_plan_approval in (0, 1)),
+              errored integer not null default 0 check(errored in (0, 1)),
+              pending_finish integer not null default 0 check(pending_finish in (0, 1)),
+              settle_due_at text
+            );
+
+            insert into session_attention (
+              session_id, attention_revision, turn_active, runtime_state, has_runtime_state,
+              current_mode_id, pending_plan_approval, errored, pending_finish
+            )
+            select s.id,
+              coalesce((
+                select max(ae.sequence) from session_attention_events ae where ae.session_id = s.id
+              ), 0),
+              coalesce(ast.turn_active, 0),
+              coalesce(ast.runtime_state, 'idle'),
+              coalesce(ast.has_runtime_state, 0),
+              ast.current_mode_id,
+              coalesce(ast.pending_plan_approval, 0),
+              case when exists (
+                select 1 from session_attention_events ae
+                where ae.session_id = s.id and ae.has_error = 1
+                  and ae.sequence > coalesce((
+                    select last_seen_sequence from session_read_state rs
+                    where rs.session_id = s.id and rs.reader_id = 'owner'
+                  ), 0)
+              ) then 1 else 0 end,
+              -- Sessions the old reducer left holding an unreleased epoch — most
+              -- prominently every "dev server pinned this chat inProgress forever"
+              -- case — become a parked finish that restart recovery settles.
+              coalesce(ast.pending_epoch, 0)
+            from sessions s
+            left join session_attention_state ast on ast.session_id = s.id;
+
+            drop index if exists session_attention_events_unread_idx;
+            drop table if exists session_attention_events;
+            drop table if exists session_attention_state;
+            """ },
+        Migration { id: 43, name: "config-plane sync entries", script: """
+            create table if not exists sync_entries (
+              namespace text not null,
+              key text not null,
+              value text not null,
+              deleted integer not null default 0,
+              ts_wall integer not null,
+              ts_counter integer not null,
+              ts_device text not null,
+              primary key (namespace, key)
+            );
+            """ },
+        Migration { id: 44, name: "machine-readable turn stop kind", script: """
+            alter table chat_items add column stop_kind text;
+            """ },
+        Migration { id: 45, name: "durable session checklists", then: .Some(.KeepSessionPlans), script: """
+            alter table sessions add column session_plan text;
+            """ },
+        Migration { id: 46, name: "Codevisor built-in MCP provider", script: """
+            alter table mcp_servers add column next_kind text not null default 'managed'
+              check(next_kind in ('managed', 'browserUse', 'computerUse', 'codevisor'));
+            update mcp_servers set next_kind = kind;
+            alter table mcp_servers drop column kind;
+            alter table mcp_servers rename column next_kind to kind;
+            """ },
+        Migration { id: 47, name: "shared workspace sidebar positions", then: .Some(.PlaceWorkspaces), script: """
+            alter table workspaces add column sidebar_position text not null default '';
+            alter table workspaces add column sidebar_order_revision integer not null default 1;
+            create index workspaces_sidebar_position on workspaces(sidebar_position);
+            """ },
+    ]
+}

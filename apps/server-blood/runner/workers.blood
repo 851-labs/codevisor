@@ -1,0 +1,186 @@
+namespace server.runner
+
+priv const MOST_WORKERS: u64 = 256
+priv const TRASH_THREADS: u64 = 1
+
+priv enum Job { Answer { request: Request }, RefreshEnvironment { refresh: server.environment.Refresh } }
+
+pub linear struct Workers {
+    priv jobs: std.sync.Channel<Job>,
+    priv running: Running,
+    pub streams: Streams,
+    pub desk: TerminalDesk,
+    pub events: server.journal.Journal,
+    pub agents: AgentDesk,
+    priv git: server.git.Git,
+    priv sizes: server.checkouts.FolderSizes,
+    priv scans: server.checkouts.Scans,
+    priv trash: server.checkouts.Trash,
+    priv previews: server.previews.Previews,
+    priv finished: std.sync.Shared<std.sync.Atomic<u64>>,
+    priv submitted: u64,
+    priv threads: Vec<std.sys.Thread<()>>,
+    priv settings: Settings,
+}
+
+priv linear struct Worker {
+    jobs: std.sync.Receiver<Job>,
+    running: Running,
+    streams: Streams,
+    git: server.git.Git,
+    sizes: server.checkouts.FolderSizes,
+    scans: server.checkouts.Scans,
+    trash: server.checkouts.Trash,
+    previews: server.previews.Previews,
+    finished: std.sync.Shared<std.sync.Atomic<u64>>,
+    to_server: server.wire.Outgoing,
+    settings: Settings,
+}
+
+pub fn Workers.new(settings: Settings, desk: TerminalDesk, events: server.journal.Journal, agents: AgentDesk, git: server.git.Git) -> Workers needs { Machine } {
+    let (trash, collector) = server.checkouts.open_trash()
+    let workers = Workers {
+        jobs: std.sync.Channel.unbounded<Job>(),
+        running: Running.new(),
+        streams: Streams.new(),
+        desk: desk.share(),
+        events: events.share(),
+        agents: agents.share(),
+        git: git.share(),
+        sizes: server.checkouts.FolderSizes.new(),
+        scans: server.checkouts.Scans.new(),
+        trash: move trash,
+        previews: server.previews.Previews.new(settings.data, settings.preview_tools()),
+        finished: std.sync.Shared.new_atomic<u64>(0),
+        submitted: 0,
+        threads: Vec.new_linear<std.sys.Thread<()>>(),
+        settings: settings.clone(),
+    }
+    workers.collect_trash(move collector)
+    move workers
+}
+
+priv fn Workers.collect_trash(mut workers: Workers, move collector: server.checkouts.TrashCollector) needs { Machine } {
+    let started = std.sys.Thread.spawn<server.checkouts.TrashCollector, ()>(move collector, std.sys.Thread.Options {}, |move collector| {
+        collector.run()
+        server.checkouts.TrashCollector.release(move collector)
+    })
+    match move started {
+        .Ok(thread) => workers.threads.push_linear(move thread),
+        .Err(refused) => server.checkouts.TrashCollector.release(move refused.arg),
+    }
+}
+
+pub fn Workers.submit(mut workers: Workers, move request: Request, to_server: server.wire.Outgoing) needs { Machine } {
+    workers.running.begin(request.id)
+    workers.start(.Answer(request), to_server)
+}
+
+pub fn Workers.keep_environment_fresh(mut workers: Workers, folder: str, to_server: server.wire.Outgoing) needs { Machine } {
+    if workers.git.environments.refresh_due(folder) is .Some(refresh) { workers.start(.RefreshEnvironment(refresh.clone()), to_server) }
+}
+
+priv fn Workers.start(mut workers: Workers, move job: Job, to_server: server.wire.Outgoing) needs { Machine } {
+    if workers.are_all_busy() && workers.threads.len() < MOST_WORKERS { workers.add(to_server) }
+    workers.submitted += 1
+    let _ = workers.jobs.send(move job)
+}
+
+pub fn Workers.cancel(workers: Workers, id: u64) -> bool { workers.running.cancel(id) }
+
+pub fn Workers.finish(move workers: Workers) needs { Machine } {
+    let Workers { jobs, running, streams, desk, events, agents, git, sizes, scans, trash, previews, finished, submitted, threads, settings } = move workers
+    jobs.close()
+    AgentDesk.release(move agents)
+    streams.close_all()
+    trash.close()
+    std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    std.sync.Channel.release(move jobs)
+    Running.release(move running)
+    Streams.release(move streams)
+    TerminalDesk.release(move desk)
+    server.journal.Journal.release(move events)
+    server.git.Git.release(move git)
+    server.checkouts.FolderSizes.release(move sizes)
+    server.checkouts.Scans.release(move scans)
+    server.checkouts.Trash.release(move trash)
+    server.previews.Previews.release(move previews)
+    std.sync.Shared.release_atomic(move finished)
+}
+
+priv fn Workers.are_all_busy(workers: Workers) -> bool {
+    let finished = workers.finished.with { count => count.load(.Acquire) }
+    workers.submitted - finished >= workers.threads.len().saturating_sub(TRASH_THREADS)
+}
+
+priv fn Workers.add(mut workers: Workers, to_server: server.wire.Outgoing) needs { Machine } {
+    let worker = Worker {
+        jobs: workers.jobs.with_receiver(|receiver| { receiver.share() }),
+        running: workers.running.share(),
+        streams: workers.streams.share(),
+        git: workers.git.share(),
+        sizes: workers.sizes.share(),
+        scans: workers.scans.share(),
+        trash: workers.trash.share(),
+        previews: workers.previews.share(),
+        finished: workers.finished.share(),
+        to_server: to_server.share(),
+        settings: workers.settings.clone(),
+    }
+    let started = std.sys.Thread.spawn<Worker, ()>(move worker, std.sys.Thread.Options {}, |move worker| {
+        worker.run()
+        Worker.close(move worker)
+    })
+    match move started {
+        .Ok(thread) => workers.threads.push_linear(move thread),
+        .Err(refused) => Worker.close(move refused.arg),
+    }
+}
+
+priv fn Worker.run(worker: Worker) needs { Machine } {
+    while (try worker.jobs.recv()) is .Ok(job) {
+        match job {
+            .Answer { request } => worker.answer_or_fail(request),
+            .RefreshEnvironment { refresh } => worker.git.environments.refresh(refresh),
+        }
+        let _ = worker.finished.with { count => count.fetch_add(1, .Release) }
+    }
+}
+
+priv fn Worker.answer_or_fail(worker: Worker, request: Request) needs { Machine } {
+    if (try worker.answer_request(request)) is .Err(thrown) { worker.to_server.send(answer_failure(request.id, request.method, thrown)) }
+    worker.running.end(request.id)
+}
+
+priv fn Worker.answer_request(worker: Worker, request: Request) needs { Machine } fails { server.thrown.Thrown } {
+    match Method.named(request.method) {
+        .Some(.File(method)) => {
+            let answered = answer_file_method(method, request, worker.settings.home, worker.previews, { => worker.running.is_cancelled(request.id) })?
+            worker.to_server.send(answered)
+        },
+        .Some(.Mirror(method)) => worker.to_server.send(answer_mirror_method(method, request, worker.git)?),
+        .Some(.Repository(method)) => worker.to_server.send(answer_repository_method(method, request, worker.git, worker.sizes)?),
+        .Some(.Remote(method)) => {
+            let answered = answer_remote_method(method, request, worker.git, worker.settings, worker.to_server, { => worker.running.is_cancelled(request.id) })?
+            worker.to_server.send(answered)
+        },
+        .Some(.Review(method)) => worker.to_server.send(answer_review_method(method, request, worker.git, worker.scans, { => worker.running.is_cancelled(request.id) })?),
+        .Some(.Stream(method)) => run_stream_method(method, request, worker.to_server, worker.streams, worker.git)?,
+        .Some(.Worktree(method)) => worker.to_server.send(answer_worktree_method(method, request, worker.git, worker.trash, worker.to_server)?),
+        .Some(.Terminal(_)) | .None => fail server.thrown.Thrown.plain("Unknown runner method ${request.method}"),
+    }
+}
+
+priv fn Worker.close(move worker: Worker) needs { std.sys.Fs } {
+    let Worker { jobs, running, streams, git, sizes, scans, trash, previews, finished, to_server, settings } = move worker
+    std.sync.Receiver.release(move jobs)
+    Running.release(move running)
+    Streams.release(move streams)
+    server.git.Git.release(move git)
+    server.checkouts.FolderSizes.release(move sizes)
+    server.checkouts.Scans.release(move scans)
+    server.checkouts.Trash.release(move trash)
+    server.previews.Previews.release(move previews)
+    std.sync.Shared.release_atomic(move finished)
+    server.wire.Outgoing.close(move to_server)
+}

@@ -1,0 +1,127 @@
+namespace server.harness
+
+pub const PLAN_MODE_REFUSAL: str = "Bots can't use plan mode"
+pub const GOAL_REFUSAL: str = "Bots can't use goals"
+
+pub struct BotGuard { priv mode_options: Vec<str>, priv plan_modes: Vec<str>, priv working_mode: Option<str> }
+
+pub fn is_plan_mode_id(id: str) -> bool { id.len >= 4 && std.text.eq_ignore_ascii_case(id[..id.floor_char_boundary(4)], "plan") }
+
+pub fn BotGuard.of(metadata: server.values.Value) -> BotGuard {
+    let mode_options: Vec<str> = ["mode"]
+    for option in metadata.items_of("configOptions") {
+        if is_mode_option(option) && option.text_of("id") is .Some(id) { mode_options.push(id.to_owned()) }
+    }
+    BotGuard { mode_options, plan_modes: plan_modes_in(metadata), working_mode: working_mode_in(metadata) }
+}
+
+pub fn BotGuard.metadata(guard: BotGuard, move metadata: server.values.Value) -> server.values.Value {
+    if metadata.object_of("modes") is .Some(modes) {
+        let usable: Vec<server.values.Value> = [mode.clone() for mode in modes.items_of("availableModes") if !is_plan_mode(mode)]
+        let current = guard.working_mode.clone() ?? (modes.text_of("currentModeId") ?? "").to_owned()
+        metadata.put("modes", server.values.object().with_text("currentModeId", current).with("availableModes", server.values.list(usable)))
+    }
+    let options = without_plan_choices(metadata.items_of("configOptions"))
+    metadata.put("configOptions", server.values.list(options))
+    metadata.put("supportsGoals", server.values.flag(false))
+    move metadata
+}
+
+pub fn BotGuard.is_plan_mode(guard: BotGuard, id: str) -> bool { guard.plan_modes.contains(id) || is_plan_mode_id(id) }
+
+pub fn BotGuard.is_plan_pick(guard: BotGuard, option: str, value: str) -> bool { guard.mode_options.contains(option) && is_plan_mode_id(value) }
+
+pub fn BotGuard.mode_to_return_to(guard: BotGuard, metadata: server.values.Value) -> Option<str> {
+    let current = metadata.object_of("modes")?.text_of("currentModeId")?.to_owned()
+    if guard.is_plan_mode(current) { guard.working_mode.clone() } else { .None }
+}
+
+pub fn BotGuard.follow(mut guard: BotGuard, event: server.journal.Event) -> Option<str> {
+    let mode = announced_mode(event)?
+    if guard.is_plan_mode(mode) { return guard.working_mode.clone() }
+    guard.working_mode = .Some(mode)
+    .None
+}
+
+pub fn BotGuard.filtered(guard: BotGuard, move event: server.journal.Event) -> server.journal.Event {
+    if is_list(event.payload, "configOptions") {
+        let options = without_plan_choices(event.payload.items_of("configOptions"))
+        event.payload.put("configOptions", server.values.list(options))
+        return move event
+    }
+    if event.payload.is_text("sessionUpdate", "available_commands_update") && is_list(event.payload, "availableCommands") {
+        let commands: Vec<server.values.Value> = [command.clone() for command in event.payload.items_of("availableCommands") if !is_plan_or_goal(command)]
+        event.payload.put("availableCommands", server.values.list(commands))
+    }
+    move event
+}
+
+pub fn announced_mode(event: server.journal.Event) -> Option<str> {
+    if event.kind == "session.updated" && event.payload.text_of("modeId") is .Some(id) { return .Some(id.to_owned()) }
+    if event.kind != "session.output" || !event.payload.is_text("sessionUpdate", "current_mode_update") { return .None }
+    .Some(event.payload.text_of("currentModeId")?.to_owned())
+}
+
+pub fn as_plain_text(text: str) -> str { if std.text.trim_start(text).starts_with("/") { "\u{200b}$text" } else { text.clone() } }
+
+priv fn plan_modes_in(metadata: server.values.Value) -> Vec<str> {
+    let ids: Vec<str> = []
+    let .Some(modes) = metadata.object_of("modes") else { return ids }
+    for mode in modes.items_of("availableModes") {
+        if is_plan_mode(mode) && mode.text_of("id") is .Some(id) { ids.push(id.to_owned()) }
+    }
+    ids
+}
+
+priv fn working_mode_in(metadata: server.values.Value) -> Option<str> {
+    let modes = metadata.object_of("modes")?
+    let current = modes.text_of("currentModeId") ?? ""
+    let full_access: Option<str> = .None
+    let first: Option<str> = .None
+    for mode in modes.items_of("availableModes") {
+        if is_plan_mode(mode) { continue }
+        let .Some(id) = mode.text_of("id") else { continue }
+        if id == current { return .Some(id.to_owned()) }
+        if first is .None { first = .Some(id.to_owned()) }
+        if full_access is .None && mode.is_text("canonicalId", "fullAccess") { full_access = .Some(id.to_owned()) }
+    }
+    if full_access is .Some(_) { full_access } else { first }
+}
+
+priv fn is_plan_mode(mode: server.values.Value) -> bool {
+    mode.is_text("canonicalId", "plan") || is_plan_mode_id(mode.text_of("id") ?? "") || is_plan_mode_id(mode.text_of("name") ?? "")
+}
+
+priv fn is_mode_option(option: server.values.Value) -> bool { option.is_text("category", "mode") || option.is_text("id", "mode") }
+
+priv fn without_plan_choices(options: [server.values.Value]) -> Vec<server.values.Value> {
+    let kept: Vec<server.values.Value> = []
+    for option in options {
+        if !is_mode_option(option) {
+            kept.push(option.clone())
+            continue
+        }
+        kept.push(option.clone().with("options", server.values.list(usable_choices(option.items_of("options")))))
+    }
+    kept
+}
+
+priv fn usable_choices(entries: [server.values.Value]) -> Vec<server.values.Value> {
+    let groups: Vec<server.values.Value> = [entry.clone() for entry in entries if entry.has("group")]
+    if groups.len() == 0 { return [entry.clone() for entry in entries if !is_plan_choice(entry)] }
+    [group.clone().with("options", server.values.list([choice.clone() for choice in group.items_of("options") if !is_plan_choice(choice)])) for group in groups]
+}
+
+priv fn is_plan_choice(choice: server.values.Value) -> bool {
+    is_plan_mode_id(choice.text_of("value") ?? "") || is_plan_mode_id(choice.text_of("name") ?? "")
+}
+
+priv fn is_plan_or_goal(command: server.values.Value) -> bool {
+    let name = std.text.lower(command.text_of("name") ?? "")
+    name == "plan" || name == "goal"
+}
+
+pub fn is_list(value: server.values.Value, name: str) -> bool {
+    let .Some(field) = value.get(name) else { return false }
+    field.is_list()
+}

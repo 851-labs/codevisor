@@ -1,0 +1,141 @@
+namespace server.codex
+
+priv const DISMISSED: str = "The user dismissed this question without answering."
+priv const LONGEST_QUESTION: u64 = 512
+priv const REPLY_TAG: str = "send_user_message_question_reply"
+
+pub struct LaterQuestion { pub id: str, pub questions: Vec<server.values.Value> }
+
+pub fn State.ask_later(mut state: State, item: str, asked: server.values.Value) needs { server.harness.EmitHost } {
+    let added = later_questions(item, asked)
+    if added.len() == 0 { return }
+    let question = state.later_question.clone() ?? LaterQuestion { id: item.clone(), questions: [] }
+    question.questions.append_cloned(added)
+    state.later_question = .Some(question.clone())
+    state.emitter.output(server.harness.question_asked(question.id, question.list()))
+}
+
+pub fn State.dismiss_later(mut state: State) needs { server.harness.EmitHost } {
+    let .Some(asked) = state.later_question.clone() else { return }
+    state.resolve_later(asked, .Cancelled, .None)
+}
+
+pub fn Session.answer_question(session: Session, id: str, answer: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let .Some(asked) = session.later_question(id) else { return server.harness.passed(session.change { mut state => try state.answer_held(id, answer) })? }
+    let answers = server.values.object()
+    if answer.is_text("outcome", "answered") { answers = server.harness.field_of(answer, "answers") ?? answers }
+    let replies = asked.written_replies(answers)
+    if replies.len() == 0 { return session.dismiss_asked(asked) }
+    session.deliver_answers(asked, replies)?
+    session.change { mut state => state.resolve_later(asked, .Answered, .Some(answers.clone())) }
+}
+
+pub fn Session.reply_to_question(session: Session, id: str, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let text = server.harness.reply_text(prompt)
+    let .Some(asked) = session.later_question(id) else { return server.harness.passed(session.change { mut state => try state.reply_to_held(id, text) })? }
+    let replies: Vec<server.values.Value> = []
+    for at in 0..asked.questions.len() { replies.push(written_reply(asked.questions[at], server.harness.reply_answer(at, text ?? NO_TEXT_REPLY))) }
+    if text is .Some(_) { session.deliver_answers(asked, replies)? } else { session.steer_active(reply_input(replies)) }
+    session.change { mut state => state.resolve_later(asked, .Replied, .None) }
+    text is .Some(_)
+}
+
+pub fn Session.continue_held_turn(session: Session, input: server.values.Value) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let is_held = session.change { mut state =>
+        if state.held_turn is .Some(_) { state.dismiss_later() }
+        state.held_turn is .Some(_)
+    }
+    if is_held { session.start_turn(input)? }
+    is_held
+}
+
+pub fn Session.steer_turn(session: Session, turn: str, input: server.values.Value) -> bool {
+    let asked = server.values.object().with_text("expectedTurnId", turn).with("input", input.clone()).with_text("threadId", session.thread())
+    (try session.request("turn/steer", asked)) is .Ok(_)
+}
+
+priv fn LaterQuestion.list(question: LaterQuestion) -> server.values.Value { server.values.list(question.questions.clone()) }
+
+priv fn LaterQuestion.written_replies(asked: LaterQuestion, answers: server.values.Value) -> Vec<server.values.Value> {
+    let replies: Vec<server.values.Value> = []
+    for question in asked.questions {
+        let .Some(entry) = answers.object_of(text_in(question, "id") ?? "") else { continue }
+        let text = written_text(entry.to_owned())
+        if text != "" { replies.push(written_reply(question, text)) }
+    }
+    replies
+}
+
+priv fn State.resolve_later(mut state: State, asked: LaterQuestion, outcome: server.harness.Outcome, answers: Option<server.values.Value>) needs { server.harness.EmitHost } {
+    if state.later_question.clone() is .Some(current) && current.id == asked.id && current.questions.len() == asked.questions.len() { state.later_question = .None }
+    state.emitter.output(server.harness.question_resolved(asked.id, asked.list(), outcome, answers))
+}
+
+priv fn Session.later_question(session: Session, id: str) -> Option<LaterQuestion> {
+    let asked = session.change({ mut state => state.later_question.clone() })?
+    if asked.id == id { .Some(asked) } else { .None }
+}
+
+priv fn Session.dismiss_asked(session: Session, asked: LaterQuestion) needs { server.harness.HarnessHost } {
+    let dismissals: Vec<server.values.Value> = [written_reply(question, DISMISSED) for question in asked.questions]
+    session.steer_active(reply_input(dismissals))
+    let is_waiting = session.change { mut state =>
+        state.dismiss_later()
+        state.held_turn is .Some(_) && state.active_turn is .None
+    }
+    if is_waiting { session.end_turn(server.values.object().with_text("status", "completed")) }
+}
+
+priv fn Session.deliver_answers(session: Session, asked: LaterQuestion, replies: Vec<server.values.Value>) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    session.change { mut state => state.later_question = .None }
+    let .Err(refused) = try session.deliver(reply_input(replies)) else { return }
+    session.change { mut state => state.later_question = .Some(state.later_question.clone() ?? asked.clone()) }
+    fail refused
+}
+
+priv fn Session.deliver(session: Session, input: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if !session.steer_active(input) { session.start_turn(input)? }
+}
+
+priv fn Session.steer_active(session: Session, input: server.values.Value) -> bool {
+    let turn = session.change { mut state => state.active_turn.clone() }
+    match turn {
+        .Some(id) => session.steer_turn(id, input),
+        .None => false,
+    }
+}
+
+priv fn later_questions(item: str, asked: server.values.Value) -> Vec<server.values.Value> {
+    let entries = asked.items_of("questions").to_vec()
+    let questions: Vec<server.values.Value> = []
+    for at in 0..entries.len() {
+        let title = text_in(entries[at], "title") ?? ""
+        if std.text.trim(title) == "" { continue }
+        let labels: Vec<str> = [label.clone() for label in entries[at].texts_of("options") if std.text.trim(label) != ""]
+        let id = server.values.list([server.values.text("request_user_input_async"), server.values.text(item), server.values.number(at)])
+        questions.push(server.values.object()
+            .with_flag("allowsOther", true)
+            .with_text("id", id.to_json())
+            .with("options", labelled_options(labels))
+            .with_text("question", title))
+    }
+    questions
+}
+
+priv fn written_reply(question: server.values.Value, answer: str) -> server.values.Value {
+    let asked = text_in(question, "question") ?? ""
+    let shown = server.text.replaced(server.text.first_units(asked, LONGEST_QUESTION).to_owned(), "[\\n\\r]", { found => " " })
+    server.values.object().with_text("answer", answer).with_text("question", shown).with_text("questionItemId", text_in(question, "id") ?? "")
+}
+
+priv fn reply_input(replies: Vec<server.values.Value>) -> server.values.Value {
+    let written = server.values.list(replies.clone()).to_json()
+    server.values.list([text_item("<$REPLY_TAG>\n$written\n</$REPLY_TAG>")])
+}
+
+priv fn written_text(entry: server.values.Value) -> str {
+    let note = std.text.trim(text_in(entry, "note") ?? "").clone()
+    let labels = std.text.join(entry.texts_of("answers"), ", ")
+    if labels == "" { return note }
+    if note == "" { labels } else { "$labels — $note" }
+}

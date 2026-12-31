@@ -1,0 +1,120 @@
+namespace server.tooldesk
+
+priv const CHAT: str = "select id from sessions where id = ? collate nocase"
+
+priv linear struct Asking { app: server.app.App, request: server.values.Value, printing: std.sync.Shared<std.sync.Mutex<u64>> }
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host,
+        std.sys.Threads.Live,
+        std.sys.ProcSys,
+        std.os.Libc,
+        server.sqlite.Engine,
+        server.processes.ProcessTable,
+        server.link.RunnerStarter,
+        server.files.Access,
+        server.environment.Account,
+        server.processes.ChildHost,
+        server.terminals.PtyDevice,
+        server.secrets.Sealing,
+        server.crypto.Locks,
+        server.http.Dialler,
+        server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
+        server.https.Https,
+        server.gauges.Machine,
+        server.previews.Drawing,
+        server.sandbox.Engine,
+        std.sys.FsSys,
+    } {
+        std.sys.Process.ignore_sigpipe()
+        let first = std.sys.Env.arg(0) ?? ""
+        if first == server.papers.COMMAND { return server.papers.print_pages(std.sys.Env.arg(1) ?? "") }
+        if first == server.sandbox.COMMAND { return server.sandbox.serve_code() }
+        let config: Option<str> = try server.files.text_of(first)
+        try {
+            serve(server.app.settings_in(server.values.parse_json_text(config ?? "") ?? server.values.object()))?
+            0
+        } catch {
+            std.sys.IoError { path, kind } => complain("$kind $path"),
+            server.db.Failure { message, .. } => complain(message),
+        }
+    }
+}
+
+priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(problem)
+    1
+}
+
+priv fn serve(settings: server.app.Settings) needs { server.app.AppHost } fails { std.sys.IoError, server.db.Failure } {
+    let app = server.app.open_app(settings, server.app.open_database(settings)?, .Dial { path: "" })
+    let listener = match move try server.http.open_listener(settings.host, settings.port) {
+        .Ok(open) => move open,
+        .Err(problem) => {
+            app.stop()
+            fail problem
+        },
+    }
+    let port = listener.port
+    app.start_welcoming(move listener)
+    app.start_work(port)
+    let printing = std.sync.Shared.new_mutex<u64>(0)
+    let lines = server.harness.LineReader.new()
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? 0) > 0 {
+        for line in lines.take(bytes.view_of()) { if server.values.parse_json(line) is .Some(request) { take(app, request, printing) } }
+        bytes.clear()
+    }
+    app.stop()
+    std.sync.Shared.release_mutex(move printing)
+}
+
+priv fn take(app: server.app.App, request: server.values.Value, printing: std.sync.Shared<std.sync.Mutex<u64>>) needs { server.app.AppHost } {
+    let asking = Asking { app: app.share(), request: request.clone(), printing: printing.share() }
+    app.crew.keep(std.sys.Thread.spawn<Asking, ()>(move asking, std.sys.Thread.Options {}, |move asking| {
+        let answer = asking.answer().with_copy("id", asking.request)
+        asking.printing.with_mutex({ mut count =>
+            count += 1
+            let _ = try std.sys.Stdio.write_out(answer.to_json_line())
+        })
+        Asking.end(move asking)
+    }), { move refused => Asking.end(move refused) })
+}
+
+priv fn Asking.answer(asking: Asking) -> server.values.Value needs { server.app.AppHost } {
+    let app = asking.app
+    let chat = asking.request.said("chat")
+    match asking.request.said("act") {
+        "finishTurn" => server.browser.finish_turn(app, chat),
+        "closeSession" => server.browser.close_chat(app, chat),
+        "status" => return server.values.object().with("result", server.values.object().with_text("backend", server.chromium.backend_word(server.chromium.browsers_folder(app)))),
+        _ => return server.values.object().with("result", asking.call()),
+    }
+    server.values.object()
+}
+
+priv fn Asking.call(asking: Asking) -> server.values.Value needs { server.app.AppHost } {
+    let door = server.gateway.Door { id: "", chat: asking.request.said("chat"), project: asking.request.owned("project"), inventory: server.gateway.Inventory {} }
+    seat(asking.app, door.chat) catch { server.db.Failure { message, .. } => std.sys.Stdio.eprintln(message) }
+    let job = asking.app.jobs.begin(asking.app.settings.data, server.jobs.NewJob { chat: door.chat.clone(), description: "", timeout_ms: 600000 })
+    let run = server.gateway.Run.new(asking.app, door, job, server.values.object())
+    defer server.gateway.Run.release(move run)
+    server.browser.answer_call(run, asking.request.said("tool"), asking.request.record("args"))
+}
+
+priv fn seat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let folder = server.values.object().with_text("folderPath", server.files.folder_of(app.settings.data)).with_text("name", "Desk")
+    app.with_store({ mut store =>
+        if store.db.text(CHAT, [sql.text(chat)])? is .Some(_) { return () }
+        let project = server.workspaces.create_project(mut store.db, folder)?
+        let session = server.values.object().with_text("id", chat).with_text("projectId", project.said("id")).with_text("harnessId", "codex")
+        let _ = server.workspaces.create_session(mut store.db, session)?
+    })?
+}
+
+priv fn Asking.end(move asking: Asking) needs { server.app.Parting } {
+    let Asking { app, request, printing } = move asking
+    std.sync.Shared.release_mutex(move printing)
+    server.app.App.release(move app)
+}

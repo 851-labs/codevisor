@@ -1,0 +1,137 @@
+namespace server.attachments
+
+pub bundle CabinetHost = { std.sys.Fs, std.sys.Random }
+
+pub struct Cabinet { pub root: str }
+
+pub struct Stored { pub path: str, pub sha256: str, pub size: u64, pub header: Vec<u8> }
+
+pub linear struct Intake { priv cabinet: Cabinet, priv file: std.os.Fd, priv path: str, priv hash: std.crypto.Sha256, priv size: u64, priv header: Vec<u8> }
+
+priv const SHA256_PATTERN: str = "^[0-9a-f]{64}$$"
+priv const PRIVATE_FILE_MODE: u32 = 0x180
+priv const HEADER_BYTES: u64 = 32
+priv const READ_BYTES: u64 = 1048576
+
+pub fn cabinet_in(data: str) -> Cabinet { Cabinet { root: "$data/attachments" } }
+
+pub fn is_digest(text: str) -> bool { server.text.matches(text, SHA256_PATTERN) }
+
+pub fn safe_segment(name: str) -> str {
+    let cleaned = server.text.replaced(server.text.replaced(name, "[^a-zA-Z0-9._-]", { _ => "_" }), "^\\.+", { _ => "_" })
+    if cleaned.is_empty() { "file" } else { cleaned }
+}
+
+pub fn Cabinet.objects(cabinet: Cabinet) -> str { "${cabinet.root}/objects/sha256" }
+
+pub fn Cabinet.copies(cabinet: Cabinet) -> str { "${cabinet.root}/files" }
+
+pub fn Cabinet.object_path(cabinet: Cabinet, digest: str) -> str fails { server.thrown.Thrown } {
+    if !is_digest(digest) { fail broken("Invalid attachment SHA-256: $digest") }
+    "${cabinet.objects()}/${digest[..2]}/$digest"
+}
+
+pub fn Cabinet.start(cabinet: Cabinet) -> Intake needs { CabinetHost } fails { server.thrown.Thrown } {
+    let staging = "${cabinet.root}/staging"
+    server.files.create_folders(staging)?
+    let path = "$staging/${server.files.unique_name()}.tmp"
+    Intake { cabinet: cabinet.clone(), file: server.files.create_file(path, PRIVATE_FILE_MODE)?, path, hash: std.crypto.Sha256.new(), size: 0, header: [] }
+}
+
+pub fn Cabinet.put(cabinet: Cabinet, bytes: [u8]) -> Stored needs { CabinetHost } fails { server.thrown.Thrown } {
+    let intake = cabinet.start()?
+    if (try intake.take(bytes)) is .Err(thrown) {
+        Intake.abandon(move intake)
+        fail thrown
+    }
+    Intake.finish(move intake)?
+}
+
+pub fn Cabinet.put_file(cabinet: Cabinet, path: str) -> Stored needs { CabinetHost } fails { server.thrown.Thrown } {
+    let file = server.files.open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    let intake = cabinet.start()?
+    if (try intake.take_all(file)) is .Err(thrown) {
+        Intake.abandon(move intake)
+        fail thrown
+    }
+    Intake.finish(move intake)?
+}
+
+priv fn Intake.take_all(mut intake: Intake, file: std.os.Fd) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let part = std.bytes.Bytes.new()
+    while server.files.read_next(file, mut part)? > 0 {
+        intake.take(part.view_of())?
+        part.clear()
+    }
+}
+
+pub fn Intake.take(mut intake: Intake, bytes: [u8]) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    server.files.write_all(intake.file, bytes)?
+    intake.hash.update(bytes)
+    intake.size += bytes.len
+    let missing = HEADER_BYTES.saturating_sub(intake.header.len())
+    for byte in bytes[..std.num.min(missing, bytes.len)] { intake.header.push(byte) }
+}
+
+pub fn Intake.finish(move intake: Intake) -> Stored needs { CabinetHost } fails { server.thrown.Thrown } {
+    let Intake { cabinet, file, path, hash, size, header } = move intake
+    errdefer server.files.remove_quietly(path)
+    let synced: Option<()> = try std.sys.Fs.sync(file, .Stable)
+    std.sys.Fs.close_quiet(move file)
+    if synced is .None { fail broken("Couldn't save the attachment") }
+    let digest = std.enc.hex_str(hash.finish())
+    let target = cabinet.object_path(digest)?
+    server.files.create_folders(server.files.folder_of(target))?
+    if cabinet.holds(digest, size) { server.files.remove_quietly(path) } else { server.files.rename(path, target)? }
+    if !cabinet.holds(digest, size) { fail broken("Attachment object failed verification: $digest") }
+    Stored { path: target, sha256: digest, size, header }
+}
+
+pub fn Intake.abandon(move intake: Intake) needs { std.sys.Fs } {
+    let Intake { cabinet, file, path, hash, size, header } = move intake
+    std.sys.Fs.close_quiet(move file)
+    server.files.remove_quietly(path)
+}
+
+pub fn Cabinet.holds(cabinet: Cabinet, digest: str, size: u64) -> bool needs { std.sys.Fs } {
+    let held: Option<bool> = try cabinet.check(digest, size)
+    held ?? false
+}
+
+pub fn Cabinet.materialize(cabinet: Cabinet, metadata: server.values.Value) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folder = "${cabinet.copies()}/${safe_segment(metadata.said("id"))}"
+    let path = "$folder/${safe_segment(metadata.said("name"))}"
+    server.files.create_folders(folder)?
+    if !server.files.exists(path) { server.files.copy_file(cabinet.object_path(metadata.said("sha256"))?, path)? }
+    path
+}
+
+pub fn Cabinet.read(cabinet: Cabinet, metadata: server.values.Value) -> std.bytes.Bytes needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let bytes = server.files.bytes_of(cabinet.object_path(metadata.said("sha256"))?)?
+    if digest_of(bytes.view_of()) != metadata.said("sha256") { fail broken("Attachment object is missing or corrupt: ${metadata.said("id")}") }
+    bytes
+}
+
+pub fn broken(message: str) -> server.thrown.Thrown { server.thrown.Thrown.named("AttachmentStoreError", message.clone()) }
+
+priv fn Cabinet.check(cabinet: Cabinet, digest: str, size: u64) -> bool needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let path = cabinet.object_path(digest)?
+    let info = server.files.target_info(path)?
+    if info.kind != .File || info.len != size { return false }
+    digest_of_file(path)? == digest
+}
+
+pub fn digest_of_file(path: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let file = server.files.open_file(path)?
+    defer std.sys.Fs.close_quiet(move file)
+    let hash = std.crypto.Sha256.new()
+    let at: u64 = 0
+    loop {
+        let chunk = std.bytes.Bytes.new()
+        let read = server.files.read_from(file, at, READ_BYTES, mut chunk)?
+        if read == 0 { return std.enc.hex_str(hash.finish()) }
+        hash.update(chunk.view_of())
+        at += read
+    }
+}

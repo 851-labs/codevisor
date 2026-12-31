@@ -1,0 +1,81 @@
+namespace server.oauth
+
+pub const DISCOVERY_MS: u64 = 30000
+priv const NO_METADATA: str = "Resource server does not implement OAuth 2.0 Protected Resource Metadata."
+priv const PROTECTED: str = "oauth-protected-resource"
+priv const FIRST_SERVER_ERROR: u64 = 500
+priv const BAD_GATEWAY: u64 = 502
+priv const MISSING: u64 = 404
+
+priv struct Candidate { url: str, is_openid: bool }
+
+pub fn discovered(server_url: str, protocol: str, timeout_ms: u64) -> server.values.Value needs { server.https.Https } fails { Trouble } {
+    let found = try resource_metadata(server_url, protocol, timeout_ms)
+    if found is .Err(problem) { if problem.is_unreachable { fail problem.clone() } }
+    let resource: Option<server.values.Value> = if found is .Ok(known) { .Some(known.clone()) } else { .None }
+    let named = if resource is .Some(known) { known.texts_of("authorization_servers") } else { [] }
+    let authority = if named.len() > 0 { named[0].clone() } else { url_at("/", server_url)? }
+    server.values.object()
+        .with_text("authorizationServerUrl", authority)
+        .with_some("resourceMetadata", resource)
+        .with_some("authorizationServerMetadata", authority_metadata(authority, protocol, timeout_ms)?)
+}
+
+pub fn resource_metadata(server_url: str, protocol: str, timeout_ms: u64) -> server.values.Value needs { server.https.Https } fails { Trouble } {
+    let url = url_of(server_url)?
+    let path = without_last_slash(url.path)
+    let query = if url.query is .Some(known) { "?$known" } else { "" }
+    let headers: Vec<server.https.Header> = [server.https.Header { name: PROTOCOL_HEADER, value: protocol.clone() }]
+    let page = fetched("${url.origin()}/.well-known/$PROTECTED$path$query", headers, timeout_ms)?
+    if url.path != "/" && url.path != "" && !page.is_ok() && may_be_elsewhere(page) { page = fetched("${url.origin()}/.well-known/$PROTECTED", headers, timeout_ms)? }
+    if page.status == MISSING { fail trouble(NO_METADATA) }
+    if !page.is_ok() { fail trouble("HTTP ${page.status} trying to load well-known OAuth protected resource metadata.") }
+    let known = page.value() ?? fail trouble("The OAuth protected resource metadata can't be read")
+    if known.owned("resource") is .None { fail trouble("The OAuth protected resource metadata names no resource") }
+    known
+}
+
+pub fn authority_metadata(authority: str, protocol: str, timeout_ms: u64) -> Option<server.values.Value> needs { server.https.Https } fails { Trouble } {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: PROTOCOL_HEADER, value: protocol.clone() }, server.https.Header { name: "accept", value: "application/json" }]
+    for candidate in candidates(authority)? {
+        let page = fetched(candidate.url, headers, timeout_ms)?
+        if !page.is_ok() {
+            if may_be_elsewhere(page) { continue }
+            fail trouble("HTTP ${page.status} trying to load ${if candidate.is_openid { "OpenID provider" } else { "OAuth" }} metadata from ${candidate.url}")
+        }
+        let known = page.value() ?? fail trouble("The sign-in server's metadata from ${candidate.url} can't be read")
+        for name in ["issuer", "authorization_endpoint", "token_endpoint"] { if known.owned(name) is .None { fail trouble("The sign-in server's metadata from ${candidate.url} has no $name") } }
+        if !is_expected_issuer(known.said("issuer"), authority) { fail trouble("Authorization server metadata issuer mismatch: expected $authority, got ${known.said("issuer")}") }
+        return .Some(known)
+    }
+    .None
+}
+
+pub fn resource_for(server_url: str, metadata: Option<server.values.Value>) -> Option<str> fails { Trouble } {
+    let .Some(known) = metadata else { return .None }
+    let resource = known.said("resource")
+    let wanted = url_of(server_url)?
+    let allowed = url_of(resource)?
+    let is_inside = with_last_slash(wanted.path).starts_with(with_last_slash(allowed.path))
+    if wanted.origin() != allowed.origin() || !is_inside { fail trouble("Protected resource $resource does not match expected $server_url (or origin)") }
+    .Some(resource)
+}
+
+pub fn is_same_issuer(one: str, other: str) -> bool { without_last_slash(one) == without_last_slash(other) }
+
+priv fn candidates(authority: str) -> Vec<Candidate> fails { Trouble } {
+    let url = url_of(authority)?
+    let origin = url.origin()
+    let path = without_last_slash(url.path)
+    let found: Vec<Candidate> = [Candidate { url: "$origin/.well-known/oauth-authorization-server$path", is_openid: false }, Candidate { url: "$origin/.well-known/openid-configuration$path", is_openid: true }]
+    if path != "" { found.push(Candidate { url: "$origin$path/.well-known/openid-configuration", is_openid: true }) }
+    found
+}
+
+priv fn may_be_elsewhere(page: Page) -> bool { page.status < FIRST_SERVER_ERROR || page.status == BAD_GATEWAY }
+
+priv fn is_expected_issuer(issuer: str, authority: str) -> bool { issuer == authority || (authority.ends_with("/") && "$issuer/" == authority) }
+
+priv fn without_last_slash(path: str) -> str { if path.ends_with("/") { path[..path.len - 1].clone() } else { path.clone() } }
+
+priv fn with_last_slash(path: str) -> str { if path.ends_with("/") { path.clone() } else { "$path/" } }

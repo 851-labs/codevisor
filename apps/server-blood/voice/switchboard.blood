@@ -1,0 +1,46 @@
+namespace server.voice
+
+pub linear struct Switchboard { priv board: std.sync.Shared<std.sync.Mutex<Board>> }
+
+priv linear struct Board { lines: Vec<Held> }
+
+linear struct Held { id: str, chat: str, outbox: server.http.Outbox, asked: std.sync.Shared<std.sync.Atomic<u64>> }
+
+pub fn Switchboard.new() -> Switchboard { Switchboard { board: std.sync.Shared.new_mutex(Board { lines: Vec.new_linear<Held>() }) } }
+
+pub fn Switchboard.share(desk: Switchboard) -> Switchboard { Switchboard { board: desk.board.share() } }
+
+pub fn Switchboard.release(move desk: Switchboard) {
+    let Switchboard { board } = move desk
+    std.sync.Shared.release_mutex_with(move board, { move last =>
+        let Board { lines } = move last
+        std.Vec.drain_with(move lines, { move held => Held.release(move held) })
+    })
+}
+
+pub fn Switchboard.end(desk: Switchboard, id: str) needs { std.sys.Clock, std.sys.Random } {
+    std.sync.Shared.with_mutex(desk.board, { mut board =>
+        for held in board.lines { if held.id == id { hang_up(held.outbox, held.asked) } }
+    })
+}
+
+fn Switchboard.take_over(desk: Switchboard, move line: Held) needs { std.sys.Clock, std.sys.Random } {
+    std.sync.Shared.with_mutex(desk.board, { mut board =>
+        for held in board.lines { if held.chat == line.chat { hang_up(held.outbox, held.asked) } }
+        board.lines.push_linear(move line)
+    })
+}
+
+fn Switchboard.forget(desk: Switchboard, id: str) {
+    let taken: Option<Held> = std.sync.Shared.with_mutex(desk.board, { mut board =>
+        let at = board.lines.find_index({ held => held.id == id }) ?? return .None
+        try board.lines.swap_remove(at)
+    })
+    if move taken is .Some(held) { Held.release(move held) }
+}
+
+priv fn Held.release(move held: Held) {
+    let Held { id, chat, outbox, asked } = move held
+    server.http.Outbox.release(move outbox)
+    std.sync.Shared.release_atomic(move asked)
+}

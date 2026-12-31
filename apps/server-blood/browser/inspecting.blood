@@ -1,0 +1,85 @@
+namespace server.browser
+
+priv const MOST_EVENTS: f64 = 1000.0
+priv const USUAL_EVENTS: f64 = 100.0
+priv const EVENT_LOOK_MS: u64 = 50
+priv const DETACHED: str = "Target.detachedFromTarget"
+
+fn inspect(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "content.export" => .Some(export_page(act, page)?),
+        "dev.logs" => answer(server.values.object().with("entries", server.values.list(act.browser.logs(page, act.args)))),
+        "getJsDialog" => answer_with("dialog", act.browser.open_dialog(page) ?? server.values.null()),
+        "viewport.set" => .Some(set_view(act, page)?),
+        "viewport.reset" => .Some(reset_view(act, page)?),
+        "cdp.send" => .Some(send_command(act, page)?),
+        "cdp.readEvents" => .Some(read_events(act, page)?),
+        "geolocation.set" => answer(act.browser.set_location(page, act.args)?),
+        "geolocation.clear" => .Some(clear_location(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn clear_location(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    act.browser.clear_location(page)?
+    server.tabs.json_result(server.values.object().with_flag("cleared", true))
+}
+
+priv fn set_view(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let width = (act.number("width")? + 0.5).floor()
+    let height = (act.number("height")? + 0.5).floor()
+    let scale = act.args.number_of("deviceScaleFactor") ?? 1.0
+    let is_mobile = act.args.is_on("mobile")
+    let view = server.values.object().with_real("width", width).with_real("height", height).with_real("deviceScaleFactor", scale).with_flag("mobile", is_mobile)
+    let _ = act.browser.send_to(page, "Emulation.setDeviceMetricsOverride", view)?
+    let _ = act.browser.send_to(page, "Emulation.setTouchEmulationEnabled", server.values.object().with_flag("enabled", is_mobile || act.args.is_on("touch")))?
+    server.tabs.json_result(view)
+}
+
+priv fn reset_view(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    act.browser.reset_view(page.session)?
+    let _ = act.browser.send_to(page, "Emulation.setTouchEmulationEnabled", server.values.object().with_flag("enabled", false))?
+    server.tabs.json_result(server.values.object().with_flag("reset", true))
+}
+
+priv fn send_command(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let method = act.text("method")?
+    let params = act.args.record("params")
+    act.browser.require_tab_scope(page, method, params)?
+    if method == "Page.close" || method == "Target.closeTarget" { require_own_tab(act, page.target.id)? }
+    let session = act.browser.scoped_session(page, act.args.part("target"), false)?
+    let result = act.browser.send_within(method, params, .Some(session), act.budget()?)?
+    server.tabs.json_result(server.values.object().with("result", act.browser.scoped_result(page, method, result)))
+}
+
+priv fn read_events(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let after = std.f64.max(0.0, act.args.number_of("afterSequence") ?? act.browser.sequence().to_f64()).to_u64()
+    let limit = std.f64.max(1.0, std.f64.min(MOST_EVENTS, act.args.number_of("limit") ?? USUAL_EVENTS)).to_u64()
+    let methods = act.args.texts_of("methods")
+    let session = act.browser.scoped_session(page, act.args.part("target"), true)?
+    let deadline = std.sys.Clock.now() + server.tabs.wait_budget(act.args, "timeoutMs", 0)? * NS_PER_MS
+    let events = events_after(act, after, session, methods)
+    while events.is_empty() && std.sys.Clock.now() < deadline {
+        pause(EVENT_LOOK_MS)
+        events = events_after(act, after, session, methods)
+    }
+    let shown: Vec<server.values.Value> = [event_shown(act, page, seen) for seen in events[..std.num.min(limit, events.len())]]
+    let cursor = if shown.is_empty() { act.browser.sequence() } else { events[shown.len() - 1].sequence }
+    server.tabs.json_result(server.values.object().with_number("cursor", cursor).with("events", server.values.list(shown)).with_flag("hasMore", events.len() > limit).with_flag("truncated", act.browser.has_forgotten(after)))
+}
+
+priv fn events_after(act: Act, after: u64, session: str, methods: Vec<str>) -> Vec<server.tabs.Seen> {
+    act.browser.all_seen_after(after, { seen => session_of(seen) == session && (methods.is_empty() || methods.contains(seen.method)) })
+}
+
+priv fn session_of(seen: server.tabs.Seen) -> str {
+    if seen.session is .Some(session) { return session.clone() }
+    if seen.method == DETACHED { seen.params.said("sessionId") } else { "" }
+}
+
+priv fn event_shown(act: Act, page: server.tabs.Page, seen: server.tabs.Seen) -> server.values.Value {
+    let session = session_of(seen)
+    let target = act.browser.target_of(session) ?? page.target.id
+    let source = server.values.object().with_text("sessionId", session).with_text("targetId", target)
+    server.values.object().with_text("method", seen.method).with("params", seen.params.clone()).with_number("sequence", seen.sequence).with("source", source)
+}

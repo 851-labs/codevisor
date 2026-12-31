@@ -1,0 +1,7 @@
+namespace server.cel
+
+pub struct Problem { pub message: str, pub start: u64 = 0, pub end: u64 = 0, pub has_place: bool = false, pub is_unknown_name: bool = false }
+
+fn problem_at(message: str, start: u64, end: u64) -> Problem { Problem { message: message.clone(), start, end, has_place: true } }
+
+fn trouble(message: str) -> Problem { Problem { message: message.clone() } }

@@ -1,0 +1,48 @@
+namespace server.pages
+
+pub struct Page {
+    pub title: str,
+    pub message: str,
+    pub opens: Option<str> = .None,
+    pub continues_at: Option<str> = .None,
+}
+
+priv const STYLE: str = "body{margin:0;font:15px/1.5 -apple-system,system-ui,sans-serif}main{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:0 24px;box-sizing:border-box}p{margin:4px 0;max-width:420px}a{color:inherit}"
+priv const APP_SCHEME: str = "^codevisor(?:-dev(?:-[a-f0-9]{10})?)?$$"
+priv const OPEN_APP: str = "Open Codevisor"
+
+pub fn Page.shown(page: Page) -> str {
+    let refresh = if page.continues_at is .Some(next) { "<meta http-equiv=\"refresh\" content=\"0;url=${escaped(next)}\">" } else { "" }
+    let link = if page.opens is .Some(url) { "<p><a href=\"${escaped(url)}\">$OPEN_APP</a></p>" } else { "" }
+    let script = if page.opens is .Some(url) { "<script>location.href = ${script_text(url)}</script>" } else { "" }
+    std.text.join([
+        "<!doctype html>",
+        "<meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<meta name=\"color-scheme\" content=\"light dark\">",
+        refresh,
+        "<title>${escaped(page.title)}</title>",
+        "<style>$STYLE</style>",
+        "<main><p>${escaped(page.message)}</p>",
+        link,
+        "</main>",
+        script,
+    ], "")
+}
+
+pub fn finished_page(message: str, app_scheme: Option<str>) -> str {
+    let opens: Option<str> = if app_scheme is .Some(scheme) { .Some("$scheme://signed-in") } else { .None }
+    Page { title: "Codevisor", message: message.clone(), opens }.shown()
+}
+
+pub fn app_scheme(value: Option<str>) -> Option<str> {
+    let .Some(scheme) = value else { return .None }
+    if server.text.matches(scheme, APP_SCHEME) { .Some(scheme.clone()) } else { .None }
+}
+
+priv fn script_text(value: str) -> str { std.text.replace(server.values.text(value).to_json(), "<", "\\u003c") }
+
+priv fn escaped(value: str) -> str {
+    let safe = std.text.replace(std.text.replace(value, "&", "&amp;"), "<", "&lt;")
+    std.text.replace(std.text.replace(safe, ">", "&gt;"), "\"", "&quot;")
+}

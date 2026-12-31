@@ -1,0 +1,102 @@
+namespace server.claude
+
+priv const READ_BYTES: u64 = 65536
+priv const LONGEST_PROMPT: u64 = 200
+priv const SIDE_CHAIN: str = "\"isSidechain\":\\s*true"
+priv const NOT_SAID_BY_USER: str = "^(?:\\s*<[a-z][\\w-]*[\\s>]|\\[Request interrupted by user[^\\]]*\\])"
+priv const COMMAND_NAME: str = "<command-name>(.*?)</command-name>"
+priv const SHELL_INPUT: str = "<bash-input>([\\s\\S]*?)</bash-input>"
+
+pub fn saved_title(profile: str, session: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let projects = server.files.join(profile, "projects")
+    for folder in server.files.entries_of(projects) ?? [] {
+        let path = server.files.join(projects, "${folder.name}/$session.jsonl")
+        if server.files.exists(path) { return title_in_file(path) }
+    }
+    .None
+}
+
+pub fn title_in_file(path: str) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Ok((head, tail)) = try ends_of(path) else { return .None }
+    let first_end = head.find("\n") ?? head.len
+    if server.text.matches(head[..first_end], SIDE_CHAIN) { return .None }
+    let title = std.text.trim(title_from(head, tail)?).clone()
+    if title == "" || starts_with_interrupted_note(title) { .None } else { .Some(title) }
+}
+
+priv fn title_from(head: str, tail: str) -> Option<str> {
+    for name in ["customTitle", "aiTitle"] {
+        let found = server.text.either(last_field(tail, name), last_field(head, name))
+        if found is .Some(_) { return found }
+    }
+    server.text.either(server.text.either(last_field(tail, "lastPrompt"), last_field(tail, "summary")), first_prompt(head))
+}
+
+priv fn ends_of(path: str) -> (str, str) needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let size = server.files.target_info(path)?.len
+    let file = server.files.open_file(path)?
+    defer std.os.close_quiet(move file)
+    let head = piece_of(file, 0, std.num.min(size, READ_BYTES))?
+    let tail = if size > READ_BYTES { piece_of(file, size - READ_BYTES, READ_BYTES)? } else { head.clone() }
+    (head, tail)
+}
+
+priv fn piece_of(file: std.os.Fd, start: u64, length: u64) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < length {
+        if server.files.read_from(file, start + bytes.len(), length - bytes.len(), mut bytes)? == 0 { break }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn last_field(text: str, name: str) -> Option<str> {
+    let rest = text.clone()
+    for _ in 0..rest.len {
+        let .Ok(at) = try rest.rfind("\"$name\":") else { return .None }
+        if quoted_text(std.text.trim_start(rest[at + name.len + 3..])) is .Some(value) && value != "" { return .Some(value) }
+        rest = rest[..at].clone()
+    }
+    .None
+}
+
+priv fn quoted_text(text: str) -> Option<str> {
+    if !text.starts_with("\"") { return .None }
+    let is_escaped = false
+    let at: u64 = 0
+    for byte in std.bytes.of_str(text) {
+        if at > 0 && byte == '"' && !is_escaped { return .Some(server.values.parse_json_text(text[..at + 1])?.as_text()?.to_owned()) }
+        is_escaped = byte == '\\' && !is_escaped
+        at += 1
+    }
+    .None
+}
+
+priv fn first_prompt(head: str) -> Option<str> {
+    let command: Option<str> = .None
+    for line in head.split("\n") {
+        if !line.contains("\"user\"") || line.contains("\"tool_result\"") { continue }
+        let .Some(entry) = server.values.parse_json_text(line) else { continue }
+        if !entry.is_text("type", "user") || entry.is_on("isMeta") || entry.is_on("isCompactSummary") { continue }
+        for said in texts_in(entry.record("message")) {
+            let text = std.text.trim(std.text.replace(said, "\n", " ")).clone()
+            if text == "" { continue }
+            if server.text.first_match(text, COMMAND_NAME) is .Some(found) {
+                if command is .None { command = .Some(found.said(1)) }
+                continue
+            }
+            if server.text.first_match(text, SHELL_INPUT) is .Some(found) { return .Some("! ${std.text.trim(found.said(1))}") }
+            if !server.text.matches(text, NOT_SAID_BY_USER) { return .Some(shortened(text)) }
+        }
+    }
+    command
+}
+
+pub fn texts_in(message: server.values.Value) -> Vec<str> {
+    if message.owned("content") is .Some(text) { return [text] }
+    [block.owned("text") ?? "" for block in message.items_of("content") if block.is_text("type", "text") && block.owned("text") is .Some(_)]
+}
+
+priv fn shortened(text: str) -> str {
+    if server.text.unit_length(text) <= LONGEST_PROMPT { return text.clone() }
+    "${std.text.trim(server.text.first_units(text, LONGEST_PROMPT))}…"
+}

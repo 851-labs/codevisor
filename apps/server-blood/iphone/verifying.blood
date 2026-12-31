@@ -1,0 +1,57 @@
+namespace server.iphone
+
+struct Profile { pub info: server.values.Value, pub devices: server.values.Value, pub rights: server.values.Value, pub ends_ms: Option<i64> }
+
+fn verified_package(folder: str, path: str, target: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let inside = server.files.join(folder, "verification")
+    let _ = printed_by("ditto", ["-x", "-k", path.clone(), inside.clone()], PACKAGE_S)?
+    let payload = server.files.join(inside, "Payload")
+    let names = [entry.name.clone() for entry in server.http.allowed(try server.files.entries_of(payload))? if entry.name.ends_with(".app")]
+    if names.len() != 1 { fail trouble("Expected one signed iPhone app.") }
+    let app = server.files.join(payload, names[0])
+    let rule = "=anchor apple generic and certificate leaf[subject.OU] = \"${target.said("teamId")}\""
+    let _ = printed_by("codesign", ["--verify", "--deep", "--strict", "-R", rule, app.clone()], PACKAGE_S)?
+    let info = json_said(printed_by("plutil", ["-convert", "json", "-o", "-", server.files.join(app, "Info.plist")], PACKAGE_S)?)
+    let profile = server.files.join(inside, "profile.plist")
+    let _ = printed_by("security", ["cms", "-D", "-i", server.files.join(app, "embedded.mobileprovision"), "-o", profile.clone()], PACKAGE_S)?
+    let known = Profile {
+        info: info.clone(),
+        devices: json_said(extracted(profile, "ProvisionedDevices", "json")?),
+        rights: json_said(extracted(profile, "Entitlements", "json")?),
+        ends_ms: server.text.moment_of(std.text.trim(extracted(profile, "ExpirationDate", "raw")?)),
+    }
+    let about = checked_export(known, target, server.text.now_ms())?
+    about.with_some_text("iconPNGBase64", app_icon(app, info, server.files.join(folder, "icon.png")))
+}
+
+fn checked_export(profile: Profile, target: server.values.Value, now_ms: f64) -> server.values.Value fails { server.http.Refused } {
+    if !profile.devices.texts().contains(target.record("phone").said("udid")) { fail trouble("Register this iPhone with the selected Apple Developer team, then rebuild its ad hoc profile.") }
+    let rights = profile.rights.clone()
+    if rights.flag_of("get-task-allow") != .Some(false) || !rights.is_text("com.apple.developer.team-identifier", target.said("teamId")) { fail trouble("Expected a distribution profile for the selected Apple Developer team.") }
+    if (profile.ends_ms ?? 0).to_f64() <= now_ms { fail trouble("The iOS provisioning profile has expired.") }
+    let bundle = profile.info.said("CFBundleIdentifier")
+    let version = profile.info.said("CFBundleVersion")
+    let title = server.text.either(profile.info.filled("CFBundleDisplayName"), profile.info.filled("CFBundleName")) ?? ""
+    if bundle == "" || title == "" || version == "" { fail trouble("The iOS app is missing its name, bundle ID or build number.") }
+    if !covers(rights.said("application-identifier"), bundle) { fail trouble("The iOS app doesn't match its provisioning profile.") }
+    let marketing = std.text.trim(profile.info.said("CFBundleShortVersionString"))
+    server.values.object()
+        .with_text("title", title)
+        .with_text("bundleId", bundle)
+        .with_text("version", version)
+        .with_some_text("marketingVersion", if marketing == "" { .None } else { .Some(marketing) })
+}
+
+priv fn covers(app_id: str, bundle: str) -> bool {
+    let pair: Option<std.text.Pair> = try std.text.split_once(app_id, ".")
+    let .Some(known) = pair else { return false }
+    let pattern = "${known.after}"
+    if !pattern.ends_with("*") { return bundle == pattern }
+    bundle.starts_with("${pattern[..pattern.len() - 1]}")
+}
+
+priv fn extracted(profile: str, key: str, format: str) -> str needs { std.sys.Process } fails { server.http.Refused } {
+    printed_by("plutil", ["-extract", key.clone(), format.clone(), "-o", "-", profile.clone()], PACKAGE_S)?
+}
+
+priv fn json_said(text: str) -> server.values.Value { server.values.parse_json_text(text) ?? server.values.missing() }

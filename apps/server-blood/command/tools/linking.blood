@@ -1,0 +1,114 @@
+namespace server.command.tools
+
+linear struct Linking { port: u64, project: Option<str>, version: str, priv caller: std.sync.Shared<std.sync.Mutex<Option<str>>>, priv state: std.sync.Shared<std.sync.Mutex<LinkState>>, priv ear: std.sync.Shared<std.sync.Mutex<Ear>> }
+
+priv struct LinkState { serial: u64 = 0, gateway: Option<Gateway> = .None }
+
+priv linear struct Ear { stream: Option<server.https.Stream> }
+
+priv linear struct Listener { linking: Linking, gateway: Gateway }
+
+struct Linked { gateway: Gateway, serial: u64 }
+
+priv const ISSUED: u64 = 201
+priv const ISSUE_MS: u64 = 30000
+priv const CHANGED: str = "notifications/tools/list_changed"
+
+fn Linking.new(port: u64, project: Option<str>, version: str) -> Linking {
+    Linking { port, project: project.clone(), version: version.clone(), caller: std.sync.Shared.new_mutex(Option<str>.None), state: std.sync.Shared.new_mutex(LinkState {}), ear: std.sync.Shared.new_mutex(Ear { stream: .None }) }
+}
+
+fn Linking.share(linking: Linking) -> Linking {
+    Linking { port: linking.port, project: linking.project.clone(), version: linking.version.clone(), caller: linking.caller.share(), state: linking.state.share(), ear: linking.ear.share() }
+}
+
+fn Linking.release(move linking: Linking) needs { server.https.Https } {
+    let Linking { port, project, version, caller, state, ear } = move linking
+    std.sync.Shared.release_mutex(move caller)
+    std.sync.Shared.release_mutex(move state)
+    std.sync.Shared.release_mutex_with(move ear, { move last =>
+        let Ear { stream } = move last
+        let_go(move stream)
+    })
+}
+
+fn Linking.note_caller(linking: Linking, name: Option<str>) {
+    linking.caller.with_mutex({ mut caller => if caller is .None { caller = name.clone() } })
+}
+
+fn Linking.current(linking: Linking, listeners: server.processes.Crew) -> Linked needs { server.app.AppHost } fails { Trouble } {
+    linking.state.with_mutex({ mut state => linking.linked(mut state, listeners)? })
+}
+
+priv fn Linking.linked(linking: Linking, mut state: LinkState, listeners: server.processes.Crew) -> Linked needs { server.app.AppHost } fails { Trouble } {
+    if state.gateway is .Some(gateway) { return Linked { gateway: gateway.clone(), serial: state.serial } }
+    let caller = linking.caller.with_mutex({ mut caller => caller.clone() })
+    let gateway = linking.issued(caller)?.opened(linking.version)?
+    state.gateway = .Some(gateway.clone())
+    state.serial += 1
+    linking.listen(gateway, listeners)
+    Linked { gateway, serial: state.serial }
+}
+
+fn Linking.forget(linking: Linking, stale: Linked) needs { server.https.Https } {
+    let was_current = linking.state.with_mutex({ mut state =>
+        let is_current = state.serial == stale.serial && state.gateway is .Some(_)
+        if is_current { state.gateway = .None }
+        is_current
+    })
+    if was_current { linking.stop_listening() }
+}
+
+fn Linking.close(linking: Linking) needs { server.https.Https } {
+    let open = linking.state.with_mutex({ mut state => std.mem.replace(mut state.gateway, .None) })
+    linking.stop_listening()
+    if open is .Some(gateway) { gateway.leave() }
+}
+
+priv fn Linking.issued(linking: Linking, caller: Option<str>) -> Gateway needs { server.app.AppHost } fails { Trouble } {
+    let body = server.values.object().with_some_text("clientName", caller.clone()).with_some_text("project", linking.project.clone())
+    let asked = server.command.ask(linking.port, server.command.Question { path: "/v1/mcp-gateways", method: "POST", body: .Some(body), patience_ms: ISSUE_MS })
+    let .Some(answer) = asked else { fail Trouble { message: "Codevisor isn't running on this machine (nothing answered on port ${linking.port}). Open the Codevisor app or run codevisor start, then try again." } }
+    if answer.status != ISSUED { fail Trouble { message: refusal(answer) } }
+    Gateway { url: answer.body.said("url"), token: answer.body.said("bearerToken") }
+}
+
+priv fn refusal(answer: server.command.Answer) -> str {
+    if answer.body.owned("error") is .Some(error) { return "Codevisor couldn't open a connection: $error" }
+    "Codevisor couldn't open a connection (HTTP ${answer.status})"
+}
+
+priv fn Linking.listen(linking: Linking, gateway: Gateway, listeners: server.processes.Crew) needs { server.app.AppHost } {
+    let listener = Listener { linking: linking.share(), gateway: gateway.clone() }
+    listeners.keep(std.sys.Thread.spawn<Listener, ()>(move listener, std.sys.Thread.Options {}, |move listener| {
+        listener.run()
+        Listener.end(move listener)
+    }), { move refused => Listener.end(move refused) })
+}
+
+priv fn Listener.run(listener: Listener) needs { server.app.AppHost } {
+    let opened = try listener.gateway.events()
+    let .Ok(stream) = move opened else { return }
+    listener.linking.ear.with_mutex({ mut ear => let_go(std.mem.replace(mut ear.stream, .Some(stream.share()))) })
+    let events = server.https.EventText.new()
+    stream.follow { bytes => for said in events.take(bytes) { pass_on(said) } }
+    server.https.Stream.release(move stream)
+}
+
+priv fn pass_on(said: str) needs { std.sys.Stdio } {
+    let .Some(message) = server.values.parse_json_text(said) else { return }
+    if message.is_text("method", CHANGED) { server.bridge.print(server.values.object().with_text("jsonrpc", "2.0").with_text("method", CHANGED)) }
+}
+
+priv fn Linking.stop_listening(linking: Linking) needs { server.https.Https } {
+    linking.ear.with_mutex({ mut ear => if ear.stream is .Some(stream) { stream.cancel() } })
+}
+
+priv fn Listener.end(move listener: Listener) needs { server.https.Https } {
+    let Listener { linking, gateway } = move listener
+    Linking.release(move linking)
+}
+
+priv fn let_go(move stream: Option<server.https.Stream>) needs { server.https.Https } {
+    if move stream is .Some(known) { server.https.Stream.release(move known) }
+}

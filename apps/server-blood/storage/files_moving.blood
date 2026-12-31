@@ -1,0 +1,55 @@
+namespace server.storage
+
+priv const MARKER: str = ".storage-marker"
+
+fn files_folder(app: server.app.App) -> str needs { std.sys.Fs } { place_of(app.settings.worktrees).folder }
+
+fn mark_now(app: server.app.App) -> f64 needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folder = files_folder(app)
+    server.files.create_folders(folder)?
+    let marker = server.files.join(folder, MARKER)
+    server.files.write_text(marker, "")?
+    let info = server.files.item_info(marker)?
+    server.files.remove_quietly(marker)
+    milliseconds_of(info.changed)
+}
+
+fn copy_files(app: server.app.App, destination: str, trust_before: f64, on_bytes: (u64) -> (), is_stopped: () -> bool) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let request = CopyRequest { source: files_folder(app), destination: prepared_incoming(destination)?, trust_before: .Some(trust_before) }
+    let _ = copy_job(request).run(on_bytes, is_stopped)?
+}
+
+fn switch_files(app: server.app.App, destination: str, trust_before: f64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let root = app.settings.worktrees.clone()
+    let place = place_of(root)
+    if place.is_linked { point_git_links_at(place.folder, root)? }
+    copy_files(app, destination, trust_before, { bytes => }, { => false })?
+    let _ = server.processes.Launch { program: "sync", args: [] }.output()?
+    if (try switch_to(root, destination)) is .Err(problem) {
+        recover(root, .Some(destination.clone()))?
+        fail problem.clone()
+    }
+}
+
+fn discard_incoming(destination: str) needs { server.app.AppHost } fails { server.thrown.Thrown } { remove_everything(incoming_folder(destination))? }
+
+fn remove_previous(app: server.app.App, previous: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !has_removed_projects(app, previous)? { return false }
+    leave_return_link(previous, app.settings.worktrees)?
+    true
+}
+
+priv fn has_removed_projects(app: server.app.App, previous: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if server.files.link_target(previous) is .Some(_) { return true }
+    let holders: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(previous)
+    for holder in holders ?? [] {
+        let folder = server.files.join(previous, holder.name)
+        if holder.kind != .Dir { continue }
+        let items: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(folder)
+        for item in items ?? [] {
+            if app.is_closing() { return false }
+            remove_everything(server.files.join(folder, item.name))?
+        }
+    }
+    true
+}

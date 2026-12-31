@@ -1,0 +1,36 @@
+namespace server.checkouts
+
+priv const FRESH_FOR_NS: u64 = 60000000000
+priv const BYTES_PER_KILOBYTE: u64 = 1024
+
+pub linear struct FolderSizes { priv measured: std.sync.Shared<std.sync.Mutex<Map<str, Measurement>>> }
+
+priv struct Measurement { started_at: u64, bytes: Option<u64> }
+
+pub fn FolderSizes.new() -> FolderSizes { FolderSizes { measured: std.sync.Shared.new_mutex(Map.new<str, Measurement>()) } }
+
+pub fn FolderSizes.share(sizes: FolderSizes) -> FolderSizes { FolderSizes { measured: sizes.measured.share() } }
+
+pub fn FolderSizes.release(move sizes: FolderSizes) {
+    let FolderSizes { measured } = move sizes
+    std.sync.Shared.release_mutex(move measured)
+}
+
+pub fn FolderSizes.of(sizes: FolderSizes, folder: str) -> Option<u64> needs { server.git.GitHost } {
+    let now = std.sys.Clock.now()
+    let known: Option<Measurement> = std.sync.Shared.with_mutex(sizes.measured, { mut measured => measured.lookup(folder) })
+    if known is .Some(measurement) && now - measurement.started_at < FRESH_FOR_NS { return measurement.bytes }
+
+    let bytes = measure(folder)
+    std.sync.Shared.with_mutex(sizes.measured, { mut measured => measured.insert(folder.clone(), Measurement { started_at: now, bytes }) })
+    bytes
+}
+
+priv fn measure(folder: str) -> Option<u64> needs { server.git.GitHost } {
+    let (program, args) = server.git.prioritized("du", ["-sk", folder.clone()], .Utility)
+    let .Ok(output) = try server.processes.Launch { program, args }.output() else { return .None }
+    let lines = server.git.lines_of(output.stdout)
+    if lines.len() == 0 { return .None }
+    let kilobytes = server.text.leading_number(lines[lines.len() - 1])?
+    .Some(kilobytes * BYTES_PER_KILOBYTE)
+}

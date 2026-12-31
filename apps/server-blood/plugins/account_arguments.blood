@@ -1,0 +1,54 @@
+namespace server.plugins
+
+pub struct Account { pub id: str, pub label: str }
+
+pub struct ToolCall { pub args: server.values.Value, pub account: Option<str>, pub meta: Option<server.values.Value> }
+
+pub const ACCOUNT_META: str = "dev.codevisor/account"
+priv const UNAVAILABLE: str = "This plugin account is unavailable"
+priv const ACCOUNT_ARGUMENT: str = "account"
+
+pub fn account_meta(app: server.app.App, id: str, account: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let accounts = accounts_of(app, id)
+    let chosen = server.text.either(account, if accounts.len() > 0 { .Some(accounts[0].id.clone()) } else { .None }) ?? return .None
+    let context = account_context(app, id, chosen) ?? return .None
+    .Some(server.values.object().with(ACCOUNT_META, context))
+}
+
+pub fn with_account_arguments(app: server.app.App, entry: server.values.Value, tools: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    let accounts = accounts_of(app, entry.said("id"))
+    if accounts.len() < 2 { return tools.clone() }
+    [with_account_argument(tool, entry.said("name"), accounts) for tool in tools]
+}
+
+pub fn tool_call(app: server.app.App, entry: server.values.Value, tool: Option<server.values.Value>, args: server.values.Value) -> ToolCall needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let id = entry.said("id")
+    let accounts = accounts_of(app, id)
+    let is_offered = if tool is .Some(known) { offers_argument(known, accounts) } else { false }
+    let label: Option<server.values.Value> = if is_offered { args.part(ACCOUNT_ARGUMENT) } else { .None }
+    let account = chosen_account(entry.said("name"), accounts, label)?
+    let meta = account_meta(app, id, account)
+    if account is .Some(_) && meta is .None && server.managed.is_managed(app) { fail server.upstream.problem(UNAVAILABLE) }
+    ToolCall { args: if is_offered { args.clone().without(ACCOUNT_ARGUMENT) } else { args.clone() }, account: account.clone(), meta }
+}
+
+priv fn offers_argument(tool: server.values.Value, accounts: Vec<Account>) -> bool {
+    accounts.len() > 1 && !tool.record("inputSchema").record("properties").has(ACCOUNT_ARGUMENT)
+}
+
+priv fn with_account_argument(tool: server.values.Value, plugin: str, accounts: Vec<Account>) -> server.values.Value {
+    if !offers_argument(tool, accounts) { return tool.clone() }
+    let argument = server.values.object()
+        .with_text("type", "string")
+        .with("enum", server.values.texts([account.label.clone() for account in accounts]))
+        .with_text("description", "Which $plugin account; defaults to the first")
+    let schema = tool.record("inputSchema")
+    tool.clone().with("inputSchema", schema.clone().with("properties", schema.record("properties").with(ACCOUNT_ARGUMENT, argument)))
+}
+
+priv fn chosen_account(plugin: str, accounts: Vec<Account>, label: Option<server.values.Value>) -> Option<str> fails { server.upstream.Problem } {
+    let .Some(wanted) = label else { return if accounts.len() > 0 { .Some(accounts[0].id.clone()) } else { .None } }
+    for account in accounts { if wanted.as_text() is .Some(said) { if said == account.label { return .Some(account.id.clone()) } } }
+    let labels = std.text.join(["\"${account.label}\"" for account in accounts], ", ")
+    fail server.upstream.problem("Unknown $plugin account ${wanted.to_json()}; use one of $labels")
+}

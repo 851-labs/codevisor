@@ -1,0 +1,20 @@
+namespace server.relay
+
+priv const LOOPBACK: str = "127.0.0.1"
+priv const CONNECT_NS: i64 = 10
+
+fn connect_here(app: server.app.App) -> std.os.Fd needs { std.sys.Net } fails { server.http.Gone } {
+    let ip = std.sys.IpAddr.parse(LOOPBACK) catch { _ => fail server.http.Gone {} }
+    std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip, app.cloud.port()), .Some(std.os.Timespec { sec: CONNECT_NS, nsec: 0 })) catch { _ => fail server.http.Gone {} }
+}
+
+fn host_here(app: server.app.App) -> str { "$LOOPBACK:${app.cloud.port()}" }
+
+fn is_local_path(path: str) -> bool { path.starts_with("/") && is_printable(path) && !path.contains(" ") }
+
+fn is_printable(text: str) -> bool {
+    for byte in std.bytes.of_str(text) { if byte < 32 || byte == 127 { return false } }
+    true
+}
+
+fn report(app: server.app.App, line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("[log] $line") }

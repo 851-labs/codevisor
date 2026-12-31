@@ -1,0 +1,15 @@
+namespace server.catalog
+
+pub fn find(id: str) -> Option<server.values.Value> {
+    let details = details_of(id)
+    if details == "" { return .None }
+    server.values.parse_json_text(details)
+}
+
+pub fn name_of(id: str) -> str { if find(id) is .Some(harness) { harness.said("name") } else { id.clone() } }
+
+pub fn programs_of(harness: server.values.Value) -> Vec<str> {
+    let programs = harness.texts_of("detectBinaries")
+    programs.append_cloned(harness.texts_of("fallbackPaths"))
+    programs
+}

@@ -1,0 +1,74 @@
+namespace server.desktops
+
+struct Scraper { program: str, has_control_socket: bool, too_old: Option<str> }
+
+struct Shown { is_x11: bool, shows: str, env: Vec<(str, str)> }
+
+priv const VERSION: str = r"^\S+:\s*v?(\d+)\.(\d+)(?:\.(\d+))?\s*$"
+priv const PRIVATE_FILES_THEN: str = r#"umask 077 && exec "$@""#
+priv const FIRST_WITH_A_SOCKET: i64 = 5
+
+fn shown_from(session: Session) -> Option<Shown> {
+    if session.kind == .Wlroots && session.value("WAYLAND_DISPLAY") is .Some(wayland) { return .Some(Shown { is_x11: false, shows: wayland, env: session.env.clone() }) }
+    if session.kind != .X11 { return .None }
+    let .Some(display) = session.display else { return .None }
+    .Some(Shown { is_x11: true, shows: display.clone(), env: session.env.clone() })
+}
+
+fn Machine.scraper_for(machine: Machine, is_x11: bool) -> Option<Scraper> needs { std.sys.Process } {
+    if is_x11 {
+        for program in ["X0tigervnc", "x0vncserver"] { if machine.has_program(program) { return .Some(Scraper { program: program.clone(), has_control_socket: false, too_old: .None }) } }
+        return .None
+    }
+    if !machine.has_program("wayvnc") { return .None }
+    let too_old = old_version_in(machine.run("wayvnc", ["--version"]))
+    if too_old is .Some(_) { return .Some(Scraper { program: "wayvnc", has_control_socket: false, too_old }) }
+    let help = machine.run("wayvnc", ["--help"])
+    .Some(Scraper { program: "wayvnc", has_control_socket: help.code == 0 && help.output.contains("--socket"), too_old: .None })
+}
+
+fn Scraper.shown_name(scraper: Scraper) -> str { if scraper.program == "X0tigervnc" { "x0vncserver" } else { scraper.program.clone() } }
+
+fn Scraper.old_text(scraper: Scraper) -> Option<str> {
+    let version = scraper.too_old ?? return .None
+    .Some("${scraper.program} $version is too old; 0.5 or newer is needed")
+}
+
+fn Scraper.words(scraper: Scraper, shown: Shown, socket: str) -> Vec<str> {
+    let env = ["$name=$value" for (name, value) in shown.env]
+    if scraper.program == "wayvnc" { return wayland_words(env, socket, scraper.has_control_socket) }
+    let words: Vec<str> = ["env"]
+    words.append_cloned(env)
+    words.append_cloned([
+        scraper.program.clone(), "-display", shown.shows.clone(), "-rfbunixpath", socket.clone(), "-rfbunixmode", "0600", "-rfbport", "-1", "-localhost", "-SecurityTypes", "None", "-AcceptSetDesktopSize=0",
+    ].to_vec())
+    words
+}
+
+fn control_socket(socket: str) -> str { "$socket.ctl" }
+
+fn no_scraper_for(is_x11: bool) -> str {
+    if is_x11 { return "x0vncserver (TigerVNC's server for an existing screen) isn't installed" }
+    "wayvnc (the VNC server for wlroots sessions) isn't installed"
+}
+
+priv fn wayland_words(env: Vec<str>, socket: str, has_control_socket: bool) -> Vec<str> {
+    let words: Vec<str> = ["sh", "-c", PRIVATE_FILES_THEN.clone(), "sh", "env"]
+    words.append_cloned(env)
+    words.append_cloned(["wayvnc", "--config=/dev/null", "--render-cursor"].to_vec())
+    if has_control_socket { words.push("--socket=${control_socket(socket)}") }
+    words.append_cloned(["--unix-socket", socket.clone()].to_vec())
+    words
+}
+
+priv fn old_version_in(answer: Ran) -> Option<str> {
+    if answer.code != 0 { return .None }
+    for line in std.text.split(answer.output, "\n") {
+        if !line.starts_with("wayvnc:") { continue }
+        let found = server.text.first_match(std.text.trim(line), VERSION) ?? return .None
+        let minor = std.num.parse_i64(found.said(2)) ?? 0
+        if found.said(1) != "0" || minor >= FIRST_WITH_A_SOCKET { return .None }
+        return .Some(if found.said(3) == "" { "0.$minor" } else { "0.$minor.${found.said(3)}" })
+    }
+    .None
+}

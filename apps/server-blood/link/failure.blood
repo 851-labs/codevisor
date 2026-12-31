@@ -1,0 +1,50 @@
+namespace server.link
+
+pub struct Failure {
+    pub operation: str,
+    pub message: str,
+    pub needs_sign_in: bool = false,
+    pub conversation_missing: bool = false,
+    pub timed_out: bool = false,
+    pub was_cut_off: bool = false,
+    pub thrown: Option<server.thrown.Thrown> = .None,
+}
+
+pub fn failed(operation: str, message: str) -> Failure { Failure { operation: operation.clone(), message: message.clone() } }
+
+pub fn Failure.code(failure: Failure) -> Option<str> {
+    let .Some(thrown) = failure.thrown else { return .None }
+    thrown.code()
+}
+
+pub fn Failure.is_named(failure: Failure, name: str) -> bool {
+    let .Some(thrown) = failure.thrown else { return false }
+    thrown.name == name
+}
+
+fn runner_stopped(operation: str) -> Failure { Failure { operation: operation.clone(), message: "The runner stopped before it answered", was_cut_off: true } }
+
+fn failure_from(error: server.values.Value) -> Failure {
+    let failure = Failure {
+        operation: error.said("operation"),
+        message: error.said("message"),
+        needs_sign_in: error.is_on("authRequired"),
+        conversation_missing: error.is_on("conversationMissing"),
+        timed_out: error.is_on("timedOut"),
+    }
+    let .Some(thrown) = error.object_of("thrown") else { return failure }
+    failure.thrown = .Some(thrown_from(thrown))
+    failure.message = thrown.said("message")
+    failure
+}
+
+fn thrown_from(error: server.values.Value) -> server.thrown.Thrown {
+    let fields: Vec<server.thrown.Field> = []
+    let given = error.record("fields")
+    for at in 0..given.names().len {
+        let name = given.names()[at].clone()
+        if given.text_of(name) is .Some(text) { fields.push(server.thrown.text_field(name.clone(), text.to_owned())) }
+        if given.number_of(name) is .Some(number) { fields.push(server.thrown.number_field(name.clone(), number.to_i64())) }
+    }
+    server.thrown.Thrown { name: error.owned("name") ?? "Error", message: error.said("message"), fields }
+}

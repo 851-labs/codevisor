@@ -1,0 +1,7 @@
+namespace server.browser
+
+pub fn is_ready(app: server.app.App) -> bool needs { server.app.AppHost } { server.chromium.backend_word(server.chromium.browsers_folder(app)) != "missing" }
+
+pub fn set_up(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    if (try server.chromium.ready_program(app)) is .Err(thrown) { .Some(thrown.message.clone()) } else { .None }
+}

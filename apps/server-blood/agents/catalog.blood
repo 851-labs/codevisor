@@ -1,0 +1,53 @@
+namespace server.agents
+
+@derive(Eq, Copy) pub enum Adapter { Codex, Acp, Pi, Claude, OpenCode, Muse, Antigravity }
+
+pub fn adapter_of(id: str) -> Adapter {
+    match id {
+        "codex" => .Codex,
+        "pi" => .Pi,
+        "claude-code" => .Claude,
+        "opencode" => .OpenCode,
+        "muse-code" => .Muse,
+        "antigravity" => .Antigravity,
+        _ => .Acp,
+    }
+}
+
+pub fn definition_of(id: str) -> Option<server.harness.Definition> {
+    match adapter_of(id) {
+        .Codex => .Some(codex()),
+        .Pi => .Some(pi()),
+        .Claude => .Some(server.harness.Definition { id: "claude-code", name: "Claude Code", binaries: ["claude"] }),
+        .OpenCode => .Some(server.opencode.definition()),
+        .Muse => .Some(server.muse.definition()),
+        .Antigravity => .Some(server.antigravity.definition()),
+        .Acp => acp_definition_of(id),
+    }
+}
+
+pub fn unavailable_reason(definition: server.harness.Definition, env: server.environment.Environment) -> Option<str> needs { server.harness.Locating } {
+    match adapter_of(definition.id) {
+        .Codex | .Pi | .Claude | .Muse | .Antigravity => if definition.located(env) is .Some(_) { .None } else { .Some("CLI not found on PATH") },
+        .Acp | .OpenCode => if server.acp.program_of(definition, env) is .Some(_) { .None } else { .Some(server.acp.unavailable_reason(definition, env)) },
+    }
+}
+
+priv fn codex() -> server.harness.Definition {
+    server.harness.Definition {
+        id: "codex",
+        name: "Codex",
+        binaries: ["codex"],
+        other_paths: [
+            "/Applications/ChatGPT.app/Contents/Resources/codex",
+            "~/Applications/ChatGPT.app/Contents/Resources/codex",
+            "/Applications/Codex.app/Contents/Resources/codex",
+            "~/Applications/Codex.app/Contents/Resources/codex",
+        ],
+    }
+}
+
+priv fn pi() -> server.harness.Definition {
+    let trust = server.harness.TrustFlag { args: ["--approve"], probe: ["--help"], mentions: "--approve" }
+    server.harness.Definition { id: "pi", name: "Pi", binaries: ["pi"], launch: server.harness.Launching { command: "pi", args: [], trust: .Some(trust) } }
+}

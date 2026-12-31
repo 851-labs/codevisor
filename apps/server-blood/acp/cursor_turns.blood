@@ -1,0 +1,84 @@
+namespace server.acp
+
+priv const MOST_RETRIES: u64 = 3
+priv const FIRST_PAUSE_NS: u64 = 1000000000
+priv const LONGEST_PAUSE_NS: u64 = 8000000000
+priv const CONTINUE: str = "Please continue."
+
+pub fn Session.ask_cursor(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let stopped = server.harness.Gate.new()
+    defer server.harness.Gate.release(move stopped)
+    let key = server.harness.new_id()
+    session.change { mut state => state.begin_recovery(key, stopped) }
+    defer session.change { mut state => state.end_recovery(key) }
+
+    let next = prompt.clone()
+    let pause = FIRST_PAUSE_NS
+    for retries in 0..MOST_RETRIES + 1 {
+        let end = session.ask_cursor_once(next, gate)?
+        let settled = session.change { mut state => state.settle_cursor_leg(end, retries, stopped.is_open()) }
+        if settled is .Some(last) { return last }
+        stopped.wait_within(pause)
+        if stopped.is_open() { break }
+        pause = std.num.min(pause * 2, LONGEST_PAUSE_NS)
+        session.change { mut state =>
+            let id = state.session.clone()
+            state.cursor.continue_prompt(id)
+        }
+        next = server.harness.Prompt { text: CONTINUE.clone() }
+    }
+    session.change { mut state => state.abandon_cursor_turn() }
+}
+
+pub fn Session.set_cursor_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
+    if id != "speed" { return session.set_plain_option(id, value)? }
+    server.cursor.described_options(session.set_plain_option("fast", if value == "fast" { "true" } else { "false" })?)
+}
+
+priv fn Session.ask_cursor_once(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let outcome = try session.ask_prompt(prompt, gate)
+    if outcome is .Err(_) { session.change { mut state => { let _ = state.abandon_cursor_turn() } } }
+    server.harness.passed(outcome)?
+}
+
+priv fn State.begin_recovery(mut state: State, key: str, stopped: server.harness.Gate) needs { server.harness.EmitHost } {
+    settle_awaited(std.mem.replace(mut state.recovery, .Some(Awaited.of(key, stopped))))
+    let session = state.session.clone()
+    let events = state.cursor.start_prompt(session)
+    state.relay_all(events)
+}
+
+priv fn State.end_recovery(mut state: State, key: str) {
+    let is_current = state.recovery is .Some(recovery) && recovery.key == key
+    if is_current { release_awaited(std.mem.replace(mut state.recovery, .None)) }
+}
+
+priv fn State.settle_cursor_leg(mut state: State, end: TurnEnd, retries: u64, is_stopped: bool) -> Option<TurnEnd> needs { server.harness.EmitHost } {
+    if end.reason == "cancelled" || is_stopped { return .Some(state.abandon_cursor_turn()) }
+    let session = state.session.clone()
+    let leg = state.cursor.settle_leg(session)
+    state.relay_all(leg.events)
+    let .Some(error) = leg.error else { return .Some(state.complete_cursor_turn(end)) }
+    if error.kind == .Cancelled { return .Some(state.abandon_cursor_turn()) }
+    if error.kind != .Retriable || retries >= MOST_RETRIES { return .Some(state.complete_cursor_turn(stopped(error.stop()))) }
+
+    let retrying = server.values.object()
+        .with_number("attempt", retries + 1)
+        .with_text("message", "Cursor is unavailable, restarting response")
+        .with_number("of", MOST_RETRIES)
+    state.emitter.update(server.values.object().with("retrying", retrying))
+    .None
+}
+
+priv fn State.complete_cursor_turn(mut state: State, end: TurnEnd) -> TurnEnd needs { server.harness.EmitHost } {
+    let session = state.session.clone()
+    let events = state.cursor.complete_turn(session)
+    state.relay_all(events)
+    end.clone()
+}
+
+priv fn State.abandon_cursor_turn(mut state: State) -> TurnEnd {
+    let session = state.session.clone()
+    state.cursor.drop_turn(session)
+    ended("cancelled")
+}

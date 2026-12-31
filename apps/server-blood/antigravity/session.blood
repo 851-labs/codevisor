@@ -1,0 +1,105 @@
+namespace server.antigravity
+
+pub linear struct Session {
+    pub host: server.harness.Host,
+    pub start: Start,
+    priv queue: server.harness.Turnstile,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+}
+
+pub struct Start { pub program: str, pub folder: str, pub env: server.environment.Environment, pub args: Vec<str> }
+
+priv linear struct Follower { session: Session, number: u64, incoming: std.sync.Channel<server.harness.Incoming> }
+
+pub fn Session.begin(host: server.harness.Host, emitter: server.harness.Emitter, start: Start, choices: Choices, key: str) -> Session {
+    let state = State.new(emitter, choices, key)
+    Session { host: host.share(), start: start.clone(), queue: server.harness.Turnstile.new(), state: std.sync.Shared.new_mutex(move state) }
+}
+
+pub fn Session.share(session: Session) -> Session {
+    Session { host: session.host.share(), start: session.start.clone(), queue: session.queue.share(), state: session.state.share() }
+}
+
+pub fn Session.release(move session: Session) needs { server.harness.Leaving } {
+    let Session { host, start, queue, state } = move session
+    server.harness.Turnstile.release(move queue)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.metadata(session: Session) -> server.values.Value {
+    session.change { mut state => server.values.object().with("configOptions", state.choices.options()).with_text("sessionId", state.key) }
+}
+
+pub fn Session.wind_up(session: Session) needs { server.harness.EmitHost } {
+    session.change { mut state =>
+        state.is_closed = true
+        state.end_turn(Outcome { is_cancelled: true })
+    }
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.wind_up()
+    let client: Option<server.harness.Client> = session.change { mut state => if state.running is .Some(running) { .Some(running.client.share()) } else { .None } }
+    let .Some(known) = move client else { return }
+    known.close_fully()
+    server.harness.Client.release(move known)
+}
+
+pub fn Session.follow(session: Session, number: u64, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), number, incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        follower.session.wait_until_ready()
+        while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(follower.number, event) }
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+priv fn Session.wait_until_ready(session: Session) {
+    let emitter = session.change { mut state => state.emitter.share() }
+    emitter.wait_until_adopted()
+    server.harness.Emitter.release(move emitter)
+}
+
+priv fn Session.take_in(session: Session, number: u64, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    session.change { mut state =>
+        if !state.is_running(number) { return }
+        match event {
+            .Notice { method, params } => state.hear(method, params),
+            .Ended { message } => {
+                state.forget_running()
+                state.end_turn(failed_with(.Some(message.clone())))
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn State.hear(mut state: State, kind: str, event: server.values.Value) needs { server.harness.EmitHost } {
+    match kind {
+        "step_update" => {
+            for shown in state.steps.take(event.record("step_update"), state.key) { state.show(shown) }
+        },
+        "result" => {
+            let result = event.record("result")
+            if totals_in(result) is .Some(totals) { state.emitter.update(totals) }
+            state.end_turn(outcome_of(result))
+        },
+        _ => {},
+    }
+}
+
+priv fn State.show(state: State, shown: Shown) needs { server.harness.EmitHost } {
+    match shown {
+        .Output { update } => state.emitter.output(update.clone()),
+        .Usage { used } => state.emitter.update(server.values.object().with_text("sessionUpdate", "usage_update").with_real("used", used)),
+    }
+}
+
+priv fn Follower.release(move follower: Follower) needs { server.harness.Leaving } {
+    let Follower { session, number, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}

@@ -1,0 +1,38 @@
+namespace server.terminals
+
+priv const MOST_RECORDS: u64 = 256
+priv const MOST_URGENT_FIRST: [Activity; 5] = [.Error, .Blocked, .Working, .Done, .Idle]
+
+pub struct StatusRecords { priv records: Vec<(str, Activity)> }
+
+pub fn StatusRecords.new() -> StatusRecords { StatusRecords { records: [] } }
+
+pub fn StatusRecords.apply(mut records: StatusRecords, event: StatusEvent) {
+    match event {
+        .Reset => records.records.clear(),
+        .Prompt => records.records.retain { record => record.1 == .Done || record.1 == .Error },
+        .Clear { id } => records.clear(id),
+        .Report { state, id } => records.note(id, state),
+        .Query { .. } => {},
+    }
+}
+
+pub fn StatusRecords.summary(records: StatusRecords) -> Option<Activity> {
+    for activity in MOST_URGENT_FIRST { if records.records.any({ record => record.1 == activity }) { return .Some(activity) } }
+    .None
+}
+
+priv fn StatusRecords.clear(mut records: StatusRecords, id: Option<str>) {
+    let .Some(cleared) = id else {
+        records.records.clear()
+        return
+    }
+    let inside = "$cleared/"
+    records.records.retain { record => record.0 != cleared && !record.0.starts_with(inside) }
+}
+
+priv fn StatusRecords.note(mut records: StatusRecords, id: str, state: Activity) {
+    records.records.retain { record => record.0 != id }
+    records.records.push((id.clone(), state))
+    if records.records.len() > MOST_RECORDS { let _ = try records.records.remove(0) }
+}

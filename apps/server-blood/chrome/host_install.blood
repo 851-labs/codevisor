@@ -1,0 +1,63 @@
+namespace server.chrome
+
+pub const HOST_COMMAND: str = "native-host"
+
+priv const HOST_NAME: str = "com.codevisor.host"
+priv const FOLDERS: str = "CODEVISOR_NATIVE_MESSAGING_DIRS"
+priv const RUNNABLE: i32 = 0x1C0
+priv const READABLE: i32 = 0x1A4
+priv const MAC_HOSTS: [str; 14] = [
+    "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser-Beta",
+    "BraveSoftware/Brave-Browser-Nightly", "Microsoft Edge", "Microsoft Edge Beta", "Microsoft Edge Dev", "Microsoft Edge Canary", "Arc/User Data", "Vivaldi",
+]
+priv const LINUX_HOSTS: [str; 11] = [
+    "google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser-Beta",
+    "BraveSoftware/Brave-Browser-Nightly", "microsoft-edge", "microsoft-edge-beta", "microsoft-edge-dev", "vivaldi",
+]
+
+pub fn prepare_for_errand(app: server.app.App, port: server.values.Value) needs { server.app.AppHost } {
+    if (try prepare(app, (port.as_number() ?? 0.0).to_u64().to_u16())) is .Err(thrown) { std.sys.Stdio.eprintln("Chrome extension setup failed: ${thrown.message}") }
+    if !app.settings.installs_native_host { return }
+    if (try install_native_host(app)) is .Err(thrown) { std.sys.Stdio.eprintln("Browser native host setup failed: ${thrown.message}") }
+}
+
+priv fn install_native_host(app: server.app.App) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let data = app.settings.data.clone()
+    ensure_secret(data)?
+    let program = std.sys.Process.self_path() ?? fail server.thrown.Thrown.plain("The server's own program couldn't be found")
+    let name = native_host_name()
+    let launcher = server.files.join(native_folder(data), name)
+    write_if_changed(launcher, "#!/bin/sh\nexec ${quoted(program)} $HOST_COMMAND ${quoted(data)} \"$$@\"\n", RUNNABLE)?
+    let manifest = server.values.object()
+        .with_text("name", name)
+        .with_text("description", "Connects the Codevisor Chrome extension to the Codevisor app.")
+        .with_text("path", launcher)
+        .with_text("type", "stdio")
+        .with("allowed_origins", server.values.texts(["chrome-extension://$EXTENSION_ID/"].to_vec()))
+    for folder in manifest_folders() {
+        server.files.create_folders(folder)?
+        write_if_changed(server.files.join(folder, "$name.json"), "${manifest.to_pretty_json()}\n", READABLE)?
+    }
+}
+
+fn native_host_name() -> str needs { std.sys.ProcSys } {
+    let worktree = server.text.replaced(std.text.lower(worktree_name()), "[^a-z0-9_]+", { _ => "_" })
+    if worktree == "" { HOST_NAME.clone() } else { "com.codevisor.dev.$worktree" }
+}
+
+priv fn manifest_folders() -> Vec<str> needs { std.sys.Fs, std.sys.ProcSys } {
+    if server.environment.Environment.inherited().get(FOLDERS) is .Some(chosen) { return [folder.clone() for folder in std.text.split(chosen, ":") if folder != ""] }
+    if worktree_name() != "" { return [] }
+    [server.files.join(root, "NativeMessagingHosts") for root in data_roots(home_folder(), MAC_HOSTS.to_vec(), LINUX_HOSTS.to_vec()) if server.files.exists(root)]
+}
+
+priv fn write_if_changed(path: str, contents: str, mode: i32) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let known: Option<str> = try server.files.text_of(path)
+    if known == .Some(contents.clone()) { return }
+    let staged = "$path.next-${server.files.unique_name()}"
+    server.files.write_text(staged, contents)?
+    server.files.set_mode(staged, mode)
+    server.files.rename(staged, path)?
+}
+
+priv fn quoted(text: str) -> str { "'${std.text.replace(text, "'", "'\\''")}'" }

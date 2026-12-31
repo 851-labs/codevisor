@@ -1,0 +1,37 @@
+namespace server.runner
+
+pub linear struct Loaded { priv published: std.sync.Shared<std.sync.Mutex<Vec<server.agents.LoadedSession>>> }
+
+pub fn Loaded.new() -> Loaded {
+    let published: Vec<server.agents.LoadedSession> = []
+    Loaded { published: std.sync.Shared.new_mutex(published) }
+}
+
+pub fn Loaded.share(loaded: Loaded) -> Loaded { Loaded { published: loaded.published.share() } }
+
+pub fn Loaded.release(move loaded: Loaded) {
+    let Loaded { published } = move loaded
+    std.sync.Shared.release_mutex(move published)
+}
+
+pub fn Loaded.publish(loaded: Loaded, agents: server.agents.Agents, events: server.journal.Journal, to_server: server.wire.Outgoing) needs { std.sys.Fs } {
+    std.sync.Shared.with_mutex(loaded.published, { mut published =>
+        let sessions = agents.loaded()
+        if published == sessions { return }
+        published = sessions
+        if events.fence(loaded_message(published)) is .Some(frame) { to_server.send(frame) }
+    })
+}
+
+priv fn loaded_message(sessions: Vec<server.agents.LoadedSession>) -> server.wire.Frame {
+    let listed = server.values.list([loaded_value(session) for session in sessions])
+    value_message(server.values.object().with_text("type", "loaded").with("sessions", listed))
+}
+
+priv fn loaded_value(session: server.agents.LoadedSession) -> server.values.Value {
+    server.values.object()
+        .with_text("sessionId", session.session)
+        .with_text("harnessId", session.harness)
+        .with_some_text("harnessAccountId", session.account)
+        .with_flag("resumable", session.resumable)
+}

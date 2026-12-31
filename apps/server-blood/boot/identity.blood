@@ -1,0 +1,15 @@
+namespace server.boot
+
+priv const TABLE: str = "create table if not exists instance_meta (key text primary key, value text not null)"
+priv const READ: str = "select value from instance_meta where key = 'machine-id'"
+priv const WRITE: str = "insert into instance_meta (key, value) values ('machine-id', ?)"
+
+pub fn machine_id(database: str) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let db = server.db.Database.open(database, "", server.db.Places { root: "" })?
+    defer server.db.Database.close(move db)
+    db.script(TABLE)?
+    if db.text(READ, [])? is .Some(known) { return known }
+    let id = server.db.new_id()
+    let _ = db.run(WRITE, [sql.text(id)])?
+    id
+}

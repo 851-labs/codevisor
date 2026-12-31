@@ -1,0 +1,148 @@
+namespace server.acp
+
+pub linear struct Session {
+    pub client: server.harness.Client,
+    pub host: server.harness.Host,
+    pub about: About,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+}
+
+pub struct About {
+    pub name: str,
+    pub folder: str,
+    pub home: Option<str>,
+    pub account: Option<server.harness.Account>,
+    pub flavour: Flavour,
+}
+
+priv linear struct Follower { session: Session, incoming: std.sync.Channel<server.harness.Incoming> }
+
+priv linear struct Learner { session: Session, announced: AnnouncedCommands }
+
+pub fn Session.begin(
+    move client: server.harness.Client,
+    host: server.harness.Host,
+    emitter: server.harness.Emitter,
+    about: About,
+    is_bot: bool,
+) -> Session {
+    let state = State.new(client, emitter, about.flavour, is_bot)
+    Session { client: move client, host: host.share(), about: about.clone(), state: std.sync.Shared.new_mutex(move state) }
+}
+
+pub fn Session.share(session: Session) -> Session {
+    Session { client: session.client.share(), host: session.host.share(), about: session.about.clone(), state: session.state.share() }
+}
+
+pub fn Session.release(move session: Session) needs { std.sys.Fs } {
+    let Session { client, host, about, state } = move session
+    server.harness.Client.release(move client)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.id(session: Session) -> str { session.change { mut state => state.session.clone() } }
+
+pub fn Session.metadata(session: Session) -> server.values.Value { session.change { mut state => state.metadata.clone() } }
+
+pub fn Session.facts(session: Session) -> AgentFacts { session.change { mut state => state.agent.clone() } }
+
+pub fn Session.request(session: Session, method: str, move params: server.values.Value, operation: str) -> server.values.Value fails { server.harness.Failure } {
+    match try session.client.request(method, move params) {
+        .Ok(result) => result.clone(),
+        .Err(refusal) => fail thrown(refusal, operation),
+    }
+}
+
+pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(event) }
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.client.hang_up()
+    session.change { mut state =>
+        settle_awaited(std.mem.replace(mut state.recovery, .None))
+        state.cancel_all_questions()
+    }
+    session.client.close_fully()
+}
+
+pub fn Session.answer_question(session: Session, id: str, answer: server.values.Value) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    server.harness.passed(session.change { mut state => try state.answer_held(id, answer) })?
+}
+
+pub fn Session.reply_to_question(session: Session, id: str, reply: server.harness.Prompt) -> bool needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    server.harness.passed(session.change { mut state => try state.reply_to_held(id, server.harness.reply_text(reply)) })?
+}
+
+pub fn Session.leave(session: Session) needs { server.harness.HarnessHost } { session.client.close_later(session.host) }
+
+priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    match event {
+        .Notice { method, params } => {
+            session.wait_until_ready()
+            session.hear(method, params)
+        },
+        .Asked { id, method, params } => {
+            session.wait_until_ready()
+            session.change { mut state => state.serve(id, method, params) }
+        },
+        .Replied { id, reply } => session.client.settle(id, reply.clone()),
+        .Ended { message } => {
+            session.change { mut state => state.cancel_all_questions() }
+            session.client.give_up(message)
+        },
+    }
+}
+
+priv fn Session.wait_until_ready(session: Session) {
+    let emitter: Option<server.harness.Emitter> = session.change { mut state => if state.is_attached { .Some(state.emitter.share()) } else { .None } }
+    let .Some(known) = move emitter else { return }
+    known.wait_until_adopted()
+    server.harness.Emitter.release(move known)
+}
+
+priv fn Session.hear(session: Session, method: str, params: server.values.Value) needs { server.harness.HarnessHost } {
+    let announced = session.change { mut state => state.hear(method, params) }
+    if announced is .Some(commands) { session.learn_later(commands) }
+}
+
+priv fn Session.learn_later(session: Session, announced: AnnouncedCommands) needs { server.harness.HarnessHost } {
+    let learner = Learner { session: session.share(), announced: announced.clone() }
+    session.host.crew.keep(std.sys.Thread.spawn<Learner, ()>(move learner, std.sys.Thread.Options {}, |move learner| {
+        learner.session.learn(learner.announced)
+        Learner.release(move learner)
+    }), { move refused => Learner.release(move refused) })
+}
+
+priv fn Session.learn(session: Session, announced: AnnouncedCommands) needs { server.harness.HarnessHost } {
+    let skills = skills_from(announced.commands, skill_folders(session.about.folder, session.about.home))
+    let is_news = session.change { mut state => state.learn_skills(announced, skills) }
+    if !is_news { return }
+    session.wait_until_ready()
+    session.change { mut state => state.emitter.relay(output_event(announced.session, server.harness.skills_update(skills))) }
+}
+
+priv fn State.learn_skills(mut state: State, announced: AnnouncedCommands, skills: server.values.Value) -> bool {
+    let is_news = state.skills.learn(announced, skills)
+    let is_awaited = state.skills_wait is .Some(awaited) && awaited.key == announced.session
+    if is_awaited { settle_awaited(std.mem.replace(mut state.skills_wait, .None)) }
+    is_news && state.is_attached
+}
+
+priv fn Follower.release(move follower: Follower) needs { std.sys.Fs } {
+    let Follower { session, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}
+
+priv fn Learner.release(move learner: Learner) needs { std.sys.Fs } {
+    let Learner { session, announced } = move learner
+    Session.release(move session)
+}

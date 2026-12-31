@@ -1,0 +1,60 @@
+namespace server.harnesses
+
+pub const PREFERENCES: str = "harnesses"
+
+pub fn write_preference(app: server.app.App, harness: server.values.Value, is_enabled: bool, is_installed: bool) needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = harness.said("id")
+    let changed = app.with_store({ mut store => {
+        let entries = server.settings.synced_entries(mut store.db, PREFERENCES)?
+        let value = kept_value(entries, id)
+            .with_text("name", harness.said("name"))
+            .with_text("symbolName", harness.said("symbolName"))
+            .with_flag("enabled", is_enabled)
+            .with_flag("installed", is_installed)
+            .with_flag("uninstall", !is_installed)
+        let stamp = server.settings.next_stamp(app.settings.id, entries, server.text.now_ms())
+        server.settings.merge_synced_entries(mut store.db, PREFERENCES, [server.settings.synced_entry(id, value, stamp)])?.changed
+    } })?
+    server.standings.say_synced(app, PREFERENCES, changed)
+}
+
+pub fn is_kept_installed(app: server.app.App, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let entries = app.with_store({ mut store => server.settings.synced_entries(mut store.db, PREFERENCES)? })?
+    for entry in entries { if entry.said("key") == id && !entry.is_on("deleted") { return entry.at(["value"]).is_some() && entry.record("value").flag_of("installed") != .Some(false) } }
+    false
+}
+
+pub fn preference_in(value: server.values.Value) -> Option<server.values.Value> {
+    let enabled = value.flag_of("enabled")?
+    let installed = value.flag_of("installed")?
+    if !installed && !value.is_on("uninstall") { return .None }
+    .Some(server.values.object().with_flag("enabled", enabled).with_flag("installed", installed))
+}
+
+pub fn wanted_state(preference: server.values.Value) -> server.values.Value { if preference.flag_of("installed") == .Some(false) { preference.clone().with_flag("enabled", false) } else { preference.clone() } }
+
+fn with_preferences(app: server.app.App, harnesses: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let entries = app.with_store({ mut store => server.settings.synced_entries(mut store.db, PREFERENCES)? })?
+    [with_preference(harness, entries) for harness in harnesses]
+}
+
+priv fn with_preference(harness: server.values.Value, entries: Vec<server.values.Value>) -> server.values.Value {
+    let preference = preference_for(harness.said("id"), entries)
+    let wanted = wanted_state(preference ?? server.values.object())
+    let is_wanted = wanted.flag_of("enabled") ?? harness.flag_of("desiredEnabled") ?? harness.is_on("enabled")
+    harness.clone()
+        .with("settings", server.values.object().with_some("global", preference))
+        .with_flag("desiredEnabled", is_wanted)
+        .with_flag("enabled", is_wanted && harness.record("readiness").said("state") == "ready")
+}
+
+priv fn preference_for(id: str, entries: Vec<server.values.Value>) -> Option<server.values.Value> {
+    let known: Option<server.values.Value> = .None
+    for entry in entries { if entry.said("key") == id && !entry.is_on("deleted") { known = preference_in(entry.record("value")) } }
+    known
+}
+
+priv fn kept_value(entries: Vec<server.values.Value>, id: str) -> server.values.Value {
+    for entry in entries { if entry.said("key") == id && !entry.is_on("deleted") { return entry.record("value") } }
+    server.values.object()
+}

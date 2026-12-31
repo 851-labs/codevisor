@@ -1,0 +1,25 @@
+namespace server.plugins.routes
+
+fn discovery_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if request.is("GET", "/v1/plugins/search") {
+        needs_catalog(app)?
+        return .Some(server.http.ok(server.values.object().with("items", server.values.list(server.plugins.discovery.search(app, request.said("query"))?))))
+    }
+    if request.id_at("GET", "/v1/plugins/describe/:plugin")? is .Some(plugin) {
+        needs_catalog(app)?
+        return .Some(server.http.ok(server.plugins.discovery.described(app, plugin)? ?? fail server.http.not_found("No plugin named \"$plugin\". Search with plugins.search.")))
+    }
+    if !request.is("POST", "/v1/plugins/setup-requests") { return .None }
+    needs_catalog(app)?
+    .Some(server.http.ok(server.plugins.discovery.request_setup(app, setup_wish(connection.json()?)?)?))
+}
+
+fn needs_catalog(app: server.app.App) fails { server.http.Refused } {
+    needs_tools(app)?
+    if app.settings.plugins.folder is .None { fail server.http.refused(501, UNAVAILABLE) }
+}
+
+priv fn setup_wish(body: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    for name in ["sessionId", "plugin", "reason"] { if body.owned(name) is .None { fail server.http.bad_request("Expected string at [\"$name\"]") } }
+    body.clone().with_text("sessionId", server.db.canonical_id(body.said("sessionId")))
+}

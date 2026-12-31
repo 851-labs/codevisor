@@ -1,0 +1,36 @@
+namespace server.tasks
+
+pub const TASK_PATH: str = "fleet.exec_task"
+pub const CONTROL_PATH: str = "fleet.exec_control"
+
+pub struct Machine { pub id: str, pub name: str }
+
+fn announce(app: server.app.App, caller: Option<str>, task: Task, output: str) needs { server.app.AppHost } {
+    let chat = caller ?? return
+    let event = server.values.object().with("task", task.shown()).with_text("outputTail", output)
+    let .Some(remote) = server.gateway.remote_chat(chat) else {
+        return take_news(app, event.with_text("sessionId", chat), Machine { id: app.settings.id.clone(), name: app.settings.name.clone() })
+    }
+    if !server.fleet.is_linked(app) { return }
+    let _ = try server.fleet.call_machine(app, remote.machine, TASK_PATH, event.with_text("sessionId", remote.chat), server.fleet.own_origin(app), { => app.is_closing() })
+}
+
+pub fn take_news(app: server.app.App, event: server.values.Value, machine: Machine) needs { server.app.AppHost } {
+    let task = event.record("task")
+    let id = task.said("taskId")
+    if task.is_text("state", RUNNING) { return app.remote_tasks.put(id, remote_task(event, machine)) }
+    app.remote_tasks.drop(id)
+    server.reports.announce_task(app, event, machine)
+}
+
+priv fn remote_task(event: server.values.Value, machine: Machine) -> server.values.Value {
+    let task = event.record("task")
+    server.values.object()
+        .with_copy("taskId", task)
+        .with_copy("sessionId", event)
+        .with("machine", server.values.object().with_text("machineId", machine.id).with_text("name", machine.name))
+        .with_copy("description", task)
+        .with_copy("command", task)
+        .with_copy("startedAt", task)
+        .with_copy("outputPath", task)
+}

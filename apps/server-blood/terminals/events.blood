@@ -1,0 +1,57 @@
+namespace server.terminals
+
+pub enum TerminalEvent {
+    Ready,
+    Asked { request: u64, command: Command },
+    Replied { call: u64, reply: Reply },
+    Output { key: u64, text: str },
+    Ended { key: u64 },
+    Exited { key: u64, code: i64 },
+    TreeStopped { key: u64, failure: Option<str> },
+    Save,
+    Finish,
+}
+
+pub enum Reply { Done, Environment { env: server.environment.Environment }, Failed { message: str } }
+
+pub enum Command {
+    Create { session: str, launch: Launch, size: Size, attach_only: bool, overrides: Option<server.environment.Environment> },
+    Connect { terminal: str, last_seq: u64, connection: u64 },
+    Disconnect { connection: u64 },
+    Client { terminal: str, frame: ClientFrame },
+    Release { terminal: str, client: str },
+    Close { terminal: str },
+    CloseSession { session: str },
+    CloseSessions { prefix: str },
+    ReadScreen { terminal: str, as_text: bool },
+    Register { terminal: str, session: str, fixes_newlines: bool, can_stop: bool },
+    ExternalOutput { terminal: str, text: str },
+    ExternalExit { terminal: str, code: Option<i64> },
+    RemoveExternal { terminal: str },
+    Save,
+}
+
+pub struct ClientFrame { pub client: str, pub seq: u64, pub action: ClientAction }
+
+pub enum ClientAction { Input { text: str, claims: bool }, Resize { size: Size }, Focus, Hide, Clear, Close }
+
+pub enum Effect {
+    Done { request: u64 },
+    Created { request: u64, terminal: str, next_seq: u64 },
+    Flag { request: u64, value: bool },
+    Count { request: u64, count: u64 },
+    Text { request: u64, text: str },
+    Failed { request: u64, operation: str, message: str },
+    Title { session: str, status: TitleStatus },
+    Restoring { completed: u64, total: u64 },
+    Call { id: u64, call: Call },
+}
+
+pub enum Call {
+    Environment { env: server.environment.Environment },
+    DesktopResumed,
+    Write { terminal: str, text: str },
+    Resize { terminal: str, size: Size },
+    Kill { terminal: str },
+    Stop { terminal: str },
+}

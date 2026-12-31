@@ -1,0 +1,144 @@
+namespace server.shared
+
+pub const FOREVER: f64 = 9007199254740991.0
+
+priv const OPENAI_AUTH: str = "https://api.openai.com/auth"
+priv const ID_LENGTH: u64 = 32
+priv const KEY_ENDING: u64 = 4
+priv const UNNAMED: str = "^(New Account|Account [0-9a-f]{6})$$"
+
+pub fn account_id_for(bundle: server.values.Value) -> str {
+    let identity = server.values.texts([bundle.said("harnessId"), bundle.said("subject"), bundle.said("organizationId")])
+    "shared-${digest(identity.to_json())[..ID_LENGTH]}"
+}
+
+pub fn digest(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+
+pub fn key_bundle(harness: str, key: str) -> server.values.Value {
+    server.values.object()
+        .with_text("harnessId", harness)
+        .with_text("authMethod", "apiKey")
+        .with_text("subject", "key:${digest(key)}")
+        .with_text("accessToken", key)
+        .with_real("expiresAt", FOREVER)
+        .with_text("ownership", "managed")
+}
+
+pub fn claims_in(token: str) -> server.values.Value {
+    let parts = token.split(".")
+    if parts.len() < 2 { return server.values.object() }
+    let body: Vec<u8> = std.enc.base64_decode_vec_with(std.bytes.of_str(parts[1]), .UrlNoPad, .Lenient) ?? []
+    let claims = server.values.parse_json(body) ?? server.values.object()
+    if claims.is_object() { claims } else { server.values.object() }
+}
+
+pub fn codex_bundle(document: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    let tokens = document.record("tokens")
+    let .Some(access_token) = tokens.filled("access_token") else {
+        let key = document.filled("OPENAI_API_KEY")?
+        return .Some(key_bundle("codex", key))
+    }
+    let access = claims_in(access_token)
+    let id_token = tokens.filled("id_token")
+    let identity = if id_token is .Some(token) { claims_in(token) } else { access.clone() }
+    let auth = if identity.has(OPENAI_AUTH) { identity.record(OPENAI_AUTH) } else { access.record(OPENAI_AUTH) }
+    let subject = server.text.either(auth.filled("chatgpt_user_id"), identity.filled("sub"))?
+    let organization = server.text.either(tokens.filled("account_id"), auth.filled("chatgpt_account_id"))?
+    let ends = access.number_of("exp")?
+    .Some(server.values.object()
+        .with_text("harnessId", "codex")
+        .with_text("subject", subject)
+        .with_text("organizationId", organization)
+        .with_text("accessToken", access_token)
+        .with_real("expiresAt", ends * 1000.0)
+        .with_text("ownership", ownership)
+        .with_some_text("email", identity.filled("email"))
+        .with_some_text("planType", auth.filled("chatgpt_plan_type"))
+        .with_some_text("idToken", id_token)
+        .with_some_text("refreshToken", managed_only(ownership, tokens.filled("refresh_token"))))
+}
+
+pub fn claude_bundle(document: server.values.Value, settings: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    let token = document.record("claudeAiOauth")
+    let identity = settings.record("oauthAccount")
+    let access_token = token.filled("accessToken")?
+    let subject = identity.filled("accountUuid")?
+    let ends = token.number_of("expiresAt")?
+    let bundle = server.values.object()
+        .with_text("harnessId", "claude-code")
+        .with_text("subject", subject)
+        .with_text("accessToken", access_token)
+        .with_real("expiresAt", ends)
+        .with_text("ownership", ownership)
+        .with_some_text("organizationId", identity.filled("organizationUuid"))
+        .with_some_text("email", identity.filled("emailAddress"))
+        .with_some_text("refreshToken", managed_only(ownership, token.filled("refreshToken")))
+    if token.part("scopes") is .Some(scopes) { if scopes.is_list() { return .Some(bundle.with("scopes", server.values.texts(scopes.texts()))) } }
+    .Some(bundle)
+}
+
+pub fn muse_bundle(document: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    let meta = document.record("providers").record("meta")
+    let access_token = server.text.either(meta.filled("access_token"), meta.filled("api_key"))?
+    let email = meta.filled("user_email")
+    .Some(server.values.object()
+        .with_text("harnessId", "muse-code")
+        .with_text("subject", "meta:${digest(lowered(email) ?? access_token)}")
+        .with_text("accessToken", access_token)
+        .with_real("expiresAt", FOREVER)
+        .with_text("ownership", ownership)
+        .with_some_text("email", email)
+        .with("credential", server.values.object().with("meta", meta.clone())))
+}
+
+pub fn antigravity_bundle(document: server.values.Value, ownership: str) -> Option<server.values.Value> {
+    let refresh = document.record("token").filled("refresh_token")?
+    let email = claims_in(document.said("id_token")).filled("email")
+    .Some(server.values.object()
+        .with_text("harnessId", "antigravity")
+        .with_text("subject", "google:${digest(lowered(email) ?? refresh)}")
+        .with_text("accessToken", refresh)
+        .with_real("expiresAt", FOREVER)
+        .with_text("ownership", ownership)
+        .with_some_text("email", email)
+        .with("credential", server.values.object().with("document", document.clone())))
+}
+
+fn account_for(bundle: server.values.Value, credential: server.values.Value, previous: Option<server.values.Value>, machine: str, label: Option<str>) -> server.values.Value needs { std.sys.Clock } {
+    let known = previous ?? server.values.object()
+    let account = server.values.object()
+        .with_text("id", account_id_for(bundle))
+        .with_text("harnessId", bundle.said("harnessId"))
+        .with_text("label", known.owned("label") ?? label_for(bundle, label))
+        .with_text("subject", bundle.said("subject"))
+        .with_some_text("email", bundle.filled("email"))
+        .with_some_text("organizationId", bundle.filled("organizationId"))
+        .with_real("createdAt", known.number_of("createdAt") ?? server.text.now_ms())
+        .with("credential", credential.clone())
+    if !bundle.is_text("ownership", "external") { return account }
+    account.with_text("sourceMachineId", machine).with_copy_as("sourceExpiresAt", bundle, "expiresAt")
+}
+
+fn is_key(bundle: server.values.Value) -> bool { bundle.is_text("authMethod", "apiKey") }
+
+fn ending_of(key: str) -> str { server.text.last_units(key, KEY_ENDING).to_owned() }
+
+priv fn label_for(bundle: server.values.Value, chosen: Option<str>) -> str {
+    let wanted: str = if chosen is .Some(given) { given.clone() } else { "" }
+    if wanted != "" && !server.text.matches(wanted, UNNAMED) { return wanted }
+    if bundle.filled("email") is .Some(email) { return email }
+    if bundle.is_text("harnessId", "antigravity") && is_key(bundle) { return "Gemini API key ••••${ending_of(bundle.said("accessToken"))}" }
+    match bundle.said("harnessId") {
+        "codex" => "ChatGPT",
+        "muse-code" => "Meta",
+        "antigravity" => "Google",
+        _ => "Claude",
+    }
+}
+
+priv fn managed_only(ownership: str, token: Option<str>) -> Option<str> { if ownership == "managed" { token.clone() } else { .None } }
+
+priv fn lowered(email: Option<str>) -> Option<str> {
+    let known = email?
+    .Some(std.text.lower(known).clone())
+}

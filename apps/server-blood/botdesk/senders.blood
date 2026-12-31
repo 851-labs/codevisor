@@ -1,0 +1,63 @@
+namespace server.botdesk
+
+struct Sender { party: server.values.Value, starter: Option<server.chats.AgentRef> = .None }
+
+priv const VOICE_AGENT: str = "5ca11ed0-0000-4000-8000-000000000001"
+
+pub fn voice_party(machine: str) -> server.values.Value {
+    server.values.object().with_text("kind", "agent").with_text("agentId", VOICE_AGENT).with_text("machineId", machine).with_text("name", "Voice assistant")
+}
+
+fn is_voice_agent(participant: server.values.Value) -> bool { !participant.has("botId") && participant.is_text("agentId", VOICE_AGENT) }
+
+fn is_elsewhere(app: server.app.App, participant: server.values.Value) -> bool { participant.has("machineId") && participant.said("machineId") != app.settings.id }
+
+pub fn bot_party(bot: server.values.Value) -> server.values.Value { server.values.object().with_text("kind", "bot").with_copy_as("botId", bot, "id") }
+
+fn claim_in(payload: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy_as("agentId", payload, "sentByAgentId")
+        .with_copy_as("machineId", payload, "sentByAgentMachineId")
+        .with_copy_as("botId", payload, "sentByBotId")
+        .with_copy_as("name", payload, "sentByName")
+        .with_copy_as("harnessId", payload, "sentByHarnessId")
+        .with_copy_as("createdByAgentId", payload, "senderCreatedByAgentId")
+        .with_copy_as("createdByAgentMachineId", payload, "senderCreatedByAgentMachineId")
+}
+
+fn required_sender(app: server.app.App, claim: server.values.Value, caller: Option<server.chats.AgentRef>) -> Sender needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(agent) = claim.owned("agentId") else { fail server.http.refused(422, "Only a bot or an agent can message a bot this way. The user writes to a bot in the app") }
+    if is_elsewhere(app, claim) { return sender_elsewhere(app, claim, agent, caller)? }
+    sender_here(app, agent)?
+}
+
+fn Sender.refuse_own(sender: Sender, app: server.app.App, bot: server.values.Value) fails { server.http.Refused } {
+    if sender.party.is_text("kind", "bot") && sender.party.said("botId") == bot.said("id") { fail server.http.refused(409, "A bot can't message itself") }
+    let .Some(starter) = sender.starter else { return }
+    if starter.machine != app.settings.id || !server.sessions.is_same(starter.agent, bot.said("sessionId")) { return }
+    fail server.http.refused(409, "${bot.said("name")} started you and already gets your reply when your turn ends. Put what it needs in your final message")
+}
+
+priv fn sender_elsewhere(app: server.app.App, claim: server.values.Value, agent: str, caller: Option<server.chats.AgentRef>) -> Sender fails { server.http.Refused } {
+    server.sessions.refuse_unverified(app, claim, caller)?
+    let machine = claim.said("machineId")
+    if claim.has("botId") {
+        let party = server.values.object().with_text("kind", "remoteBot").with_copy("botId", claim).with_text("agentId", agent).with_text("machineId", machine).with_text("name", claim.owned("name") ?? "Bot")
+        return Sender { party }
+    }
+    let party = server.values.object().with_text("kind", "agent").with_text("agentId", agent).with_text("machineId", machine).with_copy("name", claim).with_copy("harnessId", claim)
+    Sender { party, starter: starter_in(claim, machine) }
+}
+
+priv fn sender_here(app: server.app.App, agent: str) -> Sender needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Ok(chat) = try server.sessions.summary_of(app, agent) else { fail server.http.not_found("Agent not found: $agent") }
+    let id = chat.said("id")
+    let party = if server.sessions.bot_of_chat(app, id)? is .Some(bot) { bot_party(bot) } else { server.values.object().with_text("kind", "agent").with_text("agentId", id).with_text("machineId", app.settings.id) }
+    if chat.is_on("isDetached") { return Sender { party } }
+    Sender { party, starter: starter_in(chat, app.settings.id) }
+}
+
+priv fn starter_in(claim: server.values.Value, machine: str) -> Option<server.chats.AgentRef> {
+    let agent = claim.owned("createdByAgentId")?
+    .Some(server.chats.AgentRef { agent, machine: claim.owned("createdByAgentMachineId") ?? machine })
+}

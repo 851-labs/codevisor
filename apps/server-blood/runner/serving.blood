@@ -1,0 +1,135 @@
+namespace server.runner
+
+priv const LAST_SEND_NS: u64 = 1000000000
+priv const LAST_SAVE: std.time.Duration = std.time.Duration { ns: 5000000000 }
+
+pub linear struct Serving {
+    priv incoming: std.os.Fd,
+    priv to_server: server.wire.Outgoing,
+    priv settings: Settings,
+    priv desk: TerminalDesk,
+    priv events: server.journal.Journal,
+    priv ownership: Ownership,
+    priv git: server.git.Git,
+    priv agents: AgentDesk,
+}
+
+priv linear struct Helpers { sampler: server.processes.Sampler, reporter: Reporter, terminals: TerminalKeeper, events: EventKeeper }
+
+pub fn start_serving(move client: server.wire.Connection, settings: Settings) -> server.processes.Crew needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    errdefer server.wire.Connection.close(move client)
+    let (events, event_keeper) = open_events(settings.data, client.outgoing)?
+    let (incoming, to_server, writer) = server.wire.Connection.split(move client)
+    let (ownership, sampler, reporter) = open_ownership(to_server)
+    let (desk, terminal_keeper) = open_terminals(settings, ownership, to_server)
+    let git = server.git.Git.new()
+    let agents = AgentDesk.open(settings, git, events, ownership, Loaded.new(), to_server)
+    let crew = server.processes.Crew.new()
+    start_writer(crew, move writer)
+    start_helpers(crew, Helpers { sampler: move sampler, reporter: move reporter, terminals: move terminal_keeper, events: move event_keeper })
+    let serving = Serving {
+        incoming: move incoming,
+        to_server: move to_server,
+        settings: settings.clone(),
+        desk: move desk,
+        events: move events,
+        ownership: move ownership,
+        git: move git,
+        agents: move agents,
+    }
+    crew.keep(std.sys.Thread.spawn<Serving, ()>(move serving, std.sys.Thread.Options {}, |move serving| {
+        serving.run()
+        Serving.release(move serving)
+    }), { move refused =>
+        Serving.release(move refused)
+        std.sys.Process.exit(1)
+    })
+    move crew
+}
+
+priv fn start_writer(crew: server.processes.Crew, move writer: server.wire.Writer) needs { Machine } {
+    crew.keep(std.sys.Thread.spawn<server.wire.Writer, ()>(move writer, std.sys.Thread.Options {}, |move writer| {
+        writer.run()
+        server.wire.Writer.close(move writer)
+    }), { move refused =>
+        server.wire.Writer.close(move refused)
+        std.sys.Process.exit(1)
+    })
+}
+
+priv fn start_helpers(crew: server.processes.Crew, move helpers: Helpers) needs { Machine } {
+    let Helpers { sampler, reporter, terminals, events } = move helpers
+    crew.keep(std.sys.Thread.spawn<server.processes.Sampler, ()>(move sampler, std.sys.Thread.Options {}, |move sampler| {
+        sampler.run()
+        server.processes.Sampler.release(move sampler)
+    }), { move refused =>
+        server.processes.Sampler.release(move refused)
+        std.sys.Process.exit(1)
+    })
+    crew.keep(std.sys.Thread.spawn<Reporter, ()>(move reporter, std.sys.Thread.Options {}, |move reporter| {
+        reporter.run()
+        Reporter.release(move reporter)
+    }), { move refused =>
+        Reporter.release(move refused)
+        std.sys.Process.exit(1)
+    })
+    crew.keep(std.sys.Thread.spawn<TerminalKeeper, ()>(move terminals, std.sys.Thread.Options {}, |move terminals| {
+        terminals.run()
+        TerminalKeeper.release(move terminals)
+    }), { move refused =>
+        TerminalKeeper.release(move refused)
+        std.sys.Process.exit(1)
+    })
+    crew.keep(std.sys.Thread.spawn<EventKeeper, ()>(move events, std.sys.Thread.Options {}, |move events| {
+        events.run()
+        EventKeeper.release(move events)
+    }), { move refused =>
+        EventKeeper.release(move refused)
+        std.sys.Process.exit(1)
+    })
+}
+
+priv fn Serving.run(serving: Serving) needs { Machine } {
+    let workers = Workers.new(serving.settings, serving.desk, serving.events, serving.agents, serving.git)
+    let is_greeted = false
+    let _: Option<()> = try server.wire.receive(serving.incoming, serving.to_server) { move envelope, move frame =>
+        if envelope is .Hello && !is_greeted {
+            is_greeted = true
+            serving.greet(frame)
+        } else if is_greeted {
+            workers.take(move envelope, frame, serving.to_server)
+        }
+    }
+    serving.wind_down()
+    Workers.finish(move workers)
+    serving.to_server.wait_until_sent(LAST_SEND_NS)
+    std.sys.Process.exit(0)
+}
+
+priv fn Serving.greet(serving: Serving, hello: server.wire.Frame) needs { std.sys.Fs } {
+    serving.to_server.send(welcome_message(hello))
+    serving.to_server.send(ready_message(serving.events.mark()))
+    serving.events.start_sending()
+    serving.desk.tell(.Ready)
+}
+
+priv fn Serving.wind_down(serving: Serving) needs { Machine } {
+    server.processes.leave()
+    serving.desk.tell(.Save)
+    serving.agents.close_all()
+    serving.desk.finish()
+    serving.events.wait_until_saved(LAST_SAVE)
+    serving.events.close()
+    serving.ownership.stop_everything()
+}
+
+priv fn Serving.release(move serving: Serving) needs { server.harness.Leaving } {
+    let Serving { incoming, to_server, settings, desk, events, ownership, git, agents } = move serving
+    std.sys.Fs.close_quiet(move incoming)
+    server.wire.Outgoing.close(move to_server)
+    TerminalDesk.release(move desk)
+    server.journal.Journal.release(move events)
+    Ownership.release(move ownership)
+    server.git.Git.release(move git)
+    AgentDesk.release(move agents)
+}

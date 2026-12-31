@@ -1,0 +1,223 @@
+namespace server.migrations
+
+@derive(sql.Row) struct OldItem {
+    id: str,
+    session_id: str,
+    sequence: i64,
+    role: str,
+    text: str,
+    created_at: str,
+    is_generating: i64,
+    has_details: i64,
+    turn_id: Option<str>,
+    started_at: Option<str>,
+    ended_at: Option<str>,
+    stop_reason: Option<str>,
+    stop_detail: Option<str>,
+    retryable: i64,
+    plan_document: Option<str>,
+    attachments: Option<str>,
+    revision: i64,
+}
+
+@derive(sql.Row) struct OldEvent { id: i64, server_id: str, kind: str, subject_id: str, created_at: str, payload: str, transcript_item_id: Option<str> }
+
+@derive(sql.Row) struct OldMessage { role: str, text: str, created_at: str, is_generating: i64, attachments: Option<str> }
+
+priv const CHAT_HISTORY: str = "canonical-session-chat-v1"
+priv const START_CHAT_HISTORY: str = """
+    insert into backfill_jobs (id, name, state, cursor, completed, total, error, updated_at)
+      values (?, 'Build canonical session chat store', 'running', null, ?, ?, null, ?)
+      on conflict(id) do update set state = 'running', total = excluded.total,
+        error = null, updated_at = excluded.updated_at
+    """
+priv const HISTORY_SIZE: str = """
+    select (select count(*) from transcript_items)
+      + (select count(*) from events where exists (select 1 from sessions where sessions.id = events.subject_id))
+      + (select count(*) from sessions)
+    """
+priv const ITEMS_TO_COPY: str = """
+    select transcript_items.rowid from transcript_items
+      left join chat_items on chat_items.id = transcript_items.id
+      where transcript_items.rowid > ? and chat_items.id is null order by transcript_items.rowid asc limit 100
+    """
+priv const OLD_ITEM: str = "select * from transcript_items where rowid = ?"
+priv const COPY_ROUTES: str = """
+    insert into chat_item_routes (session_id, route_key, item_id)
+      select transcript_routes.session_id, transcript_routes.route_key, transcript_routes.item_id
+      from transcript_routes
+      join chat_items on chat_items.id = transcript_routes.item_id
+      on conflict(session_id, route_key) do nothing
+    """
+priv const EVENTS_TO_COPY: str = """
+    select events.id, length(cast(events.payload as blob)) as bytes from events
+      join sessions on sessions.id = events.subject_id
+      left join session_events on session_events.global_event_id = events.id
+      where events.id > ? and session_events.global_event_id is null
+      order by events.id asc limit 256
+    """
+priv const OLD_EVENT: str = "select * from events where id = ?"
+priv const COPIED_ITEM: str = "select id from chat_items where id = ?"
+priv const HAS_OLD_ITEMS: str = "select 1 from transcript_items where session_id = ? limit 1"
+priv const HAS_CHAT: str = "select 1 from chat_items where session_id = ? limit 1"
+priv const CHATS: str = "select id from sessions order by id"
+priv const OLD_MESSAGES: str = "select rowid from conversation_items where session_id = ? order by created_at, rowid"
+priv const OLD_MESSAGE: str = "select role, text, created_at, is_generating, attachments from conversation_items where rowid = ?"
+priv const MISSING_ITEMS: str = """
+    select count(*) from transcript_items
+      left join chat_items on chat_items.id = transcript_items.id
+      where chat_items.id is null
+    """
+priv const MISSING_EVENTS: str = """
+    select count(*) from events
+      join sessions on sessions.id = events.subject_id
+      left join session_events on session_events.global_event_id = events.id
+      where session_events.global_event_id is null
+    """
+priv const CHANGED_ITEMS: str = """
+    select count(*) from transcript_items legacy
+      join chat_items item on item.id = legacy.id
+      left join chat_parts text_part
+        on text_part.item_id = item.id and text_part.kind = 'text'
+      left join chat_parts plan_part
+        on plan_part.item_id = item.id and plan_part.kind = 'plan'
+      where item.session_id != legacy.session_id
+         or item.position != legacy.sequence
+         or item.role != legacy.role
+         or coalesce(text_part.text, '') != legacy.text
+         or coalesce(plan_part.text, '') != coalesce(legacy.plan_document, '')
+         or coalesce(item.attachments, '') != coalesce(legacy.attachments, '')
+    """
+
+priv fn build_chats(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let existing = stored_job(mut db, CHAT_HISTORY)?
+    if existing is .Some(known) && known.state == "completed" { return }
+    let total = std.num.max(1, db.whole(HISTORY_SIZE, [])? ?? 0)
+    let job = Job { id: CHAT_HISTORY, title: "Updating chat history", completed: 0, total, cursor: 0 }
+    if existing is .Some(known) {
+        job.completed = std.num.min(total, known.completed)
+        job.cursor = known.place()
+    }
+    let _ = db.run(START_CHAT_HISTORY, [sql.text(job.id), .Int(job.completed), .Int(total), sql.text(server.db.now())])?
+    job.report("running")?
+    let outcome = try copy_history(mut db, mut job)
+    job.settle(mut db, outcome)?
+}
+
+priv fn copy_history(mut db: server.db.Database, mut job: Job) needs { Host } fails { server.db.Failure } {
+    copy_old_items(mut db, mut job)?
+    let _ = db.run(COPY_ROUTES, [])?
+    copy_old_events(mut db, mut job)?
+    for session in db.texts(CHATS, [])? {
+        db.atomic({ mut db => try complete_chat(mut db, session) })?
+        job.advance(1)
+        job.checkpoint(mut db)?
+        job.report("running")?
+    }
+    verify_history(mut db)?
+    job.complete(mut db)?
+}
+
+priv fn copy_old_items(mut db: server.db.Database, mut job: Job) needs { Host } fails { server.db.Failure } {
+    let cursor: i64 = 0
+    loop {
+        let batch = db.wholes(ITEMS_TO_COPY, [.Int(cursor)])?
+        if batch.len() == 0 { return }
+        db.atomic({ mut db => try copy_item_batch(mut db, batch) })?
+        cursor = batch[batch.len() - 1]
+        job.advance(batch.len().to_i64())
+        job.checkpoint(mut db)?
+        job.report("running")?
+    }
+}
+
+priv fn copy_item_batch(mut db: server.db.Database, batch: Vec<i64>) needs { Host } fails { server.db.Failure } {
+    for at in batch {
+        let .Some(item) = db.first<OldItem>(OLD_ITEM, [.Int(at)])? else { continue }
+        let copied = server.chats.create_item(mut db, item.session_id, item.as_new()?)?
+        if item.turn_id is .Some(turn) { server.chats.set_route(mut db, item.session_id, "turn:$turn", copied)? }
+    }
+}
+
+priv fn OldItem.as_new(item: OldItem) -> server.chats.NewItem fails { server.db.Failure } {
+    server.chats.NewItem {
+        id: .Some(item.id.clone()),
+        role: item.role.clone(),
+        created_at: item.created_at.clone(),
+        status: status_of(item.is_generating),
+        position: .Some(item.sequence),
+        text: .Some(item.text.clone()),
+        plan: item.plan_document.clone(),
+        turn: item.turn_id.clone(),
+        started_at: item.started_at.clone(),
+        completed_at: item.ended_at.clone(),
+        stop_reason: item.stop_reason.clone(),
+        stop_detail: item.stop_detail.clone(),
+        retryable: item.retryable == 1,
+        attachments: server.chats.item_attachments(item.attachments),
+        has_details: item.has_details == 1,
+        revision: item.revision,
+    }
+}
+
+priv fn copy_old_events(mut db: server.db.Database, mut job: Job) needs { Host } fails { server.db.Failure } {
+    loop {
+        let batch = within_batch(db.all<Sized>(EVENTS_TO_COPY, [.Int(job.cursor)])?)
+        if batch.len() == 0 { return }
+        job.advance(batch.len().to_i64())
+        job.cursor = batch[batch.len() - 1]
+        db.atomic({ mut db => try copy_event_batch(mut db, batch, job) })?
+        job.report("running")?
+    }
+}
+
+priv fn copy_event_batch(mut db: server.db.Database, batch: Vec<i64>, job: Job) needs { Host } fails { server.db.Failure } {
+    for id in batch {
+        let .Some(old) = db.first<OldEvent>(OLD_EVENT, [.Int(id)])? else { continue }
+        let event = server.chats.insert_event(mut db, server.chats.Event {
+            session_id: old.subject_id.clone(),
+            revision: 0,
+            global_event_id: .Some(old.id),
+            server_id: old.server_id.clone(),
+            kind: old.kind.clone(),
+            created_at: old.created_at.clone(),
+            payload: old.payload.clone(),
+            chat_item_id: copied_item(mut db, old.transcript_item_id)?,
+        })?
+        if !db.has(HAS_OLD_ITEMS, [sql.text(old.subject_id)])? { let _ = server.chats.project_event(mut db, event)? }
+    }
+    job.checkpoint(mut db)?
+}
+
+priv fn copied_item(mut db: server.db.Database, id: Option<str>) -> Option<str> needs { Host } fails { server.db.Failure } {
+    let .Some(known) = id else { return .None }
+    db.text(COPIED_ITEM, [sql.text(known)])?
+}
+
+priv fn complete_chat(mut db: server.db.Database, session: str) needs { Host } fails { server.db.Failure } {
+    if !db.has(HAS_CHAT, [sql.text(session)])? { copy_old_messages(mut db, session)? }
+    let _ = server.chats.chat_state(mut db, session)?
+}
+
+priv fn copy_old_messages(mut db: server.db.Database, session: str) needs { Host } fails { server.db.Failure } {
+    for at in db.wholes(OLD_MESSAGES, [sql.text(session)])? {
+        let .Some(message) = db.first<OldMessage>(OLD_MESSAGE, [.Int(at)])? else { continue }
+        let _ = server.chats.create_item(mut db, session, server.chats.NewItem {
+            role: message.role.clone(),
+            created_at: message.created_at.clone(),
+            status: status_of(message.is_generating),
+            text: .Some(message.text.clone()),
+            attachments: server.chats.item_attachments(message.attachments),
+        })?
+    }
+}
+
+priv fn verify_history(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let items = db.whole(MISSING_ITEMS, [])? ?? 0
+    let events = db.whole(MISSING_EVENTS, [])? ?? 0
+    let changed = db.whole(CHANGED_ITEMS, [])? ?? 0
+    if items == 0 && events == 0 && changed == 0 { return }
+    fail server.db.failed_with("Canonical chat verification failed: $items transcript items missing, $changed differ, and $events session events are missing")
+}
+
+priv fn status_of(is_generating: i64) -> str { if is_generating == 1 { "streaming" } else { "complete" } }

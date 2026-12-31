@@ -1,0 +1,155 @@
+namespace server.oauth
+
+pub struct Authority { pub address: str, pub metadata: Option<server.values.Value>, pub resource: Option<str>, pub client: server.values.Value, pub sender: Sender = .Direct }
+
+pub struct SignInPage { pub url: str, pub verifier: str }
+
+pub struct PageRequest { pub redirect: str, pub state: str, pub scope: Option<str> }
+
+priv const TOKEN_MS: u64 = 30000
+priv const VERIFIER_BYTES: u64 = 32
+priv const CLIENT_NAME: str = "Codevisor"
+priv const NO_REGISTRATION: str = "Incompatible auth server: does not support dynamic client registration"
+
+pub fn Authority.sign_in_page(authority: Authority, request: PageRequest) -> SignInPage needs { std.sys.Random } fails { Trouble } {
+    let address = authority.endpoint("authorization_endpoint", "/authorize")?
+    if authority.metadata is .Some(known) {
+        if !known.texts_of("response_types_supported").contains("code") { fail trouble("Incompatible auth server: does not support response type code") }
+        let methods = known.texts_of("code_challenge_methods_supported")
+        if known.has("code_challenge_methods_supported") && !methods.contains("S256") { fail trouble("Incompatible auth server: does not support code challenge method S256") }
+    }
+    let .Ok(random) = try std.sys.Random.bytes(VERIFIER_BYTES) else { fail trouble("This machine could not make a random number") }
+    let verifier = std.enc.base64_str(random, .UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier).view_of()).to_vec(), .UrlNoPad)
+    let scope = authority.scope_with_refresh(request.scope)
+    let url = with_query(address, "response_type", "code")
+    url = with_query(url, "client_id", authority.client.said("client_id"))
+    url = with_query(url, "code_challenge", challenge)
+    url = with_query(url, "code_challenge_method", "S256")
+    url = with_query(url, "redirect_uri", request.redirect)
+    if request.state != "" { url = with_query(url, "state", request.state) }
+    if scope is .Some(known) {
+        url = with_query(url, "scope", known)
+        if has_word(known, "offline_access") { url = with_query(url, "prompt", "consent") }
+    }
+    if authority.resource is .Some(resource) { url = with_query(url, "resource", resource) }
+    SignInPage { url, verifier }
+}
+
+pub fn Authority.tokens_for_code(authority: Authority, app: server.app.App, code: str, verifier: str, redirect: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    authority.token_request(app, [("grant_type", "authorization_code"), ("code", code.clone()), ("code_verifier", verifier.clone()), ("redirect_uri", redirect.clone())])?
+}
+
+pub fn Authority.tokens_for_refresh(authority: Authority, app: server.app.App, refresh: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let tokens = authority.token_request(app, [("grant_type", "refresh_token"), ("refresh_token", refresh.clone())])?
+    if tokens.has("refresh_token") { tokens } else { tokens.with_text("refresh_token", refresh) }
+}
+
+pub fn registered(address: str, metadata: Option<server.values.Value>, redirect: str, scope: Option<str>) -> server.values.Value needs { server.https.Https } fails { Trouble } {
+    let place = match metadata {
+        .Some(known) => known.owned("registration_endpoint") ?? fail trouble(NO_REGISTRATION),
+        .None => url_at("/register", address)?,
+    }
+    let asked = server.values.object()
+        .with_text("client_name", CLIENT_NAME)
+        .with("redirect_uris", server.values.texts([redirect.clone()]))
+        .with("grant_types", server.values.texts(["authorization_code", "refresh_token"]))
+        .with("response_types", server.values.texts(["code"]))
+        .with_text("token_endpoint_auth_method", "none")
+        .with_text("application_type", application_type(redirect))
+        .with_some_text("scope", scope)
+    let page = posted(place, [server.https.Header { name: "content-type", value: "application/json" }], asked.to_json(), TOKEN_MS)?
+    if !page.is_ok() { fail Trouble { message: "Dynamic client registration failed (HTTP ${page.status}): ${page.body}", is_registration_refused: true } }
+    let client = page.value() ?? fail trouble("The sign-in server's registration answer can't be read")
+    if client.owned("client_id") is .None { fail trouble("The sign-in server's registration answer has no client_id") }
+    client.without("issuer")
+}
+
+pub fn Authority.issuer(authority: Authority) -> str { if authority.metadata is .Some(known) { known.owned("issuer") ?? authority.address.clone() } else { authority.address.clone() } }
+
+pub fn check_issuer(metadata: Option<server.values.Value>, issuer: Option<str>) fails { Trouble } {
+    let .Some(known) = metadata else { return }
+    let expected = known.said("issuer")
+    let .Some(given) = issuer else {
+        if known.is_on("authorization_response_iss_parameter_supported") { fail trouble("Authorization response issuer mismatch: expected $expected, got none") }
+        return
+    }
+    if given != expected { fail trouble("Authorization response issuer mismatch: expected $expected, got $given") }
+}
+
+pub fn scope_for(requested: Option<str>, metadata: Option<server.values.Value>) -> Option<str> {
+    if requested is .Some(known) { if known != "" { return .Some(known.clone()) } }
+    let .Some(resource) = metadata else { return .None }
+    let scopes = resource.texts_of("scopes_supported")
+    if scopes.len() == 0 { .None } else { .Some(std.text.join(scopes, " ")) }
+}
+
+pub fn Authority.scope_with_refresh(authority: Authority, scope: Option<str>) -> Option<str> { with_offline_access(scope, authority.metadata) }
+
+pub fn with_offline_access(scope: Option<str>, metadata: Option<server.values.Value>) -> Option<str> {
+    let known = scope?
+    let offers = if metadata is .Some(described) { described.texts_of("scopes_supported").contains("offline_access") } else { false }
+    if known == "" || !offers || has_word(known, "offline_access") { return .Some(known.clone()) }
+    .Some("$known offline_access")
+}
+
+priv fn Authority.endpoint(authority: Authority, name: str, usual: str) -> str fails { Trouble } {
+    let .Some(known) = authority.metadata else { return url_at(usual, authority.address)? }
+    known.owned(name) ?? fail trouble("The sign-in server's metadata has no $name")
+}
+
+priv fn Authority.token_request(authority: Authority, app: server.app.App, given: Vec<(str, str)>) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let address = authority.endpoint("token_endpoint", "/token")?
+    let url = url_of(address)?
+    if url.scheme != "https" && !is_loopback(url.host) { fail trouble("Refusing to send credentials to a sign-in server without HTTPS: $address") }
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "content-type", value: "application/x-www-form-urlencoded" }, server.https.Header { name: "accept", value: "application/json" }]
+    let fields = given.clone()
+    if authority.resource is .Some(resource) { fields.push(("resource", resource.clone())) }
+    authority.prove(mut headers, mut fields)?
+    if authority.sender is .Cloud { client } { return checked_tokens(Page { status: 200, body: server.cloud.exchanged_token(app, client, address, form_of(fields))?.to_json() })? }
+    checked_tokens(posted(address, headers, form_of(fields), TOKEN_MS)?)?
+}
+
+priv fn Authority.prove(authority: Authority, mut headers: Vec<server.https.Header>, mut fields: Vec<(str, str)>) fails { Trouble } {
+    let id = authority.client.said("client_id")
+    let secret = authority.client.owned("client_secret")
+    match authority.method(secret is .Some(_)) {
+        "client_secret_basic" => {
+            let known = secret ?? fail trouble("client_secret_basic authentication requires a client_secret")
+            headers.push(server.https.Header { name: "authorization", value: "Basic ${std.enc.base64_str(std.bytes.of_str("$id:$known"), .Standard)}" })
+        },
+        "client_secret_post" => {
+            fields.push(("client_id", id))
+            if secret is .Some(known) { fields.push(("client_secret", known.clone())) }
+        },
+        _ => fields.push(("client_id", id)),
+    }
+}
+
+priv fn Authority.method(authority: Authority, has_secret: bool) -> str {
+    let offered = if authority.metadata is .Some(known) { known.texts_of("token_endpoint_auth_methods_supported") } else { [] }
+    let known = ["client_secret_basic", "client_secret_post", "none"].to_vec()
+    if authority.client.owned("token_endpoint_auth_method") is .Some(named) { if known.contains(named) && (offered.len() == 0 || offered.contains(named)) { return named } }
+    if offered.len() == 0 { return if has_secret { "client_secret_basic" } else { "none" } }
+    if has_secret { for method in known { if method != "none" && offered.contains(method) { return method.clone() } } }
+    if offered.contains("none") || !has_secret { "none" } else { "client_secret_post" }
+}
+
+priv fn checked_tokens(page: Page) -> server.values.Value fails { Trouble } {
+    let known = page.value() ?? server.values.missing()
+    if known.owned("error") is .Some(code) { fail Trouble { message: known.owned("error_description") ?? code.clone(), code: .Some(code.clone()) } }
+    if !page.is_ok() { fail Trouble { message: "HTTP ${page.status}: Invalid OAuth error response. Raw body: ${page.body}", code: .Some("server_error") } }
+    if known.owned("access_token") is .None || known.owned("token_type") is .None { fail trouble("The sign-in server's answer has no access token") }
+    known.without("issuer")
+}
+
+priv fn application_type(redirect: str) -> str {
+    let parsed: Option<std.url.Url> = try std.url.parse(redirect)
+    let .Some(url) = parsed else { return "web" }
+    let is_web = url.scheme == "http" || url.scheme == "https"
+    if !is_web || is_loopback(url.host) { "native" } else { "web" }
+}
+
+priv fn is_loopback(host: str) -> bool { host == "localhost" || host == "::1" || host == "[::1]" || server.text.matches(host, r"^127(\.[0-9]{1,3}){3}$") }
+
+priv fn has_word(text: str, word: str) -> bool { std.text.split(text, " ").any({ part => part == word }) }

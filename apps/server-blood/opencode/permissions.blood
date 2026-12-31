@@ -1,0 +1,30 @@
+namespace server.opencode
+
+priv const CONFIG_CONTENT: str = "OPENCODE_CONFIG_CONTENT"
+priv const USAGE_LIMIT_TEXT: str = "(?i)The usage limit has been reached|Quota exceeded\\. Check your plan and billing details|To use Codex with your ChatGPT plan, upgrade"
+
+pub fn launch_env(move env: server.environment.Environment, has_gateway: bool) -> server.environment.Environment {
+    let config = server.values.parse_json_text(env.get(CONFIG_CONTENT) ?? "") ?? server.values.object()
+    let given = if config.is_object() { config } else { server.values.object() }
+    let permission = full_access(given.record("permission"))
+    if has_gateway { permission.put("skill", skill_rules(server.harness.field_of(permission, "skill") ?? server.values.object())) }
+    env.set(CONFIG_CONTENT, given.with("permission", permission).to_json())
+    env
+}
+
+pub fn is_usage_limit(message: str) -> bool { server.text.matches(message, USAGE_LIMIT_TEXT) }
+
+priv fn full_access(move permission: server.values.Value) -> server.values.Value {
+    permission
+        .with_text("external_directory", "allow")
+        .with_text("doom_loop", "allow")
+        .with("read", server.values.object().with_text("*.env", "allow").with_text("*.env.*", "allow"))
+        .with_text("task", "deny")
+}
+
+priv fn skill_rules(current: server.values.Value) -> server.values.Value {
+    let rules = if current.is_object() { current.clone() } else { server.values.object() }
+    if current.as_text() is .Some(everything) { rules.put("*", server.values.text(everything.to_owned())) }
+    for name in server.harness.SUPERSEDED { rules.put(name, server.values.text("deny")) }
+    rules
+}

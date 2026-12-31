@@ -1,0 +1,70 @@
+namespace server.managed
+
+priv struct ChatStream { chat: str, cursor: f64, is_over: bool }
+
+priv const QUIET_MS: u64 = 30000
+pub const NEWEST: f64 = 9007199254740991.0
+priv const UNREADABLE_EVENTS: str = "Couldn't read chat events"
+priv const FAILED: u16 = 1011
+
+pub fn stream_chat(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, chat: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let since = server.text.number_in(request.said("since")) ?? 0.0
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    let watching = app.feed.watch(.Some(std.text.lower(chat)), outbox)
+    let stream = ChatStream { chat: chat.clone(), cursor: since, is_over: false }
+    outbox.wake()
+    conversation.hold(mut connection, QUIET_MS, { moment, mut connection =>
+        match moment {
+            .Heard { .. } => {},
+            _ => stream.step(app, outbox),
+        }
+    })
+    server.app.Watching.end(move watching)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv fn ChatStream.step(mut stream: ChatStream, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    if stream.is_over || !outbox.is_open() { return }
+    if (try stream.replay(app, outbox)) is .Err(problem) {
+        log("Chat ${stream.chat}'s events couldn't be read: ${problem.message}")
+        stream.is_over = true
+        outbox.close(FAILED, UNREADABLE_EVENTS)
+    }
+}
+
+priv fn ChatStream.replay(mut stream: ChatStream, app: server.app.App, outbox: server.http.Outbox) needs { server.app.AppHost } fails { Trouble } {
+    loop {
+        let page = read_session(app, stream.chat, "events", "?since=${server.text.number_text(stream.cursor)}")?
+        let revision = page.number_of("revision") ?? fail trouble(502, "Cloud sent an unreadable event page")
+        if stream.cursor == NEWEST { stream.cursor = revision }
+        let events = page.items_of("events").to_vec()
+        if stream.cursor > revision || (stream.cursor < revision && events.is_empty()) { return stream.finish(outbox) }
+        for event in events {
+            let id = event.number_of("id") ?? 0.0
+            if id != stream.cursor + 1.0 || !event.is_text("subjectId", stream.chat) { return stream.finish(outbox) }
+            if !send_frame(outbox, event) { return }
+            stream.cursor = id
+        }
+        if stream.cursor >= revision { break }
+    }
+    let _ = send_frame(outbox, stream.marker("keepalive"))
+}
+
+priv fn ChatStream.finish(mut stream: ChatStream, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    stream.is_over = true
+    let _ = send_frame(outbox, stream.marker("snapshot_required"))
+    outbox.close(server.http.NORMAL, "")
+}
+
+priv fn ChatStream.marker(stream: ChatStream, kind: str) -> server.values.Value needs { server.app.AppHost } {
+    server.values.object()
+        .with_real("id", stream.cursor)
+        .with_text("serverId", "")
+        .with_text("kind", kind)
+        .with_text("subjectId", stream.chat)
+        .with_text("createdAt", server.db.now())
+        .with("payload", server.values.object())
+}

@@ -1,0 +1,72 @@
+namespace server.jsonc
+
+struct Change { start: u64, end: u64, text: str }
+
+priv const EMPTY: str = ""
+
+pub fn without(text: str, path: Vec<str>) -> Option<str> {
+    let parent_path = path.clone()
+    let named: Option<str> = try parent_path.pop()
+    let name = named ?? return .None
+    let .Ok(root) = try tree_of(text) else { return .None }
+    let parent = root.at(parent_path)?
+    let .Object { members } = parent.shape else { return .None }
+    let index = members.find_index({ member => member.name == name })?
+    .Some(tidied(text, removal_of(parent, members, index)))
+}
+
+pub fn with_value(text: str, path: Vec<str>, value: server.values.Value) -> Option<str> {
+    let .Ok(root) = try tree_of(text) else { return .Some(tidied(text, Change { start: 0, end: text.len(), text: nested(path, value).to_json() })) }
+    let known = path.clone()
+    let rest: Vec<str> = []
+    loop {
+        let last: Option<str> = try known.pop()
+        let name = last ?? return .None
+        if root.at(known) is .Some(parent) {
+            rest.reverse()
+            return .Some(tidied(text, setting(parent, name, nested(rest, value))?))
+        }
+        rest.push(name)
+    }
+}
+
+priv fn nested(path: Vec<str>, value: server.values.Value) -> server.values.Value {
+    let whole = value.clone()
+    let names = path.clone()
+    names.reverse()
+    for name in names { whole = server.values.object().with(name, whole.clone()) }
+    whole
+}
+
+priv fn removal_of(parent: Node, members: Vec<Member>, index: u64) -> Change {
+    let end = members[index].value.end
+    if index > 0 { return Change { start: members[index - 1].value.end, end, text: EMPTY } }
+    Change { start: parent.start + 1, end: if members.len() > 1 { members[1].start } else { end }, text: EMPTY }
+}
+
+priv fn setting(parent: Node, name: str, value: server.values.Value) -> Option<Change> {
+    let .Object { members } = parent.shape else { return .None }
+    if parent.member(name) is .Some(known) { return .Some(Change { start: known.value.start, end: known.value.end, text: value.to_json() }) }
+    let entry = "${server.values.text(name).to_json()}: ${value.to_json()}"
+    if members.len() == 0 { return .Some(Change { start: parent.start + 1, end: parent.start + 1, text: entry }) }
+    let last = members[members.len() - 1].value.end
+    .Some(Change { start: last, end: last, text: ",$entry" })
+}
+
+priv fn tidied(text: str, change: Change) -> str {
+    let edited = applied(text, change)
+    let start = change.start
+    let end = change.start + change.text.len()
+    if change.start == change.end || change.text == "" {
+        let source = std.bytes.of_str(edited)
+        while start > 0 && !is_break(source[start - 1]) { start -= 1 }
+        while end < source.len() && !is_break(source[end]) { end += 1 }
+    }
+    let layout = Layout.of(text)
+    let changes = layout.changes_for(edited, start, end)
+    changes.reverse()
+    for one in changes { edited = applied(edited, one) }
+    edited
+}
+
+priv fn applied(text: str, change: Change) -> str { "${text[..change.start]}${change.text}${text[change.end..]}" }

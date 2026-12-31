@@ -1,0 +1,101 @@
+namespace server.browser
+
+pub linear struct Act { pub app: server.app.App, pub browser: server.tabs.Browser, pub place: Place, pub tool: str, pub args: server.values.Value }
+
+priv const FOREIGN_TAB: str = "This session does not own that tab. Claim an observed user tab first."
+priv const CLOSED_TAB: str = "The requested browser tab was closed; it will not be replaced."
+
+pub fn Act.release(move act: Act) needs { server.app.Parting } {
+    let Act { app, browser, place, tool, args } = move act
+    server.tabs.Browser.release(move browser)
+    server.app.App.release(move app)
+}
+
+pub fn Act.run(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    adopt_popups(act.app, act.browser, act.place.key)
+    if chat_wide(act)? is .Some(result) { return result }
+    let page = act.page()?
+    act.browser.require_no_dialog(page, act.tool)?
+    let routed = server.elements.route_refs(act.browser, page, act.args)?
+    page_wide(act, routed)? ?? fail plain("Unknown Browser Use tool: ${act.tool}")
+}
+
+fn Act.held(act: Act) -> Held { act.app.browsers.held(act.place) }
+
+fn Act.change(act: Act, change: (mut Held) -> ()) { act.app.browsers.change(act.place, change) }
+
+fn Act.text(act: Act, name: str) -> str fails { server.thrown.Thrown } { server.tabs.text_argument(act.args, name)? }
+
+fn Act.number(act: Act, name: str) -> f64 fails { server.thrown.Thrown } { server.tabs.number_argument(act.args, name)? }
+
+fn Act.budget(act: Act) -> u64 fails { server.thrown.Thrown } { server.tabs.wait_budget(act.args, "timeoutMs", server.tabs.USUAL_WAIT_MS)? }
+
+fn Act.is_forced(act: Act) -> bool { act.args.is_on("force") }
+
+fn Act.cursor(act: Act) -> server.hands.Cursor { act.app.browsers.cursor_of(act.place) }
+
+fn Act.pointer(act: Act, page: server.tabs.Page) -> server.hands.Pointer {
+    let held = act.held()
+    if held.pointers.lookup(page.snapshot_key) is .Some(known) { known } else { server.hands.Pointer.new() }
+}
+
+fn Act.set_pointer(act: Act, page: server.tabs.Page, pointer: server.hands.Pointer) { act.change({ mut held => let _ = held.pointers.insert(page.snapshot_key.clone(), pointer) }) }
+
+fn Act.point_at(act: Act, page: server.tabs.Page, x: f64, y: f64) {
+    let pointer = act.pointer(page)
+    pointer.x = x
+    pointer.y = y
+    act.set_pointer(page, pointer)
+}
+
+fn plain(message: str) -> server.thrown.Thrown { server.thrown.Thrown.plain(message.clone()) }
+
+fn answer(value: server.values.Value) -> Option<server.values.Value> { .Some(server.tabs.json_result(value)) }
+
+fn answer_with(name: str, value: server.values.Value) -> Option<server.values.Value> { answer(server.values.object().with(name, if value.is_missing() { server.values.null() } else { value.clone() })) }
+
+priv fn Act.page(act: Act) -> server.tabs.Page needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let owner = act.place.name()
+    if act.args.owned("tabId") is .Some(id) {
+        if !act.held().owns(id) { fail plain(FOREIGN_TAB) }
+        let target = server.tabs.target_with(act.browser.targets()?, id) ?? fail plain(CLOSED_TAB)
+        return act.browser.page_of(target, owner)?
+    }
+    if act.tool == "navigate" && act.held().selected is .None {
+        let id = act.browser.create_target(server.tabs.BLANK)?
+        act.change({ mut held => held.select_created(id) })
+    }
+    act.browser.selected_page(act.held().selected, owner)?
+}
+
+priv fn chat_wide(act: Act) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "nameSession" => .Some(name_chat(act)?),
+        "tab_groups" => .Some(change_groups(act)?),
+        "user.history" => .Some(history(act)?),
+        "finalizeTabs" => .Some(finalize(act)?),
+        "markTab" => .Some(mark_tab(act)?),
+        "user.closeTab" => .Some(close_user_tab(act)?),
+        "tabs" => .Some(change_tabs(act)?),
+        _ => .None,
+    }
+}
+
+priv fn page_wide(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if visit(act, page)? is .Some(result) { return .Some(result) }
+    if act.tool.starts_with("playwright.") { return on_locator(act, page)? }
+    if act.tool.starts_with("clipboard.") { return use_clipboard(act, page)? }
+    if act.tool.starts_with("pageAssets.") { return collect_assets(act, page)? }
+    if act.tool.starts_with("webmcp.") { return use_page_tools(act, page)? }
+    if inspect(act, page)? is .Some(result) { return .Some(result) }
+    if on_ref(act, page)? is .Some(result) { return .Some(result) }
+    with_mouse(act, page)?
+}
+
+priv fn on_locator(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if wait_for(act, page)? is .Some(result) { return .Some(result) }
+    if act.tool == "playwright.domSnapshot" { return .Some(server.elements.snapshot(act.browser, page, DEEP_OUTLINE, .None, .None)?) }
+    let routed = server.elements.route_to_frame(act.browser, page, act.args.part("locator"))?
+    if read_element(act, routed)? is .Some(result) { return .Some(result) }
+    act_on_element(act, routed)?
+}

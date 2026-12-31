@@ -1,0 +1,34 @@
+namespace server.storage
+
+priv const WORKTREE_HOLDER: str = "worktrees.noindex"
+priv const CHECKOUT_MARK: str = "gitdir: "
+
+pub fn point_git_links_at(from: str, root: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    for checkout in worktree_folders(from) {
+        let admin = relink(server.files.join(checkout, ".git"), CHECKOUT_MARK, from, root)?
+        if admin is .Some(folder) { let _ = relink(server.files.join(folder, "gitdir"), "", from, root)? }
+    }
+}
+
+priv fn worktree_folders(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    for holder in [root.clone(), server.files.join(root, WORKTREE_HOLDER)] {
+        for project in subfolders(holder) { folders.append_cloned(subfolders(project)) }
+    }
+    folders
+}
+
+priv fn subfolders(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries: Option<Vec<std.sys.DirEntry>> = try server.files.entries_of(folder)
+    [server.files.join(folder, entry.name) for entry in entries ?? [] if entry.kind == .Dir]
+}
+
+priv fn relink(file: str, mark: str, from: str, root: str) -> Option<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let content: Option<str> = try server.files.text_of(file)
+    let said = content ?? return .None
+    if !said.starts_with(mark) { return .None }
+
+    let linked = std.path.normalize(server.files.resolved(server.files.folder_of(file), std.text.trim(said[mark.len..])))
+    if linked.starts_with("$from/") { server.files.write_text(file, "$mark$root${linked[from.len..]}\n")? }
+    .Some(linked)
+}

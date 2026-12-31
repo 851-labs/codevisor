@@ -1,0 +1,186 @@
+namespace server.claude
+
+priv const PLAN_TOOLS: [str; 2] = ["TodoWrite", "ExitPlanMode"]
+priv const TASK_TOOLS: [str; 4] = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]
+priv const QUESTION_TOOL: str = "AskUserQuestion"
+priv const STATS_EVERY_MS: f64 = 250.0
+
+pub struct Reading {
+    pub message: Option<str> = .None,
+    pub has_streamed: bool = false,
+    pub subagent_messages: std.Map<str, str> = std.Map.new<str, str>(),
+    pub subagent_texts: std.Map<str, str> = std.Map.new<str, str>(),
+}
+
+pub struct Calls {
+    pub streamed: Vec<StreamedCall> = [],
+    pub open: Vec<str> = [],
+    pub titles: std.Map<str, str> = std.Map.new<str, str>(),
+    pub task_uses: std.Map<str, TaskUse> = std.Map.new<str, TaskUse>(),
+    pub skills: std.OrderedMap<str, SkillCall> = std.OrderedMap.new<str, SkillCall>(),
+}
+
+pub struct TaskUse { pub tool: str, pub input: server.values.Value }
+
+pub struct StreamedCall {
+    pub id: str,
+    pub tool: str,
+    pub json: str = "",
+    priv shown_at_ms: f64 = 0.0,
+    priv shown_stats: str = "",
+    pub titled_path: Option<str> = .None,
+    priv lines_on_disk: Option<u64> = .None,
+}
+
+pub fn is_plan_tool(name: str) -> bool { server.harness.is_one_of(name, PLAN_TOOLS) }
+
+pub fn is_task_tool(name: str) -> bool { server.harness.is_one_of(name, TASK_TOOLS) }
+
+pub fn is_hidden_tool(name: str) -> bool { is_plan_tool(name) || is_task_tool(name) || name == QUESTION_TOOL }
+
+pub fn Reading.forget_subagents(mut reading: Reading) {
+    reading.subagent_messages = std.Map.new<str, str>()
+    reading.subagent_texts = std.Map.new<str, str>()
+}
+
+pub fn Calls.streamed_call(calls: Calls, id: str) -> Option<StreamedCall> {
+    let at = calls.streamed.find_index({ call => call.id == id })?
+    .Some(calls.streamed[at].clone())
+}
+
+pub fn State.hear_stream(mut state: State, message: server.values.Value) needs { Hearing } {
+    let event = message.record("event")
+    let parent = message.owned("parent_tool_use_id")
+    match event.owned("type") ?? "" {
+        "message_start" => state.begin_message(event, parent),
+        "content_block_start" => state.begin_block(event.record("content_block"), parent),
+        "content_block_delta" => state.take_delta(event, parent),
+        "message_delta" => if event.record("delta").is_text("stop_reason", "end_turn") {
+            if parent is .None { state.turn.has_full_reply = true }
+            state.label_text(parent, "final")
+        },
+        "content_block_stop" => state.show_stats(true),
+        _ => {},
+    }
+}
+
+priv fn State.begin_message(mut state: State, event: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {
+    let inner = event.object_of("message")
+    let id: Option<str> = if inner is .Some(message) { .Some(message.owned("id") ?? "") } else { .None }
+    if parent is .Some(owner) {
+        if id is .Some(known) && known != "" { let _ = state.reading.subagent_messages.put(owner.clone(), known.clone()) }
+        return
+    }
+    state.reading.message = id.clone()
+    state.reading.has_streamed = false
+    let took_steer = state.absorb_steers()
+    if took_steer { state.start_turn("user") } else { state.notice_turn() }
+    state.turn.has_open_request = false
+    state.is_step_interrupted = false
+    state.turn.has_full_reply = false
+    state.turn.held_result = .None
+}
+
+priv fn State.begin_block(mut state: State, block: server.values.Value, parent: Option<str>) needs { server.harness.EmitHost } {
+    let kind = block.owned("type") ?? ""
+    if kind == "thinking" || kind == "redacted_thinking" { return state.emitter.output(text_chunk("agent_thought_chunk", "").with_some_text("parentToolCallId", parent)) }
+    if kind != "tool_use" { return }
+    state.label_text(parent, "commentary")
+    let id = block.owned("id") ?? "undefined"
+    let tool = block.owned("name") ?? "undefined"
+    let call = StreamedCall { id: id.clone(), tool: tool.clone() }
+    match state.calls.streamed.find_index({ known => known.id == id }) {
+        .Some(at) => { state.calls.streamed[at] = call },
+        .None => state.calls.streamed.push(call),
+    }
+    state.notice_turn()
+    if is_hidden_tool(tool) { return }
+    if !state.calls.open.contains(id) { state.calls.open.push(id.clone()) }
+    state.emitter.output(server.values.object()
+        .with_text("kind", tool_kind(tool))
+        .with_text("sessionUpdate", "tool_call")
+        .with_text("status", "in_progress")
+        .with_text("title", tool)
+        .with_text("toolCallId", id)
+        .with_some_text("parentToolCallId", parent))
+}
+
+priv fn State.take_delta(mut state: State, event: server.values.Value, parent: Option<str>) needs { Hearing } {
+    let delta = event.record("delta")
+    match delta.owned("type") ?? "" {
+        "text_delta" => state.show_text(delta.owned("text") ?? "", parent),
+        "thinking_delta" => state.emitter.output(text_chunk("agent_thought_chunk", delta.owned("thinking") ?? "").with_some_text("parentToolCallId", parent)),
+        "input_json_delta" => {
+            if state.calls.streamed.len() == 0 { return }
+            let at = state.calls.streamed.len() - 1
+            state.calls.streamed[at].json.push(delta.owned("partial_json") ?? "")
+            state.show_stats(false)
+        },
+        _ => {},
+    }
+}
+
+priv fn State.show_text(mut state: State, text: str, parent: Option<str>) needs { server.harness.EmitHost } {
+    if text == "" { return }
+    let message: Option<str> = match parent {
+        .Some(owner) => state.reading.subagent_messages.get_cloned(owner),
+        .None => state.reading.message.clone(),
+    }
+    if parent is .None { state.reading.has_streamed = true }
+    state.emitter.output(text_chunk("agent_message_chunk", text).with_some_text("messageId", message).with_some_text("parentToolCallId", parent))
+}
+
+priv fn State.label_text(mut state: State, parent: Option<str>, phase: str) needs { server.harness.EmitHost } {
+    if parent is .Some(_) || !state.reading.has_streamed { return }
+    let message = state.reading.message.clone() ?? ""
+    if message == "" { return }
+    state.reading.has_streamed = false
+    state.emitter.output(text_chunk("agent_message_chunk", "").with_text("messageId", message).with_text("phase", phase))
+}
+
+priv fn State.show_stats(mut state: State, is_final: bool) needs { Hearing } {
+    if state.calls.streamed.len() == 0 { return }
+    let at = state.calls.streamed.len() - 1
+    let now_ms = server.text.now_ms()
+    if !is_editing(state.calls.streamed[at].tool) || !is_final && now_ms - state.calls.streamed[at].shown_at_ms < STATS_EVERY_MS { return }
+    let folder = state.folder.clone()
+    let .Some(stats) = state.calls.streamed[at].stats_so_far(folder) else { return }
+    let fingerprint = stats.to_json()
+    if fingerprint == state.calls.streamed[at].shown_stats { return }
+    state.calls.streamed[at].shown_at_ms = now_ms
+    state.calls.streamed[at].shown_stats = fingerprint
+    let title = state.calls.streamed[at].title_for(stats.owned("path"))
+    state.emitter.output(tool_update(state.calls.streamed[at].id)
+        .with("diffStats", server.values.list([stats]))
+        .with_text("status", "in_progress")
+        .with_some_text("title", title))
+}
+
+priv fn StreamedCall.title_for(mut call: StreamedCall, path: Option<str>) -> Option<str> {
+    let shown = path?
+    if call.titled_path == .Some(shown.clone()) { return .None }
+    call.titled_path = .Some(shown.clone())
+    file_title(call.tool, shown, .Running)
+}
+
+priv fn StreamedCall.stats_so_far(mut call: StreamedCall, folder: str) -> Option<server.values.Value> needs { EditHost } {
+    let path = text_so_far(call.json, "file_path")?
+    if path == "" { return .None }
+    match call.tool {
+        "Edit" => .Some(server.harness.diff_stat(path, lines_in(call.json, "new_string"), lines_in(call.json, "old_string"))),
+        "Write" => {
+            if call.lines_on_disk is .None { call.lines_on_disk = .Some(server.harness.line_count(text_on_disk(folder, path) ?? "")) }
+            .Some(server.harness.diff_stat(path, lines_in(call.json, "content"), call.lines_on_disk ?? 0))
+        },
+        "MultiEdit" => .Some(server.harness.diff_stat(path, all_lines_in(call.json, "new_string"), all_lines_in(call.json, "old_string"))),
+        _ => .None,
+    }
+}
+
+priv fn lines_in(json: str, field: str) -> u64 { server.harness.line_count(text_so_far(json, field) ?? "") }
+
+priv fn all_lines_in(json: str, field: str) -> u64 {
+    let total: u64 = 0
+    for text in texts_so_far(json, field) { total += server.harness.line_count(text) }
+    total
+}

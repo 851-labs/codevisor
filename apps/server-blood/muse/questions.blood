@@ -1,0 +1,151 @@
+namespace server.muse
+
+priv const PERMISSION: str = "permission"
+priv const DISMISSED: str = "The user dismissed the question."
+priv const REPLIED_WITHOUT_TEXT: str = "The user replied instead of answering."
+
+pub enum Subject { Approval, Input }
+
+pub struct HeldQuestion { pub id: str, pub subject: Subject, pub request: server.values.Value }
+
+pub struct Asked { pub method: str, pub params: server.values.Value }
+
+pub fn question_from(method: str, params: server.values.Value) -> Option<HeldQuestion> {
+    match method {
+        "approval/request" => .Some(HeldQuestion { id: params.owned("approvalId")?, subject: .Approval, request: params.clone() }),
+        "userInput/request" => .Some(HeldQuestion { id: params.owned("userInputId")?, subject: .Input, request: params.clone() }),
+        _ => .None,
+    }
+}
+
+pub fn HeldQuestion.shown(held: HeldQuestion) -> server.values.Value {
+    match held.subject {
+        .Approval => server.values.list([approval_spec(held.request)]),
+        .Input => server.values.list([input_spec(question) for question in known_questions(held.request)]),
+    }
+}
+
+pub fn HeldQuestion.asked(held: HeldQuestion) -> server.values.Value {
+    let patience: Option<f64> = match held.subject {
+        .Approval => .None,
+        .Input => held.request.number_of("autoResolutionMs"),
+    }
+    server.harness.question_asked(held.id, held.shown()).with_some_real("autoResolutionMs", patience)
+}
+
+pub fn HeldQuestion.answered(held: HeldQuestion, answer: server.values.Value) -> Asked needs { server.harness.EmitHost } {
+    let is_answered = answer.is_text("outcome", "answered")
+    match held.subject {
+        .Approval => held.decide(server.text.either(if is_answered { held.chosen(answer) } else { Option.None }, refusal_choice(held.request))),
+        .Input => if is_answered { held.with_answers(answer.record("answers")) } else { held.dismissed(DISMISSED) },
+    }
+}
+
+pub fn HeldQuestion.replied(held: HeldQuestion, text: Option<str>) -> Asked needs { server.harness.EmitHost } {
+    match held.subject {
+        .Approval => held.decide(server.text.either(choice_that(held.request, { decision => decision.starts_with("denied") }), refusal_choice(held.request))),
+        .Input => held.dismissed(text ?? REPLIED_WITHOUT_TEXT),
+    }
+}
+
+pub fn HeldQuestion.delivers(held: HeldQuestion, text: Option<str>) -> bool {
+    match held.subject {
+        .Approval => false,
+        .Input => text is .Some(_),
+    }
+}
+
+priv fn HeldQuestion.decide(held: HeldQuestion, choice: Option<str>) -> Asked needs { server.harness.EmitHost } {
+    let params = held.addressed()
+    let .Some(id) = choice else { return Asked { method: "turn/interrupt", params } }
+    Asked {
+        method: "approval/decide",
+        params: params.with_text("approvalId", held.id).with_text("choiceId", id).with("requirementId", held.request.record("currentRequirementId")),
+    }
+}
+
+priv fn HeldQuestion.dismissed(held: HeldQuestion, reason: str) -> Asked needs { server.harness.EmitHost } {
+    Asked { method: "userInput/cancel", params: held.addressed().with_text("reason", reason).with_text("userInputId", held.id) }
+}
+
+priv fn HeldQuestion.with_answers(held: HeldQuestion, answers: server.values.Value) -> Asked needs { server.harness.EmitHost } {
+    let given = [answer_to(question, answers.record(question.owned("id") ?? "")) for question in known_questions(held.request)]
+    Asked { method: "userInput/answer", params: held.addressed().with("answers", server.values.list(given)).with_text("userInputId", held.id) }
+}
+
+priv fn HeldQuestion.addressed(held: HeldQuestion) -> server.values.Value needs { server.harness.EmitHost } {
+    server.values.object().with_text("commandId", command_id()).with_text("sessionId", held.request.owned("sessionId") ?? "")
+}
+
+priv fn HeldQuestion.chosen(held: HeldQuestion, answer: server.values.Value) -> Option<str> {
+    let labels = answer.record("answers").record(PERMISSION).texts_of("answers")
+    if labels.len() == 0 { return .None }
+    for choice in choices_in(held.request) { if choice_label(choice) == labels[0] { return choice.owned("choiceId") } }
+    .None
+}
+
+priv fn approval_spec(request: server.values.Value) -> server.values.Value {
+    let subject = request.record("subject")
+    let about = server.text.either(subject.filled("command"), subject.filled("path"))
+    let detail = if about is .Some(text) { ": $text" } else { "" }
+    let options = [server.values.object().with_text("label", choice_label(choice)) for choice in choices_in(request)]
+    server.values.object()
+        .with_flag("allowsOther", false)
+        .with_text("header", "Permission")
+        .with_text("id", PERMISSION)
+        .with_flag("isApproval", true)
+        .with("options", server.values.list(options))
+        .with_text("question", "Allow ${request.owned("toolName") ?? "tool"}$detail?")
+}
+
+priv fn input_spec(question: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_flag("allowsOther", true)
+        .with_some_text("header", question.filled("header"))
+        .with_text("id", question.owned("id") ?? "")
+        .with_some_flag("multiSelect", if is_multiple(question) { Option.Some(true) } else { Option.None })
+        .with("options", server.values.list([option_spec(option) for option in options_in(question)]))
+        .with_text("question", question.owned("question") ?? "")
+}
+
+priv fn option_spec(option: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("label", option.owned("label") ?? "").with_some_text("description", option.filled("description"))
+}
+
+priv fn answer_to(question: server.values.Value, entry: server.values.Value) -> server.values.Value {
+    let labels = entry.texts_of("answers")
+    let offered = [option.owned("label") ?? "" for option in options_in(question)]
+    let known = [label.clone() for label in labels if offered.contains(label)]
+    let answer = server.values.object().with_text("questionId", question.owned("id") ?? "").with_some_text("note", entry.owned("note"))
+    if is_multiple(question) && known.len() == labels.len() { return answer.with("selectedLabels", server.values.texts(known)) }
+    if labels.len() == 1 && known.len() == 1 { return answer.with_text("selectedLabel", known[0]) }
+    answer.with_text("freeText", std.text.join(labels, "\n"))
+}
+
+priv fn known_questions(request: server.values.Value) -> Vec<server.values.Value> {
+    [question.clone() for question in request.items_of("questions") if question.text_of("id") is .Some(_)]
+}
+
+priv fn options_in(question: server.values.Value) -> Vec<server.values.Value> {
+    [option.clone() for option in question.items_of("options") if option.text_of("label") is .Some(_)]
+}
+
+priv fn is_multiple(question: server.values.Value) -> bool { question.record("selection").is_text("mode", "multiple") }
+
+priv fn choices_in(request: server.values.Value) -> Vec<server.values.Value> {
+    [choice.clone() for choice in request.items_of("availableChoices") if choice.text_of("choiceId") is .Some(_)]
+}
+
+priv fn choice_label(choice: server.values.Value) -> str { server.text.either(choice.owned("label"), choice.owned("choiceId")) ?? "" }
+
+priv fn refusal_choice(request: server.values.Value) -> Option<str> {
+    let aborting = choice_that(request, { decision => decision == "abort" })
+    let denying = choice_that(request, { decision => decision.starts_with("denied") })
+    let other = choice_that(request, { decision => !decision.starts_with("approved") })
+    server.text.either(aborting, server.text.either(denying, other))
+}
+
+priv fn choice_that(request: server.values.Value, suits: (str) -> bool) -> Option<str> {
+    for choice in choices_in(request) { if suits(choice.owned("decision") ?? "") { return choice.owned("choiceId") } }
+    .None
+}

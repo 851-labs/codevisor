@@ -1,0 +1,35 @@
+namespace server.installs
+
+priv const UPDATE_GATE: str = "session.updateGate.updated"
+
+pub fn hold_if_gated(app: server.app.App, chat: str, harness: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if !app.installs.is_gated(harness) { return false }
+    let is_first = app.installs.held_chats.claim(chat, server.values.object().with_text("harness", harness))
+    let _ = server.prompts.publish_queue(app, chat)?
+    if is_first { tell_gate(app, chat, harness, "waiting") }
+    true
+}
+
+pub fn is_waiting_for_agent(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(session) = server.sessions.session_of(app, chat)? else { return false }
+    app.installs.is_gated(session.said("harnessId"))
+}
+
+pub fn gate_of(app: server.app.App, chat: str) -> Option<server.values.Value> {
+    let held = app.installs.held_chats.get(chat)?
+    .Some(gate(held.said("harness")))
+}
+
+fn release_gate(app: server.app.App, harness: str) needs { server.app.AppHost } {
+    for chat in app.installs.held_chats.names() {
+        let is_ours = if app.installs.held_chats.get(chat) is .Some(held) { held.said("harness") == harness } else { false }
+        if !is_ours { continue }
+        app.installs.held_chats.drop(chat)
+        tell_gate(app, chat, harness, "released")
+        server.prompts.drain_later(app, chat)
+    }
+}
+
+priv fn tell_gate(app: server.app.App, chat: str, harness: str, state: str) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.say(UPDATE_GATE, chat, gate(harness).with_text("state", state)) }
+
+priv fn gate(harness: str) -> server.values.Value { server.values.object().with_text("harnessId", harness).with_text("harnessName", server.catalog.name_of(harness)) }

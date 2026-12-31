@@ -1,0 +1,22 @@
+namespace server.vms
+
+pub const ALPHA: str = "alpha"
+pub const STABLE: str = "stable"
+
+priv const UPDATES: str = "https://updates.codevisor.dev"
+priv const ALPHA_VERSION: str = r"^\d+\.\d+\.\d+-alpha\.\d+$"
+priv const MANIFEST_MS: u64 = 30000
+
+fn manifest_address(channel: str) -> str { if channel == ALPHA { "$UPDATES/server/alpha.json" } else { "$UPDATES/server/stable.json" } }
+
+fn alpha_environment(manifest: str) -> server.values.Value fails { server.thrown.Thrown } {
+    let version = (server.values.parse_json_text(manifest) ?? server.values.missing()).said("version")
+    if !server.text.matches(version, ALPHA_VERSION) { fail trouble("The Alpha server manifest has an invalid version.") }
+    server.values.object().with_text("CODEVISOR_VERSION", version).with_text("CODEVISOR_SERVER_ARCHIVE_BASE", "$UPDATES/updates/v$version")
+}
+
+fn text_at(address: str) -> str needs { server.https.Https } fails { server.thrown.Thrown } {
+    let answer = (server.https.Request { url: address.clone(), timeout_ms: MANIFEST_MS, is_web: address.starts_with("http://") }).send()?
+    if !answer.is_ok() { fail trouble("Could not read $address (HTTP ${answer.status})") }
+    answer.text()
+}

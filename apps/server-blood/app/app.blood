@@ -1,0 +1,410 @@
+namespace server.app
+
+pub bundle Parting = { server.db.Host, server.tunnel.Tunnels, server.harness.HarnessHost }
+
+pub bundle AppHost = {
+    server.db.Host,
+    server.harness.HarnessHost,
+    server.http.Wire,
+    server.link.LinkHost,
+    std.sys.Threads,
+    std.sys.Process,
+    std.sys.Dns,
+    server.gauges.Machine,
+    server.terminals.PtyDevice,
+    server.secrets.Sealing,
+    server.crypto.Locks,
+    server.http.Dialler,
+    server.tunnel.Tunnels, server.lan.Lan, server.mascots.Artwork,
+}
+
+pub linear struct App {
+    pub settings: Settings,
+    pub store: std.sync.Shared<std.sync.Mutex<Store>>,
+    pub feed: Feed,
+    pub runner: server.link.Link,
+    pub cabinet: server.attachments.Cabinet,
+    pub annotator: server.delivery.Annotator,
+    pub pausing: Names,
+    pub crew: server.processes.Crew,
+    pub lanes: Lanes,
+    pub clones: Notes,
+    pub setups: Notes,
+    pub worktree_setups: Notes,
+    pub repo_urls: Notes,
+    pub recaps: Notes,
+    pub prompt_turns: Notes,
+    pub prompt_actions: Names,
+    pub retrying: Names,
+    pub resuming: Notes,
+    pub resume_slots: Notes,
+    pub archiving: Names,
+    pub pull_requests: Notes,
+    pub environments: server.environment.Environments,
+    pub trees: server.processes.Trees,
+    pub installs: server.installs.Board,
+    pub refreshing: Names,
+    pub signins: server.signins.Desk,
+    pub abilities: server.harnesses.Shelf,
+    pub limits: Notes,
+    pub rounds: Names,
+    pub git_checks: Notes,
+    pub provider_flows: server.providers.Flows,
+    pub provider_pool: server.opencode.Pool,
+    pub restarts: server.restarts.Board,
+    pub updates: server.updates.Desk,
+    pub suggestions: Notes,
+    pub clients: server.clients.Desk,
+    pub handoffs: server.pages.Handoffs,
+    pub lines: server.http.Lines,
+    pub proxy: server.proxy.Gate,
+    pub gauges: server.gauges.Board,
+    pub checked_bundles: Names,
+    pub progress: Notes,
+    pub departures: Names,
+    pub jobs: server.jobs.Board,
+    pub toolbox: server.toolbox.Toolbox,
+    pub gateways: server.gateway.Gateways,
+    pub turn_clients: Notes,
+    pub suppressed: Names,
+    pub upstreams: server.upstream.Upstreams,
+    pub vault: server.vault.Vault,
+    pub cloud: server.cloud.Cloud,
+    pub tickets: server.fleet.Tickets,
+    pub remote_browsers: Notes,
+    pub git_sign_ins: server.githosts.SignIns,
+    pub shared: server.shared.Memory,
+    pub catalog: server.plugins.catalog.Catalog,
+    pub watching: server.plugins.events.Board,
+    pub plugin_cards: Notes,
+    pub settling: Names,
+    pub app_keys: Notes,
+    pub audited_apps: Names,
+    pub simulators: Notes,
+    pub iphone: Notes,
+    pub asking: server.asking.Desk,
+    pub repls: server.repls.Shelf,
+    pub computer: server.computer.Desk,
+    pub recordings: Notes,
+    pub calls: server.voice.Switchboard,
+    pub voice_previews: Notes,
+    pub browsers: server.browser.Desk,
+    pub panes: server.panes.Registry,
+    pub screens: server.screens.Stage,
+    pub tasks: server.tasks.Board,
+    pub remote_tasks: Notes,
+    pub copies: server.copies.Board,
+    pub git: server.git.Git,
+    pub vm_tools: server.app.Notes,
+    pub sandboxes: server.sandboxes.Board,
+    pub vnc_seats: server.vnc.Seats,
+    pub desktops: server.app.Notes,
+    pub fault_limiter: server.telemetry.Limiter,
+    pub managed: server.managed.Desk,
+    pub bot_homes: server.app.Notes,
+    pub storage: server.storage.Board,
+    pub stressed: Names,
+    pub viewers: Tally,
+    priv stage: std.sync.Shared<std.sync.Atomic<u8>>,
+}
+
+pub fn App.share(app: App) -> App {
+    App {
+        settings: app.settings.clone(),
+        store: app.store.share(),
+        feed: app.feed.share(),
+        runner: app.runner.share(),
+        cabinet: app.cabinet.clone(),
+        annotator: app.annotator.share(),
+        pausing: app.pausing.share(),
+        crew: app.crew.share(),
+        lanes: app.lanes.share(),
+        clones: app.clones.share(),
+        setups: app.setups.share(),
+        worktree_setups: app.worktree_setups.share(),
+        repo_urls: app.repo_urls.share(),
+        recaps: app.recaps.share(),
+        prompt_turns: app.prompt_turns.share(),
+        prompt_actions: app.prompt_actions.share(),
+        retrying: app.retrying.share(),
+        resuming: app.resuming.share(),
+        resume_slots: app.resume_slots.share(),
+        archiving: app.archiving.share(),
+        pull_requests: app.pull_requests.share(),
+        environments: app.environments.share(),
+        trees: app.trees.share(),
+        installs: app.installs.share(),
+        refreshing: app.refreshing.share(),
+        signins: app.signins.share(),
+        abilities: app.abilities.share(),
+        limits: app.limits.share(),
+        rounds: app.rounds.share(),
+        git_checks: app.git_checks.share(),
+        provider_flows: app.provider_flows.share(),
+        provider_pool: app.provider_pool.share(),
+        restarts: app.restarts.share(),
+        updates: app.updates.share(),
+        suggestions: app.suggestions.share(),
+        clients: app.clients.share(),
+        handoffs: app.handoffs.share(),
+        lines: app.lines.share(),
+        proxy: app.proxy.share(),
+        gauges: app.gauges.share(),
+        checked_bundles: app.checked_bundles.share(),
+        progress: app.progress.share(),
+        departures: app.departures.share(),
+        jobs: app.jobs.share(),
+        toolbox: app.toolbox.share(),
+        gateways: app.gateways.share(),
+        turn_clients: app.turn_clients.share(),
+        suppressed: app.suppressed.share(),
+        upstreams: app.upstreams.share(),
+        vault: app.vault.share(),
+        cloud: app.cloud.share(),
+        tickets: app.tickets.share(),
+        remote_browsers: app.remote_browsers.share(),
+        git_sign_ins: app.git_sign_ins.share(),
+        shared: app.shared.share(),
+        catalog: app.catalog.share(),
+        watching: app.watching.share(),
+        plugin_cards: app.plugin_cards.share(),
+        settling: app.settling.share(),
+        app_keys: app.app_keys.share(),
+        audited_apps: app.audited_apps.share(),
+        simulators: app.simulators.share(),
+        iphone: app.iphone.share(),
+        asking: app.asking.share(),
+        repls: app.repls.share(),
+        computer: app.computer.share(),
+        recordings: app.recordings.share(),
+        calls: app.calls.share(),
+        voice_previews: app.voice_previews.share(),
+        browsers: app.browsers.share(),
+        panes: app.panes.share(),
+        screens: app.screens.share(),
+        tasks: app.tasks.share(),
+        remote_tasks: app.remote_tasks.share(),
+        copies: app.copies.share(),
+        git: app.git.share(),
+        vm_tools: app.vm_tools.share(),
+        sandboxes: app.sandboxes.share(),
+        vnc_seats: app.vnc_seats.share(),
+        desktops: app.desktops.share(),
+        fault_limiter: app.fault_limiter.share(),
+        managed: app.managed.share(),
+        bot_homes: app.bot_homes.share(),
+        storage: app.storage.share(),
+        stressed: app.stressed.share(),
+        viewers: app.viewers.share(),
+        stage: app.stage.share(),
+    }
+}
+
+pub fn App.release(move app: App) needs { Parting } {
+    let App { settings, store, feed, runner, cabinet, annotator, pausing, crew, lanes, clones, setups, worktree_setups, repo_urls, recaps, prompt_turns, prompt_actions, retrying, resuming, resume_slots, archiving, pull_requests, environments, trees, installs, refreshing, signins, abilities, limits, rounds, git_checks, provider_flows, provider_pool, restarts, updates, suggestions, clients, handoffs, lines, proxy, gauges, checked_bundles, progress, departures, jobs, toolbox, gateways, turn_clients, suppressed, upstreams, vault, cloud, tickets, remote_browsers, git_sign_ins, shared, catalog, watching, plugin_cards, settling, app_keys, audited_apps, simulators, iphone, asking, repls, computer, recordings, calls, voice_previews, browsers, panes, screens, tasks, remote_tasks, copies, git, vm_tools, sandboxes, vnc_seats, desktops, fault_limiter, managed, bot_homes, storage, stressed, viewers, stage } = move app
+    std.sync.Shared.release_mutex_with(move store, { move last => Store.close(move last) })
+    Feed.release(move feed)
+    server.link.Link.release(move runner)
+    server.delivery.Annotator.release(move annotator)
+    Names.release(move pausing)
+    server.processes.Crew.release(move crew)
+    Lanes.release(move lanes)
+    Notes.release(move clones)
+    Notes.release(move setups)
+    Notes.release(move worktree_setups)
+    Notes.release(move repo_urls)
+    Notes.release(move recaps)
+    Notes.release(move prompt_turns)
+    Names.release(move prompt_actions)
+    Names.release(move retrying)
+    Notes.release(move resuming)
+    Notes.release(move resume_slots)
+    Names.release(move archiving)
+    Notes.release(move pull_requests)
+    Tally.release(move viewers)
+    Names.release(move stressed)
+    server.storage.Board.release(move storage)
+    server.app.Notes.release(move bot_homes)
+    server.managed.Desk.release(move managed)
+    server.telemetry.Limiter.release(move fault_limiter)
+    Notes.release(move desktops)
+    server.vnc.Seats.release(move vnc_seats)
+    server.sandboxes.Board.release(move sandboxes)
+    server.app.Notes.release(move vm_tools)
+    server.git.Git.release(move git)
+    server.copies.Board.release(move copies)
+    Notes.release(move remote_tasks)
+    server.tasks.Board.release(move tasks)
+    server.screens.Stage.release(move screens)
+    server.panes.Registry.release(move panes)
+    server.browser.Desk.release(move browsers)
+    Notes.release(move voice_previews)
+    server.voice.Switchboard.release(move calls)
+    Notes.release(move recordings)
+    server.computer.Desk.release(move computer)
+    server.repls.Shelf.release(move repls)
+    server.asking.Desk.release(move asking)
+    Notes.release(move iphone)
+    Notes.release(move simulators)
+    Names.release(move audited_apps)
+    Notes.release(move app_keys)
+    Names.release(move settling)
+    Notes.release(move plugin_cards)
+    server.plugins.events.Board.release(move watching)
+    server.plugins.catalog.Catalog.release(move catalog)
+    server.shared.Memory.release(move shared)
+    server.githosts.SignIns.release(move git_sign_ins)
+    Notes.release(move remote_browsers)
+    server.fleet.Tickets.release(move tickets)
+    server.cloud.Cloud.release(move cloud)
+    server.vault.Vault.release(move vault)
+    server.upstream.Upstreams.release(move upstreams)
+    Names.release(move suppressed)
+    Notes.release(move turn_clients)
+    server.gateway.Gateways.release(move gateways)
+    server.toolbox.Toolbox.release(move toolbox)
+    server.jobs.Board.release(move jobs)
+    Names.release(move departures)
+    Notes.release(move progress)
+    Names.release(move checked_bundles)
+    server.gauges.Board.release(move gauges)
+    server.proxy.Gate.release(move proxy)
+    server.http.Lines.release(move lines)
+    server.pages.Handoffs.release(move handoffs)
+    server.clients.Desk.release(move clients)
+    Notes.release(move suggestions)
+    server.updates.Desk.release(move updates)
+    server.restarts.Board.release(move restarts)
+    server.opencode.Pool.release(move provider_pool)
+    server.providers.Flows.release(move provider_flows)
+    Notes.release(move git_checks)
+    Names.release(move rounds)
+    server.environment.Environments.release(move environments)
+    server.processes.Trees.release(move trees)
+    server.installs.Board.release(move installs)
+    Names.release(move refreshing)
+    server.signins.Desk.release(move signins)
+    server.harnesses.Shelf.release(move abilities)
+    Notes.release(move limits)
+    std.sync.Shared.release_atomic(move stage)
+}
+
+pub fn App.with_store<R: ?Discard>(app: App, work: (mut Store) -> R fails E) -> R fails E { app.store.with_mutex(work)? }
+
+pub fn App.say(app: App, kind: str, subject: str, payload: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    app.store.with_mutex({ mut store => store.say(kind, subject, payload)? })
+}
+
+pub fn App.is_open(app: App) -> bool { app.stage.with { stage => stage.load(.Acquire) } == OPEN }
+
+pub fn App.is_closing(app: App) -> bool { app.stage.with { stage => stage.load(.Acquire) } == CLOSING }
+
+pub fn App.open_doors(app: App) { app.stage.with { stage => stage.store(OPEN, .Release) } }
+
+pub fn App.ask_to_stop(app: App) needs { std.sys.Process } {
+    let _ = app.departures.add(ASKED)
+    let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM)
+}
+
+pub fn App.was_asked_to_stop(app: App) -> bool { app.departures.has(ASKED) }
+
+pub fn App.begin_closing(app: App) { app.stage.with { stage => stage.store(CLOSING, .Release) } }
+
+fn App.new(settings: Settings, move db: server.db.Database, move runner: server.link.Link, move trees: server.processes.Trees) -> App needs { std.sys.Random } {
+    let feed = Feed.new()
+    let environments = server.environment.Environments.new()
+    App {
+        settings: settings.clone(),
+        store: std.sync.Shared.new_mutex(Store.new(move db, feed)),
+        feed: move feed,
+        runner: move runner,
+        cabinet: server.attachments.cabinet_in(settings.data),
+        annotator: server.delivery.Annotator.new(),
+        pausing: Names.new(),
+        crew: server.processes.Crew.new(),
+        lanes: Lanes.new(),
+        clones: Notes.new(),
+        setups: Notes.new(),
+        worktree_setups: Notes.new(),
+        repo_urls: Notes.new(),
+        recaps: Notes.new(),
+        prompt_turns: Notes.new(),
+        prompt_actions: Names.new(),
+        retrying: Names.new(),
+        resuming: Notes.new(),
+        resume_slots: Notes.new(),
+        archiving: Names.new(),
+        pull_requests: Notes.new(),
+        rounds: Names.new(),
+        git_checks: Notes.new(),
+        provider_flows: server.providers.Flows.new(),
+        provider_pool: server.opencode.Pool.new(),
+        restarts: server.restarts.Board.new(),
+        updates: server.updates.Desk.new(),
+        suggestions: Notes.new(),
+        clients: server.clients.Desk.new(),
+        handoffs: server.pages.Handoffs.new(),
+        lines: server.http.Lines.new(),
+        proxy: server.proxy.Gate.new(),
+        gauges: server.gauges.Board.new(),
+        checked_bundles: Names.new(),
+        progress: Notes.new(),
+        departures: Names.new(),
+        jobs: server.jobs.Board.new(),
+        toolbox: server.toolbox.Toolbox.new(),
+        gateways: server.gateway.Gateways.new(),
+        turn_clients: Notes.new(),
+        suppressed: Names.new(),
+        upstreams: server.upstream.Upstreams.new(),
+        vault: server.vault.Vault.new(),
+        cloud: server.cloud.Cloud.new(),
+        tickets: server.fleet.Tickets.new(),
+        remote_browsers: Notes.new(),
+        git_sign_ins: server.githosts.SignIns.new(),
+        shared: server.shared.Memory.new(),
+        catalog: server.plugins.catalog.Catalog.new(),
+        watching: server.plugins.events.Board.new(),
+        plugin_cards: Notes.new(),
+        settling: Names.new(),
+        app_keys: Notes.new(),
+        audited_apps: Names.new(),
+        simulators: Notes.new(),
+        iphone: Notes.new(),
+        asking: server.asking.Desk.new(),
+        repls: server.repls.Shelf.new(),
+        computer: server.computer.Desk.new(),
+        recordings: Notes.new(),
+        calls: server.voice.Switchboard.new(),
+        voice_previews: Notes.new(),
+        browsers: server.browser.Desk.new(),
+        panes: server.panes.Registry.new(),
+        screens: server.screens.Stage.new(),
+        tasks: server.tasks.Board.new(),
+        remote_tasks: Notes.new(),
+        copies: server.copies.Board.new(),
+        git: server.git.Git.with(environments.share()),
+        vm_tools: server.app.Notes.new(),
+        sandboxes: server.sandboxes.Board.new(),
+        vnc_seats: server.vnc.Seats.new(),
+        desktops: Notes.new(),
+        fault_limiter: server.telemetry.Limiter.new(),
+        managed: server.managed.Desk.new(),
+        bot_homes: server.app.Notes.new(),
+        storage: server.storage.Board.new(),
+        stressed: Names.new(),
+        viewers: Tally.new(),
+        environments: move environments,
+        trees: move trees,
+        installs: server.installs.Board.new(),
+        refreshing: Names.new(),
+        signins: server.signins.Desk.new(),
+        abilities: server.harnesses.Shelf.new(),
+        limits: Notes.new(),
+        stage: std.sync.Shared.new_atomic<u8>(RECOVERING),
+    }
+}
+
+priv const ASKED: str = "asked"
+priv const RECOVERING: u8 = 0
+priv const OPEN: u8 = 1
+priv const CLOSING: u8 = 2

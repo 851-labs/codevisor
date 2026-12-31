@@ -1,0 +1,148 @@
+namespace server.opencode
+
+pub linear struct Session {
+    pub host: server.harness.Host,
+    pub about: About,
+    pub engine: Server,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv events: server.https.Stream,
+}
+
+pub struct About { pub name: str, pub path: str, pub lease: Lease, pub account: Option<server.harness.Account> }
+
+priv linear struct Follower { session: Session, arrivals: std.sync.Channel<server.values.Value> }
+
+pub fn Session.begin(host: server.harness.Host, about: About, engine: Server, move state: State, events: server.https.Stream) -> Session {
+    Session { host: host.share(), about: about.clone(), engine: engine.share(), state: std.sync.Shared.new_mutex(move state), events: events.share() }
+}
+
+pub fn Session.share(session: Session) -> Session {
+    Session { host: session.host.share(), about: session.about.clone(), engine: session.engine.share(), state: session.state.share(), events: session.events.share() }
+}
+
+pub fn Session.release(move session: Session) needs { server.harness.Leaving } {
+    let Session { host, about, engine, state, events } = move session
+    Server.release(move engine)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    server.https.Stream.release(move events)
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.metadata(session: Session) -> server.values.Value { session.change { mut state => state.metadata() } }
+
+pub fn Session.has_exited(session: Session) -> bool { session.change { mut state => state.failure is .Some(_) } }
+
+pub fn Session.follow(session: Session, move arrivals: std.sync.Channel<server.values.Value>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), arrivals: move arrivals }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        follower.session.wait_until_ready()
+        while (try follower.arrivals.recv()) is .Ok(event) { follower.session.take_in(event) }
+        follower.session.lose("OpenCode's event stream ended")
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.send_all(session: Session, replies: Vec<Reply>) needs { server.https.Https } {
+    for reply in replies { let _ = try session.engine.post(reply.path, reply.body.clone()) }
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    let was_closed = session.change { mut state => std.mem.replace(mut state.is_closed, true) }
+    if was_closed { return }
+    let (replies, was_running) = session.change { mut state => (state.cancel_questions(), state.turn is .Some(_)) }
+    session.change { mut state => state.break_off("This OpenCode session was closed.") }
+    session.send_all(replies)
+    if was_running { let _ = session.engine.try_ask("${session.about.path}/interrupt", "POST") }
+    session.events.cancel()
+    session.host.opencode.give_back(session.host.crew, session.about.lease)
+}
+
+pub fn Session.discard(session: Session) needs { server.harness.HarnessHost } {
+    let _ = session.engine.try_ask(session.about.path, "DELETE")
+    session.close()
+}
+
+priv fn Session.wait_until_ready(session: Session) {
+    let emitter = session.change { mut state => state.emitter.share() }
+    emitter.wait_until_adopted()
+    server.harness.Emitter.release(move emitter)
+}
+
+priv fn Session.lose(session: Session, message: str) needs { server.harness.HarnessHost } {
+    let replies: Vec<Reply> = session.change { mut state =>
+        if state.is_closed { return [] }
+        state.failure = .Some(message.clone())
+        let replies = state.cancel_questions()
+        state.break_off(message)
+        replies
+    }
+    session.send_all(replies)
+}
+
+priv fn Session.take_in(session: Session, event: server.values.Value) needs { server.harness.HarnessHost } {
+    let .Some(kind) = event.owned("type") else { return }
+    let .Some(data) = event.object_of("data") else { return }
+    let heard = session.change { mut state =>
+        state.note_choice(kind, data.to_owned())
+        state.hear(kind, data.to_owned())
+    }
+    for part in heard { session.pass_on(part) }
+}
+
+priv fn Session.pass_on(session: Session, heard: Heard) needs { server.harness.HarnessHost } {
+    match heard {
+        .Shown { update, metadata } => {
+            let shown = with_file_diffs(update, metadata, session.folder())
+            session.change { mut state => state.show(shown) }
+        },
+        .FromChild { message, metadata } => {
+            let shown = if message.object_of("update") is .Some(update) {
+                message.clone().with("update", with_file_diffs(update.to_owned(), metadata, session.folder()))
+            } else {
+                message.clone()
+            }
+            session.change { mut state => state.show_child(shown) }
+        },
+        .AskedPermission { request, tool, child } => session.settle_permission(request, tool, child),
+        .SettledPermission { id } => session.change { mut state => state.note_settled(id) },
+        .AskedForm { form } => {
+            let owner = server.text.uri_component(form.owned("sessionID") ?? "undefined")
+            let _ = session.engine.try_ask("/api/session/$owner/form/${server.text.uri_component(form.owned("id") ?? "undefined")}", "DELETE")
+        },
+        .Finished { terminal } => session.end_run(terminal),
+    }
+}
+
+priv fn Session.folder(session: Session) -> str { session.change { mut state => state.folder.clone() } }
+
+priv fn Session.settle_permission(session: Session, request: server.values.Value, tool: Option<Tool>, child: Option<ChildSession>) needs { server.harness.HarnessHost } {
+    let is_held = session.change { mut state =>
+        let asks_first = state.catalog.asks_first(state.choice)
+        if asks_first { state.hold(request, tool, child) }
+        asks_first
+    }
+    if !is_held { let _ = try session.engine.post(permission_path(request), decision("once")) }
+}
+
+priv fn State.note_choice(mut state: State, kind: str, data: server.values.Value) needs { server.harness.EmitHost } {
+    if data.owned("sessionID") != .Some(state.id.clone()) || !kind.ends_with(".selected") { return }
+    let earlier_options = state.catalog.options_for(state.choice)
+    let earlier_mode = state.catalog.mode_for(state.choice)
+    if kind == "session.model.selected" && model_ref_from(data.record("model")) is .Some(model) { state.choice.model = .Some(model) }
+    if kind == "session.agent.selected" && data.owned("agent") is .Some(agent) { state.choice.agent = .Some(agent) }
+    let options = state.catalog.options_for(state.choice)
+    let mode = state.catalog.mode_for(state.choice)
+    if options.to_json() != earlier_options.to_json() {
+        let selects = [option.clone().with_text("type", "select") for option in options.items()]
+        state.show(server.values.object().with("configOptions", server.values.list(selects)).with_text("sessionUpdate", "config_option_update"))
+    }
+    if mode != earlier_mode { state.show(server.values.object().with_text("currentModeId", mode).with_text("sessionUpdate", "current_mode_update")) }
+}
+
+priv fn Follower.release(move follower: Follower) needs { server.harness.Leaving } {
+    let Follower { session, arrivals } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move arrivals)
+}

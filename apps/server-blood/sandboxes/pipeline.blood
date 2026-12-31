@@ -1,0 +1,93 @@
+namespace server.sandboxes
+
+priv const ABANDONED: str = "Nobody used this machine, so it was torn down"
+
+priv struct Provisioned { remote: server.vms.Remote, first_harness: Option<str> }
+
+pub fn set_up(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let setup = Setup.new(about.record("record"))
+    let id = setup.id()
+    let done = provision_or_fail(app, about, mut setup)
+    if was_abandoned(app, setup.record) { done = .None }
+    let _ = app.sandboxes.busy.drop(id)
+    if was_abandoned(app, setup.record) { done = .None }
+    if done is .Some(ready) { if ready.first_harness is .Some(first) { install_remaining_agents(app, id, ready.remote, first) } }
+    let _ = app.sandboxes.choices.drop(id)
+}
+
+priv fn provision_or_fail(app: server.app.App, about: server.values.Value, mut setup: Setup) -> Option<Provisioned> needs { server.app.AppHost } {
+    match try provision(app, about, mut setup) {
+        .Ok(ready) => .Some(ready),
+        .Err(refused) => {
+            if !app.is_closing() { settle_failure(app, mut setup, refused.message) }
+            .None
+        },
+    }
+}
+
+priv fn settle_failure(app: server.app.App, mut setup: Setup, reason: str) needs { server.app.AppHost } {
+    let _ = try tear_down_record(app, setup.record)
+    if archive_again(app, setup.record, reason) ?? false { return }
+    let failed = server.values.object().with_text("state", "failed").with_text("error", reason).with_some_text("harnessId", chosen_harness(app, setup.id()))
+    setup.advance(app, failed)
+}
+
+priv fn provision(app: server.app.App, about: server.values.Value, mut setup: Setup) -> Provisioned needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = setup.id()
+    let provider = connect(app, connection_of(setup.record))?
+    let plan = plan_in(about.record("plan"))
+    let options = server.http.allowed(try provider.prepare(app, about.record("options"), plan, { told => setup.hear(app, told) }))?
+    refuse_abandoned(app, id)?
+
+    setup.stage(app, "create")
+    let spec = server.vms.Spec { owner: require_owner(app)?, machine: id.clone() }
+    let created = server.http.allowed(try provider.create(app, spec, options, { told => setup.hear(app, told) }))?
+    setup.advance(app, server.values.object().with_text("providerMachineId", created.id).with_text("platform", created.platform).with_text("state", "bootstrapping"))
+    refuse_abandoned(app, id)?
+
+    if !created.is_preinstalled { setup.stage(app, "install") }
+    let joined = join_account(app, provider, mut setup, created.is_preinstalled)?
+    setup.advance(app, joined.with_text("state", "syncing"))
+    refuse_abandoned(app, id)?
+
+    setup.stage(app, "sync")
+    let remote = server.vms.Remote { provider, machine: created.id }
+    let first_harness = chosen_harness(app, id)
+    let version = credential_version(app)?
+    let entries = push_environment(app, remote, first_harness)?
+    let sign_ins = sign_in_to_git(app, remote, mut setup)
+    note_sent(app, id, version)
+    server.cloud.log("Sandbox $id: pushed $entries sync entries one way")
+    setup.advance(app, server.values.object().with_text("state", "cloning"))
+    refuse_abandoned(app, id)?
+
+    setup.stage(app, "clone")
+    let placed = place_workspace(app, remote, mut setup, sign_ins)?
+    refuse_abandoned(app, id)?
+    let started = start_requested_agent(app, remote, mut setup, placed.said("remoteProjectId"))?
+    setup.finish(app)
+    setup.advance(app, placed.with_all(started).with_text("state", "ready"))
+    forget_kept_things(app, setup.record)
+    Provisioned { remote, first_harness }
+}
+
+priv fn plan_in(value: server.values.Value) -> server.vms.Plan { server.vms.Plan { stages: value.texts_of("stages"), is_preinstalled: value.is_on("isPreinstalled"), channel: value.said("channel") } }
+
+priv fn refuse_abandoned(app: server.app.App, id: str) fails { server.http.Refused } {
+    if app.is_closing() { fail server.http.refused(500, "Codevisor is closing") }
+    if app.sandboxes.abandoned.has(id) { fail server.http.refused(500, ABANDONED) }
+}
+
+priv fn was_abandoned(app: server.app.App, record: server.values.Value) -> bool needs { server.app.AppHost } {
+    if !app.sandboxes.abandoned.drop(record.said("id")) || app.is_closing() { return false }
+    forget_abandoned(app, record)
+    true
+}
+
+priv fn forget_abandoned(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } {
+    server.cloud.log("Destroying sandbox ${record.said("name")} (${record.said("id")}): nobody used it")
+    if !is_state(record, "failed") { let _ = try tear_down_record(app, record) }
+    let _ = try remove_record(app, record.said("id"))
+}
+
+fn tear_down_record(app: server.app.App, record: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } { tear_down(app, connect(app, connection_of(record))?, record)? }

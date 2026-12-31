@@ -1,0 +1,130 @@
+namespace server.boot
+
+pub linear struct Lease { priv ownership: server.sqlite.Connection, priv claim: Claim }
+
+pub struct Claim { pub follows_crash: bool, pub database: str, pub boot_id: str, priv inode: u64 }
+
+priv const OWNERSHIP_WAIT_NS: u64 = 17000000000
+priv const RETRY_NS: u64 = 200000000
+priv const OLD_LOCK_STALE_NS: i64 = 5000000000
+priv const HOLD: str = "begin exclusive"
+
+pub fn take_lease(database: str, boot_id: str, is_app_owned: bool) -> Lease needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.files.create_folders(server.files.folder_of(database))?
+    let until = std.sys.Clock.now() + if is_app_owned { OWNERSHIP_WAIT_NS } else { 0 }
+    let ownership = own(database, until)?
+    let claim = Claim { follows_crash: owner_of(database) is .Some(_), database: database.clone(), boot_id: boot_id.clone(), inode: inode_of(ownership_file(database)) ?? 0 }
+    if !took_old_lock(database, until) {
+        server.sqlite.close_connection(move ownership)
+        fail owned_elsewhere(database)
+    }
+    let told = try write_owner(claim, is_app_owned)
+    let lease = Lease { ownership: move ownership, claim }
+    if told is .Err(thrown) {
+        Lease.release(move lease)
+        fail thrown.clone()
+    }
+    lease
+}
+
+pub fn Lease.claim(lease: Lease) -> Claim { lease.claim.clone() }
+
+pub fn Lease.release(move lease: Lease) needs { server.app.AppHost } {
+    let Lease { ownership, claim } = move lease
+    claim.give_up()
+    server.sqlite.close_connection(move ownership)
+}
+
+pub fn Claim.give_up(claim: Claim) needs { std.sys.Fs } {
+    if owner_of(claim.database) is .Some(owner) && owner.is_text("bootId", claim.boot_id) { server.files.remove_quietly(owner_file(claim.database)) }
+    server.files.give_lock(claim.database)
+}
+
+pub fn Claim.trouble(claim: Claim) -> Option<str> needs { std.sys.Fs } {
+    if owner_of(claim.database) is .Some(owner) && !owner.is_text("bootId", claim.boot_id) { return .Some("another server (${described(owner)}) took it over") }
+    if inode_of(ownership_file(claim.database)) != .Some(claim.inode) { return .Some("its ownership lock file was removed or replaced") }
+    .None
+}
+
+pub fn Claim.refresh(claim: Claim) needs { std.sys.Fs } {
+    let lock = old_lock(claim.database)
+    if (try std.sys.Fs.set_times(lock, .Now, .Now)) is .Err(_) { let _: Option<()> = try std.sys.Fs.create_dir(lock) }
+}
+
+priv fn own(database: str, until: u64) -> server.sqlite.Connection needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    loop {
+        let options = server.sqlite.OpenOptions { busy_ms: 0, keeps_settings: true }
+        let .Ok(connection) = try server.sqlite.open_connection(ownership_file(database), options) else { fail owned_elsewhere(database) }
+        if is_held(mut connection) { return connection }
+        let is_busy = ["SQLITE_BUSY", "SQLITE_LOCKED"].to_vec().contains(connection.failure_code())
+        server.sqlite.close_connection(move connection)
+        if !is_busy || std.sys.Clock.now() >= until { fail owned_elsewhere(database) }
+        std.sys.Clock.sleep(std.time.nanos(RETRY_NS))
+    }
+}
+
+priv fn is_held(mut connection: server.sqlite.Connection) -> bool needs { server.sqlite.Engine } {
+    if (try server.sqlite.run_script(mut connection, "pragma journal_mode = MEMORY")) is .Err(_) { return false }
+    (try server.sqlite.run_script(mut connection, HOLD)) is .Ok(_)
+}
+
+priv fn took_old_lock(database: str, until: u64) -> bool needs { server.processes.ProcessTable, std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    clear_dead_lock(database)
+    loop {
+        if (try std.sys.Fs.create_dir(old_lock(database))) is .Ok(_) { return true }
+        clear_stale_lock(database)
+        if std.sys.Clock.now() >= until { return (try std.sys.Fs.create_dir(old_lock(database))) is .Ok(_) }
+        std.sys.Clock.sleep(std.time.nanos(RETRY_NS))
+    }
+}
+
+priv fn clear_dead_lock(database: str) needs { server.processes.ProcessTable, std.sys.Fs, std.sys.Process } {
+    if owner_of(database) is .Some(owner) && owner.number_of("pid") is .Some(pid) && pid.to_u64() != std.sys.Process.pid().to_u64() && server.processes.is_running(pid.to_u64()) { return }
+    server.files.remove_tree_quietly(old_lock(database))
+}
+
+priv fn clear_stale_lock(database: str) needs { std.sys.Fs, std.sys.Clock } {
+    let .Ok(info) = try server.files.item_info(old_lock(database)) else { return }
+    if info.modified.ns < std.sys.Clock.wall().ns - OLD_LOCK_STALE_NS { server.files.remove_tree_quietly(old_lock(database)) }
+}
+
+priv fn write_owner(claim: Claim, is_app_owned: bool) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { server.thrown.Thrown } {
+    let owner = server.values.object()
+        .with_text("bootId", claim.boot_id)
+        .with_number("pid", std.sys.Process.pid().to_u64())
+        .with_text("databasePath", claim.database)
+        .with_flag("appOwned", is_app_owned)
+        .with_text("startedAt", server.text.moment_text(server.text.now_ms()))
+    server.files.write_text(owner_file(claim.database), "${owner.to_pretty_json()}\n")?
+}
+
+priv fn owned_elsewhere(database: str) -> server.thrown.Thrown needs { std.sys.Fs } {
+    let detail = if owner_of(database) is .Some(owner) { " (${described(owner)})" } else { "" }
+    server.thrown.Thrown.plain("Another Codevisor server owns $database$detail")
+}
+
+priv fn described(owner: server.values.Value) -> str {
+    let holder = if owner.number_of("pid") is .Some(pid) { "pid ${pid.to_u64()}" } else { "an unknown process" }
+    let boot = if owner.owned("bootId") is .Some(id) { ", boot $id" } else { "" }
+    "$holder$boot"
+}
+
+fn is_alive(pid: u64) -> bool needs { std.sys.Process } {
+    match try std.sys.Process.kill(pid, 0) {
+        .Ok(_) => true,
+        .Err(errno) => errno.code == std.os.EPERM,
+    }
+}
+
+priv fn owner_of(database: str) -> Option<server.values.Value> needs { std.sys.Fs } { read_state(owner_file(database)) }
+
+priv fn inode_of(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let info: Option<std.sys.Stat> = try server.files.target_info(path)
+    .Some(info?.inode)
+}
+
+priv fn owner_file(database: str) -> str { "$database.server-owner.json" }
+
+priv fn ownership_file(database: str) -> str { "$database.server-lock" }
+
+priv fn old_lock(database: str) -> str { "$database.lock" }

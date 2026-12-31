@@ -1,0 +1,65 @@
+namespace server.plugins.filters
+
+pub struct Context { pub event_id: str, pub name: str, pub at: str, pub account: Option<str> = .None }
+
+struct Variables { shape: FieldShape, scope: server.cel.Scope, names: Vec<str>, is_declared: bool }
+
+priv const EVENT: str = "event"
+priv const EVENT_TYPE: str = "$$event"
+
+fn variables_for(shape: FieldShape) -> Variables {
+    if !shape.is_plain_record() { return Variables { shape: shape.clone(), scope: server.cel.Scope { variables: [event_variable()], shapes: event_shapes(), allows_any: true }, names: [EVENT.clone()], is_declared: false } }
+    let scope = server.cel.Scope {}
+    let names: Vec<str> = []
+    for index in 0..shape.names.len() {
+        let name = shape.names[index].clone()
+        if server.cel.is_taken(name) { continue }
+        scope.variables.push(server.cel.Variable { name: name.clone(), type_name: declared_name(mut scope.shapes, "$$$name", shape.parts[index]) })
+        names.push(name)
+    }
+    if !shape.names.contains(EVENT) {
+        scope.variables.push(event_variable())
+        scope.shapes.append_cloned(event_shapes())
+        names.push(EVENT.clone())
+    }
+    Variables { shape: shape.clone(), scope, names, is_declared: true }
+}
+
+fn Variables.given(variables: Variables, payload: server.values.Value, context: Context) -> Vec<server.cel.Entry> {
+    let fields = if payload.is_object() { variables.shape.entries(payload) } else { [] }
+    if !variables.is_declared {
+        server.cel.put(mut fields, EVENT, context.datum())
+        return fields
+    }
+    let given: Vec<server.cel.Entry> = [server.cel.Entry { name: EVENT.clone(), value: context.datum() }]
+    for field in fields { if variables.shape.names.contains(field.name) { server.cel.put(mut given, field.name, field.value) } }
+    given
+}
+
+priv fn declared_name(mut shapes: Vec<server.cel.Shape>, name: str, shape: FieldShape) -> str {
+    if !shape.is_plain_record() { return shape.type_name() }
+    let fields: Vec<server.cel.Field> = []
+    for index in 0..shape.names.len() { fields.push(server.cel.Field { name: shape.names[index].clone(), type_name: declared_name(mut shapes, "$name.${shape.names[index]}", shape.parts[index]) }) }
+    shapes.push(server.cel.Shape { name: name.clone(), fields })
+    name.clone()
+}
+
+priv fn event_variable() -> server.cel.Variable { server.cel.Variable { name: EVENT.clone(), type_name: EVENT_TYPE.clone() } }
+
+priv fn event_shapes() -> Vec<server.cel.Shape> {
+    let account = "$EVENT_TYPE.account"
+    [
+        server.cel.Shape { name: account.clone(), fields: [text_field("id"), text_field("label"), text_field("identity")] },
+        server.cel.Shape { name: EVENT_TYPE.clone(), fields: [text_field("eventId"), text_field("name"), text_field("timestamp"), server.cel.Field { name: "account", type_name: account.clone() }] },
+    ]
+}
+
+priv fn text_field(name: str) -> server.cel.Field { server.cel.Field { name: name.clone(), type_name: "string" } }
+
+priv fn Context.datum(context: Context) -> server.cel.Datum {
+    let entries = [text_entry("eventId", context.event_id), text_entry("name", context.name), text_entry("timestamp", context.at)].to_vec()
+    if context.account is .Some(id) { entries.push(server.cel.Entry { name: "account", value: .Map { entries: [text_entry("id", id)] } }) }
+    .Map { entries }
+}
+
+priv fn text_entry(name: str, text: str) -> server.cel.Entry { server.cel.Entry { name: name.clone(), value: .Text { text: text.clone() } } }

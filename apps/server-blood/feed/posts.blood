@@ -1,0 +1,59 @@
+namespace server.feed
+
+priv const INSERT_POST: str = """
+    insert or ignore into feed_posts (
+      id, root_id, reply_to_id, machine_id, author_kind, author_agent_id,
+      author, text, media, mentions, created_at
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+priv const UPSERT_LIKE: str = """
+    insert into feed_likes (post_id, liker, person, liked, updated_at)
+      values (?, ?, ?, ?, ?)
+      on conflict(post_id, liker) do update set
+        person = excluded.person, liked = excluded.liked, updated_at = excluded.updated_at
+      where excluded.updated_at > feed_likes.updated_at
+    """
+priv const INSERT_DELETION: str = "insert or ignore into feed_deletions (post_id, deleted_at) values (?, ?)"
+priv const DELETE_POSTS: str = "delete from feed_posts where id = ?1 or root_id = ?1"
+priv const DELETION_OF: str = "select 1 from feed_deletions where post_id in (?, ?)"
+
+pub fn record_post(mut db: server.db.Database, post: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    if db.has(DELETION_OF, [sql.text(post.said("id")), sql.text(post.said("rootId"))])? { return false }
+    let author = post.record("author")
+    let values: Vec<sql.Val> = [
+        sql.text(post.said("id")),
+        sql.text(post.said("rootId")),
+        server.db.maybe(post.owned("replyToId")),
+        sql.text(post.said("machineId")),
+        sql.text(author.said("kind")),
+        server.db.maybe(author.owned("agentId")),
+        sql.text(author.to_json()),
+        sql.text(post.said("text")),
+        sql.text(server.values.list(post.items_of("media").to_vec()).to_json()),
+        sql.text(server.values.list(post.items_of("mentions").to_vec()).to_json()),
+        sql.text(post.said("createdAt")),
+    ]
+    db.run(INSERT_POST, values)? > 0
+}
+
+pub fn record_like(mut db: server.db.Database, like: server.values.Value) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    let person = like.record("by")
+    let values: Vec<sql.Val> = [
+        sql.text(like.said("postId")),
+        sql.text(person_key(person)),
+        sql.text(person.to_json()),
+        server.db.flag(like.is_on("liked")),
+        sql.text(like.said("at")),
+    ]
+    db.run(UPSERT_LIKE, values)? > 0
+}
+
+pub fn delete_post(mut db: server.db.Database, id: str, at: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try {
+        let is_new = db.run(INSERT_DELETION, [sql.text(id), sql.text(at)])? > 0
+        let _ = db.run(DELETE_POSTS, [sql.text(id)])?
+        is_new
+    } })?
+}
+
+priv fn person_key(person: server.values.Value) -> str { if person.is_text("kind", "user") { "user" } else { "${person.said("machineId")}:${person.said("agentId")}" } }

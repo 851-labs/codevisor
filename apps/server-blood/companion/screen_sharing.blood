@@ -1,0 +1,154 @@
+namespace server.companion
+
+priv const PLACE: str = "/v1/screen-sharing"
+priv const MOST_BYTES: u64 = 307200
+priv const MOST_ADDRESSES: u64 = 32
+priv const LONGEST_ADDRESS: u64 = 64
+priv const LONGEST_RELAY: u64 = 512
+priv const LONGEST_APP_NAME: u64 = 64
+priv const ID: str = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$"
+priv const TARGET: str = "(?i)^((computer-use|simulator):)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$"
+priv const ENDPOINT: str = "(?i)^[0-9a-f]{64}$$"
+priv const SIGNATURE: str = "(?i)^[0-9a-f]{128}$$"
+
+priv const NATIVE_ONLY: str = "Native clients only"
+priv const TOO_LARGE: str = "Screen Sharing request is too large"
+priv const BAD_REQUEST: str = "Invalid Screen Sharing request"
+priv const BAD_IDENTITY: str = "Invalid Screen Sharing identity"
+priv const BAD_MEDIA: str = "Invalid Screen Sharing media or display"
+priv const BAD_DISPLAY: str = "Invalid Screen Sharing display"
+priv const NO_WEB_RTC: str = "Update Codevisor on this device to view this Mac. Screen Sharing no longer uses WebRTC."
+priv const NO_HOST: str = "Screen Sharing requires the native Codevisor app on a Mac"
+priv const NO_DESKTOP: str = "This machine has no desktop to share"
+priv const SLOW_HOST: str = "The host Mac didn't answer in time; its screen capture may be stuck. Retry in a minute."
+priv const STOPPED_HOST: str = "Codevisor on the host Mac isn't sharing right now. Open a Codevisor window there, then retry."
+priv const LOST_HOST: str = "Open or update Codevisor on the host Mac, then retry Screen Sharing"
+
+pub fn refuse_websites(request: server.http.Request) fails { server.http.Refused } {
+    if request.header("origin") is .Some(_) || request.header("sec-fetch-site") is .Some(_) { fail server.http.refused(403, NATIVE_ONLY) }
+}
+
+pub fn shares_screen(app: server.app.App) -> bool { app.settings.uses_desktop && std.os.target() == .MacOs }
+
+pub fn screen_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.path != PLACE { return .None }
+    refuse_websites(request)?
+    if request.method != "POST" { fail server.http.refused(405, "Use POST for Screen Sharing") }
+    let wish = wish_in(mut connection)?
+    .Some(server.http.ok(answer(app, wish)?).with_header("Cache-Control", "no-store"))
+}
+
+priv fn wish_in(mut connection: server.http.Connection) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let bytes = try {
+        connection.body(MOST_BYTES)?
+    } catch {
+        server.http.Refused { status, .. } => fail server.http.refused(status, if status == 413 { TOO_LARGE } else { BAD_REQUEST }),
+        server.http.Gone {} => fail server.http.Gone {},
+    }
+    let given = server.values.parse_json(bytes.view_of()) ?? fail server.http.bad_request(BAD_REQUEST)
+    let wish = server.shapes.trimmed("ScreenSharingRequest", given) ?? fail server.http.bad_request(BAD_REQUEST)
+    if given.has("offer") && !wish.is_text("engine", "v2") { fail server.http.bad_request(NO_WEB_RTC) }
+    wish
+}
+
+priv fn answer(app: server.app.App, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if !["workspaceId", "paneId", "viewerId"].to_vec().all({ name => server.text.matches(wish.said(name), ID) }) { fail server.http.bad_request(BAD_IDENTITY) }
+    let offer = server.vnc.offer_of(app)
+    if offer is .None && !is_identified(wish) { return update_needed(app) }
+    if complaint_about(wish, offer is .Some(_)) is .Some(complaint) { fail server.http.bad_request(complaint) }
+    if offer is .Some(shared) { return server.vnc.answer(app, shared, with_clean_name(wish)) }
+    if !shares_screen(app) { fail server.http.refused(501, if app.settings.desktop_folder is .None { NO_HOST } else { NO_DESKTOP }) }
+    let payload = server.values.object().with_text("type", "screenSharing").with("request", with_clean_name(wish))
+    let told = ask_app(app, payload) catch { refusal => fail host_failure(refusal.message) }
+    server.shapes.trimmed("ScreenSharingReply", told) ?? fail host_failure("")
+}
+
+fn complaint_about(wish: server.values.Value, has_desktop: bool) -> Option<str> {
+    if !has_good_app(wish) || !has_good_session(wish) { return .Some(BAD_IDENTITY.clone()) }
+    let is_restart = wish.is_text("operation", "restart")
+    if is_restart && !has_desktop { return .Some(BAD_REQUEST.clone()) }
+    if is_restart || wish.is_text("operation", "start") {
+        if !wish.is_text("engine", "v2") || !is_media(wish.record("media")) || !has_target(wish) { return .Some(BAD_MEDIA.clone()) }
+        if !is_complete_start(wish) { return .Some(BAD_IDENTITY.clone()) }
+    }
+    if wish.owned("displayId") is .Some(display) { if !names_display(display, has_desktop) { return .Some(BAD_DISPLAY.clone()) } }
+    .None
+}
+
+priv fn names_display(display: str, has_desktop: bool) -> bool {
+    let is_desktop = display == server.vnc.DESKTOP_ID || display == server.vnc.SCREEN_ID
+    server.text.matches(display, TARGET) || (has_desktop && is_desktop)
+}
+
+priv fn is_identified(wish: server.values.Value) -> bool {
+    wish.has("app") || wish.is_text("operation", "stop") || (wish.is_text("operation", "heartbeat") && wish.has("session"))
+}
+
+priv fn has_good_app(wish: server.values.Value) -> bool {
+    if !wish.has("app") { return true }
+    let app = wish.record("app")
+    server.text.matches(app.said("key"), ENDPOINT) && clean_name(app.said("name")) != ""
+}
+
+priv fn has_good_session(wish: server.values.Value) -> bool {
+    let session = wish.owned("session") ?? return true
+    server.text.matches(session, ENDPOINT)
+}
+
+priv fn has_target(wish: server.values.Value) -> bool {
+    let display = wish.owned("displayId") ?? return wish.has("app")
+    server.text.matches(display, TARGET)
+}
+
+priv fn is_media(media: server.values.Value) -> bool {
+    let addresses = media.texts_of("directAddrs")
+    server.text.matches(media.said("endpointId"), ENDPOINT)
+        && server.text.unit_length(media.said("relayUrl")) <= LONGEST_RELAY
+        && addresses.len() <= MOST_ADDRESSES
+        && addresses.all({ address => server.text.unit_length(address) <= LONGEST_ADDRESS })
+}
+
+priv fn is_complete_start(wish: server.values.Value) -> bool {
+    if !wish.has("app") { return true }
+    let proof = wish.record("proof")
+    wish.has("intent")
+        && server.text.matches(proof.said("nonce"), ENDPOINT)
+        && server.text.matches(proof.said("signature"), SIGNATURE)
+        && std.text.lower(wish.record("media").said("endpointId")) == std.text.lower(wish.record("app").said("key"))
+}
+
+priv fn with_clean_name(wish: server.values.Value) -> server.values.Value {
+    if !wish.has("app") { return wish.clone() }
+    let app = wish.record("app")
+    let name = clean_name(app.said("name"))
+    wish.clone().with("app", app.with_text("name", name))
+}
+
+fn clean_name(name: str) -> str {
+    let printable = server.text.replaced(name, r"[\p{Cc}\x{2028}\x{2029}]", { _ => "" })
+    let shown: str = ""
+    let count: u64 = 0
+    for letter in std.text.trim(printable).chars() {
+        if count == LONGEST_APP_NAME { break }
+        shown.push_char(letter)
+        count += 1
+    }
+    shown
+}
+
+priv fn update_needed(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    server.values.object()
+        .with_number("version", 1)
+        .with_text("status", "unavailable")
+        .with_text("reason", "update-needed")
+        .with_text("message", "Update Codevisor on this device to view ${server.fleet.own_name(app)}.")
+        .with("displays", server.values.list([]))
+}
+
+fn host_failure(message: str) -> server.http.Refused {
+    match message {
+        "Screen Sharing host timed out." | "Computer Use helper timed out" => server.http.refused(504, SLOW_HOST),
+        "Screen Sharing host is stopped." => server.http.refused(503, STOPPED_HOST),
+        _ => server.http.refused(503, LOST_HOST),
+    }
+}

@@ -1,0 +1,62 @@
+namespace server.chats
+
+pub struct Summary { pub text: str, pub plan: Option<str>, pub fields: server.values.Value }
+
+pub fn assistant_summary(mut db: server.db.Database, chat: str, item: str) -> Summary needs { server.db.Host } fails { server.db.Failure } {
+    let fields = server.values.object()
+    let text = ""
+    let answer = latest_answer(mut db, chat, item)?
+    if answer is .Some(entry) { text = read_text(mut db, item, entry.entry_key, PREVIEW_UNITS)? }
+    fields = fields.with_text("text", text)
+    let plan: Option<str> = .None
+    if read_entry(mut db, item, "plan")? is .Some(_) {
+        let written = read_text(mut db, item, "plan", PREVIEW_UNITS)?
+        fields = fields.with_some("planResource", text_resource(mut db, item, "plan")?).with_text("planDocument", written)
+        plan = .Some(written)
+    }
+    if answer is .Some(entry) { fields = with_answer(mut db, item, entry, fields)? }
+    Summary { text, plan, fields }
+}
+
+priv fn with_answer(mut db: server.db.Database, item: str, entry: Entry, fields: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let payload = stored_object(entry.payload)
+    let shown = fields.clone()
+        .with_some("textResource", text_resource(mut db, item, entry.entry_key)?)
+        .with_text("messageId", payload.owned("messageId") ?? entry.entry_key)
+        .with_real("textGeneration", payload.number_of("generation") ?? 0.0)
+        .with_real("textRevision", entry.revision.to_f64())
+        .with_real("textPosition", entry.position.to_f64())
+    let phase = entry.phase ?? ""
+    if phase == "commentary" || phase == "final" { shown.with_text("phase", phase) } else { shown }
+}
+
+priv fn latest_answer(mut db: server.db.Database, chat: str, item: str) -> Option<Entry> needs { server.db.Host } fails { server.db.Failure } {
+    let entries = [entry.clone() for entry in text_entries(mut db, item, "")? if entry.text_length > 0]
+    let has_commentary = false
+    for entry in entries { if entry.is_commentary() { has_commentary = true } }
+    let hides_commentary = has_commentary && is_streaming(mut db, chat, item)?
+    let latest: Option<Entry> = .None
+    for entry in entries {
+        if hides_commentary && entry.is_commentary() { continue }
+        let is_better = match latest {
+            .Some(known) => entry.is_better_answer_than(known),
+            .None => true,
+        }
+        if is_better { latest = .Some(entry.clone()) }
+    }
+    latest
+}
+
+priv fn Entry.is_commentary(entry: Entry) -> bool { (entry.phase ?? "") == "commentary" }
+
+priv fn Entry.is_better_answer_than(entry: Entry, other: Entry) -> bool {
+    if entry.is_commentary() != other.is_commentary() { return other.is_commentary() }
+    entry.position > other.position
+}
+
+priv fn is_streaming(mut db: server.db.Database, chat: str, item: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    match read_item(mut db, chat, item)? {
+        .Some(found) => found.status == "streaming",
+        .None => false,
+    }
+}

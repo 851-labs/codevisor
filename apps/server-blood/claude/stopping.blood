@@ -1,0 +1,79 @@
+namespace server.claude
+
+priv const STOP_PATIENCE_NS: u64 = 1500000000
+
+@derive(Eq, Copy) priv enum Stop { Interrupt, EndSession }
+
+priv linear struct Stopper { client: server.harness.Client, stop: Stop, refused: std.sync.Sink<StopSignal> }
+
+pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } { session.stop_turn(.Interrupt) }
+
+pub fn Session.pause_for_restart(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    session.stop_turn(if session.recipe.resumes_turns { .EndSession } else { .Interrupt })
+}
+
+priv fn Session.stop_turn(session: Session, stop: Stop) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    let signals = std.sync.Channel.unbounded<StopSignal>()
+    defer std.sync.Channel.release(move signals)
+    let running = session.act { mut state => state.begin_stop(signals.sink()) }
+    let .Some(turn) = running else { return server.harness.Stopped {} }
+
+    session.ask_to_stop(stop, signals.sink())
+    let is_refused = signals.recv_timeout(STOP_PATIENCE_NS) is .Ok(.Refused)
+    let is_reusable = session.act { mut state => state.end_stop(turn, stop == .Interrupt && !is_refused) }
+    if is_reusable { return server.harness.Stopped {} }
+
+    session.shut()
+    let client = session.client()
+    client.close()
+    server.harness.Client.release(move client)
+    server.harness.Stopped { retires: true, resumes_turn: stop == .EndSession && !is_refused }
+}
+
+priv fn State.begin_stop(mut state: State, move watcher: std.sync.Sink<StopSignal>) -> Option<str> needs { server.harness.EmitHost } {
+    if !state.turn.is_active && state.user_commands > 0 { state.notice_turn() }
+    state.cancel_questions()
+    if !state.turn.is_active {
+        std.sync.Sink.release(move watcher)
+        return .None
+    }
+    state.is_stopping = true
+    state.is_interrupted = true
+    state.watchers.push_linear(move watcher)
+    .Some(state.turn.id.clone())
+}
+
+priv fn State.end_stop(mut state: State, turn: str, keeps_process: bool) -> bool needs { server.harness.EmitHost } {
+    state.is_stopping = false
+    let has_settled = !state.turn.is_active || state.turn.id != turn
+    if keeps_process && has_settled && !state.has_ended {
+        if !state.turn.is_active { state.take_later_prompt() }
+        return true
+    }
+    state.retire()
+    state.drop_background()
+    state.leave_goal("paused")
+    state.finish_turn("cancelled", server.values.object())
+    false
+}
+
+priv fn Session.ask_to_stop(session: Session, stop: Stop, move refused: std.sync.Sink<StopSignal>) needs { server.harness.HarnessHost } {
+    let stopper = Stopper { client: session.client(), stop, refused: move refused }
+    session.host.crew.keep(std.sys.Thread.spawn<Stopper, ()>(move stopper, std.sys.Thread.Options {}, |move stopper| {
+        if (try stopper.stop.request(stopper.client)) is .Err(_) { let _ = stopper.refused.send(.Refused) }
+        Stopper.release(move stopper)
+    }), { move unsent => Stopper.release(move unsent) })
+}
+
+priv fn Stop.request(stop: Stop, client: server.harness.Client) fails { server.harness.Refusal } {
+    let _ = match stop {
+        .Interrupt => client.request("interrupt", server.values.object())?,
+        .EndSession => client.request("end_session", server.values.object().with_text("reason", RESUME_REASON))?,
+    }
+}
+
+priv fn Stopper.release(move stopper: Stopper) {
+    let Stopper { client, stop, refused } = move stopper
+    server.harness.Client.release(move client)
+    std.sync.Sink.release(move refused)
+}

@@ -1,0 +1,102 @@
+namespace server.plugins.events
+
+pub linear struct Board {
+    types: server.app.Notes,
+    routes: server.app.Notes,
+    subscribed: server.app.Names,
+    hooks: server.app.Notes,
+    seen: server.app.Names,
+    priv table: std.sync.Shared<std.sync.Mutex<Table>>,
+}
+
+linear struct Stop { priv flag: std.sync.Shared<std.sync.WaitFlag> }
+
+priv linear struct Running { key: str, source: server.values.Value, stop: Stop }
+
+priv linear struct Table { running: Vec<Running>, filters: Map<str, Option<server.plugins.filters.Filter>>, is_closed: bool }
+
+pub fn Board.new() -> Board {
+    let table = Table { running: Vec.new_linear<Running>(), filters: Map.new<str, Option<server.plugins.filters.Filter>>(), is_closed: false }
+    Board { types: server.app.Notes.new(), routes: server.app.Notes.new(), subscribed: server.app.Names.new(), hooks: server.app.Notes.new(), seen: server.app.Names.new(), table: std.sync.Shared.new_mutex(move table) }
+}
+
+pub fn Board.share(board: Board) -> Board {
+    Board { types: board.types.share(), routes: board.routes.share(), subscribed: board.subscribed.share(), hooks: board.hooks.share(), seen: board.seen.share(), table: board.table.share() }
+}
+
+pub fn Board.release(move board: Board) {
+    let Board { types, routes, subscribed, hooks, seen, table } = move board
+    server.app.Notes.release(move types)
+    server.app.Notes.release(move routes)
+    server.app.Names.release(move subscribed)
+    server.app.Notes.release(move hooks)
+    server.app.Names.release(move seen)
+    std.sync.Shared.release_mutex_with(move table, { move last =>
+        let Table { running, filters, is_closed } = move last
+        std.Vec.drain_with(move running, { move known => Running.end(move known) })
+    })
+}
+
+pub fn Board.stop_all(board: Board) {
+    let all = board.table.with_mutex({ mut table =>
+        table.is_closed = true
+        std.mem.replace(mut table.running, Vec.new_linear<Running>())
+    })
+    std.Vec.drain_with(move all, { move known => Running.end(move known) })
+}
+
+fn Board.sources(board: Board) -> Vec<server.values.Value> { board.table.with_mutex({ mut table => [known.source.clone() for known in table.running] }) }
+
+fn Board.keys(board: Board) -> Vec<str> { board.table.with_mutex({ mut table => [known.key.clone() for known in table.running] }) }
+
+fn Board.begin(board: Board, key: str, source: server.values.Value) -> Option<Stop> {
+    board.table.with_mutex({ mut table =>
+        if table.is_closed || table.running.any({ known => known.key == key }) { return Option<Stop>.None }
+        let stop = Stop.new()
+        table.running.push_linear(Running { key: key.clone(), source: source.clone(), stop: stop.share() })
+        Option<Stop>.Some(move stop)
+    })
+}
+
+fn Board.stop(board: Board, key: str) {
+    let taken: Option<Running> = board.table.with_mutex({ mut table =>
+        let .Some(at) = table.running.find_index({ known => known.key == key }) else { return Option<Running>.None }
+        let known: Option<Running> = try table.running.swap_remove(at)
+        move known
+    })
+    if move taken is .Some(running) { Running.end(move running) }
+}
+
+fn Board.known_filter(board: Board, subscription: str) -> Option<Option<server.plugins.filters.Filter>> {
+    board.table.with_mutex({ mut table =>
+        let known: Option<Option<server.plugins.filters.Filter>> = if table.filters.lookup(subscription) is .Some(filter) { .Some(filter.clone()) } else { .None }
+        known
+    })
+}
+
+fn Board.keep_filter(board: Board, subscription: str, filter: Option<server.plugins.filters.Filter>) {
+    board.table.with_mutex({ mut table => table.filters.insert(subscription.clone(), filter.clone()) })
+}
+
+fn Board.forget_filter(board: Board, subscription: str) { board.table.with_mutex({ mut table => let _ = table.filters.remove(subscription) }) }
+
+fn Stop.new() -> Stop { Stop { flag: std.sync.Shared.new(std.sync.WaitFlag.new()) } }
+
+fn Stop.share(stop: Stop) -> Stop { Stop { flag: stop.flag.share() } }
+
+fn Stop.release(move stop: Stop) {
+    let Stop { flag } = move stop
+    std.sync.Shared.release_with(move flag, { move last => std.sync.WaitFlag.close(move last) })
+}
+
+fn Stop.is_set(stop: Stop) -> bool { stop.flag.with { flag => flag.is_set() } }
+
+fn Stop.wait(stop: Stop, ms: f64) { let _ = stop.flag.with { flag => flag.wait_timeout((std.f64.max(ms, 0.0) * NS_IN_MS).to_u64()) } }
+
+priv const NS_IN_MS: f64 = 1000000.0
+
+priv fn Running.end(move running: Running) {
+    let Running { key, source, stop } = move running
+    stop.flag.with { flag => flag.notify_all() }
+    Stop.release(move stop)
+}

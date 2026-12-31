@@ -1,0 +1,58 @@
+namespace server.settings
+
+pub fn answer(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match answer_browser(mut db, call)? {
+        .NotMine => {},
+        known => return known,
+    }
+    match call.method.clone() {
+        "issuePairingToken" => server.db.found_text(issue_token(mut db)?),
+        "verifyBearerToken" => server.db.found_flag(is_token(mut db, call.text(0))?),
+        "getOrCreateInstanceId" => server.db.found_text(machine_id(mut db)?),
+        "getOrCreateConnectionToken" => server.db.found_text(connection_token(mut db)?),
+        "rotateConnectionToken" => server.db.found_text(rotate_connection_token(mut db)?),
+        "getMachineSetting" => server.db.found_maybe_text(db.setting(call.text(0))?),
+        "setMachineSetting" => {
+            db.set_setting(call.text(0), call.maybe_text(1))?
+            .Nothing
+        },
+        "listHarnessUpdateStates" => server.db.found_all(harness_updates(mut db)?),
+        "setHarnessUpdateState" => {
+            save_harness_update(mut db, call.value(0))?
+            server.db.found(call.value(0).to_owned())
+        },
+        "getUpdateInfo" => server.db.found(app_update(mut db)?),
+        "setUpdateInfo" => {
+            save_app_update(mut db, call.value(0))?
+            server.db.found(call.value(0).to_owned())
+        },
+        "getSyncEntries" => server.db.found_all(synced_entries(mut db, call.text(0))?),
+        "mergeSyncEntries" => server.db.found(merge_synced_entries(mut db, call.text(0), call.list(1))?.described()),
+        "releaseFreeSpaceBatch" => server.db.found_flag(db.release_space()?),
+        _ => .NotMine,
+    }
+}
+
+priv fn answer_browser(mut db: server.db.Database, call: server.db.Call) -> server.db.Answer needs { server.db.Host } fails { server.db.Failure } {
+    match call.method.clone() {
+        "exchangeBrowserCookies" => server.db.found(exchange_cookies(mut db, call.list(0))?),
+        "getBrowserNavigation" => server.db.found_maybe(page_in(mut db, call.text(0))?),
+        "setBrowserNavigation" => {
+            set_page_in(mut db, call.text(0), call.value(1))?
+            .Nothing
+        },
+        "getBrowserFavicon" => {
+            let .Some(bytes) = icon(mut db, call.text(0))? else { return .Nothing }
+            server.db.found_text(std.enc.base64_str(bytes, .Standard))
+        },
+        "putBrowserFavicon" => {
+            save_icon(mut db, call.text(0), call.bytes(1))?
+            .Nothing
+        },
+        _ => .NotMine,
+    }
+}
+
+priv fn Merged.described(merged: Merged) -> server.values.Value {
+    server.values.object().with("merged", server.values.list(merged.all.clone())).with("changed", server.values.list(merged.changed.clone()))
+}

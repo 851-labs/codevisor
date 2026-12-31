@@ -1,0 +1,136 @@
+namespace server.processes
+
+priv const TICK_NS: u64 = 50000000
+priv const PATIENCE_NS: u64 = 5000000000
+
+pub struct Followed { pub status: std.sys.Exit, pub said: Vec<str>, pub was_cancelled: bool }
+
+pub fn Launch.follow(
+    launch: Launch,
+    on_line: (str, str) -> (),
+    is_cancelled: () -> bool,
+) -> Followed needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let child = launch.start()?
+    let stdout = OutputLines.new("stdout")
+    let stderr = OutputLines.new("stderr")
+    let said: Vec<str> = []
+    let chunk = std.bytes.Bytes.new()
+
+    let is_open = true
+    while is_open && !is_cancelled() {
+        is_open = read_within(mut child, .Stderr, mut chunk, TICK_NS)
+        report(mut stderr, chunk.view_of(), mut said, on_line)
+        let _ = read_within(mut child, .Stdout, mut chunk, 0)
+        let ignored: Vec<str> = []
+        report(mut stdout, chunk.view_of(), mut ignored, on_line)
+    }
+    if is_cancelled() {
+        stop_politely(move child)
+        return Followed { status: .Unknown, said, was_cancelled: true }
+    }
+
+    let output = finished(move child)?
+    let rest: Vec<str> = []
+    report(mut stdout, std.bytes.of_str(output.stdout), mut rest, on_line)
+    finish(mut stdout, mut rest, on_line)
+    finish(mut stderr, mut said, on_line)
+    Followed { status: output.status, said, was_cancelled: false }
+}
+
+pub fn Launch.hear(launch: Launch, on_text: (str) -> (), is_cancelled: () -> bool) -> Option<std.sys.Exit> needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let child = launch.start()?
+    let chunk = std.bytes.Bytes.new()
+    let is_open = true
+    while is_open && !is_cancelled() {
+        is_open = read_within(mut child, .Stderr, mut chunk, TICK_NS)
+        on_text(std.text.from_utf8_lossy(chunk.view_of()))
+        let _ = read_within(mut child, .Stdout, mut chunk, 0)
+        on_text(std.text.from_utf8_lossy(chunk.view_of()))
+    }
+    if is_cancelled() {
+        stop_politely(move child)
+        return .None
+    }
+
+    let output = finished(move child)?
+    on_text(output.stdout)
+    .Some(output.status)
+}
+
+pub fn Launch.output_unless(launch: Launch, is_cancelled: () -> bool) -> Option<std.sys.Output> needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let child = launch.start()?
+    let chunk = std.bytes.Bytes.new()
+    let said: Vec<u8> = []
+
+    let is_open = true
+    while is_open && !is_cancelled() {
+        is_open = read_within(mut child, .Stderr, mut chunk, TICK_NS)
+        said.push_bytes(chunk.view_of())
+    }
+    if is_cancelled() {
+        stop_politely(move child)
+        return .None
+    }
+
+    let output = finished(move child)?
+    output.stderr = std.text.from_utf8_lossy(said)
+    .Some(output)
+}
+
+pub fn Launch.exchange_unless(launch: Launch, input: [u8], is_cancelled: () -> bool) -> Option<Exchanged> needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let child = launch.start()?
+    let _ = try child.write_all(input)
+    child.close_stdin()
+    let chunk = std.bytes.Bytes.new()
+    let stdout = std.bytes.Bytes.new()
+    let complaints: Vec<u8> = []
+
+    let is_open = true
+    while is_open && !is_cancelled() {
+        is_open = read_within(mut child, .Stdout, mut chunk, TICK_NS)
+        stdout.push_bytes(chunk.view_of())
+        let _ = read_within(mut child, .Stderr, mut chunk, 0)
+        complaints.push_bytes(chunk.view_of())
+    }
+    if is_cancelled() {
+        stop_politely(move child)
+        return .None
+    }
+
+    let output = finished(move child)?
+    complaints.push_bytes(std.bytes.of_str(output.stderr))
+    .Some(Exchanged { status: output.status, stdout, stderr: std.text.from_utf8_lossy(complaints) })
+}
+
+@derive(Copy, Eq) priv enum Pipe { Stdout, Stderr }
+
+priv fn read_within(mut child: std.sys.IoChild, pipe: Pipe, mut chunk: std.bytes.Bytes, timeout_ns: u64) -> bool {
+    chunk.clear()
+    let read = match pipe {
+        .Stdout => try child.read_stdout_within(mut chunk, timeout_ns),
+        .Stderr => try child.read_stderr_within(mut chunk, timeout_ns),
+    }
+    match read {
+        .Ok(count) => count > 0,
+        .Err(error) => error.kind == .TimedOut,
+    }
+}
+
+priv fn report(mut lines: OutputLines, bytes: [u8], mut said: Vec<str>, on_line: (str, str) -> ()) {
+    for line in lines.take(bytes) {
+        on_line(lines.name, line)
+        said.push(line.clone())
+    }
+}
+
+priv fn finish(mut lines: OutputLines, mut said: Vec<str>, on_line: (str, str) -> ()) {
+    let .Some(line) = lines.finish() else { return }
+    on_line(lines.name, line)
+    said.push(line)
+}
+
+priv fn stop_politely(move child: std.sys.IoChild) needs { std.sys.Process } {
+    signal_child(child, std.sys.Signal.Term.number())
+    let _ = try child.wait_within(PATIENCE_NS)
+    std.sys.IoChild.abort(move child)
+}

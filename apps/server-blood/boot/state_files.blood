@@ -1,0 +1,11 @@
+namespace server.boot
+
+pub fn write_state(path: str, state: server.values.Value) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.thrown.Thrown } {
+    server.files.create_folders(server.files.folder_of(path))?
+    server.files.write_privately(path, "${state.to_json()}\n")?
+}
+
+pub fn read_state(path: str) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(path)
+    server.values.parse_json_text(text?)
+}

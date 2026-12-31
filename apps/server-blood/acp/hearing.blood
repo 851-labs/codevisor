@@ -1,0 +1,142 @@
+namespace server.acp
+
+priv const METHOD_NOT_FOUND: f64 = -32601.0
+priv const INVALID_PARAMS: f64 = -32602.0
+priv const GROK_PREFIXES: [str; 2] = ["_x.ai/", "x.ai/"]
+priv const CURSOR_PREFIX: str = "cursor/"
+
+pub fn State.hear(mut state: State, method: str, params: server.values.Value) -> Option<AnnouncedCommands> needs { server.harness.EmitHost } {
+    if method != "session/update" {
+        state.hear_extension(method, params)
+        return .None
+    }
+    if state.flavour == .Cursor && server.cursor.is_announcement(params) {
+        let events = state.cursor.take_announcement(params)
+        state.relay_all(events)
+        return .None
+    }
+    let notice = notice_from(params)?
+    if notice.update.is_text("sessionUpdate", "current_mode_update") {
+        state.permissions.note_mode(notice.session, owned_text(notice.update, "currentModeId") ?? "")
+    }
+    let announced: Option<AnnouncedCommands> = if notice.update.is_text("sessionUpdate", "available_commands_update") {
+        .Some(state.skills.announce(notice.session, notice.update.items_of("availableCommands")))
+    } else {
+        .None
+    }
+    let events = state.events_from(notice)
+    state.relay_all(events)
+    announced
+}
+
+pub fn State.serve(mut state: State, request: server.values.Value, method: str, params: server.values.Value) needs { server.harness.EmitHost } {
+    if method == "session/request_permission" { return state.serve_permission(request, params) }
+    let is_known = match state.flavour {
+        .Plain | .OpenCode => false,
+        .Grok => state.serve_grok(request, plain_method(method, GROK_PREFIXES), params),
+        .Cursor => state.serve_cursor(request, plain_method(method, [CURSOR_PREFIX]), params),
+    }
+    if is_known { return }
+    state.client.refuse_with(request, server.values.object()
+        .with_real("code", METHOD_NOT_FOUND)
+        .with("data", server.values.object().with_text("method", method))
+        .with_text("message", "\"Method not found\": $method"))
+}
+
+priv fn State.events_from(mut state: State, notice: Notice) -> Vec<server.journal.Event> {
+    match state.flavour {
+        .Plain => [event_from(notice.session, notice.update)],
+        .Grok => state.grok.take_update(notice),
+        .Cursor => state.cursor.take_update(notice),
+        .OpenCode => state.opencode.take(notice.session, server.opencode.with_skill_read(notice.update)),
+    }
+}
+
+priv fn State.hear_extension(mut state: State, method: str, params: server.values.Value) needs { server.harness.EmitHost } {
+    match state.flavour {
+        .Plain => {},
+        .Grok => state.hear_grok(plain_method(method, GROK_PREFIXES), params),
+        .Cursor => { let _ = state.hear_cursor(plain_method(method, [CURSOR_PREFIX]), params) },
+        .OpenCode => {
+            if method != server.opencode.CHILD_UPDATE_METHOD { return }
+            let events = state.opencode.take_child(server.opencode.with_child_skill_read(params))
+            state.relay_all(events)
+        },
+    }
+}
+
+priv fn State.hear_grok(mut state: State, name: str, params: server.values.Value) needs { server.harness.EmitHost } {
+    match name {
+        "session_notification" => {
+            let events = state.grok.take_notification(params, server.text.moment_text(server.text.now_ms()))
+            state.relay_all(events)
+        },
+        "queue/changed" => {
+            let event = state.grok.start_fallback_turn(params)
+            state.relay_some(event)
+        },
+        "session/update" => {
+            let events = state.grok.take_session_update(params)
+            state.relay_all(events)
+        },
+        _ => {},
+    }
+}
+
+priv fn State.hear_cursor(mut state: State, name: str, params: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    if !server.harness.is_one_of(name, ["update_todos", "task", "generate_image"]) { return false }
+    if !state.is_attached { return true }
+    let session = state.session.clone()
+    let event = match name {
+        "update_todos" => state.cursor.take_todos(params, session),
+        "task" => state.cursor.take_task(params, session),
+        _ => server.cursor.image_event(params, session),
+    }
+    state.relay_some(event)
+    true
+}
+
+priv fn State.serve_permission(mut state: State, request: server.values.Value, params: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(asked) = permission_request(params) else { return state.client.refuse(request, INVALID_PARAMS, "Invalid params") }
+    if state.permissions.automatic_outcome(asked) is .Some(outcome) { return state.client.answer(request, outcome) }
+    state.hold_or_answer(request, permission_question(asked), cancelled())
+}
+
+priv fn State.serve_grok(mut state: State, request: server.values.Value, name: str, params: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    let asked = match name {
+        "exit_plan_mode" => server.grok.plan_question(params),
+        "ask_user_question" => server.grok.user_question(params),
+        _ => return false,
+    }
+    state.hold_or_answer(request, asked, server.values.object().with_text("outcome", "cancelled"))
+    true
+}
+
+priv fn State.serve_cursor(mut state: State, request: server.values.Value, name: str, params: server.values.Value) -> bool needs { server.harness.EmitHost } {
+    if state.hear_cursor(name, params) {
+        state.client.answer(request, server.values.object())
+        return true
+    }
+    if name != "ask_question" && name != "create_plan" { return false }
+    let session = state.session.clone()
+    let asked: Option<Asked> = if !state.is_attached {
+        .None
+    } else if name == "ask_question" {
+        server.cursor.user_question(params, session)
+    } else {
+        let todos = state.cursor.take_todos(params, session)
+        state.relay_some(todos)
+        server.cursor.plan_question(params, session)
+    }
+    state.hold_or_answer(request, asked, cancelled())
+    true
+}
+
+priv fn State.hold_or_answer(mut state: State, request: server.values.Value, asked: Option<Asked>, move fallback: server.values.Value) needs { server.harness.EmitHost } {
+    if asked is .Some(question) { state.hold(request, question.clone()) } else { state.client.answer(request, fallback) }
+}
+
+priv fn plain_method(method: str, prefixes: [str]) -> str {
+    for prefix in prefixes { if (try method.strip_prefix(prefix)) is .Ok(name) { return name.clone() } }
+    ""
+}

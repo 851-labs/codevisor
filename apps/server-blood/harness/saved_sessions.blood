@@ -1,0 +1,68 @@
+namespace server.harness
+
+priv const HEAD_BYTES: u64 = 262144
+priv const USUAL_LIMIT: u64 = 40
+priv const LONGEST_TITLE: u64 = 80
+priv const NS_IN_SAVED_MS: i64 = 1000000
+
+pub struct SavedSession { pub id: str, pub folder: str, pub title: Option<str> = .None, pub updated_ms: Option<i64> = .None, pub updated_text: Option<str> = .None }
+
+pub struct SavedFile { pub path: str, pub modified_ns: i64 }
+
+pub struct ListOptions { pub limit: Option<u64> = .None, pub wants_titles: bool = true }
+
+pub fn list_options_from(value: Option<server.values.Value>) -> ListOptions {
+    let given = value ?? server.values.object()
+    let limit = given.number_of("limit")
+    ListOptions {
+        limit: if limit is .Some(most) { .Some(std.f64.max(most, 0.0).to_u64()) } else { .None },
+        wants_titles: given.flag_of("titles") ?? true,
+    }
+}
+
+pub fn SavedSession.to_value(session: SavedSession) -> server.values.Value {
+    let described = server.values.object()
+        .with_text("sessionId", session.id)
+        .with_text("cwd", session.folder)
+        .with_some_text("title", session.title)
+    if session.updated_text is .Some(text) { return described.with_text("updatedAt", text) }
+    if session.updated_ms is .Some(ms) { described.with_text("updatedAt", server.text.moment_text(ms.to_f64())) } else { described }
+}
+
+pub fn newest_files(move files: Vec<SavedFile>, limit: Option<u64>) -> Vec<SavedFile> {
+    files.sort_by_key({ file => -file.modified_ns })
+    files.truncate(limit ?? USUAL_LIMIT)
+    files
+}
+
+pub fn saved_file(path: str) -> Option<SavedFile> needs { std.sys.Fs } {
+    let .Ok(info) = try server.files.target_info(path) else { return .None }
+    if info.kind == .Dir { return .None }
+    .Some(SavedFile { path: path.clone(), modified_ns: info.modified.ns })
+}
+
+pub fn SavedFile.modified_ms(file: SavedFile) -> i64 { file.modified_ns / NS_IN_SAVED_MS }
+
+pub fn SavedFile.lines(file: SavedFile) -> Vec<str> needs { std.sys.Fs, std.os.Libc } {
+    let .Ok(head) = try read_head(file.path) else { return [] }
+    [line.clone() for line in head.split("\n")]
+}
+
+pub fn first_line_title(text: str) -> Option<str> {
+    let trimmed = std.text.trim(text)
+    let end = trimmed.find("\n") ?? trimmed.len
+    let line = std.text.trim(trimmed[..end])
+    if line == "" { return .None }
+    if server.text.unit_length(line) <= LONGEST_TITLE { return .Some(line.clone()) }
+    .Some("${server.text.first_units(line, LONGEST_TITLE - 1)}…")
+}
+
+priv fn read_head(path: str) -> str needs { std.sys.Fs, std.os.Libc } fails { server.thrown.Thrown } {
+    let file = server.files.open_file(path)?
+    defer std.os.close_quiet(move file)
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < HEAD_BYTES {
+        if server.files.read_from(file, bytes.len(), HEAD_BYTES - bytes.len(), mut bytes)? == 0 { break }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}

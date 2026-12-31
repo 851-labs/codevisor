@@ -1,0 +1,21 @@
+namespace server.cloud
+
+priv const TOO_OLD: str = "the machine runs a Codevisor version without machine-to-machine channels"
+
+pub fn ask_machine(app: server.app.App, device: str, body: str, is_stopped: () -> bool) -> server.relay.Exchange needs { server.app.AppHost } fails { server.relay.ChannelFailure } {
+    let member = app.cloud.member() ?? fail server.relay.not_sent("not connected to the cloud relay", .None)
+    let .Some(opener) = move app.cloud.opener() else { fail server.relay.not_sent("not connected to the cloud relay", .None) }
+    defer server.relay.Opener.release(move opener)
+    if !opener.is_ready() { fail server.relay.not_sent("not connected to the cloud relay", .None) }
+    let machines = app.cloud.machines() ?? fail server.relay.not_sent("the cloud relay does not support machine-to-machine channels yet", .None)
+    let target = machine_with(machines, device) ?? fail server.relay.not_sent("no such machine on this account", .None)
+    if device == member.device { fail server.relay.not_sent("no such machine on this account", .None) }
+    if !target.is_on("online") { fail server.relay.not_sent("the machine is offline", .None) }
+    if !target.is_on("machinePeers") { fail server.relay.not_sent(TOO_OLD, .Some("unsupported")) }
+    opener.ask_gateway(server.relay.Target { device: device.clone(), public_key: target.said("publicKey") }, body, is_stopped)?
+}
+
+priv fn machine_with(machines: Vec<server.values.Value>, device: str) -> Option<server.values.Value> {
+    for machine in machines { if machine.is_text("deviceId", device) { return .Some(machine.clone()) } }
+    .None
+}

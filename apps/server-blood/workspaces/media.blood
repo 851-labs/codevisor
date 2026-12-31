@@ -1,0 +1,106 @@
+namespace server.workspaces
+
+priv const MEDIA: str = """
+    with candidates as (
+        select json_extract(attachment.value, '$$.fileId') as file_id, item.id as item_id,
+          item.session_id, item.created_at, 'message' as source,
+          json_extract(attachment.value, '$$.kind') = 'image' as image_kind
+        from sessions
+        join chat_items item on item.session_id = sessions.id
+        join json_each(
+          case when json_valid(item.attachments) then item.attachments else '[]' end
+        ) attachment
+        where sessions.workspace_id = ?1
+          and (?2 = 1 or json_extract(attachment.value, '$$.kind') = 'image')
+        union all
+        select media.file_id, item.id, item.session_id, media.created_at, 'tool', 1
+        from sessions
+        join chat_items item on item.session_id = sessions.id
+        join chat_item_media media on media.item_id = item.id
+        where sessions.workspace_id = ?1
+      ),
+      ranked as (
+        select candidates.*, files.name, files.mime_type, files.size_bytes, files.sha256,
+          row_number() over (
+            partition by files.sha256
+            order by candidates.created_at desc, candidates.file_id desc
+          ) as copy
+        from candidates join files on files.id = candidates.file_id
+        where (candidates.image_kind and files.mime_type like 'image/%')
+          or (?2 = 1 and files.mime_type like 'video/%')
+      )
+      select file_id, item_id, session_id, created_at, source, name, mime_type, size_bytes,
+        ranked.sha256, durations.sha256 is not null as duration_probed,
+        durations.duration_ms
+      from ranked
+      left join media_durations durations on durations.sha256 = ranked.sha256
+      where copy = 1
+        and (?3 is null or (created_at, file_id) < (?3, ?4))
+      order by created_at desc, file_id desc
+      limit ?5
+    """
+priv const MESSAGE_TEXTS: str = """
+    select item.id as item_id, item.session_id, item.created_at, part.text
+      from sessions
+      join chat_items item on item.session_id = sessions.id
+      join chat_parts part on part.item_id = item.id
+      where sessions.workspace_id = ?1
+        and item.role in ('user', 'assistant')
+        and part.kind = 'text'
+        and instr(part.text, '://') > 0
+        and (?2 is null or (item.created_at, item.id) < (?2, ?3))
+      order by item.created_at desc, item.id desc, part.position
+      limit ?4
+    """
+priv const FILE_EDITS: str = """
+    with edits as (
+        select change.path, change.added, change.removed, change.updated_at,
+          item.session_id
+        from sessions
+        join chat_items item on item.session_id = sessions.id
+        join chat_item_file_changes change on change.item_id = item.id
+        where sessions.workspace_id = ?1 and change.status = 'completed'
+      ),
+      ranked as (
+        select edits.*,
+          row_number() over (partition by path order by updated_at desc) as recency,
+          sum(added) over (partition by path) as total_added,
+          sum(removed) over (partition by path) as total_removed
+        from edits
+      )
+      select path, total_added as added, total_removed as removed,
+        updated_at as changed_at, session_id
+      from ranked
+      where recency = 1
+      order by updated_at desc, path
+      limit ?2
+    """
+priv const SAVE_DURATION: str = """
+    insert into media_durations (sha256, duration_ms) values (?, ?)
+      on conflict (sha256) do update set duration_ms = excluded.duration_ms
+    """
+
+pub fn workspace_media(mut db: server.db.Database, workspace: str, with_videos: bool, before: server.values.Value, most: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let values = [sql.text(workspace), server.db.flag(with_videos), server.db.maybe(before.owned("createdAt")), server.db.maybe(before.owned("id")), .Int(most)]
+    [media_item(row) for row in db.rows(MEDIA, values)?]
+}
+
+pub fn workspace_message_texts(mut db: server.db.Database, workspace: str, before: server.values.Value, most: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let values = [sql.text(workspace), server.db.maybe(before.owned("createdAt")), server.db.maybe(before.owned("id")), .Int(most)]
+    [server.db.shown(row, "item_id session_id created_at text") for row in db.rows(MESSAGE_TEXTS, values)?]
+}
+
+pub fn workspace_file_edits(mut db: server.db.Database, workspace: str, most: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.db.shown(row, "path added removed changed_at session_id") for row in db.rows(FILE_EDITS, [sql.text(workspace), .Int(most)])?]
+}
+
+pub fn save_media_duration(mut db: server.db.Database, digest: str, duration_ms: Option<f64>) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(SAVE_DURATION, [sql.text(digest), server.db.maybe_real(duration_ms)])?
+}
+
+priv fn media_item(row: server.values.Value) -> server.values.Value {
+    let kind = if row.said("mime_type").starts_with("image/") { "image" } else { "file" }
+    server.db.shown(row, "session_id item_id created_at sha256 duration_probed? duration_ms")
+        .with("attachment", server.db.shown(row, "file_id name mime_type size_bytes").with_text("kind", kind))
+        .with_text("source", if row.is_text("source", "tool") { "tool" } else { "message" })
+}

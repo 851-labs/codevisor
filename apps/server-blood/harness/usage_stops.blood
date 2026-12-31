@@ -1,0 +1,63 @@
+namespace server.harness
+
+priv const OUT_OF_CREDITS: str = "(?i)\\bcredits? balance is too low\\b|\\binsufficient[ _](?:account[ _])?balance\\b|\\binsufficient[ _]quota\\b|\\bexceeded your current quota\\b|\\bout of (?:usage |extra usage )?credits\\b|\\bout of (?:extra )?usage\\b|\\bQuota exceeded\\. Check your plan and billing details\\b"
+priv const UNITS: [str; 18] = ["ms", "d", "day", "days", "h", "hour", "hours", "hr", "hrs", "m", "minute", "minutes", "min", "mins", "s", "second", "seconds", "sec"]
+priv const RESET_WORDS: str = "(?i)\\b(?:resets?|try again|retry)\\s+(?:in|after)\\s+~?\\s*"
+priv const DURATION_PART: str = "(?i)^(\\d+(?:\\.\\d+)?)\\s*([a-z]+)[\\s,]*(?:and\\s+)?"
+priv const MS_IN_SECOND: f64 = 1000.0
+priv const MS_IN_MINUTE: f64 = 60000.0
+priv const MS_IN_HOUR: f64 = 3600000.0
+priv const MS_IN_DAY: f64 = 86400000.0
+
+pub fn is_out_of_credits(text: str) -> bool { server.text.matches(text, OUT_OF_CREDITS) }
+
+pub fn usage_limit_stop(detail: str, resets_at_ms: Option<f64>) -> server.values.Value {
+    let stop = server.values.object().with_text("stopKind", "usageLimit").with_text("stopDetail", detail)
+    if resets_at_ms is .Some(moment) { return stop.with_text("resetsAt", server.text.moment_text(moment)) }
+    stop
+}
+
+pub fn reset_time_in(text: str, now_ms: f64) -> Option<f64> {
+    for found in server.text.all_matches(text, RESET_WORDS) {
+        let total = duration_in(text[found.end..])
+        if total > 0.0 { return .Some(now_ms + total) }
+    }
+    .None
+}
+
+pub fn seconds_moment(value: Option<f64>) -> Option<f64> { positive(value? * MS_IN_SECOND) }
+
+pub fn milliseconds_moment(value: Option<f64>) -> Option<f64> { positive(value?) }
+
+priv fn duration_in(text: str) -> f64 {
+    let total: f64 = 0.0
+    let rest = text.clone()
+    while server.text.first_match(rest, DURATION_PART) is .Some(part) {
+        let unit = std.text.lower(part.said(2))
+        if !is_one_of(unit, UNITS) { break }
+        total += (std.num.parse_f64(part.said(1)) ?? 0.0) * unit_length(unit)
+        rest = rest[part.end..].clone()
+    }
+    total
+}
+
+priv fn positive(moment: f64) -> Option<f64> { if moment > 0.0 && moment.is_finite() { .Some(moment) } else { .None } }
+
+priv fn unit_length(unit: str) -> f64 {
+    if unit == "ms" { return 1.0 }
+    if unit.starts_with("d") { return MS_IN_DAY }
+    if unit.starts_with("h") { return MS_IN_HOUR }
+    if unit.starts_with("m") { return MS_IN_MINUTE }
+    MS_IN_SECOND
+}
+
+pub fn unavailable_limits(harness: str, detail: str) -> server.values.Value needs { std.sys.Clock } {
+    server.values.object()
+        .with_text("detail", detail)
+        .with_text("fetchedAt", server.text.moment_text(server.text.now_ms()))
+        .with_text("harnessId", harness)
+        .with_text("state", "unavailable")
+        .with("windows", server.values.list([]))
+}
+
+pub fn no_usage_limits(harness: str) -> server.values.Value needs { std.sys.Clock } { unavailable_limits(harness, "This harness does not expose account usage limits.") }

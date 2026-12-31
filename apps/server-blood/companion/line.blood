@@ -1,0 +1,137 @@
+namespace server.companion
+
+pub linear struct Line {
+    priv voice: Voice,
+    priv waiting: server.harness.Waiting,
+    priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>,
+    priv drops_when_stopped: bool,
+}
+
+@derive(Eq, Show) pub struct Refusal { pub message: str, pub code: str = "" }
+
+pub const HOUSEKEEPING_NS: u64 = 30000000000
+pub const TIMED_OUT: str = "Computer Use helper timed out"
+
+priv const FOREVER_NS: u64 = 4611686018427387904
+priv const GONE: str = "Computer Use helper closed"
+priv const CANCELLED: str = "Computer Use request was cancelled"
+priv const UNREACHABLE: str = "Computer Use helper couldn't be reached"
+priv const READ_BYTES: u64 = 65536
+
+priv linear struct SocketReader { fd: std.os.Fd, line: Line }
+
+priv linear struct ProgramReader { output: server.processes.ChildOutput, line: Line }
+
+pub fn line_over(crew: server.processes.Crew, move fd: std.os.Fd) -> Line needs { server.harness.HarnessHost, std.sys.Net } fails { Refusal } {
+    let .Ok(cutter) = move try server.wire.copy_of(fd) else {
+        std.os.close_quiet(move fd)
+        fail Refusal { message: UNREACHABLE.clone() }
+    }
+    let .Ok(incoming) = move try server.wire.copy_of(fd) else {
+        std.os.close_quiet(move fd)
+        std.os.close_quiet(move cutter)
+        fail Refusal { message: UNREACHABLE.clone() }
+    }
+    let line = Line.new(voice_over(move fd, move cutter), true)
+    let reader = SocketReader { fd: move incoming, line: line.share() }
+    crew.keep(std.sys.Thread.spawn<SocketReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { SocketReader.run(move reader) }), { move refused => SocketReader.release(move refused) })
+    move line
+}
+
+pub fn line_with(app: server.app.App, launch: server.processes.Launch, drops_when_stopped: bool) -> Line needs { server.app.AppHost } fails { Refusal } {
+    let (child, output) = server.processes.start_child(launch, app.trees, app.crew) catch { thrown => fail Refusal { message: thrown.message } }
+    let line = Line.new(.Program { child: move child }, drops_when_stopped)
+    let reader = ProgramReader { output: move output, line: line.share() }
+    app.crew.keep(std.sys.Thread.spawn<ProgramReader, ()>(move reader, std.sys.Thread.Options {}, |move reader| { ProgramReader.run(move reader) }), { move refused => ProgramReader.release(move refused) })
+    move line
+}
+
+pub fn Line.share(line: Line) -> Line {
+    Line { voice: line.voice.share(), waiting: line.waiting.share(), is_closed: line.is_closed.share(), drops_when_stopped: line.drops_when_stopped }
+}
+
+pub fn Line.release(move line: Line) needs { std.os.Libc } {
+    let Line { voice, waiting, is_closed, drops_when_stopped } = move line
+    Voice.release(move voice)
+    server.harness.Waiting.release(move waiting)
+    std.sync.Shared.release_atomic(move is_closed)
+}
+
+pub fn Line.is_closed(line: Line) -> bool { line.is_closed.with { flag => flag.load(.Acquire) } }
+
+pub fn Line.close(line: Line) needs { std.os.Libc, std.sys.ProcSys } {
+    line.end(GONE)
+    line.voice.stop()
+}
+
+pub fn Line.request(line: Line, payload: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+    line.request_within(payload, FOREVER_NS, is_stopped)?
+}
+
+pub fn Line.tidy(line: Line, payload: server.values.Value) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+    line.request_within(payload, HOUSEKEEPING_NS, { => false })?
+}
+
+priv fn Line.request_within(line: Line, payload: server.values.Value, patience_ns: u64, is_stopped: () -> bool) -> server.values.Value needs { std.os.Libc, std.sys.Net, std.sys.Clock, std.sys.ProcSys } fails { Refusal } {
+    if is_stopped() { fail Refusal { message: CANCELLED.clone() } }
+    let pending = line.waiting.begin()
+    line.voice.say(server.values.object().with_text("id", "${pending.id}").with_all(payload.clone()).to_json_line().view_of().to_vec())
+    match try server.harness.Pending.receive_unless(move pending, line.waiting, patience_ns, is_stopped) {
+        .Ok(.Some(value)) => value.clone(),
+        .Ok(.None) => {
+            if line.drops_when_stopped { line.close() }
+            fail Refusal { message: if is_stopped() { CANCELLED.clone() } else { TIMED_OUT.clone() } }
+        },
+        .Err(refusal) => fail Refusal { message: refusal.message.clone(), code: refusal.data.clone() },
+    }
+}
+
+priv fn Line.new(move voice: Voice, drops_when_stopped: bool) -> Line {
+    Line { voice: move voice, waiting: server.harness.Waiting.new(1), is_closed: std.sync.Shared.new_atomic<bool>(false), drops_when_stopped }
+}
+
+priv fn Line.end(line: Line, message: str) {
+    line.is_closed.with { flag => flag.store(true, .Release) }
+    line.waiting.close(server.harness.Refusal { message: message.clone() })
+}
+
+priv fn Line.hear(line: Line, spoken: [u8]) {
+    let .Some(message) = server.values.parse_json(spoken) else { return }
+    let number = server.text.leading_number(message.owned("id") ?? "") ?? return
+    if message.owned("error") is .Some(error) {
+        let _ = line.waiting.settle(number, .Refused { refusal: server.harness.Refusal { message: error, data: message.said("code") } })
+        return
+    }
+    let _ = line.waiting.settle(number, .Given { value: message.part("result") ?? server.values.missing() })
+}
+
+priv fn SocketReader.run(move reader: SocketReader) needs { std.os.Libc, std.sys.Net } {
+    let lines = server.harness.LineReader.new()
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Net.recv_upto(reader.fd, mut bytes, READ_BYTES) ?? 0) > 0 {
+        for spoken in lines.take(bytes.view_of()) { reader.line.hear(spoken) }
+        bytes.clear()
+    }
+    reader.line.end(GONE)
+    SocketReader.release(move reader)
+}
+
+priv fn SocketReader.release(move reader: SocketReader) needs { std.os.Libc } {
+    let SocketReader { fd, line } = move reader
+    std.os.close_quiet(move fd)
+    Line.release(move line)
+}
+
+priv fn ProgramReader.run(move reader: ProgramReader) needs { std.os.Libc } {
+    let ProgramReader { output, line } = move reader
+    let lines = server.harness.LineReader.new()
+    let complaint = std.text.trim(output.follow({ bytes => for spoken in lines.take(bytes) { line.hear(spoken) } }))
+    line.end(if complaint == "" { GONE.clone() } else { complaint })
+    ProgramReader.release(ProgramReader { output: move output, line: move line })
+}
+
+priv fn ProgramReader.release(move reader: ProgramReader) needs { std.os.Libc } {
+    let ProgramReader { output, line } = move reader
+    server.processes.ChildOutput.release(move output)
+    Line.release(move line)
+}

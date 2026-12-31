@@ -1,0 +1,92 @@
+namespace server.acp
+
+priv struct CanonicalMode { id: str, pattern: str }
+
+priv fn canonical_modes() -> Vec<CanonicalMode> {
+    [
+        CanonicalMode { id: "plan", pattern: "(?i)^plan" },
+        CanonicalMode { id: "readOnly", pattern: "(?i)read[-_ ]?only" },
+        CanonicalMode { id: "autoEdit", pattern: "(?i)accept[-_ ]?edits|auto[-_ ]?edit" },
+        CanonicalMode { id: "fullAccess", pattern: "(?i)bypass|full[-_ ]?access|yolo" },
+        CanonicalMode { id: "ask", pattern: "(?i)^(?:default|ask|normal)$" },
+    ]
+}
+
+pub fn session_metadata(session: str, response: server.values.Value) -> server.values.Value {
+    let described = server.values.object().with_text("sessionId", session).with("configOptions", config_options(response.items_of("configOptions")))
+    if response.object_of("modes") is .Some(modes) { described.with("modes", mode_state(modes)) } else { described }
+}
+
+pub fn config_options(options: [server.values.Value]) -> server.values.Value {
+    let normalized: Vec<server.values.Value> = []
+    for option in options { if normalized_option(option) is .Some(known) { normalized.push(known) } }
+    server.values.list(normalized)
+}
+
+priv fn mode_state(state: server.values.Value) -> server.values.Value {
+    let modes: Vec<server.values.Value> = [described_mode(mode) for mode in state.items_of("availableModes")]
+    server.values.object().with_copy("currentModeId", state).with("availableModes", server.values.list(modes))
+}
+
+pub fn described_mode(mode: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy("id", mode)
+        .with_copy("name", mode)
+        .with_some_text("description", owned_text(mode, "description"))
+        .with_some_text("canonicalId", canonical_mode(mode))
+}
+
+priv fn canonical_mode(mode: server.values.Value) -> Option<str> {
+    let id = owned_text(mode, "id") ?? ""
+    let name = owned_text(mode, "name") ?? ""
+    for known in canonical_modes() {
+        if server.text.matches(id, known.pattern) || server.text.matches(name, known.pattern) { return .Some(known.id.clone()) }
+    }
+    .None
+}
+
+priv fn normalized_option(option: server.values.Value) -> Option<server.values.Value> {
+    if !option.is_text("type", "select") { return .None }
+    let category = owned_text(option, "category")
+    .Some(server.values.object()
+        .with_text("id", option.text_of("id")?.to_owned())
+        .with_text("name", concise_name(option.text_of("name")?.to_owned(), category))
+        .with_some_text("description", owned_text(option, "description"))
+        .with_some_text("category", category)
+        .with_text("currentValue", option.text_of("currentValue")?.to_owned())
+        .with("options", normalized_choices(option.items_of("options"), category)))
+}
+
+priv fn normalized_choices(choices: [server.values.Value], category: Option<str>) -> server.values.Value {
+    if choices.len == 0 || !choices[0].has("group") { return plain_choices(choices, category) }
+    let groups: Vec<server.values.Value> = []
+    for group in choices {
+        let .Some(id) = group.text_of("group") else { continue }
+        let .Some(name) = group.text_of("name") else { continue }
+        groups.push(server.values.object()
+            .with_text("group", id.to_owned())
+            .with_text("name", name.to_owned())
+            .with("options", plain_choices(group.items_of("options"), category)))
+    }
+    server.values.list(groups)
+}
+
+priv fn plain_choices(choices: [server.values.Value], category: Option<str>) -> server.values.Value {
+    let normalized: Vec<server.values.Value> = []
+    for choice in choices {
+        let .Some(value) = choice.text_of("value") else { continue }
+        let .Some(name) = choice.text_of("name") else { continue }
+        normalized.push(server.values.object()
+            .with_text("value", value.to_owned())
+            .with_text("name", concise_name(name.to_owned(), category))
+            .with_some_text("description", owned_text(choice, "description")))
+    }
+    server.values.list(normalized)
+}
+
+priv fn concise_name(name: str, category: Option<str>) -> str {
+    if category != .Some("thought_level") { return name.clone() }
+    let without_prefix = std.text.trim(server.text.replaced(name, "(?i)^(?:Thinking|Reasoning):\\s*", { found => "" })).clone()
+    let concise = std.text.trim(server.text.replaced(without_prefix, "(?i)\\s+effort$", { found => "" })).clone()
+    if concise == "" { name.clone() } else { concise }
+}

@@ -1,0 +1,69 @@
+namespace server.codex
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let endings = std.sync.Channel.unbounded<str>()
+    defer std.sync.Channel.release(move endings)
+    let is_compacting = server.harness.compact_request(prompt.text) is .Some(_)
+    session.change { mut state =>
+        if !is_compacting { state.titling.remember(prompt.text) }
+        state.expect_prompt(endings.sink())
+    }
+    let started = try session.begin_prompt(prompt, is_compacting, gate)
+    if started is .Err(failure) {
+        session.change { mut state => state.end_prompt("cancelled") }
+        fail failure.clone()
+    }
+    endings.recv() ?? "cancelled"
+}
+
+pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let is_interrupted = session.change { mut state => state.is_interrupted }
+    if is_interrupted { return false }
+    let items = session.input_for(prompt)
+    let turn = session.change { mut state => state.active_turn.clone() }
+    match turn {
+        .Some(id) => session.steer_turn(id, items),
+        .None => session.continue_held_turn(items)?,
+    }
+}
+
+pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if !server.harness.is_one_of(id, ["model", "effort", "speed"]) { fail server.harness.failed("Unknown config option: $id") }
+    session.change { mut state =>
+        if id == "model" {
+            state.choices.pick_model(value)
+        } else if id == "effort" {
+            state.choices.effort = .Some(value.clone())
+        } else {
+            state.choices.speed = .Some(if value == "fast" { "fast" } else { "standard" })
+        }
+        let options = state.choices.options()
+        state.emitter.update(server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value))
+        options
+    }
+}
+
+pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if !is_known_mode(mode) { fail server.harness.failed("Unknown Codex mode: $mode") }
+    session.change { mut state =>
+        state.choices.mode = mode.clone()
+        state.emitter.update(server.values.object().with_text("modeId", mode))
+    }
+}
+
+pub fn Session.context(session: Session) -> Option<server.values.Value> { session.change { mut state => state.context.clone() } }
+
+priv fn Session.begin_prompt(session: Session, prompt: server.harness.Prompt, is_compacting: bool, gate: server.harness.Gate) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let asked = if is_compacting {
+        session.client.ask("thread/compact/start", .Some(server.values.object().with_text("threadId", session.thread())))
+    } else {
+        session.ask_turn(session.input_for(prompt))?
+    }
+    gate.open()
+    await_reply(move asked)?
+}
+
+priv fn Session.input_for(session: Session, prompt: server.harness.Prompt) -> server.values.Value {
+    let skills = session.change { mut state => state.skills.clone() }
+    input_items(prompt, skills ?? [])
+}

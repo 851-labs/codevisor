@@ -1,0 +1,73 @@
+namespace server.prompts
+
+priv const PLAN_QUESTIONS: [str; 2] = ["exit_plan_mode", "grok_exit_plan_mode"]
+priv const IMPLEMENT: str = "Implement plan"
+priv const ABANDON: str = "Abandon plan"
+priv const ENDED_WITHOUT_ANSWER: str = "Codevisor restarted while you were waiting on your question, so the tool call that asked it ended without the user's answer."
+
+pub fn parked_question(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(question) = app.with_store({ mut store => server.workspaces.pending_question(mut store.db, chat)? })? else { return .None }
+    if server.chats.is_agent_question(question) { .Some(question) } else { .None }
+}
+
+pub fn settle_question(app: server.app.App, chat: str, question: server.values.Value, resolution: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let payload = server.values.object()
+        .with_text("sessionUpdate", "question_resolved")
+        .with_copy("questionId", question)
+        .with_copy("questions", question)
+        .with_copy("outcome", resolution)
+        .with_copy("answers", resolution)
+        .with_text("serverId", app.settings.id)
+    let _ = app.say("session.output", chat, payload)?
+}
+
+pub fn answer_prompt(question: server.values.Value, answer: server.values.Value) -> str {
+    let lines: Vec<str> = ["<codevisor-event type=\"question.answered\">", ENDED_WITHOUT_ANSWER.clone()]
+    lines.append_cloned(answer_summary(question, answer))
+    lines.push("Continue from where you left off.")
+    lines.push(EVENT_CLOSING.clone())
+    std.text.join(lines, "\n")
+}
+
+pub fn leaves_plan_mode(question: server.values.Value, answer: server.values.Value) -> bool { plan_choice(question, answer) != "" }
+
+pub fn build_mode(modes: server.values.Value) -> Option<str> {
+    let current = modes.said("currentModeId")
+    let available = modes.items_of("availableModes")
+    let .Some(at) = available.find_index({ mode => mode.said("id") == current }) else { return .None }
+    if !is_plan_mode(available[at]) { return .None }
+    for mode in available { if mode.is_text("canonicalId", "fullAccess") { return mode.owned("id") } }
+    for mode in available { if !is_plan_mode(mode) { return mode.owned("id") } }
+    .None
+}
+
+priv fn is_plan_mode(mode: server.values.Value) -> bool { mode.is_text("canonicalId", "plan") || server.harness.is_plan_mode_id(mode.said("id")) }
+
+priv fn plan_choice(question: server.values.Value, answer: server.values.Value) -> str {
+    if !answer.is_text("outcome", "answered") { return "" }
+    for spec in question.items_of("questions") {
+        if !server.harness.is_one_of(spec.said("id"), PLAN_QUESTIONS) { continue }
+        let chosen = answer.record("answers").record(spec.said("id")).texts_of("answers")
+        if chosen.len() > 0 && (chosen[0] == IMPLEMENT || chosen[0] == ABANDON) { return chosen[0].clone() }
+        return ""
+    }
+    ""
+}
+
+priv fn answer_summary(question: server.values.Value, answer: server.values.Value) -> Vec<str> {
+    if !answer.is_text("outcome", "answered") { return ["The user has now dismissed it without answering."] }
+    let choice = plan_choice(question, answer)
+    if choice == IMPLEMENT { return ["The user approved your plan and plan mode is now off. Implement the plan without asking for approval again."] }
+    if choice == ABANDON { return ["The user chose to leave plan mode without implementing the plan."] }
+    let lines: Vec<str> = ["The user has now answered it:"]
+    for spec in question.items_of("questions") { lines.push(answer_line(spec, answer.record("answers").record(spec.said("id")))) }
+    lines
+}
+
+priv fn answer_line(spec: server.values.Value, entry: server.values.Value) -> str {
+    let labels = std.text.join(entry.texts_of("answers"), ", ")
+    let note = std.text.trim(entry.said("note")).clone()
+    let value = std.text.join([part.clone() for part in [labels, note] if part != ""], " — ")
+    let shown = if value == "" { "(no answer)" } else { value }
+    "- ${spec.said("question")} → $shown"
+}

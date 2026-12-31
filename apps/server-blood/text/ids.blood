@@ -1,0 +1,5 @@
+namespace server.text
+
+priv const UUID: str = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$"
+
+pub fn is_uuid(text: str) -> bool { matches(text, UUID) }

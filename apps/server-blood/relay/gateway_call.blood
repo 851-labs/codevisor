@@ -1,0 +1,90 @@
+namespace server.relay
+
+pub struct Exchange { pub status: u16, pub body: str }
+
+pub struct ChannelFailure { pub is_sent: bool, pub reason: str, pub close_reason: Option<str>, pub is_stopped: bool }
+
+@derive(Copy, Eq) priv enum Standing { Offered, Accepted }
+
+priv struct Watch { standing: Standing, answers_probes: bool, unanswered: u64, next_at: u64, answer: str }
+
+priv const MOST_BODY_TEXT: u64 = 33554432
+priv const ACCEPT_NS: u64 = 20000000000
+priv const PROBE_NS: u64 = 15000000000
+priv const LOOK_NS: u64 = 250000000
+priv const MOST_UNANSWERED: u64 = 2
+priv const REFUSALS: [str; 3] = ["unsupported", "rejected", "crypto-error"]
+
+pub fn not_sent(reason: str, close_reason: Option<str>) -> ChannelFailure { ChannelFailure { is_sent: false, reason: reason.clone(), close_reason: close_reason.clone(), is_stopped: false } }
+
+pub fn Opener.ask_gateway(opener: Opener, target: Target, body: str, is_stopped: () -> bool) -> Exchange needs { std.sys.Stdio, server.crypto.Crypto, std.sys.Clock } fails { ChannelFailure } {
+    if body.len > MOST_BODY_TEXT { fail not_sent("request too large", .None) }
+    let call = opener.open(target, GATEWAY, .None) catch { changed => fail not_sent(changed.message, .None) }
+    for piece in text_pieces(body) { call.send(said("chunk").with_text("data", piece)) }
+    call.send(said("end"))
+    let answer = try call.answer(is_stopped)
+    Call.end(move call, if answer is .Err(failure) && failure.reason == "malformed answer" { "protocol-error" } else { "done" })
+    server.relay.passed(answer)?
+}
+
+fn passed(answer: Result<Exchange, ChannelFailure>) -> Exchange fails { ChannelFailure } {
+    match answer {
+        .Ok(exchange) => exchange.clone(),
+        .Err(failure) => fail failure.clone(),
+    }
+}
+
+priv fn Call.answer(call: Call, is_stopped: () -> bool) -> Exchange needs { server.crypto.Crypto, std.sys.Clock } fails { ChannelFailure } {
+    let watch = Watch { standing: .Offered, answers_probes: false, unanswered: 0, next_at: std.sys.Clock.now() + ACCEPT_NS, answer: "" }
+    loop {
+        if is_stopped() { fail ChannelFailure { is_sent: true, reason: "stopped", close_reason: .None, is_stopped: true } }
+        if call.next(LOOK_NS) is .Some(heard) {
+            if watch.take(heard)? is .Some(exchange) { return exchange }
+        }
+        if std.sys.Clock.now() < watch.next_at { continue }
+        if watch.standing == .Offered { fail in_flight("the target did not answer", .None) }
+        if watch.answers_probes && watch.unanswered >= MOST_UNANSWERED { fail in_flight("the target stopped answering", .None) }
+        watch.unanswered += 1
+        watch.next_at = std.sys.Clock.now() + PROBE_NS
+        call.send(said("probe"))
+    }
+}
+
+priv fn Watch.take(mut watch: Watch, heard: Heard) -> Option<Exchange> needs { std.sys.Clock } fails { ChannelFailure } {
+    let value = match heard {
+        .Said { value } => value.clone(),
+        .Ended { ending } => fail watch.failure_of(ending),
+    }
+    if !value.is_object() { fail in_flight("malformed answer", .None) }
+    watch.unanswered = 0
+    if value.is_text("kind", "accepted") {
+        if watch.standing == .Offered {
+            watch.standing = .Accepted
+            watch.answers_probes = value.is_on("probes")
+            watch.next_at = std.sys.Clock.now() + PROBE_NS
+        }
+        return .None
+    }
+    if value.is_text("kind", "working") { return .None }
+    if value.is_text("kind", "chunk") && value.owned("data") is .Some(data) {
+        watch.answer.push(data)
+        if watch.answer.len > MOST_BODY_TEXT { fail in_flight("answer too large", .None) }
+        return .None
+    }
+    let status = whole_number(value, "status") ?? fail in_flight("malformed answer", .None)
+    if !value.is_text("kind", "end") { fail in_flight("malformed answer", .None) }
+    .Some(Exchange { status: status.to_u16(), body: watch.answer.clone() })
+}
+
+priv fn Watch.failure_of(watch: Watch, ending: Ending) -> ChannelFailure {
+    let is_unsent = watch.standing == .Offered
+    match ending {
+        .Closed { reason } => ChannelFailure { is_sent: !(is_unsent && REFUSALS.to_vec().contains(reason)), reason: "closed by the target ($reason)", close_reason: .Some(reason.clone()), is_stopped: false },
+        .Undeliverable => ChannelFailure { is_sent: !is_unsent, reason: "undeliverable", close_reason: .None, is_stopped: false },
+        .Gone => in_flight("peer-gone", .None),
+        .Lost => in_flight("connection-lost", .None),
+        .Broken => in_flight("protocol-error", .None),
+    }
+}
+
+priv fn in_flight(reason: str, close_reason: Option<str>) -> ChannelFailure { ChannelFailure { is_sent: true, reason: reason.clone(), close_reason: close_reason.clone(), is_stopped: false } }

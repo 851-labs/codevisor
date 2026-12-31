@@ -1,0 +1,63 @@
+namespace server.acp
+
+priv const REFUSE: [str; 2] = ["reject_once", "reject_always"]
+priv const ALLOW: [str; 2] = ["allow_once", "allow_always"]
+
+pub struct Permissions {
+    pub refuses_mode_switches: bool = false,
+    priv session: str = "",
+    priv modes: Option<server.values.Value> = .None,
+}
+
+pub fn Permissions.note_modes(mut permissions: Permissions, session: str, modes: Option<server.values.Value>) {
+    permissions.session = session.clone()
+    permissions.modes = modes.clone()
+}
+
+pub fn Permissions.note_mode(mut permissions: Permissions, session: str, mode: str) {
+    if session != permissions.session { return }
+    let .Some(modes) = permissions.modes.clone() else { return }
+    permissions.modes = .Some(modes.with_text("currentModeId", mode))
+}
+
+pub fn Permissions.automatic_outcome(permissions: Permissions, request: server.values.Value) -> Option<server.values.Value> {
+    let call = server.harness.field_of(request, "toolCall") ?? server.values.object()
+    let switches_mode = call.is_text("kind", "switch_mode")
+    if starts_subagent(call) || switches_mode && permissions.refuses_mode_switches { return choice_of_kind(request, REFUSE) }
+    if switches_mode || permissions.asks_first(owned_text(request, "sessionId") ?? "") { return .None }
+    choice_of_kind(request, ALLOW)
+}
+
+pub fn chosen(option: str) -> server.values.Value {
+    server.values.object().with("outcome", server.values.object().with_text("optionId", option).with_text("outcome", "selected"))
+}
+
+pub fn cancelled() -> server.values.Value { server.values.object().with("outcome", server.values.object().with_text("outcome", "cancelled")) }
+
+pub fn option_of_kind(request: server.values.Value, kinds: [str]) -> Option<str> {
+    for kind in kinds {
+        for option in request.items_of("options") { if option.is_text("kind", kind) { return owned_text(option, "optionId") } }
+    }
+    .None
+}
+
+pub fn refusing_option(request: server.values.Value) -> Option<str> { option_of_kind(request, REFUSE) }
+
+priv fn choice_of_kind(request: server.values.Value, kinds: [str]) -> Option<server.values.Value> { .Some(chosen(option_of_kind(request, kinds)?)) }
+
+priv fn Permissions.asks_first(permissions: Permissions, session: str) -> bool {
+    if session != permissions.session { return false }
+    let .Some(modes) = permissions.modes else { return false }
+    let current = owned_text(modes, "currentModeId") ?? ""
+    for mode in modes.items_of("availableModes") {
+        if mode.is_text("id", current) { return mode.is_text("canonicalId", "plan") || mode.is_text("canonicalId", "readOnly") }
+    }
+    false
+}
+
+priv fn starts_subagent(call: server.values.Value) -> bool {
+    let title = owned_text(call, "title") ?? ""
+    let end = title.find(":") ?? title.len
+    let tool = std.text.trim(title[..end])
+    tool == "spawn_agent" || tool.starts_with("subagent_")
+}

@@ -1,0 +1,36 @@
+namespace server.jobs
+
+priv const DEFAULT_WAIT_MS: f64 = 60000.0
+priv const LONGEST_WAIT_MS: f64 = 300000.0
+
+pub fn job_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/jobs")? is .Some(chat) { return .Some(jobs_of(app, chat)) }
+    if request.at("GET", "/v1/jobs/:jobId")? is .Some(found) { return .Some(server.http.ok(known_job(app.jobs.get(found.said("jobId")), found.said("jobId"))?)) }
+    if request.at("POST", "/v1/jobs/:jobId/wait")? is .Some(found) { return .Some(waited_job(app, found.said("jobId"), mut connection)?) }
+    if request.at("POST", "/v1/jobs/:jobId/cancel")? is .Some(found) {
+        let id = found.said("jobId")
+        return .Some(server.http.ok(known_job(app.jobs.cancel(id, { => app.is_closing() }), id)?))
+    }
+    .None
+}
+
+priv fn jobs_of(app: server.app.App, chat: str) -> server.http.Reply needs { server.app.AppHost } {
+    let now = std.sys.Clock.now()
+    server.http.ok(server.values.object().with("jobs", server.values.list([job.shown(now).without("result") for job in app.jobs.list(chat)])))
+}
+
+priv fn waited_job(app: server.app.App, id: str, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    let asked = connection.shaped("WaitForExecutionJobRequest")?.number_of("timeoutMs") ?? DEFAULT_WAIT_MS
+    let patience = std.num.min(std.num.max(asked, 0.0), LONGEST_WAIT_MS).to_u64()
+    let waited = app.jobs.wait(id, patience, { => app.is_closing() || connection.is_gone() }) ?? fail unknown_job(id)
+    server.http.ok(server.values.object().with("job", waited.job.shown(std.sys.Clock.now())).with_flag("timedOut", waited.timed_out))
+}
+
+priv fn known_job(job: Option<Job>, id: str) -> server.values.Value needs { std.sys.Clock } fails { server.http.Refused } {
+    let known = job ?? fail unknown_job(id)
+    known.shown(std.sys.Clock.now())
+}
+
+priv fn unknown_job(id: str) -> server.http.Refused { server.http.not_found(not_found_text(id)) }
+
+pub fn not_found_text(id: str) -> str { "Job not found: $id. Jobs last until an hour after they finish and don't survive a server restart." }

@@ -1,0 +1,75 @@
+namespace server.files
+
+@derive(Copy, Eq, Show) pub enum PathKind { File, Folder, Other }
+
+pub struct PathInfo { pub kind: PathKind, pub size: u64, pub modified_ms: f64 }
+
+pub struct FolderEntry { pub name: str, pub path: str, pub is_git_repo: bool }
+
+pub fn file_error(move message: str, move code: str) -> server.thrown.Thrown { server.thrown.Thrown.coded("FileError", message, code) }
+
+pub fn path_info(path: str) -> PathInfo needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let info = target_info(path)?
+    PathInfo { kind: kind_of(info), size: info.len, modified_ms: modified_ms(info) }
+}
+
+pub fn list_folders(path: str, show_hidden: bool) -> Vec<FolderEntry> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folders: Vec<FolderEntry> = []
+    for entry in entries_of(path)? {
+        let target = join(path, entry.name)
+        if !show_hidden && is_hidden(entry.name) || !leads_to_folder(target, entry.kind) { continue }
+        folders.push(FolderEntry { name: entry.name.clone(), path: target, is_git_repo: exists(join(target, ".git")) })
+    }
+    server.text.sort_by_name(mut folders, .Base) { folder => folder.name.clone() }
+    folders
+}
+
+pub fn make_folder(path: str, keep_both: bool) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if !keep_both {
+        create_folders(path)?
+        return path.clone()
+    }
+    create_folders(folder_of(path))?
+    claim_kept_both(path, .Folder)?
+}
+
+pub fn move_item(from: str, to: str) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if (try item_info(to)) is .Ok(taken) {
+        if !is_same_item(from, taken) { fail file_error("Something is already named $to", "name_taken") }
+    }
+    rename(from, to)?
+    to.clone()
+}
+
+pub fn delete_item(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    try { remove(path)? } catch { error => { if !error.is_code("ENOENT") { fail error } } }
+}
+
+priv fn kind_of(info: std.sys.Stat) -> PathKind {
+    match info.kind {
+        .File => .File,
+        .Dir => .Folder,
+        .Symlink | .Other => .Other,
+    }
+}
+
+priv const NS_PER_SECOND: i64 = 1000000000
+
+pub fn modified_ms(info: std.sys.Stat) -> f64 {
+    let seconds = info.modified.ns / NS_PER_SECOND
+    let rest = info.modified.ns - seconds * NS_PER_SECOND
+    seconds.to_f64() * 1000.0 + rest.to_f64() / 1000000.0
+}
+
+priv fn is_hidden(name: str) -> bool { std.text.starts_with(name, ".") }
+
+priv fn leads_to_folder(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    kind == .Dir || kind == .Symlink && is_folder(path)
+}
+
+priv fn is_same_item(from: str, other: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    match try item_info(from) {
+        .Ok(source) => source.dev == other.dev && source.inode == other.inode,
+        .Err(_) => false,
+    }
+}

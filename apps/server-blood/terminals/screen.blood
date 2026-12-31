@@ -1,0 +1,74 @@
+namespace server.terminals
+
+pub shareable extern service ScreenEngine {
+    fn create(cols: u32, rows: u32) -> u64 = "codevisor_screen_new"
+    fn free(screen: u64) -> () = "codevisor_screen_free"
+    fn write(screen: u64, bytes: [u8]) -> () = "codevisor_screen_write"
+    fn resize(screen: u64, cols: u32, rows: u32) -> i32 = "codevisor_screen_resize"
+    fn hold(screen: u64, kind: i32, mut length: u64) -> i32 = "codevisor_screen_hold"
+    fn take(screen: u64, mut out: [u8]) -> u64 = "codevisor_screen_take"
+    fn number(screen: u64, which: i32) -> u32 = "codevisor_screen_number"
+}
+
+priv const RESET: str = "\u{1b}c\u{1b}[3J"
+
+@derive(Copy) priv enum Held { Styled, Plain, Unfinished, Title, Folder, Replies }
+
+@derive(Copy) priv enum Number { Cols, Rows, CursorX, CursorY, ActiveScreen }
+
+pub linear struct Screen { priv handle: u64 }
+
+pub fn Screen.new(size: Size) -> Screen needs { ScreenEngine } {
+    let handle = ScreenEngine.create(size.cols.to_u32(), size.rows.to_u32())
+    assert(handle != 0)
+    Screen { handle }
+}
+
+pub fn Screen.free(move screen: Screen) needs { ScreenEngine } {
+    let Screen { handle } = move screen
+    ScreenEngine.free(handle)
+}
+
+pub fn Screen.write(mut screen: Screen, data: str) needs { ScreenEngine } { ScreenEngine.write(screen.handle, std.bytes.of_str(data)) }
+
+pub fn Screen.resize(mut screen: Screen, size: Size) needs { ScreenEngine } {
+    let _ = ScreenEngine.resize(screen.handle, size.cols.to_u32(), size.rows.to_u32())
+}
+
+pub fn Screen.take_replies(mut screen: Screen) -> str needs { ScreenEngine } { screen.held(.Replies) }
+
+pub fn Screen.redraw(screen: Screen) -> str needs { ScreenEngine } {
+    let styled = screen.held(.Styled)
+    let unfinished = screen.held(.Unfinished)
+    "$RESET$styled$unfinished"
+}
+
+pub fn Screen.text(screen: Screen) -> str needs { ScreenEngine } { screen.held(.Plain) }
+
+pub fn Screen.title(screen: Screen) -> str needs { ScreenEngine } { screen.held(.Title) }
+
+pub fn Screen.folder(screen: Screen) -> str needs { ScreenEngine } { screen.held(.Folder) }
+
+pub fn Screen.size(screen: Screen) -> Size needs { ScreenEngine } { Size { cols: screen.number(.Cols), rows: screen.number(.Rows) } }
+
+pub fn Screen.is_alternate(screen: Screen) -> bool needs { ScreenEngine } { screen.number(.ActiveScreen) != 0 }
+
+priv fn Screen.held(screen: Screen, kind: Held) -> str needs { ScreenEngine } {
+    let length: u64 = 0
+    let _ = ScreenEngine.hold(screen.handle, held_code(kind), mut length)
+    let out: Vec<u8> = Vec.filled(length, 0)
+    let _ = ScreenEngine.take(screen.handle, mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn Screen.number(screen: Screen, number: Number) -> u64 needs { ScreenEngine } {
+    ScreenEngine.number(screen.handle, number_code(number)).to_u64()
+}
+
+priv fn held_code(kind: Held) -> i32 {
+    match kind { .Styled => 0, .Plain => 1, .Unfinished => 2, .Title => 3, .Folder => 4, .Replies => 5 }
+}
+
+priv fn number_code(number: Number) -> i32 {
+    match number { .Cols => 0, .Rows => 1, .CursorX => 2, .CursorY => 3, .ActiveScreen => 4 }
+}

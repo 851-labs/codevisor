@@ -1,0 +1,91 @@
+namespace server.restarts
+
+priv struct Target { chat: str, agent: str, turn: server.values.Value, tasks: Vec<str> }
+
+priv linear struct Interruption { app: server.app.App, target: Target, done: std.sync.Sink<()> }
+
+fn pause_live_turns(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } {
+    let .Ok(live) = try live_chats_in(app, scope) else { return }
+    let targets = [target for chat in live if target_for(app, chat) is .Some(target)]
+    if targets.len() == 0 || !app.restarts.begin_destroying(generation) { return }
+    defer app.restarts.end_destroying()
+    remember_paused(app, [target.turn.clone() for target in targets])
+    log("Restart drain pausing ${targets.len()} live turn(s)")
+    interrupt_all(app, targets)
+}
+
+fn paused_turn(chat: str) -> server.values.Value needs { std.sys.Clock } { server.values.object().with_text("sessionId", chat).with_text("pausedAt", server.db.now()) }
+
+fn latest_page(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })? }
+
+priv fn target_for(app: server.app.App, chat: str) -> Option<Target> needs { server.app.AppHost } {
+    match try known_target(app, chat) {
+        .Ok(target) => .Some(target.clone()),
+        .Err(failure) => {
+            log("Restart drain could not pause $chat: ${failure.message}")
+            .None
+        },
+    }
+}
+
+priv fn known_target(app: server.app.App, chat: str) -> Target needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = server.sessions.summary_of(app, chat)?
+    let page = latest_page(app, chat)?
+    Target {
+        chat: chat.clone(),
+        agent: session.filled("agentSessionId") ?? chat.clone(),
+        turn: paused_turn(chat).with_some_text("turnId", running_turn(page)),
+        tasks: server.prompts.task_names(page.items_of("backgroundTasks")),
+    }
+}
+
+priv fn running_turn(page: server.values.Value) -> Option<str> {
+    let items = page.items_of("items")
+    if items.len == 0 || !items[items.len - 1].is_on("isGenerating") { return .None }
+    items[items.len - 1].owned("turnId")
+}
+
+priv fn interrupt_all(app: server.app.App, targets: Vec<Target>) needs { server.app.AppHost } {
+    let done = std.sync.Channel.unbounded<()>()
+    defer std.sync.Channel.release(move done)
+    for target in targets {
+        let interruption = Interruption { app: app.share(), target: target.clone(), done: done.sink() }
+        app.crew.keep(std.sys.Thread.spawn<Interruption, ()>(move interruption, std.sys.Thread.Options {}, |move interruption| {
+            interruption.run()
+            Interruption.end(move interruption)
+        }), { move refused => Interruption.end(move refused) })
+    }
+    for _ in targets { let _: Option<()> = try done.recv() }
+}
+
+priv fn Interruption.run(interruption: Interruption) needs { server.app.AppHost } {
+    let app = interruption.app
+    let target = interruption.target
+    let _ = app.pausing.add(target.chat)
+    match try stop_turn(app, target) {
+        .Ok(outcome) => if outcome.is_text("runtimeState", "retire") { remember_retired(app, target, outcome) },
+        .Err(failure) => log("Restart drain could not interrupt ${target.chat}: ${failure.message}"),
+    }
+    let _ = interruption.done.send(())
+}
+
+priv fn stop_turn(app: server.app.App, target: Target) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    let .Ok(question) = try server.prompts.parked_question(app, target.chat) else { return server.sessions.ask_agent(app, "cancel", target.agent, server.values.object())? }
+    let method = if question is .None { "pauseForRestart" } else { "cancel" }
+    server.sessions.ask_agent(app, method, target.agent, server.values.object())?
+}
+
+priv fn remember_retired(app: server.app.App, target: Target, outcome: server.values.Value) needs { server.app.AppHost } {
+    let resumes = outcome.is_on("resumesInterruptedTurn")
+    if target.tasks.len() == 0 && !resumes { return }
+    let turn = target.turn.clone()
+    if target.tasks.len() > 0 { turn.put("stoppedTasks", server.values.texts(target.tasks)) }
+    if resumes { turn.put("resumesInterruptedTurn", server.values.flag(true)) }
+    remember_paused(app, [turn])
+}
+
+priv fn Interruption.end(move interruption: Interruption) needs { server.app.AppHost } {
+    let Interruption { app, target, done } = move interruption
+    std.sync.Sink.release(move done)
+    server.app.App.release(move app)
+}

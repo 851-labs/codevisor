@@ -1,0 +1,115 @@
+namespace server.chats
+
+priv const SHOWN_ITEM: str = """
+    id position=sequence role created_at updated_at has_details? turn_id started_at completed_at=endedAt
+    plan_proposed_at plan_resumed_at stop_reason stop_detail revision
+    """
+priv const READ_SHOWN_ITEM: str = "select * from chat_items where id = ? and session_id = ?"
+priv const PART_TEXT: str = "select text from chat_parts where item_id = ? and kind = ? order by position limit 1"
+priv const FIRST_TEXT_ENTRY: str = "select entry_key from transcript_entries where item_id = ? and category = 'text' order by position limit 1"
+priv const CATEGORY_PAYLOADS: str = "select payload from transcript_entries where item_id = ? and category = ? order by position"
+priv const APP_TOOL_PAYLOADS: str = """
+    select payload from transcript_entries
+    where item_id = ? and category = 'tool' and payload like '%"codevisorExecution"%"apps"%'
+    order by position
+    """
+priv const ENTRY_COUNT: str = "select count(*) from transcript_entries where item_id = ?"
+
+pub fn render_item(mut db: server.db.Database, chat: str, id: str, pending_question: Option<str>) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(READ_SHOWN_ITEM, [sql.text(id), sql.text(chat)])? else { return .None }
+    let role = row.owned("role") ?? ""
+    if role != "user" && role != "assistant" { return .None }
+    let item = shown_item(mut db, chat, row)?
+    if role == "user" { return .Some(with_text_resource(mut db, id, item)?) }
+    let worked = worked_sections(mut db, id, pending_question)?
+    .Some(item.with_all(worked).with_all(assistant_summary(mut db, chat, id)?.fields))
+}
+
+priv fn shown_item(mut db: server.db.Database, chat: str, row: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = row.owned("id") ?? ""
+    let text = part_text(mut db, id, "text")? ?? ""
+    let plan = part_text(mut db, id, "plan")?
+    let item = server.db.shown(row, SHOWN_ITEM)
+        .with_text("sessionId", chat)
+        .with_text("text", text)
+        .with_flag("isGenerating", row.is_text("status", "streaming"))
+        .with_some_text("planDocument", plan)
+        .with_some("attachments", item_attachments(row.owned("attachments")))
+        .with_some("attribution", stored_attribution(row.owned("attribution")))
+    if row.is_text("role", "user") { item = item.with_some_text("messageId", row.owned("message_id")) }
+    if row.is_text("origin", "event") || row.is_text("origin", "fork") { item = item.with_copy("origin", row) }
+    if row.get("stop_kind") is .Some(kind) && server.shapes.matches("TurnStopKind", kind) { item = item.with_some_text("stopKind", row.owned("stop_kind")) }
+    if (row.number_of("retryable") ?? 0.0) == 1.0 { item = item.with_flag("retryable", true) }
+    with_sender(move item, stored_sender(row))
+}
+
+pub fn stored_attribution(raw: Option<str>) -> Option<server.values.Value> {
+    let parsed = server.values.parse_json_text(raw.clone()?)?
+    server.shapes.trimmed("PromptAttribution", parsed)
+}
+
+pub fn stored_sender(row: server.values.Value) -> Option<AgentRef> {
+    .Some(AgentRef { agent: row.owned("sent_by_agent_id")?, machine: row.owned("sent_by_agent_machine_id")? })
+}
+
+priv fn part_text(mut db: server.db.Database, item: str, kind: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(text) = db.text(PART_TEXT, [sql.text(item), sql.text(kind)])? else { return .None }
+    .Some(server.text.first_units(text, PREVIEW_UNITS).to_owned())
+}
+
+priv fn with_text_resource(mut db: server.db.Database, id: str, item: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(key) = db.text(FIRST_TEXT_ENTRY, [sql.text(id)])? else { return item.clone() }
+    item.clone().with_some("textResource", text_resource(mut db, id, key)?)
+}
+
+priv fn worked_sections(mut db: server.db.Database, item: str, pending_question: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let questions = payloads_in(mut db, item, "question")?
+    let builds = [build.to_owned() for payload in payloads_in(mut db, item, "ios_build")? if payload.get("build") is .Some(build) && server.shapes.matches("TranscriptIOSBuild", build)]
+    let setups = [setup for payload in payloads_in(mut db, item, "plugin_setup")? if plugin_setup_in(payload) is .Some(setup)]
+    let apps = completed_apps(stored_payloads(db.texts(APP_TOOL_PAYLOADS, [sql.text(item)])?))
+    with_filled(server.values.object(), "setupRequests", setup_requests(questions, pending_question))
+        .with_all(with_filled(server.values.object(), "interactions", question_interactions(questions, pending_question)))
+        .with_all(with_filled(server.values.object(), "iosBuilds", builds))
+        .with_all(with_filled(server.values.object(), "pluginSetups", setups))
+        .with_all(with_filled(server.values.object(), "apps", apps))
+        .with_some_text("compaction", compaction_status(mut db, item)?)
+}
+
+priv fn with_filled(value: server.values.Value, name: str, items: Vec<server.values.Value>) -> server.values.Value {
+    if items.len() == 0 { value.clone() } else { value.clone().with(name, server.values.list(items.clone())) }
+}
+
+priv fn payloads_in(mut db: server.db.Database, item: str, category: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    stored_payloads(db.texts(CATEGORY_PAYLOADS, [sql.text(item), sql.text(category)])?)
+}
+
+priv fn stored_payloads(payloads: Vec<str>) -> Vec<server.values.Value> { [stored_object(raw) for raw in payloads] }
+
+pub fn plugin_setup_in(payload: server.values.Value) -> Option<server.values.Value> {
+    let id = payload.owned("setupId")?
+    let state = payload.get("state")?
+    let request = payload.get("request")?
+    if !server.shapes.matches("PluginSetupState", state) || !server.shapes.matches("PluginSetupRequest", request) { return .None }
+    .Some(server.values.object().with_text("id", id).with_copy("state", payload).with_copy("request", payload))
+}
+
+priv fn completed_apps(payloads: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let seen = std.Set.new<str>()
+    let apps: Vec<server.values.Value> = []
+    for payload in payloads {
+        let execution = payload.record("_meta").record("codevisorExecution")
+        if !payload.is_text("status", "completed") || execution.is_text("state", "failed") { continue }
+        for app in execution.items_of("apps") {
+            if server.shapes.matches("TranscriptPluginApp", app) && seen.insert(app.owned("viewId") ?? "") { apps.push(app.clone()) }
+        }
+    }
+    apps
+}
+
+priv fn compaction_status(mut db: server.db.Database, item: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let compactions = payloads_in(mut db, item, "compaction")?
+    let total = db.whole(ENTRY_COUNT, [sql.text(item)])? ?? 0
+    if total == 0 || total != compactions.len().to_i64() { return .None }
+    let status = compactions[compactions.len() - 1].owned("status") ?? ""
+    if status == "started" || status == "completed" || status == "failed" { .Some(status) } else { .None }
+}

@@ -1,0 +1,97 @@
+namespace server.sandboxes
+
+pub const ACCOUNTS: str = "sandbox-accounts"
+pub const PROFILES: str = "sandbox-profiles"
+
+priv const RETAINED: str = "sandbox-retained-accounts"
+priv const CLOUD_HOSTED: [str; 6] = ["e2b", "modal", "vercel", "daytona", "instabox", "runpod"]
+const CONSENT_NEEDED: str = "Enable sandboxes in Settings › Sandboxes first"
+
+pub struct Connection { pub provider: str, pub account: Option<str> }
+
+pub fn is_cloud_hosted(provider: str) -> bool { CLOUD_HOSTED.to_vec().contains(provider) }
+
+pub fn stored_accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { [account.clone() for account in items_in(app, ACCOUNTS)? if is_account(account)] }
+
+pub fn stored_account(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { with_id(stored_accounts(app)?, id) }
+
+pub fn profiles(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let found: Vec<server.values.Value> = []
+    for profile in items_in(app, PROFILES)? { if server.shapes.trimmed("SandboxProfile", profile) is .Some(known) { found.push(known.clone()) } }
+    found
+}
+
+pub fn profile(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { with_id(profiles(app)?, id) }
+
+pub fn require_profile(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } { profile(app, id)? ?? fail server.http.refused(404, "No sandbox profile $id") }
+
+fn definitions() -> Vec<server.values.Value> {
+    let known: Vec<server.values.Value> = []
+    for id in server.vms.PROVIDERS { if server.vms.definition_of(id) is .Some(definition) { known.push(definition.clone()) } }
+    known
+}
+
+fn require_definition(provider: str) -> server.values.Value fails { server.http.Refused } { server.vms.definition_of(provider) ?? fail server.http.refused(404, "No sandbox vendor $provider") }
+
+fn connection_of(owner: server.values.Value) -> Connection { Connection { provider: owner.said("provider"), account: owner.owned("accountId") } }
+
+fn connect(app: server.app.App, connection: Connection) -> server.vms.Provider needs { server.app.AppHost } fails { server.http.Refused } {
+    let definition = require_definition(connection.provider)?
+    if needs_no_account(definition) { return server.vms.Provider { id: connection.provider.clone(), account: server.values.object() } }
+    let account = current_account(app, connection.account)? ?? fail server.http.refused(409, missing_account_reason(definition))
+    server.vms.Provider { id: connection.provider.clone(), account: account.record("values") }
+}
+
+fn all_connections(app: server.app.App) -> Vec<Connection> needs { server.app.AppHost } fails { server.http.Refused } {
+    let all: Vec<Connection> = []
+    for definition in definitions() { if needs_no_account(definition) && server.vms.runs_here(definition.said("id")) { all.push(Connection { provider: definition.said("id"), account: .None }) } }
+    for account in stored_accounts(app)? {
+        let .Some(definition) = server.vms.definition_of(account.said("provider")) else { continue }
+        if !needs_no_account(definition) { all.push(Connection { provider: account.said("provider"), account: account.owned("id") }) }
+    }
+    all
+}
+
+fn account_values(app: server.app.App, connection: Connection) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(account) = current_account(app, connection.account)? else { return server.values.object() }
+    account.record("values")
+}
+
+fn current_account(app: server.app.App, id: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(id) = id else { return .None }
+    if stored_account(app, id)? is .Some(account) { return .Some(account.clone()) }
+    with_id(retained_accounts(app)?, id)
+}
+
+fn retain_accounts(app: server.app.App) needs { server.app.AppHost } fails { server.http.Refused } {
+    let kept: Vec<server.values.Value> = []
+    for id in server.chats.unique([record.said("accountId") for record in records(app)? if record.has("accountId")]) {
+        if current_account(app, .Some(id.clone()))? is .Some(account) { kept.push(account.clone()) }
+    }
+    let text = server.values.list(kept).to_json()
+    if setting(app, RETAINED)? != .Some(text.clone()) { set_setting(app, RETAINED, .Some(text))? }
+}
+
+fn uses_accounts(definition: server.values.Value) -> bool { definition.items_of("accountFields").len > 0 }
+
+fn needs_no_account(definition: server.values.Value) -> bool { definition.items_of("accountFields").to_vec().all({ field => is_machine_field(field) }) }
+
+fn hosts_locally(provider: str) -> bool {
+    let .Some(definition) = server.vms.definition_of(provider) else { return false }
+    server.vms.fields_of(definition).any({ field => is_machine_field(field) })
+}
+
+fn runs_elsewhere(app: server.app.App, definition: server.values.Value, values: server.values.Value) -> bool {
+    server.vms.fields_of(definition).any({ field => is_machine_field(field) && values.has(field.said("key")) && !values.is_text(field.said("key"), app.settings.id) })
+}
+
+fn is_machine_field(field: server.values.Value) -> bool { field.is_text("type", "machine") }
+
+fn missing_account_reason(definition: server.values.Value) -> str { "Its ${definition.said("displayName")} provider was removed" }
+
+priv fn retained_accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(text) = setting(app, RETAINED)? else { return [] }
+    (server.values.parse_json_text(text) ?? server.values.missing()).items().to_vec()
+}
+
+priv fn is_account(account: server.values.Value) -> bool { account.said("id") != "" && account.said("provider") != "" && account.object_of("values") is .Some(_) }

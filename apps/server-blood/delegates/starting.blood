@@ -1,0 +1,163 @@
+namespace server.delegates
+
+struct Started { status: u16, body: server.values.Value }
+
+priv struct Caller { chat: Option<server.values.Value> = .None, creator: Option<server.chats.AgentRef> = .None, harness: Option<str> = .None, picks: Option<server.values.Value> = .None }
+
+priv struct Placement { workspace: Option<str> = .None, worktree: Option<str> = .None }
+
+fn started_agent(app: server.app.App, request: server.values.Value, verified: Option<server.chats.AgentRef>) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let caller = caller_in(app, request, verified)?
+    let harness = server.text.either(request.owned("harness"), caller.harness) ?? fail server.http.refused(422, "Pass harness: a harness id from harnesses.list")
+    let plan = sandbox_plan(harness, caller)
+    if server.sandboxes.delegate_from_bot(app, request, plan)? is .Some(answer) { return started_elsewhere(answer) }
+    refuse_unplaced(request)?
+    if request.has("sandbox") { if server.sandboxes.starts_in_cloud(app, request.said("sandbox"))? { return started_elsewhere(server.sandboxes.start_agent_in_cloud(app, request, plan)?) } }
+
+    let undos: Vec<Undo> = []
+    let project = agent_project(app, request, caller.project(), mut undos)?
+    if request.has("sandbox") {
+        match try server.sandboxes.start_agent_here(app, request, plan, project) {
+            .Ok(started) => return Started { status: 202, body: started.clone() },
+            .Err(problem) => fail rolled_back(app, problem, undos),
+        }
+    }
+    let started = try start_planned(app, request, project, harness, caller, mut undos)
+    match started {
+        .Ok(agent) => Started { status: 201, body: agent.clone() },
+        .Err(problem) => fail rolled_back(app, problem, undos),
+    }
+}
+
+priv fn started_elsewhere(answer: server.sandboxes.CloudAnswer) -> Started {
+    let body = server.values.object()
+    if answer.body is .Some(given) { body = given.clone() }
+    Started { status: answer.status, body }
+}
+
+priv fn sandbox_plan(harness: str, caller: Caller) -> server.sandboxes.AgentPlan {
+    let chat: Option<str> = if caller.chat is .Some(known) { known.owned("id") } else { .None }
+    let model: Option<str> = if caller.harness == .Some(harness.clone()) { (caller.picks ?? server.values.missing()).owned("model") } else { .None }
+    server.sandboxes.AgentPlan { harness: harness.clone(), chat, model, project: caller.project() }
+}
+
+priv fn start_planned(app: server.app.App, request: server.values.Value, project: str, harness: str, caller: Caller, mut undos: Vec<Undo>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { start_in(app, request, project, harness, caller, mut undos)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone {} => fail server.http.refused(500, "The connection closed"),
+        server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => fail server.app.runner_refusal(server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }),
+    }
+}
+
+priv fn start_in(app: server.app.App, request: server.values.Value, project: str, harness: str, caller: Caller, mut undos: Vec<Undo>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let placement = placed(app, request, project, caller, mut undos)?
+    let wanted = server.values.object()
+        .with_text("projectId", project)
+        .with_text("harnessId", harness)
+        .with_copy("title", request)
+        .with_text("createdBy", "agent")
+        .with_some_text("workspaceId", placement.workspace)
+        .with_some_text("worktreeName", placement.worktree)
+        .with_copy("labels", request)
+        .with_some("configSelections", picks_for(request, harness, caller))
+    if caller.creator is .Some(creator) { wanted = wanted.with_text("createdByAgentId", creator.agent).with_text("createdByAgentMachineId", creator.machine) }
+    let agent = server.sessions.create_if_missing(app, wanted, true, caller.creator.clone())?.session
+    let id = agent.said("id")
+    undos.push(.Chat { id: id.clone() })
+    if request.is_on("standalone") { app.with_store({ mut store => server.workspaces.detach_session(mut store.db, id)? })? }
+    let subscribed = subscribe_caller(app, caller, id)?
+    server.values.object()
+        .with_text("agentId", id)
+        .with_copy("title", agent)
+        .with_copy("projectId", agent)
+        .with_some_text("workspaceId", placement.workspace)
+        .with_some_text("worktreeName", placement.worktree)
+        .with_text("delivered", send_first(app, id, request.said("prompt"), caller.creator)?)
+        .with_flag("subscribed", subscribed)
+}
+
+priv fn caller_in(app: server.app.App, request: server.values.Value, verified: Option<server.chats.AgentRef>) -> Caller needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let defaults = request.record("callerDefaults")
+    let remote = Caller { harness: defaults.owned("harness"), picks: defaults.part("configSelections") }
+    let .Some(id) = request.owned("callerAgentId") else { return remote }
+    if request.owned("callerAgentMachineId") is .Some(machine) {
+        if machine != app.settings.id {
+            server.sessions.refuse_unverified(app, server.values.object().with_text("agentId", id).with_text("machineId", machine), verified)?
+            remote.creator = .Some(server.chats.AgentRef { agent: id, machine })
+            return remote
+        }
+    }
+    let .Some(chat) = server.sessions.session_of(app, id)? else { fail server.http.refused(422, "Unknown caller: $id") }
+    let runtime = app.with_store({ mut store => server.workspaces.runtime_state(mut store.db, chat.said("id"))? })?
+    let picks = server.sessions.with_running_thought_level(chat.record("configSelections"), runtime)
+    Caller {
+        chat: .Some(chat.clone()),
+        creator: .Some(server.chats.AgentRef { agent: chat.said("id"), machine: app.settings.id.clone() }),
+        harness: chat.owned("harnessId"),
+        picks: if picks.names().len > 0 { .Some(picks) } else { .None },
+    }
+}
+
+priv fn Caller.project(caller: Caller) -> Option<str> { if caller.chat is .Some(chat) { chat.owned("projectId") } else { .None } }
+
+priv fn picks_for(request: server.values.Value, harness: str, caller: Caller) -> Option<server.values.Value> {
+    let inherited: Option<server.values.Value> = if caller.harness == .Some(harness.clone()) { caller.picks.clone() } else { .None }
+    if request.owned("model") is .Some(model) { return .Some((inherited ?? server.values.object()).with_text("model", model)) }
+    if caller.chat is .None { inherited } else { .None }
+}
+
+priv fn placed(app: server.app.App, request: server.values.Value, project: str, caller: Caller, mut undos: Vec<Undo>) -> Placement needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let checkout = request.said("checkout")
+    if checkout == "shared" { return shared_with(caller, project)? }
+    let workspace: Option<str> = if belongs_to_starter(request, caller) { .None } else { .Some(server.db.new_id()) }
+    if checkout == "none" || checkout == "project" { return Placement { workspace } }
+    let plan = server.projects.plan_worktree(app, project, server.values.object())?
+    let worktree = server.projects.add_worktree(app, plan)?
+    undos.push(.Worktree { folder: plan.folder.clone(), worktree: worktree.clone(), env: plan.env.clone() })
+    Placement { workspace, worktree: worktree.owned("name") }
+}
+
+priv fn belongs_to_starter(request: server.values.Value, caller: Caller) -> bool {
+    if request.is_on("standalone") || caller.creator is .None { return false }
+    let .Some(chat) = caller.chat else { return true }
+    chat.has("workspaceId") || (chat.has("createdByAgentId") && !chat.is_on("isDetached"))
+}
+
+priv fn shared_with(caller: Caller, project: str) -> Placement fails { server.http.Refused } {
+    if caller.chat is .Some(chat) {
+        if chat.has("workspaceId") && chat.said("projectId") == project { return Placement { workspace: chat.owned("workspaceId"), worktree: chat.owned("worktreeName") } }
+    }
+    fail server.http.refused(422, "checkout: \"shared\" joins your own workspace, so it runs on your own machine, in your project")
+}
+
+priv fn refuse_unplaced(request: server.values.Value) fails { server.http.Refused } {
+    let checkout = request.said("checkout")
+    if request.has("sandbox") {
+        if checkout == "" || checkout == "none" { return }
+        fail server.http.refused(422, "With sandbox, leave out checkout to work in a fresh clone of the project there, or pass checkout: \"none\" for an empty folder with no project")
+    }
+    if checkout == "" { fail server.http.refused(422, "Pass checkout: \"worktree\", \"shared\", \"project\", or \"none\"") }
+    if request.is_on("standalone") && checkout == "shared" {
+        fail server.http.refused(422, "A standalone agent needs its own workspace: pass checkout: \"worktree\", \"project\", or \"none\"")
+    }
+}
+
+priv fn subscribe_caller(app: server.app.App, caller: Caller, agent: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(chat) = caller.chat else { return caller.creator is .Some(_) }
+    let record = server.values.object()
+        .with_copy_as("subscriberSessionId", chat, "id")
+        .with_text("targetSessionId", agent)
+        .with("events", server.values.texts(server.sessions.DEFAULT_EVENTS.to_vec()))
+        .with_flag("once", false)
+    let _ = app.with_store({ mut store => server.chats.subscribe(mut store.db, record)? })?
+    true
+}
+
+priv fn send_first(app: server.app.App, agent: str, prompt: str, sender: Option<server.chats.AgentRef>) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    server.prompts.refuse_while_updating(app, agent)?
+    let queued = app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: agent.clone(), text: prompt.clone(), sender: sender.clone() })? })?
+    let outcome = server.prompts.deliver(app, agent, queued.said("id"), server.prompts.DEFAULT_DELIVERY)?
+    server.prompts.drain_later(app, agent)
+    outcome.said("delivered")
+}

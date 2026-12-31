@@ -1,0 +1,53 @@
+namespace server.managed
+
+priv const QUIET_LOOK_MS: i64 = 20
+pub const CHAT_COMMAND: str = "chat-command"
+
+pub fn take_command(app: server.app.App, item: server.values.Value) needs { server.app.AppHost } {
+    if !app.managed.gate.enter(item) { return }
+    match try command_in(app, item) {
+        .Ok(opened) => {
+            let ticket = app.lanes.join(chat_lane(opened.chat))
+            app.later(.RunManagedCommand, server.values.object()
+                .with_text("item", item.said("itemId"))
+                .with_text("chat", opened.chat)
+                .with("command", opened.command)
+                .with_number("ticket", ticket))
+        },
+        .Err(problem) => {
+            report(problem)
+            finish_command(app, item.said("itemId"))
+        },
+    }
+}
+
+pub fn run_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let chat = about.said("chat")
+    let was_run = app.in_turn(chat_lane(chat), (about.number_of("ticket") ?? 0.0).to_u64(), { =>
+        if !app.managed.gate.wait_until_ready(app) { return false }
+        if (try run_command(app, chat, about.record("command"))) is .Err(problem) { report(problem) }
+        true
+    })
+    if was_run { finish_command(app, about.said("item")) }
+}
+
+pub fn drain_commands(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    app.managed.gate.hold_back()
+    while !app.managed.gate.is_quiet() && !app.is_closing() { std.sys.Clock.sleep(std.time.millis(QUIET_LOOK_MS)) }
+    if (try pause_for_update(app)) is .Err(problem) {
+        for item in app.managed.gate.let_in() { take_command(app, item) }
+        fail problem
+    }
+}
+
+priv fn command_in(app: server.app.App, item: server.values.Value) -> Command needs { server.app.AppHost } fails { Trouble } {
+    let envelope = server.cloud.opened_item(assignment_of(app).secret_key, item) catch { broken => fail trouble(0, broken.message) }
+    opened_command(app, envelope)?
+}
+
+priv fn finish_command(app: server.app.App, item: str) needs { std.sys.Clock } {
+    server.cloud.acknowledge(app, item, .None)
+    app.managed.gate.leave()
+}
+
+priv fn report(problem: Trouble) needs { std.sys.Stdio } { log("A chat command couldn't run: ${problem.message}") }

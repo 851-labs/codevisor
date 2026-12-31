@@ -1,0 +1,16 @@
+namespace server.harness
+
+priv fn counts(old: str, new: str) -> (f64, f64) {
+    let stat = stats_from_texts("a.txt", old, new)
+    (stat.number_of("added") ?? -1.0, stat.number_of("removed") ?? -1.0)
+}
+
+test "counts the lines an edit added and removed" {
+    assert counts("", "one\ntwo\n") == (2.0, 0.0)
+    assert counts("same\n", "same\n") == (0.0, 0.0)
+    assert counts("one\ntwo\n", "") == (0.0, 2.0)
+    assert counts("keep\nold-a\nold-b\nkeep2\n", "keep\nnew-a\nkeep2\n") == (1.0, 2.0)
+    assert counts("x\n", "x\nx\nx\n") == (2.0, 0.0)
+    assert counts("one\ntwo", "one\ntwo\n") == (1.0, 1.0)
+    assert counts("a\nb\nc\nd\n", "b\nx\nd\na\n") == (2.0, 2.0)
+}

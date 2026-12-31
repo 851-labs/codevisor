@@ -1,0 +1,60 @@
+namespace server.stress
+
+priv const PATH: str = "/dev/transcript-stress"
+priv const ACTIONS: [str; 4] = ["seed", "chunk", "compaction", "finish"]
+priv const STATUSES: [str; 3] = ["started", "completed", "failed"]
+priv const PHASES: [str; 2] = ["commentary", "final"]
+priv const TEXTS: [str; 5] = ["sessionId", "folderPath", "title", "messageId", "text"]
+priv const USUAL_TURNS: f64 = 500.0
+priv const MOST_TURNS: f64 = 10000.0
+priv const NOT_FROM_PAGES: str = "Local development driver only"
+
+pub fn stress_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !app.settings.stresses_transcripts || request.path != PATH { return .None }
+    if request.method != "POST" || request.header("origin") is .Some(_) { fail server.http.refused(403, NOT_FROM_PAGES) }
+    let wanted = connection.json()?
+    if !is_understood(wanted) { fail server.http.bad_request("Request body does not match StressRequest") }
+    if wanted.is_text("action", "seed") { return .Some(server.http.created(seeded(app, wanted)?)) }
+    .Some(server.http.ok(driven(app, wanted)?))
+}
+
+priv fn is_understood(wanted: server.values.Value) -> bool {
+    if !ACTIONS.to_vec().contains(wanted.said("action")) { return false }
+    if wanted.get("turns") is .Some(turns) && turns.as_number() is .None { return false }
+    for name in TEXTS.to_vec() { if wanted.has(name) && wanted.text_of(name) is .None { return false } }
+    is_one_of(wanted, "status", STATUSES.to_vec()) && is_one_of(wanted, "phase", PHASES.to_vec())
+}
+
+priv fn is_one_of(wanted: server.values.Value, name: str, allowed: Vec<str>) -> bool { !wanted.has(name) || allowed.contains(wanted.said(name)) }
+
+priv fn seeded(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let turns = wanted.number_of("turns") ?? USUAL_TURNS
+    let folder = wanted.said("folderPath")
+    if turns.floor() != turns || turns < 1.0 || turns > MOST_TURNS || folder == "" { fail server.http.bad_request("Provide a folder and 1–10000 turns") }
+    let made = seed(app, Fixture { folder, title: wanted.owned("title") ?? USUAL_TITLE.clone(), turns: turns.to_u64(), text: wanted.owned("text") })?
+    let _ = app.stressed.add(made.said("sessionId"))
+    made
+}
+
+priv fn driven(app: server.app.App, wanted: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let chat = wanted.said("sessionId")
+    if !app.stressed.has(chat) { fail server.http.bad_request("Unknown stress session; seed it in this process first") }
+    match wanted.said("action") {
+        "compaction" => compact(app, chat, wanted)?,
+        "chunk" => answer_in(app, chat, wanted.owned("messageId") ?? LIVE_ANSWER.clone(), wanted.owned("phase"), wanted.said("text"))?,
+        _ => {
+            end_turn(app, chat, LIVE_TURN)?
+            let _ = app.stressed.drop(chat)
+        },
+    }
+    server.values.object().with_text("sessionId", chat)
+}
+
+priv fn compact(app: server.app.App, chat: str, wanted: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some(status) = wanted.owned("status") else { fail server.http.bad_request("Provide a compaction status") }
+    let compaction = server.values.object()
+        .with_text("sessionUpdate", "context_compaction")
+        .with_text("compactionId", "stress-compaction")
+        .with_text("status", status)
+    let _ = app.say("session.output", chat, compaction)?
+}

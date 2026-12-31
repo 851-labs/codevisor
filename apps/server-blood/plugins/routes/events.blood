@@ -1,0 +1,28 @@
+namespace server.plugins.routes
+
+priv const EVENTS: str = "/v1/plugins/events"
+priv const TYPES: str = "/v1/plugins/events/types"
+priv const SUBSCRIPTIONS: str = "/v1/plugins/events/subscriptions"
+priv const EVENTS_UNAVAILABLE: str = "Plugin events unavailable"
+
+fn event_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.path.starts_with(EVENTS) { return .None }
+    needs_events(app)?
+    if request.is("GET", TYPES) { return .Some(listed("types", server.plugins.events.types_matching(app, request.said("query"))?)) }
+    if request.is("GET", SUBSCRIPTIONS) { return .Some(listed("subscriptions", server.plugins.events.listed_subscriptions(app, request.asked("sessionId"))?)) }
+    if request.is("POST", SUBSCRIPTIONS) { return .Some(server.http.ok(server.plugins.events.subscribe(app, connection.shaped("CreatePluginEventSubscriptionRequest")?)?)) }
+    if request.is("POST", "/v1/plugins/events/preview") { return .Some(server.http.ok(server.plugins.events.preview(app, preview_wish(connection.json()?)?)?)) }
+    if request.id_at("DELETE", "/v1/plugins/events/subscriptions/:id")? is .Some(id) { return .Some(server.http.ok(server.values.object().with_flag("removed", server.plugins.events.unsubscribe(app, id)?))) }
+    let id = request.id_at("GET", "/v1/plugins/events/:id")? ?? return .None
+    .Some(server.http.ok(server.plugins.events.public_event(app, id)? ?? fail server.http.not_found("Event not found: $id")))
+}
+
+fn needs_events(app: server.app.App) fails { server.http.Refused } { if !app.settings.has_tools { fail server.http.refused(501, EVENTS_UNAVAILABLE) } }
+
+priv fn listed(name: str, items: Vec<server.values.Value>) -> server.http.Reply { server.http.ok(server.values.object().with(name, server.values.list(items.clone()))) }
+
+priv fn preview_wish(body: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    for name in ["plugin", "event"] { if body.owned(name) is .None { fail server.http.bad_request("Expected string at [\"$name\"]") } }
+    for name in ["filter", "accountId"] { if body.has(name) && body.owned(name) is .None { fail server.http.bad_request("Expected string at [\"$name\"]") } }
+    body.clone()
+}

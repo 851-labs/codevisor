@@ -1,0 +1,65 @@
+namespace server.feeddesk
+
+priv const EXCERPT_UNITS: u64 = 120
+
+fn addressed_by(post: server.values.Value, parent: Option<server.values.Value>) -> Vec<server.values.Value> {
+    let addressed: Vec<server.values.Value> = []
+    if parent is .Some(answered) { addressed.push(answered.record("author")) }
+    addressed.append_cloned(post.items_of("mentions").to_vec())
+    let author = post.record("author")
+    [person.clone() for person in without_repeats(addressed) if !is_same_person(person, author)]
+}
+
+fn ping_agents_here(app: server.app.App, post: server.values.Value, parent: Option<server.values.Value>) needs { server.app.AppHost } fails { server.db.Failure } {
+    let here = [person.clone() for person in addressed_by(post, parent) if person.is_text("machineId", app.settings.id)]
+    if here.is_empty() { return }
+
+    let text = feed_event(post, parent)
+    let attachments = server.values.list(media_attachments(app, post)?)
+    for person in here {
+        let chat = listening_chat(app, person.owned("agentId"))? ?? continue
+        let _ = app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), attachments: .Some(attachments.clone()), origin: .Some("system") })? })?
+        server.prompts.drain_later(app, chat)
+    }
+}
+
+fn feed_event(post: server.values.Value, parent: Option<server.values.Value>) -> str {
+    let id = post.said("id")
+    let attributes = "type=\"feed.post\" postId=\"${server.reports.attribute(id)}\" ${author_attributes(post.record("author"))}"
+    let hint = "Answer in the feed with feed.post({ replyTo: \"$id\", text }) when you have something to say. Read the thread with feed.read({ postId: \"$id\" })."
+    server.reports.event_block(attributes, "${headline(post, parent)}\n\n${post.said("text")}\n\n$hint")
+}
+
+priv fn listening_chat(app: server.app.App, agent: Option<str>) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let visited: Vec<str> = []
+    let next = agent.clone()
+    while next is .Some(id) && !visited.contains(id) {
+        visited.push(id.clone())
+        let .Ok(chat) = try server.sessions.summary_of(app, server.db.canonical_id(id)) else { return .None }
+        if !server.sessions.is_archived(app, chat)? { return chat.owned("id") }
+        let is_started_here = (chat.owned("createdByAgentMachineId") ?? app.settings.id) == app.settings.id
+        next = if is_started_here { chat.owned("createdByAgentId") } else { .None }
+    }
+    .None
+}
+
+priv fn author_attributes(author: server.values.Value) -> str {
+    let kind = author.said("kind")
+    if kind == "user" { return "from=\"user\"" }
+    let shown: Vec<str> = ["from=\"${server.reports.attribute(kind)}\""]
+    for name in ["handle", "name", "agentId", "machineId"] { if author.owned(name) is .Some(value) { shown.push("$name=\"${server.reports.attribute(value)}\"") } }
+    std.text.join(shown, " ")
+}
+
+priv fn headline(post: server.values.Value, parent: Option<server.values.Value>) -> str {
+    let author = post.record("author")
+    let who = if author.is_text("kind", "user") { "The user" } else { "@${author.said("handle")}" }
+    let .Some(answered) = parent else { return "$who mentioned you in a feed post:" }
+    "$who replied in the feed to @${answered.record("author").said("handle")}'s post \"${excerpt(answered.said("text"))}\":"
+}
+
+priv fn excerpt(text: str) -> str {
+    let line = server.text.collapsed(text)
+    if server.text.unit_length(line) <= EXCERPT_UNITS { return line }
+    "${server.text.first_units(line, EXCERPT_UNITS - 1)}…"
+}

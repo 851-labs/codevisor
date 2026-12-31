@@ -1,0 +1,126 @@
+namespace server.vms
+
+struct Orchard { base: std.url.Url, authorization: str, fingerprint: str, trust: server.https.Trust }
+
+struct OrchardVm { name: str, status: str, message: str, worker: str, slots: f64 }
+
+struct OrchardWorker { name: str, is_paused: bool, slots: f64 }
+
+priv struct OrchardReply { status: u64, text: str }
+
+const ORCHARD_VM_RESOURCE: str = "org.cirruslabs.tart-vms"
+priv const REQUEST_MS: u64 = 30000
+priv const HTTPS_PORT: u16 = 443
+priv const ALTERNATIVE_NAME: str = r"(?m)^X509v3 Subject Alternative Name:.*?DNS:([^,\s]+)"
+priv const PEM_START: str = "-----BEGIN CERTIFICATE-----"
+priv const PEM_END: str = "-----END CERTIFICATE-----"
+
+fn Provider.orchard(provider: Provider) -> Orchard needs { server.https.Https } fails { server.thrown.Thrown } {
+    let account = provider.account
+    let base = std.url.parse(account.said("controllerUrl")) catch { _ => fail trouble("The Orchard controller's address isn't a valid URL") }
+    let pair = "${account.said("serviceAccountName")}:${account.said("serviceAccountToken")}"
+    let orchard = Orchard { base, authorization: "Basic ${std.enc.base64_str(std.bytes.of_str(pair), .Standard)}", fingerprint: account.said("certificateFingerprint"), trust: server.https.Trust {} }
+    if orchard.fingerprint != "" && orchard.base.scheme == "https" { orchard.trust_presented()? }
+    orchard
+}
+
+fn Orchard.controller_version(orchard: Orchard) -> str needs { server.https.Https } fails { server.thrown.Thrown } { orchard.json("GET", "controller/info", .None)?.said("version") }
+
+fn Orchard.create_vm(orchard: Orchard, vm: server.values.Value) needs { server.https.Https } fails { server.thrown.Thrown } { let _ = orchard.json("POST", "vms", .Some(vm.clone()))? }
+
+fn Orchard.vm(orchard: Orchard, name: str) -> Option<OrchardVm> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let reply = orchard.send("GET", vm_path(name), .None)?
+    if reply.status == 404 { return .None }
+    .Some(orchard_vm(parsed_reply("GET", vm_path(name), reply)?))
+}
+
+fn Orchard.vms(orchard: Orchard) -> Vec<OrchardVm> needs { server.https.Https } fails { server.thrown.Thrown } { [orchard_vm(vm) for vm in orchard.json("GET", "vms", .None)?.items()] }
+
+fn Orchard.workers(orchard: Orchard) -> Vec<OrchardWorker> needs { server.https.Https } fails { server.thrown.Thrown } {
+    let listed = orchard.json("GET", "workers", .None)?
+    [OrchardWorker { name: worker.said("name"), is_paused: worker.is_on("scheduling_paused"), slots: slots_in(worker) } for worker in listed.items()]
+}
+
+fn Orchard.delete_vm(orchard: Orchard, name: str) needs { server.https.Https } fails { server.thrown.Thrown } {
+    let reply = orchard.send("DELETE", vm_path(name), .None)?
+    if reply.status != 404 { let _ = parsed_reply("DELETE", vm_path(name), reply)? }
+}
+
+fn vm_path(name: str) -> str { "vms/${server.text.uri_component(name)}" }
+
+fn Orchard.path(orchard: Orchard, path: str) -> str { "${without_end_slashes(orchard.base.path)}/v1/$path" }
+
+fn Orchard.origin(orchard: Orchard) -> str { orchard.base.origin() }
+
+fn Orchard.host(orchard: Orchard) -> str { std.text.replace(orchard.origin(), "${orchard.base.scheme}://", "") }
+
+fn without_end_slashes(text: str) -> str {
+    let kept = text.clone()
+    while kept.ends_with("/") { kept = "${kept[..kept.len() - 1]}" }
+    kept
+}
+
+priv fn Orchard.json(orchard: Orchard, method: str, path: str, body: Option<server.values.Value>) -> server.values.Value needs { server.https.Https } fails { server.thrown.Thrown } { parsed_reply(method, path, orchard.send(method, path, body)?)? }
+
+priv fn Orchard.send(orchard: Orchard, method: str, path: str, body: Option<server.values.Value>) -> OrchardReply needs { server.https.Https } fails { server.thrown.Thrown } {
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "Authorization", value: orchard.authorization.clone() }, server.https.Header { name: "Accept", value: "application/json" }]
+    let text = ""
+    if body is .Some(body) {
+        text = body.to_json()
+        headers.push(server.https.Header { name: "Content-Type", value: "application/json" })
+    }
+    let request = server.https.Request { url: "${orchard.origin()}${orchard.path(path)}", method: method.clone(), headers, body: text, timeout_ms: REQUEST_MS, is_web: orchard.base.scheme == "http", stays_put: true, trust: orchard.trust.clone() }
+    let answer = request.send() catch { thrown => fail if thrown.is_code(server.https.TIMED_OUT) { trouble("Orchard didn't answer in time") } else { thrown.clone() } }
+    OrchardReply { status: answer.status, text: answer.text() }
+}
+
+priv fn parsed_reply(method: str, path: str, reply: OrchardReply) -> server.values.Value fails { server.thrown.Thrown } {
+    if reply.status != 200 { fail trouble("Orchard $method /v1/$path failed (HTTP ${reply.status})${detail_of(reply.text)}") }
+    if std.text.trim(reply.text) == "" { return server.values.missing() }
+    server.values.parse_json_text(reply.text) ?? fail trouble("Orchard sent an answer that isn't JSON")
+}
+
+priv fn detail_of(text: str) -> str {
+    let said = (server.values.parse_json_text(text) ?? server.values.missing()).owned("message") ?? std.text.trim(text)
+    if said == "" { "" } else { ": $said" }
+}
+
+priv fn orchard_vm(vm: server.values.Value) -> OrchardVm { OrchardVm { name: vm.said("name"), status: vm.owned("status") ?? "pending", message: vm.said("status_message"), worker: vm.said("worker"), slots: slots_in(vm) } }
+
+priv fn slots_in(value: server.values.Value) -> f64 { value.record("resources").number_of(ORCHARD_VM_RESOURCE) ?? 0.0 }
+
+priv fn Orchard.trust_presented(mut orchard: Orchard) needs { server.https.Https } fails { server.thrown.Thrown } {
+    let shown = server.https.presented_certificate(orchard.origin(), REQUEST_MS)
+    let certificate = certificate_in(shown) ?? fail trouble("Orchard didn't answer in time")
+    if fingerprint_of(certificate) != fingerprint_key(orchard.fingerprint) { fail trouble("The Orchard controller's certificate doesn't match the configured fingerprint") }
+    orchard.trust.certificate = certificate
+    let .Some(found) = server.text.first_match(shown, ALTERNATIVE_NAME) else { return }
+    orchard.reach_as(found.said(1))
+}
+
+priv fn Orchard.reach_as(mut orchard: Orchard, name: str) {
+    let port = orchard.base.port ?? HTTPS_PORT
+    if name == orchard.base.host || name.contains("*") { return }
+    orchard.trust.through = "$name:$port:${orchard.base.host}:$port"
+    orchard.base.host = name.clone()
+}
+
+priv fn certificate_in(shown: str) -> Option<str> {
+    let start: u64 = std.text.find(shown, PEM_START) ?? return .None
+    let end: u64 = std.text.find(shown, PEM_END) ?? return .None
+    if end < start { return .None }
+    .Some("${shown[start..end + PEM_END.len()]}\n")
+}
+
+priv fn fingerprint_of(certificate: str) -> str {
+    let body = std.text.replace(std.text.replace(certificate, PEM_START, ""), PEM_END, "")
+    let packed = std.text.join([line.clone() for line in std.text.split_whitespace(body)], "")
+    let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(packed), .Standard, .Lenient) ?? []
+    std.enc.hex_str(std.crypto.sha256(bytes))
+}
+
+priv fn fingerprint_key(text: str) -> str {
+    let kept = ""
+    for letter in std.text.lower(text).chars() { if "0123456789abcdef".contains(std.text.from_scalar(letter)) { kept.push_char(letter) } }
+    kept
+}

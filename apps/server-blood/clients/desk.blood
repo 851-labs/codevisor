@@ -1,0 +1,122 @@
+namespace server.clients
+
+pub linear struct Desk { priv windows: std.sync.Shared<std.sync.Mutex<Vec<Window>>> }
+
+pub struct Patience { pub ms: u64 = 10000, pub keeps_client: bool = false }
+
+enum Answer { Context { context: server.values.Value }, Refused { message: str }, Empty, Gone { name: str } }
+
+priv linear struct Window {
+    id: str,
+    client: str,
+    outbox: server.http.Outbox,
+    hello: Option<server.values.Value>,
+    active_at: Option<str>,
+    asks: Vec<Ask>,
+}
+
+priv linear struct Ask { id: str, heard: std.sync.Sink<Answer> }
+
+priv const NORMAL: u16 = 1000
+
+pub fn Desk.new() -> Desk { Desk { windows: std.sync.Shared.new_mutex(Vec.new_linear<Window>()) } }
+
+pub fn Desk.share(desk: Desk) -> Desk { Desk { windows: desk.windows.share() } }
+
+pub fn Desk.release(move desk: Desk) {
+    let Desk { windows } = move desk
+    std.sync.Shared.release_mutex_with(move windows, { move last => std.Vec.drain_with(move last, { move window => Window.dismiss(move window) }) })
+}
+
+pub fn Desk.known(desk: Desk) -> Vec<server.values.Value> {
+    let found: Vec<server.values.Value> = []
+    desk.windows.with_mutex({ mut windows => for window in windows { if window.hello is .Some(hello) { found.push(hello.clone()) } } })
+    found
+}
+
+pub fn Desk.active_at(desk: Desk, client: str) -> Option<str> {
+    let found: Option<str> = .None
+    desk.windows.with_mutex({ mut windows => for window in windows { if window.client == client { found = window.active_at.clone() } } })
+    found
+}
+
+fn Desk.open(desk: Desk, client: str, id: str, outbox: server.http.Outbox) {
+    desk.dismiss(client)
+    let window = Window { id: id.clone(), client: client.clone(), outbox: outbox.share(), hello: .None, active_at: .None, asks: Vec.new_linear<Ask>() }
+    desk.windows.with_mutex({ mut windows => windows.push_linear(move window) })
+}
+
+fn Desk.close(desk: Desk, id: str) {
+    let found: Option<Window> = desk.windows.with_mutex({ mut windows =>
+        let at = windows.find_index({ window => window.id == id }) ?? return Option<Window>.None
+        try windows.swap_remove(at)
+    })
+    if move found is .Some(window) { Window.dismiss(move window) }
+}
+
+fn Desk.dismiss(desk: Desk, client: str) {
+    let ids: Vec<str> = desk.windows.with_mutex({ mut windows => [window.id.clone() for window in windows if window.client == client] })
+    for id in ids { desk.close(id) }
+}
+
+fn Desk.has_greeted(desk: Desk, id: str) -> bool {
+    desk.windows.with_mutex({ mut windows =>
+        for window in windows { if window.id == id { return window.hello is .Some(_) } }
+        false
+    })
+}
+
+fn Desk.greet(desk: Desk, id: str, hello: server.values.Value) { desk.windows.with_mutex({ mut windows => for window in mut windows { if window.id == id { window.hello = .Some(hello.clone()) } } }) }
+
+fn Desk.note_active(desk: Desk, id: str, at: str) { desk.windows.with_mutex({ mut windows => for window in mut windows { if window.id == id { window.active_at = .Some(at.clone()) } } }) }
+
+fn Desk.begin(desk: Desk, client: str, ask: str, command: server.values.Value, heard: std.sync.Channel<Answer>) -> bool {
+    desk.windows.with_mutex({ mut windows =>
+        for window in mut windows {
+            if window.client != client || window.hello is .None { continue }
+            window.asks.push_linear(Ask { id: ask.clone(), heard: heard.sink() })
+            window.outbox.send_json(command.clone().with_text("requestId", ask))
+            return true
+        }
+        false
+    })
+}
+
+fn Desk.settle(desk: Desk, id: str, ask: str, answer: Answer) {
+    let found: Option<Ask> = desk.windows.with_mutex({ mut windows =>
+        for window in mut windows { if window.id == id { return Window.take(mut window, ask) } }
+        Option<Ask>.None
+    })
+    if move found is .Some(waiting) { Ask.answer(move waiting, answer) }
+}
+
+fn Desk.forget(desk: Desk, client: str, ask: str) {
+    let found: Option<Ask> = desk.windows.with_mutex({ mut windows =>
+        for window in mut windows { if window.client == client { return Window.take(mut window, ask) } }
+        Option<Ask>.None
+    })
+    if move found is .Some(waiting) { Ask.release(move waiting) }
+}
+
+priv fn Window.take(mut window: Window, ask: str) -> Option<Ask> {
+    let at = window.asks.find_index({ waiting => waiting.id == ask }) ?? return Option<Ask>.None
+    try window.asks.swap_remove(at)
+}
+
+priv fn Window.dismiss(move window: Window) {
+    let Window { id, client, outbox, hello, active_at, asks } = move window
+    let name = (hello ?? server.values.object()).said("name")
+    std.Vec.drain_with(move asks, { move ask => Ask.answer(move ask, .Gone(name.clone())) })
+    outbox.close(NORMAL, "")
+    server.http.Outbox.release(move outbox)
+}
+
+priv fn Ask.answer(move ask: Ask, answer: Answer) {
+    let _ = ask.heard.send(answer.clone())
+    Ask.release(move ask)
+}
+
+priv fn Ask.release(move ask: Ask) {
+    let Ask { id, heard } = move ask
+    std.sync.Sink.release(move heard)
+}

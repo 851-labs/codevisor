@@ -1,0 +1,158 @@
+namespace server.bridge
+
+priv const EVENTS: str = "text/event-stream"
+priv const JSON: str = "application/json"
+priv const LOCAL_SCHEME: str = "http://"
+priv const UNREACHABLE: f64 = -32000.0
+priv const FIRST_ERROR: u64 = 300
+
+pub linear struct Link { priv url: str, priv token: str, priv state: std.sync.Shared<std.sync.Mutex<State>> }
+
+priv linear struct State { session: Option<str>, protocol: Option<str>, listening: Option<server.https.Stream> }
+
+priv linear struct Delivery { link: Link, listeners: server.processes.Crew, message: server.values.Value }
+
+priv linear struct Listener { link: Link, stream: server.https.Stream }
+
+pub fn Link.new(url: str, token: str) -> Link {
+    let state = State { session: .None, protocol: .None, listening: .None }
+    Link { url: url.clone(), token: token.clone(), state: std.sync.Shared.new_mutex(move state) }
+}
+
+pub fn Link.share(link: Link) -> Link { Link { url: link.url.clone(), token: link.token.clone(), state: link.state.share() } }
+
+pub fn Link.release(move link: Link) needs { server.https.Https } {
+    let Link { url, token, state } = move link
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+}
+
+pub fn Link.deliver_later(link: Link, posts: server.processes.Crew, listeners: server.processes.Crew, message: server.values.Value) needs { BridgeHost } {
+    let delivery = Delivery { link: link.share(), listeners: listeners.share(), message: message.clone() }
+    posts.keep(std.sys.Thread.spawn<Delivery, ()>(move delivery, std.sys.Thread.Options {}, |move delivery| {
+        delivery.link.deliver(delivery.message)
+        if delivery.message.is_text("method", "notifications/initialized") { delivery.link.listen(delivery.listeners) }
+        Delivery.release(move delivery)
+    }), { move refused => Delivery.release(move refused) })
+}
+
+pub fn Link.stop_listening(link: Link) needs { server.https.Https } {
+    link.change { mut state => if state.listening is .Some(stream) { stream.cancel() } }
+}
+
+priv fn Link.change<T: ?Discard>(link: Link, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(link.state, act) }
+
+priv fn Link.deliver(link: Link, message: server.values.Value) needs { BridgeHost } {
+    let request = link.request("POST", "$JSON, $EVENTS")
+    request.headers.push(server.https.Header { name: "content-type", value: JSON })
+    request.body = message.to_json()
+    match try request.open() {
+        .Ok(stream) => {
+            link.pass_back(stream, message)
+            server.https.Stream.release(move stream)
+        },
+        .Err(problem) => refuse(message, "Codevisor isn't reachable: ${problem.message}"),
+    }
+}
+
+priv fn Link.pass_back(link: Link, stream: server.https.Stream, message: server.values.Value) needs { BridgeHost } {
+    let events = server.https.EventText.new()
+    let whole: Vec<u8> = []
+    stream.follow { bytes =>
+        link.note_session(stream)
+        if stream.status() >= FIRST_ERROR { return }
+        if !is_events(stream) {
+            whole.append_copy(bytes.to_vec())
+            return
+        }
+        for said in events.take(bytes) { link.show_text(said) }
+    }
+    if stream.problem() is .Some(problem) && stream.status() == 0 { return refuse(message, "Codevisor isn't reachable: $problem") }
+    link.note_session(stream)
+    if stream.status() >= FIRST_ERROR { return refuse(message, "Codevisor's tools answered HTTP ${stream.status()}") }
+    if (stream.header("content-type") ?? "").contains(JSON) { link.show_all(whole) }
+}
+
+priv fn Link.listen(link: Link, listeners: server.processes.Crew) needs { BridgeHost } {
+    let is_listening = link.change { mut state => state.listening is .Some(_) }
+    if is_listening { return }
+    let opened = try link.request("GET", EVENTS).open()
+    let .Ok(stream) = move opened else { return }
+    link.change { mut state => release_stream(std.mem.replace(mut state.listening, .Some(stream.share()))) }
+    let listener = Listener { link: link.share(), stream: move stream }
+    listeners.keep(std.sys.Thread.spawn<Listener, ()>(move listener, std.sys.Thread.Options {}, |move listener| {
+        listener.run()
+        Listener.release(move listener)
+    }), { move refused => Listener.release(move refused) })
+}
+
+priv fn Listener.run(listener: Listener) needs { BridgeHost } {
+    let events = server.https.EventText.new()
+    listener.stream.follow { bytes =>
+        if listener.stream.status() >= FIRST_ERROR { return }
+        for said in events.take(bytes) { listener.link.show_text(said) }
+    }
+    listener.link.change { mut state => release_stream(std.mem.replace(mut state.listening, .None)) }
+}
+
+priv fn Link.request(link: Link, method: str, accept: str) -> server.https.Request {
+    let (session, protocol) = link.change { mut state => (state.session.clone(), state.protocol.clone()) }
+    let headers: Vec<server.https.Header> = [
+        server.https.Header { name: "authorization", value: "Bearer ${link.token}" },
+        server.https.Header { name: "accept", value: accept.clone() },
+    ]
+    if session is .Some(id) { headers.push(server.https.Header { name: "mcp-session-id", value: id }) }
+    if protocol is .Some(version) { headers.push(server.https.Header { name: "mcp-protocol-version", value: version }) }
+    server.https.Request { url: link.url.clone(), method: method.clone(), headers, timeout_ms: 0, is_local: link.url.starts_with(LOCAL_SCHEME) }
+}
+
+priv fn Link.note_session(link: Link, stream: server.https.Stream) needs { server.https.Https } {
+    if stream.header("mcp-session-id") is .Some(session) { link.change { mut state => state.session = .Some(session.clone()) } }
+}
+
+priv fn Link.show_text(link: Link, text: str) needs { std.sys.Stdio } {
+    if server.values.parse_json_text(text) is .Some(message) { link.show(message) }
+}
+
+priv fn Link.show_all(link: Link, body: Vec<u8>) needs { std.sys.Stdio } {
+    let .Some(answer) = server.values.parse_json(body) else { return }
+    if !answer.is_list() { return link.show(answer) }
+    for message in answer.items() { link.show(message) }
+}
+
+priv fn Link.show(link: Link, message: server.values.Value) needs { std.sys.Stdio } {
+    let result = message.record("result")
+    link.change { mut state =>
+        if result.has("serverInfo") && result.owned("protocolVersion") is .Some(version) { state.protocol = .Some(version) }
+        print(message)
+    }
+}
+
+priv fn refuse(message: server.values.Value, text: str) needs { std.sys.Stdio } {
+    let .Some(id) = server.harness.field_of(message, "id") else { return }
+    if message.text_of("method") is .None { return }
+    let error = server.values.object().with_real("code", UNREACHABLE).with_text("message", text)
+    print(server.values.object().with("error", error).with("id", id).with_text("jsonrpc", "2.0"))
+}
+
+priv fn is_events(stream: server.https.Stream) -> bool needs { server.https.Https } { (stream.header("content-type") ?? "").contains(EVENTS) }
+
+priv fn State.release(move state: State) needs { server.https.Https } {
+    let State { session, protocol, listening } = move state
+    release_stream(move listening)
+}
+
+priv fn release_stream(move stream: Option<server.https.Stream>) needs { server.https.Https } {
+    if move stream is .Some(known) { server.https.Stream.release(move known) }
+}
+
+priv fn Delivery.release(move delivery: Delivery) needs { server.https.Https } {
+    let Delivery { link, listeners, message } = move delivery
+    Link.release(move link)
+    server.processes.Crew.release(move listeners)
+}
+
+priv fn Listener.release(move listener: Listener) needs { server.https.Https } {
+    let Listener { link, stream } = move listener
+    Link.release(move link)
+    server.https.Stream.release(move stream)
+}

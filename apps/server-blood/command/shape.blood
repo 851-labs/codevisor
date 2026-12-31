@@ -1,0 +1,36 @@
+namespace server.command
+
+@derive(Copy, Eq) pub enum Kind { Text, Whole, Switch }
+
+pub struct Flag { pub name: str, pub about: str, pub kind: Kind = .Text, pub short: str = "" }
+
+pub struct Argument { pub name: str, pub about: str }
+
+pub struct Command {
+    pub name: str,
+    pub about: str,
+    pub flags: Vec<Flag> = [],
+    pub argument: Option<Argument> = .None,
+    pub children: Vec<Command> = [],
+}
+
+pub fn Command.child(command: Command, name: str) -> Option<Command> {
+    for one in command.children { if one.name == name { return .Some(one.clone()) } }
+    .None
+}
+
+pub fn Command.at(command: Command, path: Vec<str>) -> Command {
+    let found = command.clone()
+    for name in path { found = found.child(name) ?? found }
+    found
+}
+
+pub fn Flag.shown(flag: Flag) -> str { if flag.short == "" { "--${flag.name}" } else { "--${flag.name}, -${flag.short}" } }
+
+pub fn Flag.described(flag: Flag) -> str {
+    match flag.kind {
+        .Text => "${flag.shown()} string",
+        .Whole => "${flag.shown()} integer",
+        .Switch => flag.shown(),
+    }
+}

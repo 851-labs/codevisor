@@ -1,0 +1,66 @@
+namespace server.chats
+
+priv const OPEN_TEXTS: str = """
+    select heads.item_id, heads.entry_key, heads.parent_id as parent_tool_call_id from transcript_heads heads
+    join chat_items items on items.id = heads.item_id
+    where items.session_id = ? and items.role = 'assistant' and items.status = 'streaming'
+      and heads.category = 'text'
+    order by heads.item_id, heads.parent_id
+    """
+priv const MARK_CAPTURE: str = """
+    insert into pending_text_captures (item_id, entry_key, parent_id) values (?, ?, ?)
+    on conflict (item_id, entry_key) do nothing
+    """
+priv const PENDING_CAPTURES: str = """
+    select lower(items.session_id) as session_id, captures.item_id, captures.entry_key,
+      captures.parent_id as parent_tool_call_id
+    from pending_text_captures captures join chat_items items on items.id = captures.item_id
+    order by items.session_id, captures.item_id, captures.entry_key
+    """
+priv const CLEAR_CAPTURE: str = "delete from pending_text_captures where item_id = ? and entry_key = ?"
+priv const READ_RECEIPTS: str = "select route, seq from runner_event_receipts where journal_id = ?"
+priv const APPLIED_THROUGH: str = "select seq from runner_event_receipts where journal_id = ? and route = ?"
+priv const RECORD_RECEIPT: str = """
+    insert into runner_event_receipts (journal_id, route, seq) values (?, ?, ?)
+    on conflict (journal_id, route) do update set seq = max(seq, excluded.seq)
+    """
+priv const MARK_FRESH: str = "update sessions set fresh_agent_session_id = ? where id = ?"
+priv const IS_FRESH: str = "select 1 from sessions where id = ? and fresh_agent_session_id = agent_session_id"
+
+pub fn open_texts(mut db: server.db.Database, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.db.shown(row, "item_id entry_key parent_tool_call_id") for row in db.rows(OPEN_TEXTS, [sql.text(session)])?]
+}
+
+pub fn mark_captures(mut db: server.db.Database, texts: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    for capture in texts.items() {
+        let _ = db.run(MARK_CAPTURE, [sql.text(capture.said("itemId")), sql.text(capture.said("entryKey")), sql.text(capture.said("parentToolCallId"))])?
+    }
+}
+
+pub fn pending_captures(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.db.shown(row, "session_id item_id entry_key parent_tool_call_id") for row in db.rows(PENDING_CAPTURES, [])?]
+}
+
+pub fn clear_captures(mut db: server.db.Database, texts: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    for capture in texts.items() { let _ = db.run(CLEAR_CAPTURE, [sql.text(capture.said("itemId")), sql.text(capture.said("entryKey"))])? }
+}
+
+pub fn runner_receipts(mut db: server.db.Database, journal: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let receipts = server.values.object()
+    for row in db.rows(READ_RECEIPTS, [sql.text(journal)])? { receipts = receipts.with_copy_as(row.owned("route") ?? "", row, "seq") }
+    receipts
+}
+
+pub fn applied_through(mut db: server.db.Database, journal: str, route: str) -> i64 needs { server.db.Host } fails { server.db.Failure } {
+    db.whole(APPLIED_THROUGH, [sql.text(journal), sql.text(route)])? ?? 0
+}
+
+pub fn record_receipt(mut db: server.db.Database, journal: str, route: str, sequence: i64) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(RECORD_RECEIPT, [sql.text(journal), sql.text(route), .Int(sequence)])?
+}
+
+pub fn mark_agent_fresh(mut db: server.db.Database, session: str, agent_session: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(MARK_FRESH, [sql.text(agent_session), sql.text(session)])?
+}
+
+pub fn is_agent_fresh(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(IS_FRESH, [sql.text(session)])? }

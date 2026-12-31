@@ -1,0 +1,40 @@
+namespace server.harness
+
+priv const PROBE_PATIENCE_NS: u64 = 3000000000
+
+pub linear struct FlagSupport { priv known: std.sync.Shared<std.sync.Mutex<std.Map<str, KnownFlag>>> }
+
+priv struct KnownFlag { program: str, is_supported: bool }
+
+pub fn FlagSupport.new() -> FlagSupport { FlagSupport { known: std.sync.Shared.new_mutex(std.Map.new<str, KnownFlag>()) } }
+
+pub fn FlagSupport.share(support: FlagSupport) -> FlagSupport { FlagSupport { known: support.known.share() } }
+
+pub fn FlagSupport.release(move support: FlagSupport) {
+    let FlagSupport { known } = move support
+    std.sync.Shared.release_mutex(move known)
+}
+
+pub fn FlagSupport.supported_args(support: FlagSupport, program: str, flag: TrustFlag, env: server.environment.Environment, home: str) -> Vec<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let key = "$program\u{0}${std.text.join(flag.args, "\u{0}")}"
+    let identity = program_identity(program)
+    let known = std.sync.Shared.with_mutex(support.known, { mut flags => flags.get_cloned(key) })
+    if known is .Some(flag_known) && flag_known.program == identity { return flag.args_when(flag_known.is_supported) }
+
+    let is_supported = flag.is_understood_by(program, env, home)
+    std.sync.Shared.with_mutex(support.known, { mut flags => { let _ = flags.put(key.clone(), KnownFlag { program: identity.clone(), is_supported }) } })
+    flag.args_when(is_supported)
+}
+
+priv fn TrustFlag.args_when(flag: TrustFlag, is_supported: bool) -> Vec<str> { if is_supported { flag.args.clone() } else { [] } }
+
+priv fn TrustFlag.is_understood_by(flag: TrustFlag, program: str, env: server.environment.Environment, home: str) -> bool needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let probe = server.processes.Launch { program: program.clone(), args: flag.probe.clone(), folder: home.clone(), env: .Some(env.clone()), timeout_ns: PROBE_PATIENCE_NS }
+    let .Ok(output) = try probe.asked() else { return false }
+    output.status == .Code(0) && (flag.mentions == "" || output.stdout.contains(flag.mentions) || output.stderr.contains(flag.mentions))
+}
+
+pub fn program_identity(program: str) -> str needs { std.sys.Fs } {
+    let .Ok(info) = try server.files.target_info(program) else { return "" }
+    "${info.dev}:${info.inode}:${info.changed.ns}"
+}

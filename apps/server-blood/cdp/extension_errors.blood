@@ -1,0 +1,17 @@
+namespace server.cdp
+
+pub const HOW_TO_UPDATE: str = "Update it at chrome://extensions (turn on Developer mode, then Update), or press its reload button there if it was loaded unpacked."
+
+priv const UNSUPPORTED: str = "Unsupported browser command: "
+
+fn unknown_command(summary: str) -> Option<str> {
+    let command = summary.strip_prefix(UNSUPPORTED) ?? return .None
+    let is_ours = command.starts_with("Target.") || command.starts_with("Codevisor.")
+    if is_ours && !command.ends_with(".") { .Some("$command") } else { .None }
+}
+
+test "names the command an older extension doesn't know" {
+    assert unknown_command("Unsupported browser command: Codevisor.handOver") == .Some("Codevisor.handOver")
+    assert unknown_command("Unsupported browser command: Page.enable") is .None
+    assert unknown_command("No such tab") is .None
+}

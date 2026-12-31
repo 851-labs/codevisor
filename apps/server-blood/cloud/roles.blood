@@ -1,0 +1,198 @@
+namespace server.cloud
+
+pub linear struct Roles { priv state: std.sync.Shared<std.sync.Mutex<RoleBoard>> }
+
+pub struct Lease { pub role: str, pub version: u64 }
+
+priv struct RoleBoard { entries: Vec<Entry>, link: Option<RoleLink>, last_seq: u64 }
+
+priv struct RoleLink { device: str, availability: str }
+
+priv struct Entry { role: str, is_candidate: bool, is_watched: bool, version: u64, holder: Option<str>, is_known: bool, lease: Option<Held>, pending: Vec<Pending> }
+
+@derive(Copy) priv struct Held { version: u64, until_ms: f64, renew_ms: f64 }
+
+@derive(Copy) priv struct Pending { seq: u64, sent_ms: f64 }
+
+priv const FEATURE: str = "roles-v1"
+priv const RENEW_MS: f64 = 10000.0
+priv const MARGIN_MS: f64 = 2000.0
+priv const NS_PER_MS: f64 = 1000000.0
+
+pub fn Roles.new() -> Roles { Roles { state: std.sync.Shared.new_mutex(RoleBoard { entries: [], link: .None, last_seq: 0 }) } }
+
+pub fn Roles.share(roles: Roles) -> Roles { Roles { state: roles.state.share() } }
+
+pub fn Roles.release(move roles: Roles) {
+    let Roles { state } = move roles
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Roles.lease(roles: Roles, role: str) -> Option<Lease> needs { std.sys.Clock } {
+    let now = steady_ms()
+    roles.state.with_mutex({ mut board =>
+        let .Some(at) = board.at(role) else { return Option<Lease>.None }
+        if board.entries[at].lease is .Some(held) && now < held.until_ms { return .Some(Lease { role: role.clone(), version: held.version }) }
+        .None
+    })
+}
+
+pub fn Roles.views(roles: Roles) -> server.values.Value needs { std.sys.Clock } {
+    let now = steady_ms()
+    roles.state.with_mutex({ mut board =>
+        server.values.list([server.values.object()
+            .with_text("role", entry.role)
+            .with_number("version", entry.version)
+            .with_some_text("holder", entry.holder)
+            .with_flag("held", entry.lease is .Some(held) && now < held.until_ms) for entry in board.entries])
+    })
+}
+
+pub fn Cloud.run_role(cloud: Cloud, role: str) needs { std.sys.Clock } {
+    let frames = cloud.roles.state.with_mutex({ mut board =>
+        let at = board.entry(role)
+        board.entries[at].is_candidate = true
+        let frames: Vec<server.values.Value> = [board.membership()]
+        if board.claim(at) is .Some(frame) { frames.push(frame) }
+        frames
+    })
+    cloud.say_all(frames)
+}
+
+pub fn Cloud.leave_role(cloud: Cloud, role: str) {
+    let frames = cloud.roles.state.with_mutex({ mut board =>
+        let at = board.entry(role)
+        board.entries[at].is_candidate = false
+        let frames: Vec<server.values.Value> = [board.membership()]
+        if board.entries[at].lease is .Some(held) { frames.push(released(role, held.version)) }
+        board.entries[at].lease = .None
+        frames
+    })
+    cloud.say_all(frames)
+}
+
+pub fn Cloud.watch_role(cloud: Cloud, role: str) {
+    let membership = cloud.roles.state.with_mutex({ mut board =>
+        let at = board.entry(role)
+        board.entries[at].is_watched = true
+        board.membership()
+    })
+    let _ = cloud.say(membership)
+}
+
+fn Cloud.attach_roles(cloud: Cloud, welcome: server.values.Value, device: str, icon: str) needs { std.sys.Clock } {
+    if !welcome.texts_of("features").contains(FEATURE) { return }
+    let link = RoleLink { device: device.clone(), availability: if icon == "laptopcomputer" { "portable" } else { "always-on" } }
+    let frames = cloud.roles.state.with_mutex({ mut board =>
+        board.link = .Some(link.clone())
+        let frames: Vec<server.values.Value> = [board.membership()]
+        for at in 0..board.entries.len() { if board.entries[at].lease is .Some(held) { frames.push(board.renewal(at, held.version)) } }
+        frames
+    })
+    cloud.say_all(frames)
+}
+
+fn Cloud.detach_roles(cloud: Cloud) {
+    cloud.roles.state.with_mutex({ mut board =>
+        board.link = .None
+        for entry in mut board.entries { entry.pending = [] }
+    })
+}
+
+fn Cloud.hear_roles(cloud: Cloud, frame: server.values.Value) needs { std.sys.Clock } {
+    let frames = cloud.roles.state.with_mutex({ mut board =>
+        if frame.is_text("t", "role-lease") { return board.take_lease(frame) }
+        let frames: Vec<server.values.Value> = []
+        for view in frame.items_of("roles").to_vec() { if board.take_holder(view) is .Some(renewal) { frames.push(renewal) } }
+        frames
+    })
+    cloud.say_all(frames)
+}
+
+fn Cloud.keep_roles(cloud: Cloud) needs { std.sys.Clock } {
+    let now = steady_ms()
+    let frames = cloud.roles.state.with_mutex({ mut board =>
+        let frames: Vec<server.values.Value> = []
+        for at in 0..board.entries.len() {
+            let .Some(held) = board.entries[at].lease else { continue }
+            if now >= held.until_ms { board.entries[at].lease = .None } else if now >= held.renew_ms && board.link is .Some(_) {
+                board.entries[at].lease = .Some(Held { version: held.version, until_ms: held.until_ms, renew_ms: now + RENEW_MS })
+                frames.push(board.renewal(at, held.version))
+            }
+        }
+        frames
+    })
+    cloud.say_all(frames)
+}
+
+priv fn Cloud.say_all(cloud: Cloud, frames: Vec<server.values.Value>) { for frame in frames { let _ = cloud.say(frame) } }
+
+priv fn RoleBoard.at(board: RoleBoard, role: str) -> Option<u64> { board.entries.find_index({ entry => entry.role == role }) }
+
+priv fn RoleBoard.entry(mut board: RoleBoard, role: str) -> u64 {
+    if board.at(role) is .Some(at) { return at }
+    board.entries.push(Entry { role: role.clone(), is_candidate: false, is_watched: false, version: 0, holder: .None, is_known: false, lease: .None, pending: [] })
+    board.entries.len() - 1
+}
+
+priv fn RoleBoard.membership(board: RoleBoard) -> server.values.Value {
+    let availability = if board.link is .Some(link) { link.availability.clone() } else { "always-on" }
+    server.values.object()
+        .with_text("t", "role-members")
+        .with_text("availability", availability)
+        .with("candidate", server.values.texts([entry.role.clone() for entry in board.entries if entry.is_candidate]))
+        .with("watch", server.values.texts([entry.role.clone() for entry in board.entries if !entry.is_candidate && entry.is_watched]))
+}
+
+priv fn RoleBoard.renewal(mut board: RoleBoard, at: u64, version: u64) -> server.values.Value needs { std.sys.Clock } {
+    board.last_seq += 1
+    board.entries[at].pending.push(Pending { seq: board.last_seq, sent_ms: steady_ms() })
+    server.values.object().with_text("t", "role-renew").with_text("role", board.entries[at].role).with_number("version", version).with_number("seq", board.last_seq)
+}
+
+priv fn RoleBoard.claim(mut board: RoleBoard, at: u64) -> Option<server.values.Value> needs { std.sys.Clock } {
+    if !board.entries[at].is_known || !board.entries[at].is_candidate || board.entries[at].lease is .Some(_) || !board.is_holder(at) { return .None }
+    let version = board.entries[at].version
+    .Some(board.renewal(at, version))
+}
+
+priv fn RoleBoard.is_holder(board: RoleBoard, at: u64) -> bool {
+    let .Some(holder) = board.entries[at].holder.clone() else { return false }
+    board.link is .Some(link) && link.device == holder
+}
+
+priv fn RoleBoard.take_holder(mut board: RoleBoard, view: server.values.Value) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let at = board.at(view.said("role"))?
+    board.entries[at].is_known = true
+    board.entries[at].version = server.relay.whole_number(view, "version") ?? 0
+    board.entries[at].holder = view.owned("holder")
+    let is_kept = board.entries[at].lease is .Some(held) && board.is_holder(at) && held.version == board.entries[at].version
+    if !is_kept { board.entries[at].lease = .None }
+    board.claim(at)
+}
+
+priv fn RoleBoard.take_lease(mut board: RoleBoard, frame: server.values.Value) -> Vec<server.values.Value> {
+    let role = frame.said("role")
+    let .Some(at) = board.at(role) else { return [] }
+    let version = server.relay.whole_number(frame, "version") ?? 0
+    if !frame.is_on("held") {
+        if board.entries[at].lease is .Some(held) && held.version == version { board.entries[at].lease = .None }
+        return [released(role, version)]
+    }
+    let .Some(sent_ms) = board.entries[at].answered(server.relay.whole_number(frame, "seq")) else { return [] }
+    if !board.entries[at].is_candidate { return [] }
+    board.entries[at].lease = .Some(Held { version, until_ms: sent_ms + (frame.number_of("leaseMs") ?? 0.0) - MARGIN_MS, renew_ms: sent_ms + RENEW_MS })
+    []
+}
+
+priv fn Entry.answered(mut entry: Entry, seq: Option<u64>) -> Option<f64> {
+    let wanted = seq?
+    let at = entry.pending.find_index({ pending => pending.seq == wanted })?
+    let sent_ms = entry.pending[at].sent_ms
+    let _ = try entry.pending.remove(at)
+    .Some(sent_ms)
+}
+
+priv fn released(role: str, version: u64) -> server.values.Value { server.values.object().with_text("t", "role-release").with_text("role", role).with_number("version", version) }
+
+fn steady_ms() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / NS_PER_MS }

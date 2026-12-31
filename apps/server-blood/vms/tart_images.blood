@@ -1,0 +1,123 @@
+namespace server.vms
+
+struct MacImage { name: str, tools: str, base: str, commands: Vec<str>, setup: ImageSetup }
+
+@derive(Copy, Eq) priv enum Layer { AgentTools, Codevisor }
+
+priv const IMAGE_PREFIX: str = "codevisor-image-"
+priv const TOOLS_PREFIX: str = "codevisor-tools-"
+priv const BUILDING: str = "-building"
+priv const BUILD_MS: u64 = 2700000
+priv const PREINSTALLED: [str; 5] = ["claude-code", "codex", "gemini", "amp", "opencode"]
+priv const WAITING: str = "Waiting for another sandbox that's preparing this image"
+
+fn is_mac_image(image: str) -> bool { image.starts_with(IMAGE_PREFIX) }
+
+fn mac_image_for(app: server.app.App, wanted: TartOptions, channel: str) -> Option<MacImage> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if wanted.image is .Some(_) || !std.text.lower(wanted.base).contains("macos") { return .None }
+    let source = image_source()
+    let app_path = source.app_path ?? return .None
+    let is_alpha = channel == ALPHA && !source.is_development()
+    let identity = text_at(source.server_identity(channel))?
+    let setup = ImageSetup { app_path: app_path.clone(), development: source.sandbox_instance(), installer: source.installer(), environment: if is_alpha { alpha_environment(identity)? } else { source.install_environment() } }
+    let commands = agent_commands()
+    let tools = "$TOOLS_PREFIX${short_hash([wanted.base.clone(), image_tools_script(commands)])}"
+    let fingerprint = server.shared.digest("${app_identity(app_path)?}\n$identity")
+    .Some(MacImage { name: "$IMAGE_PREFIX${short_hash([tools.clone(), fingerprint, setup.script()])}", tools, base: wanted.base.clone(), commands, setup })
+}
+
+fn ensure_mac_image(app: server.app.App, image: MacImage, wanted: TartOptions, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let turn = image_turn(app, image.name, WAITING, tell)
+    app.in_turn(image_lane(image.name), turn, { =>
+        if has_tart_vm(app, image.name)? { return say(tell, "${image.name} is already prepared") }
+        ensure_tools(app, image, wanted, tell)?
+        build_layer(app, image, .Codevisor, wanted, tell)?
+        remove_other_layers(app, IMAGE_PREFIX, image.name, tell)?
+    })?
+}
+
+fn image_lane(name: str) -> str { "vm-image:$name" }
+
+fn image_turn(app: server.app.App, name: str, waiting: str, tell: (server.vms.Told) -> ()) -> u64 {
+    let ticket = app.lanes.join(image_lane(name))
+    if !app.lanes.is_turn_of(image_lane(name), ticket) { say(tell, waiting) }
+    ticket
+}
+
+priv fn ensure_tools(app: server.app.App, image: MacImage, wanted: TartOptions, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let turn = image_turn(app, image.tools, WAITING, tell)
+    app.in_turn(image_lane(image.tools), turn, { =>
+        if has_tart_vm(app, image.tools)? { return () }
+        ensure_pulled(app, image.base, wanted, tell)?
+        build_layer(app, image, .AgentTools, wanted, tell)?
+        remove_other_layers(app, TOOLS_PREFIX, image.tools, tell)?
+    })?
+}
+
+priv fn build_layer(app: server.app.App, image: MacImage, layer: Layer, wanted: TartOptions, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    require_disk(app, wanted, 0.0)?
+    let from = if layer == .AgentTools { image.base.clone() } else { image.tools.clone() }
+    let to = if layer == .AgentTools { image.tools.clone() } else { image.name.clone() }
+    let vm = "$to$BUILDING"
+    remove_tart(app, vm)
+    say(tell, "tart clone $from $vm")
+    let _ = must_tart(app, ["clone", from.clone(), vm.clone()])?
+    errdefer remove_tart(app, vm)
+    require_mac_slot(app)?
+    size_tart(app, vm, wanted, tell)?
+    boot_tart(app, vm, tell)?
+    fill_layer(app, vm, image, layer, tell)?
+    say(tell, "tart stop $vm")
+    let _ = must_tart(app, ["stop", vm.clone()])?
+    let _ = must_tart(app, ["rename", vm.clone(), to.clone()])?
+}
+
+priv fn fill_layer(app: server.app.App, vm: str, image: MacImage, layer: Layer, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if layer == .Codevisor { return install_codevisor(app, vm, image.setup, tell)? }
+    run_build_script(app, vm, image_tools_script(image.commands), "Installing the agent CLIs", tell)?
+}
+
+priv fn install_codevisor(app: server.app.App, vm: str, setup: ImageSetup, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    say(tell, "Copying ${server.files.name_of(setup.app_path)} into /Applications")
+    let copied = copy_into_tart(app, vm, setup.app_path, "/Applications")
+    if !is_good(copied) { fail failed_step("Copying Codevisor into the macOS image", copied) }
+    run_build_script(app, vm, setup.script(), "Setting up macOS", tell)?
+}
+
+priv fn run_build_script(app: server.app.App, vm: str, script: str, step: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let command = tart_script(app, vm, script)
+    command.timeout_ms = BUILD_MS
+    let answered = command.run(app, tell)
+    if !is_good(answered) { fail failed_step(step, answered) }
+}
+
+priv fn failed_step(step: str, answered: server.processes.Answered) -> server.thrown.Thrown { trouble("$step failed (exit ${answered.exit_code}):\n${output_tail(answered)}") }
+
+priv fn remove_other_layers(app: server.app.App, prefix: str, current: str, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    for vm in tart_vms(app, "local")? {
+        if !vm.name.starts_with(prefix) || vm.name == current || vm.name.ends_with(BUILDING) { continue }
+        say(tell, "Deleting the older image ${vm.name}")
+        remove_tart(app, vm.name)
+    }
+}
+
+priv fn agent_commands() -> Vec<str> {
+    let commands: Vec<str> = []
+    for id in PREINSTALLED {
+        let .Some(harness) = server.catalog.find(id) else { continue }
+        let methods = harness.items_of("installMethods").to_vec()
+        if !methods.is_empty() { commands.push(server.installs.install_command(methods[0])) }
+    }
+    commands
+}
+
+priv fn app_identity(app_path: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let contents = server.files.join(app_path, "Contents")
+    let signature = server.files.bytes_of(server.files.join(contents, "_CodeSignature/CodeResources"))?
+    let parts: Vec<str> = [std.enc.base64_str(signature.view_of(), .Standard)]
+    let programs = server.files.join(contents, "MacOS")
+    let names = [entry.name.clone() for entry in server.files.entries_of(programs)?]
+    names.sort()
+    for name in names { parts.push("$name:${server.attachments.digest_of_file(server.files.join(programs, name))?}") }
+    server.shared.digest(std.text.join(parts, "\n"))
+}

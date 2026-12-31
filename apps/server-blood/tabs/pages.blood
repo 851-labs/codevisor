@@ -1,0 +1,70 @@
+namespace server.tabs
+
+pub struct Target { pub id: str, pub title: str, pub address: str, pub group: Option<f64> }
+
+pub struct Page { pub target: Target, pub session: str, pub snapshot_key: str }
+
+pub const BLANK: str = "about:blank"
+
+priv const CREATED_PATIENCE_NS: u64 = 2000000000
+priv const CREATED_LOOK_MS: u64 = 25
+
+pub fn Browser.targets(browser: Browser) -> Vec<Target> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let answer = browser.send("Target.getTargets", server.values.object(), .None)?
+    let targets: Vec<Target> = [target_in(info) for info in answer.items_of("targetInfos").to_vec() if info.is_text("type", "page")]
+    let order = browser.look({ mut state => state.ordered(targets) })
+    in_order(targets, order)
+}
+
+pub fn Browser.wait_for_created(browser: Browser, id: str, address: str) -> Vec<Target> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let deadline = std.sys.Clock.now() + CREATED_PATIENCE_NS
+    let targets: Vec<Target> = []
+    loop {
+        targets = browser.targets()?
+        if targets.any({ target => target.id == id }) { return targets }
+        std.sys.Clock.sleep(std.time.millis(CREATED_LOOK_MS.to_i64()))
+        if std.sys.Clock.now() >= deadline { break }
+    }
+    targets.push(Target { id: id.clone(), title: "", address: address.clone(), group: .None })
+    let order = browser.look({ mut state => state.ordered(targets) })
+    in_order(targets, order)
+}
+
+pub fn Browser.page_of(browser: Browser, target: Target, owner: str) -> Page needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    Page { target: target.clone(), session: browser.attach(target.id)?, snapshot_key: "$owner:${target.id}" }
+}
+
+pub fn Browser.selected_page(browser: Browser, selected: Option<str>, owner: str) -> Page needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let id = selected ?? fail server.thrown.Thrown.plain("No selected tab. Create a tab or claim an observed user tab first.")
+    let target = target_with(browser.targets()?, id) ?? fail server.thrown.Thrown.plain("The selected browser tab was closed. Select an observed tab explicitly.")
+    browser.page_of(target, owner)?
+}
+
+pub fn Browser.create_target(browser: Browser, address: str) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send("Target.createTarget", server.values.object().with_text("url", address), .None)?.said("targetId")
+}
+
+pub fn target_with(targets: Vec<Target>, id: str) -> Option<Target> {
+    for target in targets { if target.id == id { return .Some(target.clone()) } }
+    .None
+}
+
+pub fn Browser.popups(browser: Browser) -> Vec<(str, str)> { browser.look({ mut state => state.popups.pairs() }) }
+
+fn Links.pairs(links: Links) -> Vec<(str, str)> { [(link.from.clone(), link.to.clone()) for link in links.all] }
+
+priv fn target_in(info: server.values.Value) -> Target {
+    Target { id: info.said("targetId"), title: info.said("title"), address: info.said("url"), group: info.number_of("groupId") }
+}
+
+priv fn State.ordered(mut state: State, targets: Vec<Target>) -> Vec<str> {
+    state.order.retain({ id => targets.any({ target => target.id == id }) })
+    for target in targets { if !state.order.contains(target.id) { state.order.push(target.id.clone()) } }
+    state.order.clone()
+}
+
+priv fn in_order(targets: Vec<Target>, order: Vec<str>) -> Vec<Target> {
+    let sorted: Vec<Target> = []
+    for id in order { if target_with(targets, id) is .Some(target) { sorted.push(target) } }
+    sorted
+}

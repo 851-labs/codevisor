@@ -1,0 +1,163 @@
+namespace server.app
+
+pub struct Settings {
+    pub id: str,
+    pub name: str,
+    pub version: str,
+    pub boot_id: str,
+    pub process_id: u64,
+    pub is_app_owned: bool,
+    pub build_number: Option<f64>,
+    pub source_revision: Option<str>,
+    pub is_service_managed: bool,
+    pub kind: str,
+    pub host: str,
+    pub port: u16,
+    pub allows_direct_paths: bool,
+    pub worktree_name_style: str,
+    pub needs_token: bool,
+    pub trusts_this_machine: bool,
+    pub icon: Option<str>,
+    pub watches_git: bool,
+    pub signs_in_from_cloud: bool,
+    pub has_sign_ins: bool,
+    pub has_installs: bool,
+    pub has_tools: bool,
+    pub finds_tools: bool,
+    pub remembers_limits: bool,
+    pub imports_first_projects: bool,
+    pub has_gauges: bool,
+    pub uses_desktop: bool,
+    pub allows_plain_installs: bool,
+    pub has_web_pages: bool,
+    pub joins_cloud: bool,
+    pub skills_folder: Option<str>,
+    pub runtime: str,
+    pub reporting: server.telemetry.Destinations,
+    pub checks_accounts: bool,
+    pub plugins: server.plugins.catalog.Source,
+    pub shared_files_folder: Option<str>,
+    pub shares_credentials: bool,
+    pub shares_accounts: bool,
+    pub uses_keychain: bool,
+    pub installs_native_host: bool,
+    pub sign_in_hosts: server.values.Value,
+    pub cli_releases: server.values.Value,
+    pub live_api: str,
+    pub desktop_folder: Option<str>,
+    pub logs: str,
+    pub sandboxes_every_ms: f64,
+    pub restart_snapshot: Option<str>,
+    pub paused_turns: Option<str>,
+    pub storage_move: Option<str>,
+    pub mounts: Option<str>,
+    pub updater: Option<server.values.Value>,
+    pub data: str,
+    pub database: str,
+    pub keeps_awake: bool,
+    pub adopts_former_skills: bool,
+    pub home: str,
+    pub worktrees: str,
+    pub repositories: str,
+    pub hostname: str,
+    pub video_tool: str,
+    pub sandbox: Option<server.managed.Assignment>,
+    pub awaits_commit: bool,
+    pub stresses_transcripts: bool,
+}
+
+priv const DEFAULT_PORT: f64 = 49361.0
+
+pub fn settings_in(given: server.values.Value) -> Settings {
+    let auth = given.record("auth")
+    Settings {
+        id: given.owned("id") ?? "local",
+        name: given.owned("name") ?? "Local Codevisor",
+        version: given.owned("version") ?? "0.1.0",
+        boot_id: given.said("bootId"),
+        process_id: (given.number_of("processId") ?? 0.0).to_u64(),
+        is_app_owned: given.is_on("appOwned"),
+        build_number: given.number_of("buildNumber"),
+        source_revision: given.owned("sourceRevision"),
+        is_service_managed: given.is_on("serviceManaged"),
+        kind: given.owned("kind") ?? "local",
+        host: given.owned("host") ?? "127.0.0.1",
+        port: (given.number_of("port") ?? DEFAULT_PORT).to_u16(),
+        allows_direct_paths: given.flag_of("directPathEnabled") ?? true,
+        worktree_name_style: given.owned("worktreeNameStyle") ?? "production",
+        needs_token: auth.is_on("requireBearerToken"),
+        trusts_this_machine: auth.flag_of("allowLocalhostWithoutAuth") ?? true,
+        icon: given.owned("icon"),
+        watches_git: given.is_on("workspaceGit"),
+        signs_in_from_cloud: given.is_on("signInsFromCloud"),
+        has_sign_ins: given.flag_of("signIns") ?? true,
+        has_installs: given.flag_of("installs") ?? true,
+        has_tools: given.flag_of("tools") ?? true,
+        finds_tools: given.flag_of("findsTools") ?? true,
+        remembers_limits: given.flag_of("usageLimitMemory") ?? true,
+        has_web_pages: given.is_on("webPages"),
+        joins_cloud: given.is_on("cloud"),
+        has_gauges: given.is_on("machineStats"),
+        uses_desktop: given.is_on("desktop"),
+        allows_plain_installs: given.is_on("allowsPlainInstalls"),
+        imports_first_projects: given.object_of("firstRunProjects") is .Some(_),
+        skills_folder: given.owned("skillsFolder"),
+        runtime: given.said("runtimeFolder"),
+        reporting: server.telemetry.destinations_in(given.record("reporting")),
+        checks_accounts: given.flag_of("checksAccounts") ?? true,
+        plugins: server.plugins.catalog.Source { folder: given.owned("pluginsFolder"), program: given.owned("nodeProgram") ?? "node", shows_dev: given.is_on("showsDevPlugins") },
+        shared_files_folder: given.owned("sharedFilesFolder"),
+        shares_credentials: given.is_on("sharesCredentials"),
+        shares_accounts: given.is_on("sharesAccounts"),
+        uses_keychain: given.is_on("usesKeychain"),
+        installs_native_host: given.is_on("installsNativeHost"),
+        sign_in_hosts: given.record("signInHosts"),
+        cli_releases: given.record("cliReleases"),
+        live_api: given.owned("liveApi") ?? server.voice.LIVE_API,
+        desktop_folder: given.owned("desktopFolder"),
+        logs: given.owned("logsFolder") ?? server.files.join(given.said("dataDirectory"), "logs"),
+        sandboxes_every_ms: given.number_of("sandboxesEveryMs") ?? SANDBOXES_EVERY_MS,
+        restart_snapshot: given.owned("restartSnapshotPath"),
+        paused_turns: given.owned("pausedTurnsPath"),
+        storage_move: given.owned("storageMovePath"),
+        mounts: given.owned("mountTable"),
+        updater: if given.object_of("updater") is .Some(_) { .Some(given.record("updater")) } else { .None },
+        data: given.said("dataDirectory"),
+        database: given.owned("databasePath") ?? "${given.said("dataDirectory")}/codevisor.sqlite",
+        keeps_awake: given.is_on("keepsAwake"),
+        adopts_former_skills: given.is_on("adoptsFormerSkills"),
+        home: given.said("homeDirectory"),
+        worktrees: given.said("worktreesRoot"),
+        repositories: given.owned("repositoriesRoot") ?? "${given.said("worktreesRoot")}/repos",
+        hostname: given.said("hostname"),
+        video_tool: given.said("videoTool"),
+        sandbox: if given.object_of("sandbox") is .Some(_) { server.managed.assignment_in(given.record("sandbox")) } else { .None },
+        awaits_commit: given.is_on("awaitsCommit"),
+        stresses_transcripts: given.is_on("stressesTranscripts"),
+    }
+}
+
+pub fn Settings.prefers_device_codes(settings: Settings) -> bool { settings.kind == "remote" }
+
+pub fn Settings.sign_in_address(settings: Settings, address: str) -> str {
+    for host in settings.sign_in_hosts.names() { if address.starts_with(host) { return "${settings.sign_in_hosts.said(host)}${address[host.len..]}" } }
+    address.clone()
+}
+
+pub fn Settings.has_browser(settings: Settings) -> bool { settings.has_tools && settings.sandbox is .None }
+
+pub fn Settings.hosts_sandboxes(settings: Settings) -> bool { settings.joins_cloud && settings.sandbox is .None }
+
+pub fn Settings.places(settings: Settings) -> server.db.Places { server.db.Places { root: settings.worktrees.clone() } }
+
+pub fn Settings.scratch_root(settings: Settings) -> str { "${settings.worktrees}/workspaces.noindex" }
+
+pub fn Settings.old_scratch_root(settings: Settings) -> str { "${settings.worktrees}/workspaces" }
+
+pub fn Settings.bots_root(settings: Settings) -> str { "${settings.worktrees}/bots.noindex" }
+
+pub fn Settings.old_bots_root(settings: Settings) -> str { "${settings.worktrees}/bots" }
+
+pub fn Settings.trash_root(settings: Settings) -> str { "${settings.worktrees}/.trash.noindex" }
+
+pub fn Settings.old_trash_root(settings: Settings) -> str { "${settings.worktrees}/.trash" }

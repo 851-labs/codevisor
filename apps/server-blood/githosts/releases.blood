@@ -1,0 +1,50 @@
+namespace server.githosts
+
+pub struct Machine { pub system: str, pub cpu: str }
+
+priv const TAG: str = r"^v(\d+\.\d+\.\d+)$"
+priv const ARCHIVE_ENDING: str = r"\.(?:zip|tar\.gz)$"
+
+pub fn this_machine() -> Machine {
+    let cpu = if std.os.host_cpu() == .X86_64 { "amd64" } else { "arm64" }
+    let system = match std.os.target() {
+        .MacOs => "darwin",
+        .Windows => "win32",
+        _ => "linux",
+    }
+    Machine { system, cpu }
+}
+
+pub fn Host.latest_address(host: Host, releases: str) -> str { if host.is_github() { "$releases/latest" } else { "$releases/permalink/latest" } }
+
+pub fn Host.asset_address(host: Host, releases: str, version: str, name: str) -> str {
+    if host.is_github() { "$releases/download/v$version/$name" } else { "$releases/v$version/downloads/$name" }
+}
+
+pub fn Host.checksums_name(host: Host, version: str) -> str { if host.is_github() { "gh_${version}_checksums.txt" } else { "checksums.txt" } }
+
+pub fn Host.archive_name(host: Host, version: str, machine: Machine) -> Option<str> {
+    let start = "${host.command}_${version}"
+    match machine.system {
+        "win32" => .Some("${start}_windows_${machine.cpu}.zip"),
+        "darwin" => .Some(if host.is_github() { "${start}_macOS_${machine.cpu}.zip" } else { "${start}_darwin_${machine.cpu}.tar.gz" }),
+        "linux" => .Some("${start}_linux_${machine.cpu}.tar.gz"),
+        _ => .None,
+    }
+}
+
+pub fn Host.binary_in(host: Host, archive: str) -> str {
+    if archive.contains("_windows_") { return "bin/${host.command}.exe" }
+    if !host.is_github() { return "bin/glab" }
+    "${server.text.replaced(archive, ARCHIVE_ENDING, { _ => "" })}/bin/gh"
+}
+
+pub fn version_of_tag(tag: str) -> Option<str> { .Some(server.text.first_match(tag, TAG)?.said(1)) }
+
+pub fn checksum_for(checksums: str, archive: str) -> Option<str> {
+    for line in checksums.split("\n") {
+        let words = std.text.split_whitespace(line)
+        if words.len() > 1 && words[1] == archive { return .Some(std.text.ascii_lower_str(words[0])) }
+    }
+    .None
+}

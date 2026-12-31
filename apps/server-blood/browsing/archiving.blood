@@ -1,0 +1,33 @@
+namespace server.browsing
+
+fn send_archive(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let path = absolute_path(app, request.said("path"))?
+    let _ = checked(try server.files.item_info(path), [missing("No such file or folder: $path"), denied(path)])?
+    let archive = server.files.start_archive(path) catch { thrown => fail refusal_of(thrown, []) }
+    let sent = try send_pieces(request, mut connection, mut archive, server.files.name_of(path))
+    if sent is .Err(gone) {
+        std.sys.IoChild.abort(move archive)
+        fail gone
+    }
+    let exit: Option<std.sys.Exit> = try std.sys.IoChild.wait(move archive)
+    if exit is .Some(.Code { code: 0 }) {
+        connection.end_chunks()?
+        return .Written
+    }
+    fail server.http.Gone {}
+}
+
+priv fn send_pieces(request: server.http.Request, mut connection: server.http.Connection, mut archive: std.sys.IoChild, name: str) needs { server.app.AppHost } fails { server.http.Gone } {
+    connection.start_chunks(request, 200, [
+        server.http.header("Content-Type", "application/x-tar"),
+        server.http.header("Cache-Control", "private, no-store"),
+        server.http.header("Content-Disposition", "attachment; filename*=UTF-8''${server.text.uri_component(name)}.tar"),
+    ])?
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let .Ok(count) = try archive.read_stdout_some(mut piece) else { fail server.http.Gone {} }
+        if count == 0 { return }
+        connection.write_chunk(piece.view_of())?
+    }
+}

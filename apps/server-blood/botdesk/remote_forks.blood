@@ -1,0 +1,89 @@
+namespace server.botdesk
+
+priv const IMPORT_PATH: str = "fleet.bot_import"
+priv const MESSAGES_PER_PAGE: i64 = 500
+priv const UNREACHED: u16 = 503
+
+struct ForkTarget { id: str, name: str }
+
+fn fork_target(app: server.app.App, machine: Option<str>) -> Option<ForkTarget> fails { server.http.Refused } {
+    let .Some(wanted) = machine else { return .None }
+    match server.fleet.find(app, wanted) {
+        .Here => .None,
+        .There { peer } => .Some(ForkTarget { id: peer.id.clone(), name: peer.name.clone() }),
+        .Nowhere => {
+            if !server.fleet.is_linked(app) { fail server.http.refused(501, "This machine can't reach your other machines") }
+            fail server.http.not_found("No machine \"$wanted\" on this account")
+        },
+    }
+}
+
+fn fork_there(app: server.app.App, source: server.values.Value, payload: server.values.Value, target: ForkTarget) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let messages = whole_conversation(app, source.said("sessionId"))?
+    let spec = import_spec(app, source, payload, target, messages)?
+    send_files(app, target, messages)?
+    let home = send_home(app, target, source)?
+    let forked = send_import(app, target, import_action("create").with("bot", spec).with_some_text("homeToken", home))?
+    if !server.shapes.matches("Bot", forked) { fail server.http.refused(500, "${target.name} answered with something that isn't a bot") }
+
+    let agents = agents_to_move(app, source, forked, payload, .Some(target.id.clone()))?
+    let text = handoff_text(app, source, forked, agents, .Some(server.fleet.own_name(app)))?
+    let _ = send_import(app, target, import_action("handoff").with_copy_as("botId", forked, "id").with_text("text", text))?
+    forked
+}
+
+fn import_action(name: str) -> server.values.Value { server.values.object().with_text("action", name) }
+
+fn send_import(app: server.app.App, target: ForkTarget, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    match try server.fleet.call_machine(app, target.id, IMPORT_PATH, action, server.fleet.own_origin(app), { => app.is_closing() }) {
+        .Ok(answer) => answer,
+        .Err(trouble) => {
+            let refused = server.fleet.refusal_of(trouble)
+            if trouble.status is .None { refused.status = UNREACHED }
+            fail refused
+        },
+    }
+}
+
+priv fn whole_conversation(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let newest_first: Vec<server.values.Value> = []
+    let before: Option<f64> = .None
+    loop {
+        let page = app.with_store({ mut store => server.bots.messages_before(mut store.db, chat, before.clone(), MESSAGES_PER_PAGE, .None)? })?
+        let messages = page.items_of("messages").to_vec()
+        for back in 1..=messages.len() { newest_first.push(messages[messages.len() - back].clone()) }
+        if !page.is_on("hasMore") || messages.len() == 0 { break }
+        before = messages[0].number_of("sequence")
+    }
+    newest_first.reverse()
+    newest_first
+}
+
+priv fn import_spec(app: server.app.App, source: server.values.Value, payload: server.values.Value, target: ForkTarget, messages: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let spec = fork_spec(source, payload)
+    server.values.object()
+        .with_text("id", spec.id)
+        .with_text("name", spec.name)
+        .with_some_text("about", spec.about)
+        .with_text("symbolName", spec.symbol)
+        .with("mascot", spec.mascot)
+        .with_text("harnessId", spec.harness)
+        .with_some("configSelections", spec.selections)
+        .with("projects", server.values.list(import_projects(app, spec.projects, target)?))
+        .with_some_text("notes", notes_of(source))
+        .with("messages", server.values.list([import_message(message) for message in messages]))
+}
+
+priv fn import_projects(app: server.app.App, ids: Vec<str>, target: ForkTarget) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let projects: Vec<server.values.Value> = []
+    for id in ids {
+        let project = server.projects.project_or_fail(app, id)?
+        if !project.has("repoUrl") { fail server.http.coded(422, "${project.said("name")} has no git remote, so it can't be cloned onto ${target.name}", "no_remote") }
+        projects.push(server.values.object().with_copy("name", project).with_copy("repoUrl", project))
+    }
+    projects
+}
+
+priv fn import_message(message: server.values.Value) -> server.values.Value {
+    server.values.object().with_copy("sender", message).with_copy("text", message).with_copy("attachments", message).with_copy("createdAt", message)
+}

@@ -1,0 +1,65 @@
+namespace server.plugins.catalog
+
+priv const PLACEHOLDER_START: str = "$${arg:"
+
+pub fn sign_in_offer(app: server.app.App, entry: server.values.Value) -> str needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let install = entry.record("install")
+    if !install.is_text("kind", "remote") { return "none" }
+    let url = install.said("url")
+    let auth = server.upstream.detected_auth(url)?.said("authType")
+    if auth == "bearer" { return "none" }
+    let is_ready = server.upstream.prepare_sign_in(app, url)?
+    if auth == "oauth" { return "required" }
+    if is_ready { "optional" } else { "none" }
+}
+
+pub fn install(app: server.app.App, entry: server.values.Value, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let id = entry.said("id")
+    for known in server.mcp.answered(try server.upstream.listed_servers(app))? { if known.is_text("catalogId", id) { return known.clone() } }
+    let creation = creation_for(entry, request.record("values"))?
+    if creation.is_text("transport", "http") { creation = creation.with_copy("authType", request) }
+    server.mcp.answered(try server.upstream.create_server(app, creation, server.upstream.Making { in_background: true }))?
+}
+
+pub fn creation_for(entry: server.values.Value, values: server.values.Value) -> server.values.Value needs { std.sys.Random } fails { server.http.Refused } {
+    let install = entry.record("install")
+    let base = server.values.object().with_copy("name", entry).with_copy_as("catalogId", entry, "id").with_copy_as("catalogVersion", entry, "version")
+    if install.is_text("kind", "bundled") {
+        return base.with_text("transport", "stdio").with_text("command", server.upstream.PLUGIN_COMMAND).with("args", server.values.texts([entry.said("id")]))
+    }
+    let filled = filled_fields(install.items_of("fields").to_vec(), values)?
+    if install.is_text("kind", "remote") {
+        return base.with_text("transport", "http").with_copy("url", install).with_some("headers", unless_empty(prefixed(filled, "header:")))
+    }
+    base.with_text("transport", "stdio")
+        .with_copy("command", install)
+        .with("args", server.values.texts(substituted(install.texts_of("args"), prefixed(filled, "arg:"))))
+        .with_some("env", unless_empty(prefixed(filled, "env:")))
+}
+
+pub fn substituted(args: Vec<str>, given: server.values.Value) -> Vec<str> {
+    let words: Vec<str> = []
+    for arg in args {
+        if !arg.starts_with(PLACEHOLDER_START) || !arg.ends_with("}") {
+            words.push(arg.clone())
+            continue
+        }
+        if given.owned(arg[PLACEHOLDER_START.len..arg.len - 1]) is .Some(value) { words.push(value.clone()) }
+    }
+    words
+}
+
+priv fn filled_fields(fields: Vec<server.values.Value>, values: server.values.Value) -> server.values.Value needs { std.sys.Random } fails { server.http.Refused } {
+    let filled = server.plugins.accounts.fill_fields(fields, values, server.values.object())?
+    let texts = server.values.object()
+    for name in filled.values.names() { texts.put(name, server.values.text(server.plugins.accounts.plain(filled.values.part(name) ?? server.values.missing()))) }
+    texts.with_all(filled.secrets.clone())
+}
+
+priv fn prefixed(filled: server.values.Value, prefix: str) -> server.values.Value {
+    let kept = server.values.object()
+    for (name, value) in filled.pairs_of_text() { if name.starts_with(prefix) { kept.put("${name[prefix.len..]}", server.values.text(value)) } }
+    kept
+}
+
+priv fn unless_empty(record: server.values.Value) -> Option<server.values.Value> { if record.names().is_empty() { .None } else { .Some(record.clone()) } }

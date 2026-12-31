@@ -1,0 +1,58 @@
+namespace server.values
+
+priv const MOST_NODES: u64 = 100000
+
+pub fn parse_yaml(text: str) -> Option<Value> {
+    let .Ok(doc) = try yaml.parse_with(text, yaml.Options { allow_duplicate_keys: false, validate_aliases: true }) else { return .None }
+    let .Some(root) = doc.root_id() else { return .Some(null()) }
+    let left = MOST_NODES
+    yaml_value(doc, root, mut left)
+}
+
+priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId, mut left: u64) -> Option<Value> {
+    if left == 0 { return .None }
+    left -= 1
+    match doc.kind(id) {
+        .Map => yaml_object(doc, id, mut left),
+        .Seq => yaml_list(doc, id, mut left),
+        .Scalar => .Some(yaml_scalar(doc, id)),
+        .Alias => if doc.resolve(id) is .Some(target) { yaml_value(doc, target, mut left) } else { .None },
+        .Doc => if doc.first_child(id) is .Some(child) { yaml_value(doc, child, mut left) } else { .Some(null()) },
+    }
+}
+
+priv fn yaml_object(doc: yaml.Doc, id: yaml.NodeId, mut left: u64) -> Option<Value> {
+    let known = object()
+    let key = doc.first_child(id)
+    while key is .Some(name) {
+        let content = doc.next_child(id, name)?
+        known.put(yaml_name(yaml_value(doc, name, mut left)?), yaml_value(doc, content, mut left)?)
+        key = doc.next_child(id, content)
+    }
+    .Some(known)
+}
+
+priv fn yaml_list(doc: yaml.Doc, id: yaml.NodeId, mut left: u64) -> Option<Value> {
+    let known: Vec<Value> = []
+    let item = doc.first_child(id)
+    while item is .Some(found) {
+        known.push(yaml_value(doc, found, mut left)?)
+        item = doc.next_child(id, found)
+    }
+    .Some(list(known))
+}
+
+priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId) -> Value {
+    let said = doc.as_str(id) ?? ""
+    if doc.scalar_style(id) != .Plain { return text(said) }
+    if doc.is_null(id) { return null() }
+    if doc.as_bool(id) is .Some(on) { return flag(on) }
+    if doc.as_i64(id) is .Some(whole) { return real(whole.to_f64()) }
+    if doc.as_f64(id) is .Some(known) { return real(known) }
+    text(said)
+}
+
+priv fn yaml_name(key: Value) -> str {
+    if key.as_text() is .Some(name) { return name.to_owned() }
+    if key.is_null() { "" } else { key.to_json() }
+}

@@ -1,0 +1,146 @@
+namespace server.sessions
+
+pub struct Start { pub fork_from: Option<str> = .None, pub interrupted_turn: Option<server.values.Value> = .None }
+
+struct Boot { chat: str, project: Option<str>, harness: str, folder: str, account: ChatAccount, options: server.values.Value, start: Start }
+
+struct Started { agent: str, metadata: server.values.Value }
+
+pub fn mutation_lane(chat: str) -> str { "session:${std.text.lower(chat)}" }
+
+pub fn agent_of(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { started_agent(app, chat, Start {})? }
+
+pub fn started_agent(app: server.app.App, chat: str, start: Start) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { app.in_lane(mutation_lane(chat), { => load_agent(app, chat, start)? })? }
+
+pub fn new_agent(app: server.app.App, request: server.values.Value, project: server.values.Value, folder: str, account: ChatAccount) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is_on("deferAgentSession") { return "" }
+    if request.owned("agentSessionId") is .Some(known) { return known }
+    let boot = Boot {
+        chat: request.said("id"),
+        project: request.owned("projectId"),
+        harness: request.said("harnessId"),
+        folder: folder.clone(),
+        account: account.clone(),
+        options: start_options(app, project, request.part("configSelections")),
+        start: Start {},
+    }
+    create_agent(app, boot, boot.options)?
+}
+
+pub fn load_agent(app: server.app.App, chat: str, start: Start) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let session = summary_of(app, chat)?
+    if archived_refusal(app, session, "starting its agent")? is .Some(reason) { fail server.http.refused(409, reason) }
+    let project = server.projects.project_or_fail(app, session.said("projectId"))?
+    let boot = Boot {
+        chat: chat.clone(),
+        project: session.owned("projectId"),
+        harness: session.said("harnessId"),
+        folder: session_folder(app, project, session.owned("worktreeName"))?,
+        account: loaded_chat_account(app, session)?,
+        options: start_options(app, project, .Some(session.record("configSelections"))),
+        start: start.clone(),
+    }
+    let started = if has_nothing_to_resume(app, session)? { fresh_agent(app, boot)? } else { resumed_agent(app, boot, session)? }
+    if is_archived(app, summary_of(app, chat)?)? {
+        server.archives.close_agent(app, started.agent)?
+        fail server.http.refused(409, "Workspace was archived while starting its agent")
+    }
+    publish_skills(app, chat, started.metadata)?
+    restored_selections(app, chat, started.metadata)?
+}
+
+pub fn is_loaded(app: server.app.App, agent: Option<str>) -> bool {
+    let .Some(id) = agent else { return false }
+    for loaded in app.runner.loaded() { if loaded.said("sessionId") == id { return true } }
+    false
+}
+
+pub fn ask_agent(app: server.app.App, method: str, agent: str, details: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    app.runner.ask(server.link.Request { method: method.clone(), params: server.values.object().with_text("sessionId", agent).with_all(details) })?
+}
+
+priv fn start_options(app: server.app.App, project: server.values.Value, selections: Option<server.values.Value>) -> server.values.Value {
+    let options = server.values.object().with_some("configSelections", selections.clone())
+    if server.projects.is_of_bot(app, project) { options.with_flag("bot", true) } else { options }
+}
+
+priv fn Boot.params(boot: Boot, options: server.values.Value) -> server.values.Value {
+    let params = server.values.object().with_text("harnessId", boot.harness).with_text("cwd", boot.folder).with_text("events", boot.chat)
+    if options.names().len == 0 { params } else { params.with("sessionOptions", options.clone()) }
+}
+
+priv fn with_tools(app: server.app.App, boot: Boot, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if !app.settings.has_tools { return params.clone() }
+    match try server.gateway.issue(app, boot.chat, boot.project) {
+        .Ok(gateway) => params.clone().with("toolGateway", gateway),
+        .Err(refusal) => {
+            std.sys.Stdio.eprintln("Chat ${boot.chat} starts without Codevisor tools: ${refusal.message}")
+            params.clone()
+        }
+    }
+}
+
+priv fn create_agent(app: server.app.App, boot: Boot, options: server.values.Value) -> str needs { server.app.AppHost } fails { server.link.Failure } {
+    let request = server.link.Request { method: "createAgentSession", params: with_tools(app, boot, boot.params(options)), account: boot.account.link.clone() }
+    (app.runner.ask(request)?.as_text() ?? "").to_owned()
+}
+
+priv fn load_from(app: server.app.App, boot: Boot, agent: str) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    let options = boot.options.clone().with_some("resumeInterruptedTurn", boot.start.interrupted_turn.clone())
+    app.runner.ask(server.link.Request { method: "loadAgentSession", params: with_tools(app, boot, boot.params(options)).with_text("agentSessionId", agent), account: boot.account.link.clone() })?
+}
+
+priv fn fresh_agent(app: server.app.App, boot: Boot) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let fork = boot.start.fork_from
+    let agent = create_agent(app, boot, boot.options.clone().with_some_text("forkFrom", fork))?
+    let updated = app.with_store({ mut store =>
+        let session = server.workspaces.update_session(mut store.db, boot.chat, server.values.object().with_text("agentSessionId", agent))?
+        if fork is .None { server.chats.mark_agent_fresh(mut store.db, boot.chat, agent)? }
+        session
+    })?
+    let _ = app.say("session.updated", updated.said("id"), updated)?
+    Started { agent, metadata: load_from(app, boot, agent)? }
+}
+
+priv fn resumed_agent(app: server.app.App, boot: Boot, session: server.values.Value) -> Started needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let agent = session.owned("agentSessionId") ?? boot.chat.clone()
+    match try load_from(app, boot, agent) {
+        .Ok(metadata) => return Started { agent, metadata },
+        .Err(failure) => {
+            if failure.conversation_missing || session.record("labels").is_text(RESTORED_AGENT, agent) {
+                remember_recap(app, boot.chat)?
+                return fresh_agent(app, boot)?
+            }
+            if session.said("origin") != "codevisor" || !has_no_reply_to_lose(app, boot.chat)? { fail failure }
+            return fresh_agent(app, boot)?
+        },
+    }
+}
+
+priv fn has_nothing_to_resume(app: server.app.App, session: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(agent) = session.owned("agentSessionId") else { return false }
+    if agent == "" { return true }
+    if is_loaded(app, .Some(agent)) { return false }
+    app.with_store({ mut store => server.chats.is_agent_fresh(mut store.db, session.said("id"))? })?
+}
+
+priv fn has_no_reply_to_lose(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let detail = app.with_store({ mut store => server.chats.session_detail(mut store.db, chat)? })?
+    if detail.is_on("hasMore") { return false }
+    for item in detail.items_of("conversation") { if !item.is_text("role", "user") && std.text.trim(item.said("text")) != "" { return false } }
+    true
+}
+
+priv fn publish_skills(app: server.app.App, chat: str, metadata: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(skills) = metadata.part("skills") else { return }
+    let current = app.with_store({ mut store => server.chats.session_skills(mut store.db, chat)? })?
+    if current is .Some(known) { if known.same_as(skills) { return } }
+    announce(app, chat, server.delivery.output_event(server.values.object().with_text("sessionUpdate", SKILLS_UPDATE).with_all(skills)))?
+}
+
+pub fn announce(app: server.app.App, chat: str, event: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store => server.delivery.write_event(mut store, app.settings.id, chat, event)? })? })?
+}
+
+priv const RESTORED_AGENT: str = "codevisor-restored-agent-session"
+priv const SKILLS_UPDATE: str = "available_skills_update"

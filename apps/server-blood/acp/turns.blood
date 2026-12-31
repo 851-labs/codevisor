@@ -1,0 +1,110 @@
+namespace server.acp
+
+pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let _: Option<()> = try session.host.before_turn(session.about.account)
+    let turn = server.harness.new_id()
+    session.change { mut state => state.emitter.relay(turn_event(state.session, turn, "started", server.values.object())) }
+    let end = match session.about.flavour {
+        .Plain | .OpenCode => session.ask_prompt(prompt, gate)?,
+        .Grok => session.ask_grok(prompt, gate)?,
+        .Cursor => session.ask_cursor(prompt, gate)?,
+    }
+    session.change { mut state => state.finish_turn(turn, end, session.about.name) }
+    end.to_value()
+}
+
+pub fn Session.ask_prompt(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let asked = session.change { mut state =>
+        state.running_prompts += 1
+        let request = server.values.object().with("prompt", prompt_blocks(prompt, state.agent.takes_images)).with_text("sessionId", state.session)
+        state.client.ask("session/prompt", .Some(request))
+    }
+    gate.open()
+    let reply = try server.harness.Pending.receive(move asked)
+    session.change { mut state => state.running_prompts -= 1 }
+    match reply {
+        .Ok(response) => turn_end_from(response),
+        .Err(refusal) => match stop_for(refusal, session.about.flavour, server.text.now_ms()) {
+            .Some(end) => end,
+            .None => fail thrown(refusal, "prompt"),
+        },
+    }
+}
+
+pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    session.change { mut state =>
+        state.stop_flavoured_turn()
+        state.cancel_questions()
+        state.client.notify("session/cancel", .Some(server.values.object().with_text("sessionId", state.session)))
+        state.emitter.relay(turn_event(state.session, server.harness.new_id(), "ended", server.values.object().with_text("stopReason", "cancelled")))
+    }
+    server.harness.Stopped {}
+}
+
+pub fn Session.can_steer(session: Session) -> bool { session.about.flavour == .Grok || session.facts().can_steer }
+
+pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool needs { std.sys.Random } {
+    if session.about.flavour == .Grok { return session.steer_grok(prompt) }
+    let asked = session.change { mut state => state.steering_request(prompt) }
+    let .Some(request) = asked else { return false }
+    let .Ok(answer) = try session.client.request("_session/steering", request) else { return false }
+    answer.is_text("outcome", "injected") || answer.is_text("outcome", "startedNewTurn")
+}
+
+pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let _ = session.request("session/set_mode", server.values.object().with_text("modeId", mode).with_text("sessionId", session.id()), "setMode")?
+    session.change { mut state =>
+        let id = state.session.clone()
+        state.permissions.note_mode(id, mode)
+        state.emitter.update(server.values.object().with_text("modeId", mode))
+    }
+}
+
+pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.EmitHost } fails { server.harness.Failure } {
+    let options = match session.about.flavour {
+        .Plain | .OpenCode => session.set_plain_option(id, value)?,
+        .Grok => session.set_grok_option(id, value)?,
+        .Cursor => session.set_cursor_option(id, value)?,
+    }
+    session.change { mut state =>
+        state.emitter.update(server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value))
+    }
+    options
+}
+
+pub fn Session.set_plain_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
+    let asked = server.values.object().with_text("configId", id).with_text("sessionId", session.id()).with_text("value", value)
+    config_options(session.request("session/set_config_option", asked, "setConfigOption")?.items_of("configOptions"))
+}
+
+priv fn State.finish_turn(mut state: State, turn: str, end: TurnEnd, harness: str) needs { server.harness.EmitHost } {
+    if end.tokens is .Some(tokens) { state.emitter.update(server.values.object().with_text("sessionUpdate", "turn_usage_update").with("tokens", tokens.clone())) }
+    state.emitter.relay(turn_event(state.session, turn, "ended", end.shown_stop(harness)))
+}
+
+pub fn TurnEnd.shown_stop(end: TurnEnd, harness: str) -> server.values.Value {
+    let stop = server.values.object().with_text("stopReason", end.reason).with_all(end.stop)
+    if !stop.is_text("stopKind", "authRequired") || stop.has("stopDetail") { return stop }
+    stop.with_text("stopDetail", "$harness isn't signed in. Sign in to continue.")
+}
+
+priv fn State.steering_request(state: State, prompt: server.harness.Prompt) -> Option<server.values.Value> {
+    if !state.agent.can_steer || state.running_prompts == 0 { return .None }
+    let behavior = server.values.object().with("steering", server.values.object().with_text("idleBehavior", "promptRequired"))
+    .Some(server.values.object().with("_meta", behavior).with("prompt", prompt_blocks(prompt, state.agent.takes_images)).with_text("sessionId", state.session))
+}
+
+priv fn State.stop_flavoured_turn(mut state: State) {
+    let session = state.session.clone()
+    match state.flavour {
+        .Plain | .OpenCode => {},
+        .Grok => {
+            state.grok.drop_turn(session)
+            state.grok.is_cancelling = true
+        },
+        .Cursor => {
+            if state.recovery is .Some(recovery) { recovery.gate.open() }
+            state.cursor.drop_turn(session)
+        },
+    }
+}

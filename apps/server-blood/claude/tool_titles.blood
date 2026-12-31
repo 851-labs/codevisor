@@ -1,0 +1,115 @@
+namespace server.claude
+
+priv const LONGEST_COMMAND: u64 = 80
+priv const MOST_SOURCES: u64 = 20
+
+@derive(Eq, Copy) pub enum Tense { Running, Finished }
+
+priv struct Verb { running: str, finished: str }
+
+pub fn tool_kind(name: str) -> str {
+    match name {
+        "Read" => "read",
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => "edit",
+        "Bash" | "BashOutput" | "KillShell" => "execute",
+        "Grep" | "Glob" => "search",
+        "WebFetch" => "fetch",
+        "WebSearch" => "web_search",
+        "TodoWrite" => "think",
+        "Task" | "Agent" => "agent",
+        _ => "other",
+    }
+}
+
+pub fn file_title(name: str, path: str, tense: Tense) -> Option<str> {
+    if name == "Read" { return .None }
+    let verb = file_verb(name)?
+    .Some("${verb.said(tense)} ${file_name(path)}")
+}
+
+pub fn tool_title(name: str, input: server.values.Value, tense: Tense) -> str {
+    if file_verb(name) is .Some(verb) && input.owned("file_path") is .Some(path) { return "${verb.said(tense)} ${file_name(path)}" }
+    if name == "Bash" && input.owned("command") is .Some(command) {
+        let end = command.find("\n") ?? command.len
+        return titled("Running", "Ran", tense, server.text.first_units(command[..end], LONGEST_COMMAND))
+    }
+    if name == "WebSearch" && input.owned("query") is .Some(query) { return titled("Searching for", "Searched for", tense, query) }
+    if name == "WebFetch" && input.owned("url") is .Some(url) { return titled("Fetching", "Fetched", tense, url) }
+    if input.owned("pattern") is .Some(pattern) { return titled("Searching for", "Searched for", tense, pattern) }
+    if (name == "Task" || name == "Agent") && input.owned("description") is .Some(description) { return "Agent: $description" }
+    name.clone()
+}
+
+pub fn content_text(content: server.values.Value, separator: str) -> str {
+    if content.as_text() is .Some(text) { return text.to_owned() }
+    std.text.join([block.owned("text") ?? "" for block in content.items()], separator)
+}
+
+pub fn search_sources(content: server.values.Value) -> Vec<server.values.Value> {
+    let text = content_text(content, "")
+    if !text.contains("Web search results for query:") { return [] }
+    let .Ok(marker) = try text.find("Links:") else { return [] }
+    let .Ok(offset) = try text[marker..].find("[") else { return [] }
+    let start = marker + offset
+    let .Some(end) = list_end(text, start) else { return [] }
+    let .Some(hits) = server.values.parse_json_text(text[start..end]) else { return [] }
+    let sources: Vec<server.values.Value> = []
+    for hit in hits.items() { if source_from(hit) is .Some(source) { sources.push(source) } }
+    sources.truncate(MOST_SOURCES)
+    sources
+}
+
+priv fn source_from(hit: server.values.Value) -> Option<server.values.Value> {
+    let title = hit.owned("title")?
+    let link = server.values.object().with_text("name", title).with_text("title", title).with_text("type", "resource_link").with_text("uri", hit.owned("url")?)
+    .Some(server.values.object().with("content", link).with_text("type", "content"))
+}
+
+priv fn list_end(text: str, start: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let is_quoted = false
+    let is_escaped = false
+    let bytes = std.bytes.of_str(text)
+    for at in start..text.len {
+        let byte = bytes[at]
+        if is_escaped {
+            is_escaped = false
+            continue
+        }
+        if byte == '\\' {
+            is_escaped = true
+            continue
+        }
+        if byte == '"' {
+            is_quoted = !is_quoted
+            continue
+        }
+        if is_quoted { continue }
+        if byte == '[' { depth += 1 }
+        if byte == ']' {
+            depth -= 1
+            if depth == 0 { return .Some(at + 1) }
+        }
+    }
+    .None
+}
+
+priv fn file_verb(name: str) -> Option<Verb> {
+    match name {
+        "Read" => .Some(Verb { running: "Reading", finished: "Read" }),
+        "Edit" | "MultiEdit" => .Some(Verb { running: "Editing", finished: "Edited" }),
+        "Write" => .Some(Verb { running: "Writing", finished: "Wrote" }),
+        _ => .None,
+    }
+}
+
+priv fn Verb.said(verb: Verb, tense: Tense) -> str { if tense == .Running { verb.running.clone() } else { verb.finished.clone() } }
+
+priv fn titled(running: str, finished: str, tense: Tense, subject: str) -> str { if tense == .Running { "$running $subject" } else { "$finished $subject" } }
+
+priv fn file_name(path: str) -> str {
+    match try path.rfind("/") {
+        .Ok(at) => path[at + 1..].clone(),
+        .Err(_) => path.clone(),
+    }
+}

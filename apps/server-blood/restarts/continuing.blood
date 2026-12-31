@@ -1,0 +1,136 @@
+namespace server.restarts
+
+priv const STAGGER_MS: f64 = 3000.0
+priv const NATIVE_START_NS: u64 = 20000000000
+priv const PAUSED: str = "You were paused while Codevisor updated."
+priv const NOT_MOVED: str = "You were paused while Codevisor tried to move its workspaces and cloned projects to another disk. The move didn't finish, so every file is still where it was."
+priv const MOVED: str = "You were paused while Codevisor moved its workspaces and cloned projects to another disk."
+priv const CARRY_ON: str = "Nothing you were doing was rejected — continue your work from where you left off. Any background processes you had running have probably stopped; restart any you still need."
+
+pub fn resume_paused(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    let count = app.restarts.with({ mut state =>
+        let slot: u64 = 0
+        for turn in state.paused.clone() {
+            if state.waiting.any({ known => known.turn.said("sessionId") == turn.said("sessionId") }) { continue }
+            state.waiting.push(Waiting { turn: turn.clone(), due_ms: now + slot.to_f64() * STAGGER_MS })
+            slot += 1
+        }
+        slot
+    })
+    if count == 0 { return }
+    log("Continuing $count chat(s) paused for the update")
+    tick(app)
+}
+
+pub fn tick(app: server.app.App) needs { server.app.AppHost } {
+    if app.storage.holds_chats() { extend_patience(app) }
+    for turn in take_due(app) { app.later(.ContinueAfterUpdate, turn) }
+    if app.restarts.has_given_up(std.sys.Clock.now()) { app.later(.GiveUpRestart, server.values.object()) }
+}
+
+pub fn waits_to_continue(app: server.app.App, chat: str) -> bool {
+    app.restarts.with({ mut state => state.waiting.any({ known => known.turn.said("sessionId") == chat }) || state.paused.any({ turn => turn.said("sessionId") == chat }) })
+}
+
+pub fn has_yet_to_continue(app: server.app.App, chat: str) -> bool { app.restarts.with({ mut state => state.waiting.any({ known => !known.has_started && known.turn.said("sessionId") == chat }) }) }
+
+pub fn drop_continuation(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.restarts.with({ mut state => { state.waiting = [known.clone() for known in state.waiting if known.has_started || known.turn.said("sessionId") != chat] } })
+    forget_paused(app, chat)
+}
+
+pub fn continue_chat(app: server.app.App, turn: server.values.Value) needs { server.app.AppHost } {
+    let chat = turn.said("sessionId")
+    let problem = try { continue_turn(app, chat, turn)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    if problem is .Some(reason) { log("Could not continue $chat after the update: $reason") }
+    if app.is_closing() { return }
+    app.restarts.with({ mut state => { state.waiting = [known.clone() for known in state.waiting if known.turn.said("sessionId") != chat] } })
+    forget_paused(app, chat)
+    server.prompts.drain_later(app, chat)
+}
+
+priv fn take_due(app: server.app.App) -> Vec<server.values.Value> needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    app.restarts.with({ mut state =>
+        let due: Vec<server.values.Value> = []
+        for known in mut state.waiting {
+            if known.has_started || known.due_ms > now { continue }
+            known.has_started = true
+            due.push(known.turn.clone())
+        }
+        due
+    })
+}
+
+priv fn continue_turn(app: server.app.App, chat: str, turn: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let _ = app.pausing.drop(chat)
+    let session = server.sessions.summary_of(app, chat)?
+    if server.sessions.has_live_turn(app, chat)? || server.sessions.is_archived(app, session)? { return }
+    let stopped = turn.texts_of("stoppedTasks")
+    if stopped.len() == 0 && server.prompts.parked_question(app, chat)? is .Some(_) { return }
+    if !has_resumed_itself(app, session, turn) { server.prompts.queue_restart_notice(app, chat, update_notice(turn))? }
+}
+
+priv fn has_resumed_itself(app: server.app.App, session: server.values.Value, turn: server.values.Value) -> bool needs { server.app.AppHost } {
+    let chat = session.said("id")
+    let agent = session.owned("agentSessionId") ?? chat.clone()
+    if !turn.is_on("resumesInterruptedTurn") || server.sessions.is_loaded(app, .Some(agent)) { return false }
+
+    let notice = update_notice(turn)
+    let following = app.feed.follow(["session.updated"])
+    let problem = try {
+        let interrupted = server.values.object().with_text("notice", notice).with("stoppedTasks", server.values.texts(turn.texts_of("stoppedTasks")))
+        let _ = server.sessions.started_agent(app, chat, server.sessions.Start { interrupted_turn: .Some(interrupted) })?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    let has_started = problem is .None && turn_starts(following, chat)
+    server.app.Following.end(move following)
+    if !has_started { return false }
+    let told: Option<()> = try server.prompts.record_prompt(app, chat, server.delivery.Prompt { message: server.db.new_id(), text: notice, origin: .Some("system") })
+    told is .Some(_)
+}
+
+priv fn turn_starts(following: server.app.Following, chat: str) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + NATIVE_START_NS
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        let event = following.next_within(until - now) ?? return false
+        if event.said("subjectId") == chat && event.record("payload").is_text("turnState", "started") { return true }
+    }
+}
+
+priv fn update_notice(turn: server.values.Value) -> str {
+    let stopped = turn.texts_of("stoppedTasks")
+    let lines = pause_reason(turn)
+    lines.push(CARRY_ON.clone())
+    if stopped.len() > 0 { lines.push("These background tasks stopped:") }
+    for task in stopped { lines.push("- $task") }
+    server.prompts.restart_event(lines)
+}
+
+priv fn pause_reason(turn: server.values.Value) -> Vec<str> {
+    if turn.object_of("move") is .None { return [PAUSED.clone()] }
+    let moved = turn.record("move")
+    if !moved.is_on("completed") { return [NOT_MOVED.clone()] }
+    [MOVED.clone(), "Old location: ${moved.said("from")}", "New location: ${moved.said("to")}", path_advice(moved)]
+}
+
+priv fn path_advice(moved: server.values.Value) -> str {
+    let root = moved.said("root")
+    if moved.is_text("to", root) { return "Use paths under $root from now on. ${moved.said("from")} links to it while that disk is connected." }
+    "Paths under $root still work, because it links to the new location. Commands may print the new location instead. Both are the same files."
+}

@@ -1,0 +1,104 @@
+namespace server.syncing
+
+@derive(Copy, Eq) pub enum Plane { Skills, Servers, Harnesses, Credentials }
+
+priv const NO_SKILLS: str = "Skills sync unavailable"
+priv const NO_SERVERS: str = "MCP sync unavailable"
+priv const NO_CREDENTIALS: str = "Credential sync unavailable"
+
+pub fn reconcile(app: server.app.App, plane: Plane) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    match plane {
+        .Skills => {
+            let folder = app.settings.skills_folder ?? fail server.http.refused(501, NO_SKILLS)
+            let shelf = app.settings.shared_files_folder ?? fail server.http.refused(501, NO_SKILLS)
+            tell_outcome(app, SKILLS, reconcile_skills(app, folder, Shelf { folder: shelf.clone() })?)
+        },
+        .Servers => {
+            if !app.settings.has_tools { fail server.http.refused(501, NO_SERVERS) }
+            let outcome = match try exchanged_servers(app) {
+                .Ok(outcome) => outcome.clone(),
+                .Err(failure) => fail failure.refused(),
+            }
+            let status = tell_outcome(app, SERVERS, outcome)
+            heed_overlays(app)
+            status
+        },
+        .Harnesses => {
+            let outcome = reconcile_harnesses(app)?
+            let status = tell_outcome(app, server.harnesses.PREFERENCES, outcome)
+            server.standings.publish_harnesses(app, refusals_in(status), [])?
+            status
+        },
+        .Credentials => {
+            server.shared.allowed(try server.shared.reconcile(app))?
+            if !app.settings.shares_credentials { fail server.http.refused(501, NO_CREDENTIALS) }
+            tell_outcome(app, CREDENTIALS, reconcile_credentials(app)?)
+        },
+    }
+}
+
+pub fn plane_changed_by(request: server.http.Request) -> Option<Plane> {
+    if request.method == "GET" || request.method == "HEAD" || request.method == "OPTIONS" { return .None }
+    let path = request.path
+    if path.starts_with("/v1/mcps") || path.starts_with("/v1/native-mcps") || path.starts_with("/v1/plugins/catalog") { return .Some(.Servers) }
+    if path.starts_with("/v1/skills") { return .Some(.Skills) }
+    if path.starts_with("/v1/harnesses") { .Some(.Harnesses) } else { .None }
+}
+
+pub fn reconcile_later(app: server.app.App, plane: Plane) needs { server.app.AppHost } { app.later(.ReconcileSync, server.values.object().with_text("plane", name_of(plane))) }
+
+pub fn reconcile_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let .Some(plane) = plane_named(about.said("plane")) else { return }
+    if plane == .Harnesses { quietly(app, .Harnesses) && quietly(app, .Credentials) } else { quietly(app, plane) }
+    ()
+}
+
+pub fn plane_named(name: str) -> Option<Plane> {
+    match name {
+        "skills" => .Some(.Skills),
+        "mcps" => .Some(.Servers),
+        "harnesses" => .Some(.Harnesses),
+        "credentials" => .Some(.Credentials),
+        _ => .None,
+    }
+}
+
+priv fn exchanged_servers(app: server.app.App) -> Outcome needs { server.app.AppHost } fails { server.upstream.Problem } {
+    try { reconcile_servers(app)? } catch {
+        server.upstream.Problem { message, reason, .. } => fail server.upstream.Problem { message, reason },
+        server.db.Failure { message, .. } => fail server.upstream.problem(message),
+    }
+}
+
+priv fn name_of(plane: Plane) -> str {
+    match plane {
+        .Skills => "skills",
+        .Servers => "mcps",
+        .Harnesses => "harnesses",
+        .Credentials => "credentials",
+    }
+}
+
+priv fn quietly(app: server.app.App, plane: Plane) -> bool needs { server.app.AppHost } {
+    let problem = try {
+        let _ = reconcile(app, plane)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    problem is .None
+}
+
+priv fn tell_outcome(app: server.app.App, group: str, outcome: Outcome) -> server.values.Value needs { server.app.AppHost } {
+    server.standings.say_synced(app, group, outcome.changed)
+    outcome.status.clone()
+}
+
+priv fn refusals_in(status: server.values.Value) -> server.values.Value {
+    let refusals = server.values.object()
+    for blocked in status.items_of("blocked") { refusals.put(blocked.said("id"), server.values.text(blocked.said("reason"))) }
+    refusals
+}

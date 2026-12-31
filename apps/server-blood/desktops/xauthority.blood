@@ -1,0 +1,18 @@
+namespace server.desktops
+
+priv const FAMILY_WILD: u16 = 65535
+priv const COOKIE_NAME: str = "MIT-MAGIC-COOKIE-1"
+priv const COOKIE_BYTES: u64 = 16
+
+fn fresh_xauthority() -> Vec<u8> needs { std.sys.Random } fails { server.thrown.Thrown } {
+    let cookie = std.sys.Random.bytes(COOKIE_BYTES) catch { _ => fail server.thrown.Thrown.plain("No random numbers are available") }
+    let entry = std.bytes.Bytes.new()
+    entry.push_u16_be(FAMILY_WILD)
+    entry.push_u16_be(0)
+    entry.push_u16_be(0)
+    entry.push_u16_be(COOKIE_NAME.len().to_u16())
+    entry.push_str(COOKIE_NAME)
+    entry.push_u16_be(COOKIE_BYTES.to_u16())
+    entry.push_bytes(cookie[..])
+    entry.view_of().to_vec()
+}

@@ -1,0 +1,199 @@
+namespace server.managed
+
+pub linear struct Uploads { priv queues: std.sync.Shared<std.sync.Mutex<Vec<Queue>>> }
+
+priv struct Queue { chat: str, journal: str, after: u64, waiting: Vec<server.link.Arrived>, prepared: Map<u64, server.values.Value>, is_served: bool }
+
+priv struct Batch { journal: str, after: u64, records: Vec<server.link.Arrived> }
+
+priv linear struct Uploader { app: server.app.App, chat: str }
+
+priv enum Receipt { Committed { through: u64 }, Resend { after: u64 } }
+
+priv const WINDOW_MS: i64 = 200
+priv const MOST_EVENTS: u64 = 500
+priv const MOST_BYTES: u64 = 4194304
+priv const FIRST_RETRY_MS: u64 = 250
+priv const LONGEST_RETRY_MS: u64 = 30000
+priv const MOST_RETRY_DOUBLINGS: u64 = 7
+priv const UPLOAD_LOOK_MS: i64 = 20
+
+pub fn Uploads.new() -> Uploads { Uploads { queues: std.sync.Shared.new_mutex(Vec.new<Queue>()) } }
+
+pub fn Uploads.share(uploads: Uploads) -> Uploads { Uploads { queues: uploads.queues.share() } }
+
+pub fn Uploads.release(move uploads: Uploads) {
+    let Uploads { queues } = move uploads
+    std.sync.Shared.release_mutex(move queues)
+}
+
+pub fn send_event(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if app.managed.uploads.add(arrived) { return }
+    let uploader = Uploader { app: app.share(), chat: arrived.route.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Uploader, ()>(move uploader, std.sys.Thread.Options {}, |move uploader| {
+        uploader.run()
+        Uploader.end(move uploader)
+    }), { move refused => Uploader.end(move refused) })
+}
+
+pub fn wait_for_uploads(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    let mark = ask_runner(app, server.link.Request { method: "settleEvents", params: server.values.object() })?
+    let through = (mark.number_of("seq") ?? 0.0).to_u64()
+    while !app.runner.has_applied(through) {
+        if app.is_closing() { fail trouble(503, "The runner is stopping") }
+        std.sys.Clock.sleep(std.time.millis(UPLOAD_LOOK_MS))
+    }
+}
+
+priv fn Uploads.add(uploads: Uploads, arrived: server.link.Arrived) -> bool {
+    uploads.queues.with_mutex({ mut queues =>
+        let known = queues.find_index({ queue => queue.chat == arrived.route })
+        if known is .None { queues.push(Queue { chat: arrived.route.clone(), journal: arrived.journal.clone(), after: 0, waiting: [], prepared: Map.new<u64, server.values.Value>(), is_served: false }) }
+        let at = known ?? queues.len() - 1
+        queues[at].waiting.push(arrived.clone())
+        let was_served = queues[at].is_served
+        queues[at].is_served = true
+        was_served
+    })
+}
+
+pub fn Uploads.holds(uploads: Uploads, arrived: server.link.Arrived) -> bool {
+    uploads.queues.with_mutex({ mut queues =>
+        let .Some(at) = queues.find_index({ queue => queue.chat == arrived.route }) else { return false }
+        queues[at].waiting.any({ record => record.seq == arrived.seq })
+    })
+}
+
+priv fn Uploads.next_batch(uploads: Uploads, chat: str) -> Option<Batch> {
+    uploads.queues.with_mutex({ mut queues =>
+        let at = queues.find_index({ queue => queue.chat == chat })?
+        if queues[at].waiting.is_empty() {
+            queues[at].is_served = false
+            return .None
+        }
+        let journal = queues[at].waiting[0].journal.clone()
+        if queues[at].journal != journal {
+            queues[at].journal = journal.clone()
+            queues[at].after = 0
+        }
+        .Some(Batch { journal, after: queues[at].after, records: picked(queues[at].waiting) })
+    })
+}
+
+priv fn picked(waiting: Vec<server.link.Arrived>) -> Vec<server.link.Arrived> {
+    let records: Vec<server.link.Arrived> = []
+    let bytes: u64 = 0
+    for record in waiting {
+        let size = record.event.record("payload").to_json().len()
+        let is_full = records.len() >= MOST_EVENTS || bytes + size > MOST_BYTES || record.journal != waiting[0].journal
+        if records.len() > 0 && is_full { break }
+        records.push(record.clone())
+        bytes += size
+    }
+    records
+}
+
+priv fn Uploads.prepared(uploads: Uploads, chat: str, seq: u64) -> Option<server.values.Value> {
+    uploads.queues.with_mutex({ mut queues =>
+        let at = queues.find_index({ queue => queue.chat == chat })?
+        queues[at].prepared.lookup(seq)
+    })
+}
+
+priv fn Uploads.keep_prepared(uploads: Uploads, chat: str, seq: u64, payload: server.values.Value) {
+    uploads.queues.with_mutex({ mut queues => if queues.find_index({ queue => queue.chat == chat }) is .Some(at) { queues[at].prepared.insert(seq, payload.clone()) } })
+}
+
+priv fn Uploads.committed(uploads: Uploads, chat: str, through: u64) -> Vec<server.link.Arrived> {
+    uploads.queues.with_mutex({ mut queues =>
+        let .Some(at) = queues.find_index({ queue => queue.chat == chat }) else { return [] }
+        queues[at].after = std.num.max(queues[at].after, through)
+        let finished = [record.clone() for record in queues[at].waiting if record.seq <= through]
+        queues[at].waiting = [record.clone() for record in queues[at].waiting if record.seq > through]
+        for record in finished { let _ = queues[at].prepared.remove(record.seq) }
+        finished
+    })
+}
+
+priv fn Uploads.start_from(uploads: Uploads, chat: str, after: u64) {
+    uploads.queues.with_mutex({ mut queues => if queues.find_index({ queue => queue.chat == chat }) is .Some(at) { queues[at].after = after } })
+}
+
+priv fn Uploader.end(move uploader: Uploader) needs { server.app.AppHost } {
+    let Uploader { app, chat } = move uploader
+    server.app.App.release(move app)
+}
+
+priv fn Uploader.run(uploader: Uploader) needs { server.app.AppHost } {
+    let app = uploader.app
+    let tries: u64 = 0
+    app.pause_unless_closing(WINDOW_MS)
+    while !app.is_closing() && app.managed.uploads.next_batch(uploader.chat) is .Some(batch) {
+        match try uploader.post(batch) {
+            .Ok(.Committed { through }) => {
+                tries = 0
+                uploader.commit(batch, through)
+                if app.managed.uploads.is_drained(uploader.chat) { app.pause_unless_closing(WINDOW_MS) }
+            },
+            .Ok(.Resend { after }) => {
+                log("The cloud has chat ${uploader.chat} through $after; sending again from there")
+                app.managed.uploads.start_from(uploader.chat, after)
+                app.pause_unless_closing(WINDOW_MS)
+            },
+            .Err(trouble) => {
+                tries += 1
+                log("Uploading chat ${uploader.chat} failed (try $tries): ${trouble.message}")
+                app.pause_unless_closing(retry_delay(tries))
+            },
+        }
+    }
+}
+
+priv fn Uploads.is_drained(uploads: Uploads, chat: str) -> bool {
+    uploads.queues.with_mutex({ mut queues =>
+        let .Some(at) = queues.find_index({ queue => queue.chat == chat }) else { return true }
+        queues[at].waiting.is_empty()
+    })
+}
+
+priv fn retry_delay(tries: u64) -> i64 needs { std.sys.Random } {
+    let longest = std.num.min(LONGEST_RETRY_MS, FIRST_RETRY_MS << std.num.min(tries, MOST_RETRY_DOUBLINGS))
+    let .Ok(random) = try std.sys.Random.bytes(1) else { return longest.to_i64() }
+    (longest / 2 + longest * random[0].to_u64() / 512).to_i64()
+}
+
+priv fn Uploader.commit(uploader: Uploader, batch: Batch, through: u64) needs { server.app.AppHost } {
+    let newest = batch.records[batch.records.len() - 1].seq
+    for record in uploader.app.managed.uploads.committed(uploader.chat, std.num.max(through, newest)) {
+        uploader.app.runner.applied(record, record.event.record("payload").owned("stopReason") ?? "end_turn")
+    }
+    note_change(uploader.app, uploader.chat)
+}
+
+priv fn Uploader.post(uploader: Uploader, batch: Batch) -> Receipt needs { server.app.AppHost } fails { Trouble } {
+    let app = uploader.app
+    let chat = uploader.chat
+    let events = merged_chunks([ChatEvent { seq: record.seq, kind: record.event.said("kind"), payload: uploader.payload_of(record)? } for record in batch.records])
+    let call = Call {
+        method: "POST",
+        path: "/api/machine/chats/${server.text.uri_component(chat)}/events",
+        chat_key: .Some(chat_key(app, chat)?),
+        body: .Some(server.values.object()
+            .with_text("journal", batch.journal)
+            .with_number("after", batch.after)
+            .with("events", server.values.list([server.values.object().with_number("seq", event.seq).with_text("kind", event.kind).with("payload", event.payload.clone()) for event in events]))),
+    }
+    let heard = reach(app, call)?
+    if heard.status == 200 && heard.body.number_of("through") is .Some(through) { return .Committed { through: through.to_u64() } }
+    if heard.status == 409 && heard.body.number_of("resendAfter") is .Some(after) { return .Resend { after: after.to_u64() } }
+    fail trouble(heard.status.to_u16(), heard.body.owned("error") ?? "The cloud answered ${heard.status}")
+}
+
+priv fn Uploader.payload_of(uploader: Uploader, record: server.link.Arrived) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let uploads = uploader.app.managed.uploads
+    if uploads.prepared(uploader.chat, record.seq) is .Some(known) { return known.clone() }
+    let payload = record.event.record("payload")
+    let prepared = payload_with_files(uploader.app, uploader.chat, record.event.said("kind"), payload)
+    uploads.keep_prepared(uploader.chat, record.seq, prepared)
+    prepared
+}

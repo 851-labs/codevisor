@@ -1,0 +1,168 @@
+namespace server.chrome
+
+pub bundle HostProgram = { std.sys.Random, std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Process, server.http.Wire, server.http.Dialler }
+
+priv linear struct Hearing { outbox: server.http.Outbox, admitted: std.sync.Shared<std.sync.Atomic<bool>> }
+
+priv const VERSION: u64 = 1
+priv const USUAL_PORT: u64 = 49361
+priv const LARGEST_PORT: u64 = 65535
+priv const PIECE_BYTES: u64 = 131072
+priv const READ_BYTES: u64 = 65536
+priv const HEADER_BYTES: u64 = 4
+priv const LARGEST_MESSAGE: u64 = 104857600
+
+pub fn relay_native(data: str) -> u8 needs { HostProgram } {
+    say(server.values.object().with_text("type", "hello").with_number("version", VERSION))
+    let crew = server.processes.Crew.new()
+    let outcome = try connect(data, crew)
+    if outcome is .Err(thrown) { say(server.values.object().with_text("type", "unavailable").with_text("reason", thrown.message)) }
+    std.sys.Process.exit(0)
+    server.processes.Crew.release(move crew)
+    0
+}
+
+priv fn connect(data: str, crew: server.processes.Crew) needs { HostProgram } fails { server.thrown.Thrown } {
+    let secret = secret_in(data) ?? fail server.thrown.Thrown.plain("Codevisor has no native host secret in this data directory")
+    let port = port_in(data)
+    let place = "127.0.0.1:$port"
+    let connection = server.http.dial("http://$place", true, PATIENCE_MS) catch { _ => fail server.thrown.Thrown.plain("Codevisor is not running on port $port") }
+    defer server.http.Connection.close(move connection)
+    let conversation = try { connection.ask_socket(place, NATIVE_PATH, [], PATIENCE_MS)? } catch {
+        server.http.Rejected { .. } => fail server.thrown.Thrown.plain("Codevisor is not running on port $port"),
+        server.http.Gone {} => fail server.thrown.Thrown.plain("Codevisor is not running on port $port"),
+    }
+    let problem = bridge(mut conversation, mut connection, secret, crew)
+    server.http.Conversation.close(move conversation)
+    if problem is .Some(message) { fail server.thrown.Thrown.plain(message.clone()) }
+}
+
+priv fn bridge(mut conversation: server.http.Conversation, mut connection: server.http.Connection, secret: str, crew: server.processes.Crew) -> Option<str> needs { HostProgram } {
+    let outbox = conversation.outbox.share()
+    let admitted = std.sync.Shared.new_atomic<bool>(false)
+    listen_to_browser(outbox, admitted, crew)
+    let nonce = fresh_word() ?? ""
+    let challenge: Option<str> = .None
+    let until = std.sys.Clock.now() + PATIENCE_MS * NS_PER_MS
+    let problem: Option<str> = .Some("Codevisor closed the native host connection")
+    let sent: u64 = 0
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
+        if moment is .Heard { message: .Text { text } } {
+            if problem is .None {
+                sent += 1
+                return pass_on(text, sent)
+            }
+            let frame = server.values.parse_json_text(text) ?? server.values.object()
+            if challenge is .None && frame.is_text("type", "challenge") {
+                let word = frame.said("nonce")
+                challenge = .Some(word.clone())
+                outbox.send_json(server.values.object().with_text("type", "auth").with_text("nonce", nonce).with_text("proof", proof(secret, HOST_ROLE, word, nonce)))
+                return ()
+            }
+            if is_owner(secret, nonce, challenge ?? "", frame) {
+                problem = .None
+                admitted.with { flag => flag.store(true, .Release) }
+                say(server.values.object().with_text("type", "connected"))
+            } else {
+                problem = .Some("Codevisor did not prove it owns this data directory")
+                outbox.close(server.http.NORMAL, "")
+            }
+        } else if problem is .Some(_) && std.sys.Clock.now() >= until {
+            problem = .Some("Codevisor did not finish the native host handshake")
+            outbox.close(server.http.NORMAL, "")
+        }
+    })
+    server.http.Outbox.release(move outbox)
+    std.sync.Shared.release_atomic(move admitted)
+    problem
+}
+
+priv fn is_owner(secret: str, nonce: str, challenge: str, frame: server.values.Value) -> bool {
+    frame.is_text("type", "ready") && std.crypto.ct_eq(std.bytes.of_str(frame.said("proof")), std.bytes.of_str(proof(secret, SERVER_ROLE, nonce, challenge)))
+}
+
+priv fn port_in(data: str) -> u64 needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(server.files.join(data, "server-port.json")) else { return USUAL_PORT }
+    let known = server.values.parse_json_text(text) ?? return USUAL_PORT
+    let port = server.relay.whole_number(known, "port") ?? return USUAL_PORT
+    if port > 0 && port <= LARGEST_PORT { port } else { USUAL_PORT }
+}
+
+priv fn pass_on(text: str, id: u64) needs { std.sys.Stdio } {
+    if text.len() <= PIECE_BYTES { return say(server.values.text(text)) }
+    let pieces = pieces_of(text)
+    for at in 0..pieces.len() {
+        say(server.values.object().with_text("type", "chunk").with_number("id", id).with_number("index", at).with_number("count", pieces.len()).with_text("data", pieces[at]))
+    }
+}
+
+fn pieces_of(text: str) -> Vec<str> {
+    let pieces: Vec<str> = []
+    let from: u64 = 0
+    while from < text.len() {
+        let until = std.text.floor_char_boundary(text, std.num.min(from + PIECE_BYTES, text.len()))
+        pieces.push("${text[from..until]}")
+        from = until
+    }
+    pieces
+}
+
+priv fn say(value: server.values.Value) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(framed(value.to_json()).view_of())
+}
+
+fn framed(text: str) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_le(text.len().to_u32())
+    bytes.push_str(text)
+    bytes
+}
+
+priv fn listen_to_browser(outbox: server.http.Outbox, admitted: std.sync.Shared<std.sync.Atomic<bool>>, crew: server.processes.Crew) needs { HostProgram } {
+    let hearing = Hearing { outbox: outbox.share(), admitted: admitted.share() }
+    crew.keep(std.sys.Thread.spawn<Hearing, ()>(move hearing, std.sys.Thread.Options {}, |move hearing| {
+        hearing.run()
+        Hearing.end(move hearing)
+        std.sys.Process.exit(0)
+    }), { move refused => Hearing.end(move refused) })
+}
+
+priv fn Hearing.run(hearing: Hearing) needs { HostProgram } {
+    let waiting = std.bytes.Bytes.new()
+    let parts = std.Map.new<u64, str>()
+    while (std.sys.Stdio.read_in(mut waiting) ?? 0) > 0 {
+        while message_in(mut waiting) is .Some(message) {
+            let text = whole_text(mut parts, message) ?? continue
+            if (hearing.admitted.with { flag => flag.load(.Acquire) }) { hearing.outbox.send_text(text) }
+        }
+    }
+}
+
+priv fn Hearing.end(move hearing: Hearing) {
+    let Hearing { outbox, admitted } = move hearing
+    server.http.Outbox.release(move outbox)
+    std.sync.Shared.release_atomic(move admitted)
+}
+
+fn message_in(mut waiting: std.bytes.Bytes) -> Option<server.values.Value> {
+    if waiting.len() < HEADER_BYTES { return .None }
+    let header = waiting.view_range(0, HEADER_BYTES).to_vec()
+    let size = header[0].to_u64() | header[1].to_u64() << 8 | header[2].to_u64() << 16 | header[3].to_u64() << 24
+    if size > LARGEST_MESSAGE || waiting.len() < HEADER_BYTES + size { return .None }
+    let message = server.values.parse_json(waiting.view_range(HEADER_BYTES, HEADER_BYTES + size)) ?? server.values.object()
+    waiting.consume(HEADER_BYTES + size)
+    .Some(message)
+}
+
+fn whole_text(mut parts: std.Map<u64, str>, message: server.values.Value) -> Option<str> {
+    if message.as_text() is .Some(text) { return .Some(text.to_owned()) }
+    if !message.is_text("type", "chunk") { return .None }
+    let id = server.relay.whole_number(message, "id")?
+    let index = server.relay.whole_number(message, "index")?
+    let count = server.relay.whole_number(message, "count")?
+    let kept = parts.remove(id) ?? ""
+    kept.push(message.said("data"))
+    if index + 1 >= count { return .Some(kept) }
+    let _ = parts.insert(id, kept)
+    .None
+}

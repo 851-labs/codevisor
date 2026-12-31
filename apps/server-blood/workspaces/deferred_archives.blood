@@ -1,0 +1,60 @@
+namespace server.workspaces
+
+priv const ARCHIVE_COLUMNS: str = "session_id target workspace_id scheduled_at"
+priv const SCHEDULE_ARCHIVE: str = """
+    insert into deferred_archives (session_id, target, workspace_id, scheduled_at, due)
+      values (?1, ?2, ?3, ?4, coalesce((select turn_active = 0 and pending_finish = 0
+        from session_attention where session_id = ?1), 1))
+    on conflict(session_id) do update set target = excluded.target,
+      workspace_id = excluded.workspace_id, scheduled_at = excluded.scheduled_at,
+      due = excluded.due
+    """
+priv const DUE_ARCHIVE: str = "select * from deferred_archives where session_id = ? and due = 1"
+priv const DUE_ARCHIVES: str = "select * from deferred_archives where due = 1 order by scheduled_at"
+priv const MARK_ARCHIVE_DUE: str = "update deferred_archives set due = 1 where session_id = ?"
+priv const CANCEL_ARCHIVES: str = """
+    delete from deferred_archives where session_id = ?1
+      or (target = 'workspace'
+          and workspace_id = (select workspace_id from sessions where id = ?1))
+    returning session_id
+    """
+priv const DELETE_ARCHIVE: str = "delete from deferred_archives where session_id = ?"
+priv const DELETE_ARCHIVES_IN: str = """
+    delete from deferred_archives where workspace_id = ?1
+      or session_id in (select id from sessions where workspace_id = ?1)
+    """
+
+pub fn schedule_archive(mut db: server.db.Database, request: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let session = server.db.canonical_id(request.owned("sessionId") ?? "")
+    let workspace = canonical_maybe(request.owned("workspaceId"))
+    let target = request.owned("target") ?? "chat"
+    let at = server.db.now()
+    require_session(mut db, session)?
+    let _ = db.run(SCHEDULE_ARCHIVE, [sql.text(session), sql.text(target), server.db.maybe(workspace), sql.text(at)])?
+    server.values.object()
+        .with_text("sessionId", session)
+        .with_text("target", target)
+        .with_some_text("workspaceId", workspace)
+        .with_text("scheduledAt", at)
+}
+
+pub fn due_archive(mut db: server.db.Database, session: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(DUE_ARCHIVE, [sql.text(session)])? else { return .None }
+    .Some(server.db.shown(row, ARCHIVE_COLUMNS))
+}
+
+pub fn due_archives(mut db: server.db.Database) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } { [server.db.shown(row, ARCHIVE_COLUMNS) for row in db.rows(DUE_ARCHIVES, [])?] }
+
+pub fn mark_archive_due(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(MARK_ARCHIVE_DUE, [sql.text(session)])? }
+
+pub fn cancel_archives_for(mut db: server.db.Database, session: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(CANCEL_ARCHIVES, [sql.text(session)])? }
+
+pub fn delete_archive(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.run(DELETE_ARCHIVE, [sql.text(session)])? > 0 }
+
+pub fn delete_archives_in(mut db: server.db.Database, workspace: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DELETE_ARCHIVES_IN, [sql.text(workspace)])? }
+
+pub fn canonical_maybe(id: Option<str>) -> Option<str> { if id is .Some(known) { .Some(server.db.canonical_id(known)) } else { .None } }
+
+pub fn require_session(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } {
+    if !db.has("select 1 from sessions where id = ?", [sql.text(session)])? { fail server.db.missing("Session", session) }
+}

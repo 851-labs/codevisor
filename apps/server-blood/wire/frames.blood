@@ -1,0 +1,51 @@
+namespace server.wire
+
+pub const MAX_MESSAGE_BYTES: u64 = 536870912
+priv const HEADER_BYTES: u64 = 4
+priv const READ_BYTES: u64 = 65536
+
+@derive(Copy, Show) pub struct TooLarge { pub bytes: u64 }
+
+pub struct Frame { priv bytes: Vec<u8> }
+
+pub fn Frame.bytes(frame: Frame) -> [u8] { frame.bytes.view_of() }
+
+pub fn Frame.message(frame: Frame) -> [u8] { frame.bytes.view_of()[HEADER_BYTES..] }
+
+pub fn frame_of(body: (mut cbor.Encoder) -> ()) -> Frame {
+    let encoder = cbor.Encoder.from_bytes(std.bytes.Bytes.zeroed(HEADER_BYTES))
+    body(mut encoder)
+    let bytes = encoder.finish_bytes()
+    bytes.put_u32_be(0, (bytes.len() - HEADER_BYTES).to_u32())
+    Frame { bytes: bytes.into_vec() }
+}
+
+pub struct FrameReader { priv buffered: std.bytes.Bytes, priv start: u64 }
+
+pub fn FrameReader.new() -> FrameReader { FrameReader { buffered: std.bytes.Bytes.new(), start: 0 } }
+
+pub fn FrameReader.take(mut reader: FrameReader) -> Option<Frame> fails { TooLarge } {
+    let .Some(length) = reader.next_length()? else { return .None }
+    let end = reader.start + length
+    if reader.buffered.len() < end { return .None }
+
+    let bytes = reader.buffered.view_range(reader.start, end).to_vec()
+    reader.start = end
+    .Some(Frame { bytes })
+}
+
+pub fn FrameReader.fill(mut reader: FrameReader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError, TooLarge } {
+    reader.buffered.consume(reader.start)
+    reader.start = 0
+    let wanted = (reader.next_length()? ?? 0).saturating_sub(reader.buffered.len())
+    reader.buffered.reserve(std.num.max(wanted, READ_BYTES))
+    std.sys.Fs.read_some(fd, mut reader.buffered)? > 0
+}
+
+priv fn FrameReader.next_length(reader: FrameReader) -> Option<u64> fails { TooLarge } {
+    let header = std.bytes.Reader.new(reader.buffered.view_of()[reader.start..])
+    let .Some(length) = header.u32_be() else { return .None }
+    let bytes = length.to_u64()
+    if bytes > MAX_MESSAGE_BYTES { fail TooLarge { bytes } }
+    .Some(HEADER_BYTES + bytes)
+}

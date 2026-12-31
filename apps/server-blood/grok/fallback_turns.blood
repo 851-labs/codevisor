@@ -1,0 +1,22 @@
+namespace server.grok
+
+priv const FALLBACK_PREFIX: str = "interject-fallback-"
+
+pub fn Grok.start_fallback_turn(mut grok: Grok, params: server.values.Value) -> Option<server.journal.Event> {
+    let session = server.acp.owned_text(params, "sessionId")?
+    let prompt = server.acp.owned_text(params, "runningPromptId")?
+    if !prompt.starts_with(FALLBACK_PREFIX) || grok.fallback_turn == .Some(prompt.clone()) { return .None }
+    grok.fallback_turn = .Some(prompt.clone())
+    .Some(server.acp.turn_event(session, prompt, "started", server.values.object()))
+}
+
+pub fn Grok.end_fallback_turn(mut grok: Grok, notification: server.values.Value) -> Option<server.journal.Event> {
+    let session = server.acp.owned_text(notification, "sessionId")?
+    let update = server.harness.field_of(notification, "update")?
+    if !update.is_text("sessionUpdate", "turn_completed") { return .None }
+    let prompt = grok.fallback_turn.clone()?
+    if !update.is_text("prompt_id", prompt) { return .None }
+    grok.fallback_turn = .None
+    let reason = server.acp.owned_text(update, "stop_reason") ?? "end_turn"
+    .Some(server.acp.turn_event(session, prompt, "ended", server.values.object().with_text("stopReason", reason)))
+}

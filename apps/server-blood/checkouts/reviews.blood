@@ -1,0 +1,139 @@
+namespace server.checkouts
+
+pub struct Review {
+    pub mode: str,
+    pub root: str,
+    pub base: Option<str>,
+    pub revision: str,
+    pub is_unchanged: bool,
+    pub compared: ComparedFiles,
+}
+
+pub struct ReviewRequest { pub mode: str, pub base: Option<str>, pub known_revision: Option<str> }
+
+priv struct Trees { old: str, new: str, base: Option<str> = .None }
+
+priv const TURN_START_REF: str = "refs/worktree/codevisor/turn-start"
+
+pub fn review(git: server.git.Git, scans: Scans, request: ReviewRequest, at: server.git.Place) -> Review needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    require_work_tree(git, at.folder)?
+    let root = std.path.normalize(git.query("toplevel", ["rev-parse", "--show-toplevel"], at)?)
+    let trees = compared_trees(git, scans, request, at)?
+    let revision = "${trees.old}..${trees.new}"
+    let is_unchanged = (request.known_revision ?? "") == revision
+    let compared = if is_unchanged { ComparedFiles { files: [], is_cut_short: false } } else { compare_files(git, trees.old, trees.new, at)? }
+    Review { mode: request.mode.clone(), root, base: trees.base, revision, is_unchanged, compared }
+}
+
+pub fn record_turn_start(git: server.git.Git, scans: Scans, at: server.git.Place, is_cancelled: () -> bool) -> bool needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    if !is_work_tree(git, at.folder)? { return false }
+    let recording = scans.begin_recording(at.folder)
+    defer scans.end_recording(recording)
+    if is_cancelled() || scans.is_superseded(recording, at.folder) { return false }
+    record_start(git, at, { => is_cancelled() || scans.is_superseded(recording, at.folder) })?
+}
+
+priv fn record_start(git: server.git.Git, at: server.git.Place, is_stopped: () -> bool) -> bool needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let scratch = scratch_index(at.env)?
+    defer scratch.remove()
+    let _: Option<()> = try scratch.copy_real_index(git, at)
+    let tree = scratch.write_tree_unless(git, at.folder, is_stopped)? ?? return false
+    let commit: Vec<str> = ["commit-tree", tree]
+    if git.ask("rev-parse", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], at) is .Some(head) {
+        commit.push("-p")
+        commit.push(head)
+    }
+    commit.push("-m")
+    commit.push("codevisor turn start")
+    let snapshot = git.query_unless("commit-tree", commit, scratch.place(at.folder), .Utility, is_stopped)? ?? return false
+    if is_stopped() { return false }
+
+    git.do_it("update-ref", ["update-ref", TURN_START_REF, snapshot], at)?
+    true
+}
+
+pub fn require_work_tree(git: server.git.Git, folder: str) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if !is_work_tree(git, folder)? { fail review_error("not_git_repository", "This folder isn't a Git repository.") }
+}
+
+pub fn default_base(git: server.git.Git, at: server.git.Place) -> Option<str> needs { server.git.GitHost } {
+    for reference in BASE_REFS {
+        if git.ask("base-ref", ["rev-parse", "--verify", "--quiet", "$reference^{commit}"], at) is .None { continue }
+        if git.ask("base-name", ["rev-parse", "--abbrev-ref", reference.clone()], at) is .Some(name) { return .Some(name) }
+    }
+    .None
+}
+
+priv fn compared_trees(git: server.git.Git, scans: Scans, request: ReviewRequest, at: server.git.Place) -> Trees needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    match request.mode {
+        "uncommitted" => {
+            let old = head_tree(git, at)?
+            Trees { old, new: working_tree(git, scans, at)? }
+        },
+        "unstaged" => {
+            let old = staged_tree(git, at)?
+            Trees { old, new: working_tree(git, scans, at)? }
+        },
+        "staged" => {
+            let old = head_tree(git, at)?
+            Trees { old, new: staged_tree(git, at)? }
+        },
+        "branch" => {
+            let (old, base) = branch_start(git, request.base, at)?
+            Trees { old, new: working_tree(git, scans, at)?, base: .Some(base) }
+        },
+        _ => {
+            let old = turn_start(git, at)?
+            Trees { old, new: working_tree(git, scans, at)? }
+        },
+    }
+}
+
+priv fn head_tree(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if git.ask("head-tree", ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], at) is .Some(tree) { return tree }
+    git.query("empty-tree", ["hash-object", "-t", "tree", "/dev/null"], at)?
+}
+
+priv fn working_tree(git: server.git.Git, scans: Scans, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    scans.shared_tree(at.folder, { => try scanned_tree(git, at) })?
+}
+
+priv fn scanned_tree(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let scratch = scratch_index(at.env)?
+    defer scratch.remove()
+    captured_tree(git, scratch, at)?
+}
+
+priv fn captured_tree(git: server.git.Git, scratch: ScratchIndex, at: server.git.Place) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let _: Option<()> = try scratch.copy_real_index(git, at)
+    scratch.write_working_tree(git, at.folder)?
+}
+
+priv fn staged_tree(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let scratch = scratch_index(at.env)?
+    defer scratch.remove()
+    let _: Option<()> = try scratch.copy_real_index(git, at)
+    match try git.query("write-tree", with_scratch_settings(["write-tree"]), scratch.place(at.folder), .Utility) {
+        .Ok(tree) => tree.clone(),
+        .Err(thrown) => {
+            if !thrown.message.contains("unmerged") { fail thrown.clone() }
+            fail review_error("unmerged_index", "Resolve merge conflicts to review staged changes.")
+        },
+    }
+}
+
+priv fn branch_start(git: server.git.Git, requested: Option<str>, at: server.git.Place) -> (str, str) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let wanted = requested.clone() ?? ""
+    let base = if wanted != "" { wanted } else { default_base(git, at) ?? "" }
+    if base == "" { fail review_error("unknown_base", "Codevisor couldn't find a default branch to compare against.") }
+
+    let start: Option<str> = if base.starts_with("-") { .None } else { git.ask("merge-base", ["merge-base", "HEAD", "$base^{commit}"], at) }
+    let .Some(tree) = start else { fail review_error("unknown_base", "Codevisor couldn't find the branch $base in this repository.") }
+    (tree, base)
+}
+
+priv fn turn_start(git: server.git.Git, at: server.git.Place) -> str needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    git.ask("turn-start", ["rev-parse", "--verify", "--quiet", "$TURN_START_REF^{commit}"], at) ?? fail review_error("no_turn_snapshot", "No agent turn has started in this folder yet.")
+}
+
+priv fn review_error(code: str, message: str) -> server.thrown.Thrown { named_error("GitReviewError", message, .Some(code.clone())) }

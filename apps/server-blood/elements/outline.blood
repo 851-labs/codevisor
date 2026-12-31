@@ -1,0 +1,97 @@
+namespace server.elements
+
+struct Outline { page: str, deepest: u64, nodes: std.Map<str, u64>, frames: std.Map<str, str>, lines: Vec<str>, is_clipped: bool, next_ref: u64 }
+
+const MOST_LINES: u64 = 30000
+
+priv const MOST_UNITS: u64 = 300
+priv const REF_RANGE: u64 = 281474976710656
+
+fn Outline.new(page: str, deepest: u64) -> Outline needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(8) ?? []
+    let first: u64 = 0
+    for byte in bytes { first = first.wrapping_mul(256).wrapping_add(byte.to_u64()) }
+    Outline { page: page.clone(), deepest, nodes: std.Map.new<str, u64>(), frames: std.Map.new<str, str>(), lines: [], is_clipped: false, next_ref: first % REF_RANGE }
+}
+
+fn Outline.visit(mut outline: Outline, tree: Tree, at: u64, depth: u64, ancestor: str) {
+    if depth > outline.deepest || outline.lines.len() >= MOST_LINES {
+        outline.is_clipped = true
+        return
+    }
+    let branch = tree.nodes[at].clone()
+    let name = server.text.collapsed(value_words(branch.info, "name"))
+    let is_omitted = branch.is_omitted(name, ancestor)
+    if !is_omitted { outline.lines.push(branch.line(depth, outline.registered(tree, branch))) }
+    let below = if is_omitted { depth } else { depth + 1 }
+    let nearest = if name == "" { ancestor.clone() } else { name }
+    for id in branch.children { if tree.child(id) is .Some(child) { outline.visit(tree, child, below, nearest) } }
+    for framed in tree.frames { if framed.owner == branch.id { for inner in framed.tree { for root in inner.roots { outline.visit(inner, root, below, "") } } } }
+}
+
+priv fn Outline.registered(mut outline: Outline, tree: Tree, branch: Branch) -> Option<str> {
+    let node = branch.node()?
+    if !branch.earns_ref() { return .None }
+    let name = "e${outline.next_ref}"
+    outline.next_ref += 1
+    let _ = outline.nodes.insert(name.clone(), node)
+    if tree.session != outline.page { let _ = outline.frames.insert(name.clone(), tree.session.clone()) }
+    .Some(name)
+}
+
+priv fn Branch.is_omitted(branch: Branch, name: str, ancestor: str) -> bool {
+    let role = branch.role()
+    if branch.is_ignored() || role == "InlineTextBox" { return true }
+    if role == "generic" && name == "" && !branch.info.record("value").has("value") { return true }
+    role == "StaticText" && name != "" && name == ancestor
+}
+
+priv fn Branch.earns_ref(branch: Branch) -> bool {
+    let role = branch.role()
+    if role == "RootWebArea" || role == "InlineTextBox" { return false }
+    role != "generic" || std.text.trim(value_words(branch.info, "name")) != ""
+}
+
+priv fn Branch.line(branch: Branch, depth: u64, name: Option<str>) -> str {
+    let line = "${std.text.repeat("  ", depth)}- ${branch.role()}${quoted(value_words(branch.info, "name"))}"
+    if name is .Some(known) { line.push(" [ref=$known]") }
+    let value = value_words(branch.info, "value")
+    if value != "" { line.push(" [value=${shortened(value)}]") }
+    let flags = branch.flags()
+    if !flags.is_empty() { line.push(" [${std.text.join(flags, ", ")}]") }
+    line
+}
+
+priv fn Branch.flags(branch: Branch) -> Vec<str> {
+    let properties = branch.info.items_of("properties").to_vec()
+    let flags: Vec<str> = []
+    for name in ["disabled", "focused", "required", "readonly"] { if properties.any({ property => property.is_text("name", name) && property.record("value").is_on("value") }) { flags.push(name.clone()) } }
+    for name in ["checked", "selected", "expanded"] {
+        for property in properties { if property.is_text("name", name) && property.record("value").has("value") { flags.push("$name=${value_words(property, "value")}") } }
+    }
+    flags
+}
+
+priv fn quoted(value: str) -> str {
+    let text = std.text.trim(std.text.replace(value, "\n", " "))
+    if text == "" { "" } else { " ${shortened(text)}" }
+}
+
+priv fn shortened(text: str) -> str { server.values.text("${server.text.first_units(text, MOST_UNITS)}").to_json() }
+
+test "outlines a page with refs, values and states" {
+    provide { std.sys.Host } {
+        let button = server.values.parse_json_text(r#"{"nodeId":"2","parentId":"1","ignored":false,"role":{"value":"button"},"name":{"value":"Save  now"},"backendDOMNodeId":7,"properties":[{"name":"focused","value":{"value":true}},{"name":"expanded","value":{"value":false}}]}"#) ?? server.values.missing()
+        let words = server.values.parse_json_text(r#"{"nodeId":"3","parentId":"2","ignored":false,"role":{"value":"StaticText"},"name":{"value":"Save now"}}"#) ?? server.values.missing()
+        let root = server.values.parse_json_text(r#"{"nodeId":"1","ignored":false,"role":{"value":"RootWebArea"},"name":{"value":"Home"},"childIds":["2"],"backendDOMNodeId":1}"#) ?? server.values.missing()
+        let tree = Tree { session: "page", nodes: [], places: std.Map.new<str, u64>(), roots: [], frames: [] }
+        tree.keep(root)
+        tree.keep(button.with("childIds", server.values.texts(["3"])))
+        tree.keep(words)
+        let outline = Outline.new("page", 30)
+        outline.next_ref = 5
+        outline.visit(tree, 0, 0, "")
+        assert outline.lines == ["- RootWebArea \"Home\"", "  - button \"Save  now\" [ref=e5] [focused, expanded=false]"]
+        assert outline.nodes.contains("e5")
+    }
+}

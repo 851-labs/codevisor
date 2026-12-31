@@ -1,0 +1,104 @@
+namespace server.acp
+
+priv const PROJECT_FOLDERS: [str; 7] = [".agents/skills", ".claude/skills", ".cursor/skills", ".github/skills", ".grok/skills", ".opencode/skill", ".opencode/skills"]
+priv const USER_FOLDERS: [str; 7] = [
+    ".agents/skills",
+    ".claude/skills",
+    ".config/opencode/skill",
+    ".config/opencode/skills",
+    ".copilot/skills",
+    ".cursor/skills",
+    ".grok/skills",
+]
+priv const PREFIX: str = "/"
+
+pub struct KnownSkills { latest: std.Map<str, server.values.Value>, revisions: std.Map<str, u64> }
+
+pub struct AnnouncedCommands { pub session: str, pub revision: u64, pub commands: Vec<server.values.Value> }
+
+pub struct SkillFolders { sources: std.Map<str, str> }
+
+pub fn KnownSkills.new() -> KnownSkills { KnownSkills { latest: std.Map.new<str, server.values.Value>(), revisions: std.Map.new<str, u64>() } }
+
+pub fn KnownSkills.announce(mut known: KnownSkills, session: str, commands: [server.values.Value]) -> AnnouncedCommands {
+    let revision = (known.revisions.get_cloned(session) ?? 0) + 1
+    let _ = known.revisions.put(session.clone(), revision)
+    AnnouncedCommands { session: session.clone(), revision, commands: commands.to_vec() }
+}
+
+pub fn KnownSkills.learn(mut known: KnownSkills, announced: AnnouncedCommands, skills: server.values.Value) -> bool {
+    if known.revisions.get_cloned(announced.session) != .Some(announced.revision) { return false }
+    let earlier = known.of(announced.session)
+    let _ = known.latest.put(announced.session.clone(), skills.clone())
+    let .Some(before) = earlier else { return true }
+    !before.same_as(skills)
+}
+
+pub fn KnownSkills.of(known: KnownSkills, session: str) -> Option<server.values.Value> { known.latest.get_cloned(session) }
+
+pub fn skill_folders(folder: str, home: Option<str>) -> SkillFolders needs { std.sys.Fs } {
+    let found = SkillFolders { sources: std.Map.new<str, str>() }
+    let place = std.path.normalize(folder)
+    let last = if home is .Some(known) { std.path.normalize(known) } else { "" }
+    while place != last {
+        for name in PROJECT_FOLDERS { found.search(server.files.join(place, name), "project") }
+        let parent = server.files.folder_of(place)
+        if parent == place { break }
+        place = parent
+    }
+    if home is .Some(known) { for name in USER_FOLDERS { found.search(server.files.join(known, name), "user") } }
+    found
+}
+
+pub fn skills_from(commands: Vec<server.values.Value>, folders: SkillFolders) -> server.values.Value {
+    let skills: Vec<server.values.Value> = []
+    for command in commands { if folders.skill_in(command) is .Some(skill) { skills.push(skill) } }
+    let can_compact = commands.any({ command => command.is_text("name", server.harness.COMPACT_COMMAND) })
+    server.harness.session_skills(skills, PREFIX, if can_compact { [server.harness.COMPACT_COMMAND.clone()] } else { [] })
+}
+
+priv fn SkillFolders.skill_in(folders: SkillFolders, command: server.values.Value) -> Option<server.values.Value> {
+    let name = owned_text(command, "name")?
+    let meta = server.harness.field_of(command, "_meta") ?? server.values.object()
+    let is_declared = owned_text(meta, "path") is .Some(_)
+    let place = folders.sources.get_cloned(name)
+    if !is_declared && place is .None { return .None }
+
+    let source = if is_declared { declared_source(owned_text(meta, "scope") ?? "") } else { place }
+    let described = server.text.replaced(owned_text(command, "description") ?? "", "(?i)\\s*\\((?:project|user|global) skill\\)$", { found => "" })
+    let description = std.text.trim(described).clone()
+    .Some(server.values.object()
+        .with_text("invocation", "$PREFIX$name")
+        .with_text("name", name)
+        .with_some_text("description", if description == "" { Option.None } else { Option.Some(description) })
+        .with_some_text("source", source))
+}
+
+priv fn declared_source(scope: str) -> Option<str> {
+    match scope {
+        "bundled" => .Some("builtin"),
+        "local" | "repo" => .Some("project"),
+        "plugin" => .Some("plugin"),
+        "server" | "user" => .Some("user"),
+        _ => .None,
+    }
+}
+
+priv fn SkillFolders.search(mut folders: SkillFolders, place: str, source: str) needs { std.sys.Fs } {
+    for entry in server.files.entries_of(place) ?? [] {
+        let .Ok(content) = try server.files.text_of(server.files.join(server.files.join(place, entry.name), "SKILL.md")) else { continue }
+        folders.note(entry.name, source)
+        if declared_name(content) is .Some(name) { folders.note(name, source) }
+    }
+}
+
+priv fn SkillFolders.note(mut folders: SkillFolders, name: str, source: str) {
+    if folders.sources.get_cloned(name) is .None { let _ = folders.sources.put(name.clone(), source.clone()) }
+}
+
+priv fn declared_name(content: str) -> Option<str> {
+    let header = server.text.first_match(content, "(?s)^---\\r?\\n(.*?)\\r?\\n---")?.said(1)
+    let given = std.text.trim(server.text.first_match(header, "(?m)^name:\\s*(.+)$")?.said(1)).clone()
+    let name = server.text.replaced(given, "^[\"']|[\"']$", { found => "" })
+    if name == "" { .None } else { .Some(name) }
+}

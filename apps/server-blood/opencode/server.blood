@@ -1,0 +1,201 @@
+namespace server.opencode
+
+priv const STARTUP_PATIENCE_NS: u64 = 30000000000
+priv const READY_POLL_NS: u64 = 250000000
+priv const STOP_PATIENCE_NS: u64 = 1000000000
+priv const ANSWER_PATIENCE_MS: u64 = 300000
+priv const LONGEST_ADDRESS: u64 = 16384
+priv const NOT_READY: u64 = 503
+
+pub struct Problem { pub message: str, pub status: u64 = 0 }
+
+pub struct Ask { pub path: str, pub method: str = "GET", pub body: Option<server.values.Value> = .None, pub folder: Option<str> = .None }
+
+pub linear struct Server { priv child: server.processes.Child, priv url: str, priv token: str, priv is_old: bool }
+
+enum News { Said { line: str }, Rambled, Exited { message: str } }
+
+priv linear struct Announcer { child: server.processes.Child, output: server.processes.ChildOutput, wanted: Option<str>, news: std.sync.Sink<News> }
+
+pub fn start_server(trees: server.processes.Trees, crew: server.processes.Crew, program: str, folder: str, env: server.environment.Environment) -> Server needs { server.harness.HarnessHost } fails { Problem } {
+    let password = "${server.harness.new_id()}${server.harness.new_id()}"
+    let private = env.clone()
+    private.set("OPENCODE_PASSWORD", password)
+    let launch = server.processes.Launch { program: program.clone(), args: ["serve", "--stdio", "--port", "0"], folder: folder.clone(), env: .Some(private) }
+    let (child, output) = begin(trees, crew, launch)?
+    let news = std.sync.Channel.unbounded<News>()
+    defer std.sync.Channel.release(move news)
+    listen(crew, child, move output, .None, news)
+    let running = Server { child: move child, url: "", token: token_for(password), is_old: false }
+    match try running.settle_in(news) {
+        .Ok(_) => move running,
+        .Err(problem) => {
+            running.stop()
+            Server.release(move running)
+            fail problem.clone()
+        },
+    }
+}
+
+pub fn Server.share(engine: Server) -> Server { Server { child: engine.child.share(), url: engine.url.clone(), token: engine.token.clone(), is_old: engine.is_old } }
+
+pub fn Server.release(move engine: Server) {
+    let Server { child, url, token, is_old } = move engine
+    server.processes.Child.release(move child)
+}
+
+pub fn Server.has_exited(engine: Server) -> bool { engine.child.has_exited() }
+
+pub fn Server.end_input(engine: Server) { engine.child.end_input() }
+
+pub fn Server.stop(engine: Server) needs { std.sys.ProcSys } {
+    if engine.is_old { engine.child.signal(std.os.SIGTERM) } else { engine.child.end_input() }
+    if !engine.child.wait_exit(STOP_PATIENCE_NS) { engine.child.signal(std.sys.SIGKILL) }
+}
+
+pub fn Server.ask(engine: Server, ask: Ask) -> server.values.Value needs { server.https.Https } fails { Problem } {
+    let request = engine.request_to("${ask.path}${ask.place()}")
+    request.method = ask.method.clone()
+    if ask.body is .Some(body) {
+        request.body = body.to_json()
+        request.headers.push(server.https.Header { name: "content-type", value: "application/json" })
+    }
+    match try request.send() {
+        .Ok(answer) => decoded(answer)?,
+        .Err(thrown) => fail Problem { message: thrown.message },
+    }
+}
+
+pub fn Server.get(engine: Server, path: str) -> server.values.Value needs { server.https.Https } fails { Problem } { engine.ask(Ask { path: path.clone() })? }
+
+pub fn Server.get_in(engine: Server, path: str, folder: str) -> server.values.Value needs { server.https.Https } fails { Problem } {
+    engine.ask(Ask { path: path.clone(), folder: .Some(folder.clone()) })?
+}
+
+pub fn Server.post(engine: Server, path: str, move body: server.values.Value) -> server.values.Value needs { server.https.Https } fails { Problem } {
+    engine.ask(Ask { path: path.clone(), method: "POST", body: .Some(move body) })?
+}
+
+pub fn Server.try_ask(engine: Server, path: str, method: str) -> server.values.Value needs { server.https.Https } {
+    match try engine.ask(Ask { path: path.clone(), method: method.clone() }) {
+        .Ok(answer) => answer.clone(),
+        .Err(_) => server.values.object(),
+    }
+}
+
+pub fn Server.events(engine: Server) -> server.https.Stream needs { server.https.Https } fails { Problem } {
+    let request = engine.request_to("/api/event")
+    request.headers.push(server.https.Header { name: "accept", value: "text/event-stream" })
+    request.timeout_ms = 0
+    match try request.open() {
+        .Ok(stream) => move stream,
+        .Err(thrown) => fail Problem { message: thrown.message },
+    }
+}
+
+fn begin(trees: server.processes.Trees, crew: server.processes.Crew, launch: server.processes.Launch) -> (server.processes.Child, server.processes.ChildOutput) needs { server.harness.HarnessHost } fails { Problem } {
+    match try server.processes.start_child(launch, trees, crew) {
+        .Ok(started) => move started,
+        .Err(thrown) => fail Problem { message: thrown.message },
+    }
+}
+
+priv fn Server.request_to(engine: Server, path: str) -> server.https.Request {
+    server.https.Request {
+        url: "${engine.url}$path",
+        headers: [server.https.Header { name: "authorization", value: "Basic ${engine.token}" }],
+        timeout_ms: ANSWER_PATIENCE_MS,
+        is_local: true,
+    }
+}
+
+priv fn Ask.place(ask: Ask) -> str { if ask.folder is .Some(folder) { "?location%5Bdirectory%5D=${server.text.form_component(folder)}" } else { "" } }
+
+priv fn decoded(answer: server.https.Answer) -> server.values.Value fails { Problem } {
+    let said = server.values.parse_json(answer.body) ?? server.values.null()
+    if answer.is_ok() { return said }
+    let detail = if said.record("data").owned("message") is .Some(inner) { inner } else { said.owned("message") ?? answer.text() }
+    let message = std.text.trim(detail).clone()
+    fail Problem { message: if message == "" { "OpenCode request failed (${answer.status})" } else { message }, status: answer.status }
+}
+
+priv fn Server.settle_in(mut engine: Server, news: std.sync.Channel<News>) needs { server.harness.HarnessHost } fails { Problem } {
+    let deadline = std.sys.Clock.now() + STARTUP_PATIENCE_NS
+    engine.url = address_in(news.recv_timeout(STARTUP_PATIENCE_NS))?
+    loop {
+        match try engine.get("/api/info") {
+            .Ok(_) => return,
+            .Err(problem) => { if problem.status != NOT_READY && !engine.has_exited() { fail problem.clone() } },
+        }
+        if engine.has_exited() { let _ = address_in(news.recv_timeout(STOP_PATIENCE_NS))? }
+        if std.sys.Clock.now() >= deadline { fail too_slow() }
+        std.sys.Clock.sleep(std.time.nanos(READY_POLL_NS))
+    }
+}
+
+priv fn address_in(news: Result<News, std.sync.RecvTimeoutError>) -> str fails { Problem } {
+    let .Ok(heard) = news else { fail too_slow() }
+    match heard {
+        .Said { line } => {
+            let said = server.values.parse_json_text(line) ?? server.values.null()
+            let .Some(url) = said.owned("url") else { fail Problem { message: "OpenCode server printed an unexpected address: $line" } }
+            if url.ends_with("/") { url[..url.len - 1].clone() } else { url }
+        },
+        .Rambled => fail Problem { message: "OpenCode server printed no address" },
+        .Exited { message } => fail Problem { message: message.clone() },
+    }
+}
+
+priv fn too_slow() -> Problem { Problem { message: "OpenCode server did not start within ${STARTUP_PATIENCE_NS / STOP_PATIENCE_NS} seconds" } }
+
+priv fn Announcer.run(mut announcer: Announcer) needs { std.os.Libc } {
+    let said: Vec<u8> = []
+    let is_done = false
+    let news = announcer.news.share()
+    let wanted = announcer.wanted.clone()
+    let stderr = announcer.output.follow({ bytes =>
+        if is_done { return }
+        said.append_copy(bytes.to_vec())
+        if announcement_in(said, wanted) is .Some(line) {
+            let _ = news.send(.Said { line })
+            is_done = true
+        } else if said.len() > LONGEST_ADDRESS {
+            let _ = news.send(.Rambled)
+            is_done = true
+        }
+    })
+    let _ = news.send(.Exited { message: exit_text(std.text.trim(stderr), announcer.child.exit_status()) })
+    std.sync.Sink.release(move news)
+}
+
+fn listen(crew: server.processes.Crew, child: server.processes.Child, move output: server.processes.ChildOutput, wanted: Option<str>, news: std.sync.Channel<News>) needs { server.harness.HarnessHost } {
+    let announcer = Announcer { child: child.share(), output: move output, wanted: wanted.clone(), news: news.sink() }
+    crew.keep(std.sys.Thread.spawn<Announcer, ()>(move announcer, std.sys.Thread.Options {}, |move announcer| {
+        announcer.run()
+        Announcer.release(move announcer)
+    }), { move refused => Announcer.release(move refused) })
+}
+
+fn token_for(password: str) -> str { std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard) }
+
+priv fn announcement_in(said: Vec<u8>, wanted: Option<str>) -> Option<str> {
+    if wanted is .Some(pattern) {
+        let found = server.text.first_match(std.text.from_utf8_lossy(said.view_of()), pattern)?
+        return .Some(found.said(1))
+    }
+    let end = said.find_index({ byte => byte == '\n' })?
+    .Some(std.text.from_utf8_lossy(said[..end]))
+}
+
+priv fn exit_text(stderr: str, status: std.sys.Exit) -> str {
+    if stderr != "" { return stderr.clone() }
+    let code = if status is .Code { code } { "$code" } else { "unknown" }
+    "OpenCode server exited before it started (status $code)"
+}
+
+priv fn Announcer.release(move announcer: Announcer) needs { std.os.Libc } {
+    let Announcer { child, output, wanted, news } = move announcer
+    server.processes.Child.release(move child)
+    server.processes.ChildOutput.release(move output)
+    std.sync.Sink.release(move news)
+}

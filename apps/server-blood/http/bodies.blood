@@ -1,0 +1,19 @@
+namespace server.http
+
+pub const MOST_JSON_BYTES: u64 = 268435456
+
+pub fn Connection.json(mut connection: Connection) -> server.values.Value needs { Wire } fails { Refused, Gone } {
+    let body = connection.body(MOST_JSON_BYTES)?
+    if body.is_empty() { return server.values.object() }
+    server.values.parse_json(body.view_of()) ?? fail bad_request("Request body must be valid JSON")
+}
+
+pub fn Connection.shaped(mut connection: Connection, shape: str) -> server.values.Value needs { Wire } fails { Refused, Gone } {
+    let body = connection.json()?
+    in_shape(shape, body)?
+}
+
+pub fn in_shape(shape: str, body: server.values.Value) -> server.values.Value fails { Refused } {
+    let known = server.shapes.trimmed(shape, body) ?? fail bad_request("Request body does not match $shape")
+    with_stored_ids(known)
+}

@@ -1,0 +1,67 @@
+namespace server.archives
+
+pub struct Runtime { pub chats: Vec<server.values.Value>, pub terminals: Vec<str> }
+
+pub fn capture_runtime(app: server.app.App, workspace: server.values.Value) -> Runtime needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = workspace.said("id")
+    let chats = [chat.clone() for chat in app.with_store({ mut store => server.workspaces.sessions(mut store.db)? })? if is_in_workspace(chat, id)]
+    for chat in chats { server.turns.forget(app, chat.said("id"))? }
+    Runtime { chats, terminals: terminal_keys(app, [id])? }
+}
+
+pub fn retire_runtime(app: server.app.App, runtime: Runtime) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let trouble: Option<server.link.Failure> = .None
+    for key in runtime.terminals { note_trouble(mut trouble, try close_terminal_of(app, key)) }
+    for chat in runtime.chats { note_trouble(mut trouble, try retire_chat(app, chat)) }
+    if trouble is .Some(_) { fail server.link.failed("retire", "Workspace process cleanup failed") }
+    for chat in runtime.chats { clear_stopped_tasks(app, chat.said("id"))? }
+}
+
+pub fn retire_chat(app: server.app.App, chat: server.values.Value) needs { server.app.AppHost } fails { server.link.Failure } {
+    let id = chat.said("id")
+    let agent = chat.said("agentSessionId")
+    let trouble: Option<server.link.Failure> = .None
+    let keys: Vec<str> = if agent == "" || agent == id { [id.clone()].to_vec() } else { [id.clone(), agent.clone()].to_vec() }
+    for key in keys {
+        note_trouble(mut trouble, try close_terminal_of(app, key))
+        note_trouble(mut trouble, try close_terminals_under(app, "$key:"))
+    }
+    if agent != "" { note_trouble(mut trouble, try close_agent(app, agent)) }
+    server.delivery.close_tools(app, id)
+    if trouble is .Some(_) { fail server.link.failed("retire", "Workspace process cleanup failed") }
+}
+
+pub fn close_agent(app: server.app.App, agent: str) needs { server.app.AppHost } fails { server.link.Failure } {
+    let _ = app.runner.ask(server.link.Request { method: "closeAgentSession", params: server.values.object().with_text("sessionId", agent) })?
+}
+
+pub fn terminal_keys(app: server.app.App, workspaces: Vec<str>) -> Vec<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = [std.text.lower(id) for id in workspaces]
+    let keys: Vec<str> = []
+    for pane in app.with_store({ mut store => server.workspaces.panes(mut store.db)? })? {
+        if !wanted.contains(std.text.lower(pane.said("workspaceId"))) { continue }
+        if pane.is_text("paneType", "terminal") && pane.has("resourceId") { keys.push(pane.said("resourceId")) }
+    }
+    keys
+}
+
+pub fn is_in_workspace(chat: server.values.Value, workspace: str) -> bool { chat.has("workspaceId") && std.text.lower(chat.said("workspaceId")) == std.text.lower(workspace) }
+
+priv fn note_trouble(mut trouble: Option<server.link.Failure>, outcome: Result<(), server.link.Failure>) {
+    if trouble is .Some(_) { return }
+    if outcome is .Err(failure) { trouble = .Some(failure.clone()) }
+}
+
+priv fn close_terminal_of(app: server.app.App, session: str) needs { server.app.AppHost } fails { server.link.Failure } {
+    let _ = app.runner.ask(server.link.Request { method: "closeTerminalForSession", params: server.values.object().with_text("sessionId", session) })?
+}
+
+priv fn close_terminals_under(app: server.app.App, prefix: str) needs { server.app.AppHost } fails { server.link.Failure } {
+    let _ = app.runner.ask(server.link.Request { method: "closeTerminalsForSessionPrefix", params: server.values.object().with_text("prefix", prefix) })?
+}
+
+priv fn clear_stopped_tasks(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })?
+    if page.items_of("backgroundTasks").len == 0 { return }
+    let _ = app.say("session.updated", chat, server.values.object().with("backgroundTasks", server.values.list([])).with_text("serverId", app.settings.id))?
+}

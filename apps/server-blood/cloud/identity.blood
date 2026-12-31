@@ -1,0 +1,67 @@
+namespace server.cloud
+
+pub struct Identity { pub address: str, pub device: str, pub public_key: str, pub secret_key: str, pub api_key: str, pub is_managed_by_app: bool, pub name: Option<str> }
+
+priv const PEERS_FILE: str = "cloud-peers.json"
+priv const TUNNEL_PEERS_FILE: str = "cloud-tunnel-peers.json"
+priv const TUNNEL_KEY_FILE: str = "cloud-tunnel.json"
+
+fn identity_path(data: str) -> str needs { std.sys.Fs } {
+    let assigned = server.managed.assignment_path(data)
+    if server.files.exists(assigned) { assigned } else { server.files.join(data, MEMBERSHIP_FILE) }
+}
+
+fn peers_path(data: str) -> str { server.files.join(data, PEERS_FILE) }
+
+fn tunnel_peers_path(data: str) -> str { server.files.join(data, TUNNEL_PEERS_FILE) }
+
+fn tunnel_key_path(data: str) -> str { server.files.join(data, TUNNEL_KEY_FILE) }
+
+pub fn stored_identity(data: str) -> Option<Identity> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(identity_path(data))
+    let stored = server.values.parse_json_text(text?)?
+    .Some(Identity {
+        address: stored.owned("serverUrl")?,
+        device: stored.owned("deviceId")?,
+        public_key: stored.owned("publicKey")?,
+        secret_key: stored.owned("secretKey")?,
+        api_key: stored.owned("apiKey")?,
+        is_managed_by_app: stored.is_text("managedBy", "app"),
+        name: server.text.either(stored.owned("machineName"), stored.owned("name")),
+    })
+}
+
+pub fn usable_identity(data: str) -> Option<Identity> needs { std.sys.Stdio, std.sys.Fs, std.sys.ProcSys } {
+    let identity = stored_identity(data)?
+    let env = server.environment.Environment.inherited()
+    if is_allowed_origin(identity.address, env) { return .Some(identity) }
+    log("Cloud: ${refusal_of(identity.address, env)}")
+    .None
+}
+
+pub fn Identity.save(identity: Identity, data: str) needs { server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } fails { server.thrown.Thrown } {
+    let stored = server.values.object()
+        .with_text("serverUrl", identity.address)
+        .with_text("deviceId", identity.device)
+        .with_text("publicKey", identity.public_key)
+        .with_text("secretKey", identity.secret_key)
+        .with_text("apiKey", identity.api_key)
+        .with_text("managedBy", identity.manager())
+        .with_some_text("machineName", identity.name)
+    server.files.write_privately(identity_path(data), stored.to_pretty_json())?
+}
+
+pub fn forget_identity(data: str) needs { std.sys.Fs } {
+    if server.managed.stored_assignment(data) is .Some(_) { return }
+    for path in [identity_path(data), peers_path(data), tunnel_peers_path(data), tunnel_key_path(data)] { server.files.remove_quietly(path) }
+}
+
+pub fn Identity.manager(identity: Identity) -> str { if identity.is_managed_by_app { "app" } else { "external" } }
+
+pub fn refusal_of(address: str, env: server.environment.Environment) -> str {
+    let allowed = env.get("CODEVISOR_DEV_CLOUD_URL") ?? ""
+    if allowed == "" { return "This development server has no dev cloud configured, so it won't connect to $address." }
+    "This development server only connects to its dev cloud ($allowed), not $address."
+}
+
+pub fn log(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("[log] $line") }

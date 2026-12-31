@@ -1,0 +1,68 @@
+namespace server.sweeps
+
+pub const ATTENTION_KINDS: [str; 5] = ["session.output", "session.updated", "session.error", "session.queue.updated", "session.attention.updated"]
+
+const NS_PER_MS: f64 = 1000000.0
+priv const LONGEST_WAIT_MS: f64 = 60000.0
+
+pub fn settle_chats(app: server.app.App, following: server.app.Following) needs { server.app.AppHost } {
+    let due = waiting_chats(app)
+    while !following.is_over() {
+        if following.next_within(patience(due)) is .Some(event) {
+            note_deadline(app, mut due, event.said("subjectId"))
+            continue
+        }
+        for chat in due_now(due) {
+            let _ = due.remove(chat)
+            if settled_or_due(app, chat) is .Some(again) { due.insert(chat.clone(), again) }
+        }
+    }
+}
+
+priv fn waiting_chats(app: server.app.App) -> Map<str, f64> needs { server.app.AppHost } {
+    let due = Map.new<str, f64>()
+    let .Ok(waiting) = try app.with_store({ mut store => server.chats.pending_settles(mut store.db)? }) else { return due }
+    for chat in waiting { due.insert(chat.said("sessionId"), time_of(chat.owned("dueAt"))) }
+    due
+}
+
+priv fn note_deadline(app: server.app.App, mut due: Map<str, f64>, chat: str) needs { server.app.AppHost } {
+    let .Ok(deadline) = try app.with_store({ mut store => server.chats.settle_deadline(mut store.db, chat)? }) else { return }
+    if deadline is .Some(_) { due.insert(chat.clone(), time_of(deadline)) } else { let _ = due.remove(chat) }
+}
+
+priv fn settled_or_due(app: server.app.App, chat: str) -> Option<f64> needs { server.app.AppHost } {
+    let .Ok(outcome) = try app.with_store({ mut store => server.chats.settle_attention(mut store.db, chat, server.db.now())? }) else { return .None }
+    if outcome.is_settled {
+        log_trouble("show a finished chat", try { tell_attention(app, chat)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    })
+        return .None
+    }
+    if outcome.next_due_at is .None { return .None }
+    .Some(time_of(outcome.next_due_at))
+}
+
+priv fn tell_attention(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { let _ = app.say("session.attention.updated", chat, server.sessions.summary_of(app, chat)?)? }
+
+priv fn patience(due: Map<str, f64>) -> u64 needs { std.sys.Clock } {
+    let left = LONGEST_WAIT_MS
+    let now = server.text.now_ms()
+    for at in due.values_view() { left = std.num.min(left, at - now) }
+    (std.num.max(left, 0.0) * NS_PER_MS).to_u64()
+}
+
+priv fn due_now(due: Map<str, f64>) -> Vec<str> needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    [chat.clone() for chat in due.keys_view() if (due.get(chat) ?? now) <= now]
+}
+
+priv fn time_of(moment: Option<str>) -> f64 {
+    if moment is .Some(text) { if server.text.moment_of(text) is .Some(at) { return at.to_f64() } }
+    0.0
+}

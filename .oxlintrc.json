@@ -83,6 +83,22 @@
       }
     },
     {
+      "files": ["apps/server-blood/elements/scripts/**"],
+      "rules": {
+        "oxc/no-this-in-exported-function": "off",
+        "typescript/no-base-to-string": "off",
+        "unicorn/consistent-function-scoping": "off",
+        "unicorn/no-array-sort": "off",
+        "unicorn/prefer-add-event-listener": "off"
+      }
+    },
+    {
+      "files": ["apps/server-blood/sandbox/program/**"],
+      "rules": {
+        "no-underscore-dangle": "off"
+      }
+    },
+    {
       "files": ["apps/cloud/**", "apps/realtime/**"],
       "rules": {
         "codevisor/isolated-module-mocks": "off",

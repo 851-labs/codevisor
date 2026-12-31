@@ -1,0 +1,31 @@
+namespace server.terminals
+
+priv const MARK: str = "\u{1b}]133;"
+
+pub struct ShellPrompt { priv carry: str, pub is_running: Option<bool> }
+
+pub fn ShellPrompt.new() -> ShellPrompt { ShellPrompt { carry: "", is_running: .None } }
+
+pub fn ShellPrompt.observe(mut prompt: ShellPrompt, data: str) {
+    let text = "${prompt.carry}$data"
+    let from: u64 = 0
+    while (try std.text.find_from(text, MARK, from)) is .Ok(at) {
+        from = at + MARK.len()
+        if from >= text.len() { break }
+        match std.bytes.of_str(text)[from] {
+            'C' => { prompt.is_running = .Some(true) },
+            'A' | 'D' => { prompt.is_running = .Some(false) },
+            _ => {},
+        }
+    }
+    prompt.carry = unfinished_mark(text)
+}
+
+priv fn unfinished_mark(text: str) -> str {
+    let length = MARK.len()
+    while length > 0 {
+        if text.ends_with(MARK[..length]) { return MARK[..length].clone() }
+        length -= 1
+    }
+    ""
+}

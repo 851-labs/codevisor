@@ -1,0 +1,173 @@
+namespace server.codex
+
+priv const NS_IN_MS: f64 = 1000000.0
+
+pub linear struct Session {
+    pub client: server.harness.Client,
+    pub host: server.harness.Host,
+    pub account: Option<server.harness.Account>,
+    priv state: std.sync.Shared<std.sync.Mutex<State>>,
+    priv finished: std.sync.Shared<std.sync.WaitFlag>,
+}
+
+pub enum Errand { RefreshSkills, RefreshTitle, WriteTitle, AutoAnswer { answer: AutoAnswer } }
+
+priv linear struct Follower { session: Session, incoming: std.sync.Channel<server.harness.Incoming> }
+
+priv linear struct Runner { session: Session, errand: Errand }
+
+pub fn Session.begin(
+    move client: server.harness.Client,
+    host: server.harness.Host,
+    emitter: server.harness.Emitter,
+    account: Option<server.harness.Account>,
+    folder: str,
+) -> Session {
+    let state = State.new(folder, client, emitter)
+    Session {
+        client: move client,
+        host: host.share(),
+        account: account.clone(),
+        state: std.sync.Shared.new_mutex(move state),
+        finished: std.sync.Shared.new(std.sync.WaitFlag.new()),
+    }
+}
+
+pub fn Session.share(session: Session) -> Session {
+    Session {
+        client: session.client.share(),
+        host: session.host.share(),
+        account: session.account.clone(),
+        state: session.state.share(),
+        finished: session.finished.share(),
+    }
+}
+
+pub fn Session.release(move session: Session) needs { std.sys.Fs } {
+    let Session { client, host, account, state, finished } = move session
+    server.harness.Client.release(move client)
+    std.sync.Shared.release_mutex_with(move state, { move last => State.release(move last) })
+    std.sync.Shared.release_with(move finished, { move flag => std.sync.WaitFlag.close(move flag) })
+    server.harness.Host.release(move host)
+}
+
+pub fn Session.change<T: ?Discard>(session: Session, act: (mut State) -> T from { act }) -> T { std.sync.Shared.with_mutex(session.state, act) }
+
+pub fn Session.thread(session: Session) -> str { session.change { mut state => state.thread.clone() } }
+
+pub fn Session.request(session: Session, method: str, move params: server.values.Value) -> server.values.Value fails { server.harness.Failure } {
+    match try session.client.request(method, move params) {
+        .Ok(result) => result.clone(),
+        .Err(refusal) => fail refusal.failure(),
+    }
+}
+
+pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } {
+    let follower = Follower { session: session.share(), incoming: move incoming }
+    session.host.crew.keep(std.sys.Thread.spawn<Follower, ()>(move follower, std.sys.Thread.Options {}, |move follower| {
+        follower.run()
+        Follower.release(move follower)
+    }), { move refused => Follower.release(move refused) })
+}
+
+pub fn Session.send_errand(session: Session, errand: Errand) needs { server.harness.HarnessHost } {
+    let runner = Runner { session: session.share(), errand: errand.clone() }
+    session.host.crew.keep(std.sys.Thread.spawn<Runner, ()>(move runner, std.sys.Thread.Options {}, |move runner| {
+        runner.session.run_errand(runner.errand)
+        Runner.release(move runner)
+    }), { move refused => Runner.release(move refused) })
+}
+
+pub fn Session.close(session: Session) needs { server.harness.HarnessHost } {
+    session.change { mut state =>
+        state.titling.stop()
+        state.end_prompt("cancelled")
+        state.cancel_questions("Question cancelled with the turn")
+    }
+    session.client.close_fully()
+}
+
+pub fn Session.pause_for_restart(session: Session) -> server.harness.Stopped needs { server.harness.HarnessHost } {
+    let turn = session.change { mut state =>
+        if state.active_turn is .Some(_) {
+            state.is_paused = true
+            state.is_interrupted = true
+        }
+        state.active_turn.clone()
+    }
+    let .Some(id) = turn else { return session.cancel() }
+    session.client.kill()
+    session.finished.with { flag => { let _ = flag.wait_timeout(PATIENCE_NS) } }
+    session.client.close_fully()
+    session.end_turn(server.values.object().with_text("id", id).with_text("status", "interrupted"))
+    server.harness.Stopped { retires: true, resumes_turn: true }
+}
+
+priv const PATIENCE_NS: u64 = 10000000000
+
+priv fn Follower.run(follower: Follower) needs { server.harness.HarnessHost } {
+    while (try follower.incoming.recv()) is .Ok(event) { follower.session.take_in(event) }
+    follower.session.finished.with { flag => flag.notify_all() }
+}
+
+priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs { server.harness.HarnessHost } {
+    match event {
+        .Notice { method, params } => if session.is_ready() { session.hear(method, params) },
+        .Asked { id, method, params } => session.serve(id, method, params),
+        .Replied { id, reply } => session.client.settle(id, reply.clone()),
+        .Ended { message } => if session.is_ready() { session.lose_connection(message) },
+    }
+}
+
+priv fn Session.is_ready(session: Session) -> bool {
+    let is_attached = session.change { mut state => state.is_attached }
+    if !is_attached { return false }
+    let emitter = session.change { mut state => state.emitter.share() }
+    emitter.wait_until_adopted()
+    server.harness.Emitter.release(move emitter)
+    true
+}
+
+priv fn Session.serve(session: Session, request: server.values.Value, method: str, params: server.values.Value) needs { server.harness.HarnessHost } {
+    if method == REFRESH_TOKEN && session.uses_shared_sign_in() { return session.renew_token(request, params) }
+    if !session.is_ready() { return session.client.refuse(request, UNKNOWN_METHOD, "No handler for $method") }
+    let timed = session.change { mut state => state.hold(request, method, params) }
+    if timed is .Some(answer) { session.send_errand(.AutoAnswer { answer: answer.clone() }) }
+}
+
+priv const UNKNOWN_METHOD: f64 = -32601.0
+
+priv fn Session.lose_connection(session: Session, message: str) needs { server.harness.HarnessHost } {
+    session.change { mut state =>
+        state.titling.stop()
+        if state.is_paused { return }
+        state.end_prompt("cancelled")
+        state.cancel_questions("Question cancelled: codex connection closed")
+        state.emitter.error(message)
+    }
+}
+
+priv fn Session.run_errand(session: Session, errand: Errand) needs { server.harness.HarnessHost } {
+    match errand {
+        .RefreshSkills => session.refresh_skills(true),
+        .RefreshTitle => session.refresh_title(),
+        .WriteTitle => session.write_title(),
+        .AutoAnswer { answer } => session.answer_after(answer),
+    }
+}
+
+priv fn Session.answer_after(session: Session, answer: AutoAnswer) needs { server.harness.HarnessHost } {
+    let has_finished = session.finished.with { flag => flag.wait_timeout((answer.after_ms * NS_IN_MS).to_u64()) }
+    if !has_finished { session.change { mut state => state.auto_answer(answer.question) } }
+}
+
+priv fn Follower.release(move follower: Follower) needs { std.sys.Fs } {
+    let Follower { session, incoming } = move follower
+    Session.release(move session)
+    std.sync.Channel.release(move incoming)
+}
+
+priv fn Runner.release(move runner: Runner) needs { std.sys.Fs } {
+    let Runner { session, errand } = move runner
+    Session.release(move session)
+}

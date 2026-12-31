@@ -1,0 +1,93 @@
+namespace server.harness
+
+priv const COMMAND_PREFIX: str = "codevisor-"
+priv const CLAUDE_ASIDES: [str; 3] = ["control_cancel_request", "keep_alive", "transcript_mirror"]
+
+@derive(Eq, Copy) pub enum Speech { JsonRpc, PiCommands, ClaudeControl, AntigravityEvents }
+
+pub enum Heard { Answered { id: u64, reply: Reply }, Said { event: Incoming }, Nothing }
+
+pub fn Speech.request(speech: Speech, id: u64, method: str, params: Option<server.values.Value>) -> server.values.Value {
+    match speech {
+        .JsonRpc | .AntigravityEvents => server.values.object().with_number("id", id).with_text("method", method).with_some("params", params.clone()),
+        .PiCommands => (params.clone() ?? server.values.object()).with_text("id", "$COMMAND_PREFIX$id").with_text("type", method),
+        .ClaudeControl => server.values.object()
+            .with_text("request_id", "$COMMAND_PREFIX$id")
+            .with_text("type", "control_request")
+            .with("request", (params.clone() ?? server.values.object()).with_text("subtype", method)),
+    }
+}
+
+pub fn Speech.hear(speech: Speech, message: server.values.Value, error_label: str) -> Heard {
+    match speech {
+        .JsonRpc => json_rpc_heard(message, error_label),
+        .PiCommands => pi_heard(message),
+        .ClaudeControl => claude_heard(message),
+        .AntigravityEvents => .Said { event: .Notice { method: message.owned("event") ?? "", params: message.clone() } },
+    }
+}
+
+priv fn json_rpc_heard(message: server.values.Value, error_label: str) -> Heard {
+    let id = field_of(message, "id")
+    let .Some(method) = message.owned("method") else {
+        let .Some(answered) = id else { return .Nothing }
+        let .Some(number) = answered.as_number() else { return .Nothing }
+        return .Answered { id: number.to_u64(), reply: json_rpc_reply(message, error_label) }
+    }
+    let params = field_of(message, "params") ?? server.values.null()
+    match id {
+        .Some(asked) => .Said { event: .Asked { id: asked, method, params } },
+        .None => .Said { event: .Notice { method, params } },
+    }
+}
+
+priv fn json_rpc_reply(message: server.values.Value, error_label: str) -> Reply {
+    if field_of(message, "error") is .Some(error) && !error.is_null() { return .Refused { refusal: refusal_from(error, error_label) } }
+    .Given { value: field_of(message, "result") ?? server.values.null() }
+}
+
+priv fn pi_heard(message: server.values.Value) -> Heard {
+    let kind = message.owned("type") ?? ""
+    if kind != "response" { return .Said { event: .Notice { method: kind, params: message.clone() } } }
+    let .Some(id) = command_number(message, "id") else { return .Nothing }
+    if message.is_on("success") { return .Answered { id, reply: .Given { value: field_of(message, "data") ?? server.values.null() } } }
+    .Answered { id, reply: .Refused { refusal: Refusal { message: message.owned("error") ?? "Pi failed." } } }
+}
+
+priv fn claude_heard(message: server.values.Value) -> Heard {
+    let kind = message.owned("type") ?? ""
+    if kind == "control_response" { return claude_answer(message.record("response")) }
+    if kind == "control_request" {
+        let request = message.record("request")
+        return .Said { event: .Asked { id: field_of(message, "request_id") ?? server.values.null(), method: request.owned("subtype") ?? "", params: request } }
+    }
+    if is_one_of(kind, CLAUDE_ASIDES) { return .Nothing }
+    .Said { event: .Notice { method: kind, params: message.clone() } }
+}
+
+priv fn claude_answer(response: server.values.Value) -> Heard {
+    let .Some(id) = command_number(response, "request_id") else { return .Nothing }
+    if response.is_text("subtype", "success") { return .Answered { id, reply: .Given { value: response.record("response") } } }
+    .Answered { id, reply: .Refused { refusal: Refusal { message: response.owned("error") ?? "Claude Code failed." } } }
+}
+
+priv fn command_number(message: server.values.Value, name: str) -> Option<u64> {
+    let .Ok(number) = try (message.owned(name) ?? "").strip_prefix(COMMAND_PREFIX) else { return .None }
+    server.text.leading_number(number)
+}
+
+priv fn refusal_from(error: server.values.Value, label: str) -> Refusal {
+    let code = error.number_of("code")
+    let message = match error.text_of("message") {
+        .Some(text) => text.to_owned(),
+        .None => "$label ${code_text(code)}",
+    }
+    Refusal { message, code, data: (field_of(error, "data") ?? server.values.null()).to_json() }
+}
+
+priv fn code_text(code: Option<f64>) -> str {
+    match code {
+        .Some(number) => server.text.number_text(number),
+        .None => "unknown",
+    }
+}

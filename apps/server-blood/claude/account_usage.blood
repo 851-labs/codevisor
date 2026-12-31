@@ -1,0 +1,32 @@
+namespace server.claude
+
+priv const USAGE_PATIENCE_NS: u64 = 10000000000
+priv const TOO_SLOW: str = "Claude usage request timed out"
+
+pub fn read_usage_limits(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    if opening.account is .Some(account) && account.env.get("CLAUDE_CODE_OAUTH_TOKEN") is .Some(token) {
+        return match try read_account_limits(token) {
+            .Ok(limits) => limits.clone(),
+            .Err(failure) => server.harness.unavailable_limits(HARNESS, failure.message),
+        }
+    }
+    let emitter = server.harness.Emitter.new(host.journal)
+    defer server.harness.Emitter.release(move emitter)
+    emitter.abandon()
+    let session = open(host, emitter, opening)?
+    let limits = session.ask_for_usage()
+    session.give_up()
+    Session.release(move session)
+    limits
+}
+
+priv fn Session.ask_for_usage(session: Session) -> server.values.Value needs { std.sys.Clock } {
+    let client = session.client()
+    let answer = try client.request_within("get_usage", server.values.object(), USAGE_PATIENCE_NS)
+    server.harness.Client.release(move client)
+    match answer {
+        .Ok(.Some(usage)) => limits_from_usage(usage, server.text.now_ms()),
+        .Ok(.None) => server.harness.unavailable_limits(HARNESS, TOO_SLOW),
+        .Err(refusal) => server.harness.unavailable_limits(HARNESS, refusal.message),
+    }
+}

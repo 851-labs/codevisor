@@ -1,0 +1,14 @@
+namespace server.plugins.events
+
+priv const META: str = "_meta"
+
+fn ask_plugin(app: server.app.App, id: str, account: Option<str>, method: str, params: server.values.Value, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let line = server.upstream.connected(app, id)?
+    defer server.upstream.Upstream.release(move line)
+    line.request(app, method, with_account_meta(app, id, account, params), is_stopped)?
+}
+
+fn with_account_meta(app: server.app.App, id: str, account: Option<str>, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let meta = server.plugins.account_meta(app, id, account) ?? return params.clone()
+    params.clone().with(META, params.record(META).with_all(meta))
+}

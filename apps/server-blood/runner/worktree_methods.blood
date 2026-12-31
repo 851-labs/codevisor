@@ -1,0 +1,177 @@
+namespace server.runner
+
+@derive(Copy, Eq, Show) pub enum WorktreeMethod {
+    AddWorktree,
+    CheckoutNewBranch,
+    CheckoutPushedBranch,
+    DeleteSnapshot,
+    ListProjectGitBranches,
+    ListSnapshotRefWorktreeIds,
+    PruneWorktreeRegistrations,
+    PushedBranch,
+    ReleaseBranch,
+    RemoveArchivedWorktreeFiles,
+    RestoreSavedWork,
+    RestoreWorktree,
+    RollbackFailedWorktree,
+    SnapshotWorktree,
+    SweepWorktreeTrash,
+    TrashDirectory,
+    WaitForPurge,
+    WorktreeStartPoint,
+}
+
+pub fn WorktreeMethod.named(name: str) -> Option<WorktreeMethod> {
+    match name {
+        "checkouts.addWorktree" => .Some(.AddWorktree),
+        "checkouts.checkoutNewBranch" => .Some(.CheckoutNewBranch),
+        "checkouts.checkoutPushedBranch" => .Some(.CheckoutPushedBranch),
+        "checkouts.deleteSnapshot" => .Some(.DeleteSnapshot),
+        "checkouts.listProjectGitBranches" => .Some(.ListProjectGitBranches),
+        "checkouts.listSnapshotRefWorktreeIds" => .Some(.ListSnapshotRefWorktreeIds),
+        "checkouts.pruneWorktreeRegistrations" => .Some(.PruneWorktreeRegistrations),
+        "checkouts.pushedBranch" => .Some(.PushedBranch),
+        "checkouts.releaseBranch" => .Some(.ReleaseBranch),
+        "checkouts.removeArchivedWorktreeFiles" => .Some(.RemoveArchivedWorktreeFiles),
+        "checkouts.restoreSavedWork" => .Some(.RestoreSavedWork),
+        "checkouts.restoreWorktree" => .Some(.RestoreWorktree),
+        "checkouts.rollbackFailedWorktree" => .Some(.RollbackFailedWorktree),
+        "checkouts.snapshotWorktree" => .Some(.SnapshotWorktree),
+        "checkouts.sweepWorktreeTrash" => .Some(.SweepWorktreeTrash),
+        "checkouts.trashDirectory" => .Some(.TrashDirectory),
+        "checkouts.waitForPurge" => .Some(.WaitForPurge),
+        "checkouts.worktreeStartPoint" => .Some(.WorktreeStartPoint),
+        _ => .None,
+    }
+}
+
+pub fn answer_worktree_method(
+    method: WorktreeMethod,
+    request: Request,
+    git: server.git.Git,
+    trash: server.checkouts.Trash,
+    to_server: server.wire.Outgoing,
+) -> server.wire.Frame needs { Machine } fails { server.thrown.Thrown } {
+    let id = request.id
+    match method {
+        .AddWorktree => {
+            let wanted = server.checkouts.NewWorktree { path: request.text(1)?, branch: request.text(2)?, start: request.optional_text(4) }
+            let listener = request.callback(3)
+            server.checkouts.add_worktree(git, wanted, request.place(0, 5)?) { stream, line => tell(to_server, listener, stream, line) }?
+            answer_done(id)
+        },
+        .CheckoutNewBranch => {
+            server.checkouts.checkout_new_branch(git, request.text(1)?, request.optional_text(2), request.place(0, 3)?)?
+            answer_done(id)
+        },
+        .CheckoutPushedBranch => answer_flag(id, server.checkouts.checkout_pushed_branch(git, request.text(1)?, request.place(0, 2)?)?),
+        .DeleteSnapshot => {
+            server.checkouts.delete_snapshot(git, request.text(1)?, request.place(0, 2)?)
+            answer_done(id)
+        },
+        .ListProjectGitBranches => answer_branches(id, server.checkouts.project_branches(git, request.place(0, 1)?)?),
+        .ListSnapshotRefWorktreeIds => answer_texts(id, server.checkouts.snapshot_ids(git, request.place(0, 1)?)),
+        .PruneWorktreeRegistrations => {
+            server.checkouts.prune_registrations(git, request.place(0, 1)?)
+            answer_done(id)
+        },
+        .PushedBranch => answer_text_if_any(id, server.checkouts.pushed_branch(git, request.place(0, 1)?)?),
+        .ReleaseBranch => answer_flag(id, server.checkouts.release_branch(git, request.text(1)?, request.place(0, 2)?)),
+        .RemoveArchivedWorktreeFiles => {
+            let at = server.git.Place { folder: request.text(0)?, env: request.environment_field(3, "env") }
+            let root = request.required_field(3, "trashRoot")?
+            let purge = trash.throw_away_worktree(git, request.text(1)?, root, request.required_field(3, "worktreeId")?, at)?
+            server.checkouts.prune_registrations(git, at)
+            let _ = server.checkouts.release_branch(git, request.text(2)?, at)
+            answer_purge(id, purge)
+        },
+        .RestoreSavedWork => {
+            server.checkouts.restore_saved_work(git, saved_work(request)?, request.place(0, 2)?)?
+            answer_done(id)
+        },
+        .RestoreWorktree => {
+            let at = server.git.Place { folder: request.required_field(0, "repoDir")?, env: request.environment_field(0, "env") }
+            let listener = request.callback_field(0, "onOutput")
+            let restored = server.checkouts.restore_worktree(git, restore_request(request)?, at) { stream, line => tell(to_server, listener, stream, line) }?
+            answer_restored(id, restored)
+        },
+        .RollbackFailedWorktree => answer_flag(id, server.checkouts.rollback_failed_worktree(git, request.text(1)?, request.text(2)?, request.place(0, 3)?)?),
+        .SnapshotWorktree => answer_snapshot_of(id, server.checkouts.snapshot_worktree(git, request.text(1)?, request.text(2)?, request.place(0, 3)?)?),
+        .SweepWorktreeTrash => {
+            trash.sweep(request.text(0)?)
+            answer_done(id)
+        },
+        .TrashDirectory => answer_purge(id, trash.throw_away_folder(request.text(0)?, request.required_field(1, "trashRoot")?, request.required_field(1, "id")?)),
+        .WaitForPurge => {
+            trash.wait_for(request.text(0)?)
+            answer_done(id)
+        },
+        .WorktreeStartPoint => answer_text_if_any(id, server.checkouts.worktree_start(git, worktree_base(request, 1), request.place(0, 2)?)?),
+    }
+}
+
+pub fn tell(to_server: server.wire.Outgoing, listener: Option<u64>, stream: str, line: str) needs { std.sys.Fs } {
+    if listener is .Some(callback) { to_server.send(callback_message(callback, [stream.clone(), line.clone()])) }
+}
+
+priv fn worktree_base(request: Request, at: u64) -> Option<server.checkouts.WorktreeBase> {
+    .Some(server.checkouts.WorktreeBase { remote: request.text_field(at, "remote")?, branch: request.text_field(at, "branch")? })
+}
+
+priv fn restore_request(request: Request) -> server.checkouts.RestoreRequest fails { server.thrown.Thrown } {
+    server.checkouts.RestoreRequest {
+        worktrees: request.required_field(0, "worktreesDirectory")?,
+        name: request.required_field(0, "originalName")?,
+        parent: request.required_field(0, "parentSha")?,
+        snapshot: request.required_field(0, "snapshotRef")?,
+        taken: request.texts_field(0, "takenNames"),
+    }
+}
+
+priv fn saved_work(request: Request) -> server.checkouts.SavedWork fails { server.thrown.Thrown } {
+    server.checkouts.SavedWork {
+        branch: request.text_field(1, "branch"),
+        head: request.required_field(1, "head")?,
+        snapshot: request.required_field(1, "snapshot")?,
+        bundle: request.bytes_field(1, "bundle")?,
+    }
+}
+
+priv fn answer_purge(id: u64, purge: str) -> server.wire.Frame { answer(id) { mut e => write_present(mut e, [("purge", .Some(purge.clone()))]) } }
+
+priv fn answer_restored(id: u64, restored: server.checkouts.Restored) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.map(3)
+        e.text("name")
+        e.text(restored.name)
+        e.text("branch")
+        e.text(restored.branch)
+        e.text("restoredFromSnapshot")
+        e.bool(restored.from_snapshot)
+    }
+}
+
+priv fn answer_snapshot_of(id: u64, snapshot: server.checkouts.WorktreeSnapshot) -> server.wire.Frame {
+    answer(id) { mut e =>
+        write_present(mut e, [
+            ("parentSha", .Some(snapshot.parent.clone())),
+            ("snapshotSha", .Some(snapshot.commit.clone())),
+            ("snapshotRef", .Some(snapshot.reference.clone())),
+        ])
+    }
+}
+
+priv fn answer_branches(id: u64, branches: Vec<server.checkouts.ProjectBranch>) -> server.wire.Frame {
+    answer(id) { mut e =>
+        e.array(branches.len())
+        for branch in branches {
+            e.map(3)
+            e.text("remote")
+            e.text(branch.remote)
+            e.text("branch")
+            e.text(branch.branch)
+            e.text("isDefault")
+            e.bool(branch.is_default)
+        }
+    }
+}

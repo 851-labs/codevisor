@@ -1,0 +1,79 @@
+namespace server.boot
+
+pub linear struct Doorkeeper { priv may_go: std.sync.Shared<std.sync.Atomic<bool>>, priv thread: std.sys.Thread<server.http.Listener> }
+
+pub struct Greeting { pub settings: server.values.Value, pub upgrade_status: str }
+
+priv linear struct Post { may_go: std.sync.Shared<std.sync.Atomic<bool>>, listener: server.http.Listener, greeting: Greeting }
+
+priv const CALLER_PATIENCE_MS: i32 = 2000
+priv const BUSY: str = "Server is updating its data"
+
+pub fn post_doorkeeper(move listener: server.http.Listener, greeting: Greeting) -> Doorkeeper needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let may_go = std.sync.Shared.new_atomic<bool>(false)
+    let post = Post { may_go: may_go.share(), listener: move listener, greeting: greeting.clone() }
+    match move std.sys.Thread.spawn<Post, server.http.Listener>(move post, std.sys.Thread.Options {}, |move post| {
+        post.keep()
+        Post.end(move post)
+    }) {
+        .Ok(thread) => Doorkeeper { may_go: move may_go, thread: move thread },
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            server.http.Listener.close(Post.end(move arg))
+            std.sync.Shared.release_atomic(move may_go)
+            fail server.thrown.Thrown.plain("Couldn't start the server's first listener")
+        },
+    }
+}
+
+pub fn Doorkeeper.step_aside(move doorkeeper: Doorkeeper) -> server.http.Listener {
+    let Doorkeeper { may_go, thread } = move doorkeeper
+    may_go.with { may_go => may_go.store(true, .Release) }
+    std.sync.Shared.release_atomic(move may_go)
+    std.sys.Thread.join(move thread)
+}
+
+priv fn Post.end(move post: Post) -> server.http.Listener {
+    let Post { may_go, listener, greeting } = move post
+    std.sync.Shared.release_atomic(move may_go)
+    listener
+}
+
+priv fn Post.keep(post: Post) needs { server.app.AppHost } {
+    while post.listener.next({ => !post.may_go.with { may_go => may_go.load(.Acquire) } }) is .Some(fd) {
+        let connection = server.http.Connection.new(move fd)
+        connection.serve_once(CALLER_PATIENCE_MS, { request, mut connection => post.greeting.reply(request) })
+        server.http.Connection.close(move connection)
+    }
+}
+
+priv fn Greeting.reply(greeting: Greeting, request: server.http.Request) -> server.http.Reply needs { std.sys.Fs } {
+    if request.is("GET", "/v1/health") { return server.http.ok(greeting.health()) }
+    server.http.json(503, server.values.object().with_text("error", BUSY))
+}
+
+priv fn Greeting.health(greeting: Greeting) -> server.values.Value needs { std.sys.Fs } {
+    let settings = greeting.settings
+    let latest = greeting.latest_upgrade()
+    let has_failed = if latest is .Some(step) { step.is_text("state", "failed") } else { false }
+    let health = server.values.object()
+        .with_flag("ok", false)
+        .with_text("version", settings.owned("version") ?? "0.1.0")
+        .with_text("database", if has_failed { "failed" } else { "migrating" })
+        .with_copy("bootId", settings)
+        .with_copy("processId", settings)
+        .with_copy("appOwned", settings)
+        .with_copy("serviceManaged", settings)
+        .with_copy("buildNumber", settings)
+        .with_copy("sourceRevision", settings)
+    if latest is .Some(step) { health.with("migration", migration_in(step)) } else { health }
+}
+
+priv fn Greeting.latest_upgrade(greeting: Greeting) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let step = read_state(greeting.upgrade_status)?
+    if step.is_text("bootId", greeting.settings.said("bootId")) { .Some(step) } else { .None }
+}
+
+priv fn migration_in(step: server.values.Value) -> server.values.Value {
+    server.values.object().with_copy("id", step).with_copy("name", step).with_copy("completed", step).with_copy("total", step).with_copy("error", step)
+}

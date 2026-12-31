@@ -1,0 +1,68 @@
+namespace server.workspaces
+
+priv const INSERT_WORKTREE: str = "insert into worktrees (id, project_id, server_id, name, branch, created_at) values (?, ?, ?, ?, ?, ?)"
+priv const WORKTREES: str = "select * from worktrees where project_id = ? order by created_at asc"
+priv const WORKTREE: str = "select * from worktrees where id = ?"
+priv const DELETE_WORKTREE: str = "delete from worktrees where id = ?"
+priv const SAVE_ARCHIVED: str = """
+    insert into archived_worktrees (
+      id, project_id, server_id, original_name, branch, parent_sha, snapshot_ref, created_at, state
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    on conflict(id) do update set
+      original_name = excluded.original_name,
+      branch = excluded.branch,
+      parent_sha = excluded.parent_sha,
+      snapshot_ref = excluded.snapshot_ref,
+      state = excluded.state
+    """
+priv const ARCHIVED_WORKTREE: str = "select * from archived_worktrees where id = ?"
+priv const ARCHIVED_WORKTREES: str = "select * from archived_worktrees where project_id = ? collate nocase order by created_at desc"
+priv const DELETE_ARCHIVED: str = "delete from archived_worktrees where id = ?"
+priv const SHOWN_ARCHIVED: str = "id project_id server_id original_name branch! parent_sha! snapshot_ref! created_at state"
+
+pub fn create_worktree(mut db: server.db.Database, project_id: str, name: str, branch: str, id: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let _ = project(mut db, project_id)?
+    let worktree = std.text.ascii_lower_str(id ?? server.db.new_id())
+    let values = [sql.text(worktree), sql.text(project_id), sql.text(db.server_id.clone()), sql.text(name), sql.text(branch), sql.text(server.db.now())]
+    let _ = db.run(INSERT_WORKTREE, values)?
+    let .Some(row) = db.row(WORKTREE, [sql.text(worktree)])? else { fail server.db.failed_with("Worktree not found: $worktree") }
+    let created = worktree_of(db, row)
+    claim_checkout_for(mut db, created)?
+    created
+}
+
+pub fn worktrees(mut db: server.db.Database, project_id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let found: Vec<server.values.Value> = []
+    for row in db.rows(WORKTREES, [sql.text(project_id)])? { found.push(worktree_of(db, row)) }
+    found
+}
+
+pub fn delete_worktree(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(WORKTREE, [sql.text(id)])? else { return }
+    let worktree = worktree_of(db, row)
+    db.atomic({ mut db => try remove_worktree(mut db, id, worktree) })?
+}
+
+pub fn save_archived_worktree(mut db: server.db.Database, record: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let id = server.db.canonical_id(record.said("id"))
+    let values: Vec<sql.Val> = [sql.text(id), sql.text(server.db.canonical_id(record.said("projectId")))]
+    for field in ["serverId", "originalName", "branch", "parentSha", "snapshotRef", "createdAt", "state"] { values.push(server.db.maybe(record.owned(field))) }
+    let _ = db.run(SAVE_ARCHIVED, values)?
+    let .Some(row) = db.row(ARCHIVED_WORKTREE, [sql.text(id)])? else { fail server.db.failed_with("Archived worktree not found: $id") }
+    server.db.shown(row, SHOWN_ARCHIVED)
+}
+
+pub fn archived_worktrees(mut db: server.db.Database, project_id: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [server.db.shown(row, SHOWN_ARCHIVED) for row in db.rows(ARCHIVED_WORKTREES, [sql.text(project_id)])?]
+}
+
+pub fn delete_archived_worktree(mut db: server.db.Database, id: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(DELETE_ARCHIVED, [sql.text(id)])? }
+
+priv fn remove_worktree(mut db: server.db.Database, id: str, worktree: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    retire_checkout_of(mut db, worktree)?
+    let _ = db.run(DELETE_WORKTREE, [sql.text(id)])?
+}
+
+priv fn worktree_of(db: server.db.Database, row: server.values.Value) -> server.values.Value needs { std.sys.Fs } {
+    server.db.shown(row, "id project_id server_id name branch created_at").with_text("path", db.places.worktree(row.said("project_id"), row.said("name")))
+}

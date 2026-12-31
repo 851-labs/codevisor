@@ -1,0 +1,99 @@
+namespace server.feeddesk
+
+priv const DEFAULT_LIMIT: u64 = 20
+priv const MOST_THREADS: u64 = 50
+priv const LONGEST_TEXT: u64 = 280
+
+pub fn feed_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/feed") { return .Some(server.http.ok(listed(app, request)?)) }
+    if request.is("GET", "/v1/feed/people") { return .Some(server.http.ok(server.values.object().with("people", server.values.list(known_people(app, request.said("query"))?)))) }
+    if request.is("POST", "/v1/feed/posts") { return .Some(server.http.created(create_post(app, connection.shaped("CreateFeedPostRequest")?)?)) }
+    if request.id_at("PUT", "/v1/feed/posts/:id/like")? is .Some(id) { return .Some(server.http.ok(like_post(app, id, connection.shaped("LikeFeedPostRequest")?)?)) }
+    if request.id_at("GET", "/v1/feed/posts/:id")? is .Some(id) { return .Some(server.http.ok(read_thread(app, id)?)) }
+    if request.id_at("DELETE", "/v1/feed/posts/:id")? is .Some(id) {
+        remove_post(app, id, request.asked("agentId"))?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+priv fn listed(app: server.app.App, request: server.http.Request) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let query = server.feed.Query { before: request.asked("before"), agent: request.asked("agentId"), limit: limit_of(request.said("limit")) }
+    app.with_store({ mut store => server.feed.page(mut store.db, query)? })?
+}
+
+priv fn create_post(app: server.app.App, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let text = post_text(asked)?
+    let author = author_for(app, asked.owned("agentId"))?
+    let parent: Option<server.values.Value> = if asked.owned("replyToId") is .Some(id) { .Some(known_post(app, id)?) } else { .None }
+    let thread = thread_around(app, parent)?
+    let mentions = resolve_mentions(app, text, asked.items_of("mentions").to_vec(), thread)?
+
+    let id = asked.owned("id") ?? server.db.new_id()
+    let post = server.values.object()
+        .with_text("id", id)
+        .with_text("rootId", if parent is .Some(answered) { answered.said("rootId") } else { id.clone() })
+        .with_some_text("replyToId", if parent is .Some(answered) { answered.owned("id") } else { .None })
+        .with_text("machineId", app.settings.id)
+        .with("author", author)
+        .with_text("text", text)
+        .with("media", server.values.list(captured_media(app, asked.items_of("media").to_vec())?))
+        .with("mentions", server.values.list(mentions.people.clone()))
+        .with("likes", server.values.list([]))
+        .with_text("createdAt", time_after(thread))
+    add_post(app, post, thread)?
+
+    server.values.object()
+        .with("post", post.clone())
+        .with("pinged", server.values.texts([person.said("handle") for person in addressed_by(post, parent)]))
+        .with("unknownMentions", server.values.texts(mentions.unknown))
+}
+
+priv fn read_thread(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let root = known_post(app, id)?.said("rootId")
+    app.with_store({ mut store => server.feed.thread(mut store.db, root)? })? ?? fail server.http.not_found("Thread not found: $root")
+}
+
+priv fn like_post(app: server.app.App, id: str, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let _ = known_post(app, id)?
+    let by = author_for(app, asked.owned("agentId"))?
+    set_like(app, server.values.object().with_text("postId", id).with("by", by).with_flag("liked", asked.is_on("liked")).with_text("at", server.db.now()))?
+    known_post(app, id)?
+}
+
+priv fn remove_post(app: server.app.App, id: str, agent: Option<str>) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let post = known_post(app, id)?
+    let by = author_for(app, agent)?
+    if !by.is_text("kind", "user") && !is_same_person(by, post.record("author")) { fail server.http.refused(403, "You can only delete your own posts") }
+    delete_post(app, id)?
+}
+
+priv fn known_post(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    app.with_store({ mut store => server.feed.post(mut store.db, id)? })? ?? fail server.http.not_found("Post not found: $id")
+}
+
+priv fn thread_around(app: server.app.App, post: Option<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(known) = post else { return [] }
+    let found = app.with_store({ mut store => server.feed.thread(mut store.db, known.said("rootId"))? })? ?? return []
+    found.items_of("posts").to_vec()
+}
+
+priv fn post_text(asked: server.values.Value) -> str fails { server.http.Refused } {
+    let text = std.text.trim(asked.said("text"))
+    if text == "" && asked.items_of("media").is_empty() { fail server.http.refused(422, "A post needs text, an image or a video") }
+    let length = server.text.letters(text).len()
+    if length > LONGEST_TEXT { fail server.http.refused(422, "That's $length characters and a post can have $LONGEST_TEXT. Keep only what matters and post again") }
+    text
+}
+
+priv fn time_after(thread: Vec<server.values.Value>) -> str needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    if thread.is_empty() { return server.text.moment_text(now) }
+    let previous = server.text.moment_of(thread[thread.len() - 1].said("createdAt")) ?? 0
+    server.text.moment_text(std.num.max(now, previous.to_f64() + 1.0))
+}
+
+priv fn limit_of(asked: str) -> u64 {
+    let wanted = server.text.leading_number(std.text.trim(asked)) ?? 0
+    if wanted == 0 { DEFAULT_LIMIT } else { std.num.min(wanted, MOST_THREADS) }
+}

@@ -1,0 +1,124 @@
+namespace server.runner
+
+priv const JOURNAL_FOLDER: str = "runner-events"
+priv const READ_BATCH: u64 = 256
+priv const MARK_DELAY_NS: u64 = 200000000
+priv const RETRY_NS: u64 = 1000000000
+priv const IDLE_NS: u64 = 3600000000000
+priv const NEVER: u64 = 18446744073709551615
+
+pub linear struct EventKeeper {
+    priv journal: server.journal.Journal,
+    priv files: server.journal.Files,
+    priv directory: str,
+    priv changes: std.sync.Channel<()>,
+    priv to_server: server.wire.Outgoing,
+    priv saved_mark: u64,
+    priv mark_due: Option<u64>,
+    priv unsaved: Vec<server.journal.Record>,
+    priv retry_at: Option<u64>,
+}
+
+pub fn open_events(data: str, to_server: server.wire.Outgoing) -> (server.journal.Journal, EventKeeper) needs { Machine } fails { std.sys.IoError, std.os.Errno } {
+    let directory = "$data/$JOURNAL_FOLDER"
+    std.sys.Fs.make_dir_all(directory)?
+    let id = server.journal.identity_in(directory)?
+    let saved = server.journal.confirmed_in(directory)
+    let files = server.journal.Files.open(directory, saved)?
+    let confirmed = std.num.max(saved, files.dropped_through())
+    let changes = std.sync.Channel.unbounded<()>()
+    let journal = server.journal.Journal.new(id, confirmed, files, changes.sink())
+    let keeper = EventKeeper {
+        journal: journal.share(),
+        files: move files,
+        directory,
+        changes: move changes,
+        to_server: to_server.share(),
+        saved_mark: confirmed,
+        mark_due: .None,
+        unsaved: [],
+        retry_at: .None,
+    }
+    (move journal, move keeper)
+}
+
+pub fn EventKeeper.release(move keeper: EventKeeper) needs { std.sys.Fs } {
+    let EventKeeper { journal, files, directory, changes, to_server, saved_mark, mark_due, unsaved, retry_at } = move keeper
+    server.journal.Journal.release(move journal)
+    server.journal.Files.release(move files)
+    std.sync.Channel.release(move changes)
+    server.wire.Outgoing.close(move to_server)
+}
+
+pub fn EventKeeper.run(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    while keeper.journal.is_open() {
+        keeper.wait_for_change()
+        keeper.gather_pending()
+        if keeper.may_save() { keeper.save_unsaved() }
+        keeper.send_waiting()
+        keeper.save_mark_if_due()
+    }
+    keeper.gather_pending()
+    keeper.save_unsaved()
+    keeper.save_mark()
+}
+
+priv fn EventKeeper.wait_for_change(keeper: EventKeeper) needs { std.sys.Clock } {
+    let due = std.num.min(keeper.mark_due ?? NEVER, keeper.retry_at ?? NEVER)
+    let wait = due.saturating_sub(std.sys.Clock.now())
+    let _ = keeper.changes.recv_timeout(std.num.min(wait, IDLE_NS))
+    while keeper.changes.try_recv() is .Ok(_) {}
+}
+
+priv fn EventKeeper.gather_pending(mut keeper: EventKeeper) { for record in keeper.journal.take_pending() { keeper.unsaved.push(record.clone()) } }
+
+priv fn EventKeeper.may_save(keeper: EventKeeper) -> bool needs { std.sys.Clock } { std.sys.Clock.now() >= (keeper.retry_at ?? 0) }
+
+priv fn EventKeeper.save_unsaved(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if (try keeper.files.append(keeper.unsaved)) is .Err(problem) {
+        if keeper.retry_at is .None { std.sys.Stdio.eprintln("[runner] Chat updates can't be saved to disk, trying again: ${problem.kind}") }
+        keeper.retry_at = .Some(std.sys.Clock.now() + RETRY_NS)
+        return
+    }
+    if keeper.retry_at is .Some(_) { std.sys.Stdio.eprintln("[runner] Chat updates are saving to disk again") }
+    keeper.retry_at = .None
+    keeper.journal.note_durable(std.mem.replace(mut keeper.unsaved, []))
+    keeper.note_stored()
+}
+
+priv fn EventKeeper.note_stored(keeper: EventKeeper) { keeper.journal.note_stored(keeper.files.bytes() + server.journal.bytes_of(keeper.unsaved)) }
+
+priv fn EventKeeper.send_waiting(mut keeper: EventKeeper) needs { std.sys.Fs } {
+    loop {
+        let records = keeper.next_records()
+        if records.len() == 0 { return }
+        for record in records { keeper.to_server.send(record.message(keeper.journal.id)) }
+        for frame in keeper.journal.note_sent(records[records.len() - 1].seq) { keeper.to_server.send(frame) }
+    }
+}
+
+priv fn EventKeeper.next_records(mut keeper: EventKeeper) -> Vec<server.journal.Record> needs { std.sys.Fs } {
+    match keeper.journal.next(READ_BATCH) {
+        .Nothing => [],
+        .Records { records } => records.clone(),
+        .FromFiles { after, limit } => keeper.files.read(after, limit),
+    }
+}
+
+priv fn EventKeeper.save_mark_if_due(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    match keeper.mark_due {
+        .Some(due) => { if now >= due { keeper.save_mark() } },
+        .None => { if keeper.journal.confirmed() != keeper.saved_mark { keeper.mark_due = .Some(now + MARK_DELAY_NS) } },
+    }
+}
+
+priv fn EventKeeper.save_mark(mut keeper: EventKeeper) needs { std.sys.Fs } {
+    keeper.mark_due = .None
+    let confirmed = keeper.journal.confirmed()
+    if !server.journal.write_confirmed(keeper.directory, confirmed) { return }
+
+    keeper.saved_mark = confirmed
+    keeper.files.drop_through(confirmed)
+    keeper.note_stored()
+}

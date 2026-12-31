@@ -1,0 +1,46 @@
+namespace server.chromium
+
+priv const MOST_BYTES: u64 = 1073741824
+priv const KIND_BITS: u32 = 0xF000
+priv const LINK_KIND: u32 = 0xA000
+priv const FOLDER_KIND: u32 = 0x4000
+priv const RIGHTS: u32 = 0x1FF
+priv const USUAL_RIGHTS: u32 = 0x1A4
+
+pub fn unpack(archive: str, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let limits = zip.Options { max_archive_bytes: MOST_BYTES, max_entry_bytes: MOST_BYTES, max_inflated_bytes: MOST_BYTES, max_inflate_bytes: MOST_BYTES }
+    let bytes = server.files.bytes_of(archive)?
+    let packed = zip.Archive.from_bytes_with(bytes.view_of(), limits) catch { _ => fail broken() }
+    let count = packed.entries().len
+    for at in 0..count {
+        let entry = packed.entries()[at]
+        let place = place_in(folder, entry.path) ?? fail broken()
+        let mode = entry.external_attrs >> 16
+        if entry.path.ends_with("/") || mode & KIND_BITS == FOLDER_KIND {
+            server.files.create_folders(place)?
+            continue
+        }
+        server.files.create_folders(server.files.folder_of(place))?
+        let contents = packed.bytes_at(at, limits) catch { _ => fail broken() }
+        if mode & KIND_BITS == LINK_KIND { link(contents, place)? } else { place_file(contents, place, mode & RIGHTS)? }
+    }
+}
+
+priv fn place_in(folder: str, path: str) -> Option<str> {
+    if path.starts_with("/") || std.text.split(path, "/").any({ part => part == ".." }) { return .None }
+    .Some(server.files.join(folder, path.strip_suffix("/") ?? path))
+}
+
+priv fn link(target: Vec<u8>, place: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wanted = std.text.from_utf8_lossy(target)
+    if wanted.starts_with("/") { fail broken() }
+    server.files.link_unless_there(wanted, place)?
+}
+
+priv fn place_file(contents: Vec<u8>, place: str, rights: u32) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let file = server.files.create_file(place, if rights == 0 { USUAL_RIGHTS } else { rights })?
+    defer std.sys.Fs.close_quiet(move file)
+    server.files.write_all(file, contents)?
+}
+
+priv fn broken() -> server.thrown.Thrown { server.thrown.Thrown.plain("The Chromium download couldn't be unpacked.") }

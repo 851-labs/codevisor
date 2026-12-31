@@ -1,0 +1,40 @@
+namespace server.claude
+
+priv const SAVED: str = ".jsonl"
+
+pub fn saved_sessions(host: server.harness.Host, options: server.harness.ListOptions) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let sessions: Vec<server.harness.SavedSession> = []
+    for file in server.harness.newest_files(session_files(server.files.join(host.home, ".claude/projects")), options.limit) {
+        let .Some(session) = saved_session(file) else { continue }
+        if options.wants_titles { session.title = server.text.either(title_in_file(file.path), session.title) }
+        sessions.push(session)
+    }
+    sessions
+}
+
+priv fn session_files(root: str) -> Vec<server.harness.SavedFile> needs { std.sys.Fs } {
+    let files: Vec<server.harness.SavedFile> = []
+    for project in server.files.entries_of(root) ?? [] {
+        let folder = server.files.join(root, project.name)
+        for entry in server.files.entries_of(folder) ?? [] {
+            if !entry.name.ends_with(SAVED) { continue }
+            if server.harness.saved_file(server.files.join(folder, entry.name)) is .Some(file) { files.push(file) }
+        }
+    }
+    files
+}
+
+priv fn saved_session(file: server.harness.SavedFile) -> Option<server.harness.SavedSession> needs { std.sys.Fs, std.os.Libc } {
+    let folder: Option<str> = .None
+    let title: Option<str> = .None
+    for line in file.lines() {
+        let .Some(entry) = server.values.parse_json_text(line) else { continue }
+        if folder is .None { folder = entry.filled("cwd") }
+        if title is .None && entry.is_text("type", "user") && !entry.is_on("isMeta") { title = server.harness.first_line_title(std.text.join(texts_in(entry.record("message")), "\n")) }
+        if folder is .Some(_) && title is .Some(_) { break }
+    }
+    let place = folder?
+    if !server.files.is_folder(place) { return .None }
+    let name = server.files.name_of(file.path)
+    .Some(server.harness.SavedSession { id: name[..name.len - SAVED.len].clone(), folder: place, title, updated_ms: .Some(file.modified_ms()) })
+}

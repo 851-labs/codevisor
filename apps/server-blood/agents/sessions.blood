@@ -1,0 +1,100 @@
+namespace server.agents
+
+@derive(Eq) pub struct LoadedSession { pub session: str, pub harness: str, pub account: Option<str>, pub resumable: bool }
+
+priv linear struct Register { entries: Vec<Entry>, is_shut: bool }
+
+pub linear struct Sessions { priv register: std.sync.Shared<std.sync.Mutex<Register>> }
+
+pub linear struct Entry {
+    pub id: str,
+    pub harness: str,
+    pub account: Option<str>,
+    pub folder: str,
+    pub emitter: server.harness.Emitter,
+    pub handle: Handle,
+}
+
+pub fn Sessions.new() -> Sessions { Sessions { register: std.sync.Shared.new_mutex(Register { entries: Vec.new_linear<Entry>(), is_shut: false }) } }
+
+pub fn Sessions.share(sessions: Sessions) -> Sessions { Sessions { register: sessions.register.share() } }
+
+pub fn Sessions.release(move sessions: Sessions) needs { server.harness.Leaving } {
+    let Sessions { register } = move sessions
+    std.sync.Shared.release_mutex_with(move register, { move last => Register.release(move last) })
+}
+
+pub fn Sessions.find(sessions: Sessions, id: str) -> Option<Entry> {
+    std.sync.Shared.with_mutex(sessions.register, { mut register =>
+        let at = register.entries.find_index({ entry => entry.id == id })?
+        .Some(register.entries[at].share())
+    })
+}
+
+pub fn Sessions.put(sessions: Sessions, move entry: Entry) -> Option<Entry> {
+    std.sync.Shared.with_mutex(sessions.register, { mut register =>
+        if register.is_shut { return .Some(move entry) }
+        let earlier: Option<Entry> = take_entry(mut register.entries, entry.id)
+        register.entries.push_linear(move entry)
+        move earlier
+    })
+}
+
+pub fn Sessions.take(sessions: Sessions, id: str) -> Option<Entry> { std.sync.Shared.with_mutex(sessions.register, { mut register => take_entry(mut register.entries, id) }) }
+
+pub fn Sessions.shut(sessions: Sessions) -> Option<Vec<Entry>> {
+    std.sync.Shared.with_mutex(sessions.register, { mut register =>
+        if register.is_shut { return .None }
+        register.is_shut = true
+        .Some(std.mem.replace(mut register.entries, Vec.new_linear<Entry>()))
+    })
+}
+
+pub fn Sessions.loaded(sessions: Sessions) -> Vec<LoadedSession> {
+    std.sync.Shared.with_mutex(sessions.register, { mut register =>
+        let loaded: Vec<LoadedSession> = []
+        for entry in register.entries {
+            loaded.push(LoadedSession {
+                session: entry.id.clone(),
+                harness: entry.harness.clone(),
+                account: entry.account.clone(),
+                resumable: entry.handle.is_resumable(),
+            })
+        }
+        loaded
+    })
+}
+
+pub fn Entry.close(move entry: Entry) needs { server.harness.HarnessHost } {
+    entry.handle.wind_up()
+    entry.emitter.abandon()
+    entry.handle.close()
+    Entry.release(move entry)
+}
+
+pub fn Entry.release(move entry: Entry) needs { server.harness.Leaving } {
+    let Entry { id, harness, account, folder, emitter, handle } = move entry
+    server.harness.Emitter.release(move emitter)
+    Handle.release(move handle)
+}
+
+priv fn Entry.share(entry: Entry) -> Entry {
+    Entry {
+        id: entry.id.clone(),
+        harness: entry.harness.clone(),
+        account: entry.account.clone(),
+        folder: entry.folder.clone(),
+        emitter: entry.emitter.share(),
+        handle: entry.handle.share(),
+    }
+}
+
+priv fn Register.release(move register: Register) needs { server.harness.Leaving } {
+    let Register { entries, is_shut } = move register
+    std.Vec.drain_with(move entries, { move entry => Entry.release(move entry) })
+}
+
+priv fn take_entry(mut entries: Vec<Entry>, id: str) -> Option<Entry> {
+    let at = entries.find_index({ entry => entry.id == id })?
+    try entries.swap_remove(at)
+}

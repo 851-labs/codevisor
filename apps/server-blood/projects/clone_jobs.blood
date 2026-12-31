@@ -1,0 +1,65 @@
+namespace server.projects
+
+priv const KEPT_RESULT_MS: f64 = 600000.0
+
+fn start_background_clone(app: server.app.App, payload: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = payload.owned("id") ?? server.db.new_id()
+    let key = std.text.lower(id)
+    forget_old_clones(app)
+    if app.clones.get(key) is .Some(job) {
+        if job.is_text("state", "running") { fail server.http.coded(409, "This project is already being cloned", "in_progress") }
+    }
+    app.clones.put(key, server.values.object().with_text("state", "running"))
+    app.later(.CloneProject, payload.clone().with_text("id", id))
+    server.http.json(202, server.values.object().with_text("cloneId", id))
+}
+
+pub fn finish_clone(app: server.app.App, payload: server.values.Value) needs { server.app.AppHost } {
+    let key = std.text.lower(payload.said("id"))
+    let outcome = try {
+        let set_up = set_up_from_git(app, payload)?
+        server.values.object().with_text("state", "completed").with("project", probed(app, set_up.project)?)
+    } catch {
+        server.http.Refused { status, message, code, .. } => failed_job(status, message, code),
+        server.http.Gone {} => failed_job(500, "The connection closed", .None),
+        server.db.Failure { message, .. } => failed_job(500, message, .None),
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
+            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+            failed_job(if failure.is_named("CloneError") || failure.is_named("GitError") { 422 } else { 500 }, failure.message, failure.code())
+        },
+    }
+    app.clones.put(key, outcome.with_real("finishedMs", server.text.now_ms()))
+}
+
+pub fn clone_status(app: server.app.App, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    forget_old_clones(app)
+    let .Some(job) = app.clones.get(std.text.lower(id)) else { fail server.http.not_found("No clone found for this project") }
+    if job.is_text("state", "failed") {
+        fail server.http.Refused { status: (job.number_of("status") ?? 500.0).to_u16(), message: job.said("message"), code: job.owned("code") }
+    }
+    let answer = if job.is_text("state", "completed") {
+        server.http.ok(job.record("project"))
+    } else {
+        server.http.json(202, server.values.object().with_text("cloneId", id).with_copy("progress", job))
+    }
+    answer.with_header("Cache-Control", "no-store")
+}
+
+fn note_clone_progress(app: server.app.App, id: str, progress: server.values.Value) {
+    let key = std.text.lower(id)
+    let .Some(job) = app.clones.get(key) else { return }
+    if job.is_text("state", "running") { app.clones.put(key, job.with("progress", progress.clone())) }
+}
+
+priv fn failed_job(status: u16, message: str, code: Option<str>) -> server.values.Value {
+    server.values.object().with_text("state", "failed").with_real("status", status.to_f64()).with_text("message", message).with_some_text("code", code)
+}
+
+priv fn forget_old_clones(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    for name in app.clones.names() {
+        let .Some(job) = app.clones.get(name) else { continue }
+        let .Some(finished) = job.number_of("finishedMs") else { continue }
+        if now - finished > KEPT_RESULT_MS { app.clones.drop(name) }
+    }
+}

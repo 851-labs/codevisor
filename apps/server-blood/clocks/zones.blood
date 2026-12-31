@@ -1,0 +1,27 @@
+namespace server.clocks
+
+priv const FIXED_OFFSET: str = "^([+-])(\\d{2}):?(\\d{2})?$$"
+priv const MOST_HOURS: i64 = 23
+priv const MOST_MINUTES: i64 = 59
+
+pub fn zone_named(name: str) -> Option<time.TimeZone> needs { std.sys.Fs } {
+    if std.text.upper(name) == "UTC" || std.text.upper(name) == "GMT" { return .Some(time.TimeZone.utc()) }
+    if server.text.first_match(name, FIXED_OFFSET) is .Some(found) { return fixed_zone(name, found) }
+    if !time.is_valid_zone_name(name) { return .None }
+    try { Option<time.TimeZone>.Some(time.load_system(name)?) } catch {
+        time.TzError { .. } => .None,
+        std.sys.IoError { .. } => .None,
+    }
+}
+
+pub fn offset_at(zone: time.TimeZone, seconds: i64) -> i64 { zone.offset_at(seconds).offset_secs.to_i64() }
+
+pub fn civil_in(zone: time.TimeZone, seconds: i64) -> Civil { civil_at(seconds + offset_at(zone, seconds)) }
+
+priv fn fixed_zone(name: str, found: server.text.Match) -> Option<time.TimeZone> {
+    let hours = (server.text.leading_number(found.said(2)) ?? 0).to_i64()
+    let minutes = (server.text.leading_number(found.said(3)) ?? 0).to_i64()
+    if hours > MOST_HOURS || minutes > MOST_MINUTES { return .None }
+    let offset = hours * SECONDS_IN_HOUR + minutes * SECONDS_IN_MINUTE
+    .Some(time.TimeZone.fixed((if found.said(1) == "-" { 0 - offset } else { offset }).to_i32(), name))
+}

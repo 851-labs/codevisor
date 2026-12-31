@@ -1,0 +1,30 @@
+namespace server.command
+
+struct Outcome { code: u8, stdout: str = "", stderr: str = "" }
+
+priv const NOT_FOUND: u8 = 127
+
+fn tool(program: str, args: Vec<str>) -> Outcome needs { std.sys.Process } {
+    let launch = server.processes.Launch { program: program.clone(), args: args.clone() }
+    let .Ok(output) = try launch.output() else { return Outcome { code: NOT_FOUND } }
+    Outcome { code: code_of(output.status), stdout: output.stdout.clone(), stderr: output.stderr.clone() }
+}
+
+fn become(desk: Desk, program: str, args: Vec<str>) -> u8 needs { server.app.AppHost } {
+    let .Some(path) = server.harness.locate(program, desk.env) else { return refuse("$program isn't installed on this machine") }
+    let words = [path.clone()].to_vec()
+    words.append_cloned(args)
+    let _ = try std.sys.ProcSys.execve(path, words, desk.env.entries())
+    refuse("$program couldn't be started")
+}
+
+priv fn code_of(exit: std.sys.Exit) -> u8 { if exit is .Code(code) { code } else { FAILED } }
+
+fn run_here(words: Vec<str>) -> u8 needs { std.sys.Process } {
+    let command = std.sys.command(words[0])
+    command.args = words[1..].to_vec()
+    let spawned = move try std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })
+    let .Ok(child) = move spawned else { return NOT_FOUND }
+    let .Ok(exit) = try std.sys.IoChild.wait(move child) else { return FAILED }
+    code_of(exit)
+}

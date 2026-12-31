@@ -1,0 +1,249 @@
+namespace server.migrations
+
+priv fn steps_048_064() -> Vec<Migration> {
+    [
+        Migration { id: 48, name: "persisted transcript state", script: """
+            alter table sessions add column goal_state text;
+            alter table sessions add column last_event_at text;
+            alter table project_locations add column is_git_repository integer;
+            create table sync_watermarks (
+              subject_id text primary key,
+              floor integer not null default 0,
+              bytes integer not null default 0
+            );
+            create table transcript_entries (
+              item_id text not null references chat_items(id) on delete cascade,
+              entry_key text not null,
+              position integer not null,
+              revision integer not null,
+              parent_id text not null default '',
+                category text not null,
+                text_length integer not null default 0,
+              phase text,
+              payload text not null,
+              primary key (item_id, entry_key)
+            );
+            create index transcript_entries_position on transcript_entries(item_id, position, entry_key);
+            create index transcript_entries_answer on transcript_entries(item_id, parent_id, category, phase, position);
+            create table transcript_text_chunks (
+              item_id text not null,
+              entry_key text not null,
+              position integer not null,
+              char_offset integer not null default 0,
+              text text not null,
+              primary key (item_id, entry_key, position),
+              foreign key (item_id, entry_key) references transcript_entries(item_id, entry_key) on delete cascade
+            );
+            create table transcript_heads (
+              item_id text not null references chat_items(id) on delete cascade,
+              parent_id text not null,
+              entry_key text not null,
+              category text not null,
+              primary key (item_id, parent_id)
+            );
+            create table transcript_body_fields (
+              item_id text not null,
+              entry_key text not null,
+              field text not null,
+              revision integer not null,
+              encoding text not null,
+              size_bytes integer not null,
+              primary key(item_id, entry_key, field),
+              foreign key(item_id, entry_key) references transcript_entries(item_id, entry_key) on delete cascade
+            );
+            create table transcript_body_chunks (
+              item_id text not null,
+              entry_key text not null,
+              field text not null,
+              position integer not null,
+              text text not null,
+              primary key(item_id, entry_key, field, position),
+              foreign key(item_id, entry_key, field) references transcript_body_fields(item_id, entry_key, field) on delete cascade
+            );
+            create table setup_state (
+              subject_id text not null, kind text not null, revision integer not null,
+              created_at text not null, text_length integer not null default 0, payload text not null,
+              primary key(subject_id, kind)
+            );
+            create table setup_text_chunks (
+              subject_id text not null, kind text not null, position integer not null, text text not null,
+              primary key(subject_id, kind, position),
+              foreign key(subject_id, kind) references setup_state(subject_id, kind) on delete cascade
+            );
+            create table session_state (
+              session_id text not null references sessions(id) on delete cascade,
+              state_key text not null,
+              revision integer not null,
+              payload text not null,
+              primary key (session_id, state_key)
+            );
+            create index chat_items_message_cursor on chat_items(session_id, lower(message_id));
+            create index chat_items_streaming on chat_items(session_id, position) where status = 'streaming';
+            """ },
+        Migration { id: 49, name: "retire placeholder panes", script: """
+            delete from workspace_panes where provider_id = 'codevisor' and pane_type = 'new-tab';
+            """ },
+        Migration { id: 50, name: "archive belongs to the workspace", script: """
+            -- 1. An archived project archived everything under it. Push that down to
+            --    the workspaces, which are now the unit that carries the state. Keep
+            --    the project's own stamp where a workspace has none so the archive
+            --    ordering users already see does not jump.
+            update workspaces
+              set is_archived = 1,
+                  archived_at = coalesce(
+                    archived_at,
+                    (select p.archived_at from projects p where p.id = workspaces.project_id collate nocase),
+                    created_at
+                  )
+              where is_archived = 0
+                and project_id in (select id from projects where is_archived = 1);
+
+            -- 2. A chat archived ON ITS OWN becomes a closed tab. A chat archived by
+            --    its workspace keeps its pane: the workspace carries the archive now,
+            --    and un-archiving it must bring the same tabs back. "Archived by its
+            --    workspace" is read from the workspace's own state rather than from
+            --    archive_cascade_from, because unrelated writes could clear that
+            --    provenance -- which is one of the bugs this migration retires.
+            --
+            --    Closing a tab already deleted the pane, so this is mostly a safety
+            --    net for rows a stale client archived without removing the pane.
+            delete from workspace_panes
+              where resource_kind = 'session'
+                and lower(resource_id) in (
+                  select lower(s.id)
+                    from sessions s
+                    left join workspaces w on w.id = s.workspace_id collate nocase
+                    where s.is_archived = 1 and coalesce(w.is_archived, 0) = 0
+                );
+
+            -- 3. The navigation trigger names sessions.is_archived in its WHEN
+            --    clause, and every trigger is created "if not exists", so it would
+            --    survive this migration and then fail against the dropped column.
+            --    installNavigationJournal recreates it after the schema commit.
+            drop trigger if exists navigation_sessions_update;
+
+            -- 4. The only index over the archive columns. Dropping it first is what
+            --    lets sessions.archived_at go.
+            drop index if exists sessions_archived_idx;
+
+            alter table sessions drop column is_archived;
+            alter table sessions drop column archived_at;
+            alter table sessions drop column archive_cascade_from;
+            alter table projects drop column is_archived;
+            alter table projects drop column archived_at;
+            alter table workspaces drop column archive_cascade_from;
+
+            -- 5. Archiving a worktree destroys files before it can finish recording
+            --    what it destroyed. The state column lets the bookkeeping row be
+            --    written FIRST, so an interrupted archive is a 'pending' row the boot
+            --    reconciler can finish instead of an unreferenced snapshot ref and a
+            --    worktrees row pointing at a directory that is already gone.
+            alter table archived_worktrees add column state text not null default 'complete';
+            """ },
+        Migration { id: 51, name: "plan section timestamps on assistant chat items", script: """
+            alter table chat_items add column plan_proposed_at text;
+            alter table chat_items add column plan_resumed_at text;
+            """ },
+        Migration { id: 52, name: "index the retired session event journal's chat item reference" },
+        Migration { id: 53, name: "drop the retired event journals and index chat item routes by item", script: """
+            drop table if exists legacy_session_events;
+            drop table if exists legacy_events;
+            create index if not exists chat_item_routes_item_idx on chat_item_routes(item_id);
+            """ },
+        Migration { id: 54, name: "orchestration links, labels, and prompt origin clients", script: """
+            alter table sessions add column parent_session_id text;
+            alter table sessions add column labels text;
+            alter table workspaces add column labels text;
+            alter table prompt_queue_items add column client_id text;
+            create index if not exists sessions_parent_session_idx on sessions(parent_session_id);
+            """ },
+        Migration { id: 55, name: "shared tab order", then: .Some(.PlacePanes), script: """
+            alter table workspace_panes add column position text not null default '';
+            """ },
+        Migration { id: 56, name: "terminal pane live titles and activity", script: """
+            alter table workspace_panes add column live_title text;
+            alter table workspace_panes add column terminal_activity text
+              check (terminal_activity in ('working', 'idle'));
+            """ },
+        Migration { id: 57, name: "unavailable session config selections", script: """
+            alter table sessions add column unavailable_config_selections text not null default '{}';
+            drop trigger if exists navigation_sessions_update;
+            """ },
+        Migration { id: 58, name: "drop harness-folder skill sync", script: """
+            delete from sync_entries
+            where namespace in ('skills', 'local.skills-applied', 'skill-readiness');
+            """ },
+        Migration { id: 59, name: "project default run location", script: """
+            alter table projects add column default_run_location text;
+            """ },
+        Migration { id: 60, name: "retire agent terminal panes", script: """
+            delete from workspace_panes
+            where pane_type = 'terminal' and json_extract(metadata, '$$.attachOnly') = 1;
+            """ },
+        Migration { id: 61, name: "terminal pane program status", script: """
+            alter table workspace_panes drop column terminal_activity;
+            alter table workspace_panes add column terminal_activity text
+              check (terminal_activity in ('working', 'idle', 'done', 'blocked', 'error'));
+            """ },
+        Migration { id: 62, name: "chat item tool media", script: """
+            create table chat_item_media (
+              item_id text not null references chat_items(id) on delete cascade,
+              file_id text not null,
+              created_at text not null,
+              primary key (item_id, file_id)
+            );
+            create index chat_item_media_file on chat_item_media(file_id);
+            insert or ignore into chat_item_media (item_id, file_id, created_at)
+            select entry.item_id, json_extract(file.value, '$$.fileId'), item.created_at
+            from transcript_entries entry
+            join chat_items item on item.id = entry.item_id
+            join json_each(
+              case when json_valid(entry.payload) then entry.payload else '{}' end,
+              '$$._meta.codevisorExecution.calls'
+            ) call
+            join json_each(call.value, '$$.files') file
+            where entry.category = 'tool'
+              and exists (
+                select 1 from files
+                where files.id = json_extract(file.value, '$$.fileId') and files.mime_type like 'image/%'
+              );
+            """ },
+        Migration { id: 63, name: "chat item file changes", script: """
+            create table chat_item_file_changes (
+              item_id text not null references chat_items(id) on delete cascade,
+              tool_call_id text not null,
+              path text not null,
+              added integer not null,
+              removed integer not null,
+              status text not null,
+              updated_at text not null,
+              primary key (item_id, tool_call_id, path)
+            );
+            insert or ignore into chat_item_file_changes (
+              item_id, tool_call_id, path, added, removed, status, updated_at
+            )
+            select entry.item_id,
+              json_extract(entry.payload, '$$.toolCallId'),
+              json_extract(stat.value, '$$.path'),
+              coalesce(json_extract(stat.value, '$$.added'), 0),
+              coalesce(json_extract(stat.value, '$$.removed'), 0),
+              coalesce(json_extract(entry.payload, '$$.status'), 'pending'),
+              item.updated_at
+            from transcript_entries entry
+            join chat_items item on item.id = entry.item_id
+            join json_each(
+              case when json_valid(entry.payload) then entry.payload else '{}' end,
+              '$$.diffStats'
+            ) stat
+            where entry.category = 'tool'
+              and json_type(entry.payload, '$$.diffStats') = 'array'
+              and json_type(entry.payload, '$$.toolCallId') = 'text'
+              and json_type(stat.value, '$$.path') = 'text';
+            """ },
+        Migration { id: 64, name: "workspace git state", script: """
+            alter table workspaces add column git_branch text;
+            alter table workspaces add column git_pull_request text;
+            alter table workspaces add column git_known integer not null default 0;
+            """ },
+    ]
+}

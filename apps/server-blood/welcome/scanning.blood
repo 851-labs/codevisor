@@ -1,0 +1,108 @@
+namespace server.welcome
+
+pub struct Scan { pub recommended: Vec<server.values.Value>, pub held: Vec<Held> = [] }
+
+pub struct Held { pub folder: server.values.Value, pub project: server.values.Value }
+
+pub struct Places { pub managed: str, pub temporary: str }
+
+priv struct Found { path: str, count: u64, at: Option<str>, at_ms: i64, folder: Option<server.values.Value> }
+
+priv struct Worktree { is_linked: bool, root: Option<str> = .None }
+
+pub const MOST_PROJECTS: u64 = 50
+
+priv const TEMPORARY: [str; 4] = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]
+priv const WORKTREE_FOLDER: str = "^(.+)/\\.git/worktrees/[^/]+$$"
+priv const NEVER_ACTIVE: i64 = -9223372036854775807
+
+pub fn scan_chats(chats: Vec<server.values.Value>, places: Places, rules: Rules, most: u64) -> Scan needs { std.sys.Fs } {
+    let found: Vec<Found> = []
+    for chat in chats { if place_of(chat.said("cwd"), places, rules) is .Some(place) { note_chat(mut found, place, chat.owned("updatedAt")) } }
+    sort_by_activity(mut found)
+    let recommended = [project.shown() for project in found if project.folder is .None]
+    let held: Vec<Held> = []
+    for project in found { if project.folder is .Some(folder) { held.push(Held { folder: folder.clone(), project: project.shown() }) } }
+    Scan { recommended: recommended[..std.num.min(recommended.len(), most)].to_vec(), held }
+}
+
+fn places_for(app: server.app.App) -> Places needs { server.app.AppHost } { Places { managed: app.settings.worktrees.clone(), temporary: std.path.normalize(server.files.temporary_folder()) } }
+
+priv fn Found.shown(found: Found) -> server.values.Value {
+    server.values.object().with_text("path", found.path).with_text("name", server.files.name_of(found.path)).with_number("sessionCount", found.count).with_some_text("lastActivity", found.at)
+}
+
+priv fn place_of(cwd: str, places: Places, rules: Rules) -> Option<Found> needs { std.sys.Fs } {
+    if !cwd.starts_with("/") { return .None }
+    let path = std.path.normalize(cwd)
+    if path == "/" { return .None }
+    if rules.access(path) is .Open {} else { return unread_place(path, places, rules) }
+    let linked = linked_worktree(path, rules)
+    let is_lost = linked.root is .None && (linked.is_linked || is_inside(path, places.managed))
+    if is_lost { return .None }
+    let root = linked.root ?? path
+    if rules.access(root) is .Open {} else { return unread_place(root, places, rules) }
+    if root == "/" || is_inside(root, places.managed) || is_excluded(root, places.temporary) || !server.files.is_folder(root) { return .None }
+    .Some(place_at(root, .None))
+}
+
+priv fn unread_place(path: str, places: Places, rules: Rules) -> Option<Found> {
+    if is_inside(path, places.managed) || is_excluded(path, places.temporary) { return .None }
+    match rules.access(path) {
+        .Held { folder } => .Some(place_at(path, .Some(folder))),
+        _ => .None,
+    }
+}
+
+priv fn place_at(path: str, folder: Option<server.values.Value>) -> Found { Found { path: path.clone(), count: 0, at: .None, at_ms: NEVER_ACTIVE, folder: folder.clone() } }
+
+priv fn is_excluded(path: str, temporary: str) -> bool {
+    let parts = [part.clone() for part in path.split("/") if part != ""]
+    if parts.contains(".codevisor") || is_inside(path, temporary) || TEMPORARY.to_vec().any({ root => is_inside(path, root) }) { return true }
+    for at in 1..parts.len() { if parts[at] == "folders" && parts[at - 1] == "var" { return at + 3 < parts.len() && parts[at + 3] == "T" } }
+    false
+}
+
+priv fn note_chat(mut found: Vec<Found>, place: Found, at: Option<str>) {
+    let at_ms = server.text.moment_of(at ?? "") ?? NEVER_ACTIVE
+    let index = found.find_index({ known => known.path == place.path && (known.folder is .None) == (place.folder is .None) }) ?? found.len()
+    if index == found.len() { found.push(place.clone()) }
+    found[index].count += 1
+    if at_ms <= found[index].at_ms { return }
+    found[index].at = at.clone()
+    found[index].at_ms = at_ms
+}
+
+priv fn sort_by_activity(mut found: Vec<Found>) {
+    server.text.sort_by_name(mut found, .Base, { project => server.files.name_of(project.path) })
+    found.sort_by_key({ project => (0 - project.at_ms, 0 - project.count.to_i64()) })
+}
+
+priv fn linked_worktree(checkout: str, rules: Rules) -> Worktree needs { std.sys.Fs } {
+    let marker = "$checkout/.git"
+    if !server.files.exists(marker) || server.files.is_folder(marker) { return Worktree { is_linked: false } }
+    Worktree { is_linked: true, root: worktree_root(checkout, marker, rules) }
+}
+
+priv fn worktree_root(checkout: str, marker: str, rules: Rules) -> Option<str> needs { std.sys.Fs } {
+    let folder = server.files.resolved(checkout, git_folder_in(first_text(marker)?)?)
+    if rules.access(folder) is .Open {} else { return .Some(server.text.first_match(folder, WORKTREE_FOLDER)?.said(1)) }
+    let common = std.text.trim(first_text("$folder/commondir")?).clone()
+    if common == "" { return .None }
+    let shared = std.path.normalize(server.files.resolved(folder, common))
+    let root = server.files.folder_of(shared)
+    if server.files.name_of(shared) != ".git" || !server.files.is_folder(root) { return .None }
+    .Some(root)
+}
+
+priv fn git_folder_in(text: str) -> Option<str> {
+    let line = text.split("\n")[0].clone()
+    if !line.starts_with("gitdir:") { return .None }
+    let folder = std.text.trim(line["gitdir:".len()..]).clone()
+    if folder == "" { .None } else { .Some(folder) }
+}
+
+priv fn first_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(path) else { return .None }
+    .Some(text.clone())
+}

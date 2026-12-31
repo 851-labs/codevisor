@@ -1,0 +1,96 @@
+namespace server.checkouts
+
+pub linear struct Scans { priv state: std.sync.Shared<std.sync.Mutex<State>> }
+
+priv struct State { next_id: u64, scans: Vec<Scan>, recordings: Vec<Recording> }
+
+priv struct Scan { id: u64, folder: str, stage: Stage, readers: u64 }
+
+priv enum Stage { Queued, Running, Done { tree: Result<str, server.thrown.Thrown> } }
+
+priv struct Recording { id: u64, folder: str }
+
+priv struct Seat { id: u64, leads: bool }
+
+priv const LOOK_MS: i64 = 2
+
+pub fn Scans.new() -> Scans { Scans { state: std.sync.Shared.new_mutex(State { next_id: 0, scans: [], recordings: [] }) } }
+
+pub fn Scans.share(scans: Scans) -> Scans { Scans { state: scans.state.share() } }
+
+pub fn Scans.release(move scans: Scans) {
+    let Scans { state } = move scans
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Scans.shared_tree(scans: Scans, folder: str, scan: () -> Result<str, server.thrown.Thrown>) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let seat = scans.state.with_mutex({ mut state => state.join(folder) })
+    if seat.leads {
+        while !scans.state.with_mutex({ mut state => state.starts(seat.id, folder) }) { look_again() }
+        let tree = scan()
+        scans.state.with_mutex({ mut state => state.settle(seat.id, tree) })
+    }
+    loop {
+        if scans.state.with_mutex({ mut state => state.take(seat.id) }) is .Some(tree) { return tree? }
+        look_again()
+    }
+}
+
+pub fn Scans.begin_recording(scans: Scans, folder: str) -> u64 needs { std.sys.Clock } {
+    let id = scans.state.with_mutex({ mut state => state.enter(folder) })
+    while scans.state.with_mutex({ mut state => state.has_earlier(id, folder) }) { look_again() }
+    id
+}
+
+pub fn Scans.is_superseded(scans: Scans, id: u64, folder: str) -> bool { scans.state.with_mutex({ mut state => state.has_later(id, folder) }) }
+
+pub fn Scans.end_recording(scans: Scans, id: u64) { scans.state.with_mutex({ mut state => { state.recordings = [known.clone() for known in state.recordings if known.id != id] } }) }
+
+priv fn State.number(mut state: State) -> u64 {
+    state.next_id += 1
+    state.next_id
+}
+
+priv fn State.join(mut state: State, folder: str) -> Seat {
+    for known in mut state.scans {
+        if known.folder != folder || !(known.stage is .Queued) { continue }
+        known.readers += 1
+        return Seat { id: known.id, leads: false }
+    }
+    let id = state.number()
+    state.scans.push(Scan { id, folder: folder.clone(), stage: .Queued, readers: 1 })
+    Seat { id, leads: true }
+}
+
+priv fn State.starts(mut state: State, id: u64, folder: str) -> bool {
+    if state.scans.any({ known => known.folder == folder && known.stage is .Running }) { return false }
+    for known in mut state.scans { if known.id == id { known.stage = .Running } }
+    true
+}
+
+priv fn State.settle(mut state: State, id: u64, tree: Result<str, server.thrown.Thrown>) { for known in mut state.scans { if known.id == id { known.stage = .Done(tree.clone()) } } }
+
+priv fn State.take(mut state: State, id: u64) -> Option<Result<str, server.thrown.Thrown>> {
+    let found: Option<Result<str, server.thrown.Thrown>> = .None
+    for known in mut state.scans {
+        if known.id != id { continue }
+        if known.stage is .Done { tree } {
+            known.readers -= 1
+            found = .Some(tree.clone())
+        }
+    }
+    if found is .Some(_) { state.scans = [known.clone() for known in state.scans if known.readers > 0] }
+    found
+}
+
+priv fn State.enter(mut state: State, folder: str) -> u64 {
+    let id = state.number()
+    state.recordings.push(Recording { id, folder: folder.clone() })
+    id
+}
+
+priv fn State.has_later(state: State, id: u64, folder: str) -> bool { state.recordings.any({ known => known.folder == folder && known.id > id }) }
+
+priv fn State.has_earlier(state: State, id: u64, folder: str) -> bool { state.recordings.any({ known => known.folder == folder && known.id < id }) }
+
+priv fn look_again() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(LOOK_MS)) }

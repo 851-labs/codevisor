@@ -1,0 +1,27 @@
+namespace server.storage
+
+pub fn tree_bytes(source: str, on_look: (u64) -> ()) -> u64 needs { WalkHost } fails { server.thrown.Thrown } { walk(.Measure { source: source.clone() }, on_look)?.bytes }
+
+fn Walker.measure_folder(walker: Walker, source: str, relative: str) -> Vec<str> needs { WalkHost } fails { server.thrown.Thrown } {
+    let children: Vec<str> = []
+    let names: Option<Vec<str>> = try names_in(server.files.join(source, relative))
+    for name in names ?? [] {
+        let info: Option<std.sys.Stat> = try server.files.item_info(server.files.join(server.files.join(source, relative), name))
+        let found = info ?? continue
+        if found.kind == .Dir {
+            children.push(server.files.join(relative, name))
+            continue
+        }
+        if found.nlink > 1 && !walker.note_link(found, name) { continue }
+        walker.count(found.len)
+    }
+    children
+}
+
+fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let listing = try { std.sys.Fs.list_lossless(folder)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "scandir", folder)
+    }
+    if listing.invalid.len() > 0 { fail server.thrown.Thrown.plain("$folder has a file whose name can’t be read.") }
+    [entry.name.clone() for entry in listing.entries]
+}

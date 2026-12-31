@@ -1,0 +1,69 @@
+namespace server.terminals
+
+@derive(Copy, Eq, Show) pub enum Activity { Idle, Working, Done, Blocked, Error }
+
+pub fn Activity.name(activity: Activity) -> str {
+    match activity { .Idle => "idle", .Working => "working", .Done => "done", .Blocked => "blocked", .Error => "error" }
+}
+
+@derive(Eq, Show) pub struct TitleStatus { pub title: Option<str>, pub activity: Option<Activity> }
+
+pub const NO_TITLE: TitleStatus = TitleStatus { title: .None, activity: .None }
+
+priv const ACTIVITY_GLYPHS: str = "·✢✳✶✻✽◐◓◑◒"
+priv const SPINNER_GLYPHS: str = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+priv const FIRST_BRAILLE: u32 = 0x2800
+priv const LAST_BRAILLE: u32 = 0x28ff
+priv const FIRST_CIRCLE: u32 = 0x25d0
+priv const LAST_CIRCLE: u32 = 0x25d3
+
+pub fn title_status(raw: str) -> TitleStatus {
+    let title = without_glyph(std.text.trim(raw))
+    TitleStatus { title: if title == "" { .None } else { .Some(title) }, activity: activity_in(raw) }
+}
+
+priv fn activity_in(raw: str) -> Option<Activity> {
+    if starts_with_working_glyph(raw) || has_spinner(raw) { return .Some(.Working) }
+    if raw.starts_with("✳ ") { .Some(.Idle) } else { .None }
+}
+
+priv fn without_glyph(title: str) -> str {
+    let .Some(glyph) = first_letter(title) else { return title.clone() }
+    let rest = after_first(title)
+    if !is_activity_glyph(glyph) || !starts_with_space_or_ends(rest) { return title.clone() }
+    std.text.trim(rest).clone()
+}
+
+priv fn is_activity_glyph(glyph: std.text.Char) -> bool { is_braille(glyph) || holds(ACTIVITY_GLYPHS, glyph) }
+
+priv fn is_braille(glyph: std.text.Char) -> bool {
+    let code: u32 = glyph
+    code >= FIRST_BRAILLE && code <= LAST_BRAILLE
+}
+
+priv fn starts_with_space_or_ends(rest: str) -> bool {
+    match first_letter(rest) { .Some(letter) => std.text.is_whitespace(letter), .None => true }
+}
+
+priv fn starts_with_working_glyph(raw: str) -> bool {
+    let .Some(glyph) = first_letter(raw) else { return false }
+    let code: u32 = glyph
+    let is_working = is_braille(glyph) || code >= FIRST_CIRCLE && code <= LAST_CIRCLE
+    is_working && after_first(raw).starts_with(" ")
+}
+
+priv fn has_spinner(raw: str) -> bool {
+    std.text.split(raw, " ").any({ word => std.text.char_count(word) == 1 && SPINNER_GLYPHS.contains(word) })
+}
+
+priv fn first_letter(text: str) -> Option<std.text.Char> {
+    for letter in text.chars() { return .Some(letter) }
+    .None
+}
+
+priv fn after_first(text: str) -> str { text[std.text.scalar_len(std.bytes.of_str(text)[0])..].clone() }
+
+priv fn holds(letters: str, wanted: std.text.Char) -> bool {
+    for letter in letters.chars() { if letter == wanted { return true } }
+    false
+}

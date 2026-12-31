@@ -1,0 +1,95 @@
+namespace server.browser
+
+priv struct Collected { saved: Vec<server.values.Value>, failed: Vec<server.values.Value> }
+
+
+fn collect_assets(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "pageAssets.list" => .Some(list_assets(act, page)?),
+        "pageAssets.bundle" => .Some(bundle_assets(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn list_assets(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let found = act.browser.evaluate(page, server.elements.call_with(server.elements.PAGE_ASSETS, []))?
+    let id = server.db.new_id()
+    let assets = named_assets(found.items_of("assets").to_vec())
+    let drawings = named_drawings(found.items_of("inlineSvgs").to_vec())
+    let inventory = server.values.object().with_text("pageUrl", found.said("pageUrl")).with("assets", server.values.list(assets)).with("inlineSvgs", server.values.list(drawings))
+    act.app.browsers.keep_inventory(id, inventory)
+    let summary = server.values.object().with("byKind", counts_by_kind(inventory.items_of("assets").to_vec())).with_number("inlineSvgCount", inventory.items_of("inlineSvgs").len).with_number("totalCount", inventory.items_of("assets").len + inventory.items_of("inlineSvgs").len)
+    server.tabs.json_result(server.values.object().with_text("id", id).with_all(inventory).with("summary", summary))
+}
+
+priv fn named_assets(items: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let assets: Vec<server.values.Value> = []
+    for item in items {
+        let place = assets.len()
+        let sources = server.values.list([server.values.object().with_text("kind", "resource")])
+        assets.push(server.values.object().with_text("id", "a${place + 1}").with_all(item.clone()).with_text("name", asset_name(item, place)).with("sources", sources))
+    }
+    assets
+}
+
+priv fn named_drawings(items: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let drawings: Vec<server.values.Value> = []
+    for item in items {
+        let place = drawings.len() + 1
+        drawings.push(server.values.object().with_text("id", "s$place").with_all(item.clone()).with_text("name", "inline-$place.svg"))
+    }
+    drawings
+}
+
+priv fn asset_name(asset: server.values.Value, at: u64) -> str {
+    let fallback = "asset-${at + 1}"
+    let address: Option<std.url.Url> = try std.url.parse(asset.said("url"))
+    let path = (address ?? return fallback).path
+    let name = server.files.name_of(path)
+    if name == "" || name == "/" { fallback } else { name }
+}
+
+priv fn counts_by_kind(assets: Vec<server.values.Value>) -> server.values.Value {
+    let counts = server.values.object()
+    for asset in assets {
+        let kind = asset.said("kind")
+        counts.put(kind, server.values.number((counts.number_of(kind) ?? 0.0).to_u64() + 1))
+    }
+    counts
+}
+
+priv fn bundle_assets(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let id = act.text("inventoryId")?
+    let inventory = act.app.browsers.inventory(id) ?? fail plain("Unknown or expired page asset inventory")
+    let wanted: Vec<server.values.Value> = [asset.clone() for asset in inventory.items_of("assets").to_vec() if is_wanted(act.args, asset)]
+    let folder = server.files.join(server.files.join(act.app.settings.data, "browser/assets"), id)
+    server.files.create_private_folder(folder)?
+    let started = std.sys.Clock.now()
+    let collected = Collected { saved: [], failed: [] }
+    for asset in wanted { collected.fetch(act, page, asset, folder)? }
+    let manifest = server.files.join(folder, "manifest.json")
+    let told = server.values.object().with_text("inventoryId", id).with_text("pageUrl", inventory.said("pageUrl")).with("assets", server.values.list(collected.saved.clone())).with("failures", server.values.list(collected.failed.clone()))
+    server.files.write_privately(manifest, told.to_pretty_json())?
+    let summary = server.values.object().with_number("downloadedCount", collected.saved.len()).with_number("elapsedMs", (std.sys.Clock.now() - started) / NS_PER_MS).with_number("failedCount", collected.failed.len()).with_number("requestedCount", wanted.len())
+    server.tabs.json_result(server.values.object().with("assets", server.values.list(collected.saved)).with_text("directoryPath", folder).with("failures", server.values.list(collected.failed)).with_text("manifestPath", manifest).with("summary", summary))
+}
+
+priv fn is_wanted(args: server.values.Value, asset: server.values.Value) -> bool {
+    let ids = args.texts_of("assetIds")
+    let kinds = args.texts_of("kinds")
+    (!args.has("assetIds") || ids.contains(asset.said("id"))) && (!args.has("kinds") || kinds.contains(asset.said("kind")))
+}
+
+priv fn Collected.fetch(mut collected: Collected, act: Act, page: server.tabs.Page, asset: server.values.Value, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let fetched = act.browser.evaluate(page, server.elements.call_with(server.elements.FETCH_ASSET, [server.values.text(asset.said("url"))]))?
+    let told = server.values.object().with("contentType", fetched.part("mimeType") ?? server.values.null()).with_copy("id", asset)
+    let Option.Some(encoded) = fetched.owned("base64") else {
+        collected.failed.push(told.with_copy("name", asset).with_text("reason", fetched.owned("error") ?? "Download failed").with_copy("url", asset))
+        return
+    }
+    let safe_name = server.text.replaced(asset.said("name"), "[^a-zA-Z0-9._-]", { _ => "_" })
+    let path = server.files.join(folder, "${asset.said("id")}-$safe_name")
+    server.files.write_bytes(path, decoded(encoded).view_of())?
+    server.files.set_mode(path, 0o600)
+    collected.saved.push(told.with_copy("kind", asset).with_copy("name", asset).with_text("path", path).with_copy("url", asset))
+}

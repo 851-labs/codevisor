@@ -1,0 +1,49 @@
+namespace server.opencode
+
+pub fn Session.set_mode(session: Session, mode: str) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let _ = session.pick("mode", mode)?
+    session.change { mut state => state.emitter.update(server.values.object().with_text("modeId", mode)) }
+}
+
+pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let options = session.pick(id, value)?
+    let update = server.values.object().with_text("configId", id).with("configOptions", options.clone()).with_text("value", value)
+    if id == "mode" { update.put("modeId", server.values.text(value)) }
+    session.change { mut state => state.emitter.update(update.clone()) }
+    options
+}
+
+pub fn Session.answer_question(session: Session, id: str, answer: server.values.Value) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let reply = server.harness.passed(session.change { mut state => try state.answer(id, answer) })?
+    session.send_all([reply])
+}
+
+pub fn Session.reply_to_question(session: Session, id: str, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let text = server.harness.reply_text(prompt)
+    let reply = server.harness.passed(session.change { mut state => try state.reply(id, text) })?
+    session.send_all([reply])
+    text is .Some(_)
+}
+
+priv fn Session.pick(session: Session, option: str, value: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let change = session.change_for(option, value)?
+    session.change { mut state => state.choice.make(change) }
+    let path = session.about.path
+    let sent = match change {
+        .Model { model } => try session.engine.post("$path/model", server.values.object().with("model", model.to_value())),
+        .Agent { agent } => try session.engine.post("$path/agent", server.values.object().with_text("agent", agent)),
+    }
+    if sent is .Err(problem) { fail server.harness.failed(problem.message.clone()) }
+    session.change { mut state => state.catalog.options_for(state.choice) }
+}
+
+priv fn Session.change_for(session: Session, option: str, value: str) -> Change needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let known = session.change { mut state => try state.catalog.change_for(state.choice, option, value) }
+    if known is .Ok(change) { return change.clone() }
+    let folder = session.change { mut state => state.folder.clone() }
+    match try session.engine.load_catalog(folder) {
+        .Ok(catalog) => session.change { mut state => state.catalog = catalog.clone() },
+        .Err(problem) => fail server.harness.failed(problem.message.clone()),
+    }
+    server.harness.passed(session.change { mut state => try state.catalog.change_for(state.choice, option, value) })?
+}

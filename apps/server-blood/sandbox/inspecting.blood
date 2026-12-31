@@ -1,0 +1,15 @@
+namespace server.sandbox
+
+priv const PATIENCE_NS: u64 = 20000000000
+priv const TOO_SLOW: str = "The function couldn't be checked in time"
+
+pub fn read_only_problem(trees: server.processes.Trees, crew: server.processes.Crew, program: str, code: str) -> Option<str> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let sandbox = open_sandbox(trees, crew, program)?
+    sandbox.client.notify(INSPECT, .Some(server.values.object().with_text("code", code)))
+    let event = sandbox.next_within(PATIENCE_NS)
+    Sandbox.close(move sandbox)
+    match event {
+        .Some(.Ended { finished }) => finished.error,
+        _ => .Some(TOO_SLOW.clone()),
+    }
+}

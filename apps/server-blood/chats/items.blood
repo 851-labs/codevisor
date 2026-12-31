@@ -1,0 +1,158 @@
+namespace server.chats
+
+@derive(sql.Row) pub struct Item {
+    pub id: str,
+    pub position: i64,
+    pub role: str,
+    pub message_id: Option<str> = .None,
+    pub status: str,
+    pub created_at: str,
+    pub updated_at: str,
+    pub turn_id: Option<str> = .None,
+    pub started_at: Option<str> = .None,
+    pub completed_at: Option<str> = .None,
+    pub stop_reason: Option<str> = .None,
+    pub stop_detail: Option<str> = .None,
+    pub stop_kind: Option<str> = .None,
+    pub retryable: i64 = 0,
+    pub attachments: Option<str> = .None,
+    pub has_details: i64 = 0,
+    pub revision: i64 = 1,
+    pub origin: Option<str> = .None,
+    pub attribution: Option<str> = .None,
+    pub sent_by_agent_id: Option<str> = .None,
+    pub sent_by_agent_machine_id: Option<str> = .None,
+    pub plan_proposed_at: Option<str> = .None,
+    pub plan_resumed_at: Option<str> = .None,
+}
+
+@derive(sql.Row) pub struct ChatState { pub next_position: i64, pub current_item_id: Option<str> }
+
+priv const ENSURE_STATE: str = """
+    insert into session_chat_state (session_id, next_position, current_item_id)
+    values (?, 0, null) on conflict(session_id) do nothing
+    """
+priv const READ_STATE: str = "select next_position, current_item_id from session_chat_state where session_id = ?"
+priv const WRITE_STATE: str = "update session_chat_state set next_position = ?, current_item_id = ? where session_id = ?"
+priv const READ_ITEM: str = "select * from chat_items where id = ? and session_id = ?"
+priv const INSERT_ITEM: str = """
+    insert into chat_items (position, role, message_id, status, created_at, updated_at, turn_id,
+      started_at, completed_at, stop_reason, stop_detail, stop_kind, retryable, attachments,
+      has_details, revision, origin, attribution, sent_by_agent_id, sent_by_agent_machine_id,
+      plan_proposed_at, plan_resumed_at, id, session_id)
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    on conflict(id) do nothing
+    """
+priv const UPDATE_ITEM: str = """
+    update chat_items set position = ?, role = ?, message_id = ?, status = ?,
+      created_at = ?, updated_at = ?, turn_id = ?, started_at = ?, completed_at = ?,
+      stop_reason = ?, stop_detail = ?, stop_kind = ?, retryable = ?, attachments = ?,
+      has_details = ?, revision = ?, origin = ?, attribution = ?, sent_by_agent_id = ?,
+      sent_by_agent_machine_id = ?, plan_proposed_at = ?, plan_resumed_at = ?
+    where id = ? and session_id = ?
+    """
+priv const TOUCH_ITEM: str = "update chat_items set updated_at = ?, revision = revision + 1 where id = ? and session_id = ?"
+priv const LATEST_STREAMING: str = """
+    select id from chat_items
+    where session_id = ? and role = 'assistant' and status = 'streaming'
+    order by position desc limit 1
+    """
+priv const USER_ITEM_BY_MESSAGE: str = "select id from chat_items where session_id = ? and role = 'user' and message_id = ? limit 1"
+priv const PUT_PART: str = """
+    insert into chat_parts (id, item_id, position, kind, text, data_json, revision)
+    values (?, ?, ?, ?, ?, null, 1)
+    on conflict(item_id, position) do update set
+      kind = excluded.kind, text = excluded.text, revision = chat_parts.revision + 1
+    """
+priv const READ_ROUTE: str = "select item_id from chat_item_routes where session_id = ? and route_key = ?"
+priv const WRITE_ROUTE: str = """
+    insert into chat_item_routes (session_id, route_key, item_id) values (?, ?, ?)
+    on conflict(session_id, route_key) do update set item_id = excluded.item_id
+    """
+priv const MOVE_TURN_ROUTES: str = """
+    update chat_item_routes set item_id = ?
+    where session_id = ? and item_id = ? and route_key like 'turn:%'
+    """
+priv const TRANSCRIPT_MIGRATED: str = "select 1 from backfill_jobs where id = 'persisted-transcript-state-v1' and state = 'completed'"
+
+pub fn chat_state(mut db: server.db.Database, chat: str) -> ChatState needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(ENSURE_STATE, [sql.text(chat)])?
+    db.first<ChatState>(READ_STATE, [sql.text(chat)])? ?? ChatState { next_position: 0, current_item_id: .None }
+}
+
+pub fn set_chat_state(mut db: server.db.Database, chat: str, state: ChatState) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(WRITE_STATE, [.Int(state.next_position), server.db.maybe(state.current_item_id), sql.text(chat)])?
+}
+
+pub fn read_item(mut db: server.db.Database, chat: str, id: str) -> Option<Item> needs { server.db.Host } fails { server.db.Failure } {
+    db.first<Item>(READ_ITEM, [sql.text(id), sql.text(chat)])?
+}
+
+pub fn insert_item(mut db: server.db.Database, chat: str, item: Item) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(INSERT_ITEM, item.values(chat))?
+}
+
+pub fn put_item(mut db: server.db.Database, chat: str, item: Item) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(UPDATE_ITEM, item.values(chat))?
+}
+
+pub fn touch_item(mut db: server.db.Database, chat: str, id: str, at: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(TOUCH_ITEM, [sql.text(at), sql.text(id), sql.text(chat)])?
+}
+
+pub fn latest_streaming(mut db: server.db.Database, chat: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } { db.text(LATEST_STREAMING, [sql.text(chat)])? }
+
+pub fn user_item_for(mut db: server.db.Database, chat: str, message: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    db.text(USER_ITEM_BY_MESSAGE, [sql.text(chat), sql.text(message)])?
+}
+
+pub fn put_part(mut db: server.db.Database, item: str, kind: str, text: str) needs { server.db.Host } fails { server.db.Failure } {
+    let position: i64 = if kind == "text" { 0 } else { 1 }
+    let _ = db.run(PUT_PART, [sql.text("$item:$kind"), sql.text(item), .Int(position), sql.text(kind), sql.text(text)])?
+}
+
+pub fn route(mut db: server.db.Database, chat: str, key: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } { db.text(READ_ROUTE, [sql.text(chat), sql.text(key)])? }
+
+pub fn route_of(mut db: server.db.Database, chat: str, kind: str, id: Option<str>) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(known) = id else { return .None }
+    route(mut db, chat, "$kind:$known")?
+}
+
+pub fn set_route(mut db: server.db.Database, chat: str, key: str, item: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(WRITE_ROUTE, [sql.text(chat), sql.text(key), sql.text(item)])?
+}
+
+pub fn move_turn_routes(mut db: server.db.Database, chat: str, from: str, to: str) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(MOVE_TURN_ROUTES, [sql.text(to), sql.text(chat), sql.text(from)])?
+}
+
+pub fn has_transcript_state(mut db: server.db.Database) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(TRANSCRIPT_MIGRATED, [])? }
+
+priv fn Item.values(item: Item, chat: str) -> Vec<sql.Val> {
+    [
+        .Int(item.position),
+        sql.text(item.role),
+        server.db.maybe(item.message_id),
+        sql.text(item.status),
+        sql.text(item.created_at),
+        sql.text(item.updated_at),
+        server.db.maybe(item.turn_id),
+        server.db.maybe(item.started_at),
+        server.db.maybe(item.completed_at),
+        server.db.maybe(item.stop_reason),
+        server.db.maybe(item.stop_detail),
+        server.db.maybe(item.stop_kind),
+        .Int(item.retryable),
+        server.db.maybe(item.attachments),
+        .Int(item.has_details),
+        .Int(item.revision),
+        server.db.maybe(item.origin),
+        server.db.maybe(item.attribution),
+        server.db.maybe(item.sent_by_agent_id),
+        server.db.maybe(item.sent_by_agent_machine_id),
+        server.db.maybe(item.plan_proposed_at),
+        server.db.maybe(item.plan_resumed_at),
+        sql.text(item.id),
+        sql.text(chat),
+    ]
+}

@@ -1,0 +1,55 @@
+namespace server.claude
+
+priv const OLDEST_VERSION: str = "2.0.0"
+priv const RESUMES_TURNS_SINCE: str = "2.1.311"
+priv const VERSION_PATIENCE_NS: u64 = 5000000000
+priv const VERSION_IN_TEXT: str = "\\d+\\.\\d+\\.\\d+"
+
+pub fn checked_version(host: server.harness.Host, program: str) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let key = "claude/version/$program/${server.harness.program_identity(program)}"
+    let version = match host.memory.recall(key) {
+        .Some(known) => (known.as_text() ?? "").to_owned(),
+        .None => version_of(host, program)?,
+    }
+    host.memory.keep(key, server.values.text(version))
+    if is_older(version, OLDEST_VERSION) {
+        fail server.harness.failed("Claude Code $version is older than the required $OLDEST_VERSION. Update with: claude update")
+    }
+    version
+}
+
+pub fn resumes_turns(version: str) -> bool { !is_older(version, RESUMES_TURNS_SINCE) }
+
+pub fn is_older(version: str, than: str) -> bool {
+    let left = version_parts(version)
+    let right = version_parts(than)
+    for at in 0..std.num.max(left.len(), right.len()) {
+        let mine = part_at(left, at)
+        let theirs = part_at(right, at)
+        if mine != theirs { return mine < theirs }
+    }
+    false
+}
+
+priv fn version_of(host: server.harness.Host, program: str) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let asking = server.processes.Launch {
+        program: program.clone(),
+        args: ["--version"],
+        folder: host.folder.clone(),
+        env: .Some(host.shell_env()),
+        timeout_ns: VERSION_PATIENCE_NS,
+    }
+    let output = match try asking.asked() {
+        .Ok(known) => known.clone(),
+        .Err(problem) => fail server.harness.failed("claude --version failed: ${problem.message}"),
+    }
+    if output.status != .Code(0) { fail server.harness.failed("claude --version failed: Command failed: $program --version\n${output.stderr}") }
+    let .Some(found) = server.text.first_match(output.stdout, VERSION_IN_TEXT) else {
+        fail server.harness.failed("Could not parse claude version from: ${std.text.trim(output.stdout)}")
+    }
+    found.said(0)
+}
+
+priv fn version_parts(version: str) -> Vec<u64> { [server.text.leading_number(part) ?? 0 for part in version.split(".")] }
+
+priv fn part_at(parts: Vec<u64>, at: u64) -> u64 { if at < parts.len() { parts[at] } else { 0 } }

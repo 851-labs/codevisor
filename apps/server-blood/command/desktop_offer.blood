@@ -1,0 +1,29 @@
+namespace server.command
+
+priv const DECLINED: str = "desktop-declined"
+priv const SETUP_FAILED: str = "desktop-setup-failed"
+
+fn offer_desktop(desk: Desk, port: Option<u64>) needs { server.app.AppHost } {
+    let machine = machine_of(desk)
+    if !machine.has_desktops() || server.files.exists(server.files.join(desk.data, DECLINED)) { return }
+    let found = DesktopServer { port: port_of(desk, port) }.look() ?? return
+    if has_nothing_to_offer(machine, found) { return }
+
+    say("\nThis machine can have a desktop that you watch and control from Codevisor.")
+    if !(answered_yes("Set up a desktop?") ?? return) {
+        note(desk, DECLINED)
+        return say("No desktop set up. Add one any time with: $SETUP_DESKTOP")
+    }
+    if set_up_desktop(desk, port, false) == OK { return }
+    note(desk, SETUP_FAILED)
+    complain("The desktop wasn't set up. Try again with: $SETUP_DESKTOP")
+}
+
+priv fn has_nothing_to_offer(machine: server.desktops.Machine, found: server.values.Value) -> bool needs { server.app.AppHost } {
+    let is_set_up = found.is_text("state", "running") || found.is_text("state", "stopped")
+    if is_set_up && !found.is_on("unmanaged") { return true }
+    if found.is_text("sudo", "none") && !is_root() { return true }
+    !found.texts_of("missing").is_empty() && machine.install_family(machine.release()) is .None
+}
+
+priv fn note(desk: Desk, mark: str) needs { std.sys.Fs } { let _: Option<()> = try server.files.write_text(server.files.join(desk.data, mark), "\n") }

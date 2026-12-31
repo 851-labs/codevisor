@@ -1,0 +1,34 @@
+namespace server.projects
+
+pub fn is_scratch(app: server.app.App, project: server.values.Value) -> bool { has_folder(project, { folder => app.settings.places().is_scratch(folder) }) }
+
+pub fn is_of_bot(app: server.app.App, project: server.values.Value) -> bool { has_folder(project, { folder => app.settings.places().is_bot(folder) }) }
+
+pub fn probed(app: server.app.App, project: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    let is_plain = is_scratch(app, project) || is_of_bot(app, project)
+    let here: Vec<str> = [location.said("folderPath") for location in project.items_of("locations") if location.said("serverId") == app.settings.id]
+    let existing = existing_folders(app, here)?
+    let locations: Vec<server.values.Value> = []
+    for location in project.items_of("locations") {
+        let folder = location.said("folderPath")
+        if location.said("serverId") != app.settings.id || !existing.contains(folder) {
+            locations.push(location.clone())
+            continue
+        }
+        locations.push(location.clone().with_flag("isGitRepository", !is_plain && is_git_folder(app, folder)?))
+    }
+    let shown = project.clone()
+    shown.remove("repoKey")
+    shown.remove("isScratch")
+    shown.remove("isBot")
+    let key: Option<str> = if project.owned("repoUrl") is .Some(url) { server.workspaces.repo_key(url) } else { .None }
+    shown = shown.with_some_text("repoKey", key).with("locations", server.values.list(locations))
+    if is_scratch(app, project) { shown = shown.with_flag("isScratch", true) }
+    if is_of_bot(app, project) { shown = shown.with_flag("isBot", true) }
+    shown
+}
+
+priv fn has_folder(project: server.values.Value, wanted: (str) -> bool) -> bool {
+    for location in project.items_of("locations") { if wanted(location.said("folderPath")) { return true } }
+    false
+}

@@ -1,0 +1,65 @@
+namespace server.prompts
+
+pub fn prompt_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sessions/:id/queue")? is .Some(chat) { return .Some(server.http.ok(shown_queue(app, chat)?)) }
+    if request.id_at("PATCH", "/v1/sessions/:id/queue")? is .Some(chat) {
+        let payload = connection.shaped("ReorderQueuedPromptsRequest")?
+        let _ = app.with_store({ mut store => server.chats.reorder_prompts(mut store.db, chat, payload.texts_of("queueItemIds"))? })?
+        return .Some(server.http.ok(publish_queue(app, chat)?))
+    }
+    if request.id_at("POST", "/v1/sessions/:id/prompt")? is .Some(chat) {
+        let payload = connection.shaped("PromptRequest")?
+        return .Some(server.http.json(202, send_prompt(app, chat, payload, server.fleet.caller_agent(app, request))?))
+    }
+    queued_prompt_reply(app, request, mut connection)?
+}
+
+priv fn queued_prompt_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.at("PATCH", "/v1/sessions/:id/queue/:queueId")? is .Some(found) {
+        let payload = connection.shaped("UpdateQueuedPromptRequest")?
+        return .Some(server.http.ok(changed_prompt(app, found.said("id"), found.said("queueId"), payload)?))
+    }
+    if request.at("DELETE", "/v1/sessions/:id/queue/:queueId")? is .Some(found) {
+        drop_queued(app, found.said("id"), found.said("queueId"))?
+        return .Some(server.http.no_content())
+    }
+    if request.at("POST", "/v1/sessions/:id/queue/:queueId/send-now")? is .Some(found) {
+        return .Some(server.http.ok(sent_now(app, found.said("id"), found.said("queueId"))?))
+    }
+    .None
+}
+
+priv fn changed_prompt(app: server.app.App, chat: str, id: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let files = payload.part("attachments")
+    if files is .Some(given) { require_known_files(app, given.items().to_vec())? }
+    let item = app.with_store({ mut store => server.chats.update_prompt(mut store.db, chat, id, payload.said("text"), files.clone())? })?
+    let _ = publish_queue(app, chat)?
+    item
+}
+
+priv fn drop_queued(app: server.app.App, chat: str, id: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if is_steered(app, chat, id)? {
+        let agent = server.sessions.agent_of(app, chat)?.said("sessionId")
+        let is_withdrawn = server.sessions.ask_agent(app, "withdrawSteer", agent, server.values.object().with_text("steerId", id))?.as_flag() ?? false
+        if !is_withdrawn { fail server.http.refused(409, "This message already reached the agent.") }
+    }
+    app.with_store({ mut store => server.chats.delete_prompt(mut store.db, chat, id)? })?
+    let _ = publish_queue(app, chat)?
+}
+
+priv fn sent_now(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    refuse_while_updating(app, chat)?
+    if is_steered(app, chat, id)? {
+        let agent = server.sessions.agent_of(app, chat)?.said("sessionId")
+        if !interrupt_step(app, agent)? { let _ = server.sessions.cancel_turn(app, chat)? }
+        return accepted(chat, id, delivered("steered"))
+    }
+    let outcome = send_now(app, chat, id)?
+    drain_later(app, chat)
+    accepted(chat, id, outcome)
+}
+
+priv fn is_steered(app: server.app.App, chat: str, id: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    for item in shown_queue(app, chat)?.items() { if item.said("id") == id && item.is_on("steered") { return true } }
+    false
+}

@@ -1,0 +1,150 @@
+namespace server.plugins.events
+
+linear struct Worker { app: server.app.App, source: server.values.Value, key: str, stop: Stop }
+
+pub struct Trouble { pub message: str }
+
+priv const SOURCES_LANE: str = "plugin-events:sources"
+priv const FIRST_RETRY_MS: f64 = 5000.0
+priv const LONGEST_RETRY_MS: f64 = 300000.0
+priv const MOST_DOUBLINGS: u64 = 10
+
+pub fn start_watching(app: server.app.App) needs { server.app.AppHost } {
+    deliver_pending(app)
+    refresh_sources(app)
+}
+
+pub fn refresh_soon(app: server.app.App) needs { server.app.AppHost } { app.later(.WatchSources, server.values.object()) }
+
+pub fn connection_changed(app: server.app.App, id: str) needs { server.app.AppHost } {
+    forget_types(app, id)
+    refresh_soon(app)
+}
+
+pub fn refresh_sources(app: server.app.App) needs { server.app.AppHost } {
+    app.in_lane(SOURCES_LANE, { =>
+        let wanted = wanted_sources(app) catch {
+            server.http.Refused { message, .. } => return log_source_trouble(message),
+            server.db.Failure { message, .. } => return log_source_trouble(message),
+        }
+        let keys = [source_key(source) for source in wanted]
+        for key in app.watching.keys() { if !keys.contains(key) { app.watching.stop(key) } }
+        for source in wanted { start_source(app, source) }
+        let settled = try settle_inboxes(app, wanted)
+        if settled is .Err(refused) { log_source_trouble(refused.message) }
+    })
+}
+
+priv fn wanted_sources(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let subscriptions = app.with_store({ mut store => server.plugins.subscriptions(mut store.db, .None)? })?
+    if subscriptions.len() == 0 { return [] }
+    let off = turned_off(app)?
+    let keys: Vec<str> = []
+    let wanted: Vec<server.values.Value> = []
+    for subscription in subscriptions {
+        let key = source_key(subscription)
+        if subscription.owned("pausedReason") is .Some(_) || off.contains(subscription.said("serverId")) || keys.contains(key) { continue }
+        keys.push(key)
+        wanted.push(source_of(subscription))
+    }
+    wanted
+}
+
+priv fn start_source(app: server.app.App, source: server.values.Value) needs { server.app.AppHost } {
+    let key = source_key(source)
+    let .Some(stop) = app.watching.begin(key, source) else { return }
+    let worker = Worker { app: app.share(), source: source.clone(), key, stop: move stop }
+    app.crew.keep(std.sys.Thread.spawn<Worker, ()>(move worker, std.sys.Thread.Options {}, |move worker| {
+        worker.run()
+        Worker.end(move worker)
+    }), { move refused => Worker.end(move refused) })
+}
+
+priv fn Worker.end(move worker: Worker) needs { server.app.AppHost } {
+    let Worker { app, source, key, stop } = move worker
+    Stop.release(move stop)
+    server.app.App.release(move app)
+}
+
+priv fn Worker.run(worker: Worker) needs { server.app.AppHost } {
+    let failures: u64 = 0
+    while !worker.is_over() {
+        match try worker.run_once() {
+            .Ok(delay) => {
+                failures = 0
+                worker.stop.wait(delay)
+            },
+            .Err(_) => {
+                failures += 1
+                worker.stop.wait(retry_delay(failures))
+            },
+        }
+    }
+}
+
+fn Worker.is_over(worker: Worker) -> bool { worker.stop.is_set() || worker.app.is_closing() }
+
+priv fn Worker.run_once(worker: Worker) -> f64 needs { server.app.AppHost } fails { Trouble } {
+    if worker.source.is_text("serverId", server.plugins.clock.PLUGIN) { return worker.run_clock()? }
+    let name = worker.source.said("eventName")
+    let type = known(try type_named(worker.app, worker.source.said("serverId"), name))? ?? fail Trouble { message: "Event type is unavailable: $name" }
+    let modes = type.texts_of("delivery")
+    if modes.contains("push") { return worker.follow_stream()? }
+    if modes.contains("poll") { return worker.poll()? }
+    if modes.contains("webhook") && worker.app.cloud.device() is .Some(_) { return worker.hold_webhook(type)? }
+    fail Trouble { message: "No supported delivery for $name" }
+}
+
+priv fn Worker.run_clock(worker: Worker) -> f64 needs { server.app.AppHost } fails { Trouble } {
+    let now = server.text.now_ms()
+    if server.plugins.clock.due_run(worker.source, worker.cursor()?, now) is .Some(fired) {
+        worker.take([fired.occurrence])?
+        worker.save_cursor(.Some(fired.cursor))?
+    }
+    server.plugins.clock.wait_ms(worker.source, now)
+}
+
+fn Worker.cursor(worker: Worker) -> Option<str> needs { server.app.AppHost } fails { Trouble } {
+    stored(try worker.app.with_store({ mut store => server.plugins.event_cursor(mut store.db, worker.key)? }))?
+}
+
+fn Worker.save_cursor(worker: Worker, cursor: Option<str>) needs { server.app.AppHost } fails { Trouble } {
+    if cursor is .None { return }
+    stored(try worker.app.with_store({ mut store => server.plugins.save_event_cursor(mut store.db, worker.key, cursor)? }))?
+}
+
+fn Worker.take(worker: Worker, occurrences: Vec<server.values.Value>) needs { server.app.AppHost } fails { Trouble } {
+    let _ = try { take_occurrences(worker.app, worker.source, occurrences)? } catch {
+        server.db.Failure { message, .. } => fail Trouble { message },
+        server.http.Refused { message, .. } => fail Trouble { message },
+    }
+}
+
+fn stored<T: std.Clone>(outcome: Result<T, server.db.Failure>) -> T fails { Trouble } {
+    match outcome {
+        .Ok(value) => value.clone(),
+        .Err(failure) => fail Trouble { message: failure.message.clone() },
+    }
+}
+
+fn known<T: std.Clone>(outcome: Result<T, server.http.Refused>) -> T fails { Trouble } {
+    match outcome {
+        .Ok(value) => value.clone(),
+        .Err(refused) => fail Trouble { message: refused.message.clone() },
+    }
+}
+
+fn answered<T: std.Clone>(outcome: Result<T, server.upstream.Problem>) -> T fails { Trouble } {
+    match outcome {
+        .Ok(value) => value.clone(),
+        .Err(problem) => fail Trouble { message: problem.message.clone() },
+    }
+}
+
+fn retry_delay(failures: u64) -> f64 {
+    let delay = FIRST_RETRY_MS
+    for _ in 1..std.num.min(failures, MOST_DOUBLINGS) { delay = delay * 2.0 }
+    std.f64.min(delay, LONGEST_RETRY_MS)
+}
+
+fn log_source_trouble(problem: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("Couldn't refresh the plugin events: $problem") }

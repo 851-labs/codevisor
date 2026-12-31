@@ -1,0 +1,71 @@
+namespace server.wire
+
+pub linear struct Outgoing { priv letters: std.sync.Sink<Letter> }
+
+pub linear struct Writer { priv letters: std.sync.Channel<Letter>, priv fd: std.os.Fd }
+
+priv linear enum Letter { Message { frame: Frame }, Marker { reached: std.sync.Sink<()> }, End }
+
+fn open_outgoing(move fd: std.os.Fd) -> (Outgoing, Writer) {
+    let letters = std.sync.Channel.unbounded<Letter>()
+    (Outgoing { letters: letters.sink() }, Writer { letters: move letters, fd: move fd })
+}
+
+pub fn Outgoing.share(outgoing: Outgoing) -> Outgoing { Outgoing { letters: outgoing.letters.share() } }
+
+pub fn Outgoing.send(outgoing: Outgoing, frame: Frame) { outgoing.post(.Message { frame: frame.clone() }) }
+
+pub fn Outgoing.finish(outgoing: Outgoing) { outgoing.post(.End) }
+
+pub fn Outgoing.wait_until_sent(outgoing: Outgoing, patience_ns: u64) {
+    let reached = std.sync.Channel.unbounded<()>()
+    outgoing.post(.Marker { reached: reached.sink() })
+    let _ = reached.recv_timeout(patience_ns)
+    std.sync.Channel.release(move reached)
+}
+
+pub fn Outgoing.close(move outgoing: Outgoing) {
+    let Outgoing { letters } = move outgoing
+    std.sync.Sink.release(move letters)
+}
+
+pub fn Writer.run(writer: Writer) needs { std.sys.Fs, std.os.Libc } {
+    loop {
+        match move try writer.letters.recv() {
+            .Ok(.Message { frame }) => if (try std.sys.Fs.write_all(writer.fd, frame.bytes())) is .Err(_) { return },
+            .Ok(.Marker { reached }) => reach(move reached),
+            .Ok(.End) => {
+                let _ = try std.os.shutdown_write(writer.fd)
+                return
+            },
+            .Err(_) => return,
+        }
+    }
+}
+
+pub fn Writer.close(move writer: Writer) needs { std.sys.Fs } {
+    let Writer { letters, fd } = move writer
+    std.sync.Channel.close_drain(move letters, { move letter => Letter.drop(move letter) })
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn Outgoing.post(outgoing: Outgoing, move letter: Letter) {
+    match move outgoing.letters.send(move letter) {
+        .Ok(_) => {},
+        .Err(.Full { item }) => Letter.drop(move item),
+        .Err(.Closed { item }) => Letter.drop(move item),
+    }
+}
+
+priv fn reach(move reached: std.sync.Sink<()>) {
+    let _ = reached.try_send(())
+    std.sync.Sink.release(move reached)
+}
+
+priv fn Letter.drop(move letter: Letter) {
+    match move letter {
+        .Marker { reached } => std.sync.Sink.release(move reached),
+        .Message { frame } => {},
+        .End => {},
+    }
+}

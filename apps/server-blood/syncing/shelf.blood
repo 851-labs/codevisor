@@ -1,0 +1,23 @@
+namespace server.syncing
+
+pub struct Shelf { pub folder: str }
+
+priv const BUNDLE_NAME: str = "^[a-f0-9]{64}$"
+
+pub fn is_bundle_name(id: str) -> bool { server.text.matches(id, BUNDLE_NAME) }
+
+pub fn Shelf.has(shelf: Shelf, id: str) -> bool needs { std.sys.Fs } { is_bundle_name(id) && server.files.exists(shelf.path(id)) }
+
+pub fn Shelf.read(shelf: Shelf, id: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { server.thrown.Thrown } { server.files.bytes_of(shelf.path(id))? }
+
+pub fn Shelf.write(shelf: Shelf, id: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Random } fails { server.thrown.Thrown } {
+    server.files.create_folders(shelf.folder)?
+    let staged = "${shelf.path(id)}.${server.files.unique_name()}.tmp"
+    errdefer server.files.remove_quietly(staged)
+    server.files.write_bytes(staged, bytes)?
+    server.files.rename(staged, shelf.path(id))?
+}
+
+pub fn Shelf.remove(shelf: Shelf, id: str) needs { std.sys.Fs } { server.files.remove_quietly(shelf.path(id)) }
+
+priv fn Shelf.path(shelf: Shelf, id: str) -> str { server.files.join(shelf.folder, id) }

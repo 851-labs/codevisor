@@ -1,0 +1,57 @@
+namespace server.cursor
+
+pub struct Cursor {
+    turns: std.Map<str, Turn>,
+    next_turns: std.Map<str, u64>,
+    todos: Vec<Todo>,
+    agents: Agents,
+}
+
+pub fn Cursor.new() -> Cursor {
+    Cursor { turns: std.Map.new<str, Turn>(), next_turns: std.Map.new<str, u64>(), todos: [], agents: Agents.new() }
+}
+
+pub fn Cursor.take_update(mut cursor: Cursor, notice: server.acp.Notice) -> Vec<server.journal.Event> {
+    if cursor.agents.is_child(notice.session) {
+        if !server.acp.is_thread_update(notice.update) { return [] }
+        return cursor.agents.as_child(notice.session, cursor.mapped(notice))
+    }
+    if notice.update.is_text("sessionUpdate", "config_option_update") { return [options_event(notice)] }
+    cursor.mapped(notice)
+}
+
+pub fn Cursor.take_announcement(mut cursor: Cursor, params: server.values.Value) -> Vec<server.journal.Event> { cursor.agents.hear(params) }
+
+pub fn Cursor.take_task(cursor: Cursor, params: server.values.Value, session: str) -> Option<server.journal.Event> { cursor.agents.task_event(params, session) }
+
+pub fn image_event(params: server.values.Value, session: str) -> Option<server.journal.Event> {
+    let call = server.acp.owned_text(params, "toolCallId")?
+    let input = server.values.object().with_some_text("description", server.acp.owned_text(params, "description"))
+    if server.harness.is_list(params, "referenceImagePaths") { input = input.with_copy("referenceImagePaths", params) }
+    let event = server.values.object()
+        .with_text("kind", "other")
+        .with("rawInput", input)
+        .with_text("sessionUpdate", "tool_call_update")
+        .with_text("status", "completed")
+        .with_text("toolCallId", call)
+    let .Some(path) = server.acp.owned_text(params, "filePath") else { return .Some(server.acp.output_event(session, event)) }
+    .Some(server.acp.output_event(session, event
+        .with("locations", server.values.list([server.values.object().with_text("path", path)]))
+        .with("rawOutput", server.values.object().with_text("filePath", path))))
+}
+
+priv fn Cursor.mapped(mut cursor: Cursor, notice: server.acp.Notice) -> Vec<server.journal.Event> {
+    cursor.agents.mapped(notice.session, cursor.follow(notice))
+}
+
+priv fn options_event(notice: server.acp.Notice) -> server.journal.Event {
+    let event = server.acp.event_from(notice.session, notice.update)
+    let options = described_options(server.harness.field_of(event.payload, "configOptions") ?? server.values.list([]))
+    event.payload.put("configOptions", options)
+    event
+}
+
+pub fn Cursor.adopt(mut cursor: Cursor, session: str, move metadata: server.values.Value) -> server.values.Value {
+    let _ = cursor.complete_turn(session)
+    described(metadata)
+}

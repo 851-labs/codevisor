@@ -1,0 +1,138 @@
+namespace server.simulators
+
+priv const SYSTEM_ROUTE: str = "system"
+priv const AUDIO_MARK: str = "audio-devices"
+priv const LIST_AUDIO: [str; 2] = ["list", "audioDevices"]
+priv const AUDIO_FRESH_MS: f64 = 10000.0
+priv const MOST_VOLUME: f64 = 100.0
+priv const HUNDREDTHS: f64 = 100.0
+
+fn device_settings(app: server.app.App, udid: str) -> server.values.Value needs { server.app.AppHost } {
+    let looks: Vec<str> = ["appearance", "voiceover", "audio"]
+    let reports: Vec<Report> = []
+    for look in looks { if (try open_report(["device", "info", look.clone(), "--device", udid.clone()])) is .Ok(report) { reports.push(report.clone()) } }
+    let known_devices = told_devices(app)
+    if known_devices is .None { if (try open_report(LIST_AUDIO.to_vec())) is .Ok(report) { reports.push(report.clone()) } }
+    let launches = [report.launch.clone() for report in reports]
+    for option in ["appearance", "content_size", "increase_contrast"] { launches.push(simctl_launch(["ui", udid.clone(), option.clone()], QUICK_S)) }
+    let answers = answers_to(launches)
+    let told = [report.read() for report in reports]
+    if told.len() < looks.len() { return server.values.object() }
+    let words = [if answer is .Some(text) { std.text.trim(text) } else { "" } for answer in answers[reports.len()..]]
+    let listed = if told.len() > looks.len() { told[looks.len()].clone() } else { server.values.missing() }
+    remember_devices(app, listed)
+    let devices = if known_devices is .Some(known) { known.clone() } else { listed.clone() }
+    shown_settings(Told { look: told[0].clone(), voice: told[1].clone(), sound: told[2].clone(), devices }).with_all(screen_settings(words[0], words[1], words[2]))
+}
+
+struct Told { look: server.values.Value, voice: server.values.Value, sound: server.values.Value, devices: server.values.Value }
+
+fn shown_settings(told: Told) -> server.values.Value {
+    let shown = server.values.object()
+        .with_some_real("liquidGlass", within(told.look.number_of("liquidGlassOpacity"), 1.0))
+        .with_some_text("colorFilter", color_filter(told.look.record("colorFilter")))
+        .with_some_flag("reduceMotion", enabled(told.look, "reduceMotion"))
+        .with_some_flag("showBorders", enabled(told.look, "showBorders"))
+        .with_some_flag("reduceTransparency", enabled(told.look, "reduceTransparency"))
+        .with_some_flag("voiceOver", enabled(server.values.object().with("all", told.voice.clone()), "all"))
+        .with_some_real("volume", within(told.sound.number_of("volume"), MOST_VOLUME))
+        .with_some_text("audioOutput", route_in(told.sound.record("audioOutputDevice")))
+        .with_some_text("audioInput", route_in(told.sound.record("audioInputDevice")))
+    if !told.devices.is_object() { return shown }
+    shown.with("audioOutputs", server.values.list(sound_devices(told.devices, "outputDevices"))).with("audioInputs", server.values.list(sound_devices(told.devices, "inputDevices")))
+}
+
+fn screen_settings(appearance: str, content_size: str, contrast: str) -> server.values.Value {
+    let shown = server.values.object()
+    if appearance == "light" || appearance == "dark" { shown.put("appearance", server.values.text(appearance)) }
+    if server.shapes.matches("SimulatorContentSize", server.values.text(content_size)) { shown.put("contentSize", server.values.text(content_size)) }
+    if contrast == "enabled" || contrast == "disabled" { shown.put("increaseContrast", server.values.flag(contrast == "enabled")) }
+    shown
+}
+
+fn change_device(app: server.app.App, udid: str, change: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let look = look_words(change)
+    if look.len() > 0 { set_on_device(udid, "appearance", look)? }
+    if change.flag_of("voiceOver") is .Some(is_on) { set_on_device(udid, "voiceover", [if is_on { "--enable" } else { "--disable" }])? }
+    let sound: Vec<str> = []
+    if change.number_of("volume") is .Some(volume) { sound.append_cloned(["--volume", server.text.number_text(rounded(volume))]) }
+    if change.owned("audioOutput") is .Some(route) { sound.append_cloned(["--output-device", route_word(app, route, "outputDevices")?]) }
+    if change.owned("audioInput") is .Some(route) { sound.append_cloned(["--input-device", route_word(app, route, "inputDevices")?]) }
+    if sound.len() > 0 { set_on_device(udid, "audio", sound)? }
+}
+
+fn look_words(change: server.values.Value) -> Vec<str> {
+    let words: Vec<str> = []
+    if change.number_of("liquidGlass") is .Some(glass) { words.append_cloned(["--liquid-glass-opacity", server.text.number_text(rounded(glass * HUNDREDTHS) / HUNDREDTHS)]) }
+    match change.owned("colorFilter") {
+        .None => {},
+        .Some("none") => words.append_cloned(["--color-filter", "off"]),
+        .Some(filter) => words.append_cloned(["--color-filter", "on", "--color-filter-type", filter.clone()]),
+    }
+    let flags: Vec<(str, str)> = [("reduceMotion", "--reduce-motion"), ("showBorders", "--show-borders"), ("reduceTransparency", "--reduce-transparency")]
+    for (name, word) in flags { if change.flag_of(name) is .Some(is_on) { words.append_cloned([word.clone(), if is_on { "on" } else { "off" }]) } }
+    words
+}
+
+priv fn set_on_device(udid: str, about: str, words: Vec<str>) needs { server.app.AppHost } fails { server.http.Refused } {
+    let all: Vec<str> = ["device", "settings", about.clone(), "--device", udid.clone()]
+    all.append_cloned(words)
+    let _ = devicectl(all)?
+}
+
+priv fn route_word(app: server.app.App, route: str, direction: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    if route == SYSTEM_ROUTE { return "systemDefault" }
+    if !sound_devices(audio_devices(app)?, direction).any({ device => device.is_text("uid", route) }) { fail server.http.bad_request("That audio device isn't on this Mac") }
+    route.clone()
+}
+
+priv fn audio_devices(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if told_devices(app) is .Some(known) { return known.clone() }
+    let devices = devicectl(LIST_AUDIO.to_vec())?
+    remember_devices(app, devices)
+    devices
+}
+
+priv fn told_devices(app: server.app.App) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let known = app.simulators.get(AUDIO_MARK)?
+    if server.text.now_ms() - (known.number_of("at") ?? 0.0) >= AUDIO_FRESH_MS { return .None }
+    .Some(known.record("value"))
+}
+
+priv fn remember_devices(app: server.app.App, devices: server.values.Value) needs { server.app.AppHost } {
+    if !devices.is_object() { return }
+    app.simulators.put(AUDIO_MARK, server.values.object().with_real("at", server.text.now_ms()).with("value", devices.clone()))
+}
+
+priv fn sound_devices(devices: server.values.Value, direction: str) -> Vec<server.values.Value> {
+    [server.values.object().with_copy("uid", device).with_copy("name", device) for device in devices.items_of(direction) if device.owned("uid") is .Some(_) && device.owned("name") is .Some(_)]
+}
+
+priv fn route_in(route: server.values.Value) -> Option<str> {
+    if route.object_of("systemDefault") is .Some(_) { return .Some(SYSTEM_ROUTE.clone()) }
+    route.record("device").owned("_0")
+}
+
+priv fn color_filter(filter: server.values.Value) -> Option<str> {
+    let is_on = filter.flag_of("enabled")?
+    if !is_on { return .Some("none") }
+    match filter.record("filterType").said("name") {
+        "Protanopia" => .Some("protanopia"),
+        "Deuteranopia" => .Some("deuteranopia"),
+        "Tritanopia" => .Some("tritanopia"),
+        "Grayscale" => .Some("grayscale"),
+        _ => .None,
+    }
+}
+
+priv fn enabled(about: server.values.Value, name: str) -> Option<bool> {
+    if about.flag_of(name) is .Some(is_on) { return .Some(is_on) }
+    about.record(name).flag_of("enabled")
+}
+
+priv fn within(number: Option<f64>, most: f64) -> Option<f64> {
+    let known = number?
+    if known >= 0.0 && known <= most { .Some(known) } else { .None }
+}
+
+priv fn rounded(number: f64) -> f64 { (number + 0.5).floor() }

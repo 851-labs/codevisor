@@ -1,0 +1,80 @@
+namespace server.managed
+
+struct ProjectedChat { id: str, before: Option<server.values.Value>, title: str, is_archived: bool }
+
+priv struct Tracked { is_relabeled: bool, is_configured: bool }
+
+priv const LABELS_SETTING: str = "managed-labels:"
+priv const CONFIG_SETTING: str = "managed-config:"
+priv const CREATED_FIELDS: [str; 11] = ["harnessId", "agentSessionId", "title", "origin", "createdAt", "updatedAt", "createdBy", "createdByAgentId", "createdByAgentMachineId", "forkedFromAgentId", "forkedFromAgentMachineId"]
+
+fn sync_chats(mut db: server.db.Database, workspace: server.values.Value, sessions: Vec<server.values.Value>, local: server.values.Value) -> Vec<ProjectedChat> needs { server.db.Host } fails { server.db.Failure } {
+    let chats: Vec<ProjectedChat> = []
+    for session in main_first(sessions, workspace)? {
+        require_owner(session, workspace)?
+        let id = std.text.lower(session.said("id"))
+        let is_misplaced = id == "" || !is_same(session.said("workspaceId"), workspace.said("id")) || chats.any({ chat => chat.id == id })
+        if is_misplaced { fail server.db.failed_with("Invalid chat assignment for managed workspace") }
+
+        let before = with_id(local.items_of("sessions").to_vec(), id)
+        let chat = if before is .Some(known) { refreshed_chat(mut db, workspace, known, session)? } else { created_chat(mut db, workspace, session)? }
+        require_owner(chat, workspace)?
+        let is_archived = session.is_on("isArchived") || chat.is_on("isArchived")
+        if is_archived && !chat.is_on("isArchived") { server.workspaces.archive_session(mut db, id)? }
+        if session.is_on("isDetached") && !chat.is_on("isDetached") { server.workspaces.detach_session(mut db, id)? }
+        chats.push(ProjectedChat { id, before, title: chat.said("title"), is_archived })
+    }
+    chats
+}
+
+priv fn main_first(sessions: Vec<server.values.Value>, workspace: server.values.Value) -> Vec<server.values.Value> fails { server.db.Failure } {
+    let .Some(id) = workspace.filled("mainSessionId") else { return sessions.clone() }
+    let at = sessions.find_index({ chat => is_same(chat.said("id"), id) }) ?? fail server.db.failed_with("Missing main chat for managed workspace")
+    let ordered: Vec<server.values.Value> = [sessions[at].clone()]
+    for index in 0..sessions.len() { if index != at { ordered.push(sessions[index].clone()) } }
+    ordered
+}
+
+priv fn created_chat(mut db: server.db.Database, workspace: server.values.Value, session: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let _ = tracked_fields(mut db, session, .None)?
+    let request = server.values.object()
+        .with_text("id", std.text.lower(session.said("id")))
+        .with_copy("projectId", workspace)
+        .with_copy_as("workspaceId", workspace, "id")
+        .with_copy("labels", session)
+        .with_copy("configSelections", session)
+    for field in CREATED_FIELDS { if session.part(field) is .Some(value) { request.put(field, value) } }
+    server.workspaces.create_session(mut db, request)?
+}
+
+priv fn tracked_fields(mut db: server.db.Database, session: server.values.Value, local: Option<server.values.Value>) -> Tracked needs { server.db.Host } fails { server.db.Failure } {
+    let id = std.text.lower(session.said("id"))
+    let current = local ?? server.values.object()
+    let is_relabeled = session.object_of("labels") is .Some(_) && follows_cloud(mut db, "$LABELS_SETTING$id", current.part("labels"), session.record("labels"))?
+    let is_configured = session.object_of("configSelections") is .Some(_) && follows_cloud(mut db, "$CONFIG_SETTING$id", current.part("configSelections"), session.record("configSelections"))?
+    Tracked { is_relabeled, is_configured }
+}
+
+priv fn refreshed_chat(mut db: server.db.Database, workspace: server.values.Value, existing: server.values.Value, session: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    require_owner(existing, workspace)?
+    let is_ours = existing.said("workspaceId") == workspace.said("id") && existing.said("harnessId") == session.said("harnessId")
+    if !is_ours { fail server.db.failed_with("Managed chat is bound to another workspace or harness") }
+    if existing.is_on("isArchived") || existing.is_on("isDetached") || is_older(session, existing) { return existing.clone() }
+
+    let id = existing.said("id")
+    let chat = existing.clone()
+    if session.said("title") != existing.said("title") {
+        let renamed = server.workspaces.set_harness_title(mut db, id, session.said("title"))?
+        chat = if renamed is .Some(summary) { summary.clone() } else { server.workspaces.session_summary(mut db, id)? }
+    }
+    let has_started = session.filled("agentSessionId") is .Some(_) && existing.filled("agentSessionId") is .None
+    let is_touched = session.owned("updatedAt") is .Some(_) && session.owned("updatedAt") != existing.owned("updatedAt")
+    let tracked = tracked_fields(mut db, session, .Some(existing.clone()))?
+    if has_started || is_touched || tracked.is_relabeled {
+        let changes = server.values.object().with_some_text("agentSessionId", server.text.either(existing.filled("agentSessionId"), session.filled("agentSessionId"))).with_copy("updatedAt", session)
+        if tracked.is_relabeled { changes.put("labels", session.record("labels")) }
+        chat = server.workspaces.update_session(mut db, id, changes)?
+    }
+    if tracked.is_configured { server.workspaces.set_config_selections(mut db, id, session.record("configSelections"), .None)? }
+    chat
+}

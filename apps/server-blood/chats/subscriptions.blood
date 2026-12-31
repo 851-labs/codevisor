@@ -1,0 +1,67 @@
+namespace server.chats
+
+priv const INSERT_SUBSCRIPTION: str = """
+    insert into session_subscriptions
+      (id, subscriber_session_id, target_session_id, events, once, created_at)
+    values (?, ?, ?, ?, ?, ?)
+    """
+priv const SUBSCRIPTIONS_OF: str = "select * from session_subscriptions where subscriber_session_id = ? order by created_at, rowid"
+priv const SUBSCRIPTIONS_TO: str = "select * from session_subscriptions where target_session_id = ? order by created_at, rowid"
+priv const DELETE_SUBSCRIPTION: str = "delete from session_subscriptions where id = ?"
+priv const CREATED_AGENTS: str = """
+    select id from sessions
+    where created_by_agent_id = ? collate nocase and created_by_agent_machine_id = ?
+    order by created_at asc
+    """
+priv const MOVE_CREATED: str = """
+    update sessions set created_by_agent_id = ?, created_by_agent_machine_id = ?
+    where created_by_agent_id = ? collate nocase and created_by_agent_machine_id = ?
+    """
+
+pub fn subscribe(mut db: server.db.Database, record: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let subscriber = server.db.canonical_id(record.said("subscriberSessionId"))
+    let target = server.db.canonical_id(record.said("targetSessionId"))
+    server.workspaces.require_session(mut db, subscriber)?
+    server.workspaces.require_session(mut db, target)?
+    let id = server.db.new_id()
+    let at = server.db.now()
+    let events = server.values.texts(unique(record.texts_of("events")))
+    let is_once = record.is_on("once")
+    let _ = db.run(INSERT_SUBSCRIPTION, [sql.text(id), sql.text(subscriber), sql.text(target), sql.text(events.to_json()), server.db.flag(is_once), sql.text(at)])?
+    server.values.object()
+        .with_text("id", id)
+        .with_text("subscriberSessionId", subscriber)
+        .with_text("targetSessionId", target)
+        .with("events", events)
+        .with_flag("once", is_once)
+        .with_text("createdAt", at)
+}
+
+pub fn subscriptions_of(mut db: server.db.Database, subscriber: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [shown_subscription(row) for row in db.rows(SUBSCRIPTIONS_OF, [sql.text(subscriber)])?]
+}
+
+pub fn subscriptions_to(mut db: server.db.Database, target: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    [shown_subscription(row) for row in db.rows(SUBSCRIPTIONS_TO, [sql.text(target)])?]
+}
+
+pub fn unsubscribe(mut db: server.db.Database, id: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.run(DELETE_SUBSCRIPTION, [sql.text(id)])? > 0 }
+
+pub fn move_created_agents(mut db: server.db.Database, change: server.values.Value) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
+    let from = server.db.canonical_id(change.said("fromAgentId"))
+    let to = server.db.canonical_id(change.said("toAgentId"))
+    let creator = change.said("creatorMachineId")
+    let moved = db.texts(CREATED_AGENTS, [sql.text(from), sql.text(creator)])?
+    let machine = change.owned("toMachineId") ?? creator
+    let _ = db.run(MOVE_CREATED, [sql.text(to), sql.text(machine), sql.text(from), sql.text(creator)])?
+    moved
+}
+
+pub fn unique(items: Vec<str>) -> Vec<str> {
+    let seen = std.Set.new<str>()
+    [item.clone() for item in items if seen.insert(item.clone())]
+}
+
+priv fn shown_subscription(row: server.values.Value) -> server.values.Value {
+    server.db.shown(row, "id subscriber_session_id target_session_id once? created_at").with_some("events", server.values.parse_json_text(row.owned("events") ?? ""))
+}

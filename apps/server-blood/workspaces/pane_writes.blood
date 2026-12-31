@@ -1,0 +1,146 @@
+namespace server.workspaces
+
+pub struct PaneResource { kind: Option<str>, id: Option<str> }
+
+priv const FIRST_CONFLICT: str = """
+    select min(position) from workspace_panes
+      where id <> ? and resource_kind = ? and resource_id = ? and workspace_id = ? and position <> ''
+    """
+priv const DELETE_CONFLICTS: str = """
+    delete from workspace_panes
+      where id <> ?1 and resource_kind = ?2 and resource_id = ?3 and (workspace_id = ?4 or ?2 = 'session')
+    """
+priv const UPSERT_PANE: str = """
+    insert into workspace_panes (
+      id, workspace_id, provider_id, pane_type, title, resource_kind, resource_id, resource_server_id,
+      checkout_id, metadata, revision, created_at, updated_at, position
+    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, null, ?)
+    on conflict(id) do update set
+      provider_id = excluded.provider_id,
+      pane_type = excluded.pane_type,
+      title = excluded.title,
+      resource_kind = excluded.resource_kind,
+      resource_id = excluded.resource_id,
+      resource_server_id = excluded.resource_server_id,
+      checkout_id = excluded.checkout_id,
+      metadata = excluded.metadata,
+      live_title = case when workspace_panes.resource_kind is excluded.resource_kind
+        and lower(workspace_panes.resource_id) is lower(excluded.resource_id) then workspace_panes.live_title end,
+      terminal_activity = case when workspace_panes.resource_kind is excluded.resource_kind
+        and lower(workspace_panes.resource_id) is lower(excluded.resource_id) then workspace_panes.terminal_activity end,
+      revision = workspace_panes.revision + 1,
+      updated_at = ?
+    where workspace_panes.provider_id is not excluded.provider_id
+      or workspace_panes.pane_type is not excluded.pane_type
+      or workspace_panes.title is not excluded.title
+      or workspace_panes.resource_kind is not excluded.resource_kind
+      or workspace_panes.resource_id is not excluded.resource_id
+      or workspace_panes.resource_server_id is not excluded.resource_server_id
+      or workspace_panes.checkout_id is not excluded.checkout_id
+      or workspace_panes.metadata is not excluded.metadata
+    """
+priv const UPDATE_PANE: str = """
+    update workspace_panes set
+      provider_id = ?, pane_type = ?, title = ?, resource_kind = ?,
+      resource_id = ?, checkout_id = ?, metadata = ?, position = ?,
+      revision = revision + ?, updated_at = ?,
+      live_title = case when ? then live_title end,
+      terminal_activity = case when ? then terminal_activity end
+    where id = ?
+    """
+priv const PROMOTE_PANE: str = """
+    update workspace_panes set
+      provider_id = 'codevisor', pane_type = 'chat', title = ?,
+      resource_kind = 'session', resource_id = ?, checkout_id = ?, metadata = null, live_title = null,
+      terminal_activity = null, revision = revision + 1, updated_at = ?
+    where id = ?
+    """
+priv const JOIN_WORKSPACE: str = """
+    update sessions set workspace_id = ?1
+      where id = ?2 and project_id = (select project_id from workspaces where id = ?1)
+    """
+
+pub fn PaneResource.check(shown: PaneResource) fails { server.db.Failure } {
+    if (shown.kind is .None) != (shown.id is .None) { fail server.db.failed_with("resourceKind and resourceId must be provided together") }
+}
+
+priv fn write_pane(mut db: server.db.Database, workspace_id: str, id: str, request: server.values.Value, shown: PaneResource) needs { server.db.Host } fails { server.db.Failure } {
+    let at = server.db.now()
+    let replaced = discard_conflicts(mut db, workspace_id, id, shown)?
+    let position = match replaced {
+        .Some(known) => known.clone(),
+        .None => next_position_in(mut db, workspace_id, id)?,
+    }
+    let checkout = pane_checkout(mut db, workspace_id, shown.kind, shown.id, request.owned("checkoutId"))?
+    let values: Vec<sql.Val> = [
+        sql.text(id),
+        sql.text(workspace_id),
+        sql.text(request.said("providerId")),
+        sql.text(request.said("paneType")),
+        sql.text(request.said("title")),
+        server.db.maybe(shown.kind),
+        server.db.maybe(shown.id),
+        server.db.maybe(request.owned("resourceServerId")),
+        server.db.maybe(checkout),
+        server.db.maybe(request.owned("metadata")),
+        sql.text(request.owned("createdAt") ?? at),
+        sql.text(position),
+        sql.text(at),
+    ]
+    let _ = db.run(UPSERT_PANE, values)?
+    adopt_session(mut db, workspace_id, shown)?
+}
+
+priv fn rewrite_pane(mut db: server.db.Database, existing: server.values.Value, request: server.values.Value, shown: PaneResource) needs { server.db.Host } fails { server.db.Failure } {
+    let id = existing.said("id")
+    let workspace_id = existing.said("workspace_id")
+    let _ = discard_conflicts(mut db, workspace_id, id, shown)?
+    let keeps_status = existing.owned("resource_kind") == shown.kind && lowered(existing.owned("resource_id")) == lowered(shown.id)
+    let checkout = pane_checkout(mut db, workspace_id, shown.kind, shown.id, existing.owned("checkout_id"))?
+    let metadata = if request.has("metadata") { request.owned("metadata") } else { existing.owned("metadata") }
+    let values: Vec<sql.Val> = [
+        sql.text(request.owned("providerId") ?? existing.said("provider_id")),
+        sql.text(request.owned("paneType") ?? existing.said("pane_type")),
+        sql.text(request.owned("title") ?? existing.said("title")),
+        server.db.maybe(shown.kind),
+        server.db.maybe(shown.id),
+        server.db.maybe(checkout),
+        server.db.maybe(metadata),
+        sql.text(request.owned("position") ?? existing.said("position")),
+        server.db.flag(changes_content(request)),
+        sql.text(server.db.now()),
+        server.db.flag(keeps_status),
+        server.db.flag(keeps_status),
+        sql.text(id),
+    ]
+    let _ = db.run(UPDATE_PANE, values)?
+    adopt_session(mut db, workspace_id, shown)?
+}
+
+priv fn promote(mut db: server.db.Database, workspace_id: str, id: str, session: str, title: str) needs { server.db.Host } fails { server.db.Failure } {
+    let checkout = pane_checkout(mut db, workspace_id, .Some("session"), .Some(session.clone()), .None)?
+    let _ = db.run(PROMOTE_PANE, [sql.text(title), sql.text(session), server.db.maybe(checkout), sql.text(server.db.now()), sql.text(id)])?
+}
+
+priv fn discard_conflicts(mut db: server.db.Database, workspace_id: str, id: str, shown: PaneResource) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(kind) = shown.kind else { return .None }
+    let .Some(resource) = shown.id else { return .None }
+    let values = [sql.text(id), sql.text(kind), sql.text(resource), sql.text(workspace_id)]
+    let replaced = db.text(FIRST_CONFLICT, values)?
+    let _ = db.run(DELETE_CONFLICTS, values)?
+    replaced
+}
+
+priv fn adopt_session(mut db: server.db.Database, workspace_id: str, shown: PaneResource) needs { server.db.Host } fails { server.db.Failure } {
+    if (shown.kind ?? "") != "session" { return }
+    let .Some(session) = shown.id else { return }
+    if db.run(JOIN_WORKSPACE, [sql.text(workspace_id), sql.text(session)])? > 0 { adopt_default_checkout(mut db, workspace_id, session)? }
+}
+
+priv fn lowered(text: Option<str>) -> Option<str> { if text is .Some(known) { .Some(std.text.ascii_lower_str(known)) } else { .None } }
+
+priv fn changes_content(request: server.values.Value) -> bool {
+    if !request.has("position") { return true }
+    for name in request.names() { if name != "position" { return true } }
+    false
+}

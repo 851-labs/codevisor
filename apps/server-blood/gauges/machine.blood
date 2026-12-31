@@ -1,0 +1,95 @@
+namespace server.gauges
+
+pub shareable extern service Machine {
+    fn ticks(mut out: [u64]) -> i32 = "codevisor_machine_ticks"
+    fn model(mut out: [u8]) -> u64 = "codevisor_machine_model"
+    fn memory() -> u64 = "codevisor_machine_memory"
+    fn uptime() -> u64 = "codevisor_machine_uptime"
+    fn cores() -> u64 = "codevisor_machine_cores"
+    fn release(mut out: [u8]) -> u64 = "codevisor_machine_release"
+}
+
+@derive(Copy) struct Ticks { idle: u64, total: u64 }
+
+struct Gpu { used_percent: f64, model: Option<str>, cores: Option<u64> = .None }
+
+priv const LONGEST_MODEL: u64 = 256
+priv const TOOL_PATIENCE_NS: u64 = 10000000000
+priv const KIB: u64 = 1024
+
+fn ticks_now() -> Ticks needs { Machine } {
+    let read: Vec<u64> = [0, 0]
+    if Machine.ticks(mut read) == 0 { Ticks { idle: read[0], total: read[1] } } else { Ticks { idle: 0, total: 0 } }
+}
+
+fn Ticks.used_since(now: Ticks, before: Ticks) -> f64 {
+    let total = now.total.saturating_sub(before.total).to_f64()
+    if total <= 0.0 { return 0.0 }
+    let idle = now.idle.saturating_sub(before.idle).to_f64()
+    std.num.min(100.0, std.num.max(0.0, (1.0 - idle / total) * 100.0))
+}
+
+fn processor_model() -> Option<str> needs { Machine } {
+    let room: Vec<u8> = Vec.filled(LONGEST_MODEL, 0)
+    let length = Machine.model(mut room)
+    let name = server.text.collapsed(std.text.from_utf8_lossy(room[..length].to_vec()))
+    if name == "" { .None } else { .Some(name) }
+}
+
+fn memory_use() -> server.values.Value needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, Machine, std.sys.Process, std.sys.Fs } {
+    let total = Machine.memory()
+    if std.os.target() == .MacOs {
+        let used = mac_memory(tool("/usr/bin/vm_stat", []) ?? "") ?? total
+        return usage(std.num.min(used, total), total)
+    }
+    let .Ok(text) = try server.files.text_of("/proc/meminfo") else { return usage(total, total) }
+    linux_memory(text) ?? usage(total, total)
+}
+
+fn gpu_use() -> Option<Gpu> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    if std.os.target() == .MacOs { return mac_gpu(tool("/usr/sbin/ioreg", ["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"])?) }
+    nvidia_gpu(tool("nvidia-smi", ["--query-gpu=utilization.gpu,name", "--format=csv,noheader,nounits"])?)
+}
+
+fn usage(used: u64, total: u64) -> server.values.Value { server.values.object().with_number("usedBytes", used).with_number("totalBytes", total) }
+
+fn mac_memory(vm_stat: str) -> Option<u64> {
+    let page = server.text.leading_number(server.text.first_match(vm_stat, "page size of (\\d+) bytes")?.said(1))?
+    let used = pages(vm_stat, "Anonymous pages") + pages(vm_stat, "Pages wired down") + pages(vm_stat, "Pages occupied by compressor")
+    .Some(used.saturating_sub(pages(vm_stat, "Pages purgeable")) * page)
+}
+
+fn linux_memory(meminfo: str) -> Option<server.values.Value> {
+    let total = kib(meminfo, "MemTotal")? * KIB
+    let available = kib(meminfo, "MemAvailable")? * KIB
+    .Some(usage(total.saturating_sub(available), total))
+}
+
+fn mac_gpu(ioreg: str) -> Option<Gpu> {
+    let used = server.text.leading_number(server.text.first_match(ioreg, r#""Device Utilization %"=(\d+)"#)?.said(1))?
+    Option<Gpu>.Some(Gpu { used_percent: std.num.min(used, 100).to_f64(), model: found_in(ioreg, r#""model" = "([^"]+)""#), cores: server.text.leading_number(found_in(ioreg, r#""gpu-core-count" = (\d+)"#) ?? "") })
+}
+
+fn nvidia_gpu(csv: str) -> Option<Gpu> {
+    let parts = std.text.split(std.text.replace(csv, "\n", ","), ",")
+    let used = server.text.number_in(parts[0])?
+    let model: Option<str> = if parts.len() > 1 && std.text.trim(parts[1]) != "" { .Some(std.text.trim(parts[1])) } else { .None }
+    Option<Gpu>.Some(Gpu { used_percent: std.num.min(used, 100.0), model })
+}
+
+priv fn found_in(text: str, pattern: str) -> Option<str> {
+    let .Some(found) = server.text.first_match(text, pattern) else { return .None }
+    .Some(found.said(1))
+}
+
+priv fn pages(vm_stat: str, label: str) -> u64 { server.text.leading_number(found_in(vm_stat, "(?m)^$label:\\s+(\\d+)") ?? "") ?? 0 }
+
+priv fn kib(meminfo: str, label: str) -> Option<u64> { server.text.leading_number(found_in(meminfo, "$label:\\s*(\\d+)")?) }
+
+priv fn tool(program: str, args: Vec<str>) -> Option<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } { (server.processes.Launch { program: program.clone(), args: args.clone(), timeout_ns: TOOL_PATIENCE_NS }).answer() }
+
+pub fn system_release() -> str needs { Machine } {
+    let name: Vec<u8> = Vec.filled(LONGEST_MODEL, 0)
+    let length = Machine.release(mut name)
+    std.text.from_utf8_lossy(name[..std.num.min(length, LONGEST_MODEL)].to_vec())
+}

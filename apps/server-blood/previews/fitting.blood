@@ -1,0 +1,43 @@
+namespace server.previews
+
+pub const FIT_COMMAND: str = "fit-picture"
+pub const FITS_ALREADY: str = "fits"
+
+priv const FITTING_PATIENCE_NS: u64 = 60000000000
+
+pub struct Fitted { pub mime: str, pub path: Option<str> = .None }
+
+pub fn fit_for_agents(path: str, output: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(bytes) = try server.files.bytes_of(path) else { return .None }
+    match image.normalize(bytes.view_of(), image.Limits {}) {
+        .Unchanged => .Some(FITS_ALREADY.clone()),
+        .Content { bytes: smaller, mime } => {
+            if orientation_of(bytes.view_of()).is_turned() { return fit_turned(bytes, output) }
+            save_fitted(smaller, mime, output)
+        },
+        _ => .None,
+    }
+}
+
+pub fn picture_for_agents(program: str, path: str, output: str) -> Option<Fitted> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let launch = server.processes.Launch { program: program.clone(), args: [FIT_COMMAND.clone(), path.clone(), output.clone()], timeout_ns: FITTING_PATIENCE_NS }
+    let said = std.text.trim(launch.answer()?).clone()
+    if said == FITS_ALREADY { return .Some(Fitted { mime: "" }) }
+    if said == "" { return .None }
+    .Some(Fitted { mime: said, path: .Some(output.clone()) })
+}
+
+priv fn fit_turned(bytes: std.bytes.Bytes, output: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(decoded) = try image.decode(bytes.view_of(), image.Caps {}) else { return .None }
+    let .Ok(upright) = try image.png_encode(orientation_of(bytes.view_of()).applied(decoded)) else { return .None }
+    match image.normalize(upright.view_of(), image.Limits {}) {
+        .Unchanged => save_fitted(upright, "image/png", output),
+        .Content { bytes: smaller, mime } => save_fitted(smaller, mime, output),
+        _ => .None,
+    }
+}
+
+priv fn save_fitted(bytes: Vec<u8>, mime: str, output: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(_) = try server.files.write_bytes(output, bytes.view_of()) else { return .None }
+    .Some(mime.clone())
+}

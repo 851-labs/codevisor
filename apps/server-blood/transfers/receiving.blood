@@ -1,0 +1,130 @@
+namespace server.transfers
+
+pub const CHATS_PATH: str = "fleet.sandbox_chats"
+pub const CHUNK_BYTES: u64 = 4194304
+pub const FORMAT: f64 = 1.0
+
+priv const AGENT_LABEL: str = "codevisor-restored-agent-session"
+
+pub fn take_action(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !server.shapes.matches("SandboxChatsAction", action) { fail server.http.bad_request("Expected a sandbox chats action") }
+    match action.said("action") {
+        "list" => saved_chats(app, action.said("workspaceId"))?,
+        "item" => app.with_store({ mut store => server.chats.export_item(mut store.db, action.said("itemId"))? })?,
+        "file" => file_chunk(app, action)?,
+        "resume_file" => read_resume_file(app, server.sessions.summary_of(app, action.said("sessionId"))?, action)?,
+        "restore_file" => receive_file(app, action, "restore the sandbox again to resend it")?,
+        _ => put_back(app, action)?,
+    }
+}
+
+priv fn put_back(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    require_format(action)?
+    match action.said("action") {
+        "restore_resume_file" => write_resume_file(app, action)?,
+        "restore_chat" => restore_chat(app, action)?,
+        "restore_item" => {
+            app.with_store({ mut store => server.chats.import_item(mut store.db, action.said("sessionId"), action.record("item"))? })?
+            restored()
+        },
+        "restore_pane" => {
+            let pane = app.with_store({ mut store => server.workspaces.upsert_pane(mut store.db, action.said("workspaceId"), action.record("pane"))? })?
+            server.spaces.tell_pane(app, pane)?
+            restored()
+        },
+        "restore_work" => server.values.object().with_flag("restored", server.projects.restore_work(app, action.said("projectId"), action.record("work"))?),
+        _ => finish_chat(app, action)?,
+    }
+}
+
+priv fn restored() -> server.values.Value { server.values.object().with_flag("restored", true) }
+
+priv fn require_format(action: server.values.Value) fails { server.http.Refused } {
+    let format = action.number_of("format") ?? 0.0
+    if format == FORMAT { return }
+    fail server.http.refused(422, "These chats were saved in format ${server.text.number_text(format)}, and this sandbox's Codevisor reads format ${server.text.number_text(FORMAT)}")
+}
+
+priv fn saved_chats(app: server.app.App, workspace: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let chats: Vec<server.values.Value> = []
+    let ids: Vec<str> = []
+    for session in server.sessions.all_sessions(app)? {
+        if !session.has("workspaceId") || !server.sessions.is_same(session.said("workspaceId"), workspace) { continue }
+        ids.push(std.text.lower(session.said("id")))
+        chats.push(saved_chat(app, session)?)
+    }
+    server.values.object().with_real("format", FORMAT).with("chats", server.values.list(chats)).with("panes", server.values.list(kept_panes(app, workspace, ids)?))
+}
+
+priv fn kept_panes(app: server.app.App, workspace: str, chats: Vec<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let panes = app.with_store({ mut store => server.workspaces.panes(mut store.db)? })?
+    let kept = [pane.clone() for pane in panes if server.sessions.is_same(pane.said("workspaceId"), workspace) && outlives_sandbox(pane, chats)]
+    server.text.sort_by_name(mut kept, .Full, { pane => pane.said("position") })
+    [saved_pane(pane) for pane in kept]
+}
+
+priv fn outlives_sandbox(pane: server.values.Value, chats: Vec<str>) -> bool {
+    let kind = pane.owned("resourceKind") ?? return true
+    if kind == "file" { return true }
+    kind == "session" && pane.has("resourceId") && chats.contains(std.text.lower(pane.said("resourceId")))
+}
+
+priv fn saved_pane(pane: server.values.Value) -> server.values.Value {
+    let saved = server.values.object()
+    for name in ["id", "providerId", "paneType", "title", "createdAt", "resourceKind", "resourceId", "metadata"] { saved = move saved.with_copy(name, pane) }
+    saved
+}
+
+priv fn saved_chat(app: server.app.App, session: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = session.said("id")
+    let items = app.with_store({ mut store => server.chats.chat_items(mut store.db, id)? })?
+    let files: Vec<server.values.Value> = []
+    for file in app.with_store({ mut store => server.chats.chat_files(mut store.db, id)? })? { files.push(metadata_of(app, file)? ?? fail server.http.not_found("Missing chat attachment: $file")) }
+    server.values.object().with("session", saved_session(session)).with("itemIds", server.values.texts(items)).with("files", server.values.list(files)).with_some("resume", resume_of(app, session)?)
+}
+
+priv fn saved_session(session: server.values.Value) -> server.values.Value {
+    let saved = server.values.object()
+    for name in ["id", "title", "harnessId", "createdAt", "updatedAt", "createdBy", "labels", "configSelections"] { saved = move saved.with_copy(name, session) }
+    saved.with_some_text("agentSessionId", session.filled("agentSessionId"))
+}
+
+priv fn file_chunk(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = action.said("fileId")
+    let file = metadata_of(app, id)? ?? fail server.http.not_found("File not found: $id")
+    let size = (file.number_of("sizeBytes") ?? 0.0).to_u64()
+    let start = start_of(action)
+    if start == 0 && !app.cabinet.holds(file.said("sha256"), size) { fail server.http.refused(409, "Missing or damaged chat attachment: ${file.said("name")}") }
+    let path = server.http.allowed(try app.cabinet.object_path(file.said("sha256")))?
+    let length = std.num.min(length_of(action), size.saturating_sub(start))
+    encoded(server.http.allowed(try server.files.bytes_at(path, start, length))?)
+}
+
+priv fn restore_chat(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let workspace = server.sessions.known_workspace(app, action.said("workspaceId"))?
+    let is_hidden = action.is_on("hidden")
+    let wanted = action.record("session").without("agentSessionId").with_copy("projectId", workspace).with_flag("deferAgentSession", true)
+    if !is_hidden { wanted = move wanted.with_text("workspaceId", workspace.said("id")) }
+    let created = server.sessions.create_if_missing(app, wanted, false)?
+    let is_being_put_back = is_hidden && !created.session.has("workspaceId")
+    if !created.is_new && !is_being_put_back { fail server.http.refused(409, "${wanted.said("title")} is already on this sandbox") }
+    server.values.object().with_copy_as("sessionId", created.session, "id")
+}
+
+priv fn finish_chat(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let chat = server.db.canonical_id(action.said("sessionId"))
+    app.with_store({ mut store => server.chats.finish_import(mut store.db, chat, action.texts_of("fileIds"), action.part("restore"))? })?
+    if action.owned("agentSessionId") is .Some(agent) { resume_from(app, chat, agent)? }
+    if action.owned("workspaceId") is .Some(workspace) { let _ = server.sessions.apply_update(app, chat, server.values.object().with_text("workspaceId", server.db.canonical_id(workspace)))? }
+    let session = server.sessions.summary_of(app, chat)?
+    let _ = app.say("session.created", session.said("id"), session)?
+    restored()
+}
+
+priv fn resume_from(app: server.app.App, chat: str, agent: str) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let session = server.sessions.summary_of(app, chat)?
+    let labels = session.record("labels").with_text(AGENT_LABEL, agent)
+    let account = server.signins.active_account(app, session.said("harnessId"))?
+    let _ = app.with_store({ mut store => server.workspaces.update_session(mut store.db, chat, server.values.object().with_text("agentSessionId", agent).with("labels", labels.clone()))? })?
+    if account is .Some(known) { let _ = app.with_store({ mut store => server.accounts.bind_chat(mut store.db, chat, known.said("id"))? })? }
+}

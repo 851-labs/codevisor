@@ -1,0 +1,59 @@
+namespace server.providers
+
+const XAI_CLIENT: str = "b1a00492-073a-47ea-816f-4c329264a828"
+priv const XAI_SCOPE: str = "openid profile email offline_access grok-cli:access api:access"
+priv const XAI_CODE: str = "https://auth.x.ai/oauth2/device/code"
+const XAI_TOKEN: str = "https://auth.x.ai/oauth2/token"
+const XAI_LIFETIME_S: f64 = 3600.0
+const DEVICE_GRANT: str = "urn:ietf:params:oauth:grant-type:device_code"
+
+fn Login.sign_in_to_xai(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let answer = posted_form(login.app.settings.sign_in_address(XAI_CODE), server.values.object().with_text("client_id", XAI_CLIENT).with_text("scope", XAI_SCOPE).with_text("referrer", "pi"))?
+    if !answer.is_ok() { fail xai_trouble("device authorization", answer) }
+    let device = record_in(answer)
+    let code = xai_text(device, "device_code")?
+    let page = secure_page(device.filled("verification_uri_complete") ?? xai_text(device, "verification_uri")?)?
+    login.tell_code(xai_text(device, "user_code")?, page)
+
+    let polling = Polling { every_s: device.number_of("interval"), lasts_s: .Some(xai_number(device, "expires_in")?), waits_first: true }
+    let tokens = login.poll_until_done(polling, { => settled(try ask_xai(login.app.settings.sign_in_address(XAI_TOKEN), code)) })?
+    let lifetime = tokens.number_of("expires_in") ?? XAI_LIFETIME_S
+    signed_in(tokens.with_real("expires_in", lifetime), EARLY_MS)
+}
+
+priv fn ask_xai(place: str, code: str) -> Poll needs { server.https.Https } fails { server.harness.Failure } {
+    let answer = posted_form(place, server.values.object().with_text("grant_type", DEVICE_GRANT).with_text("client_id", XAI_CLIENT).with_text("device_code", code))?
+    let said = record_in(answer)
+    if answer.is_ok() {
+        let _ = xai_text(said, "access_token")?
+        let _ = xai_text(said, "refresh_token")?
+        return .Done { value: said }
+    }
+    match said.said("error") {
+        "authorization_pending" => .Pending,
+        "slow_down" => .SlowDown { every_s: said.number_of("interval") },
+        "access_denied" | "authorization_denied" => .Failed { message: "xAI device authorization was denied" },
+        "expired_token" => .Failed { message: "xAI device code expired" },
+        _ => .Failed { message: xai_trouble("device token polling", answer).message },
+    }
+}
+
+priv fn xai_text(body: server.values.Value, field: str) -> str fails { server.harness.Failure } { body.filled(field) ?? fail server.harness.failed("Invalid xAI OAuth response field: $field") }
+
+priv fn xai_number(body: server.values.Value, field: str) -> f64 fails { server.harness.Failure } {
+    let number = body.number_of(field) ?? 0.0
+    if number <= 0.0 { fail server.harness.failed("Invalid xAI OAuth response field: $field") }
+    number
+}
+
+priv fn secure_page(address: str) -> str fails { server.harness.Failure } {
+    if !std.text.lower(address).starts_with("https://") { fail server.harness.failed("Untrusted verification URI in xAI OAuth response") }
+    address.clone()
+}
+
+priv fn xai_trouble(action: str, answer: server.https.Answer) -> server.harness.Failure {
+    let said = record_in(answer)
+    let parts = [part.clone() for part in [said.said("error"), said.said("error_description")] if part != ""]
+    let detail = if parts.len() == 0 { "" } else { ": ${std.text.join(parts, ": ")}" }
+    server.harness.failed("xAI OAuth $action failed (HTTP ${answer.status})$detail")
+}

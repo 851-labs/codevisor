@@ -1,0 +1,32 @@
+namespace server.dbhome
+
+@derive(Eq, Show) struct SavedCopy { bytes: u64, saved_at: i64 }
+
+const SECOND_NS: i64 = 1000000000
+
+fn saved_copy_at(path: str) -> SavedCopy needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let info = server.files.target_info(path)?
+    SavedCopy { bytes: info.len, saved_at: info.modified.ns.div_floor(SECOND_NS) }
+}
+
+fn remembered_copies(database: str) -> Vec<SavedCopy> needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(record_path(database))
+    let known = server.values.parse_json_text(text ?? "") ?? server.values.missing()
+    [copy for item in known.items() if copy_in(item) is .Some(copy)]
+}
+
+fn remember_copies(database: str, copies: Vec<SavedCopy>) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let path = record_path(database)
+    server.files.write_text("$path.next", server.values.list([copy.wire() for copy in copies]).to_json())?
+    server.files.rename("$path.next", path)?
+}
+
+priv fn record_path(database: str) -> str { "$database.copies.json" }
+
+priv fn SavedCopy.wire(copy: SavedCopy) -> server.values.Value {
+    server.values.object().with_number("bytes", copy.bytes).with_real("savedAt", copy.saved_at.to_f64())
+}
+
+priv fn copy_in(item: server.values.Value) -> Option<SavedCopy> {
+    .Some(SavedCopy { bytes: item.number_of("bytes")?.to_u64(), saved_at: item.number_of("savedAt")?.to_i64() })
+}

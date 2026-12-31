@@ -1,0 +1,68 @@
+namespace server.browser
+
+fn read_element(act: Act, on: server.elements.Routed) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "playwright.count" => answer(server.values.object().with_number("count", server.elements.locate(act.browser, on.page, on.locator)?.len())),
+        "playwright.allTextContents" => answer(server.values.object().with("values", server.values.texts(all_words(act, on)?))),
+        "playwright.evaluate" => evaluate(act, on)?,
+        "playwright.evaluateAll" => evaluate_all(act, on)?,
+        "playwright.isVisible" => answer(server.values.object().with_flag("visible", server.elements.is_visible(act.browser, on.page, on.locator)?)),
+        "playwright.isEnabled" => answer_with("enabled", said_by(act, on, server.elements.IS_ENABLED, [])?),
+        "playwright.getAttribute" => answer_with("value", said_by(act, on, server.elements.ATTRIBUTE_OF, [server.values.text(act.text("name")?)])?),
+        "playwright.innerText" => answer_with("value", said_by(act, on, server.elements.INNER_WORDS, [])?),
+        "playwright.textContent" => answer_with("value", said_by(act, on, server.elements.WHOLE_TEXT, [])?),
+        "playwright.innerHTML" => answer_with("value", said_by(act, on, server.elements.INNER_MARKUP, [])?),
+        "playwright.inputValue" => answer_with("value", said_by(act, on, server.elements.INPUT_VALUE, [])?),
+        "playwright.isChecked" => answer_with("value", said_by(act, on, server.elements.IS_CHECKED, [])?),
+        "playwright.isEditable" => answer_with("value", said_by(act, on, server.elements.IS_EDITABLE, [])?),
+        "playwright.focus" => answer_with("value", said_by(act, on, server.elements.TAKE_FOCUS, [])?),
+        "playwright.blur" => answer_with("value", said_by(act, on, server.elements.GIVE_UP_FOCUS, [])?),
+        "playwright.scrollIntoViewIfNeeded" => answer_with("value", said_by(act, on, server.elements.SCROLL_INTO_REACH, [])?),
+        "playwright.dispatchEvent" => answer_with("value", said_by(act, on, server.elements.SEND_EVENT, [server.values.text(act.text("type")?), act.args.record("eventInit")])?),
+        "playwright.boundingBox" => answer_with("value", bounding_box(act, on)?),
+        "playwright.screenshot" => .Some(screenshot_element(act, on)?),
+        _ => .None,
+    }
+}
+
+fn evaluate_read_only(act: Act, page: server.tabs.Page, source: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    check_read_only(act.app, source)?
+    act.browser.call_checked(page, source, given_argument(act))?
+}
+
+priv fn said_by(act: Act, on: server.elements.Routed, script: str, args: Vec<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } { server.elements.call_located(act.browser, on.page, on.locator, script, args, act.budget()?)? }
+
+priv fn all_words(act: Act, on: server.elements.Routed) -> Vec<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let words: Vec<str> = []
+    for node in server.elements.locate(act.browser, on.page, on.locator)? {
+        let object = server.elements.object_at(act.browser, on.page, node)? ?? continue
+        defer server.elements.let_go(act.browser, on.page, object)
+        words.push(server.elements.call_on(act.browser, on.page, object, server.elements.WHOLE_TEXT_OR_NOTHING, [])?.words())
+    }
+    words
+}
+
+priv fn evaluate(act: Act, on: server.elements.Routed) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let source = act.text("function")?
+    if on.locator is .None { return answer_plainly(evaluate_read_only(act, on.page, source)?) }
+    check_read_only(act.app, source)?
+    answer_plainly(server.elements.evaluate_located(act.browser, on.page, on.locator, source, given_argument(act))?)
+}
+
+priv fn evaluate_all(act: Act, on: server.elements.Routed) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let source = act.text("function")?
+    check_read_only(act.app, source)?
+    answer_plainly(server.elements.evaluate_all_located(act.browser, on.page, on.locator, source, given_argument(act))?)
+}
+
+priv fn answer_plainly(value: server.values.Value) -> Option<server.values.Value> { if value.is_missing() { answer(server.values.object()) } else { answer(server.values.object().with("value", value.clone())) } }
+
+priv fn given_argument(act: Act) -> server.values.Value { act.args.part("arg") ?? server.values.missing() }
+
+priv fn bounding_box(act: Act, on: server.elements.Routed) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !server.elements.is_visible(act.browser, on.page, on.locator)? { return server.values.null() }
+    let element = server.elements.element_located(act.browser, on.page, on.locator, false, act.budget()?)?
+    server.elements.drop_element(act.browser, on.page, element)
+    let placed = in_tab(act, on.page, element)?
+    server.values.object().with_real("x", placed.x - placed.width / 2.0).with_real("y", placed.y - placed.height / 2.0).with_real("width", placed.width).with_real("height", placed.height)
+}

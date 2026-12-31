@@ -1,0 +1,76 @@
+namespace server.sandbox
+
+pub shareable extern service Engine {
+    fn open(program: i32, memory: u64, stack: u64, allowed_ns: i64) -> u64 = "codevisor_sandbox_open"
+    fn close(room: u64) = "codevisor_sandbox_close"
+    fn allow(room: u64, allowed_ns: i64) = "codevisor_sandbox_allow"
+    fn tell(room: u64, text: [u8]) -> i32 = "codevisor_sandbox_tell"
+    fn settle(room: u64) -> i32 = "codevisor_sandbox_settle"
+    fn run(room: u64, script: [u8]) -> i32 = "codevisor_sandbox_run"
+    fn posted(room: u64) -> u64 = "codevisor_sandbox_posted"
+    fn take(room: u64, mut out: [u8]) -> u64 = "codevisor_sandbox_take"
+    fn lock_down() -> i32 = "codevisor_sandbox_lock_down"
+}
+
+@derive(Copy, Eq) enum Outcome { Done, OutOfTime, Broken }
+
+struct Unprepared { message: str }
+
+linear struct Room { priv handle: u64 }
+
+priv const MEMORY_BYTES: u64 = 67108864
+priv const STACK_BYTES: u64 = 1048576
+priv const PREPARING_BYTES: u64 = 268435456
+priv const PREPARING_NS: i64 = 10000000000
+priv const OPENING_NS: i64 = 10000000000
+
+priv const IS_SCRIPT: u8 = '+'
+priv const NEVER_PREPARED: str = "The code couldn't be read"
+
+priv const DONE: i32 = 0
+priv const OUT_OF_TIME: i32 = 1
+
+priv const PREPARING: i32 = 0
+priv const RUNNING: i32 = 1
+
+fn open_room() -> Option<Room> needs { Engine } {
+    let handle = Engine.open(RUNNING, MEMORY_BYTES, STACK_BYTES, OPENING_NS)
+    if handle == 0 { .None } else { .Some(Room { handle }) }
+}
+
+fn Room.close(move room: Room) needs { Engine } {
+    let Room { handle } = move room
+    Engine.close(handle)
+}
+
+fn Room.allow(room: Room, allowed_ns: i64) needs { Engine } { Engine.allow(room.handle, allowed_ns) }
+
+fn Room.tell(room: Room, message: server.values.Value) -> Outcome needs { Engine } {
+    outcome_of(Engine.tell(room.handle, std.bytes.of_str(message.to_json())))
+}
+
+fn Room.settle(room: Room) -> Outcome needs { Engine } { outcome_of(Engine.settle(room.handle)) }
+
+fn Room.run(room: Room, script: Vec<u8>) -> Outcome needs { Engine } { outcome_of(Engine.run(room.handle, script)) }
+
+fn prepared_script(kind: str, code: str) -> Vec<u8> needs { Engine } fails { Unprepared } {
+    let handle = Engine.open(PREPARING, PREPARING_BYTES, STACK_BYTES, PREPARING_NS)
+    if handle == 0 { fail Unprepared { message: NEVER_PREPARED.clone() } }
+    defer Engine.close(handle)
+    let request = server.values.object().with_text("kind", kind).with_text("code", code)
+    let _ = Engine.tell(handle, std.bytes.of_str(request.to_json()))
+    let posted: Vec<u8> = Vec.filled(Engine.posted(handle), 0)
+    let _ = Engine.take(handle, mut posted)
+    if posted.is_empty() { fail Unprepared { message: NEVER_PREPARED.clone() } }
+    let said = posted[1..].to_vec()
+    if posted[0] == IS_SCRIPT { return said }
+    fail Unprepared { message: std.text.from_utf8_lossy(said) }
+}
+
+priv fn outcome_of(code: i32) -> Outcome {
+    match code {
+        DONE => .Done,
+        OUT_OF_TIME => .OutOfTime,
+        _ => .Broken,
+    }
+}

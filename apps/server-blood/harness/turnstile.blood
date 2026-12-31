@@ -1,0 +1,65 @@
+namespace server.harness
+
+pub linear struct Turnstile { priv lines: std.sync.Shared<std.sync.Mutex<Vec<Line>>> }
+
+pub linear struct Place { priv id: str, priv before: Option<Gate>, priv own: Gate, priv turnstile: Turnstile }
+
+priv linear struct Line { id: str, last: Gate, count: u64 }
+
+pub fn Turnstile.new() -> Turnstile { Turnstile { lines: std.sync.Shared.new_mutex(Vec.new_linear<Line>()) } }
+
+pub fn Turnstile.share(turnstile: Turnstile) -> Turnstile { Turnstile { lines: turnstile.lines.share() } }
+
+pub fn Turnstile.release(move turnstile: Turnstile) {
+    let Turnstile { lines } = move turnstile
+    std.sync.Shared.release_mutex_with(move lines, { move last => std.Vec.drain_with(move last, { move line => Line.release(move line) }) })
+}
+
+pub fn Turnstile.is_busy(turnstile: Turnstile, id: str) -> bool {
+    std.sync.Shared.with_mutex(turnstile.lines, { mut lines => lines.any({ line => line.id == id }) })
+}
+
+pub fn Turnstile.join(turnstile: Turnstile, id: str) -> Place {
+    let own = Gate.new()
+    let last = own.share()
+    let before: Option<Gate> = std.sync.Shared.with_mutex(turnstile.lines, { mut lines => stand_behind(mut lines, id, move last) })
+    Place { id: id.clone(), before: move before, own: move own, turnstile: turnstile.share() }
+}
+
+pub fn Place.wait(place: Place) { if place.before is .Some(gate) { gate.wait() } }
+
+pub fn Place.wait_within(place: Place, patience_ns: u64) { if place.before is .Some(gate) { gate.wait_within(patience_ns) } }
+
+pub fn Place.gate(place: Place) -> Gate { place.own.share() }
+
+pub fn Place.leave(move place: Place) {
+    let Place { id, before, own, turnstile } = move place
+    own.open()
+    std.sync.Shared.with_mutex(turnstile.lines, { mut lines => step_out(mut lines, id) })
+    Gate.release(move own)
+    if move before is .Some(gate) { Gate.release(move gate) }
+    Turnstile.release(move turnstile)
+}
+
+priv fn stand_behind(mut lines: Vec<Line>, id: str, move last: Gate) -> Option<Gate> {
+    let known = lines.find_index { line => line.id == id }
+    let .Some(at) = known else {
+        lines.push_linear(Line { id: id.clone(), last: move last, count: 1 })
+        return .None
+    }
+    lines[at].count += 1
+    .Some(std.mem.replace(mut lines[at].last, move last))
+}
+
+priv fn step_out(mut lines: Vec<Line>, id: str) {
+    let known = lines.find_index { line => line.id == id }
+    let .Some(at) = known else { return }
+    lines[at].count = lines[at].count.saturating_sub(1)
+    if lines[at].count > 0 { return }
+    if (try lines.swap_remove(at)) is .Ok(line) { Line.release(move line) }
+}
+
+priv fn Line.release(move line: Line) {
+    let Line { id, last, count } = move line
+    Gate.release(move last)
+}

@@ -1,0 +1,53 @@
+namespace server.githosts
+
+pub struct SignIn { pub flow: server.values.Value, pub is_done: bool, pub ended_ms: f64 }
+
+pub linear struct SignIns { priv all: std.sync.Shared<std.sync.Mutex<Vec<SignIn>>> }
+
+priv const KEPT_MS: f64 = 600000.0
+
+pub fn SignIns.new() -> SignIns { SignIns { all: std.sync.Shared.new_mutex(Vec.new<SignIn>()) } }
+
+pub fn SignIns.share(sign_ins: SignIns) -> SignIns { SignIns { all: sign_ins.all.share() } }
+
+pub fn SignIns.release(move sign_ins: SignIns) {
+    let SignIns { all } = move sign_ins
+    std.sync.Shared.release_mutex(move all)
+}
+
+pub fn SignIns.open(sign_ins: SignIns, flow: server.values.Value, now_ms: f64) {
+    sign_ins.all.with_mutex({ mut all =>
+        all.retain({ known => !known.is_done || now_ms - known.ended_ms < KEPT_MS })
+        all.push(SignIn { flow: flow.clone(), is_done: false, ended_ms: 0.0 })
+    })
+}
+
+pub fn SignIns.flow(sign_ins: SignIns, id: str) -> Option<server.values.Value> {
+    sign_ins.all.with_mutex({ mut all =>
+        for known in all { if known.flow.is_text("id", id) { return Option<server.values.Value>.Some(known.flow.clone()) } }
+        Option<server.values.Value>.None
+    })
+}
+
+pub fn SignIns.is_over(sign_ins: SignIns, id: str) -> bool { sign_ins.all.with_mutex({ mut all => !all.any({ known => known.flow.is_text("id", id) && !known.is_done }) }) }
+
+pub fn SignIns.change(sign_ins: SignIns, id: str, change: (server.values.Value) -> server.values.Value) {
+    sign_ins.all.with_mutex({ mut all => for known in mut all { if known.flow.is_text("id", id) && !known.is_done { known.replace(change(known.flow.clone())) } } })
+}
+
+pub fn SignIns.finish(sign_ins: SignIns, id: str, update: server.values.Value, now_ms: f64) {
+    sign_ins.all.with_mutex({ mut all => for known in mut all { if known.flow.is_text("id", id) { known.end(update, now_ms) } } })
+}
+
+pub fn SignIns.finish_all_for(sign_ins: SignIns, host: str, update: server.values.Value, now_ms: f64) {
+    sign_ins.all.with_mutex({ mut all => for known in mut all { if known.flow.is_text("host", host) { known.end(update, now_ms) } } })
+}
+
+priv fn SignIn.replace(mut known: SignIn, move flow: server.values.Value) { known.flow = move flow }
+
+priv fn SignIn.end(mut known: SignIn, update: server.values.Value, now_ms: f64) {
+    if known.is_done { return }
+    known.is_done = true
+    known.ended_ms = now_ms
+    known.flow = known.flow.clone().without("installing").with_all(update)
+}

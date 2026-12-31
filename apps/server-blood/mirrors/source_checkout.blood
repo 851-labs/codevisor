@@ -1,0 +1,27 @@
+namespace server.mirrors
+
+pub struct SourceHead { pub commit: str, pub branch: Option<str> }
+
+pub struct SourceCheckout { pub head: SourceHead, pub objects: str }
+
+pub fn source_checkout(git: server.git.Git, root: str) -> Option<SourceCheckout> needs { MirrorHost } fails { server.thrown.Thrown } {
+    let .Some(top) = git.answer(["-C", root.clone(), "rev-parse", "--show-toplevel"]) else { return .None }
+    if server.files.canonical(top)? != server.files.canonical(root)? { return .None }
+
+    let commit = git.answer(["-C", root.clone(), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+    let common = git.answer(["-C", root.clone(), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    let .Some(head) = commit else { return .None }
+    let .Some(shared) = common else { return .None }
+    let branch = git.answer(["-C", root.clone(), "symbolic-ref", "--quiet", "--short", "HEAD"])
+    .Some(SourceCheckout { head: SourceHead { commit: head, branch }, objects: server.files.join(shared, "objects") })
+}
+
+pub fn share_source_objects(repo: SnapshotRepo, objects: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let folder = server.files.join(repo.git_folder, "objects/info")
+    let path = server.files.join(folder, "alternates")
+    let current = server.files.text_of(path) ?? ""
+    if std.text.trim(current) == objects { return }
+
+    server.files.create_folders(folder)?
+    server.files.write_text(path, "$objects\n")?
+}

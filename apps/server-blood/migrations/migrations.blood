@@ -1,0 +1,99 @@
+namespace server.migrations
+
+@derive(Copy) pub enum Followup {
+    FillProjectLocations, MarkWorkedDetails, LowercaseIds, RememberModes, StampArchives, DeriveSidebarStates, KeepSessionPlans, PlaceWorkspaces,
+    PlacePanes, SplitAgentReferences, FillCheckouts, MoveBotMessages, LinkChatFiles, SplitCheckouts, DropHarnesslessChats, NameWorkspaces,
+}
+
+pub service Watcher {
+    fn upgraded(step: server.values.Value) fails { server.db.Failure }
+}
+
+pub bundle Host = { server.db.Host, Watcher }
+
+pub struct Migration { pub id: i64, pub name: str, pub script: str = "", pub then: Option<Followup> = .None }
+
+priv const CREATE_LEDGER: str = "create table if not exists schema_migrations (id integer primary key, name text not null)"
+priv const APPLIED: str = "select id from schema_migrations"
+priv const RECORD: str = "insert into schema_migrations (id, name) values (?, ?)"
+priv const FIRST_UPDATE_STATE: str = """
+    insert into update_state (
+      id, current_version, latest_version, update_available, channel, checked_at, migration_state
+    ) values (1, '0.1.0', '0.1.0', 0, 'development', null, 'idle')
+    on conflict(id) do nothing
+    """
+priv const FORGET_ADOPTION: str = "delete from instance_meta where key = 'adopted-server-id'"
+
+pub fn migrate(mut db: server.db.Database) -> Vec<str> needs { Host } fails { server.db.Failure } {
+    db.script("pragma foreign_keys = OFF")?
+    let migrated = try bring_up_to_date(mut db)
+    db.forget_statements()
+    db.script("pragma foreign_keys = ON")?
+    server.db.passed(move migrated)?
+}
+
+pub fn all_migrations() -> Vec<Migration> {
+    let steps = steps_001_008()
+    steps.append_cloned(steps_009_031())
+    steps.append_cloned(steps_032_047())
+    steps.append_cloned(steps_048_064())
+    steps.append_cloned(steps_065_084())
+    steps.append_cloned(steps_085_102())
+    steps.append_cloned(steps_103_121())
+    steps.append_cloned(steps_122_122())
+    steps.append_cloned(steps_123_123())
+    steps
+}
+
+priv fn bring_up_to_date(mut db: server.db.Database) -> Vec<str> needs { Host } fails { server.db.Failure } {
+    db.script(CREATE_LEDGER)?
+    let applied = db.wholes(APPLIED, [])?
+    let names = db.atomic({ mut db => try change_schema(mut db, applied) })?
+    run_upgrades(mut db)?
+    note_git_locations(mut db)?
+    install_navigation_journal(mut db)?
+    names
+}
+
+priv fn change_schema(mut db: server.db.Database, applied: Vec<i64>) -> Vec<str> needs { Host } fails { server.db.Failure } {
+    let names: Vec<str> = []
+    for migration in all_migrations() {
+        if applied.contains(migration.id) { continue }
+        apply(mut db, migration)?
+        names.push(migration.name.clone())
+    }
+    let _ = db.run(FIRST_UPDATE_STATE, [])?
+    if applied.len() == 0 { db.expect_first_run_projects()? }
+    if names.len() == 0 { return names }
+    resolve_orphans(mut db)?
+    let _ = db.run(FORGET_ADOPTION, [])?
+    names
+}
+
+priv fn apply(mut db: server.db.Database, migration: Migration) needs { Host } fails { server.db.Failure } {
+    db.script(migration.script)?
+    db.forget_statements()
+    if migration.then is .Some(followup) { follow_up(mut db, followup)? }
+    let _ = db.run(RECORD, [.Int(migration.id), sql.text(migration.name)])?
+}
+
+priv fn follow_up(mut db: server.db.Database, followup: Followup) needs { Host } fails { server.db.Failure } {
+    match followup {
+        .FillProjectLocations => fill_project_locations(mut db)?,
+        .MarkWorkedDetails => mark_worked_details(mut db)?,
+        .LowercaseIds => lowercase_ids(mut db)?,
+        .RememberModes => db.script(REMEMBER_MODES)?,
+        .StampArchives => db.script(STAMP_ARCHIVES)?,
+        .DeriveSidebarStates => db.script(derive_sidebar_states())?,
+        .KeepSessionPlans => keep_session_plans(mut db)?,
+        .PlaceWorkspaces => place_workspaces(mut db)?,
+        .PlacePanes => place_panes(mut db)?,
+        .SplitAgentReferences => split_agent_references(mut db)?,
+        .FillCheckouts => fill_checkouts(mut db)?,
+        .MoveBotMessages => move_bot_messages(mut db)?,
+        .LinkChatFiles => link_chat_files(mut db)?,
+        .SplitCheckouts => split_checkouts(mut db)?,
+        .DropHarnesslessChats => drop_harnessless_chats(mut db)?,
+        .NameWorkspaces => name_workspaces(mut db)?,
+    }
+}

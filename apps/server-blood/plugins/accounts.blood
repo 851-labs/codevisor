@@ -1,0 +1,25 @@
+namespace server.plugins
+
+pub fn accounts_of(app: server.app.App, id: str) -> Vec<Account> needs { server.app.AppHost } {
+    let .Ok(known) = try server.plugins.accounts.choices(app, id) else { return [] }
+    known
+}
+
+pub fn account_context(app: server.app.App, id: str, account: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let .Some(context) = whole_account_context(app, id, .Some(account.clone())) else { return .None }
+    .Some(context.without("routeKey").without("routeKeys"))
+}
+
+pub fn whole_account_context(app: server.app.App, id: str, account: Option<str>) -> Option<server.values.Value> needs { server.app.AppHost } {
+    try { server.plugins.accounts.chosen_context(app, id, account)? } catch {
+        server.vault.Refusal { .. } => .None,
+        server.db.Failure { .. } => .None,
+    }
+}
+
+pub fn accounts_changed(app: server.app.App, changed: Vec<server.values.Value>) needs { server.app.AppHost } {
+    server.standings.say_synced(app, server.plugins.accounts.GROUP, changed)
+    server.plugins.discovery.settle_soon(app)
+}
+
+pub fn account_is_leaving(app: server.app.App, id: str, account: str) needs { server.app.AppHost } { server.plugins.events.sign_out(app, id, account) }

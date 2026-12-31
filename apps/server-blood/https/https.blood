@@ -1,0 +1,98 @@
+namespace server.https
+
+pub shareable extern service Https {
+    fn open(most_bytes: u64) -> u64 = "codevisor_https_open"
+    fn header(handle: u64, line: [u8]) -> i32 = "codevisor_https_header"
+    fn send(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_send"
+    fn status(handle: u64) -> u64 = "codevisor_https_status"
+    fn answer_header(handle: u64, name: [u8], mut out: [u8]) -> u64 = "codevisor_https_answer_header"
+    fn answer_headers(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_answer_headers"
+    fn body_length(handle: u64) -> u64 = "codevisor_https_body_length"
+    fn body(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_body"
+    fn problem(handle: u64, code: i32, mut out: [u8]) -> u64 = "codevisor_https_problem"
+    fn stay_local(handle: u64) = "codevisor_https_stay_local"
+    fn allow_web(handle: u64) = "codevisor_https_allow_web"
+    fn stay_put(handle: u64) = "codevisor_https_stay_put"
+    fn final_url(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_final_url"
+    fn begin(handle: u64, url: [u8], method: [u8], body: [u8], timeout_ms: u64) -> i32 = "codevisor_https_begin"
+    fn read(handle: u64, mut out: [u8]) -> u64 = "codevisor_https_read"
+    fn advance(handle: u64) -> i32 = "codevisor_https_advance"
+    fn outcome(handle: u64) -> i32 = "codevisor_https_outcome"
+    fn cancel(handle: u64) = "codevisor_https_cancel"
+    fn close(handle: u64) = "codevisor_https_close"
+    fn trust(handle: u64, certificate: [u8]) = "codevisor_https_trust"
+    fn reach_through(handle: u64, line: [u8]) = "codevisor_https_reach_through"
+    fn certificate(url: [u8], timeout_ms: u64, mut out: [u8]) -> u64 = "codevisor_https_certificate"
+}
+
+pub struct Request {
+    pub url: str,
+    pub method: str = "GET",
+    pub headers: Vec<Header> = [],
+    pub body: str = "",
+    pub raw_body: Option<Vec<u8>> = .None,
+    pub timeout_ms: u64 = 30000,
+    pub most_bytes: u64 = 67108864,
+    pub is_local: bool = false,
+    pub is_web: bool = false,
+    pub stays_put: bool = false,
+    pub trust: Trust = Trust {},
+}
+
+pub struct Trust { pub certificate: str = "", pub through: str = "" }
+
+pub struct Header { pub name: str, pub value: str }
+
+pub struct Answer { pub status: u64, pub body: Vec<u8> }
+
+priv const LONGEST_PROBLEM: u64 = 512
+priv const LONGEST_CERTIFICATE: u64 = 262144
+pub const TIMED_OUT: str = "ETIMEDOUT"
+priv const SENT: i32 = 0
+priv const OUT_OF_TIME: i32 = 28
+
+pub fn Request.send(request: Request) -> Answer needs { Https } fails { server.thrown.Thrown } {
+    let handle = request.prepare()?
+    defer Https.close(handle)
+    let sent = request.body_bytes()
+    let code = Https.send(handle, std.bytes.of_str(request.url), std.bytes.of_str(request.method), sent, request.timeout_ms)
+    if code == OUT_OF_TIME { fail server.thrown.Thrown.coded("TimeoutError", problem_text(handle, code), TIMED_OUT.clone()) }
+    if code != SENT { fail server.thrown.Thrown.plain(problem_text(handle, code)) }
+
+    let body: Vec<u8> = Vec.filled(Https.body_length(handle), 0)
+    let _ = Https.body(handle, mut body)
+    Answer { status: Https.status(handle), body }
+}
+
+pub fn Answer.text(answer: Answer) -> str { std.text.from_utf8_lossy(answer.body) }
+
+pub fn Answer.is_ok(answer: Answer) -> bool { answer.status >= 200 && answer.status < 300 }
+
+fn Request.body_bytes(request: Request) -> Vec<u8> {
+    if request.raw_body is .Some(bytes) { return bytes.clone() }
+    std.bytes.of_str(request.body).clone()
+}
+
+pub fn Request.prepare(request: Request) -> u64 needs { Https } fails { server.thrown.Thrown } {
+    let handle = Https.open(request.most_bytes)
+    if handle == 0 { fail server.thrown.Thrown.plain("fetch failed") }
+    if request.is_local { Https.stay_local(handle) }
+    if request.is_web { Https.allow_web(handle) }
+    if request.stays_put { Https.stay_put(handle) }
+    if request.trust.certificate != "" { Https.trust(handle, std.bytes.of_str(request.trust.certificate)) }
+    if request.trust.through != "" { Https.reach_through(handle, std.bytes.of_str(request.trust.through)) }
+    for header in request.headers { let _ = Https.header(handle, std.bytes.of_str("${header.name}: ${header.value}")) }
+    handle
+}
+
+pub fn presented_certificate(url: str, timeout_ms: u64) -> str needs { Https } {
+    let room: Vec<u8> = Vec.filled(LONGEST_CERTIFICATE, 0)
+    let length = Https.certificate(std.bytes.of_str(url), timeout_ms, mut room)
+    std.sys.decode_utf8_lossy(room[..length].to_vec())
+}
+
+priv fn problem_text(handle: u64, code: i32) -> str needs { Https } {
+    let room: Vec<u8> = Vec.filled(LONGEST_PROBLEM, 0)
+    let length = Https.problem(handle, code, mut room)
+    std.sys.decode_utf8_lossy(room[..length].to_vec())
+}

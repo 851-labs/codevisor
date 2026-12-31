@@ -1,0 +1,26 @@
+namespace server.restarts
+
+pub struct Scope { is_all: bool, harnesses: Vec<str> = [] }
+
+pub fn all_chats() -> Scope { Scope { is_all: true } }
+
+pub fn harness_chats(harnesses: Vec<str>) -> Scope {
+    let named: Vec<str> = []
+    for harness in harnesses { if !named.contains(harness) { named.push(harness.clone()) } }
+    named.sort()
+    Scope { is_all: false, harnesses: named }
+}
+
+fn Scope.widened(scope: Scope, wanted: Scope) -> Scope {
+    if scope.is_all || wanted.is_all { return all_chats() }
+    let both = scope.harnesses.clone()
+    both.append_cloned(wanted.harnesses)
+    harness_chats(both)
+}
+
+fn Scope.is_same(scope: Scope, other: Scope) -> bool { scope.is_all == other.is_all && scope.harnesses == other.harnesses }
+
+fn Scope.covers(scope: Scope, harness: Option<str>) -> bool {
+    if scope.is_all { return true }
+    if harness is .Some(id) { scope.harnesses.contains(id) } else { false }
+}

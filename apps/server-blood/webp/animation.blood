@@ -1,0 +1,49 @@
+namespace server.webp
+
+pub struct Frame { pub pixels: Vec<u8>, pub milliseconds: u64 }
+
+priv const HAS_ALPHA_AND_MOTION: u32 = 18
+priv const REPLACES_LAST: u8 = 2
+
+pub fn animated(frames: Vec<Frame>, width: u64, height: u64) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    body.push_str("WEBP")
+    let canvas = std.bytes.Bytes.new()
+    canvas.push_u32_le(HAS_ALPHA_AND_MOTION)
+    push_u24(mut canvas, width - 1)
+    push_u24(mut canvas, height - 1)
+    push_chunk(mut body, "VP8X", canvas)
+    let motion = std.bytes.Bytes.new()
+    motion.push_bytes([0, 0, 0, 0, 0, 0])
+    push_chunk(mut body, "ANIM", motion)
+    for frame in frames { push_chunk(mut body, "ANMF", frame_part(frame, width, height)) }
+
+    let file = std.bytes.Bytes.new()
+    file.push_str("RIFF")
+    file.push_u32_le(body.len().to_u32())
+    file.push_bytes(body.view_of())
+    file.view_of().to_vec()
+}
+
+priv fn frame_part(frame: Frame, width: u64, height: u64) -> std.bytes.Bytes {
+    let part = std.bytes.Bytes.new()
+    push_u24(mut part, 0)
+    push_u24(mut part, 0)
+    push_u24(mut part, width - 1)
+    push_u24(mut part, height - 1)
+    push_u24(mut part, frame.milliseconds)
+    part.push_byte(REPLACES_LAST)
+    let picture = std.bytes.Bytes.new()
+    picture.push_bytes(lossless(frame.pixels, width, height).view_of())
+    push_chunk(mut part, "VP8L", picture)
+    part
+}
+
+priv fn push_chunk(mut into: std.bytes.Bytes, name: str, content: std.bytes.Bytes) {
+    into.push_str(name)
+    into.push_u32_le(content.len().to_u32())
+    into.push_bytes(content.view_of())
+    if content.len() % 2 == 1 { into.push_byte(0) }
+}
+
+priv fn push_u24(mut into: std.bytes.Bytes, number: u64) { for shift in [0u64, 8, 16] { into.push_byte(((number >> shift) & 255).to_u8()) } }

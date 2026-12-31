@@ -1,0 +1,93 @@
+namespace server.plugins.accounts
+
+pub struct IngressUrl { pub name: str, pub url: str, pub title: Option<str> = .None }
+
+priv const GUIDE_ID: str = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+priv const INGRESS_MARK: str = r"\{\{ingress\.([A-Za-z0-9_-]+)\}\}"
+priv const ESCAPED_FIELD_MARK: str = r"%7B%7Bfields\.([A-Za-z0-9_-]+)%7D%7D"
+priv const NEEDS_CLOUD: str = "Sign in to Codevisor Cloud to set up this account. Codevisor Cloud gives it the webhook URL its events arrive at."
+
+pub fn guide_for(app: server.app.App, plugin_id: str, account: str, ingress: () -> Result<Vec<IngressUrl>, server.http.Refused>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let entry = plugin_entry(app, plugin_id)?
+    let name = entry.said("name")
+    let guide = account_spec(app, entry)?.record("guide")
+    if !guide.has("steps") { fail server.http.not_found("$name has no setup guide") }
+    check_guide_id(account)?
+    let wanted = ingress_names(guide)
+    let known: Vec<IngressUrl> = if wanted.is_empty() { [] } else {
+        match ingress() {
+            .Ok(urls) => urls.clone(),
+            .Err(refused) => fail refused.clone(),
+        }
+    }
+    if !wanted.all({ one => known.any({ url => url.name == one }) }) { fail needs_cloud(name) }
+    server.values.object()
+        .with_text("accountId", account)
+        .with_copy("title", guide)
+        .with_copy("summary", guide)
+        .with("steps", server.values.list([resolved_step(step, known) for step in guide.items_of("steps")]))
+}
+
+fn check_guide_id(id: str) fails { server.http.Refused } { if !server.text.matches(id, GUIDE_ID) { fail server.http.bad_request("Account ids for guided setup must be UUIDs") } }
+
+fn resolved_step(step: server.values.Value, known: Vec<IngressUrl>) -> server.values.Value {
+    let shown = server.values.object()
+    for name in ["title", "detail", "hint", "symbol"] { shown = shown.with_copy(name, step) }
+    if step.object_of("link") is .Some(_) { shown.put("link", resolved_link(step.record("link"), known)) }
+    shown.with("fields", server.values.texts(step.texts_of("fields")))
+}
+
+priv fn resolved_link(link: server.values.Value, known: Vec<IngressUrl>) -> server.values.Value {
+    let address = filled_in(link.said("url"), known)
+    let bare = std.text.split(std.text.split(address, "#")[0], "?")[0].clone()
+    let pairs: Vec<str> = []
+    let parsed: Option<std.url.Url> = try std.url.parse(address)
+    if parsed is .Some(url) { for (name, value) in query_pairs(url) { pairs.push("${encoded(name)}=${encoded(value)}") } }
+    let query = link.record("query")
+    for name in query.names() { pairs.push("${encoded(name)}=${encoded(query_text(query.part(name) ?? server.values.missing(), known))}") }
+    server.values.object().with_copy("title", link).with_text("url", if pairs.is_empty() { bare } else { "$bare?${std.text.join(pairs, "&")}" })
+}
+
+priv fn query_pairs(url: std.url.Url) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    for part in std.text.split(url.query ?? "", "&") {
+        if part == "" { continue }
+        let name = std.text.split(part, "=")[0].clone()
+        let value = if part.len > name.len { "${part[name.len + 1..]}" } else { "" }
+        pairs.push((plain_query(name), plain_query(value)))
+    }
+    pairs
+}
+
+priv fn plain_query(text: str) -> str { server.text.decoded_component(std.text.replace(text, "+", " ")) ?? text.clone() }
+
+priv fn encoded(text: str) -> str { server.text.replaced(server.text.uri_component(text), ESCAPED_FIELD_MARK, { found => "{{fields.${found.said(1)}}}" }) }
+
+priv fn query_text(value: server.values.Value, known: Vec<IngressUrl>) -> str {
+    if value.as_text() is .Some(text) { return filled_in(text, known) }
+    filled_value(value, known).to_json()
+}
+
+priv fn filled_value(value: server.values.Value, known: Vec<IngressUrl>) -> server.values.Value {
+    if value.as_text() is .Some(text) { return server.values.text(filled_in(text, known)) }
+    if value.is_list() { return server.values.list([filled_value(item, known) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+    let filled = server.values.object()
+    for name in value.names() { filled.put(name, filled_value(value.part(name) ?? server.values.missing(), known)) }
+    filled
+}
+
+priv fn filled_in(text: str, known: Vec<IngressUrl>) -> str {
+    server.text.replaced(text, INGRESS_MARK, { found =>
+        let url = ""
+        for one in known { if one.name == found.said(1) { url = one.url.clone() } }
+        url
+    })
+}
+
+priv fn ingress_names(guide: server.values.Value) -> Vec<str> { [found.said(1) for found in server.text.all_matches((guide.part("steps") ?? server.values.missing()).to_json(), INGRESS_MARK)] }
+
+priv fn needs_cloud(plugin: str) -> server.http.Refused {
+    let step = server.values.object().with_text("title", "Sign in to Codevisor Cloud").with_text("detail", "Sign in to Codevisor Cloud to connect $plugin.").with("fields", server.values.list([]))
+    server.http.Refused { status: 409, message: NEEDS_CLOUD, code: .Some("cloudSignInRequired"), details: .Some(server.values.object().with("step", step)) }
+}

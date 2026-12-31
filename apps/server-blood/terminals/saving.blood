@@ -1,0 +1,69 @@
+namespace server.terminals
+
+priv const SAVE_EVERY_NS: u64 = 30000000000
+priv const RESUME_SAVE_DELAY_NS: u64 = 1000000000
+
+pub struct Saving { priv is_finished: bool, priv has_changes: bool, priv periodic: u64, priv soon: Option<u64> }
+
+pub fn Saving.new(now: u64) -> Saving { Saving { is_finished: false, has_changes: true, periodic: now + SAVE_EVERY_NS, soon: .None } }
+
+pub fn Saving.note_change(mut saving: Saving) { saving.has_changes = true }
+
+pub fn Saving.save_soon(mut saving: Saving, now: u64) { if saving.soon is .None { saving.soon = .Some(now + RESUME_SAVE_DELAY_NS) } }
+
+pub fn Saving.next_due(saving: Saving) -> u64 { std.num.min(saving.periodic, saving.soon ?? saving.periodic) }
+
+pub fn Terminals.save_if_due(mut terminals: Terminals, now: u64) needs { TerminalHost } {
+    if (terminals.saving.soon ?? now + 1) <= now {
+        terminals.saving.soon = .None
+        terminals.save()
+    }
+    if terminals.saving.periodic > now { return }
+    terminals.saving.periodic = now + SAVE_EVERY_NS
+    if !terminals.saving.has_changes { return }
+    terminals.saving.has_changes = false
+    terminals.save()
+}
+
+pub fn Terminals.finish_saving(mut terminals: Terminals) needs { TerminalHost } {
+    terminals.save()
+    terminals.saving.is_finished = true
+}
+
+priv fn Terminals.save(terminals: Terminals) needs { TerminalHost } {
+    if terminals.saving.is_finished { return }
+    let saved: Vec<SavedTerminal> = []
+    for terminal in terminals.list { if terminal.is_external || !terminal.is_closed { saved.push(terminals.saved(terminal)) } }
+    save_terminals(terminals.data, SavedTerminals { version: SAVED_VERSION, terminals: saved })
+}
+
+priv fn Terminals.saved(terminals: Terminals, terminal: Terminal) -> SavedTerminal needs { ScreenEngine, std.sys.Clock } {
+    let size = terminal.screen.size()
+    SavedTerminal {
+        terminal_id: terminal.id.clone(),
+        session_id: terminal.session.clone(),
+        next_output_seq: terminal.next_seq,
+        closed: terminal.is_closed,
+        external: terminal.is_external,
+        screen: .Some(terminal.screen.redraw()),
+        cols: .Some(size.cols),
+        rows: .Some(size.rows),
+        exit_code: match terminal.exit { .Some(mark) => mark.code, .None => .None },
+        frames: .None,
+        launch: match terminal.launch { .Some(launch) => .Some(launch.saved()), .None => .None },
+        cwd: shell_directory(terminal.screen.folder()),
+        resume: terminals.saved_resume(terminal),
+    }
+}
+
+priv fn Terminals.saved_resume(terminals: Terminals, terminal: Terminal) -> Option<SavedResume> needs { std.sys.Clock } {
+    if terminal.is_closed { return terminal.restoring.clone() }
+    let .Some(key) = terminal.shell_key() else { return terminal.restoring.clone() }
+    let shell = terminals.shell_position(key)?
+    let record = terminal.resumes.latest(terminals.trees, terminals.shells[shell].tree)?
+    .Some(SavedResume { argv: record.argv, cwd: record.folder, cwd_from_report: record.is_reported, uid: terminals.launcher.user })
+}
+
+priv fn Launch.saved(launch: Launch) -> SavedLaunch {
+    SavedLaunch { cwd: launch.folder.clone(), shell: launch.shell.clone(), args: launch.args.clone() }
+}

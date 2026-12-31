@@ -1,0 +1,49 @@
+namespace server.mascots
+
+priv struct Share { asked: server.values.Value, first: u64, every: u64, count: u64 }
+
+priv const MOST_THREADS: u64 = 8
+priv const THREAD_STACK_BYTES: u64 = 16777216
+
+fn frames_of(asked: server.values.Value, count: u64) -> Option<Vec<server.webp.Frame>> needs { DrawingHost } {
+    let every = std.num.max(std.num.min(server.gauges.Machine.cores(), MOST_THREADS), 1)
+    let threads = Vec.new_linear<std.sys.Thread<Option<Vec<Vec<u8>>>>>()
+    let shares: Vec<Option<Vec<Vec<u8>>>> = []
+    for first in 1..every {
+        let share = Share { asked: asked.clone(), first, every, count }
+        match move std.sys.Thread.spawn<Share, Option<Vec<Vec<u8>>>>(share, std.sys.Thread.Options { stack_bytes: .Some(THREAD_STACK_BYTES) }, |move share| share.drawn()) {
+            .Ok(thread) => threads.push_linear(move thread),
+            .Err(refused) => { let _ = move refused },
+        }
+    }
+    let is_whole = threads.len_linear() + 1 == every
+    shares.push((Share { asked: asked.clone(), first: 0, every, count }).drawn())
+    std.Vec.drain_with(move threads, { move thread => shares.push(std.sys.Thread.join(move thread)) })
+    if !is_whole { return .None }
+    interleaved(shares, count)
+}
+
+priv fn interleaved(shares: Vec<Option<Vec<Vec<u8>>>>, count: u64) -> Option<Vec<server.webp.Frame>> {
+    let parts: Vec<Vec<Vec<u8>>> = []
+    for share in shares { parts.push(share.clone() ?? return .None) }
+    .Some([server.webp.Frame { pixels: parts[index % parts.len()][index / parts.len()].clone(), milliseconds: FRAME_MS } for index in 0..count])
+}
+
+priv fn Share.drawn(share: Share) -> Option<Vec<Vec<u8>>> needs { server.sandbox.Engine } {
+    let opened = server.sandbox.open_studio()
+    let .Some(studio) = move opened else { return .None }
+    let pictures = share.pictures(studio)
+    server.sandbox.Studio.close(move studio)
+    pictures
+}
+
+priv fn Share.pictures(share: Share, studio: server.sandbox.Studio) -> Option<Vec<Vec<u8>>> needs { server.sandbox.Engine } {
+    let pictures: Vec<Vec<u8>> = []
+    let index = share.first
+    while index < share.count {
+        let wish = share.asked.clone().with_text("kind", "frame").with_real("at", index.to_f64() / FRAMES_PER_SECOND).with_number("size", LOOP_PIXELS)
+        pictures.push(painted(studio.draw(wish) ?? return .None, LOOP_PIXELS) ?? return .None)
+        index += share.every
+    }
+    .Some(pictures)
+}

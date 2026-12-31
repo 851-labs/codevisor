@@ -1,0 +1,103 @@
+namespace server.webpages
+
+struct Details {
+    title: Option<str> = .None,
+    about: Option<str> = .None,
+    site: Option<str> = .None,
+    image: Option<str> = .None,
+    refresh: Option<str> = .None,
+}
+
+priv const META_TAG: str = "(?i)<meta\\b[^>]*>"
+priv const TITLE_TAG: str = "(?i)<title\\b[^>]*>([^<]*)"
+priv const REFRESH_URL: str = "(?i)url\\s*=\\s*['\"]?([^'\"]+)"
+priv const ENTITY: str = "(?i)&(#x[\\da-f]+|#\\d+|[a-z]+);"
+priv const MOST_POINT: u64 = 0x10ffff
+
+fn details_in(html: str, page_url: str) -> Details {
+    let tags = meta_tags(html)
+    let title = first_of(tags, ["og:title", "twitter:title"])
+    if title is .None { title = tidy(if server.text.first_match(html, TITLE_TAG) is .Some(found) { found.said(1) } else { "" }) }
+    let next = server.text.first_match(tags.said("refresh"), REFRESH_URL)
+    Details {
+        title,
+        about: first_of(tags, ["og:description", "twitter:description", "description"]),
+        site: first_of(tags, ["og:site_name", "application-name"]),
+        image: first_url(tags, ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"], page_url),
+        refresh: if next is .Some(found) { web_url_from(found.said(1), page_url) } else { .None },
+    }
+}
+
+fn attribute(tag: str, name: str) -> Option<str> {
+    let found = server.text.first_match(tag, "(?i)\\s$name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")?
+    for at in 1u64..4 { if found.group(at) is .Some(value) { return .Some(value) } }
+    .None
+}
+
+fn with_entities_read(text: str) -> str { server.text.replaced(text, ENTITY, { found => entity_text(found.said(1)) ?? found.said(0) }) }
+
+fn web_url_from(href: str, page_url: str) -> Option<str> {
+    let .Ok(url) = try std.url.resolve(page_url, std.text.trim(with_entities_read(href))) else { return .None }
+    if url.scheme == "https" || url.scheme == "http" { .Some(url.href()) } else { .None }
+}
+
+priv fn meta_tags(html: str) -> server.values.Value {
+    let tags = server.values.object()
+    for found in server.text.all_matches(html, META_TAG) {
+        let tag = found.said(0)
+        let .Some(name) = tag_name(tag) else { continue }
+        let .Some(content) = attribute(tag, "content") else { continue }
+        let key = std.text.lower(name)
+        if !tags.has(key) { tags.put(key, server.values.text(content)) }
+    }
+    tags
+}
+
+priv fn tag_name(tag: str) -> Option<str> {
+    for name in ["property", "name", "http-equiv"] { if attribute(tag, name) is .Some(value) { return .Some(value) } }
+    .None
+}
+
+priv fn first_of(tags: server.values.Value, names: Vec<str>) -> Option<str> {
+    for name in names { if tidy(tags.said(name)) is .Some(text) { return .Some(text) } }
+    .None
+}
+
+priv fn first_url(tags: server.values.Value, names: Vec<str>, page_url: str) -> Option<str> {
+    for name in names { if tags.owned(name) is .Some(href) { if web_url_from(href, page_url) is .Some(url) { return .Some(url) } } }
+    .None
+}
+
+priv fn tidy(text: str) -> Option<str> {
+    let clean = server.text.collapsed(with_entities_read(with_entities_read(text)))
+    if clean == "" { .None } else { .Some(clean) }
+}
+
+priv fn entity_text(body: str) -> Option<str> {
+    let name = std.text.lower(body)
+    if name.starts_with("#x") {
+        let parsed: Option<u64> = try std.num.parse_u64_radix(name[2..].clone(), 16)
+        return point_text(parsed)
+    }
+    if name.starts_with("#") {
+        let parsed: Option<u64> = try std.num.parse_u64(name[1..].clone())
+        return point_text(parsed)
+    }
+    match name {
+        "amp" => .Some("&"),
+        "lt" => .Some("<"),
+        "gt" => .Some(">"),
+        "quot" => .Some("\""),
+        "apos" => .Some("'"),
+        "nbsp" => .Some(" "),
+        _ => .None,
+    }
+}
+
+priv fn point_text(parsed: Option<u64>) -> Option<str> {
+    let point = parsed?
+    if point == 0 || point > MOST_POINT { return .None }
+    let text = std.bytes.Bytes.new()
+    let _ = text.push_scalar(point.to_u32())
+    .Some(text.into_str_lossy())
+}

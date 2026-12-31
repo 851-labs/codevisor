@@ -1,0 +1,151 @@
+namespace server.gateway
+
+struct ApiRequest { method: str, path: str, query: Vec<(str, str)> = [], body: Option<server.values.Value> = .None, raw_body: Option<Vec<u8>> = .None, mime: Option<str> = .None, verb: Option<str> = .None, clamped_ms: Option<u64> = .None }
+
+priv const LONGEST_CALL_MS: u64 = 1860000
+priv const MOST_ANSWER_BYTES: u64 = 268435456
+priv const CLONE_PAUSE_MS: i64 = 1000
+priv const STILL_CLONING: u64 = 202
+priv const JSON_TYPE: str = "application/json"
+priv const UPLOAD_TYPE: str = "application/octet-stream"
+priv const PICTURE_TYPE: str = "image/png"
+priv const EVENT_TOOLS: str = "events."
+priv const FAILED: str = "Codevisor request failed"
+
+fn api_answer(run: Run, spec: server.values.Value, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let name = spec.said("name")
+    if spec.is_on("confirm") && !args.is_on("confirm") { fail problem("$name requires confirm: true — show the user what this call will run (via the matching discover tool) and get their explicit approval first") }
+    let request = api_request(run, spec, args)?
+    let heard = if name == "projects.clone" { clone_answer(run, request)? } else { send(run, request)? }
+    if !heard.answer.is_ok() { fail api_problem(name, heard) }
+    match spec.said("response") {
+        "image" => return picture_result(heard),
+        "binary" => return file_result(run.app.gateways.address(), request, heard),
+        _ => {},
+    }
+    let text = heard.answer.text()
+    if text == "" { return shown_value(server.values.object().with_flag("ok", true).with_number("status", heard.answer.status)) }
+    let .Some(body) = server.values.parse_json_text(text) else { return shown_text(text) }
+    let shaped = shaped_answer(spec.said("path"), body)
+    if request.clamped_ms is .Some(ms) && shaped.is_object() { return shown_value(shaped.with_number("clampedToMs", ms)) }
+    shown_value(shaped)
+}
+
+fn call_api(run: Run, tool: str, request: ApiRequest) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.managed.is_managed(run.app) && tool.starts_with(EVENT_TOOLS) { return server.managed.event_answer(run, tool, request.path, request.query, request.body)? }
+    let heard = send(run, request)?
+    if !heard.answer.is_ok() { fail api_problem(tool, heard) }
+    server.values.parse_json_text(heard.answer.text()) ?? server.values.missing()
+}
+
+priv fn send(run: Run, request: ApiRequest) -> server.https.Heard needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let token = saved(try run.app.with_store({ mut store => server.settings.connection_token(mut store.db)? }))?
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "authorization", value: "Bearer $token" }]
+    if run.ticket is .Some(ticket) { headers.push(server.https.Header { name: "x-codevisor-caller-agent-ticket", value: ticket.clone() }) }
+    if request.verb is .Some(verb) { headers.push(server.https.Header { name: "x-codevisor-agent-verb", value: verb.clone() }) }
+    if request.body is .Some(_) { headers.push(server.https.Header { name: "content-type", value: JSON_TYPE.clone() }) } else { if request.mime is .Some(mime) { headers.push(server.https.Header { name: "content-type", value: mime.clone() }) } }
+    let sent = server.https.Request {
+        url: "${run.app.gateways.address()}${request.target()}",
+        method: request.method.clone(),
+        headers,
+        body: if request.body is .Some(body) { body.to_json() } else { "" },
+        raw_body: request.raw_body.clone(),
+        timeout_ms: LONGEST_CALL_MS,
+        most_bytes: MOST_ANSWER_BYTES,
+        is_local: true,
+    }
+    kept(try sent.send_unless({ => run.is_stopped() }))?
+}
+
+priv fn clone_answer(run: Run, request: ApiRequest) -> server.https.Heard needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let asked = request.clone()
+    asked.query.push(("background", "1"))
+    let heard = send(run, asked)?
+    while heard.answer.status == STILL_CLONING {
+        let id = (server.values.parse_json_text(heard.answer.text()) ?? server.values.object()).said("cloneId")
+        if id == "" || id == "." || id == ".." { fail problem("The server didn't return a clone ID") }
+        heard = send(run, ApiRequest { method: "GET", path: "${request.path}/${server.text.uri_component(id)}", query: asked.query.clone() })?
+        if heard.answer.status == STILL_CLONING { std.sys.Clock.sleep(std.time.millis(CLONE_PAUSE_MS)) }
+    }
+    heard
+}
+
+priv fn ApiRequest.target(request: ApiRequest) -> str {
+    if request.query.len() == 0 { return request.path.clone() }
+    let pairs = ["${server.text.form_component(name)}=${server.text.form_component(value)}" for (name, value) in request.query]
+    "${request.path}?${std.text.join(pairs, "&")}"
+}
+
+fn api_problem(tool: str, heard: server.https.Heard) -> server.sandbox.ToolProblem {
+    let text = heard.answer.text()
+    let body = server.values.parse_json_text(text) ?? server.values.object()
+    let typed = if body.object_of("error") is .Some(error) { error.to_owned() } else { body.clone().with_copy_as("message", body, "error") }
+    let detail = typed.owned("message") ?? std.text.trim(text)
+    if typed.owned("code") is .Some(code) { return coded_problem(detail, code, if typed.object_of("details") is .Some(details) { .Some(details.to_owned()) } else { .None }) }
+    let reason = server.http.reason_of(heard.answer.status.to_u16())
+    problem("$tool failed (${heard.answer.status}${if reason == "" { "" } else { " $reason" }}): ${if detail == "" { FAILED.clone() } else { detail }}")
+}
+
+priv fn picture_result(heard: server.https.Heard) -> server.values.Value {
+    let picture = server.values.object().with_text("type", "image").with_text("data", std.enc.base64_str(heard.answer.body, .Standard)).with_text("mimeType", heard.mime ?? PICTURE_TYPE.clone())
+    server.values.object().with("content", server.values.list([picture]))
+}
+
+priv fn file_result(address: str, request: ApiRequest, heard: server.https.Heard) -> server.values.Value {
+    let resource = server.values.object()
+        .with_text("uri", "$address${request.target()}")
+        .with_text("mimeType", heard.mime ?? UPLOAD_TYPE.clone())
+        .with_text("blob", std.enc.base64_str(heard.answer.body, .Standard))
+    server.values.object().with("content", server.values.list([server.values.object().with_text("type", "resource").with("resource", resource)]))
+}
+
+priv fn api_request(run: Run, spec: server.values.Value, args: server.values.Value) -> ApiRequest needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let query: Vec<(str, str)> = if spec.said("name") == "bots.messages" { text_pairs(sender_fields(run.door.chat)) } else { [] }
+    for name in spec.texts_of("query") { if args.part(name) is .Some(value) { if !is_dropped_query(spec, name) { query.push((name.clone(), query_text(spec, name, value))) } } }
+    let request = ApiRequest { method: spec.said("method"), path: filled_path(run, spec, args)?, query, verb: spec.owned("agentVerb") }
+    if spec.said("name") == "files.upload" {
+        let encoded = args.owned("dataBase64") ?? fail problem("files.upload requires dataBase64")
+        request.raw_body = .Some(std.enc.base64_decode_vec_with(std.bytes.of_str(encoded), .Standard, .Lenient) ?? [])
+        request.mime = .Some(args.owned("mimeType") ?? UPLOAD_TYPE.clone())
+        return request
+    }
+    if !spec.has("body") && !spec.is_on("isWrapped") { return request }
+    let body = request_body(run, spec, args)?
+    if clamped_wait(run, spec, body) is .Some(ms) {
+        request.clamped_ms = .Some(ms)
+        body = body.with_number(spec.record("wait").said("field"), ms)
+    }
+    request.body = .Some(body)
+    request
+}
+
+priv fn is_dropped_query(spec: server.values.Value, name: str) -> bool { spec.said("name") == "files.upload" && name == "mimeType" }
+
+priv fn query_text(spec: server.values.Value, name: str, value: server.values.Value) -> str {
+    if spec.said("name") == "server.update_status" && name == "refresh" && (value.as_flag() ?? false) { return "1" }
+    if value.as_text() is .Some(text) { text.to_owned() } else { value.to_json() }
+}
+
+priv fn filled_path(run: Run, spec: server.values.Value, args: server.values.Value) -> str needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let parts: Vec<str> = []
+    for part in std.text.split(spec.said("path"), "/") {
+        if !part.starts_with(":") {
+            parts.push(part.clone())
+            continue
+        }
+        let argument = spec.record("arguments").record(part[1..])
+        let name = argument.owned("name") ?? part[1..].clone()
+        let value = args.owned(name) ?? default_value(run, argument.said("default")) ?? ""
+        if value == "" { fail problem("${spec.said("name")} requires $name") }
+        parts.push(server.text.uri_component(value))
+    }
+    std.text.join(parts, "/")
+}
+
+priv fn default_value(run: Run, kind: str) -> Option<str> {
+    match kind {
+        "session" => .Some(run.door.chat.clone()),
+        "project" => run.door.project.clone(),
+        _ => .None,
+    }
+}

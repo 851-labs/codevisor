@@ -1,0 +1,68 @@
+namespace server.providers
+
+priv const STATUS_EVERY_NS: u64 = 1000000000
+priv const TOO_LATE: str = "Sign-in timed out. Try again."
+priv const FAILED: str = "Sign-in failed."
+
+fn OpenLogin.sign_in(mut login: OpenLogin) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let engine = login.place.start(login.app)?
+    let app = login.app.share()
+    let ended = try login.connect(engine)
+    Engine.end(move engine, app)
+    server.app.App.release(move app)
+    ended?
+}
+
+priv fn OpenLogin.connect(mut login: OpenLogin, engine: Engine) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    let folder = login.place.folder.clone()
+    let path = "/api/integration/${server.text.uri_component(login.provider)}/connect"
+    let method = if login.has_key() { KEY_METHOD.clone() } else { login.asked.said("methodId") }
+    let answer = form_answer(engine.integrations(folder)?, login.provider, method, login.inputs())
+    if login.has_key() {
+        let body = server.values.object().with_copy_as("key", login.asked, "apiKey").with_some("answer", answer)
+        let _ = engine.server.ask(server.opencode.Ask { path: "$path/key", method: "POST", body: .Some(body), folder: .Some(folder.clone()) })?
+        login.forget_shared()?
+        login.flow = login.flow.clone().with_text("state", "complete")
+        login.say_started()
+        return
+    }
+
+    let body = server.values.object().with_text("methodID", method).with_some("answer", answer)
+    let attempt = engine.server.ask(server.opencode.Ask { path: "$path/oauth", method: "POST", body: .Some(body), folder: .Some(folder.clone()) })?.record("data")
+    login.flow = login.flow.clone()
+        .with_text("state", if attempt.said("mode") == "code" { "waiting" } else { "running" })
+        .with("authorization", server.values.object().with_copy("url", attempt).with_copy_as("method", attempt, "mode").with_copy("instructions", attempt))
+    login.begin_flow()
+    login.say_started()
+    login.follow_attempt(engine, "$path/oauth/${server.text.uri_component(attempt.said("attemptID"))}", folder)?
+}
+
+priv fn OpenLogin.follow_attempt(mut login: OpenLogin, engine: Engine, attempt: str, folder: str) needs { server.app.AppHost } fails { server.opencode.Problem } {
+    loop {
+        match login.words.recv_timeout(STATUS_EVERY_NS) {
+            .Ok(.Said { text }) => {
+                let _ = engine.server.ask(server.opencode.Ask { path: "$attempt/complete", method: "POST", body: .Some(server.values.object().with_text("code", text)), folder: .Some(folder.clone()) })?
+                login.show("running", server.values.object())
+                continue
+            },
+            .Ok(.Stopped) => return login.drop_attempt(engine, attempt, folder),
+            .Err(_) => { if login.app.is_closing() { return login.drop_attempt(engine, attempt, folder) } },
+        }
+
+        let status = engine.server.get_in(attempt, folder)?.record("data")
+        match status.said("status") {
+            "complete" => {
+                login.capture_from(engine)?
+                login.show("complete", server.values.object())
+                return
+            },
+            "pending" => {},
+            "expired" => fail server.opencode.Problem { message: status.owned("message") ?? TOO_LATE },
+            _ => fail server.opencode.Problem { message: status.owned("message") ?? FAILED },
+        }
+    }
+}
+
+priv fn OpenLogin.drop_attempt(login: OpenLogin, engine: Engine, attempt: str, folder: str) needs { server.app.AppHost } {
+    let _: Option<server.values.Value> = try engine.server.ask(server.opencode.Ask { path: attempt.clone(), method: "DELETE", folder: .Some(folder.clone()) })
+}

@@ -1,0 +1,74 @@
+namespace server.attach
+
+pub const COMMAND: str = "terminal-proxy"
+
+pub bundle AttachHost = { std.sys.Random, std.sys.Stdio, std.sys.Tty, std.sys.Threads, std.sys.Process, std.sys.Signals, server.http.Wire, server.http.Dialler, server.https.Https }
+
+linear struct Seat { options: Options, keyboard: Keyboard, signals: std.sys.SignalWatcher }
+
+priv const FIRST_WAIT_MS: u64 = 250
+priv const LONGEST_WAIT_MS: u64 = 5000
+priv const MOST_DOUBLINGS: u64 = 5
+priv const LOOK_NS: u64 = 50000000
+priv const NS_PER_MS: u64 = 1000000
+
+pub fn run(words: Vec<str>) -> u8 needs { AttachHost } {
+    match try options_in(words) {
+        .Ok(options) => sit_down(options),
+        .Err(thrown) => {
+            complain(thrown.message)
+            1
+        },
+    }
+}
+
+fn complain(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn Seat.is_leaving(seat: Seat) -> bool needs { std.sys.Signals } {
+    if (try std.sys.Signals.try_recv(seat.signals)) is .Ok(.Some(_)) { seat.keyboard.leave(!seat.options.only_attaches) }
+    seat.keyboard.is_over()
+}
+
+priv fn sit_down(options: Options) -> u8 needs { AttachHost } {
+    let .Ok(signals) = move try std.sys.Signals.open([.Term]) else { return 1 }
+    let was = raw_keyboard()
+    let seat = Seat { options: options.clone(), keyboard: Keyboard.new(options.client), signals: move signals }
+    let crew = server.processes.Crew.new()
+    listen_to_keys(seat.keyboard, crew)
+    let code = seat.stay()
+    calm_keyboard(was)
+    std.sys.Process.exit(code)
+    Seat.leave(move seat)
+    server.processes.Crew.release(move crew)
+    code
+}
+
+priv fn Seat.stay(seat: Seat) -> u8 needs { AttachHost } {
+    let screen = Screen {}
+    let failures: u64 = 0
+    loop {
+        match try open_terminal(seat.options) {
+            .Ok(terminal) => {
+                screen.turn_to(terminal.id)
+                if seat.follow(terminal, mut screen) { failures = 0 }
+            },
+            .Err(thrown) => complain(thrown.message),
+        }
+        if screen.code is .Some(code) { return code }
+        if seat.is_leaving() { return 0 }
+        seat.wait_after(failures)
+        failures += 1
+    }
+}
+
+priv fn Seat.wait_after(seat: Seat, failures: u64) needs { std.sys.Clock, std.sys.Signals } {
+    let doublings = std.num.min(failures, MOST_DOUBLINGS)
+    let until = std.sys.Clock.now() + std.num.min(LONGEST_WAIT_MS, FIRST_WAIT_MS << doublings) * NS_PER_MS
+    while std.sys.Clock.now() < until && !seat.is_leaving() { std.sys.Clock.sleep(std.time.nanos(LOOK_NS)) }
+}
+
+priv fn Seat.leave(move seat: Seat) needs { std.sys.Signals } {
+    let Seat { options, keyboard, signals } = move seat
+    Keyboard.release(move keyboard)
+    let _ = try std.sys.Signals.close(move signals)
+}

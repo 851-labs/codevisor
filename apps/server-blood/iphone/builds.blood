@@ -1,0 +1,145 @@
+namespace server.iphone
+
+priv const BUILD_MARK: str = "build:"
+priv const KEPT_MS: f64 = 1800000.0
+priv const MOST_BUILDS: u64 = 8
+priv const READY: str = "ready"
+priv const BUILT: str = "built"
+priv const OFFERED: str = "offered"
+priv const SHOWN_IN: str = "shownIn"
+priv const GONE: str = "This build is unavailable or expired. Ask for a new build."
+
+pub fn forget_old_builds(app: server.app.App) needs { server.app.AppHost } {
+    let now = server.text.now_ms()
+    for name in app.iphone.names() {
+        if !name.starts_with(BUILD_MARK) { continue }
+        let build = app.iphone.get(name) ?? continue
+        if (build.number_of("expiresAt") ?? 0.0) > now { continue }
+        app.iphone.drop(name)
+        server.files.remove_quietly(build.said("file"))
+    }
+}
+
+pub fn drop_left_builds(app: server.app.App) needs { server.app.AppHost } { server.files.remove_tree_quietly(builds_folder(app)) }
+
+fn build(app: server.app.App, chat: str, is_stopped: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let target = target_of(app, chat) ?? fail trouble(NO_SETUP)
+    if target.said("root") != chat_folder(app, chat)? { fail trouble(NO_SETUP) }
+    if waiting_builds(app) >= MOST_BUILDS { fail trouble("Too many recent builds. Wait for older builds to expire.") }
+    let phone = target.record("phone")
+    let seen = phone_with(phone.said("deviceId"))?
+    let is_here = phone.is_on("available") && (seen ?? server.values.object()).is_on("available")
+    require_on(app)?
+    let id = server.db.new_id()
+    server.http.allowed(try server.files.create_private_folder(builds_folder(app)))?
+    let made = archived_app(target.with("phone", phone.clone().with_flag("available", is_here)), server.files.join(builds_folder(app), "$id.ipa"), is_stopped)?
+    app.iphone.put("$BUILD_MARK$id", made.clone().with_text("sessionId", chat).with_real("expiresAt", server.text.now_ms() + KEPT_MS).with_text("state", BUILT).with(SHOWN_IN, server.values.list([])))
+    server.values.object()
+        .with_text("buildId", id)
+        .with_copy("title", made)
+        .with_copy("bundleId", made)
+        .with_copy("version", made)
+        .with_copy("size", made)
+        .with_text("device", phone.said("name"))
+}
+
+fn offer(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let held = showable_build(app, chat, id)?
+    let offered = server.values.object().with_text("outcome", "ready").with_copy("expiresAt", held).with_text("next", "Tap Download on the iPhone build card in this chat.")
+    if server.gateway.remote_chat(chat) is .Some(_) {
+        note_shown(app, chat, id)
+        return server.values.object().with("result", offered).with("card", card_of(app, held, id))
+    }
+    if !held.texts_of(SHOWN_IN).contains(chat) {
+        show_card(app, chat, card_of(app, held, id))?
+        note_shown(app, chat, id)
+    }
+    offered
+}
+
+pub fn show_card(app: server.app.App, chat: str, card: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let payload = server.values.object().with_text("sessionUpdate", "ios_build").with("build", card.clone())
+    server.delivery.apply_event(app, chat, server.delivery.output_event(payload), .None) catch { failure => fail trouble(failure.message) }
+}
+
+priv fn card_of(app: server.app.App, held: server.values.Value, id: str) -> server.values.Value {
+    server.values.object()
+        .with_text("buildId", id)
+        .with_copy("title", held)
+        .with_copy("version", held)
+        .with_copy("marketingVersion", held)
+        .with_copy("iconPNGBase64", held)
+        .with_copy("expiresAt", held)
+        .with_copy("sessionId", held)
+        .with_text("machineId", app.settings.id)
+}
+
+fn download(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    require_on(app)?
+    if own_build(app, chat, id)?.is_text("state", BUILT) { fail server.http.not_found("Download unavailable.") }
+    app.in_lane("ios-upload:$id", { => uploaded(app, chat, id)? })?
+}
+
+fn installation(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    require_on(app)?
+    let held = own_build(app, chat, id)?
+    if held.is_text("state", READY) { link_of(held)? } else { server.values.object() }
+}
+
+priv fn uploaded(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let held = own_build(app, chat, id)?
+    if held.is_text("state", READY) { return link_of(held)? }
+    let delivery = delivery_of(app)?
+    delivery.check(app)?
+    let sent = delivery.upload(app, held)?
+    let ready = held.clone().with_text("state", READY).with("download", sent)
+    app.iphone.put("$BUILD_MARK$id", ready.clone())
+    server.files.remove_quietly(held.said("file"))
+    link_of(ready)?
+}
+
+priv fn link_of(held: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.http.Refused } {
+    let download = held.record("download")
+    if (download.number_of("expiresAt") ?? 0.0) <= server.text.now_ms() { fail server.http.refused(410, "The download expired. Ask for a new build.") }
+    server.values.object().with_copy("url", download)
+}
+
+priv fn own_build(app: server.app.App, chat: str, id: str) -> server.values.Value fails { server.http.Refused } {
+    if app.iphone.get("$BUILD_MARK$id") is .Some(held) && server.sessions.is_same(held.said("sessionId"), chat) { return held }
+    fail server.http.not_found(GONE)
+}
+
+priv fn showable_build(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(held) = app.iphone.get("$BUILD_MARK$id") else { fail server.http.not_found(GONE) }
+    let is_shown: Option<bool> = try can_show(app, held.said("sessionId"), chat)
+    if is_shown != .Some(true) { fail server.http.not_found(GONE) }
+    held
+}
+
+priv fn can_show(app: server.app.App, builder: str, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    let agent = builder.clone()
+    loop {
+        if server.sessions.is_same(agent, chat) { return true }
+        let session = server.sessions.summary_of(app, agent)?
+        let creator = session.said("createdByAgentId")
+        if creator == "" || session.is_on("isDetached") { return false }
+        let machine = session.owned("createdByAgentMachineId") ?? app.settings.id.clone()
+        if machine != app.settings.id { return server.sessions.is_same(server.gateway.remote_key(machine, .Some(creator.clone())), chat) }
+        agent = creator
+    }
+}
+
+priv fn note_shown(app: server.app.App, chat: str, id: str) {
+    let .Some(held) = app.iphone.get("$BUILD_MARK$id") else { return }
+    let shown = held.texts_of(SHOWN_IN)
+    if !shown.contains(chat) { shown.push(chat.clone()) }
+    let state = if held.is_text("state", BUILT) { OFFERED } else { held.said("state") }
+    app.iphone.put("$BUILD_MARK$id", held.with_text("state", state).with(SHOWN_IN, server.values.texts(shown)))
+}
+
+priv fn waiting_builds(app: server.app.App) -> u64 {
+    let waiting = [held.said("sessionId") for held in app.iphone.values() if held.has("sessionId") && !held.is_text("state", READY)]
+    waiting.len()
+}
+
+priv fn builds_folder(app: server.app.App) -> str { server.files.join(app.settings.data, "ios-builds") }

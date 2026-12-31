@@ -1,0 +1,96 @@
+namespace server.gateway
+
+struct Outcome { value: Option<server.values.Value> = .None, outputs: Vec<server.values.Value> = [], error: Option<str> = .None, logs: Vec<str> = [] }
+
+priv linear struct Carrying { run: Run, code: str, done: std.sync.Sink<Outcome> }
+
+priv const MOST_AT_ONCE: u32 = 48
+priv const LOOK_NS: u64 = 250000000
+priv const CROWDED_NS: u64 = 20000000
+priv const CUT_SHORT: str = "QuickJS execution was cancelled"
+
+fn carry_out(run: Run, code: str, move done: std.sync.Sink<Outcome>) needs { server.app.AppHost } {
+    let carrying = Carrying { run: run.share(), code: code.clone(), done: move done }
+    run.app.crew.keep(std.sys.Thread.spawn<Carrying, ()>(move carrying, std.sys.Thread.Options {}, |move carrying| {
+        carrying.go()
+        Carrying.end(move carrying)
+    }), { move refused => Carrying.end(move refused) })
+}
+
+priv fn Carrying.end(move carrying: Carrying) needs { server.app.Parting } {
+    let Carrying { run, code, done } = move carrying
+    Run.release(move run)
+    std.sync.Sink.release(move done)
+}
+
+priv fn Carrying.go(carrying: Carrying) needs { server.app.AppHost } {
+    let run = carrying.run
+    let outcome = carrying.outcome()
+    let job = run.app.jobs.settle(run.job, outcome.value, outcome.error)
+    if job is .Some(settled) {
+        outcome.logs = settled.logs.clone()
+        if settled.is_detached { server.reports.announce_job(run.app, settled) }
+    }
+    let _ = carrying.done.try_send(outcome)
+}
+
+priv fn Carrying.outcome(carrying: Carrying) -> Outcome needs { server.app.AppHost } {
+    let run = carrying.run
+    let program = std.sys.Process.self_path() ?? return Outcome { error: .Some(CUT_SHORT.clone()) }
+    match move try server.sandbox.open_sandbox(run.app.trees, run.app.crew, program) {
+        .Ok(sandbox) => {
+            sandbox.start(server.sandbox.Script { code: carrying.code.clone(), context: .Some(run.context()) })
+            let outcome = run.follow(sandbox)
+            server.sandbox.Sandbox.close(move sandbox)
+            outcome
+        }
+        .Err(failure) => Outcome { error: .Some(failure.message.clone()) },
+    }
+}
+
+priv fn Run.context(run: Run) -> server.values.Value {
+    let machine = server.values.object().with_text("id", run.app.settings.id).with_text("name", run.app.settings.name)
+    server.values.object().with("machine", machine).with_some_text("originClientId", run.client)
+}
+
+priv fn Run.follow(run: Run, sandbox: server.sandbox.Sandbox) -> Outcome needs { server.app.AppHost } {
+    let waiting: Vec<server.sandbox.ToolCall> = []
+    let working = std.sync.Shared.new_atomic<u32>(0)
+    let outcome: Option<Outcome> = .None
+    while outcome is .None {
+        if run.stopped_with() is .Some(message) { outcome = .Some(Outcome { error: .Some(message) }) } else {
+            let event = sandbox.next_within(run.patience_ns(waiting.len() > 0))
+            run.recorder.catch_up(run.app)
+            if event is .Some(.Ended { finished }) { outcome = .Some(Outcome { value: finished.value.clone(), outputs: finished.outputs.clone(), error: finished.error.clone() }) }
+            if event is .Some(.Called { call }) { waiting.push(call.clone()) }
+            if event is .Some(.Logged { line }) { run.app.jobs.note_log(run.job, line) }
+            if event is .Some(.Noted { text }) { run.note(text) }
+            run.start_calls(sandbox, mut waiting, working)
+        }
+    }
+    std.sync.Shared.release_atomic(move working)
+    outcome ?? Outcome { error: .Some(CUT_SHORT.clone()) }
+}
+
+priv fn Run.note(run: Run, text: str) needs { server.app.AppHost } {
+    run.recorder.status(run.app, text)
+    run.app.jobs.note_status(run.job, text)
+}
+
+priv fn Run.stopped_with(run: Run) -> Option<str> needs { std.sys.Clock } {
+    if run.app.is_closing() { return .Some(CUT_SHORT.clone()) }
+    if run.app.jobs.stop_of(run.job) is .Some(stop) { .Some(stop.message()) } else { .None }
+}
+
+priv fn Run.patience_ns(run: Run, is_crowded: bool) -> u64 needs { std.sys.Clock } {
+    if is_crowded { return CROWDED_NS }
+    std.num.min(run.recorder.waits_ns() ?? LOOK_NS, LOOK_NS)
+}
+
+priv fn Run.start_calls(run: Run, sandbox: server.sandbox.Sandbox, mut waiting: Vec<server.sandbox.ToolCall>, working: std.sync.Shared<std.sync.Atomic<u32>>) needs { server.app.AppHost } {
+    while waiting.len() > 0 && working.with({ count => count.load(.Acquire) }) < MOST_AT_ONCE {
+        let next: Option<server.sandbox.ToolCall> = try waiting.remove(0)
+        let .Some(call) = next else { return }
+        run.start_call(call, sandbox.caller(call), working.share())
+    }
+}

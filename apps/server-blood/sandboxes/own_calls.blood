@@ -1,0 +1,28 @@
+namespace server.sandboxes
+
+pub fn ask_own_chats(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { server.transfers.take_action(app, action)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone { .. } => fail server.http.refused(500, "The call ended early"),
+        server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
+        server.link.Failure { message, .. } => fail server.http.refused(500, message),
+    }
+}
+
+pub fn pushed_branch_here(app: server.app.App, project: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { server.projects.pushed_branch(app, project)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone { .. } => fail server.http.refused(500, "The call ended early"),
+        server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
+        server.link.Failure { message, .. } => fail server.http.refused(500, message),
+    }
+}
+
+pub fn save_workspace_here(app: server.app.App, id: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    try { server.spaces.saved_space(app, id, request)? } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone { .. } => fail server.http.refused(500, "The call ended early"),
+        server.db.Failure { message, code, missing } => fail server.app.database_refusal(server.db.Failure { message, code, missing }),
+        server.link.Failure { message, .. } => fail server.http.refused(500, message),
+    }
+}

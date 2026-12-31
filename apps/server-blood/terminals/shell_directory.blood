@@ -1,0 +1,19 @@
+namespace server.terminals
+
+priv const KITTY_SCHEME: str = "kitty-shell-cwd://"
+priv const FILE_SCHEME: str = "file://"
+
+pub fn shell_directory(reported: str) -> Option<str> {
+    if reported.starts_with("/") { return .Some(reported.clone()) }
+    if reported.starts_with(KITTY_SCHEME) { return path_after_host(reported, KITTY_SCHEME) }
+    if !reported.starts_with(FILE_SCHEME) { return .None }
+
+    let encoded = path_after_host(reported, FILE_SCHEME)?
+    let path = ""
+    match try std.enc.push_percent_decode(mut path, encoded) { .Ok(_) => .Some(path), .Err(_) => .None }
+}
+
+priv fn path_after_host(url: str, scheme: str) -> Option<str> {
+    let slash = find(url, "/", scheme.len())?
+    .Some(url[slash..].clone())
+}

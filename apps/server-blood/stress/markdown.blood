@@ -1,0 +1,32 @@
+namespace server.stress
+
+priv const PARAGRAPHS: u64 = 12
+priv const SENTENCES: u64 = 18
+priv const CODE_LINES: u64 = 120
+priv const TABLE_ROWS: u64 = 80
+priv const LIST_ITEMS: u64 = 24
+priv const SENTENCE: str = "Text **with emphasis**, `inline code`, [a link](https://example.com), emoji 👩🏽‍💻 and 日本語. "
+
+fn markdown(turn: u64) -> str {
+    std.text.join(["## Turn ${turn + 1}: rendering and layout", paragraphs(), code_in(turn), table(), nested_list()], "\n\n")
+}
+
+priv fn paragraphs() -> str {
+    let sentences = std.text.join([SENTENCE.clone() for _ in 0..SENTENCES], "")
+    std.text.join(["Paragraph ${number + 1}. $sentences" for number in 0..PARAGRAPHS], "\n\n")
+}
+
+priv fn code_in(turn: u64) -> str {
+    let lines = std.text.join(["let value$line = \"Line $line in turn ${turn + 1}\"" for line in 0..CODE_LINES], "\n")
+    "```swift\n$lines\n```"
+}
+
+priv fn table() -> str {
+    let rows = std.text.join(["| $row | **${row * 7}** | Table text with wrapping content |" for row in 0..TABLE_ROWS], "\n")
+    "| Item | Value | Details |\n| --- | ---: | --- |\n$rows"
+}
+
+priv fn nested_list() -> str {
+    let items = ["> ${item + 1}. Nested list item\n>    - Child with **style** and a long explanation.\n>    - Another child." for item in 0..LIST_ITEMS]
+    std.text.join(items, "\n>\n")
+}

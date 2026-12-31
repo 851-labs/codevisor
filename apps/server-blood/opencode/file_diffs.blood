@@ -1,0 +1,102 @@
+namespace server.opencode
+
+priv const HUNK_HEADER: str = "^@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@"
+priv const NO_NEWLINE: str = "\\"
+
+priv struct Hunk { start: u64, before: Vec<str>, after: Vec<str>, drops_newline: bool, adds_newline: bool }
+
+pub fn with_file_diffs(update: server.values.Value, metadata: Option<server.values.Value>, folder: str) -> server.values.Value needs { std.sys.Fs } {
+    let .Some(known) = metadata else { return update.clone() }
+    let blocks: Vec<server.values.Value> = [block for file in known.items_of("files") if diff_of(file, folder) is .Some(block)]
+    if blocks.len() == 0 { return update.clone() }
+    let content = update.items_of("content").to_vec()
+    content.append_cloned(blocks)
+    update.clone().with("content", server.values.list(content))
+}
+
+priv fn diff_of(file: server.values.Value, folder: str) -> Option<server.values.Value> needs { std.sys.Fs } {
+    let name = file.owned("file")?
+    let patch = file.owned("patch")?
+    let status = file.owned("status")?
+    let path = if name.starts_with("/") { name } else { server.files.join(folder, name) }
+    let current = ""
+    if status != "deleted" {
+        let .Ok(text) = try server.files.text_of(path) else { return .None }
+        current = text
+    }
+    if status == "added" { return .Some(server.harness.diff_block(path, .None, current)) }
+    .Some(server.harness.diff_block(path, .Some(text_before(current, patch)?), current))
+}
+
+priv fn text_before(current: str, patch: str) -> Option<str> {
+    let hunks = hunks_in(patch)
+    if hunks.len() == 0 { return .None }
+    let lines: Vec<str> = [line.clone() for line in current.split("\n")]
+    let last = hunks[hunks.len() - 1]
+    let ends_with_newline = lines[lines.len() - 1] == ""
+    if last.drops_newline || last.adds_newline {
+        if ends_with_newline == last.adds_newline { return .None }
+        if ends_with_newline { let _ = try lines.pop() } else if !last.drops_newline { lines.push("") }
+    }
+
+    let restored: Vec<str> = []
+    let done: u64 = 0
+    let shift: i64 = 0
+    for hunk in hunks {
+        let at = place_of(hunk, lines, done, shift)?
+        shift = at.to_i64() - hunk.start.to_i64()
+        restored.append_cloned(lines[done..at].to_vec())
+        restored.append_cloned(hunk.before)
+        done = at + hunk.after.len()
+    }
+    restored.append_cloned(lines[done..].to_vec())
+    .Some(std.text.join(restored, "\n"))
+}
+
+priv fn hunks_in(patch: str) -> Vec<Hunk> {
+    let hunks: Vec<Hunk> = []
+    let previous = ""
+    let sizes: Vec<(u64, u64)> = []
+    for line in patch.split("\n") {
+        if server.text.first_match(line, HUNK_HEADER) is .Some(header) {
+            sizes.push((stated_size(header, 2), stated_size(header, 4)))
+            hunks.push(Hunk { start: first_line(header), before: [], after: [], drops_newline: false, adds_newline: false })
+            continue
+        }
+        if hunks.len() == 0 || line == "" { continue }
+        let at = hunks.len() - 1
+        if line.starts_with(NO_NEWLINE) {
+            if previous.starts_with("-") { hunks[at].drops_newline = true } else if previous.starts_with("+") { hunks[at].adds_newline = true }
+            continue
+        }
+        if !line.starts_with("+") { hunks[at].before.push(line[1..].clone()) }
+        if !line.starts_with("-") { hunks[at].after.push(line[1..].clone()) }
+        previous = line.clone()
+    }
+    for at in 0..hunks.len() { if (hunks[at].before.len(), hunks[at].after.len()) != sizes[at] { return [] } }
+    hunks
+}
+
+priv fn stated_size(header: server.text.Match, group: u64) -> u64 { server.text.leading_number(header.group(group) ?? "1") ?? 1 }
+
+priv fn first_line(header: server.text.Match) -> u64 {
+    let start = server.text.leading_number(header.said(3)) ?? 1
+    if stated_size(header, 4) == 0 { start } else { start.saturating_sub(1) }
+}
+
+priv fn place_of(hunk: Hunk, lines: Vec<str>, earliest: u64, shift: i64) -> Option<u64> {
+    if hunk.after.len() > lines.len() { return .None }
+    let latest = lines.len() - hunk.after.len()
+    let expected = std.num.max(hunk.start.to_i64() + shift, 0).to_u64()
+    for distance in 0..std.num.max(expected, lines.len()) + 1 {
+        if fits(hunk, lines, expected + distance, earliest, latest) { return .Some(expected + distance) }
+        if distance <= expected && fits(hunk, lines, expected - distance, earliest, latest) { return .Some(expected - distance) }
+    }
+    .None
+}
+
+priv fn fits(hunk: Hunk, lines: Vec<str>, at: u64, earliest: u64, latest: u64) -> bool {
+    if at < earliest || at > latest { return false }
+    for offset in 0..hunk.after.len() { if lines[at + offset] != hunk.after[offset] { return false } }
+    true
+}

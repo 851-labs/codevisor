@@ -1,0 +1,171 @@
+namespace server.tunnel
+
+pub linear struct Gate { priv state: std.sync.Shared<std.sync.Mutex<GateState>> }
+
+priv linear struct GateState {
+    secret: Vec<u8>,
+    trusted: Vec<str>,
+    addresses: Vec<str>,
+    pins: Option<server.relay.Pins>,
+    policy: str,
+    is_forced: bool,
+    relays: Option<Vec<server.values.Value>>,
+    vouched: Vec<server.values.Value>,
+    endpoint: Option<Endpoint>,
+    binding: str,
+    address: Option<server.values.Value>,
+    home_relay: str,
+}
+
+struct Wanted { plan: Plan, binding: str }
+
+const AUTOMATIC: str = "auto"
+const RELAY_ONLY: str = "relay-only"
+priv const POLICIES: [str; 3] = ["auto", "relay-only", "direct-only"]
+priv const SECRET_BYTES: u64 = 32
+
+pub fn Gate.new() -> Gate {
+    Gate { state: std.sync.Shared.new_mutex(GateState { secret: [], trusted: [], addresses: [], pins: .None, policy: AUTOMATIC, is_forced: false, relays: .None, vouched: [], endpoint: .None, binding: "", address: .None, home_relay: "" }) }
+}
+
+pub fn Gate.share(gate: Gate) -> Gate { Gate { state: gate.state.share() } }
+
+pub fn Gate.release(move gate: Gate) needs { Tunnels } {
+    let Gate { state } = move gate
+    std.sync.Shared.release_mutex_with(move state, { move last =>
+        let GateState { secret, trusted, addresses, pins, policy, is_forced, relays, vouched, endpoint, binding, address, home_relay } = move last
+        if move pins is .Some(known) { server.relay.Pins.release(move known) }
+        if move endpoint is .Some(open) { Endpoint.release(move open) }
+    })
+}
+
+pub fn Gate.prepare(gate: Gate, key_path: str, pins_path: str, is_managed_by_app: bool) needs { std.sys.Stdio, server.files.Access, std.sys.Fs, std.sys.ProcSys, std.sys.Random, std.os.Libc } {
+    let env = server.environment.Environment.inherited()
+    let secret = if env.get("CODEVISOR_NET_DISABLED") == .Some("1") { [] } else { secret_at(key_path) }
+    let trusted = trusted_in(env)
+    let addresses = [std.text.trim(address) for address in std.text.split(env.get("CODEVISOR_NET_BIND") ?? "", ",") if !std.text.trim(address).is_empty()]
+    let forced = env.get("CODEVISOR_NET_PATH_POLICY") ?? ""
+    let is_forced = POLICIES.to_vec().contains(forced)
+    let policy = if is_forced { forced.clone() } else if is_managed_by_app { RELAY_ONLY.clone() } else { AUTOMATIC.clone() }
+    let pins = std.sync.Shared.new_mutex(Option<server.relay.Pins>.Some(server.relay.open_pins(pins_path)))
+    gate.state.with_mutex({ mut state =>
+        state.secret = secret.clone()
+        state.trusted = trusted.clone()
+        state.addresses = addresses.clone()
+        state.is_forced = is_forced
+        state.policy = policy.clone()
+        state.relays = .None
+        state.vouched = []
+        state.address = .None
+        state.home_relay = ""
+        pins.with_mutex({ mut fresh => std.mem.swap(mut state.pins, mut fresh) })
+    })
+    std.sync.Shared.release_mutex_with(move pins, { move last => if move last is .Some(old) { server.relay.Pins.release(move old) } })
+}
+
+pub fn Gate.endpoint_id(gate: Gate) -> Option<str> needs { Tunnels } {
+    let secret = gate.state.with_mutex({ mut state => state.secret.clone() })
+    if secret.len() == 0 { .None } else { .Some(endpoint_id_of(secret)) }
+}
+
+pub fn Gate.want(gate: Gate, relays: Option<Vec<server.values.Value>>) { gate.state.with_mutex({ mut state => state.relays = relays.clone() }) }
+
+pub fn Gate.vouch(gate: Gate, devices: Vec<server.values.Value>) { gate.state.with_mutex({ mut state => state.vouched = devices.clone() }) }
+
+pub fn Gate.allow_direct(gate: Gate, is_allowed: bool) -> str {
+    gate.state.with_mutex({ mut state =>
+        if !state.is_forced { state.policy = if is_allowed { AUTOMATIC.clone() } else { RELAY_ONLY.clone() } }
+        state.policy.clone()
+    })
+}
+
+pub fn Gate.shut(gate: Gate) needs { Tunnels } {
+    let open = gate.state.with_mutex({ mut state =>
+        state.binding = ""
+        state.relays = .None
+        std.mem.replace(mut state.endpoint, .None)
+    })
+    if move open is .Some(endpoint) {
+        endpoint.close()
+        Endpoint.release(move endpoint)
+    }
+}
+
+pub fn Gate.admits(gate: Gate, keys: server.relay.Pins, greeting: server.relay.Greeting, endpoint: str) -> bool needs { std.sys.Stdio, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    if keys.differs(greeting.device, greeting.public_key) { return false }
+    let endpoints = gate.state.with_mutex({ mut state => if state.pins is .Some(pins) { Option<server.relay.Pins>.Some(pins.share()) } else { Option<server.relay.Pins>.None } })
+    let .Some(pinned) = move endpoints else { return false }
+    defer server.relay.Pins.release(move pinned)
+    if pinned.differs(greeting.device, endpoint) { return false }
+    if keys.of(greeting.device) is .Some(_) && pinned.of(greeting.device) is .Some(_) { return true }
+
+    let is_vouched = gate.state.with_mutex({ mut state => state.vouched.any({ device => device.is_text("deviceId", greeting.device) && device.is_text("publicKey", greeting.public_key) && device.is_text("endpointId", endpoint) }) })
+    if !is_vouched { return false }
+    keys.pin(greeting.device, greeting.public_key)
+    pinned.pin(greeting.device, endpoint)
+    true
+}
+
+fn Gate.wanted(gate: Gate) -> Option<Wanted> {
+    gate.state.with_mutex({ mut state =>
+        let .Some(relays) = state.relays.clone() else { return Option<Wanted>.None }
+        if state.secret.len() == 0 { return .None }
+        let named = server.values.list([server.values.object().with_copy("url", relay).with_copy("quicPort", relay) for relay in relays])
+        .Some(Wanted {
+            plan: Plan { secret: state.secret.clone(), policy: state.policy.clone(), relays, trusted: state.trusted.clone(), addresses: state.addresses.clone() },
+            binding: "${state.policy} ${named.to_json()}",
+        })
+    })
+}
+
+fn Gate.is_bound_as(gate: Gate, binding: str) -> bool { gate.state.with_mutex({ mut state => state.endpoint is .Some(_) && state.binding == binding }) }
+
+fn Gate.is_open_at(gate: Gate, endpoint: Endpoint) -> bool {
+    gate.state.with_mutex({ mut state => if state.endpoint is .Some(open) { open.is_same(endpoint) } else { false } })
+}
+
+fn Gate.adopt(gate: Gate, endpoint: Endpoint, binding: str) needs { Tunnels } {
+    gate.state.with_mutex({ mut state =>
+        let previous = std.mem.replace(mut state.endpoint, .Some(endpoint.share()))
+        state.binding = binding.clone()
+        if move previous is .Some(old) {
+            old.close()
+            Endpoint.release(move old)
+        }
+    })
+}
+
+fn Gate.known_address(gate: Gate) -> Option<server.values.Value> { gate.state.with_mutex({ mut state => state.address.clone() }) }
+
+fn Gate.note_address(gate: Gate, address: Address) -> bool {
+    gate.state.with_mutex({ mut state =>
+        state.address = .Some(address.shown())
+        let relay: str = (address.relay ?? "").clone()
+        let is_new_home = relay != "" && relay != state.home_relay
+        if is_new_home { state.home_relay = relay.clone() }
+        is_new_home
+    })
+}
+
+priv fn secret_at(path: str) -> Vec<u8> needs { std.sys.Stdio, server.files.Access, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let text: Option<str> = try server.files.text_of(path)
+    let stored = (server.values.parse_json_text(text ?? "") ?? server.values.missing()).said("secretKeyHex")
+    if server.text.matches(stored, "^[0-9a-f]{64}$") { return std.enc.hex_decode_vec(stored) ?? [] }
+    let .Ok(secret) = try std.sys.Random.bytes(SECRET_BYTES) else { return [] }
+    if (try server.files.write_privately(path, server.values.object().with_text("secretKeyHex", std.enc.hex_str(secret)).to_pretty_json())) is .Err(thrown) { report("Tunnel: could not save this machine's key: ${thrown.message}") }
+    secret
+}
+
+priv fn trusted_in(env: server.environment.Environment) -> Vec<str> needs { std.sys.Stdio, std.sys.Fs } {
+    let trusted: Vec<str> = []
+    if env.filled("CODEVISOR_NET_CA_FILE") is .Some(path) {
+        match try server.files.text_of(path) {
+            .Ok(pem) => trusted.push(pem.clone()),
+            .Err(thrown) => report("Tunnel: ignoring unreadable CODEVISOR_NET_CA_FILE: ${thrown.message}"),
+        }
+    }
+    if env.filled("CODEVISOR_NET_CA_PEM") is .Some(pem) { trusted.push(pem.clone()) }
+    trusted
+}
+
+fn report(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("[log] $line") }

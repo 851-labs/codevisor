@@ -1,0 +1,103 @@
+namespace server.codex
+
+priv const VERSION_PATIENCE_NS: u64 = 1000000000
+priv const VERSION: str = "(?:^|\\s)[vV]?(\\d+(?:\\.\\d+)+)(?:-[^\\s]+)?"
+priv const LOCAL_CONFIG_NOTICE: str = "Project-local config, hooks, and exec policies are disabled"
+
+priv struct Located { program: str, version: Vec<u64> }
+
+pub fn connect(
+    host: server.harness.Host,
+    opening: server.harness.Opening,
+    steps: server.harness.Steps,
+) -> (server.harness.Client, std.sync.Channel<server.harness.Incoming>) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    steps.enter("locate codex")
+    let program = newest_program(opening.definition, host.shell_env())?
+    steps.enter("shell environment")
+    let env = host.env_for(opening.folder)?
+    if opening.account is .Some(account) && account.has_oauth { env.remove("OPENAI_API_KEY") }
+    let launch = server.processes.Launch {
+        program,
+        args: arguments(opening.options.is_bot),
+        folder: opening.folder.clone(),
+        env: .Some(with_gateway_token(opening.launch_env(env), opening.gateway)),
+    }
+    steps.enter("spawn app-server")
+    server.harness.connect(host, launch, dialect())?
+}
+
+pub fn introduce(client: server.harness.Client, steps: server.harness.Steps) needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    steps.enter("initialize")
+    let info = server.values.object().with_text("name", "Codevisor").with_text("title", "Codevisor").with_text("version", "0.1.0")
+    let hello = server.values.object().with("capabilities", server.values.object().with_flag("experimentalApi", true)).with("clientInfo", info)
+    await_reply(client.ask("initialize", .Some(hello)))?
+    client.notify("initialized", .None)
+}
+
+pub fn arguments(is_bot: bool) -> Vec<str> {
+    let arguments: Vec<str> = [
+        "app-server",
+        "-c",
+        "features.apply_patch_streaming_events=true",
+        "-c",
+        "features.default_mode_request_user_input=true",
+    ]
+    if is_bot {
+        arguments.push("-c")
+        arguments.push("features.goals=false")
+    }
+    arguments
+}
+
+priv fn with_gateway_token(move env: server.environment.Environment, gateway: Option<server.harness.ToolGateway>) -> server.environment.Environment {
+    if gateway is .Some(known) {
+        env.set("CODEVISOR_MCP_GATEWAY_TOKEN", known.token)
+        env.set("HERDMAN_MCP_GATEWAY_TOKEN", known.token)
+    }
+    env
+}
+
+pub fn dialect() -> server.harness.Dialect {
+    server.harness.Dialect {
+        skips_history: true,
+        exit_message: "codex app-server exited",
+        closed_message: "codex client closed",
+        gone_message: .Some("codex app-server connection is closed"),
+        error_label: "codex error",
+        harmless: [LOCAL_CONFIG_NOTICE, "^\\d+\\. .*[\\\\/]\\.codex$", "^To load project-local config"],
+    }
+}
+
+priv fn newest_program(definition: server.harness.Definition, env: server.environment.Environment) -> str needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let programs: Vec<str> = []
+    for place in definition.places() {
+        if server.harness.locate(place, env) is .Some(program) && !programs.contains(program) { programs.push(program) }
+    }
+    if programs.len() == 0 { fail server.harness.failed("${definition.binaries[0]} not found on PATH or in the Codex app") }
+    if programs.len() == 1 { return programs[0].clone() }
+    newest_of([Located { program: program.clone(), version: version_of(program, env) } for program in programs])
+}
+
+priv fn newest_of(located: Vec<Located>) -> str {
+    let best: u64 = 0
+    for at in 1..located.len() { if is_newer(located[at].version, located[best].version) { best = at } }
+    located[best].program.clone()
+}
+
+priv fn is_newer(candidate: Vec<u64>, current: Vec<u64>) -> bool {
+    if candidate.len() == 0 || current.len() == 0 { return false }
+    for at in 0..std.num.max(candidate.len(), current.len()) {
+        let left: u64 = if at < candidate.len() { candidate[at] } else { 0 }
+        let right: u64 = if at < current.len() { current[at] } else { 0 }
+        if left != right { return left > right }
+    }
+    false
+}
+
+priv fn version_of(program: str, env: server.environment.Environment) -> Vec<u64> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, std.sys.Process } {
+    let asked = server.processes.Launch { program: program.clone(), args: ["--version"], env: .Some(env.clone()), timeout_ns: VERSION_PATIENCE_NS }
+    let numbers: Vec<u64> = []
+    let .Some(found) = server.text.first_match(asked.answer() ?? "", VERSION) else { return numbers }
+    for part in found.said(1).split(".") { numbers.push(server.text.leading_number(part) ?? 0) }
+    numbers
+}

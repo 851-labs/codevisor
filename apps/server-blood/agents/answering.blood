@@ -1,0 +1,42 @@
+namespace server.agents
+
+pub fn Agents.answer(
+    agents: Agents,
+    call: Call,
+    gate: server.harness.Gate,
+    is_cancelled: () -> bool,
+) -> Option<server.values.Value> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let method = call.method
+    if method == "createAgentSession" { return .Some(server.values.text(agents.create(call.params, is_cancelled)?)) }
+    if method == "loadAgentSession" { return .Some(server.harness.passed_during(try agents.load(call.params, is_cancelled), method)?) }
+    if method == "inspectHarness" { return .Some(agents.inspect(call.params)?) }
+    if method == "listAgentSessions" { return .Some(agents.list(call.params)?) }
+    if method == "readHarnessUsageLimits" { return .Some(agents.read_usage_limits(call.params)?) }
+    if method == "placeConfigValue" { return place_value(call.params) }
+    if method == "probeHarnessAuth" { return .Some(agents.probe_sign_in(call.params)?) }
+    if method == "discoverHarnesses" { return .Some(agents.discover()) }
+    if method == "refreshEnvironment" {
+        agents.refresh_environment()
+        return .None
+    }
+    if method == "refreshHarnessVersions" {
+        agents.refresh_versions(call.params)
+        return .None
+    }
+    if method == "authenticateHarness" {
+        agents.sign_in(call.params)?
+        return .None
+    }
+    if method == "logoutHarness" {
+        agents.sign_out(call.params)?
+        return .None
+    }
+    agents.answer_for_session(call, gate)?
+}
+
+priv fn place_value(params: server.values.Value) -> Option<server.values.Value> {
+    let option = server.harness.field_of(params, "option") ?? server.values.object()
+    let value = (params.text_of("value") ?? "").to_owned()
+    let harness = (params.text_of("harnessId") ?? "").to_owned()
+    .Some(server.values.text(server.harness.placed_value(option, value, { offered, wanted => reconciled(harness, offered, wanted) })?))
+}

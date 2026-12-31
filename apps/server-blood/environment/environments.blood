@@ -1,0 +1,124 @@
+namespace server.environment
+
+pub bundle EnvironmentHost = { server.processes.ProcessTable, ShellHost, std.sys.ProcSys, std.sys.Clock }
+
+priv const FRESH_FOR_NS: u64 = 600000000000
+priv const MOST_FOLDERS: u64 = 200
+
+pub linear struct Environments {
+    priv generation: std.sync.Shared<std.sync.Atomic<u64>>,
+    priv shell: std.sync.Shared<std.sync.Mutex<Shell>>,
+    priv resolving: std.sync.Shared<std.sync.Mutex<bool>>,
+    priv folders: std.sync.Shared<std.sync.Mutex<Vec<FolderEntry>>>,
+}
+
+pub struct Refresh { priv folder: str, priv generation: u64 }
+
+priv struct Shell { generation: u64, resolved: Option<Environment> }
+
+priv struct FolderEntry { folder: str, generation: u64, resolved: Option<Environment>, resolved_at: u64, is_refreshing: bool }
+
+pub fn Environments.new() -> Environments {
+    let folders: Vec<FolderEntry> = []
+    Environments {
+        generation: std.sync.Shared.new_atomic<u64>(0),
+        shell: std.sync.Shared.new_mutex(Shell { generation: 0, resolved: .None }),
+        resolving: std.sync.Shared.new_mutex(false),
+        folders: std.sync.Shared.new_mutex(folders),
+    }
+}
+
+pub fn Environments.share(environments: Environments) -> Environments {
+    Environments {
+        generation: environments.generation.share(),
+        shell: environments.shell.share(),
+        resolving: environments.resolving.share(),
+        folders: environments.folders.share(),
+    }
+}
+
+pub fn Environments.release(move environments: Environments) {
+    let Environments { generation, shell, resolving, folders } = move environments
+    std.sync.Shared.release_atomic(move generation)
+    std.sync.Shared.release_mutex(move shell)
+    std.sync.Shared.release_mutex(move resolving)
+    std.sync.Shared.release_mutex(move folders)
+}
+
+pub fn Environments.forget(environments: Environments) {
+    let _ = environments.generation.with { count => count.fetch_add(1, .Release) }
+}
+
+pub fn Environments.of_shell(environments: Environments) -> Environment needs { server.processes.ProcessTable, EnvironmentHost } {
+    let generation = environments.current_generation()
+    std.sync.Shared.with_mutex(environments.resolving, { mut is_resolving =>
+        if environments.shell_since(generation) is .Some(known) { return known }
+        is_resolving = true
+        let resolved = login_environment(Environment.inherited(), "")
+        environments.keep_shell(Shell { generation, resolved: .Some(resolved.clone()) })
+        is_resolving = false
+        resolved
+    })
+}
+
+pub fn Environments.latest_of_shell(environments: Environments) -> Environment needs { server.processes.ProcessTable, EnvironmentHost } {
+    if environments.shell_since(0) is .Some(known) { return known }
+    environments.of_shell()
+}
+
+pub fn Environments.of_folder(environments: Environments, folder: str) -> Environment needs { server.processes.ProcessTable, EnvironmentHost } {
+    let generation = environments.current_generation()
+    let known: Option<Environment> = std.sync.Shared.with_mutex(environments.folders, { mut entries =>
+        match position(entries, folder, generation) {
+            .Some(at) => entries[at].resolved.clone(),
+            .None => .None,
+        }
+    })
+    known ?? environments.of_shell()
+}
+
+pub fn Environments.refresh_due(environments: Environments, folder: str) -> Option<Refresh> needs { std.sys.Clock } {
+    let generation = environments.current_generation()
+    let now = std.sys.Clock.now()
+    let is_due = std.sync.Shared.with_mutex(environments.folders, { mut entries => start_refresh(mut entries, folder, generation, now) })
+    if is_due { .Some(Refresh { folder: folder.clone(), generation }) } else { .None }
+}
+
+pub fn Environments.refresh(environments: Environments, refresh: Refresh) needs { server.processes.ProcessTable, EnvironmentHost } {
+    let resolved = login_environment(Environment.inherited(), refresh.folder)
+    let resolved_at = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(environments.folders, { mut entries =>
+        let .Some(at) = position(entries, refresh.folder, refresh.generation) else { return }
+        entries[at].resolved = .Some(resolved.clone())
+        entries[at].resolved_at = resolved_at
+        entries[at].is_refreshing = false
+    })
+}
+
+priv fn Environments.shell_since(environments: Environments, generation: u64) -> Option<Environment> {
+    std.sync.Shared.with_mutex(environments.shell, { mut shell => if shell.generation >= generation { shell.resolved.clone() } else { .None } })
+}
+
+priv fn Environments.keep_shell(environments: Environments, resolved: Shell) {
+    std.sync.Shared.with_mutex(environments.shell, { mut shell => { shell = resolved.clone() } })
+}
+
+priv fn Environments.current_generation(environments: Environments) -> u64 {
+    environments.generation.with { count => count.load(.Acquire) }
+}
+
+priv fn start_refresh(mut entries: Vec<FolderEntry>, folder: str, generation: u64, now: u64) -> bool {
+    if position(entries, folder, generation) is .Some(at) {
+        if entries[at].is_refreshing || now - entries[at].resolved_at < FRESH_FOR_NS { return false }
+        entries[at].is_refreshing = true
+        return true
+    }
+    entries.retain { entry => entry.generation == generation }
+    if entries.len() >= MOST_FOLDERS { let _ = try entries.remove(0) }
+    entries.push(FolderEntry { folder: folder.clone(), generation, resolved: .None, resolved_at: 0, is_refreshing: true })
+    true
+}
+
+priv fn position(entries: Vec<FolderEntry>, folder: str, generation: u64) -> Option<u64> {
+    entries.find_index { entry => entry.generation == generation && entry.folder == folder }
+}

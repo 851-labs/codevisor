@@ -1,0 +1,50 @@
+namespace server.managed
+
+priv linear struct CloneHelper { helper: GitHelper, token: Option<str>, is_done: std.sync.Shared<std.sync.Atomic<bool>> }
+
+fn clone_managed_repository(data: str, folder: str, url: str, token: Option<str>) needs { server.app.AppHost } fails { Trouble } {
+    let helper = open_git_helper(data, url)?
+    let config = helper.config.clone()
+    let is_done = std.sync.Shared.new_atomic<bool>(false)
+    let serving = CloneHelper { helper: move helper, token: token.clone(), is_done: is_done.share() }
+    let outcome = match move std.sys.Thread.spawn<CloneHelper, ()>(move serving, std.sys.Thread.Options {}, |move serving| {
+        serving.helper.serve({ => !serving.is_done.with { flag => flag.load(.Acquire) } }, { => serving.token.clone() })
+        CloneHelper.end(move serving)
+    }) {
+        .Ok(thread) => {
+            let cloned = try cloned_with(folder, url, config)
+            is_done.with { flag => flag.store(true, .Release) }
+            std.sys.Thread.join(move thread)
+            cloned
+        },
+        .Err(refused) => {
+            CloneHelper.end(move refused.arg)
+            Result<(), Trouble>.Err(trouble(0, "The Git sign-in helper couldn't start"))
+        },
+    }
+    std.sync.Shared.release_atomic(move is_done)
+    if outcome is .Err(problem) { fail problem.clone() }
+}
+
+priv fn cloned_with(folder: str, url: str, config: str) needs { server.app.AppHost } fails { Trouble } {
+    with_own_git({ git =>
+        checked(try server.checkouts.clone_repository(git, server.checkouts.NewClone { url: url.clone(), destination: folder.clone(), env: clone_environment(config) }, { => false }, { _, _ => () }))?
+        include_sign_in(git, folder, repository_config(folder)?, config)?
+    })?
+}
+
+priv fn clone_environment(config: str) -> server.environment.Environment needs { std.sys.ProcSys } {
+    let own = server.environment.Environment.inherited()
+    let env = server.environment.Environment.of([])
+    for name in ["PATH", "HOME"] { if own.get(name) is .Some(value) { env.set(name, value) } }
+    env.set("GIT_CONFIG_GLOBAL", config)
+    env.set("GIT_CONFIG_NOSYSTEM", "1")
+    env.set("GIT_ALLOW_PROTOCOL", "https")
+    env
+}
+
+priv fn CloneHelper.end(move serving: CloneHelper) needs { std.os.Libc } {
+    let CloneHelper { helper, token, is_done } = move serving
+    GitHelper.release(move helper)
+    std.sync.Shared.release_atomic(move is_done)
+}

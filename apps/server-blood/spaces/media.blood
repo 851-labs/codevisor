@@ -1,0 +1,88 @@
+namespace server.spaces
+
+priv const MEDIA_PAGE: f64 = 60.0
+priv const LINK_PAGE: f64 = 100.0
+priv const LARGEST_PAGE: f64 = 200.0
+priv const MESSAGE_SCAN: i64 = 100
+priv const MS_PER_SECOND: f64 = 1000.0
+
+fn media_reply(app: server.app.App, request: server.http.Request) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/workspaces/:id/photos")? is .Some(id) { return .Some(media_page(app, request, id, "photos")?) }
+    if request.id_at("GET", "/v1/workspaces/:id/media")? is .Some(id) { return .Some(media_page(app, request, id, "media")?) }
+    if request.id_at("GET", "/v1/workspaces/:id/links")? is .Some(id) { return .Some(link_page(app, request, id)?) }
+    .None
+}
+
+priv fn media_page(app: server.app.App, request: server.http.Request, workspace: str, kind: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let _ = server.sessions.known_workspace(app, workspace)?
+    let before = cursor_in(request)?
+    let most = page_size(request, MEDIA_PAGE)
+    let has_videos = kind == "media"
+    let rows = app.with_store({ mut store => server.workspaces.workspace_media(mut store.db, workspace, has_videos, before, most.to_i64() + 1)? })?
+    let shown = std.num.min(rows.len(), most)
+    let media: Vec<server.values.Value> = []
+    for row in rows[..shown] { media.push(shown_media(app, row, has_videos)) }
+    let page = server.values.object().with(kind, server.values.list(media))
+    if rows.len() <= shown || shown == 0 { return page }
+    let last = rows[shown - 1].clone()
+    page.with_text("nextBefore", cursor_text(last.said("createdAt"), last.record("attachment").said("fileId")))
+}
+
+priv fn shown_media(app: server.app.App, row: server.values.Value, has_videos: bool) -> server.values.Value needs { server.app.AppHost } {
+    let item = server.values.object().with_copy("attachment", row).with_copy("sessionId", row).with_copy("itemId", row).with_copy("createdAt", row).with_copy("source", row)
+    if !has_videos || !row.record("attachment").said("mimeType").starts_with("video/") { return item }
+    let duration = if row.is_on("durationProbed") { row.number_of("durationMs") } else { probed_duration(app, row) }
+    if duration is .Some(ms) { item.with_real("durationSeconds", ms / MS_PER_SECOND) } else { item }
+}
+
+priv fn probed_duration(app: server.app.App, row: server.values.Value) -> Option<f64> needs { server.app.AppHost } {
+    let file: Option<server.attachments.DiskFile> = try server.attachments.disk_file(app, row.record("attachment").said("fileId"))
+    let probe = server.previews.video_duration(app.settings.video_tool, file?.path)?
+    let _ = try app.with_store({ mut store => server.workspaces.save_media_duration(mut store.db, row.said("sha256"), probe.duration_ms)? })
+    probe.duration_ms
+}
+
+priv fn link_page(app: server.app.App, request: server.http.Request, workspace: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let _ = server.sessions.known_workspace(app, workspace)?
+    let most = page_size(request, LINK_PAGE)
+    let cursor = cursor_in(request)?
+    let links: Vec<server.values.Value> = []
+    let seen = std.Set.new<str>()
+    loop {
+        let messages = app.with_store({ mut store => server.workspaces.workspace_message_texts(mut store.db, workspace, cursor, MESSAGE_SCAN)? })?
+        if messages.len() == 0 { return server.values.object().with("links", server.values.list(links)) }
+        for message in messages {
+            for link in markdown_links(message.said("text")) {
+                if !seen.insert(link.said("url")) { continue }
+                links.push(link.clone().with_copy("sessionId", message).with_copy("itemId", message).with_copy("createdAt", message))
+            }
+            cursor = server.values.object().with_copy("createdAt", message).with_copy_as("id", message, "itemId")
+            if links.len() < most { continue }
+            return server.values.object().with("links", server.values.list(links)).with_text("nextBefore", cursor_text(cursor.said("createdAt"), cursor.said("id")))
+        }
+    }
+}
+
+priv fn page_size(request: server.http.Request, usual: f64) -> u64 {
+    let given = server.text.number_in(request.asked("limit") ?? return usual.to_u64()) ?? return usual.to_u64()
+    if given != given.floor() { return usual.to_u64() }
+    std.num.min(LARGEST_PAGE, std.num.max(1.0, given)).to_u64()
+}
+
+priv fn cursor_text(created_at: str, id: str) -> str {
+    std.enc.base64_str(std.bytes.of_str(server.values.texts([created_at.clone(), id.clone()]).to_json()), .UrlNoPad)
+}
+
+priv fn cursor_in(request: server.http.Request) -> server.values.Value fails { server.http.Refused } {
+    let .Some(raw) = request.asked("before") else { return server.values.object() }
+    decoded_cursor(raw) ?? fail server.http.bad_request("Invalid before cursor")
+}
+
+priv fn decoded_cursor(raw: str) -> Option<server.values.Value> {
+    let bytes: Option<Vec<u8>> = try std.enc.base64_decode_vec(std.bytes.of_str(raw), .UrlNoPad)
+    let text: Option<str> = try std.text.from_utf8(bytes?)
+    let parsed = server.values.parse_json_text(text?)?
+    let parts = parsed.texts()
+    if !parsed.is_list() || parsed.items().len != 2 || parts.len() != 2 { return .None }
+    .Some(server.values.object().with_text("createdAt", parts[0]).with_text("id", parts[1]))
+}

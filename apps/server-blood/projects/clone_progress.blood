@@ -1,0 +1,44 @@
+namespace server.projects
+
+priv const PERCENT: str = r":\s+(\d+)%\s+\((\d+)/(\d+)\)(.*)$"
+priv const TRANSFER: str = r"([\d.]+)\s+(bytes|KiB|MiB|GiB)(?:\s*\|\s*([\d.]+)\s+(bytes|KiB|MiB|GiB)/s)?"
+priv const STAGES: [(str, str); 7] = [
+    ("remote: enumerating", "counting"),
+    ("remote: counting", "counting"),
+    ("remote: compressing", "counting"),
+    ("receiving objects", "receiving"),
+    ("resolving deltas", "resolving"),
+    ("updating files", "checkout"),
+    ("checking out files", "checkout"),
+]
+priv const KIB: f64 = 1024.0
+
+pub fn clone_progress(line: str) -> Option<server.values.Value> {
+    let stage = server.values.object().with_text("stage", stage_of(std.text.lower(std.text.trim(line)))?)
+    let .Some(counted) = server.text.first_match(line, PERCENT) else { return .Some(stage) }
+    let progress = stage
+        .with_real("percent", std.f64.min(100.0, number_of(counted.said(1))))
+        .with_real("completed", number_of(counted.said(2)))
+        .with_real("total", number_of(counted.said(3)))
+    let .Some(transfer) = server.text.first_match(counted.said(4), TRANSFER) else { return .Some(progress) }
+    let received = progress.with_real("bytes", byte_count(transfer.said(1), transfer.said(2)))
+    if transfer.group(3) is .None { return .Some(received) }
+    .Some(received.with_real("bytesPerSecond", byte_count(transfer.said(3), transfer.said(4))))
+}
+
+priv fn stage_of(line: str) -> Option<str> {
+    for (prefix, stage) in STAGES { if line.starts_with(prefix) { return .Some(stage.clone()) } }
+    .None
+}
+
+priv fn byte_count(value: str, unit: str) -> f64 {
+    let size = match unit {
+        "KiB" => KIB,
+        "MiB" => KIB * KIB,
+        "GiB" => KIB * KIB * KIB,
+        _ => 1.0,
+    }
+    std.f64.floor(number_of(value) * size + 0.5)
+}
+
+priv fn number_of(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }

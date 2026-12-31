@@ -1,0 +1,15 @@
+namespace server.runner
+
+pub fn message_value(frame: server.wire.Frame) -> server.values.Value {
+    let message = frame.message()
+    if (try cbor.Doc.parse_with(message, server.wire.READING)) is .Ok(doc) { return read_root(doc, message) }
+    let repaired = frame.with_valid_text()
+    let .Ok(doc) = try cbor.Doc.parse_with(repaired.message(), server.wire.READING) else { return server.values.null() }
+    read_root(doc, repaired.message())
+}
+
+pub fn value_message(value: server.values.Value) -> server.wire.Frame { server.wire.frame_of { mut e => value.write(mut e) } }
+
+priv fn read_root(doc: cbor.Doc, message: [u8]) -> server.values.Value {
+    server.values.read_node(doc, doc.root(), message) ?? server.values.null()
+}

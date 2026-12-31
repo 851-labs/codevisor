@@ -1,0 +1,37 @@
+namespace server.managed
+
+pub linear struct Sightings { priv state: std.sync.Shared<std.sync.Mutex<Seen>> }
+
+priv struct Seen { newest: Map<str, u64>, earlier: u64 }
+
+pub fn Sightings.new() -> Sightings { Sightings { state: std.sync.Shared.new_mutex(Seen { newest: Map.new<str, u64>(), earlier: 0 }) } }
+
+pub fn Sightings.share(sightings: Sightings) -> Sightings { Sightings { state: sightings.state.share() } }
+
+pub fn Sightings.release(move sightings: Sightings) {
+    let Sightings { state } = move sightings
+    std.sync.Shared.release_mutex(move state)
+}
+
+pub fn Sightings.is_repeat(sightings: Sightings, arrived: server.link.Arrived) -> bool {
+    sightings.state.with_mutex({ mut seen =>
+        let route = "${arrived.journal}/${arrived.route}"
+        if arrived.seq <= (seen.newest.lookup(route) ?? 0) { return true }
+        seen.newest.insert(route, arrived.seq)
+        false
+    })
+}
+
+pub fn Sightings.count_earlier(sightings: Sightings) { sightings.state.with_mutex({ mut seen => seen.earlier += 1 }) }
+
+pub fn Sightings.earlier(sightings: Sightings) -> u64 { sightings.state.with_mutex({ mut seen => seen.earlier }) }
+
+fn is_earlier(app: server.app.App, arrived: server.link.Arrived) -> bool {
+    let .Some(opening) = app.runner.opening() else { return false }
+    opening.journal == arrived.journal && arrived.seq <= opening.backlog
+}
+
+fn has_earlier_events(app: server.app.App) -> bool {
+    let .Some(opening) = app.runner.opening() else { return false }
+    app.managed.sightings.earlier() >= opening.backlog.saturating_sub(opening.confirmed)
+}

@@ -1,0 +1,84 @@
+namespace server.delivery
+
+pub struct InlineImage { pub data: str, pub mime: str }
+
+priv struct SavedImage { image: InlineImage, attachment: server.values.Value }
+
+priv const MOST_IMAGES: u64 = 8
+priv const MOST_IMAGE_BYTES: u64 = 20971520
+priv const MOST_DEPTH: u64 = 4
+
+pub fn tool_images(payload: server.values.Value) -> Vec<InlineImage> {
+    let found: Vec<InlineImage> = []
+    if !payload.is_text("sessionUpdate", "tool_call_update") && !payload.is_text("sessionUpdate", "tool_call") { return found }
+    if payload.get("rawOutput") is .Some(output) { collect_images(output, 0, mut found) }
+    if payload.get("content") is .Some(content) { collect_images(content, 0, mut found) }
+    found
+}
+
+fn image_digest(event: server.values.Value, tool: server.values.Value, data: str) -> str {
+    let subject = server.values.text(event.said("subjectId"))
+    server.attachments.digest_of(std.bytes.of_str(server.values.list([subject, tool.clone(), server.values.text(data)]).to_json()).view_of())
+}
+
+pub fn image_name(image: InlineImage) -> str {
+    let kind = server.text.replaced(image.mime["image/".len..].clone(), "[+;].*$$", { _ => "" })
+    "Tool image.$kind"
+}
+
+fn with_saved_images(payload: server.values.Value, saved: Vec<(InlineImage, server.values.Value)>) -> server.values.Value {
+    let shown = payload.clone()
+    if payload.get("rawOutput") is .Some(output) { shown.put("rawOutput", replaced_images(output, saved)) }
+    if payload.get("content") is .Some(content) { shown.put("content", replaced_images(content, saved)) }
+    shown.put("toolImages", server.values.list([attachment.clone() for (_, attachment) in saved]))
+    shown
+}
+
+pub fn without_inline_images(payload: server.values.Value, saved: Vec<(InlineImage, server.values.Value)>) -> server.values.Value {
+    let shown = payload.clone()
+    for name in ["rawOutput", "content"] { if payload.get(name) is .Some(part) { shown.put(name, replaced_images(part, saved, true)) } }
+    if saved.len() > 0 { shown.put("toolImages", server.values.list([attachment.clone() for (_, attachment) in saved])) }
+    shown
+}
+
+priv fn replaced_images(value: server.values.Value, saved: Vec<(InlineImage, server.values.Value)>, strips_unsaved: bool = false) -> server.values.Value {
+    if value.is_list() { return server.values.list([replaced_images(item, saved, strips_unsaved) for item in value.items()]) }
+    if !value.is_object() { return value.clone() }
+    if saved_as(value, saved) is .Some(attachment) { return emptied_image(value).with("attachment", attachment) }
+    if strips_unsaved && inline_image(value) is .Some(_) { return emptied_image(value) }
+    let shown = server.values.object()
+    for name in value.names() { if value.get(name) is .Some(child) { shown.put(name, replaced_images(child, saved, strips_unsaved)) } }
+    shown
+}
+
+priv fn emptied_image(value: server.values.Value) -> server.values.Value {
+    if value.object_of("source") is .Some(source) { return value.clone().with("source", source.to_owned().with_text("data", "")) }
+    value.clone().with_text("data", "")
+}
+
+priv fn saved_as(value: server.values.Value, saved: Vec<(InlineImage, server.values.Value)>) -> Option<server.values.Value> {
+    let image = inline_image(value)?
+    for (known, attachment) in saved { if known.data == image.data && known.mime == image.mime { return .Some(attachment.clone()) } }
+    .None
+}
+
+priv fn inline_image(value: server.values.Value) -> Option<InlineImage> {
+    if !value.is_text("type", "image") { return .None }
+    if value.owned("data") is .Some(data) && value.owned("mimeType") is .Some(mime) { return .Some(InlineImage { data, mime }) }
+    let source = value.object_of("source")?
+    if !source.is_text("type", "base64") { return .None }
+    .Some(InlineImage { data: source.owned("data")?, mime: source.owned("media_type")? })
+}
+
+priv fn is_storable(image: InlineImage) -> bool {
+    image.mime.starts_with("image/") && image.data != "" && image.data.len() * 3 / 4 <= MOST_IMAGE_BYTES
+}
+
+priv fn collect_images(value: server.values.Value, depth: u64, mut found: Vec<InlineImage>) {
+    if depth > MOST_DEPTH || found.len() >= MOST_IMAGES { return }
+    if value.is_object() && inline_image(value) is .Some(image) {
+        if is_storable(image) { found.push(image) }
+        return
+    }
+    for item in value.items() { collect_images(item, depth + 1, mut found) }
+}

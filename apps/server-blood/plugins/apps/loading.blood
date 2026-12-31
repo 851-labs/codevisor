@@ -1,0 +1,104 @@
+namespace server.plugins.apps
+
+struct Target { plugin: str, uri: str, mode: str, account: Option<str>, view: Option<server.values.Value> }
+
+struct Loaded { found: Target, page: str, sandbox: Sandbox, has_border: Option<bool>, tool: Option<server.values.Value>, display: Display, version: str }
+
+priv struct Resource { page: str, meta: server.values.Value }
+
+priv const HTML: str = "text/html"
+priv const MOST_PAGES: u64 = 10
+
+fn target_of(app: server.app.App, scope: Scope) -> Target needs { server.app.AppHost } fails { server.http.Refused } {
+    match scope {
+        .View { id } => view_target(app, id)?,
+        .Pane { plugin, type } => pane_target(app, plugin, type)?,
+    }
+}
+
+fn load(app: server.app.App, scope: Scope, display: Display) -> Loaded needs { server.app.AppHost } fails { server.http.Refused } {
+    let found = target_of(app, scope)?
+    let resource = page_in(found.uri, read(app, found, found.uri)?)?
+    let meta = if has_ui_meta(resource.meta) { resource.meta.clone() } else { listed_meta(app, found) ?? resource.meta.clone() }
+    let tool = shown_tool(app, found)?
+    Loaded {
+        page: resource.page,
+        sandbox: sandbox_of(meta),
+        has_border: meta.record("ui").flag_of("prefersBorder"),
+        tool,
+        display: display.clone(),
+        version: app.settings.version.clone(),
+        found,
+    }
+}
+
+fn read(app: server.app.App, found: Target, uri: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    ask(app, found, "resources/read", server.values.object().with_text("uri", uri))?
+}
+
+fn ask(app: server.app.App, found: Target, method: str, params: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let known = params.clone().with_some("_meta", server.plugins.account_meta(app, found.plugin, found.account))
+    let line = connection(app, found.plugin)?
+    defer server.upstream.Upstream.release(move line)
+    server.mcp.answered(try line.request(app, method, known, { => app.is_closing() }))?
+}
+
+fn tools_of(app: server.app.App, plugin: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let line = connection(app, plugin)?
+    defer server.upstream.Upstream.release(move line)
+    line.about().tools
+}
+
+priv fn connection(app: server.app.App, plugin: str) -> server.upstream.Upstream needs { server.app.AppHost } fails { server.http.Refused } {
+    match move try server.upstream.connected(app, plugin) {
+        .Ok(line) => move line,
+        .Err(problem) => fail problem.refused(),
+    }
+}
+
+priv fn view_target(app: server.app.App, id: str) -> Target needs { server.app.AppHost } fails { server.http.Refused } {
+    let view = server.plugins.view(app.settings.data, id) ?? fail server.http.not_found("This app view is no longer available")
+    Target { plugin: view.said("serverId"), uri: view.said("resourceUri"), mode: "inline", account: view.owned("accountId"), view: .Some(view) }
+}
+
+priv fn pane_target(app: server.app.App, plugin: str, type: str) -> Target needs { server.app.AppHost } fails { server.http.Refused } {
+    let entry: Option<server.values.Value> = try server.upstream.record_of(app, plugin)
+    let known = entry ?? server.values.object()
+    for pane in known.record("capabilities").items_of("panes") {
+        if pane.is_text("type", type) { return Target { plugin: plugin.clone(), uri: pane.said("resourceUri"), mode: "fullscreen", account: .None, view: .None } }
+    }
+    fail server.http.not_found("No $type pane for this plugin")
+}
+
+priv fn page_in(uri: str, answer: server.values.Value) -> Resource fails { server.http.Refused } {
+    for content in answer.items_of("contents") {
+        if !content.said("mimeType").starts_with(HTML) { continue }
+        let page = content.owned("text") ?? std.text.from_utf8_lossy(std.enc.base64_decode_vec_with(std.bytes.of_str(content.said("blob")), .Standard, .Lenient) ?? [])
+        return Resource { page, meta: content.record("_meta") }
+    }
+    fail server.http.refused(502, "$uri isn't an HTML app")
+}
+
+priv fn has_ui_meta(meta: server.values.Value) -> bool {
+    if meta.object_of("ui") is .None { return false }
+    let ui = meta.record("ui")
+    !ui.has("prefersBorder") || ui.flag_of("prefersBorder") is .Some(_)
+}
+
+priv fn listed_meta(app: server.app.App, found: Target) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let cursor: Option<str> = .None
+    for _ in 0..MOST_PAGES {
+        let page: Option<server.values.Value> = try ask(app, found, "resources/list", server.values.object().with_some_text("cursor", cursor.clone()))
+        let listed = page ?? return .None
+        for resource in listed.items_of("resources") { if resource.is_text("uri", found.uri) { return resource.part("_meta") } }
+        cursor = listed.owned("nextCursor")
+        if cursor is .None { return .None }
+    }
+    .None
+}
+
+priv fn shown_tool(app: server.app.App, found: Target) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let view = found.view ?? return .None
+    for tool in tools_of(app, found.plugin)? { if tool.is_text("name", view.said("toolName")) { return .Some(tool.clone()) } }
+    .None
+}

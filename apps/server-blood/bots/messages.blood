@@ -1,0 +1,155 @@
+namespace server.bots
+
+pub struct Appended { pub message: server.values.Value, pub is_new: bool }
+
+priv const MESSAGE_COLUMNS: str = """
+    conversation_messages.id, conversation_messages.sequence,
+      conversation_messages.text, conversation_messages.attachments,
+      conversation_messages.created_at,
+      coalesce((select kind from conversation_participants
+        where conversation_participants.id = conversation_messages.sender_id), 'notice') as sender
+    """
+priv const INSERT_MESSAGE: str = """
+    insert into conversation_messages (
+        id, conversation_id, sequence, sender_id, text, attachments, created_at
+      ) values (?1, ?2, (
+        select coalesce(max(sequence), 0) + 1 from conversation_messages
+          where conversation_id = ?2
+      ), ?3, ?4, ?5, ?6)
+    """
+priv const COPY_MESSAGE: str = """
+    insert into conversation_messages (
+        id, conversation_id, sequence, sender_id, text, attachments, created_at
+      ) values (?, ?, ?, ?, ?, ?, ?)
+    """
+priv const COPY_FILES: str = """
+    insert or ignore into session_files (session_id, file_id)
+      select ?, file_id from session_files where session_id = ?
+    """
+priv const ANNOUNCE_SESSION: str = """
+    insert into events (server_id, kind, subject_id, created_at, payload)
+      values (coalesce((select value from instance_meta where key = 'adopted-server-id'), 'local'),
+        'navigation.changed', ?, ?, json_object('table', 'sessions'))
+    """
+
+pub fn append_message(mut db: server.db.Database, session: str, record: server.values.Value) -> Appended needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try add_message(mut db, session, record) })?
+}
+
+pub fn messages_before(mut db: server.db.Database, session: str, before: Option<f64>, most: i64, sender: Option<str>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(conversation) = conversation_of_chat(mut db, session)? else { return message_page([], false) }
+    let values = [sql.text(conversation.id), server.db.as_number(before ?? server.db.LARGEST_WHOLE), server.db.maybe(sender), .Int(most + 1)]
+    let rows = db.rows(messages_before_sql(), values)?
+    let has_more = rows.len().to_i64() > most
+    if has_more { let _ = try rows.pop() }
+    rows.reverse()
+    message_page([shown_message(row, session) for row in rows], has_more)
+}
+
+pub fn copy_messages(mut db: server.db.Database, source: str, target: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try copy_each(mut db, source, target) })?
+}
+
+pub fn import_messages(mut db: server.db.Database, session: str, messages: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try import_each(mut db, session, messages) })?
+}
+
+priv fn add_message(mut db: server.db.Database, session: str, record: server.values.Value) -> Appended needs { server.db.Host } fails { server.db.Failure } {
+    let conversation = require_conversation(mut db, session)?
+    let id = record.owned("id") ?? server.db.new_id()
+    if message_in(mut db, conversation, id)? is .Some(known) { return Appended { message: shown_message(known, session), is_new: false } }
+    let values = [
+        sql.text(id),
+        sql.text(conversation.id),
+        server.db.maybe(conversation.sender(record.said("sender"))),
+        sql.text(record.said("text")),
+        server.db.maybe(server.chats.serialized_attachments(server.chats.attachments_in(record))),
+        sql.text(server.db.now()),
+    ]
+    let _ = db.run(INSERT_MESSAGE, values)?
+    let .Some(saved) = message_in(mut db, conversation, id)? else { fail server.db.failed_with("Expected a database row") }
+    Appended { message: shown_message(saved, session), is_new: true }
+}
+
+priv fn copy_each(mut db: server.db.Database, source: str, target: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = server.workspaces.latest_event(mut db)?
+    let now = server.db.now()
+    let from = require_conversation(mut db, source)?
+    let to = require_conversation(mut db, target)?
+    for row in db.rows("select $MESSAGE_COLUMNS from conversation_messages where conversation_id = ? order by sequence asc", [sql.text(from.id)])? {
+        insert_copy(mut db, to, row, row.number_of("sequence") ?? 0.0, row.owned("attachments"), row.said("created_at"))?
+    }
+    let _ = db.run(COPY_FILES, [sql.text(target), sql.text(source)])?
+    announced(mut db, target, now, cursor)?
+}
+
+priv fn import_each(mut db: server.db.Database, session: str, messages: Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let cursor = server.workspaces.latest_event(mut db)?
+    let now = server.db.now()
+    let to = require_conversation(mut db, session)?
+    let sequence: f64 = 0.0
+    for message in messages {
+        sequence += 1.0
+        let attachments = server.chats.serialized_attachments(server.chats.attachments_in(message))
+        insert_copy(mut db, to, message, sequence, attachments, message.said("createdAt"))?
+        if attachments is .Some(encoded) { server.chats.link_session_files(mut db, session, encoded)? }
+    }
+    announced(mut db, session, now, cursor)?
+}
+
+priv fn announced(mut db: server.db.Database, session: str, at: str, cursor: i64) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(ANNOUNCE_SESSION, [sql.text(session), sql.text(at)])?
+    server.workspaces.navigation_changes_after(mut db, cursor)?
+}
+
+priv fn insert_copy(mut db: server.db.Database, to: Conversation, message: server.values.Value, sequence: f64, attachments: Option<str>, created_at: str) needs { server.db.Host } fails { server.db.Failure } {
+    let values = [
+        sql.text(server.db.new_id()),
+        sql.text(to.id),
+        server.db.as_number(sequence),
+        server.db.maybe(to.sender(message.said("sender"))),
+        sql.text(message.said("text")),
+        server.db.maybe(attachments),
+        sql.text(created_at),
+    ]
+    let _ = db.run(COPY_MESSAGE, values)?
+}
+
+priv fn require_conversation(mut db: server.db.Database, session: str) -> Conversation needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(conversation) = conversation_of_chat(mut db, session)? else { fail server.db.failed_with("Not a bot's chat: $session") }
+    conversation
+}
+
+priv fn Conversation.sender(conversation: Conversation, sender: str) -> Option<str> {
+    match sender.clone() {
+        "notice" => .None,
+        "user" => .Some(conversation.user.clone()),
+        _ => .Some(conversation.bot.clone()),
+    }
+}
+
+priv fn message_in(mut db: server.db.Database, conversation: Conversation, id: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    db.row("select $MESSAGE_COLUMNS from conversation_messages where id = ? and conversation_id = ?", [sql.text(id), sql.text(conversation.id)])?
+}
+
+priv fn messages_before_sql() -> str {
+    """
+    select * from (
+        select $MESSAGE_COLUMNS from conversation_messages
+          where conversation_id = ?1 and sequence < ?2
+      ) where (?3 is null or sender = ?3)
+      order by sequence desc limit ?4
+    """
+}
+
+priv fn shown_message(row: server.values.Value, session: str) -> server.values.Value {
+    let sender = row.said("sender")
+    server.db.shown(row, "id sequence text created_at")
+        .with_text("sessionId", session)
+        .with_text("sender", if sender == "user" || sender == "notice" { sender } else { "bot" })
+        .with_some("attachments", server.chats.item_attachments(row.owned("attachments")))
+}
+
+priv fn message_page(messages: Vec<server.values.Value>, has_more: bool) -> server.values.Value {
+    server.values.object().with("messages", server.values.list(messages.clone())).with_flag("hasMore", has_more)
+}

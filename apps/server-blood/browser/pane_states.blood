@@ -1,0 +1,40 @@
+namespace server.browser
+
+fn settle_pane(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let kept = app.browsers.browser(place_for(chat, .None, .Builtin).key)
+    let is_new_turn = app.browsers.take_reroute(chat)
+    let .Some(browser) = move kept else { return .None }
+    defer server.tabs.Browser.release(move browser)
+    if browser.is_closed() { return .Some(drop_pane(app, chat, browser)) }
+    if is_new_turn { reroute(app, chat, browser) }
+    .None
+}
+
+fn drop_pane(app: server.app.App, chat: str, browser: server.tabs.Browser) -> server.values.Value needs { server.app.AppHost } {
+    let silent = app.panes.silent_mac(chat)
+    if silent is .None && !browser.is_closed() && browser.host() is .Some(host) { silent = .Some(host.name) }
+    retire(app, chat, browser)
+    pane_lost(app.panes.lost_mac(chat), silent)
+}
+
+fn is_pane_lost(app: server.app.App, chat: str, browser: server.tabs.Browser, thrown: server.thrown.Thrown) -> bool needs { server.app.AppHost } {
+    if browser.is_closed() || thrown.message.contains("disconnected") { return true }
+    if !thrown.message.contains(server.cdp.TIMED_OUT) { return false }
+    let host = browser.host() ?? return true
+    server.panes.host_named(server.panes.probe(app, chat), host.id) is .None
+}
+
+priv fn reroute(app: server.app.App, chat: str, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    let best = server.panes.best_host(server.panes.probe(app, chat))
+    if best is .Some(host) && browser.host() is .Some(current) && host.id == current.id { return browser.set_host(host) }
+    retire(app, chat, browser)
+}
+
+priv fn retire(app: server.app.App, chat: str, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    let place = place_for(chat, .None, .Builtin)
+    let kept = app.browsers.take(place.key)
+    if move kept is .Some(last) { server.tabs.Browser.release(move last) }
+    app.panes.let_go(browser)
+    app.browsers.forget_place(place)
+    server.repls.reset(app, .Browser, chat)
+}

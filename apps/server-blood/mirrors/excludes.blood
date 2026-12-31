@@ -1,0 +1,46 @@
+namespace server.mirrors
+
+priv const ALWAYS_EXCLUDED: str = ".DS_Store"
+
+pub fn with_excludes(excluded: Vec<str>, large: Vec<str>) -> Vec<str> {
+    let merged: Vec<str> = []
+    for line in excluded { add_once(mut merged, line.clone()) }
+    add_once(mut merged, ALWAYS_EXCLUDED.clone())
+    for path in large { add_once(mut merged, anchored(path)) }
+    merged
+}
+
+pub fn skipped_in(excluded: Vec<str>) -> Vec<str> { [unanchored(line) for line in excluded if line.starts_with("/")] }
+
+priv fn add_once(mut lines: Vec<str>, move line: str) {
+    if !lines.contains(line) { lines.push(line) }
+}
+
+priv fn anchored(path: str) -> str {
+    let line = "/"
+    for letter in path.chars() {
+        if is_pattern_letter(letter) { line.push("\\") }
+        line.push_char(letter)
+    }
+    line
+}
+
+priv fn unanchored(line: str) -> str {
+    let path = ""
+    let is_escaped = false
+    for letter in line[1..].chars() {
+        if letter == '\\' && !is_escaped {
+            is_escaped = true
+            continue
+        }
+        if is_escaped && letter == '\n' { path.push("\\") }
+        path.push_char(letter)
+        is_escaped = false
+    }
+    if is_escaped { path.push("\\") }
+    path
+}
+
+priv fn is_pattern_letter(letter: std.text.Char) -> bool {
+    letter == '*' || letter == '?' || letter == '[' || letter == '\\' || letter == '!' || letter == '#'
+}

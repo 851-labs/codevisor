@@ -1,0 +1,64 @@
+namespace server.shared
+
+priv const TOKEN_PATH: str = "/harness/provider-token"
+priv const MOST_ASKED_BYTES: u64 = 16384
+priv const CAPABILITY: str = r"^Bearer ([\w-]{43})$"
+priv const ISSUER: str = "https://auth.x.ai"
+priv const RECONNECT_FIRST: str = "Reconnect this account in Codevisor."
+priv const NO_GATEWAY: str = "Account gateway unavailable"
+
+pub fn account_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.path != TOKEN_PATH && !request.path.starts_with("/harness/claude/") { return .None }
+    if !app.settings.shares_accounts && !server.managed.is_managed(app) { fail server.http.refused(501, NO_GATEWAY) }
+    if claude_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    .Some(token_reply(app, request, mut connection)?)
+}
+
+priv fn token_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if is_foreign(request) { return quiet(403) }
+    if request.method != "POST" { return quiet(405) }
+    let .Some(found) = server.text.first_match(request.header("authorization") ?? "", CAPABILITY) else { return quiet(401) }
+    let granted: Option<Option<Grant>> = try grant_for(app, found.said(1))
+    let .Some(grant) = granted ?? .None else { return quiet(401) }
+
+    let asked = server.values.parse_json(connection.body(MOST_ASKED_BYTES)?.view_of()) ?? server.values.null()
+    let has_odd_token = asked.has("rejectedAccessToken") && asked.owned("rejectedAccessToken") is .None
+    if !asked.is_object() || has_odd_token { return quiet(400) }
+    match try grant.fresh_token(app, asked) {
+        .Ok(bundle) => server.http.ok(token_shown(bundle, grant.capability)).with_header("Cache-Control", "no-store"),
+        .Err(refusal) => {
+            let status: u16 = if !refusal.is_outage && refusal.reason == .Revoked { 401 } else { 503 }
+            server.http.json(status, server.values.object().with_text("error", RECONNECT_FIRST)).with_header("Cache-Control", "no-store")
+        },
+    }
+}
+
+priv struct Grant { capability: str, record: server.values.Value }
+
+priv fn grant_for(app: server.app.App, capability: str) -> Option<Grant> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    for entry in local_provider_entries(app)? {
+        let value = value_of(entry)
+        if !entry.said("key").starts_with("cap:") || !value.is_text("capability", capability) { continue }
+        let record = provider_record(app, value.said("slot"))? ?? return .None
+        if !record.record("credential").is_text("id", value.said("credentialId")) { return .None }
+        return .Some(Grant { capability: capability.clone(), record })
+    }
+    .None
+}
+
+priv fn Grant.fresh_token(grant: Grant, app: server.app.App, asked: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let credential = grant.record.record("credential")
+    let bundle = server.vault.token_for(app, credential, asked.owned("rejectedAccessToken"))?
+    if !asked.is_on("force") || !grant.record.is_text("harnessId", "grok-build") { return bundle }
+    server.vault.token_for(app, credential, bundle.owned("accessToken"))?
+}
+
+priv fn token_shown(bundle: server.values.Value, capability: str) -> server.values.Value needs { std.sys.Clock } {
+    let left = (((bundle.number_of("expiresAt") ?? 0.0) - server.text.now_ms()) / 1000.0).floor()
+    server.values.object()
+        .with("credential", provider_credential(bundle, "$MANAGED_REFRESH$capability"))
+        .with_some_text("idToken", bundle.filled("idToken"))
+        .with_text("access_token", bundle.said("accessToken"))
+        .with_real("expires_in", std.num.max(1.0, left))
+        .with_text("issuer", ISSUER)
+}

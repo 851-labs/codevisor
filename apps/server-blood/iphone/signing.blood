@@ -1,0 +1,21 @@
+namespace server.iphone
+
+struct Signing { pub has_xcode: bool, pub teams: Vec<str> }
+
+priv const DEVELOPER_MARK: str = "/Contents/Developer/"
+priv const SIGNER: str = "^Apple (Development|Distribution):"
+priv const ANY_SIGNER: str = "Apple (Development|Distribution):"
+priv const TEAM: str = "^[A-Z0-9]{10}$$"
+
+fn signing_here() -> Signing needs { std.sys.Process } fails { server.http.Refused } {
+    let place: Option<str> = try printed_by("xcrun", ["--find", "xcodebuild"], QUICK_S)
+    let has_xcode = (place ?? "").contains(DEVELOPER_MARK)
+    let identities = printed_by("security", ["find-identity", "-v", "-p", "codesigning"], QUICK_S)?
+    if !server.text.matches(identities, ANY_SIGNER) { return Signing { has_xcode, teams: [] } }
+    let certificates = printed_by("security", ["find-certificate", "-a", "-c", "Apple ", "-p"], QUICK_S)?
+    Signing { has_xcode, teams: teams_in(certificates_in(certificates), identities) }
+}
+
+fn teams_in(certificates: Vec<Certificate>, identities: str) -> Vec<str> {
+    server.chats.unique([known.unit.clone() for known in certificates if identities.contains(known.print) && server.text.matches(known.name, SIGNER) && server.text.matches(known.unit, TEAM)])
+}

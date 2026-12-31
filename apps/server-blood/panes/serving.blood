@@ -1,0 +1,97 @@
+namespace server.panes
+
+priv linear struct Minder { app: server.app.App, serial: str, outbox: server.http.Outbox }
+
+priv struct Frame { header: server.values.Value, body: str }
+
+priv const LOOK_MS: u64 = 1000
+priv const NS_PER_MS: u64 = 1000000
+priv const UNACCEPTABLE: u16 = 1008
+priv const GOING_AWAY: u16 = 1001
+priv const WATCH_NS: u64 = 500000000
+
+pub const SOCKET_PATH: str = "/v1/browser-use/host/socket"
+
+pub fn answer_mac(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let conversation = connection.accept_socket(request)?
+    serve(app, move conversation, mut connection)
+    .Taken
+}
+
+priv fn serve(app: server.app.App, move conversation: server.http.Conversation, mut connection: server.http.Connection) needs { server.app.AppHost } {
+    let serial = server.db.new_id()
+    let outbox = conversation.outbox.share()
+    let until = std.sys.Clock.now() + HANDSHAKE_MS * NS_PER_MS
+    let is_known = false
+    conversation.hold(mut connection, LOOK_MS, { moment, mut connection =>
+        if moment is .Heard { message } {
+            let frame = frame_in(message)
+            if is_known { app.panes.take_frame(serial, frame) } else { is_known = introduce(app, serial, frame, outbox) }
+        }
+        if !is_known && std.sys.Clock.now() >= until { outbox.close(UNACCEPTABLE, "Browser host did not introduce itself") }
+        if app.is_closing() { outbox.close(GOING_AWAY, "Codevisor server is closing") }
+    })
+    app.panes.leave(serial)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+}
+
+priv fn introduce(app: server.app.App, serial: str, frame: Frame, outbox: server.http.Outbox) -> bool needs { server.app.AppHost } {
+    let id = frame.header.owned("hostId") ?? ""
+    if !frame.header.is_text("type", "hello") || !frame.header.has("hostId") {
+        outbox.close(UNACCEPTABLE, "Expected a browser host hello")
+        return false
+    }
+    let idle = std.f64.max(frame.header.number_of("idleMs") ?? 0.0, 0.0)
+    app.panes.join(id, frame.header.filled("name") ?? "Mac", serial, server.text.now_ms() - idle, outbox)
+    mind(app, serial, outbox)
+    true
+}
+
+priv fn Registry.take_frame(registry: Registry, serial: str, frame: Frame) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let kind = frame.header.said("type")
+    let is_active = kind == "activity"
+    registry.note_heard(serial, if is_active { Option<f64>.Some(server.text.now_ms()) } else { .None })
+    let channel = frame.header.owned("channel") ?? return
+    if kind == "close" { return registry.drop_channel(channel) }
+    if kind != "data" { return }
+    let found = registry.browser_in(serial, channel)
+    let .Some(browser) = move found else { return }
+    browser.hear(frame.body)
+    server.tabs.Browser.release(move browser)
+}
+
+priv fn frame_in(message: server.http.Message) -> Frame {
+    let text = match message {
+        .Text { text } => text.clone(),
+        .Binary { bytes } => std.text.from_utf8_lossy(bytes),
+    }
+    let at = std.text.find(text, "\n") ?? text.len()
+    let header = server.values.parse_json_text("${text[..at]}") ?? server.values.object()
+    Frame { header: if header.is_object() { header } else { server.values.object() }, body: if at < text.len() { "${text[at + 1..]}" } else { "" } }
+}
+
+priv fn mind(app: server.app.App, serial: str, outbox: server.http.Outbox) needs { server.app.AppHost } {
+    let minder = Minder { app: app.share(), serial: serial.clone(), outbox: outbox.share() }
+    app.crew.keep(std.sys.Thread.spawn<Minder, ()>(move minder, std.sys.Thread.Options {}, |move minder| {
+        minder.run()
+        Minder.end(move minder)
+    }), { move refused => Minder.end(move refused) })
+}
+
+priv fn Minder.run(minder: Minder) needs { server.app.AppHost } {
+    let app = minder.app.share()
+    defer server.app.App.release(move app)
+    while minder.outbox.is_open() && !app.is_closing() {
+        std.sys.Clock.sleep(std.time.nanos(WATCH_NS))
+        for silent in app.panes.silent_channels(minder.serial, HANDSHAKE_MS * NS_PER_MS) {
+            if answers(app, silent.mac, silent.chat) { app.panes.hope_again(silent.channel) } else { app.panes.lose_to_silence(silent) }
+        }
+    }
+}
+
+priv fn Minder.end(move minder: Minder) needs { server.app.Parting } {
+    let Minder { app, serial, outbox } = move minder
+    server.http.Outbox.release(move outbox)
+    server.app.App.release(move app)
+}

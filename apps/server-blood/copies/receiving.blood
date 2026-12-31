@@ -1,0 +1,38 @@
+namespace server.copies
+
+priv const FOLDER: str = "mirrors"
+
+pub fn take_order(app: server.app.App, order: server.values.Value, owner: str) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let mirror = order.said("mirrorId")
+    let root = held_folder(app)
+    match order.said("action") {
+        "prepare" => shown_mirror(server.mirrors.prepare_mirror(app.git, root, mirror, order.said("name"), owner)?),
+        "apply" => shown_mirror(server.mirrors.apply_mirror(app.git, root, mirror, order.said("commit"), head_in(order))?),
+        "write" => {
+            let bytes = std.enc.base64_decode_vec_with(std.bytes.of_str(order.said("data")), .Standard, .Lenient) ?? []
+            server.mirrors.write_mirror(root, mirror, (order.number_of("offset") ?? 0.0).to_u64(), bytes)?
+            server.values.object().with_flag("written", true)
+        },
+        _ => {
+            server.mirrors.remove_mirror(root, mirror)?
+            server.values.object().with_flag("removed", true)
+        },
+    }
+}
+
+pub fn drop_held_orphans(app: server.app.App) needs { server.app.AppHost } {
+    let root = held_folder(app)
+    let held: Option<Vec<server.mirrors.OwnedMirror>> = try server.mirrors.owned_mirrors(root)
+    for mirror in held ?? [] { if server.fleet.is_gone(app, mirror.owner) { let _ = try server.mirrors.remove_mirror(root, mirror.mirror_id) } }
+}
+
+priv fn held_folder(app: server.app.App) -> str { server.files.join(app.settings.data, FOLDER) }
+
+priv fn head_in(order: server.values.Value) -> Option<server.mirrors.SourceHead> {
+    let head = order.part("head")?
+    .Some(server.mirrors.SourceHead { commit: head.said("commit"), branch: head.owned("branch") })
+}
+
+priv fn shown_mirror(mirror: server.mirrors.PreparedMirror) -> server.values.Value {
+    server.values.object().with_text("path", mirror.path).with_some_text("head", mirror.head).with_some_text("sourceHead", mirror.source_head)
+}

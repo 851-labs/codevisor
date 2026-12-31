@@ -1,0 +1,69 @@
+namespace server.projects
+
+priv const MOST_FAILURES: u64 = 100
+
+pub fn start_worktree_setup(app: server.app.App, project: str, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = payload.said("id")
+    let key = std.text.lower(id)
+    if app.worktree_setups.get(key) is .Some(job) { if job.is_text("state", "running") { return running(id) } }
+    if known_worktree(app, project, id)? is .Some(worktree) { return completed(worktree) }
+
+    let _ = plan_worktree(app, project, payload)?
+    if app.worktree_setups.get(key) is .Some(job) { if job.is_text("state", "failed") { app.worktree_setups.drop(key) } }
+    if !app.worktree_setups.claim(key, server.values.object().with_text("state", "running")) { return running(id) }
+    app.later(.SetUpWorktree, server.values.object().with_text("project", project).with("payload", payload.clone()))
+    running(id)
+}
+
+pub fn finish_worktree_setup(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let payload = about.record("payload")
+    let key = std.text.lower(payload.said("id"))
+    let problem: Option<str> = try {
+        let _ = new_worktree(app, about.said("project"), payload)?
+        .None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.http.Gone {} => .Some("The connection closed"),
+        server.db.Failure { message, .. } => .Some(message),
+        server.link.Failure { message, .. } => .Some(message),
+    }
+    app.worktree_setups.drop(key)
+    let .Some(message) = problem else { return }
+    app.worktree_setups.put(key, server.values.object().with_text("state", "failed").with_text("message", message).with_real("at", server.text.now_ms()))
+    forget_oldest_failure(app)
+}
+
+pub fn worktree_setup_status(app: server.app.App, project: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if app.worktree_setups.get(std.text.lower(id)) is .Some(job) {
+        if job.is_text("state", "running") { return running(id) }
+        return server.values.object().with_text("worktreeId", id).with_text("state", "failed").with_copy("message", job)
+    }
+    let .Some(worktree) = known_worktree(app, project, id)? else { fail server.http.not_found("No worktree setup found for $id") }
+    completed(worktree)
+}
+
+priv fn forget_oldest_failure(app: server.app.App) {
+    let failed: Vec<str> = []
+    let oldest = ""
+    let oldest_at = 0.0
+    for name in app.worktree_setups.names() {
+        let .Some(job) = app.worktree_setups.get(name) else { continue }
+        let .Some(at) = job.number_of("at") else { continue }
+        failed.push(name.clone())
+        if oldest == "" || at < oldest_at {
+            oldest = name.clone()
+            oldest_at = at
+        }
+    }
+    if failed.len() > MOST_FAILURES { app.worktree_setups.drop(oldest) }
+}
+
+priv fn known_worktree(app: server.app.App, project: str, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let wanted = std.text.lower(id)
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, project)? })? { if std.text.lower(worktree.said("id")) == wanted { return .Some(worktree.clone()) } }
+    .None
+}
+
+priv fn running(id: str) -> server.values.Value { server.values.object().with_text("worktreeId", id).with_text("state", "running") }
+
+priv fn completed(worktree: server.values.Value) -> server.values.Value { server.values.object().with_text("worktreeId", worktree.said("id")).with_text("state", "completed").with("worktree", worktree.clone()) }

@@ -1,0 +1,166 @@
+namespace server.cel
+
+@derive(Copy, Eq) enum TypeKind { Any, Open, Plain, List, Map, Record }
+
+pub struct Type { kind: TypeKind, pub name: str, parts: Vec<Type> = [] }
+
+priv struct Bound { name: str, type: Type }
+
+struct Bindings { known: Vec<Bound> = [] }
+
+priv const PLAIN_TYPES: str = "string bool int uint double bytes null type"
+const DURATION: str = "google.protobuf.Duration"
+const MOMENT: str = "google.protobuf.Timestamp"
+
+pub fn type_named(name: str) -> Type {
+    let trimmed = std.text.trim(name)
+    if trimmed == "dyn" { return any() }
+    if trimmed == "list" { return list_of(any()) }
+    if trimmed == "map" { return map_of(any(), any()) }
+    if inner_of(trimmed, "dyn<") is .Some(inner) { return wrapped(type_named(inner)) }
+    if inner_of(trimmed, "list<") is .Some(inner) { return list_of(type_named(inner)) }
+    if inner_of(trimmed, "map<") is .Some(inner) {
+        let sides = split_types(inner)
+        if sides.len() == 2 { return map_of(type_named(sides[0]), type_named(sides[1])) }
+    }
+    if trimmed.len == 1 && trimmed == std.text.upper(trimmed) { return Type { kind: .Open, name: trimmed } }
+    if std.text.split(PLAIN_TYPES, " ").contains(trimmed) { return Type { kind: .Plain, name: trimmed } }
+    Type { kind: .Record, name: trimmed }
+}
+
+fn any() -> Type { Type { kind: .Any, name: "dyn" } }
+
+fn list_of(item: Type) -> Type { Type { kind: .List, name: "list<${item.name}>", parts: [item.clone()] } }
+
+fn map_of(key: Type, value: Type) -> Type { Type { kind: .Map, name: "map<${key.name}, ${value.name}>", parts: [key.clone(), value.clone()] } }
+
+fn wrapped(type: Type) -> Type {
+    if type.kind == .Any { return type.clone() }
+    Type { kind: .Any, name: "dyn<${type.name}>", parts: [type.clone()] }
+}
+
+fn Type.unwrapped(type: Type) -> Type { if type.kind == .Any && type.parts.len() == 1 { type.parts[0].clone() } else { type.clone() } }
+
+fn Type.is_wrapped(type: Type) -> bool { type.kind == .Any && type.parts.len() == 1 }
+
+fn Type.key(type: Type) -> Type { if type.parts.len() > 0 { type.parts[0].clone() } else { any() } }
+
+fn Type.value(type: Type) -> Type { if type.parts.len() > 0 { type.parts[type.parts.len() - 1].clone() } else { any() } }
+
+fn Type.is(type: Type, other: Type) -> bool { type.name == other.name && type.kind == other.kind }
+
+fn Type.has_any(type: Type) -> bool { type.kind == .Any || type.parts.any({ part => part.has_any() }) }
+
+fn Type.has_open(type: Type) -> bool { type.kind == .Open || type.parts.any({ part => part.has_open() }) }
+
+fn Type.is_yes_or_no(type: Type) -> bool { type.kind == .Any || type.name == "bool" }
+
+fn Type.is_empty(type: Type) -> bool { type.parts.len() > 0 && type.value().kind == .Open }
+
+fn Type.family(type: Type) -> str {
+    match type.kind {
+        .List => "list",
+        .Map => "map",
+        _ => type.name.clone(),
+    }
+}
+
+fn Type.shown(type: Type) -> str { if type.has_open() { type.closed().name } else { type.name.clone() } }
+
+priv fn Type.closed(type: Type) -> Type {
+    match type.kind {
+        .Open => any(),
+        .List => list_of(type.value().closed()),
+        .Map => map_of(type.key().closed(), type.value().closed()),
+        _ => type.clone(),
+    }
+}
+
+fn Type.fits(type: Type, other: Type) -> bool {
+    let left = type.unwrapped()
+    let right = other.unwrapped()
+    if left.is(right) || left.kind == .Any || right.kind == .Any || left.kind == .Open || right.kind == .Open { return true }
+    match left.kind {
+        .List => right.kind == .List && left.value().fits(right.value()),
+        .Map => right.kind == .Map && left.key().fits(right.key()) && left.value().fits(right.value()),
+        _ => left.name == right.name,
+    }
+}
+
+fn Type.joined(type: Type, other: Type) -> Option<Type> {
+    if type.is(other) || type.kind == .Any || other.kind == .Open { return .Some(type.clone()) }
+    if other.kind == .Any || type.kind == .Open { return .Some(other.clone()) }
+    if type.kind != other.kind || !(type.is_loose() || other.is_loose()) { return .None }
+    let value = type.value().joined(other.value())?
+    match type.kind {
+        .List => .Some(list_of(value)),
+        .Map => .Some(map_of(type.key().joined(other.key())?, value)),
+        _ => .None,
+    }
+}
+
+fn Type.filled(type: Type, bindings: Bindings) -> Type {
+    if !type.has_open() { return type.clone() }
+    match type.kind {
+        .Open => bindings.bound(type.name) ?? type.clone(),
+        .List => list_of(type.value().filled(bindings)),
+        .Map => map_of(type.key().filled(bindings), type.value().filled(bindings)),
+        _ => type.clone(),
+    }
+}
+
+fn Bindings.accept(mut bindings: Bindings, declared: Type, actual: Type) -> Option<Type> {
+    if !declared.has_open() { return if actual.fits(declared) { Option<Type>.Some(actual.clone()) } else { .None } }
+    let is_any = actual.kind == .Any
+    if !bindings.collect(declared, actual, is_any) { return .None }
+    if is_any || actual.fits(declared.filled(bindings)) { Option<Type>.Some(actual.clone()) } else { .None }
+}
+
+priv fn Bindings.collect(mut bindings: Bindings, declared: Type, actual: Type, was_any: bool) -> bool {
+    if !declared.has_open() { return true }
+    let is_any = was_any || actual.kind == .Any
+    let bare = actual.unwrapped()
+    if declared.kind == .Open { return bindings.bind(declared.name, if is_any { any() } else { bare }) }
+    let shape = if bare.kind == .Any { declared.clone() } else { bare }
+    if shape.kind != declared.kind { return false }
+    if declared.kind == .Map && !bindings.collect(declared.key(), shape.key(), is_any) { return false }
+    bindings.collect(declared.value(), shape.value(), is_any)
+}
+
+priv fn Bindings.bind(mut bindings: Bindings, name: str, type: Type) -> bool {
+    let .Some(known) = bindings.bound(name) else {
+        bindings.known.push(Bound { name: name.clone(), type: type.clone() })
+        return true
+    }
+    known.kind == .Any || type.kind == .Any || (known.fits(type) && type.fits(known))
+}
+
+priv fn Bindings.bound(bindings: Bindings, name: str) -> Option<Type> {
+    for known in bindings.known { if known.name == name { return .Some(known.type.clone()) } }
+    .None
+}
+
+priv fn Type.is_loose(type: Type) -> bool { type.has_any() || type.has_open() }
+
+priv fn inner_of(name: str, opening: str) -> Option<str> {
+    if !name.starts_with(opening) || !name.ends_with(">") { return .None }
+    .Some("${name[opening.len..name.len - 1]}")
+}
+
+fn split_types(text: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let current = ""
+    let depth: i64 = 0
+    for letter in text.chars() {
+        if letter == '<' { depth += 1 }
+        if letter == '>' { depth -= 1 }
+        if letter == ',' && depth == 0 {
+            parts.push(std.text.trim(current))
+            current = ""
+            continue
+        }
+        current.push_char(letter)
+    }
+    if std.text.trim(current) != "" { parts.push(std.text.trim(current)) }
+    parts
+}

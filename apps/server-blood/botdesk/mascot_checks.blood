@@ -1,0 +1,38 @@
+namespace server.botdesk
+
+priv const PARTS: [str; 5] = ["color", "hat", "hatColor", "eyewear", "eyewearColor"]
+priv const AUTOMATIC: str = "auto"
+priv const SEE_CHOICES: str = "See bots.mascot_options()"
+
+pub fn mascot_problem(wanted: server.values.Value) -> Option<str> {
+    if !wanted.is_object() { return .Some("mascot must be an object") }
+    for name in wanted.names() { if !PARTS.to_vec().contains(name) { return .Some("mascot has no $name. $SEE_CHOICES for what it takes.") } }
+
+    let choices = mascot_choices()
+    if unknown_choice(choices.items_of("colors"), "color", wanted) is .Some(problem) { return .Some(problem) }
+    if item_problem(choices.items_of("hats"), "hat", wanted) is .Some(problem) { return .Some(problem) }
+    item_problem(choices.items_of("eyewear"), "eyewear", wanted)
+}
+
+priv fn item_problem(items: [server.values.Value], kind: str, wanted: server.values.Value) -> Option<str> {
+    if unknown_choice(items, kind, wanted) is .Some(problem) { return .Some(problem) }
+    let color = wanted.owned("${kind}Color")?
+    if color == AUTOMATIC { return .None }
+
+    if wanted.owned(kind) is .Some(id) { return swatch_problem(items, id, color) }
+    if items.any({ item => offers(item, color) }) { .None } else { .Some("No $kind comes in $color. $SEE_CHOICES for available colors.") }
+}
+
+priv fn swatch_problem(items: [server.values.Value], id: str, color: str) -> Option<str> {
+    if items.any({ item => item.is_text("id", id) && offers(item, color) }) { return .None }
+    .Some("$id does not offer $color. $SEE_CHOICES for available colors.")
+}
+
+priv fn unknown_choice(items: [server.values.Value], kind: str, wanted: server.values.Value) -> Option<str> {
+    let value = wanted.part(kind)?
+    let id = value.as_text() ?? ""
+    if items.any({ item => item.is_text("id", id) }) { return .None }
+    .Some("mascot.$kind can't be ${value.to_json()}. $SEE_CHOICES for the choices.")
+}
+
+priv fn offers(item: server.values.Value, color: str) -> bool { item.items_of("swatches").any({ swatch => swatch.is_text("id", color) }) }

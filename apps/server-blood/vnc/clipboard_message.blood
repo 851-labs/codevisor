@@ -1,0 +1,63 @@
+namespace server.vnc
+
+enum Notice {
+    Read { id: str },
+    Begin { id: str, bytes: u64, is_rich: bool },
+    Chunk { id: str, index: u64, data: str },
+    Ack { id: str, next: u64 },
+    End { id: str },
+    Result { id: str, error: Option<str> },
+    Cancel { id: str },
+}
+
+priv const LONGEST_ID: u64 = 64
+
+fn notice_in(message: server.values.Value) -> Option<Notice> {
+    if !message.is_object() { return .None }
+    let names = message.names().to_vec()
+    if names.len() != 1 { return .None }
+    let fields = message.part(names[0]) ?? return .None
+    if !fields.is_object() { return .None }
+    let id = fields.owned("id") ?? return .None
+    if id == "" || server.text.unit_length(id) > LONGEST_ID { return .None }
+    match names[0] {
+        "read" => .Some(.Read(id)),
+        "end" => .Some(.End(id)),
+        "cancel" => .Some(.Cancel(id)),
+        "begin" => begin_in(id, fields),
+        "chunk" => chunk_in(id, fields),
+        "ack" => ack_in(id, fields),
+        "result" => result_in(id, fields),
+        _ => .None,
+    }
+}
+
+fn saying(name: str, fields: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("type", "clipboard").with_number("version", 1).with("message", server.values.object().with(name, fields.clone()))
+}
+
+fn about(id: str) -> server.values.Value { server.values.object().with_text("id", id) }
+
+priv fn begin_in(id: str, fields: server.values.Value) -> Option<Notice> {
+    let bytes = server.relay.whole_number(fields, "bytes") ?? return .None
+    let is_rich = fields.flag_of("richContent") ?? false
+    if fields.has("richContent") && fields.flag_of("richContent") is .None { return .None }
+    .Some(.Begin { id: id.clone(), bytes, is_rich })
+}
+
+priv fn chunk_in(id: str, fields: server.values.Value) -> Option<Notice> {
+    let index = server.relay.whole_number(fields, "index") ?? return .None
+    let data = fields.owned("data") ?? return .None
+    .Some(.Chunk { id: id.clone(), index, data })
+}
+
+priv fn ack_in(id: str, fields: server.values.Value) -> Option<Notice> {
+    let next = server.relay.whole_number(fields, "nextIndex") ?? return .None
+    .Some(.Ack { id: id.clone(), next })
+}
+
+priv fn result_in(id: str, fields: server.values.Value) -> Option<Notice> {
+    let error = fields.owned("error")
+    if fields.has("error") && error is .None { return .None }
+    .Some(.Result { id: id.clone(), error })
+}

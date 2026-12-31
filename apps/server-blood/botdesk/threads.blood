@@ -1,0 +1,118 @@
+namespace server.botdesk
+
+priv const PAGE: f64 = 10.0
+priv const LARGEST_PAGE: f64 = 50.0
+
+fn thread_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("POST", "/v1/bots/:id/messages")? is .Some(id) { return .Some(message_bot(app, known_bot(app, id)?, connection.shaped("MessageBotRequest")?, server.fleet.caller_agent(app, request))?) }
+    if request.id_at("GET", "/v1/bots/:id/messages")? is .Some(id) { return .Some(read_with_bot(app, request, known_bot(app, id)?)?) }
+    if request.id_at("GET", "/v1/bots/:id/threads")? is .Some(id) {
+        let me = bot_party(known_bot(app, id)?)
+        return .Some(server.http.ok(server.values.list(app.with_store({ mut store => server.bots.threads_of(mut store.db, me)? })?)))
+    }
+    if request.id_at("GET", "/v1/sessions/:id/threads")? is .Some(chat) {
+        let me = bot_party(require_bot_chat(app, chat)?)
+        let threads = [listed_thread(thread, me) for thread in app.with_store({ mut store => server.bots.threads_of(mut store.db, me)? })?]
+        return .Some(server.http.ok(server.values.object().with("threads", server.values.list(threads))))
+    }
+    if request.id_at("GET", "/v1/threads/:id/messages")? is .Some(id) {
+        if app.with_store({ mut store => server.bots.thread(mut store.db, id)? })? is .None { fail server.http.not_found("Thread not found: $id") }
+        return .Some(server.http.ok(page_of(app, request, id)?))
+    }
+    .None
+}
+
+pub fn send_in_thread(app: server.app.App, chat: str, thread_id: str, text: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let me = bot_party(require_bot_chat(app, chat)?)
+    let thread = own_thread(app, thread_id, me)?
+    let words = required_text(text)?
+    if !can_still_read(app, other_side(thread, me))? { fail server.http.refused(409, "The other side of this thread is archived or gone") }
+    post_message(app, thread, me, words)?
+}
+
+pub fn listed_own_thread(app: server.app.App, request: server.http.Request, chat: str, thread_id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let me = bot_party(require_bot_chat(app, chat)?)
+    let thread = own_thread(app, thread_id, me)?
+    listed_messages(app, request, thread, me)?
+}
+
+pub fn post_message(app: server.app.App, thread: server.values.Value, from: server.values.Value, text: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = thread.said("threadId")
+    let message = app.with_store({ mut store => store.atomic({ mut store =>
+        let appended = server.bots.append_thread_message(mut store.db, id, from, server.values.object().with_text("text", text))?
+        let _ = store.say("thread.message", id, server.values.object().with("message", appended.message.clone()))?
+        appended.message.clone()
+    })? })?
+    announce_message(app, thread, message)?
+    message
+}
+
+priv fn message_bot(app: server.app.App, bot: server.values.Value, payload: server.values.Value, caller: Option<server.chats.AgentRef>) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let text = required_text(payload.said("text"))?
+    let sender = required_sender(app, claim_in(payload), caller)?
+    sender.refuse_own(app, bot)?
+    if bot.is_on("isArchived") { fail server.http.refused(409, "${bot.said("name")} is archived") }
+    let thread = app.with_store({ mut store => server.bots.open_thread(mut store.db, sender.party, bot_party(bot), .None)? })?
+    let message = post_message(app, thread, sender.party, text)?
+    server.http.ok(server.values.object().with_flag("sent", true).with_copy("threadId", thread).with_copy_as("messageId", message, "id"))
+}
+
+priv fn read_with_bot(app: server.app.App, request: server.http.Request, bot: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let sender = required_sender(app, server.values.object().with_some_text("agentId", request.asked("sentByAgentId")).with_some_text("machineId", request.asked("sentByAgentMachineId")), server.fleet.caller_agent(app, request))?
+    let .Some(thread) = app.with_store({ mut store => server.bots.find_thread(mut store.db, sender.party, bot_party(bot))? })? else { return server.http.ok(server.values.object().with("messages", server.values.list([]))) }
+    server.http.ok(server.values.object().with_copy("threadId", thread).with_all(listed_messages(app, request, thread, sender.party)?))
+}
+
+priv fn listed_messages(app: server.app.App, request: server.http.Request, thread: server.values.Value, me: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let page = page_of(app, request, thread.said("threadId"))?
+    let messages = page.items_of("messages")
+    let listed = server.values.object().with("messages", server.values.list([listed_message(message, me) for message in messages]))
+    if !page.is_on("hasMore") || messages.len == 0 { listed } else { listed.with_copy_as("next", messages[0], "sequence") }
+}
+
+priv fn page_of(app: server.app.App, request: server.http.Request, thread: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let asked = server.sessions.whole_number(request.said("limit")) ?? PAGE
+    let most = if asked < 1.0 { PAGE } else { std.num.min(asked, LARGEST_PAGE) }
+    app.with_store({ mut store => server.bots.thread_messages_before(mut store.db, thread, server.sessions.whole_number(request.said("before")), most.to_i64())? })?
+}
+
+priv fn listed_thread(thread: server.values.Value, me: server.values.Value) -> server.values.Value {
+    let listed = server.values.object().with_copy("threadId", thread).with("with", other_side(thread, me))
+    if thread.object_of("lastMessage") is .Some(last) { listed.with("lastMessage", listed_message(last.to_owned(), me)) } else { listed }
+}
+
+priv fn listed_message(message: server.values.Value, me: server.values.Value) -> server.values.Value {
+    let from = message.record("from")
+    server.values.object().with_copy_as("from", from, "name").with_flag("mine", is_party(from, me)).with_copy("text", message).with_copy_as("sentAt", message, "createdAt")
+}
+
+priv fn own_thread(app: server.app.App, id: str, me: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if app.with_store({ mut store => server.bots.thread(mut store.db, id)? })? is .Some(thread) {
+        for participant in thread.items_of("participants") { if is_party(participant, me) { return thread } }
+    }
+    fail server.http.not_found("Thread not found: $id")
+}
+
+priv fn other_side(thread: server.values.Value, me: server.values.Value) -> server.values.Value {
+    for participant in thread.items_of("participants") { if !is_party(participant, me) { return participant.clone() } }
+    server.values.object()
+}
+
+priv fn is_party(participant: server.values.Value, party: server.values.Value) -> bool {
+    if party.is_text("kind", "agent") { return !participant.has("botId") && participant.said("agentId") == party.said("agentId") }
+    participant.has("botId") && participant.said("botId") == party.said("botId")
+}
+
+priv fn can_still_read(app: server.app.App, other: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if is_voice_agent(other) || is_elsewhere(app, other) { return true }
+    let .Ok(chat) = try server.sessions.summary_of(app, other.said("agentId")) else { return false }
+    !server.sessions.is_archived(app, chat)?
+}
+
+priv fn require_bot_chat(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.sessions.bot_of_chat(app, chat)? ?? fail server.http.refused(403, "Only a bot has threads") }
+
+priv fn required_text(raw: str) -> str fails { server.http.Refused } {
+    let text = std.text.trim(raw).clone()
+    if text == "" { fail server.http.refused(422, "A message needs text") }
+    text
+}

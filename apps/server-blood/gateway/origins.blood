@@ -1,0 +1,28 @@
+namespace server.gateway
+
+priv const FINALIZE: str = "browser.finalizeTabs"
+
+fn Run.origin(run: Run) -> server.values.Value needs { server.app.AppHost } {
+    let origin = server.fleet.own_origin(run.app).with_text("sessionId", run.door.chat).with_some_text("sessionTitle", run.door.client).with_some_text("clientId", run.client)
+    let .Ok(chat) = try server.sessions.summary_of(run.app, run.door.chat) else { return origin }
+    let described = origin.with_copy_as("sessionTitle", chat, "title").with_some_text("sessionHarnessId", chat.filled("harnessId"))
+    let bot: Option<Option<server.values.Value>> = try server.sessions.bot_of_chat(run.app, chat.said("id"))
+    if bot is .Some(.Some(owner)) { described.put("botId", server.values.text(owner.said("id"))) }
+    if !chat.has("createdByAgentId") || chat.is_on("isDetached") { return described }
+    described.with_copy("createdByAgentId", chat).with_text("createdByAgentMachineId", chat.owned("createdByAgentMachineId") ?? run.app.settings.id)
+}
+
+fn Run.note_remote_browser(run: Run, machine: str) needs { server.app.AppHost } {
+    let machines = (run.app.remote_browsers.get(run.door.chat) ?? server.values.object()).with(machine, run.origin())
+    run.app.remote_browsers.put(run.door.chat, machines)
+}
+
+pub fn finish_remote_browsing(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    let .Some(machines) = app.remote_browsers.take(chat) else { return }
+    app.later(.FinishRemoteBrowsing, machines)
+}
+
+pub fn close_remote_tabs(app: server.app.App, machines: server.values.Value) needs { server.app.AppHost } {
+    let args = server.values.object().with_flag("native", true).with_flag("turnEnded", true)
+    for machine in machines.names().to_vec() { let _ = try server.fleet.call_machine(app, machine, FINALIZE, args, machines.record(machine), { => app.is_closing() }) }
+}

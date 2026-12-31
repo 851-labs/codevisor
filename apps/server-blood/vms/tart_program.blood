@@ -1,0 +1,108 @@
+namespace server.vms
+
+priv const RELEASE_VERSION: str = "2.41.1"
+priv const RELEASE_ADDRESS: str = "https://github.com/openai/tart/releases/download/2.41.1/tart.tar.gz"
+priv const RELEASE_CHECKSUM: str = "e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2"
+priv const OWN_PROGRAM: str = "CODEVISOR_TART_PATH"
+priv const TART_HOME: str = "TART_HOME"
+priv const IP_WAIT_SECONDS: str = "180"
+priv const MOST_MAC_VMS: u64 = 2
+priv const INSTALL_LANE: str = "vm-tool:tart"
+
+struct TartVm { name: str, is_running: bool }
+
+fn tart_program(app: server.app.App) -> str needs { server.app.AppHost } { own_tart() ?? server.files.join(tart_release().folder(app), "tart.app/Contents/MacOS/tart") }
+
+fn has_tart(app: server.app.App) -> bool needs { server.app.AppHost } { own_tart() is .Some(_) || server.files.can_run(tart_program(app)) }
+
+fn install_tart(app: server.app.App, tell: (server.vms.Told) -> ()) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    app.in_lane(INSTALL_LANE, { => if !has_tart(app) { tart_release().install(app, unpacked_tart, { => has_tart(app) }, tell)? } })?
+}
+
+fn tart(app: server.app.App, args: Vec<str>, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } { tart_command(app, args).run(app, tell) }
+
+fn tart_command(app: server.app.App, args: Vec<str>) -> Command needs { server.app.AppHost } { Command { program: tart_program(app), args: args.clone(), env: .Some(tart_environment()) } }
+
+fn must_tart(app: server.app.App, args: Vec<str>) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let answered = tart(app, args, ignored)
+    if !is_good(answered) { fail trouble("tart ${std.text.join(args, " ")} failed (exit ${answered.exit_code}): ${std.text.trim(answered.stderr)}") }
+    answered.stdout
+}
+
+fn tart_vms(app: server.app.App, source: str) -> Vec<TartVm> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let said = must_tart(app, ["list", "--source", source.clone(), "--format", "json"])?
+    let listed = server.values.parse_json_text(said) ?? fail trouble("Tart sent a list that isn't JSON")
+    [TartVm { name: vm.said("Name"), is_running: vm.is_text("State", "running") } for vm in listed.items()]
+}
+
+fn has_tart_vm(app: server.app.App, name: str) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } { tart_vms(app, "local")?.any({ vm => vm.name == name }) }
+
+fn tart_platform(app: server.app.App, name: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let said = must_tart(app, ["get", name.clone(), "--format", "json"])?
+    if (server.values.parse_json_text(said) ?? server.values.missing()).is_text("OS", "darwin") { "darwin" } else { "linux" }
+}
+
+fn tart_address(app: server.app.App, name: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } { std.text.trim(must_tart(app, ["ip", name.clone(), "--wait", IP_WAIT_SECONDS.clone()])?) }
+
+fn remove_tart(app: server.app.App, name: str) needs { server.app.AppHost } {
+    let _ = tart(app, ["stop", name.clone()], ignored)
+    let _ = tart(app, ["delete", name.clone()], ignored)
+}
+
+fn start_tart_vm(app: server.app.App, name: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", r##"nohup "$@" >/dev/null 2>&1 &"##, "sh", tart_program(app), "run", "--no-graphics", name.clone()]
+    command.env = .Some(tart_environment().entries())
+    let _ = server.processes.leave_running(command, .Null)?
+}
+
+fn copy_into_tart(app: server.app.App, name: str, source: str, folder: str) -> server.processes.Answered needs { server.app.AppHost } {
+    let environment = tart_environment()
+    environment.set("COPYFILE_DISABLE", "1")
+    let words: Vec<str> = ["-c", COPY_IN.clone(), "sh", server.files.folder_of(source), server.files.name_of(source), tart_program(app), name.clone(), folder.clone()]
+    Command { program: "/bin/bash", args: words, env: .Some(environment) }.run(app, ignored)
+}
+
+fn tart_disk_shortfall(app: server.app.App, needed_gib: f64, image_bytes: f64) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let home = server.environment.Environment.inherited().filled(TART_HOME) ?? server.files.join(app.settings.home, ".tart")
+    server.files.create_folders(home)?
+    let free = server.files.free_bytes(home).to_f64() / BYTES_PER_GIB
+    let needed = needed_gib + image_bytes / BYTES_PER_GIB
+    if free >= needed { return .None }
+    let start = "Only ${one_decimal(free)} GB of disk is free on this Mac"
+    if image_bytes == 0.0 { return .Some("$start; a Tart VM needs ${server.text.number_text(needed_gib)} GB") }
+    .Some("$start; downloading this image and running it needs ${server.text.number_text(needed.ceil())} GB")
+}
+
+fn full_of_mac_vms(app: server.app.App) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let macs: u64 = 0
+    for vm in tart_vms(app, "local")? { if vm.is_running && tart_platform(app, vm.name)? == "darwin" { macs += 1 } }
+    if macs < MOST_MAC_VMS { .None } else { .Some("This Mac already runs $MOST_MAC_VMS macOS VMs") }
+}
+
+fn one_decimal(number: f64) -> str {
+    let tenths = (number * 10.0 + 0.5).floor().to_u64()
+    "${tenths / 10}.${tenths % 10}"
+}
+
+priv const COPY_IN: str = r##"set -o pipefail
+tar -C "$1" -cf - "$2" | "$3" exec -i "$4" sh -c 'sudo rm -rf "$1/$2" && sudo tar -C "$1" -xf -' sh "$5" "$2""##
+
+priv fn own_tart() -> Option<str> needs { std.sys.ProcSys } { server.environment.Environment.inherited().filled(OWN_PROGRAM) }
+
+priv fn tart_release() -> Release { Release { tool: "tart", name: "Tart", version: RELEASE_VERSION.clone(), address: RELEASE_ADDRESS.clone(), checksum: RELEASE_CHECKSUM.clone() } }
+
+priv fn unpacked_tart(archive: str, staging: str) -> Option<str> needs { server.app.AppHost } {
+    let unpacked = server.files.join(staging, "unpacked")
+    server.files.create_folder(unpacked) ?? return .None
+    let launch = server.processes.Launch { program: "tar", args: ["-xzf", archive.clone(), "-C", unpacked.clone()] }
+    let _ = launch.answer()?
+    .Some(unpacked)
+}
+
+priv fn tart_environment() -> server.environment.Environment needs { std.sys.ProcSys } {
+    let environment = server.environment.Environment.inherited()
+    environment.remove("TMPDIR")
+    environment.set("TART_NO_AUTO_PRUNE", "1")
+    environment
+}

@@ -1,0 +1,164 @@
+namespace server.vnc
+
+linear struct Clip {
+    priv is_offered: bool,
+    priv x11: Vec<(str, str)>,
+    priv news: std.sync.Channel<News>,
+    priv outbox: server.http.Outbox,
+    priv watcher: Option<server.processes.Child>,
+    priv life: Life,
+    priv transfer: Transfer,
+    priv is_sharing: bool,
+    priv shared: Option<Vec<u8>>,
+    priv sending: Option<Vec<u8>>,
+    priv has_changed: bool,
+    priv settles_at: Option<u64>,
+}
+
+enum News {
+    Watching,
+    Changed,
+    Stopped,
+    Looked { items: Vec<Vec<Copied>>, error: Option<str> },
+    Fetched { id: str, items: Vec<Vec<Copied>>, error: Option<str> },
+    Placed { id: str, items: Vec<Vec<Copied>>, error: Option<str> },
+}
+
+@derive(Copy, Eq) priv enum Life { Starting, Open, Closed }
+
+priv const SETTLE_NS: u64 = 150000000
+
+fn Clip.new(app: server.app.App, display: Display, outbox: server.http.Outbox) -> Clip needs { server.app.AppHost } {
+    let news = std.sync.Channel.unbounded<News>()
+    let is_offered = display.is_scalable()
+    let x11 = display.x11() ?? []
+    let watcher: Option<server.processes.Child> = if is_offered { start_watching(app, x11, news.sink(), outbox) } else { .None }
+    let life: Life = if watcher is .Some(_) { .Starting } else { .Closed }
+    Clip {
+        is_offered, x11, news: move news, outbox: outbox.share(), watcher: move watcher, life, transfer: Transfer.new(),
+        is_sharing: false, shared: .None, sending: .None, has_changed: false, settles_at: .None,
+    }
+}
+
+fn Clip.close(move clip: Clip) needs { server.app.AppHost } {
+    clip.shut()
+    let Clip { is_offered, x11, news, outbox, watcher, life, transfer, is_sharing, shared, sending, has_changed, settles_at } = move clip
+    if move watcher is .Some(child) { server.processes.Child.release(move child) }
+    std.sync.Channel.release(move news)
+    server.http.Outbox.release(move outbox)
+}
+
+fn Clip.due(clip: Clip) -> Option<u64> {
+    let deadline = clip.transfer.due()
+    let settles = clip.settles_at ?? return deadline
+    .Some(std.num.min(settles, deadline ?? settles))
+}
+
+fn Clip.receive(mut clip: Clip, app: server.app.App, text: str, may_control: bool) -> bool needs { server.app.AppHost } {
+    if !clip.is_offered { return false }
+    let frame = server.values.parse_json_text(text) ?? return false
+    let kind = frame.said("type")
+    if !kind.starts_with("clipboard") { return false }
+    if clip.life == .Closed { return true }
+    if kind == "clipboard-viewer" {
+        if frame.flag_of("sharing") is .Some(is_sharing) { clip.set_sharing(is_sharing) }
+    }
+    if kind == "clipboard" && frame.number_of("version") == .Some(1.0) {
+        if notice_in(frame.record("message")) is .Some(notice) { clip.take_notice(app, notice, may_control) }
+    }
+    true
+}
+
+fn Clip.catch_up(mut clip: Clip, app: server.app.App, may_control: bool) needs { server.app.AppHost } {
+    while clip.news.try_recv() is .Ok(news) {
+        if clip.life != .Closed { clip.take_news(app, news, may_control) }
+    }
+    if clip.life == .Closed { return }
+    let now = std.sys.Clock.now()
+    if clip.settles_at is .Some(at) && at <= now {
+        clip.settles_at = .None
+        clip.look_at_desktop(app, may_control)
+    }
+    clip.transfer.tick(now)
+    clip.carry_out(app, may_control)
+}
+
+priv fn Clip.set_sharing(mut clip: Clip, is_sharing: bool) {
+    if is_sharing && !clip.is_sharing { clip.shared = .None }
+    clip.is_sharing = is_sharing
+}
+
+priv fn Clip.take_notice(mut clip: Clip, app: server.app.App, notice: Notice, may_control: bool) needs { server.app.AppHost } {
+    if notice is .Begin { .. } && clip.transfer.is_sending() { clip.transfer.cancel(.None) }
+    clip.transfer.receive(notice, may_control, std.sys.Clock.now())
+    clip.carry_out(app, may_control)
+}
+
+priv fn Clip.take_news(mut clip: Clip, app: server.app.App, news: News, may_control: bool) needs { server.app.AppHost } {
+    let now = std.sys.Clock.now()
+    match news {
+        .Watching => clip.open(),
+        .Changed => clip.settles_at = .Some(now + SETTLE_NS),
+        .Stopped => if clip.life == .Starting { clip.shut() },
+        .Looked { items, error } => if error is .None { clip.offer(items, now) },
+        .Fetched { id, items, error } => clip.transfer.was_read(id, items, error, now),
+        .Placed { id, items, error } => {
+            if error is .None { clip.shared = .Some(digest_of(items)) }
+            clip.transfer.was_written(id, error)
+        },
+    }
+    clip.carry_out(app, may_control)
+}
+
+priv fn Clip.open(mut clip: Clip) {
+    clip.life = .Open
+    clip.outbox.send_json(server.values.object().with_text("type", "clipboard-host").with_flag("richContent", true))
+}
+
+priv fn Clip.offer(mut clip: Clip, items: Vec<Vec<Copied>>, now: u64) needs { std.sys.Random } {
+    if !clip.is_sharing || clip.transfer.is_busy() { return }
+    let digest = digest_of(items)
+    if clip.shared is .Some(known) && known == digest { return }
+    clip.sending = .Some(digest)
+    clip.transfer.offer(items, now)
+}
+
+priv fn Clip.look_at_desktop(mut clip: Clip, app: server.app.App, may_control: bool) needs { server.app.AppHost } {
+    if !clip.is_sharing || !may_control { return }
+    if clip.transfer.is_busy() {
+        clip.has_changed = true
+        return
+    }
+    clip.has_changed = false
+    clip.work(app, .Look)
+}
+
+priv fn Clip.carry_out(mut clip: Clip, app: server.app.App, may_control: bool) needs { server.app.AppHost } {
+    for deed in clip.transfer.deeds() {
+        match deed {
+            .Say { message } => clip.outbox.send_json(message),
+            .Read { id } => clip.work(app, .Fetch(id.clone())),
+            .Write { id, items } => clip.work(app, .Place { id: id.clone(), items: items.clone() }),
+            .Finish { error } => clip.note_finish(app, error, may_control),
+        }
+    }
+}
+
+priv fn Clip.note_finish(mut clip: Clip, app: server.app.App, error: Option<str>, may_control: bool) needs { server.app.AppHost } {
+    let sent = std.mem.replace(mut clip.sending, .None)
+    if error is .None && sent is .Some(digest) { clip.shared = .Some(digest.clone()) }
+    if clip.has_changed { clip.look_at_desktop(app, may_control) }
+}
+
+priv fn Clip.work(clip: Clip, app: server.app.App, wish: Wish) needs { server.app.AppHost } { start_work(app, clip.x11, wish, clip.news.sink(), clip.outbox) }
+
+priv fn Clip.shut(mut clip: Clip) needs { server.app.AppHost } {
+    if clip.life == .Closed { return }
+    clip.transfer.cancel(.None)
+    for deed in clip.transfer.deeds() { if deed is .Say { message } { clip.outbox.send_json(message) } }
+    clip.life = .Closed
+    clip.settles_at = .None
+    if clip.watcher is .Some(child) { child.end_input() }
+}
+
+priv fn digest_of(items: Vec<Vec<Copied>>) -> Vec<u8> { std.crypto.sha256(archived(items)).to_vec() }

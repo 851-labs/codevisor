@@ -1,0 +1,139 @@
+namespace server.managed
+
+pub linear struct SkillShelf { priv kept: std.sync.Shared<std.sync.Mutex<Vec<CloudSkill>>> }
+
+pub struct CloudSkill { pub name: str, pub hash: str, pub entry: server.gateway.SkillEntry }
+
+priv struct Wanted { name: str, hash: str }
+
+priv linear struct Fetching { app: server.app.App, wanted: Vec<Wanted>, until_ns: u64, found: std.sync.Sink<CloudSkill> }
+
+priv const SKILLS_MS: u64 = 5000
+priv const FETCHERS: u64 = 6
+priv const SKILL_NS_PER_MS: u64 = 1000000
+const DOCUMENT: str = "SKILL.md"
+priv const HASH: str = "^[a-f0-9]{64}$$"
+priv const UNSAFE_NAME: str = r"[\\/:\p{Cc}\p{Zl}\p{Zp}]"
+
+pub fn SkillShelf.new() -> SkillShelf { SkillShelf { kept: std.sync.Shared.new_mutex(Vec.new<CloudSkill>()) } }
+
+pub fn SkillShelf.share(shelf: SkillShelf) -> SkillShelf { SkillShelf { kept: shelf.kept.share() } }
+
+pub fn SkillShelf.release(move shelf: SkillShelf) {
+    let SkillShelf { kept } = move shelf
+    std.sync.Shared.release_mutex(move kept)
+}
+
+pub fn guides(app: server.app.App) -> Vec<server.gateway.SkillEntry> { server.gateway.guides_for(app, ["codevisor"]) }
+
+pub fn saved_skills(app: server.app.App) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
+    let skills = server.gateway.saved_skills(app)
+    for skill in cloud_skills(app) { if !skills.any({ known => known.name == skill.name }) { skills.push(skill.entry.clone()) } }
+    skills
+}
+
+pub fn all_skills(app: server.app.App) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
+    let skills = guides(app)
+    skills.append_cloned(saved_skills(app))
+    skills
+}
+
+pub fn skills_for_reading(app: server.app.App, name: Option<str>) -> Vec<server.gateway.SkillEntry> needs { server.app.AppHost } {
+    let known = guides(app)
+    if name is .Some(wanted) { if known.any({ guide => guide.name == std.text.trim(wanted) }) { return known } }
+    all_skills(app)
+}
+
+priv fn cloud_skills(app: server.app.App) -> Vec<CloudSkill> needs { server.app.AppHost } {
+    let until = std.sys.Clock.now() + SKILLS_MS * SKILL_NS_PER_MS
+    let wanted = listed_skills(app, until)
+    let known = app.managed.skills.all()
+    let loaded = [skill.clone() for skill in known if wanted.any({ one => one.name == skill.name && one.hash == skill.hash })]
+    let missing = [one.clone() for one in wanted if !loaded.any({ skill => skill.name == one.name })]
+    loaded.append_cloned(fetched_skills(app, missing, until))
+    app.managed.skills.replace(loaded)
+    let shown: Vec<CloudSkill> = []
+    for one in wanted { for skill in loaded { if skill.name == one.name { shown.push(skill.clone()) } } }
+    shown
+}
+
+priv fn SkillShelf.all(shelf: SkillShelf) -> Vec<CloudSkill> { shelf.kept.with_mutex({ mut kept => kept.clone() }) }
+
+priv fn SkillShelf.replace(shelf: SkillShelf, skills: Vec<CloudSkill>) { shelf.kept.with_mutex({ mut kept => kept = skills.clone() }) }
+
+priv fn listed_skills(app: server.app.App, until: u64) -> Vec<Wanted> needs { server.app.AppHost } {
+    let answer = skill_answer(app, "skills", until) ?? return []
+    let listed = server.values.parse_json(answer) ?? server.values.missing()
+    if !server.shapes.matches("AccountSkillsResponse", listed) { return [] }
+    let reserved = server.gateway.reserved_names(app)
+    let wanted: Vec<Wanted> = []
+    for skill in listed.items_of("skills") {
+        let name = skill.said("name")
+        if !is_usable(name, skill.said("hash"), reserved) || wanted.any({ one => one.name == name }) { continue }
+        wanted.push(Wanted { name, hash: skill.said("hash") })
+    }
+    wanted
+}
+
+priv fn is_usable(name: str, hash: str, reserved: Vec<str>) -> bool {
+    if name == "" || name != std.text.trim(name) || name.starts_with(".") { return false }
+    server.text.matches(hash, HASH) && !server.text.matches(name, UNSAFE_NAME) && !reserved.contains(std.text.lower(name))
+}
+
+priv fn fetched_skills(app: server.app.App, wanted: Vec<Wanted>, until: u64) -> Vec<CloudSkill> needs { server.app.AppHost } {
+    let found = std.sync.Channel.unbounded<CloudSkill>()
+    let threads = Vec.new_linear<std.sys.Thread<()>>()
+    for lane in 0..std.num.min(FETCHERS, wanted.len()) {
+        let own = [wanted[at].clone() for at in 0..wanted.len() if at % FETCHERS == lane]
+        let fetching = Fetching { app: app.share(), wanted: own, until_ns: until, found: found.sink() }
+        match move std.sys.Thread.spawn<Fetching, ()>(move fetching, std.sys.Thread.Options {}, |move fetching| {
+            fetching.run()
+            Fetching.end(move fetching)
+        }) {
+            .Ok(thread) => threads.push_linear(move thread),
+            .Err(refused) => Fetching.end(move refused.arg),
+        }
+    }
+    std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
+    let skills: Vec<CloudSkill> = []
+    while found.try_recv() is .Ok(skill) { skills.push(skill) }
+    std.sync.Channel.release(move found)
+    skills
+}
+
+priv fn Fetching.run(fetching: Fetching) needs { server.app.AppHost } {
+    for one in fetching.wanted {
+        let archive = skill_answer(fetching.app, "skills/${one.hash}", fetching.until_ns) ?? continue
+        let entry = entry_in(one.name, archive) ?? continue
+        let _ = fetching.found.try_send(CloudSkill { name: one.name.clone(), hash: one.hash.clone(), entry })
+    }
+}
+
+priv fn Fetching.end(move fetching: Fetching) needs { server.app.AppHost } {
+    let Fetching { app, wanted, until_ns, found } = move fetching
+    std.sync.Sink.release(move found)
+    server.app.App.release(move app)
+}
+
+priv fn entry_in(name: str, archive: Vec<u8>) -> Option<server.gateway.SkillEntry> {
+    let files = server.syncing.packed_files(archive)?
+    let document = server.syncing.file_in(files, DOCUMENT)?
+    let heading = server.skills.heading_in(document) ?? server.values.object()
+    let has_description = std.text.trim(heading.said("description")) != ""
+    let composer: Option<str> = if has_description { heading.owned("description") } else { .None }
+    .Some(server.gateway.SkillEntry {
+        name: name.clone(),
+        summary: if has_description { heading.said("description") } else { name.clone() },
+        is_builtin: false,
+        composer,
+        source: .Archived { body: std.text.trim(if server.skills.heading_in(document) is .Some(_) { server.skills.body_of(document) } else { document.clone() }), files },
+    })
+}
+
+priv fn skill_answer(app: server.app.App, rest: str, until: u64) -> Option<Vec<u8>> needs { server.app.AppHost } {
+    let left = until.saturating_sub(std.sys.Clock.now()) / SKILL_NS_PER_MS
+    if left == 0 { return .None }
+    let answer: Option<server.https.Answer> = try answer_unless(cloud_request(app, "GET", sandbox_path(app, rest), left), { => app.is_closing() })
+    let heard = answer?
+    if heard.is_ok() { .Some(heard.body.clone()) } else { .None }
+}

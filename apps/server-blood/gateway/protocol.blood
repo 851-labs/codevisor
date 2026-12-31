@@ -1,0 +1,178 @@
+namespace server.gateway
+
+const PATH: str = "/mcp/gateway"
+priv const VISITOR: str = "mcp-session-id"
+priv const LATEST: str = "2025-11-25"
+priv const KNOWN_VERSIONS: [str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"]
+priv const NOT_FOUND: f64 = -32601.0
+priv const BAD_PARAMS: f64 = -32602.0
+priv const TITLE: str = "Codevisor Tool Gateway"
+priv const VERSION: str = "0.1.0"
+priv const SLOW_TOOLS: [str; 2] = ["execute", "agents_wait"]
+priv const TICK_MS: i64 = 500
+priv const TICKS_PER_KEEPALIVE: u64 = 30
+priv const KEEPALIVE: str = ": keep-alive\n\n"
+
+pub fn gateway_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.path != PATH { return .None }
+    let token = server.http.allowed(try gateway_token(app))?
+    if !std.crypto.ct_eq(std.bytes.of_str(request.bearer() ?? ""), std.bytes.of_str(token)) { fail server.http.refused(401, "Invalid Codevisor tool gateway token") }
+    let door = app.gateways.door(request.said("gateway")) ?? fail server.http.not_found("Codevisor tool gateway session not found")
+    let .Some(visitor) = request.header(VISITOR) else { return .Some(welcomed(app, door, request, mut connection)?) }
+    if !door.visitors.contains(visitor) { fail server.http.not_found("Unknown MCP session — re-initialize") }
+    match request.method {
+        "POST" => .Some(answered(app, door, visitor, request, mut connection)?),
+        "GET" => .Some(watched(app, door, visitor, request, mut connection)?),
+        "DELETE" => .Some(dismissed(app, door, visitor)),
+        _ => fail server.http.refused(405, "Method not allowed."),
+    }
+}
+
+priv fn welcomed(app: server.app.App, door: Door, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.method != "POST" { fail server.http.refused(405, "Method not allowed without an MCP session") }
+    let body = messages_in(mut connection)?
+    let is_batch = body.is_list()
+    for message in messages_of(body) {
+        if !message.is_text("method", "initialize") || message.part("id") is .None { continue }
+        let visitor = server.db.new_id()
+        app.gateways.admit(door.id, visitor)
+        let reply = reply_to(message, greeting(door, message.record("params")))
+        return server.http.ok(if is_batch { server.values.list([reply]) } else { reply }).with_header(VISITOR, visitor)
+    }
+    fail server.http.bad_request("Send an initialize request to open an MCP session")
+}
+
+priv fn messages_in(mut connection: server.http.Connection) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let body: Option<server.values.Value> = try connection.json()
+    body ?? fail server.http.bad_request("Invalid JSON body")
+}
+
+priv fn messages_of(body: server.values.Value) -> Vec<server.values.Value> { if body.is_list() { body.items().to_vec() } else { [body.clone()] } }
+
+priv fn greeting(door: Door, params: server.values.Value) -> server.values.Value {
+    let asked = params.said("protocolVersion")
+    server.values.object()
+        .with_text("protocolVersion", if KNOWN_VERSIONS.to_vec().contains(asked) { asked } else { LATEST.clone() })
+        .with("capabilities", server.values.object().with("tools", server.values.object().with_flag("listChanged", true)))
+        .with("serverInfo", server.values.object().with_text("name", TITLE).with_text("version", VERSION))
+        .with_some_text("instructions", door.inventory.instructions)
+}
+
+priv fn answered(app: server.app.App, door: Door, visitor: str, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let body = messages_in(mut connection)?
+    let messages = messages_of(body)
+    for message in messages { if message.is_text("method", "notifications/cancelled") { withdraw(app, visitor, message.record("params")) } }
+    let requests = [message.clone() for message in messages if message.owned("method") is .Some(_) && message.part("id") is .Some(_)]
+    if requests.len() == 0 { return server.http.empty(202) }
+    if requests.any({ message => is_run(message) }) { return streamed(app, door, visitor, requests, request, mut connection)? }
+    let replies = [answer_to(app, door, visitor, message, { => true }) for message in requests]
+    server.http.ok(if body.is_list() { server.values.list(replies) } else { replies[0].clone() }).with_header(VISITOR, visitor)
+}
+
+priv fn is_run(message: server.values.Value) -> bool { message.is_text("method", "tools/call") && SLOW_TOOLS.to_vec().contains(message.record("params").said("name")) }
+
+priv fn withdraw(app: server.app.App, visitor: str, params: server.values.Value) needs { server.app.AppHost } {
+    let id = params.part("requestId") ?? return
+    if app.gateways.job_of_call(call_name(visitor, id)) is .Some(job) { app.jobs.withdraw(job) }
+}
+
+priv fn call_name(visitor: str, id: server.values.Value) -> str { "$visitor:${id.to_json()}" }
+
+priv fn streamed(app: server.app.App, door: Door, visitor: str, requests: Vec<server.values.Value>, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    connection.start_reply(request, 200, stream_headers(visitor))?
+    for message in requests {
+        let reply = answer_to(app, door, visitor, message, { => (try connection.write_text(KEEPALIVE)) is .Ok(_) })
+        connection.write_text(event_of(reply))?
+    }
+    .Written
+}
+
+priv fn stream_headers(visitor: str) -> Vec<server.http.Header> { [server.http.header("Content-Type", "text/event-stream"), server.http.header("Cache-Control", "no-cache, no-transform"), server.http.header(VISITOR, visitor)] }
+
+priv fn event_of(message: server.values.Value) -> str { "event: message\ndata: ${message.to_json()}\n\n" }
+
+priv fn answer_to(app: server.app.App, door: Door, visitor: str, message: server.values.Value, keep: () -> bool) -> server.values.Value needs { server.app.AppHost } {
+    let params = message.record("params")
+    match message.said("method") {
+        "initialize" => reply_to(message, greeting(door, params)),
+        "ping" => reply_to(message, server.values.object()),
+        "tools/list" => reply_to(message, server.values.object().with("tools", server.values.list(offered(app, app.gateways.door(door.id) ?? door.clone())))),
+        "tools/call" => called(app, door, visitor, message, params, keep),
+        _ => refusal_of(message, NOT_FOUND, "Method not found"),
+    }
+}
+
+priv fn offered(app: server.app.App, door: Door) -> Vec<server.values.Value> {
+    let offered = [tool.clone().with_text("description", if tool.is_text("name", "execute") { execute_description(door.inventory.description, door.client) } else { door.inventory.skills_description.clone() }) for tool in app.toolbox.offered_tools()]
+    if server.managed.is_managed(app) { offered.append_cloned(server.managed.agent_tools()) }
+    offered
+}
+
+priv fn called(app: server.app.App, door: Door, visitor: str, message: server.values.Value, params: server.values.Value, keep: () -> bool) -> server.values.Value needs { server.app.AppHost } {
+    let args = params.record("arguments")
+    match params.said("name") {
+        "execute" => {
+            if execute_fault(args) is .Some(fault) { return reply_to(message, bad_arguments("execute", fault)) }
+            reply_to(message, executed(app, door, args, call_name(visitor, message.part("id") ?? server.values.null()), keep))
+        }
+        "skills" => {
+            for name in ["name", "file"] { if args.part(name) is .Some(given) { if given.as_text() is .None { return reply_to(message, bad_arguments("skills", "$name must be a string")) } } }
+            reply_to(message, skill_answer(app, door, args))
+        }
+        name => {
+            if !server.managed.is_managed(app) || !server.managed.is_agent_tool(name) { return refusal_of(message, BAD_PARAMS, "Tool $name not found") }
+            if server.managed.agent_tool_fault(name, args) is .Some(fault) { return reply_to(message, bad_arguments(name, fault)) }
+            reply_to(message, server.managed.agent_tool_answer(app, door.chat, name, args, keep))
+        }
+    }
+}
+
+priv fn bad_arguments(tool: str, fault: str) -> server.values.Value { refused_with("Input validation error: Invalid arguments for tool $tool: $fault") }
+
+priv fn skill_answer(app: server.app.App, door: Door, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let name = args.owned("name")
+    match try readable_skills(app, door, name) {
+        .Ok(skills) => {
+            let reading = read_skill(app, skills, name, args.owned("file"))
+            report_skill_read(app, door, name, !reading.is_error)
+            if reading.is_error { refused_with(reading.text) } else { told([text_block(reading.text)]) }
+        }
+        .Err(refusal) => refused_with(refusal.message),
+    }
+}
+
+priv fn readable_skills(app: server.app.App, door: Door, name: Option<str>) -> Vec<SkillEntry> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if server.managed.is_managed(app) { return server.managed.skills_for_reading(app, name) }
+    chat_skills(app, door.project, .Some(door.chat.clone()))?
+}
+
+priv fn reply_to(message: server.values.Value, result: server.values.Value) -> server.values.Value { server.values.object().with_text("jsonrpc", "2.0").with_copy("id", message).with("result", result.clone()) }
+
+priv fn refusal_of(message: server.values.Value, code: f64, text: str) -> server.values.Value {
+    server.values.object().with_text("jsonrpc", "2.0").with_copy("id", message).with("error", server.values.object().with_real("code", code).with_text("message", text))
+}
+
+priv fn watched(app: server.app.App, door: Door, visitor: str, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    connection.start_reply(request, 200, stream_headers(visitor))?
+    let changed = server.values.object().with_text("jsonrpc", "2.0").with_text("method", "notifications/tools/list_changed")
+    let stamp = door.stamp
+    let ticks: u64 = 0
+    while !app.is_closing() && !connection.is_gone() {
+        let current = app.gateways.door(door.id) ?? break
+        if !current.visitors.contains(visitor) { break }
+        if current.stamp != stamp {
+            stamp = current.stamp
+            connection.write_text(event_of(changed))?
+        }
+        ticks += 1
+        if ticks % TICKS_PER_KEEPALIVE == 0 { connection.write_text(KEEPALIVE)? }
+        std.sys.Clock.sleep(std.time.millis(TICK_MS))
+    }
+    .Written
+}
+
+priv fn dismissed(app: server.app.App, door: Door, visitor: str) -> server.http.Reply needs { server.app.AppHost } {
+    app.gateways.dismiss(door.id, visitor)
+    if is_external(door.chat) && (app.gateways.door(door.id) ?? door.clone()).visitors.len() == 0 { close_gateway(app, door.chat) }
+    server.http.empty(200)
+}

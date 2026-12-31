@@ -1,0 +1,136 @@
+namespace server.plugins.clock
+
+pub struct Prepared { pub request: server.values.Value, pub explained: str }
+
+pub struct Fired { pub occurrence: server.values.Value, pub cursor: str }
+
+pub const LONGEST_WAIT_MS: f64 = 60000.0
+priv const MS_IN_SECOND: f64 = 1000.0
+priv const HASH_LENGTH: u64 = 16
+
+pub fn prepared(request: server.values.Value, now: f64) -> Prepared needs { std.sys.Fs, std.sys.ProcSys } fails { server.http.Refused } {
+    let args = request.record("arguments")
+    let name = zone_name(args)?
+    let zone = server.clocks.zone_named(name) ?? fail refused("timezone \"$name\" is not an IANA time zone, e.g. America/New_York")
+    let known = args.with_text("timezone", name)
+    match request.said("event") {
+        "after" => once(request, known, zone, now + delay_of(known)?),
+        "at" => once(request, known, zone, time_of(known, zone, now)?),
+        "every" => recurring(request, known, name, now)?,
+        _ => fail refused("no event \"${request.said("event")}\""),
+    }
+}
+
+pub fn display(source: server.values.Value) -> server.values.Value needs { std.sys.Fs } {
+    let args = source.record("arguments")
+    if source.is_text("eventName", "every") {
+        let expression = args.said("cron")
+        let cron: Option<server.clocks.Cron> = try server.clocks.cron_in(expression)
+        return server.values.object().with_text("label", cron_label(expression, cron))
+    }
+    let due = args.said("dueAt")
+    let zone = server.clocks.zone_named(args.said("timezone")) ?? time.TimeZone.utc()
+    server.values.object().with_text("label", moment_label(zone, seconds_in(moment(due)))).with_text("firesAt", due)
+}
+
+pub fn due_run(source: server.values.Value, cursor: Option<str>, now: f64) -> Option<Fired> needs { std.sys.Fs } {
+    let args = source.record("arguments")
+    let fired = moment(cursor ?? "")
+    if !source.is_text("eventName", "every") {
+        let due = moment(args.said("dueAt")) ?? return .None
+        return if fired is .None && due <= now { .Some(fired_run(source, due, now, 0)) } else { .None }
+    }
+    let plan = plan_of(args)?
+    let since = std.f64.max(fired ?? plan.since, plan.since)
+    let due = plan.cron.due(plan.zone, seconds_in(.Some(since)), seconds_in(.Some(now)))?
+    .Some(fired_run(source, due.at.to_f64() * MS_IN_SECOND, now, due.missed))
+}
+
+pub fn wait_ms(source: server.values.Value, now: f64) -> f64 needs { std.sys.Fs } {
+    let next = next_run(source, now) ?? return LONGEST_WAIT_MS
+    std.f64.min(std.f64.max(next - now, 0.0), LONGEST_WAIT_MS)
+}
+
+priv struct Plan { cron: server.clocks.Cron, zone: time.TimeZone, since: f64 }
+
+priv fn plan_of(args: server.values.Value) -> Option<Plan> needs { std.sys.Fs } {
+    let .Ok(cron) = try server.clocks.cron_in(args.said("cron")) else { return .None }
+    let zone = server.clocks.zone_named(args.said("timezone")) ?? return .None
+    .Some(Plan { cron, zone, since: moment(args.said("since")) ?? 0.0 })
+}
+
+priv fn next_run(source: server.values.Value, now: f64) -> Option<f64> needs { std.sys.Fs } {
+    let args = source.record("arguments")
+    if source.is_text("eventName", "every") {
+        let plan = plan_of(args) ?? return .None
+        let next = plan.cron.next(plan.zone, seconds_in(.Some(now))) ?? return .None
+        return .Some(next.to_f64() * MS_IN_SECOND)
+    }
+    let due = moment(args.said("dueAt")) ?? return .None
+    if now < due { .Some(due) } else { .None }
+}
+
+priv fn fired_run(source: server.values.Value, due: f64, now: f64, missed: u64) -> Fired {
+    let at = server.text.moment_text(due)
+    let hash = std.enc.hex_str(std.crypto.sha256(server.plugins.events.source_key(source)).to_vec())
+    let occurrence = server.values.object()
+        .with_text("eventId", "${hash[..HASH_LENGTH]}:$at")
+        .with_text("name", source.said("eventName"))
+        .with_text("timestamp", at)
+        .with("data", server.values.object().with_text("scheduledFor", at).with_text("firedAt", server.text.moment_text(now)).with_number("missedRuns", missed))
+    Fired { occurrence, cursor: at }
+}
+
+priv fn once(request: server.values.Value, args: server.values.Value, zone: time.TimeZone, due: f64) -> Prepared {
+    let known = request.clone().with("arguments", args.clone().with_text("dueAt", server.text.moment_text(due))).with_flag("once", true)
+    Prepared { request: known, explained: "Once at ${full_moment_label(zone, seconds_in(.Some(due)))}" }
+}
+
+priv fn recurring(request: server.values.Value, args: server.values.Value, zone: str, now: f64) -> Prepared fails { server.http.Refused } {
+    let expression = required(args, "cron")?
+    let cron = server.clocks.cron_in(expression) catch { problem => fail refused("cron \"$expression\": ${problem.message}") }
+    let known = server.values.object().with_text("cron", expression).with_text("timezone", zone).with_text("since", server.text.moment_text(now))
+    Prepared { request: request.clone().with("arguments", known), explained: "${cron_label(expression, .Some(cron))} ($zone)" }
+}
+
+priv fn delay_of(args: server.values.Value) -> f64 fails { server.http.Refused } {
+    let total = amount(args, "seconds")? + amount(args, "minutes")? * 60.0 + amount(args, "hours")? * 3600.0 + amount(args, "days")? * 86400.0
+    if !(total > 0.0) { fail refused("after needs a positive seconds, minutes, hours, or days") }
+    total * MS_IN_SECOND
+}
+
+priv fn amount(args: server.values.Value, unit: str) -> f64 fails { server.http.Refused } {
+    let .Some(value) = args.part(unit) else { return 0.0 }
+    let number = value.as_number() ?? -1.0
+    if !(number >= 0.0) || !std.f64.is_finite(number) { fail refused("$unit must be a number of zero or more") }
+    number
+}
+
+priv fn time_of(args: server.values.Value, zone: time.TimeZone, now: f64) -> f64 fails { server.http.Refused } {
+    let text = required(args, "at")?
+    let due = server.clocks.moment_in(text, zone) ?? fail refused("at \"$text\" is not a date and time, e.g. 2026-11-14T09:00")
+    if due.to_f64() <= now { fail refused("at \"$text\" is in the past") }
+    due.to_f64()
+}
+
+priv fn zone_name(args: server.values.Value) -> str needs { std.sys.Fs, std.sys.ProcSys } fails { server.http.Refused } {
+    let given = args.get("timezone")
+    if given is .None { return server.clocks.machine_zone() }
+    if given is .Some(value) && value.is_null() { return server.clocks.machine_zone() }
+    required(args, "timezone")?
+}
+
+priv fn required(args: server.values.Value, name: str) -> str fails { server.http.Refused } {
+    let text = std.text.trim(args.said(name))
+    if text == "" { fail refused("$name is required") }
+    text
+}
+
+priv fn moment(text: str) -> Option<f64> {
+    let at = server.text.moment_of(text) ?? return .None
+    .Some(at.to_f64())
+}
+
+priv fn seconds_in(ms: Option<f64>) -> i64 { ((ms ?? 0.0) / MS_IN_SECOND).floor().to_i64() }
+
+priv fn refused(message: str) -> server.http.Refused { server.http.bad_request("Clock: $message") }

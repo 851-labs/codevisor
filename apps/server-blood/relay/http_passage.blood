@@ -1,0 +1,145 @@
+namespace server.relay
+
+priv struct Asked { method: str, path: str, headers: Vec<server.http.Header> }
+
+priv enum Part { Chunk { bytes: Vec<u8>, cost: u64 }, End, Wrong, Over }
+
+const FIRST_CREDIT: u64 = 1048576
+const CHUNK_BYTES: u64 = 262144
+priv const MOST_BODY_BYTES: u64 = 33554432
+priv const LEFT_BEHIND: [str; 7] = ["connection", "host", "content-length", "transfer-encoding", "upgrade", "keep-alive", "authorization"]
+
+fn serve_http(app: server.app.App, passage: Passage) needs { server.app.AppHost } {
+    let .Some(asked) = asked_in(passage.params) else { return passage.voice.close("rejected") }
+    if passage.is_flow_controlled { passage.voice.grant(FIRST_CREDIT) }
+    let first = passage.next_part()
+    if first is .Wrong { return passage.voice.close("rejected") }
+    if first is .Over { return }
+    match try passage.exchange(app, asked, first) {
+        .Ok(_) => passage.voice.close("done"),
+        .Err(_) => if passage.voice.is_open() {
+            report(app, "Cloud http channel failed: ${asked.method} ${path_only(asked.path)}")
+            passage.voice.close("rejected")
+        },
+    }
+}
+
+priv fn asked_in(params: server.values.Value) -> Option<Asked> {
+    let method = params.owned("method")?
+    let path = params.owned("path")?
+    let given = params.part("headers")?
+    if method == "" || method.contains(" ") || !is_printable(method) || !is_local_path(path) || !given.is_object() { return .None }
+    let headers: Vec<server.http.Header> = []
+    for name in given.names().to_vec() {
+        let value = given.owned(name)?
+        let lowered = std.text.ascii_lower_str(name)
+        if LEFT_BEHIND.to_vec().contains(lowered) || lowered == "accept-encoding" { continue }
+        if !is_printable(lowered) || lowered.contains(":") || value.contains("\r") || value.contains("\n") { return .None }
+        headers.push(server.http.Header { name: lowered, value })
+    }
+    .Some(Asked { method, path, headers })
+}
+
+priv fn Passage.next_part(passage: Passage) -> Part {
+    let arrival: Option<Arrival> = try passage.inbox.recv()
+    let .Some(.Value { value, cost }) = arrival else { return .Over }
+    if value.is_text("kind", "end") { return .End }
+    if !value.is_text("kind", "chunk") { return .Wrong }
+    let .Some(data) = value.owned("data") else { return .Wrong }
+    let bytes: Option<Vec<u8>> = try server.crypto.decoded(data)
+    if bytes is .Some(chunk) { .Chunk { bytes: chunk.clone(), cost } } else { .Wrong }
+}
+
+priv fn Passage.exchange(passage: Passage, app: server.app.App, asked: Asked, first: Part) needs { server.app.AppHost } fails { server.http.Gone } {
+    let whole: Option<Vec<u8>> = if passage.is_flow_controlled { .None } else { .Some(passage.gathered(first)?) }
+    let far = server.http.Far.new(connect_here(app)?)
+    defer server.http.Far.close(move far)
+    passage.voice.guard(far.fd)
+    defer passage.voice.unguard(far.fd)
+
+    if whole is .Some(body) { send_whole(far, app, asked, body)? } else { passage.send_streamed(far, app, asked, first)? }
+    passage.answer(mut far, asked.method)?
+}
+
+priv fn Passage.gathered(passage: Passage, first: Part) -> Vec<u8> fails { server.http.Gone } {
+    let body: Vec<u8> = []
+    let part = first.clone()
+    loop {
+        match part {
+            .Chunk { bytes, cost } => {
+                if body.len() + bytes.len() > MOST_BODY_BYTES { fail server.http.Gone {} }
+                body.append_copy(bytes)
+            },
+            .End => return body,
+            _ => fail server.http.Gone {},
+        }
+        part = passage.next_part()
+    }
+}
+
+priv fn send_whole(far: server.http.Far, app: server.app.App, asked: Asked, body: Vec<u8>) needs { server.http.Wire } fails { server.http.Gone } {
+    let framing = if body.len() == 0 && !takes_body(asked.method) { "" } else { "content-length: ${body.len()}\r\n" }
+    far.write(std.bytes.of_str(opening(app, asked, framing)).view_of())?
+    if body.len() > 0 { far.write(body)? }
+}
+
+priv fn Passage.send_streamed(passage: Passage, far: server.http.Far, app: server.app.App, asked: Asked, first: Part) needs { server.app.AppHost } fails { server.http.Gone } {
+    if first is .End { return send_whole(far, app, asked, [])? }
+    far.write(std.bytes.of_str(opening(app, asked, "transfer-encoding: chunked\r\n")).view_of())?
+    let part = first.clone()
+    loop {
+        match part {
+            .Chunk { bytes, cost } => {
+                if bytes.len() > 0 { far.write(server.http.chunk_of(bytes).view_of())? }
+                passage.voice.grant(cost)
+            },
+            .End => return far.write(std.bytes.of_str(server.http.LAST_CHUNK))?,
+            _ => fail server.http.Gone {},
+        }
+        part = passage.next_part()
+    }
+}
+
+priv fn Passage.answer(passage: Passage, mut far: server.http.Far, method: str) needs { server.app.AppHost } fails { server.http.Gone } {
+    let answer = far.answer(method, { => !passage.voice.is_open() })?
+    passage.voice.send(server.values.object().with_text("kind", "head").with_number("status", answer.status.to_u64()).with("headers", shown_headers(answer.headers)))
+    let rest = answer.rest()
+    while far.next_piece(mut rest, { => !passage.voice.is_open() })? is .Some(piece) {
+        for chunk in slices_of(piece) { passage.voice.send(server.values.object().with_text("kind", "chunk").with_text("data", chunk)) }
+        passage.voice.make_room(passage.bell)
+        if !passage.voice.is_open() { fail server.http.Gone {} }
+    }
+    passage.voice.send(server.values.object().with_text("kind", "end"))
+}
+
+fn slices_of(bytes: [u8]) -> Vec<str> {
+    let slices: Vec<str> = []
+    let from: u64 = 0
+    while from < bytes.len {
+        let until = std.num.min(from + CHUNK_BYTES, bytes.len)
+        slices.push(std.enc.base64_str(bytes[from..until], .UrlNoPad))
+        from = until
+    }
+    slices
+}
+
+priv fn opening(app: server.app.App, asked: Asked, framing: str) -> str {
+    let text = "${asked.method} ${asked.path} HTTP/1.1\r\nhost: ${host_here(app)}\r\nconnection: close\r\n"
+    for header in asked.headers { text.push("${header.name}: ${header.value}\r\n") }
+    "$text$framing\r\n"
+}
+
+priv fn takes_body(method: str) -> bool { method == "POST" || method == "PUT" || method == "PATCH" }
+
+priv fn shown_headers(headers: Vec<server.http.Header>) -> server.values.Value {
+    let shown = server.values.object()
+    for header in headers {
+        if header.name == "host" { continue }
+        let known = shown.owned(header.name)
+        let value = if known is .Some(before) && header.name != "set-cookie" { "$before, ${header.value}" } else { header.value.clone() }
+        shown.put(header.name, server.values.text(value))
+    }
+    shown
+}
+
+priv fn path_only(path: str) -> str { std.text.split(path, "?")[0].clone() }

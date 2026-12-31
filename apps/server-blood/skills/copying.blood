@@ -1,0 +1,66 @@
+namespace server.skills
+
+pub bundle Disk = { std.sys.Fs, server.files.Access }
+
+priv const SKIPPED_FILE: str = "metadata.json"
+priv const PERMISSIONS: u32 = 0x1ff
+priv const DEEPEST: u64 = 64
+priv const TOO_DEEP: str = "The skill's folders are nested too deeply"
+
+pub fn is_left_out(name: str) -> bool { name == ".git" || name == "__pycache__" || name == "__pypackages__" }
+
+pub fn has_skill_file(folder: str) -> bool needs { std.sys.Fs } {
+    let info: Option<std.sys.Stat> = try server.files.target_info(server.files.join(folder, SKILL_FILE))
+    if info is .Some(known) { known.kind == .File } else { false }
+}
+
+pub fn copy_skill(from: str, to: str) needs { Disk } fails { server.thrown.Thrown } { copy_followed(from, to, true, 0)? }
+
+pub fn copy_exactly(from: str, to: str) needs { Disk } fails { server.thrown.Thrown } { copy_unfollowed(from, to, 0)? }
+
+priv fn copy_followed(from: str, to: str, is_picky: bool, depth: u64) needs { Disk } fails { server.thrown.Thrown } {
+    if depth > DEEPEST { fail server.thrown.Thrown.plain(TOO_DEEP.clone()) }
+    server.files.create_folders(to)?
+    for entry in server.files.entries_of(from)? {
+        if is_picky && (entry.name == SKIPPED_FILE || (entry.kind == .Dir && is_left_out(entry.name))) { continue }
+        let source = server.files.join(from, entry.name)
+        let info: std.sys.Stat = match try server.files.target_info(source) {
+            .Ok(known) => known,
+            .Err(thrown) => {
+                if entry.kind == .Symlink && thrown.is_code("ENOENT") { continue }
+                fail thrown.clone()
+            },
+        }
+        copy_item(source, server.files.join(to, entry.name), info, is_picky && entry.kind == .Dir, depth)?
+    }
+}
+
+priv fn copy_item(source: str, target: str, info: std.sys.Stat, is_picky: bool, depth: u64) needs { Disk } fails { server.thrown.Thrown } {
+    if info.kind == .Dir { return copy_followed(source, target, is_picky, depth + 1)? }
+    if info.kind != .File { return }
+    server.files.copy_file(source, target)?
+    server.files.set_mode(target, (info.mode.to_u32() & PERMISSIONS).to_i32())
+}
+
+priv fn copy_unfollowed(from: str, to: str, depth: u64) needs { Disk } fails { server.thrown.Thrown } {
+    if depth > DEEPEST { fail server.thrown.Thrown.plain(TOO_DEEP.clone()) }
+    server.files.create_folders(to)?
+    for entry in server.files.entries_of(from)? {
+        let source = server.files.join(from, entry.name)
+        let target = server.files.join(to, entry.name)
+        match entry.kind {
+            .Dir => copy_unfollowed(source, target, depth + 1)?,
+            .Symlink => copy_link(source, target)?,
+            .File => copy_item(source, target, server.files.item_info(source)?, false, depth)?,
+            .Other => {},
+        }
+    }
+}
+
+priv fn copy_link(source: str, target: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let said: str = match try std.sys.Fs.read_link(source) {
+        .Ok(said) => said.clone(),
+        .Err(error) => fail server.thrown.Thrown.at(error.kind, "readlink", source),
+    }
+    server.files.link_unless_there(said, target)?
+}

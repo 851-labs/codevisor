@@ -1,0 +1,53 @@
+namespace server.browser
+
+priv const PANE_SETUP_MS: u64 = 5000
+
+fn opened(app: server.app.App, place: Place, project: Option<str>) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let ready = open_now(app, place)
+    if move ready is .Some(browser) { return move browser }
+    app.in_lane("browser-open:${place.key}", { =>
+        let ready = open_now(app, place)
+        if move ready is .Some(browser) { return move browser }
+        open_fresh(app, place, project)?
+    })?
+}
+
+pub fn announce(browser: server.tabs.Browser) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let patience = if browser.kind == .Builtin { PANE_SETUP_MS } else { server.cdp.PATIENCE_MS }
+    let _ = browser.send_within("Target.setDiscoverTargets", server.values.object().with_flag("discover", true), .None, patience)?
+}
+
+priv fn open_now(app: server.app.App, place: Place) -> Option<server.tabs.Browser> {
+    let kept = app.browsers.browser(place.key)
+    let .Some(browser) = move kept else { return .None }
+    if !browser.is_closed() { return .Some(move browser) }
+    server.tabs.Browser.release(move browser)
+    .None
+}
+
+priv fn open_fresh(app: server.app.App, place: Place, project: Option<str>) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let browser = match place.kind {
+        .Managed => server.chromium.open_managed(app, project)?,
+        .Extension => server.chrome.open_override(app)?,
+        .Builtin => open_pane(app, place.chat)?,
+    }
+    if (try announce(browser)) is .Err(thrown) {
+        let told = if browser.host() is .Some(host) { pane_unreachable("The Codevisor app on ${host.name} didn't start its built-in browser. Check that Mac for a blocking dialog or browser error.") } else { thrown }
+        shut(app, browser)
+        server.tabs.Browser.release(move browser)
+        fail told
+    }
+    if place.kind == .Managed { share_cookies(app, browser) }
+    app.browsers.keep(place.key, browser.share())
+    if app.is_closing() { shut(app, browser) }
+    move browser
+}
+
+fn shut(app: server.app.App, browser: server.tabs.Browser) needs { server.app.AppHost } {
+    if browser.kind == .Builtin { return app.panes.let_go(browser) }
+    server.chromium.close(browser)
+}
+
+priv fn open_pane(app: server.app.App, chat: str) -> server.tabs.Browser needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    server.panes.connect(app, chat) catch { unreachable => fail pane_unreachable(unreachable.reason) }
+}

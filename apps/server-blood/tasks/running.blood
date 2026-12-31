@@ -1,0 +1,131 @@
+namespace server.tasks
+
+pub struct Finished { pub task: Task, pub timed_out: bool, pub duration_ms: u64 }
+
+priv linear struct Working { app: server.app.App, task: Task, caller: Option<str> }
+
+priv struct Pace { stop_asked_ns: Option<u64>, timed_out: bool }
+
+priv const LOOK_NS: u64 = 25000000
+priv const KILL_GRACE_NS: u64 = 2000000000
+priv const NS_PER_MS: u64 = 1000000
+priv const FALLBACK_SHELL: str = "/bin/sh"
+
+pub fn run(app: server.app.App, command: Command, timeout_ms: u64, is_given_up: () -> bool) -> Finished needs { server.app.AppHost } {
+    let task = begin(app, command)
+    carry_out(app, task, .Some(timeout_ms * NS_PER_MS), is_given_up)
+}
+
+pub fn start(app: server.app.App, command: Command, caller: Option<str>) -> Task needs { server.app.AppHost } {
+    let task = begin(app, command)
+    announce(app, caller, task, "")
+    let working = Working { app: app.share(), task: task.clone(), caller: caller.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Working, ()>(move working, std.sys.Thread.Options {}, |move working| {
+        working.run()
+        Working.end(move working)
+    }), { move refused => Working.end(move refused) })
+    task
+}
+
+pub fn stop(app: server.app.App, id: str) -> Option<Task> needs { server.app.AppHost } {
+    app.tasks.stop(id)
+    loop {
+        let task = app.tasks.get(id)?
+        if !task.is_running() { return .Some(task) }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+priv fn Working.run(working: Working) needs { server.app.AppHost } {
+    let finished = carry_out(working.app, working.task, .None, { => false })
+    announce(working.app, working.caller, finished.task, short_output_of(finished.task))
+}
+
+priv fn Working.end(move working: Working) needs { server.app.AppHost } {
+    let Working { app, task, caller } = move working
+    server.app.App.release(move app)
+}
+
+priv fn begin(app: server.app.App, command: Command) -> Task needs { server.app.AppHost } {
+    let id = server.db.new_id()
+    let task = Task { id: id.clone(), command: command.clone(), output_path: output_path(app.settings.data, id), started_at: server.db.now() }
+    let _: Option<()> = try server.files.create_folders(server.files.folder_of(task.output_path))
+    app.tasks.begin(task)
+    task
+}
+
+priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_given_up: () -> bool) -> Finished needs { server.app.AppHost } {
+    let began = std.sys.Clock.now()
+    let pace = Pace { stop_asked_ns: .None, timed_out: false }
+    let exit_code: Option<u8> = match move try launched(app, task) {
+        .Ok(child) => follow(app, move child, task, timeout_ns, mut pace, is_given_up),
+        .Err(thrown) => {
+            let _: Option<()> = try server.files.write_text(task.output_path, "${thrown.message}\n")
+            .None
+        },
+    }
+    let finished = app.tasks.finish(task.id, exit_code, server.db.now()) ?? task.clone()
+    Finished { task: finished, timed_out: pace.timed_out, duration_ms: (std.sys.Clock.now() - began) / NS_PER_MS }
+}
+
+priv fn launched(app: server.app.App, task: Task) -> std.sys.IoChild needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let environment = server.desktops.with_desktop(app, server.environment.Environment.inherited())
+    let shell = environment.filled("SHELL") ?? FALLBACK_SHELL.clone()
+    let command = std.sys.command(shell)
+    command.args = ["-lc", task.command.text.clone()]
+    command.cwd = task.command.folder.clone()
+    command.env = .Some(environment.entries())
+    let log = std.sys.Stream.File { path: task.output_path.clone(), append: true }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: log.clone(), stderr: log, own_group: true, reset_sigpipe: true }
+    match move try std.sys.spawn_io(command, options) {
+        .Ok(child) => move child,
+        .Err(error) => fail server.thrown.Thrown.spawn(error.kind, shell),
+    }
+}
+
+priv fn follow(app: server.app.App, move child: std.sys.IoChild, task: Task, timeout_ns: Option<u64>, mut pace: Pace, is_given_up: () -> bool) -> Option<u8> needs { server.app.AppHost } {
+    let group = child.pid().to_i32()
+    let began = std.sys.Clock.now()
+    loop {
+        let look: Option<Option<std.sys.Exit>> = try child.wait_within(LOOK_NS)
+        let .Some(waited) = look else { break }
+        if waited is .Some(exit) {
+            finish_group(group, pace)
+            let _ = try std.sys.IoChild.close_exit(move child)
+            return code_of(exit)
+        }
+
+        let now = std.sys.Clock.now()
+        if is_overdue(timeout_ns, now - began) && !pace.timed_out {
+            pace.timed_out = true
+            app.tasks.stop(task.id)
+        }
+        if is_given_up() { app.tasks.stop(task.id) }
+        if app.tasks.is_stopped(task.id) || app.is_closing() { press(group, mut pace, now) }
+    }
+    std.sys.IoChild.abort(move child)
+    .None
+}
+
+priv fn press(group: i32, mut pace: Pace, now: u64) needs { std.sys.ProcSys } {
+    let .Some(asked) = pace.stop_asked_ns else {
+        pace.stop_asked_ns = .Some(now)
+        let _ = server.processes.signal_group(group, std.sys.Signal.Term.number())
+        return
+    }
+    if now - asked >= KILL_GRACE_NS { end_group(group) }
+}
+
+priv fn finish_group(group: i32, pace: Pace) needs { std.sys.ProcSys, std.sys.Clock, server.processes.ProcessTable } {
+    let asked = pace.stop_asked_ns ?? return
+    while server.processes.is_group_running(group) {
+        if std.sys.Clock.now() - asked >= KILL_GRACE_NS { return end_group(group) }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+priv fn end_group(group: i32) needs { std.sys.ProcSys } { let _ = server.processes.signal_group(group, std.sys.SIGKILL) }
+
+priv fn is_overdue(timeout_ns: Option<u64>, elapsed: u64) -> bool { if timeout_ns is .Some(most) { elapsed >= most } else { false } }
+
+priv fn code_of(exit: std.sys.Exit) -> Option<u8> { if exit is .Code { code } { .Some(code) } else { .None } }

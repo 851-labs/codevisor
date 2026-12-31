@@ -1,0 +1,164 @@
+namespace server.managed
+
+priv const DEBUG: str = "agents.debug."
+priv const QUESTION_ID: str = "^[a-zA-Z0-9_:-]+$$"
+priv const PAGE_CURSOR: str = r"^\d+$"
+priv const STATES: [str; 4] = ["working", "waitingForUser", "errored", "idle"]
+priv const OUTCOMES: [str; 2] = ["answered", "cancelled"]
+priv const DELIVERIES: [str; 2] = ["steer", "queue"]
+priv const AGENTS_PER_PAGE: u64 = 50
+priv const LONGEST_MESSAGE: u64 = 1000000
+priv const LONGEST_QUEUE_ID: u64 = 200
+priv const MOST_TRANSCRIPT_ITEMS: f64 = 200.0
+
+fn agent_request(run: server.gateway.Run, tool: str, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let app = run.app
+    if tool == "agents.list" { return .Some(agent_page(app, [agent_summary(session) for session in for_tool(try navigation_sessions(app))?], args)?) }
+    if tool.starts_with(DEBUG) { return debug_answer(app, tool, args)? }
+    match tool {
+        "agents.status" => .Some(looked_up(app, agent_in(args)?, "agent")?),
+        "agents.archive" => .Some(acted(app, std.text.upper(agent_in(args)?), "archive", server.values.object())?),
+        "agents.cancel" => .Some(acted(app, agent_in(args)?, "cancel", server.values.object())?),
+        "agents.answer" => .Some(answered_question(app, args)?),
+        "agents.message" => .Some(sent_message(run, args)?),
+        _ => .None,
+    }
+}
+
+fn agent_page(app: server.app.App, agents: Vec<server.values.Value>, args: server.values.Value) -> server.values.Value fails { server.sandbox.ToolProblem } {
+    let next = args.owned("next") ?? "0"
+    let number = server.text.number_in(next)
+    let offset = if server.text.matches(next, PAGE_CURSOR) && number is .Some(known) { known.to_u64() } else { fail misuse("next must come from an earlier agents.list") }
+    let state = one_of(args, "state", STATES.to_vec())?
+    let project = assignment_of(app).project
+    if args.filled("project") is .Some(wanted) { if wanted != project.id && wanted != project.name { return server.values.object().with("items", server.values.list([])) } }
+    let found = [agent.clone() for agent in agents if is_wanted(agent, state, args)]
+    found.sort_by({ left, right => std.text.cmp(right.said("updatedAt"), left.said("updatedAt")) })
+    let start = std.num.min(offset, found.len())
+    let end = std.num.min(start + AGENTS_PER_PAGE, found.len())
+    let shown = server.values.object().with("items", server.values.list(found[start..end].to_vec()))
+    if end < found.len() { shown.with_text("next", "$end") } else { shown }
+}
+
+fn acted(app: server.app.App, chat: str, action: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { for_tool(try act_on_session(app, chat, action, body))? }
+
+priv fn looked_up(app: server.app.App, chat: str, action: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { for_tool(try read_session(app, chat, action))? }
+
+priv fn is_wanted(agent: server.values.Value, state: Option<str>, args: server.values.Value) -> bool {
+    if state is .Some(wanted) { if agent.said("state") != wanted { return false } }
+    if args.filled("createdByAgentId") is .Some(creator) { if agent.said("createdByAgentId") != creator { return false } }
+    let .Some(label) = args.filled("label") else { return true }
+    let labels = agent.record("labels")
+    for name in labels.names() { if label == name || label == "$name=${labels.said(name)}" { return true } }
+    false
+}
+
+priv fn agent_summary(session: server.values.Value) -> server.values.Value {
+    let state = match session.said("sidebarState") {
+        "inProgress" => "working",
+        "waitingForUser" => "waitingForUser",
+        "errored" => "errored",
+        _ => "idle",
+    }
+    let shown = server.values.object()
+        .with_copy_as("agentId", session, "id")
+        .with_copy("title", session)
+        .with_text("state", state)
+        .with_copy_as("harness", session, "harnessId")
+        .with_copy("workspaceId", session)
+        .with_copy("projectId", session)
+        .with_copy("worktreeName", session)
+        .with_copy("updatedAt", session)
+        .with_copy("createdByAgentId", session)
+        .with_copy("createdByAgentMachineId", session)
+        .with_copy("labels", session)
+    if session.is_on("isArchived") { shown.with_flag("archived", true) } else { shown }
+}
+
+priv fn debug_answer(app: server.app.App, tool: str, args: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    match tool {
+        "agents.debug.state" => .Some(looked_up(app, agent_in(args)?, "detail")?),
+        "agents.debug.transcript" => .Some(transcript_page(app, args)?),
+        "agents.debug.search" => .Some(searched(app, args)?),
+        "agents.debug.item" => .Some(read_item(app, args)?),
+        "agents.debug.branch_diff" => .Some(branch_totals(app, agent_in(args)?)?),
+        "agents.debug.queue" => .Some(shown_queue(looked_up(app, agent_in(args)?, "queue")?)),
+        "agents.debug.queue_update" => .Some(queue_record(acted(app, agent_in(args)?, "queue", queue_order(args, "UpdateQueuedPromptRequest", "Invalid queue edit")?.with_text("id", queue_id(args)?).with_text("action", "edit"))?)),
+        "agents.debug.queue_reorder" => .Some(shown_queue(acted(app, agent_in(args)?, "queue", queue_order(args, "ReorderQueuedPromptsRequest", "Invalid queue order")?.with_text("action", "reorder"))?)),
+        "agents.debug.queue_delete" => {
+            let _ = acted(app, agent_in(args)?, "queue", server.values.object().with_text("action", "delete").with_text("id", queue_id(args)?))?
+            .Some(server.values.object().with_flag("ok", true).with_number("status", 204))
+        }
+        "agents.debug.queue_send_now" => .Some(prompt_answer(acted(app, agent_in(args)?, "queue", server.values.object().with_text("action", "send-now").with_text("id", queue_id(args)?))?)),
+        _ => .None,
+    }
+}
+
+priv fn queue_order(args: server.values.Value, shape: str, fault: str) -> server.values.Value fails { server.sandbox.ToolProblem } { server.shapes.trimmed(shape, args) ?? fail misuse(fault) }
+
+priv fn queue_id(args: server.values.Value) -> str fails { server.sandbox.ToolProblem } {
+    let id = text_in(args, "queueId")?
+    if server.text.unit_length(id) > LONGEST_QUEUE_ID { fail misuse("queueId is too long") }
+    id
+}
+
+priv fn shown_queue(queue: server.values.Value) -> server.values.Value { server.values.object().with("items", server.values.list([queue_record(item) for item in queue.items()])) }
+
+priv fn queue_record(item: server.values.Value) -> server.values.Value { server.values.object().with_copy_as("queueId", item, "id").with_copy_as("agentId", item, "sessionId").with_all(item.clone().without("id").without("sessionId")) }
+
+priv fn prompt_answer(answer: server.values.Value) -> server.values.Value { answer.clone().without("sessionId").with_copy_as("agentId", answer, "sessionId") }
+
+priv fn answered_question(app: server.app.App, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let question = text_in(args, "questionId")?
+    if !server.text.matches(question, QUESTION_ID) { fail misuse("questionId must be the id of a question") }
+    let outcome = one_of(args, "outcome", OUTCOMES.to_vec())? ?? fail misuse("outcome must be answered or cancelled")
+    acted(app, agent_in(args)?, "questions/${server.text.uri_component(question)}/answer", server.values.object().with_text("outcome", outcome).with_copy("answers", args))?
+}
+
+priv fn sent_message(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let text = text_in(args, "text")?
+    if server.text.unit_length(text) > LONGEST_MESSAGE { fail misuse("text is too long") }
+    let body = server.values.object().with_text("text", text).with_some_text("delivery", one_of(args, "delivery", DELIVERIES.to_vec())?)
+    let origin = run.remote ?? server.values.object()
+    if origin.filled("sessionId") is .Some(sender) {
+        body.put("sentByAgentId", server.values.text(sender))
+        body.put("sentByAgentMachineId", server.values.text(origin.said("machineId")))
+    }
+    prompt_answer(acted(run.app, agent_in(args)?, "prompt", body)?)
+}
+
+priv fn transcript_page(app: server.app.App, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let pairs: Vec<str> = []
+    if args.filled("next") is .Some(next) { pairs.push("before=${server.text.form_component(next)}") }
+    if args.number_of("limit") is .Some(limit) {
+        if limit < 1.0 || limit > MOST_TRANSCRIPT_ITEMS || limit != limit.trunc() { fail misuse("limit must be a whole number from 1 to 200") }
+        pairs.push("limit=${limit.to_u64()}")
+    }
+    let page = for_tool(try read_session(app, agent_in(args)?, "transcript", "?${std.text.join(pairs, "&")}"))?
+    let items = [server.values.object().with_copy_as("itemId", item, "id").with_copy_as("agentId", item, "sessionId").with_all(item.clone().without("id").without("sessionId")) for item in page.items_of("items")]
+    let shown = server.values.object().with("items", server.values.list(items))
+    if page.is_on("hasMore") { shown.with_copy_as("next", page, "nextBefore") } else { shown }
+}
+
+priv fn searched(app: server.app.App, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let filters = server.delegates.Search { query: args.said("query"), kinds: args.said("kinds"), tool: args.said("tool"), last: if args.get("last") is .Some(last) { last.to_json() } else { "" }, next: args.said("next") }
+    for_reading(try server.delegates.search(app, agent_in(args)?, filters))?
+}
+
+priv fn read_item(app: server.app.App, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { for_reading(try server.delegates.agent_item(app, agent_in(args)?, text_in(args, "itemId")?))? }
+
+priv fn branch_totals(app: server.app.App, agent: str) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let binding = for_tool(try assigned_chat(app, agent, .None))?
+    let .Some(folder) = binding.filled("cwd") else { return server.values.null() }
+    match try app.runner.checkouts("gitBranchDiffTotals", [server.values.text(folder)]) {
+        .Ok(totals) => if totals.is_missing() { server.values.null() } else { totals.clone() },
+        .Err(failure) => fail misuse(failure.message),
+    }
+}
+
+fn for_reading(outcome: Result<server.values.Value, server.http.Refused>) -> server.values.Value fails { server.sandbox.ToolProblem } {
+    match outcome {
+        .Ok(value) => value.clone(),
+        .Err(refused) => fail server.sandbox.ToolProblem { message: refused.message.clone(), code: refused.code.clone(), details: refused.details.clone(), status: refused.status },
+    }
+}

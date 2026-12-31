@@ -1,0 +1,92 @@
+namespace server.panes
+
+pub struct Unreachable { pub reason: str }
+
+priv linear struct Recheck { app: server.app.App, mac: str, chat: str }
+
+const HANDSHAKE_MS: u64 = 5000
+
+pub fn probe(app: server.app.App, chat: str) -> Vec<Probe> needs { server.app.AppHost } {
+    let probes = ask_all(app, chat)
+    for probe in probes { app.panes.close_probe(probe) }
+    probes
+}
+
+pub fn connect(app: server.app.App, chat: str) -> server.tabs.Browser needs { server.app.AppHost } fails { Unreachable } {
+    let probes = ask_all(app, chat)
+    for at in 1..std.num.max(probes.len(), 1) { app.panes.close_probe(probes[at]) }
+    let host = best_host(probes) ?? fail Unreachable { reason: reason_for(probes) }
+    let browser = app.panes.browser_of(probes[0].channel ?? "")
+    let .Some(ready) = move browser else { fail Unreachable { reason: "The Codevisor app on ${host.name} disconnected." } }
+    app.panes.settle_on(probes[0], chat)
+    ready.set_host(host)
+    move ready
+}
+
+pub fn answers(app: server.app.App, mac: str, chat: str) -> bool needs { server.app.AppHost } { ask_mac(app, mac, chat, true) is .Some(.Ok(_)) }
+
+priv fn ask_all(app: server.app.App, chat: str) -> Vec<Probe> needs { server.app.AppHost } {
+    let probes = [ask(app, mac, chat) for mac in app.panes.known()]
+    sort_probes(mut probes, app.panes.usual_mac(chat))
+    probes
+}
+
+priv fn ask(app: server.app.App, mac: Known, chat: str) -> Probe needs { server.app.AppHost } {
+    if mac.is_quiet {
+        recheck_later(app, mac.id, chat)
+        return Probe { id: mac.id.clone(), name: mac.name.clone(), answer: .Unresponsive, active_ms: mac.active_ms, channel: .None }
+    }
+    let answer: Answer = .Disconnected
+    let channel: Option<str> = .None
+    match ask_mac(app, mac.id, chat, false) {
+        .Some(.Ok(heard)) => {
+            answer = answer_in(heard.reply)
+            channel = .Some(heard.channel.clone())
+        },
+        .Some(.Err(thrown)) => { if thrown.message.contains("timed out") { answer = .Unresponsive } },
+        .None => {},
+    }
+    if answer == .Unresponsive { app.panes.mark_quiet(mac.id, true) }
+    let probe = Probe { id: mac.id.clone(), name: mac.name.clone(), answer, active_ms: mac.active_ms, channel }
+    if answer == .Unavailable {
+        app.panes.close_probe(probe)
+        probe.channel = .None
+    }
+    probe
+}
+
+priv struct Heard { reply: server.values.Value, channel: str }
+
+priv fn ask_mac(app: server.app.App, mac: str, chat: str, closes: bool) -> Option<Result<Heard, server.thrown.Thrown>> needs { server.app.AppHost } {
+    let opened = app.panes.open_channel(mac, chat, server.chromium.downloads_folder(app))
+    let .Some((browser, channel)) = move opened else { return .None }
+    defer server.tabs.Browser.release(move browser)
+    let answered = try browser.ask("Codevisor.connect", server.values.object().with_text("sessionId", chat), .None, HANDSHAKE_MS)
+    if closes || answered is .Err(_) { app.panes.let_go(browser) }
+    match answered {
+        .Ok(reply) => .Some(.Ok(Heard { reply: reply.clone(), channel })),
+        .Err(thrown) => .Some(.Err(thrown.clone())),
+    }
+}
+
+priv fn recheck_later(app: server.app.App, mac: str, chat: str) needs { server.app.AppHost } {
+    if !app.panes.begin_recheck(mac, true) { return }
+    let recheck = Recheck { app: app.share(), mac: mac.clone(), chat: chat.clone() }
+    app.crew.keep(std.sys.Thread.spawn<Recheck, ()>(move recheck, std.sys.Thread.Options {}, |move recheck| {
+        let _ = answers(recheck.app, recheck.mac, recheck.chat)
+        Recheck.end(move recheck)
+    }), { move refused => Recheck.end(move refused) })
+}
+
+priv fn Recheck.end(move recheck: Recheck) needs { server.app.Parting } {
+    let Recheck { app, mac, chat } = move recheck
+    let _ = app.panes.begin_recheck(mac, false)
+    server.app.App.release(move app)
+}
+
+priv fn Registry.close_probe(registry: Registry, probe: Probe) {
+    let found = registry.browser_of(probe.channel ?? "")
+    let .Some(browser) = move found else { return }
+    registry.let_go(browser)
+    server.tabs.Browser.release(move browser)
+}

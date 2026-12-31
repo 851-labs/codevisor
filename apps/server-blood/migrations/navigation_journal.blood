@@ -1,0 +1,71 @@
+namespace server.migrations
+
+struct Watched { table: str, columns: Vec<str> = [] }
+
+priv const PROJECT_OF_LOCATION: str = "project_locations"
+priv const CHANGED_SECTION: str = """
+    when old.current_item_id is not new.current_item_id
+      and exists (select 1 from sessions where id = new.session_id and sidebar_state = 'inProgress')
+    """
+priv const CHANGED_TIMING: str = """
+    when (old.started_at is not new.started_at
+        or old.plan_proposed_at is not new.plan_proposed_at or old.plan_resumed_at is not new.plan_resumed_at)
+      and exists (select 1 from session_chat_state where session_id = new.session_id and current_item_id = new.id)
+      and exists (select 1 from sessions where id = new.session_id and sidebar_state = 'inProgress')
+    """
+
+priv fn install_navigation_journal(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    for watched in watched_tables() {
+        db.script(journal_trigger(watched.table, "insert", "", "new", watched.table))?
+        db.script(journal_trigger(watched.table, "update", any_changed(watched.columns), "new", watched.table))?
+        db.script(journal_trigger(watched.table, "delete", "", "old", watched.table))?
+    }
+    db.script(journal_trigger("session_chat_state", "update", CHANGED_SECTION, "new", "sessions"))?
+    db.script(journal_trigger("chat_items", "update", CHANGED_TIMING, "new", "sessions"))?
+}
+
+priv fn watched_tables() -> Vec<Watched> {
+    [
+        Watched { table: "projects" },
+        Watched { table: "project_locations" },
+        Watched { table: "workspaces" },
+        Watched { table: "workspace_panes" },
+        Watched { table: "checkouts" },
+        Watched {
+            table: "session_attention",
+            columns: [
+                "attention_revision", "turn_active", "runtime_state", "current_mode_id", "pending_plan_approval", "errored", "last_turn_failure",
+                "agent_calls",
+            ],
+        },
+        Watched { table: "session_read_state", columns: ["last_seen_sequence", "manually_unread"] },
+        Watched {
+            table: "sessions",
+            columns: [
+                "title", "agent_session_id", "harness_id", "harness_account_id", "workspace_id", "checkout_id", "is_archived", "is_detached",
+                "sidebar_state", "pending_question", "config_selections", "unavailable_config_selections",
+            ],
+        },
+    ]
+}
+
+priv fn any_changed(columns: Vec<str>) -> str {
+    if columns.len() == 0 { return "" }
+    "when ${std.text.join(["old.$column is not new.$column" for column in columns], " or ")}"
+}
+
+priv fn journal_trigger(table: str, operation: str, condition: str, record: str, source: str) -> str {
+    let subject = if table.starts_with("session_") || source != table { "session_id" } else { "id" }
+    let project = if table == PROJECT_OF_LOCATION { ", 'projectId', $record.project_id" } else { "" }
+    """
+    create trigger if not exists navigation_${table}_$operation after $operation on $table $condition
+        begin
+          insert into events (server_id, kind, subject_id, created_at, payload)
+            values (coalesce((select value from instance_meta where key = 'adopted-server-id'), 'local'),
+              'navigation.changed', $record.$subject, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), json_object('table', '$source'$project));
+          insert into sync_watermarks (subject_id, floor) values ('global', max(0, last_insert_rowid() - 2048))
+            on conflict(subject_id) do update set floor = max(floor, excluded.floor);
+          delete from events where id <= (select floor from sync_watermarks where subject_id = 'global');
+        end;
+    """
+}

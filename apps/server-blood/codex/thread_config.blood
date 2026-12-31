@@ -1,0 +1,49 @@
+namespace server.codex
+
+priv const NATIVE_AUTOMATION: [str; 3] = ["node_repl", "computer-use", "cua_repl"]
+priv const GATEWAY_TOOL_SECONDS: u64 = 660
+priv const DISABLED: [str; 8] = [
+    "features.browser_use",
+    "features.browser_use_external",
+    "features.browser_use_full_cdp_access",
+    "features.computer_use",
+    "features.in_app_browser",
+    "agents.enabled",
+    "features.multi_agent",
+    "features.multi_agent_v2",
+]
+
+pub fn thread_config(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } {
+    let skills: Vec<server.values.Value> = [switched_off().with_text("name", name) for name in NATIVE_PLUGIN_SKILLS]
+    let config = server.values.object()
+        .with_flag("bypass_hook_trust", true)
+        .with("plugins", server.values.object().with(DISABLED_PLUGIN, switched_off()))
+        .with("skills", server.values.object().with("bundled", switched_off()).with("config", server.values.list(skills)))
+    for name in DISABLED { config.put(name, server.values.flag(false)) }
+    if opening.gateway is .Some(gateway) { config.put("mcp_servers", tool_servers(gateway, configured_servers(host, opening))) }
+    config
+}
+
+priv fn tool_servers(gateway: server.harness.ToolGateway, configured: Vec<str>) -> server.values.Value {
+    let servers = server.values.object()
+    for name in NATIVE_AUTOMATION { if configured.contains(name) { servers.put(name, switched_off()) } }
+    servers.with(gateway.name, server.values.object()
+        .with_text("url", gateway.url)
+        .with_text("bearer_token_env_var", "CODEVISOR_MCP_GATEWAY_TOKEN")
+        .with_text("default_tools_approval_mode", "approve")
+        .with_number("tool_timeout_sec", GATEWAY_TOOL_SECONDS))
+}
+
+priv fn switched_off() -> server.values.Value { server.values.object().with_flag("enabled", false) }
+
+priv fn configured_servers(host: server.harness.Host, opening: server.harness.Opening) -> Vec<str> needs { server.harness.HarnessHost } {
+    let env = host.shell_env()
+    if opening.account is .Some(account) { env.set_all(account.env) }
+    let home = env.filled("CODEX_HOME") ?? server.files.join(host.home, ".codex")
+    let text = server.files.text_of(server.files.join(home, "config.toml")) ?? ""
+    let names: Vec<str> = []
+    let .Ok(config) = try toml.parse(text) else { return names }
+    let .Some(servers) = config.get_table("mcp_servers") else { return names }
+    for name in NATIVE_AUTOMATION { if servers.get(name) is .Some(_) { names.push(name.clone()) } }
+    names
+}

@@ -1,0 +1,109 @@
+namespace server.chats
+
+@derive(sql.Row) struct RunningPrompt { id: str, app_contexts: Option<str> }
+
+priv const START_TURN: str = """
+    insert into session_turns (session_id, turn_id, started_at) values (?, ?, ?)
+    on conflict(session_id) do update set turn_id = excluded.turn_id, started_at = excluded.started_at
+    """
+priv const END_TURN: str = "delete from session_turns where session_id = ?"
+priv const CURRENT_TURN: str = "select turn_id from session_turns where session_id = ?"
+priv const RUNNING_PROMPT: str = """
+    select id, app_contexts from prompt_queue_items
+    where session_id = ? and state = 'processing' and steered = 0 and id = ?
+    """
+priv const FINISH_PROMPT: str = "delete from prompt_queue_items where session_id = ? and id = ? and state = 'processing'"
+priv const FINISH_RUNNING: str = """
+    delete from prompt_queue_items
+    where session_id = ? and state = 'processing' and steered = 0 and claim_order is not null and id = ?
+    """
+priv const RECORD_CONTEXTS: str = """
+    update prompt_queue_items set app_contexts = ?
+    where session_id = ? and state = 'processing' and steered = 0 and id = ?
+    """
+priv const LIVE_TURN: str = """
+    select 1 from session_turns where session_id = ?1
+    union all select 1 from prompt_queue_items
+      where session_id = ?1 and state = 'processing' and steered = 0 and claim_order is not null
+    limit 1
+    """
+priv const CLAIMED_SESSIONS: str = """
+    select session_id from prompt_queue_items
+    where state = 'processing' and steered = 0 and claim_order is not null order by claim_order
+    """
+priv const TURN_SESSIONS: str = "select session_id from session_turns order by rowid"
+priv const FORGET_TURNS: str = "delete from session_turns"
+priv const ORPHAN_RUNNING: str = "update prompt_queue_items set claim_order = null where claim_order is not null"
+priv const CLEAR_CONTEXT: str = "delete from plugin_app_contexts where session_id = ? and view_id = ? and revision = ?"
+
+pub fn has_live_turn(mut db: server.db.Database, session: str) -> bool needs { server.db.Host } fails { server.db.Failure } { db.has(LIVE_TURN, [sql.text(session)])? }
+
+pub fn live_turn_sessions(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
+    let sessions = std.Set.new<str>()
+    let ordered: Vec<str> = []
+    for query in [CLAIMED_SESSIONS, TURN_SESSIONS] {
+        for session in db.texts(query, [])? { if sessions.insert(session.clone()) { ordered.push(session.clone()) } }
+    }
+    ordered
+}
+
+pub fn forget_earlier_server_turns(mut db: server.db.Database) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try forget_turns(mut db) })?
+}
+
+pub fn record_prompt_contexts(mut db: server.db.Database, session: str, prompt: str, delivered: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let contexts: Option<str> = if delivered.items().len == 0 { .None } else { .Some(delivered.to_json()) }
+    let _ = db.run(RECORD_CONTEXTS, [server.db.maybe(contexts), sql.text(session), sql.text(prompt)])?
+}
+
+pub fn complete_ended_prompt(mut db: server.db.Database, session: str, prompt: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.run(FINISH_RUNNING, [sql.text(session), sql.text(prompt)])? > 0
+}
+
+pub fn forget_session_turn(mut db: server.db.Database, session: str) needs { server.db.Host } fails { server.db.Failure } { let _ = db.run(END_TURN, [sql.text(session)])? }
+
+pub fn finish_prompt(mut db: server.db.Database, session: str, prompt: str, was_delivered: bool) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try finish_running_prompt(mut db, session, prompt, was_delivered) })?
+}
+
+priv fn forget_turns(mut db: server.db.Database) needs { server.db.Host } fails { server.db.Failure } {
+    let _ = db.run(FORGET_TURNS, [])?
+    let _ = db.run(ORPHAN_RUNNING, [])?
+}
+
+priv fn finish_running_prompt(mut db: server.db.Database, session: str, prompt: str, was_delivered: bool) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(running) = db.first<RunningPrompt>(RUNNING_PROMPT, [sql.text(session), sql.text(prompt)])? else { return false }
+    if was_delivered { clear_contexts(mut db, session, running)? }
+    let _ = db.run(FINISH_PROMPT, [sql.text(session), sql.text(running.id)])?
+    true
+}
+
+priv fn clear_contexts(mut db: server.db.Database, session: str, running: RunningPrompt) needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(raw) = running.app_contexts else { return }
+    let delivered = server.values.parse_json_text(raw) ?? server.values.null()
+    for context in delivered.items() {
+        let .Some(view_id) = context.owned("viewId") else { continue }
+        let .Some(revision) = context.number_of("revision") else { continue }
+        let _ = db.run(CLEAR_CONTEXT, [sql.text(session), sql.text(view_id), server.db.as_number(revision)])?
+    }
+}
+
+priv fn project_turn(mut db: server.db.Database, event: Event, payload: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let session = event.session_id
+    let turn = payload.owned("turnId")
+    if starts_turn(event.kind, payload) {
+        let _ = db.run(START_TURN, [sql.text(session), server.db.maybe(turn), sql.text(event.created_at)])?
+        return
+    }
+    if !ends_turn(event.kind, payload) || is_stale_end(mut db, session, turn, payload.owned("queueItemId"))? { return }
+    forget_session_turn(mut db, session)?
+}
+
+priv fn is_stale_end(mut db: server.db.Database, session: str, turn: Option<str>, prompt: Option<str>) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    if prompt is .Some(known) { return !db.has(RUNNING_PROMPT, [sql.text(session), sql.text(known)])? }
+    let .Some(ended) = turn else { return false }
+    match db.text(CURRENT_TURN, [sql.text(session)])? {
+        .Some(live) => live != ended,
+        .None => false,
+    }
+}

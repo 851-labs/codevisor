@@ -1,0 +1,40 @@
+namespace server.computer
+
+priv const PREFIX: str = "computer."
+priv const ONLY_ACTIONS: str = "Only Computer Use actions and observations are available in this REPL"
+priv const ERROR_NAMES: str = "^(?:Error: )+"
+
+pub fn answer_cell(run: server.gateway.Run, call: server.sandbox.ToolCall) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let tool = if call.path.starts_with(PREFIX) { "${call.path[PREFIX.len..]}" } else { "" }
+    if tool == "" || tool == "js" || tool == "reset" { fail server.sandbox.ToolProblem { message: ONLY_ACTIONS.clone() } }
+    let result = answer(run, tool, if call.args.is_object() { call.args.clone() } else { server.values.object() })
+    let said = text_of(result)
+    if result.is_on("isError") { fail server.sandbox.ToolProblem { message: said } }
+    if said == "" { return server.values.missing() }
+    let value = server.values.parse_json_text(said) ?? fail server.sandbox.ToolProblem { message: "Computer Use returned invalid JSON" }
+    if value.is_object() && image_of(result) is .Some(image) { value.with("image", image) } else { value }
+}
+
+fn run_script(run: server.gateway.Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.companion.Refusal } {
+    let code = args.owned("code") ?? fail refusal("code is required")
+    let finished = server.repls.run_cell(run, .Computer, code)
+    let blocks = server.repls.content_of(finished)
+    if finished.error is .Some(error) {
+        let shown = [text_block(server.text.replaced(std.text.split(error, "\n")[0], ERROR_NAMES, { _ => "" }))].to_vec()
+        shown.append_cloned(blocks)
+        return told_with(shown).with_flag("isError", true)
+    }
+    if finished.value is .Some(value) { blocks.append_cloned(shown_value(value)) }
+    told_with(blocks)
+}
+
+priv fn shown_value(value: server.values.Value) -> Vec<server.values.Value> {
+    if value.is_null() || value.is_missing() { return [] }
+    if value.as_text() is .Some(text) { return [text_block(text.to_owned())] }
+    if value.part("image") is .Some(image) {
+        let blocks = [text_block(value.clone().without("image").to_json())].to_vec()
+        if is_block(image) { blocks.push(image) }
+        return blocks
+    }
+    [text_block(value.to_json())]
+}

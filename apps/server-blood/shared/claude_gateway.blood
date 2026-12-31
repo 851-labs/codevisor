@@ -1,0 +1,136 @@
+namespace server.shared
+
+priv struct Call { account: str, method: str, address: str, headers: Vec<server.https.Header>, body: Vec<u8> }
+
+priv const ROUTE: str = "/harness/claude"
+priv const API: str = "https://api.anthropic.com"
+priv const CHAT_PATH: str = "^/chats/([^/]+)(/.*)$$"
+priv const MOST_BODY_BYTES: u64 = 33554432
+priv const PIECE_BYTES: u64 = 65536
+priv const FORWARDED: [str; 4] = ["content-type", "accept", "user-agent", "x-app"]
+priv const STRIPPED: [str; 6] = ["connection", "transfer-encoding", "content-length", "content-encoding", "set-cookie", "cache-control"]
+priv const POSTED: [str; 2] = ["/v1/messages", "/v1/messages/count_tokens"]
+priv const RECONNECT: str = "Reconnect this account in Codevisor."
+
+pub fn claude_address(app: server.app.App, chat: Option<str>) -> str {
+    let own = "${app.gateways.address()}$ROUTE"
+    if chat is .Some(id) { "$own/chats/$id" } else { own }
+}
+
+pub fn remember_bearer(app: server.app.App, account: str, secret: str) { app.shared.bearers.put(digest(secret), server.values.text(account)) }
+
+pub fn forget_bearer(app: server.app.App, secret: str) { app.shared.bearers.drop(digest(secret)) }
+
+pub fn forget_bearers(app: server.app.App, account: str) {
+    for name in app.shared.bearers.names() { if app.shared.bearers.get(name) is .Some(known) { if known.as_text() == .Some(account) { app.shared.bearers.drop(name) } } }
+}
+
+pub fn claude_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if !request.path.starts_with("$ROUTE/") { return .None }
+    if is_foreign(request) { return .Some(quiet(403)) }
+    let .Some(caller) = caller_of(app, request) else { return .Some(quiet(401)) }
+    let (chat, path) = split_path(request.path)
+    let is_known = (request.method == "POST" && POSTED.to_vec().contains(path)) || (request.method == "GET" && path == "/v1/models")
+    if !is_known { return .Some(quiet(404)) }
+
+    let body: Vec<u8> = if request.method == "POST" { connection.body(MOST_BODY_BYTES)?.view_of().to_vec() } else { [] }
+    let query = if request.target.contains("?") { "${request.target[request.path.len..]}" } else { "" }
+    let call = Call {
+        account: if server.managed.is_managed(app) { caller } else { chat_account(app, chat) ?? caller },
+        method: request.method.clone(),
+        address: app.settings.sign_in_address("$API$path$query"),
+        headers: [server.https.Header { name: header.name.clone(), value: header.value.clone() } for header in request.headers if is_forwarded(header.name)],
+        body,
+    }
+    .Some(pass_on(app, request, mut connection, call)?)
+}
+
+fn is_foreign(request: server.http.Request) -> bool { request.header("origin") is .Some(_) || !request.is_direct_local() }
+
+fn quiet(status: u16) -> server.http.Reply { server.http.empty(status).with_header("Cache-Control", "no-store") }
+
+priv fn pass_on(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, call: Call) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    let first = match try call.open(app, .None) {
+        .Ok((stream, secret)) => (move stream, secret),
+        .Err(refusal) => return reconnect(refusal),
+    }
+    let (stream, secret) = move first
+    let room: Vec<u8> = Vec.filled(PIECE_BYTES, 0)
+    let count = first_piece(stream, mut connection, mut room)
+    if stream.status() != 401 { return relay(request, mut connection, move stream, mut room, count)? }
+
+    stream.cancel()
+    server.https.Stream.release(move stream)
+    match move try call.open(app, .Some(secret)) {
+        .Ok((again, _)) => {
+            let ready = first_piece(again, mut connection, mut room)
+            relay(request, mut connection, move again, mut room, ready)?
+        },
+        .Err(refusal) => reconnect(refusal),
+    }
+}
+
+priv fn Call.open(call: Call, app: server.app.App, rejected: Option<str>) -> (server.https.Stream, str) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let bundle = if server.managed.is_managed(app) { server.managed.claude_token(app, call.account, rejected)? } else { token(app, call.account, rejected)? }
+    let secret = bundle.said("accessToken")
+    let headers = call.headers.clone()
+    headers.push(if is_key(bundle) { server.https.Header { name: "x-api-key", value: secret.clone() } } else { server.https.Header { name: "authorization", value: "Bearer $secret" } })
+    let is_local = call.address.starts_with("http://")
+    let request = server.https.Request { url: call.address.clone(), method: call.method.clone(), headers, raw_body: .Some(call.body.clone()), timeout_ms: 0, is_local, stays_put: true }
+    (server.vault.checked(try request.open())?, secret)
+}
+
+priv fn first_piece(stream: server.https.Stream, mut connection: server.http.Connection, mut room: Vec<u8>) -> u64 needs { server.app.AppHost } {
+    loop {
+        if stream.look(mut room) is .Some(count) { return count }
+        if connection.is_gone() {
+            stream.cancel()
+            return 0
+        }
+    }
+}
+
+priv fn relay(request: server.http.Request, mut connection: server.http.Connection, move stream: server.https.Stream, mut room: Vec<u8>, ready: u64) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Gone } {
+    defer server.https.Stream.release(move stream)
+    let status = stream.status()
+    if status == 0 { return reconnect(server.vault.outage(RECONNECT)) }
+    let headers = [server.http.header(header.name, std.text.trim(header.value)) for header in stream.headers() if !STRIPPED.to_vec().contains(std.text.lower(header.name))]
+    headers.push(server.http.header("Cache-Control", "no-store"))
+    connection.start_chunks(request, status.to_u16(), headers)?
+    let count = ready
+    while count > 0 {
+        connection.write_chunk(room[..count])?
+        count = first_piece(stream, mut connection, mut room)
+    }
+    if stream.problem() is .Some(_) { fail server.http.Gone {} }
+    connection.end_chunks()?
+    .Written
+}
+
+priv fn reconnect(refusal: server.vault.Refusal) -> server.http.Reply {
+    let is_signed_out = !refusal.is_outage && (refusal.reason == .SignInAgain || refusal.reason == .Revoked)
+    let error = server.values.object().with_text("type", "authentication_error").with_text("message", RECONNECT)
+    server.http.json(if is_signed_out { 401 } else { 503 }, server.values.object().with_text("type", "error").with("error", error)).with_header("Cache-Control", "no-store")
+}
+
+priv fn split_path(path: str) -> (Option<str>, str) {
+    let rest = "${path[ROUTE.len..]}"
+    if server.text.first_match(rest, CHAT_PATH) is .Some(found) { return (.Some(found.said(1)), found.said(2)) }
+    (.None, rest)
+}
+
+priv fn caller_of(app: server.app.App, request: server.http.Request) -> Option<str> {
+    let bearer = if server.text.first_match(request.header("authorization") ?? "", "(?i)^Bearer (.+)$$") is .Some(found) { Option<str>.Some(found.said(1)) } else { Option<str>.None }
+    let secret = server.text.either(bearer, request.header("x-api-key"))?
+    let known = app.shared.bearers.get(digest(secret))?
+    .Some(known.as_text()?.to_owned())
+}
+
+priv fn chat_account(app: server.app.App, chat: Option<str>) -> Option<str> needs { server.app.AppHost } {
+    let id = server.db.canonical_id(chat?)
+    let found: Option<server.values.Value> = try app.with_store({ mut store => server.workspaces.session_summary(mut store.db, id)? })
+    let known = found?
+    if known.is_text("harnessId", "claude-code") { known.owned("harnessAccountId") } else { .None }
+}
+
+priv fn is_forwarded(name: str) -> bool { name.starts_with("anthropic-") || FORWARDED.to_vec().contains(name) }

@@ -1,0 +1,28 @@
+namespace server.tabs
+
+struct Links { priv all: Vec<Link> = [] }
+
+priv struct Link { from: str, to: str }
+
+fn Links.new() -> Links { Links {} }
+
+fn Links.of(links: Links, from: str) -> Option<str> {
+    for link in links.all { if link.from == from { return .Some(link.to.clone()) } }
+    .None
+}
+
+fn Links.source_of(links: Links, to: str) -> Option<str> {
+    for link in links.all { if link.to == to { return .Some(link.from.clone()) } }
+    .None
+}
+
+fn Links.sources_of(links: Links, to: str) -> Vec<str> { [link.from.clone() for link in links.all if link.to == to] }
+
+fn Links.set(mut links: Links, from: str, to: str) {
+    links.drop(from)
+    links.all.push(Link { from: from.clone(), to: to.clone() })
+}
+
+fn Links.drop(mut links: Links, from: str) { links.all.retain({ link => link.from != from }) }
+
+fn Links.drop_to(mut links: Links, to: str) { links.all.retain({ link => link.to != to }) }

@@ -1,0 +1,42 @@
+namespace server.http
+
+@derive(Copy, Eq) pub enum Speech { Stream, Answering, Asking, Plain }
+
+priv const PLAIN_TEXT: u8 = 0
+priv const PLAIN_BINARY: u8 = 1
+priv const PLAIN_CLOSE: u8 = 2
+priv const PLAIN_HEAD_BYTES: u64 = 5
+priv const PLAIN_CODE_BYTES: u64 = 4
+
+fn plain_head(bytes: [u8], most: u64) -> Result<Option<FrameHead>, u16> {
+    let reader = std.bytes.Reader.new(bytes)
+    let .Some(first) = reader.u8() else { return .Ok(.None) }
+    let .Some(length) = reader.u32_be() else { return .Ok(.None) }
+    if length.to_u64() > most { return .Err(TOO_BIG) }
+    if first != PLAIN_TEXT && first != PLAIN_BINARY { return .Err(PROTOCOL_ERROR) }
+    let kind = if first == PLAIN_TEXT { TEXT } else { BINARY }
+    .Ok(.Some(FrameHead { kind, is_last: true, start: PLAIN_HEAD_BYTES, length: length.to_u64(), mask: [0; 4] }))
+}
+
+fn plain_frame(kind: u8, payload: [u8]) -> std.bytes.Bytes {
+    let framed = std.bytes.Bytes.with_capacity(payload.len + PLAIN_HEAD_BYTES + PLAIN_CODE_BYTES)
+    if kind == CLOSE { return plain_close(payload) }
+    framed.push_byte(if kind == TEXT { PLAIN_TEXT } else { PLAIN_BINARY })
+    framed.push_u32_be(payload.len.to_u32())
+    framed.push_bytes(payload)
+    framed
+}
+
+priv fn plain_close(ending: [u8]) -> std.bytes.Bytes {
+    let framed = std.bytes.Bytes.new()
+    framed.push_byte(PLAIN_CLOSE)
+    if ending.len < 2 {
+        framed.push_u32_be(0)
+        return framed
+    }
+    let reason = ending[2..]
+    framed.push_u32_be((PLAIN_CODE_BYTES + reason.len).to_u32())
+    framed.push_u32_be(ending[0].to_u32() * 256 + ending[1].to_u32())
+    framed.push_bytes(reason)
+    framed
+}

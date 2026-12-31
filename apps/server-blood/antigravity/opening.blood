@@ -1,0 +1,25 @@
+namespace server.antigravity
+
+pub fn open(host: server.harness.Host, emitter: server.harness.Emitter, opening: server.harness.Opening) -> Session needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    check_version(host, opening)?
+    let start = start_for(host, opening)?
+    let choices = Choices.of(available_models(host, opening)?)
+    let session = Session.begin(host, emitter, start, choices, opening.resume.clone() ?? "")
+    match try session.launch() {
+        .Ok(_) => move session,
+        .Err(failure) => {
+            Session.release(move session)
+            fail failure.clone()
+        },
+    }
+}
+
+priv fn start_for(host: server.harness.Host, opening: server.harness.Opening) -> Start needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let launch = account_launch(opening.launch_env(host.env_for(opening.folder)?))
+    let program = program_of(host, opening)?
+    let .Some(gateway) = opening.gateway else { return Start { program, folder: opening.folder.clone(), env: launch.env, args: launch.args } }
+    let setup = offer_tools(host, gateway, launch)?
+    let args = launch.args.clone()
+    args.append_cloned(setup.args)
+    Start { program, folder: opening.folder.clone(), env: setup.env, args }
+}

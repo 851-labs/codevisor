@@ -1,0 +1,46 @@
+namespace server.skills
+
+pub const SKILL_FILE: str = "SKILL.md"
+
+priv const LONGEST_NAME: u64 = 255
+priv const UNNAMED: str = "unnamed-skill"
+
+pub const RESERVED: [str; 14] = [
+    "execute",
+    "browser-use",
+    "computer-use",
+    "codevisor",
+    "codevisor-agents",
+    "codevisor-bots",
+    "codevisor-machines",
+    "codevisor-clients",
+    "codevisor-messages",
+    "codevisor-events",
+    "codevisor-ios",
+    "codevisor-plugins",
+    "attaching-files",
+    "create-codevisor-plugin",
+]
+
+pub fn folder_name_for(name: str) -> str {
+    let dashed = server.text.replaced(std.text.lower(name), "[^a-z0-9._]+", { _ => "-" })
+    let trimmed = server.text.replaced(server.text.replaced(dashed, "^[.-]+", { _ => "" }), "[.-]+$", { _ => "" })
+    if trimmed == "" { UNNAMED } else { server.text.first_units(trimmed, LONGEST_NAME).to_owned() }
+}
+
+pub fn is_inside(folder: str, path: str) -> bool {
+    let base = std.path.normalize(folder)
+    let wanted = std.path.normalize(path)
+    wanted == base || wanted.starts_with("$base/")
+}
+
+pub fn safe_child(folder: str, name: str) -> str fails { server.http.Refused } {
+    if name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0") { fail invalid("Invalid skill directory name: $name") }
+    server.files.join(folder, name)
+}
+
+pub fn invalid(message: str) -> server.http.Refused { server.http.coded(400, message, "invalid") }
+
+pub fn unknown(message: str) -> server.http.Refused { server.http.coded(404, message, "notFound") }
+
+pub fn taken(message: str) -> server.http.Refused { server.http.coded(409, message, "conflict") }

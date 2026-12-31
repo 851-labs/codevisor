@@ -1,0 +1,37 @@
+namespace server.managed
+
+pub linear struct PluginShelf { priv state: std.sync.Shared<std.sync.Mutex<PluginState>> }
+
+priv struct PluginState { finished: u64 = 0, trouble: Option<Trouble> = .None, rejected: Vec<str> = [] }
+
+pub fn PluginShelf.new() -> PluginShelf { PluginShelf { state: std.sync.Shared.new_mutex(PluginState {}) } }
+
+pub fn PluginShelf.share(shelf: PluginShelf) -> PluginShelf { PluginShelf { state: shelf.state.share() } }
+
+pub fn PluginShelf.release(move shelf: PluginShelf) {
+    let PluginShelf { state } = move shelf
+    std.sync.Shared.release_mutex(move state)
+}
+
+fn PluginShelf.finished(shelf: PluginShelf) -> u64 { shelf.state.with_mutex({ mut state => state.finished }) }
+
+fn PluginShelf.last_trouble(shelf: PluginShelf) -> Option<Trouble> { shelf.state.with_mutex({ mut state => state.trouble.clone() }) }
+
+fn PluginShelf.finish(shelf: PluginShelf, trouble: Option<Trouble>) {
+    shelf.state.with_mutex({ mut state =>
+        state.finished += 1
+        state.trouble = trouble.clone()
+    })
+}
+
+fn PluginShelf.reject(shelf: PluginShelf, credential: str) -> bool {
+    shelf.state.with_mutex({ mut state =>
+        let is_new = !state.rejected.contains(credential)
+        if is_new { state.rejected.push(credential.clone()) }
+        is_new
+    })
+}
+
+fn PluginShelf.rejected(shelf: PluginShelf) -> Vec<str> { shelf.state.with_mutex({ mut state => state.rejected.clone() }) }
+
+fn PluginShelf.keep_rejected(shelf: PluginShelf, known: Vec<str>) { shelf.state.with_mutex({ mut state => state.rejected = [id.clone() for id in state.rejected if known.contains(id)] }) }

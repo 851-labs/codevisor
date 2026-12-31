@@ -1,0 +1,82 @@
+namespace server.stress
+
+const USUAL_TITLE: str = "Transcript stress"
+const LIVE_ANSWER: str = "stress-live-answer"
+const LIVE_TURN: str = "stress-live"
+
+struct Fixture { folder: str, title: str, turns: u64, text: Option<str> }
+
+fn seed(app: server.app.App, fixture: Fixture) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let project = app.with_store({ mut store => server.workspaces.create_project(mut store.db, server.values.object().with_text("folderPath", fixture.folder))? })?
+    let _ = app.say("project.created", project.said("id"), project)?
+    let workspace = app.with_store({ mut store => server.workspaces.upsert_workspace(mut store.db, fixture.workspace_in(project))? })?
+    let chat = app.with_store({ mut store => server.workspaces.create_session(mut store.db, fixture.chat_in(project, workspace))? })?.said("id")
+
+    for turn in 0..fixture.turns { play_turn(app, chat, turn, fixture.text ?? markdown(turn))? }
+    ask_in(app, chat, "stress-live-user", "Live stress stream")?
+    start_turn(app, chat, LIVE_TURN)?
+
+    show(app, chat, workspace)?
+    server.values.object().with_text("sessionId", chat).with_text("workspaceId", workspace.said("id")).with_number("turns", fixture.turns)
+}
+
+fn answer_in(app: server.app.App, chat: str, message: str, phase: Option<str>, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let chunk = server.values.object()
+        .with_text("messageId", message)
+        .with_some_text("phase", phase)
+        .with_text("sessionUpdate", "agent_message_chunk")
+        .with("content", server.values.object().with_text("type", "text").with_text("text", text))
+    let _ = app.say("session.output", chat, chunk)?
+}
+
+fn end_turn(app: server.app.App, chat: str, turn: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let ended = server.values.object().with_text("turnState", "ended").with_text("turnId", turn).with_text("stopReason", "end_turn")
+    let _ = app.say("session.updated", chat, ended)?
+}
+
+priv fn Fixture.workspace_in(fixture: Fixture, project: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy_as("projectId", project, "id")
+        .with_text("name", fixture.title)
+        .with_flag("hasCustomName", true)
+        .with_text("rootDirectory", fixture.folder)
+}
+
+priv fn Fixture.chat_in(fixture: Fixture, project: server.values.Value, workspace: server.values.Value) -> server.values.Value needs { server.db.Host } {
+    server.values.object()
+        .with_copy_as("projectId", project, "id")
+        .with_text("harnessId", "codex")
+        .with_text("agentSessionId", "transcript-stress-${server.db.new_id()}")
+        .with_copy_as("workspaceId", workspace, "id")
+        .with_text("title", fixture.title)
+}
+
+priv fn play_turn(app: server.app.App, chat: str, turn: u64, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    ask_in(app, chat, "stress-user-$turn", "Stress turn ${turn + 1}: explain this implementation.")?
+    start_turn(app, chat, "stress-$turn")?
+    answer_in(app, chat, "stress-answer-$turn", .None, text)?
+    end_turn(app, chat, "stress-$turn")?
+}
+
+priv fn ask_in(app: server.app.App, chat: str, message: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let asked = server.chats.NewMessage { session: chat.clone(), role: "user", message: .Some(message.clone()), text: text.clone(), is_generating: false, attachments: .None }
+    app.with_store({ mut store => server.chats.append_message(mut store.db, asked)? })?
+}
+
+priv fn start_turn(app: server.app.App, chat: str, turn: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = app.say("session.updated", chat, server.values.object().with_text("turnState", "started").with_text("turnId", turn))?
+}
+
+priv fn show(app: server.app.App, chat: str, workspace: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let session = app.with_store({ mut store => server.workspaces.session_summary(mut store.db, chat)? })?
+    let _ = app.say("session.created", chat, session)?
+    let tab = server.values.object()
+        .with_text("providerId", "codevisor")
+        .with_text("paneType", "chat")
+        .with_copy("title", session)
+        .with_text("resourceKind", "session")
+        .with_text("resourceId", chat)
+    let pane = app.with_store({ mut store => server.workspaces.upsert_pane(mut store.db, workspace.said("id"), tab)? })?
+    let _ = app.say("workspace.updated", workspace.said("id"), workspace)?
+    let _ = app.say("workspace.pane.updated", pane.said("id"), pane)?
+}

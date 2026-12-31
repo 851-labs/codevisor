@@ -1,0 +1,71 @@
+namespace server.harness
+
+pub const FIRST_CALLBACK: u64 = 3221225472
+
+pub linear struct Callbacks { priv waiting: Waiting, priv to_server: server.wire.Outgoing }
+
+pub struct AccessToken { pub token: str, pub account: str, pub plan: str }
+
+pub fn Callbacks.new(to_server: server.wire.Outgoing) -> Callbacks { Callbacks { waiting: Waiting.new(FIRST_CALLBACK), to_server: to_server.share() } }
+
+pub fn Callbacks.share(callbacks: Callbacks) -> Callbacks { Callbacks { waiting: callbacks.waiting.share(), to_server: callbacks.to_server.share() } }
+
+pub fn Callbacks.release(move callbacks: Callbacks) needs { std.sys.Fs } {
+    let Callbacks { waiting, to_server } = move callbacks
+    Waiting.release(move waiting)
+    server.wire.Outgoing.close(move to_server)
+}
+
+pub fn Callbacks.note_reply(callbacks: Callbacks, id: u64, reply: server.values.Value) {
+    if reply.text_of("error") is .Some(message) {
+        let _ = callbacks.waiting.settle(id, .Refused { refusal: Refusal { message: message.to_owned() } })
+        return
+    }
+    let result = match reply.get("result") {
+        .Some(value) => value.to_owned(),
+        .None => server.values.null(),
+    }
+    let _ = callbacks.waiting.settle(id, .Given { value: result })
+}
+
+pub fn Callbacks.close(callbacks: Callbacks) { callbacks.waiting.close(Refusal { message: "The Codevisor server disconnected from the runner" }) }
+
+pub fn Callbacks.launch_environment(callbacks: Callbacks, env: server.environment.Environment) -> server.environment.Environment needs { std.sys.Fs } fails { Failure } {
+    let answered = callbacks.call("launchEnvironment", server.values.object().with("env", env.as_value()))?
+    environment_from(answered)
+}
+
+pub fn Callbacks.before_turn(callbacks: Callbacks, account: Account) needs { std.sys.Fs } fails { Failure } {
+    if !account.has_turn_hook { return }
+    let _ = callbacks.call("beforeTurn", server.values.object().with_number("account", account.ref))?
+}
+
+pub fn Callbacks.oauth_token(callbacks: Callbacks, account: Account, rejected: Option<str>) -> AccessToken needs { std.sys.Fs } fails { Failure } {
+    let asked = server.values.object().with_number("account", account.ref).with_some_text("rejectedAccessToken", rejected)
+    let answered = callbacks.call("oauthToken", asked)?
+    AccessToken {
+        token: (answered.text_of("accessToken") ?? "").to_owned(),
+        account: (answered.text_of("accountId") ?? "").to_owned(),
+        plan: (answered.text_of("planType") ?? "").to_owned(),
+    }
+}
+
+pub fn environment_from(value: server.values.Value) -> server.environment.Environment {
+    let entries: Vec<str> = []
+    for name in value.names() { if value.text_of(name) is .Some(text) { entries.push("$name=$text") } }
+    server.environment.Environment.of(entries)
+}
+
+priv fn Callbacks.call(callbacks: Callbacks, method: str, move params: server.values.Value) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    let pending = callbacks.waiting.begin()
+    let message = server.values.object()
+        .with_text("type", "call")
+        .with_number("id", pending.id)
+        .with_text("method", method)
+        .with("params", move params)
+    callbacks.to_server.send(server.wire.frame_of { mut e => message.write(mut e) })
+    match try Pending.receive(move pending) {
+        .Ok(value) => value.clone(),
+        .Err(refusal) => fail failed(refusal.message.clone()),
+    }
+}

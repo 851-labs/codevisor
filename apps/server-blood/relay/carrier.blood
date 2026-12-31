@@ -1,0 +1,47 @@
+namespace server.relay
+
+priv const CROWDED_BYTES: u64 = 16777216
+priv const EASING_NS: u64 = 5000000
+
+pub fn carrier_over(hub: Hub) -> Carrier { .Hub { hub: hub.share() } }
+
+pub fn Carrier.share(carrier: Carrier) -> Carrier {
+    match carrier {
+        .Hub { hub } => .Hub { hub: hub.share() },
+        .Line { outbox, machine } => .Line { outbox: outbox.share(), machine: machine.clone() },
+    }
+}
+
+pub fn Carrier.release(move carrier: Carrier) {
+    match move carrier {
+        .Hub { hub } => Hub.release(move hub),
+        .Line { outbox, machine } => server.http.Outbox.release(move outbox),
+    }
+}
+
+fn Carrier.is_ready(carrier: Carrier) -> bool {
+    match carrier {
+        .Hub { hub } => hub.is_ready(),
+        .Line { outbox, machine } => outbox.is_open(),
+    }
+}
+
+fn Carrier.answer(carrier: Carrier, peer: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Clock } {
+    match carrier {
+        .Hub { hub } => hub.carry(server.values.object().with_text("peerId", peer).with("frame", frame.shown()), payload),
+        .Line { outbox, machine } => outbox.send_binary(message_of([Envelope { header: server.values.object().with_text("machineId", machine).with("frame", frame.shown()), payload: payload.clone() }]).view_of()),
+    }
+}
+
+fn Carrier.ask(carrier: Carrier, machine: str, frame: Frame, payload: Vec<u8>) needs { std.sys.Clock } {
+    if carrier is .Hub { hub } { hub.carry(server.values.object().with_text("machineId", machine).with("frame", frame.shown()), payload) }
+}
+
+fn Carrier.ease(carrier: Carrier) needs { std.sys.Clock } { while carrier.waiting_bytes() > CROWDED_BYTES { std.sys.Clock.sleep(std.time.nanos(EASING_NS)) } }
+
+priv fn Carrier.waiting_bytes(carrier: Carrier) -> u64 {
+    match carrier {
+        .Hub { hub } => if hub.is_ready() { hub.waiting_bytes() } else { 0 },
+        .Line { outbox, machine } => outbox.waiting_bytes(),
+    }
+}

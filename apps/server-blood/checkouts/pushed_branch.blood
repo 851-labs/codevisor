@@ -1,0 +1,20 @@
+namespace server.checkouts
+
+priv const ORIGIN: str = "refs/remotes/origin/"
+
+pub fn pushed_branch(git: server.git.Git, at: server.git.Place) -> Option<str> needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    let .Some(branch) = current_branch(git, at) else { return .None }
+    let upstream = git.query("workspace-upstream", ["for-each-ref", "--format=%(upstream)", "--count=1", "refs/heads/$branch"], at)?
+    let pushed = if upstream.starts_with(ORIGIN) { upstream } else { "$ORIGIN$branch" }
+    if ref_exists(git, pushed, at)? { .Some(pushed[ORIGIN.len()..].clone()) } else { .None }
+}
+
+pub fn checkout_pushed_branch(git: server.git.Git, branch: str, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if !ref_exists(git, "$ORIGIN$branch", at)? { return false }
+    git.do_it("checkout-pushed-branch", ["checkout", "-B", branch.clone(), "--track", "origin/$branch"], at)?
+    true
+}
+
+priv fn ref_exists(git: server.git.Git, reference: str, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    git.query("workspace-branch", ["for-each-ref", "--format=%(refname)", "--count=1", reference.clone()], at)? == reference
+}

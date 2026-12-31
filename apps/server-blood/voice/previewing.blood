@@ -1,0 +1,104 @@
+namespace server.voice
+
+priv linear struct Previewing { app: server.app.App, line: OpenLine, session: server.values.Value, asked: std.sync.Shared<std.sync.Atomic<u64>>, done: std.sync.Sink<Told> }
+
+priv enum Told { Recorded { pcm: Vec<u8> }, Refused { problem: server.http.Refused } }
+
+@derive(Eq, Copy) priv enum Stage { Starting, Listening, Finished }
+
+priv struct Listening { stage: Stage, heard: Vec<u8>, silence_at: u64, quiet_at: u64, limit_at: u64 }
+
+priv const STEP_MS: u64 = 100
+priv const SILENCE_NS: u64 = 100000000
+priv const QUIET_AFTER_NS: u64 = 1500000000
+priv const LONGEST_NS: u64 = 15000000000
+priv const NEVER_NS: u64 = 9223372036854775807
+priv const TENTHS: u64 = 10
+priv const CLOSED_EARLY: str = "OpenAI closed the session before it began"
+
+fn recorded_preview(app: server.app.App, key: str, voice: str) -> Vec<u8> needs { server.app.AppHost } fails { server.http.Refused } {
+    let line = open_line(app, key, "")?
+    let done = std.sync.Channel.unbounded<Told>()
+    let previewing = Previewing { app: app.share(), line: move line, session: preview_session(voice), asked: std.sync.Shared.new_atomic<u64>(0), done: done.sink() }
+    app.crew.keep(std.sys.Thread.spawn<Previewing, ()>(move previewing, std.sys.Thread.Options {}, |move previewing| { Previewing.go(move previewing) }), { move refused => Previewing.end(move refused) })
+    let told: Option<Told> = try done.recv()
+    std.sync.Channel.release(move done)
+    match told {
+        .Some(.Recorded { pcm }) => without_silence(pcm, SAMPLE_RATE),
+        .Some(.Refused { problem }) => fail problem.clone(),
+        .None => fail server.http.refused(502, CLOSED_EARLY.clone()),
+    }
+}
+
+priv fn Previewing.go(move previewing: Previewing) needs { server.app.AppHost } {
+    let Previewing { app, line, session, asked, done } = move previewing
+    let OpenLine { connection, conversation } = move line
+    follow(app, mut conversation, mut connection, session, asked, done)
+    Previewing.end(Previewing { app: move app, line: OpenLine { connection: move connection, conversation: move conversation }, session, asked: move asked, done: move done })
+}
+
+priv fn follow(app: server.app.App, mut conversation: server.http.Conversation, mut connection: server.http.Connection, session: server.values.Value, asked: std.sync.Shared<std.sync.Atomic<u64>>, done: std.sync.Sink<Told>) needs { server.app.AppHost } {
+    let outbox = conversation.outbox.share()
+    outbox.send_json(server.values.object().with_text("type", "session.start").with("session", session.clone()))
+    let listening = Listening { stage: .Starting, heard: [], silence_at: NEVER_NS, quiet_at: NEVER_NS, limit_at: NEVER_NS }
+    conversation.hold(mut connection, STEP_MS, { moment, mut connection =>
+        let heard = event_in(moment)
+        let told = listening.hear(heard, outbox)
+        if told is .Some(outcome) {
+            let _ = done.try_send(outcome.clone())
+            hang_up(outbox, asked)
+        }
+        if heard.is_text("type", "session.closed") || is_overdue(asked) || app.is_closing() { outbox.close(server.http.NORMAL, "") }
+    })
+    if listening.stage == .Listening { let _ = done.try_send(.Recorded { pcm: listening.heard.clone() }) }
+    server.http.Outbox.release(move outbox)
+}
+
+priv fn Previewing.end(move previewing: Previewing) needs { server.app.AppHost } {
+    let Previewing { app, line, session, asked, done } = move previewing
+    std.sync.Sink.release(move done)
+    OpenLine.close(move line)
+    std.sync.Shared.release_atomic(move asked)
+    server.app.App.release(move app)
+}
+
+priv fn Listening.hear(mut listening: Listening, event: server.values.Value, outbox: server.http.Outbox) -> Option<Told> needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    match listening.stage {
+        .Starting => listening.start(event, now),
+        .Listening => listening.listen(event, outbox, now),
+        .Finished => .None,
+    }
+}
+
+priv fn Listening.start(mut listening: Listening, event: server.values.Value, now: u64) -> Option<Told> {
+    if event.is_text("type", "error") {
+        listening.stage = .Finished
+        return .Some(.Refused { problem: refusal(502, event) })
+    }
+    if !event.is_text("type", "session.started") { return .None }
+    listening.stage = .Listening
+    listening.silence_at = now + SILENCE_NS
+    listening.limit_at = now + LONGEST_NS
+    .None
+}
+
+priv fn Listening.listen(mut listening: Listening, event: server.values.Value, outbox: server.http.Outbox, now: u64) -> Option<Told> {
+    if event.is_text("type", "session.output_audio.delta") { listening.heard.append_copy(std.enc.base64_decode_vec_with(std.bytes.of_str(event.said("delta")), .Standard, .Lenient) ?? []) }
+    if event.is_text("type", "session.output_transcript.delta") { listening.quiet_at = now + QUIET_AFTER_NS }
+    if now >= std.num.min(listening.quiet_at, listening.limit_at) {
+        listening.stage = .Finished
+        return .Some(.Recorded { pcm: listening.heard.clone() })
+    }
+    if now >= listening.silence_at {
+        outbox.send_json(server.values.object().with_text("type", "session.input_audio.append").with_text("audio", silence()))
+        listening.silence_at += SILENCE_NS
+    }
+    outbox.wake_at(listening.silence_at)
+    .None
+}
+
+priv fn silence() -> str {
+    let quiet: Vec<u8> = Vec.filled(SAMPLE_RATE * BYTES_PER_SAMPLE / TENTHS, 0)
+    std.enc.base64_str(quiet, .Standard)
+}

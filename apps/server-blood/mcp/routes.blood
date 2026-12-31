@@ -1,0 +1,154 @@
+namespace server.mcp
+
+priv const NO_TOOLS: str = "MCP gateway unavailable"
+priv const ALWAYS_ON: str = "Codevisor can’t be turned off"
+priv const ONLY_SWITCHED: str = "Built-in automation providers can only be enabled or disabled"
+priv const NOT_REMOVABLE: str = "Built-in automation providers cannot be removed"
+priv const NEEDS_MACHINE: str = "signInNeedsMachine"
+priv const COMPLETE_PAGE: str = "/v1/mcps/oauth/complete"
+priv const NOT_FOUND: str = "MCP server not found"
+priv const GONE_MEANWHILE: str = "MCP server was removed while changing availability"
+priv const ABANDONED: str = "Codevisor couldn’t start it. Return to Codevisor to see why."
+priv const USUAL_HOST: str = "127.0.0.1"
+
+pub fn mcp_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("DELETE", "/v1/sign-in/:ticket")? is .Some(ticket) { return .Some(abandon(app, ticket)) }
+    if !request.path.starts_with("/v1/mcps") { return .None }
+    if !app.settings.has_tools { fail server.http.refused(501, NO_TOOLS) }
+    if request.id_along("/v1/mcps/:id/machine-state")? is .Some(id) { return .Some(machine_reply(app, request, mut connection, id)?) }
+    if request.is("GET", "/v1/mcps") { return .Some(server.http.ok(server.values.list([rated(app, entry) for entry in answered(try server.upstream.listed_servers(app))?]))) }
+    if request.is("POST", "/v1/mcps") { return .Some(server.http.created(answered(try server.upstream.create_server(app, connection.shaped("CreateMcpServerRequest")?, server.upstream.Making {}))?)) }
+    if request.is("POST", "/v1/mcps/detect-auth") { return .Some(server.http.ok(answered(try server.upstream.detected_auth(connection.shaped("DetectMcpAuthRequest")?.said("url")))?)) }
+    if request.id_at("GET", "/v1/mcps/:id/tools")? is .Some(id) { return .Some(server.http.ok(server.values.list(answered(try server.upstream.tools_of_server(app, id))?))) }
+    if request.id_at("POST", "/v1/mcps/:id/connect")? is .Some(id) { return .Some(server.http.ok(answered(try server.upstream.connect_server(app, id))?)) }
+    if request.id_at("POST", "/v1/mcps/:id/oauth-start")? is .Some(id) { return .Some(start_sign_in(app, request, id)?) }
+    if request.id_at("POST", "/v1/mcps/:id/oauth-disconnect")? is .Some(id) { return .Some(server.http.ok(answered(try server.upstream.end_sign_in(app, id))?)) }
+    if request.id_at("PATCH", "/v1/mcps/:id")? is .Some(id) { return .Some(update(app, mut connection, id)?) }
+    if request.id_at("DELETE", "/v1/mcps/:id")? is .Some(id) {
+        if server.gateway.is_automation(id) { fail server.http.refused(409, NOT_REMOVABLE) }
+        answered(try server.upstream.remove_server(app, id))?
+        return .Some(server.http.no_content())
+    }
+    .None
+}
+
+pub fn scope_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if request.at("PATCH", "/v1/projects/:id/mcps/:mcpId")? is .Some(found) {
+        let project = found.said("id")
+        let id = found.said("mcpId")
+        let is_on = wanted_state(app, mut connection, id)?
+        app.with_store({ mut store => server.mcp.set_for_project(mut store.db, project, id, is_on)? })?
+        server.gateway.refresh_inventories(app)
+        return .Some(server.http.ok(server.values.list(answered(try server.upstream.servers_shown_for(app, .Some(project), .None))?)))
+    }
+    if request.at("PATCH", "/v1/sessions/:id/mcps/:mcpId")? is .Some(found) {
+        let id = found.said("mcpId")
+        let is_on = wanted_state(app, mut connection, id)?
+        let chat = server.sessions.summary_of(app, found.said("id"))?
+        let session = chat.said("id")
+        app.with_store({ mut store => server.mcp.set_for_session(mut store.db, session, id, is_on)? })?
+        server.gateway.refresh_inventories(app)
+        return .Some(server.http.ok(server.values.list(answered(try server.upstream.servers_shown_for(app, chat.owned("projectId"), .Some(session)))?)))
+    }
+    .None
+}
+
+pub fn finish_page(app: server.app.App, request: server.http.Request) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    if !app.settings.has_tools { fail server.http.refused(501, NO_TOOLS) }
+    let state = request.said("state")
+    let code = request.said("code")
+    let scheme = app.handoffs.take_app(state)
+    if state == "" || code == "" {
+        if scheme is .None { fail server.http.bad_request("Missing OAuth callback data") }
+        return server.http.html(server.pages.finished_page(server.pages.NOT_FINISHED, scheme))
+    }
+    let finished = try server.upstream.finish_sign_in(app, state, code, request.asked("iss"))
+    let .Err(failure) = finished else { return server.http.html(server.pages.finished_page(server.pages.AUTHORIZED, scheme)) }
+    if scheme is .None { fail failure.refused() }
+    server.http.html(server.pages.finished_page("${server.pages.FAILED} ${failure.message}", scheme))
+}
+
+pub fn answered<T: ?Discard>(move outcome: Result<T, server.upstream.Problem>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail failure.refused(),
+    }
+}
+
+pub fn origin_of(request: server.http.Request) -> str { "http://${request.header("host") ?? USUAL_HOST}" }
+
+priv fn rated(app: server.app.App, entry: server.values.Value) -> server.values.Value { entry.clone().with_some_real("ageRating", server.plugins.age_rating(app, entry.owned("catalogId"))) }
+
+priv fn check_switch(id: str, is_on: Option<bool>) fails { server.http.Refused } { if server.gateway.is_always_on(id) && is_on == .Some(false) { fail server.http.refused(409, ALWAYS_ON) } }
+
+priv fn wanted_state(app: server.app.App, mut connection: server.http.Connection, id: str) -> bool needs { server.http.Wire } fails { server.http.Refused, server.http.Gone } {
+    if !app.settings.has_tools { fail server.http.refused(501, NO_TOOLS) }
+    let is_on = connection.shaped("UpdateMcpServerRequest")?.flag_of("enabled") ?? fail server.http.bad_request("enabled is required")
+    check_switch(id, .Some(is_on))?
+    is_on
+}
+
+priv fn update(app: server.app.App, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let request = connection.shaped("UpdateMcpServerRequest")?
+    check_switch(id, request.flag_of("enabled"))?
+    if server.gateway.is_automation(id) && request.names().to_vec().any({ name => name != "enabled" }) { fail server.http.refused(409, ONLY_SWITCHED) }
+    server.http.ok(answered(try server.upstream.update_server(app, id, request, .None))?)
+}
+
+priv fn start_sign_in(app: server.app.App, request: server.http.Request, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let scheme = server.pages.app_scheme(request.asked("app"))
+    let ticket = request.said("ticket")
+    let origin = origin_of(request)
+    let begun = try server.upstream.begin_sign_in(app, id, server.upstream.Begin { origin: origin.clone(), is_cross_device: request.said("crossDevice") == "1", app: scheme.clone() })
+    match begun {
+        .Ok(.Page { url }) => {
+            app.handoffs.remember_app(url, scheme)
+            let address = with_return_app(url, origin, scheme)
+            app.handoffs.send_on(ticket, address)
+            server.http.created(server.values.object().with_text("authorizationUrl", address))
+        },
+        .Ok(.NeedsMachine { message }) => {
+            app.handoffs.refuse(ticket, message)
+            fail server.http.coded(409, message, NEEDS_MACHINE)
+        },
+        .Err(failure) => {
+            app.handoffs.refuse(ticket, failure.message)
+            fail failure.refused()
+        },
+    }
+}
+
+priv fn abandon(app: server.app.App, ticket: str) -> server.http.Reply needs { std.sys.Clock } {
+    app.handoffs.refuse(ticket, ABANDONED)
+    server.http.ok(server.values.object().with_flag("abandoned", true))
+}
+
+priv fn with_return_app(url: str, origin: str, scheme: Option<str>) -> str {
+    let .Some(known) = scheme else { return url.clone() }
+    if url == "$origin$COMPLETE_PAGE" { "$url?app=${server.text.uri_component(known)}" } else { url.clone() }
+}
+
+priv fn machine_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    let entry = found_server(app, id, NOT_FOUND)?
+    if request.method == "GET" { return server.http.ok(machine_state(app, entry)?) }
+    if request.method != "PUT" { fail server.http.refused(405, "Method not allowed") }
+    let is_on = connection.shaped("SetMachineMcpEnabledRequest")?.is_on("enabled")
+    check_switch(id, .Some(is_on))?
+    if is_on && !entry.is_on("enabled") { let _ = answered(try server.upstream.update_server(app, id, server.values.object().with_flag("enabled", true), .None))? }
+    server.syncing.set_server_here(app, entry.said("name"), is_on)?
+    server.http.ok(machine_state(app, found_server(app, id, GONE_MEANWHILE)?)?)
+}
+
+priv fn found_server(app: server.app.App, id: str, missing: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    for entry in answered(try server.upstream.listed_servers(app))? { if entry.is_text("id", id) { return entry.clone() } }
+    fail server.http.not_found(missing)
+}
+
+priv fn machine_state(app: server.app.App, entry: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let is_off_here = server.syncing.servers_off_here(app)?.contains(entry.said("name"))
+    server.values.object()
+        .with_text("machineId", app.settings.id)
+        .with("server", entry.clone())
+        .with_flag("disabledHere", is_off_here)
+        .with_flag("enabled", entry.is_on("enabled") && !is_off_here)
+}

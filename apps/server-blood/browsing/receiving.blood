@@ -1,0 +1,54 @@
+namespace server.browsing
+
+fn receive_file(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let target = absolute_path(app, request.said("path"))?
+    let conflict = asked_conflict(request)?
+    let folder = server.files.folder_of(target)
+    checked(try server.files.make_folder(folder, false), write_excuses(folder))?
+    let staged = server.files.staging_path(target)
+    let file = server.files.create_staging(staged) catch { thrown => fail refusal_of(thrown, write_excuses(target)) }
+    let outcome = write_body(mut connection, file)
+    std.sys.Fs.close_quiet(move file)
+    match outcome {
+        .Whole => {},
+        .Cut => {
+            server.files.remove_quietly(staged)
+            fail server.http.Gone {}
+        },
+        .Failed { thrown } => {
+            server.files.remove_quietly(staged)
+            fail refusal_of(thrown, write_excuses(target))
+        },
+    }
+    let placed = checked(try server.files.place_upload(staged, target, conflict), write_excuses(target))?
+    server.http.created(server.values.object().with_text("path", placed))
+}
+
+priv enum Receiving { Whole, Cut, Failed { thrown: server.thrown.Thrown } }
+
+priv fn write_body(mut connection: server.http.Connection, file: std.os.Fd) -> Receiving needs { server.app.AppHost } {
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let .Ok(has_more) = try connection.next_part(mut piece) else { return .Cut }
+        if (try server.files.write_all(file, piece.view_of())) is .Err(thrown) { return .Failed { thrown } }
+        if !has_more { return .Whole }
+    }
+}
+
+priv fn asked_conflict(request: server.http.Request) -> server.files.UploadConflict fails { server.http.Refused } {
+    let asked = request.asked("conflict") ?? "keepBoth"
+    match asked {
+        "keepBoth" => .KeepBoth,
+        "replace" => .Replace,
+        _ => fail server.http.coded(400, "Unknown conflict option: $asked", "invalid_conflict"),
+    }
+}
+
+priv fn write_excuses(path: str) -> Vec<Excuse> {
+    [
+        unwritable(path),
+        excuse(["EEXIST", "ENOTDIR", "EISDIR", "ENOTEMPTY"], 409, "Something is in the way: $path", "path_conflict"),
+        excuse(["ENOSPC", "EDQUOT"], 507, "Not enough disk space for $path", "no_space"),
+    ]
+}

@@ -1,0 +1,119 @@
+namespace server.boot
+
+priv const TRANSIENT: [str; 6] = [
+    "codevisor-server.sqlite.lock", "codevisor-server.sqlite.server-lock", "codevisor-server.sqlite.server-lock-journal",
+    "codevisor-server.sqlite.server-owner.json", "server-startup.json", "server.pid",
+]
+priv const SERVICE: str = "/etc/systemd/system/codevisor-server.service"
+priv const SERVICE_MODE: i32 = 420
+priv const RELOAD_NS: u64 = 30000000000
+
+pub fn move_linux_data(places: Places, boot_id: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Some(source) = places.old_linux_data else { return }
+    let journal = server.files.join(server.files.folder_of(places.data), "linux-data-migration.json")
+    if !server.files.exists_itself(source) && !server.files.exists_itself(journal) { return update_service(source, places.database)? }
+    let guard = take_lease(server.files.join(server.files.folder_of(places.data), "linux-data-migration"), boot_id, true)?
+    let moved = try move_guarded(source, places, journal, boot_id)
+    Lease.release(move guard)
+    moved?
+    update_service(source, places.database)?
+}
+
+priv fn move_guarded(source: str, places: Places, journal: str, boot_id: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Ok(info) = try server.files.item_info(source) else {
+        if is_resuming(journal, source, places.data) {
+            link(places.data, source)?
+            server.files.remove_quietly(journal)
+        }
+        return
+    }
+    if info.kind == .Symlink {
+        if server.files.canonical_or_same(source) != server.files.canonical_or_same(places.data) { fail server.thrown.Thrown.plain("Cannot migrate unexpected legacy data symlink: $source") }
+        return server.files.remove_quietly(journal)
+    }
+    let held = take_lease(server.files.join(source, DATABASE), boot_id, true)?
+    let moved = try move_held(source, places, journal, boot_id)
+    Lease.release(move held)
+    moved?
+    remove_transient(source)
+    server.files.remove_empty_folder(source)?
+    link(places.data, source)?
+    server.files.remove_quietly(journal)
+    std.sys.Stdio.eprintln("Codevisor data migration complete: ${places.data}")
+}
+
+priv fn move_held(source: str, places: Places, journal: str, boot_id: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let target: Option<std.sys.Stat> = try server.files.item_info(places.data)
+    if target is .Some(info) && info.kind == .Symlink {
+        if server.files.canonical_or_same(places.data) != server.files.canonical_or_same(source) { fail server.thrown.Thrown.plain("Cannot migrate into a custom data symlink: ${places.data}") }
+        server.files.remove(places.data)?
+    }
+    let held = take_lease(places.database, boot_id, true)?
+    let moved = try move_entries(source, places, journal)
+    Lease.release(move held)
+    moved?
+}
+
+priv fn move_entries(source: str, places: Places, journal: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let has_both = server.files.exists_itself(server.files.join(source, DATABASE)) && server.files.exists_itself(places.database)
+    if has_both && !is_resuming(journal, source, places.data) {
+        fail server.thrown.Thrown.plain("Both $source and ${places.data} contain a database. Both copies were preserved; choose which installation to keep before upgrading.")
+    }
+    let names = [entry.name.clone() for entry in server.files.entries_of(source)? if !TRANSIENT.to_vec().contains(entry.name)]
+    for name in names { check_free(server.files.join(source, name), server.files.join(places.data, name))? }
+    server.files.write_privately(journal, journal_text(source, places.data))?
+    std.sys.Stdio.eprintln("Migrating Codevisor data from $source to ${places.data}")
+    for name in names { move_without_overwriting(server.files.join(source, name), server.files.join(places.data, name))? }
+}
+
+priv fn check_free(from: str, to: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    if !server.files.exists_itself(to) { return }
+    let source = server.files.item_info(from)?
+    let target = server.files.item_info(to)?
+    if source.kind == .Dir && target.kind == .Dir {
+        for entry in server.files.entries_of(from)? { check_free(server.files.join(from, entry.name), server.files.join(to, entry.name))? }
+        return
+    }
+    if !holds_the_same(from, source, to, target)? { fail server.thrown.Thrown.plain("Cannot migrate $from: $to contains different data. Both copies were preserved.") }
+}
+
+priv fn remove_transient(source: str) needs { std.sys.Fs } { for name in TRANSIENT { server.files.remove_quietly(server.files.join(source, name)) } }
+
+priv fn journal_text(source: str, target: str) -> str { server.values.object().with_number("version", 1).with_text("source", source).with_text("target", target).to_json() }
+
+priv fn is_resuming(journal: str, source: str, target: str) -> bool needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of(journal)
+    text == .Some(journal_text(source, target))
+}
+
+priv fn link(target: str, path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } { server.files.link_unless_there(target, path)? }
+
+priv fn update_service(source: str, database: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let .Ok(original) = try server.files.text_of(SERVICE) else { return }
+    let updated = with_database(original, server.files.join(source, DATABASE), database)
+    if updated == original { return }
+    let earlier = "$SERVICE.before-canonical-data"
+    if !server.files.exists_itself(earlier) { server.files.write_text(earlier, original)? }
+    let staging = "$SERVICE.canonical-data.tmp"
+    server.files.write_text(staging, updated)?
+    server.files.set_mode(staging, SERVICE_MODE)
+    server.files.rename(staging, SERVICE)?
+    let launch = server.processes.Launch { program: "systemctl", args: ["daemon-reload"], timeout_ns: RELOAD_NS }
+    if launch.answer() is .None { std.sys.Stdio.eprintln("Updated the service data path; systemd reload was unavailable") }
+}
+
+pub fn with_database(service: str, source: str, database: str) -> str {
+    let quoted = "\"${std.text.replace(std.text.replace(std.text.replace(database, "\\", "\\\\"), "\"", "\\\""), "%", "%%")}\""
+    let lines: Vec<str> = [if line.starts_with("ExecStart=") { rewritten(line.clone(), source, quoted) } else { line.clone() } for line in std.text.split(service, "\n")]
+    std.text.join(lines, "\n")
+}
+
+priv fn rewritten(line: str, source: str, quoted: str) -> str {
+    for flag in ["--db=", "--db "] {
+        for form in ["\"$source\"", "'$source'", source.clone()] {
+            let given = "$flag$form"
+            if line.ends_with(given) || std.text.contains(line, "$given ") { return std.text.replace(line, given, "$flag$quoted") }
+        }
+    }
+    line.clone()
+}

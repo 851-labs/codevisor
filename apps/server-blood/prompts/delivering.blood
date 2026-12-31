@@ -1,0 +1,34 @@
+namespace server.prompts
+
+pub fn deliver(app: server.app.App, chat: str, id: str, delivery: str, is_in_order: bool = false) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if !server.sessions.has_live_turn(app, chat)? { return idle_outcome(app, chat, id)? }
+    if delivery != "steer" && server.sessions.bot_of_chat(app, chat)? is .None { return delivered("queued") }
+    if is_waiting_for_update(app, chat)? { return delivered("queued").with_flag("steerDeclined", true) }
+    let is_steered = if is_in_order { steer_through(app, chat, id)? } else { steer_one(app, chat, id)? }
+    if is_steered { return delivered("steered") }
+    if !server.sessions.has_live_turn(app, chat)? { return idle_outcome(app, chat, id)? }
+    delivered("queued").with_flag("steerDeclined", true)
+}
+
+fn send_now(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !holds(queue_of(app, chat)?, id) { fail server.http.not_found("Queued prompt not found: $id") }
+    let _ = app.with_store({ mut store => server.chats.reorder_prompts(mut store.db, chat, [id.clone()])? })?
+    deliver(app, chat, id, "steer")?
+}
+
+fn accepted(chat: str, id: str, outcome: server.values.Value) -> server.values.Value { server.values.object().with_flag("accepted", true).with_text("sessionId", chat).with_text("queueItemId", id).with_all(outcome) }
+
+fn delivered(how: str) -> server.values.Value { server.values.object().with_text("delivered", how) }
+
+priv fn idle_outcome(app: server.app.App, chat: str, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if is_waiting_for_update(app, chat)? { return delivered("queued") }
+
+    let queue = queue_of(app, chat)?
+    let is_next = queue.len() > 0 && queue[0].said("id") == id
+    delivered(if is_next { "sent" } else { "queued" })
+}
+
+priv fn holds(queue: Vec<server.values.Value>, id: str) -> bool {
+    for item in queue { if item.said("id") == id { return true } }
+    false
+}

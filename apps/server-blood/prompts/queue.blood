@@ -1,0 +1,68 @@
+namespace server.prompts
+
+const HANDOFF_OPENING: str = "<codevisor-event type=\"bot.handoff\">"
+const EVENT_CLOSING: str = "</codevisor-event>"
+
+pub fn dispatch_lane(chat: str) -> str { "dispatch:${std.text.lower(chat)}" }
+
+pub fn steer_lane(chat: str) -> str { "steer:${std.text.lower(chat)}" }
+
+pub fn queue_of(app: server.app.App, chat: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.chats.queued_prompts(mut store.db, chat)? })? }
+
+pub fn shown_queue(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } { server.values.list(app.with_store({ mut store => server.chats.visible_prompts(mut store.db, chat)? })?) }
+
+pub fn publish_queue(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.delivery.write_queue(mut store, chat)? })?
+    shown_queue(app, chat)?
+}
+
+pub fn queue_from_system(app: server.app.App, chat: str, text: str) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), origin: .Some("system") })? })?
+}
+
+pub fn queue_first(app: server.app.App, chat: str, text: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store =>
+        let item = server.chats.queue_prompt(mut store.db, server.chats.NewPrompt { session: chat.clone(), text: text.clone(), origin: .Some("system") })?
+        let _ = server.chats.reorder_prompts(mut store.db, chat, [item.said("id")])?
+    })? })?
+}
+
+fn claim_next(app: server.app.App, chat: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store => store.atomic({ mut store =>
+        attach_handoff(mut store, chat)?
+        join_wake_ups(mut store, chat)?
+        let claimed = server.chats.claim_prompt(mut store.db, chat, .None)?
+        server.delivery.write_queue(mut store, chat)?
+        claimed
+    })? })?
+}
+
+fn claim_one(app: server.app.App, chat: str, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.chats.claim_prompt(mut store.db, chat, .Some(id.clone()))? })? }
+
+fn is_event(item: server.values.Value) -> bool { item.is_text("origin", "system") }
+
+fn is_handoff(item: server.values.Value) -> bool {
+    let text = item.said("text")
+    let .Ok(at) = try text.find(EVENT_CLOSING) else { return false }
+    is_event(item) && text.starts_with(HANDOFF_OPENING) && at + EVENT_CLOSING.len() == text.len()
+}
+
+priv fn attach_handoff(mut store: server.app.Store, chat: str) needs { server.db.Host } fails { server.db.Failure } {
+    let queue = server.chats.queued_prompts(mut store.db, chat)?
+    if queue.len() < 2 || !is_handoff(queue[0]) { return }
+    let text = "${queue[0].said("text")}\n\n${queue[1].said("text")}"
+    let _ = server.chats.update_prompt(mut store.db, chat, queue[1].said("id"), text, .None)?
+    server.chats.delete_prompt(mut store.db, chat, queue[0].said("id"))?
+}
+
+priv fn join_wake_ups(mut store: server.app.Store, chat: str) needs { server.db.Host } fails { server.db.Failure } {
+    let wake_ups: Vec<server.values.Value> = []
+    for item in server.chats.queued_prompts(mut store.db, chat)? {
+        if !is_event(item) { break }
+        wake_ups.push(item.clone())
+    }
+    if wake_ups.len() < 2 { return }
+    let text = std.text.join([item.said("text") for item in wake_ups], "\n\n")
+    let _ = server.chats.update_prompt(mut store.db, chat, wake_ups[0].said("id"), text, .None)?
+    for at in 1..wake_ups.len() { server.chats.delete_prompt(mut store.db, chat, wake_ups[at].said("id"))? }
+}

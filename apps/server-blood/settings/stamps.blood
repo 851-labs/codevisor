@@ -1,0 +1,14 @@
+namespace server.settings
+
+pub fn next_stamp(device: str, entries: Vec<server.values.Value>, now: f64) -> server.values.Value {
+    let latest: Option<server.values.Value> = .None
+    for entry in entries { if latest is .None || is_newer(entry, latest ?? server.values.object()) { latest = .Some(entry.clone()) } }
+    let after = (latest ?? server.values.object()).record("timestamp")
+    let wall = after.number_of("wallMs") ?? -1.0
+    if now > wall { return stamp(now, 0.0, device) }
+    stamp(wall, (after.number_of("counter") ?? 0.0) + 1.0, device)
+}
+
+pub fn synced_entry(key: str, value: server.values.Value, timestamp: server.values.Value) -> server.values.Value { server.values.object().with_text("key", key).with("value", value.clone()).with("timestamp", timestamp.clone()) }
+
+priv fn stamp(wall: f64, counter: f64, device: str) -> server.values.Value { server.values.object().with_real("wallMs", wall).with_real("counter", counter).with_text("deviceId", device) }

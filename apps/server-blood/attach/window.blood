@@ -1,0 +1,28 @@
+namespace server.attach
+
+priv const KEYBOARD: i32 = 0
+priv const WINDOW: i32 = 1
+
+fn raw_keyboard() -> Option<std.sys.TtyMode> needs { std.sys.Stdio, std.sys.Tty } {
+    if !std.sys.Stdio.is_tty(KEYBOARD) { return .None }
+    let keyboard = std.os.from_raw(KEYBOARD)
+    let mode: Option<std.sys.TtyMode> = try std.sys.Tty.raw_mode(keyboard)
+    let _ = std.os.into_raw(move keyboard)
+    mode
+}
+
+fn calm_keyboard(mode: Option<std.sys.TtyMode>) needs { std.sys.Tty } {
+    let .Some(known) = mode else { return }
+    let keyboard = std.os.from_raw(KEYBOARD)
+    let _ = try std.sys.Tty.restore(keyboard, known)
+    let _ = std.os.into_raw(move keyboard)
+}
+
+fn window_size() -> Size needs { std.sys.Tty } {
+    let window = std.os.from_raw(WINDOW)
+    let seen = try std.sys.Tty.winsize(window)
+    let _ = std.os.into_raw(move window)
+    let .Ok(size) = seen else { return Size {} }
+    if size.cols == 0 || size.rows == 0 { return Size {} }
+    Size { cols: size.cols.to_u64(), rows: size.rows.to_u64() }
+}

@@ -1,0 +1,10 @@
+namespace server.sweeps
+
+priv const TURNS_ROUND: str = "turns"
+
+pub fn sweep_turns(app: server.app.App) needs { server.app.AppHost } {
+    if !app.rounds.add(TURNS_ROUND) { return }
+    defer { let _ = app.rounds.drop(TURNS_ROUND) }
+    log_failure("settle turns that went quiet", try server.prompts.settle_quiet_turns(app))
+    server.projects.refresh_origins(app)
+}

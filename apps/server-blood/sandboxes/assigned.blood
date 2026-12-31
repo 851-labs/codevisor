@@ -1,0 +1,27 @@
+namespace server.sandboxes
+
+priv const NO_LOCAL_SANDBOXES: str = "This machine doesn't host local sandboxes"
+priv const RETRY_PATH: str = "^/api/sandboxes/[^/]+/retry$$"
+
+fn require_local_host(app: server.app.App) fails { server.http.Refused } { if server.managed.is_managed(app) { fail server.http.refused(501, NO_LOCAL_SANDBOXES) } }
+
+fn local_providers(app: server.app.App) -> server.values.Value needs { server.gauges.Machine } {
+    if server.managed.is_managed(app) { return server.values.object().with("providers", server.values.list([])).with("capabilities", server.values.texts([])).with("maximums", server.values.object()) }
+    server.values.object().with("providers", server.values.list(provider_infos())).with("capabilities", server.values.texts(host_capabilities())).with("maximums", host_maximums())
+}
+
+fn with_assigned_project(app: server.app.App, body: server.values.Value) -> server.values.Value {
+    if !server.managed.is_managed(app) || body.has("repoUrl") || body.has("restoreFrom") { return body.clone() }
+    let project = server.managed.assignment_of(app).project
+    let .Some(repository) = project.repository else { return body.clone() }
+    if std.text.lower(body.said("projectId")) != std.text.lower(project.id) { return body.clone() }
+    let named = if body.has("projectName") { body.clone() } else { body.clone().with_text("projectName", project.name) }
+    named.with_text("repoUrl", repository)
+}
+
+fn follow_retry(app: server.app.App, method: str, path: str, answer: Option<server.values.Value>) needs { server.app.AppHost } {
+    if method != "POST" || !server.text.matches(path, RETRY_PATH) || !server.managed.is_managed(app) { return }
+    let sandbox = answer ?? server.values.missing()
+    let is_own = sandbox.record("agent").is_text("createdByAgentMachineId", app.settings.id)
+    if is_own && sandbox.said("id") != "" { app.later(.FollowCloudSandbox, server.values.object().with_copy_as("sandboxId", sandbox, "id")) }
+}

@@ -1,0 +1,107 @@
+namespace server.signins
+
+priv const CHECK_PATIENCE_NS: u64 = 10000000000
+priv const LATE_CHECK: str = "Codex sign-in check timed out"
+priv const DEVICE_PAGE: str = "https://auth.openai.com/codex/device"
+priv const NOT_SAVED: str = "Sign-in could not be saved. Try signing in again."
+priv const LOOK_NS: u64 = 100000000
+
+fn read_codex_account(app: server.app.App, place: Place) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let deadline = std.sys.Clock.now() + CHECK_PATIENCE_NS
+    let talk = start_talk(app, place, server.codex.arguments(false), server.codex.dialect())?
+    defer Talk.end(move talk, app)
+    let _ = talk.ask_by("initialize", codex_introduction(), deadline, LATE_CHECK)?
+    talk.client.notify("initialized", .None)
+    talk.ask_by("account/read", server.values.object().with_flag("refreshToken", false), deadline, LATE_CHECK)?
+}
+
+fn codex_standing(read: server.values.Value) -> server.values.Value {
+    let account = read.record("account")
+    if read.object_of("account") is .None {
+        return check_result(if read.flag_of("requiresOpenaiAuth") == .Some(false) { "notRequired" } else { "unauthenticated" })
+            .with("authMethod", server.values.null())
+            .with("email", server.values.null())
+            .with("detail", server.values.null())
+    }
+    let email = account.owned("email")
+    check_result("authenticated")
+        .with_text("authMethod", account.owned("type") ?? "codex")
+        .with("email", server.values.maybe_text(email))
+        .with_some_text("label", account.filled("email"))
+        .with("detail", server.values.maybe_text(account.owned("planType")))
+}
+
+fn sign_out_of_codex(app: server.app.App, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = open_codex(app, place)?
+    defer Talk.end(move talk, app)
+    let _ = talk.ask("account/logout", server.values.object())?
+}
+
+fn Attempt.sign_in_to_codex(attempt: Attempt, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = open_codex(attempt.app, place)?
+    let ending = try attempt.follow_codex(talk)
+    Talk.end_fully(move talk)
+    match ending? {
+        .Granted => attempt.finish_codex(true),
+        .Refused => attempt.finish_codex(false),
+        .Dropped => {},
+    }
+}
+
+priv enum Ending { Granted, Refused, Dropped }
+
+priv fn open_codex(app: server.app.App, place: Place) -> Talk needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = start_talk(app, place, server.codex.arguments(false), server.codex.dialect())?
+    if (try talk.ask("initialize", codex_introduction())) is .Err(failure) {
+        Talk.end(move talk, app)
+        fail failure.clone()
+    }
+    talk.client.notify("initialized", .None)
+    move talk
+}
+
+priv fn Attempt.follow_codex(attempt: Attempt, talk: Talk) -> Ending needs { server.app.AppHost } fails { server.harness.Failure } {
+    let wanted = attempt.method ?? attempt.app.usual_codex_method()
+    let started = talk.ask("account/login/start", server.values.object().with_text("type", wanted))?
+    let login = started.owned("loginId")
+    attempt.show(codex_flow(started, wanted))
+    loop {
+        if attempt.app.is_closing() { return .Dropped }
+        if move attempt.next_word(0) is .Some(word) {
+            if login is .Some(id) && word.is_cancel() { let _: Option<server.values.Value> = try talk.ask("account/login/cancel", server.values.object().with_text("loginId", id)) }
+            Word.release(move word)
+            return .Dropped
+        }
+        match talk.next(LOOK_NS) {
+            .Some(.Notice { method: "account/login/completed", params }) => {
+                let named = params.owned("loginId")
+                if named is .None || named == login { return if params.is_on("success") { .Granted } else { .Refused } }
+            },
+            .Some(.Ended { .. }) => return .Refused,
+            _ => {},
+        }
+    }
+}
+
+priv fn Attempt.finish_codex(attempt: Attempt, is_granted: bool) needs { server.app.AppHost } {
+    let is_saved = is_granted && attempt.adopt()
+    if !is_saved { attempt.note_failure(NOT_SAVED) }
+    attempt.say_outcome(is_saved)
+}
+
+priv fn server.app.App.usual_codex_method(app: server.app.App) -> str { if app.settings.prefers_device_codes() { "chatgptDeviceCode" } else { "chatgpt" } }
+
+priv fn codex_flow(started: server.values.Value, wanted: str) -> server.values.Value {
+    if wanted == "chatgptDeviceCode" {
+        return server.values.object()
+            .with_text("kind", "deviceCode")
+            .with_text("verificationUrl", started.owned("verificationUrl") ?? DEVICE_PAGE)
+            .with_text("userCode", started.said("userCode"))
+    }
+    server.values.object().with_text("kind", "browser").with_text("url", started.said("authUrl"))
+}
+
+priv fn codex_introduction() -> server.values.Value {
+    let info = server.values.object().with_text("name", "Codevisor").with_text("title", "Codevisor").with_text("version", "0.1.0")
+    server.values.object().with("capabilities", server.values.object().with_flag("experimentalApi", true)).with("clientInfo", info)
+}

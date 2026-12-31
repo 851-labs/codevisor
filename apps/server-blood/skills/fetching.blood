@@ -1,0 +1,41 @@
+namespace server.skills
+
+fn fetch_source(app: server.app.App, source: Source, staging: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    match source {
+        .Site { url } => {
+            fetch_site(url, staging)?
+            staging.clone()
+        },
+        .Git { url, branch, within } => {
+            clone_source(app, url, branch, staging)?
+            let .Some(path) = within else { return staging.clone() }
+            let wanted = server.files.join(staging, path)
+            if !is_inside(staging, wanted) { fail invalid("Invalid source path: $path") }
+            wanted
+        },
+    }
+}
+
+priv fn clone_source(app: server.app.App, url: str, branch: Option<str>, staging: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(reason) = clone_problem(app, url, branch, staging) else { return }
+    let at_branch = if branch is .Some(name) { " ($name)" } else { "" }
+    fail invalid("Couldn't fetch $url$at_branch: $reason")
+}
+
+priv fn clone_problem(app: server.app.App, url: str, branch: Option<str>, staging: str) -> Option<str> needs { server.app.AppHost } {
+    let env = app.environments.of_shell()
+    let git = server.git.Git.new()
+    defer server.git.Git.release(move git)
+    let program: str = match try git.executable(.Some(env.clone())) {
+        .Ok(found) => found.clone(),
+        .Err(missing) => return .Some(missing.message.clone()),
+    }
+    let args: Vec<str> = ["clone", "--depth", "1"]
+    if branch is .Some(name) { args.append_cloned(["--branch", name.clone()]) }
+    args.append_cloned(["--", url.clone(), staging.clone()])
+    let launch = server.processes.Launch { program, args, env: .Some(server.checkouts.without_questions(env)) }
+    match try launch.output() {
+        .Ok(output) => if output.status == .Code(0) { .None } else { .Some(launch.complaint(output)) },
+        .Err(thrown) => .Some(thrown.message.clone()),
+    }
+}

@@ -1,0 +1,28 @@
+namespace server.telemetry
+
+struct Circumstances { channel: str, flags: Vec<str> }
+
+const FLAG_MARK: str = "flag_"
+priv const SETTINGS: str = "settings"
+
+fn is_shared(app: server.app.App, choice: str) -> bool needs { server.app.AppHost } {
+    let entries: Option<Vec<server.values.Value>> = try app.with_store({ mut store => server.settings.synced_entries(mut store.db, SETTINGS)? })
+    (entries ?? []).any({ entry => entry.is_text("key", choice) && entry.is_on("value") && !entry.is_on("deleted") })
+}
+
+fn circumstances_of(app: server.app.App) -> Circumstances needs { server.app.AppHost } {
+    let flags: Option<Vec<str>> = try app.with_store({ mut store => server.settings.flags_on(mut store.db)? })
+    let sorted = flags ?? []
+    sorted.sort()
+    Circumstances { channel: server.updates.synced_channel(app) ?? "stable", flags: sorted }
+}
+
+fn system_name() -> str {
+    match std.os.target() {
+        .MacOs => "darwin",
+        .Windows => "win32",
+        _ => "linux",
+    }
+}
+
+fn processor_name() -> str { if std.os.host_cpu() == .X86_64 { "x64" } else { "arm64" } }

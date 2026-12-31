@@ -1,0 +1,14 @@
+namespace server.harness
+
+priv const SNIPPET_LENGTH: u64 = 60
+priv const SHORTEST_SNIPPET: u64 = 20
+
+pub fn task_snippet(objective: str) -> str {
+    let said = std.text.trim(objective)
+    let line = std.text.trim(said[..said.find("\n") ?? said.len])
+    if server.text.unit_length(line) <= SNIPPET_LENGTH { return line.clone() }
+    let cut = server.text.first_units(line, SNIPPET_LENGTH)
+    let boundary = cut.rfind(" ") ?? 0
+    let end = if boundary > SHORTEST_SNIPPET { boundary } else { cut.len }
+    "${std.text.trim_end(cut[..end])}…"
+}

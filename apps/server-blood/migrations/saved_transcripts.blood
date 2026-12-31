@@ -1,0 +1,162 @@
+namespace server.migrations
+
+@derive(sql.Row) struct ImportedPart { place: i64, item_id: str, kind: str, size: i64 }
+
+@derive(sql.Row) struct SetupEvent { subject_id: str, kind: str, created_at: str, payload: str }
+
+struct ImportPlace { row: i64, offset: i64 }
+
+priv const TRANSCRIPTS: str = "persisted-transcript-state-v1"
+priv const IMPORT_PLACE: str = "transcript-import-cursor-v1"
+priv const SETUP_PLACE: str = "setup-state-cursor-v1"
+priv const IMPORT_BLOCK: i64 = 8192
+priv const BLOCKS_AT_ONCE: i64 = 256
+priv const START_TRANSCRIPTS: str = """
+    insert into backfill_jobs (id, name, state, cursor, completed, total, updated_at)
+      values (?, 'Persist transcript state', 'running', '0', 0, ?, ?)
+    """
+priv const CLEAR_TRANSCRIPTS: str = """
+    delete from transcript_body_chunks; delete from transcript_body_fields; delete from transcript_text_chunks;
+    delete from transcript_heads; delete from transcript_entries; delete from session_state;
+    """
+priv const EVENT_COUNT: str = "select count(*) from session_events"
+priv const EVENTS_TO_SAVE: str = """
+    select rowid as id, length(cast(payload as blob)) as bytes from session_events
+      where rowid > ? order by rowid limit 256
+    """
+priv const SAVED_EVENT: str = "select * from session_events where rowid = ?"
+priv const EVENTS_THROUGH: str = "select count(*) from session_events where rowid <= ?"
+priv const NEXT_PART: str = """
+    select rowid as place, item_id, kind, length(text) as size from chat_parts
+      where rowid >= ? and kind in ('text', 'plan') order by rowid limit 1
+    """
+priv const HAS_ENTRY: str = "select 1 from transcript_entries where item_id = ? and category = ? limit 1"
+priv const INSERT_IMPORTED: str = """
+    insert into transcript_entries(item_id, entry_key, position, revision, category, payload)
+      values (?, ?, 0, 0, ?, ?)
+    """
+priv const IMPORTED_BLOCK: str = "select substr(text, ?, ?) from chat_parts where rowid = ?"
+priv const SETUP_EVENTS: str = """
+    select id, length(cast(payload as blob)) as bytes from events where id > ?
+      and kind in ('worktree.setup', 'project.setup') order by id limit 256
+    """
+priv const SETUP_EVENT: str = "select subject_id, kind, created_at, payload from events where id = ?"
+
+priv fn save_transcripts(mut db: server.db.Database) needs { Host } fails { server.db.Failure } {
+    let existing = stored_job(mut db, TRANSCRIPTS)?
+    if existing is .Some(known) && known.state == "completed" { return }
+    let job = match existing {
+        .Some(known) => Job { id: TRANSCRIPTS, title: "Saving chat history", completed: known.completed, total: known.total, cursor: known.place() },
+        .None => db.atomic({ mut db => try start_transcripts(mut db) })?,
+    }
+    job.report("running")?
+    let outcome = try save_history(mut db, mut job)
+    job.settle(mut db, outcome)?
+}
+
+priv fn start_transcripts(mut db: server.db.Database) -> Job needs { Host } fails { server.db.Failure } {
+    let total = db.whole(EVENT_COUNT, [])? ?? 0
+    db.script(CLEAR_TRANSCRIPTS)?
+    let _ = db.run(START_TRANSCRIPTS, [sql.text(TRANSCRIPTS), .Int(total), sql.text(server.db.now())])?
+    Job { id: TRANSCRIPTS, title: "Saving chat history", completed: 0, total, cursor: 0 }
+}
+
+priv fn save_history(mut db: server.db.Database, mut job: Job) needs { Host } fails { server.db.Failure } {
+    save_events(mut db, mut job)?
+    import_parts(mut db, job)?
+    save_setups(mut db, job)?
+    let rows = db.whole(EVENTS_THROUGH, [.Int(job.cursor)])? ?? 0
+    if rows != job.total || job.completed != job.total {
+        fail server.db.failed_with("Transcript migration verification failed: ${job.completed}/${job.total} events projected ($rows source rows)")
+    }
+    db.atomic({ mut db => try finish_transcripts(mut db, job) })?
+}
+
+priv fn finish_transcripts(mut db: server.db.Database, job: Job) needs { Host } fails { server.db.Failure } {
+    start_journals(mut db)?
+    job.complete(mut db)?
+}
+
+priv fn save_events(mut db: server.db.Database, mut job: Job) needs { Host } fails { server.db.Failure } {
+    loop {
+        let batch = within_batch(db.all<Sized>(EVENTS_TO_SAVE, [.Int(job.cursor)])?)
+        if batch.len() == 0 { return }
+        job.completed += batch.len().to_i64()
+        job.cursor = batch[batch.len() - 1]
+        db.atomic({ mut db => try save_event_batch(mut db, batch, job) })?
+        job.report("running")?
+    }
+}
+
+priv fn save_event_batch(mut db: server.db.Database, batch: Vec<i64>, job: Job) needs { Host } fails { server.db.Failure } {
+    for at in batch {
+        let .Some(event) = db.first<server.chats.Event>(SAVED_EVENT, [.Int(at)])? else { continue }
+        let payload = server.values.parse_json_text(event.payload) ?? server.values.null()
+        if payload.is_object() { server.chats.project_transcript_state(mut db, event, event.chat_item_id, payload)? }
+    }
+    job.checkpoint(mut db)?
+}
+
+priv fn import_parts(mut db: server.db.Database, job: Job) needs { Host } fails { server.db.Failure } {
+    let place = import_place(mut db)?
+    loop {
+        let from = if place.offset > 0 { place.row } else { place.row + 1 }
+        let .Some(part) = db.first<ImportedPart>(NEXT_PART, [.Int(from)])? else { return }
+        place = db.atomic({ mut db => try import_part(mut db, part, place.offset) })?
+        job.report("running")?
+    }
+}
+
+priv fn import_place(mut db: server.db.Database) -> ImportPlace needs { Host } fails { server.db.Failure } {
+    let stored = server.chats.stored_object(db.meta(IMPORT_PLACE)? ?? "")
+    ImportPlace { row: (stored.number_of("rowid") ?? 0.0).to_i64(), offset: (stored.number_of("offset") ?? 0.0).to_i64() }
+}
+
+priv fn import_part(mut db: server.db.Database, part: ImportedPart, offset: i64) -> ImportPlace needs { Host } fails { server.db.Failure } {
+    let key = if part.kind == "plan" { "plan" } else { "imported-text" }
+    if offset == 0 && !starts_import(mut db, part, key)? { return remember_import(mut db, ImportPlace { row: part.place, offset: 0 })? }
+
+    let at = std.num.max(1, offset)
+    let end = std.num.min(part.size + 1, at + BLOCKS_AT_ONCE * IMPORT_BLOCK)
+    while at < end {
+        let block = db.text(IMPORTED_BLOCK, [.Int(at), .Int(IMPORT_BLOCK), .Int(part.place)])? ?? ""
+        server.chats.append_text(mut db, part.item_id, key, block)?
+        at += IMPORT_BLOCK
+    }
+    remember_import(mut db, ImportPlace { row: part.place, offset: if at > part.size { 0 } else { at } })?
+}
+
+priv fn starts_import(mut db: server.db.Database, part: ImportedPart, key: str) -> bool needs { Host } fails { server.db.Failure } {
+    if part.size == 0 || db.has(HAS_ENTRY, [sql.text(part.item_id), sql.text(part.kind)])? { return false }
+    let payload = server.values.object()
+        .with_text("sessionUpdate", if part.kind == "plan" { "plan_document" } else { "agent_message_chunk" })
+        .with_text("messageId", key)
+    let _ = db.run(INSERT_IMPORTED, [sql.text(part.item_id), sql.text(key), sql.text(part.kind), sql.text(payload.to_json())])?
+    true
+}
+
+priv fn remember_import(mut db: server.db.Database, place: ImportPlace) -> ImportPlace needs { Host } fails { server.db.Failure } {
+    let stored = server.values.object().with_real("rowid", place.row.to_f64()).with_real("offset", place.offset.to_f64())
+    db.set_meta(IMPORT_PLACE, stored.to_json())?
+    place.clone()
+}
+
+priv fn save_setups(mut db: server.db.Database, job: Job) needs { Host } fails { server.db.Failure } {
+    let cursor = std.num.parse_i64(db.meta(SETUP_PLACE)? ?? "0") ?? 0
+    loop {
+        let batch = within_batch(db.all<Sized>(SETUP_EVENTS, [.Int(cursor)])?)
+        if batch.len() == 0 { return }
+        db.atomic({ mut db => try save_setup_batch(mut db, batch) })?
+        cursor = batch[batch.len() - 1]
+        job.report("running")?
+    }
+}
+
+priv fn save_setup_batch(mut db: server.db.Database, batch: Vec<i64>) needs { Host } fails { server.db.Failure } {
+    for id in batch {
+        let .Some(event) = db.first<SetupEvent>(SETUP_EVENT, [.Int(id)])? else { continue }
+        let payload = server.values.parse_json_text(event.payload) ?? server.values.null()
+        server.chats.project_setup(mut db, event.subject_id, event.kind, id, event.created_at, payload)?
+    }
+    db.set_meta(SETUP_PLACE, "${batch[batch.len() - 1]}")?
+}

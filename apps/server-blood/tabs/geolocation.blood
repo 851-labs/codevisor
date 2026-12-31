@@ -1,0 +1,81 @@
+namespace server.tabs
+
+struct Sharing { session: str, origins: Vec<str> }
+
+priv const ORIGIN: str = r"^(https?://)(?:[^/?#@]*@)?([^/?#]*)"
+priv const USUAL_ACCURACY: f64 = 10.0
+priv const PANE_HAS_NONE: str = "The built-in pane can't be given a location, so pages there are refused one. Run a task that needs a location in the managed browser: browser.use_backend({ backend: 'managed' })."
+priv const NOT_OURS: str = "This browser can't be given a location by the agent; it asks its user for location access itself"
+
+pub fn Browser.set_location(browser: Browser, page: Page, args: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    if browser.kind == .Builtin { fail server.thrown.Thrown.plain(PANE_HAS_NONE.clone()) }
+    let position = position_in(args)?
+    browser.look({ mut state => state.start_sharing(page.session) })
+    let _ = browser.send_to(page, "Emulation.setGeolocationOverride", position)?
+    let origin = web_origin(browser.information(page)?.address) ?? return position
+    let is_known = browser.look({ mut state => !state.share_with(page.session, origin) })
+    if is_known { return position }
+    let _ = browser.send("Browser.grantPermissions", location_grant(origin), .None) catch { _ => fail server.thrown.Thrown.plain(NOT_OURS.clone()) }
+    position
+}
+
+pub fn Browser.clear_location(browser: Browser, page: Page) needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let origins = browser.look({ mut state => state.stop_sharing(page.session) })
+    if browser.is_owned { browser.withhold_location(page.session) } else {
+        let _ = browser.send_to(page, "Emulation.clearGeolocationOverride", server.values.object())?
+    }
+    for origin in origins { let _: Option<server.values.Value> = try browser.send("Browser.setPermission", location_refusal(origin), .None) }
+}
+
+fn State.answers_to_location(mut state: State, event: server.cdp.Event) -> Vec<Command> {
+    if event.method == "Target.detachedFromTarget" { let _ = state.stop_sharing(event.params.said("sessionId")) }
+    if event.method != "Page.frameNavigated" { return [] }
+    let session = event.session.clone() ?? return []
+    let frame = event.params.record("frame")
+    if frame.has("parentId") { return [] }
+    let origin = web_origin(frame.said("url")) ?? return []
+    if !state.share_with(session, origin) { return [] }
+    [Command { method: "Browser.grantPermissions", params: location_grant(origin), session: .None }]
+}
+
+pub fn web_origin(address: str) -> Option<str> {
+    let found = server.text.first_match(server.text.web_url(address)?, ORIGIN)?
+    .Some("${found.said(1)}${found.said(2)}")
+}
+
+priv fn State.start_sharing(mut state: State, session: str) {
+    if !state.sharing.any({ sharing => sharing.session == session }) { state.sharing.push(Sharing { session: session.clone(), origins: [] }) }
+}
+
+priv fn State.share_with(mut state: State, session: str, origin: str) -> bool {
+    let at = state.sharing.find_index({ sharing => sharing.session == session }) ?? return false
+    if state.sharing[at].origins.contains(origin) { return false }
+    state.sharing[at].origins.push(origin.clone())
+    true
+}
+
+priv fn State.stop_sharing(mut state: State, session: str) -> Vec<str> {
+    let origins: Vec<str> = []
+    for sharing in state.sharing { if sharing.session == session { origins.append_cloned(sharing.origins) } }
+    state.sharing.retain({ sharing => sharing.session != session })
+    origins
+}
+
+priv fn position_in(args: server.values.Value) -> server.values.Value fails { server.thrown.Thrown } {
+    let latitude = number_between(args, "latitude", -90.0, 90.0) ?? fail server.thrown.Thrown.plain("latitude must be a number from -90 to 90")
+    let longitude = number_between(args, "longitude", -180.0, 180.0) ?? fail server.thrown.Thrown.plain("longitude must be a number from -180 to 180")
+    let wanted: Option<f64> = if args.has("accuracy") { number_between(args, "accuracy", 0.0, std.f64.INFINITY) } else { .Some(USUAL_ACCURACY) }
+    let accuracy = wanted ?? fail server.thrown.Thrown.plain("accuracy must be a distance in metres, 0 or more")
+    server.values.object().with_real("latitude", latitude).with_real("longitude", longitude).with_real("accuracy", accuracy)
+}
+
+priv fn number_between(args: server.values.Value, name: str, least: f64, most: f64) -> Option<f64> {
+    let number = args.number_of(name)?
+    if number >= least && number <= most { .Some(number) } else { .None }
+}
+
+priv fn location_grant(origin: str) -> server.values.Value { server.values.object().with("permissions", server.values.texts(["geolocation"])).with_text("origin", origin) }
+
+priv fn location_refusal(origin: str) -> server.values.Value {
+    server.values.object().with("permission", server.values.object().with_text("name", "geolocation")).with_text("setting", "denied").with_text("origin", origin)
+}

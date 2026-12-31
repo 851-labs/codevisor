@@ -1,0 +1,26 @@
+namespace server.plugins
+
+priv const LONGEST_REASON: u64 = 300
+
+pub fn take_webhook(app: server.app.App, payload: server.values.Value) needs { server.app.AppHost } { server.plugins.events.take_webhook(app, payload) }
+
+pub fn finish_relayed_sign_in(app: server.app.App, callback: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let .Err(refused) = try finish_relayed(app, callback) else { return server.values.object().with_flag("ok", true) }
+    std.sys.Stdio.eprintln("A relayed sign-in didn't finish: ${refused.message}")
+    server.cloud.refused_sign_in(server.text.first_units(refused.message, LONGEST_REASON).to_owned())
+}
+
+priv fn finish_relayed(app: server.app.App, callback: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused } {
+    let state = callback.said("state")
+    if is_account_sign_in(app, state) { return server.plugins.routes.finish(app, state, callback.owned("code"), callback.owned("error"))? }
+    if !app.settings.has_tools { fail server.http.refused(501, "Plugins aren't available on this machine") }
+    let code = callback.owned("code") ?? fail server.http.bad_request(callback.owned("error") ?? "The sign-in returned no code")
+    let _ = server.mcp.answered(try server.upstream.finish_sign_in(app, state, code, callback.owned("issuer")))?
+}
+
+priv fn is_account_sign_in(app: server.app.App, state: str) -> bool needs { server.app.AppHost } {
+    try { server.plugins.accounts.owns_state(app, state)? } catch {
+        server.http.Refused { .. } => false,
+        server.db.Failure { .. } => false,
+    }
+}

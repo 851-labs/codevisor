@@ -1,0 +1,91 @@
+namespace server.browsing
+
+priv const MOST_BYTES: u64 = 524288000
+priv const FOREVER: str = "private, max-age=31536000, immutable"
+priv const UNKNOWN_TYPE: str = "application/octet-stream"
+priv const PNG: [u8; 4] = [0x89, 0x50, 0x4e, 0x47]
+priv const JPEG: [u8; 3] = [0xff, 0xd8, 0xff]
+priv const GIF: [u8; 4] = [0x47, 0x49, 0x46, 0x38]
+priv const WEBP: [u8; 4] = [0x57, 0x45, 0x42, 0x50]
+priv const WEBP_AT: u64 = 8
+
+fn keep_attachment(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    refuse_known_size(request)?
+    let intake = app.cabinet.start() catch { thrown => fail refusal_of(thrown, []) }
+    match take_body(mut connection, mut intake) {
+        .Taken => {},
+        .Stopped => {
+            server.attachments.Intake.abandon(move intake)
+            fail server.http.Gone {}
+        },
+        .Refused { refusal } => {
+            server.attachments.Intake.abandon(move intake)
+            fail refusal
+        },
+    }
+    let stored = server.attachments.Intake.finish(move intake) catch { thrown => fail refusal_of(thrown, []) }
+    let file = described(request, stored)
+    app.with_store({ mut store => server.attachments.create_disk_file(mut store.db, file)? })?
+    server.http.created(file.metadata())
+}
+
+fn serve_attachment(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, id: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let file = server.attachments.disk_file(app, id)?
+    let mime = file.metadata.said("mimeType")
+    if request.method == "GET" && request.said("preview") == "1" {
+        return send_picture(preview_of(app, file.path, mime, file.metadata.said("sha256"))?, FOREVER)
+    }
+    let size = (file.metadata.number_of("sizeBytes") ?? 0.0).to_u64()
+    send_download(request, mut connection, Download { path: file.path.clone(), name: file.metadata.said("name"), mime, size, caching: FOREVER })?
+}
+
+priv fn refuse_known_size(request: server.http.Request) fails { server.http.Refused } {
+    let size = server.text.number_in(request.header("content-length") ?? "0") ?? 0.0
+    if size > MOST_BYTES.to_f64() { fail too_large() }
+}
+
+priv enum Taking { Taken, Stopped, Refused { refusal: server.http.Refused } }
+
+priv fn take_body(mut connection: server.http.Connection, mut intake: server.attachments.Intake) -> Taking needs { server.app.AppHost } {
+    let received: u64 = 0
+    let piece = std.bytes.Bytes.new()
+    loop {
+        piece.clear()
+        let .Ok(has_more) = try connection.next_part(mut piece) else { return .Stopped }
+        received += piece.len()
+        if received > MOST_BYTES { return .Refused { refusal: too_large() } }
+        if (try intake.take(piece.view_of())) is .Err(thrown) { return .Refused { refusal: refusal_of(thrown, []) } }
+        if !has_more { return .Taken }
+    }
+}
+
+priv fn too_large() -> server.http.Refused { server.http.coded(413, "Choose a file smaller than 500 MB.", "file_too_large") }
+
+priv fn described(request: server.http.Request, stored: server.attachments.Stored) -> server.attachments.NewFile needs { server.app.AppHost } {
+    let mime = std.text.trim((request.header("content-type") ?? UNKNOWN_TYPE).split(";")[0]).clone()
+    server.attachments.NewFile {
+        id: server.db.new_id(),
+        name: safe_name(request.asked("name") ?? "attachment"),
+        kind: kind_of(stored.header, mime),
+        mime_type: mime,
+        size: stored.size.to_i64(),
+        sha256: stored.sha256.clone(),
+        created_at: server.db.now(),
+    }
+}
+
+fn safe_name(name: str) -> str {
+    let cleaned = server.text.replaced(server.text.replaced(name, r"[/\\:\x00]", { _ => "_" }), r"^\.+", { _ => "" })
+    if cleaned.is_empty() { "attachment" } else { cleaned }
+}
+
+fn kind_of(header: Vec<u8>, mime: str) -> str {
+    let is_image = has_mark(header, PNG.to_vec(), 0) || has_mark(header, JPEG.to_vec(), 0) || has_mark(header, GIF.to_vec(), 0) || has_mark(header, WEBP.to_vec(), WEBP_AT)
+    if is_image || mime.starts_with("image/") { "image" } else { "file" }
+}
+
+priv fn has_mark(header: Vec<u8>, mark: Vec<u8>, at: u64) -> bool {
+    if header.len() < at + mark.len() { return false }
+    for index in 0..mark.len() { if header[at + index] != mark[index] { return false } }
+    true
+}

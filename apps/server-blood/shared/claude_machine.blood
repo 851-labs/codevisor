@@ -1,0 +1,76 @@
+namespace server.shared
+
+struct ClaudeMachine { folder: str, service: str, is_usual: bool, env: server.environment.Environment }
+
+struct RefreshLocks { current: server.files.FolderLock, legacy: Option<server.files.FolderLock> }
+
+priv const TEST_FOLDER: str = "claude-machine-login-devtest"
+priv const SIGN_IN: str = "claudeAiOauth"
+priv const STALE_AFTER_NS: i64 = 60000000000
+priv const REFRESHING: str = "Claude Code is refreshing its login"
+priv const STILL_THERE: str = "Claude Code's login is still in the Keychain"
+
+fn claude_machine(app: server.app.App) -> ClaudeMachine needs { server.app.AppHost } {
+    let env = app.environments.latest_of_shell()
+    let chosen = env.get("CODEVISOR_CLAUDE_CONFIG_DIR")
+    let is_test = app.settings.worktree_name_style == "development"
+    let is_usual = !is_test && chosen is .None
+    let folder = chosen ?? (if is_test { server.files.join(app.settings.data, TEST_FOLDER) } else { env.get("CLAUDE_CONFIG_DIR") ?? "${env.get("HOME") ?? app.settings.home}/.claude" })
+    let service = env.get("CODEVISOR_CLAUDE_KEYCHAIN_SERVICE") ?? claude_service(folder, is_usual && env.get("CLAUDE_CONFIG_DIR") is .None)
+    ClaudeMachine { folder, service, is_usual, env }
+}
+
+fn ClaudeMachine.read(machine: ClaudeMachine, app: server.app.App) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.vault.Refusal } { claude_bundle_at(app, machine.folder, machine.service, "managed", machine.env, machine.is_usual)? }
+
+fn ClaudeMachine.sign_out(machine: ClaudeMachine, app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    strip_file(server.files.join(machine.folder, ".credentials.json"))?
+    if has_keychain(app.settings) { strip_item(claude_item(machine.service, machine.env))? }
+}
+
+fn forget_profile_sign_in(app: server.app.App, folder: str) -> bool needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let path = server.files.join(folder, ".credentials.json")
+    let had_file = server.files.exists_itself(path)
+    server.vault.checked(try server.files.remove_if_there(path))?
+    if !has_keychain(app.settings) { return had_file }
+    let had_item = claude_item(claude_service(folder, false), app.environments.latest_of_shell()).remove()?
+    had_file || had_item
+}
+
+fn ClaudeMachine.lock(machine: ClaudeMachine) -> RefreshLocks needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { server.vault.Refusal } {
+    server.vault.checked(try server.files.create_folders(machine.folder))?
+    let current = server.vault.checked(try server.files.try_folder_lock(server.files.join(machine.folder, ".oauth_refresh.lock"), STALE_AFTER_NS))? ?? fail server.vault.outage(REFRESHING)
+    errdefer current.give()
+    let whole = server.vault.checked(try server.files.real_path(machine.folder))?
+    match try server.files.try_folder_lock("$whole.lock", STALE_AFTER_NS) {
+        .Ok(.Some(legacy)) => RefreshLocks { current, legacy: .Some(legacy.clone()) },
+        .Ok(.None) => fail server.vault.outage(REFRESHING),
+        .Err(_) => RefreshLocks { current, legacy: .None },
+    }
+}
+
+fn RefreshLocks.are_held(locks: RefreshLocks) -> bool needs { std.sys.Fs } {
+    if !locks.current.is_held() { return false }
+    if locks.legacy is .Some(legacy) { legacy.is_held() } else { true }
+}
+
+fn RefreshLocks.give(locks: RefreshLocks) needs { std.sys.Fs } {
+    if locks.legacy is .Some(legacy) { legacy.give() }
+    locks.current.give()
+}
+
+priv fn strip_file(path: str) needs { std.sys.Fs, std.os.Libc, std.sys.Random } fails { server.vault.Refusal } {
+    let document = document_at(path)? ?? return
+    if !document.has(SIGN_IN) { return }
+    let rest = document.without(SIGN_IN)
+    if rest.names().len == 0 { return server.vault.checked(try server.files.remove(path))? }
+    server.vault.checked(try server.files.write_privately(path, rest.to_pretty_json()))?
+}
+
+priv fn strip_item(item: KeychainItem) needs { std.sys.Process } fails { server.vault.Refusal } {
+    let document = item.read()? ?? return
+    if !document.has(SIGN_IN) { return }
+    let rest = document.without(SIGN_IN)
+    if rest.names().len == 0 { let _ = item.remove()? } else { item.save(rest)? }
+    let left = item.read()? ?? return
+    if left.has(SIGN_IN) { fail server.vault.outage(STILL_THERE) }
+}

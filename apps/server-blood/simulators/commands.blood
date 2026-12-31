@@ -1,0 +1,78 @@
+namespace server.simulators
+
+const QUICK_S: u64 = 10
+const USUAL_S: u64 = 20
+const SLOW_S: u64 = 60
+const BOOT_S: u64 = 120
+
+priv const NS_PER_S: u64 = 1000000000
+priv const FAILED: u16 = 502
+
+fn simctl(words: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { server.http.Refused } { said_by(simctl_launch(words, seconds))? }
+
+fn simctl_launch(words: Vec<str>, seconds: u64) -> server.processes.Launch {
+    let all: Vec<str> = ["simctl"]
+    all.append_cloned(words)
+    xcrun(all, seconds)
+}
+
+fn devicectl(words: Vec<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let report = open_report(words)?
+    let said = try said_by(report.launch)
+    let result = report.read()
+    if said is .Err(refused) { fail refused.clone() }
+    result
+}
+
+struct Report { launch: server.processes.Launch, folder: str }
+
+fn open_report(words: Vec<str>) -> Report needs { server.app.AppHost } fails { server.http.Refused } {
+    let folder = server.http.allowed(try server.files.make_temporary_folder("codevisor-simulator-"))?
+    let all: Vec<str> = ["devicectl"]
+    all.append_cloned(words)
+    all.append_cloned(["--json-output", report_file(folder)])
+    Report { launch: xcrun(all, USUAL_S), folder }
+}
+
+fn Report.read(report: Report) -> server.values.Value needs { server.app.AppHost } {
+    let text: Option<str> = try server.files.text_of(report_file(report.folder))
+    server.files.remove_tree_quietly(report.folder)
+    let told = server.values.parse_json_text(text ?? "") ?? server.values.missing()
+    told.part("result") ?? server.values.missing()
+}
+
+fn plist_at(path: str) -> server.values.Value needs { std.sys.Process } fails { server.http.Refused } {
+    let launch = server.processes.Launch { program: "plutil", args: ["-convert", "json", "-o", "-", path.clone()], timeout_ns: QUICK_S * NS_PER_S }
+    server.values.parse_json_text(said_by(launch)?) ?? fail server.http.refused(500, "$path isn't a property list")
+}
+
+fn said_by(launch: server.processes.Launch) -> str needs { std.sys.Process } fails { server.http.Refused } {
+    let output = launch.output() catch { thrown => fail server.http.refused(FAILED, thrown.message) }
+    if output.status != .Code(0) { fail server.http.refused(FAILED, launch.complaint(output)) }
+    output.stdout.clone()
+}
+
+fn answers_to(launches: Vec<server.processes.Launch>) -> Vec<Option<str>> needs { std.sys.Process } {
+    let running = Vec.new_linear<Running>()
+    for launch in launches { running.push_linear(Running { child: move try launch.start() }) }
+    let answers: Vec<Option<str>> = []
+    std.Vec.drain_with(move running, { move each => answers.push(Running.answer(move each)) })
+    answers
+}
+
+priv linear struct Running { child: Result<std.sys.IoChild, server.thrown.Thrown> }
+
+priv fn Running.answer(move running: Running) -> Option<str> needs { std.sys.Process } {
+    let Running { child } = move running
+    match move child {
+        .Ok(started) => match try server.processes.finished(move started) {
+            .Ok(output) => if output.status == .Code(0) { .Some(output.stdout.clone()) } else { .None },
+            .Err(_) => .None,
+        },
+        .Err(_) => .None,
+    }
+}
+
+priv fn xcrun(words: Vec<str>, seconds: u64) -> server.processes.Launch { server.processes.Launch { program: "xcrun", args: words.clone(), timeout_ns: seconds * NS_PER_S } }
+
+priv fn report_file(folder: str) -> str { server.files.join(folder, "result.json") }

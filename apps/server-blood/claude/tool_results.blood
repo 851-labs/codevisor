@@ -1,0 +1,76 @@
+namespace server.claude
+
+priv const OUTPUT_PLACE: str = "background with ID: (\\S+)\\. Output is being written to: (\\S+\\.output)"
+
+pub fn State.hear_tool_results(mut state: State, message: server.values.Value) needs { server.harness.EmitHost } {
+    let reply = message.record("message")
+    if !server.harness.is_list(reply, "content") { return }
+    let content = server.harness.field_of(reply, "content") ?? server.values.list([])
+    if message.is_on("isSynthetic") && state.attach_skill_text(content) { return }
+    for block in content.items() { if block.is_text("type", "tool_result") { state.take_result(message, block) } }
+}
+
+priv fn State.take_result(mut state: State, message: server.values.Value, block: server.values.Value) needs { server.harness.EmitHost } {
+    let id = block.owned("tool_use_id") ?? "undefined"
+    let content = server.harness.field_of(block, "content") ?? server.values.null()
+    let has_failed = block.is_on("is_error")
+    state.calls.open.retain({ open => open != id })
+    if message.owned("parent_tool_use_id") is .None { state.turn.has_open_request = true }
+    state.note_output_file(content)
+    let call = state.calls.streamed_call(id)
+    if state.calls.task_uses.get_cloned(id) is .Some(use) {
+        let _ = state.calls.task_uses.take_or(id, TaskUse { tool: "", input: server.values.null() })
+        if !has_failed && state.plan.take_call(use, content) { state.emitter.output(state.plan.shown()) }
+        return
+    }
+    if call is .Some(known) && is_hidden_tool(known.tool) { return }
+    state.show_report(id, message.record("tool_use_result"))
+    let title = state.finished_title(id, call)
+    if has_failed && (state.is_interrupted || state.is_step_interrupted) {
+        state.emitter.output(tool_update(id).with_text("status", "cancelled").with_some_text("title", title))
+        return
+    }
+    let sources = if has_failed { [] } else { search_sources(content) }
+    let shown = tool_update(id)
+        .with_some("rawOutput", server.harness.field_of(block, "content"))
+        .with_text("status", if has_failed { "failed" } else { "completed" })
+        .with_some_text("title", title)
+        .with_all(state.calls.end_skill(id, has_failed))
+    state.emitter.output(if sources.len() == 0 { shown } else { shown.with("content", server.values.list(sources)) })
+}
+
+priv fn Plan.take_call(mut plan: Plan, use: TaskUse, content: server.values.Value) -> bool {
+    match use.tool {
+        "TaskCreate" => plan.create(created_task(content), use.input),
+        "TaskUpdate" => plan.change(use.input),
+        _ => false,
+    }
+}
+
+priv fn State.finished_title(mut state: State, id: str, call: Option<StreamedCall>) -> Option<str> {
+    let recorded = state.calls.titles.get_cloned(id)
+    if recorded is .Some(_) { let _ = state.calls.titles.take_or(id, "") }
+    let .Some(known) = call else { return recorded }
+    let .Some(path) = known.titled_path else { return recorded }
+    server.text.either(file_title(known.tool, path, .Finished), recorded)
+}
+
+priv fn State.show_report(mut state: State, id: str, result: server.values.Value) needs { server.harness.EmitHost } {
+    let known = state.reading.subagent_texts.get_cloned(id)
+    if known is .Some(_) { let _ = state.reading.subagent_texts.take_or(id, "") }
+    if !result.is_text("status", "completed") || result.text_of("agentId") is .None { return }
+    let .Some(report) = prose_in(result.items_of("content")) else { return }
+    state.show_agent_report(id, report, known)
+}
+
+pub fn State.show_agent_report(state: State, id: str, report: str, known: Option<str>) needs { server.harness.EmitHost } {
+    if known is .Some(text) && std.text.trim(text) == std.text.trim(report) { return }
+    state.emitter.output(text_chunk("agent_message_chunk", report).with_text("messageId", "agent-report:$id").with_text("parentToolCallId", id))
+}
+
+priv fn State.note_output_file(mut state: State, content: server.values.Value) needs { server.harness.EmitHost } {
+    let .Some(found) = server.text.first_match(content_text(content, "\n"), OUTPUT_PLACE) else { return }
+    let task = found.said(1)
+    let _ = state.background.outputs.put(task.clone(), found.said(2))
+    if state.background.tasks.contains(task) { state.show_background() }
+}

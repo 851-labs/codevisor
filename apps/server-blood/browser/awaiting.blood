@@ -1,0 +1,162 @@
+namespace server.browser
+
+priv const LOOK_MS: u64 = 100
+priv const POPUP_LOOK_MS: u64 = 50
+priv const QUICKEST_POLL_MS: f64 = 16.0
+priv const ELEMENT_STATES: [str; 4] = ["attached", "detached", "visible", "hidden"]
+
+fn wait_for(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "playwright.waitFor" => .Some(wait_for_element(act, page)?),
+        "playwright.waitForTimeout" => .Some(wait_a_while(act)?),
+        "playwright.armNavigation" => answer(server.values.object().with_number("afterSequence", act.browser.sequence()).with_text("frameId", act.browser.main_frame(page)?)),
+        "playwright.waitForNavigation" => .Some(wait_for_navigation(act, page)?),
+        "playwright.waitForURL" => .Some(wait_for_address(act, page)?),
+        "playwright.waitForLoadState" => .Some(wait_for_load(act, page)?),
+        "playwright.waitForFunction" => .Some(wait_for_function(act, page)?),
+        "playwright.waitForNetwork" => .Some(wait_for_network(act, page)?),
+        "playwright.responseBody" => answer(server.values.object().with_text("text", act.browser.response_body(page, act.text("requestId")?, act.args.owned("sessionId"))?)),
+        "playwright.waitForEvent" => .Some(wait_for_event(act, page)?),
+        "playwright.fileChooserSetFiles" => .Some(act.browser.choose_files(act.text("chooserId")?, file_paths(act, "paths must be an array of workspace file paths")?)?),
+        "playwright.downloadPath" => .Some(wait_for_download(act)?),
+        _ => .None,
+    }
+}
+
+priv fn wait_for_element(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let on = server.elements.route_to_frame(act.browser, page, act.args.part("locator"))?
+    let state = act.text("state")?
+    if !ELEMENT_STATES.to_vec().contains(state) { fail plain("state must be attached, detached, visible, or hidden") }
+    let deadline = std.sys.Clock.now() + act.budget()? * NS_PER_MS
+    loop {
+        let count = server.elements.locate(act.browser, on.page, on.locator)?.len()
+        if is_in_state(act, on, state, count)? { return server.tabs.json_result(server.values.object().with_text("state", state).with_flag("matched", true)) }
+        if count > 1 { fail plain("Playwright strict mode violation: locator resolved to $count elements") }
+        if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for locator to become $state") }
+        pause(LOOK_MS)
+    }
+}
+
+priv fn is_in_state(act: Act, on: server.elements.Routed, state: str, count: u64) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match state {
+        "attached" => count > 0,
+        "detached" => count == 0,
+        "visible" => count == 1 && server.elements.is_visible(act.browser, on.page, on.locator)?,
+        _ => count == 0 || (count == 1 && !server.elements.is_visible(act.browser, on.page, on.locator)?),
+    }
+}
+
+priv fn wait_a_while(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let _ = act.number("timeoutMs")?
+    pause(act.budget()?)
+    server.tabs.json_result(server.values.object().with_flag("waited", true))
+}
+
+priv fn wait_for_navigation(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wait = server.tabs.StateWait { state: .Some(act.args.owned("waitUntil") ?? "load"), address: wanted_address(act)?, timeout_ms: act.budget()?, after: .Some((act.args.number_of("afterSequence") ?? 0.0).to_u64()), frame: act.args.said("frameId") }
+    act.browser.wait_for_state(page, wait)?
+    server.tabs.json_result(server.values.object().with_flag("navigated", true))
+}
+
+priv fn wait_for_address(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let wait = server.tabs.StateWait { state: .Some(act.args.owned("waitUntil") ?? "commit"), address: server.tabs.address_wanted(act.args.part("url"), "url")?, timeout_ms: act.budget()? }
+    act.browser.wait_for_state(page, wait)?
+    server.tabs.json_result(server.values.object().with_flag("matched", true))
+}
+
+priv fn wait_for_load(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    act.browser.wait_for_state(page, server.tabs.StateWait { state: .Some(act.args.owned("state") ?? "load"), timeout_ms: act.budget()? })?
+    server.tabs.json_result(server.values.object().with_flag("matched", true))
+}
+
+priv fn wait_for_function(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let source = act.text("function")?
+    let poll_ms = std.f64.max(QUICKEST_POLL_MS, act.args.number_of("pollingMs") ?? LOOK_MS.to_f64()).to_u64()
+    let deadline = std.sys.Clock.now() + act.budget()? * NS_PER_MS
+    check_read_only(act.app, source)?
+    let argument = act.args.part("arg") ?? server.values.missing()
+    loop {
+        let value = act.browser.call_checked(page, source, argument)?
+        if is_truthy(value) { return server.tabs.json_result(server.values.object().with("value", value)) }
+        if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for the function to return a truthy value") }
+        pause(poll_ms)
+    }
+}
+
+priv fn is_truthy(value: server.values.Value) -> bool {
+    if value.is_missing() || value.is_null() { return false }
+    if value.as_flag() is .Some(flag) { return flag }
+    if value.as_number() is .Some(number) { return number != 0.0 }
+    if value.as_text() is .Some(text) { return text.len > 0 }
+    true
+}
+
+priv fn wait_for_network(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let kind = if act.args.is_text("kind", "request") { "request" } else { "response" }
+    let after = if act.args.number_of("afterSequence") is .Some(given) { given.to_u64() } else { act.browser.sequence() }
+    server.tabs.json_result(act.browser.wait_for_network(page, kind, wanted_address(act)?, after, act.budget()?)?)
+}
+
+priv fn wanted_address(act: Act) -> server.tabs.Address fails { server.thrown.Thrown } { if act.args.has("url") { server.tabs.address_wanted(act.args.part("url"), "url")? } else { .Any } }
+
+priv fn wait_for_event(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let event = act.text("event")?
+    let budget = act.budget()?
+    match event {
+        "filechooser" => act.browser.wait_for_chooser(page, budget)?,
+        "popup" => wait_for_popup(act, page, budget)?,
+        "download" => wait_for_new_download(act, page, budget)?,
+        _ => fail plain("event must be filechooser, download or popup"),
+    }
+}
+
+priv fn wait_for_popup(act: Act, page: server.tabs.Page, budget: u64) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let after = act.browser.sequence()
+    let deadline = std.sys.Clock.now() + budget * NS_PER_MS
+    loop {
+        let opened = act.browser.seen_after(after, { seen => seen.method == "Target.targetCreated" && seen.params.record("targetInfo").is_text("type", "page") && seen.params.record("targetInfo").is_text("openerId", page.target.id) })
+        if opened is .Some(seen) { return popup_result(act, page, seen.params.record("targetInfo")) }
+        if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for the page to open a new tab") }
+        pause(POPUP_LOOK_MS)
+    }
+}
+
+priv fn popup_result(act: Act, page: server.tabs.Page, info: server.values.Value) -> server.values.Value {
+    let id = info.said("targetId")
+    adopt_popups(act.app, act.browser, act.place.key)
+    act.change({ mut held => if held.owns(page.target.id) { held.take_tab(id, .Claimed) } })
+    server.tabs.json_result(server.values.object().with_text("event", "popup").with_text("tabId", id).with_text("url", info.said("url")))
+}
+
+priv fn wait_for_new_download(act: Act, page: server.tabs.Page, budget: u64) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let after = act.browser.sequence()
+    let sessions: Vec<str> = if act.place.kind == .Extension { [page.session.clone()] } else { [] }
+    expect_download(act, page, budget)?
+    let begun = act.browser.wait_for_event("Browser.downloadWillBegin", sessions, after, budget)?
+    let id = begun.params.said("guid")
+    let known = act.browser.download(id) ?? fail plain("The download could not be followed")
+    server.tabs.json_result(server.values.object().with_text("event", "download").with_text("downloadId", known.id).with_text("guid", known.id).with_text("url", known.address).with_text("suggestedFilename", known.name).with_some_text("path", known.path).with_some_text("state", known.state))
+}
+
+priv fn expect_download(act: Act, page: server.tabs.Page, budget: u64) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if act.place.kind == .Extension {
+        let _ = act.browser.send_to(page, "Codevisor.armDownload", server.values.object().with_number("timeoutMs", budget))?
+        return
+    }
+    let _ = act.browser.send("Browser.setDownloadBehavior", server.values.object().with_text("behavior", "allowAndName").with_text("downloadPath", act.browser.downloads_folder()).with_flag("eventsEnabled", true), .None)?
+}
+
+priv fn wait_for_download(act: Act) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let id = act.text("downloadId")?
+    let deadline = std.sys.Clock.now() + act.budget()? * NS_PER_MS
+    loop {
+        if act.browser.download(id) is .Some(download) {
+            if download.state == .Some("canceled") { fail plain("Download was canceled") }
+            if download.state == .Some("completed") { return server.tabs.json_result(server.values.object().with_text("path", act.browser.download_path(download))) }
+        }
+        if std.sys.Clock.now() >= deadline { fail plain("Timed out waiting for download") }
+        pause(LOOK_MS)
+    }
+}
+
+fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }

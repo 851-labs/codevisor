@@ -1,0 +1,65 @@
+namespace server.http
+
+@derive(Copy, Eq) enum Flow { Open, Ended, Shut }
+
+priv struct Way { waiting: std.bytes.Bytes, sent: u64 = 0, flow: Flow = .Open }
+
+priv const TUNNEL_BYTES: u64 = 65536
+priv const FOREVER: i32 = -1
+priv const LAST_WORDS_MS: i32 = 2000
+
+pub fn Connection.tunnel(mut connection: Connection, far: std.os.Fd) needs { Wire } {
+    let _ = try std.sys.Net.set_nonblocking(connection.fd, true)
+    let _ = try std.sys.Net.set_nonblocking(far, true)
+    let out = Way { waiting: std.mem.replace(mut connection.rx, std.bytes.Bytes.new()) }
+    let back = Way { waiting: std.bytes.Bytes.new() }
+    while out.flow != .Shut || back.flow != .Shut {
+        let near_wants = out.wants_to_read() | back.wants_to_write()
+        let far_wants = back.wants_to_read() | out.wants_to_write()
+        let patience = if out.flow != .Open && back.flow != .Open { LAST_WORDS_MS } else { FOREVER }
+        let watched = pair_of(connection.fd, near_wants, far, far_wants)
+        if (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(2), patience) ?? 0) <= 0 { return }
+        if !out.move_on(connection.fd, far, watched.items[0].revents) || !back.move_on(far, connection.fd, watched.items[1].revents) { return }
+    }
+}
+
+priv fn Way.wants_to_read(way: Way) -> i16 { if way.flow == .Open && way.waiting.is_empty() { std.os.POLLIN } else { 0 } }
+
+priv fn Way.wants_to_write(way: Way) -> i16 { if way.waiting.is_empty() { 0 } else { std.os.POLLOUT } }
+
+priv fn Way.move_on(mut way: Way, from: std.os.Fd, to: std.os.Fd, seen: i16) -> bool needs { Wire } {
+    if way.flow == .Open && way.waiting.is_empty() && seen != 0 && !way.read(from) { return false }
+    if !way.waiting.is_empty() && !way.write(to) { return false }
+    if way.flow == .Ended && way.waiting.is_empty() {
+        way.flow = .Shut
+        let _ = try std.sys.Net.shutdown_write(to)
+    }
+    true
+}
+
+priv fn Way.read(mut way: Way, from: std.os.Fd) -> bool needs { Wire } {
+    match try std.sys.Net.recv_upto(from, mut way.waiting, TUNNEL_BYTES) {
+        .Ok(0) => way.flow = .Ended,
+        .Ok(_) => {},
+        .Err(error) => return error.kind is .WouldBlock,
+    }
+    true
+}
+
+priv fn Way.write(mut way: Way, to: std.os.Fd) -> bool needs { Wire } {
+    match try std.sys.Net.send_from(to, way.waiting, way.sent) {
+        .Ok(count) => way.sent += count,
+        .Err(error) => return error.kind is .WouldBlock,
+    }
+    if way.sent < way.waiting.len() { return true }
+    way.waiting.clear()
+    way.sent = 0
+    true
+}
+
+priv fn pair_of(near: std.os.Fd, near_wants: i16, far: std.os.Fd, far_wants: i16) -> std.os.PollBatch {
+    let pair = std.os.poll_batch(near.borrow().raw_fd(), near_wants)
+    let other = std.os.poll_batch(far.borrow().raw_fd(), far_wants)
+    pair.items[1] = other.items[0]
+    pair
+}

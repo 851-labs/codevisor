@@ -1,0 +1,126 @@
+namespace server.tunnel
+
+priv linear struct Post { app: server.app.App, endpoint: Endpoint, since: u64 }
+
+priv linear struct Visit { app: server.app.App, fd: std.os.Fd, endpoint: str, name: str }
+
+priv const LANE: str = "tunnel"
+priv const LOOK_MS: u64 = 1000
+priv const MOST_LOOKS: u64 = 30
+priv const NS_PER_MS: u64 = 1000000
+priv const SHOWN_LETTERS: u64 = 8
+
+pub fn open_when_wanted(app: server.app.App) needs { server.app.AppHost } { app.in_lane(LANE, { => settle(app) }) }
+
+priv fn settle(app: server.app.App) needs { server.app.AppHost } {
+    let gate = app.cloud.gate.share()
+    defer Gate.release(move gate)
+    let .Some(wanted) = gate.wanted() else { return gate.shut() }
+    if gate.is_bound_as(wanted.binding) { return publish(app, gate) }
+    let endpoint = wanted.plan.bind() catch { unbound => return report("Tunnel: failed to start: ${unbound.message}") }
+    gate.adopt(endpoint, wanted.binding)
+    if app.is_closing() || app.cloud.member() is .None { gate.shut() }
+    report("Tunnel: listening as ${gate.endpoint_id() ?? ""} (${wanted.plan.policy})")
+    welcome_callers(Post.about(app, endpoint))
+    follow_addresses(Post.about(app, endpoint))
+    look_for_a_relay(Post.about(app, endpoint))
+    Endpoint.release(move endpoint)
+}
+
+priv fn Post.about(app: server.app.App, endpoint: Endpoint) -> Post needs { server.app.AppHost } { Post { app: app.share(), endpoint: endpoint.share(), since: std.sys.Clock.now() } }
+
+priv fn welcome_callers(move post: Post) needs { server.app.AppHost } {
+    let crew = post.app.crew.share()
+    crew.keep(std.sys.Thread.spawn<Post, ()>(move post, std.sys.Thread.Options {}, |move post| {
+        post.greet_callers()
+        Post.end(move post)
+    }), { move refused => Post.end(move refused) })
+    server.processes.Crew.release(move crew)
+}
+
+priv fn follow_addresses(move post: Post) needs { server.app.AppHost } {
+    let crew = post.app.crew.share()
+    crew.keep(std.sys.Thread.spawn<Post, ()>(move post, std.sys.Thread.Options {}, |move post| {
+        post.publish_addresses()
+        Post.end(move post)
+    }), { move refused => Post.end(move refused) })
+    server.processes.Crew.release(move crew)
+}
+
+priv fn look_for_a_relay(move post: Post) needs { server.app.AppHost } {
+    let crew = post.app.crew.share()
+    crew.keep(std.sys.Thread.spawn<Post, ()>(move post, std.sys.Thread.Options {}, |move post| {
+        post.report_reachable()
+        Post.end(move post)
+    }), { move refused => Post.end(move refused) })
+    server.processes.Crew.release(move crew)
+}
+
+priv fn Post.end(move post: Post) needs { server.app.AppHost } {
+    let Post { app, endpoint, since } = move post
+    Endpoint.release(move endpoint)
+    server.app.App.release(move app)
+}
+
+priv fn Post.is_open(post: Post) -> bool { !post.app.is_closing() && post.app.cloud.gate.is_open_at(post.endpoint) }
+
+priv fn publish(app: server.app.App, gate: Gate) { if gate.known_address() is .Some(address) { let _ = app.cloud.say(server.values.object().with_text("t", "tunnel-addr").with("tunnel", address.clone())) } }
+
+priv fn Post.publish_addresses(post: Post) needs { server.app.AppHost } {
+    while post.endpoint.next_address() is .Some(address) {
+        if !post.is_open() { return }
+        if post.app.cloud.gate.note_address(address) { report("Tunnel: home relay ${address.relay ?? ""}") }
+        publish(post.app, post.app.cloud.gate)
+    }
+}
+
+priv fn Post.report_reachable(post: Post) needs { server.app.AppHost } {
+    for look in 0..MOST_LOOKS {
+        if post.endpoint.is_reachable(LOOK_MS) { return report("Tunnel: reachable through its relay after ${(std.sys.Clock.now() - post.since) / NS_PER_MS} ms") }
+        if !post.is_open() { return }
+    }
+    report("Tunnel: no home relay after 30 s")
+}
+
+priv fn Post.greet_callers(post: Post) needs { server.app.AppHost } {
+    let count: u64 = 0
+    loop {
+        match move post.endpoint.next_caller() {
+            .Arrived { fd, endpoint } => {
+                count += 1
+                report("Tunnel: connection from ${server.text.first_units(endpoint, SHOWN_LETTERS)}")
+                receive(post.app, Visit { app: post.app.share(), fd: move fd, endpoint, name: "direct-$count" })
+            },
+            .Refused { message } => if post.is_open() { report("Tunnel: handshake failed: $message") } else { return },
+            .Over => return,
+        }
+    }
+}
+
+priv fn receive(app: server.app.App, move visit: Visit) needs { server.app.AppHost } {
+    app.crew.keep(std.sys.Thread.spawn<Visit, ()>(move visit, std.sys.Thread.Options {}, |move visit| { Visit.run(move visit) }), { move refused => Visit.drop(move refused) })
+}
+
+priv fn Visit.run(move visit: Visit) needs { server.app.AppHost } {
+    let Visit { app, fd, endpoint, name } = move visit
+    let connection = server.http.Connection.new(move fd)
+    app.lines.watch(connection.fd)
+    if app.cloud.member() is .Some(member) { speak(app, member, endpoint, name, mut connection) }
+    app.lines.forget(connection.fd)
+    server.http.Connection.close(move connection)
+    server.app.App.release(move app)
+}
+
+priv fn speak(app: server.app.App, member: server.cloud.Member, endpoint: str, name: str, mut connection: server.http.Connection) needs { server.app.AppHost } {
+    let .Some(pins) = move app.cloud.pins() else { return }
+    defer server.relay.Pins.release(move pins)
+    let .Ok(conversation) = move try connection.plain_conversation() else { return }
+    server.relay.serve_line(app, member.device, member.secret_key, pins, name, mut conversation, mut connection, { greeting => app.cloud.gate.admits(pins, greeting, endpoint) })
+    server.http.Conversation.close(move conversation)
+}
+
+priv fn Visit.drop(move visit: Visit) needs { server.app.AppHost } {
+    let Visit { app, fd, endpoint, name } = move visit
+    std.sys.Net.close_quiet(move fd)
+    server.app.App.release(move app)
+}

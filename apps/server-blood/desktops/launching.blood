@@ -1,0 +1,43 @@
+namespace server.desktops
+
+priv const DISPLAY_MARK: str = "CODEVISOR_DESKTOP_DISPLAY"
+priv const CONFIG_MARK: str = "CODEVISOR_DESKTOP_CONFIG"
+
+pub fn with_desktop(app: server.app.App, given: server.environment.Environment) -> server.environment.Environment needs { server.app.AppHost } {
+    let env = given.clone()
+    if !can_set_up(app) { return env }
+    let machine = machine_of(app)
+    let mark = env.get(DISPLAY_MARK)
+    let is_codevisors = mark is .Some(_) && env.get("DISPLAY") == mark
+    if !is_codevisors && has_display(env) { return env }
+
+    let own = machine.running_display()
+    let is_another_servers = is_codevisors && env.get(CONFIG_MARK) != .Some(machine.config())
+    if is_another_servers && own is .None { return env }
+    if is_codevisors { for name in ["DISPLAY", "XAUTHORITY", DISPLAY_MARK, CONFIG_MARK] { env.remove(name) } }
+    let display = own ?? return env
+    if has_display(env) { return env }
+    let shows = ":${display.number ?? return env}"
+    env.set("DISPLAY", shows)
+    env.set("XAUTHORITY", display.xauthority ?? return env)
+    env.set(DISPLAY_MARK, shows)
+    env.set(CONFIG_MARK, machine.config())
+    env
+}
+
+pub fn answer_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let id = (about.number_of("id") ?? 0.0).to_u64()
+    if !about.is_text("method", "terminalEnvironment") { wait_until_resumed(app) }
+    if about.is_text("method", "desktopResumed") { return app.runner.reply(id, .Ok(server.values.null())) }
+    let env = with_desktop(app, server.harness.environment_from(about.record("env")))
+    app.runner.reply(id, .Ok(env.as_value()))
+}
+
+priv fn Machine.running_display(machine: Machine) -> Option<server.vnc.Display> needs { MachineHost } {
+    if machine.recorded_keeper() is .None { return .None }
+    let display = machine.display() ?? return .None
+    if display.number is .None || display.xauthority is .None || !machine.is_up(display.socket) { return .None }
+    .Some(display)
+}
+
+priv fn has_display(env: server.environment.Environment) -> bool { env.get("DISPLAY") is .Some(_) || env.get("WAYLAND_DISPLAY") is .Some(_) }

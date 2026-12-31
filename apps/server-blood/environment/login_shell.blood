@@ -1,0 +1,75 @@
+namespace server.environment
+
+pub bundle ShellHost = { Account, server.files.Access, std.sys.Fs, std.sys.Process }
+
+priv const SHELL_LIMIT_NS: u64 = 5000000000
+
+pub fn login_environment(base: Environment, folder: str) -> Environment needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, ShellHost } {
+    let home = base.filled("HOME") ?? account_home() ?? "/"
+    let environment = base.clone()
+    environment.set("HOME", home)
+
+    let folders: Vec<str> = []
+    add_new(mut folders, shell_folders(base, environment, folder))
+    add_new(mut folders, search_folders(base.get("PATH") ?? ""))
+    add_new(mut folders, usual_folders(home))
+    if newest_nvm_folder(home) is .Some(newest) { add_new(mut folders, [newest]) }
+    environment.set("PATH", std.text.join(folders, ":"))
+    environment
+}
+
+pub fn search_folders(path: str) -> Vec<str> { [folder.clone() for folder in path.split(":") if folder != ""] }
+
+pub fn usual_folders(home: str) -> Vec<str> {
+    [
+        "$home/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/local/sbin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+        "/snap/bin",
+        "$home/.volta/bin",
+        "$home/.asdf/shims",
+        "$home/.bun/bin",
+        "$home/.cargo/bin",
+        "$home/.deno/bin",
+        "$home/.npm-global/bin",
+        "$home/.nix-profile/bin",
+        "/nix/var/nix/profiles/default/bin",
+    ]
+}
+
+pub fn last_path_in(output: str) -> str {
+    let path = ""
+    for line in output.split("\n") {
+        if line.starts_with("PATH=") { path = line["PATH=".len()..].clone() }
+    }
+    path
+}
+
+priv fn shell_folders(base: Environment, environment: Environment, folder: str) -> Vec<str> needs { server.processes.ProcessTable, std.sys.ProcSys, std.sys.Clock, ShellHost } {
+    let .Some(shell) = usable_shell(base) else { return [] }
+    let launch = server.processes.Launch {
+        program: shell,
+        args: ["-ilc", "/usr/bin/env"],
+        folder: folder.clone(),
+        env: .Some(environment.clone()),
+        timeout_ns: SHELL_LIMIT_NS,
+    }
+    search_folders(last_path_in(launch.answer() ?? ""))
+}
+
+priv fn usable_shell(base: Environment) -> Option<str> needs { Account, server.files.Access } {
+    let usual = if std.os.target() == .MacOs { "/bin/zsh" } else { "/bin/bash" }
+    let shells: Vec<str> = [base.get("SHELL") ?? "", account_shell() ?? "", usual, "/bin/sh"]
+    shells.find { shell => shell != "" && server.files.can_run(shell) }
+}
+
+priv fn add_new(mut folders: Vec<str>, more: Vec<str>) {
+    for folder in more {
+        if !folders.contains(folder) { folders.push(folder.clone()) }
+    }
+}

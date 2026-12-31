@@ -1,0 +1,163 @@
+namespace server.vms
+
+pub const TART: str = "tart"
+pub const APPLE_CONTAINER: str = "apple-container"
+pub const ORCHARD: str = "tart-orchard"
+pub const PROVIDERS: [str; 3] = ["tart", "apple-container", "tart-orchard"]
+
+pub enum Told { Stage { stage: str }, Line { line: str }, Output { voice: server.processes.Voice, bytes: Vec<u8> } }
+
+pub struct Provider { pub id: str, pub account: server.values.Value }
+
+pub struct Plan { pub stages: Vec<str>, pub is_preinstalled: bool, pub channel: str }
+
+pub struct Spec { pub owner: str, pub machine: str }
+
+pub struct Created { pub id: str, pub platform: str, pub is_preinstalled: bool }
+
+pub struct Script { pub text: str, pub input: Vec<u8> = [], pub timeout_ms: u64 = COMMAND_MS }
+
+pub struct Listed { pub id: str, pub machine: str }
+
+@derive(Copy, Eq) pub enum Standing { Starting, Running, Stopped, Gone }
+
+const COMMAND_MS: u64 = 600000
+const NS_PER_MS: u64 = 1000000
+const BYTES_PER_GIB: f64 = 1073741824.0
+const TAIL_LINES: u64 = 30
+
+pub fn definition_of(provider: str) -> Option<server.values.Value> {
+    match provider {
+        "tart" => server.values.parse_json_text(TART_DEFINITION),
+        "apple-container" => server.values.parse_json_text(CONTAINER_DEFINITION),
+        "tart-orchard" => server.values.parse_json_text(ORCHARD_DEFINITION),
+        _ => .None,
+    }
+}
+
+pub fn fields_of(definition: server.values.Value) -> Vec<server.values.Value> {
+    let fields = definition.items_of("accountFields").to_vec()
+    for field in definition.items_of("profileFields").to_vec() { fields.push(field.clone()) }
+    fields
+}
+
+pub fn runs_here(provider: str) -> bool { provider == ORCHARD || std.os.target() == .MacOs && std.os.host_cpu() == .Aarch64 }
+
+pub fn Provider.name(provider: Provider) -> str { if definition_of(provider.id) is .Some(known) { known.said("displayName") } else { provider.id.clone() } }
+
+pub fn Provider.unavailable_reason(provider: Provider, app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => tart_unavailable(app, options)?,
+        "apple-container" => container_unavailable(app, options)?,
+        _ => provider.orchard().full_reason()?,
+    }
+}
+
+pub fn Provider.full_reason(provider: Provider, app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => tart_full(app, options)?,
+        "apple-container" => container_full(app, options)?,
+        _ => .None,
+    }
+}
+
+pub fn Provider.plan(provider: Provider, app: server.app.App, options: server.values.Value, channel: str) -> Plan needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => tart_plan(app, options, channel)?,
+        "apple-container" => container_plan(app, options, channel)?,
+        _ => Plan { stages: ["create", "boot"], is_preinstalled: false, channel: channel.clone() },
+    }
+}
+
+pub fn Provider.prepare(provider: Provider, app: server.app.App, options: server.values.Value, plan: Plan, tell: (server.vms.Told) -> ()) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => prepare_tart(app, options, plan, tell)?,
+        "apple-container" => prepare_container(app, options, plan, tell)?,
+        _ => options.clone(),
+    }
+}
+
+pub fn Provider.create(provider: Provider, app: server.app.App, spec: Spec, options: server.values.Value, tell: (server.vms.Told) -> ()) -> Created needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => create_tart(app, spec, options, tell)?,
+        "apple-container" => create_container(app, spec, options, tell)?,
+        _ => provider.orchard().create(app, spec, options, tell)?,
+    }
+}
+
+pub fn Provider.run(provider: Provider, app: server.app.App, machine: str, script: Script, tell: (server.vms.Told) -> ()) -> server.processes.Answered needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => run_in_tart(app, machine, script, tell),
+        "apple-container" => run_in_container(app, machine, script, tell),
+        _ => provider.orchard().run(app, machine, script, tell)?,
+    }
+}
+
+pub fn Provider.standing(provider: Provider, app: server.app.App, machine: str) -> Standing needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => tart_standing(app, machine)?,
+        "apple-container" => container_standing(app, machine)?,
+        _ => provider.orchard().standing(machine)?,
+    }
+}
+
+pub fn Provider.can_resume(provider: Provider) -> bool { provider.id != ORCHARD }
+
+pub fn Provider.resume(provider: Provider, app: server.app.App, machine: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => boot_tart(app, machine, { _ => () })?,
+        "apple-container" => resume_container(app, machine)?,
+        _ => fail trouble("This provider can't start a sandbox"),
+    }
+}
+
+pub fn Provider.destroy(provider: Provider, app: server.app.App, machine: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => remove_tart(app, machine),
+        "apple-container" => destroy_container(app, machine),
+        _ => provider.orchard().destroy(machine)?,
+    }
+}
+
+pub fn Provider.list(provider: Provider, app: server.app.App, owner: str) -> Vec<Listed> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match provider.id {
+        "tart" => tart_machines(app, owner)?,
+        "apple-container" => container_machines(app, owner)?,
+        _ => provider.orchard().machines(owner)?,
+    }
+}
+
+pub fn Provider.verify(provider: Provider) -> Option<str> needs { server.https.Https } fails { server.thrown.Thrown } { if provider.id == ORCHARD { provider.orchard().identity()? } else { .None } }
+
+pub fn host_maximums(provider: str) -> Option<server.values.Value> needs { server.gauges.Machine } {
+    match provider {
+        "tart" => .Some(tart_maximums()),
+        "apple-container" => .Some(container_maximums()),
+        _ => .None,
+    }
+}
+
+fn vm_name(spec: Spec) -> str { "$VM_PREFIX${spec.owner}_${spec.machine}" }
+
+fn listed_vm(name: str, owner: str) -> Option<Listed> {
+    let rest: str = name.strip_prefix(VM_PREFIX) ?? return .None
+    let parts = std.text.split(rest, "_")
+    if parts.len() < 2 || parts[0] != owner { return .None }
+    .Some(Listed { id: name.clone(), machine: parts[1].clone() })
+}
+
+fn trouble(message: str) -> server.thrown.Thrown { server.thrown.Thrown.plain(message.clone()) }
+
+fn output_tail(answered: server.processes.Answered) -> str {
+    let lines = std.text.split(std.text.trim_end("${answered.stdout}${answered.stderr}"), "\n")
+    let skipped = lines.len().saturating_sub(TAIL_LINES)
+    std.text.join(lines[skipped..].to_vec(), "\n")
+}
+
+fn whole_gib(bytes: u64) -> f64 { (bytes.to_f64() / BYTES_PER_GIB + 0.5).floor() }
+
+fn short_hash(parts: Vec<str>) -> str { server.text.first_units(server.shared.digest(std.text.join(parts, "\n")), 16).to_owned() }
+
+fn ignored(told: Told) {}
+
+priv const VM_PREFIX: str = "codevisor_"

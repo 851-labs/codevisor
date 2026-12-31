@@ -1,0 +1,148 @@
+namespace server.browser
+
+priv const MOST_STEPS: f64 = 200.0
+
+fn with_mouse(act: Act, page: server.tabs.Page) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    match act.tool {
+        "mouse_click" => .Some(click_at(act, page)?),
+        "mouse_move" => .Some(move_mouse(act, page)?),
+        "mouse_down" => .Some(press_button(act, page, true)?),
+        "mouse_up" => .Some(press_button(act, page, false)?),
+        "mouse_drag" => .Some(drag_along(act, page)?),
+        "mouse_scroll" => .Some(scroll_at(act, page)?),
+        "mouse_download_media" => .Some(download_at(act, page)?),
+        "dom_download_media" => .Some(download_ref(act, page)?),
+        "dom_scroll" => .Some(scroll_ref(act, page)?),
+        _ => .None,
+    }
+}
+
+priv fn click_at(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let x = act.number("x")?
+    let y = act.number("y")?
+    let press = server.hands.Press { x, y, button: server.hands.button_named(act.args.owned("button")), count: clicks_in(act.args), modifiers: server.hands.mouse_modifiers(act.args.part("keypress"))? }
+    server.hands.click(act.browser, page, act.cursor(), press)?
+    act.point_at(page, x, y)
+    act.browser.action_result(page, act.tool, server.values.object().with_text("addressing", "coordinate").with_all(place_shown(x, y)).with_flag("doubleClick", act.args.is_on("doubleClick")))?
+}
+
+priv fn move_mouse(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let x = act.number("x")?
+    let y = act.number("y")?
+    let from = act.pointer(page)
+    let held = server.hands.held_button(from.buttons)
+    let modifiers = server.hands.mouse_modifiers(act.args.part("keys"))? | from.modifiers
+    let steps = std.f64.max(1.0, std.f64.min(MOST_STEPS, (act.args.number_of("steps") ?? 1.0).floor())).to_u64()
+    if held is .None { act.cursor().move_to(act.browser, page, x, y) }
+    for step in 1..steps + 1 {
+        let progress = step.to_f64() / steps.to_f64()
+        if !glide(act, page, from.x + (x - from.x) * progress, from.y + (y - from.y) * progress, modifiers)? { break }
+    }
+    let told = place_shown(x, y).with_number("steps", steps)
+    if held is .Some(button) { told = move told.with_text("dragging", button.word()) }
+    act.browser.action_result(page, act.tool, told)?
+}
+
+priv fn glide(act: Act, page: server.tabs.Page, x: f64, y: f64, modifiers: u64) -> bool needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let buttons = act.pointer(page).buttons
+    let event = server.hands.mouse_event("mouseMoved", x, y, modifiers).with_number("buttons", buttons)
+    if server.hands.held_button(buttons) is .Some(button) {
+        act.cursor().track(act.browser, page, x, y)
+        event = move event.with_text("button", button.word())
+    }
+    let is_free = server.hands.send_mouse(act.browser, page, event)?
+    act.point_at(page, x, y)
+    is_free
+}
+
+priv fn press_button(act: Act, page: server.tabs.Page, is_down: bool) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let before = act.pointer(page)
+    let x = act.args.number_of("x") ?? before.x
+    let y = act.args.number_of("y") ?? before.y
+    let button = server.hands.button_named(act.args.owned("button"))
+    let count = std.f64.max(1.0, (act.args.number_of("clickCount") ?? 1.0).floor()).to_u64()
+    let modifiers = server.hands.mouse_modifiers(act.args.part("keys"))? | before.modifiers
+    let told = place_shown(x, y).with_text("button", button.word())
+    if x != before.x || y != before.y {
+        if before.buttons == 0 { act.cursor().move_to(act.browser, page, x, y) }
+        if !glide(act, page, x, y, modifiers)? { return act.browser.action_result(page, act.tool, told)? }
+    }
+    let pointer = act.pointer(page)
+    pointer.buttons = if is_down { before.buttons | button.mask() } else { before.buttons - (before.buttons & button.mask()) }
+    act.set_pointer(page, pointer)
+    let press = server.hands.Press { x, y, button, count, modifiers }
+    let _ = server.hands.send_mouse(act.browser, page, press.event(if is_down { "mousePressed" } else { "mouseReleased" }, pointer.buttons, count))?
+    if !is_down { act.cursor().pulse(act.browser, page, x, y) }
+    act.browser.action_result(page, act.tool, told.with_number("clickCount", count))?
+}
+
+priv fn drag_along(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let path = drag_path(act)?
+    if path.len() < 2 { fail plain("mouse_drag path must contain at least two points") }
+    let modifiers = server.hands.mouse_modifiers(act.args.part("keys"))?
+    let start = path[0]
+    let end = path[path.len() - 1]
+    let cursor = act.cursor()
+    cursor.move_to(act.browser, page, start.x, start.y)
+    server.hands.mouse(act.browser, page, server.hands.mouse_event("mouseMoved", start.x, start.y, modifiers))?
+    server.hands.mouse(act.browser, page, server.hands.Press { x: start.x, y: start.y, button: .Left, count: 1, modifiers }.event("mousePressed", 1, 1))?
+    for point in path[1..] {
+        cursor.track(act.browser, page, point.x, point.y)
+        server.hands.mouse(act.browser, page, server.hands.dragging(point.x, point.y, modifiers))?
+    }
+    server.hands.mouse(act.browser, page, server.hands.Press { x: end.x, y: end.y, button: .Left, count: 1, modifiers }.event("mouseReleased", 0, 1))?
+    cursor.pulse(act.browser, page, end.x, end.y)
+    act.point_at(page, end.x, end.y)
+    act.browser.action_result(page, act.tool, server.values.object().with_number("pathLength", path.len()))?
+}
+
+priv fn drag_path(act: Act) -> Vec<server.elements.Point> fails { server.thrown.Thrown } {
+    let given = act.args.part("path") ?? server.values.missing()
+    if !given.is_list() { return [server.elements.Point { x: act.number("startX")?, y: act.number("startY")? }, server.elements.Point { x: act.number("endX")?, y: act.number("endY")? }] }
+    let path: Vec<server.elements.Point> = []
+    for point in given.items().to_vec() {
+        if !point.is_object() { fail plain("Each drag path point must be an object") }
+        path.push(server.elements.Point { x: server.tabs.number_argument(point, "x")?, y: server.tabs.number_argument(point, "y")? })
+    }
+    path
+}
+
+priv fn scroll_at(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let before = act.pointer(page)
+    let x = act.args.number_of("x") ?? before.x
+    let y = act.args.number_of("y") ?? before.y
+    if x != before.x || y != before.y { act.cursor().move_to(act.browser, page, x, y) }
+    let modifiers = server.hands.mouse_modifiers(act.args.part("keypress"))? | before.modifiers
+    server.hands.mouse(act.browser, page, server.hands.mouse_event("mouseWheel", x, y, modifiers).with_real("deltaX", act.args.number_of("deltaX") ?? 0.0).with_real("deltaY", act.number("deltaY")?))?
+    act.point_at(page, x, y)
+    act.browser.action_result(page, act.tool, place_shown(x, y))?
+}
+
+priv fn download_at(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let object = server.hands.object_at_point(act.browser, page, act.number("x")?, act.number("y")?)?
+    defer server.elements.let_go(act.browser, page, object)
+    server.hands.download_media(act.browser, page, object)?
+    act.browser.action_result(page, act.tool, server.values.object())?
+}
+
+priv fn download_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), false)?
+    defer server.elements.drop_element(act.browser, page, element)
+    server.hands.download_media(act.browser, page, element.object)?
+    act.browser.action_result(page, act.tool, server.values.object())?
+}
+
+priv fn scroll_ref(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let x = act.number("x")?
+    let y = act.number("y")?
+    if act.args.owned("target") is .None {
+        server.hands.mouse(act.browser, page, server.hands.mouse_event("mouseWheel", 0.0, 0.0, 0).with_real("deltaX", x).with_real("deltaY", y))?
+        return act.browser.action_result(page, act.tool, server.values.object())?
+    }
+    let element = server.elements.element_of_ref(act.browser, page, act.args.part("target"), false)?
+    defer server.elements.drop_element(act.browser, page, element)
+    let _ = server.elements.run_on(act.browser, page, element.object, server.elements.SCROLL_CONTENTS, [server.values.real(x), server.values.real(y)])?
+    act.browser.action_result(page, act.tool, server.values.object())?
+}
+
+priv fn place_shown(x: f64, y: f64) -> server.values.Value { server.values.object().with_real("x", x).with_real("y", y) }

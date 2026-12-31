@@ -1,0 +1,73 @@
+namespace server.botdesk
+
+pub struct Source { project: server.values.Value, folder: str }
+
+struct Checkout { source: Source, folder_name: str, path: str, branch: str, env: server.values.Value }
+
+fn sources_of(app: server.app.App, projects: Vec<str>) -> Vec<Source> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let seen = std.Set.new<str>()
+    let sources: Vec<Source> = []
+    for id in projects {
+        if !seen.insert(std.text.lower(id)) { continue }
+        sources.push(source_of(app, id)?)
+    }
+    sources
+}
+
+fn check_out(app: server.app.App, slug: str, source: Source, mut folders: std.Set<str>) -> Checkout needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let folder_name = free_name(server.projects.slug_of(source.project.said("name")) ?? "repo", folders)
+    folders.insert(folder_name.clone())
+    let env = server.projects.git_environment_in(app, source.folder)?
+    let branches = std.Set.new<str>()
+    for name in app.runner.checkouts("listCodevisorWorktreeBranchNames", [server.values.text(source.folder), env.clone()])?.texts() { branches.insert(name.clone()) }
+    let checkout = Checkout {
+        source: source.clone(),
+        folder_name,
+        path: "${app.settings.places().bot(slug)}/$folder_name",
+        branch: "codevisor/${free_name("bot-$slug", branches)}",
+        env: env.clone(),
+    }
+    let start = app.runner.checkouts("worktreeStartPoint", [server.values.text(source.folder), server.values.maybe(source.project.part("worktreeBase")), env.clone()])?
+    let args: Vec<server.values.Value> = [server.values.text(source.folder), server.values.text(checkout.path), server.values.text(checkout.branch), server.values.missing(), start, env.clone()]
+    let added = try app.runner.checkouts("addWorktree", args)
+    if added is .Err(failure) {
+        checkout.undo(app)
+        fail failure.clone()
+    }
+    checkout
+}
+
+fn Checkout.undo(checkout: Checkout, app: server.app.App) needs { server.app.AppHost } {
+    let _ = try app.runner.checkouts("rollbackFailedWorktree", [server.values.text(checkout.source.folder), server.values.text(checkout.path), server.values.text(checkout.branch), checkout.env.clone()])
+}
+
+fn Checkout.repository(checkout: Checkout) -> server.values.Value { repository(checkout.folder_name, checkout.source.project, checkout.source.folder) }
+
+fn Checkout.record(checkout: Checkout) -> server.values.Value {
+    server.values.object().with_copy_as("projectId", checkout.source.project, "id").with_text("folderName", checkout.folder_name).with_text("branch", checkout.branch)
+}
+
+fn remove_checkout(app: server.app.App, bot: server.values.Value, checkout: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    for project in app.with_store({ mut store => server.workspaces.projects(mut store.db)? })? {
+        if project.said("id") != checkout.said("projectId") { continue }
+        let folder = server.projects.location_or_fail(app, project)?.said("folderPath")
+        let options = server.values.object()
+            .with_text("trashRoot", app.settings.trash_root())
+            .with_text("worktreeId", "bot-${bot.said("id")}-${checkout.said("folderName")}")
+            .with("env", server.projects.git_environment_in(app, folder)?)
+        let _ = app.runner.checkouts("removeArchivedWorktreeFiles", [server.values.text(folder), server.values.text(checkout.said("path")), server.values.text(checkout.said("branch")), options])?
+        return
+    }
+}
+
+priv fn source_of(app: server.app.App, id: str) -> Source needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let project = server.projects.project_or_fail(app, id)?
+    let location = server.projects.location_or_fail(app, project)?
+    server.projects.require_folder(app, location)?
+    let folder = location.said("folderPath")
+    if server.projects.is_scratch(app, project) || server.projects.is_of_bot(app, project) { fail server.http.refused(422, "${project.said("name")} cannot be added to a bot") }
+    if !server.projects.is_git_folder(app, folder)? { fail server.http.refused(422, "Project folder is not a git repository: $folder") }
+    Source { project, folder }
+}
+
+priv fn free_name(base: str, taken: std.Set<str>) -> str needs { std.sys.Random } { server.checkouts.FolderNaming.After { base: base.clone() }.available(taken) }

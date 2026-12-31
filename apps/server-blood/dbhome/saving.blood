@@ -1,0 +1,66 @@
+namespace server.dbhome
+
+pub const COMMAND: str = "save-database"
+
+priv const USAGE: str = "Expected: <database> <saved copy>"
+priv const PIN: str = "select count(*) from sqlite_schema"
+
+pub fn run_save_command(words: Vec<str>) -> u8 needs { HomeHost, std.sys.Threads } {
+    if words.len() != 2 { return complain(USAGE) }
+    let lookout = start_lookout()
+    defer stop_lookout(move lookout)
+    match try save_database(Places { database: words[0].clone(), saved_copy: words[1].clone() }) {
+        .Ok(_) => 0,
+        .Err(problem) => complain(problem.message),
+    }
+}
+
+fn save_database(places: Places) needs { HomeHost } fails { server.thrown.Thrown } {
+    let snapshot = "${places.database}.snapshot"
+    let incoming = "${places.saved_copy}.next"
+    defer {
+        server.files.remove_quietly(snapshot)
+        server.files.remove_quietly(incoming)
+    }
+    server.files.remove_if_there(snapshot)?
+    take_snapshot(places.database, snapshot)?
+    server.files.copy_file(snapshot, incoming)?
+    stamp_whole_second(incoming)?
+    server.files.sync(incoming)?
+
+    let known = remembered_copies(places.database)
+    let copies = if known.is_empty() { [] } else { known[known.len() - 1..].to_vec() }
+    copies.push(saved_copy_at(incoming)?)
+    remember_copies(places.database, copies)?
+    server.files.rename(incoming, places.saved_copy)?
+    server.files.sync(server.files.folder_of(places.saved_copy))?
+}
+
+priv fn take_snapshot(database: str, snapshot: str) needs { server.sqlite.Engine } fails { server.thrown.Thrown } {
+    let db = match move try server.db.Database.open_to_read(database) {
+        .Ok(opened) => move opened,
+        .Err(failure) => fail thrown_from(failure),
+    }
+    let outcome = try copy_pinned(mut db, snapshot)
+    server.db.Database.close(move db)
+    if outcome is .Err(failure) { fail thrown_from(failure) }
+}
+
+priv fn copy_pinned(mut db: server.db.Database, snapshot: str) needs { server.sqlite.Engine } fails { server.db.Failure } {
+    db.script("begin")?
+    let _ = db.whole(PIN, [])?
+    db.back_up(snapshot)?
+}
+
+priv fn stamp_whole_second(path: str) needs { std.sys.Fs, std.sys.Clock } fails { server.thrown.Thrown } {
+    let now = std.sys.Clock.wall().ns
+    let whole = std.sys.FileTime.At(std.time.Timestamp { ns: now - now % SECOND_NS })
+    try { std.sys.Fs.set_times(path, whole, whole)? } catch {
+        std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "utime", path)
+    }
+}
+
+priv fn complain(problem: str) -> u8 needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes(std.bytes.of_str(problem))
+    1
+}

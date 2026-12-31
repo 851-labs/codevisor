@@ -1,0 +1,82 @@
+namespace server.settings
+
+priv const COOKIES_KEY: str = "browser-cookies-v1"
+priv const MOST_CHANGES: u64 = 20000
+priv const LONGEST_KEY: u64 = 8192
+priv const LONGEST_COOKIE: u64 = 16384
+
+struct Jar { revision: f64, entries: std.Map<str, server.values.Value> }
+
+pub fn exchange_cookies(mut db: server.db.Database, changes: Vec<server.values.Value>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    if changes.len() > MOST_CHANGES { fail server.db.failed_with("Too many cookie changes") }
+    db.atomic({ mut db => try exchange(mut db, changes) })?
+}
+
+pub fn cookie_key(cookie: server.values.Value) -> str {
+    let domain = cookie.said("domain")
+    let host = if domain.starts_with(".") { domain[1..].clone() } else { domain }
+    server.values.texts([std.text.ascii_lower_str(host), cookie.said("path"), cookie.said("name")]).to_json()
+}
+
+priv fn exchange(mut db: server.db.Database, changes: Vec<server.values.Value>) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let jar = read_jar(mut db)?
+    let before = jar.revision
+    jar.expire(server.text.now_ms() / 1000.0)
+    for change in changes { jar.merge(change)? }
+    let snapshot = jar.snapshot()
+    if jar.revision != before { db.set_meta(COOKIES_KEY, snapshot.to_json())? }
+    snapshot
+}
+
+priv fn read_jar(mut db: server.db.Database) -> Jar needs { server.db.Host } fails { server.db.Failure } {
+    let jar = Jar { revision: 0.0, entries: std.Map.new<str, server.values.Value>() }
+    let .Some(raw) = db.meta(COOKIES_KEY)? else { return jar }
+    let stored = server.db.stored("BrowserCookieSnapshot", raw)?
+    jar.revision = stored.number_of("revision") ?? 0.0
+    for entry in stored.items_of("entries") { jar.entries.insert(entry.said("key"), entry.clone()) }
+    jar
+}
+
+priv fn Jar.expire(mut jar: Jar, now_seconds: f64) {
+    let expired = [key.clone() for key in jar.entries.keys_view() if jar.expires_at(key) <= now_seconds]
+    for key in expired { jar.put(key, server.values.null()) }
+}
+
+priv fn Jar.expires_at(jar: Jar, key: str) -> f64 {
+    let .Some(entry) = jar.entries.lookup(key) else { return f64.INFINITY }
+    entry.record("cookie").number_of("expires") ?? f64.INFINITY
+}
+
+priv fn Jar.merge(mut jar: Jar, change: server.values.Value) fails { server.db.Failure } {
+    let key = change.said("key")
+    let expected = change.number_of("expectedRevision") ?? -1.0
+    let cookie = change.get("cookie") ?? server.values.null()
+    if server.text.unit_length(key) > LONGEST_KEY || !is_revision(expected) { fail server.db.failed_with("Invalid cookie revision or key") }
+    if cookie.is_object() && !is_valid_cookie(cookie, key) { fail server.db.failed_with("Invalid cookie") }
+    let revision = 0.0
+    if jar.entries.lookup(key) is .Some(known) {
+        if (known.get("cookie") ?? server.values.null()).same_as(cookie) { return }
+        revision = known.number_of("revision") ?? 0.0
+    }
+    if revision == expected { jar.put(key, cookie) }
+}
+
+priv fn Jar.put(mut jar: Jar, key: str, cookie: server.values.Value) {
+    jar.revision += 1.0
+    let entry = server.values.object().with_text("key", key).with_real("revision", jar.revision).with("cookie", cookie.clone())
+    jar.entries.insert(key.clone(), entry)
+}
+
+priv fn Jar.snapshot(jar: Jar) -> server.values.Value {
+    let entries = [entry.clone() for entry in jar.entries.values_view()]
+    server.values.object().with_real("revision", jar.revision).with("entries", server.values.list(entries))
+}
+
+priv fn is_revision(number: f64) -> bool { number >= 0.0 && number <= server.db.LARGEST_WHOLE && number.floor() == number }
+
+priv fn is_valid_cookie(cookie: server.values.Value, key: str) -> bool {
+    let domain = cookie.said("domain")
+    if cookie_key(cookie) != key || domain == "" || !cookie.said("path").starts_with("/") { return false }
+    if server.text.unit_length(cookie.said("name")) + server.text.unit_length(cookie.said("value")) > LONGEST_COOKIE { return false }
+    !domain.contains("\r") && !domain.contains("\n") && !domain.contains("\0")
+}

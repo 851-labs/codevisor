@@ -1,0 +1,40 @@
+namespace server.files
+
+@derive(Copy, Eq, Show) pub enum NameShape { File, Folder }
+
+priv const MAX_COPIES: u64 = 10000
+
+pub fn claim_kept_both(path: str, shape: NameShape) -> str needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    for copy in 1..=MAX_COPIES {
+        let candidate = if copy == 1 { path } else { numbered(path, shape, copy) }
+        match try claim(candidate, shape) {
+            .Ok(_) => { return candidate },
+            .Err(error) => { if !error.is_code("EEXIST") { fail error } },
+        }
+    }
+    fail file_error("Too many copies of $path", "name_taken")
+}
+
+priv fn claim(path: str, shape: NameShape) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    match shape {
+        .Folder => create_folder(path)?,
+        .File => std.sys.Fs.close_quiet(create_file(path, FILE_MODE)?),
+    }
+}
+
+priv fn numbered(path: str, shape: NameShape, copy: u64) -> str {
+    let name = name_of(path)
+    let split = if shape == .File { extension_start(name) } else { name.len() }
+    join(folder_of(path), "${name[..split]} $copy${name[split..]}")
+}
+
+priv fn extension_start(name: str) -> u64 {
+    let at = name.len()
+    while at > 1 {
+        at -= 1
+        if name.byte(at) == '.' { return if is_only_dots(name[..at]) { name.len() } else { at } }
+    }
+    name.len()
+}
+
+priv fn is_only_dots(text: str) -> bool { std.text.trim_matches(text, ".") == "" }

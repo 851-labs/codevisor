@@ -1,0 +1,150 @@
+namespace server.gateway
+
+pub struct SkillEntry { pub name: str, pub summary: str, pub is_builtin: bool, pub composer: Option<str> = .None, pub source: SkillSource }
+
+pub enum SkillSource { Execute { gates: Vec<str> }, Packaged { text: str }, Saved, Archived { body: str, files: Vec<server.syncing.PackedFile> }, Plugin { id: str, plugin: str, skill: str } }
+
+pub struct SkillReading { pub text: str, pub is_error: bool }
+
+priv const DESCRIPTION_ROOM: u64 = 1900
+priv const LONGEST_SUMMARY: u64 = 100
+priv const ABOUT_SKILLS: str = "How-to guides for the `execute` tool, plus the user's saved skills. Before using a capability, call this tool with that skill's name and follow it. Call it with no name to list every skill."
+
+pub fn skills_for(app: server.app.App, servers: Vec<server.values.Value>, chat: Option<str>) -> Vec<SkillEntry> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let skills = guides_for(app, open_gates(app, servers, chat))
+    skills.append_cloned(saved_skills(app))
+    skills.append_cloned(upstream_skills(app, servers))
+    skills
+}
+
+pub fn guides_for(app: server.app.App, gates: Vec<str>) -> Vec<SkillEntry> {
+    let guide = app.toolbox.execute_skill()
+    let guides: Vec<SkillEntry> = [SkillEntry { name: guide.said("name"), summary: guide.said("summary"), is_builtin: true, source: .Execute { gates: gates.clone() } }]
+    for skill in app.toolbox.skills() {
+        if skill.owned("gate") is .Some(gate) { if !gates.contains(gate) { continue } }
+        guides.push(SkillEntry { name: skill.said("name"), summary: skill.said("summary"), is_builtin: true, composer: skill.owned("composer"), source: .Packaged { text: skill.said("text") } })
+    }
+    guides
+}
+
+pub fn chat_skills(app: server.app.App, project: Option<str>, chat: Option<str>) -> Vec<SkillEntry> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { skills_for(app, servers_on(app, project, chat)?, chat)? }
+
+pub fn composer_skills(skills: Vec<SkillEntry>) -> server.values.Value {
+    server.values.list([server.values.object().with_flag("builtin", skill.is_builtin).with_text("name", skill.name).with_some_text("description", skill.composer) for skill in skills if !skill.is_builtin || skill.composer is .Some(_)])
+}
+
+pub fn listed_skills(skills: Vec<SkillEntry>) -> server.values.Value {
+    let shown = [server.values.object().with_text("name", skill.name).with_text("summary", skill.summary).with_flag("builtin", skill.is_builtin).with_some_text("composer", skill.composer) for skill in skills]
+    server.values.object().with("skills", server.values.list(shown))
+}
+
+pub fn read_skill(app: server.app.App, skills: Vec<SkillEntry>, name: Option<str>, file: Option<str>) -> SkillReading needs { server.app.AppHost } {
+    let index = std.text.join(["- ${skill.name} — ${skill.summary}" for skill in skills], "\n")
+    let wanted = std.text.trim(name ?? "")
+    if wanted == "" { return SkillReading { text: "Skills (call this tool with a name to read one):\n$index", is_error: false } }
+    let unknown = SkillReading { text: "No skill named \"$wanted\". Available skills:\n$index", is_error: true }
+    let .Some(at) = skills.find_index({ skill => skill.name == wanted }) else { return unknown }
+    let path = std.text.trim(file ?? "")
+    match try skill_text(app, skills[at], path) {
+        .Ok(.Some(text)) => SkillReading { text, is_error: false },
+        .Ok(.None) => if path == "" { unknown } else { SkillReading { text: "The $wanted skill has no file \"$path\".", is_error: true } },
+        .Err(failure) => SkillReading { text: "Couldn't read $wanted: ${failure.message}", is_error: true },
+    }
+}
+
+pub fn skills_description(skills: Vec<SkillEntry>) -> str {
+    let lines = [ABOUT_SKILLS.clone(), ""].to_vec()
+    for skill in skills { if skill.is_builtin { lines.push(summary_line(skill)) } }
+    let saved = [skill.clone() for skill in skills if !skill.is_builtin]
+    if saved.len() == 0 { return std.text.join(lines, "\n") }
+    lines.push("")
+    lines.push("The user's skills:")
+    let length = server.text.unit_length(std.text.join(lines, "\n"))
+    for at in 0..saved.len() {
+        let line = summary_line(saved[at])
+        let remaining = saved.len() - at
+        let more = "- …and $remaining more (call with no name)"
+        let reserve = if remaining > 1 { server.text.unit_length(more) + 1 } else { 0 }
+        let added = server.text.unit_length(line) + 1
+        if length + added + reserve > DESCRIPTION_ROOM {
+            lines.push(more)
+            break
+        }
+        lines.push(line)
+        length += added
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn open_gates(app: server.app.App, servers: Vec<server.values.Value>, chat: Option<str>) -> Vec<str> needs { server.app.AppHost } {
+    let gates = [entry.said("id") for entry in servers]
+    if !gates.contains("codevisor") { return gates }
+    if is_bot_chat(app, chat) { gates.push("bot") }
+    if is_feed_offered(app, chat) { gates.push(server.settings.FEED_FLAG.clone()) }
+    if is_ios_offered(app, chat) { gates.push("iosDistribution") }
+    gates
+}
+
+pub fn reserved_names(app: server.app.App) -> Vec<str> {
+    let reserved = [skill.said("name") for skill in app.toolbox.skills()]
+    reserved.push(app.toolbox.execute_skill().said("name"))
+    reserved
+}
+
+pub fn saved_skills(app: server.app.App) -> Vec<SkillEntry> needs { server.app.AppHost } {
+    let reserved = reserved_names(app)
+    let shown: Vec<SkillEntry> = []
+    let folder = app.settings.skills_folder ?? return shown
+    for skill in server.skills.skills_in(folder) {
+        if reserved.contains(skill.folder_name) { continue }
+        let summary = if skill.heading.description is .Some(said) { said.clone() } else { skill.heading.name.clone() }
+        shown.push(SkillEntry { name: skill.folder_name.clone(), summary, is_builtin: false, composer: skill.heading.description.clone(), source: .Saved })
+    }
+    shown
+}
+
+priv fn skill_text(app: server.app.App, skill: SkillEntry, file: str) -> Option<str> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if skill.is_builtin && file != "" { fail problem("it has no supporting files to read") }
+    match skill.source {
+        .Execute { gates } => .Some(execute_guide(app, gates)),
+        .Packaged { text } => .Some(text.clone()),
+        .Saved => if file == "" { saved_text(app, skill.name) } else { saved_file(app, skill.name, file)? },
+        .Archived { body, files } => if file == "" { .Some(archived_text(body, files)) } else { server.syncing.file_in(files, file) },
+        .Plugin { id, plugin, skill: name } => upstream_skill_text(app, PluginPlace { id: id.clone(), plugin: plugin.clone(), skill: name.clone(), label: skill.name.clone() }, if file == "" { .None } else { .Some(file.clone()) })?,
+    }
+}
+
+priv fn execute_guide(app: server.app.App, gates: Vec<str>) -> str {
+    let lines: Vec<str> = []
+    for line in app.toolbox.execute_skill().items_of("lines") { if line.texts_of("gates").all({ gate => gates.contains(gate) }) { lines.push(line.said("text")) } }
+    std.text.join(lines, "\n")
+}
+
+priv fn archived_text(body: str, files: Vec<server.syncing.PackedFile>) -> str {
+    let names = [file.path.clone() for file in files if file.path != FIRST_DOCUMENT]
+    if names.len() == 0 { return body.clone() }
+    server.text.sort_by_name(mut names, .Full, { name => name.clone() })
+    "$body\n\nSupporting files (read one with this tool's `file` argument): ${std.text.join(names, ", ")}"
+}
+
+priv fn saved_text(app: server.app.App, name: str) -> Option<str> needs { server.app.AppHost } {
+    let sheet = server.skills.skill_sheet(app.settings.skills_folder?, name)?
+    let body = std.text.trim(if server.skills.heading_in(sheet.text) is .Some(_) { server.skills.body_of(sheet.text) } else { sheet.text.clone() })
+    if sheet.files.len() == 0 { return .Some(body) }
+    .Some("$body\n\nSkill folder: ${sheet.path}\n\nSupporting files (relative to the skill folder; read one with this tool's `file` argument, or open it with your file tools): ${std.text.join(sheet.files, ", ")}")
+}
+
+priv fn saved_file(app: server.app.App, name: str, file: str) -> Option<str> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let sheet = server.skills.skill_sheet(app.settings.skills_folder ?? return .None, name) ?? return .None
+    if !sheet.files.contains(file) { return .None }
+    match try server.files.text_of(server.files.join(sheet.path, file)) {
+        .Ok(text) => .Some(text),
+        .Err(thrown) => fail problem(thrown.message),
+    }
+}
+
+priv fn summary_line(skill: SkillEntry) -> str {
+    let summary = server.text.collapsed(skill.summary)
+    let shown = if server.text.unit_length(summary) > LONGEST_SUMMARY { "${server.text.first_units(summary, LONGEST_SUMMARY - 1)}…" } else { summary }
+    "- ${skill.name} — $shown"
+}

@@ -1,0 +1,62 @@
+namespace server.clients
+
+priv const HANDSHAKE_NS: u64 = 10000000000
+priv const QUIET_MS: u64 = 60000
+
+pub fn hold_client(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, client: str) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let conversation = connection.accept_socket(request)?
+    let outbox = conversation.outbox.share()
+    let id = server.db.new_id()
+    app.clients.open(client, id, outbox)
+    outbox.wake_at(std.sys.Clock.now() + HANDSHAKE_NS)
+    conversation.hold(mut connection, QUIET_MS, { moment, mut connection =>
+        match moment {
+            .Heard { message } => if !hear(app, client, id, message) { app.clients.close(id) },
+            .Woken => if !app.clients.has_greeted(id) { app.clients.close(id) },
+            .Quiet => {},
+        }
+    })
+    app.clients.close(id)
+    server.http.Outbox.release(move outbox)
+    server.http.Conversation.close(move conversation)
+    .Taken
+}
+
+priv fn hear(app: server.app.App, client: str, id: str, message: server.http.Message) -> bool needs { server.app.AppHost } {
+    let .Some(frame) = frame_in(message) else { return false }
+    if frame.is_text("type", "hello") {
+        app.clients.greet(id, server.values.object().with_text("clientId", client).with_copy("name", frame).with_copy("platform", frame).with_copy("runsOn", frame))
+        return true
+    }
+    let .Some(answer) = answer_in(frame) else { return false }
+    if frame.record("context").is_on("isActive") { app.clients.note_active(id, server.db.now()) }
+    app.clients.settle(id, frame.said("requestId"), answer)
+    true
+}
+
+priv fn frame_in(message: server.http.Message) -> Option<server.values.Value> {
+    let raw = match message {
+        .Text { text } => server.values.parse_json_text(text),
+        .Binary { bytes } => server.values.parse_json(bytes),
+    }
+    server.shapes.trimmed("ClientControlFrame", raw?)
+}
+
+priv fn answer_in(frame: server.values.Value) -> Option<Answer> {
+    if frame.owned("error") is .Some(message) { return .Some(.Refused(message)) }
+    if frame.object_of("context") is .None { return .Some(.Empty) }
+    let .Some(context) = server.shapes.trimmed("ClientContext", with_small_ids(frame.record("context"), "")) else { return .None }
+    .Some(.Context(context))
+}
+
+priv fn with_small_ids(value: server.values.Value, name: str) -> server.values.Value {
+    if value.is_list() { return server.values.list([with_small_ids(item, name) for item in value.items()]) }
+    if value.is_object() {
+        let small = server.values.object()
+        for field in value.names() { small.put(field, with_small_ids(value.part(field) ?? server.values.null(), field)) }
+        return small
+    }
+    let is_id = name == "id" || name.ends_with("Id")
+    let .Some(text) = value.as_text() else { return value.clone() }
+    if is_id && server.text.is_uuid(text) { server.values.text(std.text.lower(text)) } else { value.clone() }
+}

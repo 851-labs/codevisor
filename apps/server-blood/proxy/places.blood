@@ -1,0 +1,29 @@
+namespace server.proxy
+
+pub struct Place { pub host: str, pub port: u16 }
+
+priv const AUTHORITY: str = "^(\\[[0-9a-fA-F:.]+\\]|[a-zA-Z0-9_.-]+):([0-9]{1,5})$$"
+priv const LOCAL_ALIAS: str = "^ipv4-(127)-(\\d+)-(\\d+)-(\\d+)\\.proxy\\.localhost$$"
+priv const MOST_PORT: u64 = 65535
+priv const MOST_PART: u64 = 255
+
+pub fn place_in(authority: str) -> Option<Place> {
+    let found = server.text.first_match(authority, AUTHORITY)?
+    let port = server.text.leading_number(found.said(2))?
+    if port < 1 || port > MOST_PORT { return .None }
+    let named = std.text.ascii_lower_str(found.said(1))
+    let bare = std.text.replace(std.text.replace(named, "[", ""), "]", "")
+    .Some(Place { host: real_host(bare)?, port: port.to_u16() })
+}
+
+pub fn Place.said(place: Place) -> str { "${place.host}:${place.port}" }
+
+priv fn real_host(host: str) -> Option<str> {
+    if server.text.first_match(host, LOCAL_ALIAS) is .Some(alias) {
+        let parts = [server.text.leading_number(alias.said(at)) ?? 0 for at in [1u64, 2, 3, 4].to_vec()]
+        if parts.any({ part => part > MOST_PART }) { return .None }
+        return .Some(std.text.join(["$part" for part in parts], "."))
+    }
+    if host == "ipv6.proxy.localhost" { return .Some("::1") }
+    if host == "localhost" || host.ends_with(".localhost") { .Some("127.0.0.1") } else { .Some(host.clone()) }
+}

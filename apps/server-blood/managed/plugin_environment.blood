@@ -1,0 +1,102 @@
+namespace server.managed
+
+priv const PLUGIN_LANE: str = "plugin-environment"
+priv const NOT_GRANTED: [u16; 2] = [403, 409]
+priv const REINSTALLED: [str; 6] = ["transport", "command", "catalogId", "catalogVersion", "authType", "oauthScope"]
+priv const NO_LONGER_GRANTED: [u64; 3] = [403, 404, 409]
+
+pub fn refresh_plugins(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    let seen = app.managed.plugins.finished()
+    app.in_lane(PLUGIN_LANE, { =>
+        if app.managed.plugins.finished() == seen { return exchange_plugins(app)? }
+        if app.managed.plugins.last_trouble() is .Some(trouble) { fail trouble.clone() }
+    })?
+}
+
+pub fn refresh_plugins_for_errand(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let outcome = if about.is_on("again") { try app.in_lane(PLUGIN_LANE, { => exchange_plugins(app)? }) } else { try refresh_plugins(app) }
+    if outcome is .Err(trouble) { std.sys.Stdio.eprintln("Unable to refresh this sandbox's plugins: ${trouble.message}") }
+}
+
+pub fn refuse_sign_in(app: server.app.App, credential: str) needs { server.app.AppHost } {
+    if app.managed.plugins.reject(credential) { app.later(.RefreshSandboxPlugins, server.values.object().with_flag("again", true)) }
+}
+
+pub fn sign_in_token(app: server.app.App, credential: str, body: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.cloud.ApiFailure } {
+    let path = "/api/machine/sandbox-credentials/${server.text.uri_component(credential)}/token"
+    let heard = reach(app, Call { method: "POST", path, body: .Some(body.clone()), timeout_ms: MACHINE_MS }) catch { trouble => fail server.cloud.ApiFailure { message: trouble.message.clone(), status: 0 } }
+    if heard.is_good() { return heard.body }
+    if NO_LONGER_GRANTED.to_vec().contains(heard.status) { refuse_sign_in(app, credential) }
+    fail server.cloud.ApiFailure { message: "Cloud no longer grants this sign-in", status: heard.status }
+}
+
+priv fn exchange_plugins(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    let outcome = try fetch_and_apply(app)
+    app.managed.plugins.finish(if outcome is .Err(trouble) { .Some(trouble.clone()) } else { .None })
+    if outcome is .Err(trouble) { fail trouble.clone() }
+}
+
+priv fn fetch_and_apply(app: server.app.App) needs { server.app.AppHost } fails { Trouble } {
+    let environment = try ask_cloud(app, "GET", sandbox_path(app, "environment"), .None, { => false })
+    if app.is_closing() { return }
+    let snapshot = match environment {
+        .Ok(answer) => try snapshot_in(app, answer),
+        .Err(trouble) => if NOT_GRANTED.to_vec().contains(trouble.status) { Result<PluginSnapshot, Trouble>.Ok(no_plugins()) } else { Result<PluginSnapshot, Trouble>.Err(trouble.clone()) },
+    }
+    match snapshot {
+        .Ok(wanted) => apply_plugins(app, wanted)?,
+        .Err(trouble) => {
+            apply_plugins(app, no_plugins())?
+            fail trouble.clone()
+        },
+    }
+}
+
+priv fn apply_plugins(app: server.app.App, snapshot: PluginSnapshot) needs { server.app.AppHost } fails { Trouble } {
+    let applied = kept_servers(app, snapshot.servers) catch { problem => fail Trouble { message: problem.message.clone() } }
+    let saved = try app.with_store({ mut store =>
+        store.db.atomic({ mut db => try replace_groups(mut db, app.settings.id, snapshot, applied) })?
+    })
+    if saved is .Err(failure) { fail Trouble { message: failure.message.clone() } }
+    let _ = try { server.syncing.reconcile_servers(app)? } catch {
+        server.db.Failure { message, .. } => fail Trouble { message: "$message" },
+        server.upstream.Problem { message, .. } => fail Trouble { message: "$message" },
+    }
+}
+
+priv fn kept_servers(app: server.app.App, wanted: Map<str, server.values.Value>) -> Map<str, server.values.Value> needs { server.app.AppHost } fails { server.upstream.Problem } {
+    let applied = Map.new<str, server.values.Value>()
+    for entry in server.upstream.listed_servers(app)? {
+        if !entry.is_text("kind", "managed") { continue }
+        let name = entry.said("name")
+        let value = server.syncing.installed_value(app, entry)?
+        let credential = value.record("oauthCredential")
+        let has_own_sign_in = credential.said("id") != "" && !credential.is_on("cloud")
+        if has_own_sign_in || needs_reinstall(value, wanted.lookup(name)) {
+            server.upstream.remove_server(app, entry.said("id"))?
+            continue
+        }
+        applied.insert(name, server.values.text(value.to_json()))
+    }
+    applied
+}
+
+priv fn needs_reinstall(installed: server.values.Value, wanted: Option<server.values.Value>) -> bool {
+    let .Some(next) = wanted else { return true }
+    REINSTALLED.to_vec().any({ name => installed.owned(name) != next.owned(name) })
+}
+
+priv fn replace_groups(mut db: server.db.Database, device: str, snapshot: PluginSnapshot, applied: Map<str, server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    replace_group(mut db, device, server.plugins.accounts.GROUP, snapshot.accounts)?
+    replace_group(mut db, device, server.syncing.SERVERS, snapshot.servers)?
+    replace_group(mut db, device, server.syncing.APPLIED_SERVERS, applied)?
+}
+
+priv fn replace_group(mut db: server.db.Database, device: str, group: str, wanted: Map<str, server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    let previous = server.settings.synced_entries(mut db, group)?
+    let ledger = server.syncing.open_ledger(device, previous, [], [])
+    let writes: Vec<server.values.Value> = []
+    for key in wanted.keys_view() { writes.push(ledger.entry(key, wanted.lookup(key) ?? server.values.null())) }
+    for entry in previous { if !entry.is_on("deleted") && !wanted.contains(entry.said("key")) { writes.push(ledger.farewell(entry.said("key"))) } }
+    let _ = server.settings.merge_synced_entries(mut db, group, writes)?
+}

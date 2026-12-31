@@ -1,0 +1,104 @@
+namespace server.chats
+
+struct SavedTable { name: str, key: str, columns: str }
+
+priv const SAVED_ITEM: SavedTable = SavedTable {
+    name: "chat_items",
+    key: "id",
+    columns: """
+        id, session_id, position, role, message_id, status, created_at, updated_at, turn_id, started_at,
+        completed_at, stop_reason, stop_detail, attachments, has_details, revision, retryable, stop_kind,
+        plan_proposed_at, plan_resumed_at, origin, attribution, sent_by_agent_id, sent_by_agent_machine_id
+        """,
+}
+priv const SAVED_MEDIA: str = "chat_item_media"
+priv const CHAT_ITEMS: str = "select id from chat_items where session_id = ? order by position"
+priv const CHAT_FILES: str = "select file_id from session_files where session_id = ? order by file_id"
+priv const FILE_EXISTS: str = "select 1 from files where id = ?"
+priv const HAS_ITEMS: str = "select 1 from chat_items where session_id = ? limit 1"
+priv const HAS_ITEM: str = "select 1 from chat_items where id = ?"
+priv const HAS_RESTORE: str = "select 1 from chat_items where session_id = ? and origin = 'sandbox-restore' and started_at = ?"
+priv const LINK_SAVED_FILE: str = "insert or ignore into session_files (session_id, file_id) select ?, id from files where id = ?"
+priv const INSERT_RESTORE: str = """
+    insert into chat_items (id, session_id, position, role, status, created_at,
+      updated_at, started_at, completed_at, origin)
+    values (?1, ?2, (select coalesce(max(position), -1) + 1 from chat_items where session_id = ?2),
+      'system', 'complete', ?4, ?4, ?3, ?4, 'sandbox-restore')
+    """
+priv const INSERT_RESTORE_LOG: str = "insert into chat_parts (id, item_id, position, kind, text) values (?, ?, 0, 'sandbox-restore', ?)"
+
+pub fn chat_items(mut db: server.db.Database, session: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(CHAT_ITEMS, [sql.text(session)])? }
+
+pub fn chat_files(mut db: server.db.Database, session: str) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } { db.texts(CHAT_FILES, [sql.text(session)])? }
+
+pub fn export_item(mut db: server.db.Database, item: str) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(row) = db.row(SAVED_ITEM.select(), [sql.text(item)])? else { fail server.db.failed_with("Chat item not found: $item") }
+    let children = server.values.object()
+    for table in saved_children() { children.put(table.name, server.values.list(db.rows(table.select(), [sql.text(item)])?)) }
+    server.values.object().with("item", row).with("children", children)
+}
+
+pub fn import_item(mut db: server.db.Database, session: str, saved: server.values.Value) needs { server.db.Host } fails { server.db.Failure } { db.atomic({ mut db => try place_item(mut db, session, saved) })? }
+
+pub fn finish_import(mut db: server.db.Database, session: str, files: Vec<str>, restore: Option<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try link_import(mut db, session, files, restore) })?
+}
+
+priv fn saved_children() -> Vec<SavedTable> {
+    [
+        saved_child("chat_parts", "id, item_id, position, kind, text, data_json, revision"),
+        saved_child("chat_item_file_changes", "item_id, tool_call_id, path, added, removed, status, updated_at"),
+        saved_child("chat_item_media", "item_id, file_id, created_at"),
+        saved_child("transcript_entries", "item_id, entry_key, position, revision, parent_id, category, text_length, phase, payload"),
+        saved_child("transcript_heads", "item_id, parent_id, entry_key, category"),
+        saved_child("transcript_text_chunks", "item_id, entry_key, position, char_offset, text"),
+        saved_child("transcript_body_fields", "item_id, entry_key, field, revision, encoding, size_bytes"),
+        saved_child("transcript_body_chunks", "item_id, entry_key, field, position, text"),
+    ]
+}
+
+priv fn saved_child(name: str, columns: str) -> SavedTable { SavedTable { name: name.clone(), key: "item_id", columns: columns.clone() } }
+
+priv fn SavedTable.select(table: SavedTable) -> str { "select ${table.columns} from ${table.name} where ${table.key} = ? order by rowid" }
+
+priv fn SavedTable.insert(table: SavedTable, mut db: server.db.Database, row: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let columns = [std.text.trim(column) for column in table.columns.split(",")]
+    let marks = ["?" for _ in columns]
+    let values: Vec<sql.Val> = [if row.get(column) is .Some(known) { server.db.param_of(known) } else { sql.Val.Null } for column in columns]
+    let _ = db.run("insert into ${table.name} (${table.columns}) values (${std.text.join(marks, ", ")})", values)?
+}
+
+priv fn place_item(mut db: server.db.Database, session: str, saved: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let row = saved.record("item")
+    let .Some(id) = row.owned("id") else { fail server.db.failed_with("A saved chat item has no id") }
+    if db.has(HAS_ITEM, [sql.text(id)])? { return }
+    row.put("session_id", server.values.text(session))
+    if row.is_text("status", "streaming") { row.put("status", server.values.text("complete")) }
+    SAVED_ITEM.insert(mut db, row)?
+    let children = saved.record("children")
+    for name in children.names() { place_children(mut db, id, name, children.items_of(name))? }
+}
+
+priv fn place_children(mut db: server.db.Database, item: str, name: str, rows: [server.values.Value]) needs { server.db.Host } fails { server.db.Failure } {
+    let tables = saved_children()
+    let .Some(at) = tables.find_index({ table => table.name == name }) else { fail server.db.failed_with("A saved chat has rows this server can't place: $name") }
+    for row in rows {
+        if name == SAVED_MEDIA && !db.has(FILE_EXISTS, [sql.text(row.said("file_id"))])? { continue }
+        tables[at].insert(mut db, row.clone().with_text("item_id", item))?
+    }
+}
+
+priv fn link_import(mut db: server.db.Database, session: str, files: Vec<str>, restore: Option<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    for file in files { let _ = db.run(LINK_SAVED_FILE, [sql.text(session), sql.text(file)])? }
+    if !db.has(HAS_ITEMS, [sql.text(session)])? { return }
+    if restore is .Some(known) { record_restore(mut db, session, known)? }
+    let _ = db.run(SAVE_COPIED_STATE, [sql.text(session), sql.text(session)])?
+}
+
+priv fn record_restore(mut db: server.db.Database, session: str, restore: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let started = restore.said("startedAt")
+    if db.has(HAS_RESTORE, [sql.text(session), sql.text(started)])? { return }
+    let item = server.db.new_id()
+    let _ = db.run(INSERT_RESTORE, [sql.text(item), sql.text(session), sql.text(started), sql.text(restore.said("completedAt"))])?
+    let _ = db.run(INSERT_RESTORE_LOG, [sql.text(server.db.new_id()), sql.text(item), sql.text(std.text.join(restore.texts_of("lines"), "\n"))])?
+}

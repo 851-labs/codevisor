@@ -1,0 +1,57 @@
+namespace server.signins
+
+priv const PRIVATE_FIELDS: [str; 3] = ["profileKey", "createdAt", "updatedAt"]
+priv const OUTCOME_FIELDS: [str; 7] = ["authState", "authMethod", "detail", "canLogin", "canLogout", "email", "organizationId"]
+
+pub fn public_account(account: server.values.Value) -> server.values.Value {
+    let shown = account.clone()
+    for name in PRIVATE_FIELDS { shown = shown.without(name) }
+    shown
+}
+
+pub fn known_account(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if app.with_store({ mut store => server.accounts.account(mut store.db, id)? })? is .Some(account) { return account.clone() }
+    fail server.http.refused(500, "Harness account not found: $id")
+}
+
+pub fn accounts_of(app: server.app.App, harness: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.accounts.accounts(mut store.db, harness)? })? }
+
+pub fn is_usable(account: server.values.Value) -> bool { account.said("authState") == "authenticated" || account.said("authState") == "notRequired" }
+
+pub fn record_check(app: server.app.App, id: str, change: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let update = change.clone()
+    if change.owned("detail") is .Some(detail) { update.put("detail", server.values.maybe_text(server.harness.failure_detail(detail))) }
+    let previous = app.with_store({ mut store => server.accounts.account(mut store.db, id)? })?
+    let saved = public_account(app.with_store({ mut store => server.accounts.update_sign_in(mut store.db, id, update)? })?)
+    announced(app, previous, saved)?
+}
+
+fn announced(app: server.app.App, previous: Option<server.values.Value>, account: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    if previous is .Some(known) { if !has_new_outcome(known, account) { return account.clone() } }
+    say_account(app, account)?
+    let _ = app.say("harness.auth.updated", account.said("harnessId"), account)?
+    account.clone()
+}
+
+pub fn say_account(app: server.app.App, account: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } {
+    let _ = app.say("harness.account.updated", account.said("harnessId"), account)?
+    server.standings.refresh_later(app)
+}
+
+fn say_flow(app: server.app.App, harness: str, flow: server.values.Value) needs { server.app.AppHost } fails { server.db.Failure } { let _ = app.say("harness.authFlow.updated", harness, flow)? }
+
+fn check_result(state: str) -> server.values.Value { server.values.object().with_text("authState", state).with_flag("canLogin", true).with_flag("canLogout", state == "authenticated") }
+
+fn heard<T>(move outcome: Result<T, server.harness.Failure>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail server.http.refused(500, failure.message),
+    }
+}
+
+priv fn has_new_outcome(before: server.values.Value, after: server.values.Value) -> bool {
+    for name in OUTCOME_FIELDS { if !filled_in(before, name).same_as(filled_in(after, name)) { return true } }
+    false
+}
+
+priv fn filled_in(account: server.values.Value, name: str) -> server.values.Value { server.harness.field_of(account, name) ?? server.values.null() }

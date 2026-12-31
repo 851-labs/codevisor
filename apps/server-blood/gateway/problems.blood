@@ -1,0 +1,21 @@
+namespace server.gateway
+
+pub fn problem(message: str) -> server.sandbox.ToolProblem { server.sandbox.ToolProblem { message: message.clone() } }
+
+pub fn coded_problem(message: str, code: str, details: Option<server.values.Value>) -> server.sandbox.ToolProblem {
+    server.sandbox.ToolProblem { message: message.clone(), code: .Some(code.clone()), details: details.clone() }
+}
+
+fn saved<T: ?Discard>(move outcome: Result<T, server.db.Failure>) -> T fails { server.sandbox.ToolProblem } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(failure) => fail problem(failure.message),
+    }
+}
+
+fn kept<T: ?Discard>(move outcome: Result<T, server.thrown.Thrown>) -> T fails { server.sandbox.ToolProblem } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail problem(thrown.message),
+    }
+}

@@ -1,0 +1,76 @@
+namespace server.browser
+
+pub struct Place { pub key: str, pub chat: str, pub kind: server.tabs.Kind }
+
+pub struct Held {
+    pub place: Place,
+    pub selected: Option<str> = .None,
+    pub tabs: Vec<OwnTab> = [],
+    pub marks: Vec<Marked> = [],
+    pub name: Option<str> = .None,
+    pub group: Option<f64> = .None,
+    pub cursor: Option<server.hands.Cursor> = .None,
+    pub pointers: std.Map<str, server.hands.Pointer> = std.Map.new<str, server.hands.Pointer>(),
+}
+
+pub struct OwnTab { pub id: str, pub origin: Origin }
+
+pub struct Marked { pub id: str, pub status: str }
+
+@derive(Copy, Eq) pub enum Origin { Created, Claimed, Kept }
+
+pub const EXTENSION: str = "extension"
+
+pub fn place_for(chat: str, project: Option<str>, kind: server.tabs.Kind) -> Place {
+    let key = match kind {
+        .Builtin => "builtin:$chat",
+        .Managed => "managed:${project ?? "global"}",
+        .Extension => EXTENSION.clone(),
+    }
+    Place { key, chat: chat.clone(), kind }
+}
+
+pub fn Place.name(place: Place) -> str { "${place.key}:${place.chat}" }
+
+pub fn Origin.word(origin: Origin) -> str {
+    match origin {
+        .Created => "created",
+        .Claimed => "claimed",
+        .Kept => "kept",
+    }
+}
+
+pub fn Held.origin_of(held: Held, id: str) -> Option<Origin> {
+    let at = held.tabs.find_index({ tab => tab.id == id })?
+    .Some(held.tabs[at].origin)
+}
+
+pub fn Held.owns(held: Held, id: str) -> bool { held.origin_of(id) is .Some(_) }
+
+pub fn Held.take_tab(mut held: Held, id: str, origin: Origin) { if !held.owns(id) { held.tabs.push(OwnTab { id: id.clone(), origin }) } }
+
+pub fn Held.select_created(mut held: Held, id: str) {
+    held.selected = .Some(id.clone())
+    held.lose_tab(id)
+    held.tabs.push(OwnTab { id: id.clone(), origin: .Created })
+}
+
+pub fn Held.lose_tab(mut held: Held, id: str) { held.tabs.retain({ tab => tab.id != id }) }
+
+pub fn Held.lose_mark(mut held: Held, id: str) { held.marks.retain({ mark => mark.id != id }) }
+
+pub fn Held.let_go_of_input(mut held: Held) {
+    held.selected = .None
+    held.cursor = .None
+    held.pointers = std.Map.new<str, server.hands.Pointer>()
+}
+
+pub fn Held.has_begun(held: Held) -> bool { held.selected is .Some(_) || held.tabs.len() > 0 }
+
+pub fn Held.may_close(held: Held, id: str) -> bool {
+    match held.origin_of(id) {
+        .Some(.Created) => true,
+        .Some(.Kept) => true,
+        _ => false,
+    }
+}

@@ -1,0 +1,74 @@
+namespace server.app
+
+priv struct Round { duty: Duty, next_ms: f64, every_ms: f64 }
+
+priv const LOOK_EVERY_MS: i64 = 250
+priv const TURNS_EVERY_MS: f64 = 60000.0
+priv const SCREEN_EVERY_MS: f64 = 3000.0
+priv const FIRST_ARCHIVES_MS: f64 = 60000.0
+priv const ARCHIVES_EVERY_MS: f64 = 3600000.0
+priv const FIRST_UPDATES_MS: f64 = 20000.0
+priv const UPDATES_SPREAD_MS: f64 = 40000.0
+priv const FLEET_EVERY_MS: f64 = 30000.0
+priv const ACCOUNTS_EVERY_MS: f64 = 30000.0
+priv const CATALOG_EVERY_MS: f64 = 3600000.0
+priv const ENDPOINTS_EVERY_MS: f64 = 600000.0
+priv const REMOVALS_EVERY_MS: f64 = 30000.0
+priv const FEED_MEDIA_EVERY_MS: f64 = 300000.0
+const SANDBOXES_EVERY_MS: f64 = 30000.0
+priv const ORPHANS_EVERY_MS: f64 = 60000.0
+priv const UPDATES_EVERY_MS: f64 = 21600000.0
+
+fn App.keep_rounds(app: App) needs { AppHost } {
+    let rounds = rounds_for(app.settings)
+    let environment = app.feed.follow(server.sandboxes.ENVIRONMENT_KINDS.to_vec())
+    defer Following.end(move environment)
+    while !app.is_closing() {
+        std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+        server.restarts.tick(app)
+        server.upstream.retry_due_sign_ins(app)
+        server.iphone.forget_old_builds(app)
+        server.botdesk.forget_old_homes(app)
+        if app.settings.hosts_sandboxes() {
+            server.sandboxes.keep_elected(app)
+            server.sandboxes.heed_environment(app, environment)
+            server.sandboxes.upload_when_due(app)
+        }
+        let now = server.text.now_ms()
+        for round in mut rounds {
+            if now < round.next_ms { continue }
+            round.next_ms = now + round.every_ms
+            app.later(round.duty, server.values.object())
+        }
+    }
+}
+
+priv fn rounds_for(settings: Settings) -> Vec<Round> needs { std.sys.Clock, std.sys.Random, std.sys.ProcSys, server.environment.Account } {
+    let now = server.text.now_ms()
+    let rounds: Vec<Round> = [
+        Round { duty: .SweepTurns, next_ms: now + TURNS_EVERY_MS, every_ms: TURNS_EVERY_MS },
+        Round { duty: .SweepArchives, next_ms: now + FIRST_ARCHIVES_MS, every_ms: ARCHIVES_EVERY_MS },
+    ]
+    if settings.has_installs {
+        rounds.push(Round { duty: .CheckUpdates, next_ms: now + FIRST_UPDATES_MS + random_part() * UPDATES_SPREAD_MS, every_ms: UPDATES_EVERY_MS })
+    }
+    if settings.shares_accounts { rounds.push(Round { duty: .ReconcileAccounts, next_ms: now, every_ms: ACCOUNTS_EVERY_MS }) }
+    if settings.desktop_folder is .Some(_) && server.desktops.machine_with(settings.data, settings.logs).has_desktops() { rounds.push(Round { duty: .FollowScreen, next_ms: now, every_ms: SCREEN_EVERY_MS }) }
+    if settings.joins_cloud {
+        rounds.push(Round { duty: .SendFleetCalls, next_ms: now + FLEET_EVERY_MS, every_ms: FLEET_EVERY_MS })
+        rounds.push(Round { duty: .CopyFeedMedia, next_ms: now + FEED_MEDIA_EVERY_MS, every_ms: FEED_MEDIA_EVERY_MS })
+        rounds.push(Round { duty: .RefreshCatalog, next_ms: now + CATALOG_EVERY_MS, every_ms: CATALOG_EVERY_MS })
+        rounds.push(Round { duty: .RefreshCloud, next_ms: now + ENDPOINTS_EVERY_MS, every_ms: ENDPOINTS_EVERY_MS })
+    }
+    if settings.hosts_sandboxes() {
+        rounds.push(Round { duty: .WatchSandboxes, next_ms: now, every_ms: settings.sandboxes_every_ms })
+        rounds.push(Round { duty: .RetryRemovals, next_ms: now + REMOVALS_EVERY_MS, every_ms: REMOVALS_EVERY_MS })
+        rounds.push(Round { duty: .DropOrphans, next_ms: now + ORPHANS_EVERY_MS, every_ms: ORPHANS_EVERY_MS })
+    }
+    rounds
+}
+
+priv fn random_part() -> f64 needs { std.sys.Random } {
+    let .Ok(bytes) = try std.sys.Random.bytes(1) else { return 0.0 }
+    bytes[0].to_f64() / 255.0
+}

@@ -1,0 +1,81 @@
+namespace server.managed
+
+priv const PROGRAM: str = "bin/codevisor-runner"
+priv const LOCK_FILE: str = "runner.lock"
+priv const LOG_FILE: str = "runner.log"
+priv const LOG_MODE: u32 = 0x180
+priv const START_NS: u64 = 120000000000
+priv const CONNECT_NS: u64 = 180000000000
+priv const PROGRESS_LOOK_MS: i32 = 100
+priv const VERIFY: str = "--verify-update"
+
+fn start_updated(places: Places) needs { server.app.AppHost } fails { Trouble } {
+    let listener = listen_at(server.files.join(places.data, ACTIVATION_SOCKET))?
+    let outcome = try verified_start(places, listener)
+    std.os.close_quiet(move listener)
+    server.files.remove_quietly(server.files.join(places.data, ACTIVATION_SOCKET))
+    if outcome is .Err(problem) { fail problem.clone() }
+}
+
+fn launch_again(places: Places) needs { server.app.AppHost } {
+    if (try launch(places, false)) is .Err(problem) { std.sys.Stdio.eprintln("Failed to relaunch runner: ${problem.message}") }
+}
+
+priv fn verified_start(places: Places, listener: std.os.Fd) needs { server.app.AppHost } fails { Trouble } {
+    let pid = launch(places, true)?
+    let outcome = try await_connection(pid, listener, places)
+    if outcome is .Err(problem) {
+        if server.processes.is_running(pid) { let _ = try std.sys.Process.kill(pid, std.sys.SIGKILL) }
+        fail problem.clone()
+    }
+}
+
+priv fn await_connection(pid: u64, listener: std.os.Fd, places: Places) needs { server.app.AppHost } fails { Trouble } {
+    let until = std.sys.Clock.now() + START_NS
+    loop {
+        if next_caller(listener, PROGRESS_LOOK_MS) is .Some(line) {
+            let outcome = try await_word(pid, line, until, places)
+            std.os.close_quiet(move line)
+            if outcome is .Err(problem) { fail problem.clone() }
+            return
+        }
+        check_progress(pid, until, "startup")?
+    }
+}
+
+priv fn await_word(pid: u64, line: std.os.Fd, started_by: u64, places: Places) needs { server.app.AppHost } fails { Trouble } {
+    let until = started_by
+    let phase = "startup"
+    let heard = ""
+    while !heard.ends_with(CONNECTED) {
+        if has_news(line, PROGRESS_LOOK_MS) { heard.push(heard_from(line, CONNECTED.len) ?? fail not_connected()) }
+        if phase == "startup" && heard.starts_with(READY) {
+            phase = "connection"
+            until = std.sys.Clock.now() + CONNECT_NS
+        }
+        check_progress(pid, until, phase)?
+    }
+    checked(try server.files.rename(places.pending, places.previous))?
+    let _ = say_to(line, COMMITTED)
+}
+
+priv fn check_progress(pid: u64, until: u64, phase: str) needs { server.app.AppHost } fails { Trouble } {
+    if !server.processes.is_running(pid) { fail not_connected() }
+    if std.sys.Clock.now() < until { return }
+    std.sys.Stdio.eprintln("Runner update timed out during $phase")
+    fail not_connected()
+}
+
+priv fn not_connected() -> Trouble { trouble(0, "The updated runner failed to connect") }
+
+priv fn launch(places: Places, verifies: bool) -> u64 needs { server.app.AppHost } fails { Trouble } {
+    let env = server.environment.Environment.inherited()
+    let lock = server.harness.locate("flock", env) ?? fail trouble(0, "Updating a sandbox needs the flock program")
+    let log_file = server.files.join(places.data, LOG_FILE)
+    if !server.files.exists(log_file) { std.os.close_quiet(move checked(move try server.files.create_file(log_file, LOG_MODE))?) }
+    let command = std.sys.command(lock)
+    command.args = ["-w", "20", "-F", server.files.join(places.data, LOCK_FILE), server.files.join(places.runner, PROGRAM), "--data-dir", places.data.clone()]
+    if verifies { command.args.push(VERIFY.clone()) }
+    command.env = .Some(env.entries())
+    checked(try server.processes.leave_running(command, .File { path: log_file, append: true }))?
+}

@@ -1,0 +1,17 @@
+namespace server.harness
+
+priv const CLAUDE_STOPPED: str = "Claude Code stopped unexpectedly."
+priv const CLAUDE_EXIT: str = "(?s)^Claude Code process (?:exited with code \\d+|terminated by signal \\w+)(?:\\. stderr: (.*))?$"
+
+pub fn plain_failure_text(text: str) -> str {
+    let stripped = std.text.trim(text).clone()
+    if (try stripped.strip_prefix("Claude Code returned an error result:")) is .Ok(rest) { stripped = std.text.trim_start(rest) }
+    if stripped.starts_with("Claude Code process ") && server.text.first_match(stripped, CLAUDE_EXIT) is .Some(exit) {
+        let stderr = std.text.trim(exit.said(1)).clone()
+        return if stderr == "" { CLAUDE_STOPPED.clone() } else { "Claude Code stopped: $stderr" }
+    }
+    if std.text.lower(stripped).contains("no conversation found with session id") { return "Claude Code couldn't find this chat's saved conversation." }
+    if stripped == "Query closed before response received" { return CLAUDE_STOPPED.clone() }
+    if stripped == "ACP connection closed" { return "The agent stopped unexpectedly." }
+    stripped
+}

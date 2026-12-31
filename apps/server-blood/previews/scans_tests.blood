@@ -1,0 +1,79 @@
+namespace server.previews
+
+priv const SIDE: u32 = 16
+priv const STRIP_ROWS: u32 = 8
+priv const HEADER_BYTES: u64 = 8
+priv const CLOSE: u64 = 8
+priv const RED: [u8; 4] = [255, 0, 0, 255]
+priv const BLUE: [u8; 4] = [0, 0, 255, 255]
+
+test "a scan made of JPEG strips is put together" {
+    let tiff = scan_of([strip_of(RED), strip_of(BLUE)])
+    let scan = scan_in(tiff.view_of()) ?? fail std.NotFound {}
+    let picture = scan.picture(tiff.view_of()) ?? fail std.NotFound {}
+    assert (picture.w, picture.h) == (SIDE, SIDE)
+    assert is_near(picture, 0, RED)
+    assert is_near(picture, SIDE.to_u64() * SIDE.to_u64() - 1, BLUE)
+}
+
+test "a scan that ends too early isn't drawn" {
+    let tiff = scan_of([strip_of(RED), strip_of(BLUE)])
+    let half = tiff.view_of()[..tiff.len() / 2]
+    let scan = scan_in(half)
+    assert scan is .None || (scan ?? fail std.NotFound {}).picture(half) is .None
+}
+
+test "other files aren't scans" {
+    assert scan_in(std.bytes.of_str("not a picture")) is .None
+    assert scan_in([]) is .None
+}
+
+priv fn is_near(picture: image.Image, at: u64, color: [u8; 4]) -> bool {
+    for channel in 0..CHANNELS { if distance(picture.pixels[at * CHANNELS + channel], color[channel]) > CLOSE { return false } }
+    true
+}
+
+priv fn distance(left: u8, right: u8) -> u64 { if left > right { (left - right).to_u64() } else { (right - left).to_u64() } }
+
+priv fn strip_of(color: [u8; 4]) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    for _ in 0..SIDE * STRIP_ROWS { for channel in color { pixels.push(channel) } }
+    image.jpeg_encode(image.Image { w: SIDE, h: STRIP_ROWS, pixels }, 90) ?? []
+}
+
+priv fn scan_of(strips: Vec<Vec<u8>>) -> std.bytes.Bytes {
+    let entries: u64 = 7
+    let lists = HEADER_BYTES + COUNT_BYTES + entries * ENTRY_BYTES + INLINE_BYTES
+    let lengths = lists + strips.len() * INLINE_BYTES
+    let pictures = lengths + strips.len() * INLINE_BYTES
+
+    let tiff = std.bytes.Bytes.new()
+    tiff.push_str("II")
+    tiff.push_u16_le(TIFF_SIGN.to_u16())
+    tiff.push_u32_le(HEADER_BYTES.to_u32())
+    tiff.push_u16_le(entries.to_u16())
+    tiff.push_entry(WIDTH_TAG, 1, SIDE.to_u64())
+    tiff.push_entry(HEIGHT_TAG, 1, SIDE.to_u64())
+    tiff.push_entry(COMPRESSION_TAG, 1, JPEG_COMPRESSION)
+    tiff.push_entry(COLORS_TAG, 1, 6)
+    tiff.push_entry(STRIP_STARTS_TAG, strips.len(), lists)
+    tiff.push_entry(STRIP_ROWS_TAG, 1, STRIP_ROWS.to_u64())
+    tiff.push_entry(STRIP_LENGTHS_TAG, strips.len(), lengths)
+    tiff.push_u32_le(0)
+
+    let start = pictures
+    for strip in strips {
+        tiff.push_u32_le(start.to_u32())
+        start += strip.len()
+    }
+    for strip in strips { tiff.push_u32_le(strip.len().to_u32()) }
+    for strip in strips { tiff.push_bytes(strip[..]) }
+    tiff
+}
+
+priv fn std.bytes.Bytes.push_entry(mut tiff: std.bytes.Bytes, tag: u64, count: u64, value: u64) {
+    tiff.push_u16_le(tag.to_u16())
+    tiff.push_u16_le(LONG_KIND.to_u16())
+    tiff.push_u32_le(count.to_u32())
+    tiff.push_u32_le(value.to_u32())
+}

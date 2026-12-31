@@ -1,0 +1,32 @@
+namespace server.voice
+
+const LIVE_MODEL: str = "gpt-live-1.1"
+const MESSENGER_MODEL: str = "gpt-6-luna"
+const DEFAULT_VOICE: str = "marin"
+
+struct Voice { id: str, title: str, about: str }
+
+fn voices() -> Vec<Voice> {
+    [
+        Voice { id: DEFAULT_VOICE.clone(), title: "Marin", about: "OpenAI's default voice" },
+        Voice { id: "gleam", title: "Gleam", about: "North American, feminine" },
+        Voice { id: "meridian", title: "Meridian", about: "North American, masculine" },
+        Voice { id: "delta", title: "Delta", about: "Southern U.S., feminine" },
+        Voice { id: "cinder", title: "Cinder", about: "Southern U.S., masculine" },
+        Voice { id: "halo", title: "Halo", about: "British, feminine" },
+        Voice { id: "vesper", title: "Vesper", about: "British, masculine" },
+        Voice { id: "willow", title: "Willow", about: "Irish, feminine" },
+        Voice { id: "stone", title: "Stone", about: "Irish, masculine" },
+        Voice { id: "pearl", title: "Pearl", about: "Australian, feminine" },
+        Voice { id: "ripple", title: "Ripple", about: "Australian, masculine" },
+    ]
+}
+
+fn is_known(voice: str) -> bool { voices().any({ known => known.id == voice }) }
+
+fn title_of(voice: str) -> str {
+    for known in voices() { if known.id == voice { return known.title.clone() } }
+    "your bot"
+}
+
+fn Voice.shown(voice: Voice) -> server.values.Value { server.values.object().with_text("id", voice.id).with_text("title", voice.title).with_text("detail", voice.about) }

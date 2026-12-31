@@ -1,0 +1,21 @@
+namespace server.text
+
+priv const MS_IN_SECOND: i64 = 1000
+priv const NS_IN_MS: i64 = 1000000
+priv const ONLY_A_DAY: str = "^\\d{4}-\\d{2}-\\d{2}$$"
+
+pub fn moment_text(ms: f64) -> str {
+    let whole = (ms + 0.5).floor().to_i64()
+    let past_second = (whole % MS_IN_SECOND + MS_IN_SECOND) % MS_IN_SECOND
+    let second = std.time.format_rfc3339(std.time.Timestamp { ns: (whole - past_second) * NS_IN_MS })
+    let digits = "${MS_IN_SECOND + past_second}"
+    "${second.strip_suffix("Z") ?? second}.${digits[1..]}Z"
+}
+
+pub fn moment_of(text: str) -> Option<i64> {
+    let written = if matches(text, ONLY_A_DAY) { "${text}T00:00:00Z" } else { text.clone() }
+    let .Ok(moment) = try std.time.parse_rfc3339(written) else { return .None }
+    .Some(moment.ns / NS_IN_MS)
+}
+
+pub fn now_ms() -> f64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / NS_IN_MS).to_f64() }

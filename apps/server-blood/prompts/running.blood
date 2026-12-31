@@ -1,0 +1,94 @@
+namespace server.prompts
+
+priv struct Problem { message: str, needs_sign_in: bool }
+
+priv const SIGN_IN_WORDS: [str; 6] = ["authentication", "unauthorized", "not logged in", "sign-in", "sign in", "token expired"]
+
+pub fn run_prompt(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    let chat = about.said("id")
+    let item = about.record("item")
+    let problem = sending_problem(app, chat, item)
+    if app.is_closing() { return }
+    if problem is .Some(known) {
+        log_failure(chat, known.message)
+        report_problem(app, chat, item, known)
+    }
+    finish(app, chat, item, problem is .None)
+}
+
+priv fn sending_problem(app: server.app.App, chat: str, item: server.values.Value) -> Option<Problem> needs { server.app.AppHost } {
+    try {
+        send(app, chat, item)?
+        Option<Problem>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(problem_with(message, false)),
+        server.http.Gone {} => .Some(problem_with("The connection closed", false)),
+        server.db.Failure { message, .. } => .Some(problem_with(message, false)),
+        server.link.Failure { message, needs_sign_in, .. } => .Some(problem_with(message, needs_sign_in)),
+    }
+}
+
+priv fn send(app: server.app.App, chat: str, item: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let prompt = server.delivery.queued_prompt(item)
+    prompt.starts_turn = true
+    record_prompt(app, chat, prompt)?
+    note_client(app, chat, item)
+    let _: Option<()> = try note_turn_start(app, chat)
+    let agent = server.sessions.agent_of(app, chat)?
+    let input = prompt_input(app, chat, item)?
+    app.with_store({ mut store => server.chats.record_prompt_contexts(mut store.db, chat, item.said("id"), server.values.list(input.delivered.clone()))? })?
+    let params = server.values.object().with_copy("sessionId", agent).with("input", input.input)
+    let _ = app.runner.ask(server.link.Request { method: "prompt", params, answer_key: .Some(server.db.new_id()) })?
+}
+
+priv fn note_client(app: server.app.App, chat: str, item: server.values.Value) {
+    let client = item.owned("clientId")
+    if client is .Some(id) { app.turn_clients.put(chat, server.values.object().with_text("clientId", id)) } else { app.turn_clients.drop(chat) }
+    app.browsers.begin_turn(chat, if client is .Some(id) { server.clients.platform_of(app, id) } else { .None })
+}
+
+priv fn report_problem(app: server.app.App, chat: str, item: server.values.Value, problem: Problem) needs { server.app.AppHost } {
+    if problem.needs_sign_in {
+        server.delivery.note_expired_account(app, chat, .Some(problem.message.clone()))
+        say_until_done(app, "session.authRequired", chat, server.values.object().with_text("detail", problem.message))
+    }
+    let message = server.harness.plain_failure_text(problem.message)
+    let kind = if problem.needs_sign_in { "authRequired" } else { server.harness.HarnessFailure { message: message.clone() }.kind() }
+    server.telemetry.report_turn(app, chat, message, kind)
+    say_until_done(app, "session.error", chat, server.values.object().with_text("message", message).with_text("stopKind", kind).with_copy_as("queueItemId", item, "id"))
+}
+
+priv fn say_until_done(app: server.app.App, kind: str, chat: str, payload: server.values.Value) needs { server.app.AppHost } {
+    let whole = payload.clone().with_text("serverId", app.settings.id)
+    let _ = retry_until_done(app, chat, { =>
+        match try app.say(kind, chat, whole) {
+            .Ok(_) => Option<str>.None,
+            .Err(failure) => .Some(failure.message),
+        }
+    })
+}
+
+priv fn finish(app: server.app.App, chat: str, item: server.values.Value, was_delivered: bool) needs { server.app.AppHost } {
+    let id = item.said("id")
+    let is_finished = false
+    let _ = retry_until_done(app, chat, { =>
+        match try app.with_store({ mut store => server.chats.finish_prompt(mut store.db, chat, id, was_delivered)? }) {
+            .Ok(done) => {
+                is_finished = done
+                Option<str>.None
+            },
+            .Err(failure) => .Some(failure.message),
+        }
+    })
+    let is_live: Option<bool> = try server.sessions.has_live_turn(app, chat)
+    if !is_finished || (is_live ?? true) { return }
+    release_turn(app, chat, id)
+    drain_queue(app, chat)
+}
+
+priv fn problem_with(message: str, needs_sign_in: bool) -> Problem {
+    let said = std.text.lower(message)
+    let is_signed_out = needs_sign_in
+    for words in SIGN_IN_WORDS { is_signed_out = is_signed_out || said.contains(words) }
+    Problem { message: message.clone(), needs_sign_in: is_signed_out }
+}

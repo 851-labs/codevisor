@@ -1,0 +1,138 @@
+namespace server.cel
+
+struct Signature { receiver: Option<Type>, params: Vec<Type>, gives: Type, code: str }
+
+priv const FUNCTIONS: [str; 91] = [
+    "dyn(dyn): dyn",
+    "type(string): type",
+    "type(bool): type",
+    "type(int): type",
+    "type(uint): type",
+    "type(double): type",
+    "type(map): type",
+    "type(list): type",
+    "type(bytes): type",
+    "type(null): type",
+    "type(type): type",
+    "type(google.protobuf.Timestamp): type",
+    "type(google.protobuf.Duration): type",
+    "bool(bool): bool",
+    "bool(string): bool",
+    "size(string): int",
+    "size(bytes): int",
+    "size(list): int",
+    "size(map): int",
+    "string.size(): int",
+    "bytes.size(): int",
+    "list.size(): int",
+    "map.size(): int",
+    "bytes(string): bytes",
+    "bytes(bytes): bytes",
+    "double(double): double",
+    "double(int): double",
+    "double(uint): double",
+    "double(string): double",
+    "int(int): int",
+    "int(double): int",
+    "int(string): int",
+    "uint(uint): uint",
+    "uint(int): uint",
+    "uint(double): uint",
+    "uint(string): uint",
+    "string(string): string",
+    "string(bool): string",
+    "string(int): string",
+    "string(uint): string",
+    "string(bytes): string",
+    "string(double): string",
+    "string.startsWith(string): bool",
+    "string.endsWith(string): bool",
+    "string.contains(string): bool",
+    "string.lowerAscii(): string",
+    "string.upperAscii(): string",
+    "string.trim(): string",
+    "string.indexOf(string): int",
+    "string.indexOf(string, int): int",
+    "string.lastIndexOf(string): int",
+    "string.lastIndexOf(string, int): int",
+    "string.substring(int): string",
+    "string.substring(int, int): string",
+    "string.matches(string): bool",
+    "string.split(string): list<string>",
+    "string.split(string, int): list<string>",
+    "list<string>.join(): string",
+    "list<string>.join(string): string",
+    "bytes.json(): map",
+    "bytes.hex(): string",
+    "bytes.string(): string",
+    "bytes.base64(): string",
+    "bytes.at(int): int",
+    "timestamp(string): google.protobuf.Timestamp",
+    "timestamp(int): google.protobuf.Timestamp",
+    "google.protobuf.Timestamp.getDate(): int",
+    "google.protobuf.Timestamp.getDate(string): int",
+    "google.protobuf.Timestamp.getDayOfMonth(): int",
+    "google.protobuf.Timestamp.getDayOfMonth(string): int",
+    "google.protobuf.Timestamp.getDayOfWeek(): int",
+    "google.protobuf.Timestamp.getDayOfWeek(string): int",
+    "google.protobuf.Timestamp.getDayOfYear(): int",
+    "google.protobuf.Timestamp.getDayOfYear(string): int",
+    "google.protobuf.Timestamp.getFullYear(): int",
+    "google.protobuf.Timestamp.getFullYear(string): int",
+    "google.protobuf.Timestamp.getHours(): int",
+    "google.protobuf.Timestamp.getHours(string): int",
+    "google.protobuf.Timestamp.getMilliseconds(): int",
+    "google.protobuf.Timestamp.getMilliseconds(string): int",
+    "google.protobuf.Timestamp.getMinutes(): int",
+    "google.protobuf.Timestamp.getMinutes(string): int",
+    "google.protobuf.Timestamp.getMonth(): int",
+    "google.protobuf.Timestamp.getMonth(string): int",
+    "google.protobuf.Timestamp.getSeconds(): int",
+    "google.protobuf.Timestamp.getSeconds(string): int",
+    "duration(string): google.protobuf.Duration",
+    "google.protobuf.Duration.getHours(): int",
+    "google.protobuf.Duration.getMinutes(): int",
+    "google.protobuf.Duration.getSeconds(): int",
+    "google.protobuf.Duration.getMilliseconds(): int",
+]
+
+fn signatures_of(name: str, is_method: bool, count: u64) -> Vec<Signature> {
+    let found: Vec<Signature> = []
+    for line in FUNCTIONS {
+        let head = "${line[..std.bytes.find_byte(std.bytes.of_str(line).view_of(), 0, line.len, '(')]}"
+        let written = std.text.split(head, ".")
+        if written[written.len() - 1] != name || (written.len() > 1) != is_method { continue }
+        let signature = signature_in(line, head)
+        if signature.params.len() == count { found.push(signature) }
+    }
+    found
+}
+
+fn signature_for(signatures: Vec<Signature>, receiver: Option<Type>, given: Vec<Type>) -> Option<Signature> {
+    for signature in signatures { if signature.takes(receiver, given) { return .Some(signature.clone()) } }
+    .None
+}
+
+fn given_by_all(signatures: Vec<Signature>) -> Option<Type> {
+    if signatures.len() == 0 { return .None }
+    let given = signatures[0].gives.clone()
+    for signature in signatures { given = given.joined(signature.gives) ?? any() }
+    .Some(given)
+}
+
+priv fn Signature.takes(signature: Signature, receiver: Option<Type>, given: Vec<Type>) -> bool {
+    if receiver is .Some(actual) { if signature.receiver is .Some(declared) { if !actual.fits(declared) { return false } } }
+    if signature.params.len() != given.len() { return false }
+    for index in 0..given.len() { if !signature.params[index].fits(given[index]) { return false } }
+    true
+}
+
+priv fn signature_in(line: str, head: str) -> Signature {
+    let rest = line[head.len + 1..]
+    let closing = std.bytes.find_byte(std.bytes.of_str(rest).view_of(), 0, rest.len, ')')
+    let params = [type_named(part) for part in split_types("${rest[..closing]}")]
+    let written = std.text.split(head, ".")
+    let owner = std.text.join([written[index].clone() for index in 0..written.len() - 1], ".")
+    let receiver: Option<Type> = if owner == "" { .None } else { .Some(type_named(owner)) }
+    Signature { receiver, params, gives: type_named("${rest[closing + 2..]}"), code: line.clone() }
+}

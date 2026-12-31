@@ -1,0 +1,55 @@
+namespace server.link
+
+pub fn service_request(service: str, method: str, args: Vec<server.values.Value>) -> Request {
+    Request { method: "$service.$method", params: server.values.object().with("args", server.values.list(args.clone())) }
+}
+
+pub fn Link.checkouts(link: Link, method: str, args: Vec<server.values.Value>) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    link.ask(service_request("checkouts", method, args))?
+}
+
+pub fn Link.files(link: Link, method: str, args: Vec<server.values.Value>) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    link.ask(service_request("files", method, args))?
+}
+
+pub fn callback_mark(place: u64) -> server.values.Value { server.values.object().with_number("$$callback", place) }
+
+pub fn signal_mark() -> server.values.Value { server.values.object().with_flag("$$signal", true) }
+
+pub fn Link.checkouts_heard(
+    link: Link,
+    method: str,
+    args: Vec<server.values.Value>,
+    is_cancelled: () -> bool,
+    on_line: (str, str) -> (),
+) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    let call = link.begin(service_request("checkouts", method, args), 1)
+    let outcome = try call.lines(is_cancelled, on_line)
+    Call.close(move call)
+    match outcome {
+        .Ok(result) => result,
+        .Err(failure) => fail failure,
+    }
+}
+
+priv fn Call.lines(call: Call, is_cancelled: () -> bool, on_line: (str, str) -> ()) -> server.values.Value needs { std.sys.Fs } fails { Failure } {
+    let is_told = false
+    loop {
+        if !is_told && is_cancelled() {
+            is_told = true
+            call.abort()
+        }
+        let .Some(heard) = call.next_within(LISTEN_NS) else { continue }
+        match heard {
+            .Called { args, .. } => {
+                let said = args.texts()
+                if said.len() >= 2 { on_line(said[0], said[1]) }
+            },
+            .Answered { result } => return result,
+            .Failed { failure } => fail failure,
+            _ => {},
+        }
+    }
+}
+
+priv const LISTEN_NS: u64 = 50000000

@@ -1,0 +1,64 @@
+namespace server.projects
+
+pub fn pushed_branch(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let (folder, env) = checkout_of(app, id)?
+    let branch = app.runner.checkouts("pushedBranch", [server.values.text(folder), env])?
+    let name: Option<str> = if branch.as_text() is .Some(text) { .Some(text.to_owned()) } else { .None }
+    server.values.object().with_some_text("branch", name)
+}
+
+pub fn restore_work(app: server.app.App, id: str, work: server.values.Value) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let (folder, env) = checkout_of(app, id)?
+    if !work.has("bundle") { return app.runner.checkouts("checkoutPushedBranch", [server.values.text(folder), server.values.text(work.said("branch")), env])?.as_flag() ?? false }
+
+    let saved = server.values.object()
+        .with_copy("branch", work)
+        .with_copy("head", work)
+        .with_copy("snapshot", work)
+        .with("bundle", server.values.bytes_of_base64(work.said("bundle")))
+    let _ = app.runner.checkouts("restoreSavedWork", [server.values.text(folder), saved, env])?
+    true
+}
+
+pub fn setup_source(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let local = local_project(app, id)?
+    server.values.object().with_text("projectId", local.project.said("id")).with_all(app.runner.checkouts("folderSetupSource", [server.values.text(local.folder), git_environment(app)?])?)
+}
+
+pub fn env_files(app: server.app.App, id: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let local = local_project(app, id)?
+    match try app.runner.checkouts("readEnvFiles", [server.values.text(local.folder), server.values.list(request.items_of("paths").to_vec()), git_environment(app)?]) {
+        .Ok(files) => server.values.object().with("files", files),
+        .Err(failure) => {
+            if failure.is_named("EnvFileError") { fail refused_file(failure) }
+            fail failure
+        },
+    }
+}
+
+pub fn publish_remote(app: server.app.App, id: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let given = request.said("url")
+    let url = std.text.trim(given)
+    if !looks_like_git(url) { fail server.http.coded(400, "Not a git URL: $given", "invalid_url") }
+    let local = local_project(app, id)?
+    if local.project.owned("repoUrl") is .Some(_) { fail server.http.coded(409, "This project already has a remote", "already_exists") }
+
+    let options = server.values.object().with_flag("initialize", request.is_on("initialize")).with("env", git_environment(app)?)
+    if (try app.runner.checkouts("publishToRemote", [server.values.text(local.folder), server.values.text(url), options])) is .Err(failure) {
+        let told = std.text.trim(failure.message)
+        fail server.http.Refused { status: 422, message: told.split("\n")[0].clone(), code: failure.code() }
+    }
+    let project = app.with_store({ mut store =>
+        server.workspaces.set_git_state(mut store.db, local.location.said("id"), true)?
+        server.workspaces.set_repo_url(mut store.db, local.project.said("id"), .Some(url.clone()))?
+    })?
+    let shown = probed(app, project)?
+    let _ = app.say("project.updated", shown.said("id"), shown)?
+    shown
+}
+
+priv fn checkout_of(app: server.app.App, id: str) -> (str, server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let folder = location_or_fail(app, project_or_fail(app, id)?)?.said("folderPath")
+    let env = git_environment_in(app, folder)?
+    (folder, env)
+}

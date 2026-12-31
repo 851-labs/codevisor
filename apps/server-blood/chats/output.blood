@@ -1,0 +1,132 @@
+namespace server.chats
+
+@derive(sql.Row) pub struct Event {
+    pub session_id: str,
+    pub revision: i64,
+    pub global_event_id: Option<i64> = .None,
+    pub server_id: str,
+    pub kind: str,
+    pub created_at: str,
+    pub payload: str,
+    pub chat_item_id: Option<str> = .None,
+}
+
+priv fn project_output(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let update = payload.owned("sessionUpdate") ?? ""
+    if update == "assistant_message_finalized" && payload.text_of("markdown") is .Some(markdown) {
+        return .Some(finalize_message(mut db, event, payload, markdown.to_owned())?)
+    }
+    if update == "assistant_text_rewritten" { return rewritten_item(mut db, event, payload)? }
+    let .Some(conversation) = conversation_in(payload) else { return project_worked_detail(mut db, event, payload, update)? }
+    if conversation.role == "assistant" { return .Some(project_answer(mut db, event, conversation)?) }
+    .Some(project_message(mut db, event, payload, conversation)?)
+}
+
+priv fn finalize_message(mut db: server.db.Database, event: Event, payload: server.values.Value, markdown: str) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let id = assistant_for_message(mut db, event, payload.owned("messageId"))?
+    put_part(mut db, id, "text", server.text.first_units(markdown, PREVIEW_UNITS).to_owned())?
+    if read_item(mut db, event.session_id, id)? is .Some(found) {
+        let item = found.touched(event.created_at)
+        item.attachments = serialized_attachments(attachments_in(payload))
+        item.message_id = server.text.either(payload.owned("messageId"), item.message_id)
+        put_item(mut db, event.session_id, item)?
+    }
+    id
+}
+
+pub fn Item.touched(item: Item, at: str) -> Item {
+    let touched = item.clone()
+    touched.updated_at = at.clone()
+    touched.revision = item.revision + 1
+    touched
+}
+
+priv fn rewritten_item(mut db: server.db.Database, event: Event, payload: server.values.Value) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(id) = payload.owned("itemId") else { return .None }
+    if read_item(mut db, event.session_id, id)? is .None { return .None }
+    record_text_media(mut db, event, payload, id)?
+    .Some(id)
+}
+
+priv fn project_answer(mut db: server.db.Database, event: Event, conversation: Conversation) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let id = assistant_for_message(mut db, event, conversation.message)?
+    if read_item(mut db, event.session_id, id)? is .Some(found) {
+        let item = found.touched(event.created_at)
+        item.message_id = server.text.either(item.message_id, conversation.message)
+        put_item(mut db, event.session_id, item)?
+    }
+    id
+}
+
+priv fn project_message(mut db: server.db.Database, event: Event, payload: server.values.Value, conversation: Conversation) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let chat = event.session_id
+    let is_user = conversation.role == "user"
+    let starts = payload.is_on("startsTurn")
+    if is_user && conversation.message is .Some(message) {
+        if user_item_for(mut db, chat, message)? is .Some(existing) { return existing }
+    }
+    let steered: Option<str> = if is_user && !starts { close_section(mut db, event)? } else { .None }
+    let id = create_item(mut db, chat, NewItem {
+        role: conversation.role.clone(),
+        created_at: conversation.sent_at.clone() ?? event.created_at.clone(),
+        status: "complete",
+        text: .Some(conversation.text.clone()),
+        message: conversation.message.clone(),
+        attachments: conversation.attachments.clone(),
+        is_event: conversation.is_event,
+        attribution: conversation.attribution.clone(),
+        sender: conversation.sender.clone(),
+    })?
+    if steered is .Some(closed) { continue_turn(mut db, event, closed)? }
+    if is_user && starts { start_answer(mut db, event)? }
+    id
+}
+
+priv fn start_answer(mut db: server.db.Database, event: Event) needs { server.db.Host } fails { server.db.Failure } {
+    let id = ensure_assistant(mut db, event.session_id, event.created_at)?
+    let .Some(item) = read_item(mut db, event.session_id, id)? else { return }
+    if item.started_at is .Some(_) { return }
+    item.started_at = .Some(event.created_at.clone())
+    put_item(mut db, event.session_id, item)?
+}
+
+priv fn close_section(mut db: server.db.Database, event: Event) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(current) = chat_state(mut db, event.session_id)?.current_item_id else { return .None }
+    finish_assistant(mut db, event.session_id, current, event.created_at)?
+    .Some(current.clone())
+}
+
+priv fn continue_turn(mut db: server.db.Database, event: Event, closed: str) needs { server.db.Host } fails { server.db.Failure } {
+    let chat = event.session_id
+    let turn: Option<str> = .None
+    if read_item(mut db, chat, closed)? is .Some(found) {
+        let item = found.clone()
+        turn = item.turn_id.clone()
+        item.turn_id = .None
+        put_item(mut db, chat, item)?
+    }
+    let id = create_item(mut db, chat, NewItem {
+        role: "assistant",
+        created_at: event.created_at.clone(),
+        status: "streaming",
+        started_at: .Some(event.created_at.clone()),
+        turn,
+    })?
+    move_turn_routes(mut db, chat, closed, id)?
+    set_route(mut db, chat, "steered:$id", closed)?
+}
+
+priv fn assistant_for_message(mut db: server.db.Database, event: Event, message: Option<str>) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let current = ensure_assistant(mut db, event.session_id, event.created_at)?
+    assistant_owner(mut db, event.session_id, current, message)?
+}
+
+pub fn assistant_owner(mut db: server.db.Database, chat: str, current: str, message: Option<str>) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let .Some(known) = message else { return current.clone() }
+    let at = current.clone()
+    loop {
+        let .Some(earlier) = route(mut db, chat, "steered:$at")? else { return current.clone() }
+        if read_entry(mut db, earlier, "message::$known")? is .Some(_) { return earlier.clone() }
+        at = earlier.clone()
+    }
+}

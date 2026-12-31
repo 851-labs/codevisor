@@ -1,0 +1,44 @@
+namespace server.tabs
+
+priv const REQUESTED: str = "Network.requestWillBeSent"
+priv const RESPONDED: str = "Network.responseReceived"
+
+pub fn Browser.wait_for_network(browser: Browser, page: Page, kind: str, wanted: Address, after: u64, timeout_ms: u64) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let method = if kind == "request" { REQUESTED.clone() } else { RESPONDED.clone() }
+    let deadline = std.sys.Clock.now() + timeout_ms * NS_PER_MS
+    loop {
+        let sessions = browser.sessions_under(page.session)
+        let found = browser.seen_after(after, { seen => seen.method == method && sessions.contains(seen.session ?? "") && wanted.matches(seen.params.record(kind).said("url")) })
+        if found is .Some(seen) { return if kind == "request" { described_request(seen) } else { browser.described_response(seen) } }
+        if std.sys.Clock.now() >= deadline { fail server.thrown.Thrown.plain("Timed out waiting for a matching $kind") }
+        std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
+    }
+}
+
+pub fn Browser.response_body(browser: Browser, page: Page, request: str, session: Option<str>) -> str needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let place = if session is .Some(known) { known.clone() } else { page.session.clone() }
+    if !browser.sessions_under(page.session).contains(place) { fail server.thrown.Thrown.plain("That response belongs to another tab") }
+    let answer: Option<server.values.Value> = try browser.send("Network.getResponseBody", server.values.object().with_text("requestId", request), .Some(place))
+    let body = answer ?? fail server.thrown.Thrown.plain("The response body is no longer available; the browser keeps it only while the page that loaded it is open")
+    if !body.is_on("base64Encoded") { return body.said("body") }
+    std.text.from_utf8_lossy(std.enc.base64_decode_vec_with(std.bytes.of_str(body.said("body")).view_of(), .Standard, .Lenient) ?? [])
+}
+
+priv fn described_request(seen: Seen) -> server.values.Value {
+    let request = seen.params.record("request")
+    described(seen).with_copy("url", request).with_copy("method", request).with_copy_as("requestHeaders", request, "headers").with_copy("postData", request).with_copy_as("resourceType", seen.params, "type")
+}
+
+priv fn Browser.described_response(browser: Browser, seen: Seen) -> server.values.Value {
+    let response = seen.params.record("response")
+    let request = seen.params.said("requestId")
+    let sent = browser.look({ mut state =>
+        let found: Option<Seen> = .None
+        for known in state.seen { if known.method == REQUESTED && known.session == seen.session && known.params.is_text("requestId", request) && known.sequence < seen.sequence { found = .Some(known.clone()) } }
+        found
+    })
+    let value = if sent is .Some(known) { described_request(known) } else { server.values.object() }
+    value.with_all(described(seen)).with_copy("url", response).with_copy("status", response).with_copy("statusText", response).with_copy("headers", response).with_copy_as("resourceType", seen.params, "type")
+}
+
+priv fn described(seen: Seen) -> server.values.Value { server.values.object().with_number("sequence", seen.sequence).with_some_text("sessionId", seen.session.clone()).with_copy("requestId", seen.params) }

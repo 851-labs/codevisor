@@ -1,0 +1,7 @@
+namespace server.processes
+
+test "a signal never reaches our own group or every process" {
+    provide { std.sys.ProcSys } {
+        for group in [0i32, 1, -1] { assert !signal_group(group, 0) }
+    }
+}

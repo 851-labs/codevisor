@@ -1,0 +1,138 @@
+namespace server.harness
+
+priv const STOP_LOOK_NS: u64 = 100000000
+
+@derive(Eq, Show) pub struct Refusal { pub message: str, pub code: Option<f64> = .None, pub data: str = "" }
+
+pub enum Reply { Given { value: server.values.Value }, Refused { refusal: Refusal } }
+
+pub linear struct Waiting { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
+
+pub linear struct Pending { pub id: u64, priv replies: std.sync.Channel<Reply> }
+
+priv linear struct Table { next: u64, entries: Vec<Entry>, closed: Option<Refusal> }
+
+priv linear struct Entry { id: u64, reply: std.sync.Sink<Reply> }
+
+pub fn Waiting.new(first: u64) -> Waiting {
+    Waiting { table: std.sync.Shared.new_mutex(Table { next: first, entries: Vec.new_linear<Entry>(), closed: .None }) }
+}
+
+pub fn Waiting.share(waiting: Waiting) -> Waiting { Waiting { table: waiting.table.share() } }
+
+pub fn Waiting.release(move waiting: Waiting) {
+    let Waiting { table } = move waiting
+    std.sync.Shared.release_mutex_with(move table, { move last =>
+        let Table { next, entries, closed } = move last
+        std.Vec.drain_with(move entries, { move entry => Entry.release(move entry) })
+    })
+}
+
+pub fn Waiting.begin(waiting: Waiting) -> Pending {
+    let replies = std.sync.Channel.unbounded<Reply>()
+    let sink = replies.sink()
+    let id = std.sync.Shared.with_mutex(waiting.table, { mut table =>
+        let id = table.next
+        table.next += 1
+        let entry = Entry { id, reply: move sink }
+        if table.closed is .Some(refusal) {
+            Entry.settle(move entry, .Refused { refusal: refusal.clone() })
+        } else {
+            table.entries.push_linear(move entry)
+        }
+        id
+    })
+    Pending { id, replies: move replies }
+}
+
+pub fn Waiting.settle(waiting: Waiting, id: u64, move reply: Reply) -> bool {
+    let found: Option<Entry> = std.sync.Shared.with_mutex(waiting.table, { mut table => table.take(id) })
+    let .Some(entry) = move found else { return false }
+    Entry.settle(move entry, move reply)
+    true
+}
+
+pub fn Waiting.close(waiting: Waiting, refusal: Refusal) {
+    std.sync.Shared.with_mutex(waiting.table, { mut table =>
+        if table.closed is .Some(_) { return }
+        table.closed = .Some(refusal.clone())
+        let entries = std.mem.replace(mut table.entries, Vec.new_linear<Entry>())
+        std.Vec.drain_with(move entries, { move entry => Entry.settle(move entry, .Refused { refusal: refusal.clone() }) })
+    })
+}
+
+pub fn Waiting.reword(waiting: Waiting, refusal: Refusal) {
+    std.sync.Shared.with_mutex(waiting.table, { mut table => if table.closed is .Some(_) { table.closed = .Some(refusal.clone()) } })
+}
+
+pub fn Pending.receive(move awaited: Pending) -> server.values.Value fails { Refusal } {
+    let Pending { id, replies } = move awaited
+    let reply = try replies.recv()
+    std.sync.Channel.release(move replies)
+    opened(reply)?
+}
+
+pub fn Pending.receive_within(move awaited: Pending, waiting: Waiting, timeout_ns: u64) -> Option<server.values.Value> fails { Refusal } {
+    let Pending { id, replies } = move awaited
+    let reply = replies.recv_timeout(timeout_ns)
+    if reply is .Err(_) { waiting.forget(id) }
+    std.sync.Channel.release(move replies)
+    match reply {
+        .Ok(known) => .Some(opened(.Ok(known.clone()))?),
+        .Err(_) => .None,
+    }
+}
+
+pub fn Pending.receive_unless(move awaited: Pending, waiting: Waiting, timeout_ns: u64, is_stopped: () -> bool) -> Option<server.values.Value> needs { std.sys.Clock } fails { Refusal } {
+    let Pending { id, replies } = move awaited
+    let deadline = std.sys.Clock.now().saturating_add(timeout_ns)
+    let reply: Option<Reply> = .None
+    let is_over = false
+    while !is_over && reply is .None && !is_stopped() && std.sys.Clock.now() < deadline {
+        match replies.recv_timeout(STOP_LOOK_NS) {
+            .Ok(known) => { reply = .Some(known.clone()) },
+            .Err(.Closed) => { is_over = true },
+            .Err(.Timeout) => {},
+        }
+    }
+    std.sync.Channel.release(move replies)
+    if reply is .None { waiting.forget(id) }
+    match reply {
+        .Some(.Given { value }) => .Some(value.clone()),
+        .Some(.Refused { refusal }) => fail refusal.clone(),
+        .None => .None,
+    }
+}
+
+pub fn Pending.drop(move awaited: Pending) {
+    let Pending { id, replies } = move awaited
+    std.sync.Channel.release(move replies)
+}
+
+priv fn Waiting.forget(waiting: Waiting, id: u64) {
+    let found: Option<Entry> = std.sync.Shared.with_mutex(waiting.table, { mut table => table.take(id) })
+    if move found is .Some(entry) { Entry.release(move entry) }
+}
+
+priv fn opened(reply: Result<Reply, std.sync.ChannelClosed>) -> server.values.Value fails { Refusal } {
+    match reply {
+        .Ok(.Given { value }) => value.clone(),
+        .Ok(.Refused { refusal }) => fail refusal.clone(),
+        .Err(_) => fail Refusal { message: "The connection is closed" },
+    }
+}
+
+priv fn Table.take(mut table: Table, id: u64) -> Option<Entry> {
+    let at = table.entries.find_index({ entry => entry.id == id })?
+    try table.entries.swap_remove(at)
+}
+
+priv fn Entry.settle(move entry: Entry, move reply: Reply) {
+    let _ = entry.reply.send(move reply)
+    Entry.release(move entry)
+}
+
+priv fn Entry.release(move entry: Entry) {
+    let Entry { id, reply } = move entry
+    std.sync.Sink.release(move reply)
+}

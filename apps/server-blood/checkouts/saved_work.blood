@@ -1,0 +1,26 @@
+namespace server.checkouts
+
+pub struct SavedWork { pub branch: Option<str>, pub head: str, pub snapshot: str, pub bundle: Vec<u8> }
+
+pub fn restore_saved_work(git: server.git.Git, work: SavedWork, at: server.git.Place) needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    fetch_bundle(git, work.bundle, at)?
+    let checkout: Vec<str> = match work.branch {
+        .Some(branch) => ["checkout", "-B", branch.clone(), work.head.clone()],
+        .None => ["checkout", "--detach", work.head.clone()],
+    }
+    git.do_it("checkout-saved-head", checkout, at)?
+    git.do_it("read-tree", ["read-tree", "-u", "--reset", "${work.snapshot}^{tree}"], at, .Utility)?
+    git.do_it("reset-mixed", ["reset", "--mixed", work.head.clone()], at)?
+    if work.branch is .Some(branch) {
+        let _ = git.ask("track-pushed-branch", ["branch", "--set-upstream-to=origin/$branch", branch.clone()], at)
+    }
+}
+
+priv fn fetch_bundle(git: server.git.Git, bundle: Vec<u8>, at: server.git.Place) needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let folder = server.files.make_temporary_folder("codevisor-saved-work-")?
+    defer server.files.remove_tree_quietly(folder)
+    let file = server.files.join(folder, "work.bundle")
+    server.files.write_bytes(file, bundle.view_of())?
+    let reference = snapshot_ref("saved-work")
+    git.do_it("bundle-fetch", ["fetch", "--no-tags", file, "+$reference:$reference"], at, .Utility)?
+}

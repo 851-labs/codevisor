@@ -1,0 +1,33 @@
+namespace server.delegates
+
+pub fn delegate_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("GET", "/v1/agents") { return .Some(server.http.ok(listed_agents(app, request)?)) }
+    if request.is("POST", "/v1/agents") { return .Some(shown_start(started_agent(app, connection.shaped("StartAgentRequest")?, server.fleet.caller_agent(app, request))?)) }
+    if request.is("POST", "/v1/agents/wait") { return .Some(server.http.ok(waited_agents(app, mut connection)?)) }
+    if request.id_at("POST", "/v1/agents/:id/archive")? is .Some(id) {
+        return .Some(server.http.ok(archived_agent(app, id, connection.shaped("ArchiveAgentRequest")?)?))
+    }
+    if request.id_at("POST", "/v1/agents/:id/detach")? is .Some(id) { return .Some(server.http.ok(detached_agent(app, id)?)) }
+    if request.id_at("GET", "/v1/agents/:id")? is .Some(id) { return .Some(server.http.ok(agent_status(app, known_agent(app, id)?)?)) }
+    if request.id_at("GET", "/v1/agents/:id/search")? is .Some(id) {
+        let _ = known_agent(app, id)?
+        return .Some(server.http.ok(search(app, id, search_in(request))?))
+    }
+    if request.at("GET", "/v1/agents/:id/items/:itemId")? is .Some(found) {
+        let _ = known_agent(app, found.said("id"))?
+        return .Some(server.http.ok(agent_item(app, found.said("id"), found.said("itemId"))?))
+    }
+    .None
+}
+
+priv fn known_agent(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.sessions.session_of(app, id)? ?? fail server.http.not_found("Agent not found: $id") }
+
+priv fn agent_status(app: server.app.App, agent: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = agent.said("id")
+    let reply = server.reports.latest_turn_end(app, id, .None)?.text
+    let shown = server.values.object().with_text("agentId", id).with_copy("title", agent).with_text("state", current_state(app, agent)?)
+    if reply != "" { shown.put("lastReply", server.values.text(reply)) }
+    shown.with_some("pendingQuestion", app.with_store({ mut store => server.workspaces.pending_question(mut store.db, id)? })?)
+}
+
+priv fn shown_start(started: Started) -> server.http.Reply { server.http.json(started.status, started.body.clone()) }

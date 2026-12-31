@@ -1,0 +1,26 @@
+namespace server.plugins
+
+pub fn icon_sources(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let installed = installed_sources(app, id)
+    if installed is .Some(sources) { if sources.has("url") || sources.has("icons") { return .Some(sources.clone()) } }
+    let catalog_id = if installed is .Some(sources) { sources.owned("catalogId") ?? id.clone() } else { id.clone() }
+    let .Some(listed) = app.catalog.entry(catalog_id) else { return installed }
+    .Some(listed_sources(listed))
+}
+
+priv fn installed_sources(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let .Ok(entry) = try server.upstream.record_of(app, id) else { return .None }
+    let sources = server.values.object().with_copy("url", entry).with_copy("catalogId", entry)
+    let .Some(line) = app.upstreams.find(id) else { return .Some(sources) }
+    let info = line.about().info ?? server.values.object()
+    server.upstream.Upstream.release(move line)
+    .Some(sources.with_copy("icons", info).with_copy("websiteUrl", info))
+}
+
+priv fn listed_sources(listed: server.values.Value) -> server.values.Value {
+    let icon = listed.owned("iconUrl")
+    if !listed.has("url") { if icon is .Some(address) { return server.values.object().with_text("catalogIconUrl", address) } }
+    let sources = server.values.object().with_copy("url", listed).with_copy_as("websiteUrl", listed, "docsUrl")
+    let .Some(address) = icon else { return sources }
+    sources.with("icons", server.values.list([server.values.object().with_text("src", address)]))
+}

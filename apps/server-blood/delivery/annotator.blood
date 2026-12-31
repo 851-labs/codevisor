@@ -1,0 +1,150 @@
+namespace server.delivery
+
+pub linear struct Annotator { priv chats: std.sync.Shared<std.sync.Mutex<Map<str, Chat>>> }
+
+priv struct Chat { calls: Vec<TrackedCall> = [], digests: Vec<KnownDigest> = [], waiting: Vec<Execution> = [] }
+
+priv struct KnownDigest { digest: str, call: str }
+
+priv struct Execution { digest: str, execution: server.values.Value, received_at: f64 }
+
+priv const WAITING_MS: f64 = 30000.0
+priv const MOST_WAITING: u64 = 16
+priv const MOST_CALLS: u64 = 64
+
+pub fn Annotator.new() -> Annotator { Annotator { chats: std.sync.Shared.new_mutex(Map.new<str, Chat>()) } }
+
+pub fn Annotator.share(annotator: Annotator) -> Annotator { Annotator { chats: annotator.chats.share() } }
+
+pub fn Annotator.release(move annotator: Annotator) {
+    let Annotator { chats } = move annotator
+    std.sync.Shared.release_mutex(move chats)
+}
+
+pub fn Annotator.forget(annotator: Annotator, session: str) { annotator.chats.with_mutex({ mut chats => let _ = chats.remove(session) }) }
+
+pub fn Annotator.annotate(annotator: Annotator, session: str, event: server.values.Value) -> Vec<server.values.Value> needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    annotator.chats.with_mutex({ mut chats =>
+        let chat = chats.lookup(session) ?? Chat {}
+        let events = chat.annotated(event, now)
+        if chat.is_empty() { let _ = chats.remove(session) } else { chats.insert(session.clone(), chat) }
+        events
+    })
+}
+
+priv fn Chat.is_empty(chat: Chat) -> bool { chat.calls.len() == 0 && chat.digests.len() == 0 && chat.waiting.len() == 0 }
+
+priv fn Chat.annotated(mut chat: Chat, event: server.values.Value, now: f64) -> Vec<server.values.Value> {
+    let payload = event.record("payload")
+    if payload.is_text("kind", "codevisor_execution") { return chat.take_execution(event, payload, now) }
+    if payload.is_text("kind", "codevisor_skill") { return chat.take_skill(event, payload) }
+    let is_call = payload.is_text("sessionUpdate", "tool_call") || payload.is_text("sessionUpdate", "tool_call_update")
+    if is_call && payload.owned("toolCallId") is .Some(call) { return chat.take_call(event, payload, call, now) }
+    [event.clone()]
+}
+
+priv fn Chat.take_execution(mut chat: Chat, event: server.values.Value, payload: server.values.Value, now: f64) -> Vec<server.values.Value> {
+    let .Some(digest) = payload.owned("argsHash") else { return [] }
+    let .Some(execution) = payload.object_of("execution") else { return [] }
+    let .Some(at) = chat.call_for(digest) else {
+        chat.drop_stale(now)
+        chat.waiting.retain({ known => known.digest != digest })
+        chat.waiting.push(Execution { digest, execution: execution.to_owned(), received_at: now })
+        if chat.waiting.len() > MOST_WAITING { let _ = try chat.waiting.remove(0) }
+        return []
+    }
+    [chat.annotation(at, event, execution)]
+}
+
+priv fn Chat.take_skill(mut chat: Chat, event: server.values.Value, payload: server.values.Value) -> Vec<server.values.Value> {
+    let .Some(at) = chat.running_host() else { return [] }
+    let .Some(skill) = payload.object_of("skill") else { return [] }
+    chat.calls[at].skill = .Some(skill.to_owned())
+    [chat.calls[at].annotation(event)]
+}
+
+priv fn Chat.take_call(mut chat: Chat, event: server.values.Value, payload: server.values.Value, id: str, now: f64) -> Vec<server.values.Value> {
+    let .Some(at) = chat.tracked(id, payload.owned("title")) else { return [event.clone()] }
+    if chat.calls[at].is_host { return chat.take_host_call(event, payload, at, now) }
+    chat.calls[at].note_title(payload)
+    let published = event.clone()
+    if payload.object_of("_meta") is .Some(_) && chat.calls[at].execution is .Some(_) { published.put("payload", payload.clone().with("_meta", chat.calls[at].annotated())) }
+
+    let .Some(digest) = arguments_digest(payload) else { return [published] }
+    if chat.calls[at].digest is .Some(known) {
+        if known == digest { return [published] }
+        chat.digests.retain({ entry => entry.digest != known })
+    }
+    chat.calls[at].digest = .Some(digest.clone())
+    chat.remember(digest, id)
+    chat.drop_stale(now)
+    let .Some(waiting) = chat.waiting.find_index({ known => known.digest == digest }) else { return [published] }
+    let execution = chat.waiting[waiting].execution.clone()
+    let _ = try chat.waiting.remove(waiting)
+    [published, chat.annotation(at, event, execution)]
+}
+
+priv fn Chat.take_host_call(mut chat: Chat, event: server.values.Value, payload: server.values.Value, at: u64, now: f64) -> Vec<server.values.Value> {
+    chat.calls[at].note_title(payload)
+    let published = event.clone()
+    if chat.calls[at].execution is .Some(_) || chat.calls[at].skill is .Some(_) { published.put("payload", payload.clone().with("_meta", chat.calls[at].annotated())) }
+    if payload.is_text("status", "completed") || payload.is_text("status", "failed") {
+        chat.calls[at].is_running = false
+        return [published]
+    }
+    if payload.record("rawInput").text_of("code") is .None || chat.calls[at].is_running { return [published] }
+
+    chat.calls[at].is_running = true
+    chat.drop_stale(now)
+    if chat.waiting.len() == 0 { return [published] }
+    let latest = chat.waiting[chat.waiting.len() - 1].execution.clone()
+    let id = chat.calls[at].id.clone()
+    for waiting in std.mem.replace(mut chat.waiting, []) { chat.remember(waiting.digest, id) }
+    [published, chat.annotation(at, event, latest)]
+}
+
+priv fn Chat.tracked(mut chat: Chat, id: str, title: Option<str>) -> Option<u64> {
+    if chat.calls.find_index({ call => call.id == id }) is .Some(at) { return .Some(at) }
+    let name = title?
+    if !is_host_title(name) && !is_execute_title(name) { return .None }
+    chat.calls.push(TrackedCall { id: id.clone(), is_host: is_host_title(name) })
+    if chat.calls.len() > MOST_CALLS {
+        let oldest = chat.calls[0].id.clone()
+        let _ = try chat.calls.remove(0)
+        chat.digests.retain({ known => known.call != oldest })
+    }
+    .Some(chat.calls.len() - 1)
+}
+
+priv fn Chat.annotation(mut chat: Chat, at: u64, event: server.values.Value, execution: server.values.Value) -> server.values.Value {
+    chat.calls[at].execution = .Some(execution.clone())
+    chat.calls[at].annotation(event)
+}
+
+priv fn Chat.call_for(mut chat: Chat, digest: str) -> Option<u64> {
+    if chat.digests.find_index({ known => known.digest == digest }) is .Some(at) {
+        let id = chat.digests[at].call.clone()
+        return chat.calls.find_index({ call => call.id == id })
+    }
+    let running = chat.running_host()?
+    let id = chat.calls[running].id.clone()
+    chat.remember(digest, id)
+    .Some(running)
+}
+
+priv fn Chat.running_host(chat: Chat) -> Option<u64> {
+    let at = chat.calls.len()
+    while at > 0 {
+        at -= 1
+        if chat.calls[at].is_running { return .Some(at) }
+    }
+    .None
+}
+
+priv fn Chat.remember(mut chat: Chat, digest: str, call: str) {
+    chat.digests.retain({ known => known.digest != digest })
+    chat.digests.push(KnownDigest { digest: digest.clone(), call: call.clone() })
+}
+
+priv fn Chat.drop_stale(mut chat: Chat, now: f64) { chat.waiting.retain({ known => known.received_at >= now - WAITING_MS }) }

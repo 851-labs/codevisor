@@ -1,0 +1,46 @@
+namespace server.checkouts
+
+pub struct WorktreeSnapshot { pub parent: str, pub commit: str, pub reference: str }
+
+pub fn snapshot_ref(worktree: str) -> str { "refs/codevisor/archived/$worktree" }
+
+pub fn snapshot_worktree(git: server.git.Git, folder: str, worktree: str, repo: server.git.Place) -> WorktreeSnapshot needs { server.git.GitHost, std.sys.Random } fails { server.thrown.Thrown } {
+    let at = server.git.Place { folder: folder.clone(), env: repo.env.clone() }
+    let parent = git.query("rev-parse", ["rev-parse", "HEAD"], at)?
+    let scratch = scratch_index(repo.env)?
+    defer scratch.remove()
+
+    seed_scratch_index(git, scratch, parent, at)?
+    let tree = scratch.write_working_tree(git, folder)?
+    let message = "codevisor archive $worktree"
+    let commit = git.query("commit-tree", ["commit-tree", tree, "-p", parent.clone(), "-m", message], scratch.place(folder), .Utility)?
+    let reference = snapshot_ref(worktree)
+    git.do_it("update-ref", ["update-ref", reference.clone(), commit.clone()], repo, .Utility)?
+    WorktreeSnapshot { parent, commit, reference }
+}
+
+pub fn snapshot_ids(git: server.git.Git, at: server.git.Place) -> Vec<str> needs { server.git.GitHost } {
+    server.git.lines_of(git.ask("list-archive-refs", ["for-each-ref", "--format=%(refname:strip=3)", "refs/codevisor/archived/"], at) ?? "")
+}
+
+pub fn delete_snapshot(git: server.git.Git, worktree: str, at: server.git.Place) needs { server.git.GitHost } {
+    let _ = git.ask("update-ref", ["update-ref", "-d", snapshot_ref(worktree)], at)
+}
+
+priv fn seed_scratch_index(git: server.git.Git, scratch: ScratchIndex, parent: str, at: server.git.Place) needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    if (try reuse_real_index(git, scratch, parent, at)) is .Ok(true) { return }
+    git.do_it("read-tree", with_scratch_settings(["read-tree", parent.clone()]), scratch.place(at.folder), .Utility)?
+}
+
+priv fn reuse_real_index(git: server.git.Git, scratch: ScratchIndex, parent: str, at: server.git.Place) -> bool needs { server.git.GitHost } fails { server.thrown.Thrown } {
+    scratch.copy_real_index(git, at)?
+    let own = scratch.place(at.folder)
+    git.do_it("read-tree", with_scratch_settings(["read-tree", "-m", parent.clone()]), own, .Utility)?
+    let entries = git.query("ls-files", with_scratch_settings(["ls-files", "-v"]), own, .Utility)?
+    !has_hidden_entry(entries)
+}
+
+priv fn has_hidden_entry(entries: str) -> bool {
+    for line in entries.split("\n") { if line.len() > 0 && line.byte(0) >= 'a' && line.byte(0) <= 'z' { return true } }
+    false
+}

@@ -1,0 +1,109 @@
+namespace server.sandboxes
+
+pub fn create(app: server.app.App, request: server.values.Value, restoring: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.has("workspaceId") && request.has("agent") { fail server.http.refused(400, "Pass workspaceId or agent, not both: the agent starts as a chat of its own") }
+    let _ = require_owner(app)?
+    let profile = require_profile(app, request.said("profileId"))?
+    let provider = connect(app, connection_of(profile))?
+    let definition = require_definition(provider.id)?
+    if runs_elsewhere(app, definition, placement_of(app, profile)?) { fail server.http.refused(409, "${profile.said("name")} runs on another Mac") }
+    if !is_restoring(restoring) { require_git_sign_in(app, repo_url_of(app, request)?)? }
+
+    let options = plain_options(definition, profile)?
+    let channel = server.text.either(request.owned("releaseChannel"), server.updates.release_channel(app)) ?? server.vms.STABLE.clone()
+    let plan = server.http.allowed(try provider.plan(app, options, channel))?
+    let record = new_record(app, request, profile, plan).with_all(restoring.clone())
+    if known_record(app, record.said("id"))? is .Some(_) { fail server.http.refused(409, "A sandbox ${record.said("id")} already exists") }
+
+    save_record(app, record)?
+    start_setup(app, record, options, plan)
+    record
+}
+
+pub fn retry(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let failed = require_record(app, id)?
+    let request = retry_request(failed)?
+    remove_record(app, id)?
+    match try create(app, request, server.values.object()) {
+        .Ok(record) => record.clone(),
+        .Err(refused) => put_back(app, failed, refused)?,
+    }
+}
+
+pub fn restore_archived(app: server.app.App, workspace: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let archived = archived_record_of(app, workspace)? ?? return
+    let profile = archived.owned("profileId") ?? return
+    remove_record(app, archived.said("id"))?
+    let request = copy_links(server.values.object(), archived, ["projectId", "name", "projectName", "repoUrl"]).with_text("profileId", profile).with_text("workspaceId", std.text.lower(workspace))
+    let fields = kept_work_of(archived).with_flag("restoresWorkspace", true).with_copy("workspaceName", archived).with_text("workspaceId", std.text.lower(workspace))
+    if (try create(app, request, fields)) is .Err(refused) { let _ = put_back(app, archived, refused)? }
+}
+
+pub fn choose_harness(app: server.app.App, id: str, harness: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.sandboxes.choices.get(id) is .Some(_) { app.sandboxes.choices.put(id, server.values.text(harness)) }
+    require_record(app, id)?
+}
+
+priv fn put_back(app: server.app.App, record: server.values.Value, refused: server.http.Refused) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let _ = try save_record(app, record)
+    fail refused.clone()
+}
+
+priv fn start_setup(app: server.app.App, record: server.values.Value, options: server.values.Value, plan: server.vms.Plan) needs { server.app.AppHost } {
+    let id = record.said("id")
+    app.sandboxes.start_log(id)
+    app.sandboxes.choices.put(id, server.values.maybe_text(record.owned("harnessId")))
+    let _ = app.sandboxes.busy.add(id)
+    let shown = server.values.object().with("stages", server.values.texts(plan.stages)).with_flag("isPreinstalled", plan.is_preinstalled).with_text("channel", plan.channel)
+    app.later(.SetUpSandbox, server.values.object().with("record", record.clone()).with("options", options.clone()).with("plan", shown))
+}
+
+priv fn plain_options(definition: server.values.Value, profile: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    profile_options(definition, profile.record("values"), server.values.object()) catch { refused => fail server.http.refused(400, refused.message) }
+}
+
+priv fn repo_url_of(app: server.app.App, request: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    if known_project(app, request.said("projectId"))? is .Some(project) { if project.owned("repoUrl") is .Some(url) { return .Some(url) } }
+    request.owned("repoUrl")
+}
+
+priv fn known_record(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { record(app, id)? }
+
+priv fn archived_record_of(app: server.app.App, workspace: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } {
+    let wanted = std.text.lower(workspace)
+    for record in records(app)? { if is_state(record, "archived") && record.is_text("workspaceId", wanted) { return .Some(record.clone()) } }
+    .None
+}
+
+priv fn new_record(app: server.app.App, request: server.values.Value, profile: server.values.Value, plan: server.vms.Plan) -> server.values.Value needs { server.app.AppHost } {
+    let id = if request.owned("id") is .Some(given) { std.text.lower(given) } else { server.db.new_id() }
+    let name = std.text.trim(request.said("name"))
+    let stages = plan.stages.clone()
+    if !plan.is_preinstalled { stages.push("install") }
+    stages.append_cloned(["signIn", "sync", "clone"])
+    let defers = (request.is_on("defersWorkspace") || request.has("agent")) && !request.has("workspaceId")
+    let workspace: Option<str> = if request.owned("workspaceId") is .Some(given) { .Some(std.text.lower(given)) } else { .None }
+    copy_links(server.values.object(), request, ["projectId", "projectName", "repoUrl"])
+        .with_text("id", id)
+        .with_text("name", if name == "" { "${profile.said("name")} ${server.text.first_units(id, 8)}" } else { name.clone() })
+        .with_text("releaseChannel", plan.channel)
+        .with_copy("provider", profile)
+        .with_copy("accountId", profile)
+        .with_copy_as("profileId", profile, "id")
+        .with_copy_as("profileName", profile, "name")
+        .with_text("state", "creating")
+        .with_text("createdAt", iso_now())
+        .with_text("createdOn", app.settings.id)
+        .with("plan", server.values.texts(stages))
+        .with_some_text("workspaceId", workspace)
+        .with_some_flag("defersWorkspace", if defers { .Some(true) } else { .None })
+        .with_some_text("harnessId", server.text.either(request.owned("harnessId"), request.record("agent").owned("harness")))
+        .with_copy("agent", request)
+}
+
+priv fn retry_request(failed: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    let name = failed.said("name")
+    if !is_state(failed, "failed") { fail server.http.refused(409, "$name hasn't failed") }
+    if !failed.has("profileId") { fail server.http.refused(409, "$name has no profile to start from again") }
+    copy_links(server.values.object(), failed, ["id", "profileId", "projectId", "releaseChannel", "name", "projectName", "repoUrl", "workspaceId", "harnessId", "agent", "defersWorkspace"])
+}

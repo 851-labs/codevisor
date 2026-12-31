@@ -1,0 +1,42 @@
+namespace server.agents
+
+pub fn Agents.discover(agents: Agents) -> server.values.Value needs { server.harness.HarnessHost } {
+    let env = agents.host.environments.latest_of_shell()
+    server.values.list([agents.described(definition, env) for definition in known_harnesses()])
+}
+
+pub fn Agents.refresh_environment(agents: Agents) needs { server.harness.HarnessHost } {
+    let programs = located(known_harnesses(), agents.host.shell_env())
+    agents.versions.ask(agents.host, programs, .WhenChanged)
+}
+
+pub fn Agents.refresh_versions(agents: Agents, params: server.values.Value) needs { server.harness.HarnessHost } {
+    let wanted = params.items_of("harnessIds")
+    let chosen = [definition.clone() for definition in known_harnesses() if wanted.any({ id => id.as_text() == .Some(definition.id) })]
+    agents.versions.ask(agents.host, located(chosen, agents.host.shell_env()), .Always)
+}
+
+priv fn Agents.described(agents: Agents, definition: server.harness.Definition, env: server.environment.Environment) -> server.values.Value needs { server.harness.Locating } {
+    server.values.object()
+        .with_text("id", definition.id)
+        .with_text("name", definition.name)
+        .with_text("symbolName", symbol_of(definition.id))
+        .with_text("source", "registry")
+        .with_text("launchKind", "executable")
+        .with_flag("enabled", true)
+        .with("readiness", agents.readiness(definition, env))
+        .with_some_text("installHint", install_hint_of(definition.id))
+}
+
+priv fn Agents.readiness(agents: Agents, definition: server.harness.Definition, env: server.environment.Environment) -> server.values.Value needs { server.harness.Locating } {
+    if unavailable_reason(definition, env) is .Some(reason) { return server.values.object().with_text("detail", reason).with_text("state", "unavailable") }
+    let ready = server.values.object().with_text("state", "ready")
+    let .Some(program) = definition.located(env) else { return ready }
+    ready.with_text("path", program).with_some_text("version", agents.versions.of(program))
+}
+
+priv fn located(definitions: Vec<server.harness.Definition>, env: server.environment.Environment) -> Vec<str> needs { server.harness.Locating } {
+    let programs: Vec<str> = []
+    for definition in definitions { if definition.located(env) is .Some(program) { programs.push(program) } }
+    programs
+}

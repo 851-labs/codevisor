@@ -1,0 +1,63 @@
+namespace server.delivery
+
+priv const NOT_SAVED: str = "The generated image could not be saved. Try generating it again."
+
+fn with_tool_images(app: server.app.App, event: server.values.Value, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let saved: Vec<(InlineImage, server.values.Value)> = []
+    let tool = if payload.get("toolCallId") is .Some(known) { known.to_owned() } else { server.values.null() }
+    for image in tool_images(payload) {
+        let id = "tool-image-${image_digest(event, tool, image.data)}"
+        let input: FileInput = .Bytes { bytes: decoded(image.data), name: image_name(image), mime: image.mime.clone() }
+        match try kept_once(app, id, input) {
+            .Ok(attachment) => saved.push((image.clone(), attachment)),
+            .Err(thrown) => std.sys.Stdio.eprintln("Could not preserve tool image: ${thrown.message}"),
+        }
+    }
+    if saved.len() == 0 { return event.clone() }
+    event.clone().with("payload", with_saved_images(payload, saved))
+}
+
+fn with_generated_image(app: server.app.App, event: server.values.Value, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if !payload.is_text("sessionUpdate", "tool_call_update") { return event.clone() }
+    let published = payload.clone()
+    published.remove("generatedImage")
+    if !payload.is_text("status", "completed") { return event.clone().with("payload", published) }
+    match try keep_generated(app, event, payload) {
+        .Ok(attachment) => event.clone().with("payload", published.with("rawOutput", server.values.object().with("attachment", attachment))),
+        .Err(thrown) => {
+            std.sys.Stdio.eprintln("Could not preserve generated image: ${thrown.message}")
+            event.clone().with("payload", published
+                .with_text("status", "failed")
+                .with_text("title", "Could not save generated image")
+                .with("rawOutput", server.values.object().with_text("message", NOT_SAVED)))
+        },
+    }
+}
+
+priv fn keep_generated(app: server.app.App, event: server.values.Value, payload: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let parts = server.values.list([
+        server.values.text(event.said("subjectId")),
+        known_or_null(payload, "parentToolCallId"),
+        known_or_null(payload, "toolCallId"),
+    ])
+    let id = "generated-${server.attachments.digest_of(std.bytes.of_str(parts.to_json()).view_of())}"
+    kept_once(app, id, generated_input(payload.record("generatedImage"))?)?
+}
+
+priv fn known_or_null(payload: server.values.Value, name: str) -> server.values.Value {
+    if payload.get(name) is .Some(known) { known.to_owned() } else { server.values.null() }
+}
+
+priv fn generated_input(image: server.values.Value) -> FileInput fails { server.thrown.Thrown } {
+    if image.filled("result") is .Some(result) { return .Bytes { bytes: decoded(result), name: "Generated image.png", mime: "image/png" } }
+    if image.filled("savedPath") is .Some(path) { return .Path { path } }
+    fail server.thrown.Thrown.plain("Image generation returned no image")
+}
+
+priv fn kept_once(app: server.app.App, id: str, input: FileInput) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let known = try app.with_store({ mut store => server.attachments.file_metadata(mut store.db, id)? })
+    if known is .Ok(.Some(metadata)) { return attachment_of(metadata) }
+    capture_file(app, input, [], .Some(id.clone()))?
+}
+
+priv fn decoded(data: str) -> Vec<u8> { std.enc.base64_decode_vec_with(std.bytes.of_str(data), .Standard, .Lenient) ?? [] }

@@ -1,0 +1,74 @@
+namespace server.gateway
+
+priv const NOT_FROM_HERE: str = "The feed is for Codevisor chats, on the machine they run on."
+priv const TURNED_OFF: str = "The feed is turned off."
+priv const POSTS: str = "/v1/feed/posts"
+
+fn feed_tool_answer(run: Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    require_feed(run)?
+    let asked = checked(run.app, tool, args)?
+    match tool {
+        "feed.post" => posted(run, asked)?,
+        "feed.read" => read_feed(run, asked)?,
+        "feed.like" => liked(run, asked)?,
+        "feed.delete" => deleted(run, asked)?,
+        "feed.people" => people_found(run, asked)?,
+        _ => fail problem("Unknown codevisor tool: $tool"),
+    }
+}
+
+priv fn require_feed(run: Run) needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if run.remote is .Some(_) || is_external(run.door.chat) { fail problem(NOT_FROM_HERE) }
+    if !server.feeddesk.is_on(run.app) { fail problem(TURNED_OFF) }
+}
+
+priv fn posted(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let body = server.values.object().with_copy("text", args).with_text("agentId", local_caller(run, "feed.post")?).with_copy_as("replyToId", args, "replyTo")
+    if args.has("media") { body = body.with("media", server.values.list([server.values.object().with_text("path", path) for path in args.texts_of("media")])) }
+    let created = call_api(run, "feed.post", ApiRequest { method: "POST", path: POSTS, body: .Some(body) })?
+    let shown = server.values.object().with_copy_as("postId", created.record("post"), "id").with_copy("pinged", created)
+    if created.items_of("unknownMentions").is_empty() { shown } else { shown.with_copy("unknownMentions", created) }
+}
+
+priv fn read_feed(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    if args.has("postId") { return thread_item(call_api(run, "feed.read", ApiRequest { method: "GET", path: "$POSTS/${part_of(args, "postId")}" })?) }
+    let query = asked_pairs(args, ["agentId", "before"])
+    if args.number_of("limit") is .Some(limit) { query.push(("limit", server.values.real(limit).to_json())) }
+    let page = call_api(run, "feed.read", ApiRequest { method: "GET", path: "/v1/feed", query })?
+    server.values.object().with("items", server.values.list([thread_item(thread) for thread in page.items_of("threads")])).with_copy("next", page)
+}
+
+priv fn liked(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let body = server.values.object().with_flag("liked", args.flag_of("liked") ?? true).with_text("agentId", local_caller(run, "feed.like")?)
+    post_item(call_api(run, "feed.like", ApiRequest { method: "PUT", path: "$POSTS/${part_of(args, "postId")}/like", body: .Some(body) })?)
+}
+
+priv fn deleted(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let query: Vec<(str, str)> = [("agentId", local_caller(run, "feed.delete")?)]
+    let _ = call_api(run, "feed.delete", ApiRequest { method: "DELETE", path: "$POSTS/${part_of(args, "postId")}", query })?
+    server.values.object().with_copy_as("deleted", args, "postId")
+}
+
+priv fn people_found(run: Run, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let found = call_api(run, "feed.people", ApiRequest { method: "GET", path: "/v1/feed/people", query: asked_pairs(args, ["query"]) })?
+    server.values.object().with("items", server.values.list([person_item(person) for person in found.items_of("people")]))
+}
+
+priv fn thread_item(thread: server.values.Value) -> server.values.Value { server.values.object().with("posts", server.values.list([post_item(post) for post in thread.items_of("posts")])) }
+
+priv fn post_item(post: server.values.Value) -> server.values.Value {
+    let shown = server.values.object()
+        .with_copy_as("postId", post, "id")
+        .with("from", person_item(post.record("author")))
+        .with_copy("text", post)
+        .with_copy_as("replyTo", post, "replyToId")
+    let media = [server.values.object().with_copy("fileId", item).with_copy("name", item).with_copy("mimeType", item) for item in post.items_of("media")]
+    if !media.is_empty() { shown.put("media", server.values.list(media)) }
+    let likers = [person.said("handle") for person in post.items_of("likes")]
+    if !likers.is_empty() { shown.put("likedBy", server.values.texts(likers)) }
+    shown.with_copy("createdAt", post)
+}
+
+priv fn person_item(person: server.values.Value) -> server.values.Value {
+    server.values.object().with_copy("kind", person).with_copy("handle", person).with_copy("name", person).with_copy("agentId", person).with_copy("machineId", person)
+}

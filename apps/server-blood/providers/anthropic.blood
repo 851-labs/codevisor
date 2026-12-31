@@ -1,0 +1,66 @@
+namespace server.providers
+
+const CLIENT: str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+priv const AUTHORIZE: str = "https://claude.ai/oauth/authorize"
+const TOKEN: str = "https://platform.claude.com/v1/oauth/token"
+priv const PORT: u16 = 53692
+priv const REDIRECT: str = "http://localhost:53692/callback"
+priv const SCOPES: str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+const EARLY_MS: f64 = 300000.0
+const PASTE_HERE: str = "Complete login in your browser, or paste the authorization code / redirect URL here:"
+
+fn Login.sign_in_to_anthropic(login: Login) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let pair = new_pair()?
+    let door = Door.open(Callback {
+        port: PORT,
+        path: "/callback",
+        state: pair.verifier.clone(),
+        mismatch: "OAuth state mismatch",
+        success: "Anthropic authentication completed. You can close this window.",
+        error_title: "Anthropic authentication did not complete.",
+    })
+    let code = try login.anthropic_code(door, pair)
+    Door.close(move door)
+    let known = code?
+    login.tell_note("progress", "Exchanging authorization code for tokens...")
+    anthropic_tokens(known, pair)?
+}
+
+priv fn Login.anthropic_code(login: Login, door: Door, pair: Pair) -> str needs { server.app.AppHost } fails { server.harness.Failure } {
+    if !door.is_open() { fail server.harness.failed("listen EADDRINUSE: address already in use 127.0.0.1:$PORT") }
+    let query = server.values.object()
+        .with_text("code", "true")
+        .with_text("client_id", CLIENT)
+        .with_text("response_type", "code")
+        .with_text("redirect_uri", REDIRECT)
+        .with_text("scope", SCOPES)
+        .with_text("code_challenge", pair.challenge)
+        .with_text("code_challenge_method", "S256")
+        .with_text("state", pair.verifier)
+    login.tell_link("$AUTHORIZE?${form_of(query)}", "Complete login in your browser. If the browser is on another machine, paste the final redirect URL here.")
+    login.pose(Question { kind: "manual_code", message: PASTE_HERE, placeholder: .Some(REDIRECT.clone()) })
+    login.code_from(door)?
+}
+
+priv fn anthropic_tokens(code: str, pair: Pair) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let body = server.values.object()
+        .with_text("grant_type", "authorization_code")
+        .with_text("client_id", CLIENT)
+        .with_text("code", code)
+        .with_text("state", pair.verifier)
+        .with_text("redirect_uri", REDIRECT)
+        .with_text("code_verifier", pair.verifier)
+    let answer = posted_json(TOKEN, body)?
+    if !answer.is_ok() { fail server.harness.failed("Token exchange request failed. url=$TOKEN; redirect_uri=$REDIRECT; response_type=authorization_code; details=Error: HTTP request failed. status=${answer.status}; url=$TOKEN; body=${answer.text()}") }
+    let tokens = record_in(answer)
+    if tokens.said("access_token") == "" { fail server.harness.failed("Token exchange returned invalid JSON. url=$TOKEN; body=${answer.text()}") }
+    signed_in(tokens, EARLY_MS)
+}
+
+fn signed_in(tokens: server.values.Value, early_ms: f64) -> server.values.Value needs { std.sys.Clock } {
+    server.values.object()
+        .with_text("type", "oauth")
+        .with_copy_as("refresh", tokens, "refresh_token")
+        .with_copy_as("access", tokens, "access_token")
+        .with_real("expires", server.text.now_ms().floor() + (tokens.number_of("expires_in") ?? 0.0) * 1000.0 - early_ms)
+}

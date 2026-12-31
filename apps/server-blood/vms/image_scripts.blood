@@ -1,0 +1,157 @@
+namespace server.vms
+
+struct ImageSetup {
+    app_path: str,
+    development: str = "",
+    installer: str = "",
+    environment: server.values.Value = server.values.object(),
+}
+
+const SERVER_PORT: u16 = 49361
+priv const TOOLS_START: str = r##"set -eu
+step() { printf '==> %s\n' "$*"; }"##
+priv const TOOLS_END: str = r##"sync
+step 'The agent CLIs are installed'
+"##
+
+fn image_tools_script(commands: Vec<str>) -> str {
+    let lines: Vec<str> = [TOOLS_START.clone()]
+    for command in commands {
+        let failed = shell_quote("warning: $command failed; the agent installs on first use instead")
+        lines.push("step ${shell_quote("Installing $command")}")
+        lines.push("/bin/zsh -lc ${shell_quote(command)} </dev/null || echo $failed")
+    }
+    lines.push(TOOLS_END.clone())
+    std.text.join(lines, "\n")
+}
+
+fn ImageSetup.script(setup: ImageSetup) -> str {
+    let script = std.text.replace(SETUP_SCRIPT, "@@APP@@", shell_quote("/Applications/${server.files.name_of(setup.app_path)}"))
+    script = std.text.replace(script, "@@INSTALLER@@", shell_quote(installer_address(setup.installer)))
+    script = std.text.replace(script, "@@ENVIRONMENT@@", assignments(setup.environment))
+    std.text.replace(script, "@@DEVELOPMENT@@", setup.development_words())
+}
+
+priv fn ImageSetup.development_words(setup: ImageSetup) -> str {
+    if setup.development == "" { return "" }
+    "--env CODEVISOR_DEV_INSTANCE_ID=${setup.development} --env CODEVISOR_DEV_PORT=$SERVER_PORT --env CODEVISOR_DEV_DATA_DIR=$$HOME/.codevisor/data "
+}
+
+priv const SETUP_SCRIPT: str = r##"set -eu
+step() { printf '==> %s\n' "$*"; }
+app=@@APP@@
+[ -d "$app" ] || { echo "error: $app was not copied into the VM" >&2; exit 1; }
+bundle_id=$(defaults read "$app/Contents/Info.plist" CFBundleIdentifier)
+tcc_write() {
+  for attempt in $(seq 1 5); do
+    tcc_error=$("$1" sqlite3 -cmd ".timeout 30000" "$2" "$3" 2>&1) && return 0
+    case "$tcc_error" in
+      *locked*) sleep 2 ;;
+      *) printf 'error: %s\n' "$tcc_error" >&2; exit 1 ;;
+    esac
+  done
+  echo "error: $2 was still locked after 5 tries of 30 s each, so macOS permissions were not granted" >&2
+  exit 1
+}
+step 'Installing the Codevisor server'
+installer="$(mktemp)"
+curl -fsSL @@INSTALLER@@ -o "$installer"
+CODEVISOR_NO_SETUP=1 CODEVISOR_NO_SERVICE=1 CODEVISOR_INSTALL_SERVER=1 @@ENVIRONMENT@@sh "$installer"
+step "Allowing $bundle_id to record the screen and control the Mac"
+requirement=$(codesign -d -r- "$app" 2>&1 | sed -n "s/^designated => //p")
+[ -n "$requirement" ] || { echo "error: $app has no designated requirement" >&2; exit 1; }
+csreq_file="$(mktemp)"
+printf '%s' "$requirement" | csreq -r- -b "$csreq_file"
+csreq_hex=$(xxd -p "$csreq_file" | tr -d "\n")
+tcc_db="/Library/Application Support/com.apple.TCC/TCC.db"
+for service in kTCCServiceScreenCapture kTCCServiceAccessibility kTCCServicePostEvent kTCCServiceListenEvent kTCCServiceSystemPolicyAllFiles; do
+  tcc_write sudo "$tcc_db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) values ('$service', '$bundle_id', 0, 2, 4, 1, X'$csreq_hex', 0)"
+done
+step 'Allowing the Tart guest agent to script System Events'
+agent=$(readlink -f "$(command -v tart-guest-agent)")
+tcc_write env "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "insert or replace into access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier_type, indirect_object_identifier, flags) values ('kTCCServiceAppleEvents', '$agent', 1, 2, 4, 1, 0, 'com.apple.systemevents', 0)"
+killall tccd 2>/dev/null || true
+step 'Opening Codevisor whenever the VM starts'
+launcher='~/.codevisor/open-app'
+launcher="$HOME/${launcher#\~/}"
+mkdir -p "$(dirname "$launcher")"
+cat > "$launcher" <<LAUNCHER
+#!/bin/sh
+/usr/bin/open @@DEVELOPMENT@@-a "$app"
+/usr/bin/osascript -e 'repeat 120 times
+  try
+    tell application "System Events" to tell process "NotificationCenter"
+      repeat with banner in (every group of scroll area 1 of group 1 of group 1 of window "Notification Center")
+        repeat with bannerAction in (actions of banner)
+          if name of bannerAction contains "Close" then perform bannerAction
+        end repeat
+      end repeat
+    end tell
+  end try
+  delay 1
+end repeat' >/dev/null 2>&1 </dev/null &
+LAUNCHER
+chmod +x "$launcher"
+step 'Starting Codevisor'
+defaults write "$bundle_id" CodevisorUsesStandaloneServer -bool true
+defaults write "$bundle_id" CodevisorRunsInMenuBar -bool true
+"$launcher"
+for attempt in $(seq 1 120); do
+  [ -s "$HOME/.codevisor/data/computer-use-token" ] && ls /tmp/codevisor-cu-"$(id -u)"-*.sock >/dev/null 2>&1 && break
+  [ "$attempt" = 120 ] && { echo "error: Codevisor never opened its Computer Use bridge" >&2; exit 1; }
+  sleep 1
+done
+step 'Allowing Codevisor and the Tart guest agent on the local network'
+bridge_socket=$(ls /tmp/codevisor-cu-"$(id -u)"-*.sock | head -1)
+( for attempt in 1 2 3; do node -e 'const socket = require("net").createConnection(process.argv[1]); const token = require("fs").readFileSync(process.argv[2], "utf8").trim(); socket.on("data", (data) => { if (String(data).includes("\"id\":\"2\"")) socket.end() }); socket.write(JSON.stringify({ id: "1", type: "authenticate", token }) + "\n"); socket.write(JSON.stringify({ id: "2", type: "primeLocalNetwork" }) + "\n")' "$bridge_socket" "$HOME/.codevisor/data/computer-use-token"; node -e 'const socket = require("dgram").createSocket("udp4"); socket.bind(() => socket.send(Buffer.alloc(12), 5353, "224.0.0.251", () => socket.close()))'; sleep 10; done ) &
+osascript -e 'on run {appName}
+  set answered to {}
+  repeat 90 times
+    try
+      tell application "System Events" to tell process "UserNotificationCenter"
+        repeat with alertWindow in (every window)
+          set alertText to (value of every static text of alertWindow) as text
+          if alertText contains "local network" then
+            click button "Allow" of alertWindow
+            set end of answered to alertText
+          end if
+        end repeat
+      end tell
+    end try
+    set answeredText to answered as text
+    if answeredText contains appName and answeredText contains "tart-guest" then exit repeat
+    delay 1
+  end repeat
+  set AppleScript'\''s text item delimiters to linefeed
+  return answered as text
+end run' "$(basename "$app" .app)"
+wait
+step 'Approving screen capture without the system picker'
+approvals="$HOME/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+killall -9 replayd 2>/dev/null || true
+mkdir -p "$(dirname "$approvals")"
+cat > "$approvals" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>$bundle_id</key><dict>
+<key>kScreenCaptureAlertableUsageCount</key><integer>1</integer>
+<key>kScreenCaptureApprovalLastAlerted</key><date>2100-01-01T00:00:00Z</date>
+<key>kScreenCaptureApprovalLastUsed</key><date>2100-01-01T00:00:00Z</date>
+<key>kScreenCapturePrivacyHintDate</key><date>2100-01-01T00:00:00Z</date>
+<key>kScreenCapturePrivacyHintPolicy</key><integer>2592000</integer>
+</dict></dict></plist>
+PLIST
+plutil -lint "$approvals" >/dev/null
+step 'Closing the setup windows'
+lsappinfo list | awk -F'"' -v app="$bundle_id" '/bundleID=/ { bundle = $2 } /type="Foreground"/ && bundle != "com.apple.finder" && bundle != app { sub(/.*pid = /, ""); print $0 + 0 }' | xargs kill 2>/dev/null || true
+relaunch_list="$HOME/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps"
+for attempt in $(seq 1 30); do
+  plutil -p "$relaunch_list" 2>/dev/null | grep '"BundleID"' | grep -qv '"com.apple.finder"' || break
+  sleep 1
+done
+defaults write com.apple.dock show-recents -bool false
+defaults delete com.apple.dock recent-apps 2>/dev/null || true
+killall Dock
+sync
+step 'The macOS image is ready'
+"##

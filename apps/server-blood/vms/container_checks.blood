@@ -1,0 +1,53 @@
+namespace server.vms
+
+priv struct Shortfall { reserved: f64, spare: f64, needed: f64 }
+
+priv const OLDEST_MACOS: u64 = 26
+priv const MEMORY_FULL: str = "This Mac doesn't have enough free memory right now"
+priv const HOST_MEMORY_GIB: f64 = 4.0
+
+fn container_unavailable(app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if old_macos()? is .Some(reason) { return .Some(reason.clone()) }
+    if unsupported_container(app) is .Some(reason) { return .Some(reason.clone()) }
+    container_disk_shortfall(container_options(options).free_disk_gib)?
+}
+
+fn container_full(app: server.app.App, options: server.values.Value) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } { if memory_shortfall(app, container_options(options).memory_gib)? is .Some(_) { .Some(MEMORY_FULL.clone()) } else { .None } }
+
+fn require_container_room(app: server.app.App, options: server.values.Value) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if container_unavailable(app, options)? is .Some(reason) { fail trouble(reason) }
+    let .Some(shortfall) = memory_shortfall(app, container_options(options).memory_gib)? else { return }
+    let reserved = server.text.number_text(shortfall.reserved)
+    fail trouble("$MEMORY_FULL: running containers already reserve $reserved of the ${server.text.number_text(shortfall.spare)} GB it can spare, and this profile needs ${server.text.number_text(shortfall.needed)} GB")
+}
+
+fn spare_memory_gib() -> f64 needs { server.gauges.Machine } { whole_gib(server.gauges.Machine.memory()) - HOST_MEMORY_GIB }
+
+priv fn memory_shortfall(app: server.app.App, needed: f64) -> Option<Shortfall> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if !has_container(app) || !is_container_system_up(app) { return .None }
+    let bytes: f64 = 0.0
+    for each in running_containers(app)? { bytes += each.memory }
+    let reserved = (bytes / BYTES_PER_GIB + 0.5).floor()
+    let spare = spare_memory_gib()
+    if reserved + needed <= spare { return .None }
+    .Some(Shortfall { reserved, spare, needed })
+}
+
+priv fn old_macos() -> Option<str> needs { std.sys.Process } fails { server.thrown.Thrown } {
+    let launch = server.processes.Launch { program: "/usr/bin/sw_vers", args: ["-productVersion"] }
+    let version = std.text.trim(launch.output()?.stdout)
+    if (server.text.leading_number(version) ?? 0) >= OLDEST_MACOS { return .None }
+    .Some("Apple containers need macOS $OLDEST_MACOS or later, and this Mac runs macOS $version")
+}
+
+priv fn unsupported_container(app: server.app.App) -> Option<str> needs { server.app.AppHost } {
+    let tool = container_tool(app)?
+    if is_supported_container(tool.version) { return .None }
+    .Some("This Mac has container ${tool.version} at ${tool.program}, and Codevisor needs 1.3 or a later 1.x release. Update it from github.com/apple/container")
+}
+
+priv fn container_disk_shortfall(needed_gib: f64) -> Option<str> needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let free = server.files.free_bytes(server.environment.account_home() ?? "/").to_f64() / BYTES_PER_GIB
+    if free >= needed_gib { return .None }
+    .Some("Only ${one_decimal(free)} GB of disk is free on this Mac; a container sandbox needs ${server.text.number_text(needed_gib)} GB")
+}

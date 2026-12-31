@@ -1,0 +1,22 @@
+namespace server.clocks
+
+priv const LOCAL_TIME: str = "/etc/localtime"
+priv const ZONE_FOLDER: str = "/zoneinfo/"
+priv const ZONE_FILE: str = "/etc/timezone"
+
+pub fn machine_zone() -> str needs { std.sys.Fs, std.sys.ProcSys } {
+    let environment = server.environment.Environment.inherited()
+    if environment.filled("TZ") is .Some(name) && zone_named(name) is .Some(_) { return name.clone() }
+    if linked_zone() is .Some(name) && zone_named(name) is .Some(_) { return name.clone() }
+    let written: Option<str> = try server.files.text_of(ZONE_FILE)
+    let named = std.text.trim(written ?? "")
+    if named != "" && zone_named(named) is .Some(_) { return named }
+    "UTC"
+}
+
+priv fn linked_zone() -> Option<str> needs { std.sys.Fs } {
+    let .Ok(target) = try server.files.real_path(LOCAL_TIME) else { return .None }
+    let split: Option<std.text.Pair> = try std.text.split_once(target, ZONE_FOLDER)
+    let .Some(parts) = split else { return .None }
+    .Some("${parts.after}")
+}

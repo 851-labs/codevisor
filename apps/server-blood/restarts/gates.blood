@@ -1,0 +1,27 @@
+namespace server.restarts
+
+pub fn is_paused(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    if !app.restarts.is_active() { return false }
+    app.restarts.pauses(harness_of(app, chat)?)
+}
+
+pub fn is_harness_paused(app: server.app.App, harness: str) -> bool { app.restarts.pauses(.Some(harness.clone())) }
+
+pub fn hold_chat(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    let gate = gate_for(app, harness_of(app, chat)?)
+    let is_first = app.restarts.held.claim(chat, gate)
+    let _ = server.prompts.publish_queue(app, chat)?
+    if is_first { tell_gate(app, chat, gate, "waiting") }
+}
+
+pub fn held_gate(app: server.app.App, chat: str) -> Option<server.values.Value> { app.restarts.held.get(chat) }
+
+fn release_held(app: server.app.App) needs { server.app.AppHost } {
+    for chat in app.restarts.held.names() {
+        let gate = app.restarts.held.take(chat) ?? continue
+        tell_gate(app, chat, gate, "released")
+        server.prompts.drain_later(app, chat)
+    }
+}
+
+fn tell_gate(app: server.app.App, chat: str, gate: server.values.Value, state: str) needs { server.app.AppHost } { let _: Option<server.values.Value> = try app.say(GATE, chat, gate.clone().with_text("state", state)) }

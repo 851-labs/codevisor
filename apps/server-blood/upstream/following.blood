@@ -1,0 +1,65 @@
+namespace server.upstream
+
+priv linear struct Call {
+    app: server.app.App,
+    line: Upstream,
+    exchange: Exchange,
+    stop: std.sync.Shared<std.sync.Atomic<u8>>,
+    notices: std.sync.Sink<Notice>,
+    outcome: std.sync.Sink<Option<Problem>>,
+}
+
+priv const OVER: str = ""
+priv const LOOK_NS: u64 = 250000000
+priv const FOREVER_NS: u64 = 9000000000000000000
+
+pub fn Upstream.follow(upstream: Upstream, app: server.app.App, method: str, params: server.values.Value, is_stopped: () -> bool, hear: (Notice) -> ()) needs { server.app.AppHost } fails { Problem } {
+    let notices = std.sync.Channel.unbounded<Notice>()
+    defer std.sync.Channel.release(move notices)
+    let outcomes = std.sync.Channel.unbounded<Option<Problem>>()
+    defer std.sync.Channel.release(move outcomes)
+    let stop = std.sync.Shared.new_atomic<u8>(0)
+    defer std.sync.Shared.release_atomic(move stop)
+    let call = Call { app: app.share(), line: upstream.share(), exchange: Exchange { method: method.clone(), params: params.clone(), timeout_ns: FOREVER_NS }, stop: stop.share(), notices: notices.sink(), outcome: outcomes.sink() }
+    app.crew.keep(std.sys.Thread.spawn<Call, ()>(move call, std.sys.Thread.Options {}, |move call| {
+        call.run()
+        Call.end(move call)
+    }), { move refused => Call.end(move refused) })
+    loop {
+        match notices.recv_timeout(LOOK_NS) {
+            .Ok(notice) => {
+                if notice.method == OVER { break }
+                hear(notice)
+            },
+            .Err(.Timeout) => { if is_stopped() { stop.with { flag => flag.store(1, .Release) } } },
+            .Err(.Closed) => { break },
+        }
+    }
+    let outcome: Option<Option<Problem>> = try outcomes.recv()
+    if (outcome ?? .None) is .Some(problem) { fail problem.clone() }
+}
+
+priv fn Call.run(call: Call) needs { server.app.AppHost } {
+    let outcome = try call.ask()
+    let problem: Option<Problem> = if outcome is .Err(refused) { .Some(refused.clone()) } else { .None }
+    let _ = call.outcome.try_send(problem)
+}
+
+priv fn Call.ask(call: Call) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    match call.line.line {
+        .Command { program } => program.follow(call.line.hub, call.exchange, call.notices, { => call.is_stopped() })?,
+        .Web { site } => site.follow(call.app, call.line.hub, call.exchange, call.notices, { => call.is_stopped() })?,
+    }
+}
+
+priv fn Call.is_stopped(call: Call) -> bool { call.stop.with { flag => flag.load(.Acquire) } == 1 }
+
+priv fn Call.end(move call: Call) needs { server.app.AppHost } {
+    let Call { app, line, exchange, stop, notices, outcome } = move call
+    let _ = notices.try_send(Notice { method: OVER.clone(), params: server.values.missing() })
+    std.sync.Sink.release(move notices)
+    std.sync.Sink.release(move outcome)
+    std.sync.Shared.release_atomic(move stop)
+    Upstream.release(move line)
+    server.app.App.release(move app)
+}

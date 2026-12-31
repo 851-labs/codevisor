@@ -1,0 +1,88 @@
+namespace server.sessions
+
+priv const FRESH_FOR_MS: f64 = 120000.0
+priv const LOADED: str = "\u{0}loaded"
+priv const FORMAT: f64 = 1.0
+
+fn limits_key(harness: str, account: Option<str>) -> str { "$harness:${account ?? "default"}" }
+
+fn remembered_limits(app: server.app.App, key: str, request: server.link.Request) -> server.values.Value needs { server.app.AppHost } fails { server.link.Failure } {
+    if !app.settings.remembers_limits { return app.runner.ask(request)? }
+    load_limits(app)
+    app.in_lane("usage-limits:$key", { =>
+        let entry = app.limits.get(key) ?? server.values.object()
+        let now = server.text.now_ms()
+        if now - (entry.number_of("checkedAt") ?? 0.0) < FRESH_FOR_MS { if unexpired(entry.record("limits"), now) is .Some(current) { return current } }
+
+        let limits = app.runner.ask(request)?
+        let is_worse = limits.said("state") == "unavailable" && entry.record("limits").said("state") == "available"
+        if is_worse { limits = unexpired(entry.record("limits"), now) ?? limits }
+        remember_limits(app, key, server.text.now_ms(), limits)
+        limits
+    })?
+}
+
+pub fn observe_limits(app: server.app.App, chat: str, observed: server.values.Value, is_partial: bool) needs { server.app.AppHost } {
+    if !app.settings.remembers_limits || observed.said("state") != "available" || observed.items_of("windows").len == 0 { return }
+    let found: Option<server.values.Value> = try summary_of(app, chat)
+    let .Some(session) = found else { return }
+    load_limits(app)
+    let key = limits_key(session.said("harnessId"), session.owned("harnessAccountId"))
+    let entry = app.limits.get(key) ?? server.values.object()
+    let known = entry.record("limits")
+    if !is_partial { return remember_limits(app, key, server.text.now_ms(), known.with_all(observed)) }
+    if known.said("state") != "available" { return }
+    let windows = merged_windows(known.items_of("windows").to_vec(), observed.items_of("windows").to_vec())
+    remember_limits(app, key, entry.number_of("checkedAt") ?? 0.0, known.with("windows", server.values.list(windows)))
+}
+
+priv fn remember_limits(app: server.app.App, key: str, checked: f64, limits: server.values.Value) needs { server.app.AppHost } {
+    app.limits.put(key, server.values.object().with_real("checkedAt", checked).with("limits", limits.clone()))
+    app.in_lane("usage-limits", { => save_limits(app) })
+}
+
+priv fn save_limits(app: server.app.App) needs { server.app.AppHost } {
+    let entries = server.values.object()
+    for name in app.limits.names() {
+        if name == LOADED { continue }
+        if app.limits.get(name) is .Some(entry) { if entry.record("limits").said("state") == "available" { entries.put(name, entry) } }
+    }
+    let document = server.values.object().with_real("version", FORMAT).with("entries", entries)
+    let _: Option<()> = try server.files.write_privately(limits_file(app), document.to_json())
+}
+
+priv fn load_limits(app: server.app.App) needs { server.app.AppHost } {
+    if !app.limits.claim(LOADED, server.values.flag(true)) { return }
+    let .Ok(text) = try server.files.text_of(limits_file(app)) else { return }
+    let .Some(document) = server.values.parse_json_text(text) else { return }
+    if document.number_of("version") != .Some(FORMAT) { return }
+    let entries = document.record("entries")
+    for name in entries.names() { let _ = app.limits.claim(name, entries.record(name)) }
+}
+
+priv fn limits_file(app: server.app.App) -> str { "${app.settings.data}/usage-limits.json" }
+
+priv fn unexpired(limits: server.values.Value, now: f64) -> Option<server.values.Value> {
+    if limits.said("state") != "available" { return if limits.has("state") { .Some(limits.clone()) } else { .None } }
+    let windows = limits.items_of("windows").to_vec()
+    let current: Vec<server.values.Value> = [window.clone() for window in windows if !has_reset(window, now)]
+    if current.len() == windows.len() { return .Some(limits.clone()) }
+    if current.len() == 0 { .None } else { .Some(limits.clone().with("windows", server.values.list(current))) }
+}
+
+priv fn has_reset(window: server.values.Value, now: f64) -> bool {
+    let .Some(resets) = server.text.moment_of(window.said("resetsAt")) else { return false }
+    resets.to_f64() <= now
+}
+
+priv fn merged_windows(current: Vec<server.values.Value>, observed: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let merged: Vec<server.values.Value> = []
+    for window in current { merged.push(window_named(observed, window.said("id")) ?? window.clone()) }
+    for window in observed { if window_named(current, window.said("id")) is .None { merged.push(window.clone()) } }
+    merged
+}
+
+priv fn window_named(windows: Vec<server.values.Value>, id: str) -> Option<server.values.Value> {
+    for window in windows { if window.said("id") == id { return .Some(window.clone()) } }
+    .None
+}

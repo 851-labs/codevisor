@@ -1,0 +1,86 @@
+namespace server.managed
+
+pub fn take_event(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if app.managed.sightings.is_repeat(arrived) {
+        if !is_waiting(app, arrived) { app.runner.applied(arrived, "") }
+        return
+    }
+    if is_earlier(app, arrived) { return take_earlier_event(app, arrived) }
+    match app.managed.live.judge(arrived) {
+        .Forward => forward(app, arrived),
+        .Swallow => swallow(app, arrived),
+        .SetAside => {},
+        .Finish => {
+            finish_turn(app, arrived.route)
+            forward(app, arrived)
+        },
+    }
+    tell_activity(app)
+}
+
+fn finish_turn(app: server.app.App, chat: str) needs { server.app.AppHost } {
+    app.managed.live.end(chat)
+    tell_activity(app)
+    let _ = app.managed.records.amend(chat, { mut binding =>
+        if binding.owned("promptId") is .None { return false }
+        binding.remove("promptId")
+        binding.remove("resumeForUpdate")
+        binding.remove("sentAfter")
+        true
+    })
+}
+
+fn forward(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if app.managed.live.held_back(arrived) { return }
+    deliver(app, arrived)
+}
+
+fn deliver(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    observe_controls(app, arrived)
+    send_event(app, arrived)
+}
+
+fn swallow(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    app.managed.records.swallow(mark_of(arrived))
+    app.runner.applied(arrived, "")
+}
+
+fn record_event(app: server.app.App, chat: str, kind: str, subject: str, payload: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    let event = server.values.object().with_text("kind", kind).with_text("subjectId", subject).with("payload", payload.clone())
+    let _ = ask_runner(app, server.link.Request { method: "recordEvent", params: server.values.object().with_text("route", chat).with("event", event) })?
+}
+
+priv fn mark_of(arrived: server.link.Arrived) -> str { "${arrived.journal}/${arrived.seq}" }
+
+priv fn take_earlier_event(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if app.managed.records.was_swallowed(mark_of(arrived)) { app.runner.applied(arrived, "") } else {
+        if ends_current_turn(app, arrived) { finish_turn(app, arrived.route) }
+        deliver(app, arrived)
+    }
+    app.managed.sightings.count_earlier()
+}
+
+priv fn is_waiting(app: server.app.App, arrived: server.link.Arrived) -> bool { app.managed.uploads.holds(arrived) || app.managed.live.keeps(arrived) }
+
+priv fn ends_current_turn(app: server.app.App, arrived: server.link.Arrived) -> bool {
+    if !arrived.event.record("payload").is_text("turnState", "ended") { return false }
+    let .Some(binding) = app.managed.records.binding(arrived.route) else { return false }
+    let since = binding.record("sentAfter")
+    !binding.is_on("resumeForUpdate") && since.is_text("journal", arrived.journal) && arrived.seq > (since.number_of("seq") ?? 0.0).to_u64()
+}
+
+priv fn observe_controls(app: server.app.App, arrived: server.link.Arrived) needs { server.app.AppHost } {
+    if !arrived.event.is_text("kind", "session.updated") { return }
+    let payload = arrived.event.record("payload")
+    let mode = payload.owned("modeId")
+    let is_cleared = payload.is_on("goalCleared")
+    let has_goal = server.shapes.matches("SessionGoal", payload.record("goal"))
+    if mode is .None && !is_cleared && !has_goal { return }
+    let subject = arrived.event.said("subjectId")
+    let _ = app.managed.records.amend(arrived.route, { mut binding =>
+        if !binding.is_text("agentSessionId", subject) { return false }
+        if mode is .Some(id) { binding.put("modeId", server.values.text(id)) }
+        if is_cleared { binding.put("goal", server.values.null()) } else if has_goal { binding.put("goal", payload.record("goal")) }
+        true
+    })
+}

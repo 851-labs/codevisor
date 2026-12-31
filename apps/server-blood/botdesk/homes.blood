@@ -1,0 +1,31 @@
+namespace server.botdesk
+
+const INSTRUCTIONS: str = "agents.md"
+
+fn copy_home(source: Option<server.values.Value>, root: str) -> std.Set<str> needs { server.app.AppHost } fails { server.http.Refused } {
+    let taken = std.Set.new<str>()
+    let .Some(bot) = source else { return taken }
+    let managed = managed_names(bot)
+    for entry in server.http.allowed(try server.files.entries_of(bot.said("rootPath")))? {
+        if managed.contains(std.text.lower(entry.name)) { continue }
+        server.http.allowed(try copy_entry(bot.said("rootPath"), root, entry))?
+        if entry.kind == .File || entry.kind == .Dir { taken.insert(std.text.lower(entry.name)) }
+    }
+    taken
+}
+
+fn managed_names(bot: server.values.Value) -> std.Set<str> {
+    let managed = std.Set.new<str>()
+    managed.insert(INSTRUCTIONS.clone())
+    for checkout in bot.items_of("projects") { managed.insert(std.text.lower(checkout.said("folderName"))) }
+    managed
+}
+
+priv fn copy_entry(from: str, to: str, entry: std.sys.DirEntry) needs { std.sys.Fs } fails { server.thrown.Thrown } {
+    let source = "$from/${entry.name}"
+    let target = "$to/${entry.name}"
+    if entry.kind == .File { return server.files.copy_file(source, target)? }
+    if entry.kind != .Dir { return }
+    server.files.create_folder(target)?
+    for inner in server.files.entries_of(source)? { copy_entry(source, target, inner)? }
+}

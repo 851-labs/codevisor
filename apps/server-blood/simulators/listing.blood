@@ -1,0 +1,102 @@
+namespace server.simulators
+
+const UDID: str = "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$"
+const PHONE: str = "iPhone"
+
+priv const FAMILIES: [str; 5] = ["iPhone", "iPad", "Apple Watch", "Apple TV", "Apple Vision"]
+priv const NAMELESS: str = "Simulator"
+priv const OFF: str = "Shutdown"
+priv const RUNTIME_PREFIX: str = "com.apple.CoreSimulator.SimRuntime."
+
+fn raw_listing() -> server.values.Value needs { std.sys.Process } fails { server.http.Refused } {
+    server.values.parse_json_text(simctl(["list", "-j"], USUAL_S)?) ?? fail server.http.refused(500, "simctl list printed no list")
+}
+
+fn listing_of(raw: server.values.Value) -> server.values.Value {
+    let types = device_types(raw)
+    let runtimes = runtimes_of(raw)
+    let devices = devices_of(raw, types, runtimes)
+    server.text.sort_by_name(mut devices, .Numeric, { device => device.record("runtime").said("version") })
+    devices.reverse()
+    server.text.sort_by_name(mut devices, .Numeric, { device => device.said("name") })
+    devices.sort_by_key { device => family_order(device.record("deviceType").said("productFamily")) }
+    server.values.object().with("devices", server.values.list(devices)).with("deviceTypes", server.values.list(types)).with("runtimes", server.values.list(runtimes))
+}
+
+fn device_with(udid: str) -> server.values.Value needs { std.sys.Process } fails { server.http.Refused } {
+    let id = known_udid(udid)?
+    for device in listing_of(raw_listing()?).items_of("devices") { if device.is_text("udid", id) { return device.clone() } }
+    fail server.http.not_found("Simulator not found")
+}
+
+fn known_udid(udid: str) -> str fails { server.http.Refused } {
+    if !server.text.matches(udid, UDID) { fail server.http.bad_request("Invalid simulator id") }
+    std.text.upper(udid)
+}
+
+priv fn device_types(raw: server.values.Value) -> Vec<server.values.Value> {
+    let types: Vec<server.values.Value> = []
+    for kind in raw.items_of("devicetypes") {
+        if kind.owned("identifier") is .None || kind.owned("name") is .None { continue }
+        types.push(server.values.object().with_copy("identifier", kind).with_copy("name", kind).with_text("productFamily", kind.owned("productFamily") ?? PHONE))
+    }
+    types
+}
+
+priv fn runtimes_of(raw: server.values.Value) -> Vec<server.values.Value> {
+    let runtimes: Vec<server.values.Value> = []
+    for runtime in raw.items_of("runtimes") {
+        let id = runtime.owned("identifier") ?? continue
+        if runtime.flag_of("isAvailable") is .Some(false) { continue }
+        let supported = [kind.said("identifier") for kind in runtime.items_of("supportedDeviceTypes") if kind.owned("identifier") is .Some(_)]
+        let shown = server.values.object()
+            .with_text("identifier", id)
+            .with_text("name", runtime.owned("name") ?? id)
+            .with_text("platform", runtime.owned("platform") ?? platform_in(id))
+            .with_text("version", runtime.said("version"))
+            .with("deviceTypeIdentifiers", server.values.texts(supported))
+        runtimes.push(shown)
+    }
+    runtimes
+}
+
+priv fn devices_of(raw: server.values.Value, types: Vec<server.values.Value>, runtimes: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let devices: Vec<server.values.Value> = []
+    let all = raw.record("devices")
+    for id in all.names().to_vec() {
+        let runtime = with_identifier(runtimes, id) ?? continue
+        for device in all.items_of(id) {
+            if device.flag_of("isAvailable") is .Some(false) || !server.text.matches(device.said("udid"), UDID) { continue }
+            devices.push(shown_device(device, runtime, types))
+        }
+    }
+    devices
+}
+
+priv fn shown_device(device: server.values.Value, runtime: server.values.Value, types: Vec<server.values.Value>) -> server.values.Value {
+    let kind = device.said("deviceTypeIdentifier")
+    server.values.object()
+        .with_text("udid", std.text.upper(device.said("udid")))
+        .with_text("name", device.owned("name") ?? NAMELESS)
+        .with_text("state", device.owned("state") ?? OFF)
+        .with("runtime", runtime.clone().without("deviceTypeIdentifiers"))
+        .with("deviceType", with_identifier(types, kind) ?? unknown_type(kind))
+        .with_copy("lastBootedAt", device)
+}
+
+priv fn unknown_type(id: str) -> server.values.Value {
+    let parts = std.text.split(id, ".")
+    server.values.object().with_text("identifier", id).with_text("name", parts[parts.len() - 1]).with_text("productFamily", PHONE)
+}
+
+priv fn with_identifier(items: Vec<server.values.Value>, id: str) -> Option<server.values.Value> {
+    for item in items { if item.is_text("identifier", id) { return .Some(item.clone()) } }
+    .None
+}
+
+priv fn platform_in(id: str) -> str {
+    let name = id.strip_prefix(RUNTIME_PREFIX) ?? id
+    std.text.split(name, "-")[0].clone()
+}
+
+priv fn family_order(family: str) -> u64 { FAMILIES.to_vec().find_index({ known => known == family }) ?? FAMILIES.len }

@@ -1,0 +1,32 @@
+namespace server.elements
+
+pub fn object_at(browser: server.tabs.Browser, page: server.tabs.Page, node: u64) -> Option<str> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_to(page, "DOM.resolveNode", server.values.object().with_number("backendNodeId", node))?.record("object").owned("objectId")
+}
+
+pub fn let_go(browser: server.tabs.Browser, page: server.tabs.Page, object: str) { browser.post("Runtime.releaseObject", server.values.object().with_text("objectId", object), .Some(page.session.clone())) }
+
+pub fn let_go_all(browser: server.tabs.Browser, page: server.tabs.Page, objects: Vec<str>) { for object in objects { let_go(browser, page, object) } }
+
+pub fn call_on(browser: server.tabs.Browser, page: server.tabs.Page, object: str, script: str, args: Vec<server.values.Value>) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    server.tabs.evaluated(run_on(browser, page, object, script, args)?)?
+}
+
+pub fn run_on(browser: server.tabs.Browser, page: server.tabs.Page, object: str, script: str, args: Vec<server.values.Value>) -> server.values.Value needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    browser.send_to(page, "Runtime.callFunctionOn", function_call(object, script, args).with_flag("returnByValue", true))?
+}
+
+pub fn function_call(object: str, script: str, args: Vec<server.values.Value>) -> server.values.Value {
+    let given = [value_argument(arg) for arg in args]
+    server.values.object().with_text("objectId", object).with_text("functionDeclaration", script).with("arguments", server.values.list(given))
+}
+
+pub fn call_with(script: str, args: Vec<server.values.Value>) -> str { "($script)(${std.text.join([literal(arg) for arg in args], ", ")})" }
+
+priv fn literal(value: server.values.Value) -> str { if value.is_missing() { "undefined" } else { value.to_json() } }
+
+fn value_argument(value: server.values.Value) -> server.values.Value { if value.is_missing() { server.values.object() } else { server.values.object().with("value", value.clone()) } }
+
+fn object_argument(object: str) -> server.values.Value { server.values.object().with_text("objectId", object) }
+
+fn plain(message: str) -> server.thrown.Thrown { server.thrown.Thrown.plain(message.clone()) }

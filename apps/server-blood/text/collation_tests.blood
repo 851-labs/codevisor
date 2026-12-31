@@ -1,0 +1,21 @@
+namespace server.text
+
+priv fn sorted(names: Vec<str>, collation: Collation) -> str {
+    let items = names.clone()
+    sort_by_name(mut items, collation) { name => name.clone() }
+    std.text.join(items, " ")
+}
+
+test "names sort the way people read them" {
+    assert sorted(["beta", "Alpha", "_x", "10", "2", ".git", "alpha", "Émile", "eve", "zoo"], .Base)
+        == "_x .git 10 2 Alpha alpha beta Émile eve zoo"
+}
+
+test "numbers in names sort by value" {
+    assert sorted(["file10", "file9", "File9", "file 1", "file09b", "file9a"], .Numeric) == "file 1 file9 File9 file9a file09b file10"
+}
+
+test "an accent sorts the same whether or not it's part of the letter" {
+    assert sort_key("caf\u{e9}", .Numeric) == sort_key("cafe\u{301}", .Numeric)
+    assert sort_key("cafe", .Base) == sort_key("caf\u{e9}", .Base)
+}

@@ -1,0 +1,66 @@
+namespace server.toolbox
+
+pub linear struct Toolbox { priv held: std.sync.Shared<Contents> }
+
+priv struct Contents { all: server.values.Value }
+
+pub fn Toolbox.new() -> Toolbox { Toolbox { held: std.sync.Shared.new(Contents { all: server.values.parse_json_text(contents()) ?? server.values.object() }) } }
+
+pub fn Toolbox.share(toolbox: Toolbox) -> Toolbox { Toolbox { held: toolbox.held.share() } }
+
+pub fn Toolbox.release(move toolbox: Toolbox) {
+    let Toolbox { held } = move toolbox
+    std.sync.Shared.release(move held)
+}
+
+pub fn Toolbox.codevisor_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("codevisorTools") }
+
+pub fn Toolbox.ios_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("iosTools") }
+
+pub fn Toolbox.feed_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("feedTools") }
+
+pub fn Toolbox.browser_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("browserTools") }
+
+pub fn Toolbox.computer_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("computerTools") }
+
+pub fn Toolbox.offered_tools(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("offeredTools") }
+
+pub fn Toolbox.skills(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("skills") }
+
+pub fn Toolbox.globals(toolbox: Toolbox) -> Vec<server.values.Value> { toolbox.list_of("globals") }
+
+pub fn Toolbox.execute_skill(toolbox: Toolbox) -> server.values.Value { toolbox.part("executeSkill") }
+
+pub fn Toolbox.capability(toolbox: Toolbox, id: str) -> Option<str> { toolbox.part("capabilities").owned(id) }
+
+pub fn Toolbox.request_for(toolbox: Toolbox, tool: str) -> Option<server.values.Value> { toolbox.held.with { held => (held.all.object_of("requests")?).part(tool) } }
+
+pub fn Toolbox.current_name(toolbox: Toolbox, name: str) -> str { toolbox.held.with { held => held.all.record("aliases").owned(name) ?? name.clone() } }
+
+pub fn Toolbox.is_for_bots(toolbox: Toolbox, name: str) -> bool { toolbox.held.with { held => held.all.texts_of("botTools").contains(name) } }
+
+pub fn Toolbox.tool_of(toolbox: Toolbox, provider: str, name: str) -> Option<server.values.Value> {
+    toolbox.held.with { held =>
+        for tool in held.all.items_of(list_for(provider, name)) { if tool.is_text("name", name) { return .Some(tool.clone()) } }
+        .None
+    }
+}
+
+pub fn Toolbox.count_of(toolbox: Toolbox, provider: str) -> u64 { toolbox.held.with { held => held.all.items_of(list_for(provider, "")).len } }
+
+priv fn list_for(provider: str, name: str) -> str {
+    match provider {
+        "browser" => "browserTools",
+        "computer" => "computerTools",
+        _ => codevisor_list_for(name),
+    }
+}
+
+priv fn codevisor_list_for(name: str) -> str {
+    if name.starts_with("ios.") { return "iosTools" }
+    if name.starts_with("feed.") { "feedTools" } else { "codevisorTools" }
+}
+
+priv fn Toolbox.list_of(toolbox: Toolbox, name: str) -> Vec<server.values.Value> { toolbox.held.with { held => held.all.items_of(name).to_vec() } }
+
+priv fn Toolbox.part(toolbox: Toolbox, name: str) -> server.values.Value { toolbox.held.with { held => held.all.record(name) } }

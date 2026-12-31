@@ -1,0 +1,40 @@
+namespace server.http
+
+pub struct Rejected { pub status: u16 }
+
+priv const KEY_BYTES: u64 = 16
+priv const SWITCHED: u16 = 101
+priv const NS_PER_MS: u64 = 1000000
+
+pub fn Connection.ask_socket(mut connection: Connection, host: str, path: str, headers: Vec<Header>, patience_ms: u64) -> Conversation needs { Wire, std.sys.Random } fails { Rejected, Gone } {
+    let key = std.enc.base64_str(std.sys.Random.bytes(KEY_BYTES) catch { _ => fail Gone {} }, .Standard)
+    connection.write_text(upgrade_request(host, path, headers, key))?
+    let lines = std.text.split(connection.next_head(patience_ms)?, "\r\n")
+    let status = status_in(lines[0]) ?? fail Gone {}
+    if status != SWITCHED { fail Rejected { status } }
+    if !far_headers(lines).any({ header => header.name == "sec-websocket-accept" && header.value == accept_of(key) }) { fail Gone {} }
+    open_conversation(connection, .Asking) ?? fail Gone {}
+}
+
+priv fn upgrade_request(host: str, path: str, headers: Vec<Header>, key: str) -> str {
+    let text = "GET $path HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: $key\r\n"
+    for header in headers { text.push("${header.name}: ${header.value}\r\n") }
+    text.push("\r\n")
+    text
+}
+
+priv fn Connection.next_head(mut connection: Connection, patience_ms: u64) -> str needs { Wire } fails { Gone } {
+    let until = std.sys.Clock.now() + patience_ms * NS_PER_MS
+    let marker = std.bytes.of_str("\r\n\r\n")
+    loop {
+        let at = std.bytes.find(connection.rx.view_of(), 0, connection.rx.len(), marker)
+        if at < connection.rx.len() {
+            let head = std.bytes.to_str(connection.rx.view_range(0, at + marker.len())) ?? fail Gone {}
+            let kept = head.clone()
+            connection.rx.consume(at + marker.len())
+            return kept
+        }
+        let left = until.saturating_sub(std.sys.Clock.now()) / NS_PER_MS
+        if left == 0 || connection.rx.len() > FAR_HEAD_BYTES || !connection.fill(left.to_i32()) { fail Gone {} }
+    }
+}

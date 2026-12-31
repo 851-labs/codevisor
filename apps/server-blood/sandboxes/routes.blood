@@ -1,0 +1,64 @@
+namespace server.sandboxes
+
+priv const WAIT_MS: f64 = 60000.0
+priv const LONGEST_WAIT_MS: f64 = 300000.0
+priv const WAIT_LOOK_MS: u64 = 1000
+
+pub fn sandbox_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with("/v1/sandbox") { return .None }
+    if !app.settings.joins_cloud { fail server.http.refused(501, "Sandboxes are unavailable here") }
+    if packaging_reply(app, request, mut connection)? is .Some(reply) { return .Some(move reply) }
+    if cloud_reply(app, request, mut connection)? is .Some(reply) { return .Some(move reply) }
+    if settings_reply(app, request, mut connection)? is .Some(reply) { return .Some(move reply) }
+    if request.is("GET", "/v1/sandboxes") { return .Some(server.http.ok(server.values.list(records(app)?))) }
+    if request.is("POST", "/v1/sandboxes") { return .Some(server.http.json(202, create(app, connection.shaped("CreateSandboxRequest")?, server.values.object())?)) }
+    one_reply(app, request, mut connection)?
+}
+
+priv fn one_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.id_at("GET", "/v1/sandboxes/:id")? is .Some(id) { return .Some(server.http.ok(require_record(app, id)?)) }
+    if request.id_at("DELETE", "/v1/sandboxes/:id")? is .Some(id) {
+        let _ = act(app, id, server.values.object().with_text("action", "destroy"))?
+        return .Some(server.http.ok(server.values.object().with_text("destroyed", id)))
+    }
+    if request.id_at("GET", "/v1/sandboxes/:id/log")? is .Some(id) {
+        let most = last_lines(request)?
+        let _ = require_record(app, id)?
+        return .Some(server.http.ok(server.values.object().with("lines", server.values.list(app.sandboxes.lines_of(id, most)))))
+    }
+    if request.id_at("POST", "/v1/sandboxes/:id/wait")? is .Some(id) { return .Some(server.http.ok(wait_for(app, mut connection, id)?)) }
+    if request.id_at("POST", "/v1/sandboxes/:id/wake")? is .Some(id) { return .Some(server.http.json(202, act(app, id, server.values.object().with_text("action", "wake"))?)) }
+    if request.id_at("POST", "/v1/sandboxes/:id/pause")? is .Some(id) {
+        let name = require_record(app, id)?.said("name")
+        fail server.http.refused(409, "$name runs on one of your Macs, which pauses it on its own after its profile's Pause after time; pausing by hand works for sandboxes Codevisor Cloud runs")
+    }
+    if request.id_at("POST", "/v1/sandboxes/:id/retry")? is .Some(id) { return .Some(server.http.json(202, retry(app, id)?)) }
+    if request.id_at("PUT", "/v1/sandboxes/:id/harness")? is .Some(id) {
+        let wanted = connection.shaped("ChooseSandboxHarnessRequest")?
+        return .Some(server.http.ok(choose_harness(app, id, wanted.said("harnessId"))?))
+    }
+    let .Some(id) = request.id_at("POST", "/v1/sandboxes/:id/workspace")? else { return .None }
+    let wanted = connection.shaped("ClaimSandboxWorkspaceRequest")?
+    .Some(server.http.ok(act(app, id, server.values.object().with_text("action", "claim-workspace").with_copy("workspaceId", wanted))?))
+}
+
+priv fn wait_for(app: server.app.App, mut connection: server.http.Connection, id: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let asked = connection.shaped("WaitForSandboxRequest")?.number_of("timeoutMs") ?? WAIT_MS
+    let until = server.text.now_ms() + std.f64.min(std.f64.max(asked, 0.0), LONGEST_WAIT_MS)
+    while true {
+        let record = require_record(app, id)?
+        if is_state(record, "ready") || is_state(record, "failed") || is_state(record, "archived") { return record.with_flag("timedOut", false) }
+        if server.text.now_ms() >= until || app.is_closing() { return record.with_flag("timedOut", true) }
+        if connection.is_gone() { fail server.http.Gone {} }
+        pause(app, std.f64.min(until - server.text.now_ms(), WAIT_LOOK_MS.to_f64()).to_u64())
+    }
+    fail server.http.Gone {}
+}
+
+priv fn last_lines(request: server.http.Request) -> u64 fails { server.http.Refused } {
+    let asked = request.said("last")
+    if asked == "" { return LOG_LINES }
+    let count = std.num.parse_i64(asked) ?? 0
+    if count < 1 { fail server.http.bad_request("last must be a positive integer") }
+    count.to_u64()
+}

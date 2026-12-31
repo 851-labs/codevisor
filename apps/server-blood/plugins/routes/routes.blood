@@ -1,0 +1,16 @@
+namespace server.plugins.routes
+
+priv const ROOT_PATH: str = "/v1/plugins/"
+const UNAVAILABLE: str = "Plugins unavailable"
+
+pub fn plugin_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure } {
+    if !request.path.starts_with(ROOT_PATH) { return .None }
+    if event_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if discovery_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if catalog_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    if launch_reply(app, request)? is .Some(reply) { return .Some(reply) }
+    if account_reply(app, request, mut connection)? is .Some(reply) { return .Some(reply) }
+    .None
+}
+
+fn needs_tools(app: server.app.App) fails { server.http.Refused } { if !app.settings.has_tools { fail server.http.refused(501, UNAVAILABLE) } }

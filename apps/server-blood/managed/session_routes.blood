@@ -1,0 +1,122 @@
+namespace server.managed
+
+priv const CHAT_ID_PATTERN: str = "(?i)^[a-f0-9-]+$$"
+priv const REMOTE_SENDER: str = "Remote senders must use the machine channel"
+priv const PLAIN_POSTS: [str; 3] = ["cancel", "read", "unread"]
+
+pub fn session_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let parts = path_parts(request)
+    if parts.len() < 2 || parts[0] != "v1" { return .None }
+    if request.method == "GET" { if discovery_reply(app, request)? is .Some(reply) { return .Some(reply) } }
+    if parts.len() < 3 || !server.text.matches(parts[2], CHAT_ID_PATTERN) { return .None }
+
+    match parts[1] {
+        "agents" => agent_route(app, request, mut connection, parts)?,
+        "workspaces" => if parts.len() == 3 && request.method == "PATCH" { .Some(change_workspace(app, mut connection, std.text.lower(parts[2]))?) } else { Option<server.http.Reply>.None },
+        "sessions" => {
+            if parts.len() == 3 { return one_session(app, request, mut connection, parts[2])? }
+            if control_reply(app, request, mut connection, parts)? is .Some(reply) { return .Some(reply) }
+            if request.method == "GET" { return read_reply(app, request, parts)? }
+            if parts[3] == "queue" { return queue_reply(app, request, mut connection, parts)? }
+            chat_action(app, request, mut connection, parts)?
+        },
+        _ => Option<server.http.Reply>.None,
+    }
+}
+
+priv fn agent_route(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, parts: Vec<str>) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if parts.len() == 3 && request.method == "GET" { return .Some(uncached(200, allowed(try read_session(app, parts[2], "agent", query_of(request)))?)) }
+    if parts.len() != 4 || parts[3] != "archive" || request.method != "POST" { return .None }
+    let body = given_as(mut connection, "ArchiveAgentRequest")?
+    .Some(server.http.ok(allowed(try act_on_session(app, std.text.upper(parts[2]), "archive", body))?))
+}
+
+priv fn one_session(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, chat: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.method == "GET" { return .Some(uncached(200, allowed(try read_session(app, chat, "detail", query_of(request)))?)) }
+    if request.method != "PATCH" { return .None }
+    let update = given_as(mut connection, "UpdateSessionRequest")?
+    .Some(uncached(200, allowed(try act_on_session(app, chat, "update", update))?))
+}
+
+priv fn control_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, parts: Vec<str>) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if parts.len() != 4 { return .None }
+    let chat = parts[2].clone()
+    let reply = match "${request.method} ${parts[3]}" {
+        "POST mode" => {
+            let wanted = given_as(mut connection, "SetModeRequest")?
+            uncached(202, controlled(try change_mode(app, chat, wanted))?)
+        },
+        "POST goal" => {
+            let wanted = given_as(mut connection, "SetGoalRequest")?
+            uncached(202, controlled(try change_goal(app, chat, wanted))?)
+        },
+        "DELETE goal" => {
+            controlled(try clear_goal(app, chat))?
+            server.http.no_content().with_header("Cache-Control", "no-store")
+        },
+        "GET usage-limits" => uncached(200, controlled(try chat_limits(app, chat))?),
+        "POST fork" => server.http.created(allowed(try fork_chat(app, chat))?),
+        "DELETE plan-approval" => {
+            let _ = allowed(try act_on_session(app, chat, "clear-plan-approval", server.values.object()))?
+            server.http.no_content().with_header("Cache-Control", "no-store")
+        },
+        _ => return .None,
+    }
+    .Some(reply)
+}
+
+priv fn controlled<T: ?Discard>(move outcome: Result<T, Trouble>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(problem) => {
+            if problem.agent is .Some(_) { fail server.http.refused(422, problem.message) }
+            fail problem.refusal()
+        },
+    }
+}
+
+priv fn read_reply(app: server.app.App, request: server.http.Request, parts: Vec<str>) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    let is_transcript = parts[3] == "transcript" && (parts.len() == 4 || (parts.len() == 6 && (parts[5] == "details" || parts[5] == "body")))
+    let is_queue = parts[3] == "queue" && parts.len() == 4
+    if !is_transcript && !is_queue { return .None }
+    .Some(uncached(200, allowed(try read_session(app, parts[2], std.text.join(parts[3..].to_vec(), "/"), query_of(request)))?))
+}
+
+priv fn queue_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, parts: Vec<str>) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    let item: Option<str> = if parts.len() > 4 { server.text.decoded_component(parts[4]) } else { .None }
+    let is_now = parts.len() == 6 && parts[5] == "send-now"
+    if parts.len() > 5 && !is_now { return .None }
+    let change = match request.method {
+        "POST" => if is_now { server.values.object().with_text("action", "send-now").with_some_text("id", item) } else { return .None },
+        "DELETE" => if item is .Some(id) && !is_now { server.values.object().with_text("action", "delete").with_text("id", id) } else { return .None },
+        "PATCH" => {
+            if is_now { return .None }
+            if item is .Some(id) { given_as(mut connection, "UpdateQueuedPromptRequest")?.with_text("action", "edit").with_text("id", id) } else { given_as(mut connection, "ReorderQueuedPromptsRequest")?.with_text("action", "reorder") }
+        },
+        _ => return .None,
+    }
+    let result = allowed(try act_on_session(app, parts[2], "queue", change))?
+    .Some(if request.method == "DELETE" { server.http.no_content().with_header("Cache-Control", "no-store") } else { uncached(200, result) })
+}
+
+priv fn chat_action(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, parts: Vec<str>) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone } {
+    if request.method != "POST" { return .None }
+    let chat = parts[2].clone()
+    if parts.len() == 6 && parts[3] == "questions" && parts[5] == "answer" {
+        let answer = connection.json()?
+        return .Some(uncached(200, allowed(try change_session(app, chat, std.text.join(parts[3..].to_vec(), "/"), answer))?))
+    }
+    if parts.len() != 4 { return .None }
+    let action = parts[3].clone()
+    if action == "config" { return .Some(uncached(200, allowed(try configure_chat(app, chat, given_as(mut connection, "SetConfigRequest")?))?)) }
+    if action == "open" { return .Some(uncached(200, open_chat(app, chat, connection.json()?)?)) }
+    if action == "prompt" {
+        let prompt = connection.json()?
+        if prompt.filled("sentByAgentMachineId") is .Some(_) || prompt.filled("sentByAgentId") is .Some(_) { fail server.http.refused(403, REMOTE_SENDER) }
+        return .Some(uncached(202, allowed(try act_on_session(app, chat, "prompt", prompt))?))
+    }
+    if !PLAIN_POSTS.to_vec().contains(action) { return .None }
+    let result = allowed(try change_session(app, chat, action, connection.json()?))?
+    if action != "cancel" { note_change(app, chat) }
+    .Some(uncached(200, result))
+}

@@ -1,0 +1,56 @@
+namespace server.plugins.accounts
+
+priv const SETTING: str = "plugin-oauth-flows"
+priv const LIFETIME_MS: f64 = 900000.0
+
+fn expires_at() -> f64 needs { std.sys.Clock } { server.text.now_ms() + LIFETIME_MS }
+
+fn remember_flow(app: server.app.App, flow: server.values.Value, oauth: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let _ = change_flows(app, { flows =>
+        let kept = [known.clone() for known in flows if known.record("flow").said("flowId") != flow.said("flowId")]
+        kept.push(server.values.object().with("flow", flow.clone()).with("spec", oauth.clone()))
+        kept
+    })?
+}
+
+fn take_flow(app: server.app.App, state: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some((id, nonce)) = flow_in(state) else { return .None }
+    let before = change_flows(app, { flows => [known.clone() for known in flows if !is_flow(known, id, nonce)] })?
+    for known in before { if is_flow(known, id, nonce) { return .Some(known.clone()) } }
+    .None
+}
+
+pub fn owns_state(app: server.app.App, state: str) -> bool needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let .Some((id, _)) = flow_in(state) else { return false }
+    change_flows(app, { flows => flows.clone() })?.any({ known => known.record("flow").is_text("flowId", id) })
+}
+
+priv fn change_flows(app: server.app.App, change: (Vec<server.values.Value>) -> Vec<server.values.Value>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let key = server.http.allowed(try server.secrets.secret_key(app.settings.data))?
+    app.with_store({ mut store =>
+        let stored = store.db.setting(SETTING)?
+        let live = live_flows(key, stored)
+        let next = change(live)
+        let is_same = server.values.list(next.clone()).same_as(server.values.list(live.clone()))
+        if !is_same { store.db.set_setting(SETTING, sealed_flows(key, next)?)? }
+        live
+    })?
+}
+
+priv fn sealed_flows(key: Vec<u8>, flows: Vec<server.values.Value>) -> Option<str> needs { server.app.AppHost } fails { server.db.Failure } {
+    if flows.is_empty() { return .None }
+    let text = server.secrets.sealed(key, server.values.list(flows.clone())) catch { thrown => fail server.db.failed_with(thrown.message) }
+    .Some(text)
+}
+
+priv fn live_flows(key: Vec<u8>, stored: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } {
+    if stored is .None { return [] }
+    let .Ok(known) = try server.secrets.opened(key, stored) else { return [] }
+    let now = server.text.now_ms()
+    [flow.clone() for flow in known.items() if (flow.record("flow").number_of("expiresAt") ?? 0.0) >= now]
+}
+
+priv fn is_flow(known: server.values.Value, id: str, nonce: str) -> bool {
+    let flow = known.record("flow")
+    flow.is_text("flowId", id) && flow.is_text("nonce", nonce)
+}

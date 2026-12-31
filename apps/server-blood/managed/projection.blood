@@ -1,0 +1,109 @@
+namespace server.managed
+
+priv const PROJECT_SETTING: str = "managed-project-id"
+priv const NAME_SETTING: str = "managed-workspace-name:"
+priv const FOREIGN_NAVIGATION: str = "Managed navigation belongs to another project or server"
+
+fn project_snapshot(mut db: server.db.Database, snapshot: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let local = server.workspaces.navigation_snapshot(mut db)?
+    let location = ensure_project(mut db, snapshot, local)?
+    let .Some(workspace) = ensure_workspace(mut db, location, snapshot, local)? else { return }
+    let chats = sync_chats(mut db, workspace, snapshot.items_of("sessions").to_vec(), local)?
+    sync_panes(mut db, workspace, snapshot.items_of("panes").to_vec(), chats, local)?
+}
+
+fn is_same(left: str, right: str) -> bool { std.text.lower(left) == std.text.lower(right) }
+
+fn belongs_to(row: server.values.Value, owner: server.values.Value) -> bool { is_same(row.said("projectId"), owner.said("projectId")) && row.said("serverId") == owner.said("serverId") }
+
+fn require_owner(row: server.values.Value, owner: server.values.Value) fails { server.db.Failure } { if !belongs_to(row, owner) { fail server.db.failed_with(FOREIGN_NAVIGATION) } }
+
+fn is_older(incoming: server.values.Value, existing: server.values.Value) -> bool { std.text.cmp(last_touched(incoming), last_touched(existing)) == .Less }
+
+priv fn last_touched(row: server.values.Value) -> str { row.owned("updatedAt") ?? row.said("createdAt") }
+
+priv fn ensure_project(mut db: server.db.Database, snapshot: server.values.Value, local: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let project = snapshot.items_of("projects")[0].clone()
+    let location = project.items_of("locations")[0].clone()
+    if !location.said("folderPath").starts_with("/") { fail server.db.failed_with("Invalid managed project location") }
+    check_folder_owner(local, location)?
+
+    let id = std.text.lower(project.said("id"))
+    let assigned = db.setting(PROJECT_SETTING)?
+    if assigned is .Some(other) && other != id { fail server.db.failed_with("This machine is assigned to another project") }
+    let existing = with_id(local.items_of("projects").to_vec(), id)
+    let stored = if existing is .Some(known) { known.clone() } else { server.workspaces.create_project(mut db, project.with_text("id", id).with_copy("folderPath", location))? }
+    let folder = location_on(stored, location.said("serverId")) ?? server.values.missing()
+    if folder.said("folderPath") != location.said("folderPath") { fail server.db.failed_with("Managed project is bound to another folder or server") }
+    let is_git = location.is_on("isGitRepository")
+    if existing is .None && folder.is_on("isGitRepository") != is_git { server.workspaces.set_git_state(mut db, folder.said("id"), is_git)? }
+    if assigned is .None { db.set_setting(PROJECT_SETTING, .Some(id))? }
+    folder
+}
+
+priv fn check_folder_owner(local: server.values.Value, location: server.values.Value) fails { server.db.Failure } {
+    let path = std.path.normalize(location.said("folderPath"))
+    let machine = location.said("serverId")
+    for project in local.items_of("projects") {
+        if is_same(project.said("id"), location.said("projectId")) { continue }
+        for place in project.items_of("locations") {
+            if place.said("serverId") == machine && std.path.normalize(place.said("folderPath")) == path { fail server.db.failed_with("Managed folder already belongs to another project") }
+        }
+    }
+    for checkout in local.items_of("checkouts") {
+        let is_other = checkout.filled("retiredAt") is .Some(_) || checkout.said("serverId") != machine || std.path.normalize(checkout.said("path")) != path
+        if !is_other { require_owner(checkout, location)? }
+    }
+}
+
+priv fn ensure_workspace(mut db: server.db.Database, location: server.values.Value, snapshot: server.values.Value, local: server.values.Value) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    let sources = snapshot.items_of("workspaces").to_vec()
+    if sources.is_empty() && snapshot.items_of("sessions").len == 0 { return .None }
+    if sources.len() != 1 { fail server.db.failed_with("Expected one assigned workspace") }
+    let source = sources[0].clone()
+    require_owner(source, location)?
+    let root = location.said("folderPath")
+    if (source.owned("rootDirectory") ?? root.clone()) != root { fail server.db.failed_with("Managed workspace is outside the assigned folder") }
+
+    let id = std.text.lower(source.said("id"))
+    let workspace = source.with_text("id", id).with_copy("projectId", location).with_text("rootDirectory", root)
+    let existing = with_id(local.items_of("workspaces").to_vec(), id)
+    if existing is .Some(known) {
+        check_workspace(known, location, local)?
+        if known.is_on("isArchived") { return .None }
+        if known.filled("rootDirectory") is .None { let _ = server.workspaces.update_workspace(mut db, id, server.values.object().with_text("rootDirectory", root))? }
+    } else { require_owner(server.workspaces.upsert_workspace(mut db, workspace)?, location)? }
+
+    let main = with_id(local.items_of("sessions").to_vec(), (existing ?? server.values.object()).said("mainSessionId"))
+    let is_stale = if main is .Some(chat) { is_older(workspace, chat) } else { false }
+    if !is_stale { sync_workspace_name(mut db, workspace, existing)? }
+    .Some(workspace)
+}
+
+priv fn check_workspace(known: server.values.Value, location: server.values.Value, local: server.values.Value) fails { server.db.Failure } {
+    require_owner(known, location)?
+    if with_id(local.items_of("checkouts").to_vec(), known.said("defaultCheckoutId")) is .Some(root) { require_owner(root, location)? }
+}
+
+priv fn sync_workspace_name(mut db: server.db.Database, source: server.values.Value, existing: Option<server.values.Value>) needs { server.db.Host } fails { server.db.Failure } {
+    let next = name_fields(source)
+    let id = source.said("id")
+    let current = if existing is .Some(known) { Option<server.values.Value>.Some(name_fields(known)) } else { Option<server.values.Value>.None }
+    if !follows_cloud(mut db, "$NAME_SETTING$id", current, next)? { return }
+    let main = (existing ?? server.values.object()).filled("mainSessionId") ?? return
+    if !is_same(source.said("mainSessionId"), main) { return }
+    let _ = server.workspaces.update_workspace(mut db, id, next)?
+}
+
+priv fn name_fields(workspace: server.values.Value) -> server.values.Value { server.values.object().with_copy("name", workspace).with_copy("hasCustomName", workspace) }
+
+priv fn location_on(project: server.values.Value, machine: str) -> Option<server.values.Value> {
+    for place in project.items_of("locations") { if place.is_text("serverId", machine) { return .Some(place.clone()) } }
+    .None
+}
+
+fn with_id(rows: Vec<server.values.Value>, id: str) -> Option<server.values.Value> {
+    if id == "" { return .None }
+    for row in rows { if is_same(row.said("id"), id) { return .Some(row.clone()) } }
+    .None
+}

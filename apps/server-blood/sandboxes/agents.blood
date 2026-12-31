@@ -1,0 +1,117 @@
+namespace server.sandboxes
+
+pub const AGENT_PATH: str = "fleet.sandbox_agent"
+
+priv const FIRST_LOOKS: u64 = 150
+priv const NEXT_LOOKS: u64 = 45
+priv const AGENT_LOOK_MS: u64 = 2000
+priv const MOST_PAGES: u64 = 20
+
+fn install_remaining_agents(app: server.app.App, id: str, remote: server.vms.Remote, first: str) needs { server.app.AppHost } {
+    if (try push_remaining_agents(app, id, remote, first)) is .Err(refused) { server.cloud.log("Installing the remaining agents failed: ${refused.message}") }
+}
+
+fn chosen_harness(app: server.app.App, id: str) -> Option<str> {
+    let chosen = app.sandboxes.choices.get(id)?
+    if chosen.as_text() is .Some(harness) { .Some("$harness") } else { .None }
+}
+
+fn start_requested_agent(app: server.app.App, remote: server.vms.Remote, mut setup: Setup, project: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let host = setup.record.clone()
+    let .Some(agent) = host.part("agent") else { return server.values.object() }
+    setup.say(app, "Waiting for ${agent.said("harness")} to be ready on ${host.said("name")}")
+    wait_for_agent(app, remote, agent.said("harness"), FIRST_LOOKS, { => false })
+    let started = launch_agent(app, agent, host.said("machineId"), project)?
+    setup.say(app, "Started ${agent.said("title")} on ${host.said("name")}")
+    started_ids(started)?.with_text("workspaceOpenedAt", iso_now())
+}
+
+pub fn start_words(agent: server.values.Value, project: str) -> server.values.Value {
+    server.values.object()
+        .with_copy("prompt", agent)
+        .with_copy("title", agent)
+        .with_text("checkout", "project")
+        .with_copy("harness", agent)
+        .with_text("project", project)
+        .with_copy("model", agent)
+        .with_copy("labels", agent)
+        .with_some_flag("standalone", if agent.is_on("standalone") { .Some(true) } else { .None })
+}
+
+pub fn started_ids(started: server.values.Value) -> server.values.Value fails { server.http.Refused } {
+    let agent = started.owned("agentId") ?? fail server.http.refused(500, "The sandbox didn't say which agent it started")
+    let ids = server.values.object().with_text("agentId", agent)
+    if started.owned("workspaceId") is .Some(workspace) { ids.with_text("workspaceId", std.text.lower(workspace)) } else { ids }
+}
+
+fn remote_agent(app: server.app.App, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let next: Option<str> = .None
+    for _ in 0..MOST_PAGES {
+        let args = server.values.object().with_copy("createdByAgentId", record.record("agent")).with_some_text("next", next.clone())
+        let .Ok(page) = try call_tool(app, record.said("machineId"), "codevisor.agents.list", args, .None) else { return agent_state("unknown") }
+        if page.get("items") is .None { return agent_state("unknown") }
+        for item in page.items_of("items") { if std.text.lower(item.said("agentId")) == std.text.lower(record.said("agentId")) { return found_agent(item) } }
+        next = page.owned("next")
+        if next is .None { return agent_state("missing") }
+    }
+    agent_state("unknown")
+}
+
+priv fn agent_state(state: str) -> server.values.Value { server.values.object().with_text("state", state) }
+
+priv fn found_agent(item: server.values.Value) -> server.values.Value {
+    if item.is_on("archived") { return agent_state("archived") }
+    let found = agent_state("active")
+    if item.owned("workspaceId") is .Some(workspace) { found.with_text("workspaceId", std.text.lower(workspace)) } else { found }
+}
+
+priv fn launch_agent(app: server.app.App, agent: server.values.Value, machine: str, project: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let creator = agent.owned("createdByAgentMachineId") ?? app.settings.id.clone()
+    if creator != app.settings.id {
+        let request = server.values.object().with_text("action", "launch").with("agent", agent.clone()).with_text("machineId", machine).with_text("projectId", project)
+        return call_tool(app, creator, AGENT_PATH, request, .None) catch { trouble => fail server.fleet.refusal_of(trouble) }
+    }
+    call_tool(app, machine, "codevisor.agents.start", start_words(agent, project), agent.owned("createdByAgentId")) catch { trouble => fail server.fleet.refusal_of(trouble) }
+}
+
+priv fn push_remaining_agents(app: server.app.App, id: str, remote: server.vms.Remote, first: str) needs { server.app.AppHost } fails { server.http.Refused } {
+    let entries = stored(try server.syncing.entries_in(app, HARNESSES))?
+    let pushed = [entry.clone() for entry in entries if entry.is_text("key", first)]
+    let waiting = [entry.clone() for entry in entries if !entry.is_text("key", first)]
+    wait_for_agent(app, remote, first, FIRST_LOOKS, { => is_choice_waiting(app, id, waiting) })
+    while !waiting.is_empty() && !app.is_closing() {
+        let next = next_entry(app, id, waiting)
+        waiting.retain({ entry => entry.said("key") != next.said("key") })
+        pushed.push(next.clone())
+        push_entries(app, remote, HARNESSES, pushed)?
+        let _ = server.http.allowed(try remote.ask(app, "POST", "/v1/sync/$HARNESSES/reconcile"))?
+        if !wants_install(next) { continue }
+        let looks = if chosen_harness(app, id) == next.owned("key") { FIRST_LOOKS } else { NEXT_LOOKS }
+        wait_for_agent(app, remote, next.said("key"), looks, { => is_choice_waiting(app, id, waiting) })
+    }
+}
+
+priv fn next_entry(app: server.app.App, id: str, waiting: Vec<server.values.Value>) -> server.values.Value {
+    let chosen = chosen_harness(app, id) ?? ""
+    for entry in waiting { if entry.is_text("key", chosen) { return entry.clone() } }
+    waiting[0].clone()
+}
+
+priv fn is_choice_waiting(app: server.app.App, id: str, waiting: Vec<server.values.Value>) -> bool {
+    let chosen = chosen_harness(app, id) ?? return false
+    waiting.any({ entry => entry.is_text("key", chosen) })
+}
+
+priv fn wants_install(entry: server.values.Value) -> bool {
+    let value = entry.record("value")
+    value.is_on("installed") && value.flag_of("enabled") != .Some(false)
+}
+
+priv fn wait_for_agent(app: server.app.App, remote: server.vms.Remote, harness: str, looks: u64, is_interrupted: () -> bool) needs { server.app.AppHost } {
+    for _ in 0..looks {
+        if is_interrupted() || app.is_closing() { return }
+        let listed = remote.ask(app, "GET", "/v1/harnesses") ?? server.values.missing()
+        for known in listed.items() { if known.is_text("id", harness) && known.record("readiness").is_text("state", "ready") { return } }
+        pause(app, AGENT_LOOK_MS)
+    }
+}

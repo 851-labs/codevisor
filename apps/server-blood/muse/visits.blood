@@ -1,0 +1,88 @@
+namespace server.muse
+
+priv const MOST_PAGES: u64 = 5
+priv const LARGEST_PAGE: u64 = 200
+priv const SIGNED_IN: [str; 3] = ["accountLogin", "apiKey", "envKey"]
+
+pub fn saved_sessions(host: server.harness.Host, opening: server.harness.Opening, limit: Option<u64>) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let visit = Visit.open(host, opening)?
+    let listed = try visit.list_sessions(limit)
+    Visit.end(move visit, host)
+    server.harness.passed(listed)?
+}
+
+pub fn read_usage_limits(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    let visit = Visit.open(host, opening)?
+    let usage = try visit.read("usage/read")
+    Visit.end(move visit, host)
+    usage_limits_from(server.harness.passed(usage)?)
+}
+
+pub fn probe_sign_in(host: server.harness.Host, opening: server.harness.Opening) -> server.values.Value needs { server.harness.HarnessHost } {
+    let opened = try Visit.open(host, opening)
+    match move opened {
+        .Ok(visit) => Visit.describe_account(move visit, host),
+        .Err(failure) => broken_probe(failure.message),
+    }
+}
+
+priv fn Visit.describe_account(move visit: Visit, host: server.harness.Host) -> server.values.Value needs { server.harness.HarnessHost } {
+    let account = try visit.read("account/read")
+    let has_quit = visit.has_quit()
+    Visit.end(move visit, host)
+    match account {
+        .Ok(known) => described_account(known),
+        .Err(failure) => broken_probe(if has_quit { "Muse Code couldn’t start: ${failure.message}" } else { failure.message.clone() }),
+    }
+}
+
+priv fn Visit.read(visit: Visit, method: str) -> server.values.Value needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    visit.begin()?
+    visit.ask(method, server.values.object())?
+}
+
+priv fn Visit.list_sessions(visit: Visit, limit: Option<u64>) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+    visit.begin()?
+    let sessions: Vec<server.harness.SavedSession> = []
+    let cursor: Option<str> = .None
+    for page in 0..MOST_PAGES {
+        let request = server.values.object().with_some_text("cursor", cursor).with_number("limit", std.num.min(limit ?? LARGEST_PAGE, LARGEST_PAGE))
+        let listed = visit.ask("session/list", request)?
+        for entry in listed.items_of("sessions") { if saved_session(entry) is .Some(session) { sessions.push(session) } }
+        cursor = listed.filled("nextCursor")
+        let has_enough = limit is .Some(most) && sessions.len() >= most
+        if cursor is .None || has_enough { break }
+    }
+    sessions
+}
+
+priv fn saved_session(entry: server.values.Value) -> Option<server.harness.SavedSession> {
+    if (entry.owned("kind") ?? "root") != "root" { return .None }
+    let updated = entry.owned("updatedAt") ?? ""
+    .Some(server.harness.SavedSession {
+        id: entry.owned("sessionId")?,
+        folder: entry.owned("workspaceRoot")?,
+        title: server.text.either(entry.filled("name"), server.text.either(entry.filled("title"), entry.filled("firstUserPrompt"))),
+        updated_ms: server.text.moment_of(updated),
+        updated_text: .Some(updated),
+    })
+}
+
+priv fn described_account(account: server.values.Value) -> server.values.Value {
+    let state = account.filled("state") ?? "loggedOut"
+    let described = server.values.object().with("methods", server.values.list([]))
+    if server.harness.is_one_of(state, SIGNED_IN) {
+        return described.with_flag("canLogout", state != "envKey").with_some_text("label", account.filled("label")).with_text("state", "authenticated")
+    }
+    let signed_out = described.with_flag("canLogout", false)
+    if state == "loggedOut" && account.flag_of("credentialRequired") == .Some(false) { return signed_out.with_text("state", "notRequired") }
+    signed_out.with_text("detail", "Sign in to Muse Code with your Meta account or a Meta API key.").with_text("state", "unauthenticated")
+}
+
+priv fn broken_probe(message: str) -> server.values.Value {
+    server.values.object()
+        .with_flag("canLogout", false)
+        .with_text("detail", server.harness.failure_detail(message) ?? "Couldn't check Muse Code's sign-in.")
+        .with("methods", server.values.list([]))
+        .with_text("state", "error")
+}

@@ -1,0 +1,64 @@
+namespace server.telemetry
+
+priv const CHOICE_COUNTS: str = "shareAnalytics"
+priv const COUNT_PATH: str = "/i/v0/e/"
+priv const COUNTING_MS: u64 = 10000
+priv const MACHINE_ID_LENGTH: u64 = 32
+
+pub fn count_sub_agent(app: server.app.App, session: server.values.Value) needs { server.app.AppHost } {
+    let creator = session.owned("createdByAgentId") ?? return
+    if app.settings.reporting.counts == "" { return }
+    let machine = session.owned("createdByAgentMachineId")
+    count(app, "sub agent created", server.values.object()
+        .with_copy_as("harness_id", session, "harnessId")
+        .with_flag("by_bot", is_of_bot(app, .None, .Some(creator)))
+        .with_flag("other_machine", machine is .Some(id) && id != app.settings.id)
+        .with_flag("uses_worktree", session.owned("worktreeName") is .Some(_)))
+}
+
+pub fn count_layout_change(app: server.app.App, layout: server.values.Value) needs { server.app.AppHost } {
+    if app.settings.reporting.counts == "" { return }
+    count(app, "agent layout changed", server.values.object()
+        .with_text("action", layout.record("action").said("kind"))
+        .with_flag("in_bot", is_of_bot(app, .Some(layout.said("workspaceId")), .None)))
+}
+
+pub fn send_count(app: server.app.App, about: server.values.Value) needs { server.app.AppHost } {
+    if !is_shared(app, CHOICE_COUNTS) { return }
+    let event = server.values.object()
+        .with_text("api_key", app.settings.reporting.counts_token)
+        .with_copy("event", about)
+        .with_text("distinct_id", machine_id(app.settings.id))
+        .with_copy("timestamp", about)
+        .with("properties", properties_for(app).with_all(about.record("properties")))
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "Content-Type", value: "application/json" }]
+    let _ = try server.https.Request { url: "${app.settings.reporting.counts}$COUNT_PATH", method: "POST", headers, body: event.to_json(), timeout_ms: COUNTING_MS, is_local: is_here(app.settings.reporting.counts) }.send()
+}
+
+priv fn count(app: server.app.App, event: str, properties: server.values.Value) needs { server.app.AppHost } {
+    app.later(.SendCount, server.values.object().with_text("event", event).with_text("timestamp", server.text.moment_text(server.text.now_ms())).with("properties", properties.clone()))
+}
+
+priv fn is_of_bot(app: server.app.App, workspace: Option<str>, chat: Option<str>) -> bool needs { server.app.AppHost } {
+    let bot: Option<Option<server.values.Value>> = try app.with_store({ mut store => server.bots.bot_owning(mut store.db, .None, workspace, chat)? })
+    bot is .Some(.Some(_))
+}
+
+priv fn machine_id(server_id: str) -> str { "${server.shared.digest("codevisor-server:$server_id")[..MACHINE_ID_LENGTH]}" }
+
+priv fn properties_for(app: server.app.App) -> server.values.Value needs { server.app.AppHost } {
+    let now = circumstances_of(app)
+    let known = server.values.object()
+        .with_text("platform", "server")
+        .with_text("os", system_name())
+        .with_text("os_version", server.gauges.system_release())
+        .with_text("arch", processor_name())
+        .with_text("app_version", app.settings.version)
+        .with_text("release_channel", if app.settings.reporting.is_development { "development" } else { "release" })
+        .with_text("update_channel", now.channel)
+        .with("feature_flags", server.values.texts(now.flags.clone()))
+        .with_flag("$$process_person_profile", false)
+        .with_flag("$$geoip_disable", true)
+    for flag in now.flags { known.put("$FLAG_MARK$flag", server.values.flag(true)) }
+    known
+}

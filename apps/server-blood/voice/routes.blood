@@ -1,0 +1,40 @@
+namespace server.voice
+
+priv const FLAG: str = "voice"
+priv const OFF: str = "Voice is off. Turn it on in Settings, under Developer"
+priv const NEEDS_KEY: str = "Add an OpenAI API key in Settings, under Voice, to call a bot"
+priv const SILENT: str = "OpenAI didn't play the voice. Try again."
+
+pub fn voice_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !request.path.starts_with("/v1/voice/") { return .None }
+    let on = app.with_store({ mut store => server.settings.flags_on(mut store.db)? })?
+    if !on.contains(FLAG) { fail server.http.not_found(OFF) }
+    if request.is("GET", "/v1/voice/settings") { return .Some(server.http.ok(shown_settings(app)?)) }
+    if request.is("PUT", "/v1/voice/settings") { return .Some(server.http.ok(change_settings(app, connection.shaped("UpdateVoiceSettingsRequest")?)?)) }
+    if request.is("POST", "/v1/voice/calls") { return .Some(server.http.created(called(app, connection.shaped("StartVoiceCallRequest")?)?)) }
+    if request.is("POST", "/v1/voice/previews") { return .Some(server.http.created(previewed(app, known_voice(connection.shaped("StartVoicePreviewRequest")?.said("voice"))?)?)) }
+    let id = request.id_at("DELETE", "/v1/voice/calls/:id")? ?? return .None
+    app.calls.end(id)
+    .Some(server.http.no_content())
+}
+
+priv fn called(app: server.app.App, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let bot = server.sessions.bot_of_chat(app, wish.said("sessionId"))? ?? fail server.http.not_found("Only a bot's own chat can be called")
+    if bot.is_on("isArchived") { fail server.http.refused(409, "${bot.said("name")} is archived") }
+    let known = chosen(app)?
+    start_call(app, bot, known.key ?? fail server.http.refused(409, NEEDS_KEY), known.voice, wish.said("sdp"))?
+}
+
+priv fn previewed(app: server.app.App, voice: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let key = chosen(app)?.key ?? fail server.http.refused(409, NEEDS_KEY)
+    app.in_lane("voice-preview:$voice", { => known_preview(app, key, voice)? })?
+}
+
+priv fn known_preview(app: server.app.App, key: str, voice: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    if app.voice_previews.get(voice) is .Some(known) { return known }
+    let spoken = recorded_preview(app, key, voice)?
+    if spoken.len() == 0 { fail server.http.refused(502, SILENT) }
+    let preview = server.values.object().with_text("voice", voice).with_text("audio", std.enc.base64_str(wav_file(spoken, SAMPLE_RATE), .Standard))
+    app.voice_previews.put(voice, preview)
+    preview
+}

@@ -1,0 +1,192 @@
+namespace server.upstream
+
+pub linear struct Upstreams { priv table: std.sync.Shared<std.sync.Mutex<Table>>, priv key: std.sync.Shared<std.sync.Mutex<Vec<u8>>> }
+
+priv linear struct Table { live: Vec<Upstream>, attempts: Map<str, Attempts>, discoveries: Map<str, Discovery>, sessions: Map<str, SignInSession>, next: u64, origin: str }
+
+priv struct Attempts { generation: u64 = 0, finished: u64 = 0, failure: Option<Problem> = .None }
+
+priv struct Discovery { state: server.values.Value, found_at: f64 }
+
+priv const FRESH_MS: f64 = 600000.0
+
+struct Turn { id: str, generation: u64, finished: u64 }
+
+pub fn Upstreams.new() -> Upstreams {
+    let table = Table { live: Vec.new_linear<Upstream>(), attempts: Map.new<str, Attempts>(), discoveries: Map.new<str, Discovery>(), sessions: Map.new<str, SignInSession>(), next: 1, origin: "" }
+    let key: Vec<u8> = []
+    Upstreams { table: std.sync.Shared.new_mutex(move table), key: std.sync.Shared.new_mutex(key) }
+}
+
+pub fn Upstreams.share(upstreams: Upstreams) -> Upstreams { Upstreams { table: upstreams.table.share(), key: upstreams.key.share() } }
+
+pub fn Upstreams.release(move upstreams: Upstreams) {
+    let Upstreams { table, key } = move upstreams
+    std.sync.Shared.release_mutex(move key)
+    std.sync.Shared.release_mutex_with(move table, { move last =>
+        let Table { live, attempts, discoveries, sessions, next, origin } = move last
+        std.Vec.drain_with(move live, { move line => Upstream.release(move line) })
+    })
+}
+
+pub fn Upstreams.find(upstreams: Upstreams, id: str) -> Option<Upstream> {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let .Some(at) = table.live.find_index({ line => line.id == id }) else { return .None }
+        .Some(table.live[at].share())
+    })
+}
+
+pub fn Upstreams.is_live(upstreams: Upstreams, id: str) -> bool {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => table.live.find_index({ line => line.id == id }) is .Some(_) })
+}
+
+pub fn Upstreams.live_ids(upstreams: Upstreams) -> Vec<str> {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => [line.id.clone() for line in table.live] })
+}
+
+pub fn Upstreams.keep(upstreams: Upstreams, line: Upstream) {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => table.live.push_linear(line.share()) })
+}
+
+pub fn Upstreams.forget(upstreams: Upstreams, id: str, serial: u64) -> bool {
+    let taken: Option<Upstream> = std.sync.Shared.with_mutex(upstreams.table, { mut table => table.take({ line => line.id == id && line.serial == serial }) })
+    let .Some(line) = move taken else { return false }
+    Upstream.release(move line)
+    true
+}
+
+pub fn Upstreams.close(upstreams: Upstreams, app: server.app.App, id: str) needs { server.app.AppHost } {
+    let taken: Option<Upstream> = std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let known = table.attempts_of(id)
+        known.generation += 1
+        known.failure = .None
+        table.attempts.insert(id.clone(), known)
+        table.take({ line => line.id == id })
+    })
+    let .Some(line) = move taken else { return }
+    line.close(app)
+    Upstream.release(move line)
+    if !app.is_closing() { server.plugins.events.connection_changed(app, id) }
+}
+
+pub fn Upstreams.close_all(upstreams: Upstreams, app: server.app.App) needs { server.app.AppHost } {
+    for id in upstreams.live_ids() { upstreams.close(app, id) }
+}
+
+fn Upstreams.next_serial(upstreams: Upstreams) -> u64 {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let serial = table.next
+        table.next += 1
+        serial
+    })
+}
+
+fn Upstreams.turn(upstreams: Upstreams, id: str) -> Turn {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let known = table.attempts_of(id)
+        Turn { id: id.clone(), generation: known.generation, finished: known.finished }
+    })
+}
+
+fn Upstreams.is_current(upstreams: Upstreams, turn: Turn) -> bool { upstreams.turn(turn.id).generation == turn.generation }
+
+fn Upstreams.failure_since(upstreams: Upstreams, turn: Turn) -> Option<Problem> {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let known = table.attempts_of(turn.id)
+        if known.generation == turn.generation && known.finished > turn.finished { known.failure.clone() } else { .None }
+    })
+}
+
+fn Upstreams.finish(upstreams: Upstreams, turn: Turn, failure: Option<Problem>) {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let known = table.attempts_of(turn.id)
+        if known.generation != turn.generation { return }
+        known.finished += 1
+        known.failure = failure.clone()
+        table.attempts.insert(turn.id.clone(), known)
+    })
+}
+
+pub fn Upstreams.serve_from(upstreams: Upstreams, origin: str) {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => table.origin = origin.clone() })
+}
+
+pub fn Upstreams.origin(upstreams: Upstreams) -> str { std.sync.Shared.with_mutex(upstreams.table, { mut table => table.origin.clone() }) }
+
+fn Upstreams.secret_key(upstreams: Upstreams, data: str) -> Vec<u8> needs { server.secrets.KeyHost } fails { server.thrown.Thrown } {
+    let known: Vec<u8> = upstreams.key.with_mutex({ mut key => key.clone() })
+    if known.len() > 0 { return known }
+    let read = server.secrets.secret_key(data)?
+    upstreams.key.with_mutex({ mut key => let _ = std.mem.replace(mut key, read.clone()) })
+    read
+}
+
+fn Upstreams.remember(upstreams: Upstreams, url: str, state: server.values.Value) needs { std.sys.Clock } {
+    let entry = Discovery { state: state.clone(), found_at: server.text.now_ms() }
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => table.discoveries.insert(url.clone(), entry) })
+}
+
+fn Upstreams.discovery(upstreams: Upstreams, url: str) -> Option<server.values.Value> needs { std.sys.Clock } {
+    let now = server.text.now_ms()
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let .Some(known) = table.discoveries.lookup(url) else { return .None }
+        if now - known.found_at > FRESH_MS { .None } else { .Some(known.state.clone()) }
+    })
+}
+
+fn Upstreams.due_retries(upstreams: Upstreams, now: f64) -> Vec<str> {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let due: Vec<str> = []
+        for id in table.sessions.keys_view() {
+            let .Some(session) = table.sessions.lookup(id) else { continue }
+            let .Some(backoff) = session.backoff else { continue }
+            if now >= backoff.until && !backoff.is_running { due.push(id.clone()) }
+        }
+        for id in due { table.mark_retrying(id) }
+        due
+    })
+}
+
+fn Upstreams.session(upstreams: Upstreams, id: str) -> SignInSession {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        if table.sessions.lookup(id) is .Some(known) { return known.clone() }
+        let serial = table.next
+        table.next += 1
+        let session = SignInSession { serial }
+        table.sessions.insert(id.clone(), session.clone())
+        session
+    })
+}
+
+fn Upstreams.change_session(upstreams: Upstreams, id: str, serial: u64, change: (mut SignInSession) -> ()) -> bool {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table =>
+        let .Some(known) = table.sessions.lookup(id) else { return false }
+        let session = known.clone()
+        if session.serial != serial { return false }
+        change(mut session)
+        table.sessions.insert(id.clone(), session)
+        true
+    })
+}
+
+fn Upstreams.end_session(upstreams: Upstreams, id: str) {
+    std.sync.Shared.with_mutex(upstreams.table, { mut table => if table.sessions.contains(id) { let _ = table.sessions.remove(id) } })
+}
+
+priv fn Table.mark_retrying(mut table: Table, id: str) {
+    let .Some(known) = table.sessions.lookup(id) else { return }
+    let session = known.clone()
+    let .Some(backoff) = session.backoff else { return }
+    session.backoff = .Some(Backoff { until: backoff.until, attempt: backoff.attempt, is_running: true })
+    table.sessions.insert(id.clone(), session)
+}
+
+priv fn Table.attempts_of(table: Table, id: str) -> Attempts {
+    if table.attempts.lookup(id) is .Some(known) { return known.clone() }
+    Attempts {}
+}
+
+priv fn Table.take(mut table: Table, is_wanted: (Upstream) -> bool) -> Option<Upstream> {
+    let at = table.live.find_index(is_wanted)?
+    try table.live.swap_remove(at)
+}

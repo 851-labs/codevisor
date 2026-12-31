@@ -1,0 +1,82 @@
+namespace server.botdesk
+
+pub fn take_import(app: server.app.App, call: server.fleet.FleetCall, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    call.require_verified("fork bots here")?
+    if !server.shapes.matches("BotImportAction", action) { fail server.http.bad_request("Expected a bot import action") }
+    let owner = call.origin.said("machineId")
+    match action.said("action") {
+        "missing_files" => server.values.object().with("fileIds", server.values.texts(server.transfers.missing_files(app, action.texts_of("fileIds"))?)),
+        "file" => server.transfers.receive_file(app, action, "fork again to resend it")?,
+        "home" => receive_home(app, owner, action)?,
+        "create" => import_with_home(app, owner, action)?,
+        _ => take_handoff(app, action)?,
+    }
+}
+
+priv fn take_handoff(app: server.app.App, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let id = action.said("botId")
+    let bot = bot_with(app, id)? ?? fail server.http.not_found("Bot not found: $id")
+    let _ = server.prompts.queue_from_system(app, bot.said("sessionId"), action.said("text"))?
+    server.values.object().with_flag("queued", true)
+}
+
+priv fn import_with_home(app: server.app.App, owner: str, action: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let spec = action.record("bot")
+    let .Some(token) = action.owned("homeToken") else { return import_bot(app, spec, .None)? }
+    let root = taken_home(app, owner, token)?
+    defer server.files.remove_tree_quietly(root)
+    import_bot(app, spec, .Some(server.values.object().with_text("rootPath", root)))?
+}
+
+priv fn import_bot(app: server.app.App, spec: server.values.Value, files_from: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if bot_with(app, spec.said("id"))? is .Some(known) { return known }
+    let bot = build_bot(app, Spec {
+        id: std.text.lower(spec.said("id")),
+        name: spec.said("name"),
+        about: spec.owned("about"),
+        symbol: spec.said("symbolName"),
+        mascot: spec.record("mascot"),
+        harness: spec.said("harnessId"),
+        selections: picks_in(spec),
+        projects: projects_here(app, spec.items_of("projects").to_vec())?,
+        files_from: files_from.clone(),
+    })?
+    keep_or_remove(app, bot, try_filling(app, bot, spec))?
+    bot
+}
+
+priv fn bot_with(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } { app.with_store({ mut store => server.bots.bot(mut store.db, std.text.lower(id))? })? }
+
+priv fn try_filling(app: server.app.App, bot: server.values.Value, spec: server.values.Value) -> Option<str> needs { server.app.AppHost } {
+    try { fill(app, bot, spec)?
+        Option<str>.None
+    } catch {
+        server.http.Refused { message, .. } => .Some(message),
+        server.db.Failure { message, .. } => .Some(message),
+    }
+}
+
+priv fn fill(app: server.app.App, bot: server.values.Value, spec: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    write_notes(app, bot, spec.owned("notes"))?
+    app.with_store({ mut store => store.tell(server.bots.import_messages(mut store.db, bot.said("sessionId"), spec.items_of("messages").to_vec())?) })?
+}
+
+priv fn projects_here(app: server.app.App, projects: Vec<server.values.Value>) -> Vec<str> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let ids: Vec<str> = []
+    for project in projects { ids.push(project_here(app, project)?) }
+    ids
+}
+
+priv fn project_here(app: server.app.App, project: server.values.Value) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let wanted = server.values.object().with_text("url", project.said("repoUrl")).with_text("name", project.said("name"))
+    try { server.projects.set_up_from_git(app, wanted)?.project.said("id") } catch {
+        server.http.Refused { status, message, code, details } => fail server.http.Refused { status, message, code, details },
+        server.http.Gone {} => fail server.http.Gone {},
+        server.db.Failure { message, code, missing } => fail server.db.Failure { message, code, missing },
+        server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown } => {
+            let failure = server.link.Failure { operation, message, needs_sign_in, conversation_missing, timed_out, thrown }
+            if failure.is_named("CloneError") { fail server.http.Refused { status: 422, message: failure.message, code: failure.code(), details: .None } }
+            fail failure
+        },
+    }
+}

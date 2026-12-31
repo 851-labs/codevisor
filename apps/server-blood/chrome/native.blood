@@ -1,0 +1,62 @@
+namespace server.chrome
+
+priv const SECRET_BYTES: u64 = 32
+priv const UNACCEPTABLE: u16 = 1008
+priv const REFUSED: str = "Codevisor native host authentication failed"
+priv const NO_SECRET: str = "This Codevisor server has no native host secret"
+const HOST_ROLE: str = "codevisor-native-host"
+const SERVER_ROLE: str = "codevisor-server"
+
+pub struct Challenge { priv secret: str, priv word: str, priv until: u64 }
+
+pub fn challenge_for(app: server.app.App, outbox: server.http.Outbox) -> Challenge needs { server.app.AppHost } {
+    let challenge = Challenge { secret: secret_in(app.settings.data) ?? "", word: fresh_word() ?? "", until: std.sys.Clock.now() + PATIENCE_MS * NS_PER_MS }
+    if challenge.secret == "" || challenge.word == "" { outbox.close(UNACCEPTABLE, NO_SECRET) } else { outbox.send_json(server.values.object().with_text("type", "challenge").with_text("nonce", challenge.word)) }
+    challenge
+}
+
+fn Challenge.is_met(challenge: Challenge, moment: server.http.Moment, outbox: server.http.Outbox) -> bool needs { std.sys.Clock } {
+    let .Heard { message } = moment else {
+        if std.sys.Clock.now() >= challenge.until { outbox.close(UNACCEPTABLE, REFUSED) }
+        return false
+    }
+    let reply = reply_in(message)
+    if !challenge.is_proven_by(reply) {
+        outbox.close(UNACCEPTABLE, REFUSED)
+        return false
+    }
+    outbox.send_json(server.values.object().with_text("type", "ready").with_text("proof", proof(challenge.secret, SERVER_ROLE, reply.said("nonce"), challenge.word)))
+    true
+}
+
+fn native_folder(data: str) -> str { server.files.join(server.files.join(data, "browser"), "native-host") }
+
+fn secret_in(data: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(server.files.join(native_folder(data), "secret")) else { return .None }
+    let secret = std.text.trim(text)
+    if secret == "" { .None } else { .Some(secret) }
+}
+
+fn ensure_secret(data: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if secret_in(data) is .Some(_) { return }
+    server.files.create_private_folder(native_folder(data))?
+    server.files.write_privately(server.files.join(native_folder(data), "secret"), "${fresh_word()?}\n")?
+}
+
+fn fresh_word() -> str needs { std.sys.Random } fails { server.thrown.Thrown } {
+    let bytes = std.sys.Random.bytes(SECRET_BYTES) catch { _ => fail server.thrown.Thrown.plain("Random numbers aren't available") }
+    std.enc.hex_str(bytes)
+}
+
+fn proof(secret: str, role: str, first: str, second: str) -> str { std.enc.hex_str(server.crypto.keyed_hash(std.bytes.of_str(secret), std.bytes.of_str("$role\n$first\n$second"))) }
+
+priv fn reply_in(message: server.http.Message) -> server.values.Value {
+    let .Text { text } = message else { return server.values.object() }
+    server.values.parse_json_text(text) ?? server.values.object()
+}
+
+priv fn Challenge.is_proven_by(challenge: Challenge, reply: server.values.Value) -> bool {
+    if challenge.secret == "" || !reply.is_text("type", "auth") || !reply.has("nonce") { return false }
+    let expected = proof(challenge.secret, HOST_ROLE, challenge.word, reply.said("nonce"))
+    std.crypto.ct_eq(std.bytes.of_str(reply.said("proof")), std.bytes.of_str(expected))
+}

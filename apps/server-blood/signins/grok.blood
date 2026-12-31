@@ -1,0 +1,166 @@
+namespace server.signins
+
+priv const ISSUER: str = "https://auth.x.ai"
+priv const GROK_CLIENT: str = "b1a00492-073a-47ea-816f-4c329264a828"
+priv const GROK_SCOPES: str = "openid profile email offline_access grok-cli:access api:access conversations:read conversations:write workspaces:read workspaces:write"
+priv const DEVICE_GRANT: str = "urn:ietf:params:oauth:grant-type:device_code"
+priv const GROK_METHOD: str = "grok.com"
+priv const NOT_SIGNED_IN: str = "Couldn't sign in to Grok. Try again."
+priv const CANCELED: str = "Sign-in canceled"
+priv const GROK_ANSWER_MS: u64 = 15000
+priv const GROK_LOOK_NS: u64 = 100000000
+priv const USUAL_EVERY_MS: f64 = 5000.0
+priv const LONGEST_MS: f64 = 600000.0
+
+pub fn grok_accounts(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let rows = accounts_of(app, GROK)?
+    if rows.len() == 0 { rows.push(first_grok_row(app)?) }
+    [grok_standing(app, row)? for row in rows]
+}
+
+fn grok_standing(app: server.app.App, row: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    require_shared_accounts(app)?
+    let id = row.said("id")
+    let known = server.shared.allowed(try server.shared.grok_account(app, public_account(row)))?
+    let problem: Option<str> = if app.shared.grok_failures.get(id) is .Some(said) { .Some((said.as_text() ?? "").to_owned()) } else { .None }
+    let shown = known.clone()
+    if app.signins.flows_of(id).len() > 0 { shown = shown.with_text("authState", "checking") } else if problem is .Some(_) { shown = shown.with_text("authState", "error") }
+    let standing = shown.with_some_text("detail", problem)
+    let _ = record_check(app, id, server.values.object()
+        .with_copy("authState", standing)
+        .with("authMethod", server.values.maybe_text(standing.owned("authMethod")))
+        .with_copy("label", standing)
+        .with("email", server.values.maybe_text(standing.owned("email")))
+        .with_copy("canLogin", standing)
+        .with_copy("canLogout", standing)
+        .with("detail", server.values.maybe_text(standing.owned("detail"))))?
+    standing
+}
+
+fn begin_grok(app: server.app.App, row: server.values.Value, method: Option<str>, key: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    require_shared_accounts(app)?
+    let id = row.said("id")
+    drop_grok_attempts(app, id)
+    let wanted = method ?? GROK_METHOD.clone()
+    if wanted == "apiKey" { return save_grok_key(app, row, std.text.trim(key ?? "").clone())? }
+    if wanted != GROK_METHOD { fail server.http.refused(500, "Choose a Grok sign-in method") }
+    begin_attempt(app, row, method)?
+}
+
+fn sign_out_of_grok(app: server.app.App, row: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    require_shared_accounts(app)?
+    drop_grok_attempts(app, row.said("id"))
+    let _ = server.shared.allowed(try server.shared.remove_provider(app, GROK, "default", "xai"))?
+    grok_standing(app, row)?
+}
+
+fn Attempt.sign_in_to_grok(attempt: Attempt) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let outcome = try attempt.grok_credential()
+    let was_canceled = outcome is .Ok(.None)
+    let is_saved = if outcome is .Ok(.Some(credential)) { saves_grok(attempt.app, credential) } else { false }
+    let account = attempt.account.said("id")
+    if !is_saved && !was_canceled { attempt.app.shared.grok_failures.put(account, server.values.text(NOT_SIGNED_IN)) }
+    attempt.app.signins.close(attempt.id)
+    if is_saved { attempt.show(server.values.object().with_text("kind", "complete")) }
+    let _: Option<()> = try say_account(attempt.app, server.values.object().with_text("id", account).with_text("harnessId", GROK))
+    if !is_saved { fail server.harness.failed(if was_canceled { CANCELED.clone() } else { NOT_SIGNED_IN.clone() }) }
+}
+
+priv fn Attempt.grok_credential(attempt: Attempt) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.harness.Failure } {
+    let device = attempt.ask_grok("device/code", server.values.object().with_text("scope", GROK_SCOPES).with_text("referrer", GROK))?
+    if !device.is_on("isOk") { fail no_grok() }
+    let body = device.record("body")
+    let code = body.filled("device_code") ?? fail no_grok()
+    let shown_code = body.filled("user_code") ?? fail no_grok()
+    let page = safe_page(body.filled("verification_uri_complete") ?? body.said("verification_uri")) ?? fail no_grok()
+    let lasts = std.num.min((body.number_of("expires_in") ?? 0.0) * 1000.0, LONGEST_MS)
+    let every = (body.number_of("interval") ?? USUAL_EVERY_MS / 1000.0) * 1000.0
+    if lasts <= 0.0 || every <= 0.0 { fail no_grok() }
+
+    attempt.show(server.values.object().with_text("kind", "deviceCode").with_text("verificationUrl", page).with_text("userCode", shown_code))
+    let until = server.text.now_ms() + lasts
+    while server.text.now_ms() < until {
+        if attempt.was_stopped_within(std.num.min(every, until - server.text.now_ms())) { return .None }
+        if server.text.now_ms() >= until { break }
+        let answer = attempt.ask_grok("token", server.values.object().with_text("grant_type", DEVICE_GRANT).with_text("device_code", code))?
+        if answer.is_on("isOk") { return .Some(grok_credential_from(answer.record("body"))?) }
+        match answer.record("body").said("error") {
+            "slow_down" => { every += USUAL_EVERY_MS },
+            "authorization_pending" => {},
+            _ => fail no_grok(),
+        }
+    }
+    fail no_grok()
+}
+
+priv fn Attempt.ask_grok(attempt: Attempt, path: str, fields: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.harness.Failure } {
+    let place = attempt.app.settings.sign_in_address("$ISSUER/oauth2/$path")
+    let whole = fields.clone().with_text("client_id", GROK_CLIENT)
+    let form = std.text.join(["$name=${server.text.form_component(whole.said(name))}" for name in whole.names()], "&")
+    let headers: Vec<server.https.Header> = [server.https.Header { name: "content-type", value: "application/x-www-form-urlencoded" }, server.https.Header { name: "x-grok-client-surface", value: "ui" }]
+    let request = server.https.Request { url: place, method: "POST", headers, body: form, timeout_ms: GROK_ANSWER_MS, is_local: place.starts_with("http://"), stays_put: true }
+    let .Ok(answer) = try request.send() else { fail no_grok() }
+    let body = server.values.parse_json(answer.body) ?? server.values.null()
+    if !body.is_object() { fail no_grok() }
+    server.values.object().with_flag("isOk", answer.is_ok()).with("body", body)
+}
+
+priv fn Attempt.was_stopped_within(attempt: Attempt, wait_ms: f64) -> bool needs { server.app.AppHost } {
+    let until = server.text.now_ms() + wait_ms
+    while server.text.now_ms() < until {
+        if attempt.app.is_closing() { return true }
+        if move attempt.next_word(GROK_LOOK_NS) is .Some(word) {
+            Word.release(move word)
+            return true
+        }
+    }
+    false
+}
+
+priv fn grok_credential_from(body: server.values.Value) -> server.values.Value needs { std.sys.Clock } fails { server.harness.Failure } {
+    let lasts = body.number_of("expires_in") ?? 0.0
+    if body.filled("access_token") is .None || body.filled("refresh_token") is .None || lasts <= 0.0 { fail no_grok() }
+    server.values.object()
+        .with_text("auth_mode", "oidc")
+        .with_copy_as("key", body, "access_token")
+        .with_copy_as("refresh_token", body, "refresh_token")
+        .with_text("expires_at", server.text.moment_text(server.text.now_ms() + lasts * 1000.0))
+        .with_some_text("id_token", body.owned("id_token"))
+        .with_text("oidc_issuer", ISSUER)
+        .with_text("oidc_client_id", GROK_CLIENT)
+}
+
+priv fn no_grok() -> server.harness.Failure { server.harness.failed(NOT_SIGNED_IN.clone()) }
+
+priv fn save_grok_key(app: server.app.App, row: server.values.Value, key: str) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    if key == "" { fail server.http.refused(500, "Enter an API key") }
+    if !saves_grok(app, server.values.object().with_text("auth_mode", "api_key").with_text("key", key)) { fail server.http.refused(500, "API key could not be saved. Try again.") }
+    let _ = grok_standing(app, row)?
+    finished_flow(server.db.new_id(), row.said("id"))
+}
+
+priv fn saves_grok(app: server.app.App, credential: server.values.Value) -> bool needs { server.app.AppHost } { (try server.shared.capture_provider(app, GROK, "default", "xai", credential)) is .Ok(true) }
+
+priv fn drop_grok_attempts(app: server.app.App, id: str) needs { server.app.AppHost } {
+    cancel_attempts_of(app, id)
+    app.shared.grok_failures.drop(id)
+}
+
+priv fn first_grok_row(app: server.app.App) -> server.values.Value needs { server.app.AppHost } fails { server.db.Failure } {
+    let request = server.values.object()
+        .with_text("harnessId", GROK)
+        .with_text("profileKind", "default")
+        .with_text("label", "Grok")
+        .with_text("authState", "unauthenticated")
+        .with_flag("canLogin", true)
+        .with_flag("canLogout", false)
+    app.with_store({ mut store => server.accounts.save_account(mut store.db, request)? })?
+}
+
+priv fn safe_page(address: str) -> Option<str> {
+    let .Ok(url) = try std.url.parse(address) else { return .None }
+    if url.scheme != "https" || address.contains("@") { return .None }
+    .Some(url.href())
+}
+
+priv fn require_shared_accounts(app: server.app.App) fails { server.http.Refused } { if !app.settings.shares_accounts { fail server.http.refused(500, NO_SHARED_SIGN_INS) } }

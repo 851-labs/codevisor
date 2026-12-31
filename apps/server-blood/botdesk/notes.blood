@@ -1,0 +1,106 @@
+namespace server.botdesk
+
+priv const OLD_PARAGRAPHS: [str; 11] = [
+    r##"## Talking to the user"##,
+    r##"## Repositories"##,
+    r##"## Delegating work"##,
+    r##"You are a long-lived Codevisor bot that coordinates work across the repositories below. Plan the work, hand it to sub-agents, and follow up on their results. Don't change code yourself; read the folders below to understand the code and decide what to delegate."##,
+    r##"The user chats with you like iMessage and only sees the messages you send with `codevisor.messages.send` through the Codevisor MCP. Nothing else you write reaches them, not even your final reply. Read the `codevisor-messages` skill before your first reply."##,
+    r##"The user chats with you like iMessage and only sees the messages you send with `machines.current.tools.codevisor.messages.send` through the Codevisor MCP. Nothing else you write reaches them, not even your final reply. Read the `codevisor-messages` skill before your first reply."##,
+    r##"When a task needs a repository that isn't listed, add it with `bot.projects_add({ projectId })`, using a projectId from `projects.list`. Remove one you no longer need with `bot.projects_remove({ projectId })`."##,
+    r##"When a task needs a repository that isn't listed, add it with `machines.current.tools.codevisor.bot.projects_add({ projectId })`, using a projectId from `projects.list`. Remove one you no longer need with `bot.projects_remove({ projectId })`."##,
+    r##"Give each task to a sub-agent in a workspace of its own with the Codevisor MCP, on an isolated worktree of the repository it changes. Use the projectId above; this folder is not a project you can branch from."##,
+    r##"Give each task to a sub-agent in a workspace of its own with the Codevisor MCP's execute tool, on an isolated worktree of the repository it changes. Use the projectId above; this folder is not a project you can branch from."##,
+    r##"Workspaces your sub-agents work in, and any they create, are listed under this bot in the Codevisor sidebar."##,
+]
+priv const OLD_LINES: [str; 9] = [
+    r##"^- `[^`]+\/`: .+ \(from `[^`]+`, projectId `[^`]+`\)$"##,
+    r##"^1\. `worktrees\.create\(\{ projectId \}\)`$"##,
+    r##"^2\. `sessions\.create\(\{ projectId, worktreeName,(?: harnessId: "[^"]*",)? title \}\)`$"##,
+    r##"^3\. `sessions\.prompt\(\{ sessionId, text \}\)`$"##,
+    r##"^4\. `sessions\.wait` or `sessions\.get` to follow up$"##,
+    r##"^4\. End your turn\. When the agent finishes, Codevisor sends you a `<codevisor-event>` with its result$"##,
+    r##"^1\. `machines\.current\.agents\.start\(\{ project: projectId, isolation: "worktree", title, prompt \}\)`$"##,
+    r##"^2\. `machines\.current\.agents\.status\(\{ agentId \}\)` or `machines\.current\.agents\.wait\(\{ agentIds \}\)` to follow up$"##,
+    r##"^2\. End your turn\. When the agent finishes, Codevisor sends you a `<codevisor-event>` with its complete final reply$"##,
+]
+priv const GENERATED: [str; 3] = [NOTES_HEADING, BLOCK_BEGIN, BLOCK_END]
+
+priv struct Generated { paragraphs: std.Set<str>, lines: std.Set<str> }
+
+pub fn notes_outside(text: str, block: str) -> Vec<str> {
+    let generated = generated_in(block)
+    let kept: Vec<str> = []
+    let is_first = true
+    for part in paragraphs_of(text) {
+        if kept_part(part, is_first, generated) is .Some(note) { kept.push(note) }
+        is_first = false
+    }
+    kept
+}
+
+priv fn generated_in(block: str) -> Generated {
+    let generated = Generated { paragraphs: std.Set.new<str>(), lines: std.Set.new<str>() }
+    let parts = OLD_PARAGRAPHS.to_vec()
+    parts.append_cloned(GENERATED.to_vec())
+    parts.append_cloned(paragraphs_of(block))
+    for part in parts {
+        let plain = normalized(part)
+        generated.paragraphs.insert(plain.clone())
+        for line in plain.split("\n") { generated.lines.insert(normalized(line)) }
+    }
+    generated
+}
+
+priv fn kept_part(part: str, is_first: bool, generated: Generated) -> Option<str> {
+    if is_first && is_title(part) { return .None }
+    if generated.paragraphs.contains(normalized(part)) { return .None }
+    if !is_list(part) { return .Some(part.clone()) }
+    let kept: Vec<str> = []
+    for line in part.split("\n") { if !is_generated_line(line, generated) { kept.push(line.clone()) } }
+    if kept.len() == 0 { .None } else { .Some(std.text.join(kept, "\n")) }
+}
+
+priv fn paragraphs_of(text: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let current: Vec<str> = []
+    for line in text.split("\n") {
+        if std.text.trim(line) != "" {
+            current.push(line.clone())
+            continue
+        }
+        keep_paragraph(mut parts, mut current)
+    }
+    keep_paragraph(mut parts, mut current)
+    parts
+}
+
+priv fn keep_paragraph(mut parts: Vec<str>, mut lines: Vec<str>) {
+    if lines.len() == 0 { return }
+    parts.push(std.text.trim(std.text.join(lines, "\n")).clone())
+    lines.clear()
+}
+
+priv fn normalized(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(server.text.replaced(std.text.trim(line), r"\s+", { _ => " " })) }
+    std.text.join(lines, if is_list(text) { "\n" } else { " " })
+}
+
+priv fn is_title(part: str) -> bool { part.starts_with("# ") && !part.contains("\n") && part.len() > 2 }
+
+priv fn is_list(part: str) -> bool {
+    for line in part.split("\n") {
+        let plain = std.text.trim(line).clone()
+        if plain == BLOCK_BEGIN || plain == BLOCK_END { continue }
+        if !server.text.matches(line, r"^\s*(?:-|\d+\.) ") { return false }
+    }
+    true
+}
+
+priv fn is_generated_line(line: str, generated: Generated) -> bool {
+    let plain = normalized(line)
+    if generated.lines.contains(plain) { return true }
+    for pattern in OLD_LINES { if server.text.matches(plain, pattern) { return true } }
+    false
+}

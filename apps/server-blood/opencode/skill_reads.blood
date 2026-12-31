@@ -1,0 +1,40 @@
+namespace server.opencode
+
+priv const SKILL_CONTENT: str = "<skill_content"
+priv const SKILL_HEADING: str = "# Skill:"
+priv const BASE_DIRECTORY: str = "\nBase directory for this skill:"
+priv const CLOSING_TAG: str = "</skill_content>\\s*$$"
+
+pub fn with_skill_read(update: server.values.Value) -> server.values.Value {
+    if !is_tool_update(update) { return update.clone() }
+    let raw = update.record("rawOutput")
+    let output = raw.owned("output") ?? ""
+    let is_loaded = output.starts_with(SKILL_CONTENT)
+    let asked: Option<str> = if update.is_text("title", "skill") { update.record("rawInput").filled("name") } else { .None }
+    let found = if is_loaded { raw.record("metadata").filled("name") } else { asked }
+    let .Some(name) = found else { return update.clone() }
+
+    let read = server.values.object().with_text("name", name).with_flag("ok", !update.is_text("status", "failed"))
+    let shown = update.clone().with("_meta", update.record("_meta").with("codevisorSkill", read))
+    if !is_loaded { return shown }
+    let text = instructions(output)
+    shown.with("content", server.values.list([content_block(server.harness.text_content(text))])).with_text("rawOutput", text)
+}
+
+pub fn with_child_skill_read(message: server.values.Value) -> server.values.Value {
+    let .Some(update) = message.object_of("update") else { return message.clone() }
+    message.clone().with("update", with_skill_read(update.to_owned()))
+}
+
+pub fn is_tool_update(update: server.values.Value) -> bool { update.is_text("sessionUpdate", "tool_call") || update.is_text("sessionUpdate", "tool_call_update") }
+
+pub fn content_block(move content: server.values.Value) -> server.values.Value { server.values.object().with_text("type", "content").with("content", move content) }
+
+priv fn instructions(output: str) -> str {
+    let lines: Vec<str> = [line.clone() for line in output.split("\n")]
+    let skipped: u64 = if lines.len() > 1 && lines[1].starts_with(SKILL_HEADING) { 2 } else { 1 }
+    let body = std.text.join(lines[skipped..].to_vec(), "\n")
+    let end: Option<u64> = try body.find(BASE_DIRECTORY)
+    let text = if end is .Some(at) { body[..at].clone() } else { server.text.replaced(body, CLOSING_TAG, { found => "" }) }
+    std.text.trim(text).clone()
+}

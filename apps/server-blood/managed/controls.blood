@@ -1,0 +1,85 @@
+namespace server.managed
+
+priv const MOST_RESULTS: u64 = 32
+priv const RESULTS: str = "controlResults"
+
+pub fn control_state(app: server.app.App, chat: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    app.in_lane(chat_lane(chat), { =>
+        let binding = assigned_chat(app, chat, .None)?
+        server.values.object().with_copy("modeId", binding).with_copy("goal", binding).with_some("metadata", known_metadata(app, chat, binding))
+    })?
+}
+
+pub fn change_mode(app: server.app.App, chat: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { app.in_lane(chat_lane(chat), { => apply_mode(app, chat, request)? })? }
+
+pub fn apply_mode(app: server.app.App, chat: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let binding = assigned_chat(app, chat, .None)?
+    let action = request.owned("clientActionId")
+    if earlier_result(binding, "modeId", action) is .Some(earlier) { return server.values.object().with_copy("modeId", earlier) }
+    let agent = opened_or_replaced(app, chat, binding)?
+    let change = server.values.object().with_copy("modeId", request)
+    let _ = ask_agent(app, "setMode", agent, change)?
+    remember_change(app, chat, change, action)
+    change
+}
+
+pub fn change_goal(app: server.app.App, chat: str, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    app.in_lane(chat_lane(chat), { =>
+        let binding = assigned_chat(app, chat, .None)?
+        let action = request.owned("clientActionId")
+        if earlier_result(binding, "goal", action) is .Some(earlier) { return earlier.record("goal") }
+        let agent = opened_or_replaced(app, chat, binding)?
+        let goal = ask_agent(app, "setGoal", agent, server.values.object().with("update", request.clone().without("clientActionId")))?
+        remember_change(app, chat, server.values.object().with("goal", goal.clone()), action)
+        goal
+    })?
+}
+
+pub fn clear_goal(app: server.app.App, chat: str) needs { server.app.AppHost } fails { Trouble } {
+    app.in_lane(chat_lane(chat), { =>
+        let binding = assigned_chat(app, chat, .None)?
+        let was_loaded = server.sessions.is_loaded(app, binding.filled("agentSessionId"))
+        let agent = opened_or_replaced(app, chat, binding, true)?
+        if (try ask_agent(app, "clearGoal", agent, server.values.object())) is .Err(problem) {
+            if !was_loaded { close_quietly(app, agent) }
+            fail problem
+        }
+        remember_change(app, chat, server.values.object().with("goal", server.values.null()), .None)
+    })?
+}
+
+fn close_quietly(app: server.app.App, agent: str) needs { server.app.AppHost } { let _: Option<server.values.Value> = try ask_agent(app, "closeAgentSession", agent, server.values.object()) }
+
+priv fn known_metadata(app: server.app.App, chat: str, binding: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } {
+    if binding.filled("agentSessionId") is .Some(agent) && server.sessions.is_loaded(app, .Some(agent.clone())) { return try ask_agent(app, "readAgentMetadata", agent, server.values.object()) }
+    try inspected_chat(app, chat, binding)
+}
+
+priv fn inspected_chat(app: server.app.App, chat: str, binding: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } {
+    let account = account_for(app, chat, binding)?
+    let params = server.values.object().with_copy("harnessId", binding).with_copy("cwd", binding).with_copy("configSelections", binding)
+    ask_runner(app, server.link.Request { method: "inspectHarness", params, account: .Some(account) })?
+}
+
+priv fn earlier_result(binding: server.values.Value, name: str, action: Option<str>) -> Option<server.values.Value> {
+    if action is .None { return .None }
+    let results = [result.clone() for result in binding.items_of(RESULTS) if result.has(name) && result.owned("clientActionId") == action]
+    if results.is_empty() { .None } else { .Some(results[results.len() - 1].clone()) }
+}
+
+priv fn remember_change(app: server.app.App, chat: str, change: server.values.Value, action: Option<str>) needs { server.app.AppHost } {
+    let _ = app.managed.records.amend(chat, { mut binding =>
+        for name in change.names() { binding.put(name, change.part(name) ?? server.values.null()) }
+        if action is .Some(id) && is_repeatable(change) { binding.put(RESULTS, server.values.list(with_result(binding, change, id))) }
+        true
+    })
+}
+
+priv fn is_repeatable(change: server.values.Value) -> bool { change.has("modeId") || change.object_of("goal") is .Some(_) }
+
+priv fn with_result(binding: server.values.Value, change: server.values.Value, action: str) -> Vec<server.values.Value> {
+    let results = binding.items_of(RESULTS).to_vec()
+    results.push(change.clone().with_text("clientActionId", action))
+    let extra = results.len().saturating_sub(MOST_RESULTS)
+    results[extra..].to_vec()
+}

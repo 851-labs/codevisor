@@ -1,0 +1,70 @@
+namespace server.signins
+
+pub linear struct Desk {
+    pub methods: server.app.Notes,
+    pub checking: server.app.Names,
+    priv flows: std.sync.Shared<std.sync.Mutex<Vec<Flow>>>,
+}
+
+linear enum Word { Code { text: str, heard: std.sync.Sink<Option<str>> }, Cancel { done: std.sync.Sink<()> } }
+
+priv linear struct Flow { id: str, account: str, words: std.sync.Sink<Word> }
+
+pub fn Desk.new() -> Desk { Desk { methods: server.app.Notes.new(), checking: server.app.Names.new(), flows: std.sync.Shared.new_mutex(Vec.new_linear<Flow>()) } }
+
+pub fn Desk.share(desk: Desk) -> Desk { Desk { methods: desk.methods.share(), checking: desk.checking.share(), flows: desk.flows.share() } }
+
+pub fn Desk.release(move desk: Desk) {
+    let Desk { methods, checking, flows } = move desk
+    server.app.Notes.release(move methods)
+    server.app.Names.release(move checking)
+    std.sync.Shared.release_mutex_with(move flows, { move last => std.Vec.drain_with(move last, { move flow => Flow.release(move flow) }) })
+}
+
+fn Desk.open(desk: Desk, id: str, account: str, move words: std.sync.Sink<Word>) {
+    let flow = Flow { id: id.clone(), account: account.clone(), words: move words }
+    desk.flows.with_mutex({ mut flows => flows.push_linear(move flow) })
+}
+
+fn Desk.close(desk: Desk, id: str) {
+    let found: Option<Flow> = desk.flows.with_mutex({ mut flows =>
+        let at = flows.find_index({ flow => flow.id == id }) ?? return Option<Flow>.None
+        try flows.swap_remove(at)
+    })
+    if move found is .Some(flow) { Flow.release(move flow) }
+}
+
+fn Desk.say(desk: Desk, id: str, move word: Word) {
+    let words: Option<std.sync.Sink<Word>> = desk.flows.with_mutex({ mut flows =>
+        for flow in flows { if flow.id == id { return Option<std.sync.Sink<Word>>.Some(flow.words.share()) } }
+        Option<std.sync.Sink<Word>>.None
+    })
+    let .Some(sink) = move words else { return Word.release(move word) }
+    match move sink.send(move word) {
+        .Ok { value } => {},
+        .Err { error: .Full { item } } => Word.release(move item),
+        .Err { error: .Closed { item } } => Word.release(move item),
+    }
+    std.sync.Sink.release(move sink)
+}
+
+fn Desk.account_of(desk: Desk, id: str) -> Option<str> {
+    desk.flows.with_mutex({ mut flows =>
+        for flow in flows { if flow.id == id { return Option<str>.Some(flow.account.clone()) } }
+        Option<str>.None
+    })
+}
+
+fn Desk.flows_of(desk: Desk, account: str) -> Vec<str> { desk.flows.with_mutex({ mut flows => [flow.id.clone() for flow in flows if flow.account == account] }) }
+
+fn Word.release(move word: Word) {
+    match move word {
+        .Code { text, heard } => std.sync.Sink.release(move heard),
+        .Cancel { done } => std.sync.Sink.release(move done),
+    }
+}
+
+priv fn Flow.release(move flow: Flow) {
+    let Flow { id, account, words } = move flow
+    std.sync.Sink.release(move words)
+}

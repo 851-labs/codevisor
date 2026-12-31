@@ -1,0 +1,84 @@
+namespace server.managed
+
+@derive(Copy, Eq) enum Watched { Children, Chats }
+
+priv const CHILD_HARNESSES: [str; 2] = ["codex", "claude-code"]
+priv const CHECKOUTS: [str; 2] = ["shared", "worktree"]
+priv const AT_REST: [str; 3] = ["idle", "errored", "waitingForUser"]
+priv const LONGEST_TITLE: u64 = 200
+priv const MOST_WATCHED: u64 = 100
+priv const USUAL_WAIT_MS: f64 = 60000.0
+priv const LONGEST_WAIT_MS: f64 = 300000.0
+priv const WAIT_LOOK_MS: u64 = 2000
+priv const PAUSE_MS: u64 = 100
+priv const WAIT_NS_PER_MS: u64 = 1000000
+
+fn child_answer(run: server.gateway.Run, tool: str, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    match tool {
+        "agents.start" => for_tool(try act_on_session(run.app, run.door.chat, "agents", start_order(args)?))?,
+        "agents.list" => agent_page(run.app, listed_children(run)?, args)?,
+        "agents.wait" => waited(run, .Children, args)?,
+        "agents.archive" => for_tool(try archive_child(run.app, run.door.chat, agent_in(args)?))?,
+        "agents.message" => ask_child(run, "message", server.values.object().with_text("agentId", agent_in(args)?).with_text("prompt", text_in(args, "text")?))?,
+        _ => ask_child(run, "status", server.values.object().with_text("agentId", agent_in(args)?))?,
+    }
+}
+
+fn start_order(args: server.values.Value) -> server.values.Value fails { server.sandbox.ToolProblem } {
+    let prompt = text_in(args, "prompt")?
+    let order = server.values.object()
+        .with_text("action", "start")
+        .with_text("title", args.filled("title") ?? server.text.first_line(prompt, LONGEST_TITLE))
+        .with_text("prompt", prompt)
+        .with_text("checkout", one_of(args, "checkout", CHECKOUTS.to_vec())? ?? "shared")
+        .with_some_text("harness", one_of(args, "harness", CHILD_HARNESSES.to_vec())?)
+        .with_some_text("model", args.filled("model"))
+    if args.object_of("labels") is .Some(labels) { order.put("labels", labels.to_owned()) }
+    order
+}
+
+fn ask_child(run: server.gateway.Run, action: str, details: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } { for_tool(try child_call(run.app, run.door.chat, details.clone().with_text("action", action)))? }
+
+fn child_call(app: server.app.App, parent: str, order: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { act_on_session(app, parent, "agents", order)? }
+
+fn archive_child(app: server.app.App, parent: str, agent: str) -> server.values.Value needs { server.app.AppHost } fails { Trouble } { act_on_session(app, std.text.upper(agent), "archive", server.values.object().with_text("callerAgentId", parent))? }
+
+fn waited(run: server.gateway.Run, watched: Watched, args: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let agents = watched_agents(args)?
+    let until = if args.items_of("until").len > 0 { args.texts_of("until") } else { AT_REST.to_vec() }
+    let patience = std.num.min(std.num.max(args.number_of("timeoutMs") ?? USUAL_WAIT_MS, 0.0), LONGEST_WAIT_MS).to_u64()
+    let deadline = std.sys.Clock.now() + std.num.min(patience, server.gateway.time_left_ms(run) ?? patience) * WAIT_NS_PER_MS
+    loop {
+        let states: Vec<server.values.Value> = []
+        for answer in answers_to(run.app, [question_about(run.door.chat, watched, agent) for agent in agents]) { states.push(for_tool(answer.clone())?) }
+        let shown = server.values.object().with("items", server.values.list(states.clone()))
+        if states.any({ state => until.contains(state.said("state")) }) { return shown.with_flag("timedOut", false) }
+        if std.sys.Clock.now() >= deadline { return shown.with_flag("timedOut", true) }
+        if !rest_until(deadline, { => run.is_stopped() }) { fail misuse("Stopped waiting") }
+    }
+}
+
+fn rest_until(deadline: u64, is_stopped: () -> bool) -> bool needs { std.sys.Clock } {
+    let until = std.num.min(deadline, std.sys.Clock.now() + WAIT_LOOK_MS * WAIT_NS_PER_MS)
+    while std.sys.Clock.now() < until {
+        if is_stopped() { return false }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(until.saturating_sub(std.sys.Clock.now()), PAUSE_MS * WAIT_NS_PER_MS)))
+    }
+    !is_stopped()
+}
+
+priv fn listed_children(run: server.gateway.Run) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.sandbox.ToolProblem } {
+    let listed = ask_child(run, "list", server.values.object())?
+    if listed.is_list() { listed.items().to_vec() } else { listed.items_of("items").to_vec() }
+}
+
+priv fn question_about(parent: str, watched: Watched, agent: str) -> Question {
+    if watched == .Chats { return Question { chat: agent.clone(), action: "agent" } }
+    Question { chat: parent.clone(), action: "agents", body: .Some(server.values.object().with_text("action", "status").with_text("agentId", agent)) }
+}
+
+priv fn watched_agents(args: server.values.Value) -> Vec<str> fails { server.sandbox.ToolProblem } {
+    let agents = args.texts_of("agentIds")
+    if agents.len() == 0 || agents.len() > MOST_WATCHED || agents.any({ id => !server.text.is_uuid(id) }) { fail misuse("agentIds must list 1 to $MOST_WATCHED agent ids") }
+    agents
+}

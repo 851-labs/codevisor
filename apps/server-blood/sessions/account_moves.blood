@@ -1,0 +1,60 @@
+namespace server.sessions
+
+pub const ACCOUNT_KINDS: [str; 3] = ["harness.auth.updated", "session.updated", "session.error"]
+
+pub fn follow_accounts(app: server.app.App, following: server.app.Following) needs { server.app.AppHost } {
+    let waiting = Set.new<str>()
+    while following.next() is .Some(event) {
+        let subject = event.said("subjectId")
+        if event.is_text("kind", "harness.auth.updated") {
+            for chat in chats_on_other_accounts(app, subject) { move_when_idle(app, chat, mut waiting) }
+        } else if waiting.contains(subject) && ends_turn(event) { move_when_idle(app, subject, mut waiting) }
+    }
+}
+
+priv fn move_when_idle(app: server.app.App, chat: str, mut waiting: Set<str>) needs { server.app.AppHost } {
+    if is_busy(app, chat) {
+        let _ = waiting.insert(chat.clone())
+        return
+    }
+    let _ = waiting.remove(chat)
+    let _: Option<()> = try move_agent(app, chat)
+}
+
+priv fn move_agent(app: server.app.App, chat: str) needs { server.app.AppHost } fails { server.db.Failure, server.link.Failure } {
+    let session = summary_of(app, chat)?
+    if !runs_on_other_account(session, running_accounts(app, session.said("harnessId"))) { return }
+    let moved: Option<server.values.Value> = try agent_of(app, chat)
+    if moved is .None { server.archives.close_agent(app, session.said("agentSessionId"))? }
+}
+
+priv fn chats_on_other_accounts(app: server.app.App, harness: str) -> Vec<str> needs { server.app.AppHost } {
+    let running = running_accounts(app, harness)
+    if running.len() == 0 { return [] }
+    let .Ok(sessions) = try all_sessions(app) else { return [] }
+    [session.said("id") for session in sessions if runs_on_other_account(session, running)]
+}
+
+priv fn running_accounts(app: server.app.App, harness: str) -> Map<str, str> {
+    let accounts = Map.new<str, str>()
+    for loaded in app.runner.loaded() {
+        if !loaded.is_text("harnessId", harness) { continue }
+        if loaded.owned("harnessAccountId") is .Some(account) { accounts.insert(loaded.said("sessionId"), account) }
+    }
+    accounts
+}
+
+priv fn runs_on_other_account(session: server.values.Value, running: Map<str, str>) -> bool {
+    let .Some(assigned) = session.owned("harnessAccountId") else { return false }
+    let .Ok(account) = try running.get(session.said("agentSessionId")) else { return false }
+    account != assigned
+}
+
+priv fn is_busy(app: server.app.App, chat: str) -> bool needs { server.app.AppHost } {
+    if (try has_live_turn(app, chat)) is .Ok(true) { return true }
+    let page: Option<server.values.Value> = try app.with_store({ mut store => server.chats.read_page(mut store.db, chat, server.chats.PageRequest { limit: 1 })? })
+    let .Some(newest) = page else { return true }
+    newest.items_of("backgroundTasks").len > 0
+}
+
+priv fn ends_turn(event: server.values.Value) -> bool { event.is_text("kind", "session.error") || event.record("payload").is_text("turnState", "ended") }

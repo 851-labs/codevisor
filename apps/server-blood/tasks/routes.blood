@@ -1,0 +1,88 @@
+namespace server.tasks
+
+priv const DEFAULT_TIMEOUT_MS: f64 = 120000.0
+priv const MOST_TIMEOUT_MS: f64 = 600000.0
+priv const DESCRIPTION_LIMIT: u64 = 80
+priv const SHOWN_LINES: u64 = 50
+
+pub fn task_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.is("POST", "/v1/exec") { return .Some(server.http.ok(execute(app, connection.shaped("ExecRequest")?, { => false })?)) }
+    if request.is("GET", "/v1/exec/activity") { return .Some(server.http.ok(shown_activity(app))) }
+    if request.id_at("GET", "/v1/exec/tasks/:id")? is .Some(id) { return .Some(shown_task(app.tasks.get(id))?) }
+    if request.id_at("POST", "/v1/exec/tasks/:id/stop")? is .Some(id) { return .Some(shown_task(stop(app, id))?) }
+    if request.id_at("GET", "/v1/workspaces/:id/exec-tasks")? is .Some(id) {
+        return .Some(server.http.ok(server.values.object().with("items", server.values.list(of_workspace(app, id)))))
+    }
+    if request.at("POST", "/v1/workspaces/:id/exec-tasks/:task/stop")? is .Some(found) {
+        stop_remote(app, known_task(app, found.said("task"))?)?
+        return .Some(server.http.no_content())
+    }
+    if request.at("GET", "/v1/workspaces/:id/exec-tasks/:task/output")? is .Some(found) { return .Some(shown_output(app, known_task(app, found.said("task"))?)?) }
+    .None
+}
+
+pub fn execute(app: server.app.App, body: server.values.Value, is_given_up: () -> bool) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let text = body.said("command")
+    if std.text.trim(text) == "" { fail server.http.coded(400, "command is empty", "invalid_command") }
+    if text.contains("\0") { fail server.http.coded(400, "Invalid shell command", "invalid_command") }
+    let caller = body.owned("callerAgentId")
+    let command = Command {
+        text: text.clone(),
+        description: body.owned("description") ?? server.text.first_units(text, DESCRIPTION_LIMIT).to_owned(),
+        folder: working_folder(app, body.owned("cwd"))?,
+        owner: owner_of(app, caller),
+    }
+    if body.is_on("run_in_background") {
+        let task = start(app, command, caller)
+        return server.values.object().with_text("taskId", task.id).with_text("outputPath", task.output_path)
+    }
+    shown_result(run(app, command, timeout_of(body), is_given_up))
+}
+
+priv fn owner_of(app: server.app.App, caller: Option<str>) -> Option<str> {
+    if server.managed.is_managed(app) { return caller.clone() }
+    if caller is .Some(chat) { if server.gateway.remote_chat(chat) is .Some(remote) { return .Some(remote.machine) } }
+    .None
+}
+
+priv fn working_folder(app: server.app.App, asked: Option<str>) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let .Some(given) = asked else { return app.settings.home.clone() }
+    let path = server.browsing.absolute_path(app, given)?
+    if !server.files.is_folder(path) { fail server.http.coded(400, "No such directory: $path", "invalid_cwd") }
+    path
+}
+
+priv fn timeout_of(body: server.values.Value) -> u64 {
+    let asked = body.number_of("timeout") ?? DEFAULT_TIMEOUT_MS
+    if asked <= 0.0 || !std.f64.is_finite(asked) { return DEFAULT_TIMEOUT_MS.to_u64() }
+    std.f64.min(asked, MOST_TIMEOUT_MS).to_u64()
+}
+
+priv fn shown_result(finished: Finished) -> server.values.Value needs { std.sys.Fs } {
+    server.values.object()
+        .with("exitCode", finished.task.shown_exit_code())
+        .with_text("output", output_of(finished.task))
+        .with_flag("timedOut", finished.timed_out)
+        .with_number("durationMs", finished.duration_ms)
+        .with_text("outputPath", finished.task.output_path)
+}
+
+pub fn shown_activity(app: server.app.App) -> server.values.Value {
+    let activity = app.tasks.activity()
+    server.values.object().with_number("running", activity.running).with_some_text("lastActiveAt", activity.last_active_at)
+}
+
+priv fn shown_task(task: Option<Task>) -> server.http.Reply fails { server.http.Refused } {
+    let known = task ?? fail server.http.coded(404, "No such task on this machine", "not_found")
+    server.http.ok(known.shown())
+}
+
+priv fn known_task(app: server.app.App, id: str) -> server.values.Value fails { server.http.Refused } {
+    app.remote_tasks.get(id) ?? fail server.http.coded(404, "No such background command", "not_found")
+}
+
+priv fn shown_output(app: server.app.App, task: server.values.Value) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let order = server.values.object().with_text("action", "output").with_copy("taskId", task).with_number("lines", SHOWN_LINES)
+    let lines = ask_machine(app, task, order)?
+    server.http.ok(server.values.object().with("lines", if lines.is_list() { lines } else { server.values.list([]) }))
+}

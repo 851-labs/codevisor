@@ -1,0 +1,56 @@
+namespace server.managed
+
+pub fn managed_view(mut db: server.db.Database, snapshot: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    db.atomic({ mut db => try project_snapshot(mut db, snapshot) })?
+    if snapshot.items_of("workspaces").len == 0 { return snapshot.clone() }
+    let source = snapshot.items_of("workspaces")[0].clone()
+    let local = server.workspaces.workspace_snapshot(mut db)?
+    let stored = with_id(local.items_of("workspaces").to_vec(), source.said("id")) ?? fail server.db.failed_with("Missing managed workspace")
+    require_owner(stored, source)?
+
+    let workspace = stored.with_copy("id", source).with_copy("projectId", source).with_copy("mainSessionId", source)
+    if workspace.filled("updatedAt") is .None { workspace = move workspace.with_copy("updatedAt", source) }
+    let checkouts = [checkout.clone() for checkout in local.items_of("checkouts") if belongs_to(checkout, workspace)]
+    let sessions = with_checkouts(snapshot, checkouts)
+    let panes = visible_panes(workspace, sessions, local.items_of("panes").to_vec(), snapshot.items_of("panes").to_vec())
+    snapshot.clone()
+        .with("workspaces", server.values.list([workspace.clone()]))
+        .with("checkouts", server.values.list(used_checkouts(workspace, sessions, panes, checkouts)))
+        .with("sessions", server.values.list(sessions))
+        .with("panes", server.values.list(panes))
+}
+
+priv fn with_checkouts(snapshot: server.values.Value, checkouts: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let folder = snapshot.items_of("projects")[0].items_of("locations")[0].said("folderPath")
+    [session.clone().without("checkoutId").with_some_text("checkoutId", checkout_at(session.owned("cwd") ?? folder, checkouts)) for session in snapshot.items_of("sessions")]
+}
+
+priv fn checkout_at(path: str, checkouts: Vec<server.values.Value>) -> Option<str> {
+    let found: Option<str> = .None
+    for checkout in checkouts { if checkout.filled("retiredAt") is .None && checkout.is_text("path", path) { found = checkout.owned("id") } }
+    found
+}
+
+priv fn visible_panes(workspace: server.values.Value, sessions: Vec<server.values.Value>, local: Vec<server.values.Value>, source: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let id = workspace.said("id")
+    let panes: Vec<server.values.Value> = []
+    for pane in local {
+        if !is_same(pane.said("workspaceId"), id) { continue }
+        if !pane.is_text("resourceKind", "session") {
+            panes.push(pane.clone().with_text("workspaceId", id))
+            continue
+        }
+        let .Some(chat) = with_id(sessions, pane.said("resourceId")) else { continue }
+        if chat.is_on("isArchived") { continue }
+        let known = with_id(source, pane.said("id")) ?? pane.clone()
+        panes.push(pane.clone().without("checkoutId").with_copy("id", known).with_text("workspaceId", id).with_copy_as("resourceId", chat, "id").with_copy("checkoutId", chat))
+    }
+    panes
+}
+
+priv fn used_checkouts(workspace: server.values.Value, sessions: Vec<server.values.Value>, panes: Vec<server.values.Value>, checkouts: Vec<server.values.Value>) -> Vec<server.values.Value> {
+    let used: Vec<str> = [workspace.said("defaultCheckoutId")]
+    for row in sessions { used.push(row.said("checkoutId")) }
+    for row in panes { used.push(row.said("checkoutId")) }
+    [checkout.clone().with_copy("projectId", workspace) for checkout in checkouts if used.contains(checkout.said("id"))]
+}

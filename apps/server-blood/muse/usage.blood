@@ -1,0 +1,41 @@
+namespace server.muse
+
+priv const HARNESS: str = "muse-code"
+priv const FIVE_HOURS: f64 = 300.0
+priv const FULL: f64 = 100.0
+
+pub fn usage_limits_from(response: server.values.Value) -> server.values.Value needs { std.sys.Clock } {
+    let usage = if response.has("usage") { response.record("usage") } else { response.clone() }
+    let windows: Vec<server.values.Value> = []
+    if usage_window(usage.record("window"), "window", "Session limit") is .Some(window) { windows.push(window) }
+    if usage_window(usage.record("weekly"), "weekly", "Weekly limit") is .Some(window) { windows.push(window) }
+    if windows.len() == 0 { return server.harness.unavailable_limits(HARNESS, "Muse Code reports usage limits after its first reply.") }
+    server.values.object()
+        .with_text("fetchedAt", server.text.moment_text(server.text.now_ms()))
+        .with_text("harnessId", HARNESS)
+        .with_text("state", "available")
+        .with("windows", server.values.list(windows))
+}
+
+pub fn Session.show_usage(session: Session) needs { server.harness.EmitHost } {
+    let read = try session.client.request("usage/read", server.values.object())
+    let .Ok(response) = read else { return }
+    let limits = usage_limits_from(response)
+    if !limits.is_text("state", "available") { return }
+    session.change { mut state => state.emitter.update(update_of("usage_limits_update").with("limits", limits.clone()).with_flag("partial", false)) }
+}
+
+priv fn usage_window(window: server.values.Value, id: str, label: str) -> Option<server.values.Value> {
+    let used = window.number_of("usedPercent")?
+    let minutes = window.number_of("windowDurationMins")
+    let resets_at: Option<str> = match window.number_of("resetsAtMs") {
+        .Some(moment) => .Some(server.text.moment_text(moment)),
+        .None => .None,
+    }
+    .Some(server.values.object()
+        .with_text("id", id)
+        .with_text("label", if minutes == .Some(FIVE_HOURS) { "5-hour limit" } else { label })
+        .with_real("usedPercent", std.num.max(0.0, std.num.min(FULL, used)))
+        .with_some_real("durationMinutes", minutes)
+        .with_some_text("resetsAt", resets_at))
+}

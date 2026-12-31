@@ -1,0 +1,28 @@
+namespace server.plugins.catalog
+
+pub fn browse(app: server.app.App, query: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let flags = app.with_store({ mut store => server.settings.flags_on(mut store.db)? })?
+    [entry.clone() for entry in app.catalog.search(query) if app.catalog.offers(entry, flags)]
+}
+
+pub fn browsable(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let .Some(entry) = app.catalog.entry(id) else { return .None }
+    let flags = app.with_store({ mut store => server.settings.flags_on(mut store.db)? })?
+    if app.catalog.offers(entry, flags) { .Some(entry) } else { .None }
+}
+
+priv fn Catalog.offers(catalog: Catalog, entry: server.values.Value, flags: Vec<str>) -> bool { is_allowed(entry, flags) && !catalog.offers_replacement(entry.said("id"), flags) }
+
+priv fn Catalog.offers_replacement(catalog: Catalog, id: str, flags: Vec<str>) -> bool {
+    let visited: Vec<str> = [id.clone()]
+    let current = id.clone()
+    loop {
+        let replacement = catalog.entry(catalog.replacement_of(current) ?? return false) ?? return false
+        current = replacement.said("id")
+        if visited.contains(current) { return false }
+        if is_allowed(replacement, flags) { return true }
+        visited.push(current.clone())
+    }
+}
+
+priv fn is_allowed(entry: server.values.Value, flags: Vec<str>) -> bool { if entry.owned("featureFlag") is .Some(flag) { flags.contains(flag) } else { true } }

@@ -1,0 +1,110 @@
+namespace server.journal
+
+priv const LIMIT_BYTES: u64 = 1073741824
+priv const MEMORY_BYTES: u64 = 16777216
+priv const WINDOW_EVENTS: u64 = 1024
+
+pub enum Next {
+    Nothing,
+    Records { records: Vec<Record> },
+    FromFiles { after: u64, limit: u64 },
+}
+
+pub struct State {
+    appended: u64,
+    durable: u64,
+    sent: u64,
+    confirmed: u64,
+    pending: Vec<Record>,
+    recent: std.VecDeque<Record>,
+    recent_bytes: u64,
+    stored_bytes: u64,
+    fenced: std.VecDeque<Fenced>,
+    is_open: bool,
+    is_sending: bool,
+}
+
+pub struct Fenced { through: u64, frame: server.wire.Frame }
+
+pub fn State.new(confirmed: u64, last: u64, stored_bytes: u64) -> State {
+    State {
+        appended: last,
+        durable: last,
+        sent: confirmed,
+        confirmed,
+        pending: [],
+        recent: std.VecDeque.new<Record>(),
+        recent_bytes: 0,
+        stored_bytes,
+        fenced: std.VecDeque.new<Fenced>(),
+        is_open: true,
+        is_sending: false,
+    }
+}
+
+pub fn State.append(mut state: State, move record: Record) -> bool {
+    if !state.has_space_for(record.len()) { return false }
+    state.appended = record.seq
+    state.stored_bytes += record.len()
+    state.pending.push(move record)
+    true
+}
+
+pub fn State.fence(mut state: State, frame: server.wire.Frame) -> Option<server.wire.Frame> {
+    if state.appended <= state.sent { return .Some(frame.clone()) }
+    state.fenced.push_back(Fenced { through: state.appended, frame: frame.clone() })
+    .None
+}
+
+priv fn State.has_space_for(state: State, bytes: u64) -> bool { state.stored_bytes == 0 || state.stored_bytes + bytes <= LIMIT_BYTES }
+
+pub fn State.confirm(mut state: State, seq: u64) {
+    let through = std.num.min(seq, state.durable)
+    if through <= state.confirmed { return }
+
+    state.confirmed = through
+    state.sent = std.num.max(state.sent, through)
+    while state.recent.front() is .Some(record) && record.seq <= through { state.forget_oldest() }
+}
+
+pub fn State.remember(mut state: State, record: Record) {
+    state.durable = record.seq
+    if record.seq <= state.confirmed { return }
+
+    state.recent_bytes += record.len()
+    state.recent.push_back(record.clone())
+    while state.recent_bytes > MEMORY_BYTES && state.recent.len() > 1 { state.forget_oldest() }
+}
+
+priv fn State.forget_oldest(mut state: State) {
+    if state.recent.pop_front() is .Some(record) { state.recent_bytes -= record.len() }
+}
+
+pub fn State.passed_fences(mut state: State) -> Vec<server.wire.Frame> {
+    let passed: Vec<server.wire.Frame> = []
+    while state.fenced.front() is .Some(fenced) && fenced.through <= state.sent {
+        if state.fenced.pop_front() is .Some(first) { passed.push(first.frame.clone()) }
+    }
+    passed
+}
+
+pub fn State.next(state: State, limit: u64) -> Next {
+    let room = std.num.min(WINDOW_EVENTS.saturating_sub(state.sent - state.confirmed), limit)
+    if !state.is_sending || room == 0 || state.sent >= state.durable { return .Nothing }
+
+    let is_in_memory = state.recent.front() is .Some(oldest) && oldest.seq <= state.sent + 1
+    if !is_in_memory { return .FromFiles { after: state.sent, limit: room } }
+    .Records(state.recent_after(state.sent, room))
+}
+
+priv fn State.recent_after(state: State, after: u64, limit: u64) -> Vec<Record> {
+    let found: Vec<Record> = []
+    let at: u64 = 0
+    while state.recent.get(at) is .Some(record) && found.len() < limit {
+        if record.seq > after { found.push(record.to_owned()) }
+        at += 1
+    }
+    found
+}
+
+pub fn bytes_of(records: Vec<Record>) -> u64 { records.fold(0, { total, record => total + record.len() }) }

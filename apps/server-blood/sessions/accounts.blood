@@ -1,0 +1,47 @@
+namespace server.sessions
+
+pub struct ChatAccount { pub id: Option<str> = .None, pub link: Option<server.link.Account> = .None }
+
+priv const NONE_TO_CREATE: str = "Select a signed-in harness account before creating a session"
+priv const NONE_TO_CONTINUE: str = "Select a signed-in harness account before continuing this session"
+
+pub fn account_for(app: server.app.App, harness: str, id: Option<str>, chat: Option<str> = .None) -> ChatAccount needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !app.settings.has_sign_ins { return ChatAccount { id: id.clone() } }
+    if id is .Some(known) { return ChatAccount { id: id.clone(), link: .Some(server.signins.account_link(app, known, chat)?) } }
+    active_account(app, harness, chat)?
+}
+
+fn new_chat_account(app: server.app.App, request: server.values.Value, chat: str) -> ChatAccount needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let account = account_for(app, request.said("harnessId"), request.owned("harnessAccountId"), .Some(chat.clone()))?
+    let is_missing = app.settings.has_sign_ins && account.link is .None && !request.is_on("deferAgentSession")
+    if is_missing { fail server.http.refused(409, NONE_TO_CREATE) }
+    account
+}
+
+fn loaded_chat_account(app: server.app.App, session: server.values.Value) -> ChatAccount needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if !app.settings.has_sign_ins { return ChatAccount { id: session.owned("harnessAccountId") } }
+    let chat = session.said("id")
+    let harness = session.said("harnessId")
+    let kept = session.owned("harnessAccountId")
+    let account = usable_account(app, harness, kept, chat)?
+    let .Some(id) = account.id else { fail server.http.refused(409, NONE_TO_CONTINUE) }
+    if kept == .Some(id.clone()) { return account }
+
+    let moved = app.with_store({ mut store => server.accounts.bind_chat(mut store.db, chat, id)? })?
+    if kept is .Some(_) { let _ = app.say("session.updated", chat, moved)? }
+    account
+}
+
+priv fn usable_account(app: server.app.App, harness: str, kept: Option<str>, chat: str) -> ChatAccount needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if kept is .Some(id) {
+        let link: Option<server.link.Account> = try server.signins.account_link(app, id, .Some(chat.clone()))
+        if link is .Some(_) { return ChatAccount { id: kept.clone(), link } }
+    }
+    active_account(app, harness, .Some(chat.clone()))?
+}
+
+priv fn active_account(app: server.app.App, harness: str, chat: Option<str>) -> ChatAccount needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let link = server.signins.active_link(app, harness, chat)?
+    let id: Option<str> = if link is .Some(known) { .Some(known.id.clone()) } else { .None }
+    ChatAccount { id, link }
+}

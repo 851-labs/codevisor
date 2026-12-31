@@ -1,0 +1,88 @@
+namespace server.chromium
+
+priv struct Release { path: str, digest: str }
+
+pub const SETUP_PROBLEM: str = "setup-problem"
+
+priv const HOST: str = "https://cdn.playwright.dev"
+priv const REVISION: str = "chromium-1232"
+priv const DOWNLOAD_MS: u64 = 1800000
+priv const PRIVATE: u32 = 0x180
+priv const INSTALLING: str = "browser-install"
+priv const NO_CONNECTION: str = "Couldn't download Chromium. Check this machine's internet connection."
+
+pub fn ready_program(app: server.app.App) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let folder = browsers_folder(app)
+    if program_in(folder) is .Some(path) { return path }
+    let _ = app.in_lane(INSTALLING, { => install_once(app, folder) })
+    if program_in(folder) is .Some(path) { return path }
+    fail server.thrown.Thrown.plain(setup_problem(app) ?? "No managed Chromium is installed")
+}
+
+pub fn setup_problem(app: server.app.App) -> Option<str> { if app.browsers.agents.get(SETUP_PROBLEM) is .Some(known) { .Some(known.words()) } else { .None } }
+
+pub fn is_installing(app: server.app.App) -> bool { app.browsers.running.has(INSTALLING) }
+
+pub fn browsers_folder(app: server.app.App) -> str { server.files.join(browser_folder(app), "browsers") }
+
+priv fn install_once(app: server.app.App, folder: str) -> bool needs { server.app.AppHost } {
+    if program_in(folder) is .Some(_) { return true }
+    app.browsers.agents.drop(SETUP_PROBLEM)
+    app.browsers.running.add(INSTALLING)
+    defer app.browsers.running.drop(INSTALLING)
+    let problem: Option<server.thrown.Thrown> = if (try install(app, folder)) is .Err(thrown) { .Some(thrown.clone()) } else { .None }
+    if problem is .Some(thrown) { app.browsers.agents.put(SETUP_PROBLEM, server.values.text(thrown.message.clone())) }
+    problem is .None
+}
+
+priv fn install(app: server.app.App, folder: str) needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let release = release_for_here() ?? fail server.thrown.Thrown.plain("Chromium can't be installed on this machine.")
+    let staging = server.files.join(folder, ".install-${server.db.new_id()}")
+    server.files.create_folders(staging)?
+    defer server.files.remove_tree_quietly(staging)
+
+    let archive = server.files.join(staging, "chromium.zip")
+    if save(app, "$HOST/${release.path}", archive)? != release.digest { fail server.thrown.Thrown.plain("The Chromium download didn't match its checksum.") }
+    let unpacked = server.files.join(staging, "unpacked")
+    unpack(archive, unpacked)?
+    let target = server.files.join(folder, REVISION)
+    server.files.remove_tree_quietly(target)
+    server.files.rename(unpacked, target)?
+}
+
+priv fn release_for_here() -> Option<Release> {
+    let is_arm = std.os.host_cpu() == .Aarch64
+    match std.os.target() {
+        .MacOs => .Some(if is_arm {
+            Release { path: "builds/cft/151.0.7922.10/mac-arm64/chrome-mac-arm64.zip", digest: "366ee77d5c6cd3fc62fa7f8d8d6f3ea3ad6360800d9dab27a1e81e2211094614" }
+        } else {
+            Release { path: "builds/cft/151.0.7922.10/mac-x64/chrome-mac-x64.zip", digest: "f311a1e9331d3e750447dc2424e238918c8ae56136bf458d0b17ed0a0868b63a" }
+        }),
+        .Linux => .Some(if is_arm {
+            Release { path: "builds/chromium/1232/chromium-linux-arm64.zip", digest: "69cba7a09dcf008229632f21100b194fb76b8671314f79f44cc7f03858d5308d" }
+        } else {
+            Release { path: "builds/cft/151.0.7922.10/linux64/chrome-linux64.zip", digest: "273b48734c09bb171dfe67f0766c0c2333f2394da13dbe44050377bf1867d9a2" }
+        }),
+        _ => .None,
+    }
+}
+
+priv fn save(app: server.app.App, address: str, path: str) -> str needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    let stream = (server.https.Request { url: address.clone(), timeout_ms: DOWNLOAD_MS }).open() catch { _ => fail server.thrown.Thrown.plain(NO_CONNECTION.clone()) }
+    defer server.https.Stream.release(move stream)
+    let file = server.files.create_file(path, PRIVATE)?
+    defer std.sys.Fs.close_quiet(move file)
+    let digest = std.crypto.Sha256.new()
+    let problem: Option<server.thrown.Thrown> = .None
+    let is_whole = stream.follow_unless({ => app.is_closing() }, { bytes =>
+        digest.update(bytes)
+        if problem is .Some(_) { return }
+        if (try server.files.write_all(file, bytes)) is .Err(thrown) {
+            problem = .Some(thrown.clone())
+            stream.cancel()
+        }
+    })
+    if problem is .Some(thrown) { fail thrown.clone() }
+    if !is_whole || stream.problem() is .Some(_) || stream.status() != 200 { fail server.thrown.Thrown.plain(NO_CONNECTION.clone()) }
+    std.enc.hex_str(digest.finish())
+}

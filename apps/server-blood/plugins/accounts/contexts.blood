@@ -1,0 +1,37 @@
+namespace server.plugins.accounts
+
+pub fn context_of(app: server.app.App, record: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if record.object_of("credential") is .None { return context_from(record, server.values.object()) }
+    context_from(record, server.vault.token_for(app, record.record("credential"), .None)?)
+}
+
+pub fn kept_secrets(app: server.app.App, record: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let .Some(known) = record else { return server.values.object() }
+    if known.object_of("credential") is .None { return server.values.object() }
+    secrets_in(server.vault.token_for(app, known.record("credential"), .None)?)
+}
+
+pub fn fields_bundle(secrets: server.values.Value) -> server.values.Value needs { std.sys.Random } {
+    server.values.object()
+        .with_text("harnessId", "plugin")
+        .with_text("authMethod", "apiKey")
+        .with_text("subject", server.db.new_id())
+        .with_text("accessToken", "")
+        .with_real("expiresAt", server.oauth.NEVER)
+        .with_text("ownership", "managed")
+        .with("credential", server.values.object().with("secrets", secrets.clone()))
+}
+
+priv fn context_from(record: server.values.Value, bundle: server.values.Value) -> server.values.Value {
+    let has_token = bundle.has("accessToken") && !bundle.is_text("authMethod", "apiKey")
+    let context = server.values.object()
+    for name in ["id", "label", "identity", "routeKey", "routeKeys"] { context = context.with_copy(name, record) }
+    if has_token { context = context.with_copy("accessToken", bundle) }
+    context.with("fields", record.record("values").with_all(secrets_in(bundle)))
+}
+
+priv fn secrets_in(bundle: server.values.Value) -> server.values.Value {
+    let secrets = server.values.object()
+    for (name, value) in bundle.record("credential").record("secrets").pairs_of_text() { secrets.put(name, server.values.text(value)) }
+    secrets
+}

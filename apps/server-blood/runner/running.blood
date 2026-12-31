@@ -1,0 +1,32 @@
+namespace server.runner
+
+pub linear struct Running { priv cancelled: std.sync.Shared<std.sync.Mutex<Map<u64, bool>>> }
+
+pub fn Running.new() -> Running { Running { cancelled: std.sync.Shared.new_mutex(Map.new<u64, bool>()) } }
+
+pub fn Running.share(running: Running) -> Running { Running { cancelled: running.cancelled.share() } }
+
+pub fn Running.begin(running: Running, id: u64) {
+    std.sync.Shared.with_mutex(running.cancelled, { mut requests => requests.insert(id, false) })
+}
+
+pub fn Running.end(running: Running, id: u64) {
+    std.sync.Shared.with_mutex(running.cancelled, { mut requests => let _ = requests.remove(id) })
+}
+
+pub fn Running.cancel(running: Running, id: u64) -> bool {
+    std.sync.Shared.with_mutex(running.cancelled, { mut requests =>
+        let known = requests.contains(id)
+        if known { requests.insert(id, true) }
+        known
+    })
+}
+
+pub fn Running.is_cancelled(running: Running, id: u64) -> bool {
+    std.sync.Shared.with_mutex(running.cancelled, { mut requests => requests.get(id) ?? false })
+}
+
+pub fn Running.release(move running: Running) {
+    let Running { cancelled } = move running
+    std.sync.Shared.release_mutex(move cancelled)
+}

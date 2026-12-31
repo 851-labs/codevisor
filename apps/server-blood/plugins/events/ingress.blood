@@ -1,0 +1,153 @@
+namespace server.plugins.events
+
+priv const INGRESS_META: str = "dev.codevisor/ingress"
+priv const GITHUB: str = "github"
+priv const GITHUB_PLUGIN: str = "dev.codevisor/github"
+priv const LOCAL_DEVICE: str = "local"
+priv const WEBHOOK: str = "codevisor/webhook"
+priv const ACCOUNT_REMOVED: str = "codevisor/account/remove"
+
+priv struct Provisioned { inbox: Inbox, ingress: server.values.Value, config: Option<server.values.Value> }
+
+pub fn ingress_urls(app: server.app.App, id: str, account: str) -> Vec<server.plugins.accounts.IngressUrl> needs { server.app.AppHost } fails { server.http.Refused } {
+    let entry = server_named(app, id)? ?? return []
+    if !has_ingress(entry) { return [] }
+    let provisioned = provisioned_inboxes(app, entry, account) catch { trouble => fail server.http.refused(500, trouble.message) }
+    [server.plugins.accounts.IngressUrl { name: known.ingress.said("name"), url: known.inbox.url.clone(), title: known.ingress.owned("title") } for known in provisioned if known.ingress.owned("route") is .None]
+}
+
+pub fn reconnect_inboxes(app: server.app.App) needs { server.app.AppHost } {
+    app.watching.subscribed.clear()
+    refresh_soon(app)
+}
+
+pub fn sign_out(app: server.app.App, id: str, account: str) needs { server.app.AppHost } {
+    let _ = try ask_plugin(app, id, .Some(account.clone()), ACCOUNT_REMOVED, server.values.object(), { => app.is_closing() })
+    if app.cloud.device() is .None { return }
+    let forgotten = try forget_inboxes(app, id, account)
+    if forgotten is .Err(trouble) { log_source_trouble(trouble.message) }
+}
+
+fn settle_inboxes(app: server.app.App, sources: Vec<server.values.Value>) needs { server.app.AppHost } fails { Trouble } {
+    if app.cloud.device() is .None { return }
+    let wanted = wanted_inboxes(app, sources)?
+    let subscribed = app.watching.subscribed.list()
+    for id in wanted {
+        if subscribed.contains(id) { continue }
+        subscribe_inbox(app, id)?
+        let _ = app.watching.subscribed.add(id)
+    }
+    for id in subscribed {
+        if wanted.contains(id) { continue }
+        unsubscribe_inbox(app, id)?
+        let _ = app.watching.subscribed.drop(id)
+    }
+}
+
+fn ingress_meta(app: server.app.App, id: str, account: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused } {
+    let known = account ?? return server.values.object()
+    if app.cloud.device() is .None { return server.values.object() }
+    let entry = server_named(app, id)? ?? return server.values.object()
+    if entry.is_text("catalogId", GITHUB_PLUGIN) { return server.values.object() }
+    let provisioned = provisioned_inboxes(app, entry, known) catch { trouble => fail server.http.refused(500, trouble.message) }
+    server.values.object().with(INGRESS_META, server.values.object().with("ingress", server.values.list([one.shown() for one in provisioned])))
+}
+
+fn deliver_to_ingress(app: server.app.App, route: server.values.Value, request: server.values.Value) needs { server.app.AppHost } fails { Trouble } {
+    let told = server.values.object().with_copy("method", request).with_copy("headers", request).with_copy("body", request).with_copy("receivedAt", request)
+    let params = server.values.object().with_copy("ingress", route).with("request", told)
+    let _ = answered(try ask_plugin(app, route.said("serverId"), route.owned("accountId"), WEBHOOK, params, { => app.is_closing() }))?
+}
+
+priv fn wanted_inboxes(app: server.app.App, sources: Vec<server.values.Value>) -> Vec<str> needs { server.app.AppHost } fails { Trouble } {
+    let servers = known(try known_servers(app))?
+    let visited: Vec<str> = []
+    let wanted: Vec<str> = []
+    for source in sources {
+        let account = source.owned("accountId") ?? continue
+        let entry = server_with(servers, source.said("serverId")) ?? continue
+        let mark = "${entry.said("id")} $account"
+        if !has_ingress(entry) || visited.contains(mark) { continue }
+        visited.push(mark)
+        for ready in provisioned_for(app, entry, account, sources)? { wanted.push(ready.inbox.id.clone()) }
+    }
+    wanted
+}
+
+priv fn provisioned_inboxes(app: server.app.App, entry: server.values.Value, account: str) -> Vec<Provisioned> needs { server.app.AppHost } fails { Trouble } { provisioned_for(app, entry, account, app.watching.sources())? }
+
+priv fn provisioned_for(app: server.app.App, entry: server.values.Value, account: str, sources: Vec<server.values.Value>) -> Vec<Provisioned> needs { server.app.AppHost } fails { Trouble } {
+    let ready: Vec<Provisioned> = []
+    for ingress in declared_ingress(entry) {
+        let inbox = ensured_inbox(app, inbox_target(app, entry, account, ingress))?
+        app.watching.routes.put(inbox.id, server.values.object().with_text("serverId", entry.said("id")).with_text("accountId", account).with_text("ingress", ingress.said("name")))
+        let config = route_config(app, entry, account, ingress, inbox.id, sources)?
+        ready.push(Provisioned { inbox, ingress: ingress.clone(), config })
+    }
+    ready
+}
+
+priv fn route_config(app: server.app.App, entry: server.values.Value, account: str, ingress: server.values.Value, inbox: str, sources: Vec<server.values.Value>) -> Option<server.values.Value> needs { server.app.AppHost } fails { Trouble } {
+    let route = ingress.owned("route") ?? return .None
+    let context = server.plugins.whole_account_context(app, entry.said("id"), .Some(account.clone())) ?? server.values.object()
+    if route == GITHUB { return watched_on_github(app, entry, context, inbox, watched_repositories(sources, entry.said("id"), account)) }
+    let keys = [server.shared.digest(std.text.lower(std.text.trim(key))) for key in route_keys(context)]
+    if keys.len() == 0 { return .None }
+    let answer = route_inbox(app, inbox, route, server.values.object().with_text("key", keys[0]).with("keys", server.values.texts(keys)))?
+    let config = server.values.object()
+    for (name, value) in answer.record("config").pairs_of_text() { config.put(name, server.values.text(value)) }
+    .Some(config)
+}
+
+priv fn watched_on_github(app: server.app.App, entry: server.values.Value, context: server.values.Value, inbox: str, repositories: Vec<str>) -> Option<server.values.Value> needs { server.app.AppHost } {
+    let token = context.filled("accessToken") ?? return .None
+    if !entry.is_text("catalogId", GITHUB_PLUGIN) || repositories.len() == 0 { return .None }
+    let body = server.values.object().with_text("token", token).with("repos", server.values.texts(repositories))
+    let asked = app.in_lane("plugin-events:github:$inbox", { => try route_inbox(app, inbox, GITHUB, body) })
+    if asked is .Ok(_) { .Some(server.values.object()) } else { .None }
+}
+
+priv fn watched_repositories(sources: Vec<server.values.Value>, id: str, account: str) -> Vec<str> {
+    let repositories: Vec<str> = []
+    for source in sources {
+        if !source.is_text("serverId", id) || !source.is_text("accountId", account) { continue }
+        let name = std.text.lower(source.record("arguments").owned("repo") ?? continue)
+        if !repositories.contains(name) { repositories.push(name) }
+    }
+    repositories.sort()
+    repositories
+}
+
+priv fn route_keys(context: server.values.Value) -> Vec<str> {
+    if context.has("routeKeys") { return context.texts_of("routeKeys") }
+    let key = server.text.either(context.owned("routeKey"), context.owned("identity")) ?? return []
+    [key]
+}
+
+priv fn forget_inboxes(app: server.app.App, id: str, account: str) needs { server.app.AppHost } fails { Trouble } {
+    let entry = known(try server_named(app, id))? ?? return
+    for ingress in declared_ingress(entry) {
+        let inbox = found_inbox(app, inbox_target(app, entry, account, ingress))? ?? continue
+        app.watching.routes.drop(inbox)
+        let _ = app.watching.subscribed.drop(inbox)
+        remove_inbox(app, inbox)?
+    }
+}
+
+priv fn inbox_target(app: server.app.App, entry: server.values.Value, account: str, ingress: server.values.Value) -> server.values.Value {
+    let name = ingress.said("name")
+    let shown = if ingress.is_text("route", GITHUB) { "$name.${app.cloud.device() ?? LOCAL_DEVICE}" } else { name }
+    server.values.object().with_text("plugin", server.plugins.accounts.plugin_key(entry)).with_text("accountId", account).with_text("ingress", shown)
+}
+
+priv fn server_named(app: server.app.App, id: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.http.Refused } { server_with(known_servers(app)?, id) }
+
+priv fn declared_ingress(entry: server.values.Value) -> Vec<server.values.Value> { entry.record("capabilities").items_of("ingress").to_vec() }
+
+priv fn has_ingress(entry: server.values.Value) -> bool { declared_ingress(entry).len() > 0 }
+
+priv fn Provisioned.shown(known: Provisioned) -> server.values.Value {
+    let shown = server.values.object().with_text("name", known.ingress.said("name")).with_text("url", known.inbox.url)
+    let .Some(config) = known.config else { return shown }
+    shown.with("route", server.values.object().with_text("name", known.ingress.said("route")).with_all(config.clone()))
+}

@@ -1,0 +1,95 @@
+namespace server.shared
+
+priv const GEMINI_KEY: str = "GEMINI_API_KEY"
+priv const META_KEY: str = "META_API_KEY"
+
+pub fn account_link(app: server.app.App, id: str, chat: Option<str>) -> Option<server.link.Account> needs { server.app.AppHost } fails { server.vault.Refusal } {
+    if !app.settings.shares_accounts { return .None }
+    let .Some(account) = account_of(app, id)? else {
+        if is_shared_id(id) && is_ours(row_of(app, id)?) { fail server.vault.refused(.Revoked) }
+        return .None
+    }
+    let bundle = token(app, id, .None)?
+    let folder = profile_for(app, account, id)?
+    server.vault.checked(try server.files.create_private_folder(folder))?
+    match account.said("harnessId") {
+        "codex" => .Some(codex_link(account, folder, bundle)),
+        "muse-code" => .Some(muse_link(app, account, folder, bundle)?),
+        "antigravity" => .Some(antigravity_link(app, account, folder, bundle)?),
+        _ => {
+            clear_profile_when_due(app, account.said("id"))
+            share_claude_storage(app)?
+            .Some(claude_link(app, account, folder, bundle, chat))
+        },
+    }
+}
+
+pub fn oauth_answer(app: server.app.App, id: str, rejected: Option<str>) -> server.values.Value needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let bundle = token(app, id, rejected)?
+    server.values.object()
+        .with_text("accessToken", bundle.said("accessToken"))
+        .with_some_text("accountId", bundle.filled("organizationId"))
+        .with_some_text("planType", bundle.filled("planType"))
+}
+
+priv fn codex_link(account: server.values.Value, folder: str, bundle: server.values.Value) -> server.link.Account {
+    let env = server.values.object().with_text("CODEX_HOME", folder)
+    if is_key(bundle) { return linked(account, env.with_copy_as("OPENAI_API_KEY", bundle, "accessToken")) }
+    let link = linked(account, env)
+    link.signs_in = true
+    link
+}
+
+priv fn claude_link(app: server.app.App, account: server.values.Value, folder: str, bundle: server.values.Value, chat: Option<str>) -> server.link.Account {
+    let env = server.values.object().with_text("CLAUDE_CONFIG_DIR", folder)
+    if is_key(bundle) { return linked(account, env.with_copy_as("ANTHROPIC_API_KEY", bundle, "accessToken")) }
+    let secret = bundle.said("accessToken")
+    remember_bearer(app, account.said("id"), secret)
+    linked(account, env
+        .with_text("CLAUDE_CODE_OAUTH_TOKEN", secret)
+        .with_text("ANTHROPIC_BASE_URL", claude_address(app, chat))
+        .with_text("_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "true"))
+}
+
+priv fn muse_link(app: server.app.App, account: server.values.Value, folder: str, bundle: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let env = server.values.object().with_text("XDG_CONFIG_HOME", "$folder/config").with_text("TBH_CREDENTIAL_BACKEND", "file")
+    server.vault.checked(try server.signins.prepare_muse(folder, app.environments.latest_of_shell(), app.settings.home))?
+    if is_key(bundle) { return linked(account, env.with_copy_as(META_KEY, bundle, "accessToken")) }
+    write_muse_sign_in(folder, bundle)?
+    let link = linked(account, env)
+    link.unset = [META_KEY.clone()]
+    link
+}
+
+priv fn antigravity_link(app: server.app.App, account: server.values.Value, folder: str, bundle: server.values.Value) -> server.link.Account needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let key: Option<str> = if is_key(bundle) { bundle.owned("accessToken") } else { .None }
+    if key is .None { write_antigravity_sign_in(folder, bundle)? }
+    let added = server.vault.checked(try server.signins.prepare_antigravity(folder, app.environments.latest_of_shell(), app.settings.home, key))?
+    let env = server.values.object()
+    for (name, value) in added.pairs() { env.put(name, server.values.text(value)) }
+    let link = linked(account, env)
+    if key is .None { link.unset = [GEMINI_KEY.clone()] }
+    link
+}
+
+priv fn linked(account: server.values.Value, move env: server.values.Value) -> server.link.Account {
+    server.link.Account { id: account.said("id"), harness_id: account.said("harnessId"), is_managed: true, env: .Some(move env), unset: [] }
+}
+
+priv fn profile_for(app: server.app.App, account: server.values.Value, id: str) -> str needs { server.app.AppHost } fails { server.vault.Refusal } {
+    let harness = account.said("harnessId")
+    let own = "${app.settings.data}/harness-profiles/$harness/${account.said("id")}"
+    if account.is_text("id", id) || (harness != "codex" && harness != "antigravity") { return own }
+    let original = row_of(app, id)? ?? return own
+    if server.signins.profile_folder(app, original) is .Some(folder) { return folder }
+    if harness == "codex" { codex_folder(app, app.environments.latest_of_shell()) } else { own }
+}
+
+priv fn share_claude_storage(app: server.app.App) needs { server.app.AppHost } fails { server.vault.Refusal } {
+    try { server.signins.share_claude_storage(app)? } catch {
+        server.http.Refused { message, .. } => fail server.vault.outage(message),
+        server.db.Failure { message, .. } => fail server.vault.outage(message),
+    }
+}
+
+priv fn is_ours(row: Option<server.values.Value>) -> bool { if row is .Some(known) { is_shared_harness(known.said("harnessId")) } else { true } }

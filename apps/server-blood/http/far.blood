@@ -1,0 +1,161 @@
+namespace server.http
+
+pub linear struct Far { pub fd: std.os.Fd, rx: std.bytes.Bytes }
+
+pub struct FarAnswer { pub status: u16, pub headers: Vec<Header>, pub length: FarLength }
+
+pub enum FarRest { Nothing, Known { bytes: u64 }, Chunked { chunks: Chunks }, UntilClose }
+
+@derive(Copy) pub enum FarLength { None, Known { bytes: u64 }, Chunked, UntilClose }
+
+priv const FAR_LOOK_MS: i32 = 250
+priv const FAR_READ_BYTES: u64 = 65536
+const FAR_HEAD_BYTES: u64 = 262144
+priv const NOTHING_SENT: u16 = 204
+priv const NOT_CHANGED: u16 = 304
+
+pub fn Far.new(move fd: std.os.Fd) -> Far needs { Wire } {
+    let _ = try std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_NODELAY, 1)
+    Far { fd: move fd, rx: std.bytes.Bytes.new() }
+}
+
+pub fn Far.close(move far: Far) needs { std.sys.Net } {
+    let Far { fd, rx } = move far
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn Far.write(far: Far, bytes: [u8]) needs { Wire } fails { Gone } { if (try std.sys.Net.send(far.fd, bytes)) is .Err(_) { fail Gone {} } }
+
+pub fn Far.answer(mut far: Far, method: str, is_over: () -> bool) -> FarAnswer needs { Wire } fails { Gone } {
+    loop {
+        let end = far.head_end(is_over)?
+        let head = std.bytes.to_str(far.rx.view_range(0, end)) ?? fail Gone {}
+        let answer = far_answer(head.clone(), method)?
+        far.rx.consume(end)
+        if answer.status >= FIRST_BODY_STATUS { return answer }
+    }
+}
+
+pub fn Far.next_piece(mut far: Far, mut rest: FarRest, is_over: () -> bool) -> Option<Vec<u8>> needs { Wire } fails { Gone } {
+    match rest {
+        .Nothing => .None,
+        .Known { bytes } => {
+            if !far.has_more(is_over)? { fail Gone {} }
+            let taken = std.num.min(bytes, far.rx.len())
+            rest = if taken == bytes { .Nothing } else { .Known(bytes - taken) }
+            .Some(far.taken(taken))
+        },
+        .Chunked { chunks } => {
+            let state = chunks.clone()
+            let piece = std.bytes.Bytes.new()
+            while !state.is_done() && piece.is_empty() {
+                if !far.has_more(is_over)? { fail Gone {} }
+                far.rx.consume(state.feed(far.rx.view_of(), mut piece) ?? fail Gone {})
+            }
+            rest = if state.is_done() { .Nothing } else { .Chunked { chunks: state } }
+            if piece.is_empty() { .None } else { .Some(piece.view_of().to_vec()) }
+        },
+        .UntilClose => if far.has_more(is_over)? { .Some(far.taken(far.rx.len())) } else { .None },
+    }
+}
+
+pub fn FarAnswer.rest(answer: FarAnswer) -> FarRest {
+    match answer.length {
+        .None => .Nothing,
+        .Known { bytes: 0 } => .Nothing,
+        .Known { bytes } => .Known(bytes),
+        .Chunked => .Chunked(Chunks.new()),
+        .UntilClose => .UntilClose,
+    }
+}
+
+pub fn Far.relay_body(mut far: Far, request: Request, answer: FarAnswer, mut near: Connection) needs { Wire } fails { Gone } {
+    if answer.length is .None { return near.start_reply(request, answer.status, answer.headers)? }
+    let rest = answer.rest()
+    if answer.length is .Known { bytes } {
+        let headers = answer.headers.clone()
+        headers.push(header("Content-Length", "$bytes"))
+        near.start_reply(request, answer.status, headers)?
+        while far.next_piece(mut rest, { => near.is_gone() })? is .Some(piece) { near.write(piece)? }
+        return
+    }
+    near.start_chunks(request, answer.status, answer.headers)?
+    while far.next_piece(mut rest, { => near.is_gone() })? is .Some(piece) { near.write_chunk(piece)? }
+    near.end_chunks()?
+}
+
+pub fn forwarded(headers: Vec<Header>) -> Vec<Header> {
+    let dropped = [
+        "connection",
+        "proxy-connection",
+        "proxy-authorization",
+        "proxy-authenticate",
+        "keep-alive",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+    ].to_vec()
+    for header in headers { if header.name == "connection" { for name in std.text.split(std.text.ascii_lower_str(header.value), ",") { dropped.push(std.text.trim(name)) } } }
+    [header.clone() for header in headers if !dropped.contains(header.name)]
+}
+
+priv fn Far.head_end(mut far: Far, is_over: () -> bool) -> u64 needs { Wire } fails { Gone } {
+    let marker = std.bytes.of_str("\r\n\r\n")
+    loop {
+        let at = std.bytes.find(far.rx.view_of(), 0, far.rx.len(), marker)
+        if at < far.rx.len() { return at + marker.len() }
+        if far.rx.len() > FAR_HEAD_BYTES || !far.receive(is_over)? { fail Gone {} }
+    }
+}
+
+priv fn Far.has_more(mut far: Far, is_over: () -> bool) -> bool needs { Wire } fails { Gone } { if far.rx.is_empty() { far.receive(is_over)? } else { true } }
+
+priv fn Far.taken(mut far: Far, bytes: u64) -> Vec<u8> {
+    let piece = far.rx.view_range(0, bytes).to_vec()
+    far.rx.consume(bytes)
+    piece
+}
+
+priv fn Far.receive(mut far: Far, is_over: () -> bool) -> bool needs { Wire } fails { Gone } {
+    while !is_readable_fd(far.fd, FAR_LOOK_MS) { if is_over() { fail Gone {} } }
+    match try std.sys.Net.recv_upto(far.fd, mut far.rx, FAR_READ_BYTES) {
+        .Ok(count) => count > 0,
+        .Err(_) => fail Gone {},
+    }
+}
+
+priv fn far_answer(head: str, method: str) -> FarAnswer fails { Gone } {
+    let lines = std.text.split(head, "\r\n")
+    let status = status_in(lines[0]) ?? fail Gone {}
+    let headers = far_headers(lines)
+    let kept = [header.clone() for header in forwarded(headers) if header.name != "content-length"]
+    FarAnswer { status, headers: kept, length: far_length(headers, status, method) }
+}
+
+fn status_in(line: str) -> Option<u16> {
+    let words = std.text.split(line, " ")
+    if words.len() < 2 || !words[0].starts_with("HTTP/1.") { return .None }
+    let status: Option<u16> = try std.num.parse_u16(words[1])
+    status
+}
+
+fn far_headers(lines: Vec<str>) -> Vec<Header> {
+    let headers: Vec<Header> = []
+    for line in lines[1..] {
+        let colon = std.text.find(line, ":") ?? continue
+        headers.push(Header { name: std.text.ascii_lower_str(line[..colon].clone()), value: std.text.trim(line[colon + 1..]) })
+    }
+    headers
+}
+
+priv fn far_length(headers: Vec<Header>, status: u16, method: str) -> FarLength {
+    if method == "HEAD" || status < FIRST_BODY_STATUS || status == NOTHING_SENT || status == NOT_CHANGED { return .None }
+    for header in headers { if header.name == "transfer-encoding" { return .Chunked } }
+    for header in headers {
+        if header.name != "content-length" { continue }
+        let bytes: Option<u64> = try std.num.parse_u64(header.value)
+        if bytes is .Some(known) { return .Known(known) }
+    }
+    .UntilClose
+}

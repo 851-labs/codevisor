@@ -1,0 +1,73 @@
+namespace server.processes
+
+pub struct OutputLines { pub name: str, priv pending: Vec<u8>, priv last: str }
+
+pub fn OutputLines.new(name: str) -> OutputLines { OutputLines { name: name.clone(), pending: [], last: "" } }
+
+pub fn OutputLines.take(mut lines: OutputLines, bytes: [u8]) -> Vec<str> {
+    let complete: Vec<str> = []
+    for byte in bytes {
+        if byte != '\r' && byte != '\n' {
+            lines.pending.push(byte)
+            continue
+        }
+        if lines.finish() is .Some(line) { complete.push(line) }
+    }
+    complete
+}
+
+pub fn OutputLines.finish(mut lines: OutputLines) -> Option<str> {
+    let line = readable_line(std.sys.decode_utf8_lossy(lines.pending))
+    lines.pending.clear()
+    if line == "" || line == lines.last { return .None }
+    lines.last = line.clone()
+    .Some(line)
+}
+
+pub fn readable_line(line: str) -> str {
+    let letters: Vec<std.text.Char> = [letter for letter in line.chars()]
+    let readable = ""
+    let at: u64 = 0
+    while at < letters.len() {
+        let end = escape_end(letters, at)
+        if end > at {
+            at = end
+            continue
+        }
+        if !is_control(letters[at]) { readable.push_char(letters[at]) }
+        at += 1
+    }
+    std.text.trim_end(readable).clone()
+}
+
+priv fn escape_end(letters: Vec<std.text.Char>, at: u64) -> u64 {
+    if letters[at] != ESCAPE || at + 1 >= letters.len() { return at }
+    let kind = letters[at + 1]
+    if kind == '[' { return control_sequence_end(letters, at) }
+    if kind == ']' { return title_end(letters, at + 2) }
+    if is_between(kind, '@', 'Z') || kind == '\\' || kind == '^' || kind == '_' { at + 2 } else { at }
+}
+
+priv fn control_sequence_end(letters: Vec<std.text.Char>, at: u64) -> u64 {
+    let end = at + 2
+    while end < letters.len() && is_between(letters[end], '0', '?') { end += 1 }
+    while end < letters.len() && is_between(letters[end], ' ', '/') { end += 1 }
+    if end < letters.len() && is_between(letters[end], '@', '~') { end + 1 } else { at }
+}
+
+priv fn title_end(letters: Vec<std.text.Char>, from: u64) -> u64 {
+    let end = from
+    while end < letters.len() && letters[end] != BELL && letters[end] != ESCAPE { end += 1 }
+    if end < letters.len() && letters[end] == BELL { return end + 1 }
+    if end + 1 < letters.len() && letters[end + 1] == '\\' { end + 2 } else { end }
+}
+
+priv fn is_control(letter: std.text.Char) -> bool {
+    letter < ' ' && letter != '\t' && letter != '\n' || letter == DELETE
+}
+
+priv fn is_between(letter: std.text.Char, first: std.text.Char, last: std.text.Char) -> bool { letter >= first && letter <= last }
+
+priv const BELL: std.text.Char = '\u{7}'
+priv const ESCAPE: std.text.Char = '\u{1b}'
+priv const DELETE: std.text.Char = '\u{7f}'

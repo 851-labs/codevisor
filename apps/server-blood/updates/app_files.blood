@@ -1,0 +1,44 @@
+namespace server.updates
+
+priv const CHANNEL_FILE: str = "app-update-channel"
+priv const FEED_FILE: str = "app-update-feed"
+priv const STATUS_FILE: str = "app-update-status.json"
+priv const STATUS_LASTS_MS: f64 = 1800000.0
+
+pub fn machine_channel(data: str) -> Option<str> needs { std.sys.Fs } {
+    let said = file_text(data, CHANNEL_FILE)?
+    .Some(if said == "alpha" { "alpha" } else { "stable" })
+}
+
+pub fn machine_feed(data: str) -> Option<str> needs { std.sys.Fs } {
+    let said = file_text(data, FEED_FILE)?
+    if said.starts_with("http://") || said.starts_with("https://") { .Some(said) } else { .None }
+}
+
+pub fn reported_apply(data: str) -> Option<server.values.Value> needs { std.sys.Fs, std.sys.Clock } {
+    let report = server.values.parse_json_text(file_text(data, STATUS_FILE)?)?
+    let state = report.said("state")
+    if state != "installing" && state != "failed" { return .None }
+    let reported_at = server.text.moment_of(report.owned("at")?)?
+    if server.text.now_ms() - reported_at.to_f64() > STATUS_LASTS_MS { return .None }
+    .Some(shown_report(report, state))
+}
+
+priv fn shown_report(report: server.values.Value, state: str) -> server.values.Value {
+    let build = report.number_of("targetBuildNumber") ?? 0.0
+    let progress = if state == "installing" { report.number_of("progress") } else { Option<f64>.None }
+    let shown = server.values.object()
+        .with_text("state", state)
+        .with_some_text("message", report.owned("message"))
+        .with_some_text("targetVersion", report.owned("targetVersion"))
+        .with_text("at", report.said("at"))
+    if progress is .Some(part) { shown.put("progress", server.values.real(std.num.min(1.0, std.num.max(0.0, part)))) }
+    if build > 0.0 && build.floor() == build { shown.put("targetBuildNumber", server.values.real(build)) }
+    shown
+}
+
+priv fn file_text(data: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(text) = try server.files.text_of(server.files.join(data, name)) else { return .None }
+    let said = std.text.trim(text).clone()
+    if said == "" { .None } else { .Some(said) }
+}

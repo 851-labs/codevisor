@@ -1,0 +1,188 @@
+namespace server.delivery
+
+pub struct Prompt {
+    pub message: str,
+    pub text: str,
+    pub attachments: Vec<server.values.Value> = [],
+    pub origin: Option<str> = .None,
+    pub attribution: Option<server.values.Value> = .None,
+    pub sender: Option<server.values.Value> = .None,
+    pub sent_at: Option<str> = .None,
+    pub starts_turn: bool = false,
+}
+
+priv const TOKEN_FIELDS: [str; 5] = ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens"]
+priv const REFERENCES: str = "https://attachments\\.codevisor\\.invalid/([A-Za-z0-9._-]+)"
+priv const ROLES: [str; 3] = ["user", "assistant", "system"]
+
+pub fn write_event(mut store: server.app.Store, server_id: str, session: str, event: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let payload = payload_of(event)
+    let title = harness_title(event, payload)
+    if title != "" { return write_title(mut store, session, title)? }
+    let _ = store.say(event.said("kind"), session, payload.with_text("serverId", server_id))?
+}
+
+pub fn write_queue(mut store: server.app.Store, session: str) needs { server.db.Host } fails { server.db.Failure } {
+    let queue = server.chats.visible_prompts(mut store.db, session)?
+    let _ = store.say("session.queue.updated", session, server.values.object().with("queue", server.values.list(queue)))?
+}
+
+pub fn write_prompt(mut store: server.app.Store, server_id: str, session: str, prompt: Prompt) needs { server.db.Host } fails { server.db.Failure } {
+    let payload = prompt.payload(server.db.now())
+    write_event(mut store, server_id, session, output_event(payload))?
+}
+
+pub fn output_event(payload: server.values.Value) -> server.values.Value {
+    server.values.object().with_text("kind", "session.output").with_text("subjectId", "").with("payload", payload.clone())
+}
+
+pub fn Prompt.payload(prompt: Prompt, now: str) -> server.values.Value {
+    let payload = server.values.object()
+        .with_text("role", "user")
+        .with_text("messageId", prompt.message)
+        .with_text("sentAt", prompt.sent_at ?? now)
+        .with_some_flag("startsTurn", if prompt.starts_turn { .Some(true) } else { .None })
+        .with_text("text", prompt.text)
+    if prompt.attachments.len() > 0 { payload.put("attachments", server.values.list(prompt.attachments.clone())) }
+    if (prompt.origin ?? "") == "system" { payload.put("origin", server.values.text("event")) }
+    if prompt.attribution is .Some(attribution) { payload.put("attribution", attribution.clone()) }
+    if prompt.sender is .Some(sender) {
+        payload.put("sentByAgentId", server.values.text(sender.said("agentId")))
+        payload.put("sentByAgentMachineId", server.values.text(sender.said("machineId")))
+    }
+    payload
+}
+
+pub fn queued_prompt(item: server.values.Value) -> Prompt {
+    Prompt {
+        message: item.said("id"),
+        text: item.said("text"),
+        attachments: item.items_of("attachments").to_vec(),
+        origin: item.owned("origin"),
+        attribution: if item.object_of("attribution") is .Some(known) { .Some(known.to_owned()) } else { .None },
+        sender: sender_in(item),
+        sent_at: item.owned("createdAt"),
+    }
+}
+
+pub fn sender_in(item: server.values.Value) -> Option<server.values.Value> {
+    .Some(server.values.object().with_text("agentId", item.owned("sentByAgentId")?).with_text("machineId", item.owned("sentByAgentMachineId")?))
+}
+
+fn payload_of(event: server.values.Value) -> server.values.Value {
+    if event.object_of("payload") is .Some(payload) { return payload.to_owned() }
+    server.values.object().with_copy_as("value", event, "payload")
+}
+
+fn settle_steer(mut store: server.app.Store, server_id: str, session: str, settlement: server.values.Value) needs { server.db.Host } fails { server.db.Failure } {
+    let id = settlement.said("steerId")
+    if settlement.is_text("outcome", "dropped") {
+        server.chats.release_steered(mut store.db, session, .Some(id))?
+        return write_queue(mut store, session)?
+    }
+    let .Some(item) = server.chats.take_steered(mut store.db, session, id)? else { return }
+    write_queue(mut store, session)?
+    let prompt = queued_prompt(item)
+    prompt.starts_turn = settlement.is_on("startsTurn")
+    write_prompt(mut store, server_id, session, prompt)?
+    server.chats.complete_prompt(mut store.db, session, item.said("id"))?
+}
+
+fn usage_after_turn(mut store: server.app.Store, session: str, tokens: server.values.Value) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let usage = server.workspaces.session_summary(mut store.db, session)?.record("usage")
+    let total = server.values.object().with_text("sessionUpdate", "usage_update")
+    for field in TOKEN_FIELDS {
+        if tokens.number_of(field) is .Some(turn) { total.put(field, server.values.real((usage.number_of(field) ?? 0.0) + turn)) }
+    }
+    total
+}
+
+fn finalize_answer(mut store: server.app.Store, server_id: str, session: str) needs { server.db.Host } fails { server.db.Failure } {
+    let items = recent_items(mut store, session)?
+    let .Some(at) = newest_where(items, { item => item.is_text("role", "assistant") && item.is_on("isGenerating") }) else { return }
+    let item = items[at].clone()
+    let markdown = whole_answer(mut store, item)?
+    let attachments = item.items_of("attachments").to_vec()
+    for id in referenced_attachments(markdown) {
+        if attachments.find_index({ file => file.said("fileId") == id }) is .Some(_) { continue }
+        if server.attachments.file_metadata(mut store.db, id)? is .Some(metadata) { attachments.push(attachment_of(metadata)) }
+    }
+    if attachments.len() == 0 { return }
+    let payload = server.values.object()
+        .with_text("sessionUpdate", "assistant_message_finalized")
+        .with_text("markdown", markdown)
+        .with_some_text("messageId", item.owned("messageId"))
+        .with("attachments", server.values.list(attachments))
+        .with_text("serverId", server_id)
+    let _ = store.say("session.output", session, payload)?
+}
+
+fn is_echoed_prompt(event: server.values.Value) -> bool {
+    let payload = payload_of(event)
+    if payload.is_text("origin", "event") { return false }
+    if is_conversation(payload) { return payload.is_text("role", "user") }
+    payload.is_text("sessionUpdate", "user_message_chunk") && payload.text_of("parentToolCallId") is .None && has_text_content(payload)
+}
+
+priv fn is_conversation(payload: server.values.Value) -> bool {
+    if payload.text_of("text") is .None { return false }
+    if payload.has("messageId") && payload.text_of("messageId") is .None { return false }
+    if payload.has("attachments") && !(payload.get("attachments") ?? payload).is_list() { return false }
+    for role in ROLES { if payload.is_text("role", role) { return true } }
+    false
+}
+
+priv fn has_text_content(payload: server.values.Value) -> bool {
+    let content = payload.record("content")
+    content.is_text("type", "text") && content.text_of("text") is .Some(_)
+}
+
+priv fn harness_title(event: server.values.Value, payload: server.values.Value) -> str {
+    if !event.is_text("kind", "session.updated") || !payload.is_text("sessionUpdate", "session_info_update") { return "" }
+    std.text.trim(payload.said("title"))
+}
+
+priv fn write_title(mut store: server.app.Store, session: str, title: str) needs { server.db.Host } fails { server.db.Failure } {
+    if echoes_hidden_prompt(mut store, session, title)? { return }
+    let .Some(updated) = server.workspaces.set_harness_title(mut store.db, session, title)? else { return }
+    let _ = store.say("session.updated", session, updated)?
+}
+
+priv fn echoes_hidden_prompt(mut store: server.app.Store, session: str, title: str) -> bool needs { server.db.Host } fails { server.db.Failure } {
+    let items = recent_items(mut store, session)?
+    let .Some(at) = newest_where(items, { item => item.is_text("role", "user") }) else { return false }
+    if !items[at].is_text("origin", "event") { return false }
+    let shown = server.text.collapsed(title)
+    for ending in ["…", "..."] { if shown.ends_with(ending) { shown = shown[..shown.len() - ending.len].clone() } }
+    server.text.collapsed(items[at].said("text")).starts_with(shown)
+}
+
+priv fn recent_items(mut store: server.app.Store, session: str) -> Vec<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
+    server.chats.read_page(mut store.db, session, server.chats.PageRequest { limit: RECENT_ITEMS })?.items_of("items").to_vec()
+}
+
+priv fn newest_where(items: Vec<server.values.Value>, is_wanted: server.values.Value -> bool) -> Option<u64> {
+    let at = items.len()
+    while at > 0 {
+        at -= 1
+        if is_wanted(items[at]) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn whole_answer(mut store: server.app.Store, item: server.values.Value) -> str needs { server.db.Host } fails { server.db.Failure } {
+    let shown = item.said("text")
+    let resource = item.record("textResource")
+    for field in resource.items_of("fields") {
+        if (field.number_of("sizeBytes") ?? 0.0) > shown.len().to_f64() { return server.chats.read_text(mut store.db, resource.said("itemId"), resource.said("entryKey"))? }
+    }
+    shown
+}
+
+priv fn referenced_attachments(markdown: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    for reference in file_references(markdown) {
+        for found in server.text.all_matches(reference.target, REFERENCES) { ids.push(found.said(1)) }
+    }
+    server.chats.unique(ids)
+}

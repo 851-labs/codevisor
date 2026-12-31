@@ -1,0 +1,71 @@
+namespace server.clocks
+
+@derive(Copy, Eq) pub struct Due { pub at: i64, pub missed: u64 }
+
+pub const MOST_COUNTED_RUNS: u64 = 1000
+priv const MOST_STEPS: u64 = 100000
+priv const FIRST_LOOK_BACK: i64 = 60
+priv const MONTHS_IN_YEAR: i64 = 12
+
+pub fn Cron.next(cron: Cron, zone: time.TimeZone, after: i64) -> Option<i64> {
+    let local = local_seconds(zone, after)
+    let at = cron.next_match(local + 1)?
+    let first = instant_of(zone, at, .Earlier)
+    if first > after { return .Some(first) }
+    .Some(std.num.max(instant_of(zone, at, .Later), after + 1))
+}
+
+pub fn Cron.due(cron: Cron, zone: time.TimeZone, after: i64, now: i64) -> Option<Due> {
+    let latest = after
+    let count: u64 = 0
+    while cron.next(zone, latest) is .Some(run) && run <= now {
+        if count == MOST_COUNTED_RUNS { return .Some(Due { at: cron.latest(zone, latest, now), missed: count }) }
+        latest = run
+        count += 1
+    }
+    if count == 0 { return .None }
+    .Some(Due { at: latest, missed: count - 1 })
+}
+
+priv fn Cron.latest(cron: Cron, zone: time.TimeZone, known: i64, now: i64) -> i64 {
+    let back = FIRST_LOOK_BACK
+    while now - back > known && !cron.runs_between(zone, now - back, now) { back = back * 2 }
+    let latest = std.num.max(known, now - back)
+    while cron.next(zone, latest) is .Some(run) && run <= now { latest = run }
+    latest
+}
+
+priv fn Cron.runs_between(cron: Cron, zone: time.TimeZone, from: i64, to: i64) -> bool { cron.next(zone, from) is .Some(run) && run <= to }
+
+priv fn Cron.next_match(cron: Cron, from: i64) -> Option<i64> {
+    let local = from
+    for _ in 0..MOST_STEPS {
+        let civil = civil_at(local)
+        let jumped = cron.jump(civil, local)
+        if jumped == local { return .Some(local) }
+        local = jumped
+    }
+    .None
+}
+
+priv fn Cron.jump(cron: Cron, civil: Civil, local: i64) -> i64 {
+    if !allows(cron.months, civil.month) { return start_of_next_month(civil) }
+    if !cron.allows_day(civil, local) { return local - floor_rem(local, SECONDS_IN_DAY) + SECONDS_IN_DAY }
+    if !allows(cron.hours, civil.hour) { return local - floor_rem(local, SECONDS_IN_HOUR) + SECONDS_IN_HOUR }
+    if !allows(cron.minutes, civil.minute) { return local - floor_rem(local, SECONDS_IN_MINUTE) + SECONDS_IN_MINUTE }
+    if !allows(cron.seconds, civil.second) { return local + 1 }
+    local
+}
+
+priv fn Cron.allows_day(cron: Cron, civil: Civil, local: i64) -> bool {
+    if cron.days.len() == 0 { return allows(cron.weekdays, weekday_at(local)) }
+    if cron.weekdays.len() == 0 { return allows(cron.days, civil.day) }
+    cron.days.contains(civil.day) || cron.weekdays.contains(weekday_at(local))
+}
+
+priv fn allows(values: Vec<i64>, value: i64) -> bool { values.len() == 0 || values.contains(value) }
+
+priv fn start_of_next_month(civil: Civil) -> i64 {
+    if civil.month == MONTHS_IN_YEAR { return seconds_of(Civil { year: civil.year + 1, month: 1, day: 1 }) }
+    seconds_of(Civil { year: civil.year, month: civil.month + 1, day: 1 })
+}

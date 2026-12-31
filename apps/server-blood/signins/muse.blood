@@ -1,0 +1,76 @@
+namespace server.signins
+
+priv const MUSE_PAGE: str = "https://dev.meta.ai"
+priv const MUSE_PATIENCE_NS: u64 = 600000000000
+priv const MUSE_LOOK_NS: u64 = 100000000
+priv const UNVERIFIED_MUSE_KEY: str = "Muse Code couldn't verify that API key."
+
+fn open_muse(app: server.app.App, place: Place) -> Talk needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = start_talk(app, place, ["serve", "--no-session-log"], server.muse.dialect(false))?
+    let greeted = try talk.greet_muse()
+    if greeted is .Err(failure) {
+        Talk.end(move talk, app)
+        fail failure.clone()
+    }
+    move talk
+}
+
+fn save_muse_key(app: server.app.App, account: server.values.Value, key: str) needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure, server.link.Failure } {
+    let place = place_of(app, account)?
+    heard(try send_muse_key(app, place, key))?
+    if !is_usable(settle_sign_in(app, account.said("id"))?) { fail server.http.refused(500, UNVERIFIED_MUSE_KEY) }
+}
+
+fn sign_out_of_muse(app: server.app.App, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = open_muse(app, place)?
+    defer Talk.end(move talk, app)
+    let _ = talk.ask("account/logout", server.values.object())?
+}
+
+fn Attempt.sign_in_to_muse(attempt: Attempt, place: Place) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = open_muse(attempt.app, place)?
+    let ending = try attempt.follow_muse(talk)
+    Talk.end_fully(move talk)
+    match ending? {
+        .Granted => attempt.say_outcome(attempt.adopt()),
+        .Refused => attempt.say_outcome(false),
+        .Dropped => {},
+    }
+}
+
+priv fn send_muse_key(app: server.app.App, place: Place, key: str) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let talk = open_muse(app, place)?
+    defer Talk.end(move talk, app)
+    let _ = talk.ask("account/loginStart", server.values.object().with_text("apiKey", key).with_text("type", "apiKey"))?
+}
+
+priv fn Talk.greet_muse(talk: Talk) needs { server.app.AppHost } fails { server.harness.Failure } {
+    let welcome = talk.ask("initialize", server.muse.introduction())?
+    server.muse.check_welcome(talk.client, welcome)?
+}
+
+priv fn Attempt.follow_muse(attempt: Attempt, talk: Talk) -> Ending needs { server.app.AppHost } fails { server.harness.Failure } {
+    let started = talk.ask("account/loginStart", server.values.object().with_text("type", "deviceCode"))?
+    let until = std.sys.Clock.now() + MUSE_PATIENCE_NS
+    attempt.show(server.values.object()
+        .with_text("kind", "deviceCode")
+        .with_text("verificationUrl", started.owned("verificationUrl") ?? MUSE_PAGE)
+        .with_text("userCode", started.said("userCode")))
+    loop {
+        if attempt.app.is_closing() { return .Dropped }
+        if move attempt.next_word(0) is .Some(word) {
+            let _: Option<server.values.Value> = try talk.ask("account/loginCancel", server.values.object())
+            Word.release(move word)
+            return .Dropped
+        }
+        if std.sys.Clock.now() >= until {
+            let _: Option<server.values.Value> = try talk.ask("account/loginCancel", server.values.object())
+            return .Refused
+        }
+        match talk.next(MUSE_LOOK_NS) {
+            .Some(.Notice { method: "account/loginCompleted", params }) => return if params.said("outcome") == "granted" { .Granted } else { .Refused },
+            .Some(.Ended { .. }) => return .Refused,
+            _ => {},
+        }
+    }
+}

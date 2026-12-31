@@ -1,0 +1,115 @@
+namespace server.archives
+
+pub fn archive_unused(app: server.app.App, checkout: server.values.Value) needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let server_id = app.settings.id.clone()
+    let id = checkout.said("id")
+    if checkout.has("retiredAt") || checkout.said("serverId") != server_id { return }
+    if app.with_store({ mut store => server.workspaces.is_checkout_in_use(mut store.db, id)? })? { return }
+    let project_id = checkout.said("projectId")
+    let .Some(worktree) = worktree_at(app, project_id, checkout.said("path"))? else { return }
+
+    let folder = project_folder(app, project_id)?
+    let env = server.projects.git_environment(app)?
+    let path = worktree.said("path")
+    let snapshot = app.runner.checkouts("snapshotWorktree", [server.values.text(folder), server.values.text(path), server.values.text(worktree.said("id")), env.clone()])?
+    let record = archive_record(worktree, snapshot).with_text("createdAt", server.db.now())
+    let _ = app.with_store({ mut store => server.workspaces.save_archived_worktree(mut store.db, record.clone().with_text("state", "pending"))? })?
+    trash_worktree(app, folder, worktree, env)?
+    app.with_store({ mut store =>
+        let _ = server.workspaces.save_archived_worktree(mut store.db, record.clone().with_text("state", "complete"))?
+        server.workspaces.delete_worktree(mut store.db, worktree.said("id"))?
+    })?
+}
+
+pub struct Restored { pub has_files: bool, pub renamed: Option<str> }
+
+pub fn restore_archived(app: server.app.App, checkout: server.values.Value) -> Restored needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    let .Some(name) = checkout.owned("worktreeName") else { return Restored { has_files: true, renamed: .None } }
+    let .Some(archived) = archived_of(app, checkout)? else { return Restored { has_files: has_worktree(app, checkout)?, renamed: .None } }
+
+    let project = checkout.said("projectId")
+    let folder = project_folder(app, project)?
+    let env = server.projects.git_environment_in(app, folder)?
+    let taken = [worktree.said("name") for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, project)? })? if worktree.said("serverId") == app.settings.id]
+    let request = server.values.object()
+        .with_text("repoDir", folder)
+        .with_text("worktreesDirectory", server.files.folder_of(path_beside(app, project, checkout.said("path"), "restored")))
+        .with_copy("originalName", archived)
+        .with_copy("parentSha", archived)
+        .with_copy("snapshotRef", archived)
+        .with("takenNames", server.values.set_of(taken))
+        .with("env", env.clone())
+    let restored = app.runner.checkouts("restoreWorktree", [request])?
+    let id = archived.said("id")
+    let renamed = restored.said("name")
+    app.with_store({ mut store =>
+        let _ = server.workspaces.create_worktree(mut store.db, project, renamed, restored.said("branch"), .Some(id.clone()))?
+        server.workspaces.delete_archived_worktree(mut store.db, id)?
+    })?
+    let has_files = restored.is_on("restoredFromSnapshot")
+    if has_files { let _ = app.runner.checkouts("deleteSnapshot", [server.values.text(folder), server.values.text(id), env])? }
+    if renamed == name { return Restored { has_files, renamed: .None } }
+
+    move_chats(app, checkout.said("id"), renamed)?
+    Restored { has_files, renamed: .Some(renamed) }
+}
+
+pub fn archived_of(app: server.app.App, checkout: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = checkout.owned("worktreeId") ?? return .None
+    for archived in app.with_store({ mut store => server.workspaces.archived_worktrees(mut store.db, checkout.said("projectId"))? })? { if archived.said("id") == id { return .Some(archived.clone()) } }
+    .None
+}
+
+pub fn default_checkout(app: server.app.App, workspace: server.values.Value) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    let id = workspace.owned("defaultCheckoutId") ?? return .None
+    app.with_store({ mut store => server.workspaces.checkout(mut store.db, id)? })?
+}
+
+pub fn path_beside(app: server.app.App, project: str, previous: str, name: str) -> str {
+    let places = app.settings.places()
+    if previous == places.legacy_worktree(project, server.db.last_part(previous)) { return places.legacy_worktree(project, name) }
+    places.unindexed_worktree(project, name)
+}
+
+pub fn project_folder(app: server.app.App, project: str) -> str needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } { server.projects.location_or_fail(app, server.projects.project_or_fail(app, project)?)?.said("folderPath") }
+
+fn trash_worktree(app: server.app.App, folder: str, worktree: server.values.Value, env: server.values.Value) needs { server.app.AppHost } fails { server.link.Failure } {
+    let options = server.values.object().with_text("trashRoot", app.settings.trash_root()).with_text("worktreeId", worktree.said("id")).with("env", env.clone())
+    let _ = app.runner.checkouts("removeArchivedWorktreeFiles", [server.values.text(folder), server.values.text(worktree.said("path")), server.values.text(worktree.said("branch")), options])?
+}
+
+priv fn worktree_at(app: server.app.App, project: str, path: str) -> Option<server.values.Value> needs { server.app.AppHost } fails { server.db.Failure } {
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, project)? })? {
+        if worktree.said("serverId") == app.settings.id && worktree.said("path") == path { return .Some(worktree.clone()) }
+    }
+    .None
+}
+
+priv fn has_worktree(app: server.app.App, checkout: server.values.Value) -> bool needs { server.app.AppHost } fails { server.db.Failure } {
+    for worktree in app.with_store({ mut store => server.workspaces.worktrees(mut store.db, checkout.said("projectId"))? })? {
+        if worktree.said("serverId") != app.settings.id { continue }
+        let is_same = worktree.owned("id") == checkout.owned("worktreeId") || (!checkout.has("retiredAt") && worktree.said("path") == checkout.said("path"))
+        if is_same { return true }
+    }
+    false
+}
+
+priv fn move_chats(app: server.app.App, checkout: str, name: str) needs { server.app.AppHost } fails { server.db.Failure } {
+    app.with_store({ mut store =>
+        for chat in server.workspaces.sessions(mut store.db)? {
+            if chat.said("checkoutId") != checkout { continue }
+            let _ = server.workspaces.update_session(mut store.db, chat.said("id"), server.values.object().with_text("worktreeName", name))?
+        }
+    })?
+}
+
+priv fn archive_record(worktree: server.values.Value, snapshot: server.values.Value) -> server.values.Value {
+    server.values.object()
+        .with_copy("id", worktree)
+        .with_copy("projectId", worktree)
+        .with_copy("serverId", worktree)
+        .with_text("originalName", worktree.said("name"))
+        .with_copy("branch", worktree)
+        .with_copy("parentSha", snapshot)
+        .with_copy("snapshotRef", snapshot)
+}

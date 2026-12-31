@@ -1,0 +1,50 @@
+namespace server.values
+
+test "reads and writes JSON the way JavaScript does" {
+    let json = "{\"a\":1,\"b\":[true,null,-2.5,\"é\\n\"],\"c\":{\"d\":1e+21},\"big\":9007199254740991}"
+    let value = parse_json_text(json) ?? null()
+    assert value.to_json() == json
+}
+
+test "keeps the last of two fields with one name" {
+    let value = parse_json_text("{\"a\":1,\"b\":2,\"a\":3}") ?? null()
+    assert value.to_json() == "{\"a\":3,\"b\":2}"
+}
+
+test "refuses text that isn't JSON" {
+    assert parse_json_text("{\"a\":}") is .None
+    assert parse_json_text("{} trailing") is .None
+    assert parse_json_text("") is .None
+}
+
+test "replaces halves of characters instead of refusing them" {
+    let value = parse_json_text("{\"a\":\"x\\ud83d\"}") ?? null()
+    assert value.is_text("a", "x\u{fffd}")
+}
+
+test "leaves out what isn't there" {
+    let value = object().with_text("a", "x").with_some_text("b", .None).with_some_flag("c", .Some(false))
+    assert value.to_json() == "{\"a\":\"x\",\"c\":false}"
+}
+
+test "follows a path" {
+    let value = parse_json_text("{\"a\":{\"b\":{\"c\":\"deep\"}}}") ?? null()
+    assert (value.at(["a", "b"]) ?? value).is_text("c", "deep")
+    assert value.at(["a", "x", "c"]) is .None
+}
+
+test "compares objects whatever their field order" {
+    let one = parse_json_text("{\"a\":1,\"b\":[1,2]}") ?? null()
+    assert one.same_as(parse_json_text("{\"b\":[1,2],\"a\":1}") ?? null())
+    assert !one.same_as(parse_json_text("{\"b\":[2,1],\"a\":1}") ?? null())
+    assert !one.same_as(parse_json_text("{\"b\":[1,2]}") ?? null())
+}
+
+test "goes through CBOR unchanged" {
+    let value = parse_json_text("{\"a\":-1,\"b\":[true,null,2.5,\"é\"],\"c\":{},\"d\":4294967296}") ?? null()
+    let encoder = cbor.Encoder.new()
+    value.write(mut encoder)
+    let data = encoder.finish()
+    let doc = cbor.Doc.parse(data.view_of())?
+    assert (read_node(doc, doc.root(), data.view_of()) ?? null()).same_as(value)
+}

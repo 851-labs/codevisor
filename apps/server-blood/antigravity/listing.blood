@@ -1,0 +1,58 @@
+namespace server.antigravity
+
+priv const RECENT_CONVERSATIONS: str = "SELECT * FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 500"
+priv const FIRST_IN_MILLISECONDS: f64 = 1000000000000.0
+priv const FILE_SCHEME: str = "file://"
+
+pub fn saved_sessions(host: server.harness.Host, opening: server.harness.Opening) -> Vec<server.harness.SavedSession> needs { server.harness.HarnessHost } {
+    let launch = account_launch(opening.launch_env(host.shell_env()))
+    let root = launch.folder.clone() ?? server.files.join(host.home, ".gemini")
+    let sessions: Vec<server.harness.SavedSession> = []
+    for row in server.sqlite.rows_in(server.files.join(root, "antigravity-cli/conversation_summaries.db"), RECENT_CONVERSATIONS) {
+        if saved_session(row) is .Some(session) { sessions.push(session) }
+    }
+    sessions
+}
+
+priv fn saved_session(row: server.values.Value) -> Option<server.harness.SavedSession> {
+    if row.filled("parent_conversation_id") is .Some(_) || (row.number_of("nesting_depth") ?? 0.0) > 0.0 { return .None }
+    let updated = moment_in(row)?
+    .Some(server.harness.SavedSession {
+        id: row.filled("conversation_id")?,
+        folder: workspace_in(row.filled("workspace_uris")?)?,
+        title: server.text.either(trimmed(row, "title"), trimmed(row, "preview")),
+        updated_ms: .Some(updated),
+    })
+}
+
+priv fn trimmed(row: server.values.Value, name: str) -> Option<str> {
+    let text = std.text.trim(row.owned(name)?).clone()
+    if text == "" { .None } else { .Some(text) }
+}
+
+priv fn moment_in(row: server.values.Value) -> Option<i64> {
+    let written = row.owned("last_modified_time") ?? ""
+    let known = row.number_of("last_modified_time") ?? std.num.parse_f64(written) ?? 0.0
+    if known == 0.0 { return server.text.moment_of(written) }
+    .Some((if known < FIRST_IN_MILLISECONDS { known * 1000.0 } else { known }).to_i64())
+}
+
+priv fn workspace_in(written: str) -> Option<str> {
+    for entry in workspaces_in(written) { if folder_from(std.text.trim(entry).clone()) is .Some(folder) { return .Some(folder) } }
+    .None
+}
+
+priv fn workspaces_in(written: str) -> Vec<str> {
+    let .Some(parsed) = server.values.parse_json_text(written) else { return [entry.clone() for entry in written.split(",")] }
+    if parsed.is_list() { return parsed.texts() }
+    if parsed.as_text() is .Some(text) { [text.to_owned()] } else { [] }
+}
+
+priv fn folder_from(entry: str) -> Option<str> {
+    if entry.starts_with("/") { return .Some(entry.clone()) }
+    let .Ok(rest) = try entry.strip_prefix(FILE_SCHEME) else { return .None }
+    let encoded = (rest.strip_prefix("localhost") ?? rest).clone()
+    if !encoded.starts_with("/") || std.text.lower(encoded).contains("%2f") { return .None }
+    let path = ""
+    match try std.enc.push_percent_decode(mut path, encoded) { .Ok(_) => .Some(path), .Err(_) => .None }
+}

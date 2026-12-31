@@ -1,0 +1,18 @@
+namespace server.sessions
+
+pub fn matches_labels(labels: server.values.Value, request: server.http.Request) -> bool fails { server.http.Refused } {
+    for filter in request.all_asked("label") { if !matches_label(labels, filter)? { return false } }
+    true
+}
+
+priv fn matches_label(labels: server.values.Value, filter: str) -> bool fails { server.http.Refused } {
+    let .Ok(at) = (try filter.find("=")) else {
+        refuse_nameless(filter)?
+        return labels.has(filter)
+    }
+    let name = filter[..at].clone()
+    refuse_nameless(name)?
+    labels.is_text(name, filter[at + 1..])
+}
+
+priv fn refuse_nameless(name: str) fails { server.http.Refused } { if name == "" { fail server.http.bad_request("label filters must look like key=value") } }

@@ -1,0 +1,83 @@
+namespace server.copies
+
+priv const WAIT_MS: f64 = 60000.0
+
+pub fn copy_reply(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.along("/v1/workspaces/:id/mirrors")? is .Some(found) { return listed_or_started(app, request, mut connection, found.said("id"))? }
+    if request.along("/v1/sessions/:id/mirrors")? is .Some(found) { return listed_or_started(app, request, mut connection, workspace_of(app, found.said("id"))?)? }
+    if request.at("POST", "/v1/sessions/:id/mirrors/:machine/wait")? is .Some(found) {
+        let workspace = workspace_of(app, found.said("id"))?
+        let body = connection.shaped("WorkspaceMirrorWaitRequest")?
+        return .Some(waited(app, workspace, found.said("machine"), body, mut connection)?)
+    }
+    if request.along("/v1/workspaces/:id/mirrors/:machine")? is .Some(found) { return shown_or_stopped(app, request, found.said("id"), found.said("machine"))? }
+    if request.along("/v1/sessions/:id/mirrors/:machine")? is .Some(found) { return shown_or_stopped(app, request, workspace_of(app, found.said("id"))?, found.said("machine"))? }
+    .None
+}
+
+priv fn workspace_of(app: server.app.App, chat: str) -> str needs { server.app.AppHost } fails { server.http.Refused } {
+    let found: Option<server.values.Value> = try server.sessions.summary_of(app, chat)
+    if found is .Some(session) { if session.owned("workspaceId") is .Some(workspace) { return workspace } }
+    fail server.http.refused(409, "This agent isn't in a workspace, so there's nothing to mirror")
+}
+
+priv fn listed_or_started(app: server.app.App, request: server.http.Request, mut connection: server.http.Connection, workspace: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused, server.http.Gone, server.db.Failure, server.link.Failure } {
+    if request.method == "GET" {
+        let copies = [shown(app, copy) for copy in app.copies.all() if std.text.lower(copy.record.workspace) == std.text.lower(workspace)]
+        return .Some(server.http.ok(server.values.object().with("items", server.values.list(copies))))
+    }
+    if request.method != "POST" { return .None }
+    let body = connection.shaped("WorkspaceMirrorStartRequest")?
+    let source = source_of(app, workspace)?
+    let target = mirrorable(app, body.said("machine"))?
+    let copy = server.http.allowed(try start(app, source, target))?
+    .Some(server.http.ok(shown(app, copy)))
+}
+
+priv fn shown_or_stopped(app: server.app.App, request: server.http.Request, workspace: str, machine: str) -> Option<server.http.Reply> needs { server.app.AppHost } fails { server.http.Refused } {
+    if request.method != "GET" && request.method != "DELETE" { return .None }
+    let target = target_named(app, machine)?
+    let key = key_of(workspace, target.id)
+    if request.method == "DELETE" {
+        if !stop(app, key) { fail no_copy(target) }
+        return .Some(server.http.ok(server.values.object().with_flag("stopped", true)))
+    }
+    .Some(server.http.ok(shown(app, app.copies.get(key) ?? fail no_copy(target))))
+}
+
+priv fn waited(app: server.app.App, workspace: str, machine: str, body: server.values.Value, mut connection: server.http.Connection) -> server.http.Reply needs { server.app.AppHost } fails { server.http.Refused } {
+    let target = target_named(app, machine)?
+    let patience = std.f64.max(body.number_of("timeoutMs") ?? WAIT_MS, 0.0).to_u64()
+    let waited = wait(app, key_of(workspace, target.id), patience, { => app.is_closing() || connection.is_gone() }) ?? fail no_copy(target)
+    server.http.ok(shown(app, waited.copy).with_flag("timedOut", waited.timed_out))
+}
+
+priv fn shown(app: server.app.App, copy: Copy) -> server.values.Value needs { server.app.AppHost } { copy.shown(has_pending_changes(app, copy.record.key())) }
+
+priv fn no_copy(target: Target) -> server.http.Refused { server.http.Refused { status: 404, message: "This workspace has no mirror on ${target.name}", code: .Some("not_found"), details: .None } }
+
+priv fn source_of(app: server.app.App, workspace: str) -> Source needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
+    let known = app.with_store({ mut store => server.workspaces.workspace(mut store.db, server.db.canonical_id(workspace))? })?
+    if known is .Some(found) {
+        if found.owned("rootDirectory") is .Some(root) { return Source { workspace: found.said("id"), name: found.said("name"), root } }
+    }
+    fail server.http.refused(409, "This workspace has no folder on this machine to mirror")
+}
+
+priv fn target_named(app: server.app.App, machine: str) -> Target fails { server.http.Refused } { target_of(server.fleet.find(app, machine), machine)? }
+
+priv fn mirrorable(app: server.app.App, machine: str) -> Target fails { server.http.Refused } {
+    let found = server.fleet.find(app, machine)
+    if found is .There { peer } {
+        if peer.presence.has("ephemeral") { fail server.http.coded(400, "${peer.name} is a sandbox, and sandboxes can't hold workspace mirrors. Run commands there with exec, or mirror to one of the user's own machines.", "sandbox_target") }
+    }
+    target_of(found, machine)?
+}
+
+priv fn target_of(found: server.fleet.Found, machine: str) -> Target fails { server.http.Refused } {
+    match found {
+        .Here => fail server.http.refused(400, "That's this machine; the workspace is already here"),
+        .Nowhere => fail server.http.coded(404, "No machine \"$machine\" on this account", "not_found"),
+        .There { peer } => Target { id: peer.id.clone(), name: peer.name.clone() },
+    }
+}

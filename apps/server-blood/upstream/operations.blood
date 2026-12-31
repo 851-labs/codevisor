@@ -1,0 +1,237 @@
+namespace server.upstream
+
+pub struct Making { pub credential: Option<server.values.Value> = .None, pub in_background: bool = false }
+
+priv const LIVE_STATES: str = "connected connecting"
+
+pub fn listed_servers(app: server.app.App) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    refresh_builtins(app)?
+    let shown: Vec<server.values.Value> = []
+    for entry in all_records(app)? { shown.push(public_server(app, entry)?) }
+    shown
+}
+
+pub fn shown_server(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } { public_server(app, record_of(app, id)?)? }
+
+pub fn connect_server(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    app.upstreams.close(app, id)
+    if server.gateway.is_builtin(id) { return connect_builtin(app, id)? }
+    Upstream.release(move connected(app, id)?)
+    shown_server(app, id)?
+}
+
+pub fn create_server(app: server.app.App, request: server.values.Value, making: Making) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    check_request(request)?
+    let auth = auth_for(request)?
+    let id = server.db.new_id()
+    let is_web = !request.is_text("transport", "stdio")
+    let url: Option<str> = if is_web { .Some(server_url(request.owned("url"))?) } else { .None }
+    let secrets = with_known_discovery(app, with_credential(initial_secrets(request, auth, id), making.credential), url)
+    let holds_credential = if making.credential is .Some(credential) { !credential.is_null() } else { false }
+    let waits_for_sign_in = auth == "oauth" && !holds_credential
+    let entry = server.values.object()
+        .with_text("id", id)
+        .with_text("name", std.text.trim(request.said("name")))
+        .with_text("kind", "managed")
+        .with_text("transport", request.said("transport"))
+        .with_some_text("url", url)
+        .with_some_text("command", if is_web { .None } else { request.owned("command") })
+        .with("args", server.values.texts(request.texts_of("args")))
+        .with_flag("enabled", request.flag_of("enabled") ?? true)
+        .with_text("authType", auth)
+        .with_copy("oauthScope", request)
+        .with_text("connectionState", if waits_for_sign_in { "needsAuthorization" } else { DISCONNECTED.clone() })
+        .with_number("toolCount", 0)
+        .with_text("secretCipher", sealed_secrets(app, secrets)?)
+        .with_copy("catalogId", request)
+        .with_copy("catalogVersion", request)
+    let saved = stored(try app.with_store({ mut store => server.mcp.save_server(mut store.db, entry)? }))?
+    announce_server(app, id)
+    let connects = saved.is_on("enabled") && !waits_for_sign_in
+    if making.in_background {
+        app.later(if connects { .ConnectServer } else { .RestockTools }, server.values.text(id))
+        return public_server(app, saved)?
+    }
+    if connects { connect_for_errand(app, id) } else { server.gateway.refresh_inventories(app) }
+    shown_server(app, id)?
+}
+
+pub fn update_server(app: server.app.App, id: str, request: server.values.Value, credential: Option<server.values.Value>) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let current = record_of(app, id)?
+    if !current.is_on("canEdit") { return switch_builtin(app, current, request)? }
+    let url = server.text.either(request.owned("url"), current.owned("url"))
+    let command = server.text.either(request.owned("command"), current.owned("command"))
+    check_request(request.clone().with_text("transport", current.said("transport")).with_some_text("url", url).with_some_text("command", command))?
+
+    let before = secrets_of(app, current)?
+    let after = with_credential(updated_secrets(before, request), credential)
+    let has_new_credential = !part_of(before.record("oauth"), "credential").same_as(part_of(after.record("oauth"), "credential"))
+    let next = Edit { current, request: request.clone(), url, command, before, after, credential: credential.clone(), has_new_credential }
+    if has_new_credential { app.upstreams.end_session(id) }
+    if next.changes_definition() || !next.is_on() { app.upstreams.close(app, id) }
+    let patch = next.patch()
+    let saved = if next.before.same_as(next.after) { save_record(app, id, patch)? } else { replace_secrets(app, id, patch, { latest => with_credential(updated_secrets(latest, request), credential) })? }
+    let connects = saved.is_on("enabled") && !next.waits_for_sign_in() && !app.upstreams.is_live(id) && !app.suppressed.has(saved.said("name"))
+    if connects { app.later(.ConnectServer, server.values.text(id)) } else { server.gateway.refresh_inventories(app) }
+    shown_server(app, id)?
+}
+
+pub fn remove_server(app: server.app.App, id: str) needs { server.app.AppHost } fails { Problem } {
+    let current = record_of(app, id)?
+    let name = current.said("name")
+    if !current.is_on("canRemove") { fail problem("$name cannot be removed") }
+    app.upstreams.close(app, id)
+    app.upstreams.end_session(id)
+    let subscriptions = stored(try app.with_store({ mut store => server.mcp.delete_server(mut store.db, id)? }))?
+    announce_server(app, id)
+    server.plugins.server_was_removed(app, id, name, subscriptions)
+    server.gateway.refresh_inventories(app)
+}
+
+pub fn tools_of_server(app: server.app.App, id: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    let entry = record_of(app, id)?
+    let tools = if server.gateway.is_builtin(id) { server.gateway.builtin_tools(app, id) } else { connected_tools(app, id)? }
+    [server.values.object()
+        .with_text("serverId", id)
+        .with_text("serverName", entry.said("name"))
+        .with_text("name", tool.said("name"))
+        .with_copy("title", tool)
+        .with_copy("description", tool)
+        .with_copy("inputSchema", tool) for tool in tools]
+}
+
+pub fn servers_shown_for(app: server.app.App, project: Option<str>, chat: Option<str>) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    let known = stored(try app.with_store({ mut store => server.mcp.servers_for(mut store.db, project, chat)? }))?
+    let shown: Vec<server.values.Value> = []
+    for entry in known { if !app.suppressed.has(entry.said("name")) { shown.push(public_server(app, entry)?) } }
+    shown
+}
+
+pub fn suppress(app: server.app.App, names: Vec<str>) needs { server.app.AppHost } fails { Problem } {
+    app.suppressed.clear()
+    for name in names { let _ = app.suppressed.add(name) }
+    if names.len() > 0 {
+        for entry in all_records(app)? {
+            let id = entry.said("id")
+            if !names.contains(entry.said("name")) || !app.upstreams.is_live(id) { continue }
+            app.upstreams.close(app, id)
+            let _ = save_record(app, id, state_patch(DISCONNECTED))?
+        }
+    }
+    server.gateway.refresh_inventories(app)
+}
+
+priv struct Edit {
+    current: server.values.Value,
+    request: server.values.Value,
+    url: Option<str>,
+    command: Option<str>,
+    before: server.values.Value,
+    after: server.values.Value,
+    credential: Option<server.values.Value>,
+    has_new_credential: bool,
+}
+
+priv fn Edit.chosen(edit: Edit, name: str) -> Option<server.values.Value> {
+    if edit.request.object_of(name) is .None && edit.request.has(name) { return edit.request.part(name) }
+    edit.current.part(name)
+}
+
+priv fn Edit.is_on(edit: Edit) -> bool { edit.request.flag_of("enabled") ?? edit.current.is_on("enabled") }
+
+priv fn Edit.auth(edit: Edit) -> str { edit.request.owned("authType") ?? edit.current.said("authType") }
+
+priv fn Edit.waits_for_sign_in(edit: Edit) -> bool { edit.auth() == "oauth" && !has_sign_in(edit.after) }
+
+priv fn Edit.changes_definition(edit: Edit) -> bool {
+    let current = edit.current
+    let has_new_args = !(edit.chosen("args") ?? server.values.missing()).same_as(part_of(current, "args"))
+    let has_new_scope = edit.request.owned("oauthScope") is .Some(_) && edit.request.owned("oauthScope") != current.owned("oauthScope")
+    edit.has_new_credential || edit.url != current.owned("url") || edit.command != current.owned("command") || has_new_args || has_new_scope || edit.auth() != current.said("authType") || !has_same_connection(edit.before, edit.after)
+}
+
+priv fn Edit.patch(edit: Edit) -> server.values.Value {
+    let current = edit.current
+    let was_live = std.text.split(LIVE_STATES, " ").any({ state => current.is_text("connectionState", state) })
+    let resets = edit.changes_definition() || (!edit.is_on() && was_live)
+    let patch = server.values.object()
+        .with_text("name", edit.request.owned("name") ?? current.said("name"))
+        .with_some_text("url", edit.url)
+        .with_some_text("command", edit.command)
+        .with_some("args", edit.chosen("args"))
+        .with_flag("enabled", edit.is_on())
+        .with_text("authType", edit.auth())
+        .with_some("oauthScope", edit.chosen("oauthScope"))
+    if resets {
+        patch.put("connectionState", server.values.text(if edit.waits_for_sign_in() { "needsAuthorization" } else { DISCONNECTED }))
+        patch.put("toolCount", server.values.number(0))
+    } else if current.owned("detail") is .Some(detail) { patch.put("detail", server.values.text(detail)) }
+    if edit.has_new_credential && edit.credential is .Some(given) {
+        if given.is_null() { patch.put("detail", server.values.text("${current.said("name")} was signed out on another of your machines. Authorize it again.")) }
+    }
+    patch
+}
+
+priv fn part_of(value: server.values.Value, name: str) -> server.values.Value { value.part(name) ?? server.values.missing() }
+
+priv fn auth_for(request: server.values.Value) -> str needs { server.https.Https } fails { Problem } {
+    if request.is_text("transport", "stdio") { return "none" }
+    if request.owned("authType") is .Some(auth) { return auth.clone() }
+    detected_auth(request.said("url"))?.said("authType")
+}
+
+priv fn with_known_discovery(app: server.app.App, secrets: server.values.Value, url: Option<str>) -> server.values.Value needs { std.sys.Clock } {
+    let .Some(address) = url else { return secrets.clone() }
+    let .Some(state) = app.upstreams.discovery(address) else { return secrets.clone() }
+    if !secrets.has("oauth") { return secrets.clone() }
+    secrets.clone().with("oauth", secrets.record("oauth").with("discoveryState", state))
+}
+
+priv fn connected_tools(app: server.app.App, id: str) -> Vec<server.values.Value> needs { server.app.AppHost } fails { Problem } {
+    let line = connected(app, id)?
+    let tools = line.about().tools
+    Upstream.release(move line)
+    tools
+}
+
+priv fn connect_builtin(app: server.app.App, id: str) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let trouble = server.gateway.check_builtin(app, id)
+    let state = server.gateway.builtin_standing(app, id, true).without("detail").with_text("connectionState", state_after(id, trouble)).with_some_text("detail", trouble.clone())
+    let saved = save_record(app, id, state)?
+    if trouble is .Some(detail) { fail problem(detail) }
+    public_server(app, saved)?
+}
+
+priv fn switch_builtin(app: server.app.App, current: server.values.Value, request: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { Problem } {
+    let id = current.said("id")
+    let has_more = request.names().to_vec().any({ name => name != "enabled" })
+    if has_more || !server.gateway.is_builtin(id) { fail problem("${current.said("name")} is managed by Codevisor") }
+    let is_on = request.flag_of("enabled") ?? current.is_on("enabled")
+    let saved = save_record(app, id, server.gateway.builtin_standing(app, id, is_on).with_flag("enabled", is_on))?
+    if server.gateway.is_automation(id) { follow_switch(app, id, saved) }
+    server.gateway.refresh_inventories(app)
+    shown_server(app, id)?
+}
+
+priv fn follow_switch(app: server.app.App, id: str, saved: server.values.Value) needs { server.app.AppHost } {
+    if !saved.is_on("enabled") { return server.gateway.close_automation(app, id) }
+    if saved.is_text("connectionState", "needsSetup") { return app.later(.SetUpBrowser, server.values.object()) }
+    if !saved.is_text("connectionState", "unavailable") { let _: Option<server.values.Value> = try connect_builtin(app, id) }
+}
+
+pub fn set_up_browser(app: server.app.App) needs { server.app.AppHost } { let _: Option<server.values.Value> = try connect_builtin(app, "browser") }
+
+priv fn state_after(id: str, trouble: Option<str>) -> str {
+    if trouble is .None { return "connected" }
+    if id == "browser" { "needsSetup" } else { "unavailable" }
+}
+
+priv fn refresh_builtins(app: server.app.App) needs { server.app.AppHost } fails { Problem } {
+    for entry in all_records(app)? {
+        let id = entry.said("id")
+        if !server.gateway.is_builtin(id) { continue }
+        let state = server.gateway.builtin_standing(app, id, entry.is_on("enabled"))
+        let is_same = entry.said("connectionState") == state.said("connectionState") && entry.owned("detail") == state.owned("detail") && entry.number_of("toolCount") == state.number_of("toolCount")
+        if !is_same { let _ = save_record(app, id, state)? }
+    }
+}

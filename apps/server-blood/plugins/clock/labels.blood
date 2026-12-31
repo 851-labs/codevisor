@@ -1,0 +1,121 @@
+namespace server.plugins.clock
+
+pub fn cron_label(expression: str, cron: Option<server.clocks.Cron>) -> str {
+    let fallback = "On the cron schedule \"$expression\""
+    let .Some(known) = cron else { return fallback }
+    described(known) ?? fallback
+}
+
+pub fn moment_label(zone: time.TimeZone, seconds: i64) -> str {
+    let civil = server.clocks.civil_in(zone, seconds)
+    "${MONTHS[(civil.month - 1).to_u64()]} ${civil.day}, ${clock_time(civil.hour, civil.minute)}"
+}
+
+pub fn full_moment_label(zone: time.TimeZone, seconds: i64) -> str {
+    let civil = server.clocks.civil_in(zone, seconds)
+    "${MONTHS[(civil.month - 1).to_u64()]} ${civil.day}, ${civil.year}, ${clock_time(civil.hour, civil.minute)} ${server.clocks.zone_label(zone, seconds)}"
+}
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+priv const WEEKDAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const MOST_LISTED_TIMES: u64 = 3
+priv const SIXTY: i64 = 60
+priv const HOURS_IN_DAY: i64 = 24
+priv const NOON: i64 = 12
+
+priv struct DayPhrase { on: str, during: str }
+
+priv fn described(cron: server.clocks.Cron) -> Option<str> {
+    if cron.months.len() > 0 { return .None }
+    let days = day_phrase(cron)?
+    if interval_phrase(cron) is .Some(interval) { return .Some("$interval${days.during}") }
+    let times = times_phrase(cron)?
+    .Some("${days.on} at $times")
+}
+
+priv fn day_phrase(cron: server.clocks.Cron) -> Option<DayPhrase> {
+    if cron.days.len() > 0 && cron.weekdays.len() > 0 { return .None }
+    if cron.days.len() > 0 { return .Some(month_days(cron.days)) }
+    if cron.weekdays.len() > 0 { return .Some(week_days(cron.weekdays)) }
+    .Some(DayPhrase { on: "Daily", during: "" })
+}
+
+priv fn month_days(days: Vec<i64>) -> DayPhrase {
+    let ordinals = joined([ordinal(day) for day in days])
+    DayPhrase { on: "Monthly on the $ordinals", during: " on the $ordinals of the month" }
+}
+
+priv fn week_days(weekdays: Vec<i64>) -> DayPhrase {
+    let key = std.text.join(["$day" for day in weekdays], ",")
+    if key == "1,2,3,4,5" { return DayPhrase { on: "Weekdays", during: " on weekdays" } }
+    if key == "0,6" { return DayPhrase { on: "Weekends", during: " on weekends" } }
+    let named = joined(["${WEEKDAYS[day.to_u64()]}s" for day in weekdays])
+    DayPhrase { on: named.clone(), during: " on $named" }
+}
+
+priv fn interval_phrase(cron: server.clocks.Cron) -> Option<str> {
+    if !is_on_the_minute(cron) { return every_seconds(cron) }
+    if cron.hours.len() == 0 { return every_minutes(cron.minutes) }
+    every_hours(cron)
+}
+
+priv fn every_seconds(cron: server.clocks.Cron) -> Option<str> {
+    if cron.minutes.len() > 0 || cron.hours.len() > 0 { return .None }
+    let step = step_of(cron.seconds, SIXTY)?
+    .Some(every(step, "sec", "secs"))
+}
+
+priv fn every_minutes(minutes: Vec<i64>) -> Option<str> {
+    if minutes.len() == 1 { return .Some(if minutes[0] == 0 { "Every hour" } else { "Every hour at :${server.clocks.two_digits(minutes[0])}" }) }
+    let step = step_of(minutes, SIXTY)?
+    .Some(every(step, "min", "mins"))
+}
+
+priv fn every_hours(cron: server.clocks.Cron) -> Option<str> {
+    if cron.hours.len() < 2 || cron.minutes.len() != 1 { return .None }
+    let step = step_of(cron.hours, HOURS_IN_DAY)?
+    let base = every(step, "hour", "hrs")
+    .Some(if cron.minutes[0] == 0 { base } else { "$base at :${server.clocks.two_digits(cron.minutes[0])}" })
+}
+
+priv fn times_phrase(cron: server.clocks.Cron) -> Option<str> {
+    if !is_on_the_minute(cron) || cron.minutes.len() == 0 || cron.hours.len() == 0 { return .None }
+    if cron.minutes.len() * cron.hours.len() > MOST_LISTED_TIMES { return .None }
+    let times: Vec<str> = []
+    for hour in cron.hours { for minute in cron.minutes { times.push(clock_time(hour, minute)) } }
+    .Some(joined(times))
+}
+
+priv fn step_of(values: Vec<i64>, range: i64) -> Option<i64> {
+    if values.len() == 0 { return .Some(1) }
+    if values.len() < 2 || values[0] != 0 { return .None }
+    let step = values[1]
+    for index in 0..values.len() { if values[index] != index.to_i64() * step { return .None } }
+    if values.len().to_i64() * step == range { .Some(step) } else { .None }
+}
+
+priv fn is_on_the_minute(cron: server.clocks.Cron) -> bool { cron.seconds.len() == 1 && cron.seconds[0] == 0 }
+
+priv fn every(count: i64, one: str, many: str) -> str { if count == 1 { "Every $one" } else { "Every $count $many" } }
+
+priv fn clock_time(hour: i64, minute: i64) -> str {
+    let shown = if hour % NOON == 0 { NOON } else { hour % NOON }
+    "$shown:${server.clocks.two_digits(minute)} ${if hour < NOON { "AM" } else { "PM" }}"
+}
+
+priv fn ordinal(day: i64) -> str {
+    if day >= 11 && day <= 13 { return "${day}th" }
+    match day % 10 {
+        1 => "${day}st",
+        2 => "${day}nd",
+        3 => "${day}rd",
+        _ => "${day}th",
+    }
+}
+
+priv fn joined(items: Vec<str>) -> str {
+    if items.len() <= 2 { return std.text.join(items, " and ") }
+    let last = items.len() - 1
+    let first: Vec<str> = [items[index].clone() for index in 0..last]
+    "${std.text.join(first, ", ")}, and ${items[last]}"
+}

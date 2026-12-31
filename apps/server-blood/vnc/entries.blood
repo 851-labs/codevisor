@@ -1,0 +1,53 @@
+namespace server.vnc
+
+pub const CONFIG_FILE: str = "screen-sharing.json"
+pub const DESKTOP_ENTRY: str = "desktop"
+pub const SCREEN_ENTRY: str = "screen"
+
+priv const ORDER: [str; 2] = ["desktop", "screen"]
+
+pub fn config_path(folder: str) -> str { server.files.join(folder, CONFIG_FILE) }
+
+pub fn entries_in(text: str) -> Vec<server.values.Value> {
+    let config = object_in(text)
+    if config.part("displays") is .Some(displays) {
+        if displays.is_list() { return [entry.clone() for entry in displays.items().to_vec() if entry.is_object() && entry.owned("id") is .Some(_)] }
+    }
+    let vnc = config.part("vnc") ?? return []
+    let old = server.values.object().with_text("id", DESKTOP_ENTRY).with("vnc", vnc).with_copy("service", config)
+    [old]
+}
+
+pub fn entry_in(text: str, id: str) -> Option<server.values.Value> {
+    for entry in entries_in(text) { if entry.is_text("id", id) { return .Some(entry.clone()) } }
+    .None
+}
+
+pub fn with_entry(text: str, entry: server.values.Value) -> str {
+    let kept = [other.clone() for other in entries_in(text) if other.said("id") != entry.said("id")]
+    kept.push(entry.clone())
+    written(text, kept)
+}
+
+pub fn without_entry(text: str, id: str) -> Option<str> {
+    let kept = [other.clone() for other in entries_in(text) if other.said("id") != id]
+    if kept.is_empty() { return .None }
+    .Some(written(text, kept))
+}
+
+priv fn written(text: str, move entries: Vec<server.values.Value>) -> str {
+    entries.sort_by_key({ entry => rank_of(entry.said("id")) })
+    let config = object_in(text).without("displays").without("vnc").without("service")
+    "${config.with("displays", server.values.list(entries)).to_pretty_json()}\n"
+}
+
+priv fn rank_of(id: str) -> i64 {
+    let at = ORDER.to_vec().find_index({ known => known == id }) ?? return -1
+    at.to_i64()
+}
+
+priv fn object_in(text: str) -> server.values.Value {
+    let config = server.values.parse_json_text(text) ?? return server.values.object()
+    if !config.is_object() { return server.values.object() }
+    config
+}

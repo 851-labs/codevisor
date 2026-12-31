@@ -1,0 +1,11 @@
+namespace server.spaces
+
+test "a labelled link keeps its label and a bare one has none" {
+    let links = markdown_links("Revisit [B](https://example.com/b) and https://example.com/c")
+    assert server.values.list(links).to_json() == r##"[{"url":"https://example.com/b","title":"B"},{"url":"https://example.com/c"}]"##
+}
+
+test "a link in brackets, with a tooltip or with parentheses is read whole" {
+    let links = markdown_links(r##"[one](<https://example.com/a b>) [two](https://example.com/two "Tip") [three](https://example.com/w_(x))"##)
+    assert server.values.list(links).to_json() == r##"[{"url":"https://example.com/a%20b","title":"one"},{"url":"https://example.com/two","title":"two"},{"url":"https://example.com/w_(x)","title":"three"}]"##
+}

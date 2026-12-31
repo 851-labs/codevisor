@@ -1,0 +1,18 @@
+namespace server.terminals
+
+test "Bash starts through the integration script, keeping the options it was given" {
+    let command = read_bash_arguments(["--norc", "--rcfile", "mine", "-l", "--", "-c"])
+    assert command is .Some(_)
+    let .Some(read) = command else { return }
+    assert read.args == ["--posix", "-l", "--", "-c"]
+    assert read.inject == "1 --norc"
+    assert read.startup_file == .Some("mine")
+}
+
+test "a shell that only runs one command is left alone" {
+    assert read_bash_arguments(["-c", "ls"]) is .None
+    assert read_bash_arguments(["--posix"]) is .None
+    assert nushell_arguments(["-c", "ls"]) == .None
+    assert nushell_arguments(["--lsp"]) == .None
+    assert nushell_arguments(["-l"]) == .Some(["--execute", "use ghostty *", "-l"])
+}

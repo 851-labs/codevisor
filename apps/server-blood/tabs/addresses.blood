@@ -1,0 +1,70 @@
+namespace server.tabs
+
+pub enum Address { Any, Exactly { address: str }, Fits { pattern: str } }
+
+pub fn address_wanted(wanted: Option<server.values.Value>, label: str) -> Address fails { server.thrown.Thrown } {
+    let given = wanted ?? server.values.missing()
+    if given.as_text() is .Some(text) { return address_like(text.to_owned()) }
+    if given.owned("regex") is .Some(source) {
+        let flags = std.text.replace(given.said("flags"), "g", "")
+        let pattern = if flags == "" { source.clone() } else { "(?$flags)$source" }
+        if !server.text.is_pattern(pattern) { fail server.thrown.Thrown.plain("Invalid regular expression: /$source/") }
+        return .Fits { pattern }
+    }
+    fail server.thrown.Thrown.plain("$label must be a URL, a glob pattern such as **/api/*, or a regular expression")
+}
+
+pub fn Address.matches(wanted: Address, address: str) -> bool {
+    match wanted {
+        .Any => true,
+        .Exactly { address: expected } => expected == address,
+        .Fits { pattern } => server.text.matches(address, pattern),
+    }
+}
+
+priv fn address_like(pattern: str) -> Address {
+    if !pattern.contains("*") && !pattern.contains("{") { return .Exactly { address: pattern.clone() } }
+    .Fits { pattern: "^${glob_pattern(pattern)}$$" }
+}
+
+priv fn glob_pattern(pattern: str) -> str {
+    let source = ""
+    let is_grouped = false
+    let was_star = false
+    let letters = server.text.letters(pattern)
+    for at in 0..letters.len() {
+        let letter = letters[at].clone()
+        if was_star {
+            was_star = false
+            continue
+        }
+        if letter == "*" && at + 1 < letters.len() && letters[at + 1] == "*" {
+            source.push(".*")
+            was_star = true
+            continue
+        }
+        source.push(glob_piece(letter, is_grouped))
+        if letter == "{" { is_grouped = true }
+        if letter == "}" { is_grouped = false }
+    }
+    source
+}
+
+priv fn glob_piece(letter: str, is_grouped: bool) -> str {
+    if letter == "*" { return "[^/]*" }
+    if letter == "{" { return "(?:" }
+    if letter == "}" && is_grouped { return ")" }
+    if letter == "," && is_grouped { return "|" }
+    server.text.escaped_pattern(letter)
+}
+
+test "matches addresses by globs, patterns and exact text" {
+    let glob = address_wanted(.Some(server.values.text("**/api/*.{json,xml}")), "url")?
+    assert glob.matches("https://a.test/v1/api/list.json")
+    assert !glob.matches("https://a.test/v1/api/deep/list.json")
+    assert !glob.matches("https://a.test/v1/api/list.html")
+    let exact = address_wanted(.Some(server.values.text("https://a.test/?a=1")), "url")?
+    assert exact.matches("https://a.test/?a=1") && !exact.matches("https://a.test/?a=12")
+    let pattern = address_wanted(.Some(server.values.object().with_text("regex", "LIST$$").with_text("flags", "gi")), "url")?
+    assert pattern.matches("https://a.test/list")
+}

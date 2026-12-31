@@ -1,0 +1,34 @@
+namespace server.browsing
+
+struct Excuse { codes: Vec<str>, status: u16, message: str, code: str }
+
+const DENIED: [str; 2] = ["EACCES", "EPERM"]
+const UNWRITABLE: [str; 3] = ["EACCES", "EPERM", "EROFS"]
+
+fn excuse(codes: Vec<str>, status: u16, message: str, code: str) -> Excuse { Excuse { codes: codes.clone(), status, message: message.clone(), code: code.clone() } }
+
+fn missing(message: str) -> Excuse { excuse(["ENOENT"], 404, message, "not_found") }
+
+fn denied(path: str) -> Excuse { excuse(DENIED.to_vec(), 403, "Permission denied: $path", "permission_denied") }
+
+fn unwritable(path: str) -> Excuse { excuse(UNWRITABLE.to_vec(), 403, "Permission denied: $path", "permission_denied") }
+
+fn checked<T>(move outcome: Result<T, server.thrown.Thrown>, excuses: Vec<Excuse>) -> T fails { server.http.Refused } {
+    match move outcome {
+        .Ok(value) => move value,
+        .Err(thrown) => fail refusal_of(thrown, excuses),
+    }
+}
+
+fn refusal_of(thrown: server.thrown.Thrown, excuses: Vec<Excuse>) -> server.http.Refused {
+    let code = thrown.code() ?? ""
+    for known in excuses { if known.codes.contains(code) { return server.http.coded(known.status, known.message, known.code) } }
+    match code {
+        "binary_file" => server.http.coded(415, thrown.message, code),
+        "file_conflict" | "name_taken" => server.http.coded(409, thrown.message, code),
+        "file_too_large" => server.http.coded(413, thrown.message, code),
+        "not_a_file" => server.http.coded(400, thrown.message, code),
+        "permission_denied" => server.http.coded(403, thrown.message, code),
+        _ => server.http.refused(500, thrown.message),
+    }
+}
