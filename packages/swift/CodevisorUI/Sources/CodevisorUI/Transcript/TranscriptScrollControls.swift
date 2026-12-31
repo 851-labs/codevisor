@@ -46,20 +46,30 @@ public struct TranscriptScrollControls: View {
       Image(systemName: "arrow.down")
         .font(.system(size: ComposerAccessoryRow.iconSize, weight: .semibold))
         .foregroundStyle(.secondary)
+        #if os(macOS)
+          .frame(width: Self.scrollButtonDiameter, height: Self.scrollButtonDiameter)
+          .contentShape(Circle())
+        #endif
     }
-    .buttonStyle(.glass)
-    .buttonBorderShape(.circle)
-    .controlSize(.large)
-    .help("Scroll to bottom")
-    .accessibilityLabel("Scroll to bottom")
-    .glassEffectID(ComposerGlassElement.scrollToBottom.rawValue, in: glassNamespace)
     #if os(macOS)
-      .glassEffectTransition(.matchedGeometry)
+      .buttonStyle(.plain)
+      .contentShape(.focusEffect, Circle())
+      .composerGlassSurface(shape: Circle(), id: .scrollToBottom, in: glassNamespace, interactive: true)
     #else
+      .buttonStyle(.glass)
+      .buttonBorderShape(.circle)
+      .controlSize(.large)
+      .glassEffectID(ComposerGlassElement.scrollToBottom.rawValue, in: glassNamespace)
       .glassEffectTransition(.materialize)
       .transition(.opacity)
     #endif
+    .help("Scroll to bottom")
+    .accessibilityLabel("Scroll to bottom")
   }
+
+  #if os(macOS)
+    private static let scrollButtonDiameter: CGFloat = 26
+  #endif
 
   private func collapseSteps(_ collapse: TranscriptEarlierHistoryCollapse) {
     collapse {
