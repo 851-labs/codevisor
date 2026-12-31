@@ -24,6 +24,9 @@ env:
 jobs:
   metadata:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.build.outputs.build }}
@@ -53,6 +56,10 @@ jobs:
           version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Building Alpha $version for $GITHUB_SHA"
+      - name: Tag the commit while main still has its workflow files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/alpha-release.mjs tag "${{ steps.version.outputs.version }}" "${{ steps.build.outputs.build }}" "$GITHUB_SHA"
       - name: Find the last commit that passed
         id: last-passed
         env:

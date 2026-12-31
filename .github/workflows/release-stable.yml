@@ -78,6 +78,9 @@ jobs:
           [[ -z "$existing_sha" || "$existing_sha" == "$SOURCE_SHA" ]] || {
             echo "$tag already points to $existing_sha, not $SOURCE_SHA." >&2; exit 1;
           }
+          if [[ -z "$existing_sha" ]] && ! git diff --quiet "$SOURCE_SHA" origin/main -- .github/workflows; then
+            echo "main's workflow files changed since $SOURCE_SHA, so GitHub refuses this workflow's tag. Push $tag to that commit first, then run this again." >&2; exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build-browser-extension:
