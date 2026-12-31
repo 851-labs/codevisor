@@ -1,0 +1,36 @@
+namespace server.vnc
+
+@tag("live")
+test "Windows screen relay forwards the handshake and filters input by control lease" {
+    if std.os.target() != .Windows { return }
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.os.Libc, server.processes.ProcessTable, server.processes.ChildHost, server.wire.SocketControl } {
+        let changes = std.sync.Channel.unbounded<()>()
+        defer std.sync.Channel.release(move changes)
+        let (trees, sampler) = server.processes.open_trees(changes.sink())
+        defer server.processes.Sampler.release(move sampler)
+        defer server.processes.Trees.release(move trees)
+        let crew = server.processes.Crew.new()
+        defer server.processes.Crew.release(move crew)
+        let script = "process.stdin.pipe(process.stdout); setTimeout(() => process.exit(1), 5000).unref()"
+        let launch = server.processes.Launch { program: "node", args: ["-e", script], input: .Pipe }
+        let (child, output) = server.processes.start_child(launch, trees, crew)?
+        defer server.processes.ChildOutput.release(move output)
+        let hands = Hands.program(move child)
+        defer Hands.release(move hands)
+        let hello = std.bytes.of_str("RFB 003.008\n")
+        let key: Vec<u8> = [4, 1, 0, 0, 0, 0, 0, 65]
+        assert hands.pass(hello, { kind => true })
+        assert hands.pass([1, 1], { kind => true })
+        assert hands.pass(key, { kind => kind != .Input })
+        assert hands.pass(key, { kind => true })
+        hands.let_go()
+        hands.hang_up()
+        let received: Vec<u8> = []
+        let _ = output.follow { bytes => received.append_copy(bytes.to_vec()) }
+        let expected = hello.clone()
+        expected.append_copy([1, 1])
+        expected.append_copy(key)
+        expected.append_copy([4, 0, 0, 0, 0, 0, 0, 65])
+        assert received == expected
+    }
+}

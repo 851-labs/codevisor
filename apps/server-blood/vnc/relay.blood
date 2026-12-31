@@ -2,7 +2,9 @@ namespace server.vnc
 
 pub const SOCKET_PATH: str = "/v1/screen-sharing/vnc/socket"
 
-priv linear struct Feeder { hands: Hands, outbox: server.http.Outbox }
+linear enum Source { Socket { hands: Hands }, Program { output: server.processes.ChildOutput } }
+
+priv linear struct Feeder { source: Source, outbox: server.http.Outbox }
 
 priv linear struct Viewer { display: Display, dialled: str, seat: u64, hands: Hands, clip: Clip, looks_at: u64, is_cut_off: bool }
 
@@ -26,7 +28,7 @@ pub fn show_screen(app: server.app.App, request: server.http.Request, mut connec
 
     let conversation = connection.accept_socket(request)?
     let outbox = conversation.outbox.share()
-    match move try dialled(display) {
+    match move try dialled(app, display) {
         .Ok(line) => {
             let viewer = open_viewer(app, display, move line, outbox)
             conversation.hold(mut connection, QUIET_MS, { moment, mut connection => viewer.take(app, moment, outbox) })
@@ -42,13 +44,17 @@ pub fn show_screen(app: server.app.App, request: server.http.Request, mut connec
     .Taken
 }
 
-priv linear struct Line { path: str, fd: std.os.Fd }
+linear struct Line { path: str, hands: Hands, source: Source }
 
-priv fn dialled(display: Display) -> Line needs { server.app.AppHost } fails { server.thrown.Thrown } {
+priv fn dialled(app: server.app.App, display: Display) -> Line needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows { return windows_line(app, display)? }
     match private_socket(display.socket) {
         .Refused { problem, .. } => fail server.thrown.Thrown.plain(why_not_reachable(display, problem)),
         .Private { path } => match move try std.os.unix_connect(path) {
-            .Ok(fd) => Line { path: path.clone(), fd: move fd },
+            .Ok(fd) => {
+                let hands = Hands.new(move fd)
+                Line { path: path.clone(), source: .Socket { hands: hands.share() }, hands: move hands }
+            },
             .Err(_) => fail server.thrown.Thrown.plain(NO_SERVER.clone()),
         },
     }
@@ -66,12 +72,11 @@ priv fn turned_away(mut connection: server.http.Connection, status: str) -> serv
 }
 
 priv fn open_viewer(app: server.app.App, display: Display, move line: Line, outbox: server.http.Outbox) -> Viewer needs { server.app.AppHost } {
-    let Line { path, fd } = move line
-    let hands = Hands.new(move fd)
+    let Line { path, hands, source } = move line
     let seat = app.vnc_seats.join(display.socket, outbox, hands)
     if display.is_screen { app.later(.GreetScreen, server.values.object()) }
     let clip = Clip.new(app, display, outbox)
-    feed(app, Feeder { hands: hands.share(), outbox: outbox.share() })
+    feed(app, Feeder { source: move source, outbox: outbox.share() })
     let looks_at = std.sys.Clock.now() + LOOK_EVERY_NS
     outbox.wake_at(looks_at)
     Viewer { display: display.clone(), dialled: path, seat, hands: move hands, clip: move clip, looks_at, is_cut_off: false }
@@ -120,6 +125,7 @@ priv fn Viewer.why_withdrawn(viewer: Viewer, app: server.app.App) -> Option<str>
     let withdrawn = if viewer.display.is_screen { SCREEN_WITHDRAWN.clone() } else { DESKTOP_REMOVED.clone() }
     let offer = offer_of(app) ?? return .Some(withdrawn)
     let at = offer.displays.find_index({ display => display.socket == viewer.display.socket }) ?? return .Some(withdrawn)
+    if std.os.target() == .Windows { return .None }
     match private_socket(viewer.display.socket) {
         .Refused { problem, .. } => .Some(why_not_reachable(offer.displays[at], problem)),
         .Private { path } => if path == viewer.dialled { .None } else { .Some(withdrawn) },
@@ -140,27 +146,52 @@ priv fn Viewer.leave(move viewer: Viewer, app: server.app.App) needs { server.ap
 
 priv fn feed(app: server.app.App, move feeder: Feeder) needs { server.app.AppHost } {
     app.crew.keep(std.sys.Thread.spawn<Feeder, ()>(move feeder, std.sys.Thread.Options {}, |move feeder| {
-        feeder.run()
-        Feeder.end(move feeder)
+        Feeder.run(move feeder)
     }), { move refused => Feeder.end(move refused) })
 }
 
-priv fn Feeder.run(feeder: Feeder) needs { server.app.AppHost } {
+priv fn Feeder.run(move feeder: Feeder) needs { server.app.AppHost } {
+    let Feeder { source, outbox } = move feeder
+    defer server.http.Outbox.release(move outbox)
+    match move source {
+        .Socket { hands } => {
+            defer Hands.release(move hands)
+            feed_socket(hands, outbox)
+        },
+        .Program { output } => {
+            defer server.processes.ChildOutput.release(move output)
+            let _ = output.follow { bytes =>
+                await_room(outbox)
+                if outbox.is_open() { outbox.send_binary(bytes) }
+            }
+            outbox.close(UNSTATED, "")
+        },
+    }
+}
+
+priv fn await_room(outbox: server.http.Outbox) needs { std.sys.Clock } {
+    while outbox.waiting_bytes() >= HIGH_WATER && outbox.is_open() { std.sys.Clock.sleep(std.time.nanos(PAUSE_NS)) }
+}
+
+priv fn feed_socket(hands: Hands, outbox: server.http.Outbox) needs { server.app.AppHost } {
     let chunk: Vec<u8> = Vec.filled(READ_BYTES, 0)
     loop {
-        while feeder.outbox.waiting_bytes() >= HIGH_WATER && feeder.outbox.is_open() { std.sys.Clock.sleep(std.time.nanos(PAUSE_NS)) }
-        match feeder.hands.read(mut chunk) {
+        await_room(outbox)
+        match hands.read(mut chunk) {
             .Some(count) => {
-                if count == 0 { return feeder.outbox.close(UNSTATED, "") }
-                feeder.outbox.send_binary(chunk[..count])
+                if count == 0 { return outbox.close(UNSTATED, "") }
+                outbox.send_binary(chunk[..count])
             },
-            .None => return feeder.outbox.close(BROKEN, NO_SERVER),
+            .None => return outbox.close(BROKEN, NO_SERVER),
         }
     }
 }
 
 priv fn Feeder.end(move feeder: Feeder) needs { std.os.Libc } {
-    let Feeder { hands, outbox } = move feeder
-    Hands.release(move hands)
+    let Feeder { source, outbox } = move feeder
+    match move source {
+        .Socket { hands } => Hands.release(move hands),
+        .Program { output } => server.processes.ChildOutput.release(move output),
+    }
     server.http.Outbox.release(move outbox)
 }

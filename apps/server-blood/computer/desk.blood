@@ -2,7 +2,7 @@ namespace server.computer
 
 pub linear struct Desk { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
 
-priv linear struct Table { open: Vec<Held>, has_helper: bool }
+priv linear struct Table { open: Vec<Held>, has_helper: bool, display: Option<Observation> }
 
 priv linear struct Held { chat: str, line: server.companion.Line }
 
@@ -10,14 +10,14 @@ priv linear struct Farewell { line: server.companion.Line, message: server.value
 
 priv const SHARED: str = "shared"
 
-pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { open: Vec.new_linear<Held>(), has_helper: false }) } }
+pub fn Desk.new() -> Desk { Desk { table: std.sync.Shared.new_mutex(Table { open: Vec.new_linear<Held>(), has_helper: false, display: .None }) } }
 
 pub fn Desk.share(desk: Desk) -> Desk { Desk { table: desk.table.share() } }
 
 pub fn Desk.release(move desk: Desk) needs { std.os.Libc } {
     let Desk { table } = move desk
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { open, has_helper } = move last
+        let Table { open, has_helper, display } = move last
         std.Vec.drain_with(move open, { move held => Held.release(move held) })
     })
 }
@@ -34,6 +34,10 @@ fn close_line(app: server.app.App, chat: str) needs { server.app.AppHost } {
         server.companion.Line.release(move line)
     }
 }
+
+fn Desk.last_display(desk: Desk) -> Option<Observation> { std.sync.Shared.with_mutex(desk.table, { mut table => table.display.clone() }) }
+
+fn Desk.note_display(desk: Desk, display: Observation) { std.sync.Shared.with_mutex(desk.table, { mut table => table.display = .Some(display.clone()) }) }
 
 fn Desk.finds_helper(desk: Desk) -> bool { std.sync.Shared.with_mutex(desk.table, { mut table => table.has_helper }) }
 

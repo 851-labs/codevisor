@@ -6,7 +6,9 @@ pub struct SourceCheckout { pub head: SourceHead, pub objects: str }
 
 pub fn source_checkout(git: server.git.Git, root: str) -> Option<SourceCheckout> needs { MirrorHost } fails { server.thrown.Thrown } {
     let .Some(top) = git.answer(["-C", root.clone(), "rev-parse", "--show-toplevel"]) else { return .None }
-    if server.files.canonical(top)? != server.files.canonical(root)? { return .None }
+    if server.files.canonical(top)? != server.files.canonical(root)? {
+        if std.os.target() != .Windows || !same_windows_folder(top, root)? { return .None }
+    }
 
     let commit = git.answer(["-C", root.clone(), "rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
     let common = git.answer(["-C", root.clone(), "rev-parse", "--path-format=absolute", "--git-common-dir"])

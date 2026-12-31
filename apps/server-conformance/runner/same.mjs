@@ -34,13 +34,21 @@ export const all =
 
 const acrossTheWire = (cause) => reviveThrown(describeThrown(cause))
 
-const withoutRoot = (text, root) =>
+const replaceRoot = (text, root) =>
   text
     .replaceAll(JSON.stringify(root).slice(1, -1), "<root>")
     .replaceAll(root, "<root>")
     .replaceAll(root.replaceAll("\\", "/"), "<root>")
 
-const outcomeOf = async (work, root) => {
+const normalizer = (root) => {
+  const full = process.platform === "win32" ? fs.realpathSync.native(root) : root
+  return (text) => {
+    const replaced = replaceRoot(text, root)
+    return full === root ? replaced : replaceRoot(replaced, full)
+  }
+}
+
+const outcomeOf = async (work, root, withoutRoot) => {
   const outcome = await work.then(
     (value) => ({ value }),
     (thrown) => {
@@ -49,16 +57,16 @@ const outcomeOf = async (work, root) => {
     }
   )
   return JSON.parse(
-    withoutRoot(JSON.stringify(outcome), root)
+    withoutRoot(JSON.stringify(outcome))
       .replaceAll(basename(root), "<case>")
       .replace(randomNames, "<random>")
   )
 }
 
-const contentOf = (path, root) =>
-  withoutRoot(fs.readFileSync(path, "latin1"), root).replace(randomNames, "<random>").slice(0, 400)
+const contentOf = (path, withoutRoot) =>
+  withoutRoot(fs.readFileSync(path, "latin1")).replace(randomNames, "<random>").slice(0, 400)
 
-const treeOf = (root) =>
+const treeOf = (root, withoutRoot) =>
   fs
     .readdirSync(root, { recursive: true })
     .filter((path) => basename(path) !== "index")
@@ -68,7 +76,7 @@ const treeOf = (root) =>
       return [
         path.replace(randomNames, "<random>"),
         info.mode,
-        info.isFile() ? contentOf(join(root, path), root) : null
+        info.isFile() ? contentOf(join(root, path), withoutRoot) : null
       ]
     })
 
@@ -76,15 +84,19 @@ const localFiles = () => makeLocalFiles({ previewCache: tmpdir() })
 
 export const startComparing = (service = "files", inNode = localFiles) => {
   const started = {}
+  const ceiling = process.env.GIT_CEILING_DIRECTORIES
   let cases = 0
 
   before(async () => {
     process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = "1700000000 +0000"
     started.base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "blood-files-")))
+    process.env.GIT_CEILING_DIRECTORIES = fs.realpathSync.native(started.base)
     started.runner = startBloodRunner(join(started.base, "data"))
     await started.runner.started
   })
   after(() => {
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES
+    else process.env.GIT_CEILING_DIRECTORIES = ceiling
     started.runner.close()
     fs.rmSync(started.base, { recursive: true, force: true })
   })
@@ -101,8 +113,9 @@ export const startComparing = (service = "files", inNode = localFiles) => {
       const root = join(started.base, `${number}-${name}`)
       fs.mkdirSync(root)
       prepare(root)
-      const outcome = await outcomeOf(act(files, root), root)
-      results.push({ outcome, tree: treeOf(root) })
+      const withoutRoot = normalizer(root)
+      const outcome = await outcomeOf(act(files, root), root, withoutRoot)
+      results.push({ outcome, tree: treeOf(root, withoutRoot) })
     }
     const [expected, actual] = results
     assert.deepEqual(actual, expected)

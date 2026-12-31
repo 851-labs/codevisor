@@ -1,0 +1,17 @@
+namespace server.vnc
+
+priv const WINDOWS: str = "windows-desktop"
+
+fn windows_offer(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
+    if !app.settings.uses_desktop { return .None }
+    let .Ready { width, height } = server.computer.windows_status(app) else { return .None }
+    let display = Display { socket: WINDOWS.clone(), name: "Windows desktop", is_screen: true, is_xfce: false, number: .None, xauthority: .None, size: .Some(Size { width, height }) }
+    .Some(Offer { displays: [display], is_outdated: false })
+}
+
+fn windows_line(app: server.app.App, display: Display) -> Line needs { server.app.AppHost } fails { server.thrown.Thrown } {
+    if display.socket != WINDOWS || !display.is_screen { fail server.thrown.Thrown.plain("Windows screen unavailable") }
+    let launch = server.processes.Launch { program: server.computer.windows_program(app), args: ["screen"], input: .Pipe }
+    let (child, output) = server.processes.start_child(launch, app.trees, app.crew)?
+    Line { path: display.socket.clone(), hands: Hands.program(move child), source: .Program { output: move output } }
+}

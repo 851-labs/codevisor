@@ -8,6 +8,7 @@ pub fn answer(app: server.app.App, offer: Offer, wish: server.values.Value) -> s
 }
 
 pub fn offer_of(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
+    if std.os.target() == .Windows { return windows_offer(app) }
     let folder = app.settings.desktop_folder ?? return .None
     let text = config_text(folder)
     app.vnc_seats.log_when_new("setup", complaint_about(desktop_in(text)))
@@ -28,6 +29,7 @@ priv fn abilities(app: server.app.App, offer: Offer) -> server.values.Value need
 }
 
 priv fn problem_with(app: server.app.App, display: Display) -> Option<str> needs { server.app.AppHost } {
+    if std.os.target() == .Windows { return .None }
     match private_socket(display.socket) {
         .Private { path } => {
             if !display.is_screen { app.vnc_seats.log_when_new("socket", "") }
