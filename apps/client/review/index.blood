@@ -57,7 +57,7 @@ fn State.index(mut s: State) {
     }
     s.rows.set_layout(s.heights(n), { _ => .None })
 }
-priv fn State.heights(s: State, n: u64) -> kit.list.Heights {
+fn State.heights(s: State, n: u64) -> kit.list.Heights {
     let headers = [f.start for f in s.files]
     if !s.comments.is_empty() && s.load is .Ready(files) {
         for b in s.blocks {
