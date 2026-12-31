@@ -159,3 +159,8 @@ int32_t codevisor_disk_item_access(const char *path, uint32_t *found, size_t roo
   CloseHandle(file);
   return result;
 }
+
+uint32_t codevisor_disk_replace_through(const WCHAR *from, size_t source, const WCHAR *to, size_t target) {
+  if (!source || !target || from[source - 1] || to[target - 1]) return ERROR_INVALID_PARAMETER;
+  return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : GetLastError();
+}

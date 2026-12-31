@@ -32,8 +32,7 @@ fn save_database(places: Places) needs { HomeHost } fails { server.thrown.Thrown
     let copies = if known.is_empty() { [] } else { known[known.len() - 1..].to_vec() }
     copies.push(saved_copy_at(incoming)?)
     remember_copies(places.database, copies)?
-    server.files.rename(incoming, places.saved_copy)?
-    server.files.sync(server.files.folder_of(places.saved_copy))?
+    server.files.durable_replace(incoming, places.saved_copy)?
 }
 
 priv fn take_snapshot(database: str, snapshot: str) needs { server.sqlite.Engine } fails { server.thrown.Thrown } {

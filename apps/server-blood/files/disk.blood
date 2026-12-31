@@ -2,6 +2,8 @@ namespace server.files
 
 pub shareable extern service Access {
     @target(os: "windows")
+    fn replace_through(from: [u16], to: [u16]) -> u32 = "codevisor_disk_replace_through"
+    @target(os: "windows")
     fn drives() -> u32 = "GetLogicalDrives"
     @target(os: "windows")
     fn drive_kind(letter: u32) -> u32 = "codevisor_disk_drive_kind"
@@ -177,6 +179,12 @@ pub fn sync(path: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
     try { std.sys.Fs.sync(file, .Stable)? } catch {
         std.sys.IoError { kind, .. } => fail server.thrown.Thrown.at(kind, "fsync", path)
     }
+}
+
+pub fn durable_replace(from: str, to: str) needs { Access, std.sys.Fs } fails { server.thrown.Thrown } {
+    if std.os.target() == .Windows { return windows_durable_replace(from, to)? }
+    rename(from, to)?
+    sync(folder_of(to))?
 }
 
 pub fn rename(from: str, to: str) needs { std.sys.Fs } fails { server.thrown.Thrown } {
