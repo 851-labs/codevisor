@@ -71,7 +71,7 @@ priv fn run(settings: Settings) needs { Machine, std.sys.Signals } fails { std.o
     std.sys.close_on_exec(CONNECTION_FD)?
     let signals = std.sys.Signals.open([.Term, .Int])?
     errdefer { let _ = try std.sys.Signals.close(move signals) }
-    let client = server.wire.Connection.open(std.os.from_raw(CONNECTION_FD))?
+    let client = server.wire.Connection.open(std.os.from_raw(CONNECTION_FD))
     let crew = start_serving(move client, settings)?
     while (std.sys.Signals.wait(signals, .None) ?? .None) is .Some(_) { server.wire.shut_down(CONNECTION_FD, BOTH_WAYS) }
     server.processes.Crew.release(move crew)

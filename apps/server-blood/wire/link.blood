@@ -4,34 +4,33 @@ priv const CONFIRM_EVERY: u64 = 64
 
 priv const F_DUPFD_CLOEXEC: i32 = if std.os.linux() { 1030 } else { 67 }
 
-pub linear struct Connection { pub incoming: std.os.Fd, pub outgoing: Outgoing, pub writer: Writer }
+pub linear struct Connection { pub incoming: Incoming, pub outgoing: Outgoing, pub writer: Writer }
 
-pub fn Connection.open(move fd: std.os.Fd) -> Connection needs { std.os.Libc } fails { std.os.Errno } {
-    errdefer std.os.close_quiet(move fd)
-    let copy = copy_of(fd)?
-    let (outgoing, writer) = open_outgoing(move fd)
-    Connection { incoming: move copy, outgoing: move outgoing, writer: move writer }
+pub fn Connection.open(move fd: std.os.Fd) -> Connection {
+    let socket = std.sync.Shared.new(move fd)
+    let (outgoing, writer) = open_outgoing(socket.share())
+    Connection { incoming: Incoming { socket: move socket }, outgoing: move outgoing, writer: move writer }
 }
 
 pub fn copy_of(fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } { std.os.from_raw(std.os.Libc.fcntl(fd.borrow().raw_fd(), F_DUPFD_CLOEXEC, 0)?) }
 
 pub fn Connection.close(move connection: Connection) needs { std.sys.Fs } {
     let Connection { incoming, outgoing, writer } = move connection
-    std.sys.Fs.close_quiet(move incoming)
+    Incoming.close(move incoming)
     Outgoing.close(move outgoing)
     Writer.close(move writer)
 }
 
-pub fn Connection.split(move connection: Connection) -> (std.os.Fd, Outgoing, Writer) {
+pub fn Connection.split(move connection: Connection) -> (Incoming, Outgoing, Writer) {
     let Connection { incoming, outgoing, writer } = move connection
     (move incoming, move outgoing, move writer)
 }
 
 pub fn receive(
-    incoming: std.os.Fd,
+    incoming: Incoming,
     replies: Outgoing,
     on_message: (move Envelope, move Frame) -> (),
-) needs { std.sys.Fs } fails { std.sys.IoError, TooLarge, cbor.Error } {
+) needs { std.sys.Net } fails { std.sys.IoError, TooLarge, cbor.Error } {
     let reader = FrameReader.new()
     let received: u64 = 0
     let confirmed: u64 = 0
@@ -50,7 +49,7 @@ pub fn receive(
             replies.send(received_message(received))
             confirmed = received
         }
-        if !reader.fill(incoming)? { return }
+        if !incoming.fill(mut reader)? { return }
     }
 }
 

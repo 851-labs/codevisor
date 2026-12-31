@@ -2,7 +2,7 @@ namespace server.wire
 
 pub const MAX_MESSAGE_BYTES: u64 = 536870912
 priv const HEADER_BYTES: u64 = 4
-priv const READ_BYTES: u64 = 65536
+const READ_BYTES: u64 = 65536
 
 @derive(Copy, Show) pub struct TooLarge { pub bytes: u64 }
 
@@ -35,11 +35,15 @@ pub fn FrameReader.take(mut reader: FrameReader) -> Option<Frame> fails { TooLar
 }
 
 pub fn FrameReader.fill(mut reader: FrameReader, fd: std.os.Fd) -> bool needs { std.sys.Fs } fails { std.sys.IoError, TooLarge } {
+    reader.prepare()?
+    std.sys.Fs.read_some(fd, mut reader.buffered)? > 0
+}
+
+fn FrameReader.prepare(mut reader: FrameReader) fails { TooLarge } {
     reader.buffered.consume(reader.start)
     reader.start = 0
     let wanted = (reader.next_length()? ?? 0).saturating_sub(reader.buffered.len())
     reader.buffered.reserve(std.num.max(wanted, READ_BYTES))
-    std.sys.Fs.read_some(fd, mut reader.buffered)? > 0
 }
 
 priv fn FrameReader.next_length(reader: FrameReader) -> Option<u64> fails { TooLarge } {
