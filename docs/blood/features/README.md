@@ -26,3 +26,6 @@ Baseline [cd7dff35b](../../../apps/macos/Codevisor) and [shared Swift](../../../
 | [Screen sharing, host and remote desktops](screen-sharing.md)  | XL   | Machines, permissions, layout, terminal               |
 | [Apple simulator panes](simulators.md)                         | M    | Machines, screen sharing, layout                      |
 | [Sandboxes, profiles, backups and restore](sandboxes.md)       | XL   | Machines, cloud account, projects, harnesses, updates |
+| [Launch, onboarding and permissions](launch.md)                | L    | Client storage, machines, updates                     |
+| [Cloud account, sign-in and connected clients](account.md)     | L    | Launch, machines                                      |
+| [Settings navigation, privacy and local data](settings.md)     | M    | Launch, sync, machines                                |
