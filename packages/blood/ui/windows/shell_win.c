@@ -4570,7 +4570,20 @@ static const WinIconMap k_win_icon_map[] = {
     { "stop.fill",                  "\xEE\x9C\x9A", "\xE2\x96\xA0", true }, // E71A Stop / ■
     { "ellipsis",                   "\xEE\x9C\x92", "\xE2\x80\xA6", true }, // E712 More / …
     { "line.3.horizontal",          "\xEE\x9C\x80", "=", true },               // E700 GlobalNavButton / =
-    { "sidebar.left",               "\xEE\xA2\xA9", "=", true },               // E8A9 ViewAll / =
+    { "sidebar.left",               "\ue90c", "[", true },          // DockLeft
+    { "sidebar.right",              "\ue90d", "]", true },          // DockRight
+    { "laptopcomputer",             "\ue7f8", "\u25b1", true },     // DeviceLaptopNoPic
+    { "macmini",                    "\ue7fb", "\u25ad", true },     // DeviceMonitorNoPic
+    { "desktopcomputer",            "\ue7fb", "\u25ad", true },     // DeviceMonitorNoPic
+    { "server.rack",                "\ue965", "\u2261", true },     // MediaStorageTower
+    { "shippingbox",                "\ue7b8", "\u25a1", true },     // Package
+    { "square.grid.2x2",            "\uf0e2", "\u229e", true },     // GridView
+    { "plus.forwardslash.minus",    "\u00b1", "+/-", false },
+    { "list.bullet.rectangle",      "\uf106", "\u2637", true },     // PageList
+    { "tray.and.arrow.up",          "\ue898", "\u2191", true },     // Upload
+    { "arrow.triangle.branch",      "\uef90", "\u2442", true },     // Flow
+    { "curlybraces",                "\ue943", "{}", true },         // Code
+    { "circle.fill",                "\uea3b", "\u25cf", true },     // CircleFill
     { "terminal",                   "\xEE\x9D\x96", ">", true },               // E756 CommandPrompt / >
     { "terminal.fill",              "\xEE\x9D\x96", ">", true },               // E756 CommandPrompt / >
     { "lock",                       "\xEE\x9C\xAE", "\xE2\x80\xA2", true }, // E72E Lock / •
