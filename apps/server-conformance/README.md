@@ -55,6 +55,19 @@ from outside:
 | `restart-drain`, the progress test                                              | `app-update-progress`   |
 | `sandbox-cloud`                                                                 | `cloud-sandboxes`       |
 
+Files below have failing tests on a Mac and on Linux alike, 263 to 273 tests in all with the ones above
+(December 2026). Those looked at pass a stand-in service or a made-up identity to the Node server's
+process, so Blood answers 501 or 403, or they watch a function that Blood doesn't call. Compare with
+this list before you look for a cause. A file that isn't on it should pass:
+
+- `src`: `archive-jobs`, `first-run-claude-login`, `first-run-project-import`, `managed-sandboxes`, `restart-native-resume`, `screen-sharing`, `server`, `server-close-drain`, `server-identity`, `server-updates`, `simulators`, `test-support-resources`
+- `src/routes`: `agent-start`, `agent-start-no-project`, `agent-start-sandbox`, `archived-turn-accounting`, `bot-mascots`, `bot-projects`, `bot-sandbox-agents`, `bots`, `cloud`, `connected-agent-calls`, `desktop`, `events`, `execution-jobs`, `feature-flags`, `fleet-agents-moved`, `fleet-sandbox-actions`, `fleet-upload-files`, `gateway-invoke`, `git-auth-install`, `git-auth-sign-ins`, `git-review`, `grok-accounts`, `harness-accounts`, `harnesses`, `link-previews`, `machine-stats`, `mcp-machine`, `mcps`, `mcps-installations`, `native-mcps`, `net-direct.isolated`, `plugin-app-model-context`, `plugin-app-routes`, `project-repo-identity`, `prompt-attribution`, `prompt-queue-retry`, `prompt-skills`, `remote-exec`, `roles`, `sandbox-chats`, `sandboxes`, `screen-sharing-vnc`, `session-actions`, `session-browser-cleanup`, `shared-harness-accounts`, `simulators`, `skills`, `sync`, `sync-readiness`, `sync-reconcilers`, `tool-icons`, `transcript-stress`, `vnc-displays`, `voice`, `workspace-cleanup`, `workspace-files`, `workspace-size`
+- `src/plugins`: `accounts/github-sign-out`, `discovery/plugin-directory`, `discovery/plugin-setup`, `events/plugin-event-routes`, `events/plugin-events-e2e`, `events/plugin-events-inbox`, `plugin-catalog-routes`
+- `src/infra`: `sandbox-manager`
+
+On Linux `database is locked` can fail a test now and then, because the kit's own process writes to
+the same database as the server.
+
 The kits import the server's and the packages' TypeScript by name, as `@codevisor/runner/src/…`.
 `package-sources.mjs` tells Vitest where those are, and `tsconfig.sources.json` tells TypeScript.
 
@@ -68,6 +81,12 @@ Tests must never touch the accounts, keychain or browser of the person who runs 
 
 - The `app` kit runs on Linux too. It leaves out the features that only a Mac has: Computer Use,
   Simulator, iPhone builds, screen sharing from a Mac and local sandboxes.
+- A clean container gives the most reliable results on Linux. Elsewhere, unset `CLAUDE_CONFIG_DIR` and
+  every `CODEVISOR_…` variable, keep `TMPDIR` on the disk that holds `/tmp`, and expect the desktop
+  tests to fail on a machine that has a desktop of its own. `first-run` needs a `TMPDIR` outside
+  `/tmp`, because the server never offers projects from there.
+- `better-sqlite3` has to be built for the Node version you run and for the container's glibc.
+- Set `BLOOD_TEST_TIMEOUT=60000` for the desktop tests. Setting a desktop up takes about 10 seconds.
 - In a Linux container, run the `runner` kit under a process that collects finished processes (an
   init, or `unshare --pid --fork --mount-proc`). Without one the TypeScript runner waits forever for
   programs that already ended, and its side of a test runs into the time limit.

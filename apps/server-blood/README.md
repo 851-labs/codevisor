@@ -212,6 +212,8 @@ Everything goes through `processes`.
   keychain.
 - `processes` looks at the machine's processes 4 times a second to know everything a program started,
   because a child can outlive its parent.
+- As the first process of a container without an init, the server also becomes the parent of programs
+  that outlive theirs. It collects those that ended 10 seconds ago and that nothing else collected.
 - On a Mac without Apple's developer tools, `/usr/bin/git` opens an installer. `git` skips it.
 
 ### Native code
@@ -224,6 +226,8 @@ Everything goes through `processes`.
 - A child must not get the server's open files, or it would hold connections, locks and other
   children's pipes open. Linux before 5.9 and strict containers refuse `close_range`, so `launching.c`
   reads `/proc/self/fd` there, and starts over until nothing is left to close.
+- A server that is a container's first process becomes the parent of every program that outlives its
+  own. `processes/adopted.blood` collects those once they've been over for 10 seconds.
 - `process_table.c` prints a start time in the words of `ps -o lstart`, which is how a recorded
   process is recognised. On Linux it reads `/proc/<pid>/stat` after the last parenthesis, because a
   program's name can hold spaces and parentheses, and it reads the boot time once, because the clock

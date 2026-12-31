@@ -1,0 +1,55 @@
+name: Check Blood server on Linux
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/server-blood/**
+      - apps/server-conformance/runner/**
+      - apps/server-conformance/sandbox/**
+      - apps/server-conformance/app/serve.test.ts
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - .github/workflows/check-server-blood-linux.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
+      - run: bun install --frozen-lockfile
+      - run: node apps/server-blood/dev.mjs test
+      - run: node apps/server-blood/dev.mjs programs
+      - run: bunx turbo run build --filter=@codevisor/server
+      - name: Start on the oldest glibc and on a cloud vendor's system
+        run: |
+          for image in debian:bookworm-slim ubuntu:22.04 amazonlinux:2023 rockylinux:8; do
+            docker run --rm -v "$PWD/tmp/blood-server/bin:/programs:ro" "$image" sh -ec '
+              /programs/codevisor-server-dev cli --version
+              echo "{\"method\":\"run\",\"params\":{\"kind\":\"execute\",\"code\":\"async()=>6*7\"}}" |
+                /programs/codevisor-server-dev run-code | grep -F "\"value\":42"'
+          done
+      - name: Confine agents' code
+        run: node apps/server-conformance/run.mjs sandbox
+      - name: Compare terminals, files and Git with the TypeScript runner
+        run: node apps/server-conformance/run.mjs runner terminals restored-terminals stopping files repositories worktrees
+      - name: Serve, stop and restart
+        env:
+          BLOOD_TEST_TIMEOUT: "30000"
+        run: node apps/server-conformance/run.mjs app serve.test.ts

@@ -1,0 +1,33 @@
+namespace server.processes
+
+pub struct Adopted { priv seen: Vec<Sighting> = [], priv next_look: u64 = 0 }
+
+@derive(Copy) priv struct Sighting { process: Process, since: u64 }
+
+priv const FIRST_PROCESS: i32 = 1
+priv const LOOK_EVERY_NS: u64 = 5000000000
+const LEFT_ALONE_NS: u64 = 10000000000
+priv const WITHOUT_WAITING: i32 = 1
+
+pub fn Adopted.new() -> Adopted { Adopted {} }
+
+pub fn Adopted.collect(mut adopted: Adopted) needs { ProcessTable, std.sys.ProcSys, std.sys.Clock } {
+    if std.os.target() == .Windows || ProcessTable.own() != FIRST_PROCESS { return }
+    let now = std.sys.Clock.now()
+    if now < adopted.next_look { return }
+
+    adopted.next_look = now + LOOK_EVERY_NS
+    for pid in adopted.left_alone(list_processes(), now) {
+        let status = std.sys.SpawnStatus { value: 0 }
+        let _ = try std.sys.ProcSys.wait(pid, mut status, WITHOUT_WAITING)
+    }
+}
+
+fn Adopted.left_alone(mut adopted: Adopted, table: Vec<Process>, now: u64) -> Vec<i32> {
+    let ended: Vec<Process> = [process for process in table if process.is_zombie && process.parent == FIRST_PROCESS]
+    adopted.seen.retain { sighting => ended.any({ process => process.is_same(sighting.process) }) }
+    for process in ended {
+        if !adopted.seen.any({ sighting => sighting.process.is_same(process) }) { adopted.seen.push(Sighting { process, since: now }) }
+    }
+    [sighting.process.pid for sighting in adopted.seen if now - sighting.since >= LEFT_ALONE_NS]
+}

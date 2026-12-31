@@ -181,6 +181,8 @@ describe.skipIf(chromeProgram === undefined)("the built-in browser", () => {
   })
 })
 
+const OPENS_CHROME = process.platform === "darwin" ? /com\.google\.Chrome/ : /chrome/
+
 describe("connecting Chrome", () => {
   it("prepares the extension for the server's own address", async () => {
     const { server, data, get } = await openMachine()
@@ -211,7 +213,7 @@ describe("connecting Chrome", () => {
   it.skipIf(chromeProgram === undefined)(
     "asks in the chat, and carries on once the extension connects",
     async () => {
-      const home = homeWithStandIns(["open"])
+      const home = homeWithStandIns(["open", "google-chrome-stable"])
       const { chat, tools, get, post } = await openMachine()
       const working = tools.result(`return use("request_extension_install")`)
       const questionNow = () =>
@@ -247,7 +249,7 @@ describe("connecting Chrome", () => {
         PATIENCE
       )
       await vi.waitFor(
-        () => expect(readFileSync(join(home, "opened.txt"), "utf8")).toContain("com.google.Chrome"),
+        () => expect(readFileSync(join(home, "opened.txt"), "utf8")).toMatch(OPENS_CHROME),
         PATIENCE
       )
       await post(`/v1/sessions/${chat}/questions/${(await questionNow()).questionId}/answer`, {

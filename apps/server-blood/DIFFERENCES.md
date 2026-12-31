@@ -17,6 +17,8 @@ Everything not listed here should behave the same. If it doesn't, that's a bug.
 - Pictures, PDFs and previews are decoded in a child process.
 - HTTPS follows the proxy variables of the environment.
 - A version check or another look-up ends at once when the server stops.
+- As a container's first process, it collects programs that other programs left behind. In Node they
+  stay as zombies.
 - After a trap the process ends. It's reported when the server starts again.
 
 ## Disks

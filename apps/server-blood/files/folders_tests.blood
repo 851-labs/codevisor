@@ -1,0 +1,27 @@
+namespace server.files
+
+priv const ROUNDS: u64 = 40
+priv const AT_ONCE: u64 = 8
+
+@tag("live")
+test "a folder that several threads make at once is made for all of them" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys } {
+        let root = make_temporary_folder("codevisor-folders-")?
+        defer remove_tree_quietly(root)
+        for round in 0..ROUNDS {
+            let threads = Vec.new_linear<std.sys.Thread<bool>>()
+            for _ in 0..AT_ONCE {
+                let made = std.sys.Thread.spawn<str, bool>("$root/$round/deep/folder", std.sys.Thread.Options {}, |move path| {
+                    (try create_folders(path)) is .Ok(_)
+                })
+                match move made {
+                    .Ok(thread) => threads.push_linear(move thread),
+                    .Err(refused) => { let _ = move refused },
+                }
+            }
+            let failures: u64 = 0
+            std.Vec.drain_with(move threads, { move thread => if !std.sys.Thread.join(move thread) { failures += 1 } })
+            assert failures == 0
+        }
+    }
+}

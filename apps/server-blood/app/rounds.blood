@@ -23,8 +23,10 @@ fn App.keep_rounds(app: App) needs { AppHost } {
     let rounds = rounds_for(app.settings)
     let environment = app.feed.follow(server.sandboxes.ENVIRONMENT_KINDS.to_vec())
     defer Following.end(move environment)
+    let adopted = server.processes.Adopted.new()
     while !app.is_closing() {
         std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+        adopted.collect()
         server.restarts.tick(app)
         server.upstream.retry_due_sign_ins(app)
         server.iphone.forget_old_builds(app)

@@ -1,0 +1,25 @@
+namespace server.processes
+
+priv fn ended_process(pid: i32, parent: i32) -> Process { Process { pid, parent, group: pid, started_us: 5, is_zombie: true } }
+
+test "only an ended program that nobody collected for a while is collected" {
+    let adopted = Adopted.new()
+    let orphan = ended_process(40, 1)
+    let running = Process { is_zombie: false, ..ended_process(41, 1) }
+    let elsewhere = ended_process(42, 9)
+    let table: Vec<Process> = [orphan, running, elsewhere]
+
+    assert adopted.left_alone(table, 100) == []
+    assert adopted.left_alone(table, 100 + LEFT_ALONE_NS - 1) == []
+    assert adopted.left_alone(table, 100 + LEFT_ALONE_NS) == [40]
+}
+
+test "a program that reuses the number of an earlier one gets its own time" {
+    let adopted = Adopted.new()
+    let first = ended_process(40, 1)
+    let second = Process { started_us: 6, ..first }
+
+    assert adopted.left_alone([first], 0) == []
+    assert adopted.left_alone([second], LEFT_ALONE_NS) == []
+    assert adopted.left_alone([second], LEFT_ALONE_NS * 2) == [40]
+}
