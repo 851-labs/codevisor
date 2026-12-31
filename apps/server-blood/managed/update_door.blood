@@ -64,7 +64,7 @@ priv fn Doorway.wait(doorway: Doorway) -> Option<std.os.Fd> needs { server.app.A
     .None
 }
 
-priv fn asks_to_pause(caller: std.os.Fd) -> bool needs { std.sys.Net, std.os.Libc } {
+priv fn asks_to_pause(caller: std.os.Fd) -> bool needs { std.sys.Poll, std.sys.Net, std.os.Libc } {
     let asked = ""
     while has_news(caller, ASKING_MS) {
         let part = heard_from(caller, PAUSE.len + 1) ?? return asked == PAUSE

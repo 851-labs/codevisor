@@ -1,0 +1,16 @@
+namespace server.wire
+
+pub fn wait_for_socket(raw: i32, events: i16, patience_ms: i32) -> bool needs { std.os.Libc, std.sys.Poll } {
+    let watched = std.os.poll_batch(raw, events)
+    return wait_for_sockets(mut watched, 1, patience_ms) > 0
+}
+
+pub fn wait_for_sockets(mut watched: std.os.PollBatch, count: u64, patience_ms: i32) -> i32 needs { std.os.Libc, std.sys.Poll } {
+    if std.os.target() == .Windows { return wait_on_windows(mut watched, count, patience_ms) ?? -1 }
+    loop {
+        match try std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(count), patience_ms) {
+            .Ok(ready) => return ready,
+            .Err(errno) => if errno.code != std.os.EINTR { return -1 },
+        }
+    }
+}

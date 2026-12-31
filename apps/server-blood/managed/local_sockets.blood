@@ -11,15 +11,15 @@ fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.os.Libc } fails { T
     }
 }
 
-fn next_caller(listener: std.os.Fd, patience_ms: i32) -> Option<std.os.Fd> needs { std.os.Libc } {
+fn next_caller(listener: std.os.Fd, patience_ms: i32) -> Option<std.os.Fd> needs { std.sys.Poll, std.os.Libc } {
     if !has_news(listener, patience_ms) { return .None }
     let accepted: Option<std.os.Fd> = move try std.os.unix_accept(listener)
     move accepted
 }
 
-fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.os.Libc } {
+fn has_news(line: std.os.Fd, patience_ms: i32) -> bool needs { std.sys.Poll, std.os.Libc } {
     let watched = std.os.poll_batch(line.borrow().raw_fd(), std.os.POLLIN)
-    (std.os.Libc.poll(mut watched, std.ffi.CNfds.from_u64(1), patience_ms) ?? 0) > 0
+    server.wire.wait_for_sockets(mut watched, 1, patience_ms) > 0
 }
 
 fn say_to(line: std.os.Fd, text: str) -> bool needs { std.sys.Net } {

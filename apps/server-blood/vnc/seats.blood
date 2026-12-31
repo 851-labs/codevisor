@@ -42,7 +42,7 @@ fn Seats.join(seats: Seats, socket: str, outbox: server.http.Outbox, hands: Hand
     })
 }
 
-fn Seats.leave(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+fn Seats.leave(seats: Seats, id: u64) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     let left = seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<Seat>.None
         try table.seated.remove(at)
@@ -53,7 +53,7 @@ fn Seats.leave(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
     }
 }
 
-fn Seats.receive(seats: Seats, id: u64, text: str) needs { std.os.Libc, std.sys.Net } {
+fn Seats.receive(seats: Seats, id: u64, text: str) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     let message = server.values.parse_json_text(text) ?? return
     if !message.is_object() && !message.is_list() { return }
     seats.arbitrate(id)
@@ -93,7 +93,7 @@ priv fn Seats.arbitrate(seats: Seats, id: u64) {
     })
 }
 
-priv fn Seats.give_control(seats: Seats, id: u64, name: str) needs { std.os.Libc, std.sys.Net } {
+priv fn Seats.give_control(seats: Seats, id: u64, name: str) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     if seats.unseat_others(id) is .Some(previous) {
         seats.let_go(previous)
         seats.tell(previous, server.values.object().with_text("type", "revoked").with_text("by", shown_name(name)))
@@ -113,7 +113,7 @@ priv fn Seats.unseat_others(seats: Seats, id: u64) -> Option<u64> {
     })
 }
 
-priv fn Seats.take_control_back(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+priv fn Seats.take_control_back(seats: Seats, id: u64) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     let was_controller = seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
         std.mem.replace(mut table.seated[at].is_controller, false)
@@ -121,7 +121,7 @@ priv fn Seats.take_control_back(seats: Seats, id: u64) needs { std.os.Libc, std.
     if was_controller { seats.let_go(id) }
 }
 
-priv fn Seats.let_go(seats: Seats, id: u64) needs { std.os.Libc, std.sys.Net } {
+priv fn Seats.let_go(seats: Seats, id: u64) needs { std.sys.Poll, std.os.Libc, std.sys.Net } {
     let hands = seats.table.with_mutex({ mut table =>
         let at = table.seated.find_index({ seat => seat.id == id }) ?? return Option<Hands>.None
         Option<Hands>.Some(table.seated[at].hands.share())
