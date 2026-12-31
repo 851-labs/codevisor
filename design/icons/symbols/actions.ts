@@ -5,18 +5,15 @@ import { at } from "../source/polygon.ts"
 import { EASE, body, circle } from "../source/shapes.ts"
 import { DETAIL, arrowUp, crossed } from "./shared.ts"
 
-export const plus: Icon = {
-  name: "plus",
+export const add: Icon = {
+  name: "add",
   title: "Add",
-  rival: "plus",
   outlined: (pen) => [primary("plus", crossed(pen, 8, 8, 5.3))]
 }
 
 export const send: Icon = {
   name: "send",
   title: "Send",
-  rival: "arrow.up",
-  filledRival: "arrow.up.circle.fill",
   outlined: (pen) => [primary("arrow", arrowUp(pen, { x: 8, tip: 2.9, end: 13.6, reach: 4.4 }))],
   filled: (pen) => [
     primary(
@@ -32,23 +29,19 @@ const stopTile = body({ left: 3.4, top: 3.4, right: 12.6, bottom: 12.6 }, 2, 2)
 export const stop: Icon = {
   name: "stop",
   title: "Stop",
-  rival: "stop",
-  filledRival: "stop.fill",
   outlined: (pen) => [primary("tile", pen.ring(stopTile))],
   filled: (pen) => [primary("tile", pen.solid(stopTile))]
 }
 
-export const checkmark: Icon = {
-  name: "checkmark",
+export const done: Icon = {
+  name: "done",
   title: "Done",
-  rival: "checkmark",
   outlined: (pen) => [primary("check", pen.line([at(3, 8.7), at(6.3, 12.2), at(13, 3.9)]))]
 }
 
-export const ellipsis: Icon = {
-  name: "ellipsis",
+export const more: Icon = {
+  name: "more",
   title: "More",
-  rival: "ellipsis",
   outlined: (pen) => [primary("dots", ...[3.2, 8, 12.8].map((x) => pen.dot(x, 8, 1.25)))]
 }
 
@@ -61,11 +54,9 @@ const ribs = (pen: Pen, top: number, bottom: number): Shape[] => [
   ...pen.line([at(9.7, top), at(9.5, bottom)], { width: DETAIL })
 ]
 
-export const trash: Icon = {
-  name: "trash",
+export const deleted: Icon = {
+  name: "delete",
   title: "Delete",
-  rival: "trash",
-  filledRival: "trash.fill",
   outlined: (pen) => [
     primary(
       "can",
@@ -94,8 +85,6 @@ const cover = [at(1.6, 2.8, 1.4), at(14.4, 2.8, 1.4), at(14.4, 6.2, 1.2), at(1.6
 export const archive: Icon = {
   name: "archive",
   title: "Archive",
-  rival: "archivebox",
-  filledRival: "archivebox.fill",
   outlined: (pen) => [
     primary(
       "box",
@@ -133,8 +122,6 @@ const needle = [at(8, 10), at(8, 14.9)]
 export const pin: Icon = {
   name: "pin",
   title: "Pin",
-  rival: "pin",
-  filledRival: "pin.fill",
   outlined: (pen) => [
     secondary("needle", pen.line(needle)),
     primary("pin", pen.ring(pinBody), pen.line(pinHead))
@@ -155,11 +142,9 @@ const bellBody = [
 ]
 const clapper = [at(6.2, 14), at(9.8, 14)]
 
-export const bell: Icon = {
-  name: "bell",
+export const notifications: Icon = {
+  name: "notifications",
   title: "Notifications",
-  rival: "bell",
-  filledRival: "bell.fill",
   outlined: (pen) => [primary("bell", pen.ring(bellBody)), secondary("clapper", pen.line(clapper))],
   filled: (pen) => [primary("bell", pen.solid(bellBody)), secondary("clapper", pen.line(clapper))]
 }
@@ -173,8 +158,6 @@ const stand = (pen: Pen): Shape[] => [
 export const microphone: Icon = {
   name: "microphone",
   title: "Dictate",
-  rival: "mic",
-  filledRival: "mic.fill",
   outlined: (pen) => [primary("capsule", pen.ring(capsule)), secondary("stand", stand(pen))],
   filled: (pen) => [primary("capsule", pen.solid(capsule)), secondary("stand", stand(pen))]
 }

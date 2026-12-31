@@ -8,8 +8,6 @@ import { DETAIL, page } from "./shared.ts"
 export const folder: Icon = {
   name: "folder",
   title: "Folder",
-  rival: "folder",
-  filledRival: "folder.fill",
   outlined: (pen) => [
     primary(
       "folder",
@@ -52,8 +50,6 @@ const flap = [at(4.25, 7.4, 1.3), at(15.35, 7.4, 1.2), at(13.35, 13, 1.8), at(1.
 export const folderOpen: Icon = {
   name: "folder-open",
   title: "Open folder",
-  rival: "folder",
-  filledRival: "folder.fill",
   outlined: (pen) => [
     secondary(
       "back",
@@ -94,8 +90,6 @@ const text = (pen: Pen): Shape[] => [
 export const fileText: Icon = {
   name: "file-text",
   title: "Text file",
-  rival: "doc.text",
-  filledRival: "doc.text.fill",
   outlined: (pen) => [primary("page", pen.ring(page)), secondary("text", text(pen))],
   filled: (pen) => [primary("page", pen.solid(page), cut(text(pen)))]
 }
@@ -109,15 +103,13 @@ const code = (pen: Pen): Shape[] => [
 export const fileCode: Icon = {
   name: "file-code",
   title: "Code file",
-  rival: "chevron.left.forwardslash.chevron.right",
   outlined: (pen) => [primary("page", pen.ring(page)), secondary("code", code(pen))],
   filled: (pen) => [primary("page", pen.solid(page), cut(code(pen)))]
 }
 
-export const paperclip: Icon = {
-  name: "paperclip",
+export const attach: Icon = {
+  name: "attach",
   title: "Attach",
-  rival: "paperclip",
   outlined: (pen) => [
     primary(
       "clip",

@@ -21,7 +21,6 @@ const panel = [at(3, 4.8, 1.2), at(6, 4.8, 0.6), at(6, 11.2, 0.6), at(3, 11.2, 0
 export const sidebar: Icon = {
   name: "sidebar",
   title: "Sidebar",
-  rival: "sidebar.left",
   outlined: (pen) => [secondary("panel", pen.plain(panel)), primary("window", pen.ring(window))],
   filled: (pen) => [primary("window", pen.solid(window), cut(pen.plain(panel)))]
 }
@@ -65,10 +64,9 @@ const openBubble = (): Corner[] => {
   ]
 }
 
-export const compose: Icon = {
-  name: "compose",
+export const newChat: Icon = {
+  name: "new-chat",
   title: "New chat",
-  rival: "square.and.pencil",
   outlined: (pen) => [
     primary(
       "bubble",
@@ -85,7 +83,6 @@ export const compose: Icon = {
 export const search: Icon = {
   name: "search",
   title: "Search",
-  rival: "magnifyingglass",
   outlined: (pen) => [
     primary("lens", pen.ring(circle(7, 7, 4.9))),
     secondary("handle", pen.line([at(10.6, 10.6), at(14.1, 14.1)], { width: 1.12 }))
@@ -115,8 +112,6 @@ const gear: Corner[] = Array.from({ length: TEETH }, (_, i) => (i * 360) / TEETH
 export const settings: Icon = {
   name: "settings",
   title: "Settings",
-  rival: "gearshape",
-  filledRival: "gearshape.fill",
   outlined: (pen) => [primary("gear", pen.ring(gear)), secondary("eye", pen.dot(8, 8, 1.7))],
   filled: (pen) => [primary("gear", pen.solid(gear), cut(pen.plain(circle(8, 8, 2))))]
 }
@@ -156,10 +151,9 @@ const sideTile = (): Corner[] => {
   ]
 }
 
-export const globe: Icon = {
-  name: "globe",
-  title: "Globe",
-  rival: "globe",
+export const web: Icon = {
+  name: "web",
+  title: "Web page",
   outlined: (pen) => [
     secondary(
       "lines",
@@ -175,9 +169,18 @@ export const globe: Icon = {
   }
 }
 
-export const chevron: Icon = {
-  name: "chevron",
-  title: "Chevron",
-  rival: "chevron.right",
-  outlined: (pen) => [primary("chevron", pen.line([at(5.8, 3.4), at(10.3, 8), at(5.8, 12.6)]))]
-}
+const chevron = (name: string, title: string, degrees: number): Icon => ({
+  name,
+  title,
+  outlined: (pen) => [
+    primary(
+      "chevron",
+      pen.line(rotated([at(5.8, 3.4), at(10.3, 8), at(5.8, 12.6)], degrees, { x: 8, y: 8 }))
+    )
+  ]
+})
+
+export const forward = chevron("forward", "Forward", 0)
+export const back = chevron("back", "Back", 180)
+export const unfold = chevron("unfold", "Show what is inside", 90)
+export const fold = chevron("fold", "Hide what is inside", -90)

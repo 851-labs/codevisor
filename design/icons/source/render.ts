@@ -12,6 +12,7 @@ export type Variant = "outlined" | "filled"
 
 export const GRID = 16
 export const UNITS_PER_POINT_SIZE = 1 / 13
+export const MIDDLE_OF_CAPITALS = 0.7046 / 2
 
 export interface DrawnLayer {
   readonly name: string

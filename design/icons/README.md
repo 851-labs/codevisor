@@ -1,6 +1,6 @@
 # Codevisor icons
 
-One source for the icons of every Codevisor client. This is a first round of 32 to find the right design.
+One source for the icons of every Codevisor client.
 
 ## Design rules
 
@@ -28,13 +28,21 @@ The pen has five ways to draw:
 
 `cut` turns ink into holes. They must lie inside the ink of their layer and not over one another, because the direction of an outline decides what is a hole. For the same reason, shapes that are cut out are drawn as one outline, such as the arrow in the send button.
 
-`bun design/icons/build.ts` writes to `design/icons/generated`:
+`node design/icons/build.ts` writes to `design/icons/generated`:
 
-- `codevisor_icons.c`: outlines for the Blood renderer, by names such as `codevisor.bell`, `codevisor.bell.fill` and `codevisor.bell.quiet`.
-- `CodevisorIcons.ttf`: a variable font from weight 400 to 600. The outlined icons start at U+E000 in the order of `symbols/index.ts`, the filled ones at U+E020.
+- `codevisor_icons.c`: outlines for the Blood renderer, by names such as `codevisor.archive`, `codevisor.archive.fill` and `codevisor.archive.quiet`.
+- `CodevisorIcons.ttf`: a variable font from weight 400 to 600. From U+E000 come all outlined icons in the order of `symbols/index.ts`, then the filled ones.
 - `CodevisorIcons.xcassets`: symbol sets for the iPhone app. Xcode mixes three drawings of each symbol in steps of its own. Their strokes in `symbolset.ts` come from measuring what it draws, so that Regular, Medium and Semibold get the strokes above. Heavier and lighter weights work, but nobody has drawn for them.
 - `svg/`: one file for each icon, variant and weight.
 
-`source/fit.ts` fits an icon to the pixels of a normal screen at 11 to 16 points. The contact sheet shows it. No client uses it yet: a renderer would run it when it draws at a scale of 1.
+`source/fit.ts` fits an icon to the pixels of a normal screen at 11 to 16 points. The pictures below show it. No client uses it yet: a renderer would run it when it draws at a scale of 1.
 
-`contact-sheet.png` shows every icon beside text, in a window and beside SF Symbols. To make it again on a Mac, compile `tools/painter.swift`, then run `bun design/icons/tools/contact-sheet.ts <painter> <out.png>`. `tools/preview.ts` gives a quicker look while drawing.
+## Names
+
+An icon has the name of what it means, not of what it looks like: `delete`, not `trash`. `symbols/sf-symbols.ts` says which icon takes the place of each SF Symbol in the apps, so that a client can switch by that table.
+
+## Look at them
+
+On a Mac, `node design/icons/tools/sheet.ts` draws all icons in light and dark, large, at 12 points and on a normal screen, and then a window that uses them. Give it names to draw only those. The pictures go to `design/icons/generated/pictures`.
+
+With `--beside-sf-symbols` it draws them next to the SF Symbols they replace. Apple doesn't allow those to be shared, so that picture stays on your computer: Git ignores the folder, and nothing in it may be committed.

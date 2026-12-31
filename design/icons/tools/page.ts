@@ -1,33 +1,58 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { promisify } from "node:util"
 
-import { pixelsAt } from "../source/fit.ts"
-import type { Icon } from "../source/icon.ts"
-import type { Command, Point } from "../source/polygon.ts"
-import { UNITS_PER_POINT_SIZE, drawn, drawnForPixels, pathText } from "../source/render.ts"
-import type { DrawnLayer, Variant, Weight } from "../source/render.ts"
+import type { Weight } from "../source/render.ts"
 
-export interface Drawing {
-  readonly kind: "path" | "rect" | "symbol" | "text"
-  readonly [field: string]: unknown
-}
-
-export interface Pixels {
-  readonly kind: "pixels"
+interface Place {
   readonly x: number
   readonly y: number
+}
+
+export interface Box extends Place {
+  readonly kind: "box"
   readonly w: number
   readonly h: number
-  readonly zoom?: number
+  readonly r?: number
+  readonly fill?: string
+  readonly line?: string
+}
+
+export interface Drawing extends Place {
+  readonly kind: "drawing"
+  readonly d: string
+  readonly k: number
+  readonly ink: string
+}
+
+export interface Words extends Place {
+  readonly kind: "words"
+  readonly text: string
+  readonly size: number
+  readonly weight: Weight
+  readonly ink: string
+  readonly align: "left" | "center" | "right"
+}
+
+export interface AppleSymbol extends Place {
+  readonly kind: "symbol"
+  readonly name: string
+  readonly size: number
+  readonly weight: Weight
+  readonly ink: string
+}
+
+export interface Pixels extends Place {
+  readonly kind: "pixels"
+  readonly w: number
+  readonly h: number
+  readonly zoom: number
   readonly items: ReadonlyArray<Item>
 }
 
-export type Item = Drawing | Pixels
-
-const run = promisify(execFile)
+export type Item = Box | Drawing | Words | AppleSymbol | Pixels
 
 export interface Page {
   readonly width: number
@@ -36,89 +61,63 @@ export interface Page {
   readonly items: ReadonlyArray<Item>
 }
 
-export interface Look {
-  readonly size: number
-  readonly ink: string
-  readonly weight?: Weight
-  readonly variant?: Variant
-  readonly quiet?: string
-  readonly move?: (layer: string, p: Point) => Point
-}
+const run = promisify(execFile)
+const PAINTER = join(import.meta.dirname, "painter.js")
 
-export const turn =
-  (degrees: number, around: Point = { x: 8, y: 8 }) =>
-  (p: Point): Point => {
-    const [sin, cos] = [Math.sin((degrees * Math.PI) / 180), Math.cos((degrees * Math.PI) / 180)]
-    const [x, y] = [p.x - around.x, p.y - around.y]
-    return { x: around.x + x * cos - y * sin, y: around.y + x * sin + y * cos }
+export const paint = async (page: Page, out: string): Promise<void> => {
+  const folder = await mkdtemp(join(tmpdir(), "codevisor-icons-"))
+  try {
+    await mkdir(dirname(out), { recursive: true })
+    await paintIn(folder, page, out)
+  } finally {
+    await rm(folder, { recursive: true })
   }
-
-export const iconAt = (icon: Icon, x: number, y: number, look: Look): Item[] => {
-  const k = look.size * UNITS_PER_POINT_SIZE
-  return drawn(icon, look.variant ?? "outlined", look.weight ?? "regular").map((layer) => ({
-    kind: "path",
-    d: pathText(movedLayer(layer, look.move)),
-    x: x - 8 * k,
-    y: y - 8 * k,
-    k,
-    fill: layer.tone === "secondary" ? (look.quiet ?? look.ink) : look.ink
-  }))
 }
 
-const movedLayer = (layer: DrawnLayer, move: Look["move"]): ReadonlyArray<Command> => {
-  if (!move) return layer.commands
-  return layer.commands.map((c) => ({ ...c, points: c.points.map((p) => move(layer.name, p)) }))
-}
-
-export const pixelIconAt = (icon: Icon, x: number, y: number, look: Look): Item[] => {
-  const half = pixelsAt(look.size) / 2
-  return drawnForPixels(icon, look.variant ?? "outlined", look.weight ?? "regular", look.size).map(
-    (layer) => ({
-      kind: "path",
-      d: pathText(layer.commands),
-      x: Math.round(x - half),
-      y: Math.round(y - half),
-      fill: layer.tone === "secondary" ? (look.quiet ?? look.ink) : look.ink
+const paintIn = async (folder: string, page: Page, out: string): Promise<void> => {
+  const pixels = await Promise.all(
+    of(page, "pixels").map(async ({ items, ...place }, i) => {
+      const file = join(folder, `${i}.png`)
+      await paintIn(folder, { width: place.w, height: place.h, scale: 1, items }, file)
+      return { ...place, file }
     })
   )
+  const description = join(folder, `${basename(out)}.json`)
+  await writeFile(
+    description,
+    JSON.stringify({
+      width: page.width,
+      height: page.height,
+      scale: page.scale,
+      svg: svgOf(page),
+      pixels,
+      symbols: of(page, "symbol"),
+      texts: of(page, "words")
+    })
+  )
+  await run("osascript", ["-l", "JavaScript", PAINTER, description, out])
 }
 
-export const symbolAt = (name: string, x: number, y: number, look: Look): Item => ({
-  kind: "symbol",
-  name,
-  x,
-  y,
-  size: look.size,
-  weight: look.weight,
-  fill: look.ink
-})
+const of = <Kind extends Item["kind"]>(
+  page: Page,
+  kind: Kind
+): Array<Extract<Item, { readonly kind: Kind }>> =>
+  page.items.filter((item): item is Extract<Item, { readonly kind: Kind }> => item.kind === kind)
 
-export const paintPage = async (painter: string, page: Page, out: string): Promise<void> => {
-  const pictures = await mkdtemp(join(tmpdir(), "codevisor-icons-"))
-  try {
-    const items = await Promise.all(
-      page.items.map((item, i) => withPicture(painter, item, join(pictures, `${i}.png`)))
-    )
-    await paintAlone(painter, { ...page, items }, out)
-  } finally {
-    await rm(pictures, { recursive: true })
-  }
+const svgOf = ({ width, height, items }: Page): string => {
+  const shapes = items.flatMap((item) => {
+    if (item.kind === "box") return [boxText(item)]
+    if (item.kind === "drawing") return [drawingText(item)]
+    return []
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${shapes.join("")}</svg>`
 }
 
-type Painted = Omit<Page, "items"> & { readonly items: ReadonlyArray<object> }
-
-const withPicture = async (painter: string, item: Item, name: string): Promise<object> => {
-  if (item.kind !== "pixels") return item
-
-  const { items, ...place } = item
-  await paintAlone(painter, { width: item.w, height: item.h, scale: 1, items }, name)
-  return { ...place, name }
+const boxText = ({ x, y, w, h, r = 0, fill, line }: Box): string => {
+  const inside = fill ? `#${fill}` : "none"
+  const edge = line ? ` stroke="#${line}"` : ""
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${inside}"${edge}/>`
 }
 
-const paintAlone = async (painter: string, page: Painted, out: string): Promise<void> => {
-  const file = `${out}.json`
-  await writeFile(file, JSON.stringify(page))
-  const { stdout } = await run(painter, [file, out])
-  if (stdout) console.log(stdout.trim())
-  await rm(file)
-}
+const drawingText = ({ d, x, y, k, ink }: Drawing): string =>
+  `<path transform="translate(${x} ${y}) scale(${k})" fill="#${ink}" d="${d}"/>`

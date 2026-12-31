@@ -20,7 +20,6 @@ const branched = (pen: Pen): Shape[] => [
 export const branch: Icon = {
   name: "branch",
   title: "Git branch",
-  rival: "arrow.triangle.branch",
   outlined: (pen) => [
     primary(
       "trunk",
@@ -45,7 +44,6 @@ const request = (pen: Pen): Shape[] => [
 export const pullRequest: Icon = {
   name: "pull-request",
   title: "Pull request",
-  rival: "arrow.triangle.pull",
   outlined: (pen) => [
     primary(
       "base",
@@ -75,7 +73,6 @@ const signs = (pen: Pen): Shape[] => [
 export const changes: Icon = {
   name: "changes",
   title: "Changes",
-  rival: "plus.forwardslash.minus",
   outlined: (pen) => [primary("tile", pen.ring(tile)), secondary("signs", signs(pen))],
   filled: (pen) => [primary("tile", pen.solid(tile), cut(signs(pen)))]
 }

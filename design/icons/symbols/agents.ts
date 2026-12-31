@@ -13,7 +13,6 @@ import {
   mirrored
 } from "../source/shapes.ts"
 import type { Lobe } from "../source/shapes.ts"
-import { DETAIL } from "./shared.ts"
 
 const figure: Corner[] = [
   at(3, 1.8, 4.4, EASE),
@@ -29,12 +28,24 @@ const figure: Corner[] = [
 export const bot: Icon = {
   name: "bot",
   title: "Bot",
-  rival: "person.crop.circle",
-  filledRival: "person.crop.circle.fill",
   outlined: (pen) => [primary("body", pen.ring(figure)), secondary("eye", pen.dot(8, 6.2, 1.6))],
   filled: (pen) => [primary("body", pen.solid(figure), cut(pen.plain(circle(8, 6.2, 1.8))))]
 }
 
+const figureBehind: Corner[] = [
+  at(6.6, 1.8),
+  at(14.7, 1.8, 3.8, EASE),
+  at(14.7, 11.2, 1.3),
+  at(13.1, 11.2)
+]
+const openFigure: Corner[] = [
+  at(4.3, 14.2),
+  at(1.4, 14.2, 1.2),
+  at(1.4, 4.9, 3.9, EASE),
+  at(10.6, 4.9, 3.9, EASE),
+  at(10.6, 14.2, 1.2),
+  at(7.7, 14.2)
+]
 const front: Corner[] = [
   at(1.3, 4.9, 3.9, EASE),
   at(10.3, 4.9, 3.9, EASE),
@@ -46,12 +57,6 @@ const front: Corner[] = [
   at(1.3, 14.2, 1.2)
 ]
 const SHOULDER = { x: 9.4, y: 5.5, r: 3.8 }
-const behind: Corner[] = [
-  ...arc(SHOULDER.x, SHOULDER.y, SHOULDER.r, 222, 270).slice(0, -1),
-  at(14.7, 1.7, 3.8, EASE),
-  at(14.7, 11.2, 1.3),
-  at(12.6, 11.2)
-]
 
 const hidden = (): Corner[] => {
   const outer = { ...SHOULDER, r: SHOULDER.r + REGULAR_STROKE / 2 }
@@ -69,12 +74,10 @@ const hidden = (): Corner[] => {
 export const subagents: Icon = {
   name: "subagents",
   title: "Subagents",
-  rival: "person.2",
-  filledRival: "person.2.fill",
   outlined: (pen) => [
-    secondary("behind", pen.line(behind)),
-    primary("front", pen.ring(front)),
-    primary("eye", pen.dot(5.8, 8.3, 1.4))
+    secondary("behind", pen.line(figureBehind)),
+    primary("front", pen.line(openFigure)),
+    primary("eye", pen.dot(6, 8.8, 1.5))
   ],
   filled: (pen) => [
     secondary("behind", pen.mass(hidden())),
@@ -84,10 +87,9 @@ export const subagents: Icon = {
 
 const HOLLOW = 0.9
 const half: Lobe[] = [
-  { x: 9.95, y: 4.3, r: 2.2, hollow: HOLLOW },
-  { x: 12.3, y: 7.4, r: 2, hollow: HOLLOW },
-  { x: 11.3, y: 10.8, r: 2.1, hollow: HOLLOW },
-  { x: 9.3, y: 12.4, r: 1.65, hollow: HOLLOW }
+  { x: 10.1, y: 4.5, r: 2.65, hollow: HOLLOW },
+  { x: 12, y: 8.9, r: 2.75, hollow: HOLLOW },
+  { x: 9.8, y: 12, r: 2.05, hollow: HOLLOW }
 ]
 const brain = lobes([...half, ...half.toReversed().map((lobe) => ({ ...lobe, x: 16 - lobe.x }))])
 
@@ -103,26 +105,22 @@ const filledHalf = lobesAlong(
   360 - angleWhere(half[0]!),
   angleWhere(half.at(-1)!)
 )
-
-const lowFold = (end: number): Corner[] => [at(end, 9.2), at(11.1, 9.2, 1.3), at(11.1, 6.9)]
-const highFold = (end: number): Corner[] => [at(end, 5.7), at(4.9, 5.7, 1.3), at(4.9, 8.2)]
+const FOLD = 6.6
 
 export const reasoning: Icon = {
   name: "reasoning",
   title: "Model and reasoning",
-  rival: "brain",
-  filledRival: "brain.fill",
   outlined: (pen) => [
     secondary(
       "folds",
-      pen.line([at(8, 2.8), at(8, 13.7)]),
-      pen.line(lowFold(13.3), { width: DETAIL }),
-      pen.line(highFold(2.8), { width: DETAIL })
+      pen.line([at(8, 2.6), at(8, 13.4)]),
+      pen.line([at(13, FOLD), at(10.6, FOLD)]),
+      pen.line([at(3, FOLD), at(5.4, FOLD)])
     ),
     primary("brain", pen.ring(brain))
   ],
   filled: (pen) => [
-    primary("right", pen.mass(filledHalf), cut(pen.line(lowFold(12.9), { width: DETAIL }))),
-    primary("left", pen.mass(mirrored(filledHalf)), cut(pen.line(highFold(3.1), { width: DETAIL })))
+    primary("right", pen.mass(filledHalf)),
+    primary("left", pen.mass(mirrored(filledHalf)))
   ]
 }

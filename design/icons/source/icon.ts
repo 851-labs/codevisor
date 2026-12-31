@@ -5,6 +5,4 @@ export interface Icon {
   readonly title: string
   readonly outlined: (pen: Pen) => Layer[]
   readonly filled?: (pen: Pen) => Layer[]
-  readonly rival: string
-  readonly filledRival?: string
 }

@@ -1,8 +1,29 @@
+import { pixelsAt } from "../../source/fit.ts"
 import type { Icon } from "../../source/icon.ts"
-import type { Weight } from "../../source/render.ts"
+import {
+  MIDDLE_OF_CAPITALS,
+  UNITS_PER_POINT_SIZE,
+  drawn,
+  drawnForPixels,
+  pathText
+} from "../../source/render.ts"
+import type { DrawnLayer, Variant, Weight } from "../../source/render.ts"
 import { icons } from "../../symbols/index.ts"
-import { iconAt } from "../page.ts"
-import type { Item, Look } from "../page.ts"
+import type { Box, Drawing, Words } from "../page.ts"
+
+export interface Look {
+  readonly size: number
+  readonly ink: string
+  readonly weight?: Weight
+  readonly variant?: Variant
+}
+
+export interface TextLook {
+  readonly size: number
+  readonly ink: string
+  readonly weight?: Weight
+  readonly align?: Words["align"]
+}
 
 export const byName = (name: string): Icon => {
   const icon = icons.find((i) => i.name === name)
@@ -10,26 +31,17 @@ export const byName = (name: string): Icon => {
   return icon
 }
 
-export const middleAbove = (size: number): number => (size * 0.7046) / 2
+export const middleAbove = (size: number): number => size * MIDDLE_OF_CAPITALS
 
-export interface TextLook {
-  readonly size: number
-  readonly ink: string
-  readonly weight?: Weight
-  readonly align?: "left" | "center" | "right"
-  readonly mono?: boolean
-}
-
-export const text = (value: string, x: number, y: number, look: TextLook): Item => ({
-  kind: "text",
+export const text = (value: string, x: number, y: number, look: TextLook): Words => ({
+  kind: "words",
   text: value,
   x,
   y,
   size: look.size,
-  weight: look.weight,
-  fill: look.ink,
-  align: look.align,
-  mono: look.mono
+  weight: look.weight ?? "regular",
+  ink: look.ink,
+  align: look.align ?? "left"
 })
 
 export const box = (
@@ -37,28 +49,33 @@ export const box = (
   y: number,
   w: number,
   h: number,
-  look: { fill?: string; line?: string; r?: number }
-): Item => ({
-  kind: "rect",
-  x,
-  y,
-  w,
-  h,
-  r: look.r,
-  fill: look.fill,
-  line: look.line
-})
+  look: Pick<Box, "fill" | "line" | "r">
+): Box => ({ kind: "box", x, y, w, h, ...look })
 
-export const icon = (name: string, x: number, y: number, look: Look): Item[] =>
-  iconAt(byName(name), x, y, look)
+export const icon = (drawing: Icon | string, x: number, y: number, look: Look): Drawing[] => {
+  const shown = typeof drawing === "string" ? byName(drawing) : drawing
+  const k = look.size * UNITS_PER_POINT_SIZE
+  const layers = drawn(shown, look.variant ?? "outlined", look.weight ?? "regular")
+  return placed(layers, { x: x - 8 * k, y: y - 8 * k, k, ink: look.ink })
+}
+
+export const pixelIcon = (shown: Icon, x: number, y: number, look: Look): Drawing[] => {
+  const half = pixelsAt(look.size) / 2
+  const [variant, weight] = [look.variant ?? "outlined", look.weight ?? "regular"]
+  const layers = drawnForPixels(shown, variant, weight, look.size)
+  return placed(layers, { x: Math.round(x - half), y: Math.round(y - half), k: 1, ink: look.ink })
+}
+
+const placed = (layers: ReadonlyArray<DrawnLayer>, place: Omit<Drawing, "kind" | "d">): Drawing[] =>
+  layers.map((layer) => ({ kind: "drawing", d: pathText(layer.commands), ...place }))
 
 export const labeled = (
   name: string,
   value: string,
   x: number,
   y: number,
-  look: TextLook & { icon?: Partial<Look> }
-): Item[] => [
+  look: TextLook & { readonly icon?: Partial<Look> }
+): Array<Drawing | Words> => [
   ...icon(name, x, y - middleAbove(look.size), {
     size: look.size,
     ink: look.ink,

@@ -1,25 +1,35 @@
 import type { Icon } from "../source/icon.ts"
 import {
   archive,
-  bell,
-  checkmark,
-  ellipsis,
+  notifications,
+  done,
+  more,
   microphone,
   pin,
-  plus,
+  add,
   send,
   stop,
-  trash
+  deleted
 } from "./actions.ts"
 import { bot, reasoning, subagents } from "./agents.ts"
-import { fileCode, fileText, folder, folderOpen, paperclip } from "./files.ts"
+import { fileCode, fileText, folder, folderOpen, attach } from "./files.ts"
 import { branch, changes, pullRequest } from "./git.ts"
 import { cloud, laptop, plugin, server, terminal } from "./machines.ts"
-import { chevron, compose, globe, search, settings, sidebar } from "./navigation.ts"
+import {
+  back,
+  fold,
+  forward,
+  newChat,
+  search,
+  settings,
+  sidebar,
+  unfold,
+  web
+} from "./navigation.ts"
 
 export const icons: ReadonlyArray<Icon> = [
   sidebar,
-  compose,
+  newChat,
   search,
   settings,
   terminal,
@@ -30,18 +40,21 @@ export const icons: ReadonlyArray<Icon> = [
   branch,
   pullRequest,
   changes,
-  globe,
-  plus,
-  paperclip,
+  web,
+  add,
+  attach,
   send,
   stop,
-  chevron,
-  checkmark,
-  ellipsis,
-  trash,
+  forward,
+  back,
+  unfold,
+  fold,
+  done,
+  more,
+  deleted,
   archive,
   pin,
-  bell,
+  notifications,
   laptop,
   cloud,
   server,

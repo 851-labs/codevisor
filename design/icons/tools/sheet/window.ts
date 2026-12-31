@@ -1,11 +1,8 @@
-import { turn } from "../page.ts"
 import type { Item } from "../page.ts"
 import { box, icon, labeled, middleAbove, text } from "./draw.ts"
 import type { Theme } from "./theme.ts"
 
 const SIDEBAR = 256
-const down = (_: string, p: { x: number; y: number }) => turn(90)(p)
-const back = (_: string, p: { x: number; y: number }) => turn(180)(p)
 
 export const mockWindow = (theme: Theme, x: number, y: number, w: number, h: number): Item[] => [
   box(x, y, w, h, { fill: theme.surface, line: theme.border, r: 18 }),
@@ -26,20 +23,20 @@ interface Row {
 }
 
 const rows: ReadonlyArray<Row> = [
-  { icon: "compose", title: "New chat" },
+  { icon: "new-chat", title: "New chat" },
   { icon: "search", title: "Search" },
-  { icon: "bell", title: "Notifications" },
-  { icon: "chevron", title: "Pinned", heading: true },
+  { icon: "notifications", title: "Notifications" },
+  { icon: "forward", title: "Pinned", heading: true },
   { icon: "bot", title: "Release helper", end: "pin" },
-  { icon: "chevron", title: "daylight", heading: true, end: "laptop" },
-  { icon: "folder-open", title: "Build a focus timer", selected: true, end: "ellipsis" },
+  { icon: "forward", title: "daylight", heading: true, end: "laptop" },
+  { icon: "folder-open", title: "Build a focus timer", selected: true, end: "more" },
   { icon: "terminal", title: "Development server", inset: 16 },
-  { icon: "globe", title: "localhost:3000", inset: 16 },
+  { icon: "web", title: "localhost:3000", inset: 16 },
   { icon: "file-code", title: "timer.ts", inset: 16 },
   { icon: "file-text", title: "README.md", inset: 16 },
   { icon: "changes", title: "Changes", inset: 16 },
   { icon: "folder", title: "Polish the mobile layout" },
-  { icon: "chevron", title: "api", heading: true, end: "cloud" },
+  { icon: "forward", title: "api", heading: true, end: "cloud" },
   { icon: "server", title: "Add search to the API" },
   { icon: "subagents", title: "Review the test coverage" }
 ]
@@ -82,11 +79,10 @@ const sidebarRow = (theme: Theme, row: Row, x: number, y: number, w: number): It
     : []
   if (row.heading) {
     return [
-      ...icon("chevron", x + 21, y - middleAbove(11), {
+      ...icon("unfold", x + 21, y - middleAbove(11), {
         size: 9,
         ink: theme.secondary,
-        weight: "semibold",
-        move: down
+        weight: "semibold"
       }),
       text(row.title, x + 36, y, { size: 11, ink: theme.secondary, weight: "semibold" }),
       ...end
@@ -109,13 +105,13 @@ const sidebarRow = (theme: Theme, row: Row, x: number, y: number, w: number): It
 const toolbar = (theme: Theme, x: number, y: number, w: number): Item[] => {
   const middle = y - middleAbove(14)
   const items: Item[] = [
-    ...icon("chevron", x + 8, middle, { size: 13, ink: theme.body, weight: "medium", move: back }),
-    ...icon("chevron", x + 32, middle, { size: 13, ink: theme.placeholder, weight: "medium" }),
+    ...icon("back", x + 8, middle, { size: 13, ink: theme.body, weight: "medium" }),
+    ...icon("forward", x + 32, middle, { size: 13, ink: theme.placeholder, weight: "medium" }),
     text("Build a focus timer", x + 54, y, { size: 14, ink: theme.label, weight: "semibold" }),
     ...labeled("branch", "focus-timer", x + 206, y, { size: 12, ink: theme.secondary }),
     ...labeled("pull-request", "#128", x + 304, y, { size: 12, ink: theme.secondary })
   ]
-  const buttons = ["pin", "trash", "terminal", "changes", "search", "ellipsis"]
+  const buttons = ["pin", "delete", "terminal", "changes", "search", "more"]
   buttons.forEach((name, i) =>
     items.push(
       ...icon(name, x + w - 8 - (buttons.length - 1 - i) * 30, middle, {
@@ -134,13 +130,13 @@ const transcript = (theme: Theme, x: number, y: number, w: number): Item[] => {
     {
       name: "reasoning",
       title: "Thought about where the timer belongs",
-      end: "chevron",
+      end: "forward",
       width: 239
     },
-    { name: "search", title: "Searched for “timer” in 48 files", end: "chevron", width: 188 },
-    { name: "file-code", title: "Edited timer.ts", end: "chevron", width: 87 },
-    { name: "terminal", title: "Ran bun test", end: "checkmark", width: 76 },
-    { name: "subagents", title: "Two subagents reviewed the layout", end: "checkmark", width: 212 }
+    { name: "search", title: "Searched for “timer” in 48 files", end: "forward", width: 188 },
+    { name: "file-code", title: "Edited timer.ts", end: "forward", width: 87 },
+    { name: "terminal", title: "Ran bun test", end: "done", width: 76 },
+    { name: "subagents", title: "Two subagents reviewed the layout", end: "done", width: 212 }
   ]
   const wide = 336
   const items: Item[] = [
@@ -180,8 +176,8 @@ const composer = (theme: Theme, x: number, y: number, w: number): Item[] => {
   return [
     box(x, y, w, 104, { fill: theme.card, line: theme.border, r: 20 }),
     text("Do something", x + 20, y + 32, { size: 14, ink: theme.placeholder }),
-    ...icon("plus", x + 26, middle, { size: 14, ink: theme.secondary, weight: "medium" }),
-    ...icon("paperclip", x + 54, middle, { size: 14, ink: theme.secondary, weight: "medium" }),
+    ...icon("add", x + 26, middle, { size: 14, ink: theme.secondary, weight: "medium" }),
+    ...icon("attach", x + 54, middle, { size: 14, ink: theme.secondary, weight: "medium" }),
     ...pill(theme, "reasoning", "High", x + 78, base, 84),
     ...pill(theme, "cloud", "Sandbox", x + 168, base, 108),
     ...icon("microphone", x + w - 92, middle, { size: 14, ink: theme.secondary, weight: "medium" }),
@@ -212,11 +208,10 @@ const pill = (
       ink: theme.body,
       icon: { ink: theme.secondary }
     }),
-    ...icon("chevron", x + w - 14, middle, {
+    ...icon("unfold", x + w - 14, middle, {
       size: 8.5,
       ink: theme.secondary,
-      weight: "semibold",
-      move: down
+      weight: "semibold"
     })
   ]
 }

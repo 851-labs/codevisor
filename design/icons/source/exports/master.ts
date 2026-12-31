@@ -1,7 +1,7 @@
 import type { Icon } from "../icon.ts"
 import type { Tone } from "../pen.ts"
 import type { Command, Point } from "../polygon.ts"
-import { GRID, drawnWith } from "../render.ts"
+import { GRID, MIDDLE_OF_CAPITALS, drawnWith } from "../render.ts"
 import type { Variant } from "../render.ts"
 
 export interface Master {
@@ -38,8 +38,6 @@ export const lettersOf = (commands: ReadonlyArray<Command>): string =>
   commands.map((c) => c.letter).join("")
 export const pointsOf = (commands: ReadonlyArray<Command>): Point[] =>
   commands.flatMap((c) => c.points)
-
-export const MIDDLE_OF_CAPITALS = 0.7046 / 2
 
 export const besideText = (p: Point, unit: number, pointSize: number): Point => ({
   x: p.x * unit,

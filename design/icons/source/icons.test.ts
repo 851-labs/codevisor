@@ -44,7 +44,7 @@ test("every symbol for the iPhone app has only real numbers, or Xcode leaves it 
 })
 
 test("a plus has sharp bars on a normal screen, and stays even", () => {
-  const plus = icons.find((icon) => icon.name === "plus")!
+  const plus = icons.find((icon) => icon.name === "add")!
   for (const size of [11, 12, 13, 14]) {
     const [shape] = fitted(plus.outlined(penOf(STROKES.regular)), size, STROKES.regular).flatMap(
       (layer) => layer.shapes

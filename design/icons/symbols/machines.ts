@@ -15,8 +15,6 @@ const prompt = (pen: Pen): Shape[] => [
 export const terminal: Icon = {
   name: "terminal",
   title: "Terminal",
-  rival: "terminal",
-  filledRival: "terminal.fill",
   outlined: (pen) => [primary("window", pen.ring(window)), secondary("prompt", prompt(pen))],
   filled: (pen) => [primary("window", pen.solid(window), cut(prompt(pen)))]
 }
@@ -27,8 +25,6 @@ const deck = [at(0.6, 13.1), at(15.4, 13.1)]
 export const laptop: Icon = {
   name: "laptop",
   title: "This computer",
-  rival: "macbook",
-  filledRival: "laptopcomputer",
   outlined: (pen) => [primary("screen", pen.ring(screen)), secondary("deck", pen.line(deck))],
   filled: (pen) => [primary("screen", pen.solid(screen)), secondary("deck", pen.line(deck))]
 }
@@ -42,8 +38,6 @@ const cloudShape = lobes([
 export const cloud: Icon = {
   name: "cloud",
   title: "Cloud",
-  rival: "cloud",
-  filledRival: "cloud.fill",
   outlined: (pen) => [primary("cloud", pen.ring(cloudShape))],
   filled: (pen) => [primary("cloud", pen.solid(cloudShape))]
 }
@@ -55,7 +49,6 @@ const LIGHTS = [4.6, 11.4]
 export const server: Icon = {
   name: "server",
   title: "Server",
-  rival: "server.rack",
   outlined: (pen) => [
     primary("racks", pen.ring(upperRack), pen.ring(lowerRack)),
     secondary("lights", ...LIGHTS.map((y) => pen.dot(4.9, y, 0.9)))
@@ -111,8 +104,6 @@ const pieceInside = (pen: Pen): Shape[] =>
 export const plugin: Icon = {
   name: "plugin",
   title: "Plugin",
-  rival: "puzzlepiece.extension",
-  filledRival: "puzzlepiece.extension.fill",
   outlined: (pen) => [primary("piece", pieceOutside(pen), cut(pieceInside(pen)))],
   filled: (pen) => [primary("piece", pieceOutside(pen))]
 }
