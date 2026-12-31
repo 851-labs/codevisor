@@ -10,6 +10,8 @@ import {
   DESCRIBE_SKILL_PATH,
   DESCRIBE_SKILLS_PATH,
   executeToolDescription,
+  FEED_CAPABILITY,
+  feedEnabled,
   gatewayToolError,
   makeExecuteTool,
   makeExecutionJobs,
@@ -23,6 +25,7 @@ import {
   systemExecutionTimers,
   type ExecutionJobs,
   type ExecutionRun,
+  type FeedGate,
   type Fleet,
   type FleetCloud,
   type GatewayToolsOptions,
@@ -44,6 +47,7 @@ export interface ToolHost {
   readonly project?: { readonly id: string; readonly name: string } | undefined
   readonly machine: { readonly id: string; readonly name: string }
   readonly cloud: FleetCloud
+  readonly feed?: FeedGate | undefined
   readonly local?: (
     path: string,
     args: Record<string, unknown>,
@@ -65,18 +69,16 @@ export const runnerTools = (host: ToolHost, dataDir: string) => {
       host.onEvent?.(job.sessionId, "job-" + job.jobId, jobFinishedMessage(job).text)
   })
   const execute = makeExecuteTool({ jobs, codeExecutor: makeCodeExecutor() })
-  const guides = runnerGuides()
   const forChat = async (
     sessionId: string,
     children: AgentOperations
   ): Promise<GatewayToolsOptions> => {
     const origin = { machineId: host.machine.id, machineName: host.machine.name, sessionId }
     const account = accountTools(fleet, origin)
-    const entries = await guides
+    const hasFeed = await feedEnabled(host.feed)
+    const entries = await runnerGuides(hasFeed)
     return {
-      executeDescription: executeToolDescription(
-        "- Codevisor: delegate work, manage agents and use paired machines.\n- Integrations and MCP servers: use plugins.search and machines.current.tools.search to find tools on your connected machines."
-      ),
+      executeDescription: executeToolDescription(runnerInventory(hasFeed)),
       execute: execute({
         sessionId,
         stillRunning: (job) =>
@@ -111,6 +113,13 @@ export const runnerTools = (host: ToolHost, dataDir: string) => {
   }
   return { forChat, forget: jobs.cancelSession }
 }
+
+const runnerInventory = (hasFeed: boolean): string =>
+  [
+    "- Codevisor: delegate work, manage agents and use paired machines.",
+    ...(hasFeed ? [`- ${FEED_CAPABILITY}`] : []),
+    "- Integrations and MCP servers: use plugins.search and machines.current.tools.search to find tools on your connected machines."
+  ].join("\n")
 
 const accountTools =
   (fleet: Fleet, origin: MachineCallOrigin) =>

@@ -35,7 +35,7 @@ import { field } from "./unknown-values.js"
 
 const machine = { id: "managed-machine", name: "Sandbox" }
 const tokenPath = "/api/machine/sandbox-credentials/credential-0123456789/token"
-const environmentPath = "/api/machine/sandboxes/sandbox-1/environment"
+const environmentPath = "/api/machine/sandboxes/sandbox-1/environment?include=feature-flags"
 
 const boot = async (reply?: CloudReply) => {
   const dataDir = await tempDirectory()

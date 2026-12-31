@@ -1,7 +1,13 @@
 import { remoteSessionKey, type Project } from "@codevisor/api"
-import { makeCodevisorProvider, codevisorToolScopes } from "@codevisor/automation/code-execution"
+import {
+  makeCodevisorProvider,
+  codevisorToolScopes,
+  feedToolDefinitions
+} from "@codevisor/automation/code-execution"
 import { HttpFailure } from "@codevisor/machine-routes"
 import {
+  assertFeedAvailable,
+  feedEnabled,
   searchGatewayCatalog,
   DESCRIBE_SKILLS_PATH,
   DESCRIBE_SKILL_PATH,
@@ -51,6 +57,7 @@ const agentTools = new Set([
 interface Options {
   readonly plugins: NonNullable<ToolHost["plugins"]>
   readonly savedSkills: NonNullable<ToolHost["savedSkills"]>
+  readonly feed: ToolHost["feed"]
   readonly baseUrl: () => string
   readonly shell: RunnerShell
   readonly bindings: ChatBindings
@@ -79,7 +86,8 @@ export const runnerMachineTools = ({
   bindings,
   checkouts,
   plugins,
-  savedSkills
+  savedSkills,
+  feed
 }: Options) => {
   const provider = makeCodevisorProvider(baseUrl, async () => "", {
     agentApi: ({ sessionId, signal }, name) => {
@@ -109,11 +117,14 @@ export const runnerMachineTools = ({
     }
   })
   const server = { id: provider.id, name: "Codevisor" }
-  const tools = provider.tools.map((tool) => ({ server, tool }))
-  const names = new Set(provider.tools.map((tool) => tool.name))
+  const names = new Set([...provider.tools, ...feedToolDefinitions].map((tool) => tool.name))
   const scopes = codevisorToolScopes([...names])
-  const guides = runnerGuides()
-  const entries = async () => [...(await guides), ...(await savedSkills())]
+  const toolsFor = (hasFeed: boolean) =>
+    [...provider.tools, ...(hasFeed ? feedToolDefinitions : [])].map((tool) => ({ server, tool }))
+  const skillsFor = async (hasFeed: boolean) => [
+    ...(await runnerGuides(hasFeed)),
+    ...(await savedSkills())
+  ]
   const mainId = async () => {
     const sessions = z
       .array(
@@ -132,8 +143,11 @@ export const runnerMachineTools = ({
     return main.id
   }
   const invoke: MachineTool = async (path, args, origin, signal, callerPlugins) => {
-    if (path === DESCRIBE_SKILLS_PATH) return describeSkills(await entries())
-    if (path === DESCRIBE_SKILL_PATH) return describeSkill(await entries(), args)
+    const local = origin.machineId === machine.id
+    const offersFeed = async () => local && (await feedEnabled(feed))
+    if (path === DESCRIBE_SKILLS_PATH) return describeSkills(await skillsFor(await offersFeed()))
+    if (path === DESCRIBE_SKILL_PATH)
+      return describeSkill(await skillsFor(await offersFeed()), args)
     if (path === "codevisor.agents.start" && args.sandbox === undefined) {
       return request(await mainId(), "agents", "", { ...childStart.parse(args), action: "start" })
     }
@@ -151,7 +165,7 @@ export const runnerMachineTools = ({
         .string()
         .parse(args.path)
         .replace(/^codevisor\./, "")
-      const match = tools.find(({ tool }) => tool.name === target)
+      const match = toolsFor(await offersFeed()).find(({ tool }) => tool.name === target)
       if (match) return match.tool
     }
     if (isRunnerPluginPath(path)) {
@@ -160,21 +174,22 @@ export const runnerMachineTools = ({
       const { query, limit } = z
         .object({ query: z.string().default(""), limit: z.number().default(12) })
         .parse(args)
-      const [external, skills] = await Promise.all([catalog.tools(signal), entries()])
+      const hasFeed = await offersFeed()
+      const [external, skills] = await Promise.all([catalog.tools(signal), skillsFor(hasFeed)])
       return searchGatewayCatalog(
         query,
         limit,
         new Set(["codevisor"]),
-        [...tools, ...external],
+        [...toolsFor(hasFeed), ...external],
         skills
       )
     }
     const name = path.replace(/^codevisor\./, "")
     if (agentTools.has(name)) return invokeAgent(project, request, { path, args, origin })
     if (!names.has(name)) throw new HttpFailure(404, "Unknown machine operation")
-    const local = origin.machineId === machine.id
     if (!local && scopes[name] === "chat")
       throw new HttpFailure(403, "This operation requires a local chat")
+    if (name.startsWith("feed.")) await assertFeedAvailable(feed, local)
     const sessionId = local
       ? (origin.sessionId ?? "")
       : remoteSessionKey(origin.machineId, origin.sessionId)

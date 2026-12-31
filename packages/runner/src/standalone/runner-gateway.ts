@@ -1,4 +1,6 @@
 import {
+  FLEET_FEED_MEDIA_PATH,
+  FLEET_FEED_PATH,
   PromptAcceptedResponse,
   UpdateQueuedPromptRequest,
   ReorderQueuedPromptsRequest,
@@ -9,7 +11,11 @@ import {
   type CloudMachinePresence,
   type Project
 } from "@codevisor/api"
-import { gatewayChannelHandler, type ChannelPeer } from "@codevisor/cloud-client"
+import {
+  gatewayChannelHandler,
+  type ChannelPeer,
+  type GatewayExchange
+} from "@codevisor/cloud-client"
 import { HttpFailure } from "@codevisor/machine-routes"
 import { Schema } from "effect"
 import { z } from "zod"
@@ -201,8 +207,17 @@ const accepted = (value: unknown) => {
   return { ...result, agentId: sessionId }
 }
 
+export type AnswerMachineCall = (
+  body: string,
+  signal: AbortSignal,
+  peer: ChannelPeer
+) => Promise<GatewayExchange>
+
+const answeredByServer = new Set<string>([FLEET_FEED_PATH, FLEET_FEED_MEDIA_PATH])
+
 export const runnerGateway = (
   machineTool: MachineTool,
+  answerMachineCall: AnswerMachineCall,
   machines: () => ReadonlyArray<CloudMachinePresence> | undefined,
   log: (line: string) => void
 ) =>
@@ -217,6 +232,8 @@ export const runnerGateway = (
       if ((caller.serverId ?? "cloud:" + caller.deviceId) !== call.origin.machineId)
         throw new HttpFailure(403, "Machine identity mismatch")
       signal.throwIfAborted()
+      if (answeredByServer.has(call.path)) return await answerMachineCall(body, signal, peer)
+
       const result = await machineTool(
         call.path,
         call.args,

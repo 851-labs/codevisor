@@ -24,6 +24,7 @@ import type { McpServerRecord } from "@codevisor/db"
 import { CallToolResultSchema } from "@modelcontextprotocol/core"
 import type { CallToolResult } from "@modelcontextprotocol/server"
 
+import { assertFeedAvailable } from "./feed-gate.js"
 import {
   DESCRIBE_SKILL_PATH,
   DESCRIBE_SKILLS_PATH,
@@ -222,7 +223,8 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
   ): Promise<CallToolResult> => {
     assertAutomationToolArguments(provider, toolName, args)
     if (provider.id === "codevisor" && toolName.startsWith("feed.")) {
-      await assertFeedAvailable(context, remote)
+      const runsHere = remote === undefined && !isExternalClientKey(context.sessionId)
+      await assertFeedAvailable(config.feed, runsHere)
     }
     const { callerTitle, ...callContext } = context
     let providerContext: AutomationProviderContext = callContext
@@ -284,16 +286,6 @@ export const makeGatewayDispatch = (deps: GatewayDispatchDeps) => {
       return { content: [{ type: "text", text: JSON.stringify(outcome) }] }
     }
     return provider.invoke(providerContext, toolName, safeArgs)
-  }
-
-  const assertFeedAvailable = async (
-    context: AutomationCallContext,
-    remote: GatewayOrigin | undefined
-  ): Promise<void> => {
-    if (remote !== undefined || isExternalClientKey(context.sessionId)) {
-      throw new Error("The feed is for Codevisor chats, on the machine they run on.")
-    }
-    if ((await config.feed?.enabled()) !== true) throw new Error("The feed is turned off.")
   }
 
   const newArtifactCollector = (): SandboxArtifactCollector => ({

@@ -33,6 +33,7 @@ interface Options {
   readonly onEvent?: ToolHost["onEvent"]
   readonly plugins?: ToolHost["plugins"]
   readonly savedSkills?: ToolHost["savedSkills"]
+  readonly feed?: ToolHost["feed"]
   readonly request: ReturnType<typeof sessionRequest>
   readonly root: string
   readonly dataDir: string
@@ -51,6 +52,7 @@ export const agentGateway = async ({
   local,
   project,
   savedSkills,
+  feed,
   plugins,
   onEvent
 }: Options) => {
@@ -65,6 +67,7 @@ export const agentGateway = async ({
       },
       project,
       savedSkills,
+      feed,
       plugins,
       onEvent,
       ...(local && { local })

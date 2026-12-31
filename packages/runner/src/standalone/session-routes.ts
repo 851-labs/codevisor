@@ -233,7 +233,7 @@ export const sessionRoutes = (
         request(
           id,
           action,
-          turn ? "?steerTurn=" + encodeURIComponent(turn) : "",
+          turn ? steeringQuery(query, turn) : query,
           withdrawn ? { action: "delete", id: stringField(body, "id"), withdrawn } : body
         )
       )
@@ -376,6 +376,12 @@ export const sessionRoutes = (
     },
     events: (id, since, socket) => attachEvents(watchers, request, id, since, socket)
   }
+}
+
+const steeringQuery = (query: string, turn: string): string => {
+  const params = new URLSearchParams(query)
+  params.set("steerTurn", turn)
+  return "?" + params.toString()
 }
 
 const withRuntimeMetadata = async (

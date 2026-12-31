@@ -59,8 +59,8 @@ const runner = async (owner: Awaited<ReturnType<typeof client>>, accountId: stri
       ...change
     })
   await assign()
-  const snapshot = (key = apiKey, sandboxId: string = id) =>
-    SELF.fetch(BASE + "/api/machine/sandboxes/" + sandboxId + "/environment", {
+  const snapshot = (key = apiKey, sandboxId: string = id, query = "") =>
+    SELF.fetch(BASE + "/api/machine/sandboxes/" + sandboxId + "/environment" + query, {
       headers: { "x-api-key": key }
     })
   const token = (credentialId: string, key = apiKey) =>
@@ -207,6 +207,20 @@ const empty = {
     { namespace: "plugin-accounts", entries: [] }
   ]
 }
+
+it("tells a sandbox the owner's feature flags only when it asks for them", async () => {
+  const owner = await client()
+  await owner.agree()
+  const guest = await runner(owner, "work")
+  const flag = { key: "feed", value: true, timestamp }
+  await owner.environment.merge("feature-flags", [flag])
+
+  expect(await (await guest.snapshot()).json()).toEqual(empty)
+  const asked = await guest.snapshot(guest.apiKey, undefined, "?include=feature-flags")
+  expect(await asked.json()).toEqual({
+    namespaces: [...empty.namespaces, { namespace: "feature-flags", entries: [flag] }]
+  })
+})
 
 it("restricts bundled account fields to the enabled integration and its assigned device", async () => {
   const owner = await client()

@@ -8,6 +8,7 @@ import {
 } from "@codevisor/automation"
 import type { Tool } from "@modelcontextprotocol/server"
 
+import { feedEnabled } from "./feed-gate.js"
 import {
   BUILTIN_CAPABILITIES,
   FEED_CAPABILITY,
@@ -100,8 +101,7 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
   const iosAvailable = async (id?: string) =>
     isLocalChat(id) && (await config.ios?.enabled()) === true
 
-  const feedAvailable = async (id?: string) =>
-    isLocalChat(id) && (await config.feed?.enabled()) === true
+  const feedAvailable = async (id?: string) => isLocalChat(id) && (await feedEnabled(config.feed))
 
   const providerTools = async (
     provider: AutomationToolProvider,

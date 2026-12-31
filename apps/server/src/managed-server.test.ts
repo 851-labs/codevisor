@@ -1,91 +1,15 @@
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { McpServer } from "@codevisor/api"
-import type { ManagedMachine } from "@codevisor/runner/standalone"
 import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 import { WebSocket } from "ws"
 
 import { account, entry, linear, linked, snapshot } from "./managed-plugin-test-support.js"
-import { serveManagedMachine } from "./managed-server.js"
-import { start, tempDirs } from "./test-support.js"
-
-const managed = async (environment?: () => ReturnType<typeof snapshot>) => {
-  const { services, server } = await start()
-  const root = mkdtempSync(join(tmpdir(), "managed-machine-"))
-  tempDirs.push(root)
-  const dataDir = join(root, "data")
-  const folderPath = join(root, "checkout")
-  for (const dir of [dataDir, folderPath, join(root, "runner")]) mkdirSync(dir)
-  writeFileSync(join(root, "runner/VERSION"), "1.2.3")
-  const machine = { id: randomUUID(), name: "Worker" }
-  const id = randomUUID()
-  const createdAt = new Date().toISOString()
-  const host: ManagedMachine = {
-    machine,
-    sandboxId: environment ? "sandbox" : undefined,
-    dataDir,
-    serverUrl: "https://cloud.example",
-    secretKey: "",
-    project: {
-      id,
-      name: "Scratch",
-      origin: "codevisor",
-      createdAt,
-      locations: [{ id, projectId: id, folderPath, serverId: machine.id, createdAt }]
-    },
-    services: {
-      runtime: services.agents,
-      checkouts: services.checkouts,
-      files: services.files,
-      terminals: services.terminal,
-      saveTerminals: () => undefined
-    },
-    sessions: {
-      request: async (req, res, url) => {
-        if (url.pathname !== "/v1/sessions" || req.method !== "GET") return false
-        res.end(JSON.stringify([{ title: "Cloud chat" }]))
-        return true
-      },
-      events: (subjectId, since, socket) => {
-        socket.send(JSON.stringify({ kind: "keepalive", subjectId, id: since }))
-      }
-    },
-    refresh: async () => undefined,
-    cwd: () => folderPath,
-    state: () => "connected",
-    ack: () => undefined,
-    request: async (method, path) => {
-      if (environment && method === "GET" && path === "/api/machine/sandboxes/sandbox/environment")
-        return environment()
-      throw new Error("Unexpected account request")
-    },
-    fleet: {
-      machines: () => [],
-      request: async () => {
-        throw new Error("Unexpected peer request")
-      }
-    }
-  }
-
-  let routes = await serveManagedMachine(host)
-  onTestFinished(() => routes.close())
-  return {
-    host,
-    folderPath,
-    regular: server.url,
-    url: routes.baseUrl,
-    restart: async () => {
-      await routes.close()
-      routes = await serveManagedMachine(host)
-      return routes.baseUrl
-    }
-  }
-}
+import { managed } from "./managed-server-test-support.js"
 
 const get = async (base: string, path: string) => {
   const response = await fetch(base + path)

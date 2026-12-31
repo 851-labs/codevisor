@@ -1,5 +1,6 @@
 import {
   ApplyGitSignInsRequest,
+  FEATURE_FLAGS_NAMESPACE,
   SHARED_ACCOUNTS_NAMESPACE,
   UploadProjectsRequest
 } from "@codevisor/api"
@@ -92,7 +93,12 @@ sandboxEnvironmentRoutes.get("/api/machine/sandboxes/:id/environment", (c) =>
 
     const environment = machineEnvironment(services.store, userId)
     const { namespaces } = await assignedIntegrations(environment, userId, deviceId)
-    return c.json({ namespaces })
+    if (c.req.query("include") !== FEATURE_FLAGS_NAMESPACE) return c.json({ namespaces })
+
+    const entries = await environment.entries(FEATURE_FLAGS_NAMESPACE)
+    return c.json({
+      namespaces: [...namespaces, { namespace: FEATURE_FLAGS_NAMESPACE, entries }]
+    })
   })
 )
 

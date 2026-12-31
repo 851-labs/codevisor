@@ -16,16 +16,24 @@ import { makeBlobStore } from "@codevisor/sync"
 import { Effect } from "effect"
 
 import { inboxFrameHandler, makeCloudInbox } from "./infra/cloud-inbox.js"
+import { gatewayLoopback } from "./infra/cloud-proxy-handlers.js"
+import { makeFleetTickets } from "./infra/fleet-tickets.js"
 import { makeLinkPreviewStore } from "./infra/link-previews.js"
 import { makeMachineLink } from "./infra/machine-link.js"
 import { makeMachineStatsSampler } from "./infra/machine-stats.js"
 import { makeRemoteWorkServices } from "./infra/remote-work.js"
 import { makeUsageLimitsCache, makeUsageLimitsFileStore } from "./infra/usage-limits-cache.js"
 import { makeManagedPlugins } from "./machine-plugins.js"
+import { managedFeedGate } from "./managed-feed-gate.js"
 import { makeManagedPluginSync } from "./managed-plugins-sync.js"
 import { managedSandboxes } from "./managed-sandboxes.js"
 import { managedNavigation, syncManagedWorkspace } from "./managed-workspace.js"
-import { defaultServerConfig, startCodevisorServer, type CloudServerControl } from "./server.js"
+import {
+  defaultServerConfig,
+  startCodevisorServer,
+  swallowError,
+  type CloudServerControl
+} from "./server.js"
 
 export const serveManagedMachine: ServeManagedMachine = async (host) => {
   const db = await Effect.runPromise(
@@ -74,6 +82,7 @@ const serve = async (
     request: host.request,
     ...plugins
   })
+  const fleetTickets = makeFleetTickets()
   let refreshing: Promise<void> | undefined
   const refresh = () => {
     refreshing ??= sync.refresh().finally(() => {
@@ -110,7 +119,9 @@ const serve = async (
             return false
           }
         },
+        notifyCloudChat: host.notifyChat,
         machines,
+        fleetTickets,
         skills,
         ...plugins,
         ...makeRemoteWorkServices(dataDir, machines, (env) => env, self, services.files),
@@ -134,8 +145,14 @@ const serve = async (
       })
     )
   )
+  const answerMachineCall = gatewayLoopback(server.url, fleetTickets.callers)
   return {
     baseUrl: server.url,
+    feed: managedFeedGate(db, refresh),
+    answerMachineCall: async (body, signal, peer) => {
+      await host.refresh().catch(swallowError)
+      return answerMachineCall(body, signal, peer)
+    },
     projectNavigation: (snapshot) => managedNavigation(db, snapshot),
     connected: refresh,
     localPlugin: async (sessionId, name, catalogId) => {
@@ -177,7 +194,7 @@ const serve = async (
 }
 
 const cloudOwned = (path: string) =>
-  /^\/v1\/(sync|mcps|native-mcps)(\/|$)/.test(path) ||
+  /^\/v1\/(sync|mcps|native-mcps|feature-flags)(\/|$)/.test(path) ||
   /^\/v1\/plugins\/(catalog\/[^/]+\/(install|sign-in)|[^/]+\/accounts|oauth)(\/|$)/.test(path)
 
 const needsPluginEnvironment = (path: string) =>
@@ -187,7 +204,9 @@ const needsPluginEnvironment = (path: string) =>
   /^\/v1\/plugins\/[^/]+\/accounts(\/|$)/.test(path)
 
 const needsWorkspace = (path: string) =>
-  /^\/v1\/(workspaces|workspace-snapshot|workspace-panes|agents|terminals)(\/|$)/.test(path)
+  /^\/v1\/(workspaces|workspace-snapshot|workspace-panes|agents|terminals|feed\/posts|feed\/people)(\/|$)/.test(
+    path
+  )
 
 const fixedRegistration = async (): Promise<never> => {
   throw new HttpFailure(409, "Cloud manages this sandbox's registration")
