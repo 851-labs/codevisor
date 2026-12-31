@@ -1,9 +1,11 @@
 import { remoteHarnessStatus } from "./remote-harnesses.mjs"
+import { remotePluginStatus } from "./remote-plugins.mjs"
 import { remoteUpdateStatus } from "./remote-updates.mjs"
 import { readJson } from "./worktree-http.mjs"
 
 export function remoteSettingsStatus(section, method, path, content) {
   if (section === "updates") return remoteUpdateStatus(method, path, content)
+  if (section === "plugins") return remotePluginStatus(method, path, content)
   if (section === "harnesses") return remoteHarnessStatus(method, path, content)
   return undefined
 }
@@ -40,7 +42,8 @@ export function settingsRequests(section, { ready, checkMachine, send, signal })
       path === "harnesses/check-updates" ||
       path === "sync/harness-readiness" ||
       path === "harnesses?include=lifecycle"
-    const receipt = await result(response, status, large ? 4 * 1024 * 1024 : 128 * 1024)
+    const limit = large ? 4 * 1024 * 1024 : 128 * 1024
+    const receipt = await result(response, status, section === "plugins" ? 16 * 1024 * 1024 : limit)
     await checkMachine()
     return receipt
   }

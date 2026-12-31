@@ -214,7 +214,10 @@ export function settingsTransport(options) {
       storage: storagePanel,
       ...projectPanels(options),
       sandboxes: sandboxesPanel,
-      ...cloudPanels(options, context),
+      ...cloudPanels(
+        { ...options, settingsConfirmed: () => confirmationScope.getStore() === true },
+        context
+      ),
       harnesses: harnessFleet(
         manage,
         installed && (() => options.connections?.()?.settings?.() ?? []),

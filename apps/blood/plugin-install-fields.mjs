@@ -282,3 +282,17 @@ function submittedValues(specs, input) {
   }
   return values
 }
+
+export function pluginPayload(values) {
+  if (!record(values) || Object.keys(values).length > maxFields) return false
+  const seen = new Set()
+  for (const [key, value] of Object.entries(values)) {
+    const [target, name, extra] = key.split(":")
+    if (!line(key) || !name || extra !== undefined || seen.has(key.toLowerCase())) return false
+    if (!validTarget("package", target, name) || sensitive.test(name) || privateText.test(name))
+      return false
+    if (!line(value) || !value.trim() || value !== value.trim()) return false
+    seen.add(key.toLowerCase())
+  }
+  return true
+}

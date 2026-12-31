@@ -5,6 +5,7 @@ import { localProfile } from "./local-profile.mjs"
 import { pluginConsent } from "./plugin-consent.mjs"
 import { identifier } from "./question-fields.mjs"
 import { accountPanel } from "./settings-account.mjs"
+import { computerPage, settingsComputers } from "./settings-computers.mjs"
 import { agentAccess } from "./settings-connected-agents.mjs"
 import { machinesPanel } from "./settings-machines.mjs"
 import { pluginsPanel } from "./settings-plugins.mjs"
@@ -19,7 +20,7 @@ function scope(userId) {
 }
 
 export function cloudPanels(
-  { mode, cloud, record, storage, checkMachine, signal, connect },
+  { mode, cloud, record, storage, checkMachine, signal, connect, connections, settingsConfirmed },
   context
 ) {
   const secure = typeof context.write === "function" && context.secureFields === true
@@ -115,26 +116,57 @@ export function cloudPanels(
       return id
     }
 
-    return pluginsPanel({
-      ...context,
-      setup,
-      get: async (path) => {
-        if (path.endsWith("/sign-in")) await active()
-        const result = await context.get(path)
-        if (path.startsWith("plugins/catalog")) await active()
-        return result
-      },
-      signInPort: port,
-      blockedPublishers: () => blockedPublishers,
-      consent: queue && {
-        record: (item) => recordConsent("record", item),
-        recordCustom: (input) => recordConsent("recordCustom", input)
-      },
-      write: async (...args) => {
-        await active()
-        return context.write(...args)
-      }
-    })
+    function connected() {
+      if (setup || !userId || !settingsConfirmed || !connections) return []
+      const peers = () => connections()?.settings?.() ?? []
+      if (!peers().some((p) => p.plugins)) return []
+      return settingsComputers(context, peers, "plugins", settingsConfirmed)
+        .slice(1)
+        .map((computer) => ({
+          title: computer.label,
+          actions: [
+            {
+              title: "View Plugins",
+              run: async () => {
+                await active()
+                const client = await computer.access()
+                const page = await show(client, { machineName: computer.label })
+                computer.current()
+                return computerPage(computer, page, () => plugins())
+              }
+            }
+          ]
+        }))
+    }
+
+    function show(client, extra) {
+      const remote = client.connectedComputer
+      return pluginsPanel({
+        ...client,
+        ...extra,
+        setup,
+        get: async (path) => {
+          const signIn = path.endsWith("/sign-in")
+          if (remote && signIn && !settingsConfirmed())
+            throw new Error("Confirm the sign-in check.")
+          if (signIn) await active()
+          const result = await client.get(path)
+          if (path.startsWith("plugins/catalog")) await active()
+          return result
+        },
+        signInPort: remote ? undefined : port,
+        blockedPublishers: () => blockedPublishers,
+        consent: queue && {
+          record: (item) => recordConsent("record", item),
+          recordCustom: (input) => recordConsent("recordCustom", input)
+        },
+        write: async (...args) => {
+          await active()
+          return client.write(...args)
+        }
+      })
+    }
+    return show(context, { connected })
   }
 
   const account = () =>

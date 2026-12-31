@@ -145,8 +145,8 @@ export function computerPage(computer, page, home) {
   function button(control) {
     const copy = { ...control }
     if (control.run) copy.run = wrap(control.run)
-    if (control.change) {
-      copy.change = wrap(control.change)
+    if (control.change) copy.change = wrap(control.change)
+    if (control.change || control.confirm) {
       const question =
         control.confirm ||
         "Allow Codevisor to " +
@@ -167,8 +167,11 @@ export function computerPage(computer, page, home) {
     title: group.title === "This machine" ? label : group.title,
     rows: group.rows?.map((row) => ({ ...row, actions: row.actions?.map(button) }))
   }))
-  const note =
-    groups?.[0]?.title === label ? page.note : [label, page.note].filter(Boolean).join(" · ")
+  const first = groups?.[0]
+  const named =
+    first?.title === label ||
+    (first?.title === "Machines" && first.rows?.length === 1 && first.rows[0].title === label)
+  const note = named ? page.note : [label, page.note].filter(Boolean).join(" · ")
   return {
     ...page,
     groups,

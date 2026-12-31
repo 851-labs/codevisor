@@ -34,6 +34,22 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (
+      data.pluginSettings &&
+      (route === "mcps" ||
+        route === "machines" ||
+        route === "browser-use" ||
+        route === "sync/mcp-overlays" ||
+        route.startsWith("mcps/") ||
+        route.startsWith("plugins/"))
+    ) {
+      const response = await data.pluginSettings(
+        method,
+        route,
+        body?.length ? JSON.parse(body.toString()) : undefined
+      )
+      value = response.value
+      status = response.status
+    } else if (
       data.harnessSettings &&
       (route.startsWith("harnesses/") || route === "harnesses?include=lifecycle")
     ) {

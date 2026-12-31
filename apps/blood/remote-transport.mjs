@@ -245,7 +245,10 @@ export async function remoteTransport(
       : settingsRequests("updates", { ready, checkMachine, send, signal }),
     settings: sandbox
       ? undefined
-      : { harnesses: settingsRequests("harnesses", { ready, checkMachine, send, signal }) },
+      : {
+          harnesses: settingsRequests("harnesses", { ready, checkMachine, send, signal }),
+          plugins: settingsRequests("plugins", { ready, checkMachine, send, signal })
+        },
     feedGet: (path) => read(path, undefined, AbortSignal.timeout(12000), false, true),
     async restoreStream(from) {
       requireCurrent(!sandbox && Number.isSafeInteger(from) && from >= 0)

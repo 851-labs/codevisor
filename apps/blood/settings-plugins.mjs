@@ -38,11 +38,15 @@ export async function pluginsPanel({
   consent,
   signInPort,
   secureFields,
+  connected,
+  connectedComputer,
+  machineName = "This Mac",
   setup
 }) {
-  const { id, machineId, version } = info
+  const { id, machineId, version, kind } = info
   const local = () =>
-    info.kind === "local" &&
+    (kind === "local" || (connectedComputer && kind === "remote")) &&
+    info.kind === kind &&
     info.id === id &&
     info.machineId === machineId &&
     info.version === version
@@ -75,6 +79,16 @@ export async function pluginsPanel({
     )
 
   async function home(offset = 0) {
+    const hosts = connected?.()
+    const remote = hosts?.length
+      ? [
+          {
+            title: "Connected Computers",
+            note: "Viewing plugins checks their status and may contact providers.",
+            rows: hosts
+          }
+        ]
+      : []
     try {
       const { plugins, incomplete } = await inventory()
       const back = () => home(offset)
@@ -88,17 +102,17 @@ export async function pluginsPanel({
       }
       const groups = [
         group(
-          "Built-in Tools",
+          remote.length ? "Built-in Tools on This Mac" : "Built-in Tools",
           plugins.filter((p) => p.builtin),
           "No built-in tools available."
         ),
         group(
-          "Plugins",
+          remote.length ? "Plugins on This Mac" : "Plugins",
           plugins.filter((p) => !p.builtin),
           "No plugins added yet."
         )
       ]
-      const page = listPage("Plugins", groups, offset, home)
+      const page = listPage("Plugins", [...remote, ...groups], offset, home)
       page.actions ??= []
       page.actions.push({ title: "Browse Plugins", run: () => browse(back) })
       if (interactive && secureFields === true && typeof consent?.recordCustom === "function")
@@ -119,7 +133,9 @@ export async function pluginsPanel({
       if (incomplete) page.note = "Some plugins couldn’t be identified safely."
       return page
     } catch {
-      return unavailable("Plugins", () => home(offset))
+      const page = unavailable("Plugins", () => home(offset))
+      if (remote.length) page.groups = remote
+      return page
     }
   }
 
@@ -147,7 +163,7 @@ export async function pluginsPanel({
       const verifyCurrent = () => verify(plugin, checkCatalog)
       const change = (operation, next = reopen) => commit(verifyCurrent, operation, next)
       const actions = { change, interactive, back, reopen, get, verify: verifyCurrent }
-      const groups = [machineGroup(plugin, actions)]
+      const groups = [machineGroup(plugin, actions, machineName)]
       const connection = {
         local,
         inventory,
@@ -358,15 +374,15 @@ function status(plugin) {
   return states.get(plugin.connectionState)
 }
 
-function machineGroup(plugin, { interactive, change }) {
-  const row = { title: "This Mac", value: status(plugin) }
+function machineGroup(plugin, { interactive, change }, machineName) {
+  const row = { title: machineName, value: status(plugin) }
   const group = { title: "Machines", rows: [row] }
   const enabled = plugin.enabled && !plugin.hiddenHere
   const reason = lockedReason(plugin, enabled)
   if (reason) group.note = reason
   if (!interactive || reason || plugin.scope === "fixed") return group
 
-  const action = toggle(plugin, !enabled, change)
+  const action = toggle(plugin, !enabled, change, machineName)
   return {
     ...group,
     rows: [{ title: row.title, detail: row.value, checked: enabled, actions: [action] }]
@@ -374,7 +390,7 @@ function machineGroup(plugin, { interactive, change }) {
 }
 
 function lockedReason(plugin, enabled) {
-  if (plugin.scope === "unknown") return "Couldn’t verify availability on this Mac."
+  if (plugin.scope === "unknown") return "Couldn’t verify availability on this computer."
   if (!plugin.builtin && !plugin.canEdit) return "Codevisor manages availability for this plugin."
   if (enabled) return undefined
   if (plugin.kind === "computerUse")
@@ -384,11 +400,15 @@ function lockedReason(plugin, enabled) {
   return undefined
 }
 
-function toggle(plugin, enabled, change) {
+function toggle(plugin, enabled, change, machineName) {
   const title = enabled ? "Enable" : "Disable"
   const here = plugin.scope === "machine"
   const path = "mcps/" + pathId(plugin.id) + (here ? "/machine-state" : "")
-  let confirm = title + " " + plugin.title + " on this Mac?"
+  let confirm =
+    title +
+    " " +
+    plugin.title +
+    (machineName === "This Mac" ? " on this Mac?" : " on this machine?")
   if (enabled && !plugin.builtin) confirm += startupWarning(plugin)
   if (enabled && here && !plugin.enabled && !plugin.builtin)
     confirm += " This can also enable it on other synced machines."
