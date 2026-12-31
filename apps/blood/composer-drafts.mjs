@@ -3,13 +3,16 @@ import { hash, randomUUID } from "node:crypto"
 import { draftReferences } from "./draft-attachments.mjs"
 import { isProfileRecord } from "./local-profile.mjs"
 import { validId } from "./records.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
 
 const maxDraftBytes = 64 * 1024
 
 export function composerDrafts(profiles, info) {
-  const { id: serverId, machineId, kind } = info ?? {}
+  const { id: serverId, kind } = info ?? {}
+  const remote = relayProfile(info)
+  const machineId = remote ?? info?.machineId
   const local = validId(serverId) && validId(machineId) && (kind === undefined || kind === "local")
-  if (!local || typeof profiles !== "function") return unavailable()
+  if ((!remote && !local) || typeof profiles !== "function") return unavailable()
 
   let readProfile
   try {
@@ -23,6 +26,7 @@ export function composerDrafts(profiles, info) {
 
   function load(route) {
     try {
+      if (remote && !(route?.id && route.serverId === serverId)) return undefined
       const scope = draftScope(serverId, machineId, route)
       if (!scope) return undefined
 

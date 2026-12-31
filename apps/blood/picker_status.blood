@@ -44,6 +44,7 @@ priv fn search_focused(menu: Menu, focused: ui.Id) -> bool {
     if menu == .Models { return focused == model_search() }
     if menu == .Parameters { return focused == parameter_search() }
     if menu == .Projects { return focused == project_search() }
+    if menu == .Machines { return focused == machine_search() }
     menu == .Locations && focused == location_search()
 }
 
@@ -96,19 +97,28 @@ priv fn spoken_choice(s: State) -> SpokenChoice {
         return move row
     }
     if s.menu == .Projects {
-        let rows = ordered_projects(s.navigation, s.query)
-        let row = SpokenChoice { results: rows.choices.len(), footer: project_footer_title(s.menu) }
+        let rows = ordered_projects(run_nav(s), s.query)
+        let row = SpokenChoice { results: rows.choices.len(), footer: if remote_start(s) { "" } else { project_footer_title(s.menu) } }
         if s.picker.active is .Some(i) && i < row.results {
             let choice = rows.choices[i]
-            row.title = choice.title(s.navigation)
-            row.checked = choice.index == s.project
+            row.title = choice.title(run_nav(s))
+            row.checked = choice.index == run_project(s)
             row.favorite = i < rows.favorites
+        }
+        return move row
+    }
+    if s.menu == .Machines {
+        let rows = machine_results(s)
+        let row = SpokenChoice { results: rows.len() }
+        if s.picker.active is .Some(i) && i < rows.len() {
+            row.title = machine_label(rows[i])
+            row.checked = rows[i].selected
         }
         return move row
     }
     if s.menu == .Locations {
         let rows = available_locations(s.query)
-        let row = SpokenChoice { results: rows.len(), footer: project_footer_title(s.menu) }
+        let row = SpokenChoice { results: rows.len(), footer: if remote_start(s) { "" } else { project_footer_title(s.menu) } }
         if s.picker.active is .Some(i) && i < row.results {
             row.title = location_title(rows[i])
             row.checked = rows[i] == wants_worktree(s)

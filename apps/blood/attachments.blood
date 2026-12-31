@@ -60,7 +60,7 @@ fn preparing_files(s: State, target: Option<u64>) -> bool {
 }
 
 fn can_pick(s: State, target: Option<u64>) -> bool {
-    if browsing(s) || queue_files_locked(s, target) { return false }
+    if !draft_relay(s, target).is_empty() || browsing(s) || queue_files_locked(s, target) { return false }
     let allowed = if s.demonstration { !s.bots } else { s.attachments.enabled }
     allowed && s.attachments.batch is .None && s.menu == .Closed &&
         editable(s, target, .None) && file_count(s, target) < 10
@@ -82,7 +82,7 @@ fn choose_files(mut s: State, target: Option<u64>, images: bool) {
 }
 
 fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bool {
-    if browsing(s) || queue_files_locked(s, target) { return false }
+    if !draft_relay(s, target).is_empty() || browsing(s) || queue_files_locked(s, target) { return false }
     if file.id.is_empty() || file.name.is_empty() || file_count(s, target) >= 10 { return false }
     for item in s.attachments.cards {
         if item.file.id == file.id { return false }

@@ -145,13 +145,13 @@ struct SendResult {
     delivered: str = ""
 }
 
-fn send_step(out: Outgoing, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> SendResult {
+fn send_step(out: Outgoing, pending: bool, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>, relay: str = "") -> SendResult {
     let ticket = out.request.ticket.clone()
     let result = Progress.Unknown
     let delivered: str = ""
     if !pending {
         let json = std.json.encode<Submission>(out.request)
-        if requests.try_send("@send:${json}") is .Ok {
+        if requests.try_send(machine_query(relay, "@send:${json}")) is .Ok {
             cmds.after(std.time.millis(32), .Poll)
             return SendResult { progress: .Sending }
         }
@@ -193,7 +193,7 @@ fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.syn
         })
         return
     }
-    let status = send_step(out, flight.pending, requests, replies, tick, mut cmds)
+    let status = send_step(out, flight.pending, requests, replies, tick, mut cmds, draft_relay(s, .Some(flight.index)))
     if status.progress == .Sending {
         flight.pending = true
         s.flight = .Some(flight)

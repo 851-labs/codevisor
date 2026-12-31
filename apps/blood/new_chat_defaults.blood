@@ -34,7 +34,7 @@ fn local_defaults(s: State) -> bool {
 }
 
 priv fn new_chat_owner(s: State) -> bool {
-    local_defaults(s) && !s.bots && s.workspace is .None && s.side_scope is .None && s.opening is .None
+    !remote_start(s) && local_defaults(s) && !s.bots && s.workspace is .None && s.side_scope is .None && s.opening is .None
 }
 
 priv fn default_project_option(nav: Navigation, id: str) -> Option<ProjectOption> {

@@ -50,7 +50,7 @@ fn favorite_action(provider: Provider, choice: Choice, favorite: bool) -> Msg {
 }
 
 fn focus_favorite(s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some { return }
+    if remote_start(s) || s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some { return }
     let .Some(choice) = ordered_models(s.navigation, s.query).active(s) else { return }
     let p = s.navigation.catalog[choice.provider]
     let port = picker_id().child("models").child("results:${s.query}")
@@ -58,7 +58,7 @@ fn focus_favorite(s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn save_favorite(mut s: State, choice: Choice, harness: str, model: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some || s.opening is .Some { return }
+    if remote_start(s) || s.menu != .Models || !s.navigation.can_favorite || s.favorite is .Some || s.opening is .Some { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     let p = s.navigation.catalog[choice.provider]
     if p.id != harness || choice.model >= p.models.len() || p.models[choice.model].id != model { return }

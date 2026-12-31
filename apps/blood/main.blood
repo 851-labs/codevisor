@@ -114,6 +114,7 @@ enum Msg {
     ChangeHarness { id: str, revision: str }
     ConfirmHarness { revision: str }
     Project { index: Option<u64> }
+    ChooseMachine { key: str }
     ChooseLocation { project: str, worktree: bool }
     ProjectStar { id: str, favorite: bool }
     FocusProjectStar
@@ -329,13 +330,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Dismiss => dismiss_menu(mut s, mut cmds)
         .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)
         .FocusProjectStar => focus_project_star(s, mut cmds)
+        .ChooseMachine { key } => choose_machine(mut s, key, mut cmds)
         .ChooseLocation { project, worktree } => choose_location(mut s, project, worktree, mut cmds)
         .ManageProjects => manage_project(mut s, mut cmds)
         .FilterProjects | .InspectProject => {}
         .Project { index } => {
             if s.menu != .Projects || s.opening is .Some { return move cmds }
-            if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
-            s.project = index
+            if index is .Some(i) && (i >= run_nav(s).projects.len() || run_nav(s).projects[i].unavailable) { return move cmds }
+            if remote_start(s) { s.machines.project = index } else { s.project = index }
             save_default_project(mut s)
             inspect_parameters(mut s)
             dismiss_menu(mut s, mut cmds)

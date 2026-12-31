@@ -9,6 +9,7 @@ import { machineRoster } from "./settings-machines.mjs"
 const failure = () => new Error("The machine list changed.")
 const peerActions = new Set([
   "@send",
+  "@draft",
   "@answer",
   "@queue",
   "@config",
@@ -32,17 +33,18 @@ const peerReads = new Set([
 
 export async function peerReply(line, resolve, reply) {
   const match = /^@peer:([a-f0-9-]{36}):(.+)$/u.exec(line)
-  if (!match) return undefined
+  const invalid = [JSON.stringify({ route: "@peer", ok: false }) + "\n"]
+  if (!match) return invalid
   const [, key, route] = match
   const name = route.split(":", 1)[0]
-  if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return undefined
+  if (!peerActions.has(name) && !peerReads.has(name) && !validId(route)) return invalid
   const peer = resolve?.(key)
   if (!peer)
     return [JSON.stringify({ route: peerActions.has(name) ? name : route, ok: false }) + "\n"]
-  return reply(route, peer.open, peer.callbacks)
+  return (await reply(route, peer.open, peer.callbacks)) ?? invalid
 }
 
-function candidates(list, peers) {
+function candidates(list, peers, rooms) {
   const options = new Map()
   for (const machine of list.remotes) {
     const target = peers.get(machine.id)
@@ -51,7 +53,9 @@ function candidates(list, peers) {
     const changed = target.saved !== undefined && target.fingerprint !== target.saved
     const online = machine.online && target.online
     const name = machine.label
-    options.set(key, { target, summary: { key, name, online, changed } })
+    const room = [...rooms.values()].find((r) => r.target.pin === target.pin && !changed)?.key
+    const first = target.saved === undefined
+    options.set(key, { target, summary: { key, name, online, changed, first, room } })
   }
   if (options.size > 512) throw failure()
   return options
@@ -99,7 +103,7 @@ export function machineReader(
   async function list() {
     const roster = machineRoster(await checkedRead("machines"), info)
     const peers = await keys.roster()
-    return candidates(roster, peers)
+    return candidates(roster, peers, rooms)
   }
 
   async function verifyLocal() {

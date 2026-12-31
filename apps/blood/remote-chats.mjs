@@ -1,6 +1,7 @@
 import { activityTarget } from "./activity.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
+import { draftService } from "./draft-service.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
@@ -34,7 +35,10 @@ function workspaceReader(scope) {
     data.workspaces = data.workspaces.filter((row) => validId(row.id) && routes.has(row.home?.id))
     for (const row of data.workspaces) {
       row.tabs = row.tabs.filter((tab) => routes.has(tab.id))
+      const owner = routes.get(row.home.id)
       row.browser_disabled = true
+      row.project_group = owner.projectId
+      row.no_project = listing.projects.some((p) => p.id === owner.projectId && p.scratch === true)
       row.branch = ""
     }
     return data
@@ -93,6 +97,7 @@ async function room(transport, target, storage) {
     verifyTab(expected, project(info, listing).routes.get(expected.id))
     return get("sessions/" + expected.id)
   }
+  const drafts = draftService(storage, info, routes)
   const history = new ChatHistory(get, inspect)
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
@@ -175,8 +180,11 @@ async function room(transport, target, storage) {
   return {
     routes,
     snapshot: () => ({ ...view, launch: registry.ticket }),
-    open: run(open),
-    callbacks: Object.fromEntries(Object.entries(callbacks).map(([name, fn]) => [name, run(fn)])),
+    open: run(drafts.conversations(open)),
+    callbacks: {
+      ...Object.fromEntries(Object.entries(callbacks).map(([name, fn]) => [name, run(fn)])),
+      draft: drafts.request
+    },
     check: async () => {
       await transport.ready()
       await transport.checkMachine()

@@ -4,13 +4,13 @@ namespace codevisor
 struct ProjectWrite { change: ProjectStarChange, pending: bool = false }
 
 fn focus_project_star(s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Projects || !s.navigation.can_star_projects || s.project_star is .Some { return }
+    if s.menu != .Projects || !run_nav(s).can_star_projects || s.project_star is .Some { return }
     let .Some(choice) = ordered_projects(s.navigation, s.query).keys(s).active else { return }
     cmds.focus(project_port(s.query).child(choice.key(s.navigation)).child("favorite").child("button"))
 }
 
 fn change_project_star(mut s: State, id: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Projects || !s.navigation.can_star_projects || s.project_star is .Some || s.opening is .Some { return }
+    if s.menu != .Projects || !run_nav(s).can_star_projects || s.project_star is .Some || s.opening is .Some { return }
     if favorite == has_pin(s.navigation.project_stars, id) { return }
     let rows = ordered_projects(s.navigation, s.query)
     for i in 0..rows.choices.len() {

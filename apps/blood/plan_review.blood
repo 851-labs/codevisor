@@ -228,7 +228,7 @@ fn start_plan(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<M
     let .Some(job) = std.mem.replace(mut s.plan_job, .None) else { return false }
     if !job.current(s) { return false }
     let json = std.json.encode<PlanRequest>(job.request)
-    if requests.try_send("@plan:${json}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "@plan:${json}")) is .Ok {
         job.pending = true
         s.plan_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)

@@ -7,17 +7,17 @@ namespace codevisor
 
 fn git_project(s: State) -> Option<u64> {
     if s.bots || s.workspace is .Some { return .None }
-    let .Some(i) = s.project else { return .None }
-    if i >= s.navigation.projects.len() { return .None }
-    let project = s.navigation.projects[i]
+    let .Some(i) = run_project(s) else { return .None }
+    if i >= run_nav(s).projects.len() { return .None }
+    let project = run_nav(s).projects[i]
     if project.unavailable || !project.git || project.id.is_empty() { return .None }
     .Some(i)
 }
 
 fn wants_worktree(s: State) -> bool {
     let .Some(i) = git_project(s) else { return false }
-    let project = s.navigation.projects[i]
-    for choice in s.locations {
+    let project = run_nav(s).projects[i]
+    for choice in run_locations(s) {
         if choice.project == project.id { return choice.worktree }
     }
     project.worktree
@@ -46,25 +46,19 @@ fn available_locations(raw: str) -> Vec<bool> {
 fn choose_location(mut s: State, project: str, worktree: bool, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Locations || s.opening is .Some { return }
     let .Some(i) = git_project(s) else { return }
-    if s.navigation.projects[i].id != project || !available_locations(s.query).contains(worktree) { return }
+    if run_nav(s).projects[i].id != project || !available_locations(s.query).contains(worktree) { return }
     save_default_project(mut s, if worktree { "worktree" } else { "projectDirectory" })
-    for j in 0..s.locations.len() {
-        if s.locations[j].project == project {
-            s.locations[j].worktree = worktree
-            dismiss_menu(mut s, mut cmds)
-            return
-        }
-    }
-    s.locations.push(LocationChoice { project: project.clone(), worktree })
+    if remote_start(s) { set_location(mut s.machines.locations, project, worktree) }
+    else { set_location(mut s.locations, project, worktree) }
     dismiss_menu(mut s, mut cmds)
 }
 
 fn manage_project(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.opening is .Some { return }
+    if s.opening is .Some || remote_start(s) { return }
     let project = ""
     if s.menu == .Locations {
         let .Some(i) = git_project(s) else { return }
-        project = s.navigation.projects[i].id.clone()
+        project = run_nav(s).projects[i].id.clone()
     } else if s.menu != .Projects { return }
     dismiss_menu(mut s, mut cmds)
     present_projects(mut s, project)
@@ -76,8 +70,8 @@ fn location_keys(s: State, mut v: ui.View<Msg>) {
     let .Some(row) = s.picker.active else { return }
     let rows = available_locations(s.query)
     if row < rows.len() {
-        v.on_key(.Enter, ui.Mods {}, .ChooseLocation { project: s.navigation.projects[i].id.clone(), worktree: rows[row] })
-    } else if row == rows.len() {
+        v.on_key(.Enter, ui.Mods {}, .ChooseLocation { project: run_nav(s).projects[i].id.clone(), worktree: rows[row] })
+    } else if row == rows.len() && !remote_start(s) {
         v.on_key(.Enter, ui.Mods {}, .ManageProjects)
     }
 }
@@ -97,7 +91,7 @@ fn location_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
         } else {
             v.col("results", ui.Box { h: .Fill }) { mut v =>
                 for i in 0..rows.len() {
-                    location_item(s, s.navigation.projects[project].id, rows[i], s.picker.active == .Some(i), mut v)
+                    location_item(s, run_nav(s).projects[project].id, rows[i], s.picker.active == .Some(i), mut v)
                 }
             }
         }

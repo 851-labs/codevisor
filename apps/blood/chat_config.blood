@@ -110,7 +110,7 @@ fn start_config(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds
     }
     let json = std.json.encode<ConfigRequest>(job.request)
     let route = if job.mode { "@mode" } else { "@config" }
-    if requests.try_send("${route}:${json}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "${route}:${json}")) is .Ok {
         job.pending = true
         s.config_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)

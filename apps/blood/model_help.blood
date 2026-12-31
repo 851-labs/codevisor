@@ -23,7 +23,7 @@ fn ModelHelp.action(row: ModelHelp, s: State) -> Msg {
 }
 
 fn model_settings(s: State, query: str) -> Vec<ModelHelp> {
-    if !s.settings.server.connected || !s.navigation.settings_write || !can_refresh_models(s) { return [] }
+    if remote_start(s) || !s.settings.server.connected || !s.navigation.settings_write || !can_refresh_models(s) { return [] }
     let search = PickerSearch.new(std.text.trim(query))
     let out = Vec.new<ModelHelp>()
     if s.discovery == .Ready {

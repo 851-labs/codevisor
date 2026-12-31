@@ -28,7 +28,7 @@ fn sidebar_lift_box(s: State, mut v: ui.View<Msg>) -> ui.Box {
 }
 
 fn toggle_sidebar_heading(mut s: State, key: str) {
-    let guarded = key.starts_with("section:") || key.starts_with("project:") || key == "machine:local"
+    let guarded = key.starts_with("section:") || key.starts_with("project:") || key.starts_with("machine:")
     if guarded && !sidebar_allows_toggle(s) { return }
     toggle_section(mut s, key)
 }

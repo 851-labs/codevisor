@@ -1,3 +1,4 @@
+import { hash } from "node:crypto"
 import { posix } from "node:path"
 
 import { validId } from "./records.mjs"
@@ -24,6 +25,12 @@ export function remoteCheckouts(info, target) {
     return row
   }
   return { bind, info: bind({ ...info }) }
+}
+
+export function relayProfile(info) {
+  const bound = info?.[host]
+  if (!bound || bound.id !== info.id || bound.machine !== info.machineId) return undefined
+  return hash("sha256", JSON.stringify(bound))
 }
 
 export function remoteCheckout(path, owner) {

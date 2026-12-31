@@ -120,7 +120,7 @@ priv fn attachment_ticket(s: State) -> str {
         return out.request.ticket.clone()
     }
     if s.reader.reply is .Some(page) { return page.ticket.clone() }
-    s.navigation.launch.clone()
+    run_nav(s).launch.clone()
 }
 
 priv fn SendPiece.sent_size(piece: SendPiece, width: f32, mut measure: ui.View<Msg>) -> ui.Size {

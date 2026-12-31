@@ -99,7 +99,7 @@ fn restore_model(mut s: State) {
 }
 
 fn manage_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Models || !s.navigation.has_harnesses || s.workspace is .Some || s.bots || s.opening is .Some { return }
+    if remote_start(s) || s.menu != .Models || !s.navigation.has_harnesses || s.workspace is .Some || s.bots || s.opening is .Some { return }
     open_harness_panel(mut s, mut cmds)
 }
 

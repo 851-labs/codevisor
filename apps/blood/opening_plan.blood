@@ -9,7 +9,7 @@ fn offer_opening_plan(mut s: State, ticket: str) {
     let target = s.active_draft
     if ticket.is_empty() || !current_opening_scope(s, target) { return }
     s.inspection.plan_ticket = ticket.clone()
-    s.inspection.plan_launch = s.navigation.launch.clone()
+    s.inspection.plan_launch = run_nav(s).launch.clone()
     let .Some(choice) = s.model else { return }
     let hint = match s.navigation.catalog[choice.provider].id {
         "codex" => "Plan with full system access, no command approvals"

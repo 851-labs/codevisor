@@ -40,9 +40,11 @@ fn switch_side_scope(mut s: State) {
     } else {
         s.home_model = move saved
     }
+    let fleet = !s.machines.key.is_empty()
+    if fleet && (s.side_scope is .None || next is .None) { switch_machine_options(mut s) }
     s.side_scope = next
     let chosen = if next is .Some(index) {
-        std.mem.replace(mut s.drafts[index].side_model, .None) ?? s.home_model.clone()
+        std.mem.replace(mut s.drafts[index].side_model, .None) ?? (if fleet { s.machines.local.clone() } else { s.home_model.clone() })
     } else { std.mem.replace(mut s.home_model, DraftModel {}) }
     s.preferences = move chosen.preferences
     s.inspection = ParameterInspection { enabled: s.inspection.enabled }

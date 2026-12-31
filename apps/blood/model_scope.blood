@@ -48,9 +48,9 @@ fn inspection_route(s: State) -> str {
         let owner = s.navigation.workspaces[w]
         workspace = owner.id.clone()
         owner.side_project.clone()
-    } else if s.project is .Some(i) {
-        if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return "" }
-        s.navigation.projects[i].id.clone()
+    } else if run_project(s) is .Some(i) {
+        if i >= run_nav(s).projects.len() || run_nav(s).projects[i].unavailable { return "" }
+        run_nav(s).projects[i].id.clone()
     } else { "" }
     let query = ModelQuery {
         harness: provider.id.clone()
@@ -70,7 +70,7 @@ fn request_parameters(mut s: State, tick: bool) {
     if browsing(s) || !s.inspection.enabled || (s.workspace is .Some && side_index(s) is .None) || s.bots || s.opening is .Some { return }
     if s.reader.pending || !s.reader.target().is_empty() || s.reader.reply is .Some { return }
     if s.menu == .Harnesses || s.model is .None { return }
-    if !s.inspection.plan_launch.is_empty() && (s.reader.superseded || s.inspection.plan_launch != s.navigation.launch) {
+    if !s.inspection.plan_launch.is_empty() && (s.reader.superseded || s.inspection.plan_launch != run_nav(s).launch) {
         inspect_parameters(mut s, true)
     }
     if s.inspection.status == .Queued || (tick && s.inspection.status == .Checking) {

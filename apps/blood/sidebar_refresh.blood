@@ -109,6 +109,7 @@ priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
     let changed = false
     let empty = WorkspaceMarks { id: "" }
     for i in 0..nav.workspaces.len() {
+        if !nav.workspaces[i].relay.is_empty() { continue }
         let index: Option<u64> = for j in 0..rows.len() {
             if nav.workspaces[i].id == rows[j].id { break .Some(j) }
         } else { .None }

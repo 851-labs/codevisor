@@ -23,7 +23,7 @@ struct Picker {
 }
 
 fn has_picker(menu: Menu) -> bool {
-    menu == .Models || menu == .Parameters || menu == .Projects || menu == .Locations || menu == .Attach || menu == .Pane
+    menu == .Models || menu == .Parameters || menu == .Projects || menu == .Locations || menu == .Machines || menu == .Attach || menu == .Pane
 }
 
 fn picker_id() -> ui.Id {
@@ -48,12 +48,14 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
     if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
+    if menu == .Machines && !machine_target_available(s) { return }
     if menu == .Locations && git_project(s) is .None { return }
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
     s.picker = Picker {}
     s.menu = menu
     if menu == .Attach { s.picker.active = .Some(0) }
     if menu == .File { cmds.focus(ui.Id.none()) }
+    if menu == .Machines { begin_machines(mut s, mut cmds) }
     if s.menu == .Projects || s.menu == .Locations {
         s.query = ""
         cmds.focus(if menu == .Projects { project_search() } else { location_search() })
@@ -67,6 +69,7 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .Machines { leave_machines(mut s) }
     if s.menu == .File { cmds.focus(file_menu_anchor(s)) }
     if s.menu == .SidebarOptions { dismiss_sidebar_menu(mut s, mut cmds); return }
     if s.menu == .AddProject { dismiss_project_form(mut s, mut cmds); return }
@@ -95,6 +98,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
 fn picker_anchor(menu: Menu, target: Option<u64> = .None) -> ui.Id {
     let form = center_id().child(if target is .Some(i) { "draft-${i}" } else { "form" })
     if menu == .Projects { return form.child("options").child("project") }
+    if menu == .Machines { return form.child("options").child("machine-choice") }
     if menu == .Locations { return form.child("options").child("location") }
     form.child("card").child("content").child("tools").child(if menu == .Parameters { "reasoning" } else { "model" })
 }
@@ -165,6 +169,7 @@ fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size, gap: 
 }
 
 fn preferred_picker(s: State) -> ui.Size {
+    if s.menu == .Machines { return machine_menu_size(s) }
     if s.menu == .Locations { return ui.Size { w: 220.0, h: 122.0 } }
     if s.menu == .Attach { return ui.Size { w: 172.0, h: 64.0 } }
     if s.menu == .Parameters { return parameter_size(s) }
@@ -185,8 +190,8 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
     if picker_blocked(s, s.menu) { return }
     let actions: Vec<PaneMenuItem> = if s.menu == .Pane { pane_menu_items(s) } else { [] }
     let preferred = if s.menu == .Pane { pane_menu_size(actions) }
-    else if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }
-    let chip = s.menu == .Projects || s.menu == .Locations || s.menu == .Parameters
+    else if s.menu == .Projects { project_size(run_nav(s), mut v) } else { preferred_picker(s) }
+    let chip = s.menu == .Machines || s.menu == .Projects || s.menu == .Locations || s.menu == .Parameters
     let searchable = chip || s.menu == .Models
     let gap: f32 = if chip { 13.0 } else { 12.0 }
     let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred, gap, s.windows_caption)
@@ -211,6 +216,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
                 .Models => model_menu(s, rect.h, rect.w, mut v)
                 .Parameters => parameter_menu(s, rect, mut v)
                 .Projects => project_menu(s, rect, mut v)
+                .Machines => machine_menu(s, rect, mut v)
                 .Locations => location_menu(s, rect, mut v)
                 .Attach => attachment_menu(s, mut v)
                 .Pane => pane_menu(s, actions, rect, mut v)

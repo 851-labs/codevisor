@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Locations, Models, Parameters, File, Changes, TaskInfo, Agent, ManageAgent, Conflict, Fork, Harnesses, Attach, Commands, AddProject, BotEditor, GoToLine, NewEntry, Rename, Archive, Updates, Pane, SidebarOptions }
+@derive(Copy, Eq) enum Menu { Closed, Projects, Locations, Machines, Models, Parameters, File, Changes, TaskInfo, Agent, ManageAgent, Conflict, Fork, Harnesses, Attach, Commands, AddProject, BotEditor, GoToLine, NewEntry, Rename, Archive, Updates, Pane, SidebarOptions }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
@@ -74,7 +74,7 @@ priv fn start_catalog(mut s: State, refresh: bool) {
 }
 
 fn reload_changed_models(mut s: State) {
-    if !s.settings.server.models_changed || s.navigation.connection != "interactive" || s.demonstration { return }
+    if remote_start(s) || !s.settings.server.models_changed || s.navigation.connection != "interactive" || s.demonstration { return }
     if s.menu != .Closed && s.menu != .Models { return }
     if s.discovery == .Loading || s.opening is .Some || s.reader.pending || s.reader.reply is .Some { return }
     if !model_source_available(s) { return }
@@ -290,7 +290,7 @@ priv fn model_item(s: State, choice: Choice, heading: bool, active: bool, favori
         choice_check(s, checked, mut v)
         single_line(mut v, "title", provider.models[i].name, 13.0, width - 65.0, colors.choice_text)
         let id = v.scope_id()
-        if s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id) || s.picker.row_focus == favorite_button(id)) {
+        if !remote_start(s) && s.navigation.can_favorite && s.favorite is .None && (active || v.hover_within(id) || s.picker.row_focus == favorite_button(id)) {
             let action = if favorite { "Remove from Favorites" } else { "Add to Favorites" }
             let button = IconButton {
                 title: "${action} — ${provider.models[i].name}"

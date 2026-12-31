@@ -124,7 +124,7 @@ fn start_goal(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<M
     let .Some(job) = std.mem.replace(mut s.goal_job, .None) else { return false }
     if s.reader.wanted != job.request.session || !can_change_goal(s, job.request.ticket, job.generation) { return false }
     let json = std.json.encode<GoalRequest>(job.request)
-    if requests.try_send("@goal:${json}") is .Ok {
+    if requests.try_send(machine_query(current_relay(s), "@goal:${json}")) is .Ok {
         job.pending = true
         s.goal_job = .Some(move job)
         cmds.after(std.time.millis(32), .Poll)

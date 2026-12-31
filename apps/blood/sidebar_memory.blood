@@ -96,6 +96,7 @@ priv fn current_place(s: State) -> Option<SidebarPlace> {
     let .Some(i) = s.workspace else { return .Some(SidebarPlace {}) }
     if i >= s.navigation.workspaces.len() { return .None }
     let w = s.navigation.workspaces[i]
+    if !w.relay.is_empty() { return .None }
     let tab = if s.tab is .Some(j) && j < w.tabs.len() && can_reopen(w.tabs[j], w.archived) {
         w.tabs[j].id.clone()
     } else if w.home is .Some(home) && can_reopen(home, w.archived) {

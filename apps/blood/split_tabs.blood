@@ -156,7 +156,8 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
         let .Some(load) = companion_read(pair) else { return false }
         s.peer_load = move load
     }
-    pump(mut s.peer_load, requests, replies, tick, mut cmds)
+    let relay = current_relay(s).to_owned()
+    pump(mut s.peer_load, requests, replies, tick, mut cmds, relay)
     if s.peer_load.pending { return true }
     let completed = std.mem.replace(mut s.peer_load, Reader {})
     if refreshing {

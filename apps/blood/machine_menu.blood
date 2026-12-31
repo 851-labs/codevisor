@@ -1,0 +1,120 @@
+namespace codevisor
+
+fn machine_search() -> ui.Id {
+    picker_id().child("machines").child("filter").child("search")
+}
+
+fn machine_results(s: State) -> Vec<MachineChoice> {
+    let rows = Vec.new<MachineChoice>()
+    let search = PickerSearch.new(std.text.trim(s.query))
+    if search.matches(s.navigation.machine) || search.matches("This Mac") {
+        rows.push(MachineChoice {
+            key: ""
+            name: s.navigation.machine.clone()
+            selected: s.machines.key.is_empty()
+            online: true
+        })
+    }
+    for item in s.machines.choices {
+        if !search.matches(item.name) { continue }
+        let row = item.clone()
+        row.selected = !row.room.is_empty() && row.room == s.machines.key
+        rows.push(move row)
+    }
+    move rows
+}
+
+priv fn machine_detail(row: MachineChoice) -> str {
+    if row.key.is_empty() { return "This Mac" }
+    if row.changed { return "Key changed" }
+    if !row.online { return "Offline" }
+    if row.first { return "Connect & trust" }
+    "Online"
+}
+
+fn machine_label(row: MachineChoice) -> str {
+    "${row.name}, ${machine_detail(row)}"
+}
+
+fn machine_keys(s: State, mut v: ui.View<Msg>) {
+    chooser_keys(mut v, false)
+    if s.machines.status == .Joining { return }
+    let .Some(i) = s.picker.active else { return }
+    let rows = machine_results(s)
+    if i < rows.len() && rows[i].online && !rows[i].changed {
+        v.on_key(.Enter, ui.Mods {}, .ChooseMachine { key: rows[i].key.clone() })
+    }
+}
+
+fn reveal_machine(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.picker.reveal { return false }
+    s.picker.reveal = false
+    let .Some(i) = s.picker.active else { return false }
+    let port = picker_id().child("machines").child("results:${s.query}")
+    if !show_project_row(port, i, 0, mut scene) { return false }
+    scene.invalidate()
+    true
+}
+
+priv fn machine_status(s: State) -> str {
+    if !s.machines.failure.is_empty() { return s.machines.failure.clone() }
+    if s.machines.status == .Joining { return "Connecting…" }
+    if s.machines.status == .Listing { return "Checking machines…" }
+    if s.machines.choices.is_empty() { return "No other machines available" }
+    for choice in s.machines.choices {
+        if choice.changed { return "Review changed keys in Settings → Machines." }
+    }
+    ""
+}
+
+fn machine_menu_size(s: State) -> ui.Size {
+    let footer: f32 = if machine_status(s).is_empty() { 0.0 } else { 28.0 }
+    let count = std.num.min(s.machines.choices.len() + 1, 10u64)
+    ui.Size { w: 324.0, h: 42.0 + count.to_f32() * 24.0 + footer }
+}
+
+fn machine_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
+    let panel = choice_panel(s, mut v)
+    let rows = machine_results(s)
+    let status = machine_status(s)
+    let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
+    v.col("machines", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
+        chooser_search(s, s.query, .Machines, mut v)
+        v.spacer("before", .Fill, .Fixed(4.0))
+        if rows.is_empty() {
+            v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "hint", "No matching machines", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            }
+        } else {
+            v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..rows.len() {
+                    machine_item(s, rows[i], s.picker.active == .Some(i), rect.w, mut v)
+                }
+            }
+        }
+        if !status.is_empty() {
+            v.row("status", ui.Box { h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+                truncated(mut v, "hint", status, 12.0, ui.FACE_REGULAR, rect.w - 20.0, s.colors.choice_hint)
+            }
+        }
+    }
+}
+
+priv fn machine_item(s: State, row: MachineChoice, active: bool, width: f32, mut v: ui.View<Msg>) {
+    let enabled = row.online && !row.changed && s.machines.status != .Joining
+    let style = selection(s.colors, mut v, active)
+    let pad = ui.Insets { left: 11.0, right: 9.0 }
+    let ink = if enabled { s.colors.choice_text } else { s.colors.choice_hint }
+    v.row("target:${row.key}", ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        if enabled {
+            v.on_click(.ChooseMachine { key: row.key.clone() })
+            action_name(mut v, machine_label(row))
+        }
+        choice_check(s, row.selected, mut v)
+        symbol(mut v, "icon", if row.key.is_empty() { s.navigation.symbol } else { "desktopcomputer" }, 12.0, 16.0, ink)
+        v.spacer("gap", .Fixed(8.0), .Fill)
+        truncated(mut v, "name", row.name, 13.0, ui.FACE_REGULAR, std.num.max(width - 176.0, 20.0), ink)
+        v.spacer("middle", .Fill, .Fill)
+        label(mut v, "detail", machine_detail(row), 11.0, ui.FACE_REGULAR, s.colors.choice_hint)
+    }
+}

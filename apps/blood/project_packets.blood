@@ -112,7 +112,7 @@ fn complete_projects(mut reply: Reply, move batch: ProjectBlocks) -> bool {
 fn project_response(mut reply: Reply) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     if reply.project_next.is_empty() { return true }
     if !reply.ok { return false }
-    let list = if reply.route == "@sidebar" || reply.route == "@add-project" { ProjectList.Choices }
+    let list = if reply.route == "@sidebar" || reply.route == "@add-project" || reply.route.starts_with("@join:") { ProjectList.Choices }
         else if reply.route == "@settings-projects" { ProjectList.Settings }
         else if reply.route == "@bot-form" { ProjectList.Bots }
         else if reply.route == "@project-star" { ProjectList.Stars }

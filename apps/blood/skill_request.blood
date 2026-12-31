@@ -19,7 +19,7 @@ fn request_skills(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cm
     let p = s.drafts[i].field
     if !selection_empty(p.selection) || skill_start(p.value(), p.selection.caret) is .None || !background_read_idle(s) { return false }
     let route = "@skills:${page.route}:${page.ticket}"
-    if !(requests.try_send(route.clone()) is .Ok) { return false }
+    if !(requests.try_send(machine_query(current_relay(s), route.clone())) is .Ok) { return false }
     s.skill_request = .Some(SkillRequest { route: move route, draft: .Some(i), generation: s.generation })
     cmds.after(std.time.millis(32), .Poll)
     true

@@ -79,29 +79,30 @@ fn project_keys(mut v: ui.View<Msg>, s: State, rows: ProjectKeys) {
     chooser_keys(mut v, false)
     if rows.active is .Some(choice) {
         v.on_key(.Enter, ui.Mods {}, .Project { index: choice.index })
-        if s.navigation.can_star_projects && s.project_star is .None {
-            let id = choice.id(s.navigation)
-            let favorite = !has_pin(s.navigation.project_stars, id)
+        if run_nav(s).can_star_projects && s.project_star is .None {
+            let id = choice.id(run_nav(s))
+            let favorite = !has_pin(run_nav(s).project_stars, id)
             v.on_key(.Tab, ui.Mods {}, .FocusProjectStar)
             v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, .ProjectStar { id: move id, favorite })
         }
-    } else if s.picker.active == .Some(rows.count) {
+    } else if !remote_start(s) && s.picker.active == .Some(rows.count) {
         v.on_key(.Enter, ui.Mods {}, .ManageProjects)
     }
 }
 
 fn follow_project(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu == .Machines { return reveal_machine(mut s, mut scene) }
     if s.menu == .AddProject { return reveal_project_folder(mut s.project_form, mut scene) }
     if s.menu != .Projects { return false }
     let port = project_port(s.query)
     if !s.picker.reveal { return follow_project_rows(mut s, port, false, mut scene) }
     s.picker.reveal = false
-    let rows = ordered_projects(s.navigation, s.query)
+    let rows = ordered_projects(run_nav(s), s.query)
     for i in 0..rows.choices.len() {
         let choice = rows.choices[i]
         if s.picker.active is .Some(j) {
             if j != i { continue }
-        } else if choice.index != s.project { continue }
+        } else if choice.index != run_project(s) { continue }
         let changed = show_project_row(port, i, rows.favorites, mut scene)
         return follow_project_rows(mut s, port, changed, mut scene)
     }
