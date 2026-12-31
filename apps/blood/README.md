@@ -264,7 +264,7 @@ Use Command-B for the sidebar and Command-N to return to your draft. Type to fil
 
 On an enrolled Mac with **Connect and Allow Changes**, open **New chat** and choose the machine under your draft. Search by name or use the arrow keys and Return. **Connect & trust** remembers that machine’s key for your Cloud account. If the key changed, review it in **Settings → Machines** before reconnecting.
 
-Choose a project, run location and model on that machine. Blood keeps your text and separates the local and remote selections. Remote chats appear in the sidebar during this connection. Select the machine again after reopening Blood to load its chats. Remote drafts stay on this Mac. Files, terminals and browser tabs remain local.
+Choose a project, run location and model on that machine. Blood keeps your text and separates the local and remote selections. Remote chats appear in the sidebar during this connection. Select the machine again after reopening Blood to load its chats. Remote drafts stay on this Mac. Attachments go to the selected machine when you send, up to 32 MiB per file or the server’s smaller limit. File browsing, terminals and browser tabs remain local.
 
 In the project picker, **No project** starts a scratch chat. The list groups verified local checkouts by repository. New Chat and Settings search every group in the server’s navigation snapshot, including locations that arrive on later pages. **Manage projects…** opens Settings → Projects. Star a project or **No project** with the star button or Command-Shift-F. Blood reads synced favorites when the app opens and keeps changes in this worktree’s own profile. It never changes Swift’s preferences.
 

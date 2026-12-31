@@ -31,7 +31,6 @@ import { openSettingsTransport, worktreeHarnesses } from "./settings-transport.m
 import { sideTargets } from "./side-targets.mjs"
 import { sidebarMemory } from "./sidebar-memory.mjs"
 import { prepareSidebar, readSidebar, watchSidebar } from "./sidebar.mjs"
-import { Selections } from "./staging.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { subagentViews } from "./subagent-views.mjs"
 import { treeActions } from "./tree-actions.mjs"
@@ -42,7 +41,7 @@ import { workspaceLinks, workspaceLinkRoute } from "./workspace-links.mjs"
 import { workspaceMediaRoute } from "./workspace-media.mjs"
 import { workspaceRegistry } from "./workspace-registry.mjs"
 import { projectNavigation, verifyTab } from "./workspaces.mjs"
-import { checkedData, chatReader, fileUpload, read, worktreeWriter } from "./worktree-http.mjs"
+import { checkedData, chatReader, read, selectedFiles, worktreeWriter } from "./worktree-http.mjs"
 import { worktreeModels } from "./worktree-models.mjs"
 import { worktreeProjects } from "./worktree-projects.mjs"
 export { hasSandboxChoices, projectCatalog, projectNavigation, verifyTab }
@@ -119,10 +118,7 @@ async function openClient(
   if (!browsing && (!frame || frame["new-tab"] || frame["side-chat"])) {
     for (const row of view.workspaces) sides.register(row, navigation)
   }
-  const files = new Selections({
-    maxBytes: after.maxUploadBytes,
-    send: live ? fileUpload(record, stop, checkMachine) : undefined
-  })
+  const files = selectedFiles({ record, stop, checkMachine, live, connect }, after.maxUploadBytes)
   async function checkedRead(path, bodyDeadline, load = checkedData, observeHealth) {
     const recordSupport = steering?.begin(path)
     stop.signal.throwIfAborted()
@@ -448,7 +444,7 @@ async function openClient(
   }
   return {
     profiles: storage,
-    fleet: machineReader(api, view),
+    fleet: machineReader(api, view, { files, home: repo }),
     snapshot: { ...view, workspaces: archiveRows },
     memory,
     defaults: models.change,

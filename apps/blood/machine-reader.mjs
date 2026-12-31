@@ -84,7 +84,8 @@ function compatible(rooms, key, workspace, local) {
 
 export function machineReader(
   { mode, live, cloud, connect, storage, info, signal, checkedRead, checkMachine },
-  view
+  view,
+  assets
 ) {
   if (
     mode !== "interactive" ||
@@ -132,7 +133,7 @@ export function machineReader(
       if (!isDeepStrictEqual(room.target, trusted)) throw failure()
       await room.client.check()
     } else {
-      const context = { info, storage, cloud, connect, signal, verifyLocal, keys }
+      const context = { info, storage, cloud, connect, signal, verifyLocal, keys, assets }
       const client = await remoteChats(context, trusted)
       room = { key: randomUUID(), target: trusted, client }
       try {
@@ -144,10 +145,10 @@ export function machineReader(
       }
     }
     const { key, client } = room
-    const { projects, launch, workspaces, symbol } = client.snapshot()
+    const { projects, launch, workspaces, symbol, upload_limit } = client.snapshot()
     compatible(rooms, key, workspaces, view.workspaces)
     return {
-      machine_page: { key, name: choice.summary.name, launch, symbol, workspaces },
+      machine_page: { key, name: choice.summary.name, launch, symbol, workspaces, upload_limit },
       project_page: { selected: "", projects }
     }
   }

@@ -15,6 +15,7 @@ namespace codevisor
     name: str
     symbol: str
     launch: str
+    upload_limit: u64 = 0
     workspaces: Vec<Workspace>
 }
 
@@ -28,6 +29,7 @@ struct MachineOptions {
 
 struct MachineTargets {
     key: str = ""
+    upload_limit: u64 = 0
     remote: Navigation = Navigation {}
     project: Option<u64> = .None
     locations: Vec<LocationChoice> = []
@@ -153,6 +155,7 @@ priv fn select_machine(mut s: State, page: MachinePage, projects: ProjectPage) {
         s.machines.remote.projects[i].id.clone()
     } else { "" }
     s.machines.key = page.key.clone()
+    s.machines.upload_limit = page.upload_limit
     s.machines.remote = Navigation {
         launch: page.launch.clone()
         machine: page.name.clone()
@@ -172,14 +175,14 @@ fn choose_machine(mut s: State, key: str, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Machines || !machine_target_available(s) || s.machines.status == .Joining { return }
     for row in machine_results(s) {
         if row.key != key || !row.online || row.changed { continue }
+        if preparing_files(s, .None) {
+            s.machines.failure = "Finish attaching files before switching."
+            return
+        }
         if key.is_empty() {
             dismiss_menu(mut s, mut cmds)
             local_machine(mut s)
         } else if s.machines.status == .Ready && valid_reader_ticket(key) {
-            if !s.draft.files.is_empty() || preparing_files(s, .None) {
-                s.machines.failure = "Remove local attachments to switch machines."
-                return
-            }
             s.machines.status = .Joining
             s.machines.failure = ""
             s.machines.query = "@join:${key}"
@@ -205,11 +208,11 @@ fn finish_machines(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
         }
         s.machines.failure = "Couldn’t load machines. Reopen to retry."
     } else if s.machines.status == .Joining && current && reply.ok && reply.machine_page is .Some(page) &&
-            reply.project_page is .Some(projects) && projects.selected.is_empty() && s.draft.files.is_empty() &&
+            reply.project_page is .Some(projects) && projects.selected.is_empty() &&
             !preparing_files(s, .None) && accept_machine_page(s, page) {
         for workspace in page.workspaces {
             if active_workspace_index(s.navigation, workspace.id) is .Some { continue }
-            let row = machine_workspace(workspace, page.key, page.name)
+            let row = machine_workspace(workspace, page.key, page.name, page.upload_limit)
             s.navigation.workspaces.push(move row)
         }
         dismiss_menu(mut s, mut cmds)

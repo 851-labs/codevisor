@@ -14,6 +14,7 @@ fn valid_machine_choices(rows: Vec<MachineChoice>) -> bool {
 }
 
 fn accept_machine_page(s: State, page: MachinePage) -> bool {
+    if page.upload_limit > 33554432 { return false }
     if !valid_reader_ticket(page.key) || !valid_reader_ticket(page.launch) || page.name.is_empty() { return false }
     let seen = std.BTreeMap.new<str, bool>()
     for row in page.workspaces {
@@ -42,10 +43,11 @@ priv fn unique_machine_row(mut seen: std.BTreeMap<str, bool>, id: str) -> bool {
     true
 }
 
-fn machine_workspace(workspace: Workspace, relay: str, name: str) -> Workspace {
+fn machine_workspace(workspace: Workspace, relay: str, name: str, limit: u64 = 0) -> Workspace {
     let row = workspace.clone()
     if relay.is_empty() { return move row }
     row.relay = relay.clone()
+    row.upload_limit = limit
     row.remote_name = name.clone()
     row.heading = ""
     row.section = "list"

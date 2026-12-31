@@ -61,6 +61,7 @@ priv fn machine_status(s: State) -> str {
     if s.machines.status == .Joining { return "Connecting…" }
     if s.machines.status == .Listing { return "Checking machines…" }
     if s.machines.choices.is_empty() { return "No other machines available" }
+    if !s.draft.files.is_empty() { return "Files go to the selected machine when you send." }
     for choice in s.machines.choices {
         if choice.changed { return "Review changed keys in Settings → Machines." }
     }

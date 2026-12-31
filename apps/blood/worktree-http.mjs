@@ -4,6 +4,7 @@ import { feedMutation } from "./feed-actions.mjs"
 import { pluginMutation } from "./plugin-launch.mjs"
 import { validId } from "./records.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
+import { Selections } from "./staging.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 import { voiceMutation } from "./voice-calls.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -402,6 +403,14 @@ function requireSyncCheck(result) {
   if (typeof result?.then !== "function") return
   void Promise.resolve(result).catch(() => undefined)
   throw new Error("Queue check must be synchronous")
+}
+
+export function selectedFiles({ record, stop, checkMachine, live, connect }, maxBytes) {
+  return new Selections({
+    maxBytes,
+    sizes: Boolean(connect),
+    send: live ? fileUpload(record, stop, checkMachine) : undefined
+  })
 }
 
 export function fileUpload(record, stop, checkMachine) {

@@ -1,3 +1,5 @@
+import { hash, randomUUID } from "node:crypto"
+
 import { chat, mirrorTranscript } from "./delivery-fixture.mjs"
 import { relayLaunch, serverId } from "./launch-fixture.mjs"
 import { relayPair } from "./mac/relay-fixture.mjs"
@@ -5,6 +7,7 @@ import { machineKeys } from "./machine-keys.mjs"
 import { remoteChats } from "./remote-chats.mjs"
 
 export async function remoteFixture(lib, options = {}) {
+  const uploads = []
   const data = relayLaunch("/srv/a studio/project", {
     git: options.git ?? false,
     repoKey: options.git ? "example.com/office/sketch" : undefined
@@ -30,7 +33,13 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (method === "GET") {
-      if (route === "info") value = { ...server, name: "Upstairs", platform: "linux" }
+      if (route === "info")
+        value = {
+          ...server,
+          name: "Upstairs",
+          platform: "linux",
+          maxUploadBytes: options.maxUploadBytes ?? 524288000
+        }
       else if (route === "capabilities") value = data.models
       else if (route.startsWith("composer-skills?")) value = { skills: [] }
       else if (route.startsWith("projects/project/worktree-setups/") && !data.worktree) {
@@ -39,6 +48,18 @@ export async function remoteFixture(lib, options = {}) {
       } else if (route.endsWith("/transcript?limit=1&before=0"))
         value = { items: [], hasMore: false, hasNewer: false, eventCursor: data.page.eventCursor }
       else value = await data.get(route)
+    } else if (method === "POST" && route.startsWith("files?name=")) {
+      value = {
+        id: randomUUID(),
+        createdAt: new Date(0).toISOString(),
+        kind: "file",
+        name: decodeURIComponent(route.slice("files?name=".length)),
+        mimeType: channel.params.headers["content-type"],
+        sizeBytes: body.length,
+        sha256: hash("sha256", body)
+      }
+      uploads.push({ value, body })
+      status = 201
     } else {
       const fields = JSON.parse(body.toString())
       value = await data.post(route, fields)
@@ -91,6 +112,7 @@ export async function remoteFixture(lib, options = {}) {
   }
   const target = await keys.accept(await keys.inspect(serverId), verifyLocal)
   const context = {
+    assets: options.assets,
     info,
     storage,
     cloud,
@@ -99,7 +121,15 @@ export async function remoteFixture(lib, options = {}) {
     verifyLocal,
     signal: pair.controller.signal
   }
-  return { data, pair, account, target, context, connect: () => remoteChats(context, target) }
+  return {
+    data,
+    pair,
+    account,
+    uploads,
+    target,
+    context,
+    connect: () => remoteChats(context, target)
+  }
 }
 
 export function publishRemoteTurn(data, body) {
@@ -119,6 +149,7 @@ export function publishRemoteTurn(data, body) {
     sessionId: session.id,
     messageId: body.messageId,
     text: body.text,
+    ...(body.attachments && { attachments: body.attachments }),
     clientActionId: body.clientActionId
   })
   items.push({

@@ -1,12 +1,13 @@
 import {
   HTTP_CHANNEL_TYPE,
+  MAX_REQUEST_BODY_BYTES,
   parseHttpRequestFrame,
   appendBodyChunk,
   chunkFrames,
   emptyBodyBuffer,
   concatBodyBuffer
 } from "../../../packages/cloud-client/src/cloud-proxy.ts"
-import { remoteRoute } from "../remote-routes.mjs"
+import { remoteRoute, uploadPath } from "../remote-routes.mjs"
 
 const maxResponse = 16 * 1024 * 1024
 const invalid = () => new Error("Incomplete response from the remote machine.")
@@ -39,13 +40,26 @@ export function relayRequest(
   opener,
   target,
   path,
-  { method = "GET", signal, body: content } = {},
-  timeout
+  { method = "GET", signal, body: content, upload } = {},
+  timeout,
+  buffered = () => 0
 ) {
   requireValid(remoteRoute(path, method))
   signal?.throwIfAborted()
   const headers = { accept: "application/json" }
-  if (content !== undefined) {
+  if (uploadPath(path)) {
+    requireValid(method === "POST" && typeof content?.[Symbol.asyncIterator] === "function")
+    requireValid(
+      Number.isSafeInteger(upload?.sizeBytes) &&
+        upload.sizeBytes >= 0 &&
+        upload.sizeBytes <= MAX_REQUEST_BODY_BYTES
+    )
+    requireValid(
+      typeof upload.mimeType === "string" && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(upload.mimeType)
+    )
+    headers["content-type"] = upload.mimeType
+  } else if (content !== undefined || upload !== undefined) {
+    requireValid(upload === undefined)
     requireValid(method !== "GET" && method !== "DELETE" && typeof content === "string")
     requireValid(Buffer.byteLength(content) <= 1024 * 1024 && content.length > 0)
     headers["content-type"] = "application/json"
@@ -98,11 +112,29 @@ export function relayRequest(
       }
     }
     signal?.addEventListener("abort", cancel, { once: true })
-    try {
-      if (content) for (const frame of chunkFrames(Buffer.from(content))) channel.send(frame)
+    async function sendBody() {
+      if (upload) {
+        let remaining = upload.sizeBytes
+        for await (const chunk of content) {
+          requireValid(
+            !done && chunk instanceof Uint8Array && chunk.length > 0 && chunk.length <= remaining
+          )
+          for (const frame of chunkFrames(chunk)) {
+            while (buffered() > 512 * 1024) {
+              requireValid(!done)
+              await new Promise((wake) => setTimeout(wake, 10))
+            }
+            requireValid(!done)
+            channel.send(frame)
+          }
+          remaining -= chunk.length
+        }
+        requireValid(!done && remaining === 0)
+      } else if (content) {
+        for (const frame of chunkFrames(Buffer.from(content))) channel.send(frame)
+      }
       channel.send({ kind: "end" })
-    } catch {
-      cancel()
     }
+    sendBody().catch(cancel)
   })
 }

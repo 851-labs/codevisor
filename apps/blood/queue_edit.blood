@@ -30,7 +30,7 @@ fn can_save_queue(s: State, i: u64, page: Reply, item: str, revision: u64) -> bo
     let draft = s.drafts[i]
     let .Some(edit) = draft.editing else { return false }
     if edit.loading || edit.item != item || edit.version.is_empty() || page.queue_version_for(item) != edit.version ||
-        draft.field.revision() != revision || draft.field.doc.len() > MAX_PROMPT_BYTES || draft.field.files.len() > 10 || preparing_files(s, .Some(i)) { return false }
+        draft.field.revision() != revision || draft.field.doc.len() > MAX_PROMPT_BYTES || draft.field.files.len() > 10 || preparing_files(s, .Some(i)) || !prompt_files_ready(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
     if text.is_empty() { return !draft.field.files.is_empty() && draft.field.value().is_empty() }
     !slash_token(text)

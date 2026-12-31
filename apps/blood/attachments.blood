@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct SelectedFile {
     id: str
     name: str
+    size_bytes: u64 = 0
     picture: bool = false
     width: u64 = 0
     height: u64 = 0
@@ -59,8 +60,32 @@ fn preparing_files(s: State, target: Option<u64>) -> bool {
     s.attachments.batch is .Some(batch) && batch.target == target
 }
 
+fn upload_limit(s: State, target: Option<u64>) -> Option<u64> {
+    if target is .None {
+        if remote_start(s) { return .Some(s.machines.upload_limit) }
+    } else if target is .Some(i) && i < s.drafts.len() && s.navigation.machine_targets {
+        for row in s.navigation.workspaces {
+            if row.id == s.drafts[i].workspace && !row.relay.is_empty() { return .Some(row.upload_limit) }
+        }
+    }
+    .None
+}
+
+fn prompt_files_ready(s: State, target: Option<u64>) -> bool {
+    if target is .Some(i) && i >= s.drafts.len() { return true }
+    let files = launch_field(s, target).files
+    if files.is_empty() { return true }
+    let .Some(limit) = upload_limit(s, target) else { return true }
+    for id in files {
+        let .Some(i) = card_index(s.attachments, id) else { return false }
+        let card = s.attachments.cards[i]
+        if !card.retained && (limit == 0 || card.file.size_bytes > limit) { return false }
+    }
+    true
+}
+
 fn can_pick(s: State, target: Option<u64>) -> bool {
-    if !draft_relay(s, target).is_empty() || browsing(s) || queue_files_locked(s, target) { return false }
+    if upload_limit(s, target) == .Some(0) || browsing(s) || queue_files_locked(s, target) { return false }
     let allowed = if s.demonstration { !s.bots } else { s.attachments.enabled }
     allowed && s.attachments.batch is .None && s.menu == .Closed &&
         editable(s, target, .None) && file_count(s, target) < 10
@@ -82,7 +107,7 @@ fn choose_files(mut s: State, target: Option<u64>, images: bool) {
 }
 
 fn attach_card(mut s: State, target: Option<u64>, move file: SelectedFile) -> bool {
-    if !draft_relay(s, target).is_empty() || browsing(s) || queue_files_locked(s, target) { return false }
+    if upload_limit(s, target) == .Some(0) || browsing(s) || queue_files_locked(s, target) { return false }
     if file.id.is_empty() || file.name.is_empty() || file_count(s, target) >= 10 { return false }
     for item in s.attachments.cards {
         if item.file.id == file.id { return false }

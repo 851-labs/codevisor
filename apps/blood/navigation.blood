@@ -40,6 +40,7 @@ namespace codevisor
 }
 @derive(std.Json) struct Workspace {
     relay: str = ""
+    upload_limit: u64 = 0
     remote_name: str = ""
     id: str
     name: str

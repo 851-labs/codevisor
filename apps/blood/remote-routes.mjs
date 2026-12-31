@@ -1,3 +1,18 @@
+import { attachmentName } from "./staging.mjs"
+
+export const remoteUploadLimit = 32 * 1024 * 1024
+
+export function uploadPath(path) {
+  if (typeof path !== "string" || !path.startsWith("files?name=")) return false
+  const encoded = path.slice("files?name=".length)
+  try {
+    const name = decodeURIComponent(encoded)
+    return Buffer.byteLength(name) <= 210 && encodeURIComponent(attachmentName(name)) === encoded
+  } catch {
+    return false
+  }
+}
+
 const reads = [
   /^(info|navigation|projects)$/,
   /^capabilities(?:\?[\w%.~+=&*-]+)?$/,
@@ -20,7 +35,7 @@ export function remoteRoute(path, method) {
     case "GET":
       return reads.some((pattern) => pattern.test(path))
     case "POST":
-      return creates.some((pattern) => pattern.test(path))
+      return uploadPath(path) || creates.some((pattern) => pattern.test(path))
     case "PATCH":
       return /^sessions\/[\w-]{1,128}\/queue(?:\/[\w-]{1,128})?$/.test(path)
     case "DELETE":

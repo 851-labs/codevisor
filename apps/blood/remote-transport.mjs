@@ -1,5 +1,5 @@
 import { matchMachine } from "./remote-machine.mjs"
-import { remoteRoute } from "./remote-routes.mjs"
+import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
 
 function requireCurrent(value) {
@@ -118,11 +118,43 @@ export async function remoteTransport(
     return result
   }
 
+  async function upload({ name, mimeType, sizeBytes }, body) {
+    requireCurrent(
+      Number.isSafeInteger(sizeBytes) && sizeBytes >= 0 && sizeBytes <= remoteUploadLimit
+    )
+    await checkMachine()
+    const response = await send("files?name=" + encodeURIComponent(name), {
+      method: "POST",
+      body,
+      upload: { mimeType, sizeBytes },
+      signal
+    })
+    if (response.status !== 201) {
+      await response.body?.cancel()
+      throw new Error("Upload declined")
+    }
+    const data = await readJson(response, 65536, true)
+    await checkMachine()
+    return data
+  }
+
   function close() {
     stop.abort()
     peer?.close()
   }
 
   await ready()
-  return { info, ready, checkMachine, get, read, write, checkedChat, close, signal, requireLive }
+  return {
+    info,
+    ready,
+    checkMachine,
+    get,
+    read,
+    write,
+    upload,
+    checkedChat,
+    close,
+    signal,
+    requireLive
+  }
 }

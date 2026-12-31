@@ -76,10 +76,18 @@ function connect(target, identity, socket, signal, timeout) {
     async function request(path, options) {
       requireValid(ready && !closed)
       let limit = timeout
-      if (path.startsWith("capabilities")) limit = 45000
+      if (options?.upload) limit = 120000
+      else if (path.startsWith("capabilities")) limit = 45000
       else if (options?.method && options.method !== "GET") limit = 30000
       try {
-        const response = await relayRequest(opener, target, path, options, limit)
+        const response = await relayRequest(
+          opener,
+          target,
+          path,
+          options,
+          limit,
+          () => socket.bufferedAmount
+        )
         requireValid(!closed)
         return response
       } catch {

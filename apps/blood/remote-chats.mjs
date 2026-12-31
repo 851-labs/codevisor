@@ -10,6 +10,7 @@ import { modelScope } from "./model-scope.mjs"
 import { machineProjectGroups } from "./project-choices.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckouts } from "./remote-checkout.mjs"
+import { remoteUploadLimit } from "./remote-routes.mjs"
 import { remoteTransport } from "./remote-transport.mjs"
 import { steeringCatalog } from "./steering.mjs"
 import { TurnProgress } from "./turn-progress.mjs"
@@ -65,7 +66,7 @@ function catalog(view) {
   }
 }
 
-async function room(transport, target, storage) {
+async function room(transport, target, storage, assets) {
   const { write, read, checkedChat, requireLive } = transport
   const scope = remoteCheckouts(transport.info, target)
   const { info } = scope
@@ -80,6 +81,13 @@ async function room(transport, target, storage) {
   const navigation = await get("navigation")
   const { routes, ...view } = project(info, navigation)
   view.projects = machineProjectGroups(info.id, navigation).map((group) => group.choice)
+  const maximum = info.maxUploadBytes
+  const limit =
+    assets?.files && Number.isSafeInteger(maximum) && maximum > 0
+      ? Math.min(maximum, remoteUploadLimit)
+      : 0
+  view.upload_limit = limit
+  const files = limit ? assets.files.destination(transport.upload, limit) : undefined
   const folders = launchProjects(view.projects, info.id, navigation)
   const defaults = modelDefaults({ storage, info })
   const settings = modelScope({ info, navigation, projects: view.projects, get, defaults })
@@ -97,11 +105,12 @@ async function room(transport, target, storage) {
     verifyTab(expected, project(info, listing).routes.get(expected.id))
     return get("sessions/" + expected.id)
   }
-  const drafts = draftService(storage, info, routes)
+  const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
   const history = new ChatHistory(get, inspect)
   const progress = new TurnProgress((path) => read(path, 256 * 1024, AbortSignal.timeout(2000)))
   const idle = watchIdleChat(routes, get)
   const actions = liveActions({
+    files,
     info,
     navigation,
     routes,
@@ -196,7 +205,7 @@ async function room(transport, target, storage) {
 export async function remoteChats(options, target) {
   const transport = await remoteTransport(options, target)
   try {
-    return await room(transport, target, options.storage)
+    return await room(transport, target, options.storage, options.assets)
   } catch (error) {
     transport.close()
     throw error

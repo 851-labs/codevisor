@@ -236,3 +236,59 @@ test "machine picker routes model inspection, launch and subsequent chat reads t
     assert requests.try_recv() is .Ok(read) && read == "@peer:${OFFICE_ROOM}:remote-chat"
     assert draft_relay(app.state, app.state.active_draft) == OFFICE_ROOM
 }
+
+test "machine picker retains staged files without sending and enforces the selected upload limit" {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.state.attachments.enabled = true
+    assert attach_card(mut app.state, .None, SelectedFile { id: "big", name: "Big.txt", size_bytes: 65 })
+    app.input(.Commit { text: "up" })
+    app.input(.Key { key: .Enter })
+    let reply = machine_join()
+    let .Some(page) = std.mem.replace(mut reply.machine_page, .None) else { assert false; return }
+    page.upload_limit = 64
+    reply.machine_page = .Some(move page)
+    app.machine_reply(move reply)
+    assert remote_start(app.state) && app.state.opening is .None
+    assert app.state.draft.files.len() == 1 && app.state.draft.files[0] == "big"
+    assert can_pick(app.state, .None) && !prompt_files_ready(app.state, .None)
+    assert !composer_warning(app.state).is_empty() && !ready_start(app.state)
+    let cmds = ui.Cmds.new<Msg>()
+    remove_attachment(mut app.state, .None, "big", mut cmds)
+    assert attach_card(mut app.state, .None, SelectedFile { id: "ok", name: "Limit.txt", size_bytes: 64 })
+    assert prompt_files_ready(app.state, .None) && composer_warning(app.state).is_empty()
+    assert app.state.navigation.workspaces[1].upload_limit == 64
+    local_machine(mut app.state)
+    assert upload_limit(app.state, .None) is .None
+    assert app.state.draft.files.len() == 1 && app.state.draft.files[0] == "ok"
+}
+
+test "machine picker checks chat attachments against each workspace independently" {
+    let s = machines_sample()
+    let remote = machine_workspace(machine_row(), OFFICE_ROOM, "Upstairs", 512)
+    s.navigation.workspaces.push(move remote)
+    s.drafts = [ChatDraft { route: "local-chat", workspace: "local" }, ChatDraft { route: "conversation", workspace: "peer" }]
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "local", name: "A", size_bytes: 1024 })
+    assert attach_card(mut s, .Some(1), SelectedFile { id: "remote", name: "B", size_bytes: 1024 })
+    assert prompt_files_ready(s, .Some(0)) && !prompt_files_ready(s, .Some(1))
+    s.machines.upload_limit = 1048576
+    assert upload_limit(s, .Some(1)) == .Some(512)
+    s.attachments.cards[1].retained = true
+    assert prompt_files_ready(s, .Some(1))
+    s.navigation.workspaces[1].upload_limit = 0
+    assert !attach_card(mut s, .Some(1), SelectedFile { id: "no", name: "C", size_bytes: 1 })
+}
+
+test "machine picker cannot change the destination while a file chooser is open" {
+    let app = machine_app()
+    app.machine_reply(machine_list())
+    app.state.attachments.batch = .Some(FileBatch { target: .None })
+    let cmds = ui.Cmds.new<Msg>()
+    choose_machine(mut app.state, OFFICE_CHOICE, mut cmds)
+    assert !remote_start(app.state) && !app.state.machines.failure.is_empty()
+    assert app.state.machines.status == .Ready && app.state.machines.query.is_empty()
+    let reply = machine_join()
+    let .Some(page) = reply.machine_page else { assert false; return }
+    page.upload_limit = 33554433
+    assert !accept_machine_page(app.state, page)
+}

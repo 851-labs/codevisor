@@ -139,6 +139,10 @@ fn picker_covers_send(s: State) -> bool {
 
 fn composer_warning(s: State) -> view str from { s } {
     if s.attachments.owner == s.active_draft && !s.attachments.warning.is_empty() { return s.attachments.warning }
+    if !prompt_files_ready(s, s.active_draft) {
+        if upload_limit(s, s.active_draft) == .Some(0) { return "This machine can’t receive attachments." }
+        return "Remove files over the remote upload limit."
+    }
     if s.active_draft is .Some(i) && i < s.drafts.len() {
         if !s.drafts[i].queue_notice.is_empty() { return s.drafts[i].queue_notice }
         if s.drafts[i].stop_uncertain && stopping_turn(s) { return "Couldn’t confirm Stop. Check the reply." }

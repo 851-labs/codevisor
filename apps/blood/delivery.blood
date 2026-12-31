@@ -51,7 +51,7 @@ fn can_submit(s: State, i: u64) -> bool {
         if !bot_messages(s) && (page.updating() || ((s.reader.pending || s.reader.refresh) && s.reader.earlier.is_empty())) { return false }
     }
     let draft = s.drafts[i]
-    if !draft.saved.missing.is_empty() { return false }
+    if !draft.saved.missing.is_empty() || !prompt_files_ready(s, .Some(i)) { return false }
     draft.editing is .None && draft.delivery is .None && !preparing_files(s, .Some(i))
 }
 
