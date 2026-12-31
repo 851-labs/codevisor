@@ -2,5 +2,5 @@
 Package {
     name: "client.workspaces"
     caps: []
-    deps: [Dep { name: "api" }]
+    deps: [Dep { name: "core" }, Dep { name: "api" }]
 }

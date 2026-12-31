@@ -1,9 +1,18 @@
 namespace client.workspaces
 
 pub struct Document { pub content: str, pub version: str, pub language: str }
-pub enum Read { Open(Document), Missing, Offline, Failed(str), Binary, TooLarge }
-pub enum Write { Saved(str), Conflict(Document), Offline, Failed(str) }
+pub enum Read { Open(Document), Missing, Binary, TooLarge }
+pub enum Write { Saved(str), Conflict(Document) }
+pub enum DocumentEvent {
+    Read(core.RequestId, Result<Read, api.Failure>)
+    Written(core.RequestId, Result<Write, api.Failure>)
+}
+pub fn DocumentEvent.id(e: DocumentEvent) -> core.RequestId {
+    match e { .Read(id, _) | .Written(id, _) => id }
+}
 pub service Documents {
-    fn read(id: WorkspaceId, path: str) -> Read
-    fn write(id: WorkspaceId, path: str, version: str, content: str) -> Write
+    fn read(machine: MachineId, id: WorkspaceId, path: str) -> core.RequestId
+    fn write(machine: MachineId, id: WorkspaceId,
+        path: str, version: str, content: str) -> core.RequestId
+    fn take_events() -> Vec<DocumentEvent>
 }

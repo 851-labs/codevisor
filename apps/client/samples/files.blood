@@ -6,43 +6,78 @@ priv fn entry(path: str, name: str) -> client.workspaces.Entry {
     }
     client.workspaces.Entry { path: path.clone(), name: name.clone(), git }
 }
+priv enum FilesQuestion {
+    Listed(core.RequestId, client.workspaces.Listing)
+    Transferred(core.RequestId, client.workspaces.Operation)
+}
+priv struct FilesQueue { serial: u64 = 0, pending: Vec<FilesQuestion> = [] }
 pub layer Files: client.workspaces.Files {
-    fn list(id: client.workspaces.WorkspaceId, what: client.workspaces.Listing) -> client.workspaces.Entries {
-        let root: Vec<client.workspaces.Entry> = [
-            client.workspaces.Entry { path: "src", name: "src", is_folder: true }
-            client.workspaces.Entry { path: "generated", name: "generated", is_folder: true }
-            entry("README.md", "README.md"), entry("logo.png", "logo.png"), entry("package.json", "package.json")
-        ]
-        let source: Vec<client.workspaces.Entry> = [entry("src/picker.ts", "picker.ts"), entry("src/search.ts", "search.ts")]
-        match what {
-            .Directory(.None) => .Found(root, .Complete)
-            .Directory(.Some(path)) => {
-                if path == "src" { return .Found(source, .Complete) }
-                if path != "generated" { return .Failed("Cannot read this folder") }
-                let files: Vec<client.workspaces.Entry> = []
-                for i in 0..50_000 { files.push(entry("generated/shade$i.ts", "shade$i.ts")) }
-                .Found(files, .Complete)
-            }
-            .Search(text) => {
-                let q = std.text.lower(text)
-                let files: Vec<client.workspaces.Entry> = []
-                for e in move root { if std.text.contains(std.text.lower(e.path), q) { files.push(move e) } }
-                for e in move source { if std.text.contains(std.text.lower(e.path), q) { files.push(move e) } }
-                for i in 0..50_000 {
-                    let path = "generated/shade$i.ts"
-                    if !std.text.contains(path, q) { continue }
-                    if files.len() == 200 { return .Found(files, .Limited) }
-                    files.push(entry(path, "shade$i.ts"))
-                }
-                .Found(files, .Complete)
-            }
+    let queue: std.sync.Mutex<FilesQueue> = std.sync.Mutex.new(FilesQueue {})
+    fn list(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+        what: client.workspaces.Listing) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Listed(request, what.clone()))
+            request
         }
     }
-    fn transfer(id: client.workspaces.WorkspaceId, operation: client.workspaces.Operation) -> client.workspaces.Result {
-        match operation {
-            .Download(paths) => .Finished("Sample download · ${paths.len()} selected")
-            .Upload { paths, .. } => .Finished("Sample upload · ${paths.len()} selected")
-            .Rename(_, _) | .Remove(_) => .Failed("Sample files are read-only")
+    fn transfer(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+        operation: client.workspaces.Operation) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Transferred(request, operation.clone()))
+            request
         }
+    }
+    fn take_events() -> Vec<client.workspaces.FileEvent> {
+        let pending = queue.with { mut q => std.mem.take(mut q.pending) }
+        let out: Vec<client.workspaces.FileEvent> = []
+        for question in move pending {
+            match move question {
+                .Listed(id, what) => out.push(.Listed(id, sample_list(what)))
+                .Transferred(id, operation) => out.push(.Transferred(id, .Ok(sample_transfer(operation))))
+            }
+        }
+        out
+    }
+}
+priv fn sample_list(what: client.workspaces.Listing) -> Result<client.workspaces.Entries, api.Failure> {
+    let root: Vec<client.workspaces.Entry> = [
+        client.workspaces.Entry { path: "src", name: "src", is_folder: true }
+        client.workspaces.Entry { path: "generated", name: "generated", is_folder: true }
+        entry("README.md", "README.md"), entry("logo.png", "logo.png"), entry("package.json", "package.json")
+    ]
+    let source: Vec<client.workspaces.Entry> = [entry("src/picker.ts", "picker.ts"), entry("src/search.ts", "search.ts")]
+    match what {
+        .Directory(.None) => .Ok(.Found(root, .Complete))
+        .Directory(.Some(path)) => {
+            if path == "src" { return .Ok(.Found(source, .Complete)) }
+            if path != "generated" { return .Err(.Refused { status: 403, message: "Cannot read this folder" }) }
+            let files: Vec<client.workspaces.Entry> = []
+            for i in 0..50_000 { files.push(entry("generated/shade$i.ts", "shade$i.ts")) }
+            .Ok(.Found(files, .Complete))
+        }
+        .Search(text) => {
+            let q = std.text.lower(text)
+            let files: Vec<client.workspaces.Entry> = []
+            for e in move root { if std.text.contains(std.text.lower(e.path), q) { files.push(move e) } }
+            for e in move source { if std.text.contains(std.text.lower(e.path), q) { files.push(move e) } }
+            for i in 0..50_000 {
+                let path = "generated/shade$i.ts"
+                if !std.text.contains(path, q) { continue }
+                if files.len() == 200 { return .Ok(.Found(files, .Limited)) }
+                files.push(entry(path, "shade$i.ts"))
+            }
+            .Ok(.Found(files, .Complete))
+        }
+    }
+}
+priv fn sample_transfer(operation: client.workspaces.Operation) -> client.workspaces.TransferResult {
+    match operation {
+        .Download(paths) => .Finished("Sample download · ${paths.len()} selected")
+        .Upload { paths, .. } => .Finished("Sample upload · ${paths.len()} selected")
+        .Rename(_, _) | .Remove(_) => .Failed("Sample files are read-only")
     }
 }

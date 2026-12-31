@@ -7,11 +7,19 @@ pub struct Entry {
 @derive(Copy, Eq) pub enum Coverage { Complete, Partial, Limited, PartialLimited }
 @derive(Eq) pub enum Listing { Directory(Option<str>), Search(str) }
 pub enum Entries {
-    Found(Vec<Entry>, Coverage), NoFolder, Offline, Failed(str)
+    Found(Vec<Entry>, Coverage), NoFolder
 }
 pub enum Operation { Download(Vec<str>), Upload { to: str, paths: Vec<str> }, Rename(str, str), Remove(Vec<str>) }
-pub enum Result { Finished(str), Failed(str), Unknown }
+pub enum TransferResult { Finished(str), Failed(str), Unknown }
+pub enum FileEvent {
+    Listed(core.RequestId, Result<Entries, api.Failure>)
+    Transferred(core.RequestId, Result<TransferResult, api.Failure>)
+}
+pub fn FileEvent.id(e: FileEvent) -> core.RequestId {
+    match e { .Listed(id, _) | .Transferred(id, _) => id }
+}
 pub service Files {
-    fn list(id: WorkspaceId, what: Listing) -> Entries
-    fn transfer(id: WorkspaceId, operation: Operation) -> Result
+    fn list(machine: MachineId, id: WorkspaceId, what: Listing) -> core.RequestId
+    fn transfer(machine: MachineId, id: WorkspaceId, operation: Operation) -> core.RequestId
+    fn take_events() -> Vec<FileEvent>
 }

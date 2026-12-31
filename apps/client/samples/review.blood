@@ -1,45 +1,69 @@
 namespace client.samples
 
+priv enum ReviewQuestion {
+    Loaded(core.RequestId, client.workspaces.Compare)
+}
+priv struct ReviewQueue { serial: u64 = 0, pending: Vec<ReviewQuestion> = [] }
 pub layer Review: client.workspaces.Review {
-    fn diff(id: client.workspaces.WorkspaceId, mode: client.workspaces.Compare) -> client.workspaces.Diff {
-        if mode is .Staged { return .Files([]) }
-        if mode is .LastTurn { return .NoTurn }
-        let lines: Vec<str> = []
-        for i in 0..50_000 { lines.push("export const shade$i = $i") }
-        .Files([
-            client.workspaces.Change {
-                path: "src/picker.ts", fingerprint: "picker-2", language: "typescript"
-                patch: .Text([
-                    client.workspaces.Hunk { old: 1, new: 1, body: .Context(["export function tones(id: string) {"]) }
-                    client.workspaces.Hunk {
-                        old: 2, new: 2, body: .Replace {
-                            removed: ["  const values = tonesById[id]", "  return values"]
-                            added: ["  const values = tonesById[id.trim()]", "  return values ?? []"]
-                        }
-                    }
-                    client.workspaces.Hunk { old: 4, new: 4, body: .Context(["}", ""]) }
-                    client.workspaces.Hunk {
-                        old: 6, new: 6, body: .Context([
-                            "export type Tone = {", "  id: string", "  name: string", "  value: string", "}", ""
-                            "export type Group = {", "  label: string", "  tones: Tone[]", "}", ""
-                        ])
-                    }
-                    client.workspaces.Hunk {
-                        old: 17, new: 17, body: .Context(["export function visible(items: Tone[]) {"])
-                    }
-                    client.workspaces.Hunk {
-                        old: 18, new: 18, body: .Replace {
-                            removed: ["  return items.slice(0, 5)"], added: ["  return items.slice(0, 12)"]
-                        }
-                    }
-                    client.workspaces.Hunk { old: 19, new: 19, body: .Context(["}"]) }
-                ])
-            }
-            client.workspaces.Change { path: "assets/picker.png", fingerprint: "image-1", language: "", patch: .Binary }
-            client.workspaces.Change {
-                path: "generated/shades.ts", fingerprint: "colors-1", language: "typescript"
-                patch: .Text([client.workspaces.Hunk { old: 1, new: 1, body: .Replace { removed: [], added: lines } }])
-            }
-        ])
+    let queue: std.sync.Mutex<ReviewQueue> = std.sync.Mutex.new(ReviewQueue {})
+    fn diff(machine: client.workspaces.MachineId, id: client.workspaces.WorkspaceId,
+        mode: client.workspaces.Compare) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let request = core.RequestId.new(q.serial)
+            q.pending.push(.Loaded(request, mode))
+            request
+        }
     }
+    fn take_events() -> Vec<client.workspaces.ReviewEvent> {
+        let pending = queue.with { mut q => std.mem.take(mut q.pending) }
+        let out: Vec<client.workspaces.ReviewEvent> = []
+        for question in move pending {
+            match move question {
+                .Loaded(id, mode) => out.push(.Loaded(id, .Ok(sample_diff(mode))))
+            }
+        }
+        out
+    }
+}
+priv fn sample_diff(mode: client.workspaces.Compare) -> client.workspaces.Diff {
+    if mode is .Staged { return .Files([]) }
+    if mode is .LastTurn { return .NoTurn }
+    let lines: Vec<str> = []
+    for i in 0..50_000 { lines.push("export const shade$i = $i") }
+    .Files([
+        client.workspaces.Change {
+            path: "src/picker.ts", fingerprint: "picker-2", language: "typescript"
+            patch: .Text([
+                client.workspaces.Hunk { old: 1, new: 1, body: .Context(["export function tones(id: string) {"]) }
+                client.workspaces.Hunk {
+                    old: 2, new: 2, body: .Replace {
+                        removed: ["  const values = tonesById[id]", "  return values"]
+                        added: ["  const values = tonesById[id.trim()]", "  return values ?? []"]
+                    }
+                }
+                client.workspaces.Hunk { old: 4, new: 4, body: .Context(["}", ""]) }
+                client.workspaces.Hunk {
+                    old: 6, new: 6, body: .Context([
+                        "export type Tone = {", "  id: string", "  name: string", "  value: string", "}", ""
+                        "export type Group = {", "  label: string", "  tones: Tone[]", "}", ""
+                    ])
+                }
+                client.workspaces.Hunk {
+                    old: 17, new: 17, body: .Context(["export function visible(items: Tone[]) {"])
+                }
+                client.workspaces.Hunk {
+                    old: 18, new: 18, body: .Replace {
+                        removed: ["  return items.slice(0, 5)"], added: ["  return items.slice(0, 12)"]
+                    }
+                }
+                client.workspaces.Hunk { old: 19, new: 19, body: .Context(["}"]) }
+            ])
+        }
+        client.workspaces.Change { path: "assets/picker.png", fingerprint: "image-1", language: "", patch: .Binary }
+        client.workspaces.Change {
+            path: "generated/shades.ts", fingerprint: "colors-1", language: "typescript"
+            patch: .Text([client.workspaces.Hunk { old: 1, new: 1, body: .Replace { removed: [], added: lines } }])
+        }
+    ])
 }

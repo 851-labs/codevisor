@@ -24,9 +24,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
     }
     .None
 }
-pub fn State.answer(s: State, id: client.workspaces.WorkspaceId) -> Option<Msg> needs { client.workspaces.Files } {
+pub fn Msg.event(move event: client.workspaces.FileEvent) -> Msg { .Files(.Event(move event)) }
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Option<Msg> needs { client.workspaces.Files } {
     if !(s.section is .Files) { return .None }
-    let m = s.files.answer(id) ?? return .None
+    let m = s.files.ask(space) ?? return .None
     .Some(.Files(move m))
 }
 pub fn State.change_workspace(mut s: State) { s.files = client.files.State.new() }
