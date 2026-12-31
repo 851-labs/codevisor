@@ -7,6 +7,7 @@ import { iosBuildRows } from "./ios-builds.mjs"
 import { displayedPlan } from "./plan-review.mjs"
 import { pluginSetupRows } from "./plugin-setup-cards.mjs"
 import { following, queueLimit, queueView, readQueue } from "./prompt-queue.mjs"
+import { withWorkspaceAgent } from "./workspace-agent.mjs"
 
 export async function chatPage(
   route,
@@ -89,10 +90,11 @@ export async function chatPage(
   if (fields.progress) reserved += Buffer.byteLength(JSON.stringify(fields.progress))
   if (fields.skills) reserved += Buffer.byteLength(JSON.stringify(fields.skills))
   if (current && actions?.retries && page.session.lastTurnFailure) reserved += 256
+  const display = !frame && current ? withWorkspaceAgent(route, listing, page) : route
   const reply = conversation(route, page, {
     builds: current ? builds : undefined,
     setups: !frame && current ? pluginSetupRows(page, route.id, route.serverId) : undefined,
-    parentPrompt: !frame && current ? parentPrompts(route, page) : undefined,
+    parentPrompt: !frame && current ? parentPrompts(display, page) : undefined,
     streaming: streaming && current,
     provisional,
     reserved: reserved + (fields.config ? Buffer.byteLength(JSON.stringify(fields.config)) : 0),
@@ -110,7 +112,7 @@ export async function chatPage(
     const sequence = displayedSequence(route, listing, page, reply)
     if (sequence !== undefined) reply.read_sequence = sequence
   }
-  if (!frame) history.latest(route, page, reply, bodies)
+  if (!frame) history.latest(route, page, reply, bodies, display)
   return Object.assign(reply, fields, current ? prompts : undefined)
 }
 
@@ -139,7 +141,12 @@ export async function readChatPage(route, listing, page, options) {
   if (earlier) {
     let result
     try {
-      result = await history.earlier(route, page, earlier.before)
+      result = await history.earlier(
+        route,
+        page,
+        earlier.before,
+        withWorkspaceAgent(route, listing, page)
+      )
     } catch (error) {
       const newer = history.aheadOf(route, page)
       if (!newer) throw error

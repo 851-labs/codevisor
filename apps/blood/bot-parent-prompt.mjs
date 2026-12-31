@@ -7,9 +7,10 @@ import { queueText } from "./conversation.mjs"
 import { unrestricted } from "./provisional-answer.mjs"
 import { validId } from "./records.mjs"
 import { verifiedParentPrompt } from "./running-turn.mjs"
+import { workspaceAgentDetail } from "./workspace-agent.mjs"
 
 export function parentPrompts(route, page) {
-  if (!route.botAgent) return undefined
+  if (!route.botAgent && !route.workspaceAgent) return undefined
   return (index) => {
     const fields = parentFields(route, page, index)
     if (!fields) return undefined
@@ -22,17 +23,23 @@ export function parentPrompts(route, page) {
 
 export function parentVisibility(route, page, index) {
   const item = page.items[index]
-  if (!route.botAgent || item.role !== "user" || item.sentByAgentId == null) return undefined
+  if (
+    (!route.botAgent && !route.workspaceAgent) ||
+    item.role !== "user" ||
+    item.sentByAgentId == null
+  )
+    return undefined
   return parentFields(route, page, index) !== undefined
 }
 
 function parentFields(route, page, index) {
-  const agent = route.botAgent
+  const agent = route.botAgent ?? route.workspaceAgent
   const item = page.items[index]
   if (item.role !== "user" || item.isGenerating !== false) return undefined
   const fields = verifiedParentPrompt(item, agent)
   if (!fields || !visiblePrompt(item)) return undefined
-  if (agent.owner.state !== "active" || !agentDetail(route, page.session)) return undefined
+  const current = route.botAgent ? agentDetail : workspaceAgentDetail
+  if (agent.owner.state !== "active" || !current(route, page.session)) return undefined
   if (!publicSource(page) || !unrestricted(page) || !unrestricted(page.session)) return undefined
   if (!matchingMirror(page, index, agent)) return undefined
   return fields

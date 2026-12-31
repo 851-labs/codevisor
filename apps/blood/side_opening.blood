@@ -34,7 +34,7 @@ fn finish_side(mut s: State, reply: Reply) -> bool {
     s.drafts[index].route = side.id.clone()
     s.drafts[index].side_model = .None
     s.navigation.workspaces[i].tabs[j] = side.clone()
-    s.navigation.launch = reply.next.clone()
+    advance_launch(mut s, o.target, reply.next)
     s.opening = .None
     promote_side(mut s, i, reply.key, old, side.id)
     if active {

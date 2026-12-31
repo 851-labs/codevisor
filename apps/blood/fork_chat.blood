@@ -8,6 +8,7 @@ namespace codevisor
 @derive(Copy, Eq) enum ForkPhase { Review, Queued, Pending, Changed, Unconfirmed }
 
 struct ForkDialog {
+    relay: str = ""
     generation: u64
     request: ForkRequest
     phase: ForkPhase = .Review
@@ -27,6 +28,8 @@ fn append_fork_command(ticket: str, mut skills: Vec<ComposerSkill>) {
 }
 
 priv fn can_fork(s: State, ticket: str) -> bool {
+    if missing_machine_chat(s) { return false }
+    if !current_relay(s).is_empty() && s.workspace is .Some(i) && s.navigation.workspaces[i].sandbox { return false }
     if ticket.is_empty() || s.bots || s.demonstration || browsing(s) || s.reader.superseded || s.reader.history_cursor > 0 { return false }
     if s.tab is .Some || s.drawer != .Closed || s.preediting || showing_picture(s) || saving_workspace(s) { return false }
     if s.config_job is .Some || s.goal_job is .Some || s.turn_job is .Some || s.queue_job is .Some || s.flight is .Some ||
@@ -55,7 +58,7 @@ priv fn fork_cancel() -> ui.Id {
 fn begin_fork(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed || s.fork_dialog is .Some || !can_fork(s, ticket) { return }
     let request = ForkRequest { session: s.reader.wanted.clone(), ticket: ticket.clone() }
-    s.fork_dialog = .Some(ForkDialog { generation: s.generation, request: move request })
+    s.fork_dialog = .Some(ForkDialog { generation: s.generation, relay: current_relay(s).to_owned(), request: move request })
     s.menu = .Fork
     cmds.focus(fork_cancel())
 }
@@ -78,7 +81,7 @@ fn dismiss_fork(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn ForkDialog.current(dialog: ForkDialog, s: State) -> bool {
-    s.menu == .Fork && dialog.generation == s.generation && dialog.request.session == s.reader.wanted && can_fork(s, dialog.request.ticket)
+    dialog.relay == current_relay(s) && s.menu == .Fork && dialog.generation == s.generation && dialog.request.session == s.reader.wanted && can_fork(s, dialog.request.ticket)
 }
 
 fn confirm_fork(mut s: State, ticket: str) {
@@ -93,7 +96,7 @@ fn start_fork(mut s: State, requests: std.sync.Channel<str>, mut cmds: ui.Cmds<M
     if !(s.fork_dialog is .Some(f) && f.phase == .Queued) { return false }
     let .Some(dialog) = std.mem.replace(mut s.fork_dialog, .None) else { return false }
     let json = std.json.encode<ForkRequest>(dialog.request)
-    if dialog.current(s) && requests.try_send("@fork:${json}") is .Ok {
+    if dialog.current(s) && requests.try_send(machine_query(dialog.relay, "@fork:${json}")) is .Ok {
         dialog.phase = .Pending
         cmds.after(std.time.millis(32), .Poll)
     } else {
@@ -115,8 +118,12 @@ fn drain_fork(mut s: State, replies: std.sync.Channel<Reply>, tick: bool, mut cm
     if s.menu != .Fork { return false }
     if reply.ok && reply.route == "@fork" && reply.ticket == dialog.request.ticket && dialog.current(s) &&
         reply.workspace is .Some(row) && !row.archived && !row.id.is_empty() && row.home is .Some(home) &&
-        !home.id.is_empty() && home.kind == "chat" && unclaimed(s, row.id, home.id) {
-        let index = insert_workspace(mut s, row, reply.before)
+        !home.id.is_empty() && home.kind == "chat" && unclaimed(s, row.id, home.id) &&
+        s.workspace is .Some(i) && (dialog.relay.is_empty() || home.folder.starts_with("@folder:")) {
+        let owner = s.navigation.workspaces[i]
+        let next = machine_workspace(row, dialog.relay, owner.remote_name, owner.upload_limit)
+        if !dialog.relay.is_empty() { next.side_launch = owner.side_launch.clone() }
+        let index = insert_workspace(mut s, next, reply.before)
         show_workspace(mut s, index, .None)
         return false
     }

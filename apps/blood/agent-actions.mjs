@@ -12,7 +12,7 @@ const credentials =
 const opaque =
   /[\w-]{32,}|\b(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[abprs]-|npm_|pypi-|AKIA|ASIA|AIza|eyJ[\w-]+\.)[\w-]+/i
 
-export function agentActions({ get, write, inspect }) {
+export function agentActions({ get, write, inspect, reconciled }) {
   const pending = new Set()
 
   async function apply({ source, id, key }, operation) {
@@ -44,6 +44,7 @@ export function agentActions({ get, write, inspect }) {
     const listing = await get("navigation")
     ensure(listing.eventCursor >= verifiedCursor)
     operation.persisted(readTarget(listing, expected))
+    reconciled?.(listing)
     return { ok: true, agent_id: id, ...operation.result }
   }
 

@@ -4,7 +4,8 @@ import { botLabel } from "./bot-roster.mjs"
 import { publicSource } from "./conversation-visibility.mjs"
 import { hasHiddenTag } from "./quote-tags.mjs"
 import { timestamp, validId } from "./records.mjs"
-import { projectNavigation, unique } from "./workspaces.mjs"
+import { relayProfile } from "./remote-checkout.mjs"
+import { projectNavigation, unique, verifyTab as sameTab } from "./workspaces.mjs"
 
 const childLimit = 64
 const tableLimit = 16_384
@@ -33,6 +34,27 @@ export function workspaceFamily({ info, routes, verifyTab, decorate }, route, li
   return relationRows(subject, parentLinks(chats), available, decorate)
 }
 
+export function workspaceLineage(route, listing) {
+  const info = { id: route.serverId, machineId: listing?.machineId }
+  if (!localChat(info, route, route.id) || !snapshot(info, listing)) return undefined
+  const { routes, workspaces } = projectNavigation(info, listing)
+  if (!currentTab(sameTab, route, routes.get(route.id))) return undefined
+  const chats = visibleChats(info, listing, routes, workspaces)
+  const links = parentLinks(chats)
+  const chain = []
+  let chat = chats.get(route.id.toLowerCase())
+  while (chat && chain.length < childLimit) {
+    const { session } = chat
+    const tab = routes.get(session.id)
+    chain.push({ session, tab })
+    if (session.createdBy !== "agent") return tab ? chain.toReversed() : undefined
+    const link = links.get(chat)
+    if (link?.kind !== "agent" || link.parent.id !== session.createdByAgentId) return undefined
+    chat = link.parent
+  }
+  return undefined
+}
+
 function unavailable() {
   return new Error("Chat no longer available")
 }
@@ -40,7 +62,9 @@ function unavailable() {
 function localChat(info, issued, route) {
   return (
     validId(info?.id) &&
-    (info.kind === undefined || info.kind === "local") &&
+    (info.kind === undefined ||
+      info.kind === "local" ||
+      (info.kind === "remote" && !!relayProfile(info))) &&
     (info.machineId === undefined || validId(info.machineId)) &&
     validId(route) &&
     issued?.id === route &&

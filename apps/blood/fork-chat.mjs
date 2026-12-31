@@ -63,7 +63,7 @@ function forkSource(route, navigation, page, queue) {
     owner: { ...route },
     target,
     account: page.session.harnessAccountId,
-    checkout: checkoutIdentity(route.root),
+    checkout: checkoutIdentity(route.root, route),
     cursor: page.eventCursor,
     tail: { id, sequence, revision }
   }
@@ -114,7 +114,7 @@ function verifiedFork(source, receipt, route, { navigation, page }) {
     return false
   if (
     agentStatus(summary, session, navigation.sessions) !== "current" ||
-    !isDeepStrictEqual(checkoutIdentity(route.root), source.checkout)
+    !isDeepStrictEqual(checkoutIdentity(route.root, route), source.checkout)
   )
     return false
   const tail = page.items.at(-1)

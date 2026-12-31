@@ -1,5 +1,10 @@
 namespace codevisor
 
+fn inspector_connection(s: State) -> str {
+    if current_relay(s).is_empty() { return "Local" }
+    "Codevisor Relay"
+}
+
 fn machine_stats_view(s: State, width: f32, mut v: ui.View<Msg>) {
     let p = s.files_panel.stats
     let c = s.colors
@@ -7,12 +12,12 @@ fn machine_stats_view(s: State, width: f32, mut v: ui.View<Msg>) {
     let inner = width - 20.0
     v.scroll("machine-stats", ui.Box { w: .Fixed(width), h: .Fill, pad, gap: 14.0 }) { mut v =>
         v.row("identity", ui.Box { h: .Hug, gap: 9.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, c.muted)
+            symbol(mut v, "symbol", inspector_device(s), 22.0, 26.0, c.muted)
             v.col("name", ui.Box { h: .Hug, gap: 3.0 }) { mut v =>
-                let name = if s.navigation.machine.is_empty() { "This Computer" } else { s.navigation.machine.clone() }
+                let name = if inspector_machine(s).is_empty() { "This Computer" } else { inspector_machine(s).to_owned() }
                 compact(mut v, "machine", name, 14.0, ui.FACE_SEMIBOLD, width - 70.0, c.body)
-                if !s.navigation.checkout.is_empty() {
-                    compact(mut v, "checkout", s.navigation.checkout, 12.0, ui.FACE_REGULAR, width - 70.0, c.secondary)
+                if !inspector_location(s).is_empty() {
+                    compact(mut v, "checkout", inspector_location(s), 12.0, ui.FACE_REGULAR, width - 70.0, c.secondary)
                 }
             }
         }
@@ -28,7 +33,7 @@ fn machine_stats_view(s: State, width: f32, mut v: ui.View<Msg>) {
                     if sample.gpu is .Some(gpu) { load_metric(c, "GPU", gpu, room, mut v) }
                     capacity_metric(c, "Memory", sample.memory, 1024, room, mut v)
                     if sample.disk is .Some(disk) { capacity_metric(c, "Disk", disk, 1000, room, mut v) }
-                    usage_detail(c, "route", "Connection", "Local", room, mut v)
+                    usage_detail(c, "route", "Connection", inspector_connection(s), room, mut v)
                     if sample.latency >= 0.0 {
                         usage_detail(c, "latency", "Latency", machine_latency(sample.latency), room, mut v)
                     }

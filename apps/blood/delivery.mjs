@@ -10,7 +10,7 @@ import { promptEcho, validReceipt } from "./delivery-echo.mjs"
 import {
   chatMembership,
   checkoutIdentity,
-  destination,
+  promptDestination as destination,
   waitingForAgent
 } from "./delivery-rules.mjs"
 import { renewOpeningTicket, verifyProjectSkill } from "./opening-skills.mjs"

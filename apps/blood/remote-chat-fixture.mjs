@@ -34,6 +34,15 @@ export async function remoteFixture(lib, options = {}) {
     let value,
       status = 200
     if (
+      data.agentChange &&
+      ((method === "PUT" && route.includes("/panes/")) ||
+        (method === "PATCH" && route.startsWith("sessions/")) ||
+        (method === "POST" && route.startsWith("agents/")))
+    ) {
+      const reply = await data.agentChange(method, route, JSON.parse(body.toString()))
+      value = reply.value
+      status = reply.status
+    } else if (
       data.terminals &&
       (route === "terminals" ||
         route.startsWith("terminals/") ||
@@ -83,6 +92,13 @@ export async function remoteFixture(lib, options = {}) {
       const reply = await data.saveDocument(route, JSON.parse(body.toString()))
       value = reply.value
       status = reply.status
+    } else if (method === "POST" && route.endsWith("/fork") && data.fork) {
+      const reply = await data.fork(route, body.length)
+      status = reply.status
+      value = reply.value
+    } else if (method === "POST" && route.endsWith("/stop") && data.stopTask) {
+      status = data.stopTask(route, body.length)
+      value = undefined
     } else if (method === "POST" && route.startsWith("files?name=")) {
       value = {
         id: randomUUID(),
@@ -97,8 +113,11 @@ export async function remoteFixture(lib, options = {}) {
       status = 201
     } else {
       const fields = JSON.parse(body.toString())
-      value = await data.post(route, fields)
-      if (options.echo && route.endsWith("/prompt")) publishRemoteTurn(data, fields)
+      value = data.replies?.get(route)?.(fields)
+      if (!value) {
+        value = await data.post(route, fields)
+        if (options.echo && route.endsWith("/prompt")) publishRemoteTurn(data, fields)
+      }
       status =
         route === "sessions" || route === "workspaces" || route === "projects/scratch" ? 201 : 202
     }
@@ -168,11 +187,24 @@ export async function remoteFixture(lib, options = {}) {
   }
 }
 
+export function additionalChat(data, page, reply) {
+  const sessionId = page.session.id
+  const route = "sessions/" + sessionId + "/prompt"
+  data.replies ??= new Map()
+  data.replies.set(route, (body) => {
+    data.log.push({ route, body: structuredClone(body) })
+    publishRemoteTurn({ page, path: data.path, nav: data.nav }, body)
+    page.items.at(-1).text = reply
+    mirrorTranscript(page)
+    return { sessionId, queueItemId: body.messageId, accepted: true, delivered: "queued" }
+  })
+}
+
 export function publishRemoteTurn(data, body) {
   const { detail } = chat(data.path)
   const { items, session } = data.page
   const sequence = items.length + 1
-  session.agentSessionId = "remote-session"
+  session.agentSessionId ||= "remote-session"
   data.page.stateUpdates = detail.stateUpdates
   const fields = data.page.stateUpdates[0].configOptions
   fields[0].currentValue = fields[0].options[0].value = "large"

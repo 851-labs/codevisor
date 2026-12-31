@@ -6,6 +6,7 @@ import { validId } from "./records.mjs"
 import { relativeMutation } from "./relative-menu.mjs"
 import { validSandboxStart } from "./sandbox-request.mjs"
 import { Selections } from "./staging.mjs"
+import { taskStop } from "./task-paths.mjs"
 import { MissingAttachment, validAttachments } from "./upload-rules.mjs"
 import { voiceMutation } from "./voice-calls.mjs"
 import { publicStep } from "./working-plan.mjs"
@@ -178,7 +179,7 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
             current("bots", signal)
           ])
           requireSyncCheck(validate({ navigation, bots }))
-        } else if (answer && scope !== "bot" && scope !== "plan" && scope !== "agent")
+        } else if (answer && !["bot", "plan", "agent", "workspace-agent"].includes(scope))
           validate(await current(answer[1], signal))
         else {
           const session = answer?.[1] ?? mutation?.session ?? path.slice(0, -"/prompt".length)
@@ -239,22 +240,6 @@ export function sessionWriter(live, stop, checkMachine, current, send) {
     stop.signal.throwIfAborted()
     return data
   }
-}
-
-function taskStop(path) {
-  const scope =
-    /^(?:sessions\/[a-z0-9_-]{1,128}\/tasks|workspaces\/[a-z0-9_-]{1,128}\/exec-tasks)\//i
-  if (!scope.test(path)) return false
-  const id = path.split("/")[3]
-  const task = decodeURIComponent(id)
-  if (
-    !/^[a-z0-9_-][a-z0-9_.:-]{0,127}$/i.test(task) ||
-    encodeURIComponent(task) !== id ||
-    !path.endsWith("/stop") ||
-    path.split("/").length !== 5
-  )
-    throw new Error("Invalid task path")
-  return true
 }
 
 function jsonPayload(body) {

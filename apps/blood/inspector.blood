@@ -18,6 +18,7 @@ struct FilesPanel {
     create_key: str = ""
     section: Section = .Info
     local_section: Option<Section> = .None
+    remote_section: Section = .Files
     harness: bool = false
     changes: ChangePanel = ChangePanel {}
     overview: OverviewPanel = OverviewPanel {}
@@ -77,9 +78,10 @@ fn sync_files(mut s: State) {
         let pending = s.files_panel.read.pending
         let preferred = s.files_panel.local_section ?? s.files_panel.section
         let remote = next.starts_with("@folder:")
-        let section = if remote { Section.Files } else { preferred }
+        let remote_section = if s.files_panel.local_section is .Some { s.files_panel.section } else { s.files_panel.remote_section }
+        let section = if remote { remote_section } else { preferred }
         let local_section: Option<Section> = if remote { .Some(preferred) } else { .None }
-        s.files_panel = FilesPanel { root: move next, section, local_section, harness, read: Reader { pending, superseded: pending } }
+        s.files_panel = FilesPanel { root: move next, section, local_section, remote_section, harness, read: Reader { pending, superseded: pending } }
         if s.drawer == .Inspector { s.drawer = .Closed }
         sync_inspector(mut s)
     } else if harness != s.files_panel.harness {
@@ -115,7 +117,7 @@ fn reload_files(mut p: FilesPanel) {
 }
 
 fn select_section(mut p: FilesPanel, section: Section) {
-    if !p.visible || (p.root.starts_with("@folder:") && section != .Files) { return }
+    if !p.visible || (p.root.starts_with("@folder:") && !section.on_machine()) { return }
     clear_usage(mut p)
     clear_machine_stats(mut p)
     p.overview = OverviewPanel {}

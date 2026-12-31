@@ -65,7 +65,7 @@ priv fn details_card(s: State, width: f32, progress: f32, mut v: ui.View<Msg>) {
 priv fn extra_detail_height(s: State) -> f32 {
     let .Some(data) = s.files_panel.details else { return 0.0 }
     let height = 0.0f32
-    for length in [data.branch.len(), data.worktree.len(), data.size.len(), s.navigation.machine.len()] {
+    for length in [data.branch.len(), data.worktree.len(), data.size.len(), inspector_machine(s).len()] {
         if length != 0 { height += DETAIL_ROW_HEIGHT + DETAIL_DIVIDER }
     }
     height
@@ -76,7 +76,7 @@ priv fn detail_rows(s: State, data: WorkspaceDetails, room: f32, mut v: ui.View<
     detail_row(mut v, s.colors, "Branch", "git-branch", data.branch, room, false)
     detail_row(mut v, s.colors, "Worktree", "arrow.trianglehead.branch", data.worktree, room, false)
     detail_row(mut v, s.colors, "Size", "internaldrive", data.size, room, false)
-    detail_row(mut v, s.colors, "Machine", s.navigation.symbol, s.navigation.machine, room, false)
+    detail_row(mut v, s.colors, "Machine", inspector_device(s), inspector_machine(s).to_owned(), room, false)
 }
 
 priv fn panel_label(colors: Palette) -> ui.Color {

@@ -33,7 +33,8 @@ fn overview_frame(mut s: State, mut scene: ui.Scene<Msg>, requests: std.sync.Cha
             request_thumbnail(mut state, requests, mut cmds)
             return move cmds
         }
-        pump(mut state.files_panel.read, requests, replies, false, mut cmds)
+        let relay = current_relay(state).to_owned()
+        pump(mut state.files_panel.read, requests, replies, false, mut cmds, relay)
         finish_files(mut state.files_panel)
         move cmds
     })

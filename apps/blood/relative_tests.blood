@@ -159,3 +159,49 @@ test "a verified side agent archive removes just the target and leaves the paren
     assert s.navigation.workspaces[0].tabs[0].id == "other"
     assert s.navigation.workspaces[0].closed.is_empty()
 }
+
+priv const PAPER_MACHINE: str = "9b75719c-c77d-4e1b-bc50-9c3fe11730c7"
+priv const PAPER_FOLDER: str = "@folder:8bb88c8b-e183-48d0-be4b-070fee357bd7"
+
+test "remote agent destinations use the issuing machine and expose a confirmed tab only" {
+    for i in 0..4 {
+        let s = unlisted_chat()
+        s.navigation.workspaces[0].relay = PAPER_MACHINE
+        s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Studio", folder: PAPER_FOLDER })
+        visit_child(mut s, "paper")
+        assert s.relative.relay == PAPER_MACHINE
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let cmds = ui.Cmds.new<Msg>()
+        assert start_relative(mut s, requests, mut cmds)
+        assert requests.try_recv() is .Ok(req) && req.starts_with("@peer:${PAPER_MACHINE}:@relative:")
+        let reply = relative_response()
+        if i != 1 { reply.agent_tab = .Some(Tab { id: "paper", title: "Layout", folder: PAPER_FOLDER }) }
+        if i == 2 { s.navigation.workspaces[0].relay_missing = true }
+        if i == 3 { s.navigation.workspaces[0].relay = "" }
+        assert replies.try_send(move reply) is .Ok
+        assert !drain_relative(mut s, replies, true, mut cmds)
+        if i == 0 {
+            assert s.tab == .Some(0) && s.reader.wanted == "paper"
+            assert s.files_panel.root == PAPER_FOLDER && current_relay(s) == PAPER_MACHINE
+        } else {
+            assert s.navigation.workspaces[0].tabs.is_empty()
+            assert s.reader.wanted == "chat"
+        }
+    }
+}
+
+test "a disconnected remote agent cannot start an action on this Mac" {
+    let s = unlisted_chat()
+    s.navigation.workspaces[0].relay = PAPER_MACHINE
+    visit_child(mut s, "paper")
+    s.navigation.workspaces[0].relay = ""
+    let requests = std.sync.Channel.new<str>(1)
+    defer std.sync.Channel.release(move requests)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = start_relative(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Err
+    assert !relative_busy(s)
+}

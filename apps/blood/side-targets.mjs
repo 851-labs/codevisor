@@ -5,22 +5,40 @@ import { projectNavigation, workspaceTabLimit } from "./workspaces.mjs"
 
 export class ChangedOwner extends Error {}
 
-export function sideTargets(server, get) {
+export function sideTargets(server, get, endpoint) {
   const targets = new Map()
+  function inspect(row, navigation) {
+    delete row.side_project
+    if (!row.home?.folder || row.archived) return undefined
+    try {
+      const target = sideDestination(server, navigation, row.id, endpoint)
+      if (target.main !== row.home.id) return undefined
+      if (row.tabs.length < workspaceTabLimit) row.side_project = target.project
+      const prior = targets.get(row.id)
+      return isDeepStrictEqual(target, prior) ? prior : target
+    } catch {
+      return undefined
+    }
+  }
   return {
     register(row, navigation) {
-      targets.delete(row.id)
-      delete row.side_project
-      if (!row.home?.folder || row.archived || row.tabs.length >= workspaceTabLimit) return
-      try {
-        const target = sideDestination(server, navigation, row.id)
-        const owner = navigation.workspaces.find((w) => w.id === row.id)
-        if (!owner || owner.mainSessionId !== row.home.id) return
-        targets.set(row.id, target)
-        row.side_project = target.project
-      } catch {
-        return
+      const target = inspect(row, navigation)
+      if (target) targets.set(row.id, target)
+      else targets.delete(row.id)
+    },
+    stage(rows, navigation) {
+      const fresh = new Map()
+      for (const row of rows) {
+        const target = inspect(row, navigation)
+        if (target) fresh.set(row.id, target)
       }
+      return () => {
+        targets.clear()
+        for (const [id, target] of fresh) targets.set(id, target)
+      }
+    },
+    has(workspace) {
+      return targets.has(workspace)
     },
     remove(id) {
       targets.delete(id)

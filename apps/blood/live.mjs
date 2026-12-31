@@ -149,7 +149,7 @@ export function liveActions({
       if (!side || !listed.has(workspace.id) || workspace.home?.id !== plan.main)
         throw new Error("Side chat changed")
       const combined = new Map(routes).set(route.id, route)
-      inspector.register([workspace], combined)
+      inspector.register([workspace], combined, listing)
       if (!side.folder || workspace.home.folder !== side.folder)
         throw new Error("Unexpected side chat folder")
       routes.set(route.id, route)
@@ -158,7 +158,7 @@ export function liveActions({
         route,
         side,
         confirm() {
-          registry.addTabs(workspace.id, [side])
+          registry.addTabs(workspace.id, [side], listing)
           sidebar?.register(workspace, listing)
           archive?.register(workspace, listing)
         },

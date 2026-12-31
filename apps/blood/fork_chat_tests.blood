@@ -132,3 +132,58 @@ test "fork dividers are skipped during prompt recall" {
     app.step()
     assert app.state.drafts[0].field.value() == "What changed?"
 }
+
+priv const FORK_PEER: str = "df1685dc-f214-43e4-a95f-2cf333ebf8a3"
+priv const FORK_ROOT: str = "@folder:bf6518de-5cf6-41db-8d1c-260bf8d38598"
+
+test "forked chats inherit the source workspace's machine even when New Chat is local" {
+    let s = fork_state()
+    s.navigation.machine_targets = true
+    s.navigation.workspaces[0].relay = FORK_PEER
+    s.navigation.workspaces[0].remote_name = "Upstairs"
+    s.navigation.workspaces[0].upload_limit = 512
+    s.navigation.workspaces[0].side_launch = "upstairs-ticket"
+    s.drafts[0].field.insert("Keep this draft")
+    let cmds = ui.Cmds.new<Msg>()
+    begin_fork(mut s, "create", mut cmds)
+    confirm_fork(mut s, "create")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    assert start_fork(mut s, requests, mut cmds)
+    assert requests.try_recv() is .Ok(wire) && wire.starts_with("@peer:${FORK_PEER}:@fork:") && !wire.contains("Keep")
+    let answer = fork_response()
+    answer.workspace = .Some(Workspace {
+        id: "other", name: "Review (fork)", project: "Lake Studio", tabs: []
+        home: .Some(Tab { id: "new-chat", title: "Review", folder: FORK_ROOT })
+    })
+    assert replies.try_send(move answer) is .Ok
+    assert !drain_fork(mut s, replies, true, mut cmds)
+    assert s.menu == .Closed && s.reader.wanted == "new-chat"
+    assert s.workspace == .Some(0) && s.navigation.workspaces.len() == 2
+    assert s.navigation.workspaces[0].side_launch == "upstairs-ticket"
+    assert s.navigation.workspaces[0].remote_name == "Upstairs"
+    assert s.navigation.workspaces[0].upload_limit == 512
+    assert current_relay(s) == FORK_PEER && s.machines.key.is_empty()
+    assert s.drafts[0].field.value() == "Keep this draft"
+}
+
+test "only a current remote workspace can open a fork confirmation" {
+    let cmds = ui.Cmds.new<Msg>()
+    let s = fork_state()
+    s.navigation.workspaces[0].relay = FORK_PEER
+    s.navigation.workspaces[0].sandbox = true
+    begin_fork(mut s, "create", mut cmds)
+    assert s.fork_dialog is .None
+    s.navigation.workspaces[0].sandbox = false
+    s.navigation.workspaces[0].relay_missing = true
+    begin_fork(mut s, "create", mut cmds)
+    assert s.fork_dialog is .None
+    s.navigation.workspaces[0].relay_missing = false
+    begin_fork(mut s, "create", mut cmds)
+    assert s.fork_dialog is .Some
+    s.navigation.workspaces[0].relay = ""
+    confirm_fork(mut s, "create")
+    assert s.fork_dialog is .Some(f) && f.phase == .Changed
+}

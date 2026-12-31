@@ -1,0 +1,35 @@
+namespace codevisor
+
+struct SideMachine {
+    relay: str = ""
+    destination: Navigation = Navigation {}
+    sandbox: bool = false
+    saved: MachineOptions = MachineOptions {}
+}
+
+fn side_catalog(mut s: State, next: Option<u64>) -> DraftModel {
+    let previous = std.mem.replace(mut s.machines.side, SideMachine {})
+    if s.side_scope is .Some && previous.relay != s.machines.key {
+        if previous.relay.is_empty() { switch_machine_options(mut s) }
+        else { let _ = exchange_catalog(mut s, move previous.saved) }
+    }
+    if next is .None { return DraftModel {} }
+    let relay = draft_relay(s, next).to_owned()
+    if relay.is_empty() {
+        if s.machines.key.is_empty() { return s.home_model.clone() }
+        switch_machine_options(mut s)
+        return s.machines.local.clone()
+    }
+    let .Some(i) = s.workspace else { return DraftModel {} }
+    let row = s.navigation.workspaces[i]
+    s.machines.side = SideMachine {
+        relay: relay.clone()
+        destination: Navigation { launch: row.side_launch.clone(), machine: row.remote_name.clone() }
+        sandbox: row.sandbox
+    }
+    if relay == s.machines.key { return s.home_model.clone() }
+    let saved = exchange_catalog(mut s, MachineOptions { discovery: .Loading })
+    s.machines.side.saved = move saved
+    s.reader.set_target("@models-refresh")
+    DraftModel {}
+}

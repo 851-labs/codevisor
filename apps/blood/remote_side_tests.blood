@@ -1,0 +1,113 @@
+namespace codevisor
+
+priv const SIDE_RELAY: str = "d09b6dba-b8cd-4319-b842-a2f8070767fc"
+priv const SIDE_TICKET: str = "7ce5222d-df2e-4864-a3b5-982ddca23c29"
+priv const SIDE_NEXT: str = "50e7966a-13f2-4c59-aff9-935324331358"
+
+priv fn peer_side(same: bool, place: TabPlacement = .Right) -> State {
+    let s = picker_workspace()
+    s.navigation.machine_targets = true
+    s.navigation.connection = "interactive"
+    s.navigation.workspaces[0].side_project = "project"
+    s.navigation.workspaces[0].relay = SIDE_RELAY.clone()
+    s.navigation.workspaces[0].side_launch = SIDE_TICKET.clone()
+    s.navigation.workspaces[0].remote_name = "Studio"
+    s.navigation.workspaces[0].sandbox = true
+    s.navigation.catalog = picker_sample().navigation.catalog.clone()
+    s.discovery = .Ready
+    s.navigation.launch = "on-this-mac"
+    s.draft.insert("My unsent local text")
+    if same {
+        s.machines.key = SIDE_RELAY.clone()
+        s.machines.sandbox = true
+        s.machines.remote.launch = SIDE_TICKET.clone()
+    } else {
+        s.navigation.catalog[0].id = "local-only"
+    }
+    assert add_new_tab(mut s, place)
+    pick_visible(mut s, "Side Chat")
+    assert side_index(s) == .Some(1)
+    assert remote_start(s) && in_sandbox(s) && run_nav(s).launch == SIDE_TICKET
+    move s
+}
+
+priv fn peer_catalog(mut s: State) {
+    assert s.reader.target() == "@models-refresh" && s.navigation.catalog.is_empty()
+    assert s.discovery == .Loading && s.reader.wanted.starts_with("side-draft:")
+    let page = picker_sample()
+    s.reader.reply = .Some(Reply { route: "@models-refresh", ok: true, catalog: page.navigation.catalog.clone() })
+    let cmds = ui.Cmds.new<Msg>()
+    finish_catalog(mut s, mut cmds)
+    assert s.reader.target().is_empty() && s.discovery == .Ready
+    assert s.navigation.catalog[0].id == "a"
+}
+
+priv fn queue_peer_side(mut s: State) {
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    s.drafts[1].field.insert("Review the plan")
+    assert composer_ticket(s) == SIDE_TICKET
+    let revision = s.drafts[1].field.doc.rev()
+    let cmds = ui.Cmds.new<Msg>()
+    send_draft(mut s, 1, revision, "on-this-mac", mut cmds)
+    assert s.opening is .None && s.drafts[1].field.value() == "Review the plan"
+    send_draft(mut s, 1, revision, SIDE_TICKET, mut cmds)
+    let .Some(o) = std.mem.replace(mut s.opening, .None) else { assert false; return }
+    assert o.stage == .Queued && o.target == .Some(1) && o.request.run_location == "sideChat"
+    assert o.request.harness == "a" && o.request.workspace == "workspace" && o.request.project == "project"
+    o.stage = .Sending
+    s.opening = .Some(move o)
+}
+
+priv fn peer_side_receipt() -> Reply {
+    Reply {
+        route: "@launch", ok: true, ticket: SIDE_TICKET.clone(), next: SIDE_NEXT.clone(), delivery: "accepted"
+        key: "workspace", side: .Some(Tab { id: "created", title: "Review", harness: "a", folder: "tree:1" })
+    }
+}
+
+test "remote side chat shares the selected machine catalog and advances its launch only" {
+    let s = peer_side(true)
+    assert s.navigation.catalog[0].id == "a"
+    queue_peer_side(mut s)
+    finish_start(mut s, peer_side_receipt())
+    assert s.opening is .None && s.reader.wanted == "created"
+    assert s.navigation.launch == "on-this-mac" && s.machines.remote.launch == SIDE_NEXT
+    assert s.navigation.workspaces[0].side_launch == SIDE_NEXT
+    assert s.split is .Some(pair) && pair.peer.wanted == "home" && pair.selected == "created"
+    assert current_relay(s) == SIDE_RELAY && s.machines.side.relay.is_empty()
+}
+
+test "remote side chat opened from a local New Chat keeps separate options, drafts and machine tickets" {
+    let s = peer_side(false, .Tab)
+    peer_catalog(mut s)
+    queue_peer_side(mut s)
+    s.drafts[1].field.insert("Follow up here")
+    finish_start(mut s, peer_side_receipt())
+    assert s.opening is .None && s.active_draft == .Some(1) && s.reader.wanted == "created"
+    assert s.drafts[1].field.value() == "Follow up here" && s.draft.value() == "My unsent local text"
+    assert s.navigation.launch == "on-this-mac" && s.navigation.catalog[0].id == "local-only"
+    assert s.navigation.workspaces[0].side_launch == SIDE_NEXT
+    assert s.machines.key.is_empty() && !remote_start(s)
+}
+
+test "remote side chat receipt after switching panes preserves active focus and local choices" {
+    let s = peer_side(false)
+    peer_catalog(mut s)
+    queue_peer_side(mut s)
+    assert focus_other(mut s, false) && s.reader.wanted == "home"
+    assert s.navigation.catalog[0].id == "local-only"
+    finish_start(mut s, peer_side_receipt())
+    assert s.opening is .None && s.reader.wanted == "home"
+    assert s.navigation.launch == "on-this-mac" && s.navigation.workspaces[0].side_launch == SIDE_NEXT
+    assert s.split is .Some(pair) && pair.selected == "home" && pair.peer.wanted == "created"
+}
+
+test "remote side chat draft cannot start when its workspace disappears" {
+    let s = peer_side(true)
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    s.drafts[1].field.insert("Stay here")
+    s.navigation.workspaces[0].relay_missing = true
+    assert !side_available(s.navigation.workspaces[0], "tree:1")
+    assert side_index(s) is .None && !ready_side(s, 1)
+    assert s.drafts[1].field.value() == "Stay here"
+}

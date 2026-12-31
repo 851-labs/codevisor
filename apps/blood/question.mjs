@@ -11,6 +11,7 @@ import {
   publicText
 } from "./question-fields.mjs"
 import { isMessageUuid } from "./quote-tags.mjs"
+import { workspaceAgentDetail } from "./workspace-agent.mjs"
 
 const maxQuestions = 16
 const maxOptions = 32
@@ -138,7 +139,7 @@ function snapshot(detail, route) {
 }
 
 function eligible(session, route) {
-  const child = route?.botAgent
+  const child = route?.botAgent ?? route?.workspaceAgent
   if (!record(session, child ? childFields : sessionFields) || session.origin !== "codevisor")
     return false
   if (!off(session.isArchived) || !off(session.isBot) || !off(session.isDetached)) return false
@@ -163,7 +164,7 @@ function eligible(session, route) {
 }
 
 function questionSession(session, route) {
-  const child = route?.botAgent
+  const child = route?.botAgent ?? route?.workspaceAgent
   if (!child) {
     if (session.createdBy !== undefined && session.createdBy !== "user") return false
     return identifier(session.workspaceId)
@@ -172,8 +173,8 @@ function questionSession(session, route) {
   if (session.workspaceId !== undefined && !identifier(session.workspaceId)) return false
   if (!child.identity || child.owner?.state !== "active" || !Array.isArray(child.chain))
     return false
-  if (!agentDetail(route, session) || session.createdByAgentId !== child.chain.at(-2)?.id)
-    return false
+  const current = route.botAgent ? agentDetail : workspaceAgentDetail
+  if (!current(route, session) || session.createdByAgentId !== child.chain.at(-2)?.id) return false
   return session.createdByAgentMachineId === child.owner.server
 }
 

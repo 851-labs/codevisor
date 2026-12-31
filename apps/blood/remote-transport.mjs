@@ -1,5 +1,8 @@
+import { relativeMutation } from "./relative-menu.mjs"
+import { remoteCheckouts } from "./remote-checkout.mjs"
 import { matchMachine } from "./remote-machine.mjs"
 import { remoteRoute, remoteUploadLimit } from "./remote-routes.mjs"
+import { remoteSession } from "./remote-side.mjs"
 import { terminalMutation, terminalPaneRoute } from "./remote-terminal.mjs"
 import { sandboxNavigation } from "./sandbox-navigation.mjs"
 import { readChat, readJson, sessionWriter } from "./worktree-http.mjs"
@@ -85,19 +88,21 @@ export async function remoteTransport(
   async function send(path, options) {
     requireLive()
     requireCurrent(remoteRoute(path, options.method, target.origin))
-    if (path === "terminals" || terminalPaneRoute(path))
-      requireCurrent(terminalMutation(path, options, sandbox))
-    if (sandbox && path === "sessions") {
-      const body = JSON.parse(options.body)
-      requireCurrent(
-        body.workspaceId === sandbox.workspaceId &&
-          body.projectId === sandbox.remoteProjectId &&
-          body.createdBy === "user" &&
-          !body.worktreeName &&
-          body.deferAgentSession === true
-      )
-      const nav = await read("navigation")
-      requireCurrent(!nav.workspaces[0].mainSessionId && !nav.sessions.length)
+    if (path === "terminals") requireCurrent(terminalMutation(path, options, sandbox))
+    if (terminalPaneRoute(path) && !terminalMutation(path, options, sandbox)) {
+      requireCurrent(!sandbox || path.split("/")[1] === sandbox.workspaceId)
+      relativeMutation(options.method, path, JSON.parse(options.body))
+    }
+    if (
+      (options.method === "PATCH" && /^sessions\/[\w-]+$/.test(path)) ||
+      path.startsWith("agents/")
+    ) {
+      requireCurrent(!sandbox)
+      relativeMutation(options.method, path, JSON.parse(options.body))
+    }
+    if (path === "sessions") {
+      const bound = remoteCheckouts(info, target, sandbox).info
+      requireCurrent(remoteSession(bound, await read("navigation"), JSON.parse(options.body)))
       requireLive()
     }
     const connection = peer

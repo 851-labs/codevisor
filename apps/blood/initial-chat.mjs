@@ -121,6 +121,11 @@ function unblocked(state) {
   )
 }
 
+export function available(row) {
+  if (row.enabled !== undefined && row.enabled !== true) return false
+  return off(row.disabled) && off(row.blocked)
+}
+
 export function off(value) {
   return value === undefined || value === false
 }

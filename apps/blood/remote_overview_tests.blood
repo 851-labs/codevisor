@@ -1,0 +1,103 @@
+namespace codevisor
+
+priv const REMOTE_PANEL: str = "@folder:da8e0de0-a40f-42c3-ba00-07fc0b314df4"
+priv const REMOTE_INSPECT: str = "068ed2cb-69fe-4724-9c2c-f4dee422bd03"
+
+priv fn inspecting_machine() -> State {
+    let s = info_session()
+    s.navigation.connection = "interactive"
+    s.navigation.inspect_activity = true
+    s.navigation.machine_targets = true
+    s.navigation.checkout = "Mac checkout"
+    s.navigation.workspaces[0].remote_name = "Design Lab"
+    s.navigation.workspaces[0].relay = REMOTE_INSPECT
+    s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Garden", folder: REMOTE_PANEL, harness: "codex" })
+    s.reader.reply = .Some(Reply { route: "chat", ok: true })
+    sync_files(mut s)
+    assert shown_section(s) == .Files
+    move s
+}
+
+test "the inspector shows the remote workspace's machine and leaves the Mac checkout name on this Mac" {
+    let s = inspecting_machine()
+    assert inspector_machine(s) == "Design Lab"
+    assert inspector_device(s) == "desktopcomputer"
+    assert inspector_connection(s) == "Codevisor Relay"
+    assert inspector_location(s).is_empty()
+    s.navigation.workspaces[0].sandbox = true
+    assert inspector_device(s) == "cube"
+    s.navigation.workspaces[0].relay = ""
+    assert inspector_machine(s) == "Mac App"
+    assert inspector_device(s) == "macstudio"
+    assert inspector_connection(s) == "Local"
+    assert inspector_location(s) == "Mac checkout"
+}
+
+test "a remote Info selection, local preference and remote Harness are independent" {
+    let s = inspecting_machine()
+    show_section(mut s, .Info)
+    assert shown_section(s) == .Info
+    assert s.files_panel.read.wanted == "info:${REMOTE_PANEL}"
+    fill_details(mut s, WorkspaceDetails { project: "Studio" })
+    show_section(mut s, .Harness)
+    assert shown_section(s) == .Harness
+    assert s.files_panel.read.wanted.is_empty()
+    s.navigation.workspaces[0].relay = ""
+    s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Garden", folder: "tree:2" })
+    sync_files(mut s)
+    assert shown_section(s) == .Info && s.files_panel.read.wanted == "info:tree:2"
+    s.navigation.workspaces[0].relay = REMOTE_INSPECT
+    s.navigation.workspaces[0].home = .Some(Tab { id: "chat", title: "Garden", folder: REMOTE_PANEL, harness: "codex" })
+    sync_files(mut s)
+    assert shown_section(s) == .Harness
+}
+
+priv fn remote_inspector_frame(move s: State, now: u64) -> str {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let app = draft_scene(move s)
+    overview_frame(mut app.state, mut app.scene, requests, replies, now, true)
+    let .Ok(line) = requests.try_recv() else { assert false; return "" }
+    assert app.state.files_panel.read.pending
+    move line
+}
+
+test "remote inspector activity starts on the verified machine channel" {
+    let s = inspecting_machine()
+    show_section(mut s, .Info)
+    fill_details(mut s, WorkspaceDetails { project: "Studio" })
+    assert remote_inspector_frame(move s, 5000) == "@peer:${REMOTE_INSPECT}:@overview:chat"
+}
+
+test "remote inspector machine statistics never sample the local Mac" {
+    let s = inspecting_machine()
+    show_section(mut s, .Machine)
+    assert machine_stats_visible(s)
+    let query = remote_inspector_frame(move s, 5000)
+    assert query.starts_with("@peer:${REMOTE_INSPECT}:@machine-stats:")
+}
+
+test "remote inspector task output and confirmed stops use the selected workspace connection" {
+    for stop in [false, true] {
+        let s = inspecting_machine()
+        show_section(mut s, .Info)
+        fill_details(mut s, WorkspaceDetails { project: "Studio" })
+        assert prepare_overview(mut s, 0, true)
+        let job = observed_job()
+        job.id = "dac05150-8bbe-4cde-a919-702372ab6c42"
+        let key = job.id.clone()
+        let page = ChatOverview { tasks: [move job] }
+        s.files_panel.read.reply = .Some(Reply { route: "@overview:chat", ok: true, overview: .Some(move page) })
+        finish_files(mut s.files_panel)
+        s.files_panel.overview.task.id = key.clone()
+        s.menu = .TaskInfo
+        if stop {
+            s.files_panel.overview.stopping = key.clone()
+            assert remote_inspector_frame(move s, 6100) == "@peer:${REMOTE_INSPECT}:@end-task:chat:${key}"
+        } else {
+            assert remote_inspector_frame(move s, 6000) == "@peer:${REMOTE_INSPECT}:@task-output:chat:${key}"
+        }
+    }
+}

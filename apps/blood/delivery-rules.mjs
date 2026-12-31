@@ -8,12 +8,13 @@ import { builtInHarness } from "./built-in-harness.mjs"
 import { record } from "./capability-fields.mjs"
 import { userFork } from "./conversation-visibility.mjs"
 import { settledTranscript } from "./delivery-turn.mjs"
-import { off } from "./initial-chat.mjs"
+import { available, off } from "./initial-chat.mjs"
 import { availableParameters, selectFields } from "./model-catalog.mjs"
 import { validId } from "./records.mjs"
 import { remoteCheckout } from "./remote-checkout.mjs"
+import { withWorkspaceAgent, workspaceAgentDetail } from "./workspace-agent.mjs"
 
-export { builtInHarness }
+export { available, builtInHarness }
 
 export function checkoutIdentity(path, owner) {
   const remote = remoteCheckout(path, owner)
@@ -47,6 +48,10 @@ export function chatMembership(expected, navigation) {
   return { project, checkout, pane, summary }
 }
 
+export function promptDestination(route, navigation, page) {
+  return destination(withWorkspaceAgent(route, navigation, page), navigation, page)
+}
+
 export function destination(expected, navigation, detail) {
   const membership = chatMembership(expected, navigation)
   if (!membership) return undefined
@@ -61,6 +66,7 @@ export function destination(expected, navigation, detail) {
     projectCreated: project.createdAt,
     paneCreated: pane?.createdAt,
     ...(expected.botAgent && { agentOwner: expected.botAgent }),
+    ...(expected.workspaceAgent && { agentOwner: expected.workspaceAgent }),
     worktreeId: checkout.worktreeId ?? null,
     worktreeName: checkout.worktreeName ?? null,
     agentSessionId: session.agentSessionId,
@@ -141,11 +147,6 @@ function byId(rows, id) {
   return row?.id === id ? row : undefined
 }
 
-export function available(row) {
-  if (row.enabled !== undefined && row.enabled !== true) return false
-  return off(row.disabled) && off(row.blocked)
-}
-
 function ordinary(row) {
   if (!record(row) || !token(row.createdAt) || !available(row)) return false
   if (!off(row.isArchived) || row.archivedAt != null || !off(row.isBot)) return false
@@ -220,6 +221,7 @@ export function directChat(route, checkout, chat) {
   if (chat.cwd !== route.root || chat.checkoutId !== checkout.id) return false
   if (chat.worktreeName !== checkout.worktreeName || chat.origin !== "codevisor") return false
   if (route.botAgent) return agentDetail(route, chat)
+  if (route.workspaceAgent) return workspaceAgentDetail(route, chat)
   if (chat.createdBy != null && chat.createdBy !== "user") return false
   if (chat.createdByAgentId != null || chat.createdByAgentMachineId != null) return false
   return off(chat.isDetached)
