@@ -64,6 +64,35 @@ static void test_drop(uint64_t host) {
     IDropTarget_Release(target);
 }
 
+static void test_file_drop(uint64_t host) {
+    WCHAR path[MAX_PATH];
+    DWORD n = GetCurrentDirectoryW(ARRAYSIZE(path), path);
+    assert(n && n < ARRAYSIZE(path));
+    IDataObject *data = NULL;
+    assert(SUCCEEDED(SHCreateDataObject(NULL, 0, NULL, NULL, &IID_IDataObject, (void **)&data)));
+    FORMATETC fmt = {CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium = {.tymed = TYMED_HGLOBAL,
+                        .hGlobal = GlobalAlloc(GHND, sizeof(DROPFILES) + (n + 2) * sizeof(WCHAR))};
+    DROPFILES *files = GlobalLock(medium.hGlobal);
+    files->pFiles = sizeof *files;
+    files->fWide = TRUE;
+    memcpy(files + 1, path, n * sizeof(WCHAR));
+    GlobalUnlock(medium.hGlobal);
+    assert(SUCCEEDED(IDataObject_SetData(data, &fmt, &medium, TRUE)));
+    IDropTarget *target = ui_win_drop_target(host);
+    POINTL at = {10, 20};
+    DWORD effect = DROPEFFECT_COPY;
+    assert(SUCCEEDED(IDropTarget_DragEnter(target, data, 0, at, &effect)) && effect == DROPEFFECT_COPY);
+    assert(blood_ui_answer_drop(host, 1));
+    assert(SUCCEEDED(IDropTarget_Drop(target, data, 0, at, &effect)) && effect == DROPEFFECT_COPY);
+    uint8_t bytes[4096];
+    size_t size = blood_ui_parcels(host, 3, NULL, 0);
+    assert(size > 29 && size <= sizeof bytes && blood_ui_parcels(host, 3, bytes, sizeof bytes) == size);
+    assert(bytes[0] == 2 && bytes[4] == 1 && !memcmp(bytes + 24, "file:", 5));
+    IDataObject_Release(data);
+    IDropTarget_Release(target);
+}
+
 static unsigned opened;
 static LRESULT CALLBACK menu_hook(int code, WPARAM wp, LPARAM lp) {
     if (code >= 0) {
@@ -112,6 +141,7 @@ int main(void) {
     assert(hwnd && !IsWindowVisible(hwnd));
     test_panels();
     test_drop(host);
+    test_file_drop(host);
     RECT rc;
     GetClientRect(hwnd, &rc);
     float scale = GetDpiForWindow(hwnd) / 96.f;
