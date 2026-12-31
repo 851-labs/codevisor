@@ -13,6 +13,8 @@ export default defineTestConfig({
         "src/apple-container-cli.ts",
         "src/apple-container-test-support.ts",
         "src/daytona-sdk.ts",
+        "src/daytona-test-support.ts",
+        "src/daytona-v0.ts",
         "src/e2b-sdk.ts",
         "src/modal-sdk.ts",
         "src/tart-cli.ts",

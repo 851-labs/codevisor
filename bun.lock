@@ -700,7 +700,7 @@
     "packages/sandboxes": {
       "name": "@codevisor/sandboxes",
       "dependencies": {
-        "@daytona/sdk": "2.15.0",
+        "@daytona/sdk": "2.24.0",
         "@insforge/instabox-sdk": "0.11.0",
         "@vercel/sandbox": "3.9.0",
         "e2b": "2.59.0",
@@ -1206,13 +1206,13 @@
 
     "@cspotcode/source-map-support": ["@cspotcode/source-map-support@0.8.1", "", { "dependencies": { "@jridgewell/trace-mapping": "0.3.9" } }, "sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw=="],
 
-    "@daytona/analytics-api-client": ["@daytona/analytics-api-client@0.241.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-EL0aueEMjBqOWZdpNlFSd3Hp6xVlbicXQfy93ypCLlibOYmUMzhwo+/3RnWHzUhzs+awD9RTorZ91KhonYsKhg=="],
+    "@daytona/analytics-api-client": ["@daytona/analytics-api-client@0.245.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-MTfMM640Rljzj96ftljfk3q02QaTjt5APlOETJEuQtMeTUYeikKR+o/xT8HNWaAcPgEkIteb3xPn9RRYLgCQ2A=="],
 
-    "@daytona/api-client": ["@daytona/api-client@0.241.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-u8cFsfEaRIeJTKYurd0UPPaQqfJX7oMjmoGF0jjDtsX7v9lrMHDmp0ln5piNoC/Ug+3Gy16S3xSEoDOStI/rnw=="],
+    "@daytona/api-client": ["@daytona/api-client@0.245.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-SfFpmjjkv164dfjovrBztVa1HctvbHQkpS2vhBuNfOL2EsiY8GcPTH1K5Poc/uA3jvR0DtnTX99hUC0BO6JmfQ=="],
 
-    "@daytona/sdk": ["@daytona/sdk@2.15.0", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1175.0", "@aws-sdk/lib-storage": "^3.1175.0", "@daytona/analytics-api-client": "0.241.0", "@daytona/api-client": "0.241.0", "@daytona/toolbox-api-client": "0.241.0", "@iarna/toml": "^2.2.5", "@opentelemetry/api": "^1.10.0", "@opentelemetry/exporter-trace-otlp-http": ">=0.301.2 <0.303.0", "@opentelemetry/instrumentation-http": ">=0.301.2 <0.303.0", "@opentelemetry/otlp-exporter-base": ">=0.301.2 <0.303.0", "@opentelemetry/resources": "^3.1.1", "@opentelemetry/sdk-node": ">=0.301.2 <0.303.0", "@opentelemetry/sdk-trace": "^3.1.1", "@opentelemetry/semantic-conventions": "^1.45.0", "@types/ws": "^8.5.0", "axios": "^1.21.1", "busboy": "^1.0.0", "expand-tilde": "^2.0.2", "form-data": "^4.0.4", "isomorphic-ws": "^5.0.0", "pathe": "^2.0.3", "shell-quote": "^1.12.0", "socket.io-client": "^4.8.4", "tar": "^7.5.23 || ^8.0.0", "tinyglobby": "^0.2.16", "tslib": "^2.9.1", "ws": "^8.23.0" } }, "sha512-D/mf/dQx2//s0JFviwoL0j6VQPP924unVmvjulSPjSMA/JF75IFqhm5ufGaNDQLOz7nHeRh0bq00rh8V6Tu+6g=="],
+    "@daytona/sdk": ["@daytona/sdk@2.24.0", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1175.0", "@aws-sdk/lib-storage": "^3.1175.0", "@daytona/analytics-api-client": "0.245.0", "@daytona/api-client": "0.245.0", "@daytona/toolbox-api-client": "0.245.0", "@iarna/toml": "^2.2.5", "@opentelemetry/api": "^1.10.0", "@opentelemetry/exporter-trace-otlp-http": ">=0.301.2 <0.304.0", "@opentelemetry/instrumentation-http": ">=0.301.2 <0.304.0", "@opentelemetry/otlp-exporter-base": ">=0.301.2 <0.304.0", "@opentelemetry/resources": "^3.1.1", "@opentelemetry/sdk-node": ">=0.301.2 <0.304.0", "@opentelemetry/sdk-trace": "^3.1.1", "@opentelemetry/semantic-conventions": "^1.45.0", "@types/ws": "^8.5.0", "axios": "^1.21.1", "busboy": "^1.0.0", "expand-tilde": "^2.0.2", "form-data": "^4.0.4", "isomorphic-ws": "^5.0.0", "pathe": "^2.0.3", "shell-quote": "^1.12.0", "socket.io-client": "^4.8.4", "tar": "^7.5.23 || ^8.0.0", "tinyglobby": "^0.2.16", "tslib": "^2.9.1", "ws": "^8.23.0" } }, "sha512-wJ+VUWcT7e/NNk7dclxyxqeMgRfqp8evjvZ8RBiNtsfjbuAhHjxpvPoltySuWaH0kp3GsXtXLVfktV/G9M/lMg=="],
 
-    "@daytona/toolbox-api-client": ["@daytona/toolbox-api-client@0.241.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-iDX+zFWhRatHg+7cgdvSRSOtIoWmoi8WC5Oe8bmTnp7+d6DfHDVa36ggnYb1TkbsrD/EIySL8FiBr/9pgikpZA=="],
+    "@daytona/toolbox-api-client": ["@daytona/toolbox-api-client@0.245.0", "", { "dependencies": { "axios": "^1.6.1" } }, "sha512-t5piO3t3Lxqf6ZQ/yYZYr30txAkVArGikbzUDHlYkDP78mQ43UHW+4dKqWIzkO+gQZKOEgv4SE6omOPHiQHBfg=="],
 
     "@derhuerst/http-basic": ["@derhuerst/http-basic@8.2.4", "", { "dependencies": { "caseless": "^0.12.0", "concat-stream": "^2.0.0", "http-response-object": "^3.0.1", "parse-cache-control": "^1.0.1" } }, "sha512-F9rL9k9Xjf5blCz8HsJRO4diy111cayL2vkY2XE4r4t3n0yPXVYy3KD3nJ1qbrSn9743UWSXH4IwuCa/HWlGFw=="],
 

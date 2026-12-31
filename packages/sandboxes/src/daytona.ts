@@ -1,185 +1,79 @@
 import { randomUUID } from "node:crypto"
 
 import { shellQuote } from "./bootstrap.js"
+import { linuxUnavailable, type DaytonaAccess } from "./daytona-access.js"
 import {
-  builtInWindowsSnapshot,
-  defaultWindowsSize,
-  windowsCreateError,
-  windowsSizes,
-  windowsSnapshot,
-  windowsUnavailable
-} from "./daytona-windows.js"
+  DAYTONA_DEFAULT_API_URL,
+  DAYTONA_DEFINITION,
+  DAYTONA_SETUP_COMMANDS,
+  defaultMacImage,
+  defaultMaximums,
+  linux,
+  mac,
+  windows,
+  type DaytonaResources
+} from "./daytona-fields.js"
+import { linuxPlan } from "./daytona-source.js"
+import { windowsCreateError, windowsSnapshot, windowsUnavailable } from "./daytona-windows.js"
 import {
-  choiceField,
-  numberField,
-  numberValue,
   optionalString,
-  secretField,
   stringValue,
-  textField,
-  urlField,
   type SandboxFieldMaximums,
   type SandboxFieldValues
 } from "./fields.js"
-import { linuxImageInstall } from "./linux-image.js"
-import { pauseAfterField, type SandboxPausing } from "./pausing.js"
+import type { SandboxPausing } from "./pausing.js"
 import {
   SandboxProviderError,
   type CreatedMachine,
+  type CreateSpec,
   type ExecRequest,
   type ExecResult,
   type ProviderMachineState,
   type SandboxAccountIdentity,
   type SandboxAdapter,
-  type SandboxProvider,
-  type SandboxProviderDefinition
+  type SandboxProvider
 } from "./provider.js"
 import { listedMachine, ownerFilter, tagsToRecord } from "./tags.js"
 
-export const DAYTONA_DEFAULT_API_URL = "https://app.daytona.io/api"
-
-export const DAYTONA_SETUP_COMMANDS: ReadonlyArray<string> = [
-  "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git sudo procps && rm -rf /var/lib/apt/lists/*"
-]
-
-const linux = { key: "platform", value: "linux" }
-const mac = { key: "platform", value: "darwin" }
-const windows = { key: "platform", value: "win32" }
-const macImage = "base-macos"
-const snapshotKey = "snapshot"
-const defaultMaxCpus = 4
-const defaultMaxMemoryGiB = 8
-const defaultMaxDiskGiB = 10
-
-export const DAYTONA_DEFINITION: SandboxProviderDefinition = {
-  id: "daytona",
-  displayName: "Daytona",
-  setupInstructions: "Create a project key with Sandboxes access. Enable v0 for Linux or Windows.",
-  sandboxNoun: "Daytona sandbox",
-  platform: "linux",
-  tested: true,
-  accountFields: [
-    secretField("apiKey", "API key", {
-      required: true,
-      placeholder: "Paste API key",
-      help: "Enable v0 access for Linux and Windows. Custom Windows snapshots also need snapshot read access."
-    }),
-    urlField("apiUrl", "API URL", {
-      section: "advanced",
-      default: DAYTONA_DEFAULT_API_URL,
-      description: "Change this only for self-hosted sandboxes. macOS requires Daytona Cloud."
-    }),
-    textField("target", "Region", {
-      placeholder: "us",
-      description: "Leave blank to let Daytona choose.",
-      help: "Choose a region with capacity for your operating system."
-    })
-  ],
-  profileFields: [
-    choiceField(
-      "platform",
-      "Operating system",
-      [
-        { value: linux.value, label: "Linux" },
-        { value: windows.value, label: "Windows" },
-        { value: mac.value, label: "macOS" }
-      ],
-      { default: linux.value }
-    ),
-    choiceField("windowsSize", "Size", windowsSizes, {
-      default: defaultWindowsSize,
-      visibleWhen: windows,
-      replacedBy: "windowsSnapshot"
-    }),
-    textField("windowsSnapshot", "Windows snapshot", {
-      section: "advanced",
-      visibleWhen: windows,
-      description: "A snapshot sets the size. Use a signed-in desktop for screen sharing."
-    }),
-    textField("macImage", "macOS image", {
-      section: "advanced",
-      visibleWhen: mac,
-      default: macImage,
-      help: "A Daytona macOS image name or ID. The base image includes Xcode."
-    }),
-    textField("reservation", "Mac reservation ID", {
-      visibleWhen: mac,
-      description:
-        "Daytona can charge for a new Mac reservation on start or wake if auto-reserve is on. Pausing won’t cancel it.",
-      help: "Choose an existing reservation for creation or leave empty to let Daytona choose."
-    }),
-    textField("image", "Image", {
-      section: "advanced",
-      supportsImageInstall: true,
-      visibleWhen: linux,
-      default: "debian:bookworm-slim",
-      replacedBy: snapshotKey,
-      help: "A public Debian or Ubuntu image with a version tag. Codevisor adds curl, git and sudo."
-    }),
-    textField(snapshotKey, "Snapshot", {
-      section: "advanced",
-      supportsImageInstall: true,
-      visibleWhen: linux,
-      description: "A snapshot sets the image, CPU, memory and disk.",
-      help: "A Daytona snapshot to start from instead of the image. CPU, memory and disk then come from the snapshot."
-    }),
-    numberField("cpu", "CPUs", {
-      visibleWhen: linux,
-      default: 2,
-      min: 1,
-      steps: [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64],
-      fallbackMax: defaultMaxCpus,
-      replacedBy: snapshotKey
-    }),
-    numberField("memoryGiB", "Memory", {
-      visibleWhen: linux,
-      default: 4,
-      min: 1,
-      steps: [1, 2, 4, 8, 16, 32, 64, 128, 256],
-      fallbackMax: defaultMaxMemoryGiB,
-      replacedBy: snapshotKey,
-      unit: "GB"
-    }),
-    numberField("diskGiB", "Disk", {
-      visibleWhen: linux,
-      default: 10,
-      min: 1,
-      steps: [1, 2, 5, 10, 20, 30, 50, 100, 200, 500],
-      fallbackMax: defaultMaxDiskGiB,
-      replacedBy: snapshotKey,
-      unit: "GB"
-    }),
-    pauseAfterField({ never: true })
-  ]
-}
-
-export interface DaytonaResources {
-  readonly cpu: number
-  readonly memory: number
-  readonly disk: number
-}
+export { DAYTONA_DEFAULT_API_URL, DAYTONA_DEFINITION, DAYTONA_SETUP_COMMANDS }
 
 export interface DaytonaSandboxLimits {
-  readonly regionId: string
+  readonly regionId?: string
   readonly sandboxClass?: "windows" | "container"
   readonly maxCpu?: number
   readonly maxMemoryGiB?: number
   readonly maxDiskGiB?: number
 }
 
-export type DaytonaSource =
-  | {
-      readonly kind: "image"
-      readonly image: string
-      readonly setupCommands: ReadonlyArray<string>
-      readonly resources: DaytonaResources
-    }
-  | { readonly kind: "snapshot"; readonly snapshot: string }
+interface DaytonaImageSource {
+  readonly kind: "image"
+  readonly image: string
+  readonly setupCommands: ReadonlyArray<string>
+  readonly resources: DaytonaResources
+}
+
+export interface DaytonaSnapshotSource {
+  readonly kind: "snapshot"
+  readonly snapshot: string
+  readonly resources: DaytonaResources
+}
+
+export type DaytonaV2Source =
+  | DaytonaImageSource
+  | DaytonaSnapshotSource
+  | { readonly kind: "base"; readonly resources: DaytonaResources }
+
+export type DaytonaV0Source =
+  | DaytonaImageSource
+  | { readonly kind: "v0-snapshot"; readonly snapshot: string }
   | { readonly kind: "windows"; readonly snapshot: string }
 
-export interface DaytonaCreateRequest {
-  readonly source: DaytonaSource
+export type DaytonaSource = DaytonaV2Source | DaytonaV0Source
+
+export interface DaytonaCreateRequest<Source = DaytonaSource> {
+  readonly source: Source
   readonly labels: Record<string, string>
+  readonly idempotencyKey: string
   readonly autoStopMinutes: number
 }
 
@@ -187,6 +81,11 @@ export interface DaytonaSandboxInfo {
   readonly id: string
   readonly state?: string
   readonly labels: Readonly<Record<string, string>>
+}
+
+export interface DaytonaCreated extends DaytonaSandboxInfo {
+  readonly note?: string
+  readonly waitUntilReady?: () => Promise<void>
 }
 
 export interface DaytonaMacRequest {
@@ -216,12 +115,15 @@ export interface DaytonaClient extends DaytonaMachines {
   readonly create: (
     request: DaytonaCreateRequest,
     onLog: (line: string) => void
-  ) => Promise<DaytonaSandboxInfo>
+  ) => Promise<DaytonaCreated>
   readonly upload: (sandboxId: string, path: string, content: string) => Promise<void>
   readonly run: (sandboxId: string, command: string, timeoutMs: number) => Promise<ExecResult>
   readonly runWindows: (id: string, request: ExecRequest, timeoutMs: number) => Promise<ExecResult>
   readonly list: (labels: Record<string, string>) => Promise<ReadonlyArray<DaytonaSandboxInfo>>
-  readonly email: () => Promise<string | undefined>
+  readonly keepAlive: (id: string, untilMs: number) => Promise<string | undefined>
+  readonly access: () => Promise<DaytonaAccess>
+  readonly snapshotSize: (name: string) => Promise<DaytonaResources | undefined>
+  readonly verify: () => Promise<string | undefined>
   readonly sandboxLimits: () => Promise<ReadonlyArray<DaytonaSandboxLimits>>
 }
 
@@ -243,22 +145,12 @@ export const daytonaAdapter = (
     definition: DAYTONA_DEFINITION,
     connect: (account) =>
       makeDaytonaProvider(clientFor(account), optionalString(account, "target")),
-    verify: async (account) => {
-      const client = clientFor(account)
-      await client.list(ownerFilter("codevisor-verify"))
-      return identityFor(await client.email())
-    },
+    verify: async (account) => identityFor(await clientFor(account).verify()),
     accountMaximums: async (account) => ({
       ...defaultMaximums,
       ...maximumsIn(await reportedLimits(clientFor(account)), optionalString(account, "target"))
     })
   }
-}
-
-const defaultMaximums: SandboxFieldMaximums = {
-  cpu: defaultMaxCpus,
-  memoryGiB: defaultMaxMemoryGiB,
-  diskGiB: defaultMaxDiskGiB
 }
 
 const reportedLimits = async (
@@ -279,7 +171,8 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
   availability: async (options) => {
     if (options.platform === windows.value)
       return windowsUnavailable(await reportedLimits(client), target, windowsSnapshot(options))
-    return macUnavailable(client, options)
+    if (options.platform === mac.value) return macUnavailable(client, options)
+    return linuxUnavailable(await client.access(), options)
   },
   create: async (spec, options, progress) => {
     if (options.platform === mac.value) {
@@ -287,7 +180,7 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
       const reason = macUnavailable(client, options)
       if (reason) throw failure(reason)
       const created = await macClient(client).create({
-        image: optionalString(options, "macImage") ?? macImage,
+        image: optionalString(options, "macImage") ?? defaultMacImage,
         labels: tagsToRecord(spec.tags),
         idempotencyKey: spec.tags.machine,
         ...(reservation === undefined ? {} : { reservation })
@@ -299,35 +192,16 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
       }
     }
 
-    const source = sourceFor(options, spec.linuxServerVersion)
-    if (source.kind === "windows") {
-      const reason = windowsUnavailable(await reportedLimits(client), target, source.snapshot)
-      if (reason) throw failure(reason)
-    }
-    const sandbox = await client
-      .create(
-        {
-          source,
-          labels: tagsToRecord(spec.tags),
-          autoStopMinutes: neverAutoStop
-        },
-        (line) => progress?.log(line)
-      )
-      .catch((cause: unknown) => {
-        if (source.kind === "windows") throw windowsCreateError(cause)
-        throw cause
-      })
-    return {
-      providerMachineId: sandbox.id,
-      platform: source.kind === "windows" ? "win32" : "linux"
-    }
+    const progressLog = (line: string) => progress?.log(line)
+    if (options.platform === windows.value)
+      return createWindows(client, spec, windowsSnapshot(options), progressLog, target)
+    return createLinux(client, spec, options, progressLog)
   },
   exec: async (sandboxId, request) => {
     const timeoutMs = request.timeoutMs ?? defaultExecTimeoutMs
     if (isMac(sandboxId)) return macClient(client).exec(rawId(sandboxId), request, timeoutMs)
     if (request.shell === "powershell") return client.runWindows(sandboxId, request, timeoutMs)
-    const input = await uploadedStdin(client, sandboxId, request.stdin)
-    return client.run(sandboxId, rootCommand(request.script, input, timeoutMs), timeoutMs)
+    return runAsRoot(client, sandboxId, request.script, timeoutMs, request.stdin)
   },
   status: async (id) => ({ state: stateFor(await machines(client, id).info(rawId(id))) }),
   resume: async (id) => {
@@ -341,6 +215,72 @@ export const makeDaytonaProvider = (client: DaytonaClient, target?: string): San
     ),
   pausing: daytonaPausing(client)
 })
+
+const createWindows = async (
+  client: DaytonaClient,
+  spec: CreateSpec,
+  snapshot: string,
+  onLog: (line: string) => void,
+  target?: string
+): Promise<CreatedMachine> => {
+  const reason = windowsUnavailable(await reportedLimits(client), target, snapshot)
+  if (reason) throw failure(reason)
+
+  const sandbox = await client
+    .create(requestFor({ kind: "windows", snapshot }, spec), onLog)
+    .catch((cause: unknown) => {
+      throw windowsCreateError(cause)
+    })
+  return { providerMachineId: sandbox.id, platform: "win32" }
+}
+
+const createLinux = async (
+  client: DaytonaClient,
+  spec: CreateSpec,
+  options: SandboxFieldValues,
+  onLog: (line: string) => void
+): Promise<CreatedMachine> => {
+  const access = await client.access()
+  const reason = linuxUnavailable(access, options)
+  if (reason) throw failure(reason)
+
+  const { source, note } = await linuxPlan(client, access, options, spec.linuxServerVersion)
+  const created = await client.create(requestFor(source, spec), onLog)
+  const notes = [note, created.note].filter((line) => line !== undefined)
+  return {
+    providerMachineId: created.id,
+    platform: "linux",
+    ...(notes.length === 0 ? {} : { notes }),
+    waitUntilReady: async () => {
+      await created.waitUntilReady?.()
+      if (source.kind === "base") await prepareBase(client, created.id)
+    }
+  }
+}
+
+const requestFor = (source: DaytonaSource, { tags }: CreateSpec): DaytonaCreateRequest => ({
+  source,
+  labels: tagsToRecord(tags),
+  idempotencyKey: tags.machine,
+  autoStopMinutes: neverAutoStop
+})
+
+const prepareBase = async (client: DaytonaClient, id: string): Promise<void> => {
+  const setup = DAYTONA_SETUP_COMMANDS.join(" && ")
+  const { exitCode, stderr } = await runAsRoot(client, id, setup, defaultExecTimeoutMs)
+  if (exitCode !== 0) throw failure(`Installing curl, git and sudo failed: ${stderr.trim()}`)
+}
+
+const runAsRoot = async (
+  client: DaytonaClient,
+  id: string,
+  script: string,
+  timeoutMs: number,
+  stdin?: string
+): Promise<ExecResult> => {
+  const input = await uploadedStdin(client, id, stdin)
+  return client.run(id, rootCommand(script, input, timeoutMs), timeoutMs)
+}
 
 const macPrefix = "macos:"
 export const macMachineId = (id: string) => macPrefix + id
@@ -381,7 +321,7 @@ const daytonaPausing = (client: DaytonaClient): SandboxPausing => ({
     return { providerMachineId: id }
   },
   keepAlive: async (id, untilMs) => {
-    if (!isMac(id)) return undefined
+    if (!isMac(id)) return client.keepAlive(id, untilMs)
     return macClient(client).keepAlive(rawId(id), untilMs)
   }
 })
@@ -420,28 +360,6 @@ const credentialsFor = (account: SandboxFieldValues): DaytonaCredentials => {
     apiKey: stringValue(account, "apiKey"),
     apiUrl: optionalString(account, "apiUrl") ?? DAYTONA_DEFAULT_API_URL,
     ...(target === undefined ? {} : { target })
-  }
-}
-
-const sourceFor = (options: SandboxFieldValues, version?: string): DaytonaSource => {
-  if (options.platform === windows.value)
-    return { kind: "windows", snapshot: windowsSnapshot(options) }
-  const snapshot = optionalString(options, snapshotKey)
-  if (snapshot && builtInWindowsSnapshot(snapshot))
-    throw failure("Select Windows to start a Daytona Windows snapshot.")
-  if (snapshot !== undefined) return { kind: "snapshot", snapshot }
-
-  return {
-    kind: "image",
-    image: stringValue(options, "image"),
-    setupCommands: version
-      ? [...DAYTONA_SETUP_COMMANDS, linuxImageInstall(version)]
-      : DAYTONA_SETUP_COMMANDS,
-    resources: {
-      cpu: numberValue(options, "cpu", 2),
-      memory: numberValue(options, "memoryGiB", 4),
-      disk: numberValue(options, "diskGiB", 10)
-    }
   }
 }
 
