@@ -1,3 +1,4 @@
+import { providerId } from "./question-fields.mjs"
 import { terminalPaneRoute } from "./remote-terminal.mjs"
 import { imagePath, treePath } from "./remote-tree.mjs"
 import { attachmentName } from "./staging.mjs"
@@ -18,6 +19,17 @@ export function uploadPath(path) {
 
 export function downloadPath(path) {
   return imagePath(path) || (typeof path === "string" && /^files\/[a-z0-9_-]{1,128}$/i.test(path))
+}
+
+function questionPath(path) {
+  const match = /^sessions\/[\w-]{1,128}\/questions\/([^/?#]+)\/answer$/.exec(path)
+  if (!match) return false
+  try {
+    const id = decodeURIComponent(match[1])
+    return providerId(id) && encodeURIComponent(id) === match[1]
+  } catch {
+    return false
+  }
 }
 
 const reads = [
@@ -42,7 +54,6 @@ const creates = [
   /^(workspaces|projects\/scratch)$/,
   /^projects\/[\w-]{1,128}\/worktree-setups$/,
   /^sessions\/[\w-]{1,128}\/(?:prompt|mode|connect|config|cancel|goal)$/,
-  /^sessions\/[\w-]{1,128}\/questions\/[\w-]{1,128}\/answer$/,
   /^sessions\/[\w-]{1,128}\/queue\/[\w-]{1,128}\/send-now$/
 ]
 export function remoteRoute(path, method, sandbox) {
@@ -66,6 +77,7 @@ export function remoteRoute(path, method, sandbox) {
         return false
       return (
         taskOperation(path, "stop") ||
+        questionPath(path) ||
         uploadPath(path) ||
         creates.some((pattern) => pattern.test(path))
       )

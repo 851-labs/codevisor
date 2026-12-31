@@ -6,6 +6,7 @@ import { activeOffice, mac } from "./machine-reader-fixture.mjs"
 import { detail as pending, first, owner } from "./question-fixture.mjs"
 import { relativeServer } from "./relative-fixture.mjs"
 import { exampleRelative } from "./remote-relatives-fixture.mjs"
+import { remoteRoute } from "./remote-routes.mjs"
 import { managedClient } from "./worktree.mjs"
 
 async function example(t, attached = false, location) {
@@ -392,3 +393,58 @@ for (const [name, prepare] of [
     }
   )
 }
+
+for (const [name, stage] of [
+  ["answer", asking],
+  ["stop", working]
+]) {
+  test(
+    "a connected child can " + name + " an in-flight request on the original machine",
+    mac,
+    async (t) => {
+      const f = await example(t, true)
+      const routes = {}
+      stage({ ...f, detail: f.controls.worker, routes, controls: { sent: f.writes } })
+      const [key] = Object.keys(routes)
+      const target = key.slice("POST /v1/".length)
+      f.data.replies.set(target, (body) => routes[key](body).body)
+      const page = await f.read()
+      const ticket = page.stop_ticket ?? page.question?.ticket
+      assert.ok(ticket, JSON.stringify(page))
+      const input = name === "stop" ? { ticket, session: f.child.id } : { ticket, ...first }
+      const route = "@" + name + ":" + JSON.stringify(input)
+      const reply = await f.relay(route)
+      assert.ok(reply.ok, JSON.stringify(reply))
+      assert.equal((await f.relay(route)).ok, false)
+      assert.equal(f.pair.requests.filter((r) => r.path === "/v1/" + target).length, 1)
+      assert.equal(f.writes.length, 1)
+    }
+  )
+}
+
+const answerRoute = (id) => "sessions/active/questions/" + id + "/answer"
+
+test("connected questions keep the canonical provider ID as one path component", () => {
+  for (const id of [
+    "call:layout/2?view=1",
+    "7",
+    "team-3.4",
+    "f74b4fad-828e-4156-a075-77010a52ecc0"
+  ]) {
+    const route = answerRoute(encodeURIComponent(id))
+    assert.ok(remoteRoute(route, "POST"))
+    assert.ok(remoteRoute(route, "POST", "sandbox"))
+    assert.equal(remoteRoute(route, "GET"), false)
+  }
+  for (const invalid of [
+    "",
+    "call:layout/2?view=1",
+    "call%3alayout",
+    "%",
+    "%2520",
+    "id?view=1",
+    "other/suffix"
+  ]) {
+    assert.equal(remoteRoute(answerRoute(invalid), "POST"), false)
+  }
+})
