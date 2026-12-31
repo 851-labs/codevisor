@@ -41,6 +41,7 @@ priv fn update_machine_tab(mut tab: Tab, fresh: Workspace) {
         if next.id != tab.id { continue }
         tab.relay_missing = false
         tab.folder = next.folder.clone()
+        tab.git_folder = next.git_folder
         tab.mark = next.mark.clone()
         tab.title = next.title.clone()
         tab.harness = next.harness.clone()

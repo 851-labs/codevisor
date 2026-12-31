@@ -46,7 +46,7 @@ function validHead(value) {
   )
 }
 
-function selectable(name) {
+export function selectable(name) {
   return (
     typeof name === "string" &&
     name !== "HEAD" &&

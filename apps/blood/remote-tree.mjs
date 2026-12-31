@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto"
 import { posix } from "node:path"
 
 import { documentReply, documentTab, textFile } from "./documents.mjs"
-import { validEntryName } from "./inspector.mjs"
+import { remoteComparison } from "./git-review.mjs"
+import { rootOwner, validEntryName } from "./inspector.mjs"
 import { verifyTab } from "./workspaces.mjs"
 
 const treeRoute =
@@ -39,7 +40,10 @@ function document(path) {
 export function treePath(path) {
   if (typeof path !== "string" || path.length > 12400 || !path.startsWith("fs/")) return false
   const value = new URLSearchParams(path.slice(path.indexOf("?") + 1)).get("path")
-  return validPath(value) && (directory(value) === path || document(value) === path)
+  return (
+    validPath(value) &&
+    (directory(value) === path || document(value) === path || remoteComparison(path, value))
+  )
 }
 
 function match(entry, path) {
@@ -79,6 +83,19 @@ function fileTab(node) {
   return { id, title, kind, format, unsupported: true }
 }
 
+function gitCheckout(source, listing) {
+  const project = listing.projects.find((row) => row.id === source.projectId)
+  const local = project?.locations?.filter(
+    (row) => row.serverId === source.serverId && row.projectId === source.projectId
+  )
+  return (
+    local?.length === 1 &&
+    local[0].isGitRepository === true &&
+    !project.isScratch &&
+    !project.deletedAt
+  )
+}
+
 export function remoteTree({ get, current, inspect }) {
   const roots = new Map()
   const nodes = new Map()
@@ -93,7 +110,17 @@ export function remoteTree({ get, current, inspect }) {
     return node
   }
 
-  function assign(workspace, routes) {
+  function owner(id, routes, listing) {
+    const node = nodes.get(id)
+    ensure(
+      node?.folder && !node.parent && node.path === node.root && gitCheckout(node.source, listing)
+    )
+    verifyTab(node.source, current(node.source.id))
+    verifyTab(node.source, routes.get(node.source.id))
+    return rootOwner(node.source)
+  }
+
+  function assign(workspace, routes, listing) {
     for (const tab of [workspace.home, ...workspace.tabs]) {
       const source = routes.get(tab?.id)
       if (!source?.checkout || !validPath(source.root) || source.workspaceId !== workspace.id)
@@ -107,6 +134,7 @@ export function remoteTree({ get, current, inspect }) {
       try {
         verifyTab(node.source, source)
         tab.folder = node.id
+        if (gitCheckout(source, listing)) tab.git_folder = true
       } catch {}
     }
   }
@@ -182,5 +210,5 @@ export function remoteTree({ get, current, inspect }) {
     check()
     return node.folder ? install(node, body) : text(node, body)
   }
-  return { assign, open }
+  return { assign, open, owner }
 }

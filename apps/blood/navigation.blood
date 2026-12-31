@@ -29,6 +29,7 @@ namespace codevisor
     mark: str = ""
     attention: Option<AttentionChoice> = .None
     art: u64 = 0
+    git_folder: bool = false
     model_file: bool = false
     format: str = ""
     folder: str = ""

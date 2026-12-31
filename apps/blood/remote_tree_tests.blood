@@ -98,3 +98,30 @@ test "remote tree resets the browser when the selected workspace leaves the rost
     assert s.files_panel.read.pending && s.files_panel.read.superseded
     assert s.files_panel.read.wanted.is_empty()
 }
+
+test "remote tree offers Changes for a Git checkout and keeps its poll inside the room" {
+    let s = tree_peer()
+    s.navigation.git_review = true
+    assert !allows_review_at(s.navigation.workspaces[0], TREE_BOX)
+    assert !allows_review_at(s.navigation.workspaces[0], "tree:1")
+    s.navigation.workspaces[0].home = .Some(Tab { id: "home", title: "Studio", folder: TREE_BOX, git_folder: true })
+    assert allows_review_at(s.navigation.workspaces[0], TREE_BOX)
+    assert add_new_tab(mut s, .Tab)
+    pick_visible(mut s, "Changes")
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = review_tick(mut s, requests, replies, 100, true)
+    let route = "review:tab:1:branch:${TREE_BOX}"
+    assert requests.try_recv() is .Ok(sent) && sent == "@peer:${TREE_RELAY}:${route}"
+    let result = GitReview { batch: 1, mode: "branch", base: "main", index: 0, page: 0 }
+    assert replies.try_send(Reply { route: route.clone(), ok: true, review: .Some(move result) }) is .Ok
+    assert review_tick(mut s, requests, replies, 112, true)
+    assert s.reviews.tabs[0].panel.result is .Some
+    s.pulse.active = true
+    let _ = review_tick(mut s, requests, replies, 3000, true)
+    assert requests.try_recv() is .Ok(poll) && poll == "@peer:${TREE_RELAY}:${route}:poll:1:0:0"
+    s.navigation.workspaces[0].relay_missing = true
+    assert !review_folder(s.navigation.workspaces[0], TREE_BOX)
+}

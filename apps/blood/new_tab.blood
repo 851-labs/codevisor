@@ -165,7 +165,7 @@ priv fn tab_options(w: Workspace, folder: str, companion: str, browser: bool, ch
     if !folder.is_empty() {
         rows.push(TabOption { stage: .Files, title: "File", glyph: "doc.text.magnifyingglass", alias: "Open File" })
     }
-    if changes && folder.starts_with("tree:") {
+    if changes && allows_review_at(w, folder) {
         rows.push(TabOption { stage: .Review, title: "Changes", glyph: "plusminus", alias: "Review Changes Git Diff" })
     }
     if w.plugin_access && companion.is_empty() {

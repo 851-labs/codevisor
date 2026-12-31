@@ -2,6 +2,7 @@ import { activityTarget } from "./activity.mjs"
 import { ChatHistory, historyRoute } from "./chat-history.mjs"
 import { readChatPage } from "./chat-page.mjs"
 import { draftService } from "./draft-service.mjs"
+import { gitReview, reviewRoute } from "./git-review.mjs"
 import { watchIdleChat } from "./idle-chat.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { liveActions } from "./live.mjs"
@@ -112,6 +113,7 @@ async function room(transport, target, storage, assets) {
   }
   const drafts = draftService(storage, info, routes, undefined, assets?.home ? assets : undefined)
   const history = new ChatHistory(get, inspect)
+  const review = gitReview(tree, info, get)
   const agents = subagentViews(routes, get, inspect)
   const pictures = assets?.pictures?.({
     signal: transport.signal,
@@ -161,6 +163,7 @@ async function room(transport, target, storage, assets) {
       return models.open(route)
     if (route.startsWith("@skills:")) return delivery.discoverSkills(route)
     if (route.startsWith("@idle:")) return idle(route)
+    if (reviewRoute(route)) return review(route)
     if (treeRead(route)) return tree.open(route)
     if (route.startsWith("@subagent:")) return agents.poll(route)
     const earlier = historyRoute(route)
