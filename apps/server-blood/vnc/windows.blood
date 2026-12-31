@@ -1,17 +1,34 @@
 namespace server.vnc
 
 const WINDOWS: str = "windows-desktop"
+priv const PREVIEW_PREFIX: str = "computer-use:"
 
-fn windows_offer(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
+fn windows_offer(app: server.app.App, target: str) -> Option<Offer> needs { server.app.AppHost } {
     if !app.settings.uses_desktop { return .None }
     let .Ready { width, height } = server.computer.windows_status(app) else { return .None }
+    if std.text.ascii_lower_str(target).starts_with(PREVIEW_PREFIX) {
+        let .Some(window) = app.computer.preview(target[PREVIEW_PREFIX.len..]) else { return .Some(Offer { displays: [], is_outdated: false }) }
+        let size = Size { width: window.width, height: window.height }
+        let preview = Display { socket: target.clone(), preview: .Some(window.clone()), name: window.name.clone(), is_screen: false, is_xfce: false, number: .None, xauthority: .None, size: .Some(size) }
+        return .Some(Offer { displays: [preview], is_outdated: false })
+    }
     let display = Display { socket: WINDOWS.clone(), name: "Windows desktop", is_screen: true, is_xfce: false, number: .None, xauthority: .None, size: .Some(Size { width, height }) }
     .Some(Offer { displays: [display], is_outdated: false })
 }
 
 fn windows_line(app: server.app.App, display: Display) -> Line needs { server.app.AppHost } fails { server.thrown.Thrown } {
-    if display.socket != WINDOWS || !display.is_screen { fail server.thrown.Thrown.plain("Windows screen unavailable") }
-    let launch = server.processes.Launch { program: server.computer.windows_program(app), args: ["screen"], input: .Pipe }
+    let args: Vec<str> = ["screen"]
+    if display.preview is .Some(window) {
+        if !is_showing(app.computer, display.preview) { fail server.thrown.Thrown.plain("Window unavailable") }
+        args = ["preview", "${window.window}", "${window.pid}", window.started.clone()]
+    } else if display.socket != WINDOWS || !display.is_screen { fail server.thrown.Thrown.plain("Windows screen unavailable") }
+    let launch = server.processes.Launch { program: server.computer.windows_program(app), args, input: .Pipe }
     let (child, output) = server.processes.start_child(launch, app.trees, app.crew)?
-    Line { path: display.socket.clone(), hands: Hands.program(move child), source: .Program { output: move output } }
+    Line { path: display.socket.clone(), hands: Hands.program(move child), source: .Program { output: move output, desk: app.computer.share(), preview: display.preview.clone() } }
+}
+
+fn is_showing(desk: server.computer.Desk, preview: Option<server.computer.WindowPreview>) -> bool needs { std.sys.Clock } {
+    let .Some(window) = preview else { return true }
+    let .Some(active) = desk.preview(window.chat) else { return false }
+    active.token == window.token
 }

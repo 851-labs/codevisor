@@ -1,14 +1,17 @@
 namespace server.vnc
 
 pub fn answer(app: server.app.App, offer: Offer, wish: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    if offer.displays.is_empty() && !offer.is_outdated && std.os.target() == .Windows {
+        return said_as("unavailable", "The agent is not controlling an app right now.").with_text("reason", "nothing-to-view")
+    }
     if offer.displays.is_empty() { return said_as("failed", OUTDATED) }
     if wish.is_text("operation", "capabilities") { return abilities(app, offer) }
     if wish.is_text("operation", "setScale") { return scaled(offer, wish) }
     said_as("unsupported", "This machine streams its display over the VNC socket")
 }
 
-pub fn offer_of(app: server.app.App) -> Option<Offer> needs { server.app.AppHost } {
-    if std.os.target() == .Windows { return windows_offer(app) }
+pub fn offer_of(app: server.app.App, target: str = "") -> Option<Offer> needs { server.app.AppHost } {
+    if std.os.target() == .Windows { return windows_offer(app, target) }
     let folder = app.settings.desktop_folder ?? return .None
     let text = config_text(folder)
     app.vnc_seats.log_when_new("setup", complaint_about(desktop_in(text)))
@@ -23,7 +26,7 @@ priv fn abilities(app: server.app.App, offer: Offer) -> server.values.Value need
         if problem_with(app, display) is .Some(why) { unavailable.push(unavailable_entry(display.id(), display.name, why)) } else { shown.push(entry_for(display)) }
     }
     if shown.is_empty() { return none_can_be_viewed(unavailable) }
-    let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", true).with("displays", server.values.list(shown))
+    let reply = server.values.object().with_number("version", 1).with_text("status", "available").with_text("provider", "vnc").with_flag("controlLease", offer.displays.all({ display => display.preview is .None })).with("displays", server.values.list(shown))
     if unavailable.is_empty() { return reply }
     reply.with("unavailable", server.values.list(unavailable))
 }

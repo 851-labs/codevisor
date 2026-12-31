@@ -1,0 +1,71 @@
+namespace server.computer
+
+pub struct WindowPreview {
+    pub chat: str,
+    pub token: str,
+    pub window: u64,
+    pub pid: u64,
+    pub started: str,
+    pub name: str,
+    pub width: u64,
+    pub height: u64,
+    until: u64,
+}
+
+enum PreviewState { Awaiting { request: str, previous: Option<WindowPreview> }, Showing { window: WindowPreview } }
+
+priv const IDLE_NS: u64 = 30000000000
+
+priv fn current(state: PreviewState, now: u64) -> Option<WindowPreview> {
+    let active = match state {
+        .Awaiting { previous, .. } => previous.clone()?,
+        .Showing { window } => window.clone(),
+    }
+    if active.until > now { .Some(active) } else { .None }
+}
+
+fn Desk.observe_window(desk: Desk, chat: str, args: server.values.Value) -> Option<str> needs { std.sys.Random, std.sys.Clock } {
+    if std.os.target() != .Windows || args.owned("app") is .None || !server.text.is_uuid(chat) { return .None }
+    let request = server.db.new_id()
+    let key = std.text.ascii_lower_str(chat)
+    let now = std.sys.Clock.now()
+    desk.table.with_mutex({ mut table =>
+        let previous: Option<WindowPreview> = if table.previews.lookup(key) is .Some(state) { current(state, now) } else { .None }
+        table.previews.insert(key.clone(), PreviewState.Awaiting { request: request.clone(), previous })
+    })
+    .Some(request)
+}
+
+fn Desk.seen_window(desk: Desk, chat: str, request: str, value: server.values.Value) needs { std.sys.Clock } {
+    let key = std.text.ascii_lower_str(chat)
+    let now = std.sys.Clock.now()
+    desk.table.with_mutex({ mut table =>
+        let .Some(.Awaiting { request: wanted, previous }) = table.previews.lookup(key) else { return }
+        if wanted != request { return }
+        let next = preview_from(key, request, previous, value, now)
+        if next is .Some(window) { table.previews.insert(key.clone(), PreviewState.Showing { window: window.clone() }) } else { let _ = table.previews.remove(key) }
+    })
+}
+
+fn Desk.end_preview(desk: Desk, chat: str) {
+    if std.os.target() != .Windows { return }
+    desk.table.with_mutex({ mut table => let _ = table.previews.remove(std.text.ascii_lower_str(chat)) })
+}
+
+pub fn Desk.preview(desk: Desk, chat: str) -> Option<WindowPreview> needs { std.sys.Clock } {
+    let key = std.text.ascii_lower_str(chat)
+    let now = std.sys.Clock.now()
+    desk.table.with_mutex({ mut table => current(table.previews.lookup(key)?, now) })
+}
+
+fn preview_from(chat: str, request: str, previous: Option<WindowPreview>, value: server.values.Value, now: u64) -> Option<WindowPreview> {
+    let window = server.relay.whole_number(value, "id")?
+    let pid = server.relay.whole_number(value, "pid")?
+    let width = server.relay.whole_number(value, "width")?
+    let height = server.relay.whole_number(value, "height")?
+    let started = value.owned("started")?
+    if window == 0 || pid == 0 || width == 0 || height == 0 || !server.text.matches(started, "^[0-9]{1,19}$$") { return .None }
+    let token = request.clone()
+    if previous is .Some(old) && old.until > now && old.window == window && old.pid == pid && old.started == started { token = old.token.clone() }
+    .Some(WindowPreview { chat: chat.clone(), token, window, pid, started, name: value.owned("name")?, width, height, until: now + IDLE_NS })
+}
