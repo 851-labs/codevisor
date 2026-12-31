@@ -1,24 +1,42 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, onTestFinished, test } from "vitest"
+import { describe, onTestFinished, test, vi } from "vitest"
 
-import { bloodPace, type CoreGrant, type Pace, runHeavy, takeCores } from "./cpu-queue.ts"
+import { coresIn } from "./cpu-queue-load.ts"
+import { type CoreGrant, type Pace, paceOf, runHeavy, takeCores } from "./cpu-queue.ts"
 
 const queueSource = new URL("./cpu-queue.ts", import.meta.url).href
 
-async function queueOf(cores: number, { keptForShort = 0, busy = 0 } = {}) {
+async function queueOf(usable = 10, { busy = 0, isShortOfMemory = false } = {}) {
   const folder = await mkdtemp(join(tmpdir(), "codevisor-cpu-queue-"))
   onTestFinished(() => rm(folder, { recursive: true, force: true }))
-  const load = { busy }
-  const queue = { folder, cores, keptForShort, busyCores: async () => load.busy }
+  const load = { usable, busy, isShortOfMemory }
+  const queue = { folder, load: async () => load }
   const take = (wanted: number, environment = {}, pace: Pace = "long") =>
     takeCores({ wanted, environment, pace, queue, say: () => undefined })
   return { folder, load, queue, take }
+}
+
+const afterWarmUp = () => {
+  const now = Date.now()
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 11_000)
+  onTestFinished(() => clock.mockRestore())
+}
+
+function spawnTaker(folder: string, busy = 0) {
+  const load = { usable: 10, busy, isShortOfMemory: false }
+  const script = `
+    import { takeCores } from ${JSON.stringify(queueSource)}
+    const queue = { folder: ${JSON.stringify(folder)}, load: async () => (${JSON.stringify(load)}) }
+    await takeCores({ environment: {}, queue })
+    console.log("taken")
+    setInterval(() => {}, 1000)`
+  return spawn(process.execPath, ["--input-type=module", "-e", script])
 }
 
 const stillWaiting = async (grant: Promise<CoreGrant>): Promise<boolean> =>
@@ -28,31 +46,65 @@ const stillWaiting = async (grant: Promise<CoreGrant>): Promise<boolean> =>
   ])
 
 describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
-  test("hands out no more cores than the Mac may use", async () => {
-    const { take } = await queueOf(6)
+  test("hands out no more than 80% of the cores that macOS lets us use", async () => {
+    const { take } = await queueOf(10)
 
     const first = await take(4)
     const second = await take(4)
     const third = take(4)
 
-    assert.deepEqual([first.cores, second.cores], [4, 2])
+    assert.deepEqual([first.cores, second.cores], [4, 4])
     assert.equal(await stillWaiting(third), true)
     first.release()
     assert.equal((await third).cores, 4)
   })
 
-  test("the cores kept for short commands don't lower the load that builds may reach", async () => {
-    const { load, take } = await queueOf(11, { keptForShort: 3, busy: 5 })
-    const first = await take(4)
-    load.busy = 9
+  test("cores that running builds leave idle go to the next one", async () => {
+    const { load, take } = await queueOf(10)
+    await take(4)
+    await take(4)
+    afterWarmUp()
+    load.busy = 1
 
-    const second = await take(4)
+    assert.equal((await take(8)).cores, 7)
+  })
 
-    assert.deepEqual([first.cores, second.cores], [4, 2])
+  test("builds start in the order they came", async () => {
+    const { folder, take } = await queueOf()
+    const running = [await take(4), await take(4)]
+    const order: Array<number> = []
+    const waiting = []
+    for (const place of [1, 2, 3]) {
+      waiting.push(take(2).then(() => order.push(place)))
+      await vi.waitFor(async () =>
+        assert.equal((await readdir(join(folder, "waiting"))).length, place)
+      )
+    }
+
+    for (const grant of running) grant.release()
+    await Promise.all(waiting)
+
+    assert.deepEqual(order, [1, 2, 3])
+  })
+
+  test("a build killed while it waits doesn't hold up the others", async () => {
+    const { folder, take } = await queueOf()
+    const running = [await take(4), await take(4)]
+    const waiter = spawnTaker(folder, 14)
+    await vi.waitFor(async () => assert.equal((await readdir(join(folder, "waiting"))).length, 1), {
+      timeout: 4000
+    })
+    const next = take(4)
+    waiter.kill("SIGKILL")
+    await once(waiter, "exit")
+
+    for (const grant of running) grant.release()
+
+    assert.equal((await next).cores, 4)
   })
 
   test("tells the tools how many cores they got", async () => {
-    const { take } = await queueOf(3)
+    const { take } = await queueOf(4)
 
     const { environment } = await take(4)
 
@@ -61,7 +113,7 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
   })
 
   test("a command inside a queued command uses its parent's cores", async () => {
-    const { take } = await queueOf(4)
+    const { take } = await queueOf(5)
     const outer = await take(4)
 
     const inner = await take(8, outer.environment)
@@ -70,15 +122,10 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
   })
 
   test("a holder killed with SIGKILL gives its cores back", async () => {
-    const { folder, take } = await queueOf(4)
-    const script = `
-      import { takeCores } from ${JSON.stringify(queueSource)}
-      const queue = { ...${JSON.stringify({ folder, cores: 4, keptForShort: 0 })}, busyCores: async () => 0 }
-      await takeCores({ environment: {}, queue })
-      console.log("taken")
-      setInterval(() => {}, 1000)`
-    const holder = spawn(process.execPath, ["--input-type=module", "-e", script])
+    const { folder, take } = await queueOf()
+    const holder = spawnTaker(folder)
     await once(holder.stdout, "data")
+    await take(4)
     const next = take(4)
     assert.equal(await stillWaiting(next), true)
 
@@ -88,40 +135,47 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
   })
 
   test("cores stay taken while a killed holder's compiler still runs", async () => {
-    const { folder, take } = await queueOf(2)
+    const { folder, take } = await queueOf()
+    await take(4)
     const compiler = spawn("/bin/sleep", ["30"])
     onTestFinished(() => void compiler.kill("SIGKILL"))
-    const grant = await take(2)
+    const grant = await take(4)
     grant.usedBy(compiler.pid ?? 0)
-    const left = await readFile(join(folder, "core-0"), "utf8")
+    const slot = join(folder, "running/1")
+    const left = await readFile(slot, "utf8")
     grant.release()
-    await writeFile(join(folder, "core-0"), left)
-    await writeFile(join(folder, "core-1"), left)
-    const next = take(2)
+    await writeFile(slot, left)
+    const next = take(4)
     assert.equal(await stillWaiting(next), true)
 
     compiler.kill("SIGKILL")
 
-    assert.equal((await next).cores, 2)
+    assert.equal((await next).cores, 4)
   })
 
-  test("a short command doesn't wait behind long builds", async () => {
-    const { take } = await queueOf(6, { keptForShort: 2 })
-    const build = await take(4)
-    const nextBuild = take(4)
-    assert.equal(await stillWaiting(nextBuild), true)
-
-    const check = await take(2, {}, "short")
-
-    assert.equal(check.cores, 2)
-    build.release()
-    check.release()
-    assert.equal((await nextBuild).cores, 4)
-  })
-
-  test("work outside the queue leaves fewer cores for the next build", async () => {
-    const { load, take } = await queueOf(8)
+  test("short commands never wait, and get fewer cores while the Mac is busy", async () => {
+    const { load, take } = await queueOf()
     await take(4)
+    await take(4)
+    const waiting = take(4)
+    assert.equal(await stillWaiting(waiting), true)
+    const whileQuiet = await take(4, {}, "short")
+    load.busy = 14
+
+    const whileBusy = await Promise.all([1, 2, 3, 4].map(() => take(4, {}, "short")))
+
+    assert.equal(whileQuiet.cores, 4)
+    assert.deepEqual(
+      whileBusy.map(({ cores }) => cores),
+      [2, 2, 2, 2]
+    )
+  })
+
+  test("a busy Mac holds back the next build until it has room", async () => {
+    const { load, take } = await queueOf(10)
+    await take(4)
+    await take(4)
+    afterWarmUp()
     load.busy = 7
     const next = take(4)
     assert.equal(await stillWaiting(next), true)
@@ -131,30 +185,58 @@ describe.runIf(process.platform === "darwin")("the Mac's build queue", () => {
     assert.equal((await next).cores, 3)
   })
 
-  test("one build always runs, however busy the Mac is", async () => {
-    const { take } = await queueOf(8, { busy: 14 })
+  test("two builds always run, however busy the Mac is", async () => {
+    const { take } = await queueOf(10, { busy: 14 })
 
-    assert.equal((await take(4)).cores, 2)
+    assert.deepEqual([(await take(4)).cores, (await take(4)).cores], [2, 2])
+    assert.equal(await stillWaiting(take(4)), true)
+  })
+
+  test("only one build runs while the Mac is short of memory", async () => {
+    const { take } = await queueOf(10, { isShortOfMemory: true })
+    const first = await take(4)
+    const second = take(4)
+    assert.equal(await stillWaiting(second), true)
+
+    first.release()
+
+    assert.equal((await second).cores, 4)
   })
 
   test("a command's exit code comes back and its cores are free again", async () => {
-    const { queue, take } = await queueOf(2)
+    const { queue, take } = await queueOf(5)
     const words = ["-c", 'exit "$BLOOD_JOBS"']
 
-    assert.equal(await runHeavy("/bin/sh", words, { environment: {}, queue }), 2)
+    assert.equal(await runHeavy("/bin/sh", words, { environment: {}, queue }), 4)
 
-    assert.equal((await take(2)).cores, 2)
+    assert.equal((await take(4)).cores, 4)
   })
 })
 
-test("a check and a picked test are short, a build and a whole suite aren't", () => {
-  assert.equal(bloodPace(["--frozen", "check", "."]), "short")
-  assert.equal(bloodPace(["test", "server.journal"]), "short")
-  assert.equal(bloodPace(["test"]), "long")
-  assert.equal(bloodPace(["build", "server.app.main"]), "long")
+test.each([
+  ["short", "blood --frozen check ."],
+  ["short", "/store/blood test server.journal"],
+  ["long", "blood test"],
+  ["long", "blood build server.app.main"],
+  ["short", "turbo run typecheck --filter=@codevisor/cloud"],
+  ["short", "bunx turbo run typecheck -F @codevisor/cloud"],
+  ["long", "turbo run typecheck"],
+  ["long", "turbo run build --filter=@codevisor/cloud"],
+  ["short", "node_modules/.bin/vitest run src/ship.test.ts"],
+  ["long", "vitest run"],
+  ["long", "swift test"]
+])("%s: %s", (pace, line) => {
+  const [command = "", ...args] = line.split(" ")
+  assert.equal(paceOf(command, args), pace)
 })
 
 test("CI doesn't queue", async () => {
   const { take } = await queueOf(1)
   assert.equal((await take(8, { CI: "true" })).cores, 8)
+})
+
+test("the cores that macOS lets us use are the ones in its mask", () => {
+  assert.equal(coresIn("16383"), 14)
+  assert.equal(coresIn("543"), 6)
+  assert.equal(coresIn(""), 0)
 })
