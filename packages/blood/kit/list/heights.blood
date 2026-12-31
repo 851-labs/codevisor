@@ -5,6 +5,8 @@ pub enum Heights {
     Uniform { h: f32, count: u64 }
     /// The top of every row, and the bottom of the last.
     Variable(Vec<f32>)
+    /// Uniform rows except for a sorted list of taller headers. Space is proportional to sections.
+    Sections { h: f32, count: u64, extra: f32, headers: Vec<u64> }
 }
 
 /// Rows of these heights.
@@ -23,21 +25,35 @@ fn Heights.with_extra_height(move s: Heights, more: f32) -> Heights {
     if more == 0.0 { return move s }
     match move s {
         .Uniform { h, count } => .Uniform { h: h + more, count }
+        .Sections { h, count, extra, headers } => .Sections { h: h + more, count, extra, headers }
         .Variable(tops) => .Variable([tops[i] + more * i.to_f32() for i in 0..tops.len()])
     }
 }
 @budget(max_heap_allocs: 0)
 fn Heights.count(s: Heights) -> u64 {
-    match s { .Uniform { count, .. } => count, .Variable(tops) => tops.len().saturating_sub(1) }
+    match s {
+        .Uniform { count, .. } | .Sections { count, .. } => count
+        .Variable(tops) => tops.len().saturating_sub(1)
+    }
 }
 /// The top of a row. That of the row after the last is where the content ends.
 @budget(max_heap_allocs: 0)
 pub fn Heights.top(s: Heights, row: u64) -> f32 {
-    match s { .Uniform { h, .. } => h * row.to_f32(), .Variable(tops) => if tops.is_empty() { 0.0 } else { tops[row] } }
+    match s {
+        .Uniform { h, .. } => h * row.to_f32()
+        .Variable(tops) => if tops.is_empty() { 0.0 } else { tops[row] }
+        .Sections { h, extra, headers, .. } => {
+            let before = std.slice.partition_point(headers, { i => i < row })
+            h * row.to_f32() + before.to_f32() * extra
+        }
+    }
 }
 @budget(max_heap_allocs: 0)
 pub fn Heights.height(s: Heights, row: u64) -> f32 {
-    match s { .Uniform { h, .. } => h, .Variable(tops) => tops[row + 1] - tops[row] }
+    match s {
+        .Uniform { h, .. } => h, .Variable(tops) => tops[row + 1] - tops[row]
+        .Sections { .. } => s.top(row + 1) - s.top(row)
+    }
 }
 @budget(max_heap_allocs: 0)
 pub fn Heights.total(s: Heights) -> f32 { s.top(s.count()) }
@@ -48,6 +64,24 @@ pub fn Heights.row_at(s: Heights, y: f32) -> u64 {
     if n == 0 || y <= 0.0 { return 0 }
     match s {
         .Uniform { h, .. } => std.num.min((y / h).to_u64(), n - 1)
+        .Sections { h, headers, extra, .. } => {
+            let lo: u64 = 0
+            let hi = headers.len()
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                let end = (headers[mid] + 1).to_f32() * h + (mid + 1).to_f32() * extra
+                if end <= y { lo = mid + 1 } else { hi = mid }
+            }
+            let next = if lo < headers.len() { headers[lo] } else { n - 1 }
+            std.num.min(((y - lo.to_f32() * extra) / h).to_u64(), next)
+        }
         .Variable(tops) => std.slice.partition_point(tops[0..n], { top => top <= y }).saturating_sub(1)
     }
+}
+
+test "sections match explicit heights through adjacent headers and the last row" {
+    let a = Heights.Sections { h: 20.0, count: 6, extra: 16.0, headers: [0, 2, 3, 5] }
+    let b = Heights.of([36.0, 20.0, 36.0, 36.0, 20.0, 36.0])
+    for i in 0..7 { assert a.top(i) == b.top(i) }
+    for i in 0..200 { assert a.row_at(i.to_f32()) == b.row_at(i.to_f32()) }
 }

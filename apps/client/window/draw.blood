@@ -23,7 +23,7 @@ priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-        s.commands.strokes.bind(mut v, s.commands.keymap, []) { m => .Keys(m) }
+        s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
             v.stack("sidebar", ui.Box { w: .Fixed(f.left), h: .Fill, style: clip }) { mut v =>
                 if f.left > 0.0 { s.draw_sidebar(f.sidebar, h, p, mut v) }
@@ -88,7 +88,7 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
         if s.page_index() is .Some(i) {
             let id = s.pages[i].id().to_owned()
             v.scope("page", { (move m: client.pages.Msg) -> Msg => .Page(id.clone(), move m) }) { mut v =>
-                s.pages[i].draw(ui.Size { w: room.w, h: room.h }, p, mut v)
+                s.pages[i].draw(s.commands.keymap, ui.Size { w: room.w, h: room.h }, p, mut v)
             }
         } else {
             let page = kit.EmptyState { symbol: client.icons.Icon.NewChat.symbol(), title: "What should we work on?" }

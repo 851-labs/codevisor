@@ -185,6 +185,22 @@ it("holds agent launch until the clone completes and keeps the workspace if back
   expect(logs.some(({ line }) => line.includes("voice unavailable"))).toBe(true)
 })
 
+it("puts the provider's notes about a new sandbox in its setup log", async () => {
+  const { world } = await linux()
+  const create = world.provider.create.bind(world.provider)
+  vi.spyOn(world.provider, "create").mockImplementation(async (...request) => ({
+    ...(await create(...request)),
+    notes: ["This sandbox starts from the provider's own image."]
+  }))
+
+  const sandbox = await readySandbox(world)
+
+  const logs = await world.deps.services.store.log(world.deps.userId, sandbox.id, 100)
+  expect(logs.map(({ line }) => line)).toContain(
+    "This sandbox starts from the provider's own image."
+  )
+})
+
 it("fails before cloning or sending harnesses if Git sign-in fails", async () => {
   const { world, start, harnesses } = await linux()
   const exec = world.provider.exec

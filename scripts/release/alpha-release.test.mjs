@@ -8,6 +8,7 @@ import {
   TESTFLIGHT_UPLOAD_ASSET,
   alphaBuildNumber,
   alphaTag,
+  alphaTagStep,
   isPublishedRelease,
   newestAlphaTag,
   parseRemoteTags,
@@ -192,6 +193,15 @@ test("remote tags resolve annotated tags to their commit", () => {
   assert.equal(tags.get("v1.2.3-alpha.1042"), "1".repeat(40))
   assert.equal(tags.get("v1.2.2"), "3".repeat(40))
   assert.equal(tags.size, 2)
+})
+
+test("a build tags its commit once and never moves a tag", () => {
+  const commit = "1".repeat(40)
+  const build = { tag: "v1.2.3-alpha.1042", source_sha: commit }
+
+  assert.equal(alphaTagStep(new Map(), build), "create")
+  assert.equal(alphaTagStep(new Map([[build.tag, commit]]), build), "keep")
+  assert.throws(() => alphaTagStep(new Map([[build.tag, "2".repeat(40)]]), build), /points to/)
 })
 
 test("the newest build wins when a commit carries several Alpha tags", () => {

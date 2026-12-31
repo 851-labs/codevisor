@@ -1,7 +1,10 @@
 namespace client.samples
 
 priv fn entry(path: str, name: str) -> client.workspaces.Entry {
-    client.workspaces.Entry { path: path.clone(), name: name.clone() }
+    let git: client.workspaces.GitStatus = match name {
+        "picker.ts" | "package.json" => .Modified, "logo.png" => .Added, _ => .Clean
+    }
+    client.workspaces.Entry { path: path.clone(), name: name.clone(), git }
 }
 pub layer Files: client.workspaces.Files {
     fn list(id: client.workspaces.WorkspaceId, what: client.workspaces.Listing) -> client.workspaces.Entries {

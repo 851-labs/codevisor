@@ -5,14 +5,14 @@ pub linear struct Seats {
     priv notices: server.app.Notes,
 }
 
-priv linear struct Table { seated: Vec<Seat>, last_id: u64 }
+priv linear struct Table { capture: Option<Capture>, seated: Vec<Seat>, last_id: u64 }
 
-priv linear struct Seat { id: u64, socket: str, outbox: server.http.Outbox, hands: Hands, is_arbitrated: bool, is_controller: bool }
+priv linear struct Seat { audio: Audio, id: u64, socket: str, outbox: server.http.Outbox, hands: Hands, is_arbitrated: bool, is_controller: bool }
 
 priv const LONGEST_NAME: u64 = 100
 priv const SOMEONE: str = "Another viewer"
 
-pub fn Seats.new() -> Seats { Seats { table: std.sync.Shared.new_mutex(Table { seated: Vec.new_linear<Seat>(), last_id: 0 }), notices: server.app.Notes.new() } }
+pub fn Seats.new() -> Seats { Seats { table: std.sync.Shared.new_mutex(Table { capture: .None, seated: Vec.new_linear<Seat>(), last_id: 0 }), notices: server.app.Notes.new() } }
 
 pub fn Seats.share(seats: Seats) -> Seats { Seats { table: seats.table.share(), notices: seats.notices.share() } }
 
@@ -20,7 +20,8 @@ pub fn Seats.release(move seats: Seats) needs { std.os.Libc } {
     let Seats { table, notices } = move seats
     server.app.Notes.release(move notices)
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { seated, last_id } = move last
+        let Table { seated, last_id, capture } = move last
+        stop_capture(move capture)
         std.Vec.drain_with(move seated, { move seat => Seat.end(move seat) })
     })
 }
@@ -37,7 +38,7 @@ fn Seats.log_when_new(seats: Seats, topic: str, notice: str) needs { std.sys.Std
 fn Seats.join(seats: Seats, socket: str, outbox: server.http.Outbox, hands: Hands) -> u64 {
     seats.table.with_mutex({ mut table =>
         table.last_id += 1
-        table.seated.push_linear(Seat { id: table.last_id, socket: socket.clone(), outbox: outbox.share(), hands: hands.share(), is_arbitrated: false, is_controller: false })
+        table.seated.push_linear(Seat { audio: .Silent, id: table.last_id, socket: socket.clone(), outbox: outbox.share(), hands: hands.share(), is_arbitrated: false, is_controller: false })
         table.last_id
     })
 }
@@ -140,7 +141,7 @@ priv fn Seats.tell(seats: Seats, id: u64, message: server.values.Value) {
 }
 
 priv fn Seat.end(move seat: Seat) needs { std.os.Libc } {
-    let Seat { id, socket, outbox, hands, is_arbitrated, is_controller } = move seat
+    let Seat { audio, id, socket, outbox, hands, is_arbitrated, is_controller } = move seat
     server.http.Outbox.release(move outbox)
     Hands.release(move hands)
 }
@@ -149,4 +150,46 @@ priv fn shown_name(name: str) -> str {
     let trimmed = std.text.trim(name)
     if trimmed == "" { return SOMEONE.clone() }
     "${server.text.first_units(trimmed, LONGEST_NAME)}"
+}
+
+priv enum Audio { Silent, Listening }
+
+fn Seats.subscribe(seats: Seats, id: u64) -> bool {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return false
+        table.seated[at].audio = .Listening
+        table.capture is .None
+    })
+}
+
+fn Seats.capture(seats: Seats, move capture: Capture) {
+    seats.table.with_mutex({ mut table =>
+        if table.seated.any({ seat => seat.audio is .Listening }) {
+            stop_capture(std.mem.replace(mut table.capture, .Some(move capture)))
+        } else { stop_capture(.Some(move capture)) }
+    })
+}
+
+fn Seats.unsubscribe(seats: Seats, id: u64) {
+    seats.table.with_mutex({ mut table =>
+        let at = table.seated.find_index({ seat => seat.id == id }) ?? return
+        table.seated[at].audio = .Silent
+        if !table.seated.any({ seat => seat.audio is .Listening }) { stop_capture(std.mem.replace(mut table.capture, .None)) }
+    })
+}
+
+fn Seats.stop_audio(seats: Seats, token: str) {
+    seats.table.with_mutex({ mut table =>
+        if table.capture is .Some(active) && active.token == token { stop_capture(std.mem.replace(mut table.capture, .None)) }
+    })
+}
+
+fn Seats.send_audio(seats: Seats, token: str, packet: str) {
+    seats.table.with_mutex({ mut table =>
+        let .Some(active) = table.capture else { return }
+        if active.token != token { return }
+        for seat in table.seated {
+            if seat.audio is .Listening && seat.outbox.is_open() && seat.outbox.waiting_bytes() < HIGH_WATER { seat.outbox.send_text(packet) }
+        }
+    })
 }

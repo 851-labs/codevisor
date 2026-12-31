@@ -19,6 +19,7 @@ fn Commands.new() -> Commands {
     NewChat, NewTab, Close, CloseWindow
     ShowCommands, ToggleSidebar, ToggleInspector
     SplitRight, SplitDown, NextPane, PreviousPane, NextTab, PreviousTab, NextWorkspace, PreviousWorkspace
+    Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     Quit
 }
 fn Command.for_kit(c: Command) -> kit.commands.Command {
@@ -36,15 +37,40 @@ fn Command.for_kit(c: Command) -> kit.commands.Command {
         .PreviousTab => ("tab.previous", "Previous Tab", "shift+cmd+[")
         .NextWorkspace => ("workspace.next", "Next Workspace", "opt+cmd+down")
         .PreviousWorkspace => ("workspace.previous", "Previous Workspace", "opt+cmd+up")
+        .Save => ("editor.save", "Save", "cmd+s")
+        .ShowFind => ("editor.showfind", "Find…", "cmd+f")
+        .Jump => ("editor.jump", "Go to Line…", "ctrl+g")
+        .Undo => ("editor.undo", "Undo", "cmd+z")
+        .Redo => ("editor.redo", "Redo", "shift+cmd+z")
+        .Scope => ("review.scope", "Comparison", "shift+cmd+m")
+        .Files => ("review.files", "Changed Files", "shift+cmd+f")
+        .Switch => ("review.switch", "Toggle Side by Side", "shift+cmd+u")
+        .Previous => ("review.previous", "Previous Change", "ctrl+up")
+        .Next => ("review.next", "Next Change", "ctrl+down")
+        .Viewed => ("review.viewed", "Toggle Viewed", "shift+cmd+v")
+        .Comment => ("review.comment", "Line Comment", "shift+cmd+l")
         .Quit => ("quit", "Quit Codevisor", "cmd+q")
     }
-    kit.commands.Command.new(id, title).keys(keys)
+    let place = if id.starts_with("editor.") { "editor" } else if id.starts_with("review.") { "review" } else { "" }
+    kit.commands.Command.new(id, title).keys_in(place, keys)
 }
 fn Command.id(c: Command) -> str { c.for_kit().id }
 fn command_named(id: str) -> Option<Command> { Command.values().find({ c => c.id() == id }) }
 /// Those that a page does by itself.
 priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
     match c {
+        .Save => .Some(.Save)
+        .ShowFind => .Some(.ShowFind)
+        .Jump => .Some(.Jump)
+        .Undo => .Some(.Undo)
+        .Redo => .Some(.Redo)
+        .Scope => .Some(.Scope)
+        .Files => .Some(.Files)
+        .Switch => .Some(.Switch)
+        .Previous => .Some(.Previous)
+        .Next => .Some(.Next)
+        .Viewed => .Some(.Viewed)
+        .Comment => .Some(.Comment)
         .NewTab => .Some(.NewTab), .Close => .Some(.Close), .SplitRight => .Some(.SplitRight)
         .SplitDown => .Some(.SplitDown), .NextPane => .Some(.NextPane), .PreviousPane => .Some(.PreviousPane)
         .NextTab => .Some(.NextTab), .PreviousTab => .Some(.PreviousTab)
@@ -55,7 +81,11 @@ priv fn Command.page_action(c: Command) -> Option<client.pages.Action> {
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
     if c is .Close { return true }
-    if c.page_action() is .Some(_) || c is .ToggleInspector { return s.page_index() is .Some(_) }
+    if c.page_action() is .Some(a) {
+        let i = s.page_index() ?? return false
+        return s.pages[i].allows(a)
+    }
+    if c is .ToggleInspector { return s.page_index() is .Some(_) }
     if c is .NextWorkspace | .PreviousWorkspace { return !s.known.workspaces.is_empty() }
     true
 }
@@ -76,6 +106,8 @@ fn State.run(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .PreviousWorkspace => s.step_workspace(true, now)
         // Without a page there is only the window to close, and the app ends with its last window.
         .Close | .CloseWindow | .Quit => cmds.quit()
+        .Save | .ShowFind | .Jump | .Undo | .Redo
+        | .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => {}
         .NewTab | .SplitRight | .SplitDown | .NextPane | .PreviousPane | .NextTab | .PreviousTab => {}
     }
 }
@@ -102,13 +134,21 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         kit.add_app_menu_items(mut a) { mut a => s.add_items(mut a, [Command.Quit]) }
     }
     m.menu("File") { mut f =>
-        s.add_items(mut f, [Command.NewChat, Command.NewTab, Command.Close, Command.CloseWindow])
+        s.add_items(mut f, [Command.NewChat, Command.NewTab, Command.Save, Command.Close, Command.CloseWindow])
     }
     m.menu("Edit") { mut e =>
-        for one in [
-            ui.MenuCommand.Undo, ui.MenuCommand.Redo, ui.MenuCommand.Cut, ui.MenuCommand.Copy, ui.MenuCommand.Paste
-            ui.MenuCommand.SelectAll
-        ] { e.standard(one) }
+        if s.can_run(.Undo) { s.add_items(mut e, [Command.Undo, Command.Redo]) }
+        else { e.standard(.Undo); e.standard(.Redo) }
+        for one in [ui.MenuCommand.Cut, ui.MenuCommand.Copy, ui.MenuCommand.Paste, ui.MenuCommand.SelectAll] {
+            e.standard(one)
+        }
+        e.line()
+        s.add_items(mut e, [Command.ShowFind, Command.Jump])
+    }
+    m.menu("Changes") { mut r =>
+        s.add_items(mut r, [Command.Scope, Command.Files, Command.Switch])
+        r.line()
+        s.add_items(mut r, [Command.Previous, Command.Next, Command.Viewed, Command.Comment])
     }
     m.menu("View") { mut w =>
         s.add_items(mut w, [Command.ShowCommands, Command.ToggleSidebar, Command.ToggleInspector])
@@ -129,4 +169,11 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         w.standard(.BringAllToFront)
     }
     m
+}
+
+fn State.places(s: State) -> Vec<str> {
+    let i = s.page_index() ?? return []
+    if s.pages[i].allows(.Save) { return ["editor"] }
+    if s.pages[i].allows(.Next) { return ["review"] }
+    []
 }

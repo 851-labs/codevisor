@@ -1,5 +1,6 @@
 namespace client.editor
 
+enum Panel { Closed, Find(Vec<text.Match>), Line(str) }
 enum Sync {
     Opening, Unavailable(str), Current, Draft, Saving(u64), Failed(str), Offline, Conflict(client.workspaces.Document)
 }
@@ -14,8 +15,8 @@ pub struct State {
     priv scroll: kit.scroll.ScrollState = kit.scroll.ScrollState.new()
     priv left: f32 = 0.0
     priv find: kit.FindState = kit.FindState.new()
-    priv search: Option<Vec<text.Match>> = .None
-    priv jump: Option<str> = .None
+    priv panel: Panel = .Closed
+    priv line_field: ui.Id = ui.Id.none()
     priv source: ui.Id = ui.Id.none()
     priv query: ui.Id = ui.Id.none()
     priv epoch: u32 = 0
@@ -23,7 +24,7 @@ pub struct State {
 pub enum Msg {
     Read(client.workspaces.Read), Retry, Save, Written(u64, client.workspaces.Write), Keep, Adopt
     Insert(str), Backspace, Undo, Redo, SelectAll, Copy, Cut, AutoSave(u32), ShowFind, Find(kit.FindMsg)
-    Mounted(ui.Id, ui.Id), Jump, Number(str), Go
+    Mounted(ui.Id, ui.Id, ui.Id), CancelJump, Jump, Number(str), Go
     Place(u64, ui.Mods), Move(ui.KeyIn, ui.Mods), Scroll(kit.scroll.ScrollMsg), Pan(f32)
 }
 pub fn State.new(path: str) -> State { State { path: path.clone(), carets: [text.Caret.at(0)] } }
@@ -43,7 +44,7 @@ priv fn State.adopt(mut s: State, doc: client.workspaces.Document) {
     s.carets = [text.Caret.at(0)]
     s.history = text.History.new()
     s.sync = .Current
-    s.search = .None
+    s.panel = .Closed
     s.epoch += 1
     s.scroll.jump_to(0.0)
 }
@@ -56,7 +57,7 @@ priv fn State.changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.sync = if s.history.is_changed() { .Draft } else { .Current }
         if s.sync is .Draft { cmds.after(std.time.millis(800), .AutoSave(s.epoch)) }
     }
-    if s.search is .Some(_) { s.search = .Some(s.buffer.find(s.find.to_query().query(), 0, 1001)) }
+    if s.panel is .Find(_) { s.panel = .Find(s.buffer.find(s.find.to_query().query(), 0, 1001)) }
 }
 priv fn State.written(mut s: State, ticket: u64, move result: client.workspaces.Write, mut cmds: ui.Cmds<Msg>) {
     if !(s.sync is .Saving(id) && id == ticket) { return }
@@ -78,11 +79,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     let cut = m is .Cut
     match move m {
-        .Mounted(source, query) => { s.source = source; s.query = query; return }
-        .Jump => s.jump = .Some("")
-        .Number(n) => s.jump = .Some(move n)
-        .Go => if s.jump.take() is .Some(n) {
+        .Mounted(source, query, line) => { s.source = source; s.query = query; s.line_field = line; return }
+        .Jump => { s.panel = .Line(""); cmds.focus(s.line_field) }
+        .CancelJump => { s.panel = .Closed; cmds.focus(s.source) }
+        .Number(n) => s.panel = .Line(move n)
+        .Go => if s.panel is .Line(n) {
             let line = (std.text.parse_u64(n) ?? 1).saturating_sub(1)
+            s.panel = .Closed
             s.place(s.buffer.line_start(std.num.min(line, s.buffer.line_count() - 1)), ui.Mods {})
             cmds.focus(s.source)
         }
@@ -135,12 +138,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Move(key, mods) => s.move_carets(key, mods)
         .ShowFind => {
             s.find.start("", false)
-            s.search = .Some(s.buffer.find(s.find.to_query().query(), 0, 1001))
+            s.panel = .Find(s.buffer.find(s.find.to_query().query(), 0, 1001))
             cmds.focus(s.query)
         }
         .Find(msg) => {
             if s.on_find(move msg) { s.changed(mut cmds) }
-            if s.search is .None { cmds.focus(s.source) }
+            if s.panel is .Closed { cmds.focus(s.source) }
         }
     }
     let y = s.buffer.line_of(s.carets[0].head).to_f32() * kit.cells.CODE_LINE_HEIGHT

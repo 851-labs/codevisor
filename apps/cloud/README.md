@@ -267,6 +267,15 @@ stops a Pod, only the volume is kept, and waking it requires a free GPU on the
 original host. During maintenance, Cloud clears a previously scheduled stop
 only if it still matches the deadline Codevisor recorded.
 
+### Daytona
+
+Linux sandboxes and Macs run on Daytona v2, Windows and self-hosted Daytona on
+v0. A Linux sandbox created on v0 stays there and works as before; its ID tells
+the two apart. A v2 sandbox may only run for a limited time, 24 hours on
+Daytona's Starter plan. Codevisor creates it as persistent, so that it stops at
+the limit and keeps its disk, and renews the limit while it works. The API key
+needs write access to Sandboxes and Images.
+
 ### Windows guests
 
 Daytona and InstaBox support `platform: "win32"`. The Windows installer needs the

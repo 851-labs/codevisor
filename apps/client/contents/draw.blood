@@ -1,13 +1,15 @@
 /// Draws what a pane shows, in the open container.
 namespace client.contents
 
-pub fn State.draw(s: State, title: str, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+pub fn State.draw(
+    s: State, title: str, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+) {
     match s {
         .Editor(part) => v.scope("editor", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }
         .Review(part) => v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
-            part.draw(size, p, mut v)
+            part.draw(keys, size, p, mut v)
         }
         .NewTab(part) => v.scope("new tab", { (move m: client.new_tab.Msg) -> Msg => .NewTab(m) }) { mut v =>
             part.draw(p, mut v)
@@ -22,5 +24,13 @@ priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
     match content {
         .Empty | .Terminal | .Changes => "", .Chat { .. } => "Nothing has been said here yet."
         .Browser { address } => address.clone(), .File { path } => path.clone()
+    }
+}
+
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s is .Review(part) {
+        v.scope("review", { (move m: client.review.Msg) -> Msg => .Review(move m) }) { mut v =>
+            part.draw_tips(p, mut v)
+        }
     }
 }

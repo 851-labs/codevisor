@@ -9,7 +9,7 @@ priv linear struct Feeder { source: Source, outbox: server.http.Outbox }
 priv linear struct Viewer { display: Display, dialled: str, seat: u64, hands: Hands, clip: Clip, looks_at: u64, is_cut_off: bool }
 
 priv const LOOK_EVERY_NS: u64 = 5000000000
-priv const HIGH_WATER: u64 = 4194304
+const HIGH_WATER: u64 = 4194304
 priv const PAUSE_NS: u64 = 5000000
 priv const READ_BYTES: u64 = 65536
 priv const QUIET_MS: u64 = 60000
@@ -95,6 +95,10 @@ priv fn Viewer.take(mut viewer: Viewer, app: server.app.App, moment: server.http
 
 priv fn Viewer.take_text(mut viewer: Viewer, app: server.app.App, text: str) needs { server.app.AppHost } {
     if viewer.display.preview is .Some(_) { return }
+    if viewer.display.has_audio {
+        if text == "audio:subscribe" { return listen(app, viewer.seat) }
+        if text == "audio:unsubscribe" { return app.vnc_seats.unsubscribe(viewer.seat) }
+    }
     let may_control = app.vnc_seats.may_control(viewer.seat)
     if !viewer.clip.receive(app, text, may_control) { app.vnc_seats.receive(viewer.seat, text) }
 }
@@ -142,6 +146,7 @@ priv fn Viewer.due(viewer: Viewer) -> u64 {
 priv fn Viewer.leave(move viewer: Viewer, app: server.app.App) needs { server.app.AppHost } {
     let Viewer { display, dialled, seat, hands, clip, looks_at, is_cut_off } = move viewer
     Clip.close(move clip)
+    if display.has_audio { app.vnc_seats.unsubscribe(seat) }
     app.vnc_seats.leave(seat)
     hands.hang_up()
     Hands.release(move hands)

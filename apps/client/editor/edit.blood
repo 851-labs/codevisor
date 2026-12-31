@@ -70,10 +70,10 @@ fn State.replace(mut s: State, with: str, kind: text.EditKind) {
 }
 fn State.on_find(mut s: State, move msg: kit.FindMsg) -> bool {
     let action = s.find.on(move msg)
-    if action is .Close { s.search = .None; return false }
+    if action is .Close { s.panel = .Closed; return false }
     if action is .Nothing { return false }
     let query = s.find.to_query().query()
-    if query.text.is_empty() { s.search = .Some([]); return false }
+    if query.text.is_empty() { s.panel = .Find([]); return false }
     if action is .ReplaceAll {
         let all = s.buffer.find(query, 0, s.buffer.len())
         if all.is_empty() { return false }
@@ -82,8 +82,8 @@ fn State.on_find(mut s: State, move msg: kit.FindMsg) -> bool {
         s.carets = [s.carets[0]]
         return true
     }
-    if action is .Search { s.search = .Some(s.buffer.find(query, 0, 1001)) }
-    let .Some(items) = s.search else { return false }
+    if action is .Search { s.panel = .Find(s.buffer.find(query, 0, 1001)) }
+    let .Find(items) = s.panel else { return false }
     if items.is_empty() { return false }
     let c = s.carets[0]
     let current = items.find_index({ m => m.lo == c.lo() && m.hi == c.hi() })

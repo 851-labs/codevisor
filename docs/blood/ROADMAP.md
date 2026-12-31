@@ -6,23 +6,35 @@ The order of the work that moves Codevisor to Blood. Work with an outside deadli
 
 ### Move Daytona sandboxes to Daytona v2
 
-**Status:** in progress since December 31. **Must be live before January 7, 2027.**
+**Status:** in progress since December 31. New Linux sandboxes run on v2. Moving existing ones is next. **Must be live before January 7, 2027.**
 
 Daytona shuts down v0 containers on January 7 for Tier 1 accounts, and on January 21 for Tier 3 accounts and startup credits. People connect their own Daytona accounts, so the earlier date counts for everyone, whichever tier we have.
 
-**Where we are.** We use Daytona SDK 2.x, but only Macs go through its v2 API. [`daytona-sdk.ts`](../../packages/sandboxes/src/daytona-sdk.ts) imports `@daytona/sdk/v0` for everything else: creating, starting, stopping, listing and deleting Linux and Windows sandboxes. When v0 stops, new ones can't start, and paused ones may be out of reach for good.
+**Where we are.** On Daytona Cloud, new Linux sandboxes and all Macs use v2. [`daytona-cloud.ts`](../../packages/sandboxes/src/daytona-cloud.ts) picks the version by the sandbox's ID: v2 IDs start with `sbx_`, and everything else stays on v0. Three things still use v0:
 
-**Where it ships.** Codevisor Cloud creates and pauses Daytona sandboxes, through `packages/sandboxes`. That code stays TypeScript, so this ships with a cloud deploy and doesn't wait for the Blood server. If a provider field changes, check the Blood server's version of it too.
+- Linux sandboxes created before the switch, until they are moved.
+- Windows. Daytona v2 can't create Windows sandboxes yet, and its docs don't say whether v0 Windows stops on the same dates.
+- Self-hosted Daytona, which only has the v0 API.
+
+**Where it ships.** Codevisor Cloud creates and pauses Daytona sandboxes, through `packages/sandboxes`. That code stays TypeScript, so this ships with a cloud deploy and doesn't wait for the Blood server. The Blood server leaves Daytona to the cloud and keeps no copy of its fields.
+
+**What v2 does differently**
+
+- A sandbox can run for 24 hours at most on the Starter plan, or less if the organization sets a cap. Ours are persistent and stop at the limit instead of being deleted. The cloud renews the limit while a sandbox works, and waking sets it again.
+- Building an image needs write access to Images, which our setup text never asked for. A key without it starts from Daytona's own Linux image, and the setup log says so. With a custom image, the app says which access to add.
+- v0 snapshots become images with the same name and no size. The profile sets the size. While the profile has the default size, the v0 snapshot's size is used for as long as v0 answers. A snapshot that Daytona hasn't copied yet still starts on v0, and the setup log says so.
+- A new image takes a few seconds to reach another region. Creation waits for it.
+- An image can't be deleted while a sandbox uses it, so a paused sandbox keeps its image.
 
 **Steps**
 
-1. Check which tier and shutdown date our account has, and whether Windows sandboxes stop on the same dates. Read the paused sandboxes that exist on v0, before anything changes.
-2. Create new Linux sandboxes on v2: image and setup commands, snapshots, CPU, memory and disk, labels, logs. Do the same for Windows, if v0 stops for it too.
-3. Keep the pause behavior. v2 has no archive state, and it limits how long a sandbox may run. Sandboxes have to be persistent, and stop instead of being deleted when that limit is reached.
-4. Preserve paused work. Daytona imports a v0 sandbox into v2 only when it is archived, and leaves the original in place. For each paused sandbox: archive, import, start it once, check that its files and unpushed commits are there, then store the new ID in its record. Keep the original until that check has passed. Imports don't carry volumes, secrets, preview addresses or memory.
-5. Keep reading v0 until no record points to it. A sandbox that can't be imported says so in the app, with what the person can still do before the date.
-6. Tell people whose API key lacks access to v2 what to change, and correct the setup text that asks them to turn on v0.
-7. Remove the v0 client after the last shutdown date.
+1. ~~Check our shutdown date, whether Windows stops too, and which paused sandboxes exist on v0.~~ Done. Daytona's docs leave the Windows date open.
+2. ~~Create new Linux sandboxes on v2: image and setup commands, snapshots, CPU, memory and disk, labels, logs.~~ Done.
+3. ~~Keep the pause behavior.~~ Done.
+4. ~~Tell people whose API key lacks access to v2 what to change, and correct the setup text.~~ Done.
+5. Preserve paused work. Daytona imports a v0 sandbox into v2 only when it is archived, and leaves the original in place. For each paused sandbox: archive, import, start it once, check that its files and unpushed commits are there, then store the new ID in its record. Keep the original until that check has passed. Imports don't carry volumes, secrets, preview addresses or memory. Move sandboxes in the background as well as on wake, because their owners may not wake them before the date.
+6. Keep reading v0 until no record points to it. A sandbox that can't be imported says so in the app, with what the person can still do before the date.
+7. After the last shutdown date, stop asking v0 about Daytona Cloud accounts. Listing sandboxes still asks both versions, and fails if v0 stops answering at all. Keep the v0 client for self-hosted Daytona, and for Windows until v2 has it.
 
 **Done when** a new Linux sandbox starts, pauses, wakes and is deleted on v2 with a real account, a sandbox paused on v0 wakes on v2 with uncommitted and unpushed work intact, and an account without v2 access gets a clear message.
 

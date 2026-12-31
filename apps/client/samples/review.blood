@@ -13,10 +13,26 @@ pub layer Review: client.workspaces.Review {
                     client.workspaces.Hunk { old: 1, new: 1, body: .Context(["export function tones(id: string) {"]) }
                     client.workspaces.Hunk {
                         old: 2, new: 2, body: .Replace {
-                            removed: ["  return all[id]"], added: ["  const values = all[id]", "  return values ?? []"]
+                            removed: ["  const values = tonesById[id]", "  return values"]
+                            added: ["  const values = tonesById[id.trim()]", "  return values ?? []"]
                         }
                     }
-                    client.workspaces.Hunk { old: 3, new: 4, body: .Context(["}"]) }
+                    client.workspaces.Hunk { old: 4, new: 4, body: .Context(["}", ""]) }
+                    client.workspaces.Hunk {
+                        old: 6, new: 6, body: .Context([
+                            "export type Tone = {", "  id: string", "  name: string", "  value: string", "}", ""
+                            "export type Group = {", "  label: string", "  tones: Tone[]", "}", ""
+                        ])
+                    }
+                    client.workspaces.Hunk {
+                        old: 17, new: 17, body: .Context(["export function visible(items: Tone[]) {"])
+                    }
+                    client.workspaces.Hunk {
+                        old: 18, new: 18, body: .Replace {
+                            removed: ["  return items.slice(0, 5)"], added: ["  return items.slice(0, 12)"]
+                        }
+                    }
+                    client.workspaces.Hunk { old: 19, new: 19, body: .Context(["}"]) }
                 ])
             }
             client.workspaces.Change { path: "assets/picker.png", fingerprint: "image-1", language: "", patch: .Binary }

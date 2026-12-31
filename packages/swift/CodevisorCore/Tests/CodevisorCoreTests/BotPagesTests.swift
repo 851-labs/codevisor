@@ -55,6 +55,23 @@ struct BotPagesTests {
     #expect(pages.page(of: world.bot) == .conversation)
   }
 
+  @Test("A bot shows its own conversation, and not while a thread or an agent of it is open")
+  func onlyTheConversationIsTheBotItself() async throws {
+    let world = try await BotWorld(botProject: botProject)
+    let agent = world.chat("Christmas list", in: appProject, createdBy: world.botChat)
+    let pages = try await world.pages(projects: [appProject], sessions: [agent])
+    #expect(pages.showsConversation(of: world.bot))
+
+    await world.openThread("t1")
+    #expect(!pages.showsConversation(of: world.bot))
+
+    world.threads.closePage(of: world.bot)
+    #expect(pages.showsConversation(of: world.bot))
+
+    pages.show(agent)
+    #expect(!pages.showsConversation(of: world.bot))
+  }
+
   @Test("An agent's own helper opens as the bot's page, and a chat no bot started opens in no bot")
   func onlyTheBotsAgentsOpenInIt() async throws {
     let world = try await BotWorld(botProject: botProject)
