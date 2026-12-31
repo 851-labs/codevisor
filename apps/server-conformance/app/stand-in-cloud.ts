@@ -24,6 +24,7 @@ import { WebSocket, WebSocketServer } from "ws"
 
 import { parsed, portOf, shaped } from "./reading.js"
 import { openRoles } from "./stand-in-roles.js"
+import { setForTest } from "./stand-in-server.js"
 
 export const SESSION_TOKEN = "stand-in-session"
 const ROLES = "roles-v1"
@@ -314,7 +315,10 @@ export const openCloud = async (welcomes: object = {}) => {
     http.closeAllConnections()
     http.close()
   })
-  const { port } = { port: portOf(http) }
+  const url = `http://127.0.0.1:${portOf(http)}`
+  if (process.env["CODEVISOR_DEV_INSTANCE_ID"] !== undefined) {
+    setForTest("CODEVISOR_DEV_CLOUD_URL", url)
+  }
 
   const open = (
     app: AppIdentity,
@@ -358,7 +362,7 @@ export const openCloud = async (welcomes: object = {}) => {
   }
 
   return {
-    url: `http://127.0.0.1:${port}`,
+    url,
     drop,
     dropped,
     enroll: register,
