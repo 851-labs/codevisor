@@ -29,5 +29,11 @@ test "the signs of keys within a text are spoken as words" {
     assert kit.spoken_shortcuts("Saves without ⌘S.") == "Saves without Command-S."
     assert kit.spoken_shortcuts("⌃⌥⌫") == "Control-Option-Delete"
     assert kit.spoken_shortcuts("a → b, Größe") == "a → b, Größe"
-    assert kit.key_symbols("cmd+enter") == "⌘↩" && kit.key_symbols("hyper+x") == ""
+    let enter = if std.os.target() == .Windows { "Ctrl+Enter" } else { "⌘↩" }
+    assert kit.key_symbols("cmd+enter") == enter && kit.key_symbols("hyper+x") == ""
+}
+
+test "the plus key stays after the Windows modifiers" {
+    assert shown("Ctrl++") == "[Ctrl][+]"
+    assert kit.spoken_keys("Ctrl+Shift+N") == "Control Shift N"
 }

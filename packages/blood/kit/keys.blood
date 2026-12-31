@@ -18,7 +18,7 @@ fn Chord.normalized(key: ui.KeyIn, mods: ui.Mods) -> Chord {
 }
 priv fn is_letter(ch: u32) -> bool { ch >= 'a' && ch <= 'z' || ch >= 0xDF }
 
-/// As macOS writes it, such as "⇧⌘D".
+/// As the keyboard shows it. Configuration keeps the same names across platforms.
 pub fn Chord.label(c: Chord) -> str { "${mods_label(c.mods)}${key_label(c.key)}" }
 /// For a menu.
 pub fn Chord.to_menu_keys(c: Chord) -> ui.KeyChord { ui.keys(c.key, c.mods) }
@@ -41,9 +41,16 @@ fn Chord.equivalent_presses(c: Chord) -> [(ui.KeyIn, ui.Mods); 3] {
     [same, (capital, c.mods), (capital, ui.Mods {})]
 }
 
-/// In Apple's order: "⌃⌥⇧⌘".
+/// The host maps Ctrl to the primary modifier and Win to the secondary one.
 fn mods_label(m: ui.Mods) -> str {
     let out = ""
+    if std.os.target() == .Windows {
+        if m.ctrl { out.push("Win+") }
+        if m.cmd { out.push("Ctrl+") }
+        if m.opt { out.push("Alt+") }
+        if m.shift { out.push("Shift+") }
+        return out
+    }
     if m.ctrl { out.push("⌃") }
     if m.opt { out.push("⌥") }
     if m.shift { out.push("⇧") }
@@ -51,6 +58,13 @@ fn mods_label(m: ui.Mods) -> str {
     out
 }
 priv fn key_label(key: ui.KeyIn) -> str {
+    if std.os.target() == .Windows {
+        match key {
+            .Enter => return "Enter", .Backspace => return "Backspace", .Delete => return "Del"
+            .Home => return "Home", .End => return "End", .PageUp => return "PgUp", .PageDown => return "PgDn"
+            _ => {}
+        }
+    }
     match key {
         .Char { ch } => std.text.from_scalar(if ch >= 'a' && ch <= 'z' { ch - 'a' + 'A' } else { ch })
         .Enter => "↩", .Tab => "Tab", .Escape => "Esc", .Space => "Space", .Backspace => "⌫", .Delete => "⌦"
@@ -168,6 +182,8 @@ priv fn push_spoken_keys(mut out: str, mut run: Vec<str>) {
     run.clear()
 }
 fn spoken_key(key: str) -> str {
+    if key == "Ctrl" { return "Control" }
+    if key == "Win" { return "Windows" }
     for (sign, word) in SPOKEN_KEYS { if sign == key { return word.clone() } }
     key.clone()
 }

@@ -31,12 +31,13 @@ test "the keys for the closest place count, and those of a person before the usu
 test "other keys take the place of the usual ones, which come back" {
     let m = Keymap.new(sample())
     m.set("save", [keys("cmd+k s"), keys("f2")])
-    assert m.label("save") == "⌘K S" && m.tooltip("save", "Save it") == "Save it  ⌘K S"
+    let label = kit.key_symbols("cmd+k s")
+    assert m.label("save") == label && m.tooltip("save", "Save it") == "Save it  $label"
     assert meant(m, "cmd+s", []) == "" && meant(m, "f2", []) == "save" && m.is_customized("save")
     m.set("save", [])
     assert m.label("save") == "" && m.primary_keys("save") is .None
     m.reset_all()
-    assert m.label("save") == "⌘S" && !m.is_customized("save")
+    assert m.label("save") == kit.key_symbols("cmd+s") && !m.is_customized("save")
 }
 
 priv fn found(m: Keymap, command: str, text: str) -> str {
@@ -122,9 +123,10 @@ test "menus and the palette say the same as the keymap" {
             said.push("$label $enabled $checked ${chord is .Some(_)}|")
         }
     }
-    assert said == "Save true true true|Find in Files false false true|Find true false true|Show Keys  ⌘K ⌘S true false false|"
+    let hint = kit.key_symbols("cmd+k cmd+s")
+    assert said == "Save true true true|Find in Files false false true|Find true false true|Show Keys  $hint true false false|"
     let actions = palette_items(all, m)
-    assert actions.len() == 7 && actions[2].id == "keys" && actions[2].hint == "⌘K ⌘S"
+    assert actions.len() == 7 && actions[2].id == "keys" && actions[2].hint == kit.key_symbols("cmd+k cmd+s")
 }
 
 /// A window with a field, or with a dialog's place in it.
