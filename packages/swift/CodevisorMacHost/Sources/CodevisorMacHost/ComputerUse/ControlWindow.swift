@@ -23,6 +23,7 @@ struct ControlWindow {
       do {
         let query = try JSONDecoder().decode(Query.self, from: data)
         let window = try resolve(query)
+        let observed = window.frame()
         var value = window.attributes()
         if query.screenshot, CGPreflightScreenCaptureAccess(), let image = try? await screenshot(query.pid, window.id) {
           value["image"] = image.data
@@ -30,7 +31,9 @@ struct ControlWindow {
           value["height"] = image.height
         }
         let current = try resolve(Query(pid: query.pid, path: query.path, window: window.id, screenshot: false))
-        guard CFEqual(current.element, window.element) else { throw MacHostFailure("The selected window changed.") }
+        guard CFEqual(current.element, window.element), current.frame() == observed else {
+          throw MacHostFailure("The selected window changed.")
+        }
         captureReply(ticket, "window", value)
       } catch {
         captureReply(ticket, "failed", ["message": error.localizedDescription])
@@ -72,6 +75,20 @@ struct ControlWindow {
     return window
   }
 
+  func frame() -> CGRect? {
+    guard let position = Self.attribute(element, kAXPositionAttribute),
+      let size = Self.attribute(element, kAXSizeAttribute),
+      CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+    else { return nil }
+    var rect = CGRect.zero
+    guard AXValueGetValue(position as! AXValue, .cgPoint, &rect.origin),
+      AXValueGetValue(size as! AXValue, .cgSize, &rect.size),
+      rect.width > 0, rect.height > 0, rect.width < 100000, rect.height < 100000,
+      rect.origin.x.isFinite, rect.origin.y.isFinite
+    else { return nil }
+    return rect
+  }
+
   private func attributes() -> [String: Any] {
     var text = [String]()
     let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -88,14 +105,10 @@ struct ControlWindow {
     }
     visit(element, depth: 0)
     var result: [String: Any] = ["pid": pid, "window": id, "title": title, "text": text.joined(separator: "\n")]
-    if let raw = Self.attribute(element, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID() {
-      var size = CGSize.zero
-      if AXValueGetValue(raw as! AXValue, .cgSize, &size), size.width > 0, size.height > 0,
-        size.width < 100000, size.height < 100000
-      {
-        result["width"] = Int(size.width)
-        result["height"] = Int(size.height)
-      }
+    if let rect = frame() {
+      result["bounds"] = ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+      result["width"] = Int(rect.width)
+      result["height"] = Int(rect.height)
     }
     return result
   }

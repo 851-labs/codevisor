@@ -1,0 +1,97 @@
+namespace client.computer.host
+
+@derive(std.Json) struct Bounds { x: f64, y: f64, width: f64, height: f64 }
+@derive(std.Json) priv struct Target {
+    app: str, window_id: Option<u64> = .None, snapshot_id: Option<str> = .None
+    delivery_mode: Option<str> = .None, foreground_reason: str = ""
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Camel {
+    window_id: Option<u64> = .None, snapshot_id: Option<str> = .None, delivery_mode: Option<str> = .None
+}
+@derive(std.Json) priv struct Dispatch {
+    tool: str, args: api.Json, pid: u64, path: str, window: u64, bounds: Bounds
+    width: u64, height: u64, mode: str
+}
+struct Input { owner: u64, tool: str, mode: str }
+priv const STALE: str = "The selected window changed. Read the app state again."
+
+fn Host.input(mut h: Host, peer: u64, ticket: u64, session: str, tool: str, args: api.Json)
+    fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Invalid input target." }
+    let target = args.read<Target>() ?? fail bad.clone()
+    let named = args.read<Camel>() ?? fail bad.clone()
+    if target.delivery_mode is .Some(mode) && named.delivery_mode is .Some(other) && mode != other { fail bad.clone() }
+    let mode = named.delivery_mode ?? (target.delivery_mode ?? "background")
+    if mode != "background" && mode != "foreground" { fail bad.clone() }
+    if mode == "foreground" && std.text.trim(target.foreground_reason) == "" {
+        fail client.computer.Refusal { message: "Foreground delivery requires foreground_reason." }
+    }
+    let stale = client.computer.Refusal { message: STALE.clone() }
+    for a in h.active {
+        let .Control(view) = a.use else { continue }
+        if a.session != session || a.peer != peer { continue }
+        if !h.allowed(session, a.pid) { fail stale.clone() }
+        let query = std.text.lower(std.text.trim(target.app))
+        if query == "" || (query != std.text.lower(view.app.id) && query != std.text.lower(view.app.name) &&
+            query != std.text.lower(view.app.path) && query != std.text.lower(view.app.base)) { fail stale.clone() }
+        for id in [target.window_id, named.window_id] {
+            if id is .Some(value) && value != view.window { fail stale.clone() }
+        }
+        for id in [target.snapshot_id.clone(), named.snapshot_id.clone()] {
+            if id is .Some(value) && value != view.snapshot { fail stale.clone() }
+        }
+        for pending in h.pending {
+            if pending.reply is .Input(existing) && (existing.owner == a.ticket ||
+                (existing.mode == "foreground" && mode == "foreground")) {
+                fail client.computer.Refusal { message: "Another input is still being delivered." }
+            }
+        }
+        if view.coordinates is .Points && (tool == "click" || tool == "drag" || tool == "scroll") {
+            fail client.computer.Refusal { message: "Capture a screenshot before pointer input." }
+        }
+        let bounds = view.bounds ?? fail stale.clone()
+        let call = Dispatch {
+            tool: tool.clone(), args: args.clone(), pid: a.pid, path: view.app.path.clone(), window: view.window
+            bounds: move bounds, width: view.width, height: view.height, mode: mode.clone()
+        }
+        let input = Input { owner: a.ticket, tool: tool.clone(), mode: mode.clone() }
+        h.wait(peer, ticket, .Input(move input))
+        h.effects.push(.Device(112, ticket, std.json.encode(call)))
+        return
+    }
+    fail stale.clone()
+}
+
+fn Host.cancel_inputs(mut h: Host) {
+    let i: u64 = 0
+    while i < h.pending.len() {
+        let .Input(action) = h.pending[i].reply else { i += 1; continue }
+        if h.active.any({ a => a.ticket == action.owner }) { i += 1; continue }
+        let p = h.pending.remove(i) catch { std.NotFound => break }
+        h.effects.push(.Device(113, p.ticket, ""))
+        h.reject(p.ticket, STALE)
+    }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Delivered {
+    kind: str, path: str, delivery_mode: str
+    delivered: bool = true, status: str = "delivered", verified: bool = false, effect: str = "unverifiable"
+    next: str = "Read the app state again to check the effect."
+}
+fn Host.delivered(mut h: Host, ticket: u64) {
+    for i in 0..h.pending.len() {
+        if h.pending[i].ticket != ticket || !(h.pending[i].reply is .Input(_)) { continue }
+        let p = h.pending.remove(i) catch { std.NotFound => return }
+        let .Input(action) = p.reply else { return }
+        for a in mut h.active {
+            if a.ticket == action.owner && a.use is .Control(view) {
+                let updated = view.clone()
+                updated.last = h.now
+                a.use = .Control(move updated)
+            }
+        }
+        let answer = Delivered { kind: action.tool.clone(), path: "cgevent_pid", delivery_mode: action.mode.clone() }
+        h.text(ticket, std.json.encode(answer))
+        return
+    }
+}

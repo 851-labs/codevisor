@@ -82,3 +82,9 @@ The local package uses an ad hoc signature and a development bundle identifier. 
 An app query first selects a single running process. Exact names, bundle IDs and paths take precedence over partial names. A fresh request for the same chat retires the previous read. The worker checks the process and window again before publishing the response, including after a screenshot. Closing a session or stopping the app while a read is pending discards late results.
 
 The shared preview service gets the exact window ID, process ID and dimensions. Replacing the controlled app replaces that chat's preview. A recording alone never selects a preview. Disconnecting, stopping or leaving the app idle for a minute removes the control entry.
+
+### Input after observation
+
+Input belongs to the connection, session, process, window and most recent observation. When present, both spellings of a window or snapshot ID must match. A stale operation fails without retrying. Pointer coordinates require a screenshot. Delivery checks window bounds, focus and sheets again. An input acknowledgement means the event was sent. Read the resulting state before inferring an effect.
+
+Stop cancels outstanding input. If a button or key is already down the host still releases it. Foreground requests require an explanation and the target to be frontmost. This keeps focus with the person when they have moved to another app.

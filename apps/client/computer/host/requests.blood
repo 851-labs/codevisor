@@ -1,6 +1,6 @@
 namespace client.computer.host
 
-enum Await { Targets, Start, Stop(u64), Apps, Candidates(Inspection), Window(Inspection, App) }
+enum Await { Targets, Start, Stop(u64), Apps, Candidates(Inspection), Window(Inspection, App), Input(Input) }
 struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
     type: str
@@ -17,6 +17,7 @@ fn Host.handle(mut h: Host, event: client.mac_host.Event) {
         while i < h.pending.len() {
             if h.pending[i].peer != peer { i += 1; continue }
             let p = h.pending.remove(i) catch { std.NotFound => break }
+            if p.reply is .Input(_) { h.effects.push(.Device(113, p.ticket, "")) }
             if p.reply is .Targets { h.effects.push(.Device(105, p.ticket, "")) }
         }
         h.end_controls(.Peer(peer))
@@ -51,6 +52,7 @@ priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { cl
             h.effects.push(.Device(109, ticket, ""))
         }
         "get_app_state" => h.inspect(peer, ticket, session, m.agent_label, m.arguments)?
+        "press_key" | "type_text" | "click" | "drag" | "scroll" => h.input(peer, ticket, session, m.tool, m.arguments)?
         "list_recording_targets" => {
             h.wait(peer, ticket, .Targets)
             h.effects.push(.Device(101, ticket, ""))
