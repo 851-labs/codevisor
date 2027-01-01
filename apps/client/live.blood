@@ -151,9 +151,12 @@ fn Workers.open() -> Workers {
         chats: move chats, chats_end: move chats_end
     }
 }
-/// Runs them while `body` runs, which is the loop of the window.
+/// Runs them while `body` runs, which is the loop of the window. `own` starts the server of an installed app.
 @inline
-fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, body: () -> ()) needs {
+fn Workers.run_while(
+    k: Workers, folders: Folders, controls_workspace: bool, own: installed.Launch, body: () -> ()
+) needs {
+    installed.Computer, std.sys.Stdio
     screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, sounds.Audio
     profile.Database, saving.Image, api.Transport, calls.Addresses, connection.AddressBook
@@ -162,6 +165,8 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
 } {
     let servers = folders.servers()
     scope {
+        let starting_server = fork { own.run() }
+        defer std.tasks.Task.cancel(move starting_server)
         let searching = fork { find.live.run(k.search_end) }
         defer std.tasks.Task.cancel(move searching)
         let browsing = fork { links.live.run(k.browser_end) }

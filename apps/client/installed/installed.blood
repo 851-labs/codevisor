@@ -1,0 +1,88 @@
+/// Codevisor as it is installed on this computer. `main` asks for it before it opens anything of the person:
+///
+///     let app = client.installed.App.find()
+///     let launch = client.installed.Launch.begin(move app)
+///
+/// It then runs `launch.run` beside the window, and `launch.close` at the end. A program that runs by itself, as
+/// `./b client` does, isn't installed and does none of it.
+namespace client.installed
+
+/// How macOS answered when it was asked to run the server.
+@derive(Copy, Eq) pub enum AgentAnswer { Pending, Started, TurnedOff, Refused }
+
+/// What only the system can say or do about an installed app.
+pub shareable service Computer {
+    /// The build number, or nothing for a program that isn't the released app.
+    fn build() -> Option<u64>
+    /// Keeps a second copy of the app from running. If there is one, it comes to the front and this is false. After an
+    /// update, the program that swapped the app can hold the lock a moment longer, so then this waits for it.
+    fn claim(lock: str) -> bool
+    fn is_on(preference: str) -> bool
+    /// Whether this process is a program inside this app.
+    fn is_own(process: i64) -> bool
+    /// Has the system start the server, in place of one that it runs already. That one has to end first, which can take
+    /// long or never happen. So nobody waits: `agent_answer` says how it went.
+    fn start_agent(name: str)
+    fn agent_answer() -> AgentAnswer
+    /// Whether the app shows something, be it only its icon in the menu bar. The thread of the window answers, so it is
+    /// never true for an app that hangs.
+    fn has_window() -> bool
+    /// From now on a crash leaves its stack in this file, and the system says nothing about it.
+    fn crash_quietly(path: str)
+    fn crash_as_usual()
+    /// From now on the guard can end this version at once, without "Quit Codevisor?".
+    fn quit_without_asking()
+}
+pub shareable extern service Native {
+    fn build() -> i64 = "installed_build"
+    fn claim(lock: [u8]) -> i64 = "installed_claim"
+    fn is_on(preference: [u8]) -> i64 = "installed_is_on"
+    fn is_own(process: i64) -> i64 = "installed_is_own"
+    fn start_agent(name: [u8]) = "installed_start_agent"
+    fn agent_answer() -> i64 = "installed_agent_answer"
+    fn has_window() -> i64 = "installed_has_window"
+    fn crash_quietly(path: [u8]) = "installed_crash_quietly"
+    fn crash_as_usual() = "installed_crash_as_usual"
+    fn quit_without_asking() = "installed_quit_without_asking"
+}
+/// `main` provides both.
+pub layer ThisComputer: Computer needs { Native } {
+    fn build() -> Option<u64> {
+        let build = Native.build()
+        if build > 0 { .Some(build.to_u64()) } else { .None }
+    }
+    fn claim(lock: str) -> bool { Native.claim(lock) == 1 }
+    fn is_on(preference: str) -> bool { Native.is_on(preference) == 1 }
+    fn is_own(process: i64) -> bool { Native.is_own(process) == 1 }
+    fn start_agent(name: str) { Native.start_agent(name) }
+    fn agent_answer() -> AgentAnswer {
+        match Native.agent_answer() { 1 => .Started, 2 => .TurnedOff, 3 => .Refused, _ => .Pending }
+    }
+    fn has_window() -> bool { Native.has_window() == 1 }
+    fn crash_quietly(path: str) { Native.crash_quietly(path) }
+    fn crash_as_usual() { Native.crash_as_usual() }
+    fn quit_without_asking() { Native.quit_without_asking() }
+}
+
+pub struct App { pub build: u64, priv home: str }
+
+/// Only the released app uses what a person has. One that a developer builds has another name for macOS.
+pub fn App.find() -> Option<App> needs { Computer, std.sys.Env } {
+    .Some(App { build: Computer.build()?, home: std.sys.Env.var("HOME")? })
+}
+
+/// Where its server keeps everything.
+pub fn App.data(a: App) -> str { "${a.home}/.codevisor/data" }
+pub fn App.cache(a: App) -> str { "${a.home}/Library/Caches/Codevisor/Client" }
+fn App.update(a: App, name: str) -> str { "${a.home}/.codevisor/update/$name" }
+
+/// The Swift app makes this name out of `com.851labs.HerdMan`, its name for macOS.
+priv const LOCK: str = "app-instance-21420c993e2ae1a3.lock"
+
+/// Whether this is the only Codevisor that runs. The Swift app takes the same lock, and keeps it until the version that
+/// it updates to is in its place.
+pub fn App.claim(a: App) -> bool needs { Computer, std.sys.Fs } {
+    let folder = "${a.home}/Library/Application Support/Codevisor/Runtime"
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return false }
+    Computer.claim("$folder/$LOCK")
+}

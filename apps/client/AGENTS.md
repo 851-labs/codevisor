@@ -43,6 +43,7 @@ An area is done when `./b compare` shows that it matches its picture of the Swif
 | `settings/pages`                             | What is on each page of them, and what its controls do                                |
 | `preferences`, `device`                      | What a person chose and where it is stored, and what this computer allows             |
 | `icons`                                      | Every icon, by what it means                                                          |
+| `installed`                                  | The client as the installed app: its server, and its first start after an update      |
 | `feed`                                       | The feed. `timeline` merges the machines, `column` scrolls, `post` draws one          |
 | `calls`                                      | A feature's questions to the machines, and the answers                                |
 | `samples`                                    | The made-up world for tests, pictures and speed                                       |

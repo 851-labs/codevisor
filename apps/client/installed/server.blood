@@ -1,0 +1,76 @@
+/// The server in this app. macOS runs it, also when the app is closed, and starts it again when it ends.
+namespace client.installed
+
+priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
+/// Set by a person who runs a server of their own on this computer. Then the app starts none.
+priv const STANDALONE: str = "CodevisorUsesStandaloneServer"
+
+/// `server-startup.json`: what the server that started last says about itself.
+@derive(Eq, std.Json) struct ServerStart {
+    pid: i64 = 0
+    /// Servers in TypeScript don't say it.
+    build: u64 = 0
+    state: str = ""
+    code: str = ""
+    work: Option<Work> = .None
+}
+@derive(Eq, std.Json) struct Work { id: str }
+
+fn ServerStart.read(app: App) -> ServerStart needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text("${app.data()}/server-startup.json")).ok() ?? return ServerStart {}
+    (try std.json.decode<ServerStart>(text)).ok() ?? ServerStart {}
+}
+fn ServerStart.progress(s: ServerStart) -> Progress {
+    match s.state {
+        "ready" => .Healthy
+        "failed" if s.code == "SQLITE_CORRUPT" || s.code == "SQLITE_NOTADB" => .DamagedData
+        "failed" => .Failed
+        _ => if s.work is .Some(Work { id: "check-data" }) { .Checking } else { .Starting }
+    }
+}
+
+/// Starts the server, and tells the guard how this start ends, if there is one. Runs beside the window until this task
+/// is cancelled.
+pub fn Launch.run(l: Launch) needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+    if l.start == .Uninstalled { return }
+    let has_own_server = Computer.is_on(STANDALONE)
+    let before = ServerStart.read(l.app)
+    let is_running = before.build == l.app.build && Computer.is_own(before.pid)
+    if !has_own_server && !is_running { Computer.start_agent(AGENT) }
+    if l.start == .Ordinary { return }
+    let end = if has_own_server { Progress.Healthy } else { l.await_server(before, is_running) ?? return }
+    if end == .Healthy { await_window() ?? return }
+    // What comes back in a second must not wait for an answer of the person.
+    if end != .Healthy { Computer.quit_without_asking() }
+    l.say(end)
+    if end == .Healthy { Computer.crash_as_usual() }
+}
+
+/// Passes on every step of the server. One that stands still gets no more time from the guard.
+priv fn Launch.await_server(
+    l: Launch, before: ServerStart, is_running: bool
+) -> Option<Progress> needs { Computer, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+    let last = if is_running { ServerStart {} } else { before.clone() }
+    loop {
+        if !is_running {
+            match Computer.agent_answer() {
+                // The person did that in the system's settings. The old version would have no server either.
+                .TurnedOff => return .Some(.Healthy)
+                .Refused => return .Some(.Failed)
+                .Pending | .Started => {}
+            }
+        }
+        let start = ServerStart.read(l.app)
+        if start != last && start.build == l.app.build {
+            let progress = start.progress()
+            if progress.is_over() { return .Some(progress) }
+            l.say(progress)
+            last = move start
+        }
+        std.tasks.sleep(std.time.millis(LOOK_EVERY_MS.to_i64())) ?? return .None
+    }
+}
+priv fn await_window() -> Option<()> needs { Computer, std.tasks.Tasks } {
+    while !Computer.has_window() { std.tasks.sleep(std.time.millis(LOOK_EVERY_MS.to_i64())) ?? return .None }
+    .Some(())
+}
