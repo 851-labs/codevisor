@@ -117,6 +117,17 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
     let family = device.device_type.product_family
     let shot = s.shot
     let extra: f32 = if shot is .Idle | .Choosing(_) { 0.0 } else { 42.0 }
+    let bar = ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center, gap: 8.0, pad: ui.Insets.all(8.0) }
+    v.row("manage", bar) { mut v =>
+        s.device_button(size.w - 118.0, p, mut v)
+        v.spacer("between", .Fill, .Fixed(1.0))
+        let settings = client.icons.Icon.DeviceSettings.symbol()
+        let toggle = Msg.Panel(.Toggle(kit.anchor(v, "settings")))
+        let gear = kit.IconButton { is_on: s.popover.is_open() }
+        kit.icon_button(mut v, "settings", "Device Settings…", settings, gear, p, move toggle)
+        let more = client.icons.Icon.DeviceActions.symbol()
+        kit.icon_button(mut v, "actions", "Manage Simulator", more, kit.IconButton { opens_menu: true }, p, .Manage)
+    }
     let area = ui.Size { w: std.num.max(1.0, size.w - 52.0), h: std.num.max(1.0, size.h - 154.0 - extra) }
     let layout = a.bezel.layout(a.geometry, image)
     let fit = layout.fit(area, image)
@@ -126,6 +137,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         radius: layout.outside * fit.scale
     })
     let box = ui.Box { w: .Fixed(fit.outer.w), h: .Fixed(fit.outer.h), style: bezel }
+    v.spacer("above", .Fixed(1.0), .Fill)
     v.stack("device", box) { mut v =>
         layout.hardware(fit, a.id, a.contacts.hardware, mut v)
         kit.place(mut v, "display", fit.screen) { mut v =>
@@ -157,6 +169,7 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
             v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
         }
     }
+    v.spacer("below", .Fixed(1.0), .Fill)
     let row = ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }
     let pill = ui.Box {
         w: .Hug, h: .Hug, align: .Center, pad: ui.Insets.all(2.0)
@@ -204,13 +217,6 @@ fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevic
         }
     }
     shot.status(p, mut v)
-    v.row("manage", row) { mut v =>
-        s.device_button(size.w - 118.0, p, mut v)
-        let settings = client.icons.Icon.DeviceSettings.symbol()
-        kit.icon_button(mut v, "settings", "Device Settings…", settings, kit.IconButton {}, p, .Settings)
-        let more = client.icons.Icon.DeviceActions.symbol()
-        kit.icon_button(mut v, "actions", "Manage Simulator", more, kit.IconButton { opens_menu: true }, p, .Manage)
-    }
 }
 
 pub fn State.surface_id(s: State) -> ui.Id {
