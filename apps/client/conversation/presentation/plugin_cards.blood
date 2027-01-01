@@ -49,6 +49,8 @@ test "a plugin button belongs to one chat row and stops working once it connects
     let t = client.chats.Turn { id: "one", parts: [.Asked(interaction.clone())], progress: .Ended { seconds: 1 } }
     s.known.items = [.Turn(t.clone())]
     let row = row_id("one", "question setup")
+    assert s.setup_at(row, .Open).is_none()
+    assert s.setup_at(row, .Decline).is_none()
     assert s.plugin_at(row) == .Some(.PluginSettings(.Installed("notes")))
     assert s.plugin_at(row_id("two", "question setup")).is_none()
     interaction.outcome = .Answered([])

@@ -5,7 +5,8 @@
 - Route each pending request by kind to an in-turn picker or transcript card. Keep focus and drafts per question ID. Show question count, descriptions, recommended option, single or multiple selection, Other with editor and free text. Keep earlier answers when paging. Require a valid answer before submission. Long lists scroll with highlight.
 - ↑/↓ move highlight within bounds, ← back, → next, 1–9 choose a valid row, Space toggles, Return advances or submits. Focus Other for typing. Escape dismisses without an answer. Gate repeat input while submitting. Ignore replaced requests. Let the user return to an outstanding transcript question.
 - Show Implement Plan or Request Changes with optional feedback. Preserve proposed plan text. Completed transcript cards expand and collapse answers. Distinguish answered, dismissed and no answer because agent advanced. A historical card cannot submit again.
-- Setup requests can ask for computer use permission, Chrome connection or plugin setup. Show connected, missing, unavailable and declined. Offer Set Up, Not Now, Allow Computer Use, Open Extensions, Show Folder, Open Web Store or Connect as appropriate. Explain removal of a conflicting extension. Return outcome to the requesting turn.
+- Computer Use and Chrome requests offer Set Up and Not Now. Return the outcome to the requesting turn. Offer Allow Computer Use, Open Extensions, Show Folder, Open Web Store or Connect as appropriate. Explain removal of a conflicting extension.
+- Plugin cards offer Connect. Closing setup leaves the offer in the chat. Show Unavailable when there is no plugin to open and Connected when the server confirms setup.
 - `/goal` arms the composer. Edit loads current goal and saves previous draft. Esc backs out. Show Active, Paused, Blocked, Usage limited, Budget limited or Complete. Pause, Resume, Edit or confirm Clear Goal. Disable while offline, reconnecting or updating. No extra global shortcut.
 
 ## State and service
@@ -54,13 +55,18 @@ A Computer Use or Chrome request with a transcript entry offers Set Up and Not N
 
 On Linux, a test agent and the scratch server’s automation broker exercised both sheets, Escape, declining directly from the turn and reloading the resulting history. The broker returned false for Computer Use and dismissed for Chrome. The Chrome prompt was simulated on a machine without Chrome. The client showed the missing browser and Check Again. A second scratch server emitted plugin requests and connection changes. The matching card changed to Connected and stayed connected on reload. A missing catalog entry showed an error in Settings.
 
-The server’s current `plugin_setup` event is a nonblocking offer. Its broker reports requested immediately and later notifies the original chat on connection. The protocol exposes pending and connected, with no decline call. Sending a question cancellation for a setup ID could affect the wrong interaction.
+### Plugin requests
+
+Swift’s [PluginSetupCard](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/PluginSetupCard.swift) offers Connect without a Not Now button. Closing the [setup sheet](../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Transcript/PluginSetupHost.swift) leaves the card available. The Blood client opens the same setup flow in Settings. Closing it sends no answer.
+
+Both servers immediately return `requested` and tell the agent to end its turn. Once the plugin is ready, the server sends `plugin.setup_finished` to the requesting chat and updates that card to Connected by setup ID. This can happen after another turn starts. The client never submits a question answer for a plugin offer.
+
+On Linux, [the scratch run](https://github.com/851-labs/codevisor/pull/3290) opened Connect from an answer, installed the sample plugin, enabled it and added an account from Settings. The original card showed Connected and OpenCode received the completion. The connected card survived a reload.
 
 ## Left
 
 - [ ] (S) Grant Accessibility and Screen Recording from the requesting chat on a Mac and see the agent continue. (waits for client-control on a Mac)
 - [ ] (M) Finish connecting Chrome through Extensions, the extension folder or the Web Store. Remove a conflicting copy and see the requesting turn change to connected. (waits for a machine with Chrome)
-- [ ] (M) Finish a requested plugin connection from its setup page and see the reply in the requesting chat. Choose Not Now to decline a plugin request. (waits for client-plugins and server support for declining)
 
 ## Swift references
 
