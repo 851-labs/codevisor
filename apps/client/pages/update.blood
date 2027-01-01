@@ -57,7 +57,11 @@ priv fn State.on_content(
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
     if s.tabs[i].leaves[j].content.has_edits() { s.tabs[i].lifetime = .Permanent }
-    if out is .Some(.Becomes { title, .. }) { s.tabs[i].leaves[j].title = title }
+    match out {
+        .Some(.Becomes { title, .. }) => s.tabs[i].leaves[j].title = title
+        .Some(.OpenFile(path)) => s.open_file(path, false)
+        .None => {}
+    }
 }
 /// The tab after it is selected when it was the one that showed, or else the one before.
 priv fn State.close_tab(mut s: State, i: u64) -> Option<Out> {
@@ -121,7 +125,7 @@ priv fn State.select(mut s: State, i: u64) -> Option<Out> {
     .None
 }
 
-pub fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>) -> Vec<Msg> {
+pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Vec<Msg> {
     let out: Vec<Msg> = []
     for tab in s.tabs {
         for l in tab.leaves {
@@ -161,12 +165,14 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
     s.refresh_strip()
 }
 
-pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
-    needs { client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals } {
+pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs {
+    client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
+} {
     let out: Vec<Msg> = []
-    for tab in s.tabs {
+    for i in 0..s.tabs.len() {
+        let tab = s.tabs[i]
         for l in tab.leaves {
-            if move l.content.ask(space, tab.id.text, l.pane.n) is .Some(m) {
+            if move l.content.ask(space, tab.id.text, l.pane.n, i == s.selected) is .Some(m) {
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move m })
             }
         }

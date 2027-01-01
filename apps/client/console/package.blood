@@ -3,7 +3,7 @@ Package {
     name: "client.console"
     caps: [.Clock, .Net, .Random, .Scheduler]
     deps: [
-        Dep { name: "api" }, Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.workspaces" }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "core" }
         Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }

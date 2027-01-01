@@ -16,10 +16,14 @@ pub fn Snapshot.has_new_question(before: Snapshot, workspaces: Vec<Workspace>) -
 test "only a new question in a known workspace asks for attention" {
     let waiting = Snapshot { workspaces: [Workspace {
         id: WorkspaceId { text: "w" }, title: "w", machine: MachineId { text: "m" }
-        tabs: [Tab { id: TabId { text: "t" }, title: "t", content: .Chat { attention: .Question } }]
+        tabs: [Tab { id: TabId { text: "t" }, title: "t", content: .Chat {
+            id: ChatId { text: "c" }, attention: .Question
+        } }]
     }] }
     let working = waiting.clone()
-    working.workspaces[0].tabs[0].content = .Chat { attention: .Working }
+    working.workspaces[0].tabs[0].content = .Chat {
+        id: ChatId { text: "c" }, attention: .Working
+    }
     assert working.has_new_question(waiting.workspaces)
     assert !waiting.has_new_question(waiting.workspaces) && !Snapshot {}.has_new_question(waiting.workspaces)
     assert !waiting.has_new_question(working.workspaces)

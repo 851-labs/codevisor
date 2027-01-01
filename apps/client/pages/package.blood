@@ -4,6 +4,6 @@ Package {
     caps: []
     deps: [
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
-        Dep { name: "client.contents", allow_ffi: true }, Dep { name: "client.workspaces" }
+        Dep { name: "client.chats" }, Dep { name: "client.contents", allow_ffi: true }, Dep { name: "client.workspaces" }
     ]
 }

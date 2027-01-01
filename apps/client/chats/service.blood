@@ -1,0 +1,98 @@
+/// The chats of the machines, as they go on. `client.chats.live` has the live layer, and `client.samples` the mock.
+namespace client.chats
+
+pub service Chats {
+    /// Tells all that is said in a chat, and then each change. When many others were opened after it, it ends with
+    /// `Change.Closed`.
+    fn open(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId)
+    /// Gets the items before the first.
+    fn load_earlier(chat: client.workspaces.ChatId)
+    /// Gives the id of the prompt. It is in `Chat.waiting` from now on, until its turn begins. The chat has to be open.
+    fn send(chat: client.workspaces.ChatId, text: str) -> str
+    /// Sends one again that was refused, or takes it away.
+    fn retry(chat: client.workspaces.ChatId, prompt: str)
+    fn discard(chat: client.workspaces.ChatId, prompt: str)
+    /// Stops what the agent does.
+    fn stop(chat: client.workspaces.ChatId)
+    /// What is new since the last call, at most one for each chat.
+    fn take_events() -> Vec<ChatEvent>
+}
+/// Oldest change first.
+@derive(Eq, Show) pub struct ChatEvent { pub chat: client.workspaces.ChatId, pub changes: Vec<Change> }
+@derive(Eq, Show) pub enum Change {
+    /// All that it has, in place of what was known.
+    Whole(Chat)
+    /// It is different, or new, and then it goes to the end.
+    Item(Item)
+    /// All prompts that wait, in place of those before.
+    Waiting(Vec<WaitingPrompt>)
+    /// They go before the first item.
+    Earlier { items: Vec<Item>, has_earlier: bool }
+    /// It can't be read, and why.
+    Failed { reason: str }
+    /// Nobody tells it any more. Whoever shows it opens it again.
+    Closed
+}
+
+/// Adds a change that comes after all of `changes`. It takes the place of one that it makes pointless, so a window that
+/// is busy has little to do later.
+pub fn add_change(mut changes: Vec<Change>, move change: Change) {
+    if change is .Whole(_) { changes = [] }
+    let old: Option<u64> = match change {
+        .Item(item) => changes.find_index({ c => c is .Item(before) && before.id() == item.id() })
+        .Waiting(_) => changes.find_index({ c => c is .Waiting(_) })
+        .Whole(_) | .Earlier { .. } | .Failed { .. } | .Closed => .None
+    }
+    match old { .Some(i) => changes[i] = move change, .None => changes.push(move change) }
+}
+
+/// Takes a change in. `Failed` and `Closed` say nothing about what is in the chat.
+pub fn Chat.apply(mut c: Chat, move change: Change) {
+    match move change {
+        .Whole(all) => c = move all
+        .Item(item) => c.put(move item)
+        .Waiting(all) => c.waiting = move all
+        .Earlier { items, has_earlier } => {
+            let later = std.mem.replace(mut c.items, move items)
+            c.items.append_move(move later)
+            c.has_earlier = has_earlier
+        }
+        .Failed { .. } | .Closed => {}
+    }
+}
+/// Puts an item in place of the one with its id, or at the end.
+pub fn Chat.put(mut c: Chat, move item: Item) {
+    // What changes is nearly always one of the last.
+    let i = c.items.len()
+    while i > 0 && c.items[i - 1].id() != item.id() { i -= 1 }
+    if i == 0 { c.items.push(move item) } else { c.items[i - 1] = move item }
+}
+
+priv fn prompt(id: str) -> Item { .Prompt(Prompt { id: id.clone(), text: id.clone() }) }
+priv fn turn(id: str, text: str) -> Item {
+    let said = Message { id: id.clone(), text: text.clone() }
+    .Turn(Turn { id: id.clone(), messages: [said], progress: .Running(.Writing) })
+}
+test "changes that wait for a busy window come to the same as each by itself" {
+    let changes: Vec<Change> = [
+        .Item(prompt("b")), .Item(turn("t", "He")), .Waiting([]), .Item(prompt("c")), .Item(turn("t", "Hello"))
+        .Earlier { items: [prompt("z")], has_earlier: true }, .Waiting([WaitingPrompt {
+            prompt: Prompt { id: "w", text: "w" }, stage: .Queued
+        }])
+    ]
+    let each = Chat { items: [prompt("a")] }
+    let merged: Vec<Change> = []
+    for c in changes { each.apply(c.clone()); add_change(mut merged, c.clone()) }
+    assert merged.len() == 5
+    let once = Chat { items: [prompt("a")] }
+    for c in move merged { once.apply(move c) }
+    assert once == each
+    assert [i.id().to_owned() for i in once.items] == ["z", "a", "b", "t", "c"]
+    assert once.items[3] == turn("t", "Hello") && !once.is_running()
+}
+test "the whole chat makes what came before it pointless" {
+    let changes: Vec<Change> = [.Item(prompt("a")), .Waiting([])]
+    add_change(mut changes, .Whole(Chat { items: [turn("t", "")] }))
+    add_change(mut changes, .Item(turn("t", "Hi")))
+    assert changes == [.Whole(Chat { items: [turn("t", "")] }), .Item(turn("t", "Hi"))]
+}

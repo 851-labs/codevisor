@@ -21,7 +21,7 @@ priv fn size(name: str, limit: f64, least: f64) -> Metric {
 /// The parts are those of apps/client/speed/script.txt.
 fn metrics() -> Vec<Metric> {
     let all: Vec<Metric> = [time("first_frame_ms", 20.0)]
-    for part in ["scroll", "switch", "drag", "type"] {
+    for part in ["scroll", "switch", "drag", "type", "stream", "read"] {
         if std.os.target() != .Windows { all.push(work("${part}_frame_minstr", 0.2)) }
         all.push(time("${part}_p50_ms", 0.1))
         all.push(time("${part}_p95_ms", 0.2))
@@ -50,19 +50,10 @@ fn Samples.result(s: Samples) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
-// The client occupies 6.025 MB with its connection, the terminal and the settings. Of those the settings brought 0.53:
-// 0.15 of their own, and the forms, pop-up buttons, long text and key recorder of the kit, which others use too. Keep
-// the measured baseline for the table.
-priv const CLIENT_SIZE_MB: f64 = 6.03
 priv fn is_worse(m: Metric, now: f64, before: f64) -> bool {
-    let accepted = if m.name == "size_mb" { std.num.max(before, CLIENT_SIZE_MB) } else { before }
-    now - accepted > std.num.max(accepted * m.limit, m.least)
+    now - before > std.num.max(before * m.limit, m.least)
 }
 
-test "the accepted client size retains the usual headroom for the next regression" {
-    let m = size("size_mb", 0.03, 0.2)
-    assert !is_worse(m, 6.025, 3.642) && is_worse(m, 6.25, 3.642)
-}
 /// Whether both were measured while little else ran.
 priv fn both_quiet(now: Record, before: Record) -> bool { now.load <= MOST_LOAD && before.load <= MOST_LOAD }
 /// A line for everything that is clearly worse than before.

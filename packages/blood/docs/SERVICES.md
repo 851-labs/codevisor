@@ -52,6 +52,25 @@ After a lost connection it goes on from its cursor, so only what changed is sent
 
 **While a machine is away** everything it had stays, and its row says so. A question to it is answered at once with the reason, instead of after a time limit. What it says for the first time after a start makes no notice, because it is from before.
 
+## A chat
+
+`client.chats` has the words for what is said in a chat and the service for it, `client.chats.live` is the live layer, and `client.conversation` shows it. They are the example to copy for something that streams.
+
+**Following.** `Chats.open` starts a task for the chat. It asks for the last 30 items (`GET /v1/sessions/ID/transcript`), which end at a cursor, and follows the chat's own socket (`/v1/sessions/ID/events/socket?since=CURSOR`) from there. After a lost connection it goes on from its cursor, with the same waits as above, and what was said stays on screen. When events are missing it asks for the items again. A chat is opened when somebody sees it for the first time. At most 16 are followed. One more ends the one that was opened longest ago, which is asked for again when somebody looks at it. One with a prompt that isn't in a turn yet is never ended.
+
+**What the window gets.** Not the server's events, but what is different in the chat: this item is now so, this is what waits. Each item comes whole, so a change that replaces another one loses nothing. While the window is busy the worker joins them, and a hundred pieces of an answer are one change.
+
+**Text that streams** comes in pieces that say where they begin, counted in UTF-16 units. A piece that is known already adds nothing, one that overlaps adds only its end, and a newer `generation` begins the text again. `chats/live/patches.blood` is all of that.
+
+**What a person sends shows at once**, before the machine has it:
+
+1. `Chats.send` gives the prompt an id. The row that shows now is the one that stays.
+2. The worker sends it. If the machine is away, or the connection ends before the answer, it sends it again with the same id. The server answers a repeated id with its first answer, so it's never there twice.
+3. It waits under the chat until the event with its id says that it is part of it. One that the machine keeps for later is marked as queued.
+4. A no from the machine stays with its reason, and the person can try again or discard it.
+
+When the program ends it waits for what is still to be sent, as long as quitting may take. A prompt that doesn't get there by then is lost.
+
 ## What waits between threads
 
 1. Every channel and every list that one thread fills and another empties has a bound, and a line beside it says what happens when it is full.
@@ -62,7 +81,7 @@ After a lost connection it goes on from its cursor, so only what changed is sent
 
 ## When the other end is lost
 
-- Nothing that changes something is asked twice. If the connection ends in the middle of it, the answer is that nobody knows whether it was done, and the app says so.
+- Nothing that changes something is asked twice. If the connection ends in the middle of it, the answer is that nobody knows whether it was done, and the app says so. The exception is what carries an id that the server knows again, as a prompt does.
 - What only reads is asked again.
 - What was seen last stays on screen.
 

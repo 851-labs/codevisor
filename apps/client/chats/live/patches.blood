@@ -1,0 +1,70 @@
+/// A text that grows. The server sends the new part and where it starts, so a part that comes twice does no harm.
+namespace client.chats.live
+
+/// The server counts in UTF-16, as JavaScript does.
+struct Written {
+    message: str
+    length: u64
+    /// The server counts up when it writes a text anew.
+    generation: i64
+}
+struct Patch { text: str, offset: u64, generation: i64 }
+
+fn Written.of(message: str, text: str, generation: i64) -> Written {
+    Written { message: message.clone(), length: utf16_len(text), generation }
+}
+/// Whether `text` is different now. A part after a gap is left out: the text is complete again when the turn ends.
+fn Written.take(mut w: Written, mut text: str, patch: Patch) -> bool {
+    if patch.generation < w.generation { return false }
+    let is_new = patch.generation > w.generation
+    if is_new {
+        text = ""
+        w.length = 0
+        w.generation = patch.generation
+    }
+    if patch.offset > w.length { return is_new }
+    let more = after_utf16(patch.text, w.length - patch.offset)
+    if more.is_empty() { return is_new }
+    text.push(more)
+    w.length += utf16_len(more)
+    true
+}
+
+/// How many units a scalar with this first byte takes.
+priv fn units(first: u8) -> u64 { if first >= 0xf0 { 2 } else if first & 0xc0 == 0x80 { 0 } else { 1 } }
+priv fn utf16_len(text: str) -> u64 {
+    let bytes: [u8] = text
+    let n: u64 = 0
+    for b in bytes { n += units(b) }
+    n
+}
+/// What is left of `text` after its first `count` units.
+priv fn after_utf16(text: str, count: u64) -> view str {
+    let bytes: [u8] = text
+    let left = count
+    let i: u64 = 0
+    while i < bytes.len() && (left > 0 || units(bytes[i]) == 0) {
+        left = left.saturating_sub(units(bytes[i]))
+        i += 1
+    }
+    text[i..]
+}
+
+priv fn written(text: str, patches: Vec<(str, u64, i64)>) -> str {
+    let out = text.clone()
+    let w = Written.of("m", text, 0)
+    for (more, offset, generation) in patches {
+        let _ = w.take(mut out, Patch { text: more.clone(), offset, generation })
+    }
+    assert w.length == utf16_len(out)
+    out
+}
+test "parts of a text come twice, overlap, leave a gap, or begin anew" {
+    assert written("Hel", [("lo", 3, 0), ("lo", 3, 0), ("lo you", 3, 0)]) == "Hello you"
+    assert written("Hel", [("far", 9, 0), ("lo", 3, 0)]) == "Hello"
+    assert written("Draft", [("Answer", 0, 1), ("x", 5, 0)]) == "Answer"
+}
+test "offsets count as JavaScript does" {
+    assert utf16_len("aé🙂") == 4
+    assert written("🙂", [("🙂é", 0, 0), ("!", 3, 0)]) == "🙂é!"
+}

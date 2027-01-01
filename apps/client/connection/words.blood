@@ -67,7 +67,10 @@ priv fn tab_of(
             for x in session {
                 title = if (w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
             }
-            .Chat { attention: if session.is_empty() { .None } else { attention_of(session[0]) } }
+            if session.is_empty() { .NewChat } else {
+                let id = client.workspaces.ChatId { text: session[0].id.clone() }
+                .Chat { id, attention: attention_of(session[0]) }
+            }
         }
         "terminal" => {
             if p.live_title is .Some(live) && !live.is_empty() { title = live.clone() }

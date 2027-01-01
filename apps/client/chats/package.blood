@@ -1,0 +1,6 @@
+/// Words: what is said in a chat, and the service that tells it and takes what a person sends.
+Package {
+    name: "client.chats"
+    caps: []
+    deps: [Dep { name: "client.workspaces" }]
+}

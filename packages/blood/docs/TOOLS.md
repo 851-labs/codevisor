@@ -123,6 +123,8 @@ With `--bench`, `--script`, `--shot` and `--pictures` the window opens behind th
 | --- | --- |
 | `first_frame_ms` | from the start of the program to its first frame |
 | `scroll_frame_ms`, `switch_frame_ms`, `drag_frame_ms` | CPU time of a frame at the 95th percentile while the sidebar scrolls, the workspace changes, or a divider is dragged |
+| `stream_frame_minstr` and the like | the same while an answer comes in at the end of a chat with 400 items |
+| `read_frame_minstr` and the like | the same while that chat scrolls |
 | `scroll_frame_minstr` and the like | millions of instructions for each of these frames. They hardly change on a busy Mac |
 | `idle_frames` | frames drawn while nothing happened. It must be 0 |
 | `memory_mb`, `memory_many_mb`, `size_mb` | the app at rest, the same with very many workspaces, and its program on the disk |

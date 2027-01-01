@@ -1,0 +1,61 @@
+/// The chats that are open, as all tasks of the worker know them.
+namespace client.chats.live
+
+/// So many chats are followed at a time. One more ends the one that was opened longest ago.
+priv const MAX_FOLLOWED: u64 = 16
+
+struct Hub {
+    /// The one that was opened last is last.
+    followed: Vec<Followed> = []
+    last_number: u64 = 0
+    /// The last flush that was asked for, and is done once nothing is left to send.
+    flush_id: u64 = 0
+}
+// Independent: a prompt can be on its way before the server has said what is in its chat.
+struct Followed {
+    /// Names it for its tasks. Never used again, so a task of one that was closed finds nothing.
+    number: u64
+    machine: client.workspaces.MachineId
+    chat: client.workspaces.ChatId
+    /// There once its server has answered.
+    record: Option<Record> = .None
+    outgoing: Vec<Outgoing> = []
+    /// Whether a task sends what is unsent.
+    is_sending: bool = false
+}
+fn Followed.has_unsent(f: Followed) -> bool { f.outgoing.any({ o => o.stage is .Unsent }) }
+
+/// Opens a chat, or says again what is known of it. Gives the number of one that nobody follows yet.
+fn Hub.open(
+    mut h: Hub, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
+) -> Option<u64> {
+    if h.index_of_chat(chat) is .Some(i) {
+        let again = h.followed.try_remove(i) ?? return .None
+        h.followed.push(move again)
+        return .None
+    }
+    h.last_number += 1
+    h.followed.push(Followed { number: h.last_number, machine: machine.clone(), chat: chat.clone() })
+    .Some(h.last_number)
+}
+/// Takes one away when there are too many: the one opened longest ago that has nothing left to send.
+fn Hub.close_oldest(mut h: Hub) -> Option<Followed> {
+    if h.followed.len() <= MAX_FOLLOWED { return .None }
+    h.followed.try_remove(h.followed.find_index({ f => f.outgoing.is_empty() })?)
+}
+fn Hub.index_of_chat(h: Hub, chat: client.workspaces.ChatId) -> Option<u64> {
+    h.followed.find_index({ f => f.chat == chat })
+}
+fn Hub.index_of(h: Hub, number: u64) -> Option<u64> { h.followed.find_index({ f => f.number == number }) }
+fn Hub.has_unsent(h: Hub) -> bool { h.followed.any({ f => f.has_unsent() }) }
+
+test "one chat more than can be followed ends the oldest, but never one that still sends" {
+    let h = Hub {}
+    let machine = client.workspaces.MachineId { text: "m" }
+    for i in 0..MAX_FOLLOWED { assert h.open(machine, client.workspaces.ChatId { text: "$i" }) == .Some(i + 1) }
+    h.followed[0].outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "p" }, stage: .Unsent }]
+    assert h.open(machine, client.workspaces.ChatId { text: "1" }) is .None && h.close_oldest() is .None
+    assert h.open(machine, client.workspaces.ChatId { text: "new" }) is .Some(_)
+    assert h.close_oldest() is .Some(f) && f.chat.text == "2"
+    assert h.close_oldest() is .None && h.index_of(1) == .Some(0)
+}

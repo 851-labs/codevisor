@@ -10,7 +10,7 @@ priv const MAX_WAIT_NS: u64 = 10_000 * NS_PER_MS
 /// An app that was told to stop may finish what it does for this long.
 priv const MAX_STOP_NS: u64 = 3000 * NS_PER_MS
 /// A bench's script stops here, whatever it waits for. With the rest around it a bench stays under 20 s.
-priv const MAX_BENCH_MS: u64 = 14000
+priv const MAX_BENCH_MS: u64 = 20000
 /// How often the HUD draws itself while frames arrive.
 priv const HUD_INTERVAL_NS: u64 = 200 * NS_PER_MS
 /// Where pictures go when nobody says.

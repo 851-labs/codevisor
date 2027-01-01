@@ -1,0 +1,88 @@
+/// A chat from a server that a test writes, through lost connections.
+namespace client.chats.live
+
+/// Any address, for every machine.
+priv layer OneMachine(url: str): client.calls.Addresses {
+    fn address(_machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: url.clone() })
+    }
+}
+priv fn event(id: i64, kind: str, payload: str) -> str {
+    "{\"id\":$id,\"serverId\":\"s\",\"kind\":\"$kind\",\"subjectId\":\"c\",\"createdAt\":\"2026-01-01T00:00:09.000Z\",\"payload\":$payload}"
+}
+/// Takes events in until the chat reads `expected`, or for five seconds. Gives how it reads then.
+priv fn read_until(
+    mut c: client.chats.Chat, mut failed: str, expected: str
+) -> str needs { client.chats.Chats, std.sys.Clock } {
+    let deadline = worker.now_ms() + 5000
+    while worker.now_ms() < deadline {
+        for one in move client.chats.Chats.take_events() {
+            for change in one.changes {
+                if change is .Failed { reason } { failed = "${one.chat.text}: $reason" }
+            }
+            if one.chat.text == "c" { for change in move one.changes { c.apply(move change) } }
+        }
+        if line(c) == expected || failed == expected { return expected.clone() }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    line(c)
+}
+@tag("live") test "an answer and a prompt get through lost connections, each once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let socket = "/v1/sessions/c/events/socket?since="
+        let prompt = "/v1/sessions/c/prompt"
+        let half = answer("t", "Hel", r#","isGenerating":true,"messageId":"m""#)
+        let more = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"lo","offset":3,"generation":0,"chatItemId":"t"}"#
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(page(4, [user("a", "One"), half], "")))
+            ("${socket}4&", .LastMessages([event(5, "session.output", more)]))
+            (prompt.clone(), .Silence)
+            (prompt.clone(), .Json(r#"{"accepted":true,"sessionId":"c","delivered":"sent"}"#))
+            ("/v1/sessions/c/cancel", .Json("{}"))
+            ("/v1/sessions/gone/transcript", .Refusal(404, r#"{"error":"No such chat"}"#))
+            ("/v1/sessions/gone/transcript", .Refusal(404, r#"{"error":"Still no such chat"}"#))
+        ]))
+        let (client_end, worker_end) = open()
+        let (shown, failed) = (client.chats.Chat {}, "")
+        let machine = client.workspaces.MachineId { text: "m" }
+        let (chat, gone) = (client.workspaces.ChatId { text: "c" }, client.workspaces.ChatId { text: "gone" })
+        provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end) }
+                client.chats.Chats.open(machine, chat)
+                let first = read_until(mut shown, mut failed, "One? | t: Hello (Writing)")
+                // The server takes it, but the answer is lost. Nothing is heard of it yet.
+                let id = client.chats.Chats.send(chat, "Two")
+                let sent = read_until(mut shown, mut failed, "One? | t: Hello (Writing) | [Two Sending]")
+                let saved = client_end.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+                let echo = "{\"role\":\"user\",\"messageId\":\"$id\",\"text\":\"Two\",\"startsTurn\":true}"
+                script.with { mut s => s.add("${socket}5&", .Messages([
+                    event(6, "session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"t"}"#)
+                    event(7, "session.output", echo)
+                    event(8, "session.updated", r#"{"turnState":"started","chatItemId":"u"}"#)
+                ])) }
+                let second = read_until(mut shown, mut failed, "One? | t: Hello (9s) | Two? | u:  (Thinking)")
+                client.chats.Chats.stop(chat)
+                client.chats.Chats.open(machine, gone)
+                let refused = read_until(mut shown, mut failed, "gone: No such chat")
+                client.chats.Chats.open(machine, gone)
+                let again = read_until(mut shown, mut failed, "gone: Still no such chat")
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert first == "One? | t: Hello (Writing)"
+                assert sent == "One? | t: Hello (Writing) | [Two Sending]" && saved
+                assert second == "One? | t: Hello (9s) | Two? | u:  (Thinking)"
+                assert (refused, again) == ("gone: No such chat", "gone: Still no such chat")
+                let prompts = script.with { s => [a.clone() for a in s.asked if a.starts_with(prompt)] }
+                // It went twice, and is the same one for the server.
+                assert prompts.len() == 2 && prompts[0] == prompts[1] && std.text.contains(prompts[0], id)
+                assert script.with({ s => s.asked.any({ a => a.starts_with("/v1/sessions/c/cancel") }) })
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}

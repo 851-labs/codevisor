@@ -7,7 +7,7 @@ fn Choice.title(c: Choice) -> str {
 }
 fn Choice.content(c: Choice) -> client.workspaces.TabContent {
     match c {
-        .Chat => .Chat { attention: .None }, .Terminal => .Terminal, .Browser => .Browser { address: "" }
+        .Chat => .NewChat, .Terminal => .Terminal, .Browser => .Browser { address: "" }
         .Changes => .Changes
     }
 }
