@@ -5,6 +5,7 @@ pub struct Harnesses {
     pub machines: client.remote.OnMachines<Vec<Harness>> = client.remote.no_machines()
     priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
     priv sign_ins: Vec<SignInRun> = []
+    priv watch: Watch = .Idle
     /// Sign-ins that the person gave up, for the machine to forget too.
     priv cancelled: Vec<(client.workspaces.MachineId, str, Flow)> = []
     /// What they have to say, for the window to show.
@@ -17,7 +18,7 @@ pub struct Harnesses {
 }
 
 /// Something came in, or was sent.
-pub enum Update { Sent(Question, core.RequestId), Cancelled, Event(Event) }
+pub enum Update { Poll, Sent(Question, core.RequestId), Cancelled, Event(Event) }
 pub enum Question {
     List(client.workspaces.MachineId)
     Deed(Target)
@@ -130,6 +131,7 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
         .Sent(.Deed(target), id) => h.deeds.sent(target, id)
         .Sent(.SignIn(machine, harness), id) => h.set_sign_in_ask(machine, harness, .Sent(id))
         .Cancelled => h.cancelled.clear()
+        .Poll => h.poll()
         .Event(.Listed(id, answer)) => {
             if answer is .Ok(all) { for one in all { if one.notice is .Some(said) { h.say(said.clone()) } } }
             if h.machines.take(id, move answer) { h.end_finished_sign_ins() }
@@ -139,6 +141,7 @@ pub fn Harnesses.on(mut h: Harnesses, move u: Update) -> Option<Turn> {
             .Some(.Do { machine, .. }) => h.machines.want(.Some(machine))
             .None => {}
         }
+        .Event(.Created(id, account)) => h.created(id, account)
         .Event(.SignIn(id, answer)) => return h.take_step(id, move answer)
         .Event(.Changed(machine)) => h.machines.want(.Some(machine))
     }

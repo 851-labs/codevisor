@@ -33,7 +33,8 @@ fn Tab.draw_leaf(
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
-                leaf.content.draw(leaf.title, keys, size, p, mut v, bar, placement, one.is_focused)
+                let layout = client.contents.PaneLayout { header: bar, placement, selected: one.is_focused }
+                leaf.content.draw(leaf.title, keys, size, p, mut v, layout)
             }
             if several && !one.is_focused {
                 let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
@@ -92,6 +93,7 @@ fn Tab.draw_header(
 pub fn State.pane_bar(s: State, width: f32) -> client.workspaces.PaneBar {
     let t = s.tabs[s.selected]
     if width < 680.0 || t.leaves.len() != 1 || t.panes.tree.docked_count() != 1 { return .Pane }
+    if t.leaves[0].content is .Web(_) { return .Window(0.0) }
     if t.leaves[0].content is .Editor(_) { return .Window(width - 240.0) }
     if t.leaves[0].content is .Review(_) { .Window(100.0) } else { .Pane }
 }

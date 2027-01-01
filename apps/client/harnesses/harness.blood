@@ -11,8 +11,10 @@ namespace client.harnesses
     pub sign_in: SignIn = .NotNeeded
     pub accounts: Vec<Account> = []
     pub accounts_count_for: Scope = .ThisMachine
+    pub new_scope: Scope = .ThisMachine
     /// How one can sign in, and so get one more account.
     pub methods: Vec<Method> = []
+    pub capacity: AccountLimit = .Several
     pub notice: Option<Notice> = .None
 }
 /// What a person has to know once, such as that they are signed in on all their machines now.
@@ -27,6 +29,7 @@ namespace client.harnesses
 }
 /// Some harnesses share one sign-in among all machines, and others need one on each.
 @derive(Copy, Eq) pub enum Scope { AllMachines, ThisMachine }
+@derive(Copy, Eq) pub enum AccountLimit { Single, Several }
 @derive(Eq) pub enum Program {
     /// It isn't there. `ways` are how it can be installed, the best one first.
     Missing { ways: Vec<Way> }
@@ -57,6 +60,9 @@ pub fn SignIn.is_missing(s: SignIn) -> bool {
     pub sign_in: SignIn = .SignedIn
     /// The one that the program made by itself stays.
     pub can_remove: bool = true
+    pub scope: Scope = .ThisMachine
+    pub can_login: bool = true
+    pub can_logout: bool = true
 }
 @derive(Eq) pub struct Method { pub id: str, pub name: str, pub kind: MethodKind }
 @derive(Copy, Eq) pub enum MethodKind { Browser, Key }
@@ -86,7 +92,7 @@ pub fn Step.url(s: Step) -> Option<str> {
     /// Looks again whether it works.
     Check
     /// By the id of an account.
-    Use(str), SignOut(str), Remove(str)
+    Use(str), SignOut(str), Remove(str), Rename(str, str)
 }
 
 pub fn Harness.is_missing(h: Harness) -> bool { h.program is .Missing { .. } }
@@ -112,4 +118,8 @@ test "what is missing is said one at a time, the program before the account" {
     assert h.needs() == .Nothing
     h.program = .Broken { reason: "It ended at once" }
     assert h.needs() == .Repair
+}
+
+pub fn Flow.new(id: str, account: str, move step: Step) -> Flow {
+    Flow { id: id.clone(), account: account.clone(), step }
 }

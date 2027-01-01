@@ -99,3 +99,16 @@ test "the phone stays out of hosted agents and a click on the pill reopens the s
         assert !d.shows("Call")
     }
 }
+
+test "retry while offline cannot reopen audio" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        let host = d.page.state.known.machines[0].id.clone()
+        let bot = client.voice.Bot { machine: host.clone(), session: "demo", name: "Scout" }
+        d.page.state.known.machines[0].reach = .Offline { reason: "Away", last_seen: .None }
+        d.page.state.chosen.voice.call = .Failed(bot.clone(), .Disconnected)
+        d.send_msg(.Voice(.Retry))
+        assert d.page.state.chosen.voice.call is .Failed(_, .Offline)
+        assert d.page.state.chosen.voice.take().is_empty()
+    }
+}

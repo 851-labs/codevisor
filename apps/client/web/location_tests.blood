@@ -1,0 +1,21 @@
+namespace client.web
+
+test "typed addresses, local servers and search are different destinations" {
+    assert destination("  ") is .Empty
+    assert destination("localhost:3000") is .Visit(url) && url == "http://localhost:3000/"
+    assert destination("[::1]:3000/app") is .Visit(url) && url == "http://[::1]:3000/app"
+    assert destination("site.example") is .Visit(url) && url == "https://site.example/"
+    assert destination("C++ notes") is .Search(url) && url == "https://www.google.com/search?q=C%2B%2B%20notes"
+    for bad in ["https://", "file:///tmp/example", "localhost:0", "https://site.example:99999", "http://x@y"] {
+        assert destination(bad) is .Invalid
+    }
+}
+
+test "loopback aliases become ordinary addresses without rewriting the path" {
+    let url = navigation("http://ipv4-127-0-0-2.proxy.localhost:3001/proxy.localhost") ?? return assert false
+    assert display(url) == "127.0.0.2:3001"
+    assert url.path == "/proxy.localhost"
+    assert shared("http://ipv6.codevisor.localhost:3001") == .Some("http://[::1]:3001/")
+    assert shared("http://proxy.localhost:3000/search?q=cats#results") == .Some("http://localhost:3000/search?q=cats#results")
+    assert shared("http://ipv4-127-0-0-300.proxy.localhost").is_none()
+}

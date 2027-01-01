@@ -1,0 +1,153 @@
+/// The pictures in posts. One comes small when its post is about to show, and then sharp if it is larger than that.
+/// Nothing is fetched for a post that nobody gets to see.
+namespace client.feed.images
+
+/// So many are on their way at a time.
+pub const MAX_COMING: u64 = 6
+/// Machines make small pictures no larger than this on either side, in pixels.
+priv const SMALL_SIDE: u64 = 480
+
+/// A picture on this computer, by the name that `ui.Picture` has for it.
+@derive(Eq, Show) pub struct Drawn { pub source: str, pub width: u64, pub height: u64 }
+/// What is here of a picture. The small one shows until the sharp one is drawn.
+enum Here { Small(Drawn), Sharp { small: Drawn, full: Drawn } }
+/// What somebody waits for, or couldn't have. It is over when the post doesn't show any more.
+@derive(Copy, Eq) enum Wish {
+    Coming(core.RequestId)
+    /// No machine has it yet. The library looks again by itself, less and less often.
+    Late(core.RequestId)
+    /// A machine came back, so it is worth looking at once.
+    Again(core.RequestId)
+    Failed
+}
+priv fn Wish.request(w: Wish) -> Option<core.RequestId> {
+    match w { .Coming(id) | .Late(id) | .Again(id) => .Some(id), .Failed => .None }
+}
+
+/// By the id of the file.
+pub struct Images { priv here: std.BTreeMap<str, Here> = std.BTreeMap.new(), priv wishes: Vec<(str, Wish)> = [] }
+pub fn Images.new() -> Images { Images {} }
+
+/// What can be drawn in the place of a file: the small picture, and the sharp one once it is here.
+pub fn Images.small(s: Images, file: str) -> Option<view Drawn> {
+    match s.here.get_view(file) ?? return .None { .Small(one) | .Sharp { small: one, .. } => .Some(one) }
+}
+pub fn Images.sharp(s: Images, file: str) -> Option<view Drawn> {
+    match s.here.get_view(file) ?? return .None { .Sharp { full, .. } => .Some(full), .Small(_) => .None }
+}
+/// Why there is none to see, in words that follow a name.
+pub fn Images.status(s: Images, file: str) -> view str from {} {
+    if s.here.contains(file) { return "" }
+    match s.wish(file) ?? return ", loading" {
+        .Coming(_) => ", loading", .Late(_) | .Again(_) => ", not here yet", .Failed => ", preview unavailable"
+    }
+}
+/// The shape of it. Older servers don't say it, so it is known with the small picture.
+pub fn Images.size(s: Images, m: client.feed.posts.Media) -> client.feed.posts.MediaSize {
+    if m.size is .Unknown && s.small(m.file) is .Some(one) && one.width > 0 && one.height > 0 {
+        return .Pixels { w: one.width.to_u32(), h: one.height.to_u32() }
+    }
+    m.size
+}
+
+priv fn Images.wish(s: Images, file: str) -> Option<Wish> {
+    for (one, wish) in s.wishes { if one == file { return .Some(wish) } }
+    .None
+}
+/// What to ask for next for a file that shows, if anything.
+pub fn Images.wanted(s: Images, m: client.feed.posts.Media) -> Option<client.media.Size> {
+    if s.wish(m.file) is .Some(_) { return .None }
+    match s.here.get_view(m.file) ?? return .Some(.Small) {
+        .Small(one) => {
+            let is_whole = one.width < SMALL_SIDE && one.height < SMALL_SIDE
+            if m.kind is .Picture && !is_whole { .Some(.Full) } else { .None }
+        }
+        .Sharp { .. } => .None
+    }
+}
+pub fn Images.coming(s: Images) -> u64 { s.wishes.count { one => one.1 is .Coming(_) } }
+/// The files to stop waiting for: what doesn't show any more, and what is to be asked for again.
+pub fn Images.left(s: Images, showing: Vec<str>) -> Vec<(str, Option<core.RequestId>)> {
+    let out: Vec<(str, Option<core.RequestId>)> = []
+    for (file, wish) in s.wishes {
+        if showing.contains(file) && !(wish is .Again(_)) { continue }
+        out.push((file.clone(), wish.request()))
+    }
+    out
+}
+
+pub fn Images.asked(mut s: Images, file: str, id: core.RequestId) {
+    s.leave(file)
+    s.wishes.push((file.clone(), .Coming(id)))
+}
+/// Nobody waits for it now. Whoever comes back asks again.
+pub fn Images.leave(mut s: Images, file: str) { s.wishes.retain { one => one.0 != file } }
+/// A machine came back, so what couldn't be had is asked for again.
+pub fn Images.retry(mut s: Images) {
+    s.wishes.retain { one => one.1 != .Failed }
+    for i in 0..s.wishes.len() { if s.wishes[i].1 is .Late(id) { s.wishes[i].1 = .Again(id) } }
+}
+
+pub fn Images.expects(s: Images, id: core.RequestId) -> bool { s.wishes.any { one => one.1.request() == .Some(id) } }
+pub fn Images.take(mut s: Images, move e: client.media.Event) {
+    let i = s.wishes.find_index({ one => one.1.request() == .Some(e.id) }) ?? return
+    let file = s.wishes[i].0.clone()
+    match move e.state {
+        .Loading { .. } => {}
+        .Waiting => s.wishes[i].1 = .Late(e.id)
+        .Failed(_) => s.wishes[i].1 = .Failed
+        .Ready(copy) => {
+            let one = Drawn { source: "file:${copy.path}", width: copy.width, height: copy.height }
+            let next: Here = if move s.here.remove(file) is .Some(.Small(small)) {
+                .Sharp { small: move small, full: move one }
+            } else { .Small(move one) }
+            s.here.insert(file.clone(), move next)
+            s.leave(file)
+        }
+    }
+}
+
+priv fn media(kind: client.feed.posts.MediaKind) -> client.feed.posts.Media {
+    client.feed.posts.Media { file: "f", name: "a", kind, bytes: 1, size: .Unknown }
+}
+priv fn ready(id: u64, path: str, side: u64) -> client.media.Event {
+    let copy = client.media.CopyOnDisk { path: path.clone(), width: side, height: side / 2 }
+    client.media.Event { id: core.RequestId.new(id), state: .Ready(move copy) }
+}
+test "a large picture comes small and then sharp, and a small one or a film once" {
+    let (s, one) = (Images.new(), media(.Picture))
+    assert s.wanted(one) == .Some(.Small) && s.status("f") == ", loading" && s.size(one) is .Unknown
+    s.asked("f", core.RequestId.new(1))
+    assert s.wanted(one) is .None && s.expects(core.RequestId.new(1))
+    s.take(client.media.Event { id: core.RequestId.new(1), state: .Waiting })
+    assert s.coming() == 0 && s.status("f") == ", not here yet" && s.wanted(one) is .None
+    s.take(ready(1, "small", 480))
+    assert s.wanted(one) == .Some(.Full) && s.wanted(media(.Video)) is .None
+    assert s.size(one) == .Pixels { w: 480, h: 240 } && s.sharp("f") is .None
+    s.asked("f", core.RequestId.new(2))
+    s.take(ready(2, "full", 2000))
+    assert s.wanted(one) is .None && s.coming() == 0
+    assert s.sharp("f") is .Some(full) && full.source == "file:full"
+    assert s.small("f") is .Some(small) && small.source == "file:small"
+    let whole = Images.new()
+    whole.asked("f", core.RequestId.new(1))
+    whole.take(ready(1, "icon", 64))
+    assert whole.wanted(one) is .None
+}
+test "what couldn't be had is asked for again when a machine is back or the post is" {
+    let (s, one) = (Images.new(), media(.Picture))
+    s.asked("f", core.RequestId.new(1))
+    s.take(client.media.Event { id: core.RequestId.new(1), state: .Failed("Offline") })
+    assert s.wanted(one) is .None && s.status("f") == ", preview unavailable"
+    s.retry()
+    assert s.wanted(one) == .Some(.Small)
+    s.asked("f", core.RequestId.new(2))
+    assert s.left(["f"]).is_empty() && s.left([]) == [("f", .Some(core.RequestId.new(2)))]
+    s.take(client.media.Event { id: core.RequestId.new(2), state: .Waiting })
+    assert s.left(["f"]).is_empty()
+    s.retry()
+    assert s.left(["f"]) == [("f", .Some(core.RequestId.new(2)))]
+    s.leave("f")
+    s.take(ready(2, "late", 64))
+    assert s.small("f") is .None && s.wanted(one) == .Some(.Small)
+}

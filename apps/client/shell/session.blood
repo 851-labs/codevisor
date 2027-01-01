@@ -70,7 +70,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     let spoke = match update {
         .Attached { replay, .. } => !replay.is_empty()
         .Batch(_, data) | .Replay(_, data) | .Reset(_, data) | .Output { data, .. } => !data.is_empty()
-        _ => false
+        .Disconnected | .Ack(_) | .Pong | .Ready | .Exit(_) | .Archived => false
     }
     let batched = update is .Batch(_, _)
     match move update {

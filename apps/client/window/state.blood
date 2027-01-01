@@ -225,10 +225,12 @@ pub fn State.update_desktop(mut s: State) needs { client.workspaces.Desktop } {
 pub fn Msg.preview(move items: Vec<client.media.Source>, at: i64, from: ui.Id) -> Msg {
     .Preview(.Open(move items, at, from))
 }
-fn State.on_preview(mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<Msg>) {
+fn State.on_preview(
+    mut s: State, move m: client.preview.Msg, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
+) {
     let opening = m is .Open(_, _, _)
     cmds.scope({ (move part: client.preview.Msg) -> Msg => .Preview(move part) }) { mut c =>
-        s.preview.on(move m, mut c)
+        s.preview.on(move m, mut c, host)
     }
     if opening {
         let target = s.preview_receiver()

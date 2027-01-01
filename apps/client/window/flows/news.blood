@@ -9,7 +9,7 @@ pub bundle News = {
     client.simulators.Simulators, client.simulators.Video, client.simulators.Screenshots
     client.desktop_setup.Setup
     client.desktops.Desktops
-    client.projects.ProjectStore
+    client.web.Pages, client.projects.ProjectStore
     client.projects.Projects, client.sandboxes.Sandboxes, client.sandboxes.SandboxSettings
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes
@@ -159,6 +159,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
+    for e in move client.web.Pages.take_events() { events.push(.Web(move e)) }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -193,8 +194,10 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let images: Vec<client.contents.PaneEvent> = []
     for e in move client.media.Library.take_events() {
         if s.inspector.expects_image(e.id) { out.push(.Inspector(.Gallery(.Image(move e)))) }
+        else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
         else { images.push(.Image(move e)) }
     }
+    if s.has_feed() && move s.feed.ask_pictures() is .Some(m) { out.push(.Feed(move m)) }
     if !images.is_empty() {
         s.deliver(mut images, mut out)
         for image in move images { if image is .Image(event) { out.push(.Preview(.Event(move event))) } }
@@ -221,14 +224,16 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
     client.chats.Chats.finish_poll()
-    for m in move s.preview.ask() { out.push(.Preview(move m)) }
+    if s.preview.pane() is .Some(key) && !s.pages.any({ page => page.owns_window(key) }) {
+        out.push(.Preview(.Close))
+    } else { for m in move s.preview.ask() { out.push(.Preview(move m)) } }
     out.append_move(s.learned())
     let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
     s.chosen.archive.poll()
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }
-priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
+fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
     for m in move s.bots.deliver_docks(mut events) { out.push(.Bots(move m)) }
     for page in s.pages {
         if events.is_empty() { break }

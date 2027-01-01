@@ -23,9 +23,14 @@ pub fn Post.from_server(p: api.FeedPost) -> Post {
 }
 priv fn Media.from_server(m: api.FeedMedia) -> Media {
     Media {
-        file: m.file_id.clone(), name: m.name.clone(), bytes: std.num.max(m.size_bytes, 0).to_u64(), size: .Unknown
-        kind: if m.mime_type.starts_with("video/") { .Video } else { .Picture }
+        file: m.file_id.clone(), name: m.name.clone(), bytes: std.num.max(m.size_bytes, 0).to_u64()
+        size: shape(m.width ?? 0, m.height ?? 0), kind: if m.mime_type.starts_with("video/") { .Video } else { .Picture }
     }
+}
+/// Posts of a server that doesn't measure pictures yet come without a size.
+priv fn shape(width: i64, height: i64) -> MediaSize {
+    if width <= 0 || height <= 0 { return .Unknown }
+    .Pixels { w: width.to_u32(), h: height.to_u32() }
 }
 /// Somebody that this version doesn't know yet counts as an agent. So does a bot without its id, which has a chat.
 pub fn Person.from_server(p: api.FeedPerson) -> Person {
@@ -61,7 +66,7 @@ fn read_time(text: str) -> i64 {
     t.ns / 1_000_000
 }
 
-priv const POST: str = r#"{"id":"b","rootId":"a","replyToId":"a","machineId":"studio","author":{"kind":"agent","handle":"fixer","name":"Fix it","agentId":"s1","machineId":"studio","harnessId":"codex"},"text":"@user see https://example.com","media":[{"fileId":"f","name":"a.mp4","mimeType":"video/mp4","sizeBytes":12,"sha256":"x"}],"mentions":[{"kind":"user","handle":"user","name":"User"}],"likes":[],"createdAt":"2026-01-02T03:04:05.006Z"}"#
+priv const POST: str = r#"{"id":"b","rootId":"a","replyToId":"a","machineId":"studio","author":{"kind":"agent","handle":"fixer","name":"Fix it","agentId":"s1","machineId":"studio","harnessId":"codex"},"text":"@user see https://example.com","media":[{"fileId":"f","name":"a.mp4","mimeType":"video/mp4","sizeBytes":12,"sha256":"x","width":720,"height":1280}],"mentions":[{"kind":"user","handle":"user","name":"User"}],"likes":[],"createdAt":"2026-01-02T03:04:05.006Z"}"#
 priv fn event(payload: str) -> api.EventEnvelope {
     api.EventEnvelope {
         id: 1, server_id: "studio", kind: .FeedChanged, subject_id: "b", created_at: ""
@@ -75,6 +80,7 @@ test "an event becomes what happened to a post" {
     }
     assert p.is_reply() && p.answers == .Some("a") && p.at_ms == 1_767_323_045_006
     assert p.author.key() == "agent:s1" && p.media[0].kind is .Video
+    assert p.media[0].size == .Pixels { w: 720, h: 1280 }
     assert [p.text[l.start..l.end].clone() for l in p.links] == ["@user", "https://example.com"]
     assert p.links[0].to == LinkTarget.Person(Person.you())
     assert Change.from_event(event(r#"{"change":{"type":"poll"}}"#)) is .None

@@ -8,7 +8,12 @@ import ffmpeg from "ffmpeg-static"
 import sharp from "sharp"
 import { expect, it, onTestFinished } from "vitest"
 
-import { mediaPreview } from "./media-previews.js"
+import { mediaPreview, mediaSize } from "./media-previews.js"
+
+const encode = async (...args: ReadonlyArray<string>): Promise<void> => {
+  if (typeof ffmpeg !== "string") throw new Error("Missing ffmpeg binary")
+  await promisify(execFile)(ffmpeg, ["-nostdin", "-loglevel", "error", "-y", ...args])
+}
 
 it("creates bounded previews from image, video and PDF files without replacing originals", async () => {
   const root = await mkdtemp(join(tmpdir(), "codevisor-previews-"))
@@ -18,20 +23,7 @@ it("creates bounded previews from image, video and PDF files without replacing o
     .png()
     .toFile(picture)
   const video = join(root, "clip.mp4")
-  if (typeof ffmpeg !== "string") throw new Error("Missing ffmpeg binary")
-  await promisify(execFile)(ffmpeg, [
-    "-nostdin",
-    "-loglevel",
-    "error",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=red:s=640x480:r=1",
-    "-frames:v",
-    "1",
-    "-y",
-    video
-  ])
+  await encode("-f", "lavfi", "-i", "color=red:s=640x480:r=1", "-frames:v", "1", video)
   const pdf = join(root, "document.pdf")
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -64,4 +56,22 @@ it("creates bounded previews from image, video and PDF files without replacing o
     expect(await mediaPreview(path, type, root, path)).toEqual(preview)
   }
   expect((await sharp(picture).metadata()).width).toBe(2400)
+})
+
+it("says what size a turned picture and a turned video are shown at", async () => {
+  const root = await mkdtemp(join(tmpdir(), "codevisor-sizes-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const picture = join(root, "turned.jpg")
+  await sharp({ create: { width: 64, height: 48, channels: 3, background: "red" } })
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toFile(picture)
+  const clip = join(root, "clip.mp4")
+  const turned = join(root, "turned.mp4")
+  await encode("-f", "lavfi", "-i", "color=red:s=64x48:r=1", "-frames:v", "1", clip)
+  await encode("-i", clip, "-c", "copy", "-metadata:s:v:0", "rotate=90", turned)
+
+  expect(await mediaSize(picture, "image/jpeg")).toEqual({ width: 48, height: 64 })
+  expect(await mediaSize(clip, "video/mp4")).toEqual({ width: 64, height: 48 })
+  expect(await mediaSize(turned, "video/mp4")).toEqual({ width: 48, height: 64 })
 })

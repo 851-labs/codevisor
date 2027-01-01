@@ -131,6 +131,7 @@ pub layer Harnesses: client.harnesses.HarnessService {
             w.change(machine, harness) { mut h => match deed {
                 .Install(_) => h.program = .Working(.Installing), .Update => h.program = .Working(.Updating)
                 .Check => {}
+                .Rename(account, name) => for a in mut h.accounts { if a.id == account { a.name = name.clone() } }
                 .Use(account) => for a in mut h.accounts { a.is_used = a.id == account }
                 .SignOut(account) => for a in mut h.accounts { if a.id == account { a.sign_in = .SignedOut } }
                 .Remove(account) => h.accounts.retain { a => a.id != account }

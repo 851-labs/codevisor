@@ -1,0 +1,84 @@
+namespace client.web
+
+pub enum Destination { Empty, Invalid, Visit(str), Search(str) }
+
+/// Only text entered in the address bar can start a search. A bad saved address never leaves the client.
+pub fn destination(input: str) -> Destination {
+    let text = std.text.trim(input)
+    if text.is_empty() { return .Empty }
+    let words = std.text.split_whitespace(text)
+    if text.contains("://") || words.len() == 1 && (text.contains("/") || text.contains(".")
+        || text.contains(":") || text.starts_with("[") || std.text.lower(text) == "localhost") {
+        let url = navigation(text) ?? return .Invalid
+        return .Visit(url.text.clone())
+    }
+    let search = "https://www.google.com/search?q="
+    std.url.encode_component(mut search, text)
+    .Search(move search)
+}
+
+/// Translate Chromium's loopback aliases only in the host. A path, query or fragment can contain another URL.
+priv fn loopback(host: str) -> Option<str> {
+    let alias = host.replace("codevisor.localhost", "proxy.localhost")
+    if alias == "proxy.localhost" { return .Some("localhost") }
+    if alias == "ipv6.proxy.localhost" { return .Some("[::1]") }
+    if !alias.starts_with("ipv4-127-") || !alias.ends_with(".proxy.localhost") { return .Some(host.clone()) }
+    let ip = alias[5..alias.len() - ".proxy.localhost".len()].clone().replace("-", ".")
+    let parts = ip.split(".")
+    if parts.len() != 4 { return .None }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return .None }
+        for b in std.bytes.of_str(part) { if b < 48 || b > 57 { return .None } }
+    }
+    let parsed = std.url.parse("http://$ip/") ?? return .None
+    if parsed.host != ip { return .None }
+    .Some(move ip)
+}
+
+pub fn navigation(input: str) -> Option<std.url.Url> {
+    let text = std.text.trim(input)
+    if text.is_empty() || text.contains("\\") || std.text.split_whitespace(text).len() != 1 { return .None }
+    let candidate = if text.contains("://") { text.clone() } else {
+        let parts = text.split("/")
+        let host = std.text.lower(parts[0])
+        if host.is_empty() { return .None }
+        let local = host == "localhost" || host.starts_with("127.") || host.ends_with(".localhost") || host.contains(":")
+        if local { "http://$text" } else { "https://$text" }
+    }
+    let url = std.url.parse(candidate) ?? return .None
+    if url.scheme != "http" && url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty()
+        || url.port == .Some(0) { return .None }
+    let host = loopback(url.host)?
+    if host == url.host { return .Some(move url) }
+    let rest = url.text[url.scheme.len() + 3 + url.host.len()..].clone()
+    .Some(std.url.parse("${url.scheme}://$host$rest") ?? return .None)
+}
+
+pub fn display(url: std.url.Url) -> str {
+    let host = if url.host.starts_with("www.") { url.host[4..].clone() } else { url.host.clone() }
+    if url.port is .Some(port) { "$host:$port" } else { move host }
+}
+
+priv fn private_fields(fields: str) -> bool {
+    for section in fields.split("?") {
+        let at = 0u64
+        while at < section.len() {
+            let param = std.url.next_param(section, mut at) catch {
+                std.NotFound => break, std.Malformed => return true
+            }
+            match std.text.lower(param.key) {
+                "code" | "state" | "access_token" | "id_token" | "refresh_token" | "oauth_token"
+                | "oauth_verifier" | "code_verifier" | "samlresponse" | "session_state" | "password" => return true
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Keep callbacks in the local browser. Apply this before writing to disk as well as before sending.
+pub fn shared(input: str) -> Option<str> {
+    let url = navigation(input)?
+    if url.query is .Some(q) && private_fields(q) || url.fragment is .Some(f) && private_fields(f) { return .None }
+    .Some(url.text.clone())
+}

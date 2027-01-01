@@ -1,0 +1,13 @@
+namespace client.pane_sync
+
+test "the offline record and the outgoing pane never carry sign-in callbacks" {
+    for suffix in ["?code=sample", "#access_token=sample", "?a=b&%73tate=sample", "#/finish?SAMLResponse=sample"] {
+        let url = "https://example.test/return$suffix"
+        let pane = record(url, .Browser { address: url.clone() }, "")
+        assert pane.title == "Browser"
+        assert !(pane.metadata ?? "").contains("sample")
+        assert pending_content(pane) is .Some(.Browser { address }) && address.is_empty()
+    }
+    let page = record("Example", .Browser { address: "https://example.test/page" }, "")
+    assert pending_content(page) is .Some(.Browser { address }) && address == "https://example.test/page"
+}

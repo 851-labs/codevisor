@@ -64,7 +64,9 @@ pub fn State.ask(s: State, target: client.workspaces.Target) -> Option<Msg> need
     if s.surface.is_none() { return .None }
     let request: client.workspaces.TerminalRequest = match s.connection {
         .Opening(intent) => .Attach(intent.clone(), s.grid)
-        .Resuming(v) => .Attach(.Resume { session: v.id.clone(), after: v.sequence, client: v.client.clone(), next: v.next }, s.grid)
+        .Resuming(v) => .Attach(.Resume {
+            session: v.id.clone(), after: v.sequence, client: v.client.clone(), next: v.next
+        }, s.grid)
         .Live(session) => session.request() ?? return .None
         .Attaching(_, _) | .Restoring(_, _) | .Offline(_) | .Disconnected(_) | .Failed(_)
         | .Ended(_, _) | .Archived => return .None

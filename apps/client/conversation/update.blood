@@ -79,15 +79,9 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
         .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { delivery, text, attachments, from }) {
             s.composer.sent()
-            let ids: Set<str> = Set.new()
-            mark_failure(s.known, mut ids)
-            s.known.waiting.push(client.chats.WaitingPrompt {
-                prompt: client.chats.Prompt { delivery, id: move id, text: text.clone(), attachments: move attachments }
-                stage: .Sending
-            })
-            s.sync_rows(.Items(move ids), now)
-            s.transcript.scroll_to_end(now)
-            if from is .Some(at) { s.transcript.animate_send(text, at, now) }
+            s.submitted_prompt(client.chats.Prompt {
+                delivery, id: move id, text: move text, attachments: move attachments
+            }, from, now)
         }
         .OlderPrompt => s.browse(true)
         .NewerPrompt => s.browse(false)
@@ -197,11 +191,29 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
         }
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
         .Some(.CancelResume(row)) => s.cancel_resume(row)
-        .Some(.RunRowAction { row, key }) => s.act_on_waiting(row, key)
+        .Some(.RunRowAction { row, key }) => {
+            if key == "accept" { return s.plugin_at(row) }
+            s.act_on_waiting(row, key)
+        }
         // Navigation that needs commands was handled above.
         .Some(_) | .None => {}
     }
     .None
+}
+
+/// A side chat has already submitted its first message when the conversation mounts.
+pub fn State.submitted_prompt(
+    mut s: State, move prompt: client.chats.Prompt, from: Option<transcript.TypedPosition>, now: u64
+) {
+    let ids: Set<str> = Set.new()
+    mark_failure(s.known, mut ids)
+    s.known.waiting.push(client.chats.WaitingPrompt { prompt: move prompt, stage: .Sending })
+    s.sync_rows(.Items(move ids), now)
+    s.transcript.scroll_to_end(now)
+    if from is .Some(at) {
+        let last = s.known.waiting.len() - 1
+        s.transcript.animate_send(s.known.waiting[last].prompt.text, at, now)
+    }
 }
 
 /// Takes in what is new in the chat.

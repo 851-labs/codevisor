@@ -1,0 +1,14 @@
+namespace client.settings.pages
+
+/// Always read the requesting workspace's machine. A catalog link can outlive an install.
+pub fn Plugins.follow(mut p: Plugins, machine: client.workspaces.MachineId, link: client.workspaces.PluginLink) {
+    if p.screen is .SignIn(_, _, _, _) | .Account(_) | .Add(_) { return }
+    if p.task is .Waiting(_, _) | .Queued(_) { return }
+    p = Plugins.new()
+    p.target = .Chosen(machine.clone())
+    match link {
+        .Catalog(id) => p.on(.Inspect(id.clone()))
+        .Installed(id) => p.on(.Open(id.clone()))
+        .Unavailable => {}
+    }
+}

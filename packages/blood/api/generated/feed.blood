@@ -40,6 +40,8 @@ impl std.Json for FeedPersonKind {
     pub mime_type: str
     pub size_bytes: i64
     pub sha256: str
+    @std.Json(omit_empty: true) pub width: Option<i64> = .None
+    @std.Json(omit_empty: true) pub height: Option<i64> = .None
 }
 
 @derive(Eq, std.Json) @std.Json(rename_all: "camelCase") pub struct FeedPost {

@@ -7,7 +7,9 @@ pub struct State {
     priv cancel: Vec<core.RequestId> = []
 }
 @derive(Eq) pub enum Receiver { Draft, Chat { workspace: str, chat: str } }
+@derive(Copy, Eq) pub enum Host { Main, Pane(ui.Id) }
 struct Gallery {
+    host: Host = .Main
     receiver: Option<Receiver> = .None
     items: Vec<client.media.Source>, at: u64, from: ui.Id
     stage: Stage = .Request
@@ -39,6 +41,11 @@ pub enum Msg {
 }
 pub fn State.new() -> State { State {} }
 pub fn State.is_open(s: State) -> bool { s.shown is .Some(_) }
+pub fn State.shows_in(s: State, host: Host) -> bool { s.shown is .Some(g) && g.host == host }
+pub fn State.pane(s: State) -> Option<ui.Id> {
+    if s.shown is .Some(g) && g.host is .Pane(key) { return .Some(key) }
+    .None
+}
 fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
@@ -122,7 +129,7 @@ priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, m
     } else { g.swipe = .Tracking(a, b) }
 }
 
-pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Main) {
     if m is .SaveAs { s.save_as(mut c); return }
     if m is .Chosen { s.chosen(c.paths()); return }
     if m is .Attach | .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave {
@@ -159,7 +166,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         s.shown = .None
         if move m is .Open(items, at, from) && at >= 0 && at.to_u64() < items.len() {
-            s.shown = .Some(Gallery { items, at: at.to_u64(), from })
+            s.shown = .Some(Gallery { items, at: at.to_u64(), from, host })
         }
         return
     }
@@ -174,11 +181,12 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Previous => g.step(false, mut s.cancel)
         .Retry => if g.stage is .Failed(_) | .Unsupported(_) | .Unreadable(_, _) { g.stage = .Request }
         .Started(id) => if g.stage is .Request | .Sheet(_, _) { g.stage = .Loading(id, .None) }
-        .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id { g.stage = .Request }
-        .Event(event) => {
-            g.accept(move event)
-            if g.stage is .Waiting(id) { c.after(std.time.millis(3500), .CheckCopy(id)) }
+        // The library looks again by itself. This is for somebody who doesn't want to wait for that.
+        .CheckCopy(id) => if g.stage is .Waiting(ticket) && ticket == id {
+            s.cancel.push(id)
+            g.stage = .Request
         }
+        .Event(event) => g.accept(move event)
         .Swipe(phase, x, y) => {
             let at = g.at
             g.fingers(phase, x, y, mut s.cancel)

@@ -1,0 +1,15 @@
+/// Adapter: one Chromium runtime per client, started on the first page.
+Package {
+    name: "client.web_host"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.web" }
+    ]
+    ffi: Ffi {
+        symbols: ["cv_web_call"]
+        macos: Link { c_sources: ["mac/loader.c"] }
+        linux: Link { c_sources: ["linux/none.c"] }
+        windows: Link { c_sources: ["windows/none.c"] }
+    }
+}

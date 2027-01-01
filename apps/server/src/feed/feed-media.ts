@@ -9,11 +9,14 @@ import {
   type AttachmentRef,
   type FeedMedia,
   type FeedMediaInput,
-  type FeedPost
+  type FeedPost,
+  type FileMetadata
 } from "@codevisor/api"
+import { mediaSize, type MediaSize } from "@codevisor/files"
 
 import { captureAssistantFile } from "../routes/assistant-files.js"
 import type { FleetCall } from "../routes/fleet-calls.js"
+import { attachmentDiskFile } from "../server-attachments.js"
 import {
   failureMessage,
   HttpFailure,
@@ -149,7 +152,20 @@ const capturedItem = async (
     throw new HttpFailure(422, `${file.name} isn't an image or a video`)
   }
   const { id, name, mimeType, sizeBytes, sha256 } = file
-  return { fileId: id, name, mimeType, sizeBytes, sha256 }
+  const size = await shownSize(services, file)
+  return { fileId: id, name, mimeType, sizeBytes, sha256, ...size }
+}
+
+const shownSize = async (
+  services: CodevisorServerServices,
+  file: FileMetadata
+): Promise<MediaSize | undefined> => {
+  try {
+    const { path } = await attachmentDiskFile(services, file.id)
+    return await mediaSize(path, file.mimeType)
+  } catch {
+    return undefined
+  }
 }
 
 const fileIdOf = async (

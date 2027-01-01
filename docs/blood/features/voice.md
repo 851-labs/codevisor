@@ -18,9 +18,8 @@ Voice choice and credential state come from `voice` sync. User defaults `voice.c
 - [ ] (S) Choose the voice and hear it, stop it, and hear it again after it ended. Say when it can't be played.
 - [ ] (S) Have the page only while the Voice experiment is on, and go back to another page when it is switched off.
 
-- [ ] (M) Recover from an offline machine, a timeout, a lost connection or the provider ending the call.
-- [ ] (M) Grant microphone access on first use or open system settings after refusing. Get a clear error if audio is unavailable. Mac verification waits for client-mac.
-- [ ] (M) Keep hearing the call when I change audio devices.
+- [ ] (M) Grant or refuse microphone access on Mac and return from System Settings to retry. Waits for client-mac-2.
+- [ ] (M) Keep hearing a call when changing audio devices on Mac and Windows. Waits for client-mac-2 and Windows testing.
 - [ ] (M) Keep the call controls visible outside the window and restore their position after changing displays.
 
 ## Parity check
@@ -60,3 +59,9 @@ The summary takes a click back to the original machine and bot. As in the Swift 
 Both servers use `session.output_transcript.delta` for live speech. The client also understands the older response transcript events. Only the current turn's words are kept in the pill. Finishing the turn clears the buffer for the next one.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
+
+### Recovery and devices
+
+Retry checks the bot's machine before requesting audio. A normal hangup releases the line. A lost connection, an expired call and a provider refusal have separate advice. After a denial the microphone button opens the operating system's privacy settings on Mac and Windows. Returning to the app leaves retry up to the caller.
+
+When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.

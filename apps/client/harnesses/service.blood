@@ -18,6 +18,7 @@ pub service HarnessService {
 }
 pub enum Event {
     Listed(core.RequestId, Result<Vec<Harness>, api.Failure>)
+    Created(core.RequestId, str)
     Done(core.RequestId, Result<(), api.Failure>)
     /// What to do next in a sign-in.
     SignIn(core.RequestId, Result<Flow, api.Failure>)

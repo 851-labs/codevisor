@@ -53,7 +53,7 @@ pub fn PostLayout.draw<M: std.Clone>(
             kit.link(mut v, "link", SHOW_MORE, kit.ControlState { is_tab_stop: false }, p, send(.ShowAll))
         }
     }
-    for i in 0..l.media.len() { l.draw_media(mut v, post.media[i], i, p, send) }
+    l.draw_media(mut v, s, p, send)
     l.draw_actions(mut v, s, tips, p, send)
 }
 priv const SHOW_MORE: str = "Show more"
@@ -189,22 +189,4 @@ priv fn PostLayout.draw_text<M: std.Clone>(
             } }
         }
     }
-}
-/// The place of a picture, before there is one to show in it.
-priv fn PostLayout.draw_media<M: std.Clone>(
-    l: PostLayout, mut v: ui.View<M>, m: client.feed.posts.Media, i: u64, p: kit.Palette
-    send: (move Action) -> M from {}
-) {
-    let at = l.media[i]
-    let look = ui.Style { radius: MEDIA_RADIUS, bg: .Some(p.fill_weak), clip_children: true }
-    let g = kit.open_place_at(mut v, "media $i", at.x, at.y)
-    let box = v.open_stack("box", ui.Box { w: .Fixed(at.w), h: .Fixed(at.h), style: v.style(look) })
-    let icon = if m.kind is .Video { client.icons.Icon.Play } else { client.icons.Icon.Image }
-    kit.draw_symbol(mut v, "kind", icon.symbol(), at.w / 2.0, 20.0, ui.SYMBOL_REGULAR, p.tertiary)
-    v.end(move box)
-    v.on_click(send(.OpenMedia(i)))
-    v.describe_name(m.name)
-    v.skip_tab()
-    v.keep_focus()
-    v.end(move g)
 }

@@ -288,6 +288,9 @@ pub fn WorkerEnd.split<Job: std.Storable, Event: std.Storable, State: std.Portab
 pub fn JobReceiver.next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<Job, Event>) -> Option<Job> {
     q.worker_end.next()
 }
+pub fn JobReceiver.next_within<Job: std.Storable, Event: std.Storable>(
+    q: JobReceiver<Job, Event>, ms: u64
+) -> NextJob<Job> { q.worker_end.next_within(ms) }
 pub fn JobReceiver.try_next<Job: std.Storable, Event: std.Storable>(q: JobReceiver<Job, Event>) -> Option<Job> {
     q.worker_end.try_next()
 }

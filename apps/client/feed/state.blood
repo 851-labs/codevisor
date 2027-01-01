@@ -17,6 +17,7 @@ pub enum Msg {
     News(Vec<posts.FeedEvent>), Asked(Vec<timeline.Asked>), Sent(Vec<(Errand, core.RequestId)>)
     /// The browser was asked to show a page, and whether it did.
     PageAsked(core.RequestId), PageAnswered(client.links.Answer)
+    Pictures(PictureTurn), Picture(client.media.Event)
     Clock(client.local_time.WallClock)
     /// The author of a post has no chat here any more.
     ChatIsGone
@@ -28,8 +29,9 @@ pub enum Msg {
 @derive(Eq, Show) pub struct Complaint { pub what: str, pub why: str }
 /// What others have to do.
 @derive(Eq, Show) pub enum Out {
-    Preview(Vec<posts.Media>, Vec<str>, u64)
     OpenChat { machine: client.workspaces.MachineId, chat: str }
+    /// Shows pictures and videos large. `from` gets the keyboard back.
+    Preview { items: Vec<client.media.Source>, at: i64, from: ui.Id }
 }
 
 /// Something that shows in the column. A thread is named by its first post.
@@ -61,6 +63,7 @@ pub struct State {
     /// The words of the posts that are in the rows, by `text_key`.
     priv texts: std.BTreeMap<u64, post.PostText> = std.BTreeMap.new()
     priv text_tools: post.TextTools = post.TextTools.new()
+    priv images: images.Images = images.Images.new()
     priv press: Press = .None
     /// The words of one post that are selected.
     priv chosen: Option<Chosen> = .None
@@ -120,6 +123,7 @@ pub fn State.meet(mut s: State, move people: posts.People) {
 /// The machines there are, after something about them changed.
 pub fn State.set_machines(mut s: State, machines: Vec<client.workspaces.Machine>, now: u64) {
     s.timeline.set_machines(machines)
+    s.images.retry()
     s.arrange(now)
     s.settle(now)
 }

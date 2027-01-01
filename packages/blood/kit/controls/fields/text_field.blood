@@ -17,6 +17,7 @@ pub struct TextField {
     /// Without a box, and with the text at its end like any other value: the field of a `form_row`, as in Settings on
     /// the Mac. The row says what is wrong with it.
     pub is_plain: bool = false
+    pub plain_alignment: ui.TextAlign = .Right
     pub state: ControlState = ControlState {}
 }
 
@@ -137,7 +138,9 @@ fn TextField.insets(o: TextField, p: Palette) -> ui.Insets {
     ui.Insets { left: side, right: side, ..p.field_insets(o.height(p)) }
 }
 @budget(max_heap_allocs: 0)
-priv fn TextField.alignment(o: TextField) -> Option<ui.TextAlign> { if o.is_plain { .Some(.Right) } else { .None } }
+priv fn TextField.alignment(o: TextField) -> Option<ui.TextAlign> {
+    if o.is_plain { .Some(o.plain_alignment) } else { .None }
+}
 
 /// Plain fields omit the box but keep the same keyboard focus indicator.
 fn field_ring<Msg>(mut v: ui.View<Msg>, id: ui.Id, p: Palette) -> ui.StyleId {

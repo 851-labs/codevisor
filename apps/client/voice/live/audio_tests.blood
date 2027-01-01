@@ -33,3 +33,11 @@ test "a stalled preview fails only after three seconds without a single write" {
     assert !s.stalled(0, 5000)
     assert s.stalled(0, 8000)
 }
+
+test "the provider ending the call is distinct from a timeout, lost link and normal takeover" {
+    let caption = ""
+    assert message(r#"{"type":"session.closed","reason":"expired"}"#, mut caption) is .Some(.Failed(.Timeout))
+    assert message(r#"{"type":"session.closed","reason":"content"}"#, mut caption) is .Some(.Failed(.Provider(_)))
+    assert message(r#"{"type":"session.closed","reason":"connection_lost"}"#, mut caption) is .Some(.Failed(.Disconnected))
+    assert message(r#"{"type":"session.closed","reason":"close_requested"}"#, mut caption) is .Some(.Finished)
+}

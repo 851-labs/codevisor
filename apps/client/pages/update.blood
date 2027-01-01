@@ -40,6 +40,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
         }))
         .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
+        .WindowNative(key, m) => { s.window_native(key, move m, mut cmds); return .None }
         .ReturnWindow(key) => { s.return_window(key, mut cmds); return .None }
         .FloatFocused => {
             let id = s.selected_id().to_owned()
@@ -172,6 +173,7 @@ priv fn State.on_content(
             if !s.change_content(i, j, title, content, before != edited) { return .None }
         }
         .Some(.Progress(chat, panel)) => return .Some(.Progress(move chat, panel))
+        .Some(.PluginSettings(link)) => return .Some(.PluginSettings(move link))
         .Some(.AccountSettings(chat, issue)) => return .Some(.AccountSettings(move chat, issue))
         .Some(.Preview(files, at, me)) => return .Some(.Preview(move files, at, me))
         .Some(.NewTab) => {
@@ -273,7 +275,7 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                         .Upload(e) => .Side(.Compose(.Uploaded(move e)))
                         .Model(e) => .Side(.Compose(.Model(move e)))
                         .Found(_) | .Browser(_) | .Answered(_) | .Image(_) | .Body(_) | .Chat(_)
-                        | .Files(_) | .Document(_) | .Review(_) | .Terminal(_) => continue
+                        | .Files(_) | .Document(_) | .Review(_) | .WebPicture(_, _) | .Web(_) | .Terminal(_) => continue
                     }
                 } else { client.contents.Msg.event(move event) }
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })

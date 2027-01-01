@@ -46,7 +46,14 @@ fn Place.address(p: Place) -> Result<api.Address, api.Failure> needs { std.sys.F
     }
 }
 
+/// A verified roster row. With no endpoint it remains visible, but cannot be dialled.
+pub struct Remote {
+    pub machine: client.workspaces.Machine
+    pub endpoint: Option<api.Address> = .None
+    pub route: client.workspaces.Route = .Relay
+}
 pub enum Job {
+    Roster(Vec<Remote>)
     Flush(u64), Layout(client.workspaces.BotLayout), Bots(Vec<client.workspaces.BotDirectory>)
     RetryOffline, LookAt(Vec<client.workspaces.ChatPlace>)
 }

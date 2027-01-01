@@ -26,7 +26,9 @@ export const FeedMedia = Schema.Struct({
   name: Schema.String,
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
-  sha256: Schema.String
+  sha256: Schema.String,
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number)
 })
 export type FeedMedia = typeof FeedMedia.Type
 

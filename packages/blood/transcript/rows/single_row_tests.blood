@@ -103,3 +103,15 @@ test "a notice has no empty action to click or focus" {
     assert tall(mut d) == 80.0
     assert d.page.view.card_focus_id(ui.Id.none()) is .None
 }
+
+test "a plugin action stays beside the summary and disappears when connected" {
+    let card = Card {
+        style: .Inline(.Connect), symbol: .Book, title: "Library", detail: "Read project notes.", accept_title: "Connect"
+    }
+    let d = one_row(Row.card(card))
+    assert d.shows("Connect") && tall(mut d) == 64.0
+    card.style = .Inline(.Connected)
+    card.accept_title = ""
+    let done = one_row(Row.card(card))
+    assert done.shows("✓ Connected") && !done.shows("Connect")
+}

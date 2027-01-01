@@ -16,7 +16,7 @@ pub enum Msg {
     Edited(client.pane_sync.Sent)
     Written(client.pane_sync.Answer), RetryPane(str), RetryClose(core.RequestId)
     ClosedAnswer(client.contents.PaneEvent)
-    ReturnWindow(ui.Id), FloatFocused
+    ReturnWindow(ui.Id), WindowNative(ui.Id, kit.NativeMsg), FloatFocused
     PaneMenu(str, kit.dock.PaneId), SplitPane(str, kit.dock.PaneId, kit.dock.Side)
     Unread(client.workspaces.ChatId), MarkRead(client.workspaces.ChatId, i64)
     Card(str, kit.dock.PaneId, CardAction)
@@ -41,6 +41,7 @@ pub enum Msg {
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn
+    PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
@@ -171,7 +172,7 @@ pub fn State.place(s: State) -> Place {
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Chat(_) => .Chat
-        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .Picker(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Web(_) | .Simulator(_) => .Other
     }
 }
 /// The chats that a person can read now, one in each pane at most.

@@ -1,0 +1,6 @@
+/// Tool: the pictures in posts, asked for as somebody comes to them.
+Package {
+    name: "client.feed.images"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "client.media" }, Dep { name: "client.feed.posts" }]
+}

@@ -23,17 +23,17 @@ pub enum Failure {
 }
 pub fn Failure.message(f: Failure) -> str {
     match f {
-        .MicrophoneDenied => "Allow microphone access for Codevisor in System Settings, then try again."
+        .MicrophoneDenied => "Allow Codevisor to use the microphone in privacy settings."
         .NoDevice => "Check your microphone and speakers, then try again."
-        .Offline => "This bot’s machine is offline."
-        .Timeout => "The call timed out."
-        .Disconnected => "The call’s connection was lost."
+        .Offline => "Bring this bot’s machine online, then try again."
+        .Timeout => "The call timed out. Check your connection and retry."
+        .Disconnected => "Connection lost. Check your network and retry."
         .Provider(why) => why.clone()
         .Unavailable => "Calls aren’t available on this device."
         .Preview => "Couldn’t play this voice. Check your speakers and try again."
     }
 }
-pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop }
+pub enum Action { Start, Accept(str), Mute(bool), Play(str), Stop, Permissions }
 pub struct Job { pub id: u64, pub action: Action }
 pub enum Sound {
     Offer(str), Connected, Levels { local: f32, remote: f32 }, Caption(str), Finished, Failed(Failure)

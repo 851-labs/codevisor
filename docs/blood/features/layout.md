@@ -5,12 +5,11 @@
 - [ ] (M) Reopen separate windows at the same screen coordinates. Linux remembers their sizes and leaves placement to the window manager. waits for client-look
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-mac
 - [ ] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. waits for client-mac
-- [ ] (M) Keep the Side Chat composer in place while sending and match the Swift transition. Retry a promotion or mode change the server refuses without starting another chat.
+- [ ] (M) Retry a promotion or mode change the server refuses without starting another chat.
 - [ ] (L) Open and navigate a Browser tab here and come back to the same address. waits for client-files
 - [ ] (L) Resize and drag at 120 Hz while a chat streams and a terminal prints. Follow the pointer without dropped frames and let hidden panes sleep. waits for client-files
 - [ ] (L) Keep offline closes, renames and reorders through a restart without undoing newer changes from another device. waits for client-foundation
 - [ ] (M) If the server refuses a move, rename, open or close, explain why and restore the original split, focus and unsent work without duplicating a pane.
-- [ ] (M) Move a pane to its own window, type there while another workspace is open and return it without losing its contents. Keep previews and close prompts in the right window.
 - [ ] (M) Open a bot’s shared panes as splits and keep the draft, focus and sizes through Thread, Agent, Full and bot switches. Hide tab and reopen commands where there are no tabs.
 - [ ] (M) Open Desktop and Simulator in splits, switch away and back and reopen the same display or device. waits for client-desktops and client-simulators
 - [ ] (M) Find installed plugin panes as they load, open them and reopen them with their settings. waits for client-plugins
@@ -18,7 +17,9 @@
 
 ## Open and arrange
 
-Side Chat uses this workspace’s machine and project. The composer keeps its text until the server confirms the pane promotion and delivery takes the prompt. After Reopen, focus waits for the new field to mount. On Linux a scratch server accepted the first message in a split and the reply stayed there. A failed first send kept the draft and Plan mode through a restart with the scratch server offline at send time. After reconnecting, the reply arrived in the same split with Plan selected. Refusals after reserving the pane or creating the session still use scripted answers. The saved layout keeps the draft identity alongside the shared pane until delivery so retries can reuse the same destination.
+A pane in its own window keeps its editor when the main window switches workspaces. Its preview opens in that window. Each pane window has its own layer for menus and close questions. Verified on Linux with two native windows, including Cancel during a reply, relaunch with a draft and returning to the split with a file attached.
+
+Side Chat uses this workspace’s machine and project. Swift converts a placeholder to a chat immediately. To avoid empty shared sessions for abandoned drafts, Blood waits for Send while showing the conversation editor in its final position. The submitted prompt uses the chat animation and the same message ID as delivery. The composer keeps its text until the server confirms the pane promotion and delivery takes the prompt. After Reopen, focus waits for the new field to mount. On Linux a scratch server accepted the first message in a split and the reply stayed there. A failed first send kept the draft and Plan mode through a restart with the scratch server offline at send time. After reconnecting, the reply arrived in the same split with Plan selected. Refusals after reserving the pane or creating the session still use scripted answers. The saved layout keeps the draft identity alongside the shared pane until delivery so retries can reuse the same destination.
 
 On macOS, New Tab excludes this Mac as Swift does. On Linux, a server can offer a separate virtual desktop on the same host. New Tab uses the inspector’s desktop support check so a person can reach that setup from either place. Both menus refresh when the server reports a change.
 

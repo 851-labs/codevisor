@@ -96,7 +96,15 @@ priv fn fetched_chunk(app: server.app.App, machine: str, file: str, offset: u64)
 priv fn captured_item(app: server.app.App, input: server.values.Value) -> server.values.Value needs { server.app.AppHost } fails { server.http.Refused, server.db.Failure } {
     let file = metadata_of(app, file_for(app, input)?)? ?? fail server.http.refused(422, "That file isn't on this machine")
     if !is_showable(file.said("mimeType")) { fail server.http.refused(422, "${file.said("name")} isn't an image or a video") }
-    server.values.object().with_copy_as("fileId", file, "id").with_copy("name", file).with_copy("mimeType", file).with_copy("sizeBytes", file).with_copy("sha256", file)
+    let size = shown_size(app, file)
+    server.values.object().with_copy_as("fileId", file, "id").with_copy("name", file).with_copy("mimeType", file).with_copy("sizeBytes", file).with_copy("sha256", file).with_copy("width", size).with_copy("height", size)
+}
+
+priv fn shown_size(app: server.app.App, file: server.values.Value) -> server.values.Value needs { server.app.AppHost } {
+    let found: Option<server.attachments.DiskFile> = try server.attachments.disk_file(app, file.said("id"))
+    let .Some(kept) = found else { return server.values.object() }
+    let size: Option<server.values.Value> = try app.runner.files("mediaSize", [server.values.text(kept.path), server.values.text(file.said("mimeType"))])
+    size ?? server.values.object()
 }
 
 priv fn file_for(app: server.app.App, input: server.values.Value) -> str needs { server.app.AppHost } fails { server.http.Refused } {
