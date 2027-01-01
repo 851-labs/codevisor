@@ -9,7 +9,8 @@ namespace client
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
     Photos, URLs, Activity, Harness, Machine, Files, Editor, Review
-    Settings, SandboxSettings, SandboxProfile, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer,
+    Settings, ProjectSettings, SandboxSettings, SandboxProfile, Appearance, Notifications, Shortcuts, Plugins
+    Skills, Developer
     SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
@@ -29,6 +30,7 @@ priv fn Picture.name(p: Picture) -> str {
         .Activity => "inspector-activity"
         .Harness => "inspector-harness", .Machine => "inspector-machine"
         .Editor => "editor", .Files => "files", .Review => "review"
+        .ProjectSettings => "settings-projects"
         .SandboxSettings => "settings-sandboxes"
         .SandboxProfile => "sandbox-profile"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
@@ -89,6 +91,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Settings | .NarrowSettings => [.Run("settings")]
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
+        .ProjectSettings => [settings_page(.Projects)]
         .SandboxSettings => [settings_page(.Sandboxes)]
         .SandboxProfile => [
             settings_page(.Sandboxes), .Settings(.Form(.Send(.Sandbox(.AddProfile("orchard")), .Press)))

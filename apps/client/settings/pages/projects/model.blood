@@ -1,0 +1,93 @@
+namespace client.settings.pages
+
+pub struct Projects {
+    priv hosts: Vec<ProjectHost> = []
+    priv screen: ProjectScreen = .List
+}
+pub fn Projects.new() -> Projects { Projects {} }
+struct ProjectHost {
+    machine: client.workspaces.MachineId
+    name: str
+    catalog: Inventory = .Initial([])
+    change: ProjectSave = .Idle
+}
+enum Inventory {
+    Initial(Vec<api.Project>)
+    Loading(core.RequestId, Vec<api.Project>)
+    Ready(Vec<api.Project>)
+    Failed(str, Vec<api.Project>)
+}
+enum ProjectScreen {
+    List
+    Detail(str, Branches, str)
+    Remove(str, client.workspaces.MachineId, api.Project)
+    Confirm(str, client.workspaces.MachineId, api.Project, client.projects.Removal)
+}
+enum Branches {
+    Initial
+    Loading(core.RequestId, client.workspaces.MachineId)
+    Ready(Vec<api.ProjectGitBranch>)
+    Failed(str)
+}
+enum ProjectSave {
+    Idle
+    Queued(client.projects.Manage, api.Project)
+    Saving(core.RequestId, client.projects.Manage, api.Project)
+    Failed(client.projects.Manage, str)
+}
+@derive(Eq) pub enum ProjectAction {
+    Add, Open(str), Back, Refresh, Reload
+    Search, Filter(str), Base(Option<api.ProjectWorktreeBase>), Run(api.ProjectRunLocation)
+    Remove(client.workspaces.MachineId, str)
+    Ask(client.workspaces.MachineId, str, client.projects.Removal), Confirm, Cancel
+    Retry(client.workspaces.MachineId)
+}
+pub enum ProjectUpdate {
+    Loading(client.workspaces.MachineId, str, core.RequestId)
+    Saving(client.workspaces.MachineId, core.RequestId)
+    Branches(client.workspaces.MachineId, core.RequestId)
+    Answer(core.RequestId, client.projects.Managed)
+}
+fn ProjectHost.items(h: ProjectHost) -> view Vec<api.Project> from { h } {
+    match h.catalog {
+        .Ready(all) | .Loading(_, all) | .Failed(_, all) => all
+        .Initial(all) => all
+    }
+}
+fn project_group(p: api.Project) -> str {
+    if p.repo_key is .Some(key) && !key.is_empty() { return "repo-$key" }
+    "project-${p.id}"
+}
+fn project_git(p: api.Project) -> bool { p.locations.any({ l => l.is_git_repository ?? false }) }
+fn project_online(all: Vec<client.workspaces.Machine>, id: client.workspaces.MachineId) -> bool {
+    all.any({ m => m.id == id && m.reach is .Online })
+}
+fn ProjectHost.busy(h: ProjectHost) -> bool { h.change is .Queued(_, _) | .Saving(_, _, _) }
+fn Projects.host(s: Projects, id: client.workspaces.MachineId) -> Option<u64> {
+    s.hosts.find_index({ h => h.machine == id })
+}
+pub fn Projects.news(s: Projects, open: bool, machines: Vec<client.workspaces.Machine>) -> Vec<ProjectUpdate>
+    needs { client.projects.Projects } {
+    let events: Vec<ProjectUpdate> = []
+    for m in machines {
+        let i = s.host(m.id)
+        if i is .Some(n) && s.hosts[n].change is .Queued(op, _) {
+            events.push(.Saving(m.id.clone(), client.projects.Projects.ask(m.id, .Manage(op.clone()))))
+        } else if open && m.reach is .Online && (i is .None || i is .Some(j) && s.hosts[j].catalog is .Initial(_)) {
+            let id = client.projects.Projects.ask(m.id, .Manage(.List))
+            events.push(.Loading(m.id.clone(), m.name.clone(), id))
+        }
+    }
+    if open && s.screen is .Detail(group, .Initial, _) {
+        for h in s.hosts {
+            if !project_online(machines, h.machine) { continue }
+            for p in h.items() {
+                if project_group(p) != group || !project_git(p) { continue }
+                let id = client.projects.Projects.ask(h.machine, .Manage(.Branches(p.id.clone())))
+                events.push(.Branches(h.machine.clone(), id))
+                return events
+            }
+        }
+    }
+    events
+}

@@ -73,18 +73,22 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
         .Machine(m) => {
             let menu = s.machine_menu(known)
             if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                if pick.id == ":sandboxes" { return .Some(.ManageSandboxes) }
                 s.pick_host(pick.id, known)
             }
         }
         .Project(m) => {
             let menu = s.project_menu(true)
             if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
+                if pick.id == ":add" { return .Some(.AddProject) }
+                if pick.id == ":projects" { return .Some(.ManageProjects) }
                 s.choose(pick.id)
             }
         }
         .Location(m) => {
             let menu = s.location_menu()
             if s.locations.on(move m, menu, mut c) is .Some(pick) {
+                if pick.id == ":projects" { return .Some(.ManageProjects) }
                 let location: Location = if pick.id == "tree" { .Worktree } else { .Directory }
                 s.pick(location)
             }
@@ -186,7 +190,8 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
         .Scratch(.Err(why)) | .Started(.Err(why)) => {
             .Failed(text.clone(), step.clone(), why.message())
         }
-        .History(_) | .Saved(_) | .Git(_) | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
+        .Managed(_) | .History(_) | .Saved(_) | .Git(_)
+        | .Listed(_) | .Recent(_) | .Folder(_) | .Created(_) | .Added(_) => return
     }
 }
 

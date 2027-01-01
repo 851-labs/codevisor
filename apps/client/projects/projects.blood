@@ -7,6 +7,7 @@ pub struct Start {
     pub mode: Option<str>
 }
 pub enum Request {
+    Manage(Manage)
     History(History)
     Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
     Default(str, api.ProjectRunLocation)
@@ -15,6 +16,7 @@ pub enum Request {
     Recent, ListFolder(str, bool), NewFolder(str), Add(str)
 }
 pub enum Answer {
+    Managed(Managed)
     History(HistoryAnswer)
     Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
     Sandbox(Result<api.Sandbox, api.Failure>)
@@ -53,4 +55,18 @@ pub enum HistoryAnswer {
     Sessions(Result<Vec<api.AgentSessionSummary>, api.Failure>)
     Known(Result<Vec<api.SessionSummary>, api.Failure>)
     Saved(Result<(), api.Failure>)
+}
+
+pub enum Manage {
+    List
+    Branches(str)
+    Update(str, api.UpdateProjectRequest)
+    Remove(str, Removal)
+}
+@derive(Copy, Eq) pub enum Removal { Project, Files }
+pub enum Managed {
+    Listed(Result<Vec<api.Project>, api.Failure>)
+    Branches(Result<Vec<api.ProjectGitBranch>, api.Failure>)
+    Updated(Result<(), api.Failure>)
+    Removed(Result<(), api.Failure>)
 }

@@ -127,3 +127,10 @@ pub fn State.target_host(mut s: State, move machine: client.workspaces.MachineId
     s.select_host()
     s.target = .Scratch
 }
+
+pub fn State.reload_projects(mut s: State) {
+    if !(s.progress is .Editing) { return }
+    if s.target is .Project { id, .. } { s.target = .Remembered(id.clone()) }
+    s.choices.retain { one => one.save is .Changed(_, _) | .Saving(_, _, _) | .Reverting(_, _, _) }
+    s.catalog = .Initial
+}
