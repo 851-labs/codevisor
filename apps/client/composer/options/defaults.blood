@@ -146,6 +146,7 @@ pub struct ChoiceWrites {
     pub current: Defaults = .Protected
     priv revision: u64 = 0
 }
+pub fn ChoiceWrites.new() -> ChoiceWrites { ChoiceWrites {} }
 pub fn ChoiceWrites.take(mut w: ChoiceWrites) -> Option<(core.RequestId, str)> {
     let json = w.current.begin() ?? return .None
     w.revision += 1
