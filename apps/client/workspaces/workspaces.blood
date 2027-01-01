@@ -27,6 +27,11 @@ namespace client.workspaces
     Missing, Offline, Unsupported, ThisMac, LinuxSetup, Vnc, Mac
 }
 pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | .Vnc | .Mac }
+@derive(Copy, Eq, Show) pub enum TabMode { Workspace, Bot }
+@derive(Copy, Eq, Show) pub struct TabOptions {
+    pub mode: TabMode = .Workspace, pub desktop: DesktopSupport = .Missing
+    pub simulators: SimulatorSupport = .Unavailable
+}
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     pub desktop: DesktopSupport = .Unsupported
@@ -177,4 +182,10 @@ pub service Filing {
     fn stamp() -> (str, i64)
     fn ask(machine: MachineId, request: FilingRequest) -> core.RequestId
     fn take_events() -> Vec<FilingEvent>
+}
+
+pub fn Snapshot.tab_options(s: Snapshot, machine: MachineId, mode: TabMode) -> TabOptions {
+    let host = s.machine(machine) ?? return TabOptions { mode }
+    if !(host.reach is .Online) { return TabOptions { mode, desktop: .Offline } }
+    TabOptions { mode, desktop: host.desktop, simulators: host.simulators }
 }

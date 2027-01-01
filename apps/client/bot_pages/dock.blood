@@ -58,13 +58,15 @@ pub fn Pages.apply_layout(
     result
 }
 
-pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>) -> Vec<(str, Msg)> needs { client.pages.Services } {
+pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>, known: client.workspaces.Snapshot)
+    -> Vec<(str, Msg)> needs { client.pages.Services } {
     let out: Vec<(str, Msg)> = []
     for item in mut p.pages {
         let shows = selected is .Some(key) && item.key == key && item.state.home()
         if !shows && !(item.state.deck is .Mounted(_, d) && d.pending_content()) { continue }
         let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
-        for m in move page.ask(w, shows) { out.push((item.key.clone(), .Dock(move m))) }
+        let options = known.tab_options(w.machine, .Bot)
+        for m in move page.ask(w, shows, options) { out.push((item.key.clone(), .Dock(move m))) }
         item.state.deck = .Mounted(move w, move page)
     }
     out
