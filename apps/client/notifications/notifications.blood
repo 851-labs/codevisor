@@ -1,0 +1,68 @@
+/// Which changes deserve attention. A reconnect supplies a baseline even when the server replays events.
+namespace client.notifications
+
+@derive(Eq, Hash) pub struct Target {
+    pub machine: client.workspaces.MachineId
+    pub chat: client.workspaces.ChatId
+}
+@derive(Copy, Eq) pub enum Origin { Snapshot, Replay, Live, MarkRead, MarkUnread }
+@derive(Copy, Eq) pub enum Kind { Finished, ActionRequired }
+@derive(Copy, Eq) pub enum Audience { Everyone, Followers, Archived }
+@derive(Copy, Eq) pub enum Action { None, Error, Question, Both }
+priv fn Action.of(s: api.SessionSummary) -> Action {
+    if s.has_unread_error ?? false { return if s.action_required ?? false { .Both } else { .Error } }
+    if s.action_required ?? false { .Question } else { .None }
+}
+priv fn Action.began(a: Action, old: Action) -> bool {
+    match a {
+        .None => false
+        .Question => old is .None | .Error
+        .Error => old is .None | .Question
+        .Both => old != .Both
+    }
+}
+@derive(Copy, Eq) pub struct Attention {
+    pub latest: i64 = 0
+    pub seen: i64 = 0
+    pub unread: i64 = 0
+    pub action: Action = .None
+}
+pub fn Attention.of(s: api.SessionSummary) -> Attention {
+    Attention {
+        latest: s.latest_attention_sequence ?? 0, seen: s.last_seen_attention_sequence ?? 0
+        unread: s.unread_count ?? 0, action: Action.of(s)
+    }
+}
+pub fn Audience.of(s: api.SessionSummary, workspace_archived: bool) -> Audience {
+    if workspace_archived || (s.is_archived ?? false) { return .Archived }
+    if s.created_by_agent_id is .Some(_) && !(s.is_detached ?? false) { return .Followers }
+    .Everyone
+}
+fn Attention.quiet(a: Attention) -> bool { a.unread == 0 && a.action == .None }
+fn Attention.edge(a: Attention, old: Attention) -> Option<Kind> {
+    if a.action.began(old.action) { return .Some(.ActionRequired) }
+    if a.unread > 0 && old.unread == 0 && a.latest > old.latest { return .Some(.Finished) }
+    .None
+}
+
+@derive(Eq) pub enum Delivery { Silent, Sound(str), Banner { sound: Option<str> } }
+pub fn Kind.delivery(k: Kind, active: bool, p: client.preferences.Preferences) -> Delivery {
+    if p.is_on(.MenuBarMode) || !p.is_on(.Notifications) { return .Silent }
+    let sound: Option<str> = if p.is_on(.Sounds) {
+        .Some(p.text(match k { .Finished => .FinishedSound, .ActionRequired => .QuestionSound }))
+    } else { .None }
+    if !active && p.is_on(.Banners) { return .Banner { sound } }
+    match move sound { .Some(path) => .Sound(move path), .None => .Silent }
+}
+
+@derive(Eq) pub struct Content { pub title: str, pub body: str }
+pub fn Kind.content(k: Kind, name: str, bot: Option<api.BotMessagePreview>) -> Content {
+    let chat = if name.is_empty() { "Chat" } else { name.clone() }
+    if k == .Finished && bot is .Some(message) {
+        let lines: Vec<str> = []
+        if !message.text.is_empty() { lines.push(message.text.clone()) }
+        if !message.attachment_names.is_empty() { lines.push("📎 ${std.text.join(message.attachment_names, ", ")}") }
+        return Content { title: chat, body: std.text.join(lines, "\n") }
+    }
+    Content { title: match k { .Finished => "Chat finished", .ActionRequired => "Action required" }, body: chat }
+}

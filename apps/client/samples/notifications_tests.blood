@@ -1,0 +1,9 @@
+namespace client.samples
+
+test "a test notification cannot lead to a chat" {
+    let events = provide { Notifications } {
+        client.notifications.Desktop.send(.Test(client.notifications.Content { title: "Test", body: "Ready" }))
+        client.notifications.Desktop.take_events()
+    }
+    assert events == [.TestSent]
+}

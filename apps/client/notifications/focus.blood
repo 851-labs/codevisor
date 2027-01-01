@@ -1,0 +1,65 @@
+namespace client.notifications
+
+@derive(Eq) pub enum Effect { None, Clear, ReadThrough(i64), Announce(Kind) }
+@derive(Copy, Eq) enum Reading { Automatic, Held }
+enum Focus { Away, Here { owner: u64, target: Target, reading: Reading } }
+pub struct Coordinator {
+    priv focus: Focus = .Away
+    priv open: Map<u64, Target> = Map.new<u64, Target>()
+    priv known: Map<Target, Attention> = Map.new<Target, Attention>()
+}
+pub fn Coordinator.new() -> Coordinator { Coordinator {} }
+pub fn Coordinator.follow(mut c: Coordinator, owner: u64, target: Option<Target>) {
+    match target {
+        .Some(t) => { let _ = c.open.insert(owner, t.clone()) }
+        .None => { let _ = c.open.remove(owner) }
+    }
+}
+/// Only the window that took focus can give it up.
+pub fn Coordinator.leave(mut c: Coordinator, owner: u64) {
+    if c.focus is .Here { owner: current, .. } && current == owner { c.focus = .Away }
+}
+pub fn Coordinator.focus(mut c: Coordinator, owner: u64, target: Target) -> Effect {
+    let reading = if c.focus is .Here { target: t, .. } && t == target { c.reading() } else { Reading.Automatic }
+    c.focus = .Here { owner, target: target.clone(), reading }
+    let a = c.known.lookup(target) ?? return .None
+    if reading == .Held { return .None }
+    a.read()
+}
+priv fn Coordinator.reading(c: Coordinator) -> Reading {
+    match c.focus { .Here { reading, .. } => reading, .Away => .Automatic }
+}
+priv fn Attention.read(a: Attention) -> Effect {
+    if a.unread > 0 || (a.action is .Error | .Both) || a.latest > a.seen { return .ReadThrough(a.latest) }
+    .None
+}
+/// Feed every origin through here, including muted changes, so enabling alerts cannot repeat them.
+pub fn Coordinator.change(
+    mut c: Coordinator, target: Target, origin: Origin, a: Attention, audience: Audience
+) -> Effect {
+    let previous = c.known.lookup(target)
+    if previous is .Some(old) && a.latest < old.latest { return .None }
+    let _ = c.known.insert(target.clone(), a)
+    let quiet = previous is .Some(before) && !before.quiet() && a.quiet()
+    if c.focus is .Here { owner, target: t, reading } && t == target {
+        if origin == .MarkUnread {
+            c.focus = .Here { owner, target: target.clone(), reading: .Held }
+            return .None
+        }
+        let newer = origin == .Live && previous is .Some(last) && a.latest > last.latest
+        if newer || origin == .MarkRead {
+            c.focus = .Here { owner, target: target.clone(), reading: .Automatic }
+        } else if reading == .Held { return .None }
+        if quiet { return .Clear }
+        return a.read()
+    }
+    if quiet { return .Clear }
+    if origin != .Live || audience == .Archived { return .None }
+    let prior = previous ?? return .None
+    let kind = a.edge(prior) ?? return .None
+    if audience == .Followers {
+        for (_, chat) in c.open.entries() { if chat == target { return .Announce(kind) } }
+        return .None
+    }
+    .Announce(kind)
+}

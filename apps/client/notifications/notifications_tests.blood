@@ -1,0 +1,95 @@
+namespace client.notifications
+
+priv fn chat(machine: str) -> Target {
+    Target { machine: client.workspaces.MachineId { text: machine.clone() },
+        chat: client.workspaces.ChatId { text: "a" } }
+}
+test "only a live edge announces and another finish waits for read" {
+    let c = Coordinator.new()
+    let t = chat("one")
+    let first = Attention { latest: 1, unread: 1 }
+    assert c.change(t, .Snapshot, Attention {}, .Everyone) == .None
+    assert c.change(t, .Live, first, .Everyone) == .Announce(.Finished)
+    assert c.change(t, .Live, first, .Everyone) == .None
+    assert c.change(t, .Live, Attention { latest: 2, unread: 2 }, .Everyone) == .None
+    assert c.change(t, .MarkRead, Attention { latest: 2, seen: 2 }, .Everyone) == .Clear
+    assert c.change(t, .Replay, first, .Everyone) == .None
+    assert c.change(t, .Live, first, .Everyone) == .None
+}
+test "snapshot, replay, unknown chat and manual unread are silent" {
+    for origin in [Origin.Snapshot, .Replay, .MarkUnread, .Live] {
+        let c = Coordinator.new()
+        let t = chat("one")
+        if origin != .Live { assert c.change(t, .Snapshot, Attention {}, .Everyone) == .None }
+        let a = Attention { latest: 3, unread: 1, action: .Error }
+        assert c.change(t, origin, a, .Everyone) == .None
+        assert c.change(t, .Live, a, .Everyone) == .None
+    }
+}
+test "a new question or error wins over a finish even for the same sequence" {
+    for action in [Action.Question, .Error, .Both] {
+        let a = Attention { latest: 1, unread: 1, action }
+        let c = Coordinator.new()
+        let t = chat("one")
+        assert c.change(t, .Snapshot, Attention {}, .Everyone) == .None
+        assert c.change(t, .Live, a, .Everyone) == .Announce(.ActionRequired)
+        assert c.change(t, .Live, a, .Everyone) == .None
+        assert c.change(t, .Live, Attention { latest: 1 }, .Everyone) == .Clear
+        assert c.change(t, .Live, Attention { latest: 1, unread: 1 }, .Everyone) == .None
+        assert c.change(t, .Live, a, .Everyone) == .Announce(.ActionRequired)
+    }
+}
+test "a stale window cannot release focus, and manual unread holds until new attention" {
+    let c = Coordinator.new()
+    let t = chat("one")
+    assert c.focus(1, t) == .None
+    assert c.focus(2, t) == .None
+    c.leave(1)
+    let a = Attention { latest: 1, unread: 1 }
+    assert c.change(t, .Snapshot, a, .Everyone) == .ReadThrough(1)
+    assert c.change(t, .MarkUnread, a, .Everyone) == .None
+    assert c.focus(2, t) == .None
+    assert c.change(t, .Live, a, .Everyone) == .None
+    assert c.change(t, .Live, Attention { latest: 2, action: .Question }, .Everyone) == .ReadThrough(2)
+    assert c.change(t, .MarkUnread, a, .Everyone) == .None
+    c.leave(2)
+    assert c.focus(3, t) == .ReadThrough(2)
+}
+test "only a view on the right machine follows an owned chat and archive always wins" {
+    let c = Coordinator.new()
+    let t = chat("one")
+    c.follow(2, .Some(chat("two")))
+    assert c.change(t, .Snapshot, Attention {}, .Followers) == .None
+    assert c.change(t, .Live, Attention { action: .Question }, .Followers) == .None
+    c.follow(1, .Some(t.clone()))
+    assert c.change(t, .Live, Attention { action: .Error }, .Followers) == .Announce(.ActionRequired)
+    assert c.change(t, .Live, Attention { action: .Question }, .Archived) == .None
+    c.follow(1, .None)
+    assert c.change(t, .Live, Attention { action: .Error }, .Followers) == .None
+}
+test "banners and sounds are independent under the master and menu bar overrides" {
+    let p = client.preferences.Preferences.new()
+    let k = Kind.Finished
+    assert k.delivery(false, p) == .Banner { sound: .Some("/System/Library/Sounds/Glass.aiff") }
+    p.choose(.FinishedSound, .Text("Bell"))
+    p.choose(.QuestionSound, .Text("Click"))
+    assert k.delivery(true, p) == .Sound("Bell")
+    assert Kind.ActionRequired.delivery(true, p) == .Sound("Click")
+    p.choose(.Sounds, .On(false))
+    assert k.delivery(false, p) == .Banner { sound: .None }
+    assert k.delivery(true, p) == .Silent
+    p.choose(.Banners, .On(false))
+    p.choose(.Sounds, .On(true))
+    assert k.delivery(false, p) == .Sound("Bell")
+    p.choose(.MenuBarMode, .On(true))
+    assert k.delivery(false, p) == .Silent
+    p.choose(.MenuBarMode, .On(false))
+    p.choose(.Notifications, .On(false))
+    assert k.delivery(false, p) == .Silent
+}
+test "only bot finishes include a preview" {
+    let bot = api.BotMessagePreview { text: "Ready", attachment_names: ["a.txt", "b.txt"] }
+    assert Kind.Finished.content("", .None) == Content { title: "Chat finished", body: "Chat" }
+    assert Kind.Finished.content("Build", .Some(bot.clone())) == Content { title: "Build", body: "Ready\n📎 a.txt, b.txt" }
+    assert Kind.ActionRequired.content("Build", .Some(bot)) == Content { title: "Action required", body: "Build" }
+}

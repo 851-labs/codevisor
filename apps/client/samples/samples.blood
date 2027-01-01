@@ -5,7 +5,7 @@ namespace client.samples
 pub bundle Everything = {
     Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
     Models, Bodies, Panes, Control, Uploads, Desktops
-    Plugins, Skills, Preferences, Computer
+    Plugins, Skills, Preferences, Computer, Notifications
 }
 
 priv fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
@@ -314,4 +314,17 @@ pub layer Panes: client.pane_sync.Panes {
         }
     }
     fn take_events() -> Vec<client.pane_sync.Answer> { queue.with { mut q => std.mem.take(mut q.events) } }
+}
+
+/// Samples never speak to the desktop or make a sound.
+pub layer Notifications: client.notifications.Desktop {
+    let events: std.sync.Mutex<Vec<client.notifications.Event>> = std.sync.Mutex.new([])
+    fn send(request: client.notifications.Request) {
+        if request is .Test(_) {
+            events.with { mut queue => if queue.is_empty() { queue.push(.TestSent) } }
+        }
+    }
+    fn take_events() -> Vec<client.notifications.Event> {
+        events.with { mut queue => std.mem.replace(mut queue, []) }
+    }
 }
