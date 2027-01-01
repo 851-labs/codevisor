@@ -25,6 +25,7 @@ const programName = isWindows ? "program.exe" : "program"
 const root = realpathSync(mkdtempSync(join(tmpdir(), "codevisor update trial ")))
 const updater = join(root, isWindows ? "updater.exe" : "updater")
 const record = join(root, "update/update.json")
+const lifetime = join(root, "trial-running")
 const data = join(root, "data.sqlite")
 const network = join(root, "network")
 const { privateKey, publicKey } = signingKeys()
@@ -41,6 +42,7 @@ before(async () => {
   const given = process.env.CODEVISOR_UPDATER
   if (given === undefined) buildUpdater()
   else copyFileSync(given, updater)
+  if (isWindows) writeFileSync(lifetime, "")
   writeFileSync(data, "precious")
   makeVersion(join(root, "installed"), 1, "works")
   if (!cannotFetch) server = await serve()
@@ -49,7 +51,8 @@ before(async () => {
 after(async () => {
   running?.kill()
   server?.close()
-  for (const build of [2, 1]) endVersion(build)
+  if (isWindows) rmSync(lifetime, { force: true })
+  else for (const build of [2, 1]) endVersion(build)
   await wait(500)
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
 })
@@ -157,7 +160,8 @@ function makeVersion(folder, build, behavior) {
     copyFileSync(process.execPath, join(folder, programName))
     const say = (...what) =>
       `fs.writeFileSync(${JSON.stringify(reportPath())}, ${JSON.stringify(report(...what))}.replace('"PID"', process.pid))`
-    const last = behavior === "works" ? [say("healthy", 1), "setInterval(() => {}, 1000)"] : []
+    const stay = `setInterval(() => { if (!fs.existsSync(${JSON.stringify(lifetime)})) process.exit(0) }, 100)`
+    const last = behavior === "works" ? [say("healthy", 1), stay] : []
     writeFileSync(
       join(folder, "script"),
       ["const fs = require('fs')", say("starting", 0), ...last].join("\n")
