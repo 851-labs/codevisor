@@ -373,6 +373,15 @@ test "the same menu bar again keeps its shortcuts" {
     assert d.w.menus.dialogs.len() == 1
 }
 
+test "a window that closes leaves the menu bar it has just set to the app, and nothing else" {
+    let (d, app) = (Desk.open(), Desk.open())
+    d.send(.Bar)
+    d.send(.Alert)
+    d.w.menus.leave_bar(mut app.w.menus)
+    assert app.w.menus.errands.len() == 1
+    assert app.w.menus.errands[0] is .Ask { kind: ui.engine.ASK_BAR, token, .. } && token == d.w.menus.bar_token
+}
+
 test "menus open at the pointer, under a control or over it" {
     let r = ui.Rect.new(10.0, 20.0, 100.0, 28.0)
     assert ui.menu_place(.Context, r, .Some((3.0, 4.0))) == ui.MenuPlace { x: 3.0, y: 4.0, w: 0.0, h: 0.0 }

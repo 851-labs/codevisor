@@ -37,7 +37,12 @@ pub fn draw_window(id: WindowId, s: State, mut v: ui.View<Msg>) {
     if id is .Pane(key) { s.draw_pane_window(key, mut v); return }
     if id is .Viewer(key) { s.draw_viewer(key, mut v); return }
     if id is .Settings { s.draw_settings(mut v); return }
-    s.tools.frame(Msg.ToggleHud, mut v) { mut v => s.draw(s.tools.palette(v.look()), mut v) }
+    s.tools.frame(Msg.ToggleHud, mut v) { mut v =>
+        let p = s.tools.palette(v.look())
+        s.draw(p, mut v)
+        if s.launch.covered() || s.preview.is_open() { s.bind_quit(mut v) }
+        s.draw_natives(.Main, p, mut v)
+    }
 }
 
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -205,7 +210,6 @@ priv fn State.draw_layers(s: State, size: ui.Size, p: kit.Palette, mut v: ui.Vie
         s.commands.palette.draw(s.commands.keymap.chords_of(Command.ShowCommands.id()), size, p, mut v)
     }
     if s.windows.between.adds_in is .Main { s.draw_adding(size, p, mut v) }
-    if s.front() is .Main { kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) } }
 }
 /// The sidebar. While it slides, it goes along with its right edge.
 fn State.draw_sidebar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {

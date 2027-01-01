@@ -6,6 +6,7 @@
 #include "portal.h"
 #include <errno.h>
 #include <math.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,7 @@ static const Desktop *shared;
 static enum { CONNECTION_GOOD, CONNECTION_LOST } connection;
 static int shared_wake = -1;
 static atomic_bool nudged; // A worker has something for the app.
+static atomic_bool told_to_end; // By SIGTERM, which is all that a session says when the person logs out.
 static uint64_t used_last; // The window that had the keyboard last.
 
 // ---- Opening
@@ -29,13 +31,27 @@ static const Desktop *connect_any(void) {
     if (!shared && !(shared = wayland_connect())) shared = x11_connect();
     return shared;
 }
+// Any thread can get the signal, and a handler may call very little.
+static void note_end(int number) {
+    const int before = errno;
+    (void)number;
+    atomic_store(&told_to_end, true);
+    (void)eventfd_write(shared_wake, 1u);
+    errno = before;
+}
+// Without a handler the process would end at once, with what isn't saved yet.
+static void take_end_signal(void) {
+    struct sigaction take = { .sa_handler = note_end, .sa_flags = SA_RESTART };
+    (void)sigemptyset(&take.sa_mask);
+    (void)sigaction(SIGTERM, &take, NULL);
+}
 bool desktop_open(Window *w, UiSurface *surface) {
     w->desktop = connect_any();
     if (!w->desktop) {
         (void)fputs("No screen to open a window on: neither Wayland nor X11 answers. --headless works without one.\n", stderr);
         return false;
     }
-    if (shared_wake < 0) shared_wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (shared_wake < 0 && (shared_wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK)) >= 0) take_end_signal();
     w->wake = shared_wake;
     w->shape = UINT32_MAX;
     w->free_w_16 = w->w_16;
@@ -54,15 +70,18 @@ void desktop_close(Window *w) {
     w->wake = -1; // It belongs to all of them.
 }
 
-static bool quits(void *window, void *desktop) {
-    if (((Window *)window)->desktop == desktop) window_push(window, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .mods = UI_QUIT_APP, .t_ns = host_now() });
+// The windows hear it, and so does the app itself, which has no canvas and decides what comes of it.
+static bool quits(void *window, void *context) {
+    const Window *w = window;
+    (void)context;
+    if (w->desktop || !w->canvas) window_push(window, (HostEvent){ .kind = UI_INBOX_EV_QUIT, .mods = UI_QUIT_APP, .t_ns = host_now() });
     return false;
 }
-void desktop_lost(const Desktop *desktop) {
+void desktop_lost(void) {
     if (connection == CONNECTION_LOST) return;
     connection = CONNECTION_LOST;
     (void)fputs("The screen went away.\n", stderr);
-    (void)ui_host_table_for_each(&g_windows, quits, (void *)desktop);
+    (void)ui_host_table_for_each(&g_windows, quits, NULL);
 }
 
 // ---- What the system says
@@ -186,6 +205,7 @@ void desktop_sleep(uint64_t ms) {
     a11y_settle();
     for (;;) {
         bus_handle();
+        if (atomic_exchange(&told_to_end, false)) (void)ui_host_table_for_each(&g_windows, quits, NULL);
         const bool glass = windows_take_glass();
         input_run(blood_ui_probe_clock());
         Round r = { .now = blood_ui_probe_clock(), .due = end };

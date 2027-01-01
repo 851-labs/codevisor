@@ -67,7 +67,7 @@ pub enum Msg {
     Preview(client.preview.Msg)
     Tooltip(kit.TooltipMsg)
     Card(kit.ToastMsg)
-    Native(kit.NativeMsg)
+    Native(WindowId, kit.NativeMsg)
     /// How wide the window is drawn.
     Resized(f32)
     /// The keyboard is in another region.
@@ -92,7 +92,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 /// What the kit shows over the whole window.
 struct Overlays {
     tooltips: kit.TooltipState = kit.TooltipState.new()
-    natives: kit.NativeState = kit.NativeState.new()
+    natives: Natives = Natives {}
     cards: Cards = Cards {}
 }
 /// Registration can still be pending when a link arrives at launch.

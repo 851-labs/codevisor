@@ -197,7 +197,7 @@ static void wayland_show(Window *w) {
     if (w->fill != FILLS_NOTHING) ask_fill(w, w->fill);
     wl_surface_commit(n->surface);
     // No frame may come before the system said how large it should be.
-    while (n->configure == CONFIGURE_NONE) if (wl_display_roundtrip(wl.display) < 0) { desktop_lost(&wayland_desktop); return; }
+    while (n->configure == CONFIGURE_NONE) if (wl_display_roundtrip(wl.display) < 0) { desktop_lost(); return; }
     // Whoever started the app passed on the right to come to the front.
     const char *token = getenv("XDG_ACTIVATION_TOKEN");
     if (token) wayland_raise(w, token);
@@ -718,13 +718,13 @@ const Desktop *wayland_connect(void) {
 }
 
 static struct pollfd wayland_sleeps(void) {
-    while (wl_display_prepare_read(wl.display) != 0) if (wl_display_dispatch_pending(wl.display) < 0) { desktop_lost(&wayland_desktop); break; }
+    while (wl_display_prepare_read(wl.display) != 0) if (wl_display_dispatch_pending(wl.display) < 0) { desktop_lost(); break; }
     const bool full = wl_display_flush(wl.display) < 0 && errno == EAGAIN;
     return (struct pollfd){ .fd = wl_display_get_fd(wl.display), .events = (short)(POLLIN | (full ? POLLOUT : 0)) };
 }
 static void wayland_slept(short happened) {
     const bool good = happened & POLLIN ? wl_display_read_events(wl.display) >= 0 : (wl_display_cancel_read(wl.display), !(happened & (POLLHUP | POLLERR)));
-    if (!good || wl_display_dispatch_pending(wl.display) < 0) desktop_lost(&wayland_desktop);
+    if (!good || wl_display_dispatch_pending(wl.display) < 0) desktop_lost();
 }
 
 static bool clipboard_changes(void) { return wl.data != NULL; }

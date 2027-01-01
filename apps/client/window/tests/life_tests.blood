@@ -103,3 +103,49 @@ test "menu bar mode begins and ends at once" {
     d.page.state.choose(.MenuBarMode, .On(false))
     assert d.page.state.life() is .Dock
 }
+/// What the host does for a window where the system has no questions of its own, as on Linux.
+priv fn serve_drawn<P: ui.App<Msg>>(mut d: kit.testing.TestWindow<P, Msg>) {
+    for _ in 0..4u64 {
+        for e in d.scene.serve_drawn(ui.CAP_DRAWN_MENUS | ui.CAP_DRAWN_ALERTS) { d.send_host_event(e) }
+        d.draw_frames(2)
+    }
+}
+/// What happened after the key of Quit, and then after a click on the button of its question.
+priv fn quitting_by_key<P: ui.App<Msg>>(mut d: kit.testing.TestWindow<P, Msg>) -> str {
+    d.draw_frames(2)
+    d.key(.Char('q'), ui.Mods { cmd: true })
+    if !(d.scene.waiting_alert() is .Some(_)) && d.scene.menus.dialogs.is_empty() { return "asked nothing" }
+    serve_drawn(mut d)
+    d.advance_ms(400)
+    if !d.shows("Do not ask me again") { return "showed nothing" }
+    d.click("Quit")
+    serve_drawn(mut d)
+    // Nothing answers here whether a setting was saved, and the app waits only so long.
+    d.advance_ms(3100)
+    if d.scene.is_quitting() { "asked and quit" } else { "asked and stayed" }
+}
+test "quit has its key and shows its question while the app still starts" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    assert d.page.state.launch.covered()
+    assert quitting_by_key(mut d) == "asked and quit"
+}
+test "quit has its key and shows its question over a file and in the window of a pane" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let logo = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
+    d.send_msg(Msg.preview([logo], 0, ui.Id.none()))
+    assert d.page.state.preview.is_open()
+    assert quitting_by_key(mut d) == "asked and quit"
+
+    let e = open_window(1540.0, client.samples.snapshot())
+    open_workspace(mut e, "Add skin tones to the picker")
+    press(mut e, .SplitRight)
+    rest(mut e)
+    let i = e.page.state.page_index() ?? return assert false
+    let (id, tab) = (e.page.state.pages[i].id().to_owned(), e.page.state.pages[i].selected_id().to_owned())
+    e.send_msg(.Page(id, .Card(tab, kit.dock.PaneId { n: 2 }, .Window)))
+    rest(mut e)
+    let key = e.page.state.pages[i].windows()[0].key
+    let pane = kit.testing.TestWindow.open(820.0, 680.0, OutsidePage { state: move e.page.state, key })
+    assert quitting_by_key(mut pane) == "asked and quit"
+}

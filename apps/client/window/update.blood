@@ -316,7 +316,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.on_page_out(i, move out, mut cmds, host)
             if child is .Some(target) && s.page_index() == .Some(i) { s.visit_child(target, mut cmds) }
         }
-        .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }
+        .Native(id, m) => s.overlays.natives.on(id, move m, mut cmds)
         .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Card(m) => s.on_card(m, mut cmds)
         .Resized(w) => s.panes.resize(w)

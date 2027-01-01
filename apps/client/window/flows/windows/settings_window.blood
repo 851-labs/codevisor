@@ -27,16 +27,17 @@ fn State.draw_settings(s: State, mut v: ui.View<Msg>) {
             v.scope("launch", { (move m: client.launch.Msg) -> Msg => .Launch(move m) }) { mut v =>
                 client.welcome.draw(s.launch, p, mut v)
             }
+            s.draw_natives(.Settings, p, mut v)
             return
         }
         v.scope("settings", { (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut v =>
             settings.draw(size, p, mut v)
         }
         if s.windows.between.adds_in is .Settings { s.draw_adding(size, p, mut v) }
-        if s.front() is .Settings { kit.native_layer(mut v, s.overlays.natives, p) { move m => .Native(move m) } }
         v.scope("disk-permission", { (move m: client.welcome.DiskMsg) -> Msg => .Disk(move m) }) { mut v =>
             s.launch.disk.draw(s.chosen.device, p, mut v)
         }
+        s.draw_natives(.Settings, p, mut v)
     }
 }
 

@@ -1,0 +1,35 @@
+/// What every window ends with, whatever it shows: the menus and questions that it draws itself where the system has
+/// none, as on Linux. A question that nobody draws can't be answered, and the app would seem to hang.
+namespace client.window
+
+/// Each window has its own, as each can ask something.
+struct Natives { priv windows: Vec<NativesOf> = [] }
+priv struct NativesOf { id: WindowId, state: kit.NativeState }
+
+/// Whether one of them is on screen.
+fn Natives.is_open(n: Natives) -> bool { n.windows.any({ w => w.state.is_open() }) }
+fn Natives.on(mut n: Natives, id: WindowId, move m: kit.NativeMsg, mut cmds: ui.Cmds<Msg>) {
+    let known = n.windows.find_index({ w => w.id == id })
+    if known is .None { n.windows.push(NativesOf { id, state: kit.NativeState.new() }) }
+    let i = known ?? n.windows.len() - 1
+    n.windows[i].state.on(move m, mut cmds) { move m => .Native(id, move m) }
+}
+
+fn State.draw_natives(s: State, id: WindowId, p: kit.Palette, mut v: ui.View<Msg>) {
+    let none = kit.NativeState.new()
+    match s.overlays.natives.windows.find_index({ w => w.id == id }) {
+        .Some(i) => kit.native_layer(mut v, s.overlays.natives.windows[i].state, p) { move m => .Native(id, move m) }
+        .None => kit.native_layer(mut v, none, p) { move m => .Native(id, move m) }
+    }
+}
+/// For a window or a page without the other keys: Quit has its key everywhere. On a Mac it is the menu bar's. Comes
+/// after all that is drawn, as what covers the window would keep the key from anything under it.
+fn State.bind_quit(s: State, mut v: ui.View<Msg>) {
+    let quit = Command.Quit.id()
+    let .Some(keys) = s.commands.keymap.keys_in(quit, []) else { return }
+    if keys.chords().len() != 1 { return }
+    let chord = keys.chords()[0]
+    v.stack("quit", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.key_first(chord.key, chord.mods, .Run(quit))
+    }
+}

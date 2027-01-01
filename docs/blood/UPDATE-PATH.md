@@ -122,15 +122,14 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                      | Where it stands                                                                                                           | Step | Who builds it, in [the areas](features/README.md) |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
-| Taking the last Swift version first when its mark is missing | Not built                                                                                                                 | 3    | Updates                                           |
-| How long archived chats are kept, and “Connect over LAN”     | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite`   | 5    | Settings                                          |
-| Sign-in, this device's key and the list of machines          | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                       | 5    | Cloud account                                     |
-| The open tabs                                                | Splits come across. Taking over the tabs is next, now that the client writes the same storage                             | 6    | Layout                                            |
-| Drafts                                                       | The draft of a new chat comes across. Those of other chats are tried in tests only                                        | 6    | Composer                                          |
-| “Go back to the previous version”                            | The guard can do it. Settings has no row for it yet                                                                       | -    | Updates                                           |
-| Ending when macOS or the Dock asks                           | Works without a window. With the window open the installed app says no and goes on, which would stop a restart of the Mac | -    | Menu bar, Dock and app lifetime                   |
+| Missing                                                      | Where it stands                                                                                                         | Step | Who builds it, in [the areas](features/README.md) |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ---- | ------------------------------------------------- |
+| Taking the last Swift version first when its mark is missing | Not built                                                                                                               | 3    | Updates                                           |
+| How long archived chats are kept, and “Connect over LAN”     | The other settings come across, each from the place where today's app has it. The client opens the same `client.sqlite` | 5    | Settings                                          |
+| Sign-in, this device's key and the list of machines          | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
+| The open tabs                                                | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
+| Drafts                                                       | The draft of a new chat comes across. Those of other chats are tried in tests only                                      | 6    | Composer                                          |
+| “Go back to the previous version”                            | The guard can do it. Settings has no row for it yet                                                                     | -    | Updates                                           |
 
 ## The way back
 
