@@ -38,3 +38,15 @@ Related Swift tests include [ScreenSharingConnectionRecovery](../../../packages/
 - `packages/swift/CodevisorClient/Sources/CodevisorClient` — [CodevisorServerClient+Desktop.swift](../../../packages/swift/CodevisorClient/Sources/CodevisorClient/CodevisorServerClient+Desktop.swift)
 
 [All areas](README.md)
+
+## Linux viewer checks
+
+The VNC worker speaks RFB 3.8 inside the machine's WebSocket. The desktop and cursor use separate textures. Only a picture with pixels counts as a frame. A change of size asks for a full update so a blank buffer never replaces the last picture. A revoked lease or withdrawn share stays stopped until the viewer acts. A lost connection retries in view-only mode to avoid sending keys to a new session.
+
+For a live check, use a scratch server with a private TigerVNC socket, a disposable input window at pixel (130, 130) and one resizable display. Set `SCRATCH_VIEW_PORT` to the server port for the read-only check. Set `SCRATCH_VNC_PORT` only for a disposable desktop. That check takes control twice, clicks, types, sets the clipboard and changes the resolution. Run `./b test apps/client/desktops/live --live --show-output`.
+
+The test measures key send to the first changed decoded picture. The viewer measures key input to the window turn that draws the next picture. Neither measures physical display latency. Skipped pictures are decoded updates replaced before the window draws them. RFB does not count frames the host never sent.
+
+| Linux, view only                     | Linux, control                                            |
+| ------------------------------------ | --------------------------------------------------------- |
+| ![View only](screens/linux-view.png) | ![Controlling a test terminal](screens/linux-control.png) |
