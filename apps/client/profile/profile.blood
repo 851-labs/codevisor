@@ -2,6 +2,7 @@ namespace client.profile
 
 pub enum Job {
     Viewer
+    PurgeReports
     Local(client.launch.Action)
     Set(core.RequestId, str)
     Preference(core.RequestId, str, str)
@@ -45,6 +46,9 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             true
         }
         if fresh {
+            if setting is .ShareCrashReports && value is .On(false) {
+                line.send_latest(.PurgeReports, { job => job is .PurgeReports })
+            }
             let text = match value { .On(on) => std.json.encode(on), .Text(path) => std.json.encode(path) }
             if local_row(setting) {
                 let raw = setting is .InspectorCollapsed | .SidebarGroups | .SidebarSelections
@@ -77,7 +81,20 @@ fn Settings.preferences(s: Settings) -> client.preferences.Update {
     if s.action_required_sound_path is .Some(path) { values.push((.QuestionSound, .Text(path.clone()))) }
     .Loaded(move values)
 }
+pub fn pending_report(folder: str) -> str { "$folder/trial-report" }
+
+/// An absent report needs no cleanup. A failed preference write must not undo the deletion.
+priv fn purge_reports(folder: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(pending_report(folder))
+}
+
 fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
+    let choice = read_settings(folder)
+    if !(choice is .Some(settings) && settings.share_crash_reports) { purge_reports(folder) }
+    move choice
+}
+
+priv fn read_settings(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
     std.sys.Fs.make_dir_all(folder) catch { _ => return .None }
     let limit = 1048576u64
     let bytes = std.buf.filled<u8>(limit, 0)
@@ -104,6 +121,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
         match job {
+            .PurgeReports => purge_reports(folder)
             .Viewer => {
                 line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(folder))))
             }
