@@ -92,3 +92,19 @@ test "a harness is added on all machines, and its switch counts at once" {
         assert d.page.state.chosen.harnesses.wanted("opencode") is .Off
     }
 }
+
+test "New Chat links to harness settings without starting a sign in" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .NewChat)
+        d.send_msg(.Draft(.Compose(.DraftAction(.Manage))))
+        turn(mut d, 4)
+        assert title(d) == "Harnesses"
+        d.key(.Escape)
+        d.advance_ms(200)
+        d.send_msg(.Draft(.Compose(.DraftAction(.SignIn("claude-code")))))
+        turn(mut d, 4)
+        assert title(d) == "Claude Code" && d.shows("Sign In…")
+        assert !d.shows("Sign in to Claude Code on Mac Studio")
+    }
+}

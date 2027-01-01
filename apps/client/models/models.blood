@@ -32,7 +32,9 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
     pub config_selections: Option<std.Map<str, str>> = .None
 }
 @derive(Copy, Eq) pub enum GoalSupport { Unavailable, Supported }
+pub enum Access { Available, SignIn }
 pub struct Harness {
+    pub access: Access = .Available
     pub goals: GoalSupport = .Unavailable
     pub skills: Option<api.SessionSkills> = .None
     pub id: str, pub title: str, pub options: Vec<Parameter>
