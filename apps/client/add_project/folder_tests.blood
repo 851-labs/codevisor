@@ -276,3 +276,12 @@ test "correcting a path ignores the previous lookup and Escape returns to the sa
     let _ = s.on(.Back, mut c)
     assert s is .Open(_, .Browse(prev, .Ready)) && prev.path == "/work" && prev.hidden
 }
+
+test "recent folders look up Finder artwork only on the Mac that owns the path" {
+    assert folder_icon(.Mac, "/work/site") == "folder"
+    assert folder_icon(.Missing, "/work/site") == "folder"
+    assert folder_icon(.ThisMac, "~/site") == "folder"
+    let expected = if std.os.target_os() == 1 { "/work/site/" } else { "folder" }
+    assert folder_icon(.ThisMac, "/work/site") == expected
+    assert folder_icon(.ThisMac, "/work/site/") == expected
+}
