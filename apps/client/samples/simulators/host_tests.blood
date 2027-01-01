@@ -21,3 +21,38 @@ test "Changes on the sample host are visible after the next device list" {
         assert s.device() is .None && s.preferences.udid is .None
     }
 }
+
+test "Only compatible devices can be created and the host keeps the new device selected after rename" {
+    provide { Host } {
+        let s = client.simulators.Manager { machine: client.workspaces.MachineId { text: "studio" } }
+        s.on(.Show)
+        deliver(mut s)
+        let request = api.SimulatorCreateDevice {
+            name: "  Test Phone  ", device_type_identifier: "phone", runtime_identifier: "unknown"
+        }
+        s.on(.Create(request.clone()))
+        assert client.simulators.Simulators.take_events().is_empty()
+        request.runtime_identifier = "os"
+        s.on(.Create(move request))
+        deliver(mut s)
+        deliver(mut s)
+        assert s.device() is .Some(d) && d.name == "Test Phone"
+        s.on(.Rename("Travel"))
+        deliver(mut s)
+        deliver(mut s)
+        assert s.device() is .Some(d) && d.name == "Travel"
+        s.on(.Start)
+        deliver(mut s)
+        deliver(mut s)
+        assert s.running() is .Some(_)
+        s.on(.Restart)
+        assert s.running() is .None
+        deliver(mut s)
+        deliver(mut s)
+        assert s.running() is .Some(_)
+        s.on(.Shutdown)
+        deliver(mut s)
+        deliver(mut s)
+        assert s.running() is .None
+    }
+}

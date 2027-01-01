@@ -32,7 +32,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Chromium browser and downloads](browser.md)                      | L    | Machines, layout, client control                      | client-files                                         |
 | [Plugin panes, inline apps and live previews](plugin-panes.md)    | M    | Plugins, layout, transcript, screen sharing           | client-plugins, on the browser pane’s engine         |
 | [Screen sharing, host and remote desktops](screen-sharing.md)     | XL   | Machines, permissions, layout, terminal               | client-desktops                                      |
-| [Apple simulator panes](simulators.md)                            | M    | Machines, screen sharing, layout                      | client-desktops                                      |
+| [Apple simulator panes](simulators.md)                            | M    | Machines, screen sharing, layout                      | client-simulators                                    |
 | [Computer Use controls, live view and recording](computer-use.md) | L    | Permissions, machines, sessions, screen sharing       | client-control                                       |
 | [Agent-directed window and workspace control](client-control.md)  | M    | Layout, sidebar, settings, machines                   | client-control                                       |
 | [Sandboxes, profiles, backups and restore](sandboxes.md)          | XL   | Machines, cloud account, projects, harnesses, updates | client-sandboxes, page begun by client-settings      |

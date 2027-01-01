@@ -1,5 +1,15 @@
 namespace client.simulators
 
+pub enum Power { Booted, Shutdown, Transition(str) }
+
+pub fn power(device: api.SimulatorDevice) -> Power {
+    match device.state {
+        "Booted" => .Booted
+        "Shutdown" => .Shutdown
+        _ => .Transition(device.state.clone())
+    }
+}
+
 pub enum Catalog {
     Closed
     Loading(core.RequestId)
@@ -45,7 +55,7 @@ pub fn Manager.device(s: Manager) -> Option<api.SimulatorDevice> {
 pub fn Manager.running(s: Manager) -> Option<api.SimulatorDevice> {
     if s.operation is .Saving { request: .Perform(_), .. } { return .None }
     let device = s.device() ?? return .None
-    if device.state == "Booted" { .Some(move device) } else { .None }
+    if power(device) is .Booted { .Some(move device) } else { .None }
 }
 
 priv fn Manager.refresh(mut s: Manager) needs { Simulators } {
@@ -80,11 +90,23 @@ priv fn Manager.answer(mut s: Manager, move e: Event) needs { Simulators } {
     s.refresh()
 }
 
+pub fn Manager.awaits(s: Manager, event: Event) -> bool {
+    if s.catalog is .Loading(id) { return event.id == id }
+    s.operation is .Saving { id, .. } && event.id == id
+}
+
 pub fn Manager.on(mut s: Manager, move msg: Msg) needs { Simulators } {
+    match move msg {
+        .Answer(event) => if s.awaits(event) { s.answer(move event) }
+        other => s.act(other)
+    }
+}
+
+priv fn Manager.act(mut s: Manager, msg: Msg) needs { Simulators } {
     match msg {
         .Hide => { s.catalog = .Closed; s.operation = .Idle }
         .Show => if s.catalog is .Closed { s.refresh() }
-        .Answer(event) => s.answer(event.clone())
+        .Answer(_) => {}
         _ if s.catalog is .Closed || s.operation is .Saving { .. } => {}
         .Cancel => s.operation = .Idle
         .ConfirmDelete => if s.operation is .ConfirmDelete(id) && s.preferences.udid == .Some(id.clone()) {
@@ -127,8 +149,8 @@ pub fn Manager.on(mut s: Manager, move msg: Msg) needs { Simulators } {
 priv fn Manager.perform(mut s: Manager, move action: api.SimulatorDeviceActionAction) needs { Simulators } {
     let device = s.device() ?? return
     match action {
-        .Boot => if device.state != "Shutdown" { return }
-        .Restart | .Shutdown => if device.state != "Booted" { return }
+        .Boot => if !(power(device) is .Shutdown) { return }
+        .Restart | .Shutdown => if !(power(device) is .Booted) { return }
         .Delete | .Unrecognized(_) => return
     }
     s.save(.Perform(api.SimulatorDeviceAction { udid: move device.udid, action: move action }))

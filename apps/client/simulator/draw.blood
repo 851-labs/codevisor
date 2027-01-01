@@ -67,10 +67,10 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         if s.page is .Devices && s.manager.device() is .Some(d) {
             v.text("device", d.name, title)
             v.text("runtime", "${d.runtime.name} Simulator", note)
-            if d.state == "Shutdown" {
+            if client.simulators.power(d) is .Shutdown {
                 kit.button(mut v, "start", "Start", primary, p, .Device(.Start))
                 v.key(.Enter, ui.Mods {}, .Device(.Start))
-            } else if d.state == "Booted" {
+            } else if client.simulators.power(d) is .Booted {
                 kit.spinner(mut v, "connecting", "Connecting to simulator", 16.0, p)
                 kit.button(mut v, "restart", "Restart", button, p, .Device(.Restart))
                 kit.button(mut v, "shutdown", "Shut Down", button, p, .Device(.Shutdown))

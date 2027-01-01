@@ -6,5 +6,5 @@ Package {
         Dep { name: "client.simulators" }, Dep { name: "api" }, Dep { name: "client.workspaces" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
     ]
-    test_deps: [Dep { name: "client.samples.simulators" }]
+    test_deps: [Dep { name: "ui.tokens" }, Dep { name: "client.samples.simulators" }]
 }

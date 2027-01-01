@@ -25,7 +25,7 @@ priv fn State.open(mut s: State, move page: Page) {
     let .Ready(list) = s.manager.catalog else { return }
     match s.page {
         .Devices => for d in list.devices {
-            let status = if d.state == "Booted" { "Running" } else { d.state.clone() }
+            let status = if client.simulators.power(d) is .Booted { "Running" } else { d.state.clone() }
             s.menu.options.push(kit.ComboOption {
                 id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name} · $status"
                 keywords: d.device_type.name.clone()
@@ -48,6 +48,7 @@ priv fn State.open(mut s: State, move page: Page) {
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client.simulators.Simulators } {
     match move msg {
         .Device(event) => {
+            if event is .Answer(e) && !s.manager.awaits(e) { return }
             s.manager.on(move event)
             if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
         }
