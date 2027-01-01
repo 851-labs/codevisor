@@ -47,10 +47,6 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.key_first(.Right, ui.Mods {}, .Next)
         }
         if g.stage is .Movie(video, _) {
-            if item.kind is .Video {
-                v.key_first(.Char { ch: ',' }, ui.Mods {}, .Video(.Frame(.Previous)))
-                v.key_first(.Char { ch: '.' }, ui.Mods {}, .Video(.Frame(.Next)))
-            }
             v.key_first(.Space, ui.Mods {}, .Video(.TogglePlay(video.path.clone(), ui.Id.none())))
             v.key_first(.Left, ui.Mods { opt: true }, .Video(.Skip(-5.0)))
             v.key_first(.Right, ui.Mods { opt: true }, .Video(.Skip(5.0)))
@@ -96,7 +92,7 @@ priv fn State.panel(s: State, g: Gallery, w: f32, h: f32, compact: bool, p: kit.
                 .Pass
             }
         }
-        kit.place(mut v, "notice", ui.Rect.new(0.0, BAR, w, 32.0)) { mut v => s.status(p, mut v) }
+        kit.place(mut v, "notice", ui.Rect.new(0.0, BAR + 6.0, w, 28.0)) { mut v => s.status(p, mut v) }
     }
 }
 priv enum Direction { Back, Forward }
@@ -116,10 +112,13 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
     let pad = ui.Insets { left: 14.0, right: 8.0 }
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: 2.0 }) { mut v =>
         let item = g.items[g.at]
-        let icon = client.icons.for_file(item.name)
+        let icon: client.icons.Icon = match item.kind {
+            .Picture => .Image, .Video => .VideoFile, .Audio => .AudioFile
+            .Other | .Pdf | .Html | .Markdown | .Model => .File
+        }
         if w > 760.0 || !(g.stage is .Image(_, _, .Mark(_, _, _))) {
             v.stack("file", ui.Box { w: .Fixed(22.0), h: .Fixed(16.0) }) { mut v =>
-                kit.draw_icon(mut v, "icon", icon, kit.IconStyle { x: 8.0, pt: 16.0, color: p.secondary }, p)
+                kit.draw_icon(mut v, "icon", icon.symbol(), kit.IconStyle { x: 8.0, pt: 16.0, color: p.secondary }, p)
             }
             let font = p.font(.Headline)
             let used = if g.stage is .Image(_, _, .Mark(_, _, _)) { 580.0 } else { 240.0 }
@@ -141,7 +140,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
         if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
-            g.button("save", "Download", .Download, "", .Download, p, mut v)
+            g.button("save", "Save Original As…", .Download, "⌘S", .SaveAs, p, mut v)
         }
         g.button("more", "More", .FileMenu, "", .More, p, mut v)
         g.button("close", "Close Preview", .Dismiss, "Esc", .Close, p, mut v)
@@ -150,15 +149,13 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
 
 priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if g.stage is .Movie(video, player) {
-        let look = kit.video.PlayerLook {
-            size: room, can_resize: false, radius: 0.0, frame_controls: g.items[g.at].kind is .Video
-        }
+        let look = kit.video.PlayerLook { size: room, can_resize: false, radius: 0.0 }
         kit.video.video_player(mut v, "recording", video, player, look, p) { move m => .Video(move m) }
         return
     }
     if g.stage is .Image(i, z, mode) {
         match mode {
-            .Inspect => kit.viewer.image_without_bar(mut v, "image", z, i, room, p, Msg.Zoom, ui.Insets {})
+            .Inspect => kit.viewer.image(mut v, "image", z, i, room, p, kit.scroll.TopBars {}, Msg.Zoom)
             .Mark(marks, _, _) => kit.viewer.marked_image(mut v, z, i, marks, room, p, Msg.Zoom, Msg.Draw)
         }
         return
@@ -168,7 +165,6 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             .Waiting(_) => "Waiting for a copy from another machine"
             .Request | .Loading(_, _) => "Loading preview"
             .Failed(reason) => reason.clone()
-            .Unsupported(_) if g.items[g.at].kind is .Picture => "This picture is too large or can’t be displayed."
             .Unsupported(_) => "No preview available"
             .Image(_, _, _) | .Movie(_, _) => return
         }
@@ -178,9 +174,6 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
         }
         if g.stage is .Loading(_, .Some(share)) {
             kit.progress(mut v, "progress", "Loading", .Some(share), kit.Progress { w: 220.0 }, p)
-        }
-        if g.stage is .Unsupported(_) {
-            kit.button(mut v, "saveAs", "Save As…", kit.Button {}, p, .SaveAs)
         }
         if g.stage is .Failed(_) { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
     }

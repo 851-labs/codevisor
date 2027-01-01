@@ -155,13 +155,6 @@ void cv_movie_play(uint64_t h, bool play) {
 }
 void cv_movie_mute(uint64_t h, bool mute) { IMFMediaEngine_SetMuted(at(h)->engine, mute); }
 void cv_movie_seek(uint64_t h, double seconds) { IMFMediaEngine_SetCurrentTime(at(h)->engine, seconds); }
-bool cv_movie_step(uint64_t h, bool forward) {
-    IMFMediaEngineEx *extended = NULL;
-    if (FAILED(IMFMediaEngine_QueryInterface(at(h)->engine, &IID_IMFMediaEngineEx, (void **)&extended))) return false;
-    HRESULT result = IMFMediaEngineEx_FrameStep(extended, forward);
-    IMFMediaEngineEx_Release(extended);
-    return SUCCEEDED(result);
-}
 uint64_t cv_movie_status(uint64_t h, double *values, uint64_t count) {
     Player *p = at(h);
     if (count < 4 || InterlockedCompareExchange(&p->notify->error, 0, 0)) return 2;

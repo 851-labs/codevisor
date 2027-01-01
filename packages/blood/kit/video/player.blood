@@ -36,7 +36,6 @@ priv const SEEK_FRAME_ROUNDS: u64 = 40
     EndScrub
     /// Goes on by so many seconds, or back if it is less than 0.
     Skip(f64)
-    Frame(Direction)
     ToggleSound
     /// The owner shows it over the whole window, or as it was. `view` is the one that asked, for `Cmds.focus_back` with
     /// `kit.hit_id(view)`.
@@ -49,8 +48,6 @@ priv const SEEK_FRAME_ROUNDS: u64 = 40
     PointerRested(u64)
 }
 
-@derive(Copy, Eq, Show) pub enum Direction { Previous, Next }
-@derive(Copy) pub enum Target { Time(f64), Frame(Direction) }
 enum Scrub { Released, Hold, Resume }
 
 pub struct Player {
@@ -65,7 +62,7 @@ pub struct Player {
     /// The size of its picture as the Mac has it, 0 until it knows.
     priv film_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
     /// The newest place that was asked for, and how many that were so far.
-    priv seek: Option<(u64, Target)> = .None
+    priv seek: Option<(u64, f64)> = .None
     priv seek_count: u64 = 0
     /// Asked for before the video said how long it is.
     priv early_seek: Option<f32> = .None
@@ -102,16 +99,7 @@ pub fn Player.phase_of(s: Player, path: str) -> Phase { if s.is_open(path) { s.p
 pub fn Player.is_muted(s: Player) -> bool { s.is_muted }
 pub fn Player.has_frame(s: Player) -> bool { s.has_frame }
 pub fn Player.should_play(s: Player) -> bool { s.phase is .Playing | .Loading }
-pub fn Player.requested_seek(s: Player) -> Option<(u64, f64)> {
-    if s.seek is .Some((n, .Time(seconds))) { return .Some((n, seconds)) }
-    .None
-}
-pub fn Player.target(s: Player) -> Option<(u64, Target)> { s.seek }
-fn Player.can_step(s: Player, way: Direction) -> bool {
-    if !s.has_frame || s.duration <= 0.0 || s.is_seeking || !(s.scrub is .Released) { return false }
-    if s.phase is .Loading | .Failed { return false }
-    if way is .Next { s.seconds < s.duration } else { s.seconds > 0.0 }
-}
+pub fn Player.requested_seek(s: Player) -> Option<(u64, f64)> { s.seek }
 /// Whether the window has to look again soon: while it plays, loads or goes to another place. A paused video costs
 /// nothing.
 pub fn Player.is_busy(s: Player) -> bool {
@@ -181,12 +169,6 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
             if std.mem.replace(mut s.scrub, .Released) is .Resume && s.phase is .Paused { s.phase = .Playing }
         }
         .Skip(seconds) => if s.duration > 0.0 { s.seek_to(s.seconds + seconds) }
-        .Frame(way) => if s.can_step(way) {
-            s.phase = .Paused
-            s.seek_count += 1
-            s.seek = .Some((s.seek_count, .Frame(way)))
-            s.frame_rounds = SEEK_FRAME_ROUNDS
-        }
         .ToggleSound => { s.is_muted = !s.is_muted }
         .ToggleSize(_, _) => {}
         .PointerMoved(at_ns) => { s.moved_ns = at_ns }
@@ -199,7 +181,7 @@ priv fn Player.seek_to_part(mut s: Player, to: f32) {
 priv fn Player.seek_to(mut s: Player, seconds: f64) {
     let to = std.num.clamp(seconds, 0.0, s.duration)
     s.seek_count += 1
-    s.seek = .Some((s.seek_count, .Time(to)))
+    s.seek = .Some((s.seek_count, to))
     s.seconds = to
     s.frame_rounds = SEEK_FRAME_ROUNDS
     if s.phase is .Ended && to < s.duration { s.phase = .Paused }

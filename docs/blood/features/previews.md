@@ -4,11 +4,12 @@
 
 - [ ] (L) Seek in a recording on another machine without first fetching the entire recording.
 - [ ] (S) Check a pending attachment, a generated result and a feed post in the live viewer, including a copy arriving from another machine.
-- [ ] (S) Check Save As, Show in Finder and retry after a refused save with the native file chooser.
+- [ ] (S) Download an unsupported or oversized picture even when the viewer cannot read its dimensions.
+- [ ] (M) Download or Save As for more than pictures. Show progress, the completed location, Show in Finder, copy, retry and useful errors.
 - [ ] (M) Share a local copy of a remote item through the system share menu and see when sharing fails.
 - [ ] (L) Switch between Markdown or HTML source and the rendered page, including linked images and other files relative to the original.
 - [ ] (M) Read native documents and PDFs, select a page and see when the document cannot be displayed.
-- [ ] (M) Step through a variable-rate recording accurately on Linux. Wait for a usable frame before capture and retry capture failures.
+- [ ] (M) Play, scrub and step through a real recording frame by frame. Wait for a usable frame before capture and retry playback or capture failures.
 - [ ] (M) Draw freehand, arrows, rectangles and ovals in color on a real image, undo, redo or cancel. Add a rendered copy to chat without changing the original or carrying marks to the next item.
 - [ ] (M) Mark up and export the selected PDF page or video frame. Make it clear whether I am sending the original, a capture or a marked copy.
 - [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
@@ -21,10 +22,6 @@
 - More actions include Share, Download, Save As, Show in Finder, Add to Chat and copy where available. Show progress, completed Downloads location, and unable-to-save/share errors. Remote files require materialization before native share.
 
 The window opens the selected item in a mixed set. Pending files use local paths until upload finishes. Sent files use attachment IDs, and workspace files take a fresh snapshot because their paths can be reused. A feed post tries the original machine and other holders. While waiting it checks again, and paging away invalidates that check. Horizontal swipes pan a magnified picture before paging the gallery.
-
-Use Space for playback, Option and the arrow keys to skip five seconds, or comma and period to step backward and forward. Stepping pauses the player. On Linux the frame interval comes from the decoded video’s reported rate. The native players on Mac and Windows use their frame step operations. The two frame controls are part of the existing transport bar so the recording stays the same size while paused.
-
-Download chooses an unused name and leaves existing files alone. Save As is also in More and on ⌘S. The worker keeps the selected source and representation through a save or retry even if the viewer changes pages. Copy Path copies the full saved location.
 
 ## Storage and wire
 

@@ -44,6 +44,29 @@ test "a row says how far its update is, offers Cancel only where that works, and
         assert d.shows("Updating…") && !d.shows("Update failed: No space left on the disk")
     }
 }
+test "the foot of the sidebar counts the updates, and opens the page" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Learned(.Preference(.Changed(.UpdateChannel, .Text("stable")))))
+    provide { client.samples.Updates } {
+        turns(mut d, 1)
+        assert d.shows("7 updates available") && !d.shows("Update All")
+        d.click("7 updates available")
+        d.advance_ms(300)
+        assert title(d) == "Updates" && d.shows("Update All")
+        d.click("Update All")
+        turns(mut d, 2)
+        assert d.page.state.known.updates is .Running
+        turns(mut d, 70)
+        assert d.page.state.known.updates is .None
+    }
+}
+test "the channel can’t be changed while something is updated" {
+    let d = open_updates(client.samples.STILL_CHANNEL)
+    provide { client.samples.Updates } { turns(mut d, 1) }
+    d.send_msg(.OpenSettings(client.settings.places.Link.to(.Developer, "update-channel")))
+    d.advance_ms(300)
+    assert d.shows("Wait until the update is done.")
+}
 priv fn hear(mut d: kit.testing.TestWindow<Page, Msg>, move overview: client.updates.Overview) {
     d.send_msg(.Learned(.Updates(client.updates.News { overview, clock: client.local_time.WallClock {} })))
 }

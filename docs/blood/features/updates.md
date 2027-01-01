@@ -5,7 +5,7 @@
 - Check for Updates from app menu, palette or sidebar footer opens Settings → Updates. No dedicated key. Group app, server and harness versions by machine with separate sandbox checks. Check Again, show last refresh, unknown or missing version, checking, everything current, available, partial failure, offline or unavailable. Background upkeep refreshes on a five-minute interval and handles wake/network recovery.
 - Choose Update, Update All or applicable sandbox group. Confirm major changes. Show progress, waiting, pausing chat counts, download, preparation, installation, data update, restart, reconnect and continuing chats. Prevent conflicting operations. Allow Cancel only where supported. Failure offers Details, scrollable/copyable long output and Try Again.
 - Plan by machine, machines with the app last. Coordinate harness runs, server updates and holds for app restart. Recheck previous failures before replacing the app. Handle busy chats, another running instance, unknown run state, server migration failure, disconnect during restart and relaunch failure with manual reopen guidance.
-- Mac updater selects Stable/Alpha feed, discovers build and release information, downloads, extracts, handles local server and launch agent, passes instance ownership into replacement and relaunches. Failure must unwind the hold. Disable channel change during checking or installation. Do not assume a development build can self-update.
+- Mac updater selects Stable/Alpha feed, discovers build and release information, downloads, extracts, handles local server and launch agent, passes instance ownership into replacement and relaunches. Failure must unwind the hold. Disable channel change during installation. A check that runs starts over for the new channel. Do not assume a development build can self-update.
 
 ## Relaunch and service
 
@@ -27,11 +27,9 @@ The page is there for the servers and harnesses of every machine: look, update o
 
 On the Mac the app updates itself too: it downloads, pauses the chats, ends, and is back with everything in its place. Update All takes it last, and not at all after a server that failed. Nothing is left to do after the restart, because everything else is done by then. Another device can ask for it and sees how far it is. A version that came back after a failed update says so once. `apps/client/installed` knows where the app is and calls the updater, which [the handoff plan](../UPDATE-PATH.md#the-blood-updater) describes. A second copy of Codevisor can't be in the way: the lock allows only one for each data folder.
 
-- [ ] (S) Get the versions of the channel that I chose. Alpha from today’s app isn’t read yet, so the page looks for Stable. Lock the choice while an update is checked or installed.
 - [ ] (M) Go back to the previous version from Settings while that is possible, and see until when.
 - [ ] (M) Open the new version with data of a very old one: get the last Swift version first, without doing anything.
 - [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
-- [ ] (S) See “1 update available” at the foot of the sidebar and open the page from there. waits for client-sidebar
 - [ ] (M) Update the app on Linux and Windows in the same way.
 - [ ] (S) Update the app where only an administrator may replace it. Today’s app asks for the password. So far the page says to move Codevisor to your own Applications folder.
 - [ ] (S) See the page as in the Swift app to the last point: the second line of a row is one point smaller, and the spinner stands beside its button instead of in it. Both come from the shared rows. waits for client-settings

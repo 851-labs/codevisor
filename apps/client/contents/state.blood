@@ -41,7 +41,6 @@ pub enum Out {
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), NewTab
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
-    PluginSettings(client.workspaces.PluginLink)
     AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
     Progress(client.workspaces.ChatId, client.conversation.ProgressPanel)
 }
@@ -129,7 +128,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             s = .Chat(move part)
             match out {
                 .Some(.Progress(chat, panel)) => .Some(.Progress(move chat, panel))
-                .Some(.PluginSettings(link)) => .Some(.PluginSettings(move link))
                 .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
                 .Some(.ResetTab) => {

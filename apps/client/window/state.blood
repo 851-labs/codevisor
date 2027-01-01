@@ -326,7 +326,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
             s.handle(.Page(tab.workspace.clone(), .Tab(.Select(tab.id.clone()))), mut cmds)
         }
         .Disclosures => s.remember_groups()
-        .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), now)
+        .Updates => s.open_settings(.Some(client.settings.places.Link { place: .Updates }), now)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
         .NewTab(id) => {
             s.open(id, now)

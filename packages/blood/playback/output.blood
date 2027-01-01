@@ -7,7 +7,6 @@ pub extern service Native {
     fn play(handle: u64, plays: bool) = "cv_movie_play"
     fn mute(handle: u64, muted: bool) = "cv_movie_mute"
     fn seek(handle: u64, seconds: f64) = "cv_movie_seek"
-    fn step(handle: u64, forward: bool) -> bool = "cv_movie_step"
     fn status(handle: u64, mut out: [f64]) -> u64 = "cv_movie_status"
     fn take_frame(handle: u64) -> u64 = "cv_movie_take_frame"
     fn size(frame: u64) -> u64 = "cv_movie_size"
@@ -52,17 +51,14 @@ priv fn Session.advance(
 ) -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
     let audio: Audio = if silent || player.is_muted() { .Muted } else { .Audible }
     if s.audio != audio { s.audio = audio; Native.mute(s.handle, audio is .Muted) }
+    if player.requested_seek() is .Some((n, seconds)) && n != s.seek {
+        s.seek = n
+        Native.seek(s.handle, seconds)
+    }
     let transport: Playback = if player.should_play() { .Play } else { .Pause }
     if s.transport != transport {
         s.transport = transport
         Native.play(s.handle, transport is .Play)
-    }
-    if player.target() is .Some((n, target)) && n != s.seek {
-        s.seek = n
-        match target {
-            .Time(seconds) => Native.seek(s.handle, seconds)
-            .Frame(way) => if !Native.step(s.handle, way is .Next) { player.fail(); return true }
-        }
     }
     // Even unrelated window activity should leave a paused decoder alone.
     if !player.is_busy() { return false }

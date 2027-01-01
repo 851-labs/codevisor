@@ -15,12 +15,17 @@ pub fn run_worker(
     }
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     let own_jobs = jobs.job_sender()
+    let followed = ""
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = [
             fork { remind(own_jobs) }, fork { watch_requests(own_jobs) }
         ]
         while jobs.next() is .Some(job) {
             tasks = without_finished(move tasks)
+            if job is .Follow { channel, .. } && channel != followed {
+                followed = channel.clone()
+                client.updates.OwnUpdates.follow(followed)
+            }
             let tickets = worker.shared_lock(state).with { mut l =>
                 if job is .Flush(id) { l.mark_flushed(id) }
                 let begun = [l.state.issue(move one) for one in move l.state.begin(move job)]

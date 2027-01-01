@@ -212,24 +212,3 @@ test "a pause during loading still draws the first frame and then releases the w
     player.receive_frame()
     assert !player.is_busy() && player.phase_of(PATH) is .Paused
 }
-
-test "frame steps wait for the first picture, pause playback and respect both ends" {
-    let player = Player.play(PATH)
-    act(mut player, .Frame(.Next))
-    assert player.target() is .None
-    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 0.0, duration: 8.0 })
-    player.receive_frame()
-    act(mut player, .Frame(.Previous))
-    assert player.target() is .None
-    act(mut player, .Frame(.Next))
-    assert player.phase_of(PATH) is .Paused && player.is_busy()
-    assert player.target() is .Some((1, .Frame(.Next)))
-    let _ = player.receive_status(PlayerStatus { is_ready: true, seconds: 8.0, duration: 8.0 })
-    player.receive_frame()
-    act(mut player, .Frame(.Next))
-    assert !player.is_busy()
-    act(mut player, .Frame(.Previous))
-    assert player.target() is .Some((2, .Frame(.Previous)))
-    act(mut player, .Seek(0.5))
-    assert player.requested_seek() == .Some((3, 4.0))
-}

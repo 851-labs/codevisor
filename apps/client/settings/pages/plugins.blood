@@ -208,15 +208,15 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             }
             if q is .Install(catalog, .Automatic) && p.screen is .Entry(entry, _) &&
                 entry.id == catalog && entry.accounts is .Some(_) {
-                // A previous install may have been turned off on this machine.
+                // Reinstalling can restore accounts. Snapshot their IDs before starting the browser.
                 p.screen = .Entry(entry.clone(), .StartingAccount(server.id.clone()))
-                p.task = .Queued(.Status(server.id.clone()))
+                p.task = .Queued(.Accounts(server.id.clone()))
             } else { p.screen = .Server(server.id.clone()) }
             p.servers.retain { s => s.id != server.id }
             p.servers.push(move server)
         }
         .Ok(.Enabled(state)) => {
-            p.after_status(q, state)
+            p.after_status(q, state.server)
             for s in mut p.servers {
                 if s.id != state.server.id { continue }
                 s = state.server.clone()

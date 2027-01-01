@@ -61,8 +61,8 @@ Package {
         Dep { name: "client.uploads" }
         Dep { name: "client.uploads.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.media" }
-        Dep { name: "client.media.live", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
-        Dep { name: "client.saving", caps: [.Clock, .Fs, .Process], allow_ffi: true }
+        Dep { name: "client.media.live", caps: [.Clock, .Fs, .Net, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "client.saving", caps: [.Clock, .Fs], allow_ffi: true }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.chats" }
         Dep { name: "client.pane_sync.live", caps: [.Clock, .Random, .Scheduler] }

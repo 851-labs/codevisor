@@ -66,10 +66,14 @@ pub fn State.draw_footer(s: State, w: f32, y: f32, page: kit.Palette, mut v: ui.
     s.footer.draw(w, y, page.on_pane(), mut v)
 }
 
-enum Footer { Hidden, Syncing, Offline, Available(u64) }
+enum Footer { Hidden, Syncing, Offline, Available(u64), Updating }
 
 fn footer(known: client.workspaces.Snapshot) -> Footer {
-    if known.updates > 0 { return .Available(known.updates) }
+    match known.updates {
+        .Running => return .Updating
+        .Available(n) => return .Available(n)
+        .None => {}
+    }
     if known.machines.any({ m => m.reach is .Connecting | .CatchingUp }) { return .Syncing }
     if !known.machines.is_empty() && !known.machines.any({ m => m.reach is .Online(_) }) { return .Offline }
     .Hidden
@@ -80,11 +84,12 @@ fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Syncing => (client.icons.Icon.Running, "Syncing…")
         .Offline => (client.icons.Icon.Disconnected, "Offline")
         .Available(n) => (client.icons.Icon.Updates, if n == 1 { "1 update available" } else { "$n updates available" })
+        .Updating => (client.icons.Icon.Running, "Updating…")
     }
     kit.place(mut v, "bottom", ui.Rect.new(0.0, y, w, 32.0)) { mut v =>
         v.col("footer", ui.Box { h: .Fill }) { mut v =>
             kit.divider(mut v, "line", p)
-            let active = f is .Available(_)
+            let active = f is .Available(_) | .Updating
             let colors = p.ghost_colors(active)
             colors.disabled_label = p.secondary
             kit.ghost_button(mut v, "notice", w, 31.0, colors) { mut v, style =>

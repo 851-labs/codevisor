@@ -30,8 +30,9 @@ namespace client.preferences
     PreferenceData(str)
     /// The preferences that macOS keeps for the installed app. Any other has a `PreferenceRow` of that name.
     SystemDefault(str)
-    /// A file in ~/.codevisor/data with nothing but the value.
-    DataFile(str)
+    /// A field of the same object that is true where the value is `on`, and false where it is the default. Older
+    /// versions of the app used the `former` name, which is only read.
+    SettingsSwitch { field: str, former: str, on: str }
     /// In a list that all machines of the account share.
     Synced { list: str, key: str }
 }
@@ -99,8 +100,8 @@ pub fn Setting.places(s: Setting) -> Vec<Place> {
         .Sounds => [.SettingsField("notificationSoundsEnabled")]
         .FinishedSound => [.SettingsField("chatFinishedSoundPath")]
         .QuestionSound => [.SettingsField("actionRequiredSoundPath")]
-        // Before there was a file, the field said it. Older versions of the app called that `betaUpdatesEnabled`.
-        .UpdateChannel => [.DataFile("app-update-channel"), .SettingsField("alphaUpdatesEnabled")]
+        // The file `app-update-channel` only tells the server about it. The updater of the app writes that.
+        .UpdateChannel => [.SettingsSwitch { field: "alphaUpdatesEnabled", former: "betaUpdatesEnabled", on: ALPHA }]
         .ConnectedAgents => feature("connectedAgents"), .DeveloperMode => feature("developerMode")
         .Feed => feature("feed"), .IosDistribution => feature("iosDistribution")
         .SentryEvents => feature("sentryIntegrationPlugin"), .Voice => feature("voice")

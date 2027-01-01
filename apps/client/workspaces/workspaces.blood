@@ -155,10 +155,13 @@ priv fn Attention.urgency(a: Attention) -> u8 {
     match a { .None => 0, .Working => 1, .Unread => 2, .Failed { .. } => 3, .Approval => 4, .Question => 5 }
 }
 
+/// What the foot of the sidebar says about newer versions.
+@derive(Copy, Eq) pub enum Updates { None, Available(u64), Running }
+
 /// All that is known, in the order in which it shows.
 @derive(Eq) pub struct Snapshot {
     pub archived: Vec<Workspace> = []
-    pub updates: u64 = 0
+    pub updates: Updates = .None
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
 }
 pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {

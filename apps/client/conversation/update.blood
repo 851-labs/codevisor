@@ -189,10 +189,7 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
             }
         }
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
-        .Some(.RunRowAction { row, key }) => {
-            if key == "accept" { return s.plugin_at(row) }
-            s.act_on_waiting(row, key)
-        }
+        .Some(.RunRowAction { row, key }) => s.act_on_waiting(row, key)
         // Navigation that needs commands was handled above.
         .Some(_) | .None => {}
     }
