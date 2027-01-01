@@ -22,7 +22,7 @@ fn change_option(
     if matches(h.options[i], .Effort) && !efforts.defaults.contains(h.id) {
         let _ = efforts.defaults.insert(h.id.clone(), h.options[i].current.clone())
     }
-    if !(key is .Config("model")) { h.options[i].current = value.clone(); return }
+    if !(key is .Config("model")) { set_option(mut h.options[i], value); return }
     let old = model_key(h)
     h.options[i].current = value.clone()
     let next = model_key(h)

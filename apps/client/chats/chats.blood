@@ -98,6 +98,8 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 @derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
 
 @derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
+/// What an agent may do. `before_plan` is where it goes back to when it has planned.
+@derive(Eq, Show) pub struct Mode { pub now: str, pub before_plan: Option<str> = .None }
 /// Whether the agent goes on by itself after a usage limit has stopped it.
 @derive(Copy, Eq, Show) pub enum Resume {
     Never

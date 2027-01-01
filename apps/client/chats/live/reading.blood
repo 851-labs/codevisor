@@ -11,6 +11,8 @@ struct Record {
     resume: client.chats.Resume = .Never
     gate: Option<api.SessionUpdateGate> = .None
     goal: Option<client.chats.Goal> = .None
+    /// The chosen one, as the server said it last.
+    mode: Option<client.chats.Mode> = .None
     items: Vec<client.chats.Item> = []
     /// Where the items before the first are, if there are any.
     before: Option<str> = .None
@@ -168,6 +170,7 @@ fn Record.take(
             r.receive_plugin(event.payload, said, mut changes)
             return
         }
+        if said.session_update is .Some("current_mode_update") { r.hear_agent(event.payload, mut changes); return }
         if said.session_update is .Some("plan") {
             let plan = event.payload.read<api.SessionPlan>() ?? return
             let next = tasks(plan.entries)

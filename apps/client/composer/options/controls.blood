@@ -6,12 +6,16 @@ fn matches(opt: client.models.Parameter, control: Control) -> bool {
     opt.id is .Config("effort") | .Config("reasoning_effort") | .Config("reasoningEffort")
         || std.text.lower(opt.title) == "effort"
 }
-priv fn choice_name(opt: client.models.Parameter) -> str {
+/// A mode that the harness doesn't offer keeps its own name, so that nobody takes it for the harness's usual one.
+fn choice_name(opt: client.models.Parameter) -> str {
     for choice in opt.choices {
         if choice.value == opt.current { return choice.title.clone() }
     }
+    if is_mode(opt.id) && opt.current.starts_with(STARTERS_LIMIT) { return "Limited" }
     opt.current.clone()
 }
+/// The mode of an agent that another one started, until its harness has said which of its own that is.
+priv const STARTERS_LIMIT: str = "access:"
 fn State.open_control(s: State, control: Control, mut cmds: ui.Cmds<Msg>) {
     match s.picker {
         .Ready(h) | .Refused(h, _) => open_control_menu(h, control, mut cmds)
@@ -155,8 +159,7 @@ priv fn model_rows(h: client.models.Harness, enabled: bool, w: f32, p: kit.Palet
             let .Config(id) = opt.id else { continue }
             if id == "mode" || opt.choices.is_empty() { continue }
             if (id == "model") != model { continue }
-            let name = opt.current.clone()
-            for choice in opt.choices { if choice.value == opt.current { name = choice.title.clone() } }
+            let name = choice_name(opt)
             let row = kit.FormRow { title: opt.title.clone(), is_read_by_control: true, w, is_first: first }
             kit.form_row(mut v, id, row, p) { mut v =>
                 let look = kit.PopUpButton {

@@ -1,0 +1,97 @@
+namespace client.composer
+
+priv const MODES: [str; 4] = ["plan", "read-only", "agent", "agent-full-access"]
+
+test "Implement Plan goes back to the mode from before Plan, and a refusal keeps it in mind" {
+    let s = State.new()
+    s.picker = .Ready(codex("read-only"))
+    answer(mut s, "plan", .Ok(.Mode("plan")))
+    assert s.build_mode() is .Waiting
+    assert s.picker is .Pending(_, pick) && pick.value == "read-only"
+    let id = core.RequestId.new(9)
+    s.asked(id)
+    s.hear(client.models.Event { id, answer: .Chosen(.Err(.Refused { status: 409, message: "Busy" })) })
+    assert s.build_mode() is .Failed(_) && s.build_mode() is .Waiting
+    assert s.picker is .Pending(_, again) && again.value == "read-only"
+}
+
+test "the mode before Plan also comes from the server, for a plan that began elsewhere" {
+    let session = client.models.Session {
+        harness_id: "codex", current_mode_id: .Some("plan"), mode_before_plan: .Some("read-only")
+    }
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.picker = .Loading(id, move session)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([codex("agent-full-access")])) })
+    assert s.build_mode() is .Waiting && s.picker is .Pending(_, pick) && pick.value == "read-only"
+}
+
+test "/plan turns Plan off into the mode before it, and never into full access by itself" {
+    assert toggled(codex("read-only")) == "plan"
+    let planning = codex("read-only")
+    set_option(mut planning.options[0], "plan")
+    assert toggled(planning) == "read-only"
+    // Nobody knows what was before.
+    assert toggled(codex("plan")) == "agent"
+}
+
+test "a new chat that begins in Plan tells the server which mode was before" {
+    let s = State.new()
+    s.picker = .Draft(Draft {
+        target: Target { machine: client.workspaces.MachineId { text: "here" } }
+        catalog: .Ready { all: [codex("read-only")], selected: 0 }
+    })
+    s.choose(.Mode, "plan")
+    let planned = s.selection() ?? return
+    assert planned.mode_id == .Some("plan") && planned.picks().get_cloned("modeBeforePlan") == .Some("read-only")
+    s.choose(.Mode, "agent")
+    let working = s.selection() ?? return
+    assert working.mode_id == .Some("agent") && !working.picks().contains("modeBeforePlan")
+}
+
+test "a mode changed in another window shows here, unless somebody is choosing one" {
+    let planning = client.chats.Mode { now: "plan", before_plan: .Some("read-only") }
+    let s = State.new()
+    s.picker = .Ready(codex("agent-full-access"))
+    s.observe_mode(planning)
+    assert s.picker_title == "Codex · plan"
+    assert s.build_mode() is .Waiting && s.picker is .Pending(_, pick) && pick.value == "read-only"
+    s.observe_mode(client.chats.Mode { now: "agent" })
+    assert s.picker is .Pending(_, same) && same.value == "read-only" && s.picker.title() == "Codex · read-only…"
+}
+
+test "a chat in a mode that its harness no longer offers shows that one, and every other can be chosen" {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.picker = .Loading(id, client.models.Session { harness_id: "codex", current_mode_id: .Some("retired") })
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([codex("agent-full-access")])) })
+    assert s.picker.title() == "Codex · retired"
+    s.choose(.Mode, "plan")
+    assert s.picker is .Pending(h, _) && mode_after_plan(h.options[0]) is .None
+    s.picker = .Ready(codex("access:ask"))
+    assert s.picker.title() == "Codex · Limited"
+    s.choose(.Mode, "agent-full-access")
+    assert s.picker is .Pending(_, pick) && pick.value == "agent-full-access"
+}
+
+priv fn codex(mode: str) -> client.models.Harness {
+    client.models.Harness { id: "codex", title: "Codex", options: [client.models.Parameter {
+        id: .Mode, title: "Mode", current: mode.clone()
+        choices: [client.models.Choice { value: one.clone(), title: one.clone() } for one in MODES.to_vec()]
+    }] }
+}
+
+priv fn answer(mut s: State, mode: str, move said: Result<client.models.Confirmation, api.Failure>) {
+    s.choose(.Mode, mode)
+    let id = core.RequestId.new(5)
+    s.asked(id)
+    s.hear(client.models.Event { id, answer: .Chosen(move said) })
+}
+
+priv fn toggled(h: client.models.Harness) -> str {
+    let typed = Token { trigger: .Slash, start: 0, end: 5, query: "plan" }
+    for found in typed.matches(.Unknown, h) {
+        if found.action is .Configure(_, value) { return value.clone() }
+    }
+    ""
+}

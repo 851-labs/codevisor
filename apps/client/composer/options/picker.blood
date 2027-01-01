@@ -12,7 +12,7 @@ enum Picker {
     Saving(core.RequestId, client.models.Harness, Pick)
     Refused(client.models.Harness, str)
 }
-struct Pick { option: client.models.OptionId, previous: str, value: str }
+struct Pick { option: client.models.OptionId, previous: str, value: str, before_plan: Option<str> = .None }
 
 pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId,
     main: Option<client.workspaces.ChatId>, a: Availability
@@ -147,6 +147,9 @@ fn State.hear(mut s: State, move e: client.models.Event) {
                     }
                 }
                 s.apply_mode(mut h, session.current_mode_id)
+                if session.mode_before_plan is .Some(_) {
+                    for opt in mut h.options { remember_mode_before(mut opt, session.mode_before_plan) }
+                }
                 s.picker = .Ready(move h)
                 return
             }
@@ -162,7 +165,9 @@ fn State.hear(mut s: State, move e: client.models.Event) {
                 }
                 .Err(why) => {
                     for opt in mut h.options {
-                        if opt.id == pick.option { opt.current = pick.previous.clone() }
+                        if opt.id != pick.option { continue }
+                        opt.current = pick.previous.clone()
+                        opt.before_plan = pick.before_plan.clone()
                     }
                     s.picker = .Refused(move h, why.message())
                 }
@@ -187,8 +192,11 @@ fn State.choose(mut s: State, option: client.models.OptionId, value: str) {
     for i in 0..h.options.len() {
         if h.options[i].id != option || h.options[i].current == value { continue }
         if !h.options[i].choices.any({ c => c.value == value }) { continue }
-        let pick = Pick { option: option.clone(), previous: h.options[i].current.clone(), value: value.clone() }
-        h.options[i].current = value.clone()
+        let pick = Pick {
+            option: option.clone(), previous: h.options[i].current.clone(), value: value.clone()
+            before_plan: h.options[i].before_plan.clone()
+        }
+        set_option(mut h.options[i], value)
         if option is .Mode { s.handoff = .Settled }
         s.picker = .Pending(move h, move pick)
         return
@@ -222,10 +230,7 @@ fn selected_title(h: client.models.Harness) -> str {
     let text = h.title.clone()
     if h.options.is_empty() { return "$text · No models" }
     for opt in h.options {
-        let name = opt.current.clone()
-        for item in opt.choices {
-            if item.value == opt.current { name = item.title.clone(); break }
-        }
+        let name = choice_name(opt)
         if !name.is_empty() { text = "$text · $name" }
     }
     text
@@ -245,7 +250,7 @@ fn Picker.title(picker: Picker) -> str {
 fn apply_confirmation(mut h: client.models.Harness, move confirmation: client.models.Confirmation) {
     match move confirmation {
         .Accepted => {}
-        .Mode(value) => for opt in mut h.options { if opt.id is .Mode { opt.current = value.clone() } }
+        .Mode(value) => for opt in mut h.options { if opt.id is .Mode { set_option(mut opt, value) } }
         .Options(options) => {
             if options.is_empty() { return }
             for opt in h.options { if opt.id is .Mode { options.push(opt.clone()) } }
@@ -283,12 +288,12 @@ fn choices(opt: client.models.Parameter, mut menu: ui.Menu<Msg>) {
 }
 
 /// Some harnesses acknowledge the new session mode without including it in the first transcript.
-enum Handoff { Awaiting, Selected(str, str), Settled }
+enum Handoff { Awaiting, Selected(client.models.Selection), Settled }
 
 pub fn State.initial_selection(mut s: State, selection: client.models.Selection) {
     if !(s.handoff is .Awaiting) { return }
-    let mode = selection.mode_id ?? return
-    s.handoff = .Selected(selection.harness_id.clone(), mode.clone())
+    if selection.mode_id is .None { return }
+    s.handoff = .Selected(selection.clone())
     if !(s.picker is .Ready(_)) { return }
     let .Ready(h) = std.mem.replace(mut s.picker, .Initial) else { return }
     s.apply_mode(mut h, .None)
@@ -297,13 +302,17 @@ pub fn State.initial_selection(mut s: State, selection: client.models.Selection)
 }
 fn State.apply_mode(mut s: State, mut h: client.models.Harness, current: Option<str>) {
     let mode = current.clone()
-    if current is .None && s.handoff is .Selected(harness, value) && harness == h.id {
-        mode = .Some(value.clone())
+    let before: Option<str> = .None
+    if current is .None && s.handoff is .Selected(chosen) && chosen.harness_id == h.id {
+        mode = chosen.mode_id.clone()
+        before = chosen.mode_before_plan.clone()
     }
     if mode is .Some(value) {
         s.handoff = .Settled
         for opt in mut h.options {
-            if opt.id is .Mode && offers(opt, value) { opt.current = value.clone() }
+            if !(opt.id is .Mode) { continue }
+            opt.current = value.clone()
+            remember_mode_before(mut opt, before)
         }
     }
 }

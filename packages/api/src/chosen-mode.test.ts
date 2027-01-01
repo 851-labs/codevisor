@@ -38,6 +38,10 @@ describe("leaving Plan", () => {
     expect(modeAfterPlan(again, runningIn("plan"))).toBe("look")
   })
 
+  it("returns an agent that may only ask to the harness's own mode for that", () => {
+    expect(modeAfterPlanning({ mode: "access:ask" }, "full")).toBe("look")
+  })
+
   it("goes to full access, or the first mode that works, when nothing was chosen before", () => {
     const withoutFull = {
       ...runningIn("plan"),

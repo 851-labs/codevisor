@@ -8,6 +8,11 @@ test "leaving Plan returns to the mode before it, also after choosing Plan twice
     assert mode_after_plan(with_chosen_mode(server.values.object(), offered("careful"), "plan"), offered("plan")) == .Some("careful")
 }
 
+test "leaving Plan gives an agent that may only ask the harness's own mode for that" {
+    let asking = server.values.object().with_text("mode", "access:ask")
+    assert mode_after_plan(with_chosen_mode(asking, offered("full"), "plan"), offered("plan")) == .Some("look")
+}
+
 test "leaving Plan gives full access only when nothing was chosen before" {
     assert mode_after_plan(server.values.object(), offered("plan")) == .Some("full")
     assert mode_after_plan(server.values.object().with_text("mode", "look"), offered("look")) is .None

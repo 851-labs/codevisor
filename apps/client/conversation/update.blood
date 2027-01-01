@@ -285,6 +285,7 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Closed => s.stage = .Closed
             .Context(value) => s.composer.observe_context(value)
             .Goal(goal) => s.composer.observe_goal(goal)
+            .Mode(mode) => s.composer.observe_mode(mode)
             .Todo(_) | .Waiting(_) | .Request(_) | .Gate(_) | .Stop(_) | .Problem(_) | .Resume(_) => {}
         }
     }

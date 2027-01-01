@@ -57,8 +57,10 @@ pub fn State.selection(s: State) -> Option<client.models.Selection> {
 priv fn selection_for(h: client.models.Harness) -> client.models.Selection {
     let config = Map.new<str, str>()
     let mode: Option<str> = .None
+    let before: Option<str> = .None
     for opt in h.options {
         if opt.current.is_empty() || !(opt.id is .Config("model")) && !offers(opt, opt.current) { continue }
+        if is_mode(opt.id) { before = opt.before_plan.clone() }
         match opt.id {
             .Mode => mode = .Some(opt.current.clone())
             .Config(key) => { let _ = config.insert(key.clone(), opt.current.clone()) }
@@ -66,7 +68,7 @@ priv fn selection_for(h: client.models.Harness) -> client.models.Selection {
     }
     client.models.Selection {
         harness_id: h.id.clone(), harness_account_id: h.account.clone()
-        config_selections: move config, mode_id: move mode
+        config_selections: move config, mode_id: move mode, mode_before_plan: move before
     }
 }
 
@@ -188,6 +190,7 @@ priv fn restore_choice(mut h: client.models.Harness, last: client.models.Selecti
             .Config(key) => (last.config_selections.get(key) ?? continue).clone()
         }
         if opt.id is .Config("model") || offers(opt, value) { opt.current = value.clone() }
+        remember_mode_before(mut opt, last.mode_before_plan)
     }
 }
 fn offers(opt: client.models.Parameter, value: str) -> bool {

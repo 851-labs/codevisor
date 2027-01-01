@@ -29,5 +29,8 @@ fn State.receive_usage(mut s: State, e: client.models.Event) {
     if e.answer is .Session(.Ok(session)) {
         s.usage = .Idle(context_of(session))
         if session.agent_session_id is .Some(agent) && !agent.is_empty() { s.session = .Existing }
+        if session.current_mode_id is .Some(now) {
+            s.observe_mode(client.chats.Mode { now: now.clone(), before_plan: session.mode_before_plan.clone() })
+        }
     } else { s.usage = .Idle(s.usage.current()) }
 }

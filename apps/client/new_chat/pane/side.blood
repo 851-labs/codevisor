@@ -99,7 +99,7 @@ pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Optio
                 title: .Some(title(first.text)), project_id: w.project_id.clone()
                 harness_id: move choice.harness_id, defer_agent_session: .Some(true)
                 harness_account_id: move choice.harness_account_id
-                config_selections: .Some(move choice.config_selections)
+                config_selections: .Some(choice.picks())
             }
             let change = client.pane_sync.Change {
                 workspace: w.id.clone(), pane: first.pane.clone(), write: .Promote(move body)
