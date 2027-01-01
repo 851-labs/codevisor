@@ -1,5 +1,10 @@
 # Apple simulator panes
 
+## Verified on Mac
+
+- [x] Stream a live iPhone simulator, type, tap and rotate with the frame. Five taps took 53–61 ms from dispatch to the first changed picture upload on the same Mac, with a median of 55 ms.
+- [x] Save a live simulator screenshot at its native 1206 × 2622 resolution and verify the PNG.
+
 ## Left
 
 A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The workspace and split pictures so far use sample devices. The new tab checks the Mac’s advertised simulator support. The Swift picker and Device Settings captures are pending. Linux samples show grouped settings and retain disconnected audio routes. Opening the searchable device menu keeps the current device selected until another is chosen.

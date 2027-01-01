@@ -15,6 +15,10 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 **Reconsider** Master and system toggles can appear enabled while menu bar mode suppresses all normal delivery. Surface that override here as well as in restart confirmation.
 
+## Verified on Mac
+
+- [x] Allow notifications on Mac and send a test alert. Clicking the persistent banner or the Notification Center entry brings the app back to its current view.
+
 ## Left
 
 - [ ] (M) Keep archived chats and workspaces quiet, including a finish arriving as I archive. Only hear about an agent owned by another chat while I have that agent open.
@@ -26,7 +30,7 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 - [ ] (M) Keep my three switches and both sound choices after switching from Swift and after relaunch. Start with all three switches on in a new profile.
 - [ ] (M) Find the same delivery switches, preview buttons and empty custom sound list in Notifications as in Swift. (waits for client-settings)
 - [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-settings)
-- [ ] (S) Send a test alert on Mac and Windows, see success or permission trouble and stay in the same view when clicking the test.
+- [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test.
 - [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
 - [ ] (M) Add the same short audio formats on Windows as on Mac. Windows currently accepts only 16-bit PCM WAV.
 - [ ] (M) Start with no custom sounds, add two with the same name and remove one without losing the other. Check saved CAF files and Mac notification copies after relaunch and removal.

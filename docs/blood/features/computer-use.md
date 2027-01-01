@@ -99,6 +99,14 @@ Pointer positions come from matching native input events. The worker stores a po
 
 The local preview samples a 64-pixel crop of that same pointer with its tip at the center. It maps the position into the latest decoded frame before the shared video surface fits the frame into the pane. Remote viewers never look up a cursor from the local Mac.
 
+## Verified on Mac
+
+- [x] Keep existing Accessibility and Screen Recording grants when switching to the signed Mac build.
+- [x] Request Accessibility and Screen Recording from Settings on Mac, grant both in System Settings and see both marked Allowed after reopening the dev app.
+- [x] Read a disposable app’s controls and 540 × 342 window screenshot. Type into its draft while another app stays in front.
+- [x] See two labeled activities in the menu bar. Stop one, check that input to its old window is refused and keep typing in the other after reading its state.
+- [x] Record a window at 540 × 342 and a display at 640 × 400 with the cursor disabled. Stop both through the provider and decode the MP4 files.
+
 ## Left
 
 - [ ] (M) Grant or decline access on the Mac being controlled, see when a restart is needed and continue after restarting. Check that I can still work manually when no agent is connected.
