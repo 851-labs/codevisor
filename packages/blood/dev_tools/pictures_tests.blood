@@ -78,7 +78,7 @@ test "a change fails until it is approved, and a new picture is only listed" {
         let changed = PictureCheck.new("x", .Every, false)
         changed.compare("one-light", flat(9, 9, 0xFF_FFFF))
         assert changed.finish(["one"]) == 1
-        assert dev_tools.png.decode(std.sys.Fs.read("apps/x/pictures/one-light.png")?)? == flat(9, 9, 0)
+        assert dev_tools.png.decode(std.sys.Fs.read("${approve.approved_folder()}/one-light.png")?)? == flat(9, 9, 0)
         assert std.sys.Fs.exists("build/pictures/x/one-light.diff.png")?
 
         // The page is gone, and its picture with the next approval.
@@ -86,7 +86,7 @@ test "a change fails until it is approved, and a new picture is only listed" {
         assert gone.finish(["two"]) == 1
         let removed = PictureCheck.new("x", .Every, true)
         assert removed.finish(["two"]) == 0
-        assert !std.sys.Fs.exists("apps/x/pictures/one-light.png")?
+        assert !std.sys.Fs.exists("${approve.approved_folder()}/one-light.png")?
     }
 }
 

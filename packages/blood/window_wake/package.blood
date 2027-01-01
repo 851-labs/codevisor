@@ -6,6 +6,7 @@ Package {
     deps: [Dep { name: "worker", caps: [.Clock] }]
     ffi: Ffi {
         symbols: ["wake_window"]
+        linux: Link { c_sources: ["linux/wake.c"], c_flags: ["-std=c23"] }
         macos: Link { c_sources: ["window_wake.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["AppKit"] }
     }
 }

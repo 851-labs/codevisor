@@ -1,10 +1,15 @@
 // The private socket of `--listen`, for drive.blood. Clients come and go between two turns of the app's loop, on its
 // thread. Nothing here waits for a client: one that sends half a line, reads nothing or dies costs a slot at most.
+#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#else
+#define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +18,21 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+// A client that is gone must not end the app with SIGPIPE.
+#ifdef __APPLE__
+enum { NO_SIGNAL = 0 };
+static bool goes_without_signal(int fd) {
+    int on = 1;
+    return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) == 0;
+}
+// Lets everything of macOS that waits for the main thread run.
+static void run_system(void) { (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, false); }
+#else
+enum { NO_SIGNAL = MSG_NOSIGNAL };
+static bool goes_without_signal(int fd) { (void)fd; return true; }
+static void run_system(void) {}
+#endif
 
 enum { CLIENTS = 8, LONGEST_LINE = 65536 };
 // What dev_tools_socket_open says. The numbers of `drive.blood`.
@@ -52,7 +72,7 @@ static size_t line_length(const Client *c) {
 static void flush(int i) {
     Client *c = &g_clients[i];
     while (c->sent < c->len) {
-        ssize_t n = write(c->fd, c->out + c->sent, c->len - c->sent);
+        ssize_t n = send(c->fd, c->out + c->sent, c->len - c->sent, NO_SIGNAL);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
         if (n <= 0) { drop(i); return; }
@@ -104,10 +124,9 @@ static void welcome(void) {
             else if (i != g_asker && (at < 0 || g_clients[i].heard < g_clients[at].heard)) at = i;
         }
         drop(at);
-        int on = 1;
         char *in = malloc(LONGEST_LINE);
         if (!in || fcntl(fd, F_SETFL, O_NONBLOCK) != 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0
-            || setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on) != 0) {
+            || !goes_without_signal(fd)) {
             free(in);
             close(fd);
             continue;
@@ -116,10 +135,10 @@ static void welcome(void) {
     }
 }
 
-// Lets everything of macOS that waits for the main thread run, then sleeps for up to `ms` or until a client wants
+// Lets the system run what waits for the main thread, then sleeps for up to `ms` or until a client wants
 // something. Returns whether a request is there.
 uint64_t dev_tools_socket_wait(uint64_t ms) {
-    (void)CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, false);
+    run_system();
     bool ready = false;
     struct pollfd fds[CLIENTS + 1];
     nfds_t n = 0;

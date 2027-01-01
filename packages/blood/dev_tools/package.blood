@@ -9,6 +9,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["dlopen", "dlsym", "dev_tools_socket_*", "dev_tools_film_*", "@indirect"]
+        linux: Link { c_sources: ["socket.c", "linux/film.c"], c_flags: ["-std=c23"] }
         windows: Link {
             c_sources: ["windows/film.c", "windows/pipe.c"], c_flags: ["-std=c23"], libs: ["mfuuid", "ole32", "advapi32"]
         }

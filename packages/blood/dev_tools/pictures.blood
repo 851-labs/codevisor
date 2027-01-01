@@ -42,8 +42,11 @@ pub struct PictureCheck {
 /// Which pages a run goes through.
 @derive(Copy, Eq) pub enum Pages { Every, Named }
 
-/// Approved pictures are part of the repository, each in the folder of its app.
-priv fn PictureCheck.approved_folder(a: PictureCheck) -> str { "apps/${a.app}/pictures" }
+/// Approved pictures are part of the repository, each in the folder of its app. Those of the Mac show how everything
+/// is meant to look. Linux has other fonts, so what it draws is compared with its own.
+fn PictureCheck.approved_folder(a: PictureCheck) -> str {
+    if std.os.target() == .Linux { "apps/${a.app}/pictures/linux" } else { "apps/${a.app}/pictures" }
+}
 
 fn PictureCheck.none() -> PictureCheck { PictureCheck {} }
 pub fn PictureCheck.new(app: str, pages: Pages, approve: bool) -> PictureCheck {

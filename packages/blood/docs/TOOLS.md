@@ -10,6 +10,14 @@ To cross-build on x64, use a fresh shell configured by `vcvarsamd64_arm64.bat` a
 
 The headless client uses a named pipe for drive. In scripts, `cmd+b` means the primary modifier on either platform. A Windows keyboard uses Ctrl+B. The client draws with the shared wgpu renderer on Direct3D 12. Set `UI_GPU=software` for the software driver. Running clients keep their own executable when the next build replaces it.
 
+## Linux
+
+`./b` needs clang 19 or newer, Node, and the headers of FreeType, HarfBuzz and Fontconfig: on Debian and Ubuntu `clang-19 libfreetype-dev libharfbuzz-dev libfontconfig-dev`. `film` also needs `ffmpeg`. So far the client only runs without a screen there: `drive`, `film`, `pictures`, `speed` and `--headless`.
+
+The renderer takes any GPU with Vulkan or OpenGL, and Mesa's software driver without one. `UI_GPU=software` asks for that one. `./b pictures` always does, for the same pixels on every machine, and compares them with `apps/client/pictures/linux`. The pictures of the Mac, one folder higher, show how it is meant to look.
+
+`./b speed` counts memory as the share that `smaps_rollup` names. Many a container forbids to count instructions, and then it leaves them out.
+
 ## Checking
 
 `./b check` type-checks `apps/client` and the tools, twice side by side: with the tests, and without them as the app is built. It takes a few seconds, and about 15 seconds of one core after a package was added or its `package.blood` changed. `./b check --all` looks at the engine and all other packages too. After a new package that takes five minutes of one core, so it is for changes in `packages/blood`.

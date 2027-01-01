@@ -909,12 +909,13 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     const uint32_t quads_n = frame->quads ? frame->quad_count : 0u, tris_n = frame->tris ? frame->tri_count : 0u;
     const uint32_t images_n = frame->images ? frame->image_count : 0u, strokes_n = frame->strokes ? frame->stroke_count : 0u;
     const uint32_t runs_n = source && source->shape && frame->runs && frame->text ? frame->run_count : 0u;
+    const bool has_glyphs = runs_n || (source && source->shape && frame->icons && frame->icon_count);
     uint32_t clip_n = frame->clips ? min_u32(frame->clip_count, UI_CLIP_CAP) : 0u;
     // Each run adds one clip at most.
     uint64_t clip_room = (uint64_t)clip_n + runs_n + 1u;
     if (!make_target(r) || !reserve(r, &r->quads, max_u32(quads_n, 1u)) || !reserve(r, &r->tris, tris_n) || !reserve(r, &r->images, images_n)
         || !reserve(r, &r->strokes, strokes_n) || !reserve(r, &r->clips, clip_room < UI_CLIP_CAP ? (uint32_t)clip_room : UI_CLIP_CAP)
-        || !reserve(r, &r->glyphs, runs_n ? 1024u : 0u)) return 0;
+        || !reserve(r, &r->glyphs, has_glyphs ? 1024u : 0u)) return 0;
     if (clip_n) memcpy(r->clips.items, frame->clips, (size_t)clip_n * sizeof(ClipRect));
     else memset(r->clips.items, 0, sizeof(ClipRect));
 
@@ -929,10 +930,14 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
         if (!run->size_milli || !run->byte_len || !run->rgba[3]) continue;
         ui_band_mask_set(layers[(run->align & 0x80u) != 0u].text_mask, ui_run_band(run));
     }
+    for (uint32_t i = 0; frame->icons && i < frame->icon_count; i++) {
+        const IconRun *icon = &frame->icons[i];
+        if ((icon->kind & UI_ICON_KIND_MASK) != UI_ICON_PREWARM) ui_band_mask_set(layers[(icon->kind & UI_ICON_OVERLAY) != 0u].text_mask, ui_icon_band(icon));
+    }
     for (uint32_t i = 0; i < 2u; i++) ui_band_mask_or(layers[i].mask, layers[i].text_mask);
-    uint32_t glyph_n = runs_n ? shape(r, frame, source, layers, &clip_n) : 0u;
+    uint32_t glyph_n = has_glyphs ? shape(r, frame, source, layers, &clip_n) : 0u;
     if (glyph_n == UINT32_MAX) return 0;
-    if (runs_n && (!send_atlas(r, &r->atlas, WGPUTextureFormat_R8Unorm, 1u, source->atlas, source->context)
+    if (has_glyphs && (!send_atlas(r, &r->atlas, WGPUTextureFormat_R8Unorm, 1u, source->atlas, source->context)
         || !send_atlas(r, &r->color_atlas, WGPUTextureFormat_RGBA8Unorm, 4u, source->color_atlas, source->context))) {
         if (source->invalidate) source->invalidate(source->context);
         return 0;
@@ -989,6 +994,10 @@ uint64_t ui_renderer_pending(UiRenderer *r, uint64_t token) {
 static void on_map(WGPUMapAsyncStatus status, WGPUStringView message, void *out, void *unused) {
     (void)message; (void)unused;
     *(int *)out = status == WGPUMapAsyncStatus_Success ? 1 : -1;
+}
+
+void ui_renderer_wait(UiRenderer *r) {
+    if (r && !r->gpu->lost && ui_renderer_pending(r, 0)) wgpuDevicePoll(r->gpu->device, true, NULL);
 }
 
 bool ui_renderer_read(UiRenderer *r, uint8_t *bgra, uint64_t capacity) {

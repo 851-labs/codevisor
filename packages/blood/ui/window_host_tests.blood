@@ -151,7 +151,7 @@ priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { 
 priv fn host_cc_run(args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let os: u8 = std.os.target_os()
     let argv: Vec<str> = if os == 0u8 {
-        ["clang-23"]
+        ["clang"]
     } else if os == 1u8 {
         ["xcrun", "clang"]
     } else {
@@ -485,9 +485,8 @@ namespace ui.engine
         if os == 1u8 {
             assert live_caps.bits == ui.CAP_MAC_ALL
         } else if os == 0u8 {
-            // On Linux, tris/icons/Mac-only caps are never claimed.
-            assert !live_caps.has(ui.CAP_TRIS) && !live_caps.has(ui.CAP_ICONS)
-            assert !live_caps.has(ui.CAP_GLASS) && !live_caps.has(ui.CAP_QUAD_FROST)
+            assert live_caps.has(ui.CAP_TRIS) && live_caps.has(ui.CAP_ICONS)
+            assert live_caps.has(ui.CAP_GLASS) && live_caps.has(ui.CAP_QUAD_FROST)
             assert !live_caps.has(ui.CAP_HAPTICS) && !live_caps.has(ui.CAP_HOTKEYS) && !live_caps.has(ui.CAP_DOCK_ICON)
         } else if os == 2u8 {
             // Windows probes CAP_GLASS at runtime (Windows 11 22H2+ DWMWA_SYSTEMBACKDROP_TYPE);
