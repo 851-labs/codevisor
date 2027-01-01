@@ -40,7 +40,7 @@ enum Action {
     Compact
     Insert(str)
     Configure(client.models.OptionId, str)
-    Persistent(str, client.models.OptionId, str, str)
+    Persistent(ModelKey, client.models.OptionId, str, str)
 }
 struct Suggestion { title: str, detail: str, action: Action }
 enum Suggestions { Closed, Dismissed(Token), Open(Token, Vec<Suggestion>, u64) }
@@ -62,7 +62,7 @@ fn Token.matches(t: Token, skills: Skills, h: client.models.Harness) -> Vec<Sugg
                 let turn_on = option.current != "persistent"
                 found.push(Suggestion {
                     title: "/persistent", detail: if turn_on { "Enable persistent effort" } else { "Restore effort" }
-                    action: .Persistent(h.id.clone(), .Config(key.clone()), option.current.clone(), other.value.clone())
+                    action: .Persistent(model_key(h), .Config(key.clone()), option.current.clone(), other.value.clone())
                 })
             }
             if option.id is .Mode | .Config("mode") {

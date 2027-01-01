@@ -11,7 +11,10 @@ enum DraftCatalog {
     Empty
     Ready { all: Vec<client.models.Harness>, selected: u64 }
 }
-struct Draft { target: Target, catalog: DraftCatalog }
+struct Draft {
+    target: Target, catalog: DraftCatalog
+    efforts: Efforts = Efforts {}
+}
 
 pub fn State.ask_draft(
     s: State, machine: client.workspaces.MachineId, cwd: Option<str>
@@ -88,9 +91,7 @@ fn Draft.pick(mut d: Draft, move pick: DraftPick) {
                 all[index].account = .Some(id.clone())
             }
         }
-        .Parameter(key, value) => for opt in mut all[index].options {
-            if opt.id == key && offers(opt, value) { opt.current = value.clone() }
-        }
+        .Parameter(key, value) => change_option(mut all[index], key, value, mut d.efforts)
     }
     d.catalog = .Ready { all: move all, selected: index }
 }
