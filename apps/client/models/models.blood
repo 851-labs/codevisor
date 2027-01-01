@@ -27,7 +27,6 @@ pub enum Confirmation { Accepted, Mode(str), Options(Vec<Parameter>) }
 }
 pub struct Harness {
     pub skills: Option<api.SessionSkills> = .None
-    pub supports_goals: bool = false
     pub id: str, pub title: str, pub options: Vec<Parameter>
     pub account: Option<str> = .None
     pub accounts: Vec<Account> = []
