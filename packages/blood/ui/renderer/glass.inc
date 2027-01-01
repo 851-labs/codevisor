@@ -1,7 +1,7 @@
 // Glass and blurs: quads that show what was drawn before them. ../mac/glass_mac.inc for wgpu, and included by renderer.c.
 //
-// The encoder puts them first in their draw band. There the frame ends its pass, blurs all that is drawn so far and goes
-// on. When every place that glass can see looks as it did in the last frame, the blurs are kept.
+// The encoder puts them first in their draw band. There the frame ends its pass, blurs what is drawn so far and goes on.
+// A blur is only drawn again where its tiles have changed (changes.inc).
 //
 // The blur, like the shaders of glass, is from ZeroKit (github.com/OskarGroth/ZeroKit), Copyright (c) 2026
 // Oskar Groth / Cindori, MIT License. Every program carries the notice, however it is packaged.
@@ -17,9 +17,6 @@ __attribute__((used)) static const char ui_third_party_notices[] = {
 #define GLASS_BRIGHT 0.5f
 #define GLASS_DIM    0.4f
 
-// How much of each kind the frame has drawn so far. The base layer comes first in every array.
-typedef struct { uint32_t quads, tris, images, strokes, glyphs; } Under;
-
 // What fs_edge does with a frosted quad: second_ink[0].
 typedef enum { VEIL_MATERIAL, VEIL_BAR, VEIL_VIBRANT } Veil;
 
@@ -30,13 +27,6 @@ typedef struct {
     uint32_t n, ix[16];
     bool     liquid;
 } Piece;
-
-typedef struct {
-    uint32_t n, w, h;
-    float    step;          // How many points a texel has.
-    FilmBox  box[FILMS];
-    int8_t   of[MAX_GLASS]; // The box of a piece of glass in the list, or -1.
-} FilmPlan;
 
 static uint32_t lane(const blood_f16x4 *v, uint32_t i) { return (uint32_t)half_at(v, i); }
 static uint32_t tone_of(const QuadInst *q) { return lane(&q->shadow, 1); }
@@ -82,120 +72,6 @@ static void find_glass(Frame *f, uint32_t n) {
     }
 }
 
-// ------------------------------------------------------------------------------------------------------ Boxes and sums
-
-static bool boxes_meet(Box a, Box b) { return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1; }
-static bool box_same(Box a, Box b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
-static bool box_empty(Box b) { return !(b.x1 > b.x0) || !(b.y1 > b.y0); }
-static Box box_grow(Box b, float by) { return (Box){ b.x0 - by, b.y0 - by, b.x1 + by, b.y1 + by }; }
-static Box box_join(Box a, Box b) { return (Box){ fminf(a.x0, b.x0), fminf(a.y0, b.y0), fmaxf(a.x1, b.x1), fmaxf(a.y1, b.y1) }; }
-static Box rect_box(const blood_f32x4 *r) { return (Box){ (*r)[0], (*r)[1], (*r)[0] + (*r)[2], (*r)[1] + (*r)[3] }; }
-static Box in_window(const UiRenderer *r, Box b) {
-    return (Box){ fmaxf(b.x0, 0.0f), fmaxf(b.y0, 0.0f), fminf(b.x1, r->width), fminf(b.y1, r->height) };
-}
-
-static void sum_add(uint64_t *sum, const void *bytes, size_t len) {
-    const uint8_t *at = bytes;
-    uint64_t h = *sum;
-    for (; len >= 8u; len -= 8u, at += 8u) {
-        uint64_t word;
-        memcpy(&word, at, 8u);
-        h = (h ^ word) * 0x9E3779B97F4A7C15uLL;
-        h ^= h >> 32;
-    }
-    uint64_t rest = len;
-    memcpy(&rest, at, len);
-    h = (h ^ rest) * 0x9E3779B97F4A7C15uLL;
-    *sum = h ^ (h >> 32);
-}
-
-// What the clip in `ix` cuts, not where it lies: its number changes with what comes before it. Letters have their soft
-// edge and their kind of ink above the number.
-static void sum_add_clip(const UiRenderer *r, uint64_t *sum, uint32_t ix) {
-    uint32_t at = ix & 0xFFFFu, marks = ix & ~0xFFFFu;
-    if (at >= r->clips.capacity) { sum_add(sum, &ix, sizeof(ix)); return; }
-    sum_add(sum, &((const ClipRect *)r->clips.items)[at], sizeof(ClipRect));
-    sum_add(sum, &marks, sizeof(marks));
-}
-
-static float quad_reach(const QuadInst *q) {
-    if (is_liquid(q)) return GLASS_SHADOW;
-    float alpha = half_at(&q->shadow, 3);
-    if (q->kind != 0u || (q->flags & QUAD_FROST) || !(alpha > 0.0f)) return 2.0f;
-    return 2.0f + half_at(&q->shadow, 0) * 1.05f * sqrtf(0.5f * logf(fmaxf(alpha * 255.0f, 2.0f))) + fabsf(half_at(&q->shadow, 1));
-}
-
-// A number for all that is drawn at `place`.
-static uint64_t look_of(const UiRenderer *r, const WGPUColor *clear, Under n, Box place) {
-    uint64_t sum = 1u;
-    const float window[3] = { r->width, r->height, r->extent.scale };
-    sum_add(&sum, window, sizeof(window));
-    sum_add(&sum, clear, sizeof(*clear));
-    sum_add(&sum, &r->atlas_version, sizeof(r->atlas_version));
-    const QuadInst *quads = r->quads.items;
-    // Glass down there shows more than what is right under it, and that counts here too.
-    for (uint32_t i = n.quads; i > 0u; i--) {
-        const QuadInst *q = &quads[i - 1u];
-        if (!is_glass(q) || !boxes_meet(box_grow(rect_box(&q->rect), is_liquid(q) ? GLASS_SHADOW : 2.0f), place)) continue;
-        place = box_join(place, box_grow(rect_box(&q->rect), glass_sight(q)));
-    }
-    for (uint32_t i = 0; i < n.quads; i++) {
-        if (!boxes_meet(box_grow(rect_box(&quads[i].rect), quad_reach(&quads[i])), place)) continue;
-        QuadInst q = quads[i];
-        if (q.flags & UI_FLAG_CLIP_INDEX) {
-            sum_add_clip(r, &sum, q.flags >> 16u);
-            q.flags &= 0xFFFFu;
-        }
-        q.flags &= ~UI_FLAG_DRAW_BAND_MASK;
-        sum_add(&sum, &q, sizeof(q));
-    }
-    const ImageInst *images = r->images.items;
-    for (uint32_t i = 0; i < n.images; i++) {
-        if (!boxes_meet(rect_box(&images[i].rect), place)) continue;
-        ImageInst image = images[i];
-        const ImageSlot *slot = image_of((UiRenderer *)r, image.image);
-        uint64_t version = slot ? slot->version : 0u;
-        if (image.flags & UI_FLAG_CLIP_INDEX) {
-            sum_add_clip(r, &sum, image.flags >> 16u);
-            image.flags &= 0xFFFFu;
-        }
-        image.flags &= ~UI_FLAG_DRAW_BAND_MASK;
-        sum_add(&sum, &image, sizeof(image));
-        sum_add(&sum, &version, sizeof(version));
-    }
-    const TriInst *tris = r->tris.items;
-    for (uint32_t i = 0; i < n.tris; i++) {
-        TriInst t = tris[i];
-        Box box = { fminf(t.a[0], fminf(t.b[0], t.c[0])), fminf(t.a[1], fminf(t.b[1], t.c[1])), fmaxf(t.a[0], fmaxf(t.b[0], t.c[0])), fmaxf(t.a[1], fmaxf(t.b[1], t.c[1])) };
-        if (!boxes_meet(box_grow(box, 1.0f), place)) continue;
-        sum_add_clip(r, &sum, t.meta[0]);
-        t.meta[0] = 0u;
-        sum_add(&sum, &t, sizeof(t));
-    }
-    const StrokeInst *strokes = r->strokes.items;
-    for (uint32_t i = 0; i < n.strokes; i++) {
-        StrokeInst t = strokes[i];
-        Box box = { fminf(t.ctrl[0], fminf(t.ctrl[2], t.end_w[0])), fminf(t.ctrl[1], fminf(t.ctrl[3], t.end_w[1])), fmaxf(t.ctrl[0], fmaxf(t.ctrl[2], t.end_w[0])), fmaxf(t.ctrl[1], fmaxf(t.ctrl[3], t.end_w[1])) };
-        // An arc can go around its whole circle, whose size only the shader works out. Any arc counts.
-        if ((t.meta[3] & 3u) != 2u && !boxes_meet(box_grow(box, t.end_w[2] + 2.0f), place)) continue;
-        sum_add_clip(r, &sum, t.meta[0]);
-        t.meta[0] = 0u;
-        sum_add(&sum, &t, sizeof(t));
-    }
-    const float scale = r->extent.scale;
-    const Box px = { place.x0 * scale, place.y0 * scale, place.x1 * scale, place.y1 * scale };
-    const GlyphInst *glyphs = r->glyphs.items;
-    for (uint32_t i = 0; i < n.glyphs; i++) {
-        GlyphInst g = glyphs[i];
-        Box box = { g.pos[0], g.pos[1], g.pos[0] + half_pair_at(&g.size, 0) + 1.0f, g.pos[1] + half_pair_at(&g.size, 1) + 1.0f };
-        if (!boxes_meet(box, px)) continue;
-        sum_add_clip(r, &sum, g.clip_ix);
-        g.clip_ix = 0u;
-        sum_add(&sum, &g, sizeof(g));
-    }
-    return sum;
-}
-
 // ------------------------------------------------------------------------------------------------------------ Textures
 
 static void drop_levels(WGPUTextureView level[GLASS_LEVELS]) {
@@ -220,6 +96,7 @@ static void drop_cut(UiRenderer *r, GlassCut *cut) {
     drop_texture(r, &cut->sharp);
     drop_film(r, &cut->bars);
     drop_film(r, &cut->materials);
+    free(cut->seen);
     *cut = (GlassCut){ 0 };
 }
 
@@ -232,13 +109,19 @@ static void release_glass(UiRenderer *r) {
 
 static void close_glass(UiRenderer *r) {
     release_glass(r);
+    free(r->glass.stops);
     for (uint32_t i = 0; i < LOOK_FRAMES; i++) if (r->glass.looks[i].buffer) wgpuBufferRelease(r->glass.looks[i].buffer);
 }
 
-// After a frame that didn't reach the GPU: nothing it noted is true.
 static void forget_glass(UiRenderer *r) {
     Glass *g = &r->glass;
-    for (uint32_t i = 0; i < GLASS_CUTS + LENS_CUTS; i++) g->cuts[i].places = g->cuts[i].bars.n = g->cuts[i].materials.n = 0u;
+    for (uint32_t i = 0; i < GLASS_CUTS + LENS_CUTS; i++) {
+        GlassCut *cut = &g->cuts[i];
+        free(cut->seen);
+        cut->seen = NULL;
+        cut->sharp_key = 0u;
+        cut->bars.n = cut->materials.n = 0u;
+    }
     if (g->looks[g->look_ix].state == LOOK_MEASURED) g->looks[g->look_ix].state = LOOK_FREE;
 }
 
@@ -259,12 +142,18 @@ static bool blur_textures(UiRenderer *r, GlassCut *cut) {
     const WGPUTextureFormat format = WGPUTextureFormat_RGB10A2Unorm;
     const WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
     const uint32_t w = max_u32((uint32_t)r->width / 2u, 1u), h = max_u32((uint32_t)r->height / 2u, 1u);
+    if (!cut->seen) {
+        cut->seen = calloc(r->tiles.n, sizeof(Sums));
+        cut->fitting = 0u;
+    }
+    if (!cut->seen) return false;
     if (cut->blur.tex && cut->blur.w == w && cut->blur.h == h) return true;
+    memset(cut->seen, 0, r->tiles.n * sizeof(Sums));
+    cut->fitting = 0u;
     drop_levels(cut->level);
     uint32_t levels = 1u;
     while (levels < GLASS_LEVELS && max_u32(w, h) >> levels) levels++;
     cut->levels = levels;
-    cut->places = 0u;
     return make_texture(r, &cut->blur, w, h, levels, format, usage) && make_texture(r, &cut->near, w * 2u, h * 2u, 1u, format, usage)
         && make_levels(&cut->blur, cut->level, levels);
 }
@@ -294,41 +183,22 @@ static void fill(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from,
     end_pass(&e);
 }
 
-static void copy_from_target(Frame *f, WGPUTexture to, uint32_t x, uint32_t y, uint32_t to_x, uint32_t to_y, uint32_t w, uint32_t h) {
+static void copy_pixels(Frame *f, WGPUTexture from, WGPUTexture to, Pixels px, uint32_t to_x, uint32_t to_y) {
     WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT, dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-    src.texture = f->r->target.tex;
-    src.origin = (WGPUOrigin3D){ x, y, 0 };
+    src.texture = from;
+    src.origin = (WGPUOrigin3D){ px.x, px.y, 0 };
     dst.texture = to;
     dst.origin = (WGPUOrigin3D){ to_x, to_y, 0 };
-    WGPUExtent3D size = { w, h, 1 };
+    WGPUExtent3D size = { px.w, px.h, 1 };
     wgpuCommandEncoderCopyTextureToTexture(f->enc, &src, &dst, &size);
 }
 
-typedef struct { uint32_t x, y, w, h; } Pixels;
-
-// The pixels that a box covers, whole or in part.
-static Pixels pixels_of(const UiRenderer *r, Box b) {
-    const float across = (float)r->target.w / r->width, down = (float)r->target.h / r->height;
-    float x0 = floorf(fmaxf(b.x0 * across, 0.0f)), y0 = floorf(fmaxf(b.y0 * down, 0.0f));
-    float x1 = ceilf(fminf(b.x1 * across, (float)r->target.w)), y1 = ceilf(fminf(b.y1 * down, (float)r->target.h));
-    if (!(x1 > x0) || !(y1 > y0)) return (Pixels){ 0 };
-    return (Pixels){ (uint32_t)x0, (uint32_t)y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0) };
-}
-
 // A lens bends what is under it but doesn't blur it, so it needs every pixel of that: a copy of where the lenses are.
-static void glass_sharp(Frame *f, GlassCut *cut, uint32_t from, uint32_t to) {
+static void glass_sharp(Frame *f, GlassCut *cut, Box box) {
     UiRenderer *r = f->r;
-    const QuadInst *quads = r->quads.items;
-    Box box = { 0 };
-    for (uint32_t i = from; i < to; i++) {
-        const QuadInst *q = &quads[f->glass_ix[i]];
-        if (!is_lens(q)) continue;
-        Box one = box_grow(rect_box(&q->rect), 2.0f);
-        box = box_empty(box) ? one : box_join(box, one);
-    }
     Pixels px = pixels_of(r, box);
     if (!px.w || !make_texture(r, &cut->sharp, px.w, px.h, 1u, TARGET_FORMAT, WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding)) return;
-    copy_from_target(f, cut->sharp.tex, px.x, px.y, 0, 0, px.w, px.h);
+    copy_pixels(f, r->target.tex, cut->sharp.tex, px, 0, 0);
     const float w = (float)px.w, h = (float)px.h;
     cut->sharp_at[0] = (float)px.x / w;
     cut->sharp_at[1] = (float)px.y / h;
@@ -373,37 +243,68 @@ static void glass_look(Frame *f, const GlassCut *cut, const GlassWatches *w) {
     looks->state = LOOK_MEASURED;
 }
 
-// A single narrow piece has no card bleed (glass_body). Its widest sample has radius 16,
-// so it reaches at most level 3 of the half-size chain. Preserve the full-size coordinates:
-// clipping the pass instead of resizing it keeps the sample locations and rounding identical.
-static void blur_pass(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from, const DrawData *data,
-                      const Box *area, uint32_t width, uint32_t height) {
-    WGPURenderPassEncoder pass = fill_pass(f, to, true, which, from, data, data ? sizeof(*data) : 0);
-    if (!pass) return;
-    if (area) {
-        if (box_empty(*area)) { end_pass(&pass); return; }
-        float sx = (float)width / f->r->width, sy = (float)height / f->r->height;
-        uint32_t x = (uint32_t)(area->x0 * sx), y = (uint32_t)(area->y0 * sy);
-        uint32_t end_x = min_u32(width, (uint32_t)ceilf(area->x1 * sx));
-        uint32_t end_y = min_u32(height, (uint32_t)ceilf(area->y1 * sy));
-        if (end_x <= x || end_y <= y) { end_pass(&pass); return; }
-        wgpuRenderPassEncoderSetScissorRect(pass, x, y, end_x - x, end_y - y);
+// Places in a texture, from 0 to 1 on both sides.
+typedef struct { uint32_t n; Box at[AREAS]; } Shares;
+
+// Draws a texture only at these places, and `reach` texels around them for what it mixes from there. Then they are as
+// large as what was drawn. Clipping keeps every sample where it is when all is drawn.
+static void blur_pass(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from, const DrawData *data, Shares *places,
+    float reach_x, float reach_y, uint32_t w, uint32_t h) {
+    const Box all = { 0.0f, 0.0f, 1.0f, 1.0f };
+    Pixels px[AREAS];
+    bool whole = false;
+    for (uint32_t i = 0; i < places->n; i++) {
+        const Box b = box_meet((Box){ places->at[i].x0 - reach_x, places->at[i].y0 - reach_y, places->at[i].x1 + reach_x, places->at[i].y1 + reach_y }, all);
+        px[i].x = (uint32_t)(b.x0 * (float)w);
+        px[i].y = (uint32_t)(b.y0 * (float)h);
+        px[i].w = min_u32((uint32_t)ceilf(b.x1 * (float)w), w) - px[i].x;
+        px[i].h = min_u32((uint32_t)ceilf(b.y1 * (float)h), h) - px[i].y;
+        whole |= px[i].w == w && px[i].h == h;
+        places->at[i] = (Box){ (float)px[i].x / (float)w, (float)px[i].y / (float)h, (float)(px[i].x + px[i].w) / (float)w, (float)(px[i].y + px[i].h) / (float)h };
     }
-    draw(f->r, pass, 3, 1, 0);
+    if (whole) *places = (Shares){ 1u, { all } };
+    WGPURenderPassEncoder pass = fill_pass(f, to, whole, which, from, data, data ? sizeof(*data) : 0u);
+    if (!pass) return;
+    for (uint32_t i = 0; i < places->n; i++) {
+        if (!whole) only_in(pass, px[i]);
+        draw(f->r, pass, 3, 1, 0);
+    }
     end_pass(&pass);
 }
 
-// What is under the glass with a texel for each point, which is how AppKit's glass sees it, and its blurs.
-static void glass_blur(Frame *f, const GlassCut *cut, const GlassWatches *w, const Box *area, WGPUTextureView source) {
+// What fs_blur mixes lies this many texels away at most.
+#define BLUR_REACH 4.5f
+
+static uint32_t level_w(const GlassCut *cut, uint32_t level) { return max_u32(cut->blur.w >> level, 1u); }
+static uint32_t level_h(const GlassCut *cut, uint32_t level) { return max_u32(cut->blur.h >> level, 1u); }
+
+// What is under the glass with a texel for each point, which is how AppKit's glass sees it, and its blurs. `behind` is the
+// first level that wasn't made from the last `near`.
+static void glass_blur(Frame *f, const GlassCut *cut, const Area *fresh, uint32_t levels, uint32_t behind, WGPUTextureView source) {
     const UiRenderer *r = f->r;
-    DrawData first = { .look = { 0.25f / r->width, 0.25f / r->height } };
-    blur_pass(f, cut->near.view, PIPE_BLUR_FIRST, source, &first, area, cut->near.w, cut->near.h);
-    uint32_t levels = area ? min_u32(4u, cut->levels) : cut->levels;
-    for (uint32_t i = 0; i < levels; i++) {
-        blur_pass(f, cut->level[i], PIPE_BLUR, i ? cut->level[i - 1u] : cut->near.view, NULL, area,
-                  max_u32(cut->blur.w >> i, 1u), max_u32(cut->blur.h >> i, 1u));
+    const DrawData first = { .look = { 0.25f / r->width, 0.25f / r->height } };
+    const float w = (float)r->target.w, h = (float)r->target.h;
+    Shares places = { .n = fresh->n };
+    for (uint32_t i = 0; i < fresh->n; i++) {
+        const Pixels p = fresh->at[i];
+        places.at[i] = (Box){ (float)p.x / w, (float)p.y / h, (float)(p.x + p.w) / w, (float)(p.y + p.h) / h };
     }
-    if (w->n && cut->levels > 1u) glass_look(f, cut, w);
+    if (places.n) blur_pass(f, cut->near.view, PIPE_BLUR_FIRST, source, &first, &places, 1.0f / (float)cut->near.w, 1.0f / (float)cut->near.h, cut->near.w, cut->near.h);
+    for (uint32_t i = 0; i < levels; i++) {
+        const float from_w = (float)(i ? level_w(cut, i - 1u) : cut->near.w), from_h = (float)(i ? level_h(cut, i - 1u) : cut->near.h);
+        if (i == behind) places = (Shares){ 1u, { { 0.0f, 0.0f, 1.0f, 1.0f } } };
+        if (places.n) blur_pass(f, cut->level[i], PIPE_BLUR, i ? cut->level[i - 1u] : cut->near.view, NULL, &places, BLUR_REACH / from_w, BLUR_REACH / from_h, level_w(cut, i), level_h(cut, i));
+    }
+}
+
+// How far away, in points, the first `levels` can have a color from.
+static float blur_reach(const UiRenderer *r, const GlassCut *cut, uint32_t levels) {
+    float texel = fmaxf(r->width / (float)cut->near.w, r->height / (float)cut->near.h), reach = 2.0f * texel;
+    for (uint32_t i = 0; i < levels; i++) {
+        reach += (BLUR_REACH + 1.0f) * texel;
+        texel = fmaxf(r->width / (float)level_w(cut, i), r->height / (float)level_h(cut, i));
+    }
+    return reach + texel;
 }
 
 // A place on the sheet doesn't depend on what else is there, so a blur looks the same when another box comes or goes.
@@ -448,18 +349,23 @@ static bool film_texture(UiRenderer *r, FilmSheet *s, const FilmPlan *plan, Veil
 }
 
 // Whether the sheet has to be drawn again. It takes note of what it will have then.
-static bool film_changed(Frame *f, FilmSheet *s, const FilmPlan *plan, Veil kind, Under under) {
+static bool film_changed(Frame *f, FilmSheet *s, const FilmPlan *plan, Veil kind) {
+    Tiles *t = &f->r->tiles;
     if (!plan->n || !film_texture(f->r, s, plan, kind)) return false;
     bool same = s->n == plan->n;
     for (uint32_t i = 0; i < plan->n; i++) {
         const float *b = plan->box[i].from;
-        Box box = { b[0], b[1], b[0] + b[2], b[1] + b[3] };
-        uint64_t key = look_of(f->r, &f->clear, under, box);
-        same &= s->key[i] == key && box_same(s->box[i], box);
+        const Box box = { b[0], b[1], b[0] + b[2], b[1] + b[3] };
+        uint64_t key = sum_of_tiles(t, t->now, tiles_in(f->r, box_grow(box, 2.0f)));
+        sum_add(&key, &plan->box[i], sizeof(FilmBox));
+        same &= s->key[i] == key;
         s->key[i] = key;
-        s->box[i] = box;
     }
     s->n = plan->n;
+    for (uint32_t i = 0; i < plan->n && !same; i++) {
+        const float *b = plan->box[i].from;
+        mark_tiles(t, t->redraw, tiles_in(f->r, box_grow((Box){ b[0], b[1], b[0] + b[2], b[1] + b[3] }, 2.0f)));
+    }
     return !same;
 }
 
@@ -492,100 +398,104 @@ static void film_blur(Frame *f, const FilmSheet *s, const FilmPlan *plan, Veil k
     film_boxes(f, s->texture.view, PIPE_FILM_WIDE, s->half.view, &data, plan->n);
 }
 
-// Whether some of the glass in [from, to) blurs what it shows. Lenses alone need only glass_sharp.
-static bool glass_blurs(const Frame *f, uint32_t from, uint32_t to) {
-    const QuadInst *quads = f->r->quads.items;
-    for (uint32_t i = from; i < to; i++) {
-        const QuadInst *q = &quads[f->glass_ix[i]];
-        if (is_liquid(q) && !is_solid_glass(q) && (!is_lens(q) || tone_of(q) >> 5u)) return true;
-    }
-    return false;
-}
+// Whether a piece of glass blurs what it shows, or wants to know what it lies over. Other lenses need only glass_sharp.
+static bool blurs(const QuadInst *q) { return is_liquid(q) && !is_solid_glass(q) && (!is_lens(q) || tone_of(q) >> 5u); }
+
+static bool is_watched(const QuadInst *q) { return is_liquid(q) && tone_of(q) >> 5u; }
 
 static bool only_lenses(const Frame *f, uint32_t from, uint32_t to) {
     const QuadInst *quads = f->r->quads.items;
-    for (uint32_t i = from; i < to; i++) if (!is_lens(&quads[f->glass_ix[i]])) return false;
-    return !glass_blurs(f, from, to);
-}
-
-// The places that the glass in [from, to) of the list can see, apart from each other.
-static uint32_t glass_places(const Frame *f, uint32_t from, uint32_t to, Box place[GLASS_PLACES]) {
-    const QuadInst *quads = f->r->quads.items;
-    uint32_t n = 0u;
-    for (uint32_t i = from; i < to; i++) {
-        const QuadInst *q = &quads[f->glass_ix[i]];
-        if (is_solid_glass(q) || !is_liquid(q)) continue;
-        Box box = in_window(f->r, box_grow(rect_box(&q->rect), glass_sight(q)));
-        if (box_empty(box)) continue;
-        for (uint32_t k = 0; k < n;) {
-            if (!boxes_meet(place[k], box)) { k++; continue; }
-            box = box_join(place[k], box);
-            place[k] = place[--n];
-            k = 0u;
-        }
-        if (n == GLASS_PLACES) box = box_join(place[--n], box);
-        place[n++] = box;
-    }
-    return n;
-}
-
-// Whether the glass in [from, to) needs its blur anew. The cut takes note of what it will have then.
-static bool glass_changed(Frame *f, GlassCut *cut, uint32_t from, uint32_t to, Under under, bool blurs, GlassWatches *w) {
-    Box place[GLASS_PLACES];
-    uint64_t key[GLASS_PLACES];
-    uint32_t n = glass_places(f, from, to, place);
-    if (!n || (blurs && !blur_textures(f->r, cut))) return false;
-    bool same = true;
-    for (uint32_t i = 0; i < n; i++) {
-        key[i] = look_of(f->r, &f->clear, under, place[i]);
-        bool kept = false;
-        for (uint32_t k = 0; k < cut->places; k++) kept |= cut->key[k] == key[i] && box_same(cut->place[k], place[i]);
-        same &= kept;
-    }
-    glass_watches(f, from, to, w);
-    uint64_t sum = 1u;
-    sum_add(&sum, w, sizeof(*w));
-    sum_add(&sum, &blurs, sizeof(blurs));
-    uint32_t count = to - from;
-    sum_add(&sum, &count, sizeof(count));
-    if (same && cut->watched == sum) return false;
-    cut->watched = sum;
-    memcpy(cut->place, place, n * sizeof(place[0]));
-    memcpy(cut->key, key, n * sizeof(key[0]));
-    cut->places = n;
+    for (uint32_t i = from; i < to; i++) if (!is_lens(&quads[f->glass_ix[i]]) || blurs(&quads[f->glass_ix[i]])) return false;
     return true;
 }
 
-// Makes the blurs for the glass, bars and materials in [from, to), when something changed.
-static void glass_prepare(Frame *f, GlassCut *cut, uint32_t from, uint32_t to, Under under, const FilmPlan *bars, const FilmPlan *materials) {
-    static _Thread_local GlassWatches w;
-    bool blurs = glass_blurs(f, from, to), glass = glass_changed(f, cut, from, to, under, blurs, &w);
-    bool bar = film_changed(f, &cut->bars, bars, VEIL_BAR, under);
-    bool material = film_changed(f, &cut->materials, materials, VEIL_MATERIAL, under);
-    if (!glass && !bar && !material) return;
-    end_pass(&f->pass);
-    if (bar) film_blur(f, &cut->bars, bars, VEIL_BAR);
-    if (material) film_blur(f, &cut->materials, materials, VEIL_MATERIAL);
-    if (glass && blurs) {
-        const QuadInst *q = &((const QuadInst *)f->r->quads.items)[f->glass_ix[from]];
-        bool narrow = to == from + 1u && !is_lens(q) && f->r->width >= 320 && f->r->height >= 240 &&
-                       fminf(q->rect[2], q->rect[3]) <= 40.0f;
-        // Allow the bend and ripple, bilinear filtering and the four blur steps
-        // (at most five source texels each, doubling at every level).
-        Box area = in_window(f->r, box_grow(rect_box(&q->rect), 104.0f));
-        UiRenderer *r = f->r;
-        if (r->page_key && cut->page_key == r->page_key && under.quads == f->page_quads &&
-            under.glyphs == f->page_glyphs && !under.images && !under.tris && !under.strokes) {
-            if (w.n && cut->levels > 1u) glass_look(f, cut, &w);
-        } else {
-            cut->page_key = 0;
-            glass_blur(f, cut, &w, narrow ? &area : NULL, r->target.view);
+// --------------------------------------------------------------------------------------------------- Before the drawing
+
+// Only large glass takes on the color of its surroundings, from the last two levels (glass_body). For the rest 4 are enough.
+static uint32_t levels_for(const GlassCut *cut, const QuadInst *q) { return glass_sight(q) > 40.0f ? cut->levels : min_u32(4u, cut->levels); }
+
+// Puts down where `near` has to be drawn again: at least in the tiles that have a mark.
+static void plan_fresh(UiRenderer *r, GlassCut *cut, const Sums *now, Area *fresh) {
+    Tiles *t = &r->tiles;
+    *fresh = area_of(t, t->fresh, 0u);
+    for (uint32_t i = 0; i < fresh->n; i++) {
+        const TileBox box = tiles_of_pixels(fresh->at[i]);
+        // The texels next to these are drawn as well. If those aren't of now either, they become a mix that fits nothing.
+        const TileBox around = { (uint16_t)(box.x0 ? box.x0 - 1u : 0u), (uint16_t)(box.y0 ? box.y0 - 1u : 0u),
+            (uint16_t)min_u32(box.x1 + 1u, t->across), (uint16_t)min_u32(box.y1 + 1u, t->down) };
+        EACH_TILE(t, around, k) if (cut->seen[k] != now[k]) cut->seen[k] = 0u;
+    }
+    for (uint32_t i = 0; i < fresh->n; i++) {
+        EACH_TILE(t, tiles_of_pixels(fresh->at[i]), k) {
+            cut->seen[k] = now[k];
+            t->redraw[k] = 1u;
         }
     }
-    if (glass) glass_sharp(f, cut, from, to);
 }
 
-// --------------------------------------------------------------------------------------------------------------- Draws
+// Everything that one piece can have a color from.
+static TileBox blur_tiles(const UiRenderer *r, const GlassCut *cut, const QuadInst *q) {
+    return tiles_in(r, box_grow(rect_box(&q->rect), glass_sight(q) + blur_reach(r, cut, levels_for(cut, q))));
+}
+
+static void plan_blur(Frame *f, Stop *s) {
+    UiRenderer *r = f->r;
+    Tiles *t = &r->tiles;
+    GlassCut *cut = s->cut;
+    const QuadInst *quads = r->quads.items;
+    bool any = false, stale = false;
+    for (uint32_t i = s->from; i < s->to && !any; i++) any = blurs(&quads[f->glass_ix[i]]);
+    if (!any || !blur_textures(r, cut)) return;
+    for (uint32_t i = s->from; i < s->to; i++) {
+        const QuadInst *q = &quads[f->glass_ix[i]];
+        if (!blurs(q) && !is_watched(q)) continue;
+        s->levels = max_u32(s->levels, levels_for(cut, q));
+        const TileBox near = tiles_in(r, box_grow(rect_box(&q->rect), glass_sight(q)));
+        EACH_TILE(t, near, k) stale |= cut->seen[k] != t->now[k];
+    }
+    s->behind = cut->fitting;
+    if (stale) {
+        memset(t->fresh, 0, t->n);
+        for (uint32_t i = s->from; i < s->to; i++) {
+            const QuadInst *q = &quads[f->glass_ix[i]];
+            if (!blurs(q) && !is_watched(q)) continue;
+            const TileBox far = blur_tiles(r, cut, q);
+            EACH_TILE(t, far, k) if (cut->seen[k] != t->now[k]) t->fresh[k] = 1u;
+        }
+        plan_fresh(r, cut, t->now, &s->fresh);
+        cut->fitting = s->levels;
+    }
+    cut->fitting = max_u32(cut->fitting, s->levels);
+    glass_watches(f, s->from, s->to, &s->watches);
+    uint64_t watched = 1u;
+    sum_add(&watched, &s->watches, sizeof(s->watches));
+    s->looks = s->watches.n && cut->levels > 1u && (stale || cut->watched != watched);
+    cut->watched = watched;
+}
+
+static Box lenses_box(const Frame *f, const Stop *s) {
+    const QuadInst *quads = f->r->quads.items;
+    Box box = { 0 };
+    for (uint32_t i = s->from; i < s->to; i++) {
+        const QuadInst *q = &quads[f->glass_ix[i]];
+        if (!is_lens(q)) continue;
+        const Box one = box_grow(rect_box(&q->rect), 2.0f);
+        box = box_empty(box) ? one : box_join(box, one);
+    }
+    return box;
+}
+
+static void plan_sharp(Frame *f, Stop *s) {
+    Tiles *t = &f->r->tiles;
+    const Box box = lenses_box(f, s);
+    if (box_empty(box)) return;
+    const TileBox tiles = tiles_in(f->r, box_grow(box, 1.0f));
+    uint64_t key = sum_of_tiles(t, t->now, tiles);
+    sum_add(&key, &box, sizeof(box));
+    s->sharp = key != s->cut->sharp_key;
+    s->cut->sharp_key = key;
+    if (s->sharp) mark_tiles(t, t->redraw, tiles);
+}
 
 static uint32_t glass_pieces(const Frame *f, uint32_t from, uint32_t to, Piece pieces[MAX_GLASS]) {
     const QuadInst *quads = f->r->quads.items;
@@ -613,6 +523,50 @@ static uint32_t glass_pieces(const Frame *f, uint32_t from, uint32_t to, Piece p
     return count;
 }
 
+// Notes the glass among the quads [q_from, q_to), which one band has, and what has to happen before it is drawn.
+static void plan_glass(Frame *f, uint32_t q_from, uint32_t q_to) {
+    UiRenderer *r = f->r;
+    uint32_t from = 0u;
+    while (from < f->glass_n && f->glass_ix[from] < q_from) from++;
+    uint32_t to = from;
+    while (to < f->glass_n && f->glass_ix[to] < q_to) to++;
+    if (from == to) return;
+    Stop *s = &r->glass.stops[f->stop_n++];
+    memset(s, 0, sizeof(*s));
+    s->from = from;
+    s->to = to;
+    // A cut for lenses alone has no textures as large as the window, so there can be more of them.
+    s->cut = only_lenses(f, from, to) ? &r->glass.cuts[GLASS_CUTS + min_u32(f->lenses++, LENS_CUTS - 1u)]
+                                      : &r->glass.cuts[min_u32(f->cuts++, GLASS_CUTS - 1u)];
+    film_plan(f, from, to, VEIL_BAR, &s->bars);
+    film_plan(f, from, to, VEIL_MATERIAL, &s->materials);
+    s->bar = film_changed(f, &s->cut->bars, &s->bars, VEIL_BAR);
+    s->material = film_changed(f, &s->cut->materials, &s->materials, VEIL_MATERIAL);
+    plan_blur(f, s);
+    plan_sharp(f, s);
+    Piece pieces[MAX_GLASS];
+    const QuadInst *quads = r->quads.items;
+    for (uint32_t i = 0, n = glass_pieces(f, from, to, pieces); i < n; i++) {
+        const Piece *p = &pieces[i];
+        uint64_t sum = 1u;
+        for (uint32_t k = 0; k < p->n; k++) {
+            const QuadInst *q = &quads[p->ix[k]];
+            Box unused = { 0 };
+            uint64_t part = quad_sum(f, q, &unused);
+            if (is_lens(q)) part ^= s->cut->sharp_key;
+            else if (blurs(q) && s->cut->seen) part ^= sum_of_tiles(&r->tiles, s->cut->seen, blur_tiles(r, s->cut, q));
+            sum_add(&sum, &part, sizeof(part));
+        }
+        if (!p->liquid && s->bars.of[p->at] >= 0) sum ^= s->cut->bars.key[s->bars.of[p->at]];
+        if (!p->liquid && s->materials.of[p->at] >= 0) sum ^= s->cut->materials.key[s->materials.of[p->at]];
+        note(&r->tiles, tiles_in(r, p->box), sum);
+    }
+}
+
+static bool stop_has_work(const Stop *s) { return s->fresh.n || s->behind < s->levels || s->bar || s->material || s->sharp || s->looks; }
+
+// --------------------------------------------------------------------------------------------------------------- Draws
+
 // Copies what lies under the pieces from `at` on, up to the first one that lies over one of them. Returns that one.
 static uint32_t copy_under(Frame *f, const Piece *pieces, uint32_t at, uint32_t n) {
     UiRenderer *r = f->r;
@@ -624,14 +578,17 @@ static uint32_t copy_under(Frame *f, const Piece *pieces, uint32_t at, uint32_t 
         bool over = false;
         for (uint32_t k = at; k < end && !over; k++) over = boxes_meet(pieces[k].box, pieces[end].box);
         if (over) break;
-        Pixels px = pixels_of(r, pieces[end].box);
-        if (px.w) copy_from_target(f, r->glass.under.tex, px.x, px.y, px.x, px.y, px.w, px.h);
+        for (uint32_t i = 0; i < f->area.n; i++) {
+            const Pixels px = pixels_meet(f->area.at[i], pixels_of(r, pieces[end].box));
+            if (px.w) copy_pixels(f, r->target.tex, r->glass.under.tex, px, px.x, px.y);
+        }
     }
     return end;
 }
 
-static void draw_piece(Frame *f, const GlassCut *cut, const Piece *p, const FilmPlan *bars, const FilmPlan *materials) {
+static void draw_piece(Frame *f, const Stop *s, const Piece *p) {
     UiRenderer *r = f->r;
+    const GlassCut *cut = s->cut;
     const QuadInst *q = &((const QuadInst *)r->quads.items)[p->ix[0]];
     DrawData data = { .box = { p->box.x0, p->box.y0, p->box.x1 - p->box.x0, p->box.y1 - p->box.y0 }, .count = { p->n } };
     memcpy(data.ix, p->ix, sizeof(p->ix));
@@ -647,7 +604,7 @@ static void draw_piece(Frame *f, const GlassCut *cut, const Piece *p, const Film
         textures = texture_group(r, cut->blur.view ? cut->blur.view : sharp, cut->near.view ? cut->near.view : sharp, sharp, r->glass.under.view);
     } else {
         const Veil kind = veil_of(q);
-        const FilmPlan *plan = kind == VEIL_BAR ? bars : materials;
+        const FilmPlan *plan = kind == VEIL_BAR ? &s->bars : &s->materials;
         const Texture *sheet = kind == VEIL_BAR ? &cut->bars.texture : &cut->materials.texture;
         which = kind == VEIL_VIBRANT && half_at(&q->second_ink, 2) < 0.0f ? PIPE_EDGE_LESS : PIPE_EDGE;
         if (kind != VEIL_VIBRANT && plan->of[p->at] >= 0 && sheet->view) {
@@ -667,28 +624,33 @@ static void draw_piece(Frame *f, const GlassCut *cut, const Piece *p, const Film
     wgpuRenderPassEncoderSetBindGroup(pass, 1, r->quads.group, 0, NULL);
     wgpuRenderPassEncoderSetBindGroup(pass, 2, textures, 0, NULL);
     wgpuRenderPassEncoderSetBindGroup(pass, 3, r->draw_group, 1, &offset);
-    draw(r, pass, 4, 1, 0);
+    for (uint32_t i = 0; i < f->area.n; i++) {
+        if (!pixels_meet(f->area.at[i], pixels_of(r, p->box)).w) continue;
+        only_in(pass, f->area.at[i]);
+        draw(r, pass, 4, 1, 0);
+    }
 }
 
-// Draws the glass among the quads [q_from, q_to), which one band has. `under` is what lies under it.
-static void draw_glass(Frame *f, uint32_t q_from, uint32_t q_to, Under under) {
-    uint32_t from = 0u;
-    while (from < f->glass_n && f->glass_ix[from] < q_from) from++;
-    uint32_t to = from;
-    while (to < f->glass_n && f->glass_ix[to] < q_to) to++;
-    if (from == to) return;
-    // A cut for lenses alone has no textures as large as the window, so there can be more of them.
-    GlassCut *cut = only_lenses(f, from, to) ? &f->r->glass.cuts[GLASS_CUTS + min_u32(f->lenses++, LENS_CUTS - 1u)]
-                                             : &f->r->glass.cuts[min_u32(f->cuts++, GLASS_CUTS - 1u)];
-    FilmPlan bars, materials;
-    film_plan(f, from, to, VEIL_BAR, &bars);
-    film_plan(f, from, to, VEIL_MATERIAL, &materials);
-    glass_prepare(f, cut, from, to, under, &bars, &materials);
+// Draws the glass of one band, as plan_glass has found it.
+static void draw_glass(Frame *f, uint32_t q_to) {
+    UiRenderer *r = f->r;
+    if (f->stop == f->stop_n || f->glass_ix[r->glass.stops[f->stop].from] >= q_to) return;
+    const Stop *s = &r->glass.stops[f->stop++];
+    if (stop_has_work(s)) end_pass(&f->pass);
+    if (s->bar) film_blur(f, &s->cut->bars, &s->bars, VEIL_BAR);
+    if (s->material) film_blur(f, &s->cut->materials, &s->materials, VEIL_MATERIAL);
+    if (s->fresh.n || s->behind < s->levels) glass_blur(f, s->cut, &s->fresh, s->levels, s->behind, r->target.view);
+    if (s->looks) glass_look(f, s->cut, &s->watches);
+    if (s->sharp) glass_sharp(f, s->cut, lenses_box(f, s));
     Piece pieces[MAX_GLASS];
-    const uint32_t n = glass_pieces(f, from, to, pieces);
-    uint32_t copied = 0u;
+    uint32_t n = 0u, copied = 0u;
+    for (uint32_t i = 0, all = glass_pieces(f, s->from, s->to, pieces); i < all; i++) {
+        bool again = false;
+        for (uint32_t k = 0; k < f->area.n && !again; k++) again = pixels_meet(f->area.at[k], pixels_of(r, pieces[i].box)).w != 0u;
+        if (again) pieces[n++] = pieces[i];
+    }
     for (uint32_t i = 0; i < n; i++) {
         if (pieces[i].liquid && i >= copied) copied = copy_under(f, pieces, i, n);
-        draw_piece(f, cut, &pieces[i], &bars, &materials);
+        draw_piece(f, s, &pieces[i]);
     }
 }

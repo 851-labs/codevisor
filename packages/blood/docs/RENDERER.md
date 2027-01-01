@@ -49,6 +49,26 @@ A software driver runs every shader on the processor, in full for each pixel, an
 
 Mesa's llvmpipe 25.2, best of 20. `test_plain_areas` holds both ways against each other.
 
+## Only what changed
+
+A caret that blinks changes a few pixels, and a window without a GPU takes up to 80 ms to draw them all. So `renderer/changes.inc` cuts the window into tiles of 64 pixels and sums up what is drawn in each, in its order. A tile with the sum of the last frame has its pixels too and stays. The others are drawn again, in four places at most. A frame in which nothing changed draws nothing.
+
+- **Glass** sees what was drawn before it, so what it keeps goes by the sums as they are at that point of the frame. Each blur knows the sum of every tile it was made from, and only those tiles and what they reach are blurred again. Where a blur needs the frame half done and the frame has changed, the tiles under it are drawn up to there once more.
+- **Far away:** large glass takes on a little color from up to 550 points around it. It follows only what changes within 140. Then it takes in all that changed.
+- **The page under a menu** is kept apart while there is an upper layer, only without a GPU, and has sums of its own. `ui_renderer_prepare_overlay` blurs it ahead while the window rests.
+- **Everything that is drawn has to be noted**, with the tiles it reaches and all that it depends on. What a new kind of instance leaves out stays on the screen as it was. `test_changes` draws random windows that change, with everything in them, and holds each frame against one that was drawn in full: no pixel may differ by more than 2 of 255.
+
+The speed script on the sample workspaces, 1920×1200 pixels on X11 and 4 cores, with the X server and a compositor on the same 4:
+
+| frames a second without a GPU | everything drawn in full | with the shorter ways above | only what changed |
+| --- | ---: | ---: | ---: |
+| scrolling the sidebar | 15 | 25 | 35 |
+| a fling through it | 19 | 30 | 43 |
+| typing | 12 | 29 | 38 |
+| an answer streams in | 13 | 30 | 45 |
+
+A letter typed or a caret costs about 2 ms of drawing there, and a scroller that fades 0.5 ms. On an RTX 4000 the median frame went from 0.62 to 0.33 ms, and what the CPU does for a frame stays at 2 ms.
+
 ## Lifetime and presentation
 
 - One renderer per window. The window thread serializes all calls. Native handles stay valid through destroy. Windows gives HINSTANCE and HWND, Wayland gives wl_display and wl_surface, X11 gives an Xlib Display of its own, which no events of the window come to, and the Window. Headless requires no native window or display server.

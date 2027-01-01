@@ -227,8 +227,9 @@ On the same x64 WARP desktop and sample workspace the first Ctrl+K took 220.69 m
 the earlier trace. A frame breakdown showed two full-window blurs costing about 110 ms
 together, including one for a 28-point field. The software renderer now keeps the page
 behind the overlay. Windows gives it a chance to prepare a blur after 500 ms without a
-new frame. The small field only needs nearby texels. The normal path still draws the
-whole effect if the window has not settled.
+new frame. The small field only needs nearby texels. If the window has not settled, only
+the tiles that changed since the last blur are blurred again ("Only what changed" in
+[RENDERER.md](RENDERER.md)).
 
 Five fresh windows, each already settled, took 89.18, 84.76, 94.48, 97.76 and 85.98 ms
 from keydown to completion of the first nonempty frame and a compositor flush. Median
