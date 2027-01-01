@@ -74,3 +74,26 @@ test "a file of a post can come later, and another one only from a machine that 
     assert unavailable(sent, .Refused { status: 503, message: "" }, .Small) is .Waiting
     assert unavailable(post, .Refused { status: 422, message: "" }, .Small) is .Failed(_)
 }
+
+test "the player can ask for metadata, an open range or a suffix of its own movie only" {
+    let host = "127.0.0.1:9494"
+    let get = "GET /clip HTTP/1.1\r\nHost: $host\r\n"
+    assert parse_request("${get}\r\n", host, "/clip", 100) is .Whole
+    assert parse_request("${get}range: bytes=94-\r\n\r\n", host, "/clip", 100) is .Get(r) && r.first == 94 && r.last == 99
+    assert parse_request("HEAD /clip HTTP/1.1\r\nHost: $host\r\n\r\n", host, "/clip", 100) is .Size
+    assert parse_request(get, host, "/other", 100) is .Reject
+    assert parse_request(get, "other", "/clip", 100) is .Reject
+    assert span("bytes=-12", 100) == .Some(Span { first: 88, last: 99 })
+    assert span("bytes=75-150", 100) == .Some(Span { first: 75, last: 99 })
+    for bad in ["bytes=100-", "bytes=-0", "bytes=3-2", "bytes=0-1,4-6", "bytes=-", "bytes=1-2-3"] {
+        assert span(bad, 100) is .None
+    }
+}
+test "a short read is accepted only at the end of the original" {
+    let wanted = Span { first: 100, last: 199 }
+    assert extent("bytes 100-199/800", wanted, 100) == .Some(800)
+    assert extent("bytes 100-101/102", wanted, 2) == .Some(102)
+    assert extent("bytes 100-101/800", wanted, 2) is .None
+    assert extent("bytes 99-198/800", wanted, 100) is .None
+    assert extent("bytes 100-199/800", wanted, 99) is .None
+}

@@ -85,24 +85,28 @@ uint64_t cv_movie_open(const uint8_t *bytes, uint64_t len) {
     pthread_once(&once, load);
     if (!available) return 0;
     char *path = strndup((const char *)bytes, len);
-    char *uri = path ? gst.uri(path, NULL) : NULL;
-    free(path);
-    if (!uri) return 0;
+    int streaming = path && !strncmp(path, "http://127.0.0.1:", 17);
+    char *uri = path && !streaming ? gst.uri(path, NULL) : NULL;
+    if (!streaming && !uri) { free(path); return 0; }
     Player *p = calloc(1, sizeof *p);
     if (p) p->pipeline = gst.make("playbin", NULL);
-    if (!p || !p->pipeline) { gst.free(uri); free(p); return 0; }
+    if (p && p->pipeline) {
+        if (streaming) gst.set(p->pipeline, "buffer-size", 262144, "buffer-duration", (int64_t)2000000000, NULL);
+        gst.set(p->pipeline, "uri", streaming ? path : uri, NULL);
+    }
+    free(path);
+    if (uri) gst.free(uri);
+    if (!p || !p->pipeline) { free(p); return 0; }
     p->sink = gst.make("appsink", NULL);
     Ptr caps = gst.caps("video/x-raw,format=BGRA");
     if (!p->sink || !caps) {
         if (p->sink) gst.unref(p->sink);
         if (caps) gst.release(caps);
-        gst.free(uri);
         cv_movie_close((uintptr_t)p);
         return 0;
     }
     gst.set(p->sink, "caps", caps, "max-buffers", 1u, "drop", 1, "sync", 1, NULL);
-    gst.set(p->pipeline, "uri", uri, "video-sink", p->sink, NULL);
-    gst.free(uri);
+    gst.set(p->pipeline, "video-sink", p->sink, NULL);
     gst.release(caps);
     p->bus = gst.bus(p->pipeline);
     p->state = Paused;

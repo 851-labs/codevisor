@@ -86,7 +86,7 @@ fn Gallery.awaiting_site_image(g: Gallery, id: core.RequestId) -> bool {
 
 fn Gallery.accept_site_image(mut g: Gallery, move event: client.media.Event) {
     let picture: SitePicture = match move event.state {
-        .Waiting | .Loading { .. } => return
+        .Waiting | .Loading { .. } | .Stream(_) => return
         .Failed(_) => .Failed
         .Ready(copy) => .Ready(kit.images.Image {
             name: "Site preview", source: "file:${copy.path}", width: copy.width, height: copy.height

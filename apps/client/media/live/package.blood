@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     test_caps: [.Env, .Process, .Stdio]
     deps: [
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }, Dep { name: "worker", caps: [.Clock] }
         Dep { name: "client.media" }
         Dep { name: "client.saving", caps: [.Clock, .Fs, .Process, .Random], allow_ffi: true }

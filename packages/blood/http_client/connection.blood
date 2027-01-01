@@ -103,6 +103,20 @@ pub fn Connection.file(mut c: Connection, q: Question, move bytes: Vec<u8>, time
 ) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
     c.exchange(q, .File(move bytes), timeout_ms)?
 }
+/// Refuse an unbounded response before reading the body if the server ignores Range.
+pub fn Connection.partial(mut c: Connection, q: Question, limit: u64, timeout_ms: u64) -> (
+    str, std.bytes.Bytes
+) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
+    c.limit(timeout_ms)
+    c.send_payload(q, .File([]))?
+    let head = c.read_head()?
+    c.is_last = true
+    if head.status != 206 { fail HttpFailure.Refused { status: head.status } }
+    let span = head.header("content-range") ?? fail HttpFailure.Malformed
+    let .Known(count) = head.body_length()? else { fail HttpFailure.Malformed }
+    if count == 0 || count > limit || count > MAX_BODY_BYTES { fail HttpFailure.Malformed }
+    (span, c.read_count(count)?)
+}
 priv fn Connection.exchange(mut c: Connection, q: Question, payload: Payload, timeout_ms: u64) -> (
     u16, std.bytes.Bytes
 ) needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {

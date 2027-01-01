@@ -18,7 +18,7 @@ namespace client.media
     /// The advertised byte count. Zero when it isn't known.
     pub bytes: i64 = 0
 }
-@derive(Copy, Eq) pub enum Size { Small, Full, Page(u64) }
+@derive(Copy, Eq) pub enum Size { Small, Full, Playback, Page(u64) }
 pub enum Document {
     Other, Text(str), Page { image: str, index: u64, total: u64 }, Unavailable(str)
 }
@@ -32,6 +32,7 @@ pub enum State {
     Waiting
     /// Fraction of the file transferred, between zero and one when the length is known.
     Loading { share: Option<f32> }
+    Stream(str)
     Ready(CopyOnDisk)
     Failed(str)
 }

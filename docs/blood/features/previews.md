@@ -2,7 +2,6 @@
 
 ## Left
 
-- [ ] (L) Seek in a recording on another machine without first fetching the entire recording.
 - [ ] (S) Check a generated result and a feed post in the live viewer, including a copy arriving from another machine.
 - [ ] (S) Check the Mac save panel and Show in Finder on Mac.
 - [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
@@ -19,6 +18,8 @@
 - More actions include Share, Download, Save As, Show in Finder, Add to Chat and copy where available. Show progress, completed Downloads location, and unable-to-save/share errors. Remote files require materialization before native share.
 
 The window opens the selected item in a mixed set. Pending files use local paths until upload finishes. Sent files use attachment IDs, and workspace files take a fresh snapshot because their paths can be reused. A feed post tries the original machine and other holders. While waiting it checks again, and paging away invalidates that check. Horizontal swipes pan a magnified picture before paging the gallery.
+
+Large remote recordings start playing from byte ranges. Seeking asks the machine for the new position. Leaving the item closes the stream, including when you leave while marking a frame. Download, Save As, Share and Add to Chat fetch the complete original separately. A cached recording plays offline. Short clips and machines without range support still use a complete local copy.
 
 Use Space for playback, Option and the arrow keys to skip five seconds, or comma and period to step backward and forward. Stepping pauses the player. On Linux the frame interval comes from the decoded video’s reported rate. The native players on Mac and Windows use their frame step operations. The two frame controls are part of the existing transport bar so the recording stays the same size while paused.
 

@@ -32,6 +32,16 @@ pub fn Output.clear(mut o: Output, mut w: ui.Window) needs { Native, ui.WindowHo
     o.close()
     if ui.ExternalSlot.new(kit.video.FRAME_SLOT) is .Some(slot) { w.clear_external(slot) }
 }
+priv fn local_recording(path: str) -> bool {
+    let tail = path.strip_prefix("http://127.0.0.1:") ?? return true
+    let slash = tail.find("/") ?? return false
+    let port = std.num.parse_u16(tail[..slash]) ?? return false
+    if port == 0 || tail[..slash] != "$port" || tail.len() < slash + 37 { return false }
+    for ch in std.bytes.of_str(tail[slash + 1..]) {
+        if !((ch >= 48 && ch <= 57) || (ch >= 97 && ch <= 122) || ch == 45 || ch == 46) { return false }
+    }
+    true
+}
 pub fn Output.update(
     mut o: Output, mut player: kit.video.Player, mut w: ui.Window, silent: bool
 ) -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
@@ -39,6 +49,7 @@ pub fn Output.update(
     if o.file is .None {
         let path = player.path()
         if path.is_empty() || player.phase_of(path) is .Failed { return false }
+        if !local_recording(path) { player.fail(); return true }
         let handle = Native.open(std.bytes.of_str(path))
         if handle == 0 { player.fail(); return true }
         o.file = .Some(Session { handle, path })

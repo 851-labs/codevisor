@@ -1,0 +1,128 @@
+namespace client.media.live
+
+priv struct Stream {
+    host: str, path: str, mime: str, total: u64, prefix: std.bytes.Bytes
+    machine: api.Address, resource: str, id: core.RequestId
+}
+
+priv fn mime(ext: str) -> str {
+    match ext {
+        ".mp4" | ".m4v" => "video/mp4"
+        ".mov" => "video/quicktime"
+        ".webm" => "video/webm"
+        ".mp3" => "audio/mpeg"
+        ".m4a" => "audio/mp4"
+        ".wav" => "audio/wav"
+        ".ogg" => "audio/ogg"
+        _ => "application/octet-stream"
+    }
+}
+
+/// A player gets a temporary URL for one recording. Only the worker knows the machine and its headers.
+fn stream(
+    state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>, job: Download
+    machine: api.Address, resource: str, ext: str
+) -> Option<client.media.State> needs { worker.Wake, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let (total, prefix) = block(machine, resource, Span { first: 0, last: 65535 }) ?? return .None
+    if total == prefix.len() { return .None }
+    let ticket = std.Uuid.v4() ?? return .None
+    let local = std.sys.SocketAddr.localhost(0)
+    let .Ok(listener) = move try std.sys.Net.listen(local, std.sys.ListenOptions {}) else { return .None }
+    defer std.sys.Net.close_quiet(move listener)
+    let .Ok(port) = try std.sys.Net.local_port(listener) else { return .None }
+    let host = "127.0.0.1:$port"
+    let path = "/${std.Uuid.text(ticket)}$ext"
+    let slot = std.sync.IoSlot.new()
+    // There are no remaining watches when the recording closes.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let incoming = slot.io(listener.borrow(), std.sys.Interest.of(.Readable)) ?? return .None
+    let id = job.id
+    worker.shared_lock(state).with { mut l =>
+        if !l.state.unwanted.contains(id) { l.push_event(client.media.Event { id, state: .Stream("http://$host$path") }) }
+    }
+    worker.Wake.notify()
+    let movie = Stream {
+        host, path, mime: mime(ext), total, prefix, machine: machine.clone(), resource: resource.clone(), id
+    }
+    while !worker.shared_lock(state).with({ mut l => l.state.unwanted.contains(id) }) {
+        let until = std.sync.wait_clock_ns() + 200000000
+        if (std.sync.wait_any(mut slot, [incoming], .Some(until)) ?? break) is .None { continue }
+        let .Ok(peer) = move try std.sys.Net.accept(listener) else { continue }
+        defer std.sys.Net.close_quiet(move peer)
+        movie.serve(peer, listener, state)
+    }
+    .Some(.Failed("Recording closed. Try again."))
+}
+priv fn read_request(peer: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.Poll } {
+    let slot = std.sync.IoSlot.new()
+    // There are no remaining watches after the request headers.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let input = slot.io(peer.borrow(), std.sys.Interest.of(.Readable)) ?? return .None
+    let end = std.sync.wait_clock_ns() + 1500000000
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 8192 {
+        if (std.sync.wait_any(mut slot, [input], .Some(end)) ?? return .None) is .None { break }
+        let left = 8192 - bytes.len()
+        let .Ok(n) = try std.sys.Net.recv_upto(peer, mut bytes, left) else { return .None }
+        if n == 0 { break }
+        let text = std.bytes.to_str(bytes.view_of()) ?? return .None
+        if text.ends_with("\r\n\r\n") { return .Some(text) }
+    }
+    .None
+}
+priv fn Stream.serve(
+    movie: Stream, peer: std.os.Fd, listener: std.os.Fd
+    state: std.sync.Mutex<worker.SharedState<Downloads, client.media.Event>>
+) needs { worker.Wake, std.sys.Net, std.sys.Poll } {
+    let request = read_request(peer) ?? return
+    let total = movie.total
+    let ask = parse_request(request, movie.host, movie.path, total)
+    if ask is .Reject { return }
+    let close = "Connection: close\r\n"
+    if ask is .Outside {
+        let error = "HTTP/1.1 416 Range Not Satisfiable\r\n${close}Content-Range: bytes */$total\r\nContent-Length: 0\r\n\r\n"
+        if (try std.sys.Net.send(peer, std.bytes.of_str(error))) is .Err(_) { return }
+        return
+    }
+    let range = if ask is .Get(r) | .Head(r) { r } else { Span { first: 0, last: total - 1 } }
+    let status = if ask is .Get(_) | .Head(_) {
+        "206 Partial Content\r\nContent-Range: bytes ${range.first}-${range.last}/$total"
+    } else { "200 OK" }
+    let count = range.last - range.first + 1
+    let head = "HTTP/1.1 $status\r\n${close}Accept-Ranges: bytes\r\nContent-Length: $count\r\n"
+    head.push("Content-Type: ${movie.mime}\r\nCache-Control: no-store\r\n\r\n")
+    if (try std.sys.Net.send(peer, std.bytes.of_str(head))) is .Err(_) { return }
+    if ask is .Head(_) | .Size { return }
+    if (try std.sys.Net.set_nonblocking(peer, true)) is .Err(_) { return }
+    let slot = std.sync.IoSlot.new()
+    // No watches remain after playback or a seek.
+    defer { let _ = try std.sync.IoSlot.close(move slot) }
+    let writable = slot.io(peer.borrow(), std.sys.Interest.of(.Writable)) ?? return
+    let seek = slot.io(listener.borrow(), std.sys.Interest.of(.Readable)) ?? return
+    let pos = range.first
+    let bytes = std.bytes.Bytes.new()
+    let sent: u64 = 0
+    while pos <= range.last {
+        if worker.shared_lock(state).with({ mut l => l.state.unwanted.contains(movie.id) }) { return }
+        let end = std.sync.wait_clock_ns() + 200000000
+        let ready = std.sync.wait_any(mut slot, [writable, seek], .Some(end)) ?? return
+        if ready is .None { continue }
+        if ready == .Some(1) { return }
+        if sent == bytes.len() {
+            let until = std.num.min(pos + 262143, range.last)
+            if pos < movie.prefix.len() {
+                bytes.push_bytes(movie.prefix.view_of()[pos..std.num.min(until + 1, movie.prefix.len())])
+            } else {
+                let wanted = Span { first: pos, last: until }
+                let (length, data) = block(movie.machine, movie.resource, wanted) ?? return
+                if length != total { return }
+                bytes = move data
+            }
+            sent = 0
+        }
+        match try std.sys.Net.send_from(peer, bytes, sent) {
+            .Ok(n) => { if n == 0 { return }; pos += n; sent += n }
+            .Err(e) => if !(e.kind is .WouldBlock) { return }
+        }
+    }
+}

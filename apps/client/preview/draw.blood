@@ -55,7 +55,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
                 v.key_first(.Char { ch: ',' }, ui.Mods {}, .Video(.Frame(.Previous)))
                 v.key_first(.Char { ch: '.' }, ui.Mods {}, .Video(.Frame(.Next)))
             }
-            v.key_first(.Space, ui.Mods {}, .Video(.TogglePlay(video.path.clone(), ui.Id.none())))
+            v.key_first(.Space, ui.Mods {}, .Video(.TogglePlay(video.clip.path.clone(), ui.Id.none())))
             v.key_first(.Left, ui.Mods { opt: true }, .Video(.Skip(-5.0)))
             v.key_first(.Right, ui.Mods { opt: true }, .Video(.Skip(5.0)))
         }
@@ -163,7 +163,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, save: Save, p: kit.Palette, m
         let look = kit.video.PlayerLook {
             size: room, can_resize: false, radius: 0.0, frame_controls: g.items[g.at].kind is .Video
         }
-        kit.video.video_player(mut v, "recording", video, player, look, p) { move m => .Video(move m) }
+        kit.video.video_player(mut v, "recording", video.clip, player, look, p) { move m => .Video(move m) }
         return
     }
     if g.stage is .Image(i, z, mode, _) {

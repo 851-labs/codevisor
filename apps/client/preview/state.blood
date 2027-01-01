@@ -21,14 +21,16 @@ struct Gallery {
     tips: kit.TooltipState = kit.TooltipState.new()
     swipe: Swipe = .Rest
 }
+enum Location { Disk, Stream(core.RequestId) }
+struct Recording { clip: kit.video.Video, location: Location }
 enum Stage {
     Request, Loading(core.RequestId, Option<f32>), Waiting(core.RequestId)
-    Movie(kit.video.Video, kit.video.Player, Capture)
+    Movie(Recording, kit.video.Player, Capture)
     Image(kit.images.Image, kit.viewer.ZoomState, Mode, Original)
     Sheet(str, u64), Reading(Reading), Unreadable(str, str)
     Failed(str), Unsupported(str)
 }
-enum Original { Picture, Pdf(str, u64, u64), Frame(kit.video.Video, kit.video.Player) }
+enum Original { Picture, Pdf(str, u64, u64), Frame(Recording, kit.video.Player) }
 enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
 pub enum Msg {
@@ -51,11 +53,15 @@ pub fn State.pane(s: State) -> Option<ui.Id> {
     .None
 }
 fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
+    if stage is .Movie(r, _, _) | .Image(_, _, _, .Frame(r, _)) && r.location is .Stream(id) {
+        return .Some(id)
+    }
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
 }
 pub fn State.ask(mut s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports, client.links.Browser } {
     s.store_frame()
+    s.prepare_original()
     let out: Vec<Msg> = []
     if s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Requested(url) {
         out.push(.Opening(client.links.Browser.open(url)))
@@ -67,7 +73,9 @@ pub fn State.ask(mut s: State) -> Vec<Msg> needs { client.media.Library, client.
         out.push(.Cancelled(s.cancel.len()))
     }
     if s.shown is .Some(g) && g.stage is .Request {
-        out.push(.Started(client.media.Library.load(g.items[g.at], .Full)))
+        let item = g.items[g.at]
+        let size: client.media.Size = if item.kind is .Video | .Audio { .Playback } else { .Full }
+        out.push(.Started(client.media.Library.load(item, size)))
     }
     if s.shown is .Some(g) && g.stage is .Sheet(path, index) {
         let local = client.media.Source { origin: .Local(path.clone()), name: g.items[g.at].name.clone(), kind: .Pdf }
@@ -81,6 +89,11 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
         .Waiting => .Waiting(e.id)
         .Loading { share } => .Loading(e.id, share)
         .Failed(why) => .Failed(move why)
+        .Stream(url) => {
+            let clip = kit.video.Video { path: move url, name: g.items[g.at].name.clone() }
+            let player = kit.video.Player.play(clip.path)
+            .Movie(Recording { clip, location: .Stream(e.id) }, move player, .Idle)
+        }
         .Ready(copy) => {
             let item = g.items[g.at]
             if copy.path.is_empty() { .Failed("The file is missing") }
@@ -106,7 +119,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                     path: move copy.path, name: item.name.clone(), width: copy.width, height: copy.height
                 }
                 let player = kit.video.Player.play(video.path)
-                .Movie(move video, move player, .Idle)
+                .Movie(Recording { clip: move video, location: .Disk }, move player, .Idle)
             } else { .Unsupported(move copy.path) }
         }
     }
@@ -135,6 +148,7 @@ priv fn Gallery.fingers(mut g: Gallery, phase: ui.ScrollPhase, x: f32, y: f32, m
 }
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Main) {
+    if m is .Event(e) && s.save is .Fetching(id, _, _) && e.id == id { s.original(e); return }
     if m is .SaveAs { s.save_as(mut c); return }
     if m is .Chosen { s.chosen(c.paths()); return }
     if m is .Attach | .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave {
@@ -156,7 +170,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         }
         return
     }
-    if m is .Dismiss && s.save is .Done(_) | .Failed(_, _) { s.save = .Idle; return }
+    if m is .Dismiss && s.save is .Done(_) | .Failed(_, _) | .Unavailable(_, _, _) { s.save = .Idle; return }
     if m is .Cancelled(n) {
         for _ in 0..n { let _ = s.cancel.remove(0) catch { std.NotFound => break } }
         return
@@ -164,7 +178,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
     if m is .Cancel { s.cancel_panel() }
     if m is .Next | .Previous | .Close | .Open(_, _, _) { s.cancel_panel() }
     if m is .Close | .Open(_, _, _) {
-        if s.save is .Done(_) | .Failed(_, _) { s.save = .Idle }
+        if s.save is .Done(_) | .Failed(_, _) | .Unavailable(_, _, _) { s.save = .Idle }
         if s.shown is .Some(g) {
             if g.stage.pending() is .Some(id) { s.cancel.push(id) }
             if m is .Close { c.focus_back(g.from) }
@@ -290,7 +304,7 @@ pub fn State.advance(
     let .Movie(video, player, capture) = std.mem.replace(mut g.stage, .Request) else { return (false, false) }
     if capture is .Requested(_) { player.pause_for_capture() }
     let changed = output.update(mut player, mut w, silent)
-    let captured = capture.advance(output, player, video.path)
+    let captured = capture.advance(output, player, video.clip.path)
     let busy = player.is_busy()
     g.stage = .Movie(move video, move player, move capture)
     s.shown = .Some(move g)
