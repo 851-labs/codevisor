@@ -23,7 +23,7 @@ fn State.find_suggestions(mut s: State) {
     }
     if s.picker is .Ready(h) && h.goals == .Supported && t.trigger is .Slash && "goal".starts_with(t.query)
         && s.goal is .Known(_) | .Failed(_, _) {
-        let commands = [Suggestion { title: "/goal", detail: "Edit the chat goal", action: .Goal }]
+        let commands: Vec<Suggestion> = [Suggestion { title: "/goal", detail: "Edit the chat goal", action: .Goal }]
         commands.append_move(move rows)
         rows = move commands
     }
