@@ -1,7 +1,7 @@
 namespace server.catalog
 
 pub fn find(id: str) -> Option<server.values.Value> {
-    let details = details_of(id)
+    let details = if std.os.target() == .Windows { windows_details_of(id) } else { details_of(id) }
     if details == "" { return .None }
     server.values.parse_json_text(details)
 }

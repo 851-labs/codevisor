@@ -41,6 +41,7 @@ pub fn symbol_of(id: str) -> str {
 }
 
 pub fn install_hint_of(id: str) -> Option<str> {
+    if std.os.target() == .Windows { return server.catalog.find(id)?.owned("installHint") }
     match id {
         "claude-code" => .Some("curl -fsSL https://claude.ai/install.sh | bash"),
         "codex" => .Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),

@@ -44,3 +44,8 @@ export function windowsAgents(bin, names, fake, home, folder) {
     FAKE_AGENT_NODE: process.execPath
   }
 }
+
+export function windowsVersion(path, text, status = 0, log = true) {
+  copyFileSync(executable(), path + ".exe")
+  writeFileSync(path + ".version", [text, status, log ? "log" : "quiet"].join("\n"))
+}

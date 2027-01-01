@@ -49,6 +49,11 @@ Development builds come from Blood's `--dev` mode. They start faster and trap wi
 it needs Git, the repo's Node version and the x64 Visual C++ runtime. The Windows source
 check runs separately from packaging the TypeScript server.
 
+After rebuilding the TypeScript agent runtime, run `node catalog/generate.mjs` from this
+folder on both Windows and Unix when the harness catalogue changes. Windows generates
+`windows_details.blood` with PowerShell installers and local application paths.
+Unix generates `details.blood` with the shared list of harness IDs.
+
 On Windows the server asks ICU for the machine's time zone. The native build bundles the
 IANA time zone files from the [tzdata wheel](https://pypi.org/project/tzdata/2026.6/).
 The build checks the download against the digest in `native/windows/zones.mjs`. Bump the

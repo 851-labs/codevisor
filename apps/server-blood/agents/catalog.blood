@@ -15,6 +15,14 @@ pub fn adapter_of(id: str) -> Adapter {
 }
 
 pub fn definition_of(id: str) -> Option<server.harness.Definition> {
+    let definition = base_definition(id) ?? return .None
+    if std.os.target() == .Windows && server.catalog.find(id) is .Some(harness) {
+        definition.other_paths = harness.texts_of("fallbackPaths")
+    }
+    .Some(definition)
+}
+
+priv fn base_definition(id: str) -> Option<server.harness.Definition> {
     match adapter_of(id) {
         .Codex => .Some(codex()),
         .Pi => .Some(pi()),
@@ -27,6 +35,7 @@ pub fn definition_of(id: str) -> Option<server.harness.Definition> {
 }
 
 pub fn unavailable_reason(definition: server.harness.Definition, env: server.environment.Environment) -> Option<str> needs { server.harness.Locating } {
+    if std.os.target() == .Windows && server.catalog.find(definition.id) is .Some(harness) && harness.owned("disabledReason") is .Some(reason) { return .Some(reason) }
     match adapter_of(definition.id) {
         .Codex | .Pi | .Claude | .Muse | .Antigravity => if definition.located(env) is .Some(_) { .None } else { .Some("CLI not found on PATH") },
         .Acp | .OpenCode => if server.acp.program_of(definition, env) is .Some(_) { .None } else { .Some(server.acp.unavailable_reason(definition, env)) },

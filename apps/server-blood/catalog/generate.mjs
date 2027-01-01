@@ -1,22 +1,39 @@
 import { writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const folder = fileURLToPath(new URL(".", import.meta.url))
-const repo = resolve(folder, "../../..")
-const { harnessCatalog } = await import(join(repo, "packages/agent-runtime/dist/index.js"))
+const runtime = new URL("../../../packages/agent-runtime/dist/", import.meta.url)
+const { harnessCatalog } = await import(new URL("index.js", runtime))
+const { installCommand, upgradeCommand } = await import(new URL("harness-install.js", runtime))
+const windows = process.platform === "win32"
 
-const details = ({ launch: _launch, ...definition }) => definition
+const details = ({ launch: _launch, ...definition }) => {
+  if (!windows || !definition.installMethods) return definition
+  return {
+    ...definition,
+    installMethods: definition.installMethods.map((method) =>
+      method.kind !== "npm"
+        ? method
+        : {
+            ...method,
+            windowsInstall: installCommand(method, "win32"),
+            windowsUpgrade: upgradeCommand(method, "win32")
+          }
+    )
+  }
+}
 const arm = (definition) =>
   `        "${definition.id}" => r##"${JSON.stringify(details(definition))}"##,`
 
-const source = `namespace server.catalog
-
-pub const HARNESS_IDS: [str; ${harnessCatalog.length}] = [
+const ids = `pub const HARNESS_IDS: [str; ${harnessCatalog.length}] = [
 ${harnessCatalog.map(({ id }) => `    "${id}",`).join("\n")}
 ]
 
-fn details_of(id: str) -> str {
+`
+const source = `namespace server.catalog
+
+${windows ? "" : ids}fn ${windows ? "windows_details_of" : "details_of"}(id: str) -> str {
     match id {
 ${harnessCatalog.map(arm).join("\n")}
         _ => "",
@@ -24,4 +41,4 @@ ${harnessCatalog.map(arm).join("\n")}
 }
 `
 
-writeFileSync(join(folder, "details.blood"), source)
+writeFileSync(join(folder, windows ? "windows_details.blood" : "details.blood"), source)
