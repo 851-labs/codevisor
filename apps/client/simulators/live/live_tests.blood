@@ -41,3 +41,15 @@ priv layer Host: client.calls.Addresses {
     }
     client.calls.Line.close(std.sync.Mutex.into_inner(move shared), move end)
 }
+
+/// Only the isolated Linux dev server should be supplied here.
+@tag("live") test "A Linux host explains why it cannot run an Apple simulator" {
+    provide { std.sys.Host, api.live.HttpTransport } {
+        let port = std.sys.Env.var("SCRATCH_SIM_PORT") ?? return
+        let host = api.Address { url: "http://127.0.0.1:$port" }
+        let q = Question { operation: .List }
+        let reply = api.Transport.send(host, q.request())
+        let e = q.event(core.RequestId { number: 1 }, reply)
+        assert e.result is .Err(.Refused { status, message }) && status == 501 && std.text.contains(message, "Xcode")
+    }
+}

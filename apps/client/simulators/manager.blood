@@ -1,0 +1,135 @@
+namespace client.simulators
+
+pub enum Catalog {
+    Closed
+    Loading(core.RequestId)
+    Failed(str)
+    Ready(api.SimulatorList)
+}
+pub enum Operation {
+    Idle
+    ConfirmDelete(str)
+    Saving { id: core.RequestId, request: Request }
+    Failed(str)
+}
+pub enum Msg {
+    Show, Hide, Reload, Choose(Option<str>)
+    Rename(str), Create(api.SimulatorCreateDevice)
+    Start, Shutdown, Restart, Delete, ConfirmDelete, Cancel
+    Answer(Event)
+}
+
+pub struct Manager {
+    pub machine: client.workspaces.MachineId
+    pub preferences: Preferences = Preferences {}
+    pub catalog: Catalog = .Closed
+    pub operation: Operation = .Idle
+}
+
+pub fn Manager.device(s: Manager) -> Option<api.SimulatorDevice> {
+    let .Ready(list) = s.catalog else { return .None }
+    let id = s.preferences.udid ?? return .None
+    for device in list.devices {
+        if device.udid == id {
+            let item = device.clone()
+            if s.operation is .Saving { request: .Rename(rename), .. } && rename.udid == id {
+                item.name = rename.name.clone()
+            }
+            return .Some(move item)
+        }
+    }
+    .None
+}
+
+/// No stream or focused commands survive a restart, a lost host or a hidden pane.
+pub fn Manager.running(s: Manager) -> Option<api.SimulatorDevice> {
+    if s.operation is .Saving { request: .Perform(_), .. } { return .None }
+    let device = s.device() ?? return .None
+    if device.state == "Booted" { .Some(move device) } else { .None }
+}
+
+priv fn Manager.refresh(mut s: Manager) needs { Simulators } {
+    s.catalog = .Loading(Simulators.ask(s.machine, .List))
+}
+priv fn Manager.save(mut s: Manager, move request: Request) needs { Simulators } {
+    let id = Simulators.ask(s.machine, request.clone())
+    s.operation = .Saving { id, request: move request }
+}
+priv fn Manager.answer(mut s: Manager, move e: Event) needs { Simulators } {
+    if s.catalog is .Loading(id) && id == e.id {
+        s.catalog = match move e.result {
+            .Ok(.Devices(list)) => .Ready(move list)
+            .Err(why) => .Failed(why.message())
+            _ => .Failed("The host did not return a list of simulators.")
+        }
+        if s.catalog is .Ready(_) && s.device() is .None { s.preferences.udid = .None }
+        return
+    }
+    if !(s.operation is .Saving { id, .. } && id == e.id) { return }
+    match move e.result {
+        .Err(why) => {
+            s.operation = .Failed(why.message())
+            if why is .Interrupted { .. } { s.refresh() }
+            return
+        }
+        .Ok(.Created(device)) => s.preferences.udid = .Some(move device.udid)
+        .Ok(.Changed) => {}
+        _ => return
+    }
+    s.operation = .Idle
+    s.refresh()
+}
+
+pub fn Manager.on(mut s: Manager, move msg: Msg) needs { Simulators } {
+    match msg {
+        .Hide => { s.catalog = .Closed; s.operation = .Idle }
+        .Show => if s.catalog is .Closed { s.refresh() }
+        .Answer(event) => s.answer(event.clone())
+        _ if s.catalog is .Closed || s.operation is .Saving { .. } => {}
+        .Cancel => s.operation = .Idle
+        .ConfirmDelete => if s.operation is .ConfirmDelete(id) && s.preferences.udid == .Some(id.clone()) {
+            s.save(.Perform(api.SimulatorDeviceAction { udid: id.clone(), action: .Delete }))
+        }
+        _ if s.operation is .ConfirmDelete(_) => {}
+        .Reload => { s.operation = .Idle; s.refresh() }
+        _ if !(s.catalog is .Ready(_)) => {}
+        .Choose(id) => {
+            s.operation = .Idle
+            s.preferences.udid = id.clone()
+            if s.device() is .None { s.preferences.udid = .None }
+        }
+        .Create(body) => {
+            let .Ready(list) = s.catalog else { return }
+            let body = body.clone()
+            body.name = body.name.trim().clone()
+            if body.name.is_empty() { return }
+            for runtime in list.runtimes {
+                if runtime.identifier == body.runtime_identifier
+                    && runtime.device_type_identifiers.contains(body.device_type_identifier) {
+                    s.save(.Create(move body))
+                    return
+                }
+            }
+        }
+        .Rename(text) => {
+            let device = s.device() ?? return
+            let name = text.trim().clone()
+            if name.is_empty() || name == device.name { return }
+            s.save(.Rename(api.SimulatorRenameDevice { udid: move device.udid, name }))
+        }
+        .Delete => if move s.device() is .Some(device) { s.operation = .ConfirmDelete(move device.udid) }
+        .Start => s.perform(.Boot)
+        .Shutdown => s.perform(.Shutdown)
+        .Restart => s.perform(.Restart)
+    }
+}
+
+priv fn Manager.perform(mut s: Manager, move action: api.SimulatorDeviceActionAction) needs { Simulators } {
+    let device = s.device() ?? return
+    match action {
+        .Boot => if device.state != "Shutdown" { return }
+        .Restart | .Shutdown => if device.state != "Booted" { return }
+        .Delete | .Unrecognized(_) => return
+    }
+    s.save(.Perform(api.SimulatorDeviceAction { udid: move device.udid, action: move action }))
+}
