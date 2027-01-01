@@ -1,0 +1,106 @@
+namespace client.harnesses
+
+@derive(Eq) pub enum Catalog { Pi, OpenCode(str) }
+@derive(Eq) pub struct Site { pub machine: client.workspaces.MachineId, pub catalog: Catalog }
+@derive(Eq) pub enum Route { Pi(api.PiAuthMethod), OpenCode(api.OpenCodeAuthMethod) }
+@derive(Eq) pub struct Provider {
+    pub id: str
+    pub name: str
+    pub methods: Vec<Route>
+    pub credential: Credential
+}
+@derive(Eq) pub enum Credential { Missing, Saved(str) }
+pub enum ProviderRequest {
+    List, Remove(str), BeginPi(str, api.PiAuthMethod), BeginOpenCode(str, api.StartOpenCodeAuthRequest)
+    Answer(str, str), Check(str, u64), Stop(str)
+}
+pub enum ProviderReply {
+    Providers(Vec<Provider>), Changed, Stopped, OpenCode(api.OpenCodeAuthFlow), Pi(api.PiAuthProviderFlow)
+}
+pub enum Providers { Closed, At(Site, ProviderPage) }
+pub enum ProviderPage {
+    Asking(ProviderRequest, client.remote.Ask)
+    List(Vec<Provider>, str)
+    Choose(Provider)
+    Inputs(str, api.OpenCodeAuthMethod, std.Map<str, str>, u64)
+    Key(str, api.StartOpenCodeAuthRequest)
+    Waiting(str, ProviderPrompt, u64)
+    Stalled(str), Failed(str)
+}
+pub enum ProviderPrompt {
+    Progress(str), Browser(str, str), Code(str, str), Pi(api.PiAuthPrompt), Device(str, str)
+}
+@derive(Eq) pub enum ProviderAction {
+    Open(Site), Close, Reload, Search(str), Choose(str), Remove(str), Method(u64), Answer(str), CheckAgain
+}
+
+fn Harnesses.provider_action(mut h: Harnesses, act: ProviderAction) {
+    if act is .Open(site) { h.providers = .At(site.clone(), .Asking(.List, .Wanted)); return }
+    let .At(site, page) = h.providers else { return }
+    let here = site.clone()
+    if act is .Close {
+        if page is .Waiting(id, _, _) | .Stalled(id) {
+            h.provider_cancels.push((here, id.clone()))
+        }
+        h.providers = .Closed
+        return
+    }
+    let next = page.next(act)
+    h.providers = .At(here, move next)
+}
+
+priv fn ProviderPage.next(page: ProviderPage, act: ProviderAction) -> ProviderPage {
+    match act {
+        .Reload => return .Asking(.List, .Wanted)
+        .Search(query) => if page is .List(all, _) { return .List(all.clone(), query.clone()) }
+        .Choose(id) => if page is .List(all, _) {
+            for p in all { if id == p.id { return .Choose(p.clone()) } }
+        }
+        .Method(i) => if page is .Choose(provider) && i < provider.methods.len() {
+            match provider.methods[i] {
+                .Pi(method) => return .Asking(.BeginPi(provider.id.clone(), method.clone()), .Wanted)
+                .OpenCode(method) => return inputs(provider.id, method, std.Map.new(), 0)
+            }
+        }
+        .Remove(id) => if page is .Choose(p) && id == p.id { return .Asking(.Remove(id.clone()), .Wanted) }
+        .Answer(text) => return page.answer(std.text.trim(text))
+        .CheckAgain => if page is .Stalled(id) { return .Asking(.Check(id.clone(), 60), .Wanted) }
+        .Open(_) | .Close => {}
+    }
+    page.clone()
+}
+
+priv fn ProviderPage.answer(page: ProviderPage, value: str) -> ProviderPage {
+    match page {
+        .Inputs(id, method, saved, at) => {
+            let item = method.prompts[at]
+            if value.is_empty() && (item.required ?? false) { return page.clone() }
+            let values = saved.clone()
+            let _ = values.insert(item.key.clone(), value.clone())
+            inputs(id, method, move values, at + 1)
+        }
+        .Key(id, request) if !value.is_empty() => {
+            let r = request.clone()
+            r.api_key = .Some(value.clone())
+            .Asking(.BeginOpenCode(id.clone(), move r), .Wanted)
+        }
+        .Waiting(id, _, _) if !value.is_empty() => .Asking(.Answer(id.clone(), value.clone()), .Wanted)
+        .Key(_, _) | .Waiting(_, _, _) | .Asking(_, _) | .List(_, _) | .Choose(_) | .Failed(_) | .Stalled(_) =>
+            page.clone()
+    }
+}
+priv fn inputs(
+    id: str, method: api.OpenCodeAuthMethod, move saved: std.Map<str, str>, from: u64
+) -> ProviderPage {
+    for i in from..method.prompts.len() {
+        let prompt = method.prompts[i]
+        if prompt.when is .Some(cond) {
+            let same = (try saved.get(cond.key)) is .Ok(text) && text == cond.value
+            if (cond.op is .Eq && !same) || (cond.op is .Neq && same) { continue }
+        }
+        return .Inputs(id.clone(), method.clone(), move saved, i)
+    }
+    let req = api.StartOpenCodeAuthRequest { method_id: method.id.clone(), inputs: .Some(move saved) }
+    if method.type_ is .Api { .Key(id.clone(), move req) }
+    else { .Asking(.BeginOpenCode(id.clone(), move req), .Wanted) }
+}

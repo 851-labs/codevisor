@@ -1,6 +1,7 @@
 namespace client.harnesses.live
 
 pub enum Operation {
+    Profile(str), Provider(client.harnesses.Catalog, client.harnesses.ProviderRequest)
     List, Choose(api.SyncEntry), Install(str, str), Account(AccountCall), Rescan, Update(str), CheckUpdates(str)
 }
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Check { harness_ids: Vec<str> }
@@ -10,6 +11,10 @@ pub enum Operation {
 impl client.calls.Question<client.harnesses.Event> for Operation {
     fn request(q: Self) -> api.Request {
         match q {
+            .Provider(site, call) => provider(call, site)
+            .Profile(name) => api.post_harness_accounts("opencode", api.CreateHarnessAccountRequest {
+                label: .Some(name.clone())
+            })
             .Choose(entry) => api.put_sync("harnesses", api.PutSyncRequest { entries: [entry.clone()] })
             .Account(a) => a.request()
             .Rescan => api.post_harnesses_rescan()
@@ -33,6 +38,8 @@ impl client.calls.Question<client.harnesses.Event> for Operation {
     }
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.harnesses.Event {
         match q {
+            .Provider(site, call) => .Provider(id, provider_reply(call, site, reply))
+            .Profile(_) => .Done(id, reply.done())
             .Choose(entry) => .Done(id, accepted(entry, reply))
             .Account(a) => a.event(id, reply)
             .Rescan | .Update(_) | .CheckUpdates(_) => .Done(id, reply.done())

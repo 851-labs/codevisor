@@ -15,7 +15,8 @@ pub fn one(id: str, k: Known) -> client.settings.rows.Page<Msg> {
         .found_by("enable disable").in_state(k.choice_state(id, name))
     let sections: Vec<client.settings.rows.Section<Msg>> = [client.settings.rows.Section.new("", [move use])]
     sections.push(client.settings.rows.Section.new("Machines", [k.machine_row(m, id) for m in k.machines]))
-    k.add_accounts(id, mut sections)
+    if id == "pi" || id == "opencode" { k.provider_sections(id, mut sections) }
+    else { k.add_accounts(id, mut sections) }
     let uninstall = client.settings.rows.Row.button(
         "uninstall", "Uninstall $name", .destructive("Uninstall…", Msg.AskUninstall { harness: id.clone(), name })
     ).about("From all your machines. Your chats and accounts stay.").found_by("remove delete")
@@ -110,6 +111,7 @@ priv fn Known.installed(
     }
     else { out.buttons.push(.new("Check for Updates", .Act(.Begin(there(machine, one.id, .CheckUpdates))))) }
     if !one.origin.is_empty() { out.detail = "${out.detail} · ${one.origin}" }
+    if one.id == "pi" || one.id == "opencode" { return out }
     let sign_in = client.harnesses.Act.SignIn {
         machine: machine.clone(), harness: one.id.clone(), account: first_account(one)
     }

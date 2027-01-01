@@ -89,6 +89,7 @@ pub fn Step.url(s: Step) -> Option<str> {
 /// What can be done with one on a machine.
 @derive(Eq) pub enum Deed {
     /// By the id of a `Way`.
+    AddProfile(str)
     Install(str)
     Update
     /// Looks again whether it works.

@@ -1,0 +1,74 @@
+namespace client.harnesses.live
+
+fn provider(call: client.harnesses.ProviderRequest, site: client.harnesses.Catalog) -> api.Request {
+    match site {
+        .Pi => match call {
+            .List => api.get_harnesses_pi_providers()
+            .BeginPi(id, method) => api.post_harnesses_pi_provider_login(id, api.StartPiAuthRequest {
+                method: method.clone()
+            })
+            .Remove(id) => api.delete_harnesses_pi_provider(id)
+            .Answer(id, answer) => api.post_harnesses_pi_auth_flow_answer(id, api.AnswerPiAuthRequest {
+                value: answer.clone()
+            })
+            .Check(id, _) => api.get_harnesses_pi_auth_flow(id)
+            .Stop(id) => api.delete_harnesses_pi_auth_flow(id)
+            .BeginOpenCode(_, _) => api.get_harnesses_pi_providers()
+        }
+        .OpenCode(account) => match call {
+            .List => api.get_harnesses_opencode_account_providers(account)
+            .BeginOpenCode(id, body) => api.post_harnesses_opencode_account_provider_login(account, id, body)
+            .Remove(id) => api.delete_harnesses_opencode_account_provider(account, id)
+            .Answer(id, answer) => api.post_harnesses_opencode_auth_flow_answer(id, api.AnswerOpenCodeAuthRequest {
+                code: answer.clone()
+            })
+            .Check(id, _) => api.get_harnesses_opencode_auth_flow(id)
+            .Stop(id) => api.delete_harnesses_opencode_auth_flow(id)
+            .BeginPi(_, _) => api.get_harnesses_opencode_account_providers(account)
+        }
+    }
+}
+
+fn provider_reply(
+    call: client.harnesses.ProviderRequest, site: client.harnesses.Catalog, reply: api.Reply
+) -> Result<client.harnesses.ProviderReply, api.Failure> {
+    if reply is .Failed(why) { return .Err(why.clone()) }
+    if call is .Remove(_) { return .Ok(.Changed) }
+    if call is .Stop(_) { return .Ok(.Stopped) }
+    if call is .List {
+        return match site {
+            .Pi => match reply.read<Vec<api.PiAuthProvider>>() {
+                .Ok(all) => .Ok(.Providers([pi(p) for p in all]))
+                .Err(why) => .Err(why.clone())
+            }
+            .OpenCode(_) => match reply.read<Vec<api.OpenCodeAuthProvider>>() {
+                .Ok(all) => .Ok(.Providers([open_code(p) for p in all]))
+                .Err(why) => .Err(why.clone())
+            }
+        }
+    }
+    match site {
+        .Pi => match reply.read<api.PiAuthProviderFlow>() {
+            .Ok(flow) => .Ok(.Pi(flow.clone())), .Err(why) => .Err(why.clone())
+        }
+        .OpenCode(account) => match reply.read<api.OpenCodeAuthFlow>() {
+            .Ok(flow) if flow.account_id == account => .Ok(.OpenCode(flow.clone()))
+            .Ok(_) => .Err(.Unreadable { reason: "OpenCode answered for another profile." })
+            .Err(why) => .Err(why.clone())
+        }
+    }
+}
+priv fn pi(p: api.PiAuthProvider) -> client.harnesses.Provider {
+    client.harnesses.Provider {
+        id: p.id.clone(), name: p.name.clone()
+        methods: [client.harnesses.Route.Pi(m.clone()) for m in p.methods if !(m is .Unrecognized(_))]
+        credential: if p.credential_type is .Some(_) { .Saved("Connected") } else { .Missing }
+    }
+}
+priv fn open_code(p: api.OpenCodeAuthProvider) -> client.harnesses.Provider {
+    client.harnesses.Provider {
+        id: p.id.clone(), name: p.name.clone()
+        methods: [client.harnesses.Route.OpenCode(m.clone()) for m in p.methods if !(m.type_ is .Unrecognized(_))]
+        credential: if p.credential_type is .Some(_) { .Saved((p.account_label ?? "Connected").clone()) } else { .Missing }
+    }
+}

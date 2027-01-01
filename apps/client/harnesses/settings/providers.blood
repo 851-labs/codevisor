@@ -1,0 +1,131 @@
+namespace client.harnesses.settings
+
+fn Known.provider_sections(k: Known, id: str, mut out: Vec<client.settings.rows.Section<Msg>>) {
+    for m in k.machines {
+        let .Some(h) = k.harnesses.on_machine(m.id, id) else { continue }
+        if !(h.program is .Installed { .. }) { continue }
+        if k.harnesses.machines.load_of(m.id) is .Some(load) && load.problem() is .Some(.Offline(_)) { continue }
+        let title = if k.machines.len() > 1 { "Providers on ${m.name}" } else { "Providers" }
+        if id == "pi" {
+            let site = client.harnesses.Site { machine: m.id.clone(), catalog: .Pi }
+            out.push(k.provider_group(site, title))
+            continue
+        }
+        let rows: Vec<client.settings.rows.Row<Msg>> = []
+        let profiles = if k.machines.len() > 1 { "Profiles on ${m.name}" } else { "Profiles" }
+        for a in h.accounts {
+            let buttons: Vec<client.settings.rows.Button<Msg>> = []
+            let status: client.settings.rows.Status = if a.is_used { .Done("In use") } else { .Quiet }
+            if !a.is_used {
+                buttons.push(.new("Use", .Act(.Begin(there(m.id, id, .Use(a.id.clone()))))))
+                if a.can_remove {
+                    buttons.push(.destructive("Remove…", .AskProfile(m.id.clone(), a.id.clone(), a.name.clone())))
+                }
+            }
+            rows.push(client.settings.rows.Row.new("profile ${m.id.text} ${a.id}", a.name, .Buttons { status, buttons })
+                .in_state(k.account_state(a, h, m)))
+            if a.can_remove {
+                let label = Msg.Label(m.id.clone(), id.clone(), a.id.clone())
+                rows.push(.field("profile name ${m.id.text} ${a.id}", "Profile name", a.name, move label))
+            }
+        }
+        rows.push(.field("new profile ${m.id.text}", "New profile", "", Msg.NewProfile(m.id.clone())))
+        out.push(client.settings.rows.Section.new(profiles, move rows))
+        for a in h.accounts {
+            if a.is_used {
+                let site = client.harnesses.Site { machine: m.id.clone(), catalog: .OpenCode(a.id.clone()) }
+                out.push(k.provider_group(site, "$title · ${a.name}"))
+            }
+        }
+    }
+}
+
+priv fn Known.provider_group(k: Known, site: client.harnesses.Site, title: str) -> client.settings.rows.Section<Msg> {
+    let key = "providers ${site.machine.text}"
+    if k.harnesses.providers is .At(current, page) && current == site {
+        return client.settings.rows.Section.new(title, provider_rows(page))
+            .with_buttons([.new("Close", action(.Close))])
+    }
+    let open = action(.Open(site.clone()))
+    client.settings.rows.Section.new(title, [client.settings.rows.Row.open(key, "Manage Providers", .Quiet, move open)])
+}
+priv fn action(move act: client.harnesses.ProviderAction) -> Msg { .Act(.Provider(move act)) }
+priv fn provider_rows(page: client.harnesses.ProviderPage) -> Vec<client.settings.rows.Row<Msg>> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    match page {
+        .Asking(req, _) => {
+            let status = match req {
+                .List => "Loading providers…", .Remove(_) => "Removing…", _ => "Signing in…"
+            }
+            rows.push(.new("waiting", "Providers", .Buttons { status: .Busy(status), buttons: [] }))
+        }
+        .List(all, query) => {
+            if all.is_empty() { return [.value("empty", "No providers available", "")] }
+            rows.push(.field("find provider", "Search providers", query, Msg.SearchProviders))
+            let term = std.text.lower(std.text.trim(query))
+            for p in all {
+                if !std.text.lower("${p.name} ${p.id}").contains(term) { continue }
+                let status: client.settings.rows.Status = match p.credential {
+                    .Saved(label) => .Done(label.clone()), .Missing => .Quiet
+                }
+                rows.push(.open("provider ${p.id}", p.name, status, action(.Choose(p.id.clone()))))
+            }
+            if rows.len() == 1 { rows.push(.value("no matches", "No matching providers", "")) }
+        }
+        .Choose(p) => {
+            for i in 0..p.methods.len() {
+                let title = match p.methods[i] {
+                    .Pi(.ApiKey) => "API Key", .Pi(_) => "Browser", .OpenCode(m) => m.label.clone()
+                }
+                rows.push(.open("method $i", "${p.name} · $title", .Quiet, action(.Method(i))))
+            }
+            if p.methods.is_empty() { rows.push(.value("missing", "No sign-in methods available", "")) }
+            if p.credential is .Saved(label) {
+                rows.push(.button("remove provider", label, .destructive("Remove…", .AskProvider(p.id.clone(), p.name.clone()))))
+            }
+            rows.push(.button("back", "", .new("All Providers", action(.Reload))))
+        }
+        .Inputs(_, method, _, at) => {
+            let p = method.prompts[at]
+            if p.type_ is .Select {
+                for o in p.options { rows.push(answer(p.message, o.label, o.value)) }
+            } else {
+                rows.push(.field("input ${p.key}", p.message, p.default_value ?? "", Msg.ProviderAnswer))
+            }
+            if p.required == .Some(false) { rows.push(.button("skip", "", .new("Skip", action(.Answer(""))))) }
+        }
+        .Key(_, _) => rows.push(secret("API Key", "Paste the key"))
+        .Waiting(_, prompt, _) => prompt_rows(prompt, mut rows)
+        .Stalled(_) => rows.push(.button("stalled", "Still waiting for confirmation.", .new("Check Again", action(.CheckAgain))))
+        .Failed(reason) => rows.push(client.settings.rows.Row.value<Msg>("failure", "Couldn’t connect", "")
+            .in_state(.Failed { reason: reason.clone(), again: .Some(action(.Reload)) }))
+    }
+    rows
+}
+priv fn answer(title: str, label: str, value: str) -> client.settings.rows.Row<Msg> {
+    .open("answer $value", "$title · $label", .Quiet, action(.Answer(value.clone())))
+}
+priv fn secret(title: str, placeholder: str) -> client.settings.rows.Row<Msg> {
+    .new("provider secret $title", title, .Secret {
+        status: .Quiet, prompt: placeholder.clone(), done: "Continue", msg: Msg.ProviderAnswer
+    })
+}
+priv fn prompt_rows(prompt: client.harnesses.ProviderPrompt, mut rows: Vec<client.settings.rows.Row<Msg>>) {
+    match prompt {
+        .Progress(text) => rows.push(.value("progress", text, "Waiting…"))
+        .Device(url, code) => rows.push(.button("device", code, .new("Copy Code and Open Page", .CopyCode {
+            code: code.clone(), url: url.clone()
+        })))
+        .Browser(url, detail) | .Code(url, detail) => {
+            rows.push(.button("browser", detail, .new("Open Browser", .OpenPage(url.clone()))))
+            if prompt is .Code(_, _) { rows.push(secret("Code", "Paste the code")) }
+        }
+        .Pi(p) => match p.type_ {
+            .Text => rows.push(.field("provider ${p.id}", p.message, "", Msg.ProviderAnswer))
+            .Select => for o in p.options { rows.push(answer(p.message, o.label, o.id)) }
+            .Secret => rows.push(secret(p.message, p.placeholder ?? "Paste the key"))
+            .ManualCode => rows.push(secret(p.message, p.placeholder ?? "Paste the code"))
+            .Unrecognized(_) => rows.push(.value("unknown", "This question needs a newer client.", ""))
+        }
+    }
+}

@@ -7,6 +7,8 @@ pub struct Known {
     pub machines: view Vec<client.workspaces.Machine>
 }
 @derive(Eq) pub enum Msg {
+    SearchProviders, ProviderAnswer, AskProvider(str, str)
+    AskProfile(client.workspaces.MachineId, str, str), NewProfile(client.workspaces.MachineId)
     Act(client.harnesses.Act)
     /// A key or a code for a sign-in comes with it.
     Give { machine: client.workspaces.MachineId, harness: str }
@@ -25,6 +27,27 @@ pub struct Known {
 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .SearchProviders => .Some(.Act(.Provider(.Search(given.text()))))
+        .ProviderAnswer => .Some(.Act(.Provider(.Answer(given.text()))))
+        .NewProfile(machine) => {
+            let name = std.text.trim(given.text()).clone()
+            if name.is_empty() { return .None }
+            .Some(.Act(.Begin(there(machine, "opencode", .AddProfile(name)))))
+        }
+        .AskProvider(id, name) => {
+            let alert = ui.Alert.new<Msg>("Remove $name?", "This removes the saved sign-in for this provider.")
+            alert.button("Remove", .Destructive, .Act(.Provider(.Remove(id))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            .None
+        }
+        .AskProfile(machine, id, label) => {
+            let alert = ui.Alert.new<Msg>("Remove $label?", "Its provider sign-ins on this machine are removed too.")
+            alert.button("Remove", .Destructive, .Act(.Begin(there(machine, "opencode", .Remove(id)))))
+            alert.cancel("Cancel")
+            cmds.alert(move alert)
+            .None
+        }
         .Act(act) => .Some(.Act(move act))
         .Label(machine, harness, account) => {
             let name = std.text.trim(given.text()).clone()
