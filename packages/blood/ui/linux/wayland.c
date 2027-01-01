@@ -453,6 +453,7 @@ static void keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t f
     if (text != MAP_FAILED) {
         keys_take_map(xkb_keymap_new_from_buffer(keys_context(), text, strnlen(text, size), XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS));
         (void)munmap(text, size);
+        if (wl.keyed) window_push(wl.keyed, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
     }
     close(fd);
 }

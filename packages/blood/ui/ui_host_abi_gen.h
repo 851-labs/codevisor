@@ -265,6 +265,7 @@ extern uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t fac
 extern uint64_t blood_ui_image(uint64_t host, uint64_t id, const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h);
 extern uint64_t blood_ui_image_release(uint64_t host, uint64_t id);
 extern uint64_t blood_ui_look(uint64_t host, float *colors_ptr, uint64_t colors_len);
+extern uint64_t blood_ui_key_layout(uint64_t host, uint32_t *keys_ptr, uint64_t keys_len);
 extern uint64_t blood_ui_set_appearance(uint64_t host, uint64_t mode);
 extern uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, float x, float y, float w, float h, const uint8_t *menu_ptr, uint64_t menu_len);
 extern uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id);

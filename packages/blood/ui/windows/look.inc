@@ -103,3 +103,25 @@ uint64_t blood_ui_look(uint64_t host, float *out, uint64_t count) {
     }
     return flags | ((uint64_t)GetDoubleClickTime() << 32);
 }
+
+// The keys in the order of ui.KEY_PLACES in ../key_layout.blood, by scan code.
+static const uint8_t key_places[] = {
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1A, 0x1B, 0x2B, 0x27, 0x28,
+    0x33, 0x34, 0x35, 0x29, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1E, 0x1F, 0x20,
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32, 0x56, 0x7D, 0x73,
+};
+enum { KEY_PLACES = ARRAYSIZE(key_places) };
+
+uint64_t blood_ui_key_layout(uint64_t host, uint32_t *out, uint64_t count) {
+    BORROW_SHELL(s, host);
+    if (!s || !out || count <= KEY_PLACES || s->headless || s->hidden)
+        return 0;
+    for (unsigned i = 0; i < KEY_PLACES; i++) {
+        UINT vk = MapVirtualKeyW(key_places[i], MAPVK_VSC_TO_VK);
+        out[i] = vk ? (uint32_t)win_vk_chord_scalar(vk) : 0;
+    }
+    // 1 in the upper half is Shift.
+    SHORT plus = VkKeyScanW(L'+');
+    out[KEY_PLACES] = HIBYTE(plus) == 1 ? (uint32_t)win_vk_chord_scalar(LOBYTE(plus)) : 0;
+    return 1;
+}

@@ -578,6 +578,7 @@ static void read_keymap(void) {
     xcb_xkb_get_state_reply_t *s = xcb_xkb_get_state_reply(x11.c, xcb_xkb_get_state(x11.c, XCB_XKB_ID_USE_CORE_KBD), NULL);
     if (s) keys_set_mods(NULL, s->baseMods, s->latchedMods, s->lockedMods, s->group);
     free(s);
+    if (x11.keyed) window_push(x11.keyed, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
 }
 static void open_keyboard(void) {
     if (!xkb_x11_setup_xkb_extension(x11.c, XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION, XKB_X11_SETUP_XKB_EXTENSION_NO_FLAGS, NULL, NULL, &x11.xkb_event, NULL)) return;

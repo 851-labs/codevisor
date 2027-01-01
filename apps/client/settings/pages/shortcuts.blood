@@ -40,11 +40,11 @@ priv fn command_row(k: Known, c: kit.commands.Command, note: str) -> client.sett
     if !note.is_empty() { about.push(note.clone()) }
     let labels = ""
     for one in keys {
-        let label = one.label()
+        let label = one.label(k.keymap.layout())
         labels.push(" $label")
         let problem = ""
         for other in k.keymap.conflicts(c.id, one) {
-            let words = conflict_words(other, label)
+            let words = conflict_words(other, label, k.keymap.layout())
             // Where these keys win, nothing is wrong here, but the person may miss the other command.
             if other.takes_precedence == .Some(true) {
                 about.push(words)
@@ -59,7 +59,7 @@ priv fn command_row(k: Known, c: kit.commands.Command, note: str) -> client.sett
         .Keys { keys: move keys, is_changed, problems: move problems, msg: .SetKeys(c.id.clone()) }
     ).about(std.text.join(about, ". ")).found_by("shortcut key hotkey ${c.keywords}$labels").in_state(k.save_state(.Shortcuts))
 }
-priv fn conflict_words(c: kit.commands.Conflict, keys: str) -> str {
+priv fn conflict_words(c: kit.commands.Conflict, keys: str, on: ui.KeyLayout = ui.KeyLayout {}) -> str {
     match c.kind {
         .Same => match c.takes_precedence {
             .Some(true) => "$keys doesn’t do “${c.title}” any more."
@@ -67,7 +67,7 @@ priv fn conflict_words(c: kit.commands.Conflict, keys: str) -> str {
             .None => "“${c.title}” has $keys too."
         }
         .Prefix => "“${c.title}” begins with $keys too, so this one waits for more keys first."
-        .Extends => "“${c.title}” has ${c.keys.label()}, which these begin with."
+        .Extends => "“${c.title}” has ${c.keys.label(on)}, which these begin with."
     }
 }
 

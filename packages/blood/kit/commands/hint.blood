@@ -37,7 +37,7 @@ pub fn KeySequenceState.draw_hint<Msg>(
     let layer = v.style(ui.Style { overlay: true, blocks_input: false, pad: at, fade_exit: true })
     v.col(key, ui.Box { h: .Fill, style: layer }) { mut v =>
         v.col("panel", ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
-            line(mut v, "typed ${s.label()}", s.label(), "then…", p)
+            line(mut v, "typed ${s.label(p.keys)}", s.label(p.keys), "then…", p)
             for i in 0..shown { line(mut v, next[i].keys, next[i].keys, next[i].title, p) }
             if more { line(mut v, "more", "", "${next.len() - shown} more", p) }
         }

@@ -110,6 +110,8 @@ pub struct Look {
     /// How soon a second press has to come to make a double click.
     double_click_ns: u64 = ui.DOUBLE_CLICK_NS
     colors: ui.SystemColors
+    /// Where shortcuts are on the person's keyboard.
+    keys: ui.KeyLayout = ui.KeyLayout {}
     /// What the app's theme changes. The host doesn't know of it, and `Scene.set_dress` sets it.
     dress: ui.Dress = ui.Dress {}
 }
@@ -215,9 +217,15 @@ pub fn Window.look(sh: ui.Window) -> ui.Look needs { ui.WindowHost } {
     if host != 0 {
         let colors: [f32; 128] = [0.0; 128]
         let flags = ui.WindowHost.look(host, mut colors)
-        if (flags & ui.engine.LOOK_READ) != 0 { return ui.Look.from_host(flags, colors) }
+        if (flags & ui.engine.LOOK_READ) != 0 { return ui.Look { keys: sh.key_layout(), ..ui.Look.from_host(flags, colors) } }
     }
     ui.Look.standard(!(sh.core.theme is ui.tokens.Theme.Light))
+}
+
+fn Window.key_layout(sh: ui.Window) -> ui.KeyLayout needs { ui.WindowHost } {
+    let typed: [u32; 51] = [0; 51]
+    if ui.WindowHost.key_layout(sh.core.host_handle(), mut typed) == 0 { return ui.KeyLayout {} }
+    ui.KeyLayout.of(typed)
 }
 
 /// Follows the system's appearance or keeps one. The window's chrome, materials, glass and menus
@@ -270,6 +278,7 @@ fn sync_look<Msg>(mut sh: ui.Window, mut w: ui.Scene<Msg>) needs { ui.WindowHost
     sh.core.theme = if look.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     w.set_look(ui.Look { dress: w.slab.v.look.dress, ..look })
     w.prefer_scrollers(!look.overlay_scrollers, look.scroller_jumps)
+    let _ = sh.tell_own_keys(look.keys)
 }
 
 /// As `linux/frame.c` places them.

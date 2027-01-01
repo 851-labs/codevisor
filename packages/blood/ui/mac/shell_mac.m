@@ -141,6 +141,7 @@ typedef struct MacShell {
     NSView            *left_drag_sibling;
     bool               theme_light;
     uint64_t           look_input;  // As the app last read it (look_mac.inc).
+    uint8_t            keyboard_type;  // The same for the keyboard whose layout it has (keys_mac.inc).
     UiMetal         *metal;
     bool               metal_trace;
     // CADisplayLink instance on macOS 14.0+ (typed as id for pre-14 deployment-target safety).
@@ -3729,6 +3730,7 @@ static uint64_t blood_ui_poll_impl(
                         } else if ((mods & (commands ? 1u | 8u : 1u | 4u | 8u)) != 0) {
                             // Active IME Option input ran above.
                             uint32_t ch = chord_key(e);
+                            refresh_look_input(dst);
                             if (ch >= 32u && ch < 0xF700u) inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods | confirmed, .a = (int32_t)ch, .b = hw_kc, .t_ns = ts });
                         } else {
                             // Typed text: the character with Shift and Option applied; AppKit's private-use

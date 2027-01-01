@@ -1,0 +1,99 @@
+/// The tables are what these keyboards type on macOS 27.
+namespace ui.key_layout_tests
+
+priv fn scalars(text: str) -> Vec<u32> { [ch.to_u64().to_u32() for ch in text.chars()] }
+priv fn layout(signs: str, letters: str, more: str, plus: u32) -> ui.KeyLayout {
+    let typed: Vec<u32> = []
+    for part in [signs.clone(), letters.clone(), more.clone()] { typed.append_move(scalars(part)) }
+    while typed.len() < ui.KEY_PLACES { typed.push(0) }
+    typed.push(plus)
+    ui.KeyLayout.of(typed.view_of())
+}
+priv const QWERTZ: str = "qwertzuiopasdfghjklyxcvbnm"
+priv const QWERTY: str = "qwertyuiopasdfghjklzxcvbnm"
+priv fn german() -> ui.KeyLayout { layout("1234567890ß´ü+#öä,.-<", QWERTZ, "^", 0) }
+priv fn french() -> ui.KeyLayout { layout("&é\"'(§è!çà)-^$$`mù;:=<", "azertyuiopqsdfghjklwxcvbn,", "@", '=') }
+priv fn japanese() -> ui.KeyLayout { layout("1234567890-^@[];:,./`", QWERTY, "§¥_", ';') }
+priv fn spanish() -> ui.KeyLayout { layout("1234567890'¡`+çñ´,.-<", QWERTY, "º", 0) }
+priv fn turkish() -> ui.KeyLayout { layout("1234567890*-ğü,şiöç.<", QWERTY, "\"", '4') }
+
+/// The keys for these signs, in their order. They lead back to the same signs, and each does only one thing.
+priv fn on(l: ui.KeyLayout, signs: str) -> str {
+    let out = ""
+    for s in scalars(signs) {
+        let key = l.printed(s)
+        assert l.sign(key, false) == s
+        out.push(std.text.from_scalar(key))
+    }
+    out
+}
+
+test "every shortcut with a sign has a key of its own on other keyboards" {
+    assert on((ui.KeyLayout {}), "[]=-,.") == "[]=-,."
+    assert on(german(), "[]=-,.") == "öä+-,."
+    assert on(french(), "[]=-,.") == "^$$=-,:"
+    assert on(japanese(), "[]=-,.") == "[]^-,."
+    assert on(spanish(), "[]=-,.") == "ñ´+-,."
+    assert on(turkish(), "[]=-,.") == "ğü=-,."
+}
+test "digits are on the keys that they are printed on" {
+    let l = french()
+    let n: u32 = 0
+    for ch in scalars("&é\"'(§è!ç") {
+        n += 1
+        assert l.sign(ch, false) == '0' + n && l.printed('0' + n) == '0' + n
+    }
+    assert l.sign('à', false) == '0'
+    assert german().sign('1', false) == '1'
+}
+test "+ zooms in wherever it is" {
+    assert (ui.KeyLayout {}).sign('=', true) == '=' && french().sign('=', true) == '='
+    assert japanese().sign(';', true) == '=' && japanese().sign(';', false) == ';'
+    assert german().sign('+', false) == '='
+    // There it is over the 4, which stays a digit.
+    assert turkish().sign('4', true) == '4'
+}
+test "letters and what no shortcut is written with stay as they are" {
+    for l in [german(), french(), japanese()] {
+        for ch in scalars("azqwmy") { assert l.sign(ch, false) == ch && l.printed(ch) == ch }
+    }
+    assert german().sign('ß', false) == 'ß'
+}
+test "a host that gives nothing has an American keyboard" {
+    assert ui.KeyLayout.of([]) == ui.KeyLayout {}
+    let none: [u32; 51] = [0; 51]
+    assert ui.KeyLayout.of(none) == ui.KeyLayout {}
+}
+
+@derive(Copy, Eq) priv enum Msg { ZoomIn, Back }
+priv struct Zoomed { zoomed: u64 = 0, back: u64 = 0 }
+impl ui.App<Msg> for Zoomed {
+    fn draw(_s: Zoomed, mut v: ui.View<Msg>) {
+        v.col("page", ui.Box { w: .Fixed(200.0), h: .Fixed(100.0) }) { mut v =>
+            v.key(.Char('='), ui.Mods { cmd: true }, .ZoomIn)
+            v.key(.Char('['), ui.Mods { cmd: true }, .Back)
+        }
+    }
+    fn on(mut s: Zoomed, msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+        match msg { .ZoomIn => s.zoomed += 1, .Back => s.back += 1 }
+    }
+}
+/// How often ⌘ with these keys zooms in and goes back. Each comes with whether Shift is down.
+priv fn pressed(keys: ui.KeyLayout, all: Vec<(u32, bool)>) -> (u64, u64) {
+    let (app, w, shell) = (Zoomed {}, ui.Scene.new<Msg>(200.0, 100.0), ui.FakeShell {})
+    w.set_look(ui.Look { keys, ..ui.Look.standard(false) })
+    let _ = w.step(app, mut shell, ui.OutlineText {})
+    for (key, shift) in all {
+        let mods: u32 = if shift { 3 } else { 1 }
+        let ev = ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: key.to_i32(), b: 0, t_ns: w.now_ns }
+        let _ = ui.engine.dispatch_host_event(ev, mut w, mut app)
+        let _ = w.step(app, mut shell, ui.OutlineText {})
+    }
+    (app.zoomed, app.back)
+}
+test "a press does what its key is for on that keyboard" {
+    assert pressed(ui.KeyLayout {}, [('=', false), ('=', true), ('[', false)]) == (2, 1)
+    assert pressed(german(), [('+', false), ('ö', false), ('ü', false)]) == (1, 1)
+    assert pressed(french(), [('=', false), ('=', true), ('^', false)]) == (2, 1)
+    assert pressed(japanese(), [('^', false), (';', true), (';', false), ('[', false)]) == (2, 1)
+}

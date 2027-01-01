@@ -68,6 +68,7 @@ static void *g_look_context = &g_look_context;
         [nc addObserver:self selector:changed name:n object:win];
     }
     for (NSNotificationName n in @[ NSSystemColorsDidChangeNotification, NSPreferredScrollerStyleDidChangeNotification,
+                                    NSTextInputContextKeyboardSelectionDidChangeNotification,
                                     NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification ]) {
         [nc addObserver:self selector:changed name:n object:nil];
     }
@@ -127,9 +128,11 @@ static uint64_t look_input(const MacShell *s) {
     return (NSApp.isFullKeyboardAccessEnabled ? LOOK_KEYBOARD_NAVIGATION : 0u) | ms << 32;
 }
 
-// AppKit reports no change of either, so a press and a Tab ask again before they reach the app.
+// AppKit reports no change of these, so a press, a Tab and a shortcut ask again before they reach the app. Somebody may
+// type on another keyboard now, such as a Japanese one, whose keys type something else.
 static void refresh_look_input(MacShell *s) {
-    if (s->headless || s->look_input == look_input(s)) return;
+    bool same_keys = s->keyboard_type == 0u || s->keyboard_type == LMGetKbdType();
+    if (s->headless || (s->look_input == look_input(s) && same_keys)) return;
     inbox_push(s, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = shell_now_ns(s) });
 }
 

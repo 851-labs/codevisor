@@ -66,7 +66,9 @@ uint32_t keys_mods(void) {
 void keys_set_mods(Window *w, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
     if (!keys.state) return;
     const uint32_t before = keys_mods();
+    const xkb_layout_index_t layout = xkb_state_serialize_layout(keys.state, XKB_STATE_LAYOUT_EFFECTIVE);
     xkb_state_update_mask(keys.state, depressed, latched, locked, 0u, 0u, group);
+    if (w && xkb_state_serialize_layout(keys.state, XKB_STATE_LAYOUT_EFFECTIVE) != layout) window_push(w, (HostEvent){ .kind = UI_EV_LOOK, .t_ns = host_now() });
     if (w && keys_mods() != before) window_push(w, (HostEvent){ .kind = UI_EV_MODS, .mods = keys_mods(), .t_ns = host_now() });
 }
 void keys_set_repeat(int32_t each_second, int32_t delay_ms) {
@@ -95,6 +97,16 @@ static int32_t named(xkb_keysym_t sym) {
         case XKB_KEY_Page_Down: case XKB_KEY_KP_Page_Down: return UI_KEY_PAGE_DOWN;
         default: return 0;
     }
+}
+// What a key types, where an accent that waits for its letter stands for itself.
+static uint32_t text_of(xkb_keysym_t sym) {
+    static const struct { xkb_keysym_t dead; uint32_t sign; } accents[] = {
+        { XKB_KEY_dead_grave, '`' }, { XKB_KEY_dead_acute, 0xB4u }, { XKB_KEY_dead_circumflex, '^' }, { XKB_KEY_dead_tilde, '~' },
+        { XKB_KEY_dead_diaeresis, 0xA8u }, { XKB_KEY_dead_abovering, 0x2DAu }, { XKB_KEY_dead_doubleacute, 0x2DDu },
+        { XKB_KEY_dead_caron, 0x2C7u }, { XKB_KEY_dead_cedilla, 0xB8u }, { XKB_KEY_dead_breve, 0x2D8u },
+    };
+    for (size_t i = 0; i < sizeof accents / sizeof *accents; i++) if (accents[i].dead == sym) return accents[i].sign;
+    return xkb_keysym_to_utf32(sym);
 }
 static bool is_text(uint32_t ch) { return ch >= 32u && ch != 127u && (ch < 0xD800u || ch > 0xDFFFu) && (ch < 0xF700u || ch > 0xF8FFu) && ch <= 0x10FFFFu; }
 static bool is_letter(xkb_keysym_t sym) { return (sym >= 'a' && sym <= 'z') || (sym >= 'A' && sym <= 'Z'); }
@@ -132,15 +144,44 @@ static xkb_keysym_t chord_sym(uint32_t code, xkb_keysym_t sym) {
     const xkb_layout_index_t layout = xkb_state_key_get_layout(keys.state, code);
     if (named(sym) || layout == XKB_LAYOUT_INVALID || xkb_state_key_get_level(keys.state, code, layout) >= 2u) return sym;
     const xkb_keysym_t printed = sym_without_shift(code, layout);
-    if (is_text(xkb_keysym_to_utf32(printed))) sym = printed;
+    if (is_text(text_of(printed))) sym = printed;
     if (is_latin(layout)) return sym;
     for (xkb_layout_index_t i = 0; i < xkb_keymap_num_layouts(keys.map); i++) {
         if (i == layout || !is_latin(i)) continue;
         const xkb_keysym_t latin = sym_without_shift(code, i);
-        return is_text(xkb_keysym_to_utf32(latin)) ? latin : sym;
+        return is_text(text_of(latin)) ? latin : sym;
     }
     const xkb_keysym_t place = american(code);
     return place != XKB_KEY_NoSymbol ? place : sym;
+}
+
+// ---- The layout, for ui.KeyLayout
+
+// The layout that shortcuts go by while the keyboard is in `group`, as in chord_sym().
+static xkb_layout_index_t shortcut_layout(xkb_layout_index_t group) {
+    for (xkb_layout_index_t i = 0; !is_latin(group) && i < xkb_keymap_num_layouts(keys.map); i++) if (is_latin(i)) return i;
+    return group;
+}
+bool keys_layout(uint32_t *out, size_t count) {
+    // The keys in the order of ui.KEY_PLACES.
+    static const uint8_t places[] = {
+        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 34, 35, 51, 47, 48, 59, 60, 61, 49,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 38, 39, 40, 41, 42, 43, 44, 45, 46, 52, 53, 54, 55, 56, 57, 58, 94, 132, 97,
+    };
+    enum { PLACES = sizeof places };
+    if (!keys.state || count <= PLACES) return false;
+    const xkb_layout_index_t layout = shortcut_layout(xkb_state_serialize_layout(keys.state, XKB_STATE_LAYOUT_EFFECTIVE));
+    if (!is_latin(layout)) return false; // Shortcuts go by the places of an American keyboard then.
+    out[PLACES] = 0u;
+    for (size_t i = 0; i < PLACES; i++) {
+        const uint32_t ch = text_of(xkb_keysym_to_lower(sym_without_shift(places[i], layout)));
+        out[i] = ch > 32u && is_text(ch) ? ch : 0u;
+        const xkb_keysym_t *syms;
+        if (layout >= xkb_keymap_num_layouts_for_key(keys.map, places[i])) continue;
+        const int n = xkb_keymap_key_get_syms_by_level(keys.map, places[i], layout, 1u, &syms);
+        if (!out[PLACES] && n == 1 && syms[0] == XKB_KEY_plus) out[PLACES] = out[i];
+    }
+    return true;
 }
 
 Letters keys_letters(const Window *w) {
@@ -192,7 +233,7 @@ void keys_enter(Window *w, Key key) {
     } else if (name) {
         window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
     } else if (mods & (UI_MOD_CMD | UI_MOD_CTRL)) {
-        uint32_t ch = xkb_keysym_to_utf32(sym);
+        uint32_t ch = text_of(sym);
         if (ch >= 'A' && ch <= 'Z') ch += 32u;
         if (is_text(ch)) window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = (int32_t)ch, .t_ns = host_now() });
     } else {

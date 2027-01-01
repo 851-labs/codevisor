@@ -18,7 +18,8 @@ fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
 fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let says = "${s.appearance == .System} ${s.appearance == .Dark}"
     for c in Command.values() {
-        says.push(" ${s.can_run(c)}")
+        // The keys too: a person can choose others, or type on another keyboard.
+        says.push(" ${s.can_run(c)} ${s.commands.keymap.label(c.id())}")
         if s.title_now(c) is .Some(title) { says.push(title) }
     }
     let device = s.simulator_commands()

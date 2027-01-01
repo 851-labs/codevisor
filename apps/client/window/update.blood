@@ -364,6 +364,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Card(m) => s.on_card(m, mut cmds)
         .Resized(w) => s.panes.resize(w)
         .Went(r) => s.commands.keyboard = r
+        .Keyboard(keys) => s.commands.keymap.set_layout(keys)
         .Leave => s.go_to(.Page, mut cmds)
         .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()

@@ -78,6 +78,10 @@ uint64_t blood_ui_look(uint64_t host, float *colors, uint64_t count) {
     }
     return flags;
 }
+uint64_t blood_ui_key_layout(uint64_t host, uint32_t *out, uint64_t count) {
+    BORROW(w, host);
+    return w && out && w->desktop && keys_layout(out, count) ? 1u : 0u;
+}
 uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
     BORROW(w, host);
     if (!w || light > 1u) return 0;
