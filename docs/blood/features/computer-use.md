@@ -75,7 +75,7 @@ Show up to four app icons and keep one menu action per activity. The menu uses t
 
 On macOS, `./b client` and `./b package` stage the same in-process CodevisorMacHost library that screen sharing uses. The store keys on the Swift sources, package manifest, builder, architecture, build profile, compiler and SDK. Samples, pictures and headless runs skip the Swift build.
 
-The local package uses an ad hoc signature and a development bundle identifier. Use a signed release with the Swift app's designated requirement to test permission continuity. A development run cannot establish this.
+The local package uses an ad hoc signature and a development bundle identifier. On a release Mac with `APPLE_CODESIGN_IDENTITY` set to the authorized Developer ID certificate, `./b package --sign` signs both native libraries and the app. It verifies the package against the Swift app's designated requirement before archiving. Test permission continuity with this signed bundle.
 
 ### App inspection
 
