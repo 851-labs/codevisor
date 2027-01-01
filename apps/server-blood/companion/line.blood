@@ -3,7 +3,6 @@ namespace server.companion
 pub linear struct Line {
     priv voice: Voice,
     priv waiting: server.harness.Waiting,
-    priv is_closed: std.sync.Shared<std.sync.Atomic<bool>>,
     priv drops_when_stopped: bool,
 }
 
@@ -38,17 +37,16 @@ pub fn line_with(app: server.app.App, launch: server.processes.Launch, drops_whe
 }
 
 pub fn Line.share(line: Line) -> Line {
-    Line { voice: line.voice.share(), waiting: line.waiting.share(), is_closed: line.is_closed.share(), drops_when_stopped: line.drops_when_stopped }
+    Line { voice: line.voice.share(), waiting: line.waiting.share(), drops_when_stopped: line.drops_when_stopped }
 }
 
 pub fn Line.release(move line: Line) needs { std.os.Libc } {
-    let Line { voice, waiting, is_closed, drops_when_stopped } = move line
+    let Line { voice, waiting, drops_when_stopped } = move line
     Voice.release(move voice)
     server.harness.Waiting.release(move waiting)
-    std.sync.Shared.release_atomic(move is_closed)
 }
 
-pub fn Line.is_closed(line: Line) -> bool { line.is_closed.with { flag => flag.load(.Acquire) } }
+pub fn Line.is_closed(line: Line) -> bool { line.waiting.is_closed() }
 
 pub fn Line.close(line: Line) needs { std.sys.Process, server.wire.SocketControl, std.os.Libc, std.sys.ProcSys } {
     line.end(GONE)
@@ -78,11 +76,10 @@ priv fn Line.request_within(line: Line, payload: server.values.Value, patience_n
 }
 
 priv fn Line.new(move voice: Voice, drops_when_stopped: bool) -> Line {
-    Line { voice: move voice, waiting: server.harness.Waiting.new(1), is_closed: std.sync.Shared.new_atomic<bool>(false), drops_when_stopped }
+    Line { voice: move voice, waiting: server.harness.Waiting.new(1), drops_when_stopped }
 }
 
 priv fn Line.end(line: Line, message: str) {
-    line.is_closed.with { flag => flag.store(true, .Release) }
     line.waiting.close(server.harness.Refusal { message: message.clone() })
 }
 

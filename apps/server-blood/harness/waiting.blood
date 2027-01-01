@@ -10,12 +10,20 @@ pub linear struct Waiting { priv table: std.sync.Shared<std.sync.Mutex<Table>> }
 
 pub linear struct Pending { pub id: u64, priv replies: std.sync.Channel<Reply> }
 
-priv linear struct Table { next: u64, entries: Vec<Entry>, closed: Option<Refusal> }
+priv linear struct Table { next: u64, phase: Requests }
+
+priv linear enum Requests {
+    Open { entries: Vec<Entry> },
+    Ended { refusal: Refusal },
+    Closed { refusal: Refusal },
+}
+
+enum Ending { OutputEnded, HangUp }
 
 priv linear struct Entry { id: u64, reply: std.sync.Sink<Reply> }
 
 pub fn Waiting.new(first: u64) -> Waiting {
-    Waiting { table: std.sync.Shared.new_mutex(Table { next: first, entries: Vec.new_linear<Entry>(), closed: .None }) }
+    Waiting { table: std.sync.Shared.new_mutex(Table { next: first, phase: .Open { entries: Vec.new_linear<Entry>() } }) }
 }
 
 pub fn Waiting.share(waiting: Waiting) -> Waiting { Waiting { table: waiting.table.share() } }
@@ -23,8 +31,8 @@ pub fn Waiting.share(waiting: Waiting) -> Waiting { Waiting { table: waiting.tab
 pub fn Waiting.release(move waiting: Waiting) {
     let Waiting { table } = move waiting
     std.sync.Shared.release_mutex_with(move table, { move last =>
-        let Table { next, entries, closed } = move last
-        std.Vec.drain_with(move entries, { move entry => Entry.release(move entry) })
+        let Table { next, phase } = move last
+        Requests.release(move phase)
     })
 }
 
@@ -35,11 +43,7 @@ pub fn Waiting.begin(waiting: Waiting) -> Pending {
         let id = table.next
         table.next += 1
         let entry = Entry { id, reply: move sink }
-        if table.closed is .Some(refusal) {
-            Entry.settle(move entry, .Refused { refusal: refusal.clone() })
-        } else {
-            table.entries.push_linear(move entry)
-        }
+        table.add(move entry)
         id
     })
     Pending { id, replies: move replies }
@@ -52,17 +56,31 @@ pub fn Waiting.settle(waiting: Waiting, id: u64, move reply: Reply) -> bool {
     true
 }
 
-pub fn Waiting.close(waiting: Waiting, refusal: Refusal) {
-    std.sync.Shared.with_mutex(waiting.table, { mut table =>
-        if table.closed is .Some(_) { return }
-        table.closed = .Some(refusal.clone())
-        let entries = std.mem.replace(mut table.entries, Vec.new_linear<Entry>())
-        std.Vec.drain_with(move entries, { move entry => Entry.settle(move entry, .Refused { refusal: refusal.clone() }) })
-    })
+pub fn Waiting.close(waiting: Waiting, refusal: Refusal) { waiting.end(.HangUp, refusal, refusal) }
+
+pub fn Waiting.is_closed(waiting: Waiting) -> bool {
+    waiting.table.with_mutex({ mut table => table.phase is .Closed { .. } })
 }
 
-pub fn Waiting.reword(waiting: Waiting, refusal: Refusal) {
-    std.sync.Shared.with_mutex(waiting.table, { mut table => if table.closed is .Some(_) { table.closed = .Some(refusal.clone()) } })
+fn Waiting.end(waiting: Waiting, ending: Ending, pending: Refusal, later: Refusal) {
+    waiting.table.with_mutex({ mut table =>
+        let next: Requests = match table.phase {
+            .Closed { .. } => return,
+            .Ended { refusal } => {
+                if ending is .OutputEnded { return }
+                .Closed { refusal: refusal.clone() }
+            },
+            .Open { .. } => match ending {
+                .OutputEnded => .Ended { refusal: later.clone() },
+                .HangUp => .Closed { refusal: later.clone() },
+            },
+        }
+        let old = std.mem.replace(mut table.phase, move next)
+        match move old {
+            .Open { entries } => std.Vec.drain_with(move entries, { move entry => Entry.settle(move entry, .Refused { refusal: pending.clone() }) }),
+            .Ended { .. } | .Closed { .. } => {},
+        }
+    })
 }
 
 pub fn Pending.receive(move awaited: Pending) -> server.values.Value fails { Refusal } {
@@ -87,11 +105,10 @@ pub fn Pending.receive_unless(move awaited: Pending, waiting: Waiting, timeout_n
     let Pending { id, replies } = move awaited
     let deadline = std.sys.Clock.now().saturating_add(timeout_ns)
     let reply: Option<Reply> = .None
-    let is_over = false
-    while !is_over && reply is .None && !is_stopped() && std.sys.Clock.now() < deadline {
+    while reply is .None && !is_stopped() && std.sys.Clock.now() < deadline {
         match replies.recv_timeout(STOP_LOOK_NS) {
             .Ok(known) => { reply = .Some(known.clone()) },
-            .Err(.Closed) => { is_over = true },
+            .Err(.Closed) => break,
             .Err(.Timeout) => {},
         }
     }
@@ -122,9 +139,38 @@ priv fn opened(reply: Result<Reply, std.sync.ChannelClosed>) -> server.values.Va
     }
 }
 
+priv fn Requests.release(move phase: Requests) {
+    match move phase {
+        .Open { entries } => std.Vec.drain_with(move entries, { move entry => Entry.release(move entry) }),
+        .Ended { .. } | .Closed { .. } => {},
+    }
+}
+
+priv fn Table.add(mut table: Table, move entry: Entry) {
+    match table.phase {
+        .Ended { refusal } | .Closed { refusal } => Entry.settle(move entry, .Refused { refusal: refusal.clone() }),
+        .Open { .. } => {
+            let entries = table.take_entries()
+            entries.push_linear(move entry)
+            Requests.release(std.mem.replace(mut table.phase, .Open { entries: move entries }))
+        },
+    }
+}
+
+priv fn Table.take_entries(mut table: Table) -> Vec<Entry> {
+    let old = std.mem.replace(mut table.phase, .Open { entries: Vec.new_linear<Entry>() })
+    match move old {
+        .Open { entries } => move entries,
+        .Ended { .. } | .Closed { .. } => Vec.new_linear<Entry>(),
+    }
+}
+
 priv fn Table.take(mut table: Table, id: u64) -> Option<Entry> {
-    let at = table.entries.find_index({ entry => entry.id == id })?
-    try table.entries.swap_remove(at)
+    if !(table.phase is .Open { .. }) { return .None }
+    let entries = table.take_entries()
+    let found: Option<Entry> = if entries.find_index({ entry => entry.id == id }) is .Some(at) { try entries.swap_remove(at) } else { .None }
+    Requests.release(std.mem.replace(mut table.phase, .Open { entries: move entries }))
+    move found
 }
 
 priv fn Entry.settle(move entry: Entry, move reply: Reply) {

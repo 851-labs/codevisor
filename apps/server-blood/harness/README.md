@@ -38,3 +38,20 @@ The launcher chooses once per client. Shares retain the selection. Only Codex fi
 | Any                      | Hang up                         | Mark closed and refuse pending requests with the closed message                     |
 | Filtered or Coded        | After pending requests settle   | Reword subsequent refusals using the gone message                                   |
 | Plain or Process         | After pending requests settle   | Retain the original refusal                                                         |
+
+## Pending request ownership
+
+| From            | Event                             | To and effect                                                                       |
+| --------------- | --------------------------------- | ----------------------------------------------------------------------------------- |
+| New             | Connect                           | Open with an empty list                                                             |
+| Open            | Begin                             | Allocate ID and retain reply sink                                                   |
+| Open            | Settle, forget or timeout         | Remove matching entry once and deliver or drop its sink                             |
+| Open            | Output ended                      | Ended. Refuse all waiting requests with the exit reason and store the later refusal |
+| Open            | Hang up                           | Closed. Refuse all waiting requests and store the later refusal                     |
+| Ended           | Hang up                           | Closed, preserving the later refusal                                                |
+| Ended or Closed | Begin                             | Allocate ID and immediately return the stored refusal                               |
+| Ended or Closed | Late reply or repeated output end | Ignore                                                                              |
+| Closed          | Hang up                           | No change                                                                           |
+| Any             | Last reference released           | Release any remaining sinks                                                         |
+
+Ended allows the transport to finish while refusing new requests. Closed also stops client input and output. CDP, companion and callbacks close directly.
