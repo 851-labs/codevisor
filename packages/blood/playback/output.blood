@@ -1,0 +1,71 @@
+/// The window owns the native resource. The kit owns transport and presentation.
+namespace playback
+
+pub extern service Native {
+    fn open(path: [u8]) -> u64 = "cv_movie_open"
+    fn close(handle: u64) = "cv_movie_close"
+    fn play(handle: u64, plays: bool) = "cv_movie_play"
+    fn mute(handle: u64, muted: bool) = "cv_movie_mute"
+    fn seek(handle: u64, seconds: f64) = "cv_movie_seek"
+    fn status(handle: u64, mut out: [f64]) -> u64 = "cv_movie_status"
+    fn take_frame(handle: u64) -> u64 = "cv_movie_take_frame"
+    fn release_frame(frame: u64) = "cv_movie_release_frame"
+}
+pub struct Output { priv file: Option<Session> = .None }
+struct Session { handle: u64, path: str, playing: bool = false, muted: bool = false, seek: u64 = 0 }
+pub fn Output.new() -> Output { Output {} }
+pub fn Output.close(mut o: Output) needs { Native } {
+    if move std.mem.take(mut o.file) is .Some(file) { Native.close(file.handle) }
+}
+pub fn Output.clear(mut o: Output, mut w: ui.Window) needs { Native, ui.WindowHost } {
+    if o.file is .None { return }
+    o.close()
+    if ui.ExternalSlot.new(kit.video.FRAME_SLOT) is .Some(slot) { w.clear_external(slot) }
+}
+pub fn Output.update(
+    mut o: Output, mut player: kit.video.Player, mut w: ui.Window, silent: bool
+) -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
+    if o.file is .Some(old) && !player.is_open(old.path) { o.clear(mut w) }
+    if o.file is .None {
+        let path = player.path()
+        if path.is_empty() || player.phase_of(path) is .Failed { return false }
+        let handle = Native.open(std.bytes.of_str(path))
+        if handle == 0 { player.fail(); return true }
+        o.file = .Some(Session { handle, path })
+    }
+    let .Some(file) = std.mem.take(mut o.file) else { return false }
+    let changed = file.advance(mut player, mut w, silent)
+    if player.phase_of(file.path) is .Failed { Native.close(file.handle) }
+    else { o.file = .Some(move file) }
+    changed
+}
+priv fn Session.advance(
+    mut s: Session, mut player: kit.video.Player, mut w: ui.Window, silent: bool
+) -> bool needs { Native, ui.WindowHost, ui.MacUnsafeHost } {
+    let muted = silent || player.is_muted()
+    if s.muted != muted { s.muted = muted; Native.mute(s.handle, muted) }
+    if player.requested_seek() is .Some((n, seconds)) && n != s.seek {
+        s.seek = n
+        Native.seek(s.handle, seconds)
+    }
+    if s.playing != player.should_play() {
+        s.playing = player.should_play()
+        Native.play(s.handle, s.playing)
+    }
+    // Even unrelated window activity should leave a paused decoder alone.
+    if !player.is_busy() { return false }
+    let t: [f64; 4] = [0.0; 4]
+    let status = Native.status(s.handle, mut t)
+    let changed = player.receive_status(kit.video.PlayerStatus {
+        is_ready: status & 3 == 1, has_failed: status & 3 == 2, is_seeking: status & 4 != 0
+        seconds: t[0], duration: t[1], width: t[2], height: t[3]
+    })
+    if status & 3 != 1 { return changed }
+    let frame = Native.take_frame(s.handle)
+    if frame == 0 { return changed }
+    defer Native.release_frame(frame)
+    if ui.ExternalSlot.new(kit.video.FRAME_SLOT) is .Some(slot)
+        && w.bind_external(slot, .PixelBuffer, frame, false) { player.receive_frame() }
+    else { player.fail() }
+    true
+}

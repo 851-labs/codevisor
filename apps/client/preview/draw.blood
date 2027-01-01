@@ -29,14 +29,21 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true }, .Undo)
             v.key_first(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
         }
-        if g.stage is .Image(_, _, _) | .Unsupported(_) {
+        if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
             v.key_first(.Char { ch: 's' }, ui.Mods { cmd: true }, .SaveAs)
         }
         v.describe_name(item.name)
         v.key_first(.Escape, ui.Mods {}, .Close)
         v.key_first(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Close)
-        v.key_first(.Left, ui.Mods {}, .Previous)
-        v.key_first(.Right, ui.Mods {}, .Next)
+        if g.items.len() > 1 {
+            v.key_first(.Left, ui.Mods {}, .Previous)
+            v.key_first(.Right, ui.Mods {}, .Next)
+        }
+        if g.stage is .Movie(video, _) {
+            v.key_first(.Space, ui.Mods {}, .Video(.TogglePlay(video.path.clone(), ui.Id.none())))
+            v.key_first(.Left, ui.Mods { opt: true }, .Video(.Skip(-5.0)))
+            v.key_first(.Right, ui.Mods { opt: true }, .Video(.Skip(5.0)))
+        }
         let sheet = v.style(ui.Style {
             bg: .Some(p.window_background), radius: p.clamped_radius(16.0), clip_children: true
             border: .Some(p.separator), border_w: 0.5, shadow_blur: 36.0, shadow_dy: 10.0, shadow_alpha: p.shadow(0.3)
@@ -85,7 +92,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
             v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
-        if g.stage is .Image(_, _, _) | .Unsupported(_) {
+        if g.stage is .Image(_, _, _) | .Unsupported(_) | .Movie(_, _) {
             g.button("save", "Save Original As…", .Download, "⌘S", .SaveAs, p, mut v)
         }
         if g.at > 0 { g.button("previous", "Previous", .PreviousItem, "←", .Previous, p, mut v) }
@@ -94,6 +101,11 @@ priv fn Gallery.bar(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
 }
 
 priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    if g.stage is .Movie(video, player) {
+        let look = kit.video.PlayerLook { size: room, can_resize: false, radius: 0.0 }
+        kit.video.video_player(mut v, "recording", video, player, look, p) { move m => .Video(move m) }
+        return
+    }
     if g.stage is .Image(i, z, mode) {
         match mode {
             .Inspect => kit.viewer.image(mut v, "image", z, i, room, p, kit.scroll.TopBars {}, Msg.Zoom)
@@ -107,7 +119,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             .Request | .Loading(_, _) => "Loading preview"
             .Failed(reason) => reason.clone()
             .Unsupported(_) => "No preview available"
-            .Image(_, _, _) => return
+            .Image(_, _, _) | .Movie(_, _) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
         if g.stage is .Loading(_, .Some(share)) {

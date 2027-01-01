@@ -66,7 +66,7 @@ pub fn video_player<Msg: std.Clone>(
     let picture = kit.hit_id(me)
     let is_awake = !player.is_resting && (v.hover_within(me) || v.focused_id() == picture)
     let shows_bar = is_open && !(phase is .Failed)
-        && (!(phase is .Playing) || player.is_scrubbing || is_awake || v.focus_within(me.child("controls")))
+        && (!(phase is .Playing) || !(player.scrub is .Released) || is_awake || v.focus_within(me.child("controls")))
     let bar = v.spring("bar $key", if shows_bar { 1.0f32 } else { 0.0 }, p.scaled_motion(motion.SNAP))
     let radius = p.clamped_radius(look.radius)
     let box = ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }
@@ -229,7 +229,7 @@ priv fn draw_scrubber<Msg: std.Clone>(
 ) {
     let id = kit.hit_id(v.scope_id().child("position"))
     let now = player.progress()
-    let held = v.spring("held", if v.is_hovered(id) || player.is_scrubbing { 1.0f32 } else { 0.0 }, p.scaled_motion(
+    let held = v.spring("held", if v.is_hovered(id) || !(player.scrub is .Released) { 1.0f32 } else { 0.0 }, p.scaled_motion(
         motion.SNAP
     ))
     v.stack("position", ui.Box { w: .Fixed(w), h: .Fixed(SCRUB_HEIGHT), style: v.style(ui.Style { focus_for: id }) }) {

@@ -1,5 +1,5 @@
 /// What a window knows of the one video that is open in it. Starting another one closes it, so that two never talk at
-/// once. `video.VideoOutput` does what it says, and brings the frames.
+/// once. `playback.Output` does what it says, and brings the frames.
 ///
 /// ```blood
 /// kit.video.video_player(mut v, "film", film, s.player, kit.video.PlayerLook { size }, p) { move m => .Video(move m) }
@@ -48,6 +48,8 @@ priv const SEEK_FRAME_ROUNDS: u64 = 40
     PointerRested(u64)
 }
 
+enum Scrub { Released, Hold, Resume }
+
 pub struct Player {
     priv path: str = ""
     /// The view that opened it. The video closes when the window no longer has that one.
@@ -69,8 +71,7 @@ pub struct Player {
     /// The window looks for the frame of a new place for so many rounds more.
     priv frame_rounds: u64 = 0
     /// A thumb is held, and whether it played before.
-    priv is_scrubbing: bool = false
-    priv plays_after_scrub: bool = false
+    priv scrub: Scrub = .Released
     /// When the pointer moved for the last time, and how often the controls were shown.
     priv moved_ns: u64 = 0
     priv wake_count: u64 = 0
@@ -85,6 +86,8 @@ pub struct Player {
     pub width: f64 = 0.0, pub height: f64 = 0.0
 }
 
+/// Begin immediately when the full file becomes available.
+pub fn Player.play(path: str) -> Player { Player { path: path.clone(), phase: .Loading } }
 pub fn Player.new() -> Player { Player {} }
 /// A player that could not play the video at `path`, for a gallery.
 pub fn Player.with_failure(path: str) -> Player { Player { path: path.clone(), phase: .Failed } }
@@ -152,17 +155,14 @@ pub fn Player.on<Msg>(mut s: Player, msg: VideoMsg, mut c: ui.Cmds<Msg>, send: (
         }
         .Seek(to) => s.seek_to_part(to)
         .Scrub(to) => {
-            if !s.is_scrubbing {
-                s.is_scrubbing = true
-                s.plays_after_scrub = s.phase is .Playing
+            if s.scrub is .Released {
+                s.scrub = if s.phase is .Playing { .Resume } else { .Hold }
                 if s.phase is .Playing { s.phase = .Paused }
             }
             s.seek_to_part(to)
         }
         .EndScrub => {
-            if !s.is_scrubbing { return }
-            s.is_scrubbing = false
-            if s.plays_after_scrub && s.phase is .Paused { s.phase = .Playing }
+            if std.mem.replace(mut s.scrub, .Released) is .Resume && s.phase is .Paused { s.phase = .Playing }
         }
         .Skip(seconds) => if s.duration > 0.0 { s.seek_to(s.seconds + seconds) }
         .ToggleSound => { s.is_muted = !s.is_muted }
@@ -202,7 +202,7 @@ pub fn Player.receive_status(mut s: Player, t: PlayerStatus) -> bool {
     } else if !t.is_seeking {
         if s.frame_rounds > 0 { s.frame_rounds -= 1 }
         // While a thumb is held, it stays where the person put it.
-        if !s.is_scrubbing { s.seconds = std.num.clamp(t.seconds, 0.0, s.duration) }
+        if s.scrub is .Released { s.seconds = std.num.clamp(t.seconds, 0.0, s.duration) }
         if s.phase is .Playing && s.duration > 0.0 && s.seconds >= s.duration - END_SECONDS {
             s.phase = .Ended
             s.seconds = s.duration
