@@ -271,3 +271,26 @@ test "the same request on Linux or Windows never offers Mac permission actions" 
         }
     }
 }
+
+test "the sandbox chooser and profile sheet allow inspection but block agent changes until dismissed" {
+    for action in [client.settings.pages.SandboxAction.New, .AddProfile("orchard")] {
+        let d = open_window(1280.0, client.samples.snapshot())
+        let settings = api.ClientPageRequestSettings { section: .Some("sandboxes") }
+        send_request(mut d, .Page(.Settings(settings)))
+        let id = core.RequestId.new(1)
+        d.send_msg(.Learned(.Sandbox(.Started(id, .Load, client.sandboxes.Account {}))))
+        let reply = client.sandboxes.Answer { id, reply: .Snapshot(client.samples.orchard_account()) }
+        d.send_msg(.Learned(.Sandbox(.Answer(move reply))))
+        d.send_msg(.Settings(.Form(.Send(.Sandbox(action.clone()), .Press))))
+        rest(mut d)
+        assert d.page.state.chosen.sandboxes.dialog() is .Some(_)
+        assert (try d.page.state.direct(asked("laptop", .Context))) is .Ok(_)
+        let dismiss = asked("laptop", .Page(.Dismiss(api.ClientPageRequestDismiss {})))
+        let hide = asked("laptop", .Window(.Sidebar(false)))
+        assert (try d.page.state.direct(dismiss)) is .Err(why) && why.message == "Dismiss the Settings sheet first"
+        assert (try d.page.state.direct(hide)) is .Err(_)
+        d.key(.Escape, ui.Mods {})
+        rest(mut d)
+        assert (try d.page.state.direct(dismiss)) is .Ok(_)
+    }
+}
