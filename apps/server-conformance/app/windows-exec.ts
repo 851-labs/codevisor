@@ -29,3 +29,17 @@ export const checkLongCommands = async (url: string, home: string) => {
     [basename(ran.outputPath), basename(timed.outputPath)].toSorted()
   )
 }
+
+export const powershellCommands = {
+  streams:
+    '[Console]::Write("out`n"); [Console]::Error.Write("err`n"); [Console]::Write($PWD.Path + "`n"); exit 3',
+  long: '[Console]::Write(([string][char]233) * 40000 + "`nlast line`n")',
+  background: '[Console]::Write("first`nsecond`n"); Start-Sleep 30',
+  folder: '[Console]::Write($PWD.Path + "`n")',
+  build: 'Start-Sleep 1; [Console]::Write("built`n"); exit 2',
+  timeout: 4_000,
+  child: (path: string) =>
+    `$env:MARKER = '${path.replaceAll("'", "''")}'
+Start-Process -WindowStyle Hidden -FilePath "$PSHOME\\powershell.exe" -ArgumentList '-NoProfile -Command "Set-Content ($env:MARKER + ''.pid'') $PID; Start-Sleep 10; New-Item -ItemType File -Path $env:MARKER"'
+Start-Sleep 30`
+}

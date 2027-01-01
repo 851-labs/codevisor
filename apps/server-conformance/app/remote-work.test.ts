@@ -9,7 +9,7 @@ import {
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { jsonRequest, tempDirs } from "@codevisor/server/src/test-support.js"
 import { Effect } from "effect"
@@ -19,6 +19,20 @@ import { shaped } from "./reading.js"
 import { openCloud, SESSION_TOKEN, type StandInCloud } from "./stand-in-cloud.js"
 import { setForTest, temporaryHome } from "./stand-in-server.js"
 import { PATIENCE, startMachine, type MachineOptions } from "./tool-machine.js"
+import { powershellCommands } from "./windows-exec.js"
+
+const commands =
+  process.platform === "win32"
+    ? powershellCommands
+    : {
+        streams: "echo out; echo err >&2; pwd; exit 3",
+        long: "printf '\u00e9%.0s' $(seq 1 40000); echo; echo last line",
+        background: "echo first; echo second; sleep 30",
+        folder: "pwd",
+        build: "sleep 1; echo built; exit 2",
+        timeout: 300,
+        child: (path: string) => `(sleep 2; touch ${path}) & sleep 30`
+      }
 
 type Machine = Awaited<ReturnType<typeof startMachine>>
 
@@ -110,7 +124,7 @@ test("runs a command to the end and says how it went", async () => {
   const { post, folder } = await startAlone()
 
   const ran = await post("/v1/exec", {
-    command: "echo out; echo err >&2; pwd; exit 3",
+    command: commands.streams,
     cwd: folder
   })
   expect(ran.body).toMatchObject({ exitCode: 3, output: `out\nerr\n${folder}\n`, timedOut: false })
@@ -128,12 +142,16 @@ test("stops a command that takes too long, with everything it started", async ()
   const left = join(folder, "left-behind")
 
   const ran = await post("/v1/exec", {
-    command: `(sleep 2; touch ${left}) & sleep 30`,
-    timeout: 300
+    command: commands.child(left),
+    timeout: commands.timeout
   })
   expect(ran.body).toMatchObject({ exitCode: null, timedOut: true })
-  expect(shaped<{ durationMs: number }>(ran.body).durationMs).toBeLessThan(2_000)
-  await new Promise((resolve) => setTimeout(resolve, 2_200))
+  expect(shaped<{ durationMs: number }>(ran.body).durationMs).toBeLessThan(commands.timeout + 1_700)
+  if (process.platform === "win32") {
+    const child = Number(readFileSync(left + ".pid", "utf8").trim())
+    expect(child).toBeGreaterThan(0)
+    expect(() => process.kill(child, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }))
+  } else await new Promise((resolve) => setTimeout(resolve, 2_200))
   expect(existsSync(left)).toBe(false)
 })
 
@@ -141,7 +159,7 @@ test("keeps only the end of very long output", async () => {
   const { post } = await startAlone()
 
   const ran = await post("/v1/exec", {
-    command: "printf 'é%.0s' $(seq 1 40000); echo; echo last line"
+    command: commands.long
   })
   const { output, outputPath } = shaped<{ output: string; outputPath: string }>(ran.body)
   expect(
@@ -157,7 +175,7 @@ test("runs a command in the background, lists it with its workspace, and reports
   const tasks = `/v1/workspaces/${workspace}/exec-tasks`
 
   const started = await post("/v1/exec", {
-    command: "echo first; echo second; sleep 30",
+    command: commands.background,
     description: "Dev server",
     run_in_background: true,
     callerAgentId: chat
@@ -210,8 +228,8 @@ test("an agent runs commands on another machine and hears when they finish", asy
 
   const { result } = await tools.result(`async () => {
     const laptop = await machines.get("Laptop")
-    const here = await laptop.exec({ command: "pwd", cwd: ${JSON.stringify(laptop.folder)} })
-    const later = await laptop.exec({ command: "sleep 1; echo built; exit 2", description: "Build", run_in_background: true })
+    const here = await laptop.exec({ command: ${JSON.stringify(commands.folder)}, cwd: ${JSON.stringify(laptop.folder)} })
+    const later = await laptop.exec({ command: ${JSON.stringify(commands.build)}, description: "Build", run_in_background: true })
     return { output: here.output, taskId: later.taskId }
   }`)
   expect(result).toMatchObject({ output: `${laptop.folder}\n` })
@@ -252,7 +270,7 @@ test("keeps a copy of a workspace on another machine current, and deletes it whe
     pendingChanges: false,
     lastSync: { files: 2 }
   })
-  expect(first.path.startsWith(laptop.services.attachments.root.replace(/\/[^/]*$/, ""))).toBe(true)
+  expect(first.path.startsWith(dirname(laptop.services.attachments.root))).toBe(true)
   expect(readFileSync(join(first.path, "app.ts"), "utf8")).toBe("one\n")
   expect(existsSync(join(first.path, "node_modules"))).toBe(false)
   expect(gitIn(first.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("feature")
