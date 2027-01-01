@@ -31,7 +31,12 @@ fn State.selection(s: State, button: kit.DialogResult) -> Option<client.launch.M
             .Cancel => .Some(.Login(.NotNow))
             .Back => .None
         }
-        .Refused(_, _) => if button == .Confirm { .Some(.Retry) } else { .None }
+        .Refused(choice, _) => match button {
+            .Confirm => .Some(.Retry)
+            .Cancel => if choice is .Folder(_, _) { .Some(.Allow(.Decline)) } else { .Some(.Login(.NotNow)) }
+            .Alternate => if choice is .Login(_, .Transfer) { .Some(.Login(.SignIn)) } else { .None }
+            .Back => .None
+        }
         .None | .Waiting(_, _) | .Sending(_) => .None
     }
 }
@@ -76,7 +81,7 @@ priv fn submitting(choice: client.launch.Choice) -> kit.Dialog {
         .Folder(_, .Allow) => "Waiting for access…"
         .Login(_, .Transfer) => "Transferring…"
         .Login(_, .SignIn) => "Opening sign-in…"
-        _ => "Saving…"
+        .Folder(_, .Decline | .Unrecognized(_)) | .Login(_, .NotNow | .Unrecognized(_)) => "Saving…"
     }
     opts
 }
@@ -106,13 +111,16 @@ pub fn State.draw_prompt(s: State, p: kit.Palette, mut v: ui.View<kit.DialogMsg>
         .Setup(_, .Sending(choice) | .Waiting(_, choice)) => submitting(choice)
         .Setup(_, .Refused(choice, reason)) => {
             let item = submitting(choice)
+            item.cancel_title = "Not Now"
+            if choice is .Login(_, .Transfer) { item.alternate_title = "Sign In…" }
             item.status = ""
             item.text = reason.clone()
             item.can_confirm = true
             item.confirm_title = "Try Again"
             item
         }
-        _ => return
+        .Ready | .Opening | .Reading | .Updating(_) | .Server(_, _) | .Health(_, .Starting | .Upgrade(_), _)
+        | .Checking | .Asking(_) | .Setup(_, .None) | .Saving | .Writing | .Problem(_) => return
     }
     kit.dialog(mut v, "prompt", s.sheet, opts, p, { m => m.clone() }) { mut _v, _w => }
 }

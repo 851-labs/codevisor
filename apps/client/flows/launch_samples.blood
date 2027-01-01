@@ -34,11 +34,13 @@ fn LaunchSample.steps(stage: LaunchSample) -> Vec<window.Msg> {
     let health = api.HealthResponse { ok: true, version: "1", database: .Ready }
     match stage {
         .Git => health.git = .Some(.Missing)
-        .Account => status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+        .Account => status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {
+            email: .Some("sample@example.invalid")
+        })
         .Folder => status.folders = .Some([api.FirstRunFolder {
             id: "documents", name: "Documents", path: "/sample/Documents", projects: ["ledger", "emojis"]
         }])
-        _ => {}
+        .Harnesses | .Projects | .Models | .Ready => {}
     }
     let events: Vec<window.Msg> = [
         .Launch(.Begin), .Launch(.Opened(.Fresh)), .Launch(.Reach(.Online))

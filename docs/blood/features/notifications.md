@@ -40,9 +40,9 @@ Settings imported WAV, MP3, M4A, AIFF and CAF and invoked each preview. All five
 
 ## Linux verification
 
-Two real chats on the scratch server shared a split. With the window minimized, a completion on the opposite side produced one desktop banner. Its action raised the workspace, selected that pane and advanced the read receipt. Both directions worked in light and dark. Reopening the window after quitting restored the chats in separate tabs, so the split had to be made again for the second run.
+Two real chats on the scratch server shared a split. With the window minimized, a completion on the opposite side produced one desktop banner. Its action raised the workspace, selected that pane and advanced the read receipt. Both directions worked in light and dark. The split was recreated between runs before the layout fix in #3166.
 
-With a scratch server, a simulated harness and the Linux desktop service, a child completing out of view was silent. Opening its transcript marked the child read. Finishing while focused stayed silent, and finishing while minimized delivered one banner. Clicking restored that transcript. A different chat’s banner left the reader and opened that chat without reading the child. The reader now supplies its own machine and chat because the selected tab behind it is hidden.
+With a scratch server, a simulated harness and the Linux desktop service, a child completing out of view was silent. Opening its transcript hid the parent immediately. Read receipts now wait until the child text is loaded, including the list of visible chats sent to machines. Finishing while focused stayed silent, and finishing while minimized delivered one banner. Clicking restored that transcript. A different chat’s banner left the reader and opened that chat without reading the child. The reader now supplies its own machine and chat because the selected tab behind it is hidden.
 
 Pausing the client across a completion and workspace archive produced no alert on resume or restore. Tests cover both delivery orders. A later agent archive withdraws an existing error banner when the update arrives. For a child without a tab the scratch server returned success and showed the archive in navigation, but its event socket only delivered the change on the next write.
 

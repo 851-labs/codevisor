@@ -73,7 +73,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Launch(m) => {
             if m is .Opened(_) { cmds.after(std.time.millis(6000), .Launch(.Slow)) }
             if m is .Health(_, _) { cmds.after(std.time.millis(2000), .Launch(.Probe)) }
-            let _ = s.launch.on(move m)
+            if s.launch.on(move m) is .SignIn {
+                s.handle(.OpenSettings(client.settings.pages.sign_in_row("claude-code")), mut cmds)
+            }
             if s.launch.gate is .Server(_, .Starting) {
                 for machine in s.known.machines {
                     if machine.id.text == "local" { let _ = s.launch.on(.Reach(machine.reach.clone())) }

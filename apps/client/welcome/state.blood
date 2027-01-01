@@ -1,6 +1,6 @@
 namespace client.welcome
 
-pub enum Out { None, Open, Check, Save, Reveal }
+pub enum Out { None, Open, Check, Save, Reveal, SignIn }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 pub struct State {
     pub gate: client.launch.Gate = .Ready
@@ -123,7 +123,12 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
             let .Asking(id) | .Setup(_, .Waiting(id, _)) = s.gate else { return .None }
             if id != answer.id { return .None }
             match answer.result {
-                .Ok(value) => return s.status(value)
+                .Ok(value) => {
+                    let sign_in = s.gate is .Setup(_, .Waiting(_, .Login(_, .SignIn)))
+                    let result = s.status(value)
+                    if sign_in && value.claude_code_login is .None { return .SignIn }
+                    return result
+                }
                 .Err(why) => {
                     if s.gate is .Setup(p, .Waiting(_, q)) {
                         s.gate = .Setup(p.clone(), .Refused(q.clone(), why.message()))
@@ -131,7 +136,11 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
                 }
             }
         }
-        .Updated(status) => if s.gate is .Checking | .Asking(_) | .Setup(_, _) { return s.status(status) }
+        .Updated(status) => if s.gate is .Checking | .Asking(_) | .Setup(_, _) {
+            // The socket may clear the question before the request confirms the sign-in handoff.
+            if s.gate is .Setup(_, .Waiting(_, .Login(_, .SignIn))) { return .None }
+            return s.status(status)
+        }
         .Catalog(step) => {
             s.catalog = .Loaded(step.clone())
             if s.gate is .Setup(p, ask) && p.projects.settled() {
@@ -140,10 +149,10 @@ priv fn State.advance(mut s: State, move m: client.launch.Msg) -> Out {
                 s.gate = .Setup(move update, ask.clone())
             }
         }
-        .Allow(access) => if s.gate is .Setup(p, .Folders(folder)) {
+        .Allow(access) => if s.gate is .Setup(p, .Folders(folder) | .Refused(.Folder(folder, _), _)) {
             s.gate = .Setup(p.clone(), .Sending(.Folder(folder.clone(), move access)))
         }
-        .Login(choice) => if s.gate is .Setup(p, .Login(login)) {
+        .Login(choice) => if s.gate is .Setup(p, .Login(login) | .Refused(.Login(login, _), _)) {
             s.gate = .Setup(p.clone(), .Sending(.Login(login.clone(), move choice)))
         }
         .Help(target) => {

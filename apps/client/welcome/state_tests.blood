@@ -172,3 +172,34 @@ test "three login choices send one distinct request each and keep the prompt thr
         assert !s.prompting()
     }
 }
+
+test "the accepted sign-in reply hands off once even if the socket cleared the question first" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Login(.SignIn))
+    let id = core.RequestId.new(10)
+    let _ = s.on(.Sent(id))
+    assert s.on(.Updated(complete_setup())) is .None
+    assert s.prompting()
+    let reply = client.launch.Answer { id, result: .Ok(complete_setup()) }
+    assert s.on(.Answer(reply.clone())) is .SignIn
+    assert !s.prompting()
+    assert s.on(.Answer(move reply)) is .None
+}
+
+test "a rejected transfer still lets the user choose sign-in or defer" {
+    let s = started(.Fresh)
+    let status = complete_setup()
+    status.claude_code_login = .Some(api.FirstRunClaudeCodeLogin {})
+    let _ = s.on(.Updated(move status))
+    let _ = s.on(.Login(.Transfer))
+    let id = core.RequestId.new(8)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Answer(client.launch.Answer { id, result: .Err(.Unreachable { reason: "Away" }) }))
+    assert s.selection(.Cancel) is .Some(.Login(.NotNow))
+    let other = s.selection(.Alternate) ?? return assert false
+    let _ = s.on(move other)
+    assert s.question() is .Some(.Login(.SignIn))
+}
