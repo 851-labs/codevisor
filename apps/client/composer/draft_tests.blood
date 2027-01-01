@@ -1,0 +1,37 @@
+namespace client.composer
+
+priv fn example(id: str) -> client.models.Harness {
+    client.models.Harness {
+        id: id.clone(), title: id.clone(), account: .Some("first"), accounts: [
+            client.models.Account { id: "first", name: "First", available: true }
+            client.models.Account { id: "second", name: "Second", available: true }
+        ]
+        options: [client.models.Parameter {
+            id: .Config("model"), title: "Model", current: "a", choices: [
+                client.models.Choice { value: "a", title: "A" }
+                client.models.Choice { value: "b", title: "B" }
+            ]
+        }]
+    }
+}
+
+test "a draft remembers each harness choice locally and ignores replies from a previous machine" {
+    let s = State.new()
+    s.editor.reset("keep this")
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    s.picker = .Draft(Draft { target, catalog: .Loading(core.RequestId.new(2), .None) })
+    s.hear(client.models.Event { id: core.RequestId.new(1), answer: .Catalog(.Ok([])) })
+    assert s.selection() is .None
+    s.hear(client.models.Event {
+        id: core.RequestId.new(2), answer: .Catalog(.Ok([example("left"), example("right")]))
+    })
+    s.pick_draft(.Account("left", "second"))
+    s.choose(.Config("model"), "b")
+    s.pick_draft(.Harness("right"))
+    let .Some(right) = s.selection() else { assert false; return }
+    assert right.harness_id == "right" && right.config_selections.get("model")? == "a"
+    s.pick_draft(.Harness("left"))
+    let .Some(left) = s.selection() else { assert false; return }
+    assert left.harness_account_id == .Some("second") && left.config_selections.get("model")? == "b"
+    assert s.text() == "keep this"
+}
