@@ -11,10 +11,12 @@ export UNLOCALIZED_RESOURCES_FOLDER_PATH="$name.app/Contents/Resources"
 export DERIVED_FILE_DIR="$PWD/build/cef/derived"
 node scripts/chromium-artifact.mjs "$arch"
 node scripts/embed-chromium.mjs
-for helper in "$app/Contents/Frameworks/"*.app; do
-    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --timestamp=none \
-        --entitlements apps/macos/ChromiumHelper/entitlements.plist "$helper"
-done
+if [ -f "$app/Contents/Resources/AppIcon.icns" ]; then
+    for helper in "$app/Contents/Frameworks/"*.app; do
+        mkdir -p "$helper/Contents/Resources"
+        cp "$app/Contents/Resources/AppIcon.icns" "$helper/Contents/Resources/"
+    done
+fi
 sdk="apps/macos/Frameworks/Chromium/$arch"
 xcrun clang -std=c23 -fobjc-arc -Os -DWEB_ENGINE -dynamiclib -mmacosx-version-min=14 \
     -isystem "$sdk/sdk" packages/blood/webview/mac/page.m -framework ImageIO -framework CoreGraphics \

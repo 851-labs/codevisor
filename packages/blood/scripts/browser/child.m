@@ -10,6 +10,10 @@ extern void web_action(uint32_t, int32_t, const uint8_t *, size_t);
 extern uint64_t web_take(uint32_t, uint8_t *, size_t);
 extern uint64_t web_pixels(uint32_t, uint8_t *, size_t, uint32_t *, uint32_t *, double *);
 extern void web_stop(void);
+#ifndef WEB_ENGINE
+// With the packaged WebPage.dylib. The window here is a plain one, without a surface to attach a page to.
+uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view) { return 0; }
+#endif
 
 static uint64_t footprint(pid_t pid) {
     struct rusage_info_v4 info = {};

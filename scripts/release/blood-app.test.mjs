@@ -11,10 +11,11 @@ import {
   writeFileSync
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 
 import { bundleApp, clientLibraries } from "./blood-app/bundle.mjs"
+import { checkRelease, missingParts, PARTS, updateProblems } from "./blood-app/check.mjs"
 import { signApp, unsignedPrograms } from "./blood-app/sign.mjs"
 
 const onMac = { skip: process.platform === "darwin" ? false : "needs the tools of macOS" }
@@ -101,41 +102,108 @@ test("only requested client libraries sit next to Codevisor", onMac, (t) => {
   }
 })
 
-test(
-  "both client libraries get the app signature before the app and no entitlements",
-  {
-    skip: process.platform === "win32"
-  },
-  (t) => {
-    const root = mkdtempSync(join(tmpdir(), "blood-sign-"))
-    const folder = join(root, "app")
-    const macOS = join(folder, "Contents/MacOS")
-    mkdirSync(macOS, { recursive: true })
-    mkdirSync(join(folder, "Contents/Resources/server"), { recursive: true })
-    for (const name of ["Codevisor", ...libraries]) writeFileSync(join(macOS, name), name)
-    const log = join(root, "calls")
-    const tool = join(root, "codesign")
-    writeFileSync(tool, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$(dirname "$0")/calls"\n', {
-      mode: 0o755
-    })
-    const original = process.env.PATH
-    t.after(() => {
-      process.env.PATH = original
-      rmSync(root, { recursive: true, force: true })
-    })
-    process.env.PATH = `${root}:${original}`
-    signApp(folder, { identity: "fixture" })
-    const calls = readFileSync(log, "utf8").trim().split("\n")
-    assert.equal(calls.length, 5)
-    const flags = "--force --options runtime --timestamp --sign fixture"
-    assert.deepEqual(
-      calls.slice(1, 3).toSorted(),
-      libraries.map((name) => `${flags} ${join(macOS, name)}`).toSorted()
-    )
-    assert.ok(calls[3].startsWith(flags) && calls[3].endsWith(` ${folder}`))
-    assert.ok(calls[4].startsWith("--verify "))
+const CHROMIUM = "Chromium Embedded Framework.framework"
+
+function signedOrder(t, identity) {
+  const root = mkdtempSync(join(tmpdir(), "blood-sign-"))
+  const folder = join(root, "app")
+  const add = (path) => {
+    mkdirSync(dirname(join(folder, "Contents", path)), { recursive: true })
+    writeFileSync(join(folder, "Contents", path), path)
   }
-)
+  for (const name of ["Codevisor", ...libraries]) add(`MacOS/${name}`)
+  add("Helpers/codevisor-update")
+  add("Frameworks/WebPage.dylib")
+  add(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`)
+  for (const kind of ["", " (GPU)", " (Renderer)"])
+    add(`Frameworks/Codevisor Browser Helper${kind}.app/Contents/Info.plist`)
+  writeFileSync(
+    join(root, "codesign"),
+    '#!/bin/sh\nprintf "%s\\n" "$*" >> "$(dirname "$0")/calls"\n',
+    { mode: 0o755 }
+  )
+  const original = process.env.PATH
+  t.after(() => {
+    process.env.PATH = original
+    rmSync(root, { recursive: true, force: true })
+  })
+  process.env.PATH = `${root}:${original}`
+  signApp(folder, { identity })
+  const calls = readFileSync(join(root, "calls"), "utf8").trim().split("\n")
+  const verification = calls.pop()
+  const signed = calls.map((call) => {
+    const at = call.indexOf(` ${folder}`)
+    const path = call.slice(at + 1)
+    return { flags: call.slice(0, at), path: path.slice(folder.length + "/Contents/".length) }
+  })
+  return { signed, verification }
+}
+
+const notOnWindows = { skip: process.platform === "win32" }
+
+test("everything inside is signed before what holds it, and the app last", notOnWindows, (t) => {
+  const { signed, verification } = signedOrder(t, "fixture")
+  const paths = signed.map(({ path }) => path)
+  const before = (one, other) => assert.ok(paths.indexOf(one) < paths.indexOf(other), one)
+  assert.equal(new Set(paths).size, 10)
+  before(`Frameworks/${CHROMIUM}/Versions/A/Libraries/libvulkan.dylib`, `Frameworks/${CHROMIUM}`)
+  assert.equal(paths.at(-1), "")
+  for (const { flags } of signed)
+    assert.ok(flags.startsWith("--force --options runtime --timestamp --sign fixture"))
+  assert.ok(verification.startsWith("--verify "))
+})
+
+test("only the app and the page's own process get entitlements", notOnWindows, (t) => {
+  const { signed } = signedOrder(t, "fixture")
+  const entitled = signed.filter(({ flags }) => flags.includes("--entitlements"))
+  assert.deepEqual(
+    entitled.map(({ path, flags }) => [path, flags.split("/").slice(-2).join("/")]),
+    [
+      ["Frameworks/Codevisor Browser Helper (Renderer).app", "ChromiumHelper/entitlements.plist"],
+      ["", "release/app-entitlements.plist"]
+    ]
+  )
+})
+
+test("without a certificate nothing asks Apple for a timestamp", notOnWindows, (t) => {
+  const { signed } = signedOrder(t, "-")
+  for (const { flags } of signed) assert.ok(flags.startsWith("--force --sign -"))
+})
+
+test("the check names each part that is missing or empty", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "blood-parts-"))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  for (const part of PARTS) {
+    mkdirSync(dirname(join(folder, part)), { recursive: true })
+    writeFileSync(join(folder, part), part)
+  }
+  assert.deepEqual(missingParts(folder), [])
+  const adapter = "Contents/Frameworks/WebPage.dylib"
+  const helper =
+    "Contents/Frameworks/Codevisor Browser Helper (GPU).app/Contents/MacOS/Codevisor Browser Helper (GPU)"
+  rmSync(join(folder, adapter))
+  writeFileSync(join(folder, helper), "")
+  assert.deepEqual(missingParts(folder).toSorted(), [helper, adapter].toSorted())
+  assert.throws(() => checkRelease(folder, { version: "1.0.0", build: 1 }), /WebPage\.dylib/)
+})
+
+test("an app that could not update itself is refused", onMac, (t) => {
+  const contents = bundled(t)
+  const folder = dirname(contents)
+  const about = { version: "2.0.0", build: 6 }
+  const server = (buildNumber) =>
+    writeFileSync(
+      join(contents, "Resources/server/darwin-arm64/BUILD.json"),
+      JSON.stringify({ version: "2.0.0", buildNumber })
+    )
+  copyFileSync("/bin/ls", join(contents, "MacOS/Codevisor"))
+  server(6)
+  assert.deepEqual(updateProblems(folder, about), [
+    "the key of the update feed isn't the published one"
+  ])
+  server(5)
+  assert.match(updateProblems(folder, about)[0], /the server is 2\.0\.0 \(5\), not 2\.0\.0 \(6\)/)
+})
 
 test("a real rehearsal client requires both libraries in its own folder", (t) => {
   assert.deepEqual(clientLibraries(undefined), [])
