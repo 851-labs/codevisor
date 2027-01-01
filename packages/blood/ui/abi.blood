@@ -320,6 +320,16 @@ pub fn ImageId.is_none(id: ui.ImageId) -> bool { id.raw == 0u32 }
 /// than an uploaded image (`UI_IMAGE_EXTERNAL` in `ui_host_abi.h`).
 pub const IMAGE_EXTERNAL: u32 = 2147483648u32
 
+/// A place in a box, as a fraction of its sides.
+@derive(Copy, Eq, Show) pub struct Spot { x: f32, y: f32 }
+/// Where the corners of an image are in its box, for `View.image_between`. They must go around in this order, and the
+/// image must not fold over.
+@derive(Copy, Eq, Show) pub struct Corners {
+    top_left: Spot, top_right: Spot, bottom_right: Spot, bottom_left: Spot
+    /// How much of the width and of the height of the image a round corner takes, from 0 to a half.
+    round: Spot = Spot { x: 0.0, y: 0.0 }
+}
+
 /// External texture slots are 1 through this (`UI_MAX_EXTERNAL` in `ui_host_abi.h`).
 pub const MAX_EXTERNAL: u32 = 64u32
 

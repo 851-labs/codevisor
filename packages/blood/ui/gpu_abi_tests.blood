@@ -2140,3 +2140,18 @@ test "encode shadow visibility, reach, and gradient parity match quad f16 normal
     assert fb.quads[1u64].kind == QUAD_GRADIENT
 }
 
+
+test "the corners of an image fit into its texture coordinates, and never make a float that is no number" {
+    let whole = ui.Spot { x: 1.0, y: 1.0 }
+    let c = ui.Corners { top_left: ui.Spot { x: 0.0, y: 0.0 }, top_right: ui.Spot { x: 0.5, y: 0.25 }, bottom_right: whole, bottom_left: ui.Spot { x: -3.0, y: 9.0 } }
+    let im = ui.engine.image_inst(ui.Rect.new(0.0, 0.0, 10.0, 10.0), ui.Rect.zero(), ui.ImageId { raw: 1u32 }, 0u32, 1.0).with_corners(c)
+    assert (im.flags & ui.engine.IMAGE_CORNERS) != 0u32
+    // A clip keeps them.
+    assert (im.with_clip_ix(9u32).flags & ui.engine.IMAGE_CORNERS) != 0u32
+    let bits = [std.f32.to_bits(x) for x in std.simd.f32x4.to_array(im.uv)]
+    assert bits == [0u32, 16256u32 << 16u32 | 8128u32, 32512u32 << 16u32 | 32512u32, 32512u32]
+    for x in std.simd.f32x4.to_array(im.uv) { assert std.f32.is_finite(x) }
+    let faint = ui.engine.image_inst(ui.Rect.new(0.0, 0.0, 10.0, 10.0), ui.Rect.zero(), ui.ImageId { raw: 1u32 }, 0u32, 0.5)
+    let soft = std.simd.f16x4.to_array(faint.with_corners(ui.Corners { round: ui.Spot { x: 0.25, y: 3.0 }, ..c }).tint)
+    assert soft[0].to_f32() == 0.25 && soft[1].to_f32() == 0.5 && soft[3].to_f32() == 0.5
+}

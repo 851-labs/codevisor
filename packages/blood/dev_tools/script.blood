@@ -66,6 +66,12 @@ priv fn number(word: str) -> f64 fails { std.Malformed } {
     if !(x >= -100000.0 && x <= 100000.0) { fail std.Malformed { at: 0 } }
     x
 }
+/// A key comes up again after it was pressed, as on a keyboard. macOS says nothing of that while Command is down.
+priv fn released(down: Action) -> Option<Action> {
+    let .Event { mods, a, .. } = down else { return .None }
+    if mods & 1 != 0 { return .None }
+    .Some(.Event { kind: ui.engine.EV_KEY_UP, mods, a, b: 0 })
+}
 /// Seconds from 0 to 600.
 priv fn seconds(word: str) -> f64 fails { std.Malformed } {
     let x = number(word)?
@@ -258,13 +264,18 @@ priv fn add_line(mut out: Vec<Step>, line: str) fails { std.Malformed } {
             })
         }
         .Wheel => wheel(mut out, at, n[0], n[1], n[2])
-        .Key => out.push(Step { at_ms: at, action: key(rest)? })
+        .Key => {
+            let down = key(rest)?
+            out.push(Step { at_ms: at, action: down.clone() })
+            if released(down) is .Some(up) { out.push(Step { at_ms: at, action: up }) }
+        }
         .Type => {
             let i: u64 = 0
             for c in rest.chars() {
-                out.push(Step {
-                    at_ms: at + i * 30, action: .Event { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: c.to_i32() }
-                })
+                let at_ms = at + i * 30
+                let letter: i32 = c.to_i32()
+                out.push(Step { at_ms, action: .Event { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: letter } })
+                out.push(Step { at_ms, action: .Event { kind: ui.engine.EV_KEY_UP, mods: 0, a: letter, b: 0 } })
                 i += 1
             }
         }
@@ -343,9 +354,9 @@ fn parse_line(line: str) -> Option<Vec<Step>> {
     // Nobody watches these letters come in.
     let typed: u64 = 0
     for s in mut out {
-        if s.action is .Event { kind, .. } && kind == ui.engine.EV_TEXT {
+        if s.action is .Event { kind, .. } && (kind == ui.engine.EV_TEXT || kind == ui.engine.EV_KEY_UP) {
             s.at_ms = typed / 4
-            typed += 1
+            if kind == ui.engine.EV_KEY_UP { typed += 1 }
         }
     }
     .Some(move out)

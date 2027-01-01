@@ -929,7 +929,7 @@ priv fn emit_tris_before(shown: ui.engine.Shown, limit_node: u64, mut bands: Dra
 
 /// Emits one live or ghost `ImageInst` for `shown` row `node`, returning its draw band if visible.
 @inline
-priv fn emit_image(shown: ui.engine.Shown, node: u64, image: ui.ImageId,
+priv fn emit_image(shown: ui.engine.Shown, node: u64, image: ui.ImageId, corners: Option<ui.Corners>,
     mut bands: DrawBands, mut fb: FrameBuffers) -> Option<u32> {
     let clip = safe_clip(shown.clip[node])
     if !touches_clip(shown.presented[node], clip, 0.0) { return .None }
@@ -944,6 +944,7 @@ priv fn emit_image(shown: ui.engine.Shown, node: u64, image: ui.ImageId,
     let flags: u32 = (if overlay { ui.engine.QUAD_OVERLAY } else { 0 })
         | (band << ui.engine.IMAGE_DRAW_BAND_SHIFT)
     let inst = ui.engine.image_inst(at, clip, image, flags, alpha)
+    if corners is .Some(c) { inst = inst.with_corners(c) }
     fb.images.push(apply_image_clip(inst, clip, shown.clip_radii_at(node), mut fb))
     .Some(band)
 }
@@ -960,7 +961,7 @@ priv fn emit_images_before(decl: ui.engine.Decl, shown: ui.engine.Shown, limit_n
         if node >= limit_node { break }
         bands.img_cur += 1u64
         if node < n && !im.image.is_none() {
-            if emit_image(shown, node, im.image, mut bands, mut fb) is .Some(band) {
+            if emit_image(shown, node, im.image, im.corners, mut bands, mut fb) is .Some(band) {
                 if ui.trace_active(trace) { ui.trace_img(mut trace, idx, band) }
             }
         }
@@ -1307,7 +1308,7 @@ priv fn emit_icons_before(decl: ui.engine.Decl, shown: ui.engine.Shown, theme: u
                     continue
                 }
                 let before = fb.images.len()
-                if emit_image(shown, node, im.image, mut bands, mut fb) is .Some(_) {
+                if emit_image(shown, node, im.image, .None, mut bands, mut fb) is .Some(_) {
                     if fb.ghost_images_from == fb.ghost_images_end {
                         fb.ghost_images_from = before
                     }

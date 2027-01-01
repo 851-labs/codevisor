@@ -63,6 +63,8 @@ pub const MAX_DRAW_BAND: u32 = 255u32
 pub const QUAD_DRAW_BAND_SHIFT: u32 = 8u32
 pub const QUAD_DRAW_BAND_MASK: u32 = 0xFF00u32
 pub const IMAGE_DRAW_BAND_SHIFT: u32 = 8u32
+/// Bit 6 of `ImageInst.flags`: `uv` holds the four corners that the image lies between, see `with_corners`.
+pub const IMAGE_CORNERS: u32 = 64u32
 pub const IMAGE_DRAW_BAND_MASK: u32 = 0xFF00u32
 /// Bits 8..15 in `TriInst.meta[1]` and `StrokeInst.meta[2]`: ascending draw band (`0..=255`).
 pub const TRI_BAND_SHIFT: u32 = 8u32
@@ -367,9 +369,10 @@ pub struct ImageInst {
     rect: simd<f32, 4>
     /// The clip rect in points: all-zero leaves the image unclipped, one with no area hides it.
     clip: simd<f32, 4>
-    /// The sampled part of the image: u0, v0, u1, v1, normalized.
+    /// The sampled part of the image: u0, v0, u1, v1, normalized. With `IMAGE_CORNERS` all of it is sampled, and
+    /// these are the bits of its corners in `rect`: each has x above y, from 0 to `CORNER_STEPS`.
     uv: simd<f32, 4>
-    /// Linear-premultiplied rgba the texels are multiplied by.
+    /// Linear-premultiplied rgba the texels are multiplied by. See `with_corners` for what it holds there.
     tint: simd<f16, 4>
     /// The `ImageId` the texels come from: an uploaded image, or `IMAGE_EXTERNAL` and a slot.
     image: u32
@@ -959,6 +962,28 @@ pub fn image_inst(rect: ui.Rect, clip: ui.Rect, image: ui.ImageId, flags: u32, a
         flags
     }
 }
+
+/// So many steps a corner has along a side of its rect. Fewer than 16 bits hold, so that the two halves of a corner
+/// are never the bits of a float that is no number, which a GPU may change.
+pub const CORNER_STEPS: u32 = 32512u32
+
+/// Lays the image between four corners of its rect instead of over all of it. The first two numbers of `tint` are how
+/// round it is then, as an image has no color of its own there but the opacity, which stays in the last.
+@budget(max_heap_allocs: 0)
+pub fn ImageInst.with_corners(im: ui.engine.ImageInst, c: ui.Corners) -> ui.engine.ImageInst {
+    let alpha = std.simd.f16x4.to_array(im.tint)[3].to_f32()
+    ui.engine.ImageInst {
+        tint: half4(std.num.clamp<f32>(c.round.x, 0.0, 0.5), std.num.clamp<f32>(c.round.y, 0.0, 0.5), 0.0, alpha)
+        flags: im.flags | ui.engine.IMAGE_CORNERS
+        uv: std.simd.f32x4.from_array([
+            corner_bits(c.top_left), corner_bits(c.top_right), corner_bits(c.bottom_right), corner_bits(c.bottom_left)
+        ]), ..im
+    }
+}
+@budget(max_heap_allocs: 0)
+priv fn corner_bits(p: ui.Spot) -> f32 { std.f32.from_bits(corner_step(p.x) << 16u32 | corner_step(p.y)) }
+@budget(max_heap_allocs: 0)
+priv fn corner_step(x: f32) -> u32 { (std.num.clamp<f32>(x, 0.0, 1.0) * ui.engine.CORNER_STEPS.to_f32() + 0.5).to_u32() }
 
 /// Routes `im`'s clip through `FrameBuffers.clips[clip_ix]` (supporting rounded corners).
 /// `NO_CLIP` clears the index bit and leaves `im.clip` inline; out-of-range indices fail closed.

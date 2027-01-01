@@ -1106,12 +1106,16 @@ test "Wheel and Pan Pass bubble to enclosing on_input, and stop at blockers" {
         host_send(mut sh, host_ev(ui.engine.EV_TEXT, 0u32, 0, 97, 3000u64), mut w, mut app)
         let n3 = app.events.len() - 1u64
         if app.events[n3].ev.kind is .Text { text: got } { assert got == "a" } else { assert false }
+        assert app.events[n3].ev.text_source == .Key
         assert !has_ev(app, 1u8, 6u8)
+        host_send(mut sh, host_ev(ui.engine.EV_TEXT, 16u32, 0, 97, 3100u64), mut w, mut app)
+        assert app.events[app.events.len() - 1u64].ev.text_source == .HeldKey
 
         let n4 = app.events.len()
         w.input_with(mut app, .Commit { text: "é", composed: true }, app_draw, app_on)
         assert app.events.len() == n4 + 1u64
         if app.events[n4].ev.kind is .Text { text: got } { assert got == "é" } else { assert false }
+        assert app.events[n4].ev.text_source == .Composition
 
         let n5 = app.events.len()
         w.input_with(mut app, .Preedit { text: "ni", cursor_start: 0u32, cursor_end: 2u32 }, app_draw, app_on)
