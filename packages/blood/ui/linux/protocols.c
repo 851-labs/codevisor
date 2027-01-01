@@ -7,6 +7,7 @@
 #include "protocols/xdg-activation-v1.inc"
 #include "protocols/xdg-decoration-unstable-v1.inc"
 #include "protocols/xdg-foreign-unstable-v2.inc"
+#include "protocols/xdg-output-unstable-v1.inc"
 #include "protocols/text-input-unstable-v3.inc"
 #include "protocols/primary-selection-unstable-v1.inc"
 #include "protocols/pointer-gestures-unstable-v1.inc"

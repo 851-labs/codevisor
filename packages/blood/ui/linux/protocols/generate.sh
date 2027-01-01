@@ -7,7 +7,7 @@ from=$(pkg-config --variable=pkgdatadir wayland-protocols)
 rm -f ./*.h ./*.inc
 for path in stable/xdg-shell/xdg-shell stable/viewporter/viewporter stable/tablet/tablet-v2 staging/fractional-scale/fractional-scale-v1 \
     staging/cursor-shape/cursor-shape-v1 staging/xdg-activation/xdg-activation-v1 unstable/xdg-decoration/xdg-decoration-unstable-v1 \
-    unstable/xdg-foreign/xdg-foreign-unstable-v2 \
+    unstable/xdg-foreign/xdg-foreign-unstable-v2 unstable/xdg-output/xdg-output-unstable-v1 \
     unstable/text-input/text-input-unstable-v3 unstable/primary-selection/primary-selection-unstable-v1 \
     unstable/pointer-gestures/pointer-gestures-unstable-v1; do
     name=$(basename "$path")

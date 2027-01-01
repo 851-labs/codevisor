@@ -10,14 +10,17 @@
 #include "protocols/xdg-activation-v1.h"
 #include "protocols/xdg-decoration-unstable-v1.h"
 #include "protocols/xdg-foreign-unstable-v2.h"
+#include "protocols/xdg-output-unstable-v1.h"
 #include "protocols/xdg-shell.h"
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 
 typedef struct Output {
     struct wl_output *output;
+    struct zxdg_output_v1 *places;
     uint32_t name;
     int32_t x, y, width_px, height_px, scale, transform, mhz;
+    int32_t width, height; // In points of the desktop, where `places` says it. `scale` is rounded up, so it can't.
     struct Output *next;
 } Output;
 
@@ -70,6 +73,7 @@ extern struct Wayland {
     struct zwp_pointer_gesture_pinch_v1 *pinch;
     struct xdg_activation_v1 *activation;
     struct zxdg_exporter_v2 *exporter;
+    struct zxdg_output_manager_v1 *placing;
     Output *outputs;
     Window *keyed, *pointed; // The windows with the keyboard and the pointer.
     uint32_t serial, pointer_serial, press_serial; // Of the last thing the person did, of the pointer's arrival, and of a press.

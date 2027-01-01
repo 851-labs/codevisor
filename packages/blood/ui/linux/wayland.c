@@ -269,7 +269,8 @@ static bool wayland_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     const Output *o = native_of(from)->output ? native_of(from)->output : wl.outputs;
     if (!o || !o->scale) return false;
     const bool turned = o->transform & 1;
-    const float width = (float)(turned ? o->height_px : o->width_px) / (float)o->scale, height = (float)(turned ? o->width_px : o->height_px) / (float)o->scale;
+    const float width = o->width ? (float)o->width : (float)(turned ? o->height_px : o->width_px) / (float)o->scale;
+    const float height = o->height ? (float)o->height : (float)(turned ? o->width_px : o->height_px) / (float)o->scale;
     *out = (DisplayMetrics){ 0 };
     out->frame = out->visible = (blood_f32x4){ (float)o->x, (float)o->y, width, height };
     out->scale = w->scale;
@@ -599,9 +600,10 @@ static const struct zwp_text_input_v3_listener text_listener = {
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y, int32_t w_mm, int32_t h_mm, int32_t subpixel, const char *make, const char *model, int32_t transform) {
     (void)output; (void)w_mm; (void)h_mm; (void)subpixel; (void)make; (void)model;
     Output *o = data;
+    o->transform = transform;
+    if (o->places) return;
     o->x = x;
     o->y = y;
-    o->transform = transform;
 }
 static void output_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width, int32_t height, int32_t mhz) {
     (void)output;
@@ -616,12 +618,36 @@ static void output_text(void *data, struct wl_output *output, const char *text) 
 static const struct wl_output_listener output_listener = {
     .geometry = output_geometry, .mode = output_mode, .done = output_done, .scale = output_scale, .name = output_text, .description = output_text,
 };
+static void places_position(void *data, struct zxdg_output_v1 *places, int32_t x, int32_t y) {
+    (void)places;
+    ((Output *)data)->x = x;
+    ((Output *)data)->y = y;
+}
+static void places_size(void *data, struct zxdg_output_v1 *places, int32_t width, int32_t height) {
+    (void)places;
+    ((Output *)data)->width = width;
+    ((Output *)data)->height = height;
+}
+static void places_done(void *data, struct zxdg_output_v1 *places) { (void)data; (void)places; }
+static void places_text(void *data, struct zxdg_output_v1 *places, const char *text) { (void)data; (void)places; (void)text; }
+static const struct zxdg_output_v1_listener places_listener = {
+    .logical_position = places_position, .logical_size = places_size, .done = places_done, .name = places_text, .description = places_text,
+};
+// The screens can be there before `placing`, and one can come later.
+static void place_outputs(void) {
+    for (Output *o = wl.outputs; wl.placing && o; o = o->next) {
+        if (o->places) continue;
+        o->places = zxdg_output_manager_v1_get_xdg_output(wl.placing, o->output);
+        zxdg_output_v1_add_listener(o->places, &places_listener, o);
+    }
+}
 static void add_output(uint32_t name, uint32_t version) {
     Output *o = calloc(1, sizeof *o);
     if (!o) return;
     *o = (Output){ .output = bind(name, &wl_output_interface, version, 4u), .name = name, .scale = 1, .next = wl.outputs };
     wl_output_add_listener(o->output, &output_listener, o);
     wl.outputs = o;
+    place_outputs();
 }
 static bool leaves_output(void *window, void *output) {
     Window *w = window;
@@ -646,6 +672,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     BIND(activation, xdg_activation_v1, 1u)
     BIND(exporter, zxdg_exporter_v2, 1u)
     BIND(selections, zwp_primary_selection_device_manager_v1, 1u)
+    BIND(placing, zxdg_output_manager_v1, 3u)
 #undef BIND
     if (!strcmp(interface, wl_output_interface.name)) add_output(name, version);
 }
@@ -656,6 +683,7 @@ static void registry_remove(void *data, struct wl_registry *registry, uint32_t n
         if (o->name != name) continue;
         *at = o->next;
         (void)ui_host_table_for_each(&g_windows, leaves_output, o);
+        if (o->places) zxdg_output_v1_destroy(o->places);
         wl_output_destroy(o->output);
         free(o);
         return;
@@ -676,6 +704,7 @@ const Desktop *wayland_connect(void) {
         memset(&wl, 0, sizeof wl);
         return NULL;
     }
+    place_outputs();
     xdg_wm_base_add_listener(wl.shell, &shell_listener, NULL);
     wl_seat_add_listener(wl.seat, &seat_listener, NULL);
     wayland_open_boards();
