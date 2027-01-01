@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreAudio/CoreAudio.h>
@@ -30,6 +31,8 @@ static size_t transfer(Ring *r, void *buffer, size_t n, bool write, bool whole) 
 
 typedef struct {
     AudioUnit unit;
+    AudioDeviceID inputDevice, outputDevice;
+    NSTimeInterval nextCheck;
     enum { PREVIEW, PERMISSION, STARTING, RUNNING, FAILED } phase;
     Ring mic, speaker;
     int16_t input[4096];
@@ -56,14 +59,22 @@ static OSStatus capture(void *ptr, AudioUnitRenderActionFlags *flags, const Audi
     return noErr;
 }
 
-static int start(Device *d, bool duplex) {
-    AudioObjectPropertyAddress outputDevice = {
-        kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
-    };
+static AudioDeviceID defaultDevice(AudioObjectPropertySelector selector) {
+    AudioObjectPropertyAddress property = {selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     AudioDeviceID device = kAudioObjectUnknown;
     UInt32 size = sizeof device;
-    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &outputDevice, 0, NULL, &size, &device) != noErr ||
-        device == kAudioObjectUnknown) return 3;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &property, 0, NULL, &size, &device) != noErr)
+        return kAudioObjectUnknown;
+    return device;
+}
+
+static int start(Device *d, bool duplex) {
+    d->outputDevice = defaultDevice(kAudioHardwarePropertyDefaultOutputDevice);
+    if (d->outputDevice == kAudioObjectUnknown) return 3;
+    if (duplex) {
+        d->inputDevice = defaultDevice(kAudioHardwarePropertyDefaultInputDevice);
+        if (d->inputDevice == kAudioObjectUnknown) return 3;
+    }
     AudioComponentDescription desc = {
         kAudioUnitType_Output,
         duplex ? kAudioUnitSubType_VoiceProcessingIO : kAudioUnitSubType_DefaultOutput,
@@ -87,6 +98,13 @@ static int start(Device *d, bool duplex) {
     return 1;
 }
 
+void cv_voice_permissions(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"];
+        [NSWorkspace.sharedWorkspace openURL:url];
+    });
+}
+
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof *d);
     if (d) d->phase = duplex ? PERMISSION : PREVIEW;
@@ -96,7 +114,16 @@ uint64_t cv_voice_open(uint64_t duplex) {
 uint64_t cv_voice_status(uint64_t handle) {
     @autoreleasepool {
         Device *d = (Device *)handle;
-        if (!d || d->phase == FAILED || atomic_load(&d->error)) return 3;
+        if (!d || d->phase == FAILED) return 3;
+        if (d->phase == RUNNING && d->inputDevice != kAudioObjectUnknown) {
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            if (now >= d->nextCheck || atomic_load(&d->error)) {
+                d->nextCheck = now + 1;
+                if (d->inputDevice != defaultDevice(kAudioHardwarePropertyDefaultInputDevice) ||
+                    d->outputDevice != defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)) return 4;
+            }
+        }
+        if (atomic_load(&d->error)) return 3;
         if (d->phase == RUNNING) return 1;
         bool duplex = d->phase != PREVIEW;
         if (duplex) {

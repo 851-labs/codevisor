@@ -31,6 +31,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<client.voice.Job, client.voice
                     job = line.next()
                 }
             }
+            .Permissions => { client.voice.device.Native.permissions(); job = line.next() }
             .Accept(_) | .Mute(_) | .Stop => job = line.next()
         }
     }
@@ -46,7 +47,7 @@ priv fn follow(line: worker.WorkerEnd<client.voice.Job, client.voice.Event>, id:
     s.silence.resize_u8(1920, 0)
     let result = s.listen(line)
     if s.peer != 0 { screen_media.channel.close(s.peer) }
-    if device != 0 { client.voice.device.Native.close(device) }
+    if s.device != 0 { client.voice.device.Native.close(s.device) }
     match move result {
         .Closed => .None
         .TimedOut => line.next()
@@ -59,6 +60,7 @@ priv fn Stream.listen(mut s: Stream, line: worker.WorkerEnd<client.voice.Job, cl
     client.voice.device.Native, screen_media.channel.Native, worker.Wake, std.sys.Clock
 } {
     let start = worker.now_ms()
+    let opened = start
     loop {
         match move line.next_within(5) {
             .Closed => return .Closed
@@ -75,14 +77,24 @@ priv fn Stream.listen(mut s: Stream, line: worker.WorkerEnd<client.voice.Job, cl
                         s.phase = .Connecting
                     }
                     .Mute(value) => s.muted = value
-                    .Start | .Play(_) => {}
+                    .Start | .Play(_) | .Permissions => {}
                 }
             }
             .TimedOut => {}
         }
         let now = worker.now_ms()
         let sound: Option<client.voice.Sound> = match client.voice.device.status(s.device) {
-            .Opening => if now > start + 120000 { .Some(.Failed(.Timeout)) } else { .None }
+            .RouteChanged => {
+                // A new default route needs its own echo canceller. Keep the peer, mute and timer.
+                client.voice.device.Native.close(s.device)
+                let duplex = if s.phase is .Preview(_, _, _) | .Draining(_) { 0u64 } else { 1u64 }
+                s.device = client.voice.device.Native.open(duplex)
+                s.speaker = []
+                s.render_at = 0
+                opened = now
+                .None
+            }
+            .Opening => if now > opened + 120000 { .Some(.Failed(.Timeout)) } else { .None }
             .Denied => .Some(.Failed(.MicrophoneDenied))
             .Unavailable => .Some(.Failed(.NoDevice))
             .Ready => if s.phase is .Waiting && now > start + 150000 { .Some(.Failed(.Timeout)) } else { s.tick(now) }

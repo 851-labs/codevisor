@@ -13,7 +13,7 @@ pub enum Call {
     Idle, Acquiring(Attempt), Dialing(Attempt), Connecting(Line), Live(Conversation)
     Failed(client.voice.Bot, client.voice.Failure)
 }
-pub enum Msg { Start(client.voice.Bot), Retry, ToggleMute, Stop, Event(client.voice.Event) }
+pub enum Msg { Start(client.voice.Bot), Permissions, Retry, ToggleMute, Stop, Event(client.voice.Event) }
 pub enum Effect { Ask(client.voice.Request), Send(client.voice.Job) }
 pub enum VoiceFlag { Unknown, Reading, Current, Writing(core.RequestId) }
 @derive(Copy) pub enum Anchor { Resting, Moving(f32, f32, f32, f32) }
@@ -71,6 +71,7 @@ pub fn State.on(mut s: State, move m: Msg, now: u64) {
     match move m {
         .Start(bot) => s.begin(move bot)
         .Stop => s.end()
+        .Permissions => if s.call is .Failed(_, .MicrophoneDenied) { s.send(s.serial, .Permissions) }
         .Retry => if s.call is .Failed(bot, _) { s.begin(bot.clone()) }
         .ToggleMute => if s.call is .Live(chat) {
             let c = chat.clone()
@@ -88,7 +89,13 @@ pub fn State.on(mut s: State, move m: Msg, now: u64) {
             if s.call is .Dialing(a) && a.id == id && a.bot.machine == machine {
                 match move reply {
                     .Err(error) => {
-                        s.fail(if error is .Unreachable { .. } { .Offline } else { .Provider(error.message()) })
+                        s.fail(match error {
+                            .Unreachable { .. } => .Offline
+                            .Interrupted { .. } => .Disconnected
+                            .Refused { status: 408 | 504, .. } => .Timeout
+                            .Refused { .. } => .Provider(error.message())
+                            .Unreadable { .. } => .Provider("The server couldn’t start this call. Try again.")
+                        })
                     }
                     .Ok(call) => {
                         if std.text.lower(call.session_id) != std.text.lower(a.bot.session) {

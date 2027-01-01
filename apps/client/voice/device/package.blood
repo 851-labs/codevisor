@@ -7,8 +7,8 @@ Package {
         linux: Link { c_sources: ["linux/device.c"], c_flags: ["-std=c23"], libs: ["dl"] }
         macos: Link {
             c_sources: ["mac/device.m"], c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AVFoundation", "Foundation", "AudioToolbox", "CoreAudio"]
+            frameworks: ["AppKit", "AVFoundation", "Foundation", "AudioToolbox", "CoreAudio"]
         }
-        windows: Link { c_sources: ["windows/device.c"], libs: ["ole32", "uuid"] }
+        windows: Link { c_sources: ["windows/device.c"], libs: ["ole32", "uuid", "shell32"] }
     }
 }
