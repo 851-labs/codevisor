@@ -34,12 +34,13 @@ Failure notices wrap the explanation in place so the cause stays readable withou
 
 **Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done.
 
+**Reading by keyboard.** Page Up, Page Down and Space leave 60 points of the visible text in place so the composer cannot hide a line between pages. If less than 120 points fit, half a page stays visible. When the top edge falls between paragraphs, resizing keeps the next paragraph at the same height.
+
 ## Left
 
 - [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
-- [ ] (S) Move through a long answer with arrows, Home, End and Page Up or Down, and jump back to the latest message.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
 - [ ] (M) Recognize a failure by the filled warning triangle and see the correct recovery action for each provider error.
 - [ ] (M) Retry an interrupted answer with the original attachments and open those files after the retry.

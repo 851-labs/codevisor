@@ -43,8 +43,12 @@ fn FrameLayout.remember_line(plan: FrameLayout, s: State, mut v: ui.View<Msg>) {
         if !(source.shape is .Prompt | .Reply) || !shown.removed_rows.is_empty() { return }
         let y = s.top - shown.y - shown.gap_above
         for b in shown.text_layout.texts {
-            if b.visible_lines == 0 || y < b.y || y >= b.y + b.height() || y >= b.clip_bottom { continue }
-            let at = b.line_at(y - b.y)
+            if b.visible_lines == 0 || y >= b.y + b.height() || y >= b.clip_bottom { continue }
+            // In the gap between blocks, pin the next visible line instead of the row's old pixel offset.
+            if b.y >= b.clip_bottom || shown.y + shown.gap_above + b.y >= plan.page_size.h - plan.page_size.cover {
+                continue
+            }
+            let at = b.line_at(std.num.max(0.0, y - b.y))
             let byte = shown.doc(s).pieces[b.piece].start + b.text.lines[at].start
             let line = ReadingLine {
                 row: shown.row, id: source.id, within: 0.0 - shown.y, point: .Text(byte)
