@@ -2,18 +2,20 @@
 
 ## Left
 
-Only the server of this computer is connected so far. The lines about the page wait for client-settings.
-
 - [ ] (L) Use my other machines: see them, open their chats, send and get answers through Codevisor Cloud.
-- [ ] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile.
+- [ ] (L) Connect directly over the local network when that works, go back to the Cloud when it doesn’t, and keep my chat open meanwhile. Recover after sleep or a network change.
 - [ ] (M) Tell starting, connecting, syncing, updating, restarting, offline and too old apart, and see what I can do about each.
 - [ ] (M) Keep working on one machine while another is away, slow or restarting.
-- [ ] (M) Be warned when the key of a machine has changed, and use it again only after Trust New Key.
+- [ ] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
 - [ ] (M) Keep the machines that the Swift app knows, without signing in or adding them again, and without seeing one twice.
-- [ ] (M) Turn on Connect over LAN, and read whether the app or its server lacks the permission for the local network.
-- [ ] (M) Open Machines in the settings with this Mac and the machines of my account, whether each is online and how it is connected.
-- [ ] (S) Give a machine another name and icon.
-- [ ] (S) Disconnect a machine after confirming it.
+- [ ] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
+- [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. Show how each is connected.
+- [ ] (S) Refresh the list and see machines come, go and change while I look at it.
+- [ ] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
+- [ ] (S) Disconnect a machine after a question that says what stays on it.
+- [ ] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
+- [ ] (M) Add a machine: what to install there, and how it appears.
+- [ ] (S) Adopt an old direct connection into my account without seeing the machine twice.
 - [ ] (S) Find a machine in a long list when I choose where to work.
 - [ ] (S) Be offered only what a machine can do, such as steering, simulators or search.
 
@@ -29,19 +31,6 @@ Only the server of this computer is connected so far. The lines about the page w
 Client `machines` registry, per-machine navigation cache and cloud account roster survive launch. Preserve credential references, key pins and LAN preference. Reachability, direct paths and latency are live. GET `/api/machines`, change/disconnect by device ID. Local/server `/v1/health`, `/info`, `/capabilities`, `/machine/stats`, `/cloud`, POST `/cloud/connect` and `/cloud/disconnect`, PUT `/cloud/direct-paths`, GET `/cloud/local-network` (all under `/v1`). Cloud presence and direct-path events drive reconnect. Shell socket `server.features.updated`, `navigation.changed`, `update.changed` and restart events update availability.
 
 **Reconsider** “Offline” can hide a permission block, trust change or minimum-version issue. Keep the actionable reason visible.
-
-## Left
-
-- [ ] (M) See my machines in Settings: this Mac, those of my account and old direct connections, each with its name, icon, system and whether it is reachable. There is no page yet.
-- [ ] (S) Refresh the list and see machines come, go and change while I look at it.
-- [ ] (S) Change the name and the icon of a machine, with Cancel and Save, and see the new one everywhere.
-- [ ] (S) Disconnect a machine after a question that says what stays on it.
-- [ ] (S) Understand why a machine is away: asleep or offline, blocked by a permission, too old, or with a new key. Each with the one thing that helps.
-- [ ] (M) Review a machine whose key has changed and trust the new key. Until then nothing is sent to it.
-- [ ] (M) Turn on Connect over LAN, and learn whether the app or the server lacks the Local Network permission, with a button to the right place.
-- [ ] (M) Add a machine: what to install there, and how it appears.
-- [ ] (L) Reach the machines of my account from anywhere, through the relay or over the LAN, and go on after sleep or a change of network. This waits for client-foundation.
-- [ ] (S) Adopt an old direct connection into my account without seeing the machine twice. This waits for client-foundation.
 
 ## Parity check
 
