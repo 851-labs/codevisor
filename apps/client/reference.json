@@ -227,6 +227,30 @@
   "new-project": ["press Project", "press Add Project…", "press Add project on Mac Studio"],
   "new-sandbox-full": ["press Project", "press ledger", "press Machine", "press GPU · At capacity"],
   "new-sandbox-linux": ["press Project", "press ledger", "press Machine", "press Linux"],
+  "pane-two": [
+    "press Add skin tones to the picker, unread",
+    "click 238 260",
+    "click 238 260",
+    "press Toggle Inspector",
+    "key cmd+d",
+    "press File",
+    "press README.md",
+    "click 446 65",
+    "move 620 110"
+  ],
+  "pane-three": [
+    "press Add skin tones to the picker, unread",
+    "click 238 260",
+    "click 238 260",
+    "press Toggle Inspector",
+    "key cmd+d",
+    "press File",
+    "press README.md",
+    "key shift+cmd+d",
+    "press Terminal",
+    "click 446 65",
+    "move 620 110"
+  ],
   "pane-terminal": ["press Terminal, nested tab", "move 620 110"],
   "pane-browser": ["press localhost:3000, nested tab", "move 620 110"],
   "pane-editor": [

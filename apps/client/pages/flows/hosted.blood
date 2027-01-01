@@ -40,14 +40,14 @@ pub fn State.draw_hosted<M: std.Storable>(
                 if several {
                     v.col("bar", ui.Box { h: .Fixed(top) }) { mut v =>
                         v.scope("header", { (move m: Msg) -> M => send(move m) }) { mut v =>
-                            tab.draw_header(one, leaf, s.drag, p, mut v)
+                            tab.draw_header(one, leaf, s, p, mut v)
                         }
                     }
                 }
             }
         } else {
             v.scope("part", { (move m: Msg) -> M => send(move m) }) { mut v =>
-                tab.draw_leaf(one, several, s.drag, keys, p, mut v)
+                tab.draw_leaf(one, several, s, keys, p, mut v)
             }
         }
     }

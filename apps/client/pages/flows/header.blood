@@ -1,17 +1,38 @@
 namespace client.pages
 
-fn Leaf.header_icon(l: Leaf) -> kit.Symbol {
-    if l.descriptor is .Chat { attention, .. } {
+struct HeaderIcon { symbol: kit.Symbol, color: ui.Color, size: f32 = 13.0, status: str = "" }
+
+fn Leaf.header_icon(l: Leaf, tabs: Vec<client.workspaces.Tab>, p: kit.Palette) -> HeaderIcon {
+    if l.descriptor is .Chat { id, attention } {
         match attention {
-            .Working => return client.icons.Icon.Running.symbol()
-            .Unread => return client.icons.Icon.Unread.symbol()
-            .Failed { .. } => return client.icons.Icon.ChatFailed.symbol()
-            .Approval => return client.icons.Icon.NeedsApproval.symbol()
-            .Question => return client.icons.Icon.NeedsAnswer.symbol()
-            .None => {}
+            .Working => return HeaderIcon {
+                symbol: client.icons.Icon.Running.symbol(), color: p.secondary, status: ", working"
+            }
+            .Unread => return HeaderIcon {
+                symbol: client.icons.Icon.Unread.symbol(), color: p.blue, size: 23.0, status: ", unread"
+            }
+            .Failed { .. } => return HeaderIcon {
+                symbol: client.icons.Icon.ChatFailed.symbol(), color: p.red, status: ", failed"
+            }
+            .Approval => return HeaderIcon {
+                symbol: client.icons.Icon.NeedsApproval.symbol(), color: p.red, status: ", waiting for approval"
+            }
+            .Question => return HeaderIcon {
+                symbol: client.icons.Icon.NeedsAnswer.symbol(), color: p.red, status: ", waiting for an answer"
+            }
+            .None => {
+                for tab in tabs {
+                    if tab.content is .Chat { id: other, .. } && other == id && !tab.harness.is_empty() {
+                        return HeaderIcon { symbol: client.icons.for_harness(tab.harness), color: p.secondary }
+                    }
+                }
+            }
         }
     }
-    l.content.symbol()
+    if l.descriptor is .File { .. } {
+        return HeaderIcon { symbol: client.icons.Icon.File.symbol(), color: p.secondary, size: 11.0 }
+    }
+    HeaderIcon { symbol: l.content.symbol(), color: p.secondary, size: 11.0 }
 }
 
 /// Bind every command to the pane under the menu, even if a different pane has keyboard focus.
