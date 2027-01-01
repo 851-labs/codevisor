@@ -51,3 +51,15 @@ test "a New Chat draft follows a changed project on another machine after restar
     assert again.composer.text() == "continue here"
     assert again.target is .Remembered(id) && id == "two"
 }
+
+test "a restored draft keeps the sandbox with its own project and machine" {
+    let book = client.composer.DraftBook.new([])
+    let s = State.new()
+    s.restore_pane("abc", book)
+    s.restore(client.projects.LastTarget { machine: "studio", project: .Some("garden"), sandbox: .Some("orchard") })
+    write_words(mut s, "Keep this draft")
+    s.save_pane("abc", mut book)
+    let restored = State.new()
+    restored.restore_pane("abc", book)
+    assert restored.remembered() == s.remembered() && restored.composer.text() == "Keep this draft"
+}

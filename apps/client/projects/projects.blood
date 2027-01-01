@@ -42,6 +42,7 @@ pub service Projects {
 @derive(Eq, std.Json) pub struct LastTarget {
     pub machine: str
     pub project: Option<str>
+    pub sandbox: Option<str> = .None
 }
 
 pub enum History {

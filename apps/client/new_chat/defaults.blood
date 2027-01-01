@@ -78,7 +78,7 @@ pub fn State.remembered(s: State) -> Option<client.projects.LastTarget> {
         .Project { id, .. } | .Remembered(id) => .Some(id.clone())
         .Default | .Missing(_) => return .None
     }
-    .Some(client.projects.LastTarget { machine: machine.text.clone(), project })
+    .Some(client.projects.LastTarget { machine: machine.text.clone(), project, sandbox: s.profile_id() })
 }
 /// Save only explicit destinations. A pending clone has no local project ID.
 fn State.leaving(mut s: State) {
@@ -101,6 +101,7 @@ fn State.last_on(s: State, machine: str) -> Target {
 }
 
 pub fn State.restore(mut s: State, move choice: client.projects.LastTarget) {
+    s.place = if move choice.sandbox is .Some(id) { .Sandbox(move id) } else { .Host }
     s.machine = .Some(client.workspaces.MachineId { text: move choice.machine })
     s.target = if move choice.project is .Some(id) { .Remembered(move id) } else { .Scratch }
 }

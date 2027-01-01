@@ -189,8 +189,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
             s.setup = client.sandbox_setup.State.new()
             s.timing = .Stopped
             s.disclosure = .Closed
-            s.lookup = .Pending
-            s.composer = client.composer.State.new()
+            // The next prompt starts with the same model and account on this machine.
             s.composer.accepted()
             return .Some(.Open(move id, move chat, move choice))
         }
@@ -205,10 +204,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
 fn State.hear(mut s: State, move e: client.projects.Event) {
     if s.profiles is .Loading(request) && request == e.id && e.answer is .Profiles(result) {
         s.profiles = match result {
-            .Ok(page) => {
-                if s.place is .Sandbox(id) && !page.profiles.any({ p => p.id == id }) { s.place = .Host }
-                .Checking(request, page.profiles.clone())
-            }
+            .Ok(page) => .Checking(request, page.profiles.clone())
             .Err(why) => .Failed(why.message())
         }
         return
@@ -271,7 +267,11 @@ fn State.hear(mut s: State, move e: client.projects.Event) {
 
 pub fn State.added(mut s: State, move machine: client.workspaces.MachineId, move project: api.Project) {
     if !(s.progress is .Editing) { return }
-    if s.machine != .Some(machine.clone()) { s.leaving() }
+    if s.machine != .Some(machine.clone()) {
+        s.leaving()
+        s.place = .Host
+        s.profiles = .Initial
+    }
     let id = project.id.clone()
     let old = std.mem.replace(mut s.catalog, .Initial)
     let all: Vec<api.Project> = []

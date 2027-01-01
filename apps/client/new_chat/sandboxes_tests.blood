@@ -52,3 +52,38 @@ test "archived, destroying and unknown replies keep the allocation and draft for
     box.state = .Unrecognized("pending")
     assert received(prompt, box) is .Halted(_, _, .Unknown)
 }
+
+test "a missing saved sandbox never turns into a host send and retry checks the same profile" {
+    let known = client.samples.snapshot()
+    let s = State.new()
+    let profile = client.samples.orchard_profiles()[0].clone()
+    let choice = client.projects.LastTarget { machine: "laptop", project: .Some("ledger"), sandbox: .Some(profile.id.clone()) }
+    let saved = std.json.decode<client.projects.LastTarget>(std.json.encode(choice)) ?? return assert false
+    s.restore(move saved)
+    assert s.capacity() is .Checking
+    let id = core.RequestId.new(14)
+    s.profiles = .Loading(id)
+    s.hear(client.projects.Event { id, answer: .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [] })) })
+    s.checked(id, [])
+    assert s.remembered() == .Some(choice.clone())
+    assert s.availability(known) is .Blocked(.Unavailable)
+    let menu = s.machine_menu(known)
+    assert menu.options.any({ o => o.id == menu.selected && o.title == "Unavailable sandbox" })
+    s.pick_host(profile.id, known)
+    assert s.profiles is .Initial && s.capacity() is .Checking
+    s.profiles = .Checking(id, [profile.clone()])
+    s.checked(id, [(profile.id.clone(), .Prepare)])
+    assert s.capacity() is .Available
+    s.pick_host("laptop", known)
+    assert s.place is .Host && s.remembered() is .Some(target) && target.sandbox is .None
+}
+
+test "a project heading explicitly replaces a restored sandbox without changing the words" {
+    let s = State.new()
+    s.restore(client.projects.LastTarget { machine: "laptop", project: .None, sandbox: .Some("orchard") })
+    let c = ui.Cmds.new<client.composer.Msg>()
+    let _ = s.composer.on(.Edit(ui.AreaMsg { act: .Insert { text: "Keep it" } }), .Ready, mut c)
+    s.seed(client.workspaces.MachineId { text: "studio" }, "garden")
+    assert s.place is .Host && s.composer.text() == "Keep it"
+    assert s.remembered() is .Some(target) && target.machine == "studio" && target.project == .Some("garden")
+}
