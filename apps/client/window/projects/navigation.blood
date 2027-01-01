@@ -11,10 +11,10 @@ pub const NAVIGATION_KEY: str = "blood-navigation-v1"
 pub fn State.restore_navigation(mut s: State, json: Option<str>) {
     let .Some(text) = json else { return }
     let saved = std.json.decode<Journal>(text) catch { _ => {
-        s.history.layouts.unreadable()
+        s.history.kept.layouts.unreadable()
         return
     } }
-    s.history.layouts.waiting = move saved.closes
+    s.history.kept.layouts.waiting = move saved.closes
     if move saved.filing is .Some(record) { s.sidebar.resume_filing(move record) }
     s.sidebar.resume(move saved.changes)
     s.project_navigation(0)
@@ -22,9 +22,9 @@ pub fn State.restore_navigation(mut s: State, json: Option<str>) {
 }
 
 fn State.navigation_write(mut s: State, batch: core.RequestId) -> Option<client.pages.LayoutWrite> {
-    let closes = s.history.layouts.waiting.clone()
+    let closes = s.history.kept.layouts.waiting.clone()
     for page in s.pages { page.collect_closes(mut closes) }
-    if !s.history.layouts.navigation_needed(batch, s.sidebar.serial(), closes.clone()) { return .None }
+    if !s.history.kept.layouts.navigation_needed(batch, s.sidebar.serial(), closes.clone()) { return .None }
     let json = std.json.encode(Journal {
         changes: s.sidebar.pending(), closes: move closes, filing: .Some(s.sidebar.filing_record())
     })
@@ -43,18 +43,18 @@ fn State.project_navigation(mut s: State, now: u64) {
 
 /// Reopen only pages with outstanding requests, without selecting them.
 priv fn State.resume_closes(mut s: State, now: u64) {
-    if s.history.layouts.waiting.is_empty() { return }
+    if s.history.kept.layouts.waiting.is_empty() { return }
     for w in s.known.workspaces {
-        if !s.history.layouts.waiting.any({ r => r.workspace == w.id && r.machine == w.machine }) { continue }
+        if !s.history.kept.layouts.waiting.any({ r => r.workspace == w.id && r.machine == w.machine }) { continue }
         let visible = w.clone()
-        visible.tabs.retain { t => !s.history.layouts.waiting.any({ r =>
+        visible.tabs.retain { t => !s.history.kept.layouts.waiting.any({ r =>
             r.workspace == w.id && r.machine == w.machine && r.pane == t.id.text
         }) }
-        let page = s.history.layouts.open(visible)
-        page.resume_closes(w, s.history.layouts.waiting)
+        let page = s.history.kept.layouts.open(visible)
+        page.resume_closes(w, s.history.kept.layouts.waiting)
         s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), now)
         s.pages.push(move page)
-        s.history.layouts.waiting.retain { r => r.workspace != w.id || r.machine != w.machine }
-        if s.history.layouts.waiting.is_empty() { return }
+        s.history.kept.layouts.waiting.retain { r => r.workspace != w.id || r.machine != w.machine }
+        if s.history.kept.layouts.waiting.is_empty() { return }
     }
 }
