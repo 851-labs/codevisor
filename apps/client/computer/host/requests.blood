@@ -1,0 +1,87 @@
+namespace client.computer.host
+
+enum Await { Targets, Start, Stop(u64) }
+struct Pending { peer: u64, ticket: u64, until: u64, reply: Await }
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Message {
+    type: str
+    session_id: str = ""
+    tool: str = ""
+    arguments: api.Json = api.Json { text: "{}" }
+}
+@derive(std.Json) priv struct Selection { recording_id: Option<str> = .None }
+
+fn Host.handle(mut h: Host, event: client.mac_host.Event) {
+    if event is .Disconnected(peer) {
+        let i: u64 = 0
+        while i < h.pending.len() {
+            if h.pending[i].peer != peer { i += 1; continue }
+            let p = h.pending.remove(i) catch { std.NotFound => break }
+            if p.reply is .Targets { h.effects.push(.Device(105, p.ticket, "")) }
+        }
+        for i in 0..h.recordings.entries.len() {
+            if h.recordings.entries[i].peer == peer { h.stop(i, .SessionClosed) }
+        }
+        return
+    }
+    let .Request { peer, ticket, json } = event else { return }
+    let .Ok(m) = try std.json.decode<Message>(json) else { h.reject(ticket, "Invalid request."); return }
+    match m.type {
+        "closeSession" => {
+            for i in 0..h.recordings.entries.len() {
+                if h.recordings.entries[i].session == m.session_id { h.stop(i, .SessionClosed) }
+            }
+            h.text(ticket, "closed")
+        }
+        "finishTurn" => h.text(ticket, "turn finished")
+        "tool" => {
+            if (try h.request(peer, ticket, m)) is .Err(e) { h.reject(ticket, e.message) }
+        }
+        _ => h.reject(ticket, "Unsupported helper request")
+    }
+}
+
+priv fn Host.request(mut h: Host, peer: u64, ticket: u64, m: Message) fails { client.computer.Refusal } {
+    let session = m.session_id
+    match m.tool {
+        "list_recording_targets" => {
+            h.wait(peer, ticket, .Targets)
+            h.effects.push(.Device(101, ticket, ""))
+        }
+        "start_recording" => {
+            let options = client.computer.Recording.read(m.arguments.text)?
+            h.recordings.reserve(session, "capture-${h.now}-${ticket}", options)?
+            let i = h.recordings.entries.len() - 1
+            h.recordings.entries[i].peer = peer
+            h.recordings.entries[i].ticket = ticket
+            h.wait(peer, ticket, .Start)
+            let choice = match options.source {
+                .Window(id) => "{\"window\":${id}}"
+                .Display(id) => "{\"display\":${id}}"
+            }
+            h.effects.push(.Device(102, ticket, choice))
+        }
+        "recording_status" | "stop_recording" => {
+            let selection = m.arguments.read<Selection>() ?? fail client.computer.Refusal { message: "Invalid recording_id." }
+            if selection.recording_id is .Some(id) {
+                let i = h.recordings.find(session, id)?
+                if m.tool == "stop_recording" {
+                    h.stop(i, .Asked)
+                    if !h.recordings.entries[i].capture.ended() {
+                        h.wait(peer, ticket, .Stop(h.recordings.entries[i].ticket))
+                        return
+                    }
+                    if h.recordings.entries[i].capture is .Failed(reason) { h.reject(ticket, reason); return }
+                }
+                h.text(ticket, metadata(h.recordings.entries[i], h.now).text)
+            } else if m.tool == "recording_status" {
+                let list = [metadata(t, h.now) for t in h.recordings.entries if t.session == session]
+                h.text(ticket, "{\"recordings\":${std.json.encode(list)}}")
+            } else { h.reject(ticket, "recording_id is required") }
+        }
+        _ => h.reject(ticket, "Unsupported helper request")
+    }
+}
+
+priv fn Host.wait(mut h: Host, peer: u64, ticket: u64, move reply: Await) {
+    h.pending.push(Pending { peer, ticket, until: h.now + 10000, reply: move reply })
+}

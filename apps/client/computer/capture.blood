@@ -12,6 +12,11 @@ pub enum Capture {
     Finished { movie: Movie, reason: Stop }
 }
 pub struct Take {
+    pub peer: u64 = 0
+    pub ticket: u64 = 0
+    pub title: str = ""
+    pub width: u64 = 0
+    pub height: u64 = 0
     pub session: str
     pub id: str
     pub options: Recording

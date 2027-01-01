@@ -1,0 +1,62 @@
+namespace client.computer.host
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Metadata {
+    recording_id: str
+    status: str
+    target: api.Json
+    duration_seconds: f64 = 0.0
+    width: u64
+    height: u64
+    fps: u64
+    max_duration_seconds: u64
+    audio: bool = false
+    stop_reason: Option<str> = .None
+    error: Option<str> = .None
+    file: Option<File> = .None
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct File {
+    path: str, name: str, mime_type: str = "video/mp4", size_bytes: u64
+}
+
+fn elapsed(now: u64, since: u64) -> f64 { now.saturating_sub(since).to_f64() / 1000.0 }
+
+priv fn why(reason: client.computer.Stop) -> str {
+    match reason {
+        .Asked => "requested"
+        .SessionClosed => "session_closed"
+        .User => "user_stopped"
+        .Duration => "duration_limit"
+        .Size => "size_limit"
+    }
+}
+
+fn metadata(t: client.computer.Take, now: u64) -> api.Json {
+    let title = std.json.encode(t.title)
+    let target = match t.options.source {
+        .Window(id) => "{\"kind\":\"window\",\"windowId\":${id},\"title\":${title}}"
+        .Display(id) => "{\"kind\":\"display\",\"displayId\":${id},\"title\":${title}}"
+    }
+    let m = Metadata {
+        recording_id: t.id.clone(), target: api.Json { text: target }, status: "starting"
+        width: t.width, height: t.height, fps: t.options.fps, max_duration_seconds: t.options.seconds
+    }
+    match t.capture {
+        .Preparing | .Starting => {}
+        .Running(since) => { m.status = "recording"; m.duration_seconds = elapsed(now, since) }
+        .Stopping { since, reason } => {
+            m.status = "stopping"
+            m.duration_seconds = elapsed(now, since)
+            m.stop_reason = .Some(why(reason))
+        }
+        .Cancelled(reason) => { m.status = "cancelled"; m.stop_reason = .Some(why(reason)) }
+        .Failed(message) => { m.status = "failed"; m.error = .Some(message.clone()) }
+        .Finished { movie, reason } => {
+            m.status = "stopped"
+            m.duration_seconds = movie.seconds
+            m.stop_reason = .Some(why(reason))
+            let name = movie.path[(std.text.rfind(movie.path, "/") ?? 0) + 1..]
+            m.file = .Some(File { path: movie.path.clone(), name: name.clone(), size_bytes: movie.bytes })
+        }
+    }
+    api.Json.of(m)
+}

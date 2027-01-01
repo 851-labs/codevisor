@@ -1,0 +1,46 @@
+import Foundation
+
+private final class ComputerUseCall: @unchecked Sendable {
+  private let lock = NSLock()
+  private var values: [Data] = []
+
+  func send(_ ticket: UInt64, _ kind: String, _ value: [String: Any]) {
+    let payload: [String: Any] = ["ticket": ticket, "kind": kind, "value": value]
+    guard let bytes = try? JSONSerialization.data(withJSONObject: payload), bytes.count <= 8 * 1024 * 1024 else {
+      send(ticket, "failed", ["message": "The capture response is too large."])
+      return
+    }
+    lock.withLock { values.append(bytes) }
+  }
+
+  func take(_ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64) -> UInt64 {
+    lock.withLock {
+      guard let first = values.first else { return 0 }
+      if let output, capacity >= first.count {
+        first.copyBytes(to: output, count: first.count)
+        values.removeFirst()
+      }
+      return UInt64(first.count)
+    }
+  }
+}
+
+private let responses = ComputerUseCall()
+
+func captureReply(_ ticket: UInt64, _ kind: String, _ value: [String: Any] = [:]) {
+  responses.send(ticket, kind, value)
+}
+
+func computerUseCall(
+  _ op: UInt64, _ ticket: UInt64, _ input: UnsafePointer<UInt8>?, _ count: UInt64,
+  _ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64
+) -> UInt64 {
+  guard count <= 8 * 1024 * 1024, capacity <= 8 * 1024 * 1024, input != nil || count == 0 else { return 0 }
+  if op == 100 { return responses.take(output, capacity) }
+  guard (101...107).contains(op) else { return 0 }
+  let bytes = Data(UnsafeBufferPointer(start: input, count: Int(count)))
+  DispatchQueue.main.async {
+    MovieDevices.shared.receive(op, ticket, bytes)
+  }
+  return 1
+}
