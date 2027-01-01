@@ -8,3 +8,18 @@ pub fn State.record_drafts(mut s: State, closing: bool = false) needs { client.d
     if closing { s.history.unsent.finish() }
     s.history.unsent.flush()
 }
+
+pub fn State.restore_choices(mut s: State, move json: Option<str>) {
+    s.history.choices = client.composer.Defaults.read(json)
+}
+pub fn State.save_choices(mut s: State) -> Option<(core.RequestId, str)> {
+    let json = s.history.choices.begin() ?? return .None
+    s.history.choice_revision += 1
+    .Some((core.RequestId.new(s.history.choice_revision), move json))
+}
+pub fn State.finish_choices(mut s: State, id: core.RequestId, move result: client.composer.ChoiceSave) -> Option<Msg> {
+    if id.number != s.history.choice_revision { return .None }
+    s.history.choices.finish(move result)
+    if s.history.choices is .Failed(_, why) { return .Some(.ChoicesFailed(why.clone())) }
+    .None
+}

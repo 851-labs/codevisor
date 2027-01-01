@@ -1,0 +1,142 @@
+namespace client.composer
+
+/// Swift owns the schema. Keep other fields, including workspace and sandbox choices, on every edit.
+pub enum ChoiceSave { Done, Failed(str) }
+pub enum Defaults { Protected, Saved(str), Changed(str), Saving(str), Failed(str, str) }
+
+pub fn Defaults.read(raw: Option<str>) -> Defaults {
+    let .Some(text) = raw else { return .Saved(r#"{"version":7,"machines":{},"harnesses":{}}"#) }
+    let root = std.json.Value.parse(text) ?? return .Protected
+    if std.json.encode(root.get("version") ?? .Null) != "7" { return .Protected }
+    if child(root, "machines") is .None || child(root, "harnesses") is .None { return .Protected }
+    .Saved(text.clone())
+}
+
+priv fn child(root: std.json.Value, key: str) -> Option<Map<str, std.json.Value>> {
+    let v = root.get(key) ?? return .Some(Map.new())
+    (try std.json.decode<Map<str, std.json.Value>>(std.json.encode(v))).ok()
+}
+priv fn nest(mut fields: Map<str, std.json.Value>, key: str, values: Map<str, std.json.Value>) {
+    let v = std.json.Value.parse(std.json.encode(values)) ?? return
+    let _ = fields.insert(key.clone(), move v)
+}
+priv fn Defaults.content(d: Defaults) -> Option<std.json.Value> {
+    match d {
+        .Protected => .None
+        .Saved(raw) | .Changed(raw) | .Saving(raw) | .Failed(raw, _) => (try std.json.Value.parse(raw)).ok()
+    }
+}
+pub fn Defaults.begin(mut d: Defaults) -> Option<str> {
+    if !(d is .Changed(_)) { return .None }
+    let .Changed(raw) = std.mem.replace(mut d, .Protected) else { return .None }
+    d = .Saving(raw.clone())
+    .Some(move raw)
+}
+pub fn Defaults.finish(mut d: Defaults, move result: ChoiceSave) {
+    if !(d is .Saving(_)) { return }
+    let .Saving(raw) = std.mem.replace(mut d, .Protected) else { return }
+    d = match move result { .Done => .Saved(move raw), .Failed(why) => .Failed(move raw, move why) }
+}
+
+pub fn Defaults.remember(mut d: Defaults, s: State) {
+    let .Draft(picker) = s.picker else { return }
+    let choice = s.selection() ?? return
+    let root = d.content() ?? return
+    // A malformed object stays untouched.
+    let fields = std.json.decode<Map<str, std.json.Value>>(std.json.encode(root)) ?? return
+    let id = choice.harness_id
+    let key = picker.target.machine.text
+    let hosts = child(root, "machines") ?? return
+    let host = hosts.get(key) ?? .Null
+    let machine = child(root.get("machines") ?? .Null, key) ?? return
+    let _ = machine.insert("lastHarnessId", .Str { value: id.clone() })
+    let picks = child(host, "composerSelections") ?? return
+    let selected = std.json.Value.parse(std.json.encode(choice)) ?? return
+    let _ = picks.insert(id.clone(), move selected)
+    nest(mut machine, "composerSelections", picks)
+    nest(mut hosts, key, machine)
+    nest(mut fields, "machines", hosts)
+
+    let agents = child(root, "harnesses") ?? return
+    let agent = agents.get(id) ?? .Null
+    let harness = child(root.get("harnesses") ?? .Null, id) ?? return
+    let values = child(agent, "values") ?? return
+    let models = child(agent, "valuesByModel") ?? return
+    if (try choice.config_selections.get("model")) is .Ok(model) {
+        let options = child(agent.get("valuesByModel") ?? .Null, model) ?? return
+        for (k, v) in choice.config_selections.entries() {
+            let _ = options.insert(k.clone(), .Str { value: v.clone() })
+        }
+        nest(mut models, model, options)
+        let _ = values.insert("model", .Str { value: model.clone() })
+    } else {
+        for (k, v) in choice.config_selections.entries() { let _ = values.insert(k.clone(), .Str { value: v.clone() }) }
+    }
+    nest(mut harness, "values", values)
+    nest(mut harness, "valuesByModel", models)
+    nest(mut agents, id, harness)
+    nest(mut fields, "harnesses", agents)
+    d = .Changed(std.json.encode(fields))
+}
+
+pub fn State.use_defaults(mut s: State, defaults: Defaults, switch_machine: bool) {
+    let root = defaults.content() ?? return
+    if !(s.picker is .Draft(_)) { return }
+    let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
+    d.fill_defaults(root, switch_machine)
+    s.picker = .Draft(move d)
+}
+priv fn Draft.fill_defaults(mut d: Draft, root: std.json.Value, switch_machine: bool) {
+    let .Loading(id, previous) = d.catalog else { return }
+    let host = (root.get("machines") ?? .Null).get(d.target.machine.text) ?? .Null
+    let picks = child(host, "composerSelections") ?? return
+    let agents = child(root, "harnesses") ?? return
+    for (name, agent) in agents.entries() {
+        if d.choices.contains(name) { continue }
+        if child(agent, "valuesByModel") is .Some(per_model) {
+            for (model, options) in per_model.entries() {
+                let key = ModelKey { harness: name.clone(), model: model.clone() }
+                if d.efforts.selected.contains(key) { continue }
+                for field in ["effort", "reasoning_effort", "reasoningEffort"] {
+                    if options.get(field) is .Some(.Str { value }) {
+                        let _ = d.efforts.selected.insert(key.clone(), value.clone())
+                        break
+                    }
+                }
+            }
+        }
+        let values = agent.get("values") ?? continue
+        // Leave malformed options to the harness.
+        let config = std.json.decode<Map<str, str>>(std.json.encode(values)) ?? continue
+        if (try config.get("model")) is .Ok(model) {
+            let by_model = agent.get("valuesByModel") ?? .Null
+            if child(by_model, model) is .Some(options) {
+                for (key, value) in options.entries() {
+                    if value is .Str { value: v } { let _ = config.insert(key.clone(), v.clone()) }
+                }
+            }
+        }
+        let choice = client.models.Selection {
+            harness_id: name.clone(), harness_account_id: .None, mode_id: .None, config_selections: move config
+        }
+        if (try picks.get(name)) is .Ok(pick) {
+            // A broken selection must not replace the machine’s choice.
+            let saved = std.json.decode<client.models.Selection>(std.json.encode(pick)) ?? continue
+            if saved.harness_id == name { choice = move saved }
+        }
+        let _ = d.choices.insert(name.clone(), move choice)
+    }
+    if previous is .Some(_) && !switch_machine { return }
+    let .Str { value: name } = host.get("lastHarnessId") ?? .Null else { return }
+    let selected = d.choices.get(name) ?? client.models.Selection {
+        harness_id: name.clone(), harness_account_id: .None, mode_id: .None, config_selections: Map.new()
+    }
+    d.catalog = .Loading(id, .Some(selected.clone()))
+}
+
+pub fn State.different_machine(s: State, target: Target) -> bool {
+    s.picker is .Draft(d) && d.target.machine != target.machine
+}
+pub fn Defaults.retry(mut d: Defaults) {
+    if d is .Failed(raw, _) { d = .Changed(raw.clone()) }
+}

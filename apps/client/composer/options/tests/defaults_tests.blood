@@ -1,0 +1,77 @@
+namespace client.composer
+
+priv fn opening(defaults: Defaults, machine: str) -> State {
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: machine.clone() } }, id)
+    s.use_defaults(defaults, false)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    move s
+}
+test "Swift choices start a blank draft and edits preserve other machines and workspace choices" {
+    let d = Defaults.read(.Some(r#"{"version":7,"machines":{"one":{"lastHarnessId":"right","extra":true},"two":{"lastHarnessId":"left"}},"harnesses":{"right":{"values":{"model":"b"},"valuesByModel":{}}}}"#))
+    let s = opening(d, "one")
+    assert s.selection() is .Some(c) && c.harness_id == "right" && c.config_selections.get("model")? == "b"
+    assert d.begin() is .None
+    s.pick_draft(.Account("right", "second"))
+    d.remember(s)
+    let raw = d.begin() ?? return assert false
+    assert std.text.contains(raw, r#""extra":true"#)
+    let reopened = Defaults.read(.Some(raw))
+    assert opening(reopened, "one").selection() is .Some(c) && c.harness_account_id == .Some("second")
+    assert opening(reopened, "two").selection() is .Some(c) && c.harness_id == "left"
+}
+
+test "unknown schemas remain intact after a choice" {
+    for raw in [r#"{"version":8}"#, r#"{"version":6}"#, "{"] {
+        let d = Defaults.read(.Some(raw.clone()))
+        let s = opening(d, "one")
+        d.remember(s)
+        assert d is .Protected
+    }
+}
+
+test "a saved draft wins over defaults and a late failure cannot undo the next choice" {
+    let d = Defaults.read(.None)
+    let s = opening(d, "one")
+    s.pick_draft(.Harness("right"))
+    d.remember(s)
+    assert d.begin() is .Some(_)
+    s.pick_draft(.Harness("left"))
+    d.remember(s)
+    d.finish(.Failed("Old failure"))
+    assert d is .Changed(_)
+    let raw = d.begin() ?? return assert false
+    d.finish(.Failed("Full"))
+    d.retry()
+    assert d.begin() == .Some(raw.clone())
+    d.finish(.Done)
+    s.pick_draft(.Harness("right"))
+    let draft = State.from_draft(s.snapshot())
+    let id = core.RequestId.new(2)
+    draft.start_draft(Target { machine: client.workspaces.MachineId { text: "one" } }, id)
+    draft.use_defaults(d, false)
+    draft.hear(client.models.Event { id, answer: .Catalog(.Ok([example("left"), example("right")])) })
+    assert draft.selection() is .Some(c) && c.harness_id == "right"
+    assert opening(d, "one").selection() is .Some(c) && c.harness_id == "left"
+    assert d.begin() is .None
+}
+
+test "returning to a different model after restart restores its own effort" {
+    let source = r#"{"version":7,"machines":{"one":{"lastHarnessId":"demo"}},"harnesses":{"demo":{"values":{"model":"a"},"valuesByModel":{"b":{"reasoning_effort":"low"}}}}}"#
+    let d = Defaults.read(.Some(source))
+    let h = example("demo")
+    h.options.push(client.models.Parameter {
+        id: .Config("reasoning_effort"), title: "Effort", current: "high", choices: [
+            client.models.Choice { value: "low", title: "Low" }
+            client.models.Choice { value: "high", title: "High" }
+        ]
+    })
+    let s = State.new()
+    let id = core.RequestId.new(1)
+    s.start_draft(Target { machine: client.workspaces.MachineId { text: "one" } }, id)
+    s.use_defaults(d, false)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([move h])) })
+    s.choose(.Config("model"), "b")
+    assert s.selection() is .Some(c) && c.config_selections.get("reasoning_effort")? == "low"
+}

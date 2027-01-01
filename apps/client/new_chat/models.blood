@@ -40,3 +40,13 @@ pub fn State.accepts_upload(s: State, event: client.uploads.Event) -> bool {
 }
 
 pub fn State.favorite_models(mut s: State, saved: str) { s.composer.favorite_models(saved) }
+
+pub fn State.use_defaults(mut s: State, defaults: client.composer.Defaults, switching: bool) {
+    s.composer.use_defaults(defaults, switching)
+}
+pub fn State.store_choice(s: State, mut defaults: client.composer.Defaults) {
+    if s.progress is .Editing { defaults.remember(s.composer) }
+}
+pub fn State.switching(s: State, target: client.composer.Target) -> bool {
+    s.composer.different_machine(target)
+}

@@ -47,6 +47,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             alert.cancel("OK")
             cmds.alert(move alert)
         }
+        .ChoicesFailed(why) => {
+            let alert = ui.Alert.new<Msg>("Could not save your New Chat choices", why)
+            alert.button("Try Again", .Normal, .RetryChoices)
+            alert.cancel("Keep Open")
+            cmds.alert(move alert)
+        }
+        .RetryChoices => s.history.choices.retry()
         .LayoutFailed(reason) => {
             let alert = ui.Alert.new<Msg>("Could not save your workspace layout", reason)
             alert.button("Try Again", .Normal, .RetryLayouts)

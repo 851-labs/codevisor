@@ -1,0 +1,27 @@
+namespace client
+
+fn restore_layouts(mut state: window.State, folder: str)
+    needs { sqlite.Native, std.sys.Fs } fails { storage.Problem } {
+    let existing = storage.Database.open_existing(folder)?
+    let .Some(db) = move existing else { state.restore_choices(.None); return }
+    defer storage.Database.close(move db)
+    state.restore_choices(db.value(.Values, "composer-defaults")?)
+    let rows = db.values_from(.Values, pages.LAYOUT_PREFIX)?
+    let swift = db.value(.Values, pages.SWIFT_LAYOUT_KEY) ?? .None
+    state.restore_layouts(move rows, move swift)
+}
+
+fn record_layouts(mut state: window.State, line: storage.Line) {
+    let (id, writes) = state.pending_layouts()
+    if writes.is_empty() { return }
+    let changes: Vec<storage.Change> = []
+    for item in move writes {
+        changes.push(.Put { table: .Values, key: move item.key, json: move item.json })
+    }
+    line.save(id, move changes)
+}
+
+fn record_choices(mut state: window.State, line: storage.Line) {
+    let .Some((id, json)) = state.save_choices() else { return }
+    line.save(id, [.Put { table: .Values, key: "composer-defaults", json: move json }])
+}
