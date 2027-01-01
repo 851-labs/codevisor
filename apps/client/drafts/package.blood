@@ -1,0 +1,2 @@
+/// Words: what somebody wrote and hasn't sent, as it is kept for the next start of the app.
+Package { name: "client.drafts", caps: [] }

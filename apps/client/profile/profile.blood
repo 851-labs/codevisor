@@ -6,11 +6,19 @@ pub enum Job {
     Local(client.launch.Action)
     Set(core.RequestId, str)
     Preference(core.RequestId, str, str)
+    Draft(client.drafts.Draft)
     Flush(u64)
 }
 pub shareable extern service Database {
     fn preference(folder: [u8], key: [u8], value: [u8], mut out: [u8]) -> u64 = "cv_profile_preference"
     fn settings(folder: [u8], patch: [u8], mut out: [u8]) -> u64 = "cv_profile_settings"
+    /// What is read comes into `out`, and the answer is its size, or 0. When it doesn't fit, only its size comes.
+    fn value(folder: [u8], key: [u8], mut out: [u8]) -> u64 = "cv_profile_value"
+    fn drafts(folder: [u8], mut out: [u8]) -> u64 = "cv_profile_drafts"
+    fn draft(folder: [u8], place: [u8], value: [u8]) -> u64 = "cv_profile_draft"
+    /// 1 when the drafts were taken over now, 2 when they were before, and 0 when it has to be tried again. Without
+    /// drafts it only says whether they were.
+    fn take_over(folder: [u8], name: [u8], drafts: [u8]) -> u64 = "cv_profile_import"
 }
 pub layer Local(line: view worker.ClientEnd<Job, client.launch.Change>): client.launch.Local {
     fn send(action: client.launch.Action) { line.send_latest(.Local(action.clone()), { _ => false }) }
@@ -24,7 +32,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
         let field = match setting {
             .DesktopChoices | .InspectorTab | .InspectorPresented | .InspectorCollapsed | .SidebarMode
             | .SidebarCollapsed | .SidebarGroups | .SidebarSelections | .SidebarArchive | .SidebarList
-            | .SidebarPinned => preference_key(setting)
+            | .SidebarPinned | .Feed => preference_key(setting)
             .ShareCrashReports => {
                 if value is .Text(_) { return .Failed("Expected a switch.") }
                 "shareCrashReports"
@@ -36,7 +44,7 @@ pub layer Store(line: view worker.ClientEnd<Job, client.launch.Change>): client.
             .QuestionSound => "actionRequiredSoundPath"
             .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics
             | .Appearance | .Shortcuts | .UpdateChannel | .ConnectedAgents
-            | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents | .Voice =>
+            | .DeveloperMode | .IosDistribution | .SentryEvents | .Voice =>
                 return .Failed("This version doesn’t keep that setting yet.")
         }
         let fresh = sent.with { mut all =>
@@ -119,13 +127,22 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
     needs { Database, worker.Wake, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
+    // What the disk didn't take, for another try before the app closes.
+    let unsaved: Vec<client.drafts.Draft> = []
     while line.next() is .Some(job) {
         match job {
             .PurgeReports => purge_reports(folder)
             .Viewer => {
                 line.post(.Preference(.Changed(.DesktopChoices, viewer_choices(folder))))
             }
-            .Flush(id) => line.mark_flushed(id)
+            .Flush(id) => {
+                unsaved.retain { draft => !keep_draft(folder, draft) }
+                line.mark_flushed(id)
+            }
+            .Draft(draft) => {
+                unsaved.retain { old => old.place != draft.place }
+                if !keep_draft(folder, draft) { unsaved.push(move draft) }
+            }
             .Local(.Open) => match load(folder) {
                 .None => line.post(.Launch(.Problem(.LocalData("Check the permissions on the data folder."))))
                 .Some(s) => {
@@ -189,21 +206,21 @@ priv fn open_help(target: client.launch.Target, folder: str) -> client.launch.Op
     .Failed
 }
 
-priv const LOCAL_ROWS: [client.preferences.Setting; 11] = [
+priv const LOCAL_ROWS: [client.preferences.Setting; 12] = [
     .DesktopChoices, .InspectorPresented, .InspectorTab, .InspectorCollapsed, .SidebarCollapsed, .SidebarGroups,
-    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode
+    .SidebarArchive, .SidebarList, .SidebarPinned, .SidebarSelections, .SidebarMode, .Feed
 ]
-priv fn local_row(setting: client.preferences.Setting) -> bool {
+fn local_row(setting: client.preferences.Setting) -> bool {
     for row in LOCAL_ROWS { if row == setting { return true } }
     false
 }
-priv fn preference_key(setting: client.preferences.Setting) -> str {
+fn preference_key(setting: client.preferences.Setting) -> str {
     for place in move setting.places() {
         if move place is .PreferenceRow(key) { return key }
     }
     ""
 }
-priv fn read_preference(folder: str, setting: client.preferences.Setting)
+fn read_preference(folder: str, setting: client.preferences.Setting)
     -> Option<client.preferences.Value> needs { Database } {
     let key = preference_key(setting)
     let limit = if setting is .SidebarGroups | .DesktopChoices { 1048576u64 } else { 8192u64 }
@@ -212,7 +229,7 @@ priv fn read_preference(folder: str, setting: client.preferences.Setting)
         mut std.buf.slice_mut<u8>(mut bytes, 0, limit))
     if n == 0 || n > limit { return .None }
     let text = std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None
-    if setting is .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned | .SidebarCollapsed {
+    if setting is .InspectorPresented | .SidebarArchive | .SidebarList | .SidebarPinned | .SidebarCollapsed | .Feed {
         return .Some(.On(std.json.decode<bool>(text) ?? return .None))
     }
     if setting is .SidebarSelections { return .Some(.Text(text.clone())) }
