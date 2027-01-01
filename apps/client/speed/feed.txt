@@ -15,7 +15,16 @@
 2.8 settle
 # Each turn of the wheel near the end brings another page.
 2.8 mark fill
-2.8 wheel 0 -2000000 8.0
+2.8 wheel 0 -30000 0.8
+3.7 wheel 0 -30000 0.8
+4.6 wheel 0 -30000 0.8
+5.5 wheel 0 -30000 0.8
+6.4 wheel 0 -30000 0.8
+7.3 wheel 0 -30000 0.8
+8.2 wheel 0 -30000 0.8
+9.1 wheel 0 -30000 0.8
+10.0 wheel 0 -30000 0.8
+10.9 wheel 0 -30000 0.8
 12 settle
 12 mark many_scroll
 12 wheel 0 -900 0.5
