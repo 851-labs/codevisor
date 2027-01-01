@@ -1,0 +1,102 @@
+/// Looks things up in the file. Every reference is followed here, so nobody else meets one.
+namespace vector_pdf
+
+priv const MAX_CONTENT: u64 = 16777216
+priv const MAX_FILE: u64 = 16777216
+
+struct Document { bytes: Vec<u8>, parsed: pdf.Doc }
+
+priv fn refused(e: pdf.Error) -> Unreadable { Unreadable { reason: pdf.format_pdf_error(e) } }
+
+fn Document.open(move bytes: Vec<u8>) -> Document fails { Unreadable } {
+    if bytes.len() > MAX_FILE { fail Unreadable { reason: "the file is too large" } }
+    match move (try pdf.parse_doc(bytes)) {
+        .Ok(parsed) => Document { bytes: move bytes, parsed: move parsed }
+        .Err(e) => fail refused(e)
+    }
+}
+
+fn Document.first_page(mut d: Document) -> pdf.PageInfo fails { Unreadable } {
+    match move (try pdf.collect_pages(d.bytes, mut d.parsed)) {
+        .Ok(pages) => if pages.is_empty() { fail Unreadable { reason: "there is no page" } } else { pages[0] }
+        .Err(e) => fail refused(e)
+    }
+}
+fn Document.numbered(mut d: Document, number: u32) -> pdf.ObjId fails { Unreadable } {
+    match (try pdf.get_obj(d.bytes, mut d.parsed, number)) { .Ok(id) => id, .Err(e) => fail refused(e) }
+}
+fn Document.object(mut d: Document, id: pdf.ObjId) -> pdf.Obj fails { Unreadable } {
+    pdf.arena_get(d.parsed.arena, d.followed(id)?)
+}
+priv fn Document.followed(mut d: Document, id: pdf.ObjId) -> pdf.ObjId fails { Unreadable } {
+    match (try pdf.resolve_obj(d.bytes, mut d.parsed, id)) { .Ok(to) => to, .Err(e) => fail refused(e) }
+}
+
+/// What a dictionary, or the one of a stream, has under `key`.
+fn Document.entry(mut d: Document, of: pdf.ObjId, key: str) -> Option<pdf.ObjId> fails { Unreadable } {
+    let holder = d.followed(of)?
+    if pdf.arena_get(d.parsed.arena, holder) is .Stream { dict, .. } { holder = dict }
+    let word = std.bytes.of_str(key)
+    let found = pdf.dict_get(d.bytes, d.parsed.arena, d.parsed.objstm_pool.view_of(), holder, word)
+    if found is .Some(id) { .Some(d.followed(id)?) } else { .None }
+}
+/// An entry of an entry, as the resources of a page are kept: first by kind, then by name.
+fn Document.resource(mut d: Document, resources: Option<pdf.ObjId>, kind: str, name: str) -> Option<pdf.ObjId>
+    fails { Unreadable } {
+    let all = resources ?? return .None
+    let of_kind = d.entry(all, kind)? ?? return .None
+    d.entry(of_kind, name)?
+}
+
+priv fn Document.words(d: Document, span: pdf.ByteSpan) -> str {
+    pdf.span_to_str_lossy(d.bytes, d.parsed.arena.pool(), d.parsed.objstm_pool.view_of(), span)
+}
+fn Document.number(mut d: Document, id: pdf.ObjId) -> Option<f64> fails { Unreadable } {
+    let found = d.object(id)?
+    if found is .Int(n) { return .Some(n.to_f64()) }
+    if found is .Real(span) { (try std.num.parse_f64(d.words(span))).ok() } else { .None }
+}
+fn Document.name(mut d: Document, id: pdf.ObjId) -> Option<str> fails { Unreadable } {
+    if d.object(id)? is .Name(span) { .Some(d.words(span)) } else { .None }
+}
+fn Document.items(mut d: Document, id: pdf.ObjId) -> Vec<pdf.ObjId> fails { Unreadable } {
+    let .Array { start, len } = d.object(id)? else { return [] }
+    let first = start.to_u64()
+    d.parsed.arena.items()[first..first + len.to_u64()].to_vec()
+}
+fn Document.numbers(mut d: Document, id: pdf.ObjId) -> Vec<f64> fails { Unreadable } {
+    let out: Vec<f64> = []
+    for item in d.items(id)? { if d.number(item)? is .Some(n) { out.push(n) } }
+    out
+}
+fn Document.number_at(mut d: Document, of: pdf.ObjId, key: str) -> Option<f64> fails { Unreadable } {
+    if d.entry(of, key)? is .Some(id) { d.number(id)? } else { .None }
+}
+fn Document.name_at(mut d: Document, of: pdf.ObjId, key: str) -> Option<str> fails { Unreadable } {
+    if d.entry(of, key)? is .Some(id) { d.name(id)? } else { .None }
+}
+
+/// The bytes of a stream, or of several that are one content.
+fn Document.content(mut d: Document, id: pdf.ObjId) -> Vec<u8> fails { Unreadable } {
+    let out: Vec<u8> = []
+    if d.object(id)? is .Array { .. } {
+        for part in d.items(id)? {
+            out.append_move(d.stream(part)?)
+            out.push('\n')
+        }
+        return out
+    }
+    d.stream(id)?
+}
+fn Document.stream(mut d: Document, id: pdf.ObjId) -> Vec<u8> fails { Unreadable } {
+    let .Stream { dict, data_src, data_start, data_len } = d.object(id)? else {
+        fail Unreadable { reason: "a drawing is missing" }
+    }
+    if !(data_src is .Main) { fail Unreadable { reason: "a drawing is in the wrong place" } }
+    let raw = d.bytes.view_of()[data_start..data_start + data_len]
+    let pool = d.parsed.objstm_pool.view_of()
+    match move (try pdf.decode_stream_with_dict(d.bytes, d.parsed.arena, pool, dict, raw, MAX_CONTENT)) {
+        .Ok(bytes) => move bytes
+        .Err(e) => fail refused(e)
+    }
+}

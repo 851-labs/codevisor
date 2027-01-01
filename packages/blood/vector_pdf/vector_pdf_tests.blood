@@ -1,0 +1,139 @@
+namespace vector_pdf
+
+/// A file with these objects after the page, which is object 3 and draws object 4.
+priv fn file_with(size: str, resources: str, content: str, more: [str]) -> Vec<u8> {
+    let objects: Vec<str> = [
+        "<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>"
+        "<</Type/Page/Parent 2 0 R/MediaBox[$size]/Resources<<$resources>>/Contents 4 0 R>>"
+        "<</Length ${content.len()}>>stream\n$content\nendstream"
+    ]
+    for one in more { objects.push(one.clone()) }
+    let out = "%PDF-1.4\n"
+    let places: Vec<u64> = []
+    for i in 0..objects.len() {
+        places.push(out.len())
+        out.push("${i + 1} 0 obj\n${objects[i]}\nendobj\n")
+    }
+    let table = out.len()
+    out.push("xref\n0 ${objects.len() + 1}\n0000000000 65535 f \n")
+    for at in places {
+        let digits = "$at"
+        while digits.len() < 10 { digits = "0$digits" }
+        out.push("$digits 00000 n \n")
+    }
+    out.push("trailer<</Size ${objects.len() + 1}/Root 1 0 R>>\nstartxref\n$table\n%%EOF\n")
+    std.bytes.of_str(out)
+}
+priv fn drawn(move file: Vec<u8>, width: u64, height: u64) -> Picture fails { Unreadable } {
+    let page = Page.read(move file)?
+    page.draw(width, height)?
+}
+priv fn refusal(content: str) -> str {
+    match move (try drawn(file_with("0 0 4 4", "", content, []), 4, 4)) { .Ok(_) => "", .Err(e) => e.reason }
+}
+priv fn at(p: Picture, x: u64, y: u64) -> [u8; 4] {
+    let i = (y * p.width + x) * 4
+    [p.pixels[i], p.pixels[i + 1], p.pixels[i + 2], p.pixels[i + 3]]
+}
+const RED: [u8; 4] = [255, 0, 0, 255]
+const NOTHING: [u8; 4] = [0, 0, 0, 0]
+
+test "a page is stretched to the size that is asked for, with its first row at the top" {
+    let p = drawn(file_with("10 10 14 12", "", "1 0 0 rg 10 11 2 1 re f", []), 8, 8)?
+    assert at(p, 0, 0) == RED && at(p, 3, 3) == RED
+    assert at(p, 4, 0) == NOTHING && at(p, 0, 4) == NOTHING
+}
+
+test "soft edges and transparent fills keep their color times what shows" {
+    let p = drawn(file_with("0 0 4 4", "/ExtGState<</Half<</ca 0.5>>>>", "1 0 0 rg 0 0 0.5 4 re f /Half gs 2 0 2 4 re f", []), 4, 4)?
+    assert at(p, 0, 2) == [128, 0, 0, 128]
+    assert at(p, 3, 2) == [128, 0, 0, 128]
+}
+
+test "a clip cuts what follows until the state from before it is back" {
+    let content = "1 0 0 rg q 0 0 2 4 re W n 0 0 4 2 re f Q 3 3 1 1 re f"
+    let p = drawn(file_with("0 0 4 4", "", content, []), 4, 4)?
+    assert at(p, 1, 3) == RED && at(p, 2, 3) == NOTHING && at(p, 1, 1) == NOTHING
+    assert at(p, 3, 0) == RED
+}
+
+test "an even-odd clip leaves a hole, and clips inside of each other both count" {
+    let ring = "1 0 0 rg 0 0 6 6 re 2 2 2 2 re W* n "
+    let p = drawn(file_with("0 0 6 6", "", "$ring 0 0 6 6 re f", []), 6, 6)?
+    assert at(p, 0, 0) == RED && at(p, 2, 2) == NOTHING && at(p, 5, 5) == RED
+    let both = drawn(file_with("0 0 6 6", "", "$ring 0 0 3 6 re W n 0 0 6 6 re f", []), 6, 6)?
+    assert at(both, 0, 0) == RED && at(both, 2, 2) == NOTHING && at(both, 5, 5) == NOTHING
+}
+
+test "a line is as wide as its page says, and one without a width still shows" {
+    let p = drawn(file_with("0 0 4 4", "", "1 0 0 RG 2 w 0 2 m 4 2 l S", []), 8, 8)?
+    assert at(p, 4, 1) == NOTHING && at(p, 4, 2) == RED && at(p, 4, 5) == RED && at(p, 4, 6) == NOTHING
+    let thin = drawn(file_with("0 0 4 4", "", "1 0 0 RG 0 w 0 1.75 m 4 1.75 l S", []), 8, 8)?
+    assert at(thin, 4, 4) == RED && at(thin, 4, 3) == NOTHING
+}
+
+test "a group shines through as a whole, so its shapes don’t add up" {
+    let group = "1 0 0 rg 0 0 4 4 re f 0 0 4 4 re f"
+    let form = "<</Type/XObject/Subtype/Form/BBox[0 0 2 4]/Group<</S/Transparency>>/Length ${group.len()}>>stream\n$group\nendstream"
+    let p = drawn(file_with("0 0 4 4", "/XObject<</G 5 0 R>>/ExtGState<</Half<</ca 0.5>>>>", "/Half gs /G Do", [form]), 4, 4)?
+    assert at(p, 0, 0) == [128, 0, 0, 128] && at(p, 3, 0) == NOTHING
+}
+
+test "a picture has its first row at the top, and its mask lets through what it says" {
+    let photo = "<</Type/XObject/Subtype/Image/Width 1/Height 2/BitsPerComponent 8/ColorSpace/DeviceRGB/SMask 6 0 R/Filter/ASCIIHexDecode/Length 13>>stream\nFF000000FF00>\nendstream"
+    let mask = "<</Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray/Filter/ASCIIHexDecode/Length 3>>stream\n80>\nendstream"
+    let p = drawn(file_with("0 0 2 8", "/XObject<</P 5 0 R>>", "2 0 0 8 0 0 cm /P Do", [photo, mask]), 2, 8)?
+    assert at(p, 0, 0) == [128, 0, 0, 128] && at(p, 1, 7) == [0, 128, 0, 128]
+}
+
+test "a profile with the primaries of sRGB changes nothing, and one for gray follows its curve" {
+    let wide: [u32; 9] = [0x6FA2, 0x38F5, 0x0390, 0x6299, 0xB785, 0x18DA, 0x24A0, 0x0F84, 0xB6CF]
+    let b = std.bytes.Bytes.new()
+    for _ in 0..128 { b.push_byte(0) }
+    b.push_u32_be(6)
+    let names = ["rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC"]
+    for i in 0..6 {
+        b.push_str(names[i])
+        b.push_u32_be(if i < 3 { 204 + i.to_u32() * 20 } else { 264 })
+        b.push_u32_be(20)
+    }
+    for primary in 0..3 {
+        b.push_str("XYZ ")
+        b.push_u32_be(0)
+        for row in 0..3 { b.push_u32_be(wide[primary * 3 + row]) }
+    }
+    b.push_str("para")
+    b.push_u32_be(0)
+    b.push_u32_be(0x00030000)
+    for n in [0x00026666u32, 0x0000F2A7, 0x00000D59, 0x000013D0, 0x00000A5B] { b.push_u32_be(n) }
+    let space = read_profile(b.view_of()) ?? return assert false
+    for (r, g, blue) in [(0u8, 0u8, 0u8), (255u8, 255u8, 255u8), (20u8, 120u8, 220u8), (200u8, 10u8, 60u8)] {
+        let c = space.color([r.to_f64() / 255.0, g.to_f64() / 255.0, blue.to_f64() / 255.0])?
+        for (is, want) in [(c.r, r), (c.g, g), (c.b, blue)] {
+            assert std.num.max(is, want) - std.num.min(is, want) <= 1
+        }
+    }
+    let gray = Space.Profile { curves: [.Gamma(1.0)], matrix: [0.0; 9] }
+    assert gray.color([0.5])? == svg.rgba(188, 188, 188, 255)
+}
+
+test "what isn’t supported is refused instead of drawn halfway" {
+    assert refusal("1 0 0 rg 0 0 4 4 re f /S sh") == "“sh” isn't supported"
+    assert refusal("[2 1] 0 d 0 0 m 4 4 l S") == "dashed lines aren't supported"
+    assert refusal("1 0 rg") == "a color has too few numbers"
+    assert refusal("Q") == "the drawing is malformed"
+    assert refusal("/Lost Do") == "the drawing Lost is missing"
+    assert refusal("/A <</B (x\\) >>)>> BDC (words) Tj EMC") == "“Tj” isn't supported"
+    assert refusal("/A <</B (x\\) >>)>> BDC 0 0 1 1 re f EMC") == ""
+    assert (try Page.read([1, 2, 3])) is .Err(_)
+}
+
+test "a broken file is refused, wherever it breaks" {
+    let whole = file_with("0 0 4 4", "", "q 1 0 0 rg 0 0 2 2 re W n 0 0 4 4 re B* Q", [])
+    for end in 0..whole.len() {
+        let _ = try drawn(whole.view_of()[..end].to_vec(), 4, 4)
+        let bent = whole.clone()
+        bent[end] = bent[end] ^ 0x15
+        let _ = try drawn(move bent, 4, 4)
+    }
+}

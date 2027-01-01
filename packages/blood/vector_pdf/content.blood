@@ -1,0 +1,203 @@
+/// Follows the operators of a page. One that it doesn't know ends it, so nobody takes half a drawing for a whole one.
+namespace vector_pdf
+
+priv const MAX_NESTING: u64 = 12
+
+/// What waits for its operator.
+struct Given { numbers: Vec<f64> = [], name: str = "", list: Vec<f64> = [] }
+priv fn Given.take(g: Given, count: u64) -> [f64] from { g } fails { Unreadable } {
+    if g.numbers.len() < count { fail Unreadable { reason: "an operator has too few numbers" } }
+    g.numbers.view_of()[g.numbers.len() - count..]
+}
+
+fn Artist.follow(mut a: Artist, mut file: Document, content: [u8], resources: Option<pdf.ObjId>, depth: u64)
+    fails { Unreadable } {
+    if depth > MAX_NESTING { fail Unreadable { reason: "the drawing is nested too deeply" } }
+    let outer = a.kept.len()
+    let given = Given {}
+    let clip: Option<svg.FillRule> = .None
+    let tokens = Tokens {}
+    while move tokens.next(content)? is .Some(token) {
+        match move token {
+            .Number(n) => given.numbers.push(n)
+            .Name(name) => given.name = move name
+            .List(numbers) => given.list = move numbers
+            .Skipped => {}
+            .Operator(word) => {
+                match word {
+                    "W" => clip = .Some(.NonZero)
+                    "W*" => clip = .Some(.EvenOdd)
+                    "Do" => a.object(mut file, resources, given.name, depth)?
+                    _ => {
+                        let is_known = a.shape(word, given)? || a.look_word(mut file, resources, word, given)?
+                        if !is_known && !is_silent(word) { fail Unreadable { reason: "“$word” isn't supported" } }
+                    }
+                }
+                // A clip counts from the operator after it, which ends the path.
+                if ends_path(word) {
+                    if clip is .Some(rule) { a.cut(rule) }
+                    clip = .None
+                    a.path.clear()
+                }
+                given = Given {}
+            }
+        }
+    }
+    while a.kept.len() > outer { a.restore()? }
+}
+
+/// Marked content, rendering intents, flatness and text, which draws nothing in this artwork.
+priv fn is_silent(word: str) -> bool {
+    match word {
+        "n" | "BMC" | "BDC" | "EMC" | "MP" | "DP" | "ri" | "i" | "BX" | "EX" => true
+        "BT" | "ET" | "Tf" | "Tm" | "Td" | "TD" | "T*" | "Tc" | "Tw" | "Tz" | "TL" | "Tr" | "Ts" => true
+        _ => false
+    }
+}
+priv fn ends_path(word: str) -> bool {
+    match word { "n" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => true, _ => false }
+}
+
+/// Builds and draws paths.
+priv fn Artist.shape(mut a: Artist, word: str, g: Given) -> bool fails { Unreadable } {
+    match word {
+        "m" => { let n = g.take(2)?; a.path.move_to(n[0], n[1]) }
+        "l" => { let n = g.take(2)?; a.path.line_to(n[0], n[1]) }
+        "c" => { let n = g.take(6)?; a.path.cubic_to(n[0], n[1], n[2], n[3], n[4], n[5]) }
+        "v" => {
+            let n = g.take(4)?
+            let (x, y) = last_point(a.path)
+            a.path.cubic_to(x, y, n[0], n[1], n[2], n[3])
+        }
+        "y" => { let n = g.take(4)?; a.path.cubic_to(n[0], n[1], n[2], n[3], n[2], n[3]) }
+        "h" => a.path.close()
+        "re" => {
+            let n = g.take(4)?
+            a.path.move_to(n[0], n[1])
+            a.path.line_to(n[0] + n[2], n[1])
+            a.path.line_to(n[0] + n[2], n[1] + n[3])
+            a.path.line_to(n[0], n[1] + n[3])
+            a.path.close()
+        }
+        "f" | "F" => a.fill(.NonZero)
+        "f*" => a.fill(.EvenOdd)
+        "S" => a.stroke()
+        "s" => { a.path.close(); a.stroke() }
+        "B" | "B*" => { a.fill(if word == "B" { .NonZero } else { .EvenOdd }); a.stroke() }
+        "b" | "b*" => { a.path.close(); a.fill(if word == "b" { .NonZero } else { .EvenOdd }); a.stroke() }
+        _ => return false
+    }
+    true
+}
+priv fn last_point(p: svg.PathBuf) -> (f64, f64) {
+    if p.cmds.is_empty() { return (0.0, 0.0) }
+    match p.cmds[p.cmds.len() - 1] {
+        .Move { x, y } | .Line { x, y } | .Quad { x, y, .. } | .Cubic { x, y, .. } => (x, y)
+        .Close => (0.0, 0.0)
+    }
+}
+
+/// Changes how what follows is drawn.
+priv fn Artist.look_word(mut a: Artist, mut file: Document, resources: Option<pdf.ObjId>, word: str, g: Given) -> bool
+    fails { Unreadable } {
+    match word {
+        "q" => a.keep()
+        "Q" => a.restore()?
+        "cm" => {
+            let n = g.take(6)?
+            let inner = svg.Transform { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] }
+            a.look.matrix = svg.tf_mul(a.look.matrix, inner)
+        }
+        "w" => a.look.line.width = g.take(1)?[0]
+        "J" => a.look.line.cap = match g.take(1)?[0].to_u64() { 1 => .Round, 2 => .Square, _ => .Butt }
+        "j" => a.look.line.join = match g.take(1)?[0].to_u64() { 1 => .Round, 2 => .Bevel, _ => .Miter }
+        "M" => a.look.line.miter_limit = g.take(1)?[0]
+        "d" => if !g.list.is_empty() { fail Unreadable { reason: "dashed lines aren't supported" } }
+        "gs" => a.extend(mut file, resources, g.name)?
+        "cs" | "CS" => {
+            let space = if g.name is "DeviceGray" | "DeviceRGB" | "DeviceCMYK" { device(g.name) }
+                else {
+                    let id = file.resource(resources, "ColorSpace", g.name)?
+                        ?? fail Unreadable { reason: "the color space ${g.name} is missing" }
+                    file.space(id, resources)?
+                }
+            a.set_ink(word == "cs", move space, svg.rgba_black())
+        }
+        "sc" | "scn" | "SC" | "SCN" => {
+            if !g.name.is_empty() { fail Unreadable { reason: "patterns aren't supported" } }
+            if word == "sc" || word == "scn" { a.look.fill.color = a.look.fill.space.color(g.numbers)? }
+            else { a.look.stroke.color = a.look.stroke.space.color(g.numbers)? }
+        }
+        "g" | "G" => a.set_ink(word == "g", .Gray, Space.Gray.color(g.numbers)?)
+        "rg" | "RG" => a.set_ink(word == "rg", .Rgb, Space.Rgb.color(g.numbers)?)
+        "k" | "K" => a.set_ink(word == "k", .Cmyk, Space.Cmyk.color(g.numbers)?)
+        _ => return false
+    }
+    true
+}
+priv fn device(name: str) -> Space { match name { "DeviceGray" => .Gray, "DeviceCMYK" => .Cmyk, _ => .Rgb } }
+priv fn Artist.set_ink(mut a: Artist, is_fill: bool, move space: Space, color: svg.Rgba8) {
+    if is_fill {
+        a.look.fill.space = move space
+        a.look.fill.color = color
+    } else {
+        a.look.stroke.space = move space
+        a.look.stroke.color = color
+    }
+}
+
+priv fn Artist.extend(mut a: Artist, mut file: Document, resources: Option<pdf.ObjId>, name: str) fails { Unreadable } {
+    let id = file.resource(resources, "ExtGState", name)? ?? return
+    if file.number_at(id, "ca")? is .Some(alpha) { a.look.fill.alpha = std.num.clamp(alpha, 0.0, 1.0) }
+    if file.number_at(id, "CA")? is .Some(alpha) { a.look.stroke.alpha = std.num.clamp(alpha, 0.0, 1.0) }
+    if file.number_at(id, "LW")? is .Some(width) { a.look.line.width = width }
+    if file.name_at(id, "BM")? is .Some(mode) && !(mode is "Normal" | "Compatible") {
+        fail Unreadable { reason: "the blend mode $mode isn't supported" }
+    }
+    if file.entry(id, "SMask")? is .Some(mask) && file.object(mask)? is .Dict { .. } {
+        fail Unreadable { reason: "soft masks aren't supported" }
+    }
+}
+
+/// A picture, or a drawing inside of this one.
+priv fn Artist.object(mut a: Artist, mut file: Document, resources: Option<pdf.ObjId>, name: str, depth: u64)
+    fails { Unreadable } {
+    let id = file.resource(resources, "XObject", name)? ?? fail Unreadable { reason: "the drawing $name is missing" }
+    if file.name_at(id, "Subtype")? == .Some("Image") {
+        let photo = file.photo(id, resources)?
+        a.place(photo)
+        return
+    }
+    a.keep()
+    if file.entry(id, "Matrix")? is .Some(m) {
+        let n = file.numbers(m)?
+        if n.len() == 6 {
+            let inner = svg.Transform { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] }
+            a.look.matrix = svg.tf_mul(a.look.matrix, inner)
+        }
+    }
+    a.path.clear()
+    if file.entry(id, "BBox")? is .Some(frame) {
+        let n = file.numbers(frame)?
+        if n.len() == 4 {
+            svg.build_rect_path(mut a.path, std.num.min(n[0], n[2]), std.num.min(n[1], n[3]),
+                std.f64.abs(n[2] - n[0]), std.f64.abs(n[3] - n[1]), 0.0, 0.0)
+            a.cut(.NonZero)
+            a.path.clear()
+        }
+    }
+    let own = file.entry(id, "Resources")?
+    if own is .None { own = resources }
+    let content = file.stream(id)?
+    let alpha = a.look.fill.alpha
+    if alpha < 1.0 && file.entry(id, "Group")? is .Some(_) {
+        a.look.fill.alpha = 1.0
+        a.look.stroke.alpha = 1.0
+        let under = a.begin_group()?
+        let result = try a.follow(mut file, content, own, depth + 1)
+        a.end_group(move under, alpha)
+        result?
+    } else { a.follow(mut file, content, own, depth + 1)? }
+    a.path.clear()
+    a.restore()?
+}
