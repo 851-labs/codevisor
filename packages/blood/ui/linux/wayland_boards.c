@@ -68,6 +68,7 @@ static void selected_offer(void *data, struct zwp_primary_selection_device_v1 *d
     else zwp_primary_selection_offer_v1_destroy(offer);
 }
 static void puts_on(Board board, const void *offer) {
+    if (board == BOARD_CLIPBOARD) clipboard_changed();
     offer_free(wl.offers[board]);
     wl.offers[board] = NULL;
     if (!offer || !wl.described || wl.described->data != offer) return;

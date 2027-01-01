@@ -22,7 +22,7 @@ const FREETYPE = `autofit/autofit base/ftbase base/ftbbox base/ftbitmap base/ftd
 const WUFFS = "BASE ADLER32 BMP CRC32 DEFLATE GIF JPEG LZW NETPBM PNG VP8 WEBP ZLIB".split(" ")
 const WUFFS_FLAGS = ["-DWUFFS_IMPLEMENTATION", "-DWUFFS_CONFIG__MODULES", ...WUFFS.map((name) => `-DWUFFS_CONFIG__MODULE__${name}`)]
 const PART_OF_THE_PROGRAM = `xcb-cursor xcb-image xcb-present xcb-randr xcb-render xcb-render-util xcb-shape xcb-shm xcb-sync xcb-util
-  xcb-xinput xcb-xkb png16 z`.split(/\s+/)
+  xcb-xfixes xcb-xinput xcb-xkb png16 z`.split(/\s+/)
 const WHAT_THEY_NEED = ["xcb-image", "xcb-render-util", "xcb-render", "xcb-shm", "xcb-util", "png16", "z"]
 const COMMON = ["-O2", "-fPIC", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-w"]
 

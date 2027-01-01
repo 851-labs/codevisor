@@ -4122,6 +4122,14 @@ uint64_t blood_ui_field_offsets(uint64_t host, const uint8_t *text, uint64_t len
     }
 }
 
+uint64_t blood_ui_clipboard_revision(uint64_t host) {
+    BORROW_SHELL(s, host);
+    @autoreleasepool {
+        NSPasteboard *pb = s ? clipboard_board(s) : nil;
+        return pb ? (uint64_t)pb.changeCount + 1u : 0;
+    }
+}
+
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
     BORROW_SHELL(s, host);
     NSPasteboard *pb = s ? clipboard_board(s) : nil;

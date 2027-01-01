@@ -298,6 +298,7 @@ test "Style.caret_ink overrides dim placeholder color and survives encode_gpu th
             defer sh.close()
             assert sh.is_open()
             assert !sh.clipboard_write("")
+            assert sh.clipboard_revision() is .None
         }
     }
     provide { std.sys.FsSys, std.sys.SystemFs } {

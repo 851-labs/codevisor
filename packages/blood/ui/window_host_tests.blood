@@ -194,6 +194,7 @@ priv fn all_blood_ui_syms() -> Vec<str> {
         "blood_ui_gpu_fence",
         "blood_ui_font",
         "blood_ui_field_offsets",
+        "blood_ui_clipboard_revision",
         "blood_ui_clipboard_read",
         "blood_ui_clipboard_write",
         "blood_ui_selected_read",

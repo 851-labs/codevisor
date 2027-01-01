@@ -195,7 +195,9 @@ static struct { uint32_t ways; DragWay first; } lent_as;
 static bool note_drag(Window *w, uint32_t ways, DragWay first, const DragPicture *picture) { (void)w; (void)picture; lent_as = (typeof(lent_as)){ ways, first }; return true; }
 static DragWay answered;
 static void note_answer(Window *w, DragWay way, uint32_t ways) { (void)w; assert(!way || ways & way); answered = way; }
+static bool note_changes(void) { return true; }
 static const Desktop notes = {
+    .clipboard_changes = note_changes,
     .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing,
     .types = note_types, .read = note_read, .write = note_write, .drag = note_drag, .answer = note_answer,
 };
@@ -358,9 +360,15 @@ static void test_cargo(const char *folder) {
     cargo_free(c);
 }
 static void test_clipboard(uint64_t host) {
+    const uint64_t before = blood_ui_clipboard_revision(host);
+    assert(before && blood_ui_clipboard_revision(host) == before);
     char source[256];
     uint8_t text[16];
     assert(blood_ui_clipboard_write(host, (const uint8_t *)"own", 3u) && blood_ui_clipboard_read(host, NULL, 0u) == 3u);
+    const uint64_t ours = blood_ui_clipboard_revision(host);
+    assert(ours != before);
+    clipboard_changed();
+    assert(blood_ui_clipboard_revision(host) != ours);
     board_keep(BOARD_CLIPBOARD, NULL);
     other_app = (typeof(other_app)){ "STRING", "theirs" };
     assert(blood_ui_clipboard_read(host, NULL, 0u) == 6u && blood_ui_clipboard_read(host, text, sizeof text) == 6u && !memcmp(text, "theirs", 6u));

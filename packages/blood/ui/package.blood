@@ -30,7 +30,7 @@ Package {
             // scripts/linux/system.mjs has the headers and libraries of others.
             c_flags: ["-std=c23"]
             lib_dirs: ["renderer/lib"]
-            libs: ["wgpu_static", "freetype", "harfbuzz", "wuffs", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "xkbcommon-x11", "X11", "xcb", "xcb-present", "xcb-randr", "xcb-shape", "xcb-sync", "xcb-xinput", "xcb-xkb", "xcb-cursor", "dbus-1", "m", "dl", "pthread", "gcc_eh"]
+            libs: ["wgpu_static", "freetype", "harfbuzz", "wuffs", "fontconfig", "wayland-client", "wayland-cursor", "xkbcommon", "xkbcommon-x11", "X11", "xcb", "xcb-present", "xcb-randr", "xcb-shape", "xcb-sync", "xcb-xfixes", "xcb-xinput", "xcb-xkb", "xcb-cursor", "dbus-1", "m", "dl", "pthread", "gcc_eh"]
         }
         windows: Link {
             c_sources: ["linux/wayland_stubs.c", "windows/shell_win.c", "windows/uia_win.c", "windows/text_win.c", "windows/surface.c", "renderer/renderer.c"]

@@ -42,7 +42,7 @@ extern struct X11 {
     xcb_screen_t *screen;
     xcb_atom_t atoms[X_COUNT];
     xcb_visualid_t visual;
-    uint8_t depth, xinput, present, xkb_event, randr_event;
+    uint8_t depth, xinput, present, xkb_event, randr_event, fixes_event;
     enum { LOOKS_SOLID, LOOKS_THROUGH } blends; // Whether a compositor mixes windows with what is under them.
     enum { FRAMES_ALL_OURS, FRAMES_GTK } frames; // Whether the window manager knows that a shadow isn't a part of a window.
     float scale;
