@@ -51,13 +51,14 @@ pub fn State.ask_draft(
 pub fn State.selection(s: State) -> Option<client.models.Selection> {
     let .Draft(d) = s.picker else { return .None }
     let .Ready { all, selected } = d.catalog else { return .None }
+    if missing_model(all[selected]) is .Some(_) { return .None }
     .Some(selection_for(all[selected]))
 }
 priv fn selection_for(h: client.models.Harness) -> client.models.Selection {
     let config = Map.new<str, str>()
     let mode: Option<str> = .None
     for opt in h.options {
-        if opt.current.is_empty() || !opt.choices.any({ choice => choice.value == opt.current }) { continue }
+        if opt.current.is_empty() || !(opt.id is .Config("model")) && !offers(opt, opt.current) { continue }
         match opt.id {
             .Mode => mode = .Some(opt.current.clone())
             .Config(key) => { let _ = config.insert(key.clone(), opt.current.clone()) }
@@ -137,7 +138,7 @@ fn State.pick_draft(mut s: State, move pick: DraftPick) {
     s.picker = .Draft(move d)
 }
 
-/// Retargeting keeps only choices the new machine offers. Account ids are local to the machine.
+/// Retain a missing model for the warning and a later refresh. Accounts are local to the machine.
 fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
     s.search = .Closed
     s.skills = .Unknown
@@ -186,7 +187,7 @@ priv fn restore_choice(mut h: client.models.Harness, last: client.models.Selecti
             .Mode => (last.mode_id ?? continue).clone()
             .Config(key) => (last.config_selections.get(key) ?? continue).clone()
         }
-        if offers(opt, value) { opt.current = value.clone() }
+        if opt.id is .Config("model") || offers(opt, value) { opt.current = value.clone() }
     }
 }
 fn offers(opt: client.models.Parameter, value: str) -> bool {
@@ -196,9 +197,10 @@ fn offers(opt: client.models.Parameter, value: str) -> bool {
 
 fn State.remembered_selection(s: State) -> Option<SavedSelection> {
     let .Draft(d) = s.picker else { return s.restored.clone() }
-    let choice = match d.catalog {
+    let choice: Option<client.models.Selection> = match d.catalog {
         .Recheck(previous) | .Loading(_, previous) | .Failed(_, previous) => previous.clone()
-        .Empty | .Ready { .. } => s.selection()
+        .Empty => .None
+        .Ready { all, selected } => .Some(selection_for(all[selected]))
     }
     let .Some(value) = move choice else { return .None }
     .Some(SavedSelection { machine: d.target.machine.text.clone(), choice: move value })

@@ -21,7 +21,9 @@ fn State.rechecked(mut s: State, id: core.RequestId, move answer: client.models.
     s.recheck = .Resting
     let .Catalog(.Ok(all)) = move answer else { return }
     if s.picker is .Draft(_) {
-        let chosen = s.selection()
+        let chosen: Option<client.models.Selection> = if s.remembered_selection() is .Some(saved) {
+            .Some(saved.choice.clone())
+        } else { .None }
         let .Draft(d) = std.mem.replace(mut s.picker, .Initial) else { return }
         d.update(id, move all, move chosen)
         s.picker = .Draft(move d)
@@ -59,5 +61,36 @@ priv fn client.models.Harness.keep_choices(mut newer: client.models.Harness, ear
         for opt in mut newer.options {
             if opt.id == old.id && offers(opt, old.current) { opt.current = old.current.clone() }
         }
+    }
+}
+
+/// Only an explicit selection missing from a populated catalog is a disappeared model.
+fn missing_model(h: client.models.Harness) -> Option<ModelKey> {
+    for opt in h.options {
+        if opt.id is .Config("model") && !opt.current.is_empty() && !opt.choices.is_empty() && !offers(opt, opt.current) {
+            return .Some(model_key(h))
+        }
+    }
+    .None
+}
+fn State.unavailable(s: State) -> Option<ModelKey> {
+    if s.picker is .Ready(h) | .Refused(h, _) { return missing_model(h) }
+    if s.picker is .Draft(d) && d.catalog is .Ready { all, selected } { return missing_model(all[selected]) }
+    .None
+}
+fn State.model_notice(s: State) -> Option<str> {
+    let key = s.unavailable()?
+    if s.dismissed_model is .Some(old) && old == key { return .None }
+    .Some(key.model.clone())
+}
+fn draw_missing_model(model: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let message = "$model is no longer available. Select another model."
+    v.row("warning", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 4.0 }) { mut v =>
+        let font = p.font(.Callout)
+        let short = kit.truncate(mut v, message, font, std.num.max(0.0, w - 30.0), .Tail)
+        v.text_box("reason", short, .Fill, .Hug, v.style(ui.Style { color: .Some(p.secondary), font }))
+        v.describe_help(message, message)
+        let button = kit.IconButton { side: 26.0, symbol_size: 11.0 }
+        kit.icon_button(mut v, "close", "Dismiss model notice", .Xmark, button, p, .DismissModel)
     }
 }
