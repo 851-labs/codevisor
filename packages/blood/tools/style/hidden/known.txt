@@ -7,7 +7,6 @@ minus apps/server-blood/webp/prefix_codes.blood LEAF
 minus apps/server-blood/webpages/icon_choice.blood largest_side
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/tasks/running.blood Pace
 switches apps/server-blood/tasks/task.blood Task
 switches apps/server-blood/terminals/saving.blood Saving
 switches apps/server-blood/terminals/shell.blood Shell

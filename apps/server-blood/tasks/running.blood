@@ -4,7 +4,19 @@ pub struct Finished { pub task: Task, pub timed_out: bool, pub duration_ms: u64 
 
 priv linear struct Working { app: server.app.App, task: Task, caller: Option<str> }
 
-priv struct Pace { stop_asked_ns: Option<u64>, timed_out: bool }
+priv enum Pace { Following, Stopping { asked: u64 }, TimedOut { asked: u64 } }
+
+priv fn Pace.asked_at(pace: Pace) -> Option<u64> {
+    match pace {
+        .Following => .None,
+        .Stopping { asked } | .TimedOut { asked } => .Some(asked),
+    }
+}
+
+priv fn Pace.timeout(mut pace: Pace, now: u64) {
+    let asked = pace.asked_at() ?? now
+    pace = .TimedOut { asked }
+}
 
 priv const LOOK_NS: u64 = 25000000
 priv const KILL_GRACE_NS: u64 = 2000000000
@@ -55,7 +67,7 @@ priv fn begin(app: server.app.App, command: Command) -> Task needs { server.app.
 
 priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_given_up: () -> bool) -> Finished needs { server.app.AppHost } {
     let began = std.sys.Clock.now()
-    let pace = Pace { stop_asked_ns: .None, timed_out: false }
+    let pace = Pace.Following
     let script: Option<str> = if std.os.target() == .Windows { windows_script(task) } else { .None }
     defer { if script is .Some(path) { server.files.remove_quietly(path) } }
     let exit_code: Option<u8> = match move try launched(app, task, script) {
@@ -66,7 +78,7 @@ priv fn carry_out(app: server.app.App, task: Task, timeout_ns: Option<u64>, is_g
         },
     }
     let finished = app.tasks.finish(task.id, exit_code, server.db.now()) ?? task.clone()
-    Finished { task: finished, timed_out: pace.timed_out, duration_ms: (std.sys.Clock.now() - began) / NS_PER_MS }
+    Finished { task: finished, timed_out: pace is .TimedOut { .. }, duration_ms: (std.sys.Clock.now() - began) / NS_PER_MS }
 }
 
 priv fn launched(app: server.app.App, task: Task, script: Option<str>) -> std.sys.IoChild needs { server.app.AppHost } fails { server.thrown.Thrown } {
@@ -96,20 +108,19 @@ priv fn follow(app: server.app.App, move child: std.sys.IoChild, task: Task, tim
         }
 
         let now = std.sys.Clock.now()
-        if is_overdue(timeout_ns, now - began) && !pace.timed_out {
-            pace.timed_out = true
-            app.tasks.stop(task.id)
-        }
+        let overdue = is_overdue(timeout_ns, now - began) && !(pace is .TimedOut { .. })
+        if overdue { app.tasks.stop(task.id) }
         if is_given_up() { app.tasks.stop(task.id) }
         if app.tasks.is_stopped(task.id) || app.is_closing() { press(group, mut pace, now) }
+        if overdue { pace.timeout(now) }
     }
     std.sys.IoChild.abort(move child)
     .None
 }
 
 priv fn press(group: i32, mut pace: Pace, now: u64) needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } {
-    let .Some(asked) = pace.stop_asked_ns else {
-        pace.stop_asked_ns = .Some(now)
+    let .Some(asked) = pace.asked_at() else {
+        pace = .Stopping { asked: now }
         let _ = server.processes.signal_group(group, std.sys.Signal.Term.number())
         return
     }
@@ -117,7 +128,7 @@ priv fn press(group: i32, mut pace: Pace, now: u64) needs { server.processes.Pro
 }
 
 priv fn finish_group(group: i32, pace: Pace) needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock, server.processes.ProcessTable } {
-    let asked = pace.stop_asked_ns ?? return
+    let asked = pace.asked_at() ?? return
     while server.processes.is_group_running(group) {
         if std.sys.Clock.now() - asked >= KILL_GRACE_NS { return end_group(group) }
         std.sys.Clock.sleep(std.time.nanos(LOOK_NS))
@@ -129,3 +140,11 @@ priv fn end_group(group: i32) needs { server.processes.ProcessTable, std.sys.Pro
 priv fn is_overdue(timeout_ns: Option<u64>, elapsed: u64) -> bool { if timeout_ns is .Some(most) { elapsed >= most } else { false } }
 
 priv fn code_of(exit: std.sys.Exit) -> Option<u8> { if exit is .Code { code } { .Some(code) } else { .None } }
+
+test "crossing the timeout during shutdown preserves the original grace period" {
+    let pace = Pace.Stopping { asked: 10 }
+    pace.timeout(20)
+    assert pace is .TimedOut { asked: 10 }
+    pace.timeout(30)
+    assert pace.asked_at() == .Some(10)
+}
