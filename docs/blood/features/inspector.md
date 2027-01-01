@@ -4,42 +4,44 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (S) Check my weekly reset and the time my allowance will run out against a connected provider, including a change of time zone.
-- [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider.
-- [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts.
-- [ ] (S) Switch chats while usage loads, keep the last readings during refresh and retry just the part that failed without losing the other card.
+- [ ] (S) Switch rapidly between near and far tabs in a narrow inspector. Keep the selection visible while the pill stretches and colors only the text under it, and skip the slide with Reduce Motion.
+- [ ] (M) Follow a parent or child agent across workspaces, open its full transcript and tell unavailable history from an empty child list. waits for Swift reference pictures
+- [ ] (S) Archive a child agent after confirmation and see it return with an explanation if the archive fails. waits for Swift reference pictures
 - [ ] (S) Switch projects and worktrees and see just the current folder, branch or detached revision, worktree, size and machine, including long names and a checkout with no size yet.
-- [ ] (M) See the current pull request and open it from Info when its status changes.
-- [ ] (S) Recognize the same tab symbols, caption weights and card dividers as in Swift in both appearances. waits for client-look
-- [ ] (S) Switch rapidly between near and far tabs in a narrow inspector. Keep the selection visible while the pill stretches and colors only the text under it, and skip the slide with Reduce Motion. waits for client-look
-- [ ] (S) Upgrade from Swift and keep my inspector visibility, selected tab and independently collapsed sections. Toggle it with ⌘⌥B and return to Info when the selected tab disappears.
-- [ ] (M) Browse my workspace in Files with the same tree order, file icons and spacing as Swift, and open a file from there. waits for client-files
+- [ ] (M) See the current pull request and open it from Info when its status changes. waits for Swift reference pictures
+- [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
+- [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
+- [ ] (S) Check my weekly reset and the time my allowance will run out against a connected provider, including a change of time zone. waits for a connected test provider
+- [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider. waits for a connected test provider
+- [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts. waits for a connected test provider
+- [ ] (S) Switch chats while usage loads, keep the last readings during refresh and retry just the part that failed without losing the other card.
 - [ ] (M) See my machine’s processor and graphics history, memory, disk and uptime change under load, including a machine with no GPU reading. Keep missing readings distinct from zero.
 - [ ] (M) See connection latency and when it is being measured, separately from the time spent waiting for a stats reply. Keep the last readings through a disconnect.
-- [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update.
-- [ ] (M) Open task details, follow long output as it arrives and copy the whole output, including lines above the visible area.
-- [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
-- [ ] (M) Stop a local or remote task, see that the stop is pending and get the task back if the stop fails. Prevent changes while its machine is offline.
-- [ ] (M) Follow a parent or child agent across workspaces, open its full transcript and tell unavailable history from an empty child list.
-- [ ] (S) Archive a child agent after confirmation and see it return with an explanation if the archive fails.
+- [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update. waits for Swift reference pictures
+- [ ] (M) Open task details, follow long output as it arrives and copy the whole output, including lines above the visible area. waits for Swift reference pictures
+- [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open. waits for Swift reference pictures
+- [ ] (M) Stop a local or remote task, see that the stop is pending and get the task back if the stop fails. Prevent changes while its machine is offline. waits for Swift reference pictures
 - [ ] (M) See images and timed videos from messages and tools, load past 60 items and open previews, including photos from an older server.
 - [ ] (M) Browse past 100 links, see site details and previews, copy a destination and open it in my default browser.
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
 - [ ] (S) Keep existing media and links marked as stale offline, retry a failed page and distinguish a failed load from an empty list.
 - [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
 - [ ] (M) See new tasks, child agents and automations as the chat produces output or the workspace changes, without switching tabs.
-- [ ] (M) Read an automation’s schedule, trigger, event, instructions, pause reason and next wake in local time.
-- [ ] (S) Confirm that removing an automation stops future wakes, and keep it visible if removal fails.
-- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request.
-- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails.
+- [ ] (M) Read an automation’s schedule, trigger, event, instructions, pause reason and next wake in local time. waits for Swift reference pictures
+- [ ] (S) Confirm that removing an automation stops future wakes, and keep it visible if removal fails. waits for Swift reference pictures
+- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for Swift reference pictures
+- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for Swift reference pictures
 - [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
 - [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
-- [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end.
-- [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag.
-- [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab.
-- [ ] (L) On a phone, return to each page’s scroll position and header, have neighboring pages ready and stop hidden pages from checking for updates or showing a desktop.
+- [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
+- [ ] (M) On a phone, tap a far tab and see only the neighboring transition. With Reduce Motion, fade the page and pill on tap but still follow my finger on a drag. waits for the phone client
+- [ ] (L) On a phone, use row actions, vertical scrolling and the folder or chat back gesture without accidentally switching pages. Stop a coasting list before swiping to another tab. waits for the phone client
+- [ ] (L) On a phone, return to each page’s scroll position and header, have neighboring pages ready and stop hidden pages from checking for updates or showing a desktop. waits for the phone client
 
 ## Inspect the active workspace
+
+- Compact tab arrows sit 16 points inside the pane. An arrow pages by the width between the fades without changing the selection. The Machine tab stays at the leading end when it fits.
+- Files starts at the same row and uses the same order and 23-point spacing as Swift. The kit draws file-type icons. Git status letters remain visible alongside color, and search and upload sit below the tree to leave the first row in place. Changes opens in a separate pane. Switching from a chat to Changes or a file returns Harness to Info.
 
 - ⌘⌥B Show/Hide Inspector while a workspace is open. Select Info, Harness, Machine, Media, Links or Files. Keep selection visible when tab titles overflow, with fades and left/right controls. Expand sections independently. Update with workspace and session. Hide inapplicable cards.
 - One pill marks the selected tab. It slides and stretches from tab to tab on a spring without bounce, about 0.3 seconds. The titles do not move: the part of a title under the pill is semibold and primary, the rest regular and secondary, split exactly at the pill's edge. Clicking again while it moves goes on from where it is. With Reduce Motion it does not slide.
