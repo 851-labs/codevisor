@@ -1,0 +1,165 @@
+name: Check Blood client on Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - apps/client/**
+      - packages/blood/**
+      - packages/devtools/src/blood-*.ts
+      - scripts/blood.lock.json
+      - workspace.blood
+      - package.lock
+      - b
+      - .github/workflows/check-client-blood-linux.yml
+  pull_request:
+    paths:
+      - apps/client/linux/**
+      - packages/blood/scripts/linux/**
+      - packages/blood/ui/linux/**
+      - packages/blood/ui/renderer/**
+      - packages/devtools/src/blood-linux*.ts
+      - .github/workflows/check-client-blood-linux.yml
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: check-client-blood-linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            part: linux
+          - runner: ubuntu-24.04-arm
+            part: linux-package
+    name: ${{ matrix.part }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - name: Install the compiler and what every desktop has
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-19 ffmpeg lld-19 \
+            dbus-daemon libdbus-1-3 libfontconfig1 libgdk-pixbuf-2.0-0 libvulkan1 libwayland-client0 libwayland-cursor0 \
+            libx11-6 libxcb1 libxkbcommon0 libxkbcommon-x11-0 mesa-vulkan-drivers xkb-data xvfb
+      - id: day
+        run: echo "today=$(date +%F)" >> "$GITHUB_OUTPUT"
+      - id: restored
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.codevisor-development/artifacts/blood/cache
+            ~/.codevisor-development/artifacts/blood/linux-system
+          key: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-${{ steps.day.outputs.today }}
+          restore-keys: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-
+      - run: sh packages/blood/scripts/ci.sh run "$PART"
+        env:
+          PART: ${{ matrix.part }}
+      - if: failure() && matrix.part == 'linux'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: client-pictures-linux
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 7
+      - if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: client-packages-${{ matrix.runner }}
+          path: build/packages
+          if-no-files-found: error
+          retention-days: 7
+      - if: (success() || failure()) && github.ref == 'refs/heads/main' && steps.restored.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.codevisor-development/artifacts/blood/cache
+            ~/.codevisor-development/artifacts/blood/linux-system
+          key: ${{ steps.restored.outputs.cache-primary-key }}
+  install:
+    needs: check
+    if: success() || failure()
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04]
+        system:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - fedora:latest
+          - rockylinux/rockylinux:9
+          - opensuse/tumbleweed
+          - archlinux:latest
+        include:
+          - runner: ubuntu-24.04-arm
+            system: debian:12
+          - runner: ubuntu-24.04-arm
+            system: fedora:latest
+    name: ${{ matrix.system }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: client-packages-${{ matrix.runner }}
+          path: build/packages
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: client-pictures-linux
+          path: build/drawn
+          merge-multiple: true
+      - name: Expect the pictures that this run drew where they aren't the approved ones
+        run: |
+          if [ -d build/drawn/client ]; then
+            find build/drawn/client -name '*.diff.png' -delete
+            cp build/drawn/client/*.png apps/client/pictures/linux/
+          fi
+      - name: Install the package, open the window and compare the pictures
+        run: |
+          mkdir -p build/seen
+          docker run --rm --init -v "$PWD:/repo:ro" -v "$PWD/build/seen:/seen" -e TRY_KEEP=/seen "$SYSTEM" \
+            sh /repo/packages/blood/scripts/linux/try-package.sh
+        env:
+          SYSTEM: ${{ matrix.system }}
+      - id: name
+        if: success() || failure()
+        run: echo "name=$(echo "$SYSTEM" | tr '/:' '__')-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+        env:
+          SYSTEM: ${{ matrix.system }}
+      - if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: client-seen-${{ steps.name.outputs.name }}
+          path: build/seen
+          if-no-files-found: ignore
+          retention-days: 7
+  merges-in-question:
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [check, install]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/merges-since-pass
+        with:
+          workflow: check-client-blood-linux.yml

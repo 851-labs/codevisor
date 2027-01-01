@@ -36,7 +36,7 @@ test "what is typed is sent with Return, shows at once, and its answer comes in"
         d.click("Message")
         d.type_text("And by day?")
         d.key(.Enter)
-        assert d.page.state.editor.shown().is_empty() && d.page.state.asks.len() == 1
+        assert d.page.state.composer.text().is_empty() && d.page.state.asks.len() == 1
         turn(mut d)
         assert d.page.state.known.items.len() + d.page.state.known.waiting.len() > before
         for _ in 0..8 { turn(mut d) }
@@ -224,5 +224,60 @@ test "the keyboard opens a workspace file without starting the browser" {
         d.press_with_keyboard("README")
         assert d.page.out == .Some(Out.OpenFile("README.md"))
         assert d.page.state.browser is .Idle
+    }
+}
+
+test "typing in the middle keeps its position when news arrives and the controls change" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ac")
+        d.key(.Left)
+        say(mut d, .Waiting([]))
+        d.type_text("b")
+        assert d.page.state.composer.text() == "abc"
+    }
+}
+
+test "the input method owns Return through chat updates and the commit undoes in one step" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ab")
+        d.key(.Left)
+        d.send_input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+        say(mut d, .Waiting([]))
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        assert d.page.state.composer.composing()
+        d.send_input(.Commit { text: "日本", composed: true })
+        assert d.page.state.composer.text() == "a日本b"
+        d.key(.Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert d.page.state.composer.text() == "ab"
+        d.type_text("é")
+        assert d.page.state.composer.text() == "aéb"
+    }
+}
+
+test "arrows recall distinct prompts from empty and an edit ends recall" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        for i in 0..4 {
+            say(mut d, .Item(.Prompt(client.chats.Prompt {
+                id: "history-$i", text: if i == 0 { "first" } else if i == 3 { " " } else { "last" }
+            })))
+        }
+        d.click("Message")
+        d.key(.Up)
+        assert d.page.state.composer.text() == "last"
+        d.key(.Up)
+        assert d.page.state.composer.text() == "first"
+        d.key(.Down)
+        d.key(.Down)
+        assert d.page.state.composer.text().is_empty()
+        d.key(.Up)
+        d.type_text("!")
+        d.key(.Up)
+        assert d.page.state.composer.text() == "last!"
     }
 }

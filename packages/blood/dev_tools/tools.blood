@@ -278,8 +278,9 @@ priv fn DevTools.file_of(k: DevTools, name: str) -> str {
     let folder: view str = if k.folder.is_empty() { SCREENSHOT_FOLDER } else { k.folder }
     "$folder/$file"
 }
-/// Saves the last frame of a window without a screen.
-priv fn capture_headless(mut k: DevTools, host: u64, name: str, dark: bool)
+/// Saves the last frame as the app drew it. It is for a window without a screen, and for a system without a command that
+/// captures one.
+priv fn capture_frame(mut k: DevTools, host: u64, name: str, dark: bool)
     needs { ui.WindowHost, ui.ProbeHost, std.sys.Fs, std.sys.Stdio } {
     let from = ui.ProbeHost.clock()
     let path = k.file_of(name)
@@ -466,8 +467,8 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
                 let file = name.clone()
                 if k.pictures.is_on {
                     k.pictures.check_picture(host, w.rect_of(k.picture_part), file, w.slab.v.look.dark)
-                } else if k.headless.is_on {
-                    capture_headless(mut k, host, file, w.slab.v.look.dark)
+                } else if k.headless.is_on || ui.ProbeHost.window_number(host) == 0 {
+                    capture_frame(mut k, host, file, w.slab.v.look.dark)
                 } else { capture_window(mut k, host, file) }
             }
             .Mark { name } => {

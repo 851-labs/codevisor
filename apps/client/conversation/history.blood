@@ -1,0 +1,21 @@
+namespace client.conversation
+
+/// Take a snapshot only on the first Up. Streaming a turn never walks the chat for history.
+fn State.browse(mut s: State, older: bool) {
+    let entries: Vec<str> = []
+    if older && s.composer.needs_history() {
+        for item in s.known.items {
+            if item is .Prompt(p) { append_prompt(mut entries, p.text) }
+        }
+        for waiting in s.known.waiting {
+            if s.known.items.any({ i => i is .Prompt(p) && p.id == waiting.prompt.id }) { continue }
+            append_prompt(mut entries, waiting.prompt.text)
+        }
+    }
+    s.composer.recall(older, move entries)
+}
+priv fn append_prompt(mut entries: Vec<str>, text: str) {
+    let trimmed = std.text.trim(text)
+    if trimmed.is_empty() || !entries.is_empty() && entries[entries.len() - 1] == trimmed { return }
+    entries.push(trimmed.clone())
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.codevisor.Codevisor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <name>Codevisor</name>
+  <summary>Work with coding agents on all your machines</summary>
+  <description>
+    <p>Codevisor is a native app for coding agents. Chats, terminals, files and changes of every machine are in one window.</p>
+  </description>
+  <developer id="dev.codevisor">
+    <name>851 Labs</name>
+  </developer>
+  <url type="homepage">https://www.codevisor.dev</url>
+  <url type="bugtracker">https://github.com/851-labs/codevisor/issues</url>
+  <launchable type="desktop-id">dev.codevisor.Codevisor.desktop</launchable>
+  <content_rating type="oars-1.1" />
+</component>

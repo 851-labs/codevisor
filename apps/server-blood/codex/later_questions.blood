@@ -42,8 +42,8 @@ pub fn Session.reply_to_question(session: Session, id: str, prompt: server.harne
 
 pub fn Session.continue_held_turn(session: Session, input: server.values.Value) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     let is_held = session.change { mut state =>
-        if state.held_turn is .Some(_) { state.dismiss_later() }
-        state.held_turn is .Some(_)
+        if state.turn is .Held { .. } { state.dismiss_later() }
+        state.turn is .Held { .. }
     }
     if is_held { session.start_turn(input)? }
     is_held
@@ -81,7 +81,7 @@ priv fn Session.dismiss_asked(session: Session, asked: LaterQuestion) needs { se
     session.steer_active(reply_input(dismissals))
     let is_waiting = session.change { mut state =>
         state.dismiss_later()
-        state.held_turn is .Some(_) && state.active_turn is .None
+        state.turn is .Held { .. }
     }
     if is_waiting { session.end_turn(server.values.object().with_text("status", "completed")) }
 }
@@ -98,7 +98,7 @@ priv fn Session.deliver(session: Session, input: server.values.Value) needs { se
 }
 
 priv fn Session.steer_active(session: Session, input: server.values.Value) -> bool {
-    let turn = session.change { mut state => state.active_turn.clone() }
+    let turn = session.change { mut state => state.turn.current() }
     match turn {
         .Some(id) => session.steer_turn(id, input),
         .None => false,

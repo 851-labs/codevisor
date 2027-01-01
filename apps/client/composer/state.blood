@@ -1,0 +1,51 @@
+/// The editor stays mounted while its host receives news.
+namespace client.composer
+
+pub struct State {
+    priv editor: ui.TextArea = ui.TextArea {}
+    priv recall: Recall = .Writing
+    priv usage: Option<f32> = .None
+    priv picker: Picker = .Initial
+    /// Formatted once per configuration change, including while a reply streams.
+    priv picker_title: str = ""
+    priv field: ui.Id = ui.Id.none()
+}
+@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
+pub enum Msg {
+    Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
+    Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
+}
+pub enum Out { Submit(str), Stop }
+
+pub fn State.new() -> State { State {} }
+pub fn State.surface_id(s: State) -> ui.Id { s.field }
+pub fn State.text(s: State) -> str { s.editor.text.clone() }
+pub fn State.composing(s: State) -> bool { s.editor.composing() }
+
+pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
+        .Model(e) => { s.hear(move e); s.picker_title = s.picker.title() }
+        .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
+        .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
+        .Mounted { field } => s.field = field
+        .Edit(m) => {
+            let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
+                s.editor.on(move m, mut c)
+            }
+            if out is .Edited { s.recall = .Writing }
+            if out is .Submit { return s.submit(availability) }
+        }
+        .SendPressed => return s.submit(availability)
+        .StopPressed => if availability == .Running && !s.composing() { return .Some(.Stop) }
+    }
+    .None
+}
+priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
+    if availability == .Unavailable || s.composing() { return .None }
+    let text = std.text.trim(s.editor.text)
+    if text.is_empty() { return .None }
+    .Some(.Submit(text.clone()))
+}
+/// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
+pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset("") }

@@ -57,8 +57,13 @@ struct QuadFOut {
     @location(0) @blend_src(1) mask: vec4f,
 }
 
-fn half2(v: u32) -> vec2f { return unpack2x16float(v); }
-fn half4(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
+// As unpack2x16float, which an old driver for computers without a GPU lacks. What is too small for the usual form is 0.
+fn half2(v: u32) -> vec2f {
+    let half = vec2u(v & 0xffffu, v >> 16u);
+    let size = bitcast<vec2f>((half & vec2u(0x7fffu)) << vec2u(13u)) * bitcast<f32>(0x77800000u);
+    return select(size, -size, (half & vec2u(0x8000u)) != vec2u(0u));
+}
+fn half4(v: vec2u) -> vec4f { return vec4f(half2(v.x), half2(v.y)); }
 fn sat(v: f32) -> f32 { return clamp(v, 0.0, 1.0); }
 fn sat3(v: vec3f) -> vec3f { return clamp(v, vec3f(0.0), vec3f(1.0)); }
 

@@ -51,7 +51,6 @@ switches apps/server-blood/claude/streaming.blood Reading
 switches apps/server-blood/cloud/connection.blood Pulse
 switches apps/server-blood/cloud/roles.blood Entry
 switches apps/server-blood/codex/models.blood Choices
-switches apps/server-blood/codex/state.blood State
 switches apps/server-blood/codex/titling.blood Titling
 switches apps/server-blood/computer/desk.blood Table
 switches apps/server-blood/copies/record.blood Copy
@@ -100,7 +99,6 @@ switches apps/server-blood/vnc/clip.blood Clip
 switches apps/server-blood/vnc/seats.blood Seat
 switches packages/blood/tools/regex/parse.blood CharSet
 switches packages/blood/tools/regex/parse.blood Parser
-words apps/server-blood/codex/errors.blood TurnError
 words apps/server-blood/desktops/looking.blood Seen
 words apps/server-blood/installs/operating.blood Operation
 words apps/server-blood/jobs/job.blood Job

@@ -656,8 +656,14 @@ static uint32_t shape_part(UiText *t, SizedFont *f, uint16_t slot, const uint8_t
         { HB_TAG('t', 'n', 'u', 'm'), 1u, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END },
         { HB_TAG('c', 'a', 's', 'e'), 1u, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END },
     };
-    const bool tabular = slot == UI_FACE_TABULAR_MONO;
-    shape_bytes(f->hb, f->ft, t->buf, s + from, to - from, tabular ? digits : NULL, tabular ? 2u : 0u);
+    // JetBrains Mono joins === and -> to one sign by default. The Mac's font for code has no such signs.
+    static const hb_feature_t single[2] = {
+        { HB_TAG('c', 'a', 'l', 't'), 0u, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END },
+        { HB_TAG('l', 'i', 'g', 'a'), 0u, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END },
+    };
+    const bool code = t->faces[slot].from == OWN_FACE && t->faces[slot].own.face == UI_OWN_MONO;
+    const hb_feature_t *own = slot == UI_FACE_TABULAR_MONO ? digits : code ? single : NULL;
+    shape_bytes(f->hb, f->ft, t->buf, s + from, to - from, own, own ? 2u : 0u);
     unsigned int count = 0;
     const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(t->buf, &count);
     const hb_glyph_position_t *pos = hb_buffer_get_glyph_positions(t->buf, &count);

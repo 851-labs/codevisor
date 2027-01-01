@@ -23,10 +23,11 @@ pub fn open(
 
 pub fn Session.metadata(session: Session) -> server.values.Value {
     session.change { mut state =>
+        let .Attached { key, .. } = state.attachment else { return server.values.object() }
         let described = server.values.object()
             .with("configOptions", state.choices.options())
             .with("modes", state.choices.modes())
-            .with_text("sessionId", state.key)
+            .with_text("sessionId", key)
             .with_flag("supportsGoals", true)
         if state.skills is .Some(skills) { described = described.with("skills", described_skills(skills)) }
         described
@@ -59,8 +60,7 @@ priv fn Session.prepare(session: Session, steps: server.harness.Steps, opening: 
     let opened = session.open_thread(opening, thread_config(session.host, opening))?
     let .Some(thread) = nested_id(opened, "thread") else { fail server.harness.failed("codex app-server did not return a thread id") }
     session.change { mut state =>
-        state.thread = thread.clone()
-        state.key = opening.resume.clone() ?? thread.clone()
+        state.attachment = .Listing { thread: thread.clone(), key: opening.resume.clone() ?? thread.clone() }
         state.choices.model = server.harness.sanitized_model(text_in(opened, "model") ?? "")
         if opening.resume is .Some(_) || opening.options.fork_from is .Some(_) { state.titling.leave_alone() }
     }
@@ -70,7 +70,7 @@ priv fn Session.prepare(session: Session, steps: server.harness.Steps, opening: 
     if listed is .Err(failure) && steps.is_tracked() { fail failure.clone() }
     steps.enter("skills/list")
     session.refresh_skills(false)
-    session.change { mut state => state.is_attached = true }
+    session.change { mut state => state.attachment.attach() }
     if opening.resume is .Some(_) && opening.options.interrupted is .Some(interrupted) { session.resume_turn(interrupted)? }
 }
 

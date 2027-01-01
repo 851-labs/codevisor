@@ -10,6 +10,7 @@ pub bundle News = {
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills, client.workspaces.Plugins
     client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
+    client.models.Models
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -43,6 +44,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.links.Browser.take_events() { events.push(.Browser(e)) }
+    for e in move client.models.Models.take_events() { events.push(.Model(move e)) }
     for e in move client.chats.Chats.take_events() {
         for m in move s.bots.chat_events(e) { out.push(.Bots(move m)) }
         events.push(.Chat(move e))

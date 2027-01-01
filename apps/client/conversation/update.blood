@@ -28,22 +28,29 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.transcript.scroll_to_end(now)
             if from is .Some(at) { s.transcript.animate_send(text, at, now) }
         }
+        .OlderPrompt => s.browse(true)
+        .NewerPrompt => s.browse(false)
         .Passed => { let _ = s.asks.try_remove(0) }
-        .Edit(m) => {
-            let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
-                s.editor.on(move m, mut c)
+        .Composer(m) => {
+            let availability = s.availability()
+            let out = cmds.scope({ (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut c =>
+                s.composer.on(move m, availability, mut c)
             }
-            if out is .Submit { s.send() }
+            match move out {
+                .Some(.Submit(text)) => {
+                    s.asks.push(.Send { text: move text, from: s.typed })
+                    s.composer.accepted()
+                }
+                .Some(.Stop) => s.asks.push(.Stop)
+                .None => {}
+            }
         }
-        .SendPressed => s.send()
-        .StopPressed => if s.known.is_running() { s.asks.push(.Stop) }
         .ReachedFirst { height } => if s.known.has_earlier {
             if s.earlier == .Resting { s.asks.push(.LoadEarlier) }
             s.earlier = .Asked { height }
         }
         .LeftFirst => s.earlier = .Resting
         .TypedAt(at) => s.typed = .Some(at)
-        .Mounted { field } => s.field = field
         .Transcript(m) => {
             let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
                 s.transcript.on(move m, mut c)
@@ -52,12 +59,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
     }
     .None
-}
-/// An input method ends first with what it is at.
-priv fn State.send(mut s: State) {
-    if s.main_action() != .Send || s.editor.composing() { return }
-    s.asks.push(.Send { text: std.text.trim(s.editor.text).clone(), from: s.typed })
-    s.editor.reset("")
 }
 priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
     match move out {

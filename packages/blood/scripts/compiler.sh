@@ -18,6 +18,13 @@ elif [ ! -x "$blood" ]; then
     (cd "$root" && node --input-type=module -e \
         'import { ensureBlood } from "./packages/devtools/src/blood-artifact.ts"; await ensureBlood("client")')
 fi
+# Linux builds are for an old Linux and not for this one, see linux/system.mjs.
+case "$platform:${BLOOD_CC:-}" in
+linux-*:)
+    BLOOD_CC=$(node "$root/packages/blood/scripts/linux/system.mjs") || exit 1
+    export BLOOD_CC BLOOD_NO_RELR=1 BLOOD_CPU="${BLOOD_CPU:-generic}"
+    ;;
+esac
 # One that nobody touched for days is taken away.
 touch "$artifacts/toolchains/$version-$platform" 2>/dev/null || true
 export BLOOD_TOOLCHAIN=local

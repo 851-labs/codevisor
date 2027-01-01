@@ -17,10 +17,10 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
 }
 
 pub fn Session.steer(session: Session, prompt: server.harness.Prompt) -> bool needs { server.harness.HarnessHost } fails { server.harness.Failure } {
-    let is_interrupted = session.change { mut state => state.is_interrupted }
+    let is_interrupted = session.change { mut state => state.turn.interrupted() }
     if is_interrupted { return false }
     let items = session.input_for(prompt)
-    let turn = session.change { mut state => state.active_turn.clone() }
+    let turn = session.change { mut state => state.turn.current() }
     match turn {
         .Some(id) => session.steer_turn(id, items),
         .None => session.continue_held_turn(items)?,
