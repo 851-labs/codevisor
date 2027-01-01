@@ -70,6 +70,8 @@ pub fn layout_blocks<Msg>(
     mut v: ui.View<Msg>, options: TextOptions, mut layout: DocLayout, c: TextColumn, from: u64, to: u64, y: f32,
 ) -> f32 {
     let at = y
+    let lists: Vec<ListPlace> = []
+    let start = from
     for i in from..to {
         let b = c.doc.blocks[i]
         if i > from && b.first < b.last && c.doc.pieces[b.first].start >= c.visible_bytes { break }
@@ -81,7 +83,15 @@ pub fn layout_blocks<Msg>(
             .Prose { size } => {
                 // The text goes on up to the next panel of code.
                 let ends = i + 1 == to || c.doc.blocks[i + 1].kind is .Code { .. }
-                let body = layout_prose(mut v, c, i, key, size, ends)
+                let place = ListPlace { indent: b.indent, marker: b.marker_x }
+                if c.doc.presentation is .Conversation && b.depth > 0 {
+                    if i >= start + lists.len() {
+                        start = i
+                        lists = list_places(mut v, c, i, to)
+                    }
+                    place = lists[i - start]
+                }
+                let body = layout_prose(mut v, c, i, key, size, ends, place)
                 body.y = at
                 at += body.height()
                 layout.texts.push(move body)
@@ -128,15 +138,18 @@ pub fn layout_blocks<Msg>(
 priv const MAX_IMAGE_HEIGHT: f32 = 420.0
 
 /// A block of prose. `ordered` is whether its last line is the last of the text.
-priv fn layout_prose<Msg>(mut v: ui.View<Msg>, c: TextColumn, i: u64, key: u64, size: f32, ends: bool) -> LaidText {
+priv fn layout_prose<Msg>(
+    mut v: ui.View<Msg>, c: TextColumn, i: u64, key: u64, size: f32, ends: bool, place: ListPlace
+) -> LaidText {
     let b = c.doc.blocks[i]
     let piece = c.doc.pieces[b.first]
-    let w = c.w - b.indent
+    let w = std.num.max(1.0, c.w - place.indent)
     let (k, t) = wrap_piece(mut v, c.doc, key, b.first, w, c.theme)
     let count = t.lines.len() - if ends { 1 } else { 0 }
     let size = c.theme.size(size)
     LaidText {
-        block: i, piece: b.first, key: k, x: c.x + b.indent, y: 0.0, w
+        block: i, piece: b.first, key: k, x: c.x + place.indent, y: 0.0, w
+        marker_x: c.x + place.marker, margin_x: c.x
         line_height: c.theme.line(size), baseline: c.theme.baseline(size), extra_height: rounding_height(size)
         tall_lines: find_tall_lines(t, piece, count, if b.heading > 0 { .Heading } else { .Plain }, c.theme)
         visible_lines: count_visible_lines(

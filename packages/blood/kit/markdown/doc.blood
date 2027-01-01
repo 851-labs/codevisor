@@ -123,7 +123,7 @@ priv fn with_notes(source: str, presentation: Presentation) -> Doc {
     move d
 }
 /// How far in a footnote is, as in a list with numbers.
-priv const NOTE_INDENT: f32 = 28.0
+const NOTE_INDENT: f32 = 28.0
 
 priv fn read_markdown(source: str, color: TextColor, presentation: Presentation) -> Doc {
     let parsed = text.MarkdownDocument.parse(source)

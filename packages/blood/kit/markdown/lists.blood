@@ -1,0 +1,52 @@
+/// Conversation list items share a marker column, including when a later number gains a digit.
+namespace kit.markdown
+
+priv const LIST_UNIT: f32 = 24.0
+priv const MARKER_GAP: f32 = 8.0
+priv const MARKER_INSET: f32 = 6.0
+
+@derive(Copy) struct ListPlace { indent: f32, marker: f32 }
+@derive(Copy) priv struct Column {
+    first: u64, parent: Option<u64>, widest: f32 = 0.0, end: f32 = 0.0
+}
+
+fn marker_font(marker: str, m: kit.Metrics) -> ui.Font {
+    if marker == "•" { m.font(.Body, ui.FACE_BOLD) } else { m.font(.Body) }
+}
+
+/// Two linear passes over a run, so a long list does not measure all its siblings again for each item.
+fn list_places<Msg>(mut v: ui.View<Msg>, c: TextColumn, from: u64, to: u64) -> Vec<ListPlace> {
+    let groups: Vec<Column> = []
+    let path: Vec<u64> = []
+    for i in from..to {
+        let b = c.doc.blocks[i]
+        if b.depth == 0 { break }
+        let here = i - from
+        if path.len() > b.depth { path.truncate(b.depth) }
+        let parent: Option<u64> = if b.depth > 1 && path.len() >= b.depth - 1 {
+            .Some(path[b.depth - 2])
+        } else { .None }
+        while path.len() < b.depth { path.push(here) }
+        let first = path[b.depth - 1]
+        groups.push(Column { first, parent })
+        if !b.marker.is_empty() {
+            let font = marker_font(b.marker, c.theme.metrics)
+            let width = std.f32.ceil(v.measure_text(b.marker, font))
+            groups[first].widest = std.num.max(groups[first].widest, width)
+        }
+    }
+    let places: Vec<ListPlace> = []
+    for j in 0..groups.len() {
+        let b = c.doc.blocks[from + j]
+        let group = groups[groups[j].first]
+        let outer = match group.parent { .Some(k) => groups[k].end, .None => 0.0 }
+        let width = std.num.max(LIST_UNIT, group.widest + MARKER_GAP)
+        let inset = std.num.min(MARKER_INSET, width - MARKER_GAP - group.widest)
+        groups[j].end = outer + width
+        // At narrow widths give the remaining room to the words, keeping the marker beside them.
+        let edge = b.quote.to_f32() * QUOTE_INDENT + if b.note > 0 { NOTE_INDENT } else { 0.0 }
+        let indent = std.num.min(edge + groups[j].end, std.num.max(0.0, c.w - LIST_UNIT))
+        places.push(ListPlace { indent, marker: std.num.max(0.0, indent - width + inset) })
+    }
+    places
+}

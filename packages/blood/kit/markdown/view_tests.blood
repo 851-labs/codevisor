@@ -337,3 +337,27 @@ test "conversation tables have a single header and padded regular body cells" {
     assert doc.pieces[2].spans[0].font.face == ui.FACE_REGULAR
     layout.recycle(mut d.scene.slab.v)
 }
+
+test "chat list siblings share the widest number and their children inherit the measured column" {
+    let source = "999999. North\n        - [x] Bridge\n        - [ ] Pier\n1000000. South"
+    let d = desk_of(State.with_assets(source, Assets { presentation: .Conversation }))
+    let (layout, _) = d.page.view.layout(mut d.scene.slab.v, 600.0, kit.Metrics {})
+    let rows = layout.texts
+    assert rows.len() == 4 && rows[0].x == rows[3].x && rows[0].marker_x == rows[3].marker_x
+    assert rows[0].x > 48.0 && rows[0].marker_x == 0.0
+    assert rows[1].x >= rows[0].x + 24.0 && rows[1].x == rows[2].x
+    assert rows[1].marker_x >= rows[0].x
+    layout.recycle(mut d.scene.slab.v)
+}
+
+test "deep checklists keep separate levels and still leave room for text in a split" {
+    let source = "- A\n  - B\n    - C\n      - D\n        - E\n          - [ ] F\n            - [x] G"
+    let d = desk_of(State.with_assets(source, Assets { presentation: .Conversation }))
+    for width in [600.0f32, 144.0] {
+        let (layout, _) = d.page.view.layout(mut d.scene.slab.v, width, kit.Metrics {})
+        assert layout.texts.len() == 7
+        if width == 600.0 { assert layout.texts[6].x >= 168.0 }
+        for row in layout.texts { assert row.w >= 24.0 && row.marker_x >= 0.0 && row.marker_x < row.x }
+        layout.recycle(mut d.scene.slab.v)
+    }
+}
