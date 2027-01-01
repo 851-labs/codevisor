@@ -49,6 +49,13 @@ test "goes through CBOR unchanged" {
     assert (read_node(doc, doc.root(), data.view_of()) ?? null()).same_as(value)
 }
 
+test "YAML resolves aliases but refuses missing anchors and duplicate keys" {
+    let value = parse_yaml("first: &label blue\nsecond: *label\n") ?? null()
+    assert value.is_text("second", "blue")
+    assert parse_yaml("first: *missing\n") is .None
+    assert parse_yaml("first: blue\nfirst: red\n") is .None
+}
+
 test "reads YAML numbers of any length as numbers" {
     let value = parse_yaml("small: 42\nwide: 18446744073709551616\nbelow: -9223372036854775809\nsaid: !!str 18446744073709551616\nquoted: \"42\"\nhalf: 2.5\n") ?? null()
     assert value.number_of("small") == .Some(42.0)

@@ -2,7 +2,7 @@ namespace https
 
 @tag("live") test "the shared dialler carries a WebSocket upgrade and messages over a loopback connection" {
     if std.os.target() is .Windows { return }
-    provide { std.sys.Host, std.tasks.PoolTasks, Native } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, Native } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
         let origin = http_client.testing.url(listener)

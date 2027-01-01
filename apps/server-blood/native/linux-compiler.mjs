@@ -6,7 +6,7 @@ import { kept, keyOf } from "./library.mjs"
 import { ARCH, IS_CROSS, MACHINE } from "./target.mjs"
 
 const PINS = readFileSync(new URL("linux-sysroot.lock.json", import.meta.url), "utf8")
-const OLDEST_CLANG = 16
+const OLDEST_CLANG = ARCH === "arm64" ? 18 : 16
 const TRIPLE = `${MACHINE}-unknown-linux-gnu`
 const QUIETLY = ["--start-no-unused-arguments", "--end-no-unused-arguments"]
 const LINKER = QUIETLY.join(" -fuse-ld=lld ")

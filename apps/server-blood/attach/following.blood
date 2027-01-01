@@ -81,7 +81,7 @@ priv fn Screen.take(mut screen: Screen, text: str, outbox: server.http.Outbox) n
     }
 }
 
-priv fn Screen.tell_size(mut screen: Screen, keyboard: Keyboard) needs { std.sys.Tty } {
+priv fn Screen.tell_size(mut screen: Screen, keyboard: Keyboard) needs { std.sys.Tty, std.os.Libc } {
     let size = window_size()
     if size == screen.size { return }
     screen.size = size

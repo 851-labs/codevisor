@@ -16,7 +16,6 @@ import { promisify } from "node:util"
 import { dropOthers } from "./keeping.mjs"
 import { OLDEST_MACOS } from "./macos.mjs"
 import { mascotArt } from "./mascot-art.mjs"
-import { sandboxPrograms } from "./sandbox-programs.mjs"
 import { ARCH } from "./target.mjs"
 
 const OWN_SOURCES = [
@@ -40,6 +39,7 @@ const OWN_HEADERS = ["confinement.h", "engine_host.h", "launching.h"]
 const run = promisify(execFile)
 
 export async function nativeLibrary({ cwd, repo, output, compiler, ghostty, net, quickjs }) {
+  const { sandboxPrograms } = await import("./sandbox-programs.mjs")
   const sqlite = sqliteSources(repo)
   const native = (name) => join(cwd, "native", name)
   const https = join(repo, "packages/blood/https/native")

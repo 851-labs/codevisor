@@ -1,7 +1,7 @@
 namespace https
 
 /// Dial only the origin. The caller sends the HTTP upgrade and credentials after choosing a trusted origin.
-pub fn dial(origin: str, timeout_ms: u64) -> std.os.Fd needs { Native } fails { Unavailable } {
+pub fn dial(origin: str, timeout_ms: u64) -> std.os.Fd needs { Native, std.os.Libc } fails { Unavailable } {
     let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:")
     if !local && !origin.starts_with("https://") { fail Unavailable {} }
     if origin.contains("@") || origin.contains("\\") || origin.contains("?") || origin.contains("#")

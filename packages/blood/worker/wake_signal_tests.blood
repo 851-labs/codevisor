@@ -1,4 +1,4 @@
-/// For the tests of every package with a worker.
+/// Synchronization for the worker tests.
 namespace worker
 
 /// Lets the test's thread wait for the background tasks.
@@ -8,8 +8,6 @@ layer SemaphoreWake: Wake, WakeSignal {
     fn notify() { signals.release(1) }
     fn wait() { let _ = signals.acquire_timeout(1, std.time.seconds(5)) }
 }
-/// For a test that looks by itself.
-pub layer Wake.Silent: Wake { fn notify() {} }
 /// For a test in virtual time: other tasks can come first at each turn, or not. The scheduler of such a test changes
 /// tasks only where one waits, so without this it never tries what happens between two turns. The same seed gives the
 /// same order.

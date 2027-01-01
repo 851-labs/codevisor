@@ -1,7 +1,7 @@
 namespace relay_link
 
 @tag("live") test "matching resume delivers the reply on the original local socket without another request" {
-    provide { std.sys.Host, relay_channel.Standard, https.Native, https.Live } {
+    provide { std.sys.Host, std.os.Libc, relay_channel.Standard, https.Native, https.Live } {
         let app = relay_channel.new_key_pair()?
         let peer = relay_channel.new_key_pair()?
         let target = Target { id: "peer", key: peer.public_key.clone() }
@@ -62,7 +62,7 @@ namespace relay_link
 @derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Key { ephemeral_key: str }
 
 @tag("live") test "a direct welcome can open only the selected peer and cannot refresh the roster" {
-    provide { std.sys.Host, relay_channel.Standard, https.Native, https.Live } {
+    provide { std.sys.Host, std.os.Libc, relay_channel.Standard, https.Native, https.Live } {
         let app = relay_channel.new_key_pair()?
         let target = Target { id: "peer", key: "trusted" }
         let login = Login { origin: "", device: "client", secret: app.secret_key.clone(), token: "credential" }

@@ -51,15 +51,18 @@ int main(void) {
         CHECK(remember(second, ""));
         CHECK(NSEqualPoints(window_of(second).frame.origin, NSMakePoint(moved.origin.x + 28, moved.origin.y - 28)),
               "the second is at %s", NSStringFromRect(window_of(second).frame).UTF8String);
-        NSRect apart = NSOffsetRect(before, 10, 90);
+        // Keep both saved title bars inside the visible area even on a short display.
+        NSRect apart = NSOffsetRect(before, 10, 20);
         [window_of(second) setFrame:apart display:NO];
+        CHECK(NSEqualRects(window_of(second).frame, apart), "set to %s", NSStringFromRect(window_of(second).frame).UTF8String);
         // Closing keeps what has not rested yet.
         blood_ui_close(second);
         blood_ui_close(first);
         first = open_hidden();
         CHECK(remember(first, "main-AppWindow-1") && NSEqualRects(window_of(first).frame, moved));
         second = open_hidden();
-        CHECK(remember(second, "") && NSEqualRects(window_of(second).frame, apart));
+        CHECK(remember(second, ""));
+        CHECK(NSEqualRects(window_of(second).frame, apart), "restored to %s", NSStringFromRect(window_of(second).frame).UTF8String);
         blood_ui_close(second);
         blood_ui_close(first);
         [preferences removePersistentDomainForName:NSProcessInfo.processInfo.processName];

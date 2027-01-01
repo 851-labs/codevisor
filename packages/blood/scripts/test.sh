@@ -54,7 +54,6 @@ esac
 # makes the first run there slower and costs disk: 100 MB for a small package. With all of them taken it waits.
 store= is_held=no
 take_store() {
-    mkdir -p build/test-stores
     for name in main side-1 side-2; do
         exec 9>>"build/test-stores/$name"
         if command -v lockf >/dev/null; then lockf -s -t 0 9 || continue; is_held=yes
@@ -65,6 +64,8 @@ take_store() {
     done
     echo "${store:-main}" >build/test-stores/last
 }
+# Live tests write screenshots in build even when CI supplies its own Blood store.
+mkdir -p build/test-stores
 case " $* " in
 *" --slot "* | *" --db "* | *" --db="*) ;;
 # What ran last is in the store where it ran.
