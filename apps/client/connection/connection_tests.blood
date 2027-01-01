@@ -36,7 +36,7 @@ priv fn lines(r: api.NavigationSnapshot) -> Vec<str> {
 test "records become the workspaces and tabs of the sidebar" {
     let r = read_all(records(1, [
         workspace("old", "Older", r#","sidebarPosition":"fe00000000008a8""#)
-        workspace("w", "Fix it", r#","sidebarPosition":"fd00000000008a8","mainSessionId":"a""#)
+        workspace("w", "Fix it", r#","sidebarPosition":"fd00000000008a8","mainSessionId":"A""#)
         workspace("gone", "Gone", "").replace(r#""isArchived":false"#, r#""isArchived":true"#)
     ], [
         session("a", r#","sidebarState":"inProgress","actionRequired":true"#), session("b", r#","lastTurnFailure":"usageLimit""#)
@@ -46,6 +46,8 @@ test "records become the workspaces and tabs of the sidebar" {
         pane("page", "browser", r#","position":"d","metadata":"{\"url\":\"http://localhost:3000\"}""#)
         pane("code", "file", r#","position":"e","resourceId":"src/a.ts""#), pane("sim", "simulator", "")
     ], ""))?
+    let all = workspaces_of(r, client.workspaces.MachineId { text: "m" })
+    assert all[0].main_chat is .Some(id) && id.text == "a"
     assert lines(r) == [
         "Fix it (emojis): Fix it Question, chat b Failed { reason: the usage limit is reached }, npm test Terminal, page http://localhost:3000, code src/a.ts"
         "Older (emojis): "
@@ -154,4 +156,18 @@ test "hosted chats follow their parents and ignore archived and detached childre
     }
     let found = hosted(all, [root]).lookup("a") ?? return assert false
     assert [x.session.clone() for x in found] == ["b", "c"]
+}
+
+test "the sidebar keeps archived work separate and follows agent origins and server order" {
+    let r = read_all(records(1, [
+        workspace("w", "Active", r#","sidebarPosition":"a","sidebarOrderRevision":7"#)
+        workspace("old", "Archived", "").replace(r#""isArchived":false"#, r#""isArchived":true"#)
+    ], [
+        session("x", r#","createdByAgentId":"owner","createdByAgentMachineId":"remote","forkedFromAgentId":"other""#)
+    ], [pane("a", "chat", r#","resourceId":"x""#)], ""))?
+    let (active, archived) = collect_workspaces(r, client.workspaces.MachineId { text: "s" })
+    assert active.len() == 1 && archived.len() == 1 && archived[0].id.text == "old"
+    assert active[0].position == "a" && active[0].revision == .Some(7)
+    assert active[0].tabs[0].harness == "codex"
+    assert active[0].tabs[0].parent is .Created { chat, machine } && chat.text == "owner" && machine.text == "remote"
 }

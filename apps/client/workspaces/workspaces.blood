@@ -41,7 +41,16 @@ namespace client.workspaces
     File { path: str }
     Changes
 }
+/// Only work created by an agent is quiet. Forks remain visible.
+@derive(Eq, Show) pub enum Parent {
+    Root
+    Created { chat: ChatId, machine: MachineId }
+    Fork { chat: ChatId, machine: MachineId }
+}
 @derive(Eq, Show) pub struct Tab {
+    pub harness: str = ""
+    pub parent: Parent = .Root
+    pub created: str = ""
     pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
 }
 
@@ -49,11 +58,14 @@ namespace client.workspaces
 @derive(Eq, Show) pub struct Workspace {
     pub id: WorkspaceId
     pub title: str
+    pub position: str = ""
+    pub revision: Option<i64> = .None
     pub machine: MachineId
     pub root: Option<str> = .None
     pub project: str = ""
     pub repository: Option<str> = .None
     pub harness: str = ""
+    pub main_chat: Option<ChatId> = .None
     pub tabs: Vec<Tab> = []
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
@@ -69,6 +81,7 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 
 /// All that is known, in the order in which it shows.
 @derive(Eq, Show) pub struct Snapshot {
+    pub archived: Vec<Workspace> = []
     pub updates: u64 = 0
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
 }

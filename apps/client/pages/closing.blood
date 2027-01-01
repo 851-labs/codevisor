@@ -1,5 +1,9 @@
 namespace client.pages
 
+fn Leaf.is_main(l: Leaf, main: Option<client.workspaces.ChatId>) -> bool {
+    main is .Some(chat) && l.descriptor is .Chat { id, .. } && chat == id
+}
+
 fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let i = match target { .Tab(id) | .Pane(id, _) => s.index_of(id) ?? return .None }
     let tab = s.tabs[i]
@@ -9,6 +13,10 @@ fn State.close(mut s: State, target: Close, confirmed: bool, mut cmds: ui.Cmds<M
     let working: Vec<client.workspaces.ChatId> = []
     for leaf in tab.leaves {
         if target is .Pane(_, pane) && pane != leaf.pane { continue }
+        if leaf.is_main(s.main_chat) {
+            cmds.announce("The main chat must stay open in this workspace.")
+            return .None
+        }
         if leaf.descriptor is .Chat { id, attention: .Working } { working.push(id.clone()) }
     }
     if !confirmed && !working.is_empty() { return .Some(.Working(target.clone())) }

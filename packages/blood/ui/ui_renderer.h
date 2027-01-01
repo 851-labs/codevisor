@@ -86,6 +86,8 @@ UiRenderer *ui_renderer_create(const UiSurface *surface, UiExtent extent);
 void ui_renderer_destroy(UiRenderer *renderer);
 bool ui_renderer_resize(UiRenderer *renderer, UiExtent extent);
 uint64_t ui_renderer_draw(UiRenderer *renderer, const UiFrame *frame, const UiGlyphSource *glyphs);
+// Optional, after a quiet interval. Drawing never depends on this having run.
+void ui_renderer_prepare_overlay(UiRenderer *renderer);
 uint64_t ui_renderer_pending(UiRenderer *renderer, uint64_t token);
 // Until the GPU has drawn all it got. For pictures and films, where each step has to be done before the next.
 void ui_renderer_wait(UiRenderer *renderer);

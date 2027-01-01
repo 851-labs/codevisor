@@ -30,7 +30,10 @@ pub struct State {
     /// They come, or the machine is away. Then they are asked for when the person gets there again.
     Asked { height: f32 }
 }
-enum Ask { Send { text: str, from: Option<transcript.TypedPosition> }, Stop, LoadEarlier, Retry(str), Discard(str) }
+enum Ask {
+    Send { text: str, attachments: Vec<client.chats.Attachment>, from: Option<transcript.TypedPosition> }
+    Stop, LoadEarlier, Retry(str), Discard(str)
+}
 
 pub enum Msg {
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink
@@ -73,7 +76,8 @@ pub fn State.ask(
     }
     if s.asks.is_empty() { return .None }
     match s.asks[0] {
-        .Send { text, .. } => return .Some(.Sent { id: client.chats.Chats.send(s.chat, text) })
+        .Send { text, attachments, .. } =>
+            return .Some(.Sent { id: client.chats.Chats.send(s.chat, text, attachments) })
         .Stop => client.chats.Chats.stop(s.chat), .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
         .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)
         .Discard(prompt) => client.chats.Chats.discard(s.chat, prompt)

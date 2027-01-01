@@ -13,9 +13,8 @@ struct Strip {
 
 fn State.append_workspace(
     s: State, mut rows: Vec<kit.navigation.Item>, w: client.workspaces.Workspace,
-    known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+    move row: kit.navigation.Item
 ) {
-    let row = workspace_row(w, known, mode, move parent)
     let strip = try s.strips.get(w.id)
     let count = if strip is .Ok(data) { data.items.len() } else { w.tabs.len() }
     if count < 2 { rows.push(move row); return }

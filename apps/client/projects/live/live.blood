@@ -45,7 +45,11 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Add(_) => .Added(reply.read())
             .Scratch => .Scratch(reply.read())
             .Worktree(_) => .Worktree(reply.read())
-            .Mode(_, _) => .Started(reply.done())
+            .Mode(_, mode) => .Started(match move reply.read<api.PostSessionModeAnswer>() {
+                .Ok(answer) => if answer.mode_id == mode { .Ok(()) }
+                    else { .Err(.Unreadable { reason: "The machine selected a different mode." }) }
+                .Err(why) => .Err(move why)
+            })
             .Start(s) => .Started(started(s, reply))
         }
         client.projects.Event { id, answer }

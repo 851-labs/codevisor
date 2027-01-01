@@ -10,11 +10,13 @@ pub layer Chats: client.chats.Chats {
         let older = [turn("older $i", [SEARCH.clone()], .Ended { seconds: 30 }) for i in 0..20]
         desk.with { mut d => d.tell(chat, .Earlier { items: move older, has_earlier: false }) }
     }
-    fn send(chat: client.workspaces.ChatId, text: str) -> str {
+    fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<client.chats.Attachment>) -> str {
         desk.with { mut d =>
             d.count += 1
             let id = "sent-${d.count}"
-            d.tell(chat, .Item(.Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })))
+            d.tell(chat, .Item(.Prompt(client.chats.Prompt {
+                id: id.clone(), text: text.clone(), attachments: attachments.clone()
+            })))
             d.tell(chat, .Waiting([]))
             d.answers.push(Answer { chat: chat.clone(), turn: "answer-${d.count}" })
             id

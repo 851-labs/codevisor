@@ -37,8 +37,9 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
         }
     }
     for i in 0..known.workspaces.len() {
+        if i < s.family.links.len() && s.family.links[i] != .Root { continue }
         let w = known.workspaces[i]
-        if s.groups.parent(w.id.text) is .Some(section) {
+        if !s.family.quiet.contains(w.id) && s.groups.parent(w.id.text) is .Some(section) {
             children.push_entry(section, i)
             continue
         }
@@ -70,7 +71,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
         out.push(move heading)
         if closed { continue }
         for i in members {
-            s.append_workspace(mut out, known.workspaces[i], known, .None, .Some(key.clone()))
+            s.append_family(mut out, i, known, .None, .Some(key.clone()))
         }
     }
     if s.groups.sync is .Refused(why) | .Offline(why) {
@@ -95,12 +96,12 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
                 out.push(move group)
                 if closed { continue }
                 for i in members {
-                    s.append_workspace(mut out, known.workspaces[i], known, mode, .Some(id.clone()))
+                    s.append_family(mut out, i, known, mode, .Some(id.clone()))
                 }
             }
         }
     }
-    for i in loose { s.append_workspace(mut out, known.workspaces[i], known, mode, .None) }
+    for i in loose { s.append_family(mut out, i, known, mode, .None) }
     out
 }
 @derive(Eq) enum Group {

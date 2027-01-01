@@ -26,12 +26,18 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             let text = c.scope({ (move m: client.composer.Msg) -> Msg => .Compose(move m) }) { mut cmds =>
                 s.composer.on(move m, available, mut cmds)
             }
-            if move text is .Some(.Submit(words)) {
+            if move text is .Some(.Submit(words, attachments)) {
                 s.landing = transcript.State.new()
                 let row = transcript.Row.prompt(words).with_id(transcript.RowId.from_key(1))
+                for file in attachments {
+                    row.attachments.push(transcript.RowAttachment { name: file.name.clone() })
+                }
                 s.landing.sync([.Changed(move row)], c.now())
                 if s.typed is .Some(from) { s.landing.animate_send(words, from, c.now()) }
-                s.progress = .Preparing(move words)
+                let prompt = Prompt { text: move words, attachments: move attachments }
+                s.progress = if s.place is .Sandbox(_) && !prompt.attachments.is_empty() {
+                    .NeedsHost(move prompt)
+                } else { .Preparing(move prompt) }
                 s.refresh(c.now())
             }
         }

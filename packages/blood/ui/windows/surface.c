@@ -100,6 +100,7 @@ uint32_t ui_gpu_glass(UiGpu *g, UiGlassTurn *turns, uint32_t capacity) {
     return ui_renderer_glass(g->renderer, turns, capacity);
 }
 void ui_gpu_wait(UiGpu *g) { ui_renderer_wait(g->renderer); }
+void ui_gpu_prepare_overlay(UiGpu *g) { ui_renderer_prepare_overlay(g->renderer); }
 uint64_t ui_gpu_pending_fence(UiGpu *g, uint64_t token) { return ui_renderer_pending(g->renderer, token); }
 uint64_t ui_gpu_read_pixels(UiGpu *g, uint8_t *dst, uint64_t cap) {
     UiExtent e = g->extent;

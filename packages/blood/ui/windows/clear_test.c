@@ -84,6 +84,7 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
         return SUCCEEDED(IDXGISwapChain_Present(r->chain, 1, 0));
     return 1;
 }
+void ui_renderer_prepare_overlay(UiRenderer *r) { (void)r; }
 uint64_t ui_renderer_pending(UiRenderer *r, uint64_t token) { return 0; }
 bool ui_renderer_read(UiRenderer *r, uint8_t *out, uint64_t len) {
     if (!r->buffer || len < 4ull * r->size.width_px * r->size.height_px)

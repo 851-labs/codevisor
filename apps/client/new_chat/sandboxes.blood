@@ -37,7 +37,7 @@ fn State.sandbox(s: State, profile: str, text: str, project: str) -> Option<Step
         agent: .Some(move agent)
     }))
 }
-fn received(text: str, box: api.Sandbox) -> Progress {
+fn received(text: Prompt, box: api.Sandbox) -> Progress {
     match box.state {
         .Creating | .Bootstrapping | .Syncing | .Cloning => .Next(text.clone(), .Wait(box.id.clone()))
         .Ready => {

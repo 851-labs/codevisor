@@ -106,3 +106,29 @@ test "closing an inactive split preserves the selected pane and remembers the fi
     let _ = s.run(.Reopen, mut cmds)
     assert s.title() == "draft.md"
 }
+
+test "the main chat survives a tab button, a keyboard close and closing its split" {
+    let chat = client.workspaces.ChatId { text: "main" }
+    let tab = client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "pane" }, title: "Main"
+        content: .Chat { id: chat.clone(), attention: .Working }
+    }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [tab], main_chat: .Some(chat)
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    assert s.run(.Close, mut cmds) is .Some(.ClosedLast)
+    let _ = s.run(.NewTab, mut cmds)
+    assert !s.strip()[0].can_close && s.strip()[1].can_close
+    assert s.on(.Tab(.Close("pane")), mut cmds) is .None && s.tabs.len() == 2
+    let _ = s.run(.PreviousTab, mut cmds)
+    assert s.run(.Close, mut cmds) is .None && s.title() == "Main"
+    let first = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitRight, mut cmds)
+    assert s.on(.ClosePane("pane", first), mut cmds) is .None
+    assert s.tabs[0].leaves.len() == 2 && s.stopping.is_empty() && s.recent.is_empty()
+    let _ = s.run(.Close, mut cmds)
+    assert s.tabs[0].leaves.len() == 1 && s.title() == "Main"
+}

@@ -89,7 +89,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         s.chosen.plugins.observe(update)
         s.bots.hear(update, s.known, now)
         // Several questions between two turns are one notice, and registering comes before any.
-        let asks = update is .Workspaces { machine, workspaces } && !s.known.is_connecting(machine)
+        let asks = update is .Workspaces { machine, workspaces, .. } && !s.known.is_connecting(machine)
             && s.known.has_new_question(workspaces) && s.chosen.preferences.is_on(.Notifications)
         if asks && s.desktop_event is .None { s.desktop_event = .Some(.Question) }
         if update is .Machines(machines) {

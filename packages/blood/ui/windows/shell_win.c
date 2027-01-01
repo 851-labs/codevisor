@@ -1964,6 +1964,7 @@ static void dispatch_live_resize(WinShell *s, HostEvent ev) {
 // -----------------------------------------------------------------------------
 // Win32 Window Procedure
 // -----------------------------------------------------------------------------
+#define TIMER_OVERLAY 0x4c70
 #define TIMER_HOLD 0x5443
 static void send_touch(WinShell *s, UINT message, Contact contact) {
     TouchEvents events = move_touch(&s->touch, message, contact, win_current_mods(), mono_ns());
@@ -2019,6 +2020,11 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                 return 0;
             }
             if (wp == TIMER_CARET) { blink_caret(s); return 0; }
+            if (wp == TIMER_OVERLAY) {
+                KillTimer(hwnd, TIMER_OVERLAY);
+                if (s->gpu && !s->hidden) ui_gpu_prepare_overlay(s->gpu);
+                return 0;
+            }
             if (wp == TIMER_GLASS) {
                 if (!s->gpu || !ui_gpu_pending_fence(s->gpu, 0)) KillTimer(hwnd, TIMER_GLASS);
                 collect_glass(s);
@@ -5528,6 +5534,7 @@ uint64_t blood_ui_present_frame(
         record_submission();
         if (!offscreen_only) {
             collect_glass(s);
+            if (s->hwnd && !s->headless) SetTimer(s->hwnd, TIMER_OVERLAY, 500, NULL);
             if (s->hwnd && ui_gpu_pending_fence(s->gpu, 0)) SetTimer(s->hwnd, TIMER_GLASS, 16, NULL);
         }
     }

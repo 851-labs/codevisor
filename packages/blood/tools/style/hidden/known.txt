@@ -1,7 +1,5 @@
 # The finds from before the rule `hidden`, as: sign, file, name. Take out the line of what you correct.
 combination apps/server-blood/harness/prompt.blood Attachment
-keys apps/server-blood/fleet/outbox.blood Delivering.end
-keys apps/server-blood/fleet/outbox.blood start_delivering
 minus apps/server-blood/boot/attachment_objects.blood store
 minus apps/server-blood/boot/ports.blood port_in
 minus apps/server-blood/browser/tab_groups.blood group_id
@@ -68,7 +66,6 @@ switches apps/server-blood/journal/state.blood State
 switches apps/server-blood/jsonc/layout.blood Cursor
 switches apps/server-blood/link/calls.blood Account
 switches apps/server-blood/link/terminals.blood Backlog
-switches apps/server-blood/managed/branches.blood BranchWork
 switches apps/server-blood/managed/gate.blood Doors
 switches apps/server-blood/managed/navigation.blood Shown
 switches apps/server-blood/muse/children.blood Child

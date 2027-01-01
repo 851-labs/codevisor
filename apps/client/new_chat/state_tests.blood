@@ -14,9 +14,14 @@ test "a reply for a previous machine cannot replace the selected project" {
 test "failed setup keeps the prompt and the exact operation that needs a retry" {
     let s = State.new()
     let id = core.RequestId.new(4)
-    s.progress = .Waiting("Find the bug", .Worktree("ledger"), id)
+    let file = client.chats.Attachment {
+        file_id: "one", name: "test.txt", mime_type: "text/plain", size_bytes: 8, kind: .File
+    }
+    let prompt = Prompt { text: "Find the bug", attachments: [file.clone()] }
+    s.progress = .Waiting(move prompt, .Worktree("ledger"), id)
     s.hear(client.projects.Event { id, answer: .Worktree(.Err(.Unreachable { reason: "Disconnected" })) })
-    assert s.progress is .Failed(t, .Worktree(project), _) && t == "Find the bug" && project == "ledger"
+    assert s.progress is .Failed(t, .Worktree(project), _) && t.text == "Find the bug" && project == "ledger"
+    assert s.progress is .Failed(p, _, _) && p.attachments.len() == 1 && p.attachments[0] == file
 }
 test "session creation waits for its own pane even if a different chat arrived first" {
     let known = client.samples.snapshot()
@@ -29,13 +34,13 @@ test "session creation waits for its own pane even if a different chat arrived f
         let _ = choice.config_selections.insert("model", "mini")
         let step = start("Look here", "ledger", .None, move choice) ?? return assert false
         let id = core.RequestId.new(4)
-        s.progress = .Waiting("Look here", step, id)
+        s.progress = .Waiting(Prompt { text: "Look here" }, step, id)
         s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
         let .Next(_, .Mode(session, mode)) = s.progress else { assert false; return }
         assert mode == "plan" && session.body.harness_id == "sample"
         assert session.body.harness_account_id == .Some("second")
         assert session.body.config_selections is .Some(config) && config.get("model")? == "mini"
-        s.progress = .Waiting("Look here", .Mode(session.clone(), mode.clone()), id)
+        s.progress = .Waiting(Prompt { text: "Look here" }, .Mode(session.clone(), mode.clone()), id)
         s.hear(client.projects.Event { id, answer: .Started(.Ok(())) })
         assert s.progress is .Joining(_, _)
         assert s.ask(known, false) is .None
@@ -76,12 +81,12 @@ test "a sandbox starts its own agent and a failure retries the same sandbox" {
         id: "garden", name: "Linux", provider: .AppleContainer, project_id: "orchard"
         state: .Failed, created_at: "", error: .Some("Profile full")
     }
-    assert received("Hello", box) is .Failed(t, .Retry(id), why) && t == "Hello" && id == "garden"
+    assert received(Prompt { text: "Hello" }, box) is .Failed(t, .Retry(id), why) && t.text == "Hello" && id == "garden"
         && why == "Profile full"
     box.state = .Ready
     box.workspace_id = .Some("space")
     box.agent_id = .Some("chat")
-    assert received("Hello", box) is .Remote(_, w, c) && w.text == "space" && c.text == "chat"
+    assert received(Prompt { text: "Hello" }, box) is .Remote(_, w, c) && w.text == "space" && c.text == "chat"
 }
 
 test "the remembered project is never replaced by the first one if it was removed" {
@@ -90,7 +95,7 @@ test "the remembered project is never replaced by the first one if it was remove
     s.restore(choice.clone())
     assert s.remembered() == .Some(choice.clone())
     s.catalog = .Loading(core.RequestId.new(1))
-    s.progress = .Preparing("Start here")
+    s.progress = .Preparing(Prompt { text: "Start here" })
     let replacement = api.Project { id: "other", name: "ledger", origin: .Codevisor, created_at: "", locations: [] }
     s.hear(client.projects.Event { id: core.RequestId.new(1), answer: .Listed(.Ok([replacement])) })
     assert s.progress is .Editing

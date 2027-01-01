@@ -3,6 +3,11 @@ namespace client.connection
 
 /// The workspaces of one machine, newest first, or where the person has put them.
 fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId) -> Vec<client.workspaces.Workspace> {
+    collect_workspaces(r, machine).0
+}
+fn collect_workspaces(
+    r: api.NavigationSnapshot, machine: client.workspaces.MachineId
+) -> (Vec<client.workspaces.Workspace>, Vec<client.workspaces.Workspace>) {
     let checkouts = places_by_id(r.checkouts, { c => c.id })
     let projects = places_by_id(r.projects, { p => p.id })
     let sessions = places_by_id(r.sessions, { x => x.id })
@@ -13,10 +18,11 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
     for i in 0..r.workspaces.len() {
         let w = r.workspaces[i]
         let is_bot = projects.lookup(w.project_id) is .Some(at) && (r.projects[at].is_bot ?? false)
-        if !w.is_archived && !is_bot { order.push((sidebar_position(w), i)) }
+        if !is_bot { order.push((sidebar_position(w), i)) }
     }
     order.sort()
     let out: Vec<client.workspaces.Workspace> = []
+    let archived: Vec<client.workspaces.Workspace> = []
     for (_, i) in order {
         let w = r.workspaces[i]
         let tabs: Vec<client.workspaces.Tab> = []
@@ -28,8 +34,11 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
             let session = if chat is .Some(x) { r.sessions[x..x + 1] } else { r.sessions[..0] }
             if move tab_of(pane, session, w) is .Some(tab) { tabs.push(move tab) }
         }
+        let main_chat: Option<client.workspaces.ChatId> = if w.main_session_id is .Some(id) {
+            .Some(client.workspaces.ChatId { text: std.text.lower(id) })
+        } else { .None }
         let harness = ""
-        if w.main_session_id is .Some(main) && sessions.lookup(main) is .Some(at) {
+        if main_chat is .Some(main) && sessions.lookup(main.text) is .Some(at) {
             harness = r.sessions[at].harness_id.clone()
         } else {
             for tab in tabs {
@@ -52,13 +61,15 @@ fn workspaces_of(r: api.NavigationSnapshot, machine: client.workspaces.MachineId
                 root = .Some(checkout.path.clone())
             }
         }
-        out.push(client.workspaces.Workspace {
-            root: move root, repository, harness
+        let item = client.workspaces.Workspace {
+            root: move root, repository, harness, main_chat
+            position: w.sidebar_position.clone() ?? "", revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project: move project, tabs: move tabs
-        })
+        }
+        if w.is_archived { archived.push(move item) } else { out.push(move item) }
     }
-    out
+    (move out, move archived)
 }
 priv fn places_by_id<T>(all: Vec<T>, id: T -> view str) -> Map<str, u64> {
     let out = Map.new<str, u64>()
@@ -79,7 +90,7 @@ priv fn tab_of(
         "chat" => {
             // The chat that the workspace was made for has its name.
             for x in session {
-                title = if (w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
+                title = if std.text.lower(w.main_session_id ?? "") == x.id { w.name.clone() } else { x.title.clone() }
             }
             if session.is_empty() { .NewChat } else {
                 let id = client.workspaces.ChatId { text: session[0].id.clone() }
@@ -95,10 +106,16 @@ priv fn tab_of(
         "review" => .Changes
         _ => return .None
     }
-    .Some(client.workspaces.Tab {
+    let tab = client.workspaces.Tab {
         id: client.workspaces.TabId { text: p.id.clone() }, title: move title, content: move content
         resource: p.resource_id.clone()
-    })
+    }
+    if tab.content is .Chat { .. } && !session.is_empty() {
+        tab.harness = session[0].harness_id.clone()
+        tab.parent = parent_of(session[0])
+        tab.created = session[0].created_at.clone()
+    }
+    .Some(move tab)
 }
 priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
     std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""

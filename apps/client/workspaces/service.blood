@@ -14,7 +14,7 @@ pub enum MachineUpdate {
     Machines(Vec<Machine>)
     BotSessions { machine: MachineId, sessions: Vec<BotSession> }
     /// All workspaces of one machine, after something in them changed.
-    Workspaces { machine: MachineId, workspaces: Vec<Workspace> }
+    Workspaces { machine: MachineId, workspaces: Vec<Workspace>, archived: Vec<Workspace> }
     /// Something else happened on a machine. Whoever shows that asks again, or reads it from `event.payload`.
     Event { machine: MachineId, event: api.EventEnvelope }
     /// Events of a machine are lost. Whoever shows something else than its workspaces asks again.
@@ -26,6 +26,7 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<Mac
         .Machines(machines) => {
             s.sessions.retain { x => machines.any({ m => m.id == x.machine }) }
             // What a machine had goes with it.
+            s.archived.retain { w => machines.any({ m => m.id == w.machine }) }
             s.workspaces.retain { w => machines.any({ m => m.id == w.machine }) }
             s.machines = move machines
         }
@@ -33,7 +34,9 @@ pub fn Snapshot.apply(mut s: Snapshot, move update: MachineUpdate) -> Option<Mac
             s.sessions.retain { x => x.machine != machine }
             s.sessions.append_move(move sessions)
         }
-        .Workspaces { machine, workspaces } => {
+        .Workspaces { machine, workspaces, archived } => {
+            s.archived.retain { w => w.machine != machine }
+            s.archived.append_move(move archived)
             s.workspaces.retain { w => w.machine != machine }
             s.workspaces.append_move(move workspaces)
         }
@@ -54,7 +57,7 @@ test "an update of one machine leaves the others as they were" {
         machines: [sample_machine("a", .Online), sample_machine("b", .Online)]
         workspaces: [sample("one", "a"), sample("two", "b")]
     }
-    let _ = s.apply(.Workspaces { machine: MachineId { text: "a" }, workspaces: [sample("three", "a")] })
+    let _ = s.apply(.Workspaces { machine: MachineId { text: "a" }, workspaces: [sample("three", "a")], archived: [] })
     assert [w.id.text.clone() for w in s.workspaces] == ["two", "three"]
     let away = Reach.Offline { reason: "It’s off" }
     let _ = s.apply(.Machines([sample_machine("a", away), sample_machine("b", .Online)]))

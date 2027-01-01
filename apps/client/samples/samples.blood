@@ -173,7 +173,7 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
                     q.spaces.push(move w)
                     let spaces = [one.clone() for one in q.spaces if one.machine == machine]
                     for one in snapshot().workspaces { if one.machine == machine { spaces.push(one.clone()) } }
-                    update = .Some(.Workspaces { machine: machine.clone(), workspaces: move spaces })
+                    update = .Some(.Workspaces { machine: machine.clone(), workspaces: move spaces, archived: [] })
                     .Started(.Ok(()))
                 }
             }
@@ -245,4 +245,22 @@ pub layer Filing: client.workspaces.Filing {
         }
     }
     fn take_events() -> Vec<client.workspaces.FilingEvent> { queue.with { mut q => std.mem.take(mut q.events) } }
+}
+
+/// A fork and an agent-created workspace. Opening the latter reveals it under its owner.
+pub fn with_agents() -> client.workspaces.Snapshot {
+    let out = snapshot()
+    for w in mut out.workspaces {
+        if w.id.text == "fix-search-for-flag-emoji" {
+            w.tabs[0].parent = .Created {
+                machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "${WITH_TABS}-chat" }
+            }
+        }
+        if w.id.text == "add-an-rss-feed-to-the-blog" {
+            w.tabs[0].parent = .Fork {
+                machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "redesign-the-pricing-page-chat" }
+            }
+        }
+    }
+    out
 }
