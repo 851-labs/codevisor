@@ -23,7 +23,11 @@ pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
     }
     let .Browsing { entries, index } = std.mem.replace(mut s.recall, .Writing) else { return }
     let next = if older { if index == 0 { 0 } else { index - 1 } } else { index + 1 }
-    if next == entries.len() { s.editor.reset(""); return }
-    if next != index { s.editor.reset(entries[next]) }
+    if next == entries.len() { s.editor.reset(""); s.quotes = Quotes {}; return }
+    if next != index {
+        s.quotes = Quotes {}
+        s.editor.reset(s.quotes.parse(entries[next]))
+        s.quotes.refresh(s.editor.text)
+    }
     s.recall = .Browsing { entries: move entries, index: next }
 }

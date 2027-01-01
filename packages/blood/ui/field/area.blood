@@ -57,6 +57,8 @@ const DROP_EDGE: f32 = 20.0
 const LIFT_MS: i64 = 300
 
 pub struct AreaLook {
+    /// Optional plain text for copying a selection containing embedded references.
+    pub selection_text: Option<str> = .None
     pub font: ui.Font = ui.Font {}
     pub line_h: f32 = 16.0
     pub color: ui.Color
@@ -981,7 +983,11 @@ pub fn TextArea.draw(a: TextArea, key: str, flow: TextFlow, look: AreaLook, box_
     let chosen: [u8] = if a.composing() { real[0..0] } else { real[std.num.min<u64>(a.lo(), real.len)..std.num.min<u64>(a.hi(), real.len)] }
     // The candidates line up with the start of the clause.
     let (ix, iy) = if a.composing() { flow.caret(FlowSpot { at: a.head + std.num.min<u64>(a.mark_lo, a.mark_hi) }) } else { (cx, cy) }
-    v.text_input(ui.Rect.new(ix, iy - scroll, 1.0, flow.line_h), u_lo, u_hi, chosen, a.epoch)
+    let caret = ui.Rect.new(ix, iy - scroll, 1.0, flow.line_h)
+    if !a.composing() && look.selection_text is .Some(value) {
+        let bytes: [u8] = value
+        v.text_input(caret, u_lo, u_hi, bytes, a.epoch)
+    } else { v.text_input(caret, u_lo, u_hi, chosen, a.epoch) }
     if look.read_only { v.text_read_only() } else { v.text_history(!a.past.is_empty(), !a.ahead.is_empty()) }
     if a.focused {
         let first = std.num.min<u64>((scroll / flow.line_h).to_u64(), flow.lines.len() - 1)
