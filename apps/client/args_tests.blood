@@ -71,3 +71,12 @@ test "only Swift's general sync changes enter the report trail" {
     assert sync_change(.HarnessAuthUpdated) is .None
     assert sync_change(.Unrecognized("fake chat text and fake-secret")) is .None
 }
+
+test "only failed local writes count, never a refusal or a connection problem" {
+    let id = core.RequestId.new(1)
+    assert write_failed(.Learned(.Preference(.WriteFailed(id, "fake-secret"))))
+    assert write_failed(.Launch(.Problem(.Save("fake-secret"))))
+    assert !write_failed(.Learned(.Preference(.Failed(id, "fake-secret"))))
+    assert !write_failed(.Launch(.Problem(.Server("fake-secret"))))
+    assert !write_failed(.Launch(.Timeout))
+}

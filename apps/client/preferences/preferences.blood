@@ -22,6 +22,8 @@ pub enum Update {
     /// Another machine of the account, or another window, chose this.
     Changed(Setting, Value)
     Saved(core.RequestId), Failed(core.RequestId, str)
+    /// A local write failed. A refused operation or an unsupported setting remains Failed.
+    WriteFailed(core.RequestId, str)
 }
 /// Where the settings are kept.
 pub service Store {
@@ -69,7 +71,7 @@ pub fn Preferences.on(mut p: Preferences, move u: Update) {
         .Loaded(all) => for (setting, value) in move all { p.receive(setting, move value) }
         .Changed(setting, value) => p.receive(setting, move value)
         .Saved(id) => if p.saving(id) is .Some(i) { p.entries[i].save = .Saved }
-        .Failed(id, reason) => if p.saving(id) is .Some(i) {
+        .Failed(id, reason) | .WriteFailed(id, reason) => if p.saving(id) is .Some(i) {
             let .Saving { before, .. } = p.entries[i].save else { return }
             let before = before.clone()
             let wanted = std.mem.replace(mut p.entries[i].value, before)

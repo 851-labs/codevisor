@@ -82,7 +82,10 @@ priv fn work(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>,
             }
             .Choose(id, setting, value) => match try choose(mut file, folder, setting, value) {
                 .Ok(_) => line.post(.Preference(.Saved(id)))
-                .Err(why) => line.post(.Preference(.Failed(id, why.reason.clone())))
+                .Err(why) => {
+                    let update = failed_choice(id, setting, value, why.reason)
+                    line.post(.Preference(move update))
+                }
             }
         }
     }
@@ -142,6 +145,15 @@ fn save(
 ) needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
     client.storage.open_once(mut file, folder)?
     if file is .Some(database) { database.apply(all)? }
+}
+/// Keep unsupported choices and system refusals out of crash reports. Never report a consent write.
+fn failed_choice(
+    id: core.RequestId, setting: client.preferences.Setting, value: client.preferences.Value, reason: str
+) -> client.preferences.Update {
+    if setting is .ShareCrashReports | .MenuBarMode || (try changes(setting, value)) is .Err(_) {
+        return .Failed(id, reason.clone())
+    }
+    .WriteFailed(id, reason.clone())
 }
 fn choose(
     mut file: Option<client.storage.Database>, folder: str, setting: client.preferences.Setting
