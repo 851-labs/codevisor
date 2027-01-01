@@ -11,7 +11,9 @@ enum DraftCatalog {
     Empty
     Ready { all: Vec<client.models.Harness>, selected: u64 }
 }
+pub enum DraftAction { Manage, SignIn(str), Refresh }
 struct Draft {
+    sign_ins: Vec<client.models.Harness> = []
     target: Target, catalog: DraftCatalog
     efforts: Efforts = Efforts {}
 }
@@ -52,14 +54,25 @@ pub fn State.selection(s: State) -> Option<client.models.Selection> {
 fn Draft.title(d: Draft) -> str {
     match d.catalog {
         .Loading(_, _) => "Loading harnesses…"
-        .Failed(reason) => "$reason · Retry"
-        .Empty => "No available harnesses · Retry"
+        .Failed(reason) => "$reason · Harnesses…"
+        .Empty => if d.sign_ins.is_empty() { "No available harnesses" } else { "Sign in to use a harness…" }
         .Ready { all, selected } => selected_title(all[selected])
     }
 }
 fn Draft.menu(d: Draft, mut cmds: ui.Cmds<Msg>) {
-    let .Ready { all, selected } = d.catalog else { return }
+    if d.catalog is .Loading(_, _) { return }
     let menu = ui.Menu.new<Msg>()
+    if d.catalog is .Ready { all, selected } { available(all, selected, mut menu) }
+    if !d.sign_ins.is_empty() && d.catalog is .Ready { .. } { menu.line() }
+    for h in d.sign_ins {
+        menu.item("Sign in to use ${h.title}…", .DraftAction(.SignIn(h.id.clone())))
+    }
+    if !d.sign_ins.is_empty() || d.catalog is .Ready { .. } { menu.line() }
+    menu.item("Refresh Harnesses", .DraftAction(.Refresh))
+    menu.item("Manage Harnesses…", .DraftAction(.Manage))
+    cmds.pull_down(move menu)
+}
+priv fn available(all: Vec<client.models.Harness>, selected: u64, mut menu: ui.Menu<Msg>) {
     menu.header("Harness")
     for h in all {
         menu.item(h.title, .DraftPick(.Harness(h.id.clone())))
@@ -76,7 +89,6 @@ fn Draft.menu(d: Draft, mut cmds: ui.Cmds<Msg>) {
         }
     }
     parameters(h, mut menu)
-    cmds.pull_down(move menu)
 }
 pub enum DraftPick { Harness(str), Account(str, str), Parameter(client.models.OptionId, str) }
 
@@ -114,7 +126,12 @@ fn State.start_draft(mut s: State, move target: Target, id: core.RequestId) {
     s.restored = .None
     s.picker = .Draft(Draft { target: move target, catalog: .Loading(id, move previous) })
 }
-fn Draft.receive(mut d: Draft, move all: Vec<client.models.Harness>) {
+fn Draft.receive(mut d: Draft, move entries: Vec<client.models.Harness>) {
+    let all: Vec<client.models.Harness> = []
+    d.sign_ins = []
+    for h in move entries {
+        if h.access is .SignIn { d.sign_ins.push(move h) } else { all.push(move h) }
+    }
     if all.is_empty() { d.catalog = .Empty; return }
     let index = 0u64
     if d.catalog is .Loading(_, .Some(last)) && all.find_index({ h => h.id == last.harness_id }) is .Some(i) {

@@ -53,3 +53,23 @@ test "recheck the model on the new machine and leave the old account behind" {
     assert choice.harness_id == "left" && choice.harness_account_id == .Some("first")
     assert choice.config_selections.get("model")? == "b"
 }
+
+test "sign in targets never become the selected model, even when no harness is usable" {
+    let s = State.new()
+    let target = Target { machine: client.workspaces.MachineId { text: "laptop" } }
+    let locked = client.models.Harness { id: "locked", title: "Locked", access: .SignIn, options: [] }
+    s.editor.reset("ac")
+    s.editor.head = 1
+    s.editor.anchor = 1
+    let id = core.RequestId.new(1)
+    s.start_draft(target.clone(), id)
+    s.hear(client.models.Event { id, answer: .Catalog(.Ok([locked.clone()])) })
+    assert s.selection() is .None
+    assert s.picker is .Draft(d) && d.catalog is .Empty && d.sign_ins.len() == 1
+    let next = core.RequestId.new(2)
+    s.start_draft(target, next)
+    s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([move locked, example("ready")])) })
+    s.pick_draft(.Harness("locked"))
+    assert s.selection() is .Some(choice) && choice.harness_id == "ready"
+    assert s.text() == "ac" && s.editor.head == 1 && s.editor.anchor == 1
+}

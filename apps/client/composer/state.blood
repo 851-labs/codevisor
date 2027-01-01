@@ -36,7 +36,7 @@ pub enum Msg {
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure
     Goal(GoalMsg), AskedGoal(core.RequestId)
     Suggest(SuggestionMsg), AskedSkills(core.RequestId)
-    DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
+    DraftStarted(Target, core.RequestId), DraftPick(DraftPick), DraftAction(DraftAction)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
     Pick(client.models.OptionId, str)
     File(FileMsg), Uploaded(client.uploads.Event)
@@ -75,6 +75,12 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
+        .DraftAction(.Refresh) => if s.picker is .Draft(_) {
+            s.restored = s.remembered_selection()
+            s.picker = .Initial
+            s.picker_title = ""
+        }
+        .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }
         .Model(e) => { s.hear(move e); s.find_suggestions(); s.picker_title = s.picker.title() }

@@ -74,7 +74,13 @@ priv fn catalog(reply: api.Reply) -> Result<Vec<client.models.Harness>, api.Fail
     let out: Vec<client.models.Harness> = []
     for cap in all.harnesses {
         let h = cap.harness
-        if !h.enabled || !(h.readiness.state is .Ready) { continue }
+        if !(h.readiness.state is .Ready) { continue }
+        if !h.enabled {
+            out.push(client.models.Harness {
+                id: h.id.clone(), title: h.name.clone(), access: .SignIn, options: []
+            })
+            continue
+        }
         let options = parameters(cap.config_options)
         if cap.modes is .Some(modes) && !modes.available_modes.is_empty() {
             let choices = [client.models.Choice {

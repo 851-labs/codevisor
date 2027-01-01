@@ -123,6 +123,16 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 s.run(.NewChat, mut cmds)
             }
         }
+        .Draft(.Compose(.DraftAction(.Manage))) => {
+            if s.side is .Code && s.shown is .NewChat {
+                s.open_settings(.Some(client.settings.places.Link { place: .Harnesses }), mut cmds)
+            }
+        }
+        .Draft(.Compose(.DraftAction(.SignIn(id)))) => {
+            if s.side is .Code && s.shown is .NewChat {
+                s.open_settings(.Some(client.settings.pages.sign_in_row(id)), mut cmds)
+            }
+        }
         .Draft(m) => {
             let out = s.on_draft(move m, mut cmds)
             if s.side is .Code && s.shown is .NewChat {
