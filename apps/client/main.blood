@@ -5,6 +5,7 @@ priv const USAGE: str = """
 Usage: client
 
 --server-data FOLDER shows the machine whose server keeps its data there, and --cache FOLDER keeps what was seen last.
+--also-server FOLDER adds a second local server to --server-data for trials with two machines.
 ./b client gives both, for the server that ./b server starts. The installed app needs neither.
 --desktop opens a VNC viewer on the selected server. Add --native to view a Mac, optionally with --display ID.
 --simulator opens the simulator manager on the selected server.

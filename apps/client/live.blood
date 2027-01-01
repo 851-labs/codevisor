@@ -3,19 +3,6 @@ namespace client
 
 /// What the window shows.
 enum Source { Samples, Machines(Folders) }
-/// `server_data` is where the server of this machine keeps its things, and `cache` where the window keeps what it saw
-/// last. Without a cache it starts empty each time.
-struct Folders { server_data: str, cache: str, profile: str }
-fn Folders.project_folder(f: Folders) -> str {
-    if f.cache.is_empty() { f.profile.clone() } else { f.cache.clone() }
-}
-fn Folders.servers(f: Folders) -> Vec<connection.Server> {
-    [connection.Server {
-        id: workspaces.MachineId { text: "local" }, name: "This computer", kind: .IMac, place: .Folder(
-            f.server_data.clone()
-        )
-    }]
-}
 
 /// What works beside the window. Each has a line in `open`, `run_while` and `close`, and its layer in `main`.
 struct Workers {

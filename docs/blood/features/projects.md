@@ -71,7 +71,7 @@ For the Swift Projects reference, use `./b drive start --samples --all-online --
 - [ ] (S) Open Manage Machines from the machine picker. waits for client-settings
 - [ ] (S) Start New Chat from a project or machine heading on a second machine, even for a project without an open chat. Verify the destination with two connected machines.
 - [ ] (L) Recover my first message if the app stops while the machine is still creating its chat or worktree. waits for client-foundation
-- [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails.
+- [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Remember my sandbox profile and tell me if it is unavailable instead of switching to the host. waits for client-sandboxes
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (S) Check that choosing No project after a worktree opens a scratch chat and stays selected after restart.
