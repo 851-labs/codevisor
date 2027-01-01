@@ -1,0 +1,38 @@
+namespace client.conversation
+
+test "number keys choose on each page, Other takes text and Return sends one answer" {
+    provide { client.samples.Chats, client.samples.Answers } {
+        let d = open_chat("fix-search-for-flag-emoji-chat")
+        assert d.shows("What should flag search match?")
+        d.key(.Char('3'))
+        d.advance_ms(300)
+        assert d.shows("Where should the change apply?")
+        d.key(.Char('1'))
+        d.key(.Char('3'))
+        d.draw_frames(3)
+        assert d.focused_name().starts_with("Your answer")
+        d.type_text("Search 2")
+        d.key(.Enter)
+        assert !d.page.state.questions.showing()
+        let at = client.workspaces.MachineId { text: "laptop" }
+        assert d.page.state.ask_answer(at) is .Some(.Questions(.Sent(_)))
+        assert d.page.state.composer.text().is_empty() && d.page.state.asks.is_empty()
+        let _ = client.answers.Answers.take_events()
+    }
+}
+
+test "an incoming question and a remote dismissal leave typing and the insertion point alone" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ac")
+        d.key(.Left)
+        say(mut d, .Request(client.samples.sample_chat("fix-search-for-flag-emoji-chat").request.clone()))
+        d.draw_frames(2)
+        d.type_text("b")
+        say(mut d, .Request(.None))
+        d.draw_frames(2)
+        d.type_text("2")
+        assert d.page.state.composer.text() == "ab2c"
+    }
+}
