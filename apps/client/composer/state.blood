@@ -76,11 +76,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.start_draft(move target, id)
             s.picker_title = s.picker.title()
         }
-        .DraftAction(.Refresh) => if s.picker is .Draft(_) {
-            s.restored = s.remembered_selection()
-            s.picker = .Initial
-            s.picker_title = ""
-        }
+        .DraftAction(.Refresh) => s.refresh_draft()
         .DraftAction(.Manage) | .DraftAction(.SignIn(_)) => {}
         .DraftPick(pick) => { s.pick_draft(move pick); s.picker_title = s.picker.title() }
         .Asked(id) => { s.asked(id); s.picker_title = s.picker.title() }

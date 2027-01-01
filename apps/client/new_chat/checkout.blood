@@ -41,6 +41,10 @@ fn checkout_error(message: str) -> str {
 }
 
 pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
+    if s.progress is .Editing && update is .Event { machine, event }
+        && event.kind is .HarnessLifecycleUpdated | .HarnessAuthUpdated | .HarnessAccountUpdated {
+        s.composer.harnesses_changed(machine)
+    }
     let .Building(prompt, project, id) = s.progress else { return }
     let .Some(host) = s.machine else { return }
     let check = match update {

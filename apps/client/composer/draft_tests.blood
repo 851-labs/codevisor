@@ -73,3 +73,23 @@ test "sign in targets never become the selected model, even when no harness is u
     assert s.selection() is .Some(choice) && choice.harness_id == "ready"
     assert s.text() == "ac" && s.editor.head == 1 && s.editor.anchor == 1
 }
+
+test "an install replaces the empty catalog for this machine and keeps the draft" {
+    let s = State.new()
+    s.editor.reset("Read the heading")
+    let machine = client.workspaces.MachineId { text: "laptop" }
+    let target = Target { machine: machine.clone() }
+    let first = core.RequestId.new(1)
+    s.start_draft(target.clone(), first)
+    s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
+    s.harnesses_changed(client.workspaces.MachineId { text: "other" })
+    assert s.picker is .Draft(d) && d.catalog is .Empty
+    s.harnesses_changed(machine)
+    assert s.picker is .Initial
+    let next = core.RequestId.new(2)
+    s.start_draft(target, next)
+    s.hear(client.models.Event { id: first, answer: .Catalog(.Ok([])) })
+    s.hear(client.models.Event { id: next, answer: .Catalog(.Ok([example("ready")])) })
+    assert s.selection() is .Some(choice) && choice.harness_id == "ready"
+    assert s.text() == "Read the heading"
+}
