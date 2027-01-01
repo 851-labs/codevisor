@@ -37,6 +37,8 @@ priv fn ready(mut r: Router, link: Link) -> Option<Call> {
     r.hear(packet(link, OPEN), known, .None)
     r.hear(connect(link), known, .None)
     r.hear(command(link), known, .None)
+    let key = r.question() ?? return .None
+    r.decide(.Allow(move key))
     let .Run(call) = r.commands[0] else { return .None }
     let copy = call.clone()
     r.out.clear()
@@ -119,6 +121,9 @@ test "archiving a connected chat detaches its page and drops subsequent traffic"
         let start: Vec<Incoming> = [packet(link, OPEN), connect(link), command(link)]
         let replies = r.turn(known, .None, move start)
         assert replies.len() == 1 && replies[0].text.contains(r#""showing":false"#)
+        assert events.with({ t => t.is_empty() })
+        let key = r.channels[0].scope.clone()
+        let _ = r.turn(known, .None, [], .Some(.Allow(move key)))
         let old = known.workspaces[0].clone()
         known.workspaces.clear()
         known.archived.push(move old)

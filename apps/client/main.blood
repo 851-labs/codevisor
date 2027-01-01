@@ -183,8 +183,10 @@ pub fn main() -> u8 {
                                     if a.recorder is .Recording(_) { errors.live.Native.busy(1) }
                                     let result = a.run_turn(id, mut sh, mut w, t)
                                     if controls_workspace && enabled && id is .Main {
+                                        let decision = a.window.browser_decision()
                                         a.browser_host.turn(line, a.window.browser_machines(),
-                                            a.window.browser_showing(active), active && t.events > 0, resumed)
+                                            a.window.browser_showing(active), active && t.events > 0, resumed, decision)
+                                        if a.window.browser_prompt(a.browser_host.question()) { w.invalidate() }
                                     }
                                     a.window.record_drafts()
                                     for ack in move choices.take_saved() {

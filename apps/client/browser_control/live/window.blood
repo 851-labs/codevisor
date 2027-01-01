@@ -11,6 +11,7 @@ pub fn Window.new() -> Window { Window {} }
 pub fn Window.turn(
     mut w: Window, line: worker.ClientEnd<Job, client.browser_control.Incoming>
     known: client.workspaces.Snapshot, showing: Option<client.browser_control.Showing>, active: bool, resumed: bool
+    decision: Option<client.browser_control.Decision>
 ) needs { client.browser_control.Pages, std.sys.Clock } {
     if !client.browser_control.Pages.available() {
         w.router.stop()
@@ -27,9 +28,10 @@ pub fn Window.turn(
         line.send_latest(.Activity, { old => old is .Activity })
         w.next_activity = now + 10000
     }
-    for reply in move w.router.turn(known, showing, line.take_events()) {
+    for reply in move w.router.turn(known, showing, line.take_events(), decision) {
         line.send_latest(.Send(move reply), { _ => false })
     }
 }
 
 pub fn Window.stop(mut w: Window) needs { client.browser_control.Pages } { w.router.stop() }
+pub fn Window.question(w: Window) -> Option<client.browser_control.Scope> { w.router.question() }

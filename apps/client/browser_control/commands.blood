@@ -16,7 +16,7 @@ fn Channel.connect(
         return
     }
     let presence = c.scope.presence(known, showing)
-    if !(presence is .Unavailable) { c.stage = .Connected([]) }
+    if !(presence is .Unavailable) { c.stage = .Ready }
     c.answer(mut out, q.id, presence.json())
 }
 
@@ -38,19 +38,11 @@ fn Channel.receive(
         c.answer(mut out, q.id, api.Json { text: r#"{"product":"Codevisor/Chromium","protocolVersion":"1.3"}"# })
         return
     }
-    if c.stage is .Connected(pending) {
-        if pending.len() >= 256 || pending.any({ p => p.id == q.id }) {
-            c.refuse(mut out, q.id, "Browser request is already in progress or the channel is busy")
-            return
-        }
-        let next = pending.clone()
-        next.push(Pending { ticket, id: q.id.clone() })
-        c.stage = .Connected(move next)
-        commands.push(.Run(Call {
-            scope: c.scope.clone(), ticket, method: q.method.clone(), params: q.params.clone()
-            session: q.session_id.clone()
-        }))
+    let call = Call {
+        scope: c.scope.clone(), ticket, method: q.method.clone(), params: q.params.clone()
+        session: q.session_id.clone()
     }
+    c.enqueue(move call, q.id, mut out, mut commands)
 }
 
 fn Router.reply(mut r: Router, move reply: Reply) {

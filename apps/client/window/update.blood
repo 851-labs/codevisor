@@ -78,6 +78,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .ComputerSetup(m) => s.setup_computer(move m, mut cmds)
+        .BrowserConsent(serial, m) => s.answer_browser(serial, m, mut cmds)
         // Refresh the sidebar after a page event without moving the keyboard out of the address field.
         .BrowserChanged => {
             for i in 0..s.pages.len() {
@@ -394,6 +395,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 fn State.setup_blocks_commands(s: State) -> bool {
+    if s.browser_consent is .Asking(_, _) { return true }
     if !(s.chosen.archive is .Idle) || s.launch.covered() { return true }
     let target = s.computer_target()
     s.launch.chrome.showing(target) || s.computer_setup.showing(target)
