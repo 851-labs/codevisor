@@ -1,16 +1,21 @@
 namespace client.pages
 
+fn State.parent_of(s: State, chat: client.workspaces.ChatId) -> client.workspaces.Parent {
+    for t in s.remote {
+        if t.content is .Chat { id, .. } && id == chat { return t.parent.clone() }
+    }
+    .Root
+}
+
 /// Keep the draft and terminal screen without drawing or polling either controller.
 /// Editors use the document cache so opening a path directly also restores its undo stack.
 fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
     s.remove_shared(index, leaf)
     if leaf.descriptor is .Empty { return }
     if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
-    let parent = client.workspaces.Parent.Root
-    if leaf.descriptor is .Chat { id, .. } {
-        for t in s.remote {
-            if t.content is .Chat { id: other, .. } && id == other { parent = t.parent.clone(); break }
-        }
+    let parent = match leaf.descriptor {
+        .Chat { id, .. } => s.parent_of(id)
+        _ => client.workspaces.Parent.Root
     }
     let kept = if leaf.content is .Chat(_) {
         let .Chat(chat) = move leaf.content else { return }
@@ -53,10 +58,9 @@ fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.selected = if s.index_of(entry.from) is .Some(i) { i + 1 } else { std.num.min(entry.index, s.tabs.len()) }
     kit.reorder.insert_item(mut s.tabs, s.selected, move tab)
     s.refresh_strip()
-    if entry.descriptor is .NewChat {
-        // The reopened editor still remembers its former field, which belonged to another tab.
-        s.entry = .AwaitingSurface(id.text.clone(), s.tabs[s.selected].panes.focused())
-    } else { s.enter(mut cmds) }
+    // A kept controller can still name the field from its former tab. Focus the new field on mount.
+    s.enter(mut cmds)
+    s.await_entry()
 }
 
 fn State.restore_content(

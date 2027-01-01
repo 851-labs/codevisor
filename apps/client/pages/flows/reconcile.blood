@@ -30,6 +30,10 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         }
         s.edits.discard(before.id.text)
         let pane = s.tabs[i].leaves[j].pane
+        if i == s.selected && s.tabs[i].panes.focused() == pane {
+            let surface = s.tabs[i].leaves[j].content.surface() ?? s.tabs[i].panes.pane_id(pane)
+            s.entry = .Removed(surface)
+        }
         if s.tabs[i].leaves.len() > 1 {
             let _ = s.tabs[i].panes.change(now) { mut tree => tree.close(pane) }
             let leaf = s.tabs[i].leaves.remove(j) catch { std.NotFound => continue }

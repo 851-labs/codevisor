@@ -50,9 +50,17 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.selected = i
             out = s.on_panes(.Command(.Split(side)), mut cmds)
         }
+        .Neighbor(focus) => {
+            // A remote close leaves the keyboard alone when it belongs to the sidebar or inspector.
+            if s.entry is .Removed(old) {
+                s.entry = .Idle
+                if focus.is_none() || focus == old { s.enter(mut cmds) }
+            }
+            return .None
+        }
         .Stopped => s.stopping.clear()
-        .Confirm(target) => out = s.close(target, true, mut cmds)
-        .ClosePane(id, pane) => out = s.close(.Pane(id, pane), false, mut cmds)
+        .Confirm(answer) => out = s.close(answer.target, answer.chats, mut cmds)
+        .ClosePane(id, pane) => out = s.close(.Pane(id, pane), [], mut cmds)
         .Tab(action) => out = s.on_tab(move action, mut cmds)
         .MoveTabIntoSplit(id, side) => {
             s.move_tab_into_split(id, side, mut cmds)
@@ -78,7 +86,7 @@ priv fn State.on_tab(mut s: State, move action: TabAction, mut cmds: ui.Cmds<Msg
             s.selected = s.index_of(id) ?? return .None
             s.enter(mut cmds)
         }
-        .Close(id) => return s.close(.Tab(id), false, mut cmds)
+        .Close(id) => return s.close(.Tab(id), [], mut cmds)
         .Rename { id, title } => {
             let i = s.index_of(id) ?? return .None
             let name = std.text.trim(title)
@@ -101,7 +109,7 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     if m is .Command(.Split(side)) && !s.tabs[i].panes.can_split(side) { return .None }
     if m is .Command(.Close) {
         let target = Close.Pane(s.selected_id().to_owned(), s.tabs[i].panes.focused())
-        return s.close(target, false, mut cmds)
+        return s.close(target, [], mut cmds)
     }
     match s.tabs[i].panes.on(m, mut cmds) {
         .Some(.Opened(pane)) => {
@@ -167,6 +175,7 @@ priv fn State.on_content(
     }
     if m.changes_review() { s.device.changed() }
     let mounted = m is .Side(.Compose(.Mounted { .. })) | .Review(.Rows(.Sized { .. }))
+        | .Chat(.Composer(.Mounted { .. })) | .Editor(.Mounted(_, _, _))
     let before = s.tabs[i].leaves[j].content.has_edits()
     let out = cmds.scope({ (move msg: client.contents.Msg) -> Msg => .Content {
         tab: tab.clone(), pane, msg
@@ -175,7 +184,7 @@ priv fn State.on_content(
     }
     let part = s.tabs[i].leaves[j].content
     if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane
-        && (mounted || part is .Chat(_) | .Editor(_)) && part.surface() is .Some(id) {
+        && mounted && part.surface() is .Some(id) {
         s.entry = .Idle
         if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
     }

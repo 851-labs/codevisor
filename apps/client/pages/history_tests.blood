@@ -81,3 +81,32 @@ test "the reopened terminal keeps its stream address and resource after the serv
     let replies = s.deliver(mut events)
     assert replies.len() == 1 && events.is_empty()
 }
+
+test "closing an agent's child in the background leaves its work and the selected tab alone" {
+    let w = example()
+    let owner = client.workspaces.ChatId { text: "owner" }
+    w.tabs[0].parent = .Created { chat: owner, machine: w.machine.clone() }
+    w.tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "side" }, attention: .Working }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let _ = s.run(.NextTab, mut c)
+    assert s.on(.Tab(.Close("one")), mut c) is .None
+    assert s.selected_id() == "two" && s.tabs.len() == 1 && s.stopping.is_empty()
+    assert s.recent[0].parent == w.tabs[0].parent
+}
+
+test "a close answer cannot stop a different chat put in that pane while the question is open" {
+    let w = example()
+    w.tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "first" }, attention: .Working }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    let .Some(.Working(first)) = s.run(.Close, mut c) else { return assert false }
+    let next = client.workspaces.ChatId { text: "second" }
+    w.tabs[0].content = .Chat { id: next.clone(), attention: .Working }
+    s.reconcile(w, 0)
+    let .Some(.Working(second)) = s.on(.Confirm(first), mut c) else { return assert false }
+    assert s.stopping.is_empty() && s.tabs.len() == 2
+    let _ = s.run(.NextTab, mut c)
+    assert s.on(.Confirm(second), mut c) is .None
+    assert s.selected_id() == "two" && s.tabs.len() == 1 && s.stopping == [next]
+}
