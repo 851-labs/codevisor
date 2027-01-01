@@ -58,7 +58,8 @@ static bool board_has_parcels(NSPasteboard *board) {
 
 // ---- Pictures without a file
 
-static NSMutableDictionary<NSNumber *, NSData *> *g_held;
+// A film is an NSURL instead: a file that another app wrote for us, in a folder of its own.
+static NSMutableDictionary<NSNumber *, id> *g_held;
 static uint64_t g_held_last, g_held_bytes;
 
 static NSObject *held_lock(void) {
@@ -68,9 +69,10 @@ static NSObject *held_lock(void) {
     return lock;
 }
 
-static NSData *held_data(uint64_t id) {
-    @synchronized(held_lock()) { return g_held[@(id)]; }
+static id held_thing(uint64_t id, Class kind) {
+    @synchronized(held_lock()) { return [g_held[@(id)] isKindOfClass:kind] ? g_held[@(id)] : nil; }
 }
+static NSData *held_data(uint64_t id) { return held_thing(id, NSData.class); }
 
 static bool paint_held(CGContextRef c, const char *name, uint32_t w, uint32_t h) {
     NSData *data = held_data(strtoull(name + strlen("held:"), NULL, 10));
@@ -94,11 +96,33 @@ static uint64_t hold_data(NSData *data) {
     }
 }
 
+static NSURL *g_held_root;
+static void forget_held_root(void) { [NSFileManager.defaultManager removeItemAtURL:g_held_root error:NULL]; }
+
+// Takes the file at `url` along, which would be gone in a moment. It stays until it is released or the app quits.
+static uint64_t hold_file(NSURL *url) {
+    @synchronized(held_lock()) {
+        if (!g_held_root) {
+            NSString *name = [@"held-" stringByAppendingString:NSUUID.UUID.UUIDString];
+            g_held_root = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:name isDirectory:YES];
+            atexit(forget_held_root);
+        }
+        NSURL *folder = [g_held_root URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES], *to = [folder URLByAppendingPathComponent:url.lastPathComponent];
+        NSDictionary *mine = @{ NSFilePosixPermissions : @0700 };
+        NSFileManager *files = NSFileManager.defaultManager;
+        if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:mine error:NULL] || ![files moveItemAtURL:url toURL:to error:NULL]) return 0;
+        if (!g_held) g_held = [NSMutableDictionary dictionary];
+        g_held[@(++g_held_last)] = to;
+        return g_held_last;
+    }
+}
+
 uint64_t blood_ui_release_parcel(uint64_t id) {
     @synchronized(held_lock()) {
-        NSData *data = g_held[@(id)];
-        if (!data) return 0;
-        g_held_bytes -= data.length;
+        if (!g_held[@(id)]) return 0;
+        g_held_bytes -= held_data(id).length;
+        NSURL *film = held_thing(id, NSURL.class);
+        if (film) [NSFileManager.defaultManager removeItemAtURL:film.URLByDeletingLastPathComponent error:NULL];
         [g_held removeObjectForKey:@(id)];
         return 1;
     }
@@ -254,13 +278,19 @@ static uint32_t promised_kind(NSFilePromiseReceiver *promise) {
     return UI_PARCEL_OTHER;
 }
 
-// The files that another app writes once they are dropped, as Photos and Mail do. None if the board has the
-// files or a picture already, or if none is a picture or text: a message of Mail has better words.
+static bool is_film(UTType *type) { return [type conformsToType:UTTypeMovie]; }
+static bool promises_film(NSFilePromiseReceiver *promise) {
+    for (NSString *name in promise.fileTypes) if (is_film([UTType typeWithIdentifier:name] ?: [UTType typeWithFilenameExtension:name])) return true;
+    return false;
+}
+
+// The files that another app writes once they are dropped, as Photos and Mail do. None if the board has the files or a
+// picture already, or if none is a picture, a film or text: a message of Mail has better words.
 static NSArray<NSFilePromiseReceiver *> *promises_on(NSPasteboard *board) {
     if ([board availableTypeFromArray:@[ NSPasteboardTypeFileURL ]] || dropped_image(board)) return @[];
     NSArray<NSFilePromiseReceiver *> *all = [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:@{}];
     bool usable = false;
-    for (NSFilePromiseReceiver *promise in all) usable = usable || promised_kind(promise) != UI_PARCEL_OTHER;
+    for (NSFilePromiseReceiver *promise in all) usable = usable || promised_kind(promise) != UI_PARCEL_OTHER || promises_film(promise);
     if (!usable) return @[];
     return [all subarrayWithRange:NSMakeRange(0, MIN(all.count, PARCELS_MAX))];
 }
@@ -422,7 +452,7 @@ static void drop_left(uint64_t host) {
 
 // ---- Promised files
 
-// They have this long, as an original may have to come from iCloud first.
+// They have this long until they begin or go on, as an original may have to come from iCloud first.
 #ifndef ARRIVAL_SECONDS
 #define ARRIVAL_SECONDS 300
 #endif
@@ -475,8 +505,14 @@ static NSData *received_parcel(NSURL *url, uint32_t kind, bool written) {
         if (id) source = [NSString stringWithFormat:@"held:%llu", id];
         else p.state = data ? UI_PARCEL_TOO_LARGE : UI_PARCEL_UNREADABLE;
     }
+    NSString *name = url.lastPathComponent ?: @"";
+    if (p.state == UI_PARCEL_READY && p.kind == UI_PARCEL_OTHER && is_film([UTType typeWithFilenameExtension:name.pathExtension])) {
+        uint64_t id = hold_file(url);
+        if (id) source = [NSString stringWithFormat:@"held:%llu", id];
+        else p.state = UI_PARCEL_UNREADABLE;
+    }
     NSMutableData *out = [NSMutableData data];
-    put_parcel(out, p, source, url.lastPathComponent ?: @"");
+    put_parcel(out, p, source, name);
     return out;
 }
 
@@ -512,6 +548,8 @@ static NSData *arrived_parcels(uint32_t number) {
 typedef void (^UiPromiseReader)(NSURL *url, NSError *error);
 static bool write_private_promise(NSURL *folder, NSOperationQueue *queue, UiPromiseReader reader);
 static void end_lent(uint32_t takes);
+static uint64_t arrived_bytes(NSURL *folder);
+static void watch_arrival(uint32_t number, NSURL *folder, uint64_t before);
 
 // Asks for the files. The window goes on meanwhile, and hears of them with UI_DROP_ARRIVE.
 static bool await_promises(uint64_t host, NSArray<NSFilePromiseReceiver *> *promises) {
@@ -549,7 +587,7 @@ static bool await_promises(uint64_t host, NSArray<NSFilePromiseReceiver *> *prom
     }
     push_arrival(host, UI_DROP_AWAIT, number);
     post_wakeup_event();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ARRIVAL_SECONDS * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{ end_arrival(number); });
+    watch_arrival(number, arrival.folder, arrived_bytes(arrival.folder));
     return true;
 }
 
@@ -707,12 +745,16 @@ static NSString *image_stem(NSString *title, NSString *otherwise) {
 }
 - (NSString *)filePromiseProvider:(NSFilePromiseProvider *)provider fileNameForType:(NSString *)type {
     (void)provider;
-    (void)type;
+    if (is_film([UTType typeWithIdentifier:type])) return self.name;
     return [image_stem(self.name, @"Image") stringByAppendingPathExtension:@"png"];
 }
 - (void)filePromiseProvider:(NSFilePromiseProvider *)provider writePromiseToURL:(NSURL *)url completionHandler:(void (^)(NSError *))done {
-    (void)provider;
     NSError *error = nil;
+    if (is_film([UTType typeWithIdentifier:provider.fileType])) {
+        [NSFileManager.defaultManager copyItemAtURL:self.file toURL:url error:&error];
+        done(error);
+        return;
+    }
     NSData *png = [self png];
     if (!png) error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
     else [png writeToURL:url options:0 error:&error];
@@ -740,7 +782,7 @@ static NSString *image_stem(NSString *title, NSString *otherwise) {
 - (NSArray<NSPasteboardType> *)writableTypesForPasteboard:(NSPasteboard *)board {
     NSArray<NSPasteboardType> *types = [super writableTypesForPasteboard:board];
     UiCarried *what = (UiCarried *)self.delegate;
-    if ((uint64_t)what.width * what.height > CARRIED_AT_ONCE) return types;
+    if (what.width == 0 || (uint64_t)what.width * what.height > CARRIED_AT_ONCE) return types;
     return [types arrayByAddingObject:NSPasteboardTypePNG];
 }
 - (NSPasteboardWritingOptions)writingOptionsForType:(NSPasteboardType)type pasteboard:(NSPasteboard *)board {
@@ -780,7 +822,8 @@ static UiCarried *carried_from(const uint8_t *bytes, uint64_t len) {
 }
 
 static UiPromise *promise_of(UiCarried *what) {
-    UiPromise *promise = [[UiPromise alloc] initWithFileType:UTTypePNG.identifier delegate:what];
+    UTType *own = [UTType typeWithFilenameExtension:what.file.pathExtension ?: @""];
+    UiPromise *promise = [[UiPromise alloc] initWithFileType:is_film(own) ? own.identifier : UTTypePNG.identifier delegate:what];
     // The delegate is weak, and the file is written after the drag is over.
     promise.userInfo = what;
     return promise;
@@ -976,25 +1019,36 @@ static bool drag_carried(uint64_t host, UiCarried *what, NSRect at, CGFloat radi
 
 // Copies the parcel in `wire` (see carried_from), or with a `radius` of 0 or more starts
 // to drag it from the rect, in points. The Mac beeps if it can't be copied.
-// Writes a picture that has no file as a PNG, in a folder that only this person can open.
+// Writes what is held to a file, in a folder that only this person can open. The ending of `path` says what it becomes:
+// the same as it came, or a PNG.
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) {
     @autoreleasepool {
+        NSString *to = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
+        if (!to.absolutePath) return 0;
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSDictionary *own = @{ NSFilePosixPermissions : @0700 };
+        UTType *wanted = [UTType typeWithFilenameExtension:to.pathExtension];
+        NSURL *film = held_thing(id, NSURL.class);
+        if (film) {
+            if (![wanted isEqual:[UTType typeWithFilenameExtension:film.pathExtension]]) return 0;
+            if (![files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:own error:NULL]) return 0;
+            return [files copyItemAtURL:film toURL:[NSURL fileURLWithPath:to] error:NULL];
+        }
         UiCarried *what = [[UiCarried alloc] init];
         what.data = held_data(id);
-        NSString *to = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
-        if (!what.data || !to.absolutePath) return 0;
+        if (!what.data) return 0;
         CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)what.data, NULL);
         Parcel p = { 0 };
         bool measured = measure_image(source, &p);
+        UTType *is = measured ? [UTType typeWithIdentifier:(__bridge NSString *)CGImageSourceGetType(source)] : nil;
         if (source) CFRelease(source);
-        if (!measured) return 0;
+        bool same = is && [wanted isEqual:is];
+        if (!measured || !(same || [wanted isEqual:UTTypePNG])) return 0;
         what.width = p.width;
         what.height = p.height;
-        NSData *png = [what png];
-        NSDictionary *own = @{ NSFilePosixPermissions : @0700 };
-        NSFileManager *files = NSFileManager.defaultManager;
-        if (!png || ![files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:own error:NULL]) return 0;
-        return [png writeToFile:to options:NSDataWritingAtomic error:NULL];
+        NSData *bytes = same ? what.data : [what png];
+        if (!bytes || ![files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:own error:NULL]) return 0;
+        return [bytes writeToFile:to options:NSDataWritingAtomic error:NULL];
     }
 }
 
