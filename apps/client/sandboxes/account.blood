@@ -66,6 +66,7 @@ pub fn Size.cost(size: Size) -> str {
 pub enum Operation {
     Load, Save(Account), Check(str), Apply(str), Pause(str), Wake(str)
     ArchiveCheck(str), Archive(str), Destroy(str)
+    ReviewGroup(ArchiveGroup), ArchiveAll(ArchiveGroup)
     Restore(str, str), Share(str, str), Delete(str)
 }
 pub enum Reply {
