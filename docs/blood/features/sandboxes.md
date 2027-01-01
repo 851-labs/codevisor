@@ -6,7 +6,7 @@ Orchard is a simulation. These items stay open until the connected app works and
 
 - [ ] (M) See current availability for my saved provider sizes in New Chat. Live capacity waits for provider access.
 - [ ] (L) Prepare a machine while I write and reuse it only for the same host, project and release channel. Release it when I switch. The Orchard tests cover interrupted preparation and changes of host, project or channel. Verification waits for provider access.
-- [ ] (M) Keep writing in the composer while the chat connects. Live harness selection and joining my account wait for provider access.
+- [ ] (M) Keep my follow-up draft and selected model when a sandbox opens. Verification waits for provider access.
 - [ ] (M) Read the last 2,000 setup log lines and see where a failed clone, missing folder or failed device link stopped. Verification waits for provider access.
 - [ ] (M) Retry interrupted setup on the original machine. After a rejected start, send from New Chat to start fresh. Verification waits for provider access.
 - [ ] (M) Check a lost reply, unknown machine, timeout or missing connection without renting twice or sending my first message twice. Verification waits for Swift pictures and provider access.
@@ -25,7 +25,7 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
 - [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure.
 - [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
-- [ ] (L) Restore a saved chat on a new machine, reconnect its workspace and catch up on messages.
+- [ ] (L) Open a restored chat on a new machine with its messages and model. Verification waits for provider access.
 - [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
 - [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use.
 - [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails.
@@ -106,7 +106,10 @@ Full, unavailable and missing-host profiles show the reason before Send. Reselec
 
 The harness and model are taken from the composer at Send, even for an already prepared machine.
 A failed preparation keeps that choice for Retry Setup. The workspace title uses the first line
-of the message. The chat keeps the entire prompt.
+of the message. The chat keeps the entire prompt. Orchard remembers the harness and model per chat,
+including later model choices. Archiving records those choices with the checkpoint.
+During startup a separate composer holds the next message. Enter cannot send it or retry the first
+one. Once the chat appears the client saves the draft against the actual machine and chat IDs.
 
 The primary action names the operation because another start could rent a second machine.
 After a lost acknowledgement, Check Status reads the existing allocation. Retry Setup resumes it.
@@ -143,7 +146,8 @@ have separate confirmations, so each can name what is lost.
 
 Use Details to check a version and Update to apply the available release. In Chat Backups,
 a device without a copy sees instructions instead of destructive actions. Restore creates
-a new workspace, leaving the original checkpoint available to its recipients.
+a new workspace, leaving the original checkpoint available to its recipients. If Sandboxes is still
+open, the client opens the restored workspace once its machine is online and the chat is present.
 
 ## Pausing a sample chat
 

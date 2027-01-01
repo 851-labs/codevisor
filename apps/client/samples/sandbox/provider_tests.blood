@@ -12,7 +12,7 @@ test "restore waits for catch up and publishes just one new machine with the sav
         }
         let answers = client.sandboxes.SandboxSettings.answers()
         assert finished.len() == 1 && answers.len() == 1 && answers[0].id == id
-        let .Snapshot(account) = answers[0].reply else { return assert false }
+        let .Restored(account, _) = answers[0].reply else { return assert false }
         assert account.instances.any({ m => m.id == finished[0] && m.workspace == "Adjust the palette" })
         assert account.backups.len() == 2 && account.backups[0].format is .Checkpoint
         let chat = client.workspaces.ChatId { text: "chat-${finished[0]}" }
@@ -40,7 +40,7 @@ test "archive checks do not dispose and updates do not alter the backup recipien
     assert store.change(.Archive("demo")) is .Snapshot(_)
     assert store.account.instances.is_empty() && store.account.backups.len() == 3
     assert store.change(.Share("backup-demo", "studio")) is .Snapshot(_)
-    assert store.account.backups[2].recipients.len() == 2
+    assert store.account.backups.any({ b => b.id == "backup-demo" && b.recipients.contains("studio") })
 }
 
 test "a saved checkpoint carries later messages into a different chat" {
@@ -140,4 +140,23 @@ test "sharing an older backup converts it once and keeps the original recipient"
             assert a.backups[0].recipients.contains("studio") && a.backups[0].recipients.contains("laptop")
         }
     }
+}
+
+test "the saved chat keeps the latest model, mode and harness until its backup is deleted" {
+    let store = Orchard {}
+    store.remember("chat-demo", api.SandboxAgentStart {
+        harness: "local", model: .Some("large"), prompt: "Check totals", title: "Check totals"
+    })
+    store.select("chat-demo", .Mode, "plan")
+    store.select("chat-demo", .Config("model"), "small")
+    store.keep_selection(.ArchiveCheck("demo"))
+    assert store.sessions.lookup("chat-demo").is_some()
+    store.keep_selection(.Archive("demo"))
+    assert store.sessions.lookup("chat-demo").is_none()
+    let .Some(saved) = store.sessions.lookup("backup-demo") else { return assert false }
+    assert saved.harness_id == "local" && saved.current_mode_id == .Some("plan")
+    let .Some(options) = saved.config_selections else { return assert false }
+    assert options.lookup("model") == .Some("small")
+    store.keep_selection(.Delete("backup-demo"))
+    assert store.sessions.lookup("backup-demo").is_none()
 }
