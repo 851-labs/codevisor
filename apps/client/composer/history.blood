@@ -14,10 +14,10 @@ pub fn State.history_keys<M>(s: State, c: Layout, move up: M, move down: M, mut 
     }
 }
 pub fn State.needs_history(s: State) -> bool {
-    s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
+    !s.editing_goal() && s.files.is_empty() && s.recall is .Writing && s.editor.text.is_empty() && !s.composing()
 }
 pub fn State.recall(mut s: State, older: bool, move fresh: Vec<str>) {
-    if !s.files.is_empty() || s.composing() || s.editor.anchor != s.editor.head { return }
+    if s.editing_goal() || !s.files.is_empty() || s.composing() || s.editor.anchor != s.editor.head { return }
     if s.needs_history() && older && !fresh.is_empty() {
         let index = fresh.len()
         s.recall = .Browsing { entries: move fresh, index }
