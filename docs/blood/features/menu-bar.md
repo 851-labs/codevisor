@@ -11,6 +11,8 @@
 
 - [x] Start in menu bar mode with no window. Opening and closing a window added and removed the Dock icon. Cancelling Quit left the menu available.
 - [x] Choose Open Codevisor or Settings and type immediately. The composer and the settings search field received the first keystroke.
+- [x] End the app with its window open from a script, as the Dock does, as macOS does before it logs out or restarts, and with SIGTERM, each with an agent at work and a message half written. It ended by itself each time, and the message was there after the next start.
+- [x] Quit in the menu bar, with its question, from the main window, the settings, the pages of the first start, and after the settings were closed with ⌘W.
 
 ![Commands available with no window open](screens/menu-bar.png)
 

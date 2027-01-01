@@ -245,6 +245,23 @@ fn click(r: ui.app.Runner<WinId, Msg>, id: WinId) needs { ui.WindowHost } {
         r.close()
     }
 }
+@tag("live") test "A quit from outside, which the app hears of with all its windows, ends it in the same turn" {
+    provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
+        for all in ["one", "two", "settings"] {
+            let open: Vec<WinId> = match all { "one" => [ONE], "two" => [ONE, TWO], _ => [.Settings, ONE] }
+            let s = App.with(open.clone())
+            s.life = .Dock
+            s.asks = true
+            s.ready = true
+            let r = ui.app.Runner.headless<WinId, Msg>()
+            assert turns(mut r, mut s, 4)
+            tell(r, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0)
+            for id in open { post(r, id, ui.engine.EV_QUIT, ui.QUIT_APP, 0, 0) }
+            assert !turns(mut r, mut s, 1) && s.asked == 1
+            r.close()
+        }
+    }
+}
 @tag("live") test "A window that opens again has the keyboard where it was, and a new one has it nowhere" {
     provide { ui.WindowHost, ui.AppHost, ui.ProbeHost } {
         let s = App.with([ONE, TWO])

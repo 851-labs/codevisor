@@ -114,6 +114,7 @@ fn State.draw_viewer(s: State, id: u64, mut v: ui.View<Msg>) {
             kit.button(mut v, "open", "Open Desktop", kit.Button {}, p, .Viewer(id, .Resume))
         }
     }
+    s.draw_natives(.Viewer(id), p, mut v)
 }
 
 pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {

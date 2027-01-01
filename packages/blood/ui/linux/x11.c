@@ -838,7 +838,7 @@ static struct pollfd x11_sleeps(void) {
         free(e);
     }
     xcb_flush(x11.c);
-    if (xcb_connection_has_error(x11.c)) desktop_lost(&x11_desktop);
+    if (xcb_connection_has_error(x11.c)) desktop_lost();
     return (struct pollfd){ .fd = xcb_get_file_descriptor(x11.c), .events = POLLIN };
 }
 static void x11_slept(short happened) { if (happened) (void)x11_sleeps(); }

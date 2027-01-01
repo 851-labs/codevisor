@@ -75,7 +75,7 @@ extern const Desktop wayland_desktop, x11_desktop;
 const Desktop *wayland_connect(void);
 const Desktop *x11_connect(void);
 // The system is gone, and every window with it.
-void desktop_lost(const Desktop *desktop);
+void desktop_lost(void);
 
 // ---- desktop.c: what host.c asks
 

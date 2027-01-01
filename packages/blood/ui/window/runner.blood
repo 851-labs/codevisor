@@ -350,7 +350,8 @@ priv fn Runner.set_item<WinId, Msg>(mut r: Runner<WinId, Msg>, move life: Life<M
     true
 }
 
-/// What a window that closes had yet to do, and where its keyboard was. The app waits for its timers, not the window.
+/// What a window that closes had yet to do, and where its keyboard was. The app waits for its timers and sets its menu
+/// bar, not the window.
 priv fn Runner.leave_to_app<WinId: std.Eq + std.Copy, Msg: std.Storable>(
     mut r: Runner<WinId, Msg>, move w: Open<WinId, Msg>
 ) needs { ui.WindowHost } {
@@ -364,6 +365,7 @@ priv fn Runner.leave_to_app<WinId: std.Eq + std.Copy, Msg: std.Storable>(
     }
     w.scene.rebase_clock(ui.WindowHost.now_ns())
     r.app.scene.later.append_move(std.mem.replace(mut w.scene.later, []))
+    w.scene.menus.leave_bar(mut r.app.scene.menus)
 }
 
 /// The app can still say where the keyboard goes instead, and nothing happens when that control is gone.

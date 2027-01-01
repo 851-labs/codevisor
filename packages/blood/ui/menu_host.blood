@@ -446,6 +446,18 @@ fn MenuDesk.take_bar<Msg: std.Clone>(mut d: MenuDesk<Msg>, token: u32, wire: std
     d.bar = .Some(offer.copied())
 }
 
+/// A window that closes may have set the menu bar last, and not have told the system yet. Then `app` tells it, or the
+/// system would go on with a menu whose choices nobody takes any more.
+fn MenuDesk.leave_bar<Msg>(mut d: MenuDesk<Msg>, mut app: MenuDesk<Msg>) {
+    let left = std.mem.replace(mut d.errands, [])
+    for errand in move left {
+        match move errand {
+            .Ask { kind: ASK_BAR, token, wire } => app.errands.push(.Ask { kind: ASK_BAR, token, wire: move wire })
+            _ => {}
+        }
+    }
+}
+
 fn asks_for_menu(ev: ui.InputEvent, press: bool) -> bool {
     match ev.kind {
         .Down { button, .. } => button is .Right || (button is .Left && (press || ev.mods.ctrl))
@@ -700,6 +712,8 @@ fn run_errands<Msg>(host: u64, mut w: ui.Scene<Msg>) needs { ui.WindowHost } {
         match move errand {
             // Nothing is left of it that could be answered.
             .Answer { .. } => {}
+            // Another window has set a later one.
+            .Ask { kind: ASK_BAR, token, .. } if token != w.menus.bar_token => {}
             .FullScreen => { let _ = ui.WindowHost.toggle_fullscreen(host) }
             .Popup { token, wire, .. } if w.menus.keeps => {
                 let items = read_menu(wire.view_of()) ?? []

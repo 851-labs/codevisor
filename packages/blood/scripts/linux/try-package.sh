@@ -83,7 +83,8 @@ until ls "$work"/.cache/codevisor/*.lock >/dev/null 2>&1; do
 done
 if ! timeout 60 codevisor-app; then echo "try-package: a second copy of the app runs" >&2; exit 1; fi
 if ! kill $first; then echo "try-package: the first copy of the app ended" >&2; exit 1; fi
-wait $first || true
+# It hears the signal, saves and ends by itself.
+if ! wait $first; then echo "try-package: SIGTERM ended the app before it could save" >&2; exit 1; fi
 first=
 
 ln -s "$repo/apps" apps
