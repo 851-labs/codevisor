@@ -81,7 +81,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
                 s.pick(location)
             }
         }
-        .Loading(machine, id) => { s.machine = .Some(move machine); s.catalog = .Loading(id) }
+        .Loading(machine, id) => s.loading(move machine, id)
         .Reload => s.catalog = .Initial
         .Event(e) => s.hear(move e)
         .Asked(step, id) => if s.progress is .Preparing(text) | .Next(text, _) | .Checkout(text, _, _) {
@@ -186,4 +186,12 @@ fn State.resolve(s: State, all: Vec<api.Project>) -> Option<str> {
             if matches.len() == 1 { .Some(matches[0].clone()) } else { .None }
         }
     }
+}
+
+/// Add Project can select the new folder in the same turn that issued the initial list request.
+fn State.loading(mut s: State, move machine: client.workspaces.MachineId, id: core.RequestId) {
+    if !(s.catalog is .Initial) { return }
+    if s.machine is .Some(selected) && selected != machine { return }
+    s.machine = .Some(move machine)
+    s.catalog = .Loading(id)
 }
