@@ -219,3 +219,21 @@ priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent, now: u64
         .Err(why) => s.directories[i].load = .Failed(why.message())
     }
 }
+
+pub fn State.destination(s: State) -> Option<str> { s.selected.clone() }
+pub fn State.contains(s: State, id: str) -> bool { s.index.contains(id) }
+pub fn State.reopen(mut s: State, id: str, known: client.workspaces.Snapshot, now: u64) {
+    let (i, j) = s.index.lookup(id) ?? return
+    let bot = s.directories[i].records[j]
+    let group = if bot.is_archived { "archive" } else {
+        s.groups.parent(bot.id) ?? "machine:${s.directories[i].machine.text}"
+    }
+    s.folded.retain { one => one != group }
+    s.projects = .Closed
+    s.groups.prompt = .Closed
+    s.selected = .Some(id.clone())
+    s.rebuild(known, now)
+    s.list.select(id, now)
+    s.open_page(now)
+    s.changed()
+}

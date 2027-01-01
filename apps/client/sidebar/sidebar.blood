@@ -118,3 +118,21 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
         kit.scroll.pane_edge_effect(mut v, "edge", kit.TOOLBAR_HEIGHT, s.list.offset(v.now_ns), p, false)
     }
 }
+
+/// Walk the rendered order, including New Chat only for row stepping.
+pub fn State.step(s: State, shown: Selection, back: bool, workspaces: bool) -> Option<Selection> {
+    let rows = s.list.items()
+    let id = shown.row_id()
+    let n = rows.len
+    if n == 0 { return .None }
+    let at = if back { 0u64 } else { n - 1 }
+    for i in 0..n { if rows[i].id == id { at = i; break } }
+    for _ in 0..n {
+        at = (at + if back { n - 1 } else { 1 }) % n
+        if Selection.of_row(rows[at].id) is .Some(next) {
+            if workspaces && next is .NewChat { continue }
+            return .Some(next.clone())
+        }
+    }
+    .None
+}

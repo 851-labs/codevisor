@@ -25,6 +25,7 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let out = cmds.scope({ (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut c =>
                 s.sidebar.on(move m, s.known, s.shown, mut c)
             }
+            let old = s.destination()
             match move out {
                 .Some(.Updates) => {
                     s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
@@ -33,13 +34,16 @@ priv fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 .Some(.NewChat) => s.show(.NewChat, now)
                 .Some(.Open(id)) => s.open(id, now), .None => return
             }
+            s.record(old)
             // What was chosen in a drawer shows under it.
             if s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
         .Bots(m) => {
+            let old = s.destination()
             let picked = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c)
             }
+            if picked { s.record(old) }
             if picked && s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
         .Inspector(m) => {
