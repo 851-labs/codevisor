@@ -1,6 +1,7 @@
 namespace client.desktop
 
 pub enum Msg {
+    Mac(client.mac_viewer.controls.Msg)
     Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
@@ -9,11 +10,13 @@ enum Details { Closed, Open }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
 pub struct State {
+    pub controls: client.mac_viewer.controls.State = client.mac_viewer.controls.State.new()
     pub transport: Transport
     pub machine: client.workspaces.MachineId
     priv connection: client.desktops.Connection = .Off
     priv picture: Option<kit.video.Surface> = .None
     priv shape: Option<(kit.video.Surface, u16, u16)> = .None
+    priv held: Vec<u32> = []
     priv modifiers: ui.Mods = ui.Mods {}
     priv pointer: Pointer = .Away
     priv requests: Vec<client.desktops.Request> = []
@@ -45,13 +48,22 @@ pub fn State.take_requests(mut s: State) -> Vec<client.desktops.Request> { std.m
 
 pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
+        .Mac(m) => if s.transport is .Native(_) {
+            if m is .Update(.Displays { current, .. }) { s.transport = .Native(current.clone()) }
+            c.scope({ (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut c =>
+                s.controls.on(move m, mut c)
+            }
+        }
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
         .Stop => { s.requests.push(.Close); s.connection = .Off; s.picture = .None }
         .Mode(i) => {
             if !(s.connection is .Live { .. }) { return }
-            s.requests.push(if i == 0 { .Release } else { .Control })
-            if i == 0 { s.pointer = .Away }
+            if i == 0 {
+                s.release_input()
+                let _ = s.connection.on(.ControlChanged(.ViewOnly), 0)
+                s.requests.push(.Release)
+            } else { s.requests.push(.Control) }
         }
         .Details => s.details = if s.details is .Open { .Closed } else { .Open }
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
@@ -60,7 +72,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Clipboard(text) => s.clipboard = .Some(move text)
         .Notice(text) => s.notice = move text
         .Connection(state) => {
-            if !state.accepts_input() { s.pointer = .Away; s.modifiers = ui.Mods {} }
+            if !state.accepts_input() {
+                s.pointer = .Away
+                s.modifiers = ui.Mods {}
+                s.held = []
+            }
             s.connection = move state
         }
         .Picture(image, number) => {
@@ -69,17 +85,32 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Shape(image, x, y) => s.shape = .Some((image, x, y))
         .Input(e, room) => if s.connection.accepts_input() && s.picture is .Some(image) {
+            if e.kind is .Key { key: .Escape, .. } && e.mods.ctrl && e.mods.opt {
+                s.release_input()
+                c.focus(ui.Id.none())
+                return
+            }
             if e.kind is .Text { .. } | .Key { .. } { s.timing.key_down(c.now()) }
             s.input(move e, image, room)
         }
     }
 }
 
+/// Release keys while we still own the lease. A toolbar click or a focus change
+/// may route the corresponding key-up to a completely different window.
+priv fn State.release_input(mut s: State) {
+    for k in s.held { s.requests.push(.Key(k, false)) }
+    s.held = []
+    s.modify(ui.Mods {})
+    if s.pointer is .Here(x, y, buttons) && buttons != 0 { s.requests.push(.Pointer(0, x, y)) }
+    s.pointer = .Away
+}
+
 priv fn State.input(mut s: State, move e: ui.InputEvent, image: kit.video.Surface, room: ui.Size) {
     let buttons = if s.pointer is .Here(_, _, mask) { mask } else { 0u8 }
     let at = image.pixel(room, e.x, e.y)
     if e.kind is .Mods | .Key { .. } | .KeyUp { .. } { s.modify(e.mods) }
-    if e.kind is .Blur | .Cancel { s.modify(ui.Mods {}) }
+    if e.kind is .Blur | .Cancel { s.release_input(); return }
     match move e.kind {
         .Text { text } => for ch in text.chars() {
             let code = ch.to_u64().to_u32()
@@ -87,14 +118,20 @@ priv fn State.input(mut s: State, move e: ui.InputEvent, image: kit.video.Surfac
             s.requests.push(.Key(symbol, true))
             s.requests.push(.Key(symbol, false))
         }
-        .Key { key, .. } => if symbol(key) is .Some(k) { s.requests.push(.Key(k, true)) }
-        .KeyUp { key } => if symbol(key) is .Some(k) { s.requests.push(.Key(k, false)) }
+        .Key { key, .. } => if symbol(key) is .Some(k) {
+            if !s.held.contains(k) { s.held.push(k) }
+            s.requests.push(.Key(k, true))
+        }
+        .KeyUp { key } => if symbol(key) is .Some(k) && s.held.contains(k) {
+            s.held.retain { old => old != k }
+            s.requests.push(.Key(k, false))
+        }
         .Down { button, .. } => if at is .Some((x, y)) {
             s.point(x, y, buttons | if button is .Left { 1 } else if button is .Right { 4 } else { 2 })
         }
         .Move => if at is .Some((x, y)) { s.point(x, y, buttons) }
             else if buttons == 0 { s.pointer = .Away }
-        .Up { .. } | .Cancel | .Blur => if s.pointer is .Here(x, y, _) {
+        .Up { .. } => if s.pointer is .Here(x, y, _) {
             let (col, row) = at ?? (x.to_u64(), y.to_u64())
             s.point(col, row, 0)
         }
