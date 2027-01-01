@@ -2,6 +2,11 @@ namespace client.inspector
 
 /// The value ends at the card edge. Its label stays put as the digits change.
 fn metric(mut v: ui.View<Msg>, key: str, one: kit.Description, w: f32, p: kit.Palette) {
+    metric_with_icon(mut v, key, one, .None, w, p)
+}
+fn metric_with_icon(
+    mut v: ui.View<Msg>, key: str, one: kit.Description, icon: kit.Symbol, w: f32, p: kit.Palette
+) {
     let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
     let side = std.num.min(w * 0.6, std.f32.ceil(v.measure_text(one.term, title)))
     let font = ui.Font.aligned(p.size(.Body), ui.FACE_REGULAR, .Right)
@@ -11,6 +16,11 @@ fn metric(mut v: ui.View<Msg>, key: str, one: kit.Description, w: f32, p: kit.Pa
         mut v =>
         v.describe_role(.ListItem)
         v.describe_name("${one.term}: ${one.value}")
+        if !icon.is_none() {
+            v.stack("icon", ui.Box { w: .Fixed(22.0), h: .Fixed(16.0) }) { mut v =>
+                kit.draw_symbol(mut v, "symbol", icon, 10.0, 14.0, ui.SYMBOL_REGULAR, p.secondary)
+            }
+        }
         v.text_box("label", one.term, .Fixed(side), .Hug, label)
         v.text_box("value", one.value, .Fill, .Hug, ink)
         v.decorative()

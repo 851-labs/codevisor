@@ -73,6 +73,12 @@ priv fn agent_row(
     }
 }
 
+/// The server retains the creator after a chat has been detached. Swift omits those relationships.
+fn Activity.shows_child(a: Activity, child: api.AgentSummary) -> bool {
+    child.archived != .Some(true) && child.standalone != .Some(true)
+        && !a.operation.pending(.Archive(child.agent_id.clone()))
+}
+
 fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let .Some(chat) = s.focus.chat() else { return }
     let space = of.workspace
@@ -103,14 +109,14 @@ fn State.show_family(s: State, of: Subject, online: bool, w: f32, p: kit.Palette
     let a = s.readings.activity
     let status = a.children.status(online)
     if status.is_empty() && a.children.data() is .Some(rows) && !rows.items.any({ child =>
-        child.archived != .Some(true) && !a.operation.pending(.Archive(child.agent_id.clone()))
+        a.shows_child(child)
     }) { return }
     if !s.heading(.Children, w, p, mut v) { return }
     kit.group(mut v, "children", "", status, b, p) { mut v =>
         if a.children.data() is .Some(rows) {
             let count: u64 = 0
             for child in rows.items {
-                if child.archived == .Some(true) || a.operation.pending(.Archive(child.agent_id.clone())) { continue }
+                if !a.shows_child(child) { continue }
                 if count > 0 { kit.divider(mut v, "line-$count", p) }
                 let target = client.workspaces.ChatId { text: child.agent_id.clone() }
                 let icon = match child.state {

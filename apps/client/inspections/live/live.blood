@@ -26,6 +26,7 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Links(id, cursor) => api.get_workspace_links(id, api.GetWorkspaceLinksQuery {
                 limit: .Some(100), before: cursor.clone()
             })
+            .Health => api.get_health()
             .Stats => api.get_machine_stats()
         }
     }
@@ -45,6 +46,11 @@ impl client.calls.Question<client.inspections.Event> for Question {
             .Links(_, _) => .Links(reply.read())
             .Media(_, _) => .Media(reply.read())
             .Photos(_, _) => .Photos(reply.read())
+            .Health => match move reply.read<api.HealthResponse>() {
+                .Ok(health) => if health.ok { .Health(.Ok(0)) }
+                    else { .Health(.Err(.Unreachable { reason: "Health check failed" })) }
+                .Err(reason) => .Health(.Err(move reason))
+            }
             .Stats => .Stats(reply.read())
         }
         client.inspections.Event { id, answer: move answer }
@@ -57,4 +63,20 @@ pub layer Live(
         line.with { mut l => l.ask(machine, Question { action: request.clone() }) }
     }
     fn take_events() -> Vec<client.inspections.Event> { line.with { mut l => l.take_events() } }
+}
+
+/// Keep the worker queue and the wait for the next window frame out of the round trip.
+priv struct Timer {}
+impl client.calls.Timing<client.inspections.Event> for Timer {
+    fn enabled() -> bool { true }
+    fn finish(mut event: client.inspections.Event, elapsed_ns: u64) {
+        if event.answer is .Health(.Ok(_)) {
+            event.answer = .Health(.Ok(elapsed_ns))
+        }
+    }
+}
+
+pub fn run_worker(end: std.sync.Channel<worker.WorkerEnd<client.calls.Job<Question>, client.inspections.Event>>)
+    needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+    client.calls.run_reporting<Question, client.inspections.Event, Timer>(end)
 }

@@ -95,13 +95,16 @@ priv fn Readings.info_status(r: Readings, online: bool, empty: bool) -> str {
     if size.is_empty() { return "Git · $status" }
     "Git · $status\nSize · $size"
 }
-fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<kit.Description> {
-    let rows: Vec<kit.Description> = []
-    if !online && of.machine is .Some(m) { rows.push(row("Connection", reach_text(m.reach))) }
-    if online || r.stats.data().is_some() { rows.push(row("Response", r.latency.label())) }
-    if r.stats.data() is .Some(stats) { rows.push(row("Uptime", uptime(stats.uptime_seconds))) }
+fn Readings.machine(r: Readings, of: Subject, online: bool) -> Vec<InfoRow> {
+    let rows: Vec<InfoRow> = []
+    if !online && of.machine is .Some(m) {
+        rows.push(fact("Connection", client.icons.Icon.Cloud.symbol(), reach_text(m.reach)))
+    }
+    if online || r.latency.data().is_some() { rows.push(fact("Latency", .Speedometer, latency_label(r.latency))) }
+    if r.stats.data() is .Some(stats) { rows.push(fact("Uptime", .Clock, uptime(stats.uptime_seconds))) }
     let status = r.stats.status(online)
-    if !status.is_empty() { rows.push(row("Stats", move status)) }
+    if !status.is_empty() { rows.push(fact("Stats", .None, move status)) }
+    else if r.latency is .Stale(_, _, _) { rows.push(fact("Status", .None, "Last known latency")) }
     rows
 }
 fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -145,16 +148,18 @@ fn State.draw_details(s: State, of: Subject, w: f32, p: kit.Palette, mut v: ui.V
         if s.section is .Info { s.draw_activity(of, online, w, p, mut v) }
     }
     let a = s.readings.activity
-    let retry = if s.section is .Info {
-        s.readings.git.problem() || s.readings.size.problem() || a.children.problem() || a.mirrors.problem()
-            || a.local.problem() || a.remote.problem() || a.subscriptions.problem()
-    } else if s.section is .Harness { s.readings.limits.problem() || s.readings.context.problem() }
-        else { s.readings.stats.problem() }
-    if !retry { return }
-    let busy = if s.section is .Info { s.readings.git.busy() || s.readings.size.busy() }
-        else if s.section is .Harness { s.readings.limits.busy() || s.readings.context.busy() }
-        else { s.readings.stats.busy() }
-    let control = kit.ControlState { is_enabled: online && !busy }
-    kit.button(mut v, "retry", "Try Again", kit.Button { size: .Small, state: control }, p, .Retry)
+    if s.section is .Info && (s.readings.git.problem() || s.readings.size.problem() || a.children.problem()
+        || a.mirrors.problem() || a.local.problem() || a.remote.problem() || a.subscriptions.problem()) {
+        retry_button(mut v, "Info", .Info, online, p)
+    }
+    if s.section is .Machine && (s.readings.stats.problem() || s.readings.latency.problem()) {
+        retry_button(mut v, "Stats", .Stats, online, p)
+    }
+}
+fn retry_button(mut v: ui.View<Msg>, name: str, move part: Retry, online: bool, p: kit.Palette) {
+    let b = kit.Button {
+        size: .Small, state: kit.ControlState { is_enabled: online }, accessibility_label: "Retry $name"
+    }
+    kit.button(mut v, "retry-$name", "Try Again", b, p, .Retry(move part))
 }
 fn Reading.problem<T>(r: Reading<T>) -> bool { r is .Failed(_, _) | .Stale(_, _, _) }

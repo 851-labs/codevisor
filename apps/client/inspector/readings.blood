@@ -48,7 +48,7 @@ fn Reading.finish<T: std.Storable>(mut r: Reading<T>, id: core.RequestId, move r
 }
 struct Readings {
     clock: LimitClock = .Wanted(client.local_time.WallClock {})
-    latency: Latency = .Unknown
+    latency: Reading<u64> = .Needed
     gallery: Gallery = Gallery {}
     activity: Activity = Activity {}
     limits: Reading<api.HarnessUsageLimits> = .Needed
@@ -65,6 +65,7 @@ fn Readings.refresh(mut r: Readings) {
     r.git.refresh()
     r.size.refresh()
     r.stats.refresh()
+    r.latency.refresh()
 }
 fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
     match move event.answer {
@@ -82,14 +83,18 @@ fn Readings.receive(mut r: Readings, move event: client.inspections.Event) {
         .Context(result) => r.context.finish(event.id, move result)
         .Git(result) => r.git.finish(event.id, move result)
         .Size(result) => r.size.finish(event.id, move result)
+        .Health(result) => r.latency.finish(event.id, move result)
         .Stats(result) => r.stats.finish(event.id, move result)
     }
 }
 fn Reading.busy<T>(r: Reading<T>) -> bool { r is .Loading(_) | .Refreshing(_, _) }
 fn Readings.resample(mut r: Readings, id: core.RequestId) {
-    if r.stats.completed(id) { r.stats.refresh() }
+    if r.stats.completed(id) {
+        r.stats.refresh()
+        if !r.latency.busy() { r.latency.refresh() }
+    }
 }
-pub enum Query { Git, Size, Stats, Limits, Context, Media, Links }
+pub enum Query { Git, Size, Health, Stats, Limits, Context, Media, Links }
 pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
     needs { client.inspections.Inspections, client.local_time.LocalTime } {
     let out: Vec<Msg> = []
@@ -120,6 +125,9 @@ pub fn State.measure(s: State, space: client.workspaces.Workspace) -> Vec<Msg>
             out.push(.Started(.Size, id))
         }
     }
+    if s.section is .Machine && r.latency is .Needed | .Due(_) {
+        out.push(.Started(.Health, client.inspections.Inspections.ask(space.machine, .Health)))
+    }
     if s.section is .Machine && r.stats is .Needed | .Due(_) {
         out.push(.Started(.Stats, client.inspections.Inspections.ask(space.machine, .Stats)))
     }
@@ -137,4 +145,29 @@ fn Readings.check_details(mut r: Readings, id: core.RequestId) {
     if !r.size.completed(id) { return }
     r.size.refresh()
     if !r.git.busy() { r.git.refresh() }
+}
+
+priv fn Reading.retry<T: std.Storable>(mut r: Reading<T>) {
+    if r.problem() { r.refresh() }
+}
+
+/// A retry never interrupts a different card's request or clears a successful measurement.
+fn Readings.retry(mut r: Readings, part: Retry) {
+    match part {
+        .Info => {
+            r.git.retry()
+            r.size.retry()
+            r.activity.children.retry()
+            r.activity.mirrors.retry()
+            r.activity.local.retry()
+            r.activity.remote.retry()
+            r.activity.subscriptions.retry()
+        }
+        .Stats => {
+            r.stats.retry()
+            r.latency.retry()
+        }
+        .Usage => r.limits.retry()
+        .Context => r.context.retry()
+    }
 }

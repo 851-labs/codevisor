@@ -46,7 +46,10 @@ priv fn load_chart(
 ) {
     let points = [std.num.clamp(sample.used_percent, 0.0, 100.0) for sample in history]
     let look = charts.Sparkline { scale: .Percent, filled: true, size: ui.Size { w, h: 28.0 } }
-    charts.sparkline(mut v, name, name, points, charts.Unit { after: "%" }, look, p)
+    let style = v.style(ui.Style { bg: .Some(p.label.with_alpha(0.05)), radius: 4.0, clip_children: true })
+    v.stack("history-$name", ui.Box { w: .Fixed(w), h: .Fixed(28.0), style }) { mut v =>
+        charts.sparkline(mut v, name, name, points, charts.Unit { after: "%" }, look, p)
+    }
 }
 priv fn meter(mut v: ui.View<Msg>, name: str, u: api.MachineStatsUsage, w: f32, p: kit.Palette) {
     if u.total_bytes <= 0 { return }
@@ -88,7 +91,16 @@ fn Readings.draw_stats(r: Readings, of: Subject, online: bool, w: f32, p: kit.Pa
             stat_rule(mut v, "disk-rule", p)
         }
     }
-    metrics(mut v, "Connection", r.machine(of, online), w, p)
+    let rows = r.machine(of, online)
+    v.col("Connection", ui.Box { w: .Fixed(w) }) { mut v =>
+        v.describe_role(.List)
+        v.describe_name("Connection")
+        for i in 0..rows.len() {
+            if i > 0 { kit.divider(mut v, "separator-$i", p) }
+            let one = rows[i]
+            metric_with_icon(mut v, "row-$i", row(one.title, one.value.clone()), one.icon, w, p)
+        }
+    }
 }
 
 priv fn Card.storage(c: Card) -> str {

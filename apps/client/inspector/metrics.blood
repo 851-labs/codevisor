@@ -28,33 +28,14 @@ fn add_totals(u: api.SessionUsage, has_context: bool, mut rows: Vec<kit.Descript
     }
 }
 
-/// Elapsed time until the window hears back from the stats request, including worker scheduling.
-enum Latency {
-    Unknown
-    Measuring(core.RequestId, u64)
-    Ready(u64)
-    Updating(core.RequestId, u64, u64)
-    LastKnown(u64)
-}
-fn Latency.start(mut l: Latency, id: core.RequestId, now: u64) {
-    l = match l {
-        .Ready(ms) | .Updating(_, _, ms) | .LastKnown(ms) => .Updating(id, now, ms)
-        .Unknown | .Measuring(_, _) => .Measuring(id, now)
+/// Health and stats have independent lifetimes. A slow stats response cannot inflate the round trip.
+fn latency_label(sample: Reading<u64>) -> str {
+    if sample.data() is .Some(ns) {
+        if ns >= 10_000_000 { return "${(ns + 500_000) / 1_000_000} ms" }
+        let tenths = (ns + 50_000) / 100_000
+        return "${tenths / 10}.${tenths % 10} ms"
     }
-}
-fn Latency.finish(mut l: Latency, id: core.RequestId, now: u64, ok: bool) {
-    if l is .Measuring(current, start) | .Updating(current, start, _) && current == id {
-        if ok && now >= start { l = .Ready((now - start) / 1000000) }
-        else if l is .Updating(_, _, previous) { l = .LastKnown(previous) }
-        else { l = .Unknown }
-    }
-}
-fn Latency.label(l: Latency) -> str {
-    match l {
-        .Unknown => "Unavailable"
-        .Measuring(_, _) => "Measuring…"
-        .Ready(ms) | .Updating(_, _, ms) | .LastKnown(ms) => if ms == 0 { "<1 ms" } else { "$ms ms" }
-    }
+    if sample.problem() { "Unavailable" } else { "Measuring…" }
 }
 
 fn span(history: Vec<api.MachineLoadSample>) -> str {

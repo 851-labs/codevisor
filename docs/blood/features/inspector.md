@@ -4,18 +4,17 @@
 
 Items checked only with sample data stay here until they work against a real server and match the Swift pictures in both appearances.
 
-- [ ] (M) Follow a parent or child across different workspaces and tell unavailable history from an empty child list.
+- [ ] (M) Tell unavailable history from an empty child list when following a related chat. waits for a scratch server with unavailable chat history
 - [ ] (S) See a child return with an explanation when its machine refuses an archive. waits for a scratch server that rejects archiving
-- [ ] (S) Switch projects and worktrees and see just the current folder, branch or detached revision, worktree, size and machine, including long names and a checkout with no size yet.
+- [ ] (S) Switch to a different project while its checkout has no size yet and see that no details from the previous checkout remain.
 - [ ] (M) Open the pull request from Info and see its status change on a connected repository. waits for a scratch repository with a pull request
 - [ ] (S) Check that upgrading a Swift profile keeps my inspector visibility, selected tab and independently collapsed sections. waits for a Swift test profile
 - [ ] (S) See the same glass rim and symbol shapes on selected tabs as in Swift. waits for client-look
 - [ ] (S) Check my weekly reset and the time my allowance will run out against a connected provider, including a change of time zone. waits for a connected test provider
 - [ ] (M) See my account, plan, credits and both short and weekly limits for the selected chat. Check unlimited credit, exhausted credit and spending ahead of, on or behind pace with a connected provider. waits for a connected test provider
 - [ ] (M) See how much context is used, free or reserved for compaction in an active chat. Check messages, input, cached input, output, reasoning, memory, prompts, tools, agents, skills and instructions against the provider’s counts. waits for a connected test provider
-- [ ] (S) Switch chats while usage loads, keep the last readings during refresh and retry just the part that failed without losing the other card.
-- [ ] (M) See my machine’s processor and graphics history, memory, disk and uptime change under load, including a machine with no GPU reading. Keep missing readings distinct from zero.
-- [ ] (M) See connection latency and when it is being measured, separately from the time spent waiting for a stats reply. Keep the last readings through a disconnect.
+- [ ] (S) Retry a failed usage or context request without losing the other card. waits for a scratch provider that fails one request
+- [ ] (M) See how a missing graphics reading differs from zero load. waits for a scratch machine without a graphics reading
 - [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update.
 - [ ] (M) Follow long task output as it arrives and copy all of it, including lines above the visible area. waits for a scratch harness with task output
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
@@ -59,7 +58,8 @@ Items checked only with sample data stay here until they work against a real ser
 - The task button says **Stop Task** so keyboard and screen reader users can distinguish it from the composer’s **Stop**. In the sample conversation, looking up Stop by name selected the composer first. Output stays in the inspector so the conversation remains accessible. Copy Output includes lines outside the visible area.
 - Harness uses relative times under a day, then the local weekday and time at the reset or projected exhaustion. It reads the desktop clock on opening, at local midnight and at a reset. Usage polling does not re-read the desktop settings.
 - Harness reveals Usage and Context together on the first read. When one fails, its error and Try Again appear alongside the available measurements. Retrying keeps the successful card visible.
-- The Machine card labels the time until a stats reply reaches the window **Response**. This includes scheduling and server work, so it can exceed network latency.
+- Machine times a separate health request on the worker. **Latency** excludes the stats request, the queue and the wait for the next window frame. It refreshes with visible stats. Disconnection keeps the last successful readings and marks them as such.
+- Usage and Context each retry only their own failed reading. A late reply cannot replace a different chat’s readings. Info excludes detached children even when the server still records their creator.
 - Link cards show the destination host alongside the title. Hover or focus to check the full URL. Copy Link has its own tab stop so neither action requires a context menu.
 
 ## Move between tabs on a phone
