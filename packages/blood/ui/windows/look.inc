@@ -55,7 +55,7 @@ uint64_t blood_ui_set_appearance(uint64_t host, uint64_t mode) {
         return 0;
     s->appearance = mode;
     bool light =
-        mode == FOLLOW_SYSTEM ? (s->headless || s->hidden ? s->theme_light : system_light()) : mode == FORCE_LIGHT;
+        mode == FOLLOW_SYSTEM ? (s->headless ? s->theme_light : system_light()) : mode == FORCE_LIGHT;
     if (light == s->theme_light)
         return 1;
     uint64_t result = blood_ui_set_theme(host, light);
