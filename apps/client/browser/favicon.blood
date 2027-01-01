@@ -1,0 +1,25 @@
+namespace client.browser
+
+enum Cached { Unseen, Saved(webview.Page), Done }
+
+pub fn State.favicon(mut s: State, machine: str, mut history: client.web.History, mut window: webview.Window)
+    needs { webview.Pages } {
+    if s.load is .Unopened | .Connecting(_) | .Starting(_) {
+        if s.cached is .Unseen {
+            s.cached = .Done
+            let icon = history.icon(machine, s.address) ?? return
+            let saved = webview.Icon { w: icon.w, h: icon.h, rgba: icon.rgba.clone() }
+            if window.saved_icon(saved) is .Some((key, image)) {
+                s.icon = image
+                s.cached = .Saved(key)
+            }
+        }
+        if s.cached is .Saved(key) { window.keep_icon(key) }
+        return
+    }
+    if s.cached is .Saved(_) && s.original.is_none() { s.icon = ui.ImageId.none() }
+    s.cached = .Done
+    if s.load is .Ready(_) | .WaitingForPaint(_) | .Hidden(_, _) | .Frozen(_) | .Checking(_, _, _) {
+        if move std.mem.take(mut s.original) is .Some(icon) { history.save_icon(machine, s.address, icon) }
+    }
+}

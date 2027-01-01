@@ -2,7 +2,8 @@ namespace client.web
 
 pub const HISTORY_PREFIX: str = "browserHistory."
 
-@derive(std.Json) pub struct Visit { pub address: str, pub title: str }
+@derive(std.Json, Eq) pub struct Favicon { pub w: u64, pub h: u64, pub rgba: str }
+@derive(std.Json) pub struct Visit { pub address: str, pub title: str, pub icon: Option<Favicon> = .None }
 pub struct Visits { priv rows: Vec<Visit> = [] }
 pub struct History {
     priv profiles: Map<str, Visits> = Map.new()
@@ -15,9 +16,31 @@ pub fn History.record(mut h: History, machine: str, address: str, title: str) {
     let safe = shared(address) ?? return
     if !h.changed.contains(machine) { h.changed.push(machine.clone()) }
     let visits = h.profiles.remove(machine) ?? Visits {}
-    visits.rows.retain { v => v.address != safe }
+    let icon: Option<Favicon> = .None
+    if visits.rows.find_index({ v => v.address == safe }) is .Some(i) {
+        icon = visits.rows[i].icon.clone()
+        let _ = visits.rows.try_remove(i)
+    }
     if visits.rows.len() >= 200 { let _ = visits.rows.try_remove(0) }
-    visits.rows.push(Visit { address: safe, title: title.clone() })
+    visits.rows.push(Visit { address: safe, title: title.clone(), icon })
+    let _ = h.profiles.insert(machine.clone(), move visits)
+}
+
+pub fn History.icon(h: History, machine: str, address: str) -> Option<Favicon> {
+    let visits = h.profiles.lookup(machine) ?? return .None
+    let i = visits.rows.find_index({ row => row.address == address }) ?? return .None
+    visits.rows[i].icon.clone()
+}
+
+pub fn History.save_icon(mut h: History, machine: str, address: str, icon: Favicon) {
+    if icon.w == 0 || icon.h == 0 || icon.w > 32 || icon.h > 32 || icon.rgba.len() > 5464 { return }
+    let visits = h.profiles.remove(machine) ?? return
+    if visits.rows.find_index({ row => row.address == address }) is .Some(i) {
+        if visits.rows[i].icon != .Some(icon.clone()) {
+            visits.rows[i].icon = .Some(icon.clone())
+            if !h.changed.contains(machine) { h.changed.push(machine.clone()) }
+        }
+    }
     let _ = h.profiles.insert(machine.clone(), move visits)
 }
 
@@ -28,7 +51,7 @@ pub fn History.matches(h: History, machine: str, text: str) -> Vec<Visit> {
     for i in 0..visits.rows.len() {
         let row = visits.rows[visits.rows.len() - 1 - i]
         if std.text.lower(row.address).contains(query) || std.text.lower(row.title).contains(query) {
-            results.push(row.clone())
+            results.push(Visit { address: row.address.clone(), title: row.title.clone() })
             if results.len() == 5 { break }
         }
     }
@@ -42,7 +65,10 @@ pub fn History.restore(mut h: History, rows: Vec<(str, str)>) {
         // A corrupt suggestions cache is optional. Keep loading the other machines and leave this row untouched.
         let entries = std.json.decode<Vec<Visit>>(json) ?? continue
         if entries.len() > 200 { continue }
-        for entry in entries { h.record(machine, entry.address, entry.title) }
+        for entry in entries {
+            h.record(machine, entry.address, entry.title)
+            if entry.icon is .Some(icon) { h.save_icon(machine, entry.address, icon) }
+        }
     }
     h.changed = []
 }

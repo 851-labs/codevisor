@@ -17,7 +17,7 @@ priv layer Mock: Pages, Recorder {
     fn navigate(page: Page, action: Navigation) {}
     fn command(page: Page, command: Command) {}
     fn capture(page: Page) {}
-    fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId { old }
+    fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId { ui.ImageId { raw: 99 } }
     fn release(host: u64, image: ui.ImageId) {}
     fn picture(host: u64, page: Page, old: ui.ImageId) -> Option<Picture> { .None }
     fn take(page: Page, generation: u64, address: str) -> Vec<Event> { [] }
@@ -69,5 +69,23 @@ test "moving a page waits for the second host and returns without reopening the 
         assert !w.place(page, .Some(key))
         assert w.place(page, .None) && w.parent(page) == 1
         assert Recorder.read().opened == [page] && Recorder.read().closed.is_empty()
+    }
+}
+
+test "a cached tab icon is released without opening or closing a page" {
+    provide { Mock } {
+        let w = Window.new()
+        w.begin(1)
+        let icon = Icon { w: 1, h: 1, rgba: "AQIDBA==" }
+        let (key, image) = w.saved_icon(icon) ?? return assert false
+        assert image.raw == 99
+        w.keep_icon(key)
+        w.finish()
+        assert w.icons.len() == 1
+        w.begin(1)
+        w.finish()
+        assert w.icons.is_empty()
+        w.stop()
+        assert Recorder.read().starts == 0 && Recorder.read().closed.is_empty()
     }
 }

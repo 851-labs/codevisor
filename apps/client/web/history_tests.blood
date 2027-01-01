@@ -25,3 +25,30 @@ test "device history writes each changed profile once and does not write on star
     assert back.matches("a", "")[0].title == "Next"
     assert back.matches("b", "").is_empty() && back.writes().is_empty()
 }
+
+test "only a completed visit keeps its icon across a restart, on the same machine" {
+    let visits = History.new()
+    let icon = Favicon { w: 1, h: 1, rgba: "AQIDBA==" }
+    let url = "https://example.org/"
+    visits.record("one", url, "First")
+    visits.save_icon("one", url, icon)
+    visits.record("one", url, "Renamed")
+    visits.save_icon("one", "https://example.org/other", icon)
+    let back = History.new()
+    back.restore(visits.writes())
+    assert back.icon("one", url) == .Some(icon.clone())
+    assert back.icon("two", url).is_none()
+    assert back.icon("one", "https://example.org/other").is_none()
+    assert back.matches("one", "")[0].icon.is_none()
+    back.save_icon("one", url, icon)
+    assert back.writes().is_empty()
+}
+
+test "history saved before the icon cache still loads and oversized images stay out" {
+    let h = History.new()
+    let url = "https://example.org/"
+    h.restore([("browserHistory.one", "[{\"address\":\"https://example.org/\",\"title\":\"Saved\"}]")])
+    assert h.matches("one", "Saved").len() == 1
+    h.save_icon("one", url, Favicon { w: 99, h: 1, rgba: "AQIDBA==" })
+    assert h.icon("one", url).is_none()
+}

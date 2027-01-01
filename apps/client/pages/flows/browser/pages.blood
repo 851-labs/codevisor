@@ -40,8 +40,9 @@ pub fn State.browser_turn(
                 }
                 changed = true
             }
-            if icon != part.icon { rows_changed = true }
             if part.suggest(machine.text, mut visits) { changed = true }
+            part.favicon(machine.text, mut visits, mut window)
+            if icon != part.icon { rows_changed = true; changed = true }
             leaf.content = .Browser(move part)
         }
     }
