@@ -103,7 +103,7 @@ pub fn main() -> u8 {
                     links.live.Live(workers.browser)
                     saving.Image, saving.Live(workers.saves)
                     profile.Database, profile.Local(workers.local), profile.Store(workers.local)
-                    media.live.Live(workers.downloads), notifications.live.Live, NoHarnesses
+                    media.live.Live(workers.downloads), notifications.live.Live, MachineHarnesses(workers.agents)
                     computer.permissions.Privacy, sounds.Audio, sounds.Host(workers.audio)
                     samples.Sandboxes, NoSampleWorld
                 } {
