@@ -52,6 +52,9 @@ pub struct SystemColors {
     yellow: ui.Color
     green: ui.Color
     blue: ui.Color
+    /// A sidebar or an inspector where macOS mixes the colors of the desktop into a dark window. The backgrounds above
+    /// have that tint too then. Otherwise it is the gray of `Look.material`.
+    pane: Option<ui.Color> = .None
 }
 
 /// What an app's theme changes of the colors that the engine uses by itself. `.None` keeps the system's.
@@ -206,7 +209,7 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
             unemphasized_selected_text_background: given(c, 24, own.unemphasized_selected_text_background)
             keyboard_focus_indicator: given(c, 25, own.keyboard_focus_indicator), find_highlight: given(c, 26, own.find_highlight)
             red: given(c, 27, own.red), orange: given(c, 28, own.orange), yellow: given(c, 29, own.yellow), green: given(c, 30, own.green)
-            blue: given(c, 31, own.blue)
+            blue: given(c, 31, own.blue), pane: if c.len >= 132 && c[131] > 0.0 { .Some(nth(c, 32)) } else { .None }
         }
     }
 }
@@ -215,7 +218,7 @@ fn Look.from_host(flags: u64, c: [f32]) -> ui.Look {
 pub fn Window.look(sh: ui.Window) -> ui.Look needs { ui.WindowHost } {
     let host = sh.core.host_handle()
     if host != 0 {
-        let colors: [f32; 128] = [0.0; 128]
+        let colors: [f32; 132] = [0.0; 132]
         let flags = ui.WindowHost.look(host, mut colors)
         if (flags & ui.engine.LOOK_READ) != 0 { return ui.Look { keys: sh.key_layout(), ..ui.Look.from_host(flags, colors) } }
     }
