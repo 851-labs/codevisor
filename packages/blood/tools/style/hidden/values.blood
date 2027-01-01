@@ -1,0 +1,85 @@
+/// States in texts, numbers and keys.
+namespace tools.style.hidden
+
+/// `words`: a text that is given fixed words while it lives, or is called a state, and is asked for them.
+/// `texts`: one that is made with fixed words and asked for them. It may be what another program calls it.
+/// `zero`: a number that is set to 0 and asked whether it is, which may just count.
+fn add_texts_and_numbers(types: Types, files: Vec<File>, mut out: Vec<Find>) {
+    let uses = Map.new<str, u64>()
+    let word = r#"(?:"[^"\n]+"|[A-Z][A-Z_]+\b)"#
+    let patterns = [
+        ("asked", tools.regex.Regex.new("\\.(\\w+) (?:==|!=) $word"))
+        ("asked", tools.regex.Regex.new(r"match [\w.]*\.(\w+) \{"))
+        ("given", tools.regex.Regex.new("\\.(\\w+) = $word"))
+        ("made", tools.regex.Regex.new("(?<![\\w.])(\\w+): (?:str = )?$word"))
+        ("is-zero", tools.regex.Regex.new(r"\.(\w+) (?:==|!=|>) 0(?![\w.])"))
+        ("zeroed", tools.regex.Regex.new(r"\.(\w+) = 0(?![\w.])"))
+    ]
+    for file in files {
+        let folder = folder_of(file.path)
+        let lines = std.text.split_views(file.source, "\n")
+        for (use_of, p) in patterns {
+            let text = if use_of.contains("zero") { file.code } else { file.source }
+            for m in p.find_all(text) {
+                let line = std.text.trim_start_view(lines[tools.regex.line_number(text, m.start) - 1])
+                if line.starts_with("//") { continue }
+                let at = types.with_fields(folder, [m.group(text, 1).to_owned()]) ?? continue
+                let key = "$at ${m.group(text, 1)} $use_of"
+                uses.insert(key.clone(), (uses.get_cloned(key) ?? 0) + 1)
+            }
+        }
+    }
+    for at in 0..types.all.len() {
+        let t = types.all[at]
+        if t.is_explained || t.is_record { continue }
+        for f in t.fields {
+            let by = "$at ${f.name}"
+            let asked = uses.get_cloned("$by asked") ?? 0
+            let (given, made) = (uses.get_cloned("$by given") ?? 0, uses.get_cloned("$by made") ?? 0)
+            let (is_zero, zeroed) = (uses.get_cloned("$by is-zero") ?? 0, uses.get_cloned("$by zeroed") ?? 0)
+            if f.kind == "str" && asked > 0 && (given > 0 || made > 0 && names_a_state(f.name)) {
+                let says = "${f.name} gets fixed words in ${given + made} places and is asked for them in $asked"
+                out.push(t.find(.Sure, "words", says))
+            } else if f.kind == "str" && asked > 0 && made > 1 {
+                let says = "${f.name} is made with fixed words in $made places and asked for them in $asked"
+                out.push(t.find(.Suspect, "texts", says))
+            }
+            if f.is_number() && is_zero > 0 && zeroed > 0 {
+                out.push(t.find(.Suspect, "zero", "${f.name} is set to 0 and asked whether it is"))
+            }
+        }
+    }
+}
+
+priv fn names_a_state(name: str) -> bool { ["state", "status", "phase", "stage"].any { word => word == name } }
+
+/// `keys`: a constant in front of a key that goes into a set, so that the set knows more than one thing of it.
+/// `minus`: -1 for a value that isn't there.
+fn add_lines(file: File, mut out: Vec<Find>) {
+    let key = tools.regex.Regex.new(
+        r#"(\w+)\.(?:add|insert|has|contains|drop|remove)\("(\$\{?[A-Z][A-Z_]+\}?)[^"\n]+"\)"#
+    )
+    let minus = tools.regex.Regex.new(r"(?:\?\? |\breturn |\bconst \w+: \w+ = |\blet \w+(?:: \w+)? = )(-1(?:\.0)?)(?![\w.])")
+    let named = tools.regex.Regex.new(r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?(?:fn|const) ([\w.]+)")
+    let names = named.find_all(file.code)
+    let seen = Set.new<str>()
+    for (sign, p) in [("keys", key), ("minus", minus)] {
+        let text = if sign == "keys" { file.source } else { file.code }
+        for m in p.find_all(text) {
+            let line = tools.regex.line_number(text, m.start)
+            if is_explained(file.source, line) { continue }
+            // The line decides: the texts of strings are in only one of the two.
+            let inside = "the file"
+            for n in names {
+                if tools.regex.line_number(file.code, n.group_start(1)) > line { break }
+                inside = n.group(file.code, 1).to_owned()
+            }
+            if seen.contains("$sign $inside") { continue }
+            seen.insert("$sign $inside")
+            let says = if sign == "keys" {
+                "${m.group(text, 2)} in a key of ${m.group(text, 1)} says in which state the rest of it is"
+            } else { "${m.group(text, 1)} stands for a value that isn't there" }
+            out.push(Find { weight: .Sure, sign: sign.clone(), path: file.path.clone(), line, name: inside, says })
+        }
+    }
+}

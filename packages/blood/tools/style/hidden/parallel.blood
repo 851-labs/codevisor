@@ -1,0 +1,33 @@
+/// One key in several sets or maps of a struct.
+namespace tools.style.hidden
+
+/// `sets`: a function that puts one key into, or takes it out of, several collections of the same struct.
+fn add_parallel_sets(types: Types, files: Vec<File>, mut out: Vec<Find>) {
+    let change = tools.regex.Regex.new(r"(?<![\w.])(\w+(?:\.\w+)*)\.(\w+)\.(?:insert|remove|add|drop)\((?:move )?(\w+)")
+    let start = tools.regex.Regex.new(r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?fn ([\w.]+)")
+    let seen = Set.new<u64>()
+    for file in files {
+        let all = start.find_all(file.code)
+        for i in 0..all.len() {
+            let end = if i + 1 < all.len() { all[i + 1].start } else { file.code.len() }
+            let text = file.code[all[i].start..end].clone()
+            let names = Map.new<str, Vec<str>>()
+            for m in change.find_all(text) {
+                let by = "${m.group(text, 1)} ${m.group(text, 3)}"
+                let fields = names.get_cloned(by) ?? []
+                let field = m.group(text, 2).to_owned()
+                if !fields.contains(field) { fields.push(field) }
+                names.insert(by, fields)
+            }
+            for fields in names.values_view() {
+                if fields.len() < 2 { continue }
+                let at = types.with_fields(folder_of(file.path), fields.clone()) ?? continue
+                let t = types.all[at]
+                if t.is_explained || seen.contains(at) { continue }
+                seen.insert(at)
+                let says = "${all[i].group(file.code, 1)} changes one key in ${std.text.join(fields, " and ")}"
+                out.push(t.find(.Suspect, "sets", says))
+            }
+        }
+    }
+}

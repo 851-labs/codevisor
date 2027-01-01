@@ -1,0 +1,100 @@
+/// The rule `hidden`: what gives away that code is in one of several states without saying so.
+namespace tools.style.hidden
+
+/// A file of ours: as it is, and as `split` leaves it, which has every line in the same place.
+pub struct File { pub path: str, pub source: str, pub code: str }
+
+/// Sure: nobody can read it as anything but a state. Suspect: a person has to look.
+@derive(Copy, Eq, Show) pub enum Weight { Sure, Suspect }
+
+/// `sign` says what gave it away, and `name` what it is about. Together with the path they stay the same when lines
+/// move, so they are what known.txt has.
+pub struct Find { pub weight: Weight, pub sign: str, pub path: str, pub line: u64, pub name: str, pub says: str }
+pub fn Find.key(f: Find) -> str { "${f.sign} ${f.path} ${f.name}" }
+pub fn Find.message(f: Find) -> str { "${f.path}:${f.line}: ${f.name}: ${f.says} (${f.sign})" }
+
+/// Everything in these files, in the order of the paths. Tests may hold what they like.
+pub fn find(files: Vec<File>) -> Vec<Find> {
+    let types = Types.read(files)
+    let uses = Uses.read(files, types)
+    let out: Vec<Find> = []
+    add_switches(types, uses, mut out)
+    add_opposites(types, files, mut out)
+    add_texts_and_numbers(types, files, mut out)
+    add_parallel_sets(types, files, mut out)
+    for file in files { add_lines(file, mut out) }
+    out.sort_by { (a: Find, b: Find) -> Ordering =>
+        match a.path.cmp(b.path) { .Equal => a.line.cmp(b.line), .Less => .Less, .Greater => .Greater }
+    }
+    out
+}
+
+/// What is wrong with the finds, when `known` are the ones that wait for their turn: each new one, and each line of
+/// the list that has nothing left to stand for. So the list only ever gets shorter.
+pub fn check(finds: Vec<Find>, known: str, list: str) -> Vec<str> {
+    let waiting: Vec<str> = []
+    for line in known.lines() { if !line.is_empty() && !line.starts_with("#") { waiting.push(line.clone()) } }
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for f in finds {
+        if f.weight == .Suspect { continue }
+        let key = f.key()
+        if !waiting.contains(key) { out.push(f.message()) }
+        seen.insert(key)
+    }
+    for key in waiting { if !seen.contains(key) { out.push("$list: `$key` is gone: take out its line") } }
+    out
+}
+
+/// Whether the comment at a line says why this is no state: on the line itself, or right above it.
+fn is_explained(source: str, line: u64) -> bool {
+    let lines = std.text.split_views(source, "\n")
+    if line == 0 || line > lines.len() { return false }
+    if says_why(lines[line - 1]) { return true }
+    let above = line - 1
+    while above > 0 {
+        let text = std.text.trim_start_view(lines[above - 1])
+        if !text.starts_with("//") && !text.starts_with("@") { return false }
+        if says_why(text) { return true }
+        above -= 1
+    }
+    false
+}
+priv fn says_why(line: str) -> bool {
+    let at = line.find("//") ?? return false
+    for word in ["Independent: ", "Not a state: "] {
+        if line[at..].contains(word) { return !std.text.trim_view(line).ends_with(std.text.trim_view(word)) }
+    }
+    false
+}
+/// Where the braces that opened before `start` close.
+fn end_of_block(code: str, start: u64) -> u64 {
+    let (i, deep): (u64, i64) = (start, 1)
+    while i < code.len() {
+        deep += match code.byte(i) { '{' => 1, '}' => -1, _ => 0 }
+        if deep == 0 { return i }
+        i += 1
+    }
+    i
+}
+/// The parts between the commas and line ends that are in no bracket.
+fn parts(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, deep): (u64, i64) = (0, 0)
+    for i in 0..text.len() {
+        match text.byte(i) {
+            '(' | '[' | '{' => deep += 1
+            ')' | ']' | '}' => deep -= 1
+            ',' | '\n' => {
+                if deep > 0 { continue }
+                out.push(std.text.trim_view(text[from..i]).to_owned())
+                from = i + 1
+            }
+            _ => {}
+        }
+    }
+    out.push(std.text.trim_view(text[from..]).to_owned())
+    out.retain { part => !part.is_empty() }
+    out
+}
+fn folder_of(path: str) -> str { path[..path.rfind("/") ?? 0].clone() }

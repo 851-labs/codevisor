@@ -1,0 +1,98 @@
+/// The structs of our code, and which of them a place means.
+namespace tools.style.hidden
+
+struct Field { name: str, kind: str }
+fn Field.is_switch(f: Field) -> bool { f.kind == "bool" || f.is_optional() }
+fn Field.is_optional(f: Field) -> bool { f.kind.starts_with("Option<") }
+fn Field.is_number(f: Field) -> bool {
+    ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"].any { name => name == f.kind }
+}
+
+struct Type { name: str, path: str, folder: str, line: u64, fields: Vec<Field>, is_explained: bool, is_record: bool }
+fn Type.field(t: Type, name: str) -> Option<u64> { t.fields.find_index({ f => f.name == name }) }
+
+struct Types { all: Vec<Type> = [], by_name: Map<str, Vec<u64>> = Map.new(), by_field: Map<str, Vec<u64>> = Map.new() }
+
+fn Types.read(files: Vec<File>) -> Types {
+    let types = Types {}
+    let start = tools.regex.Regex.new(
+        r"(?m)^(?:@[^\n]*?\)?\s+)*(?:pub |priv )?(?:linear |resource )?struct (\w+)[^{;\n]*\{"
+    )
+    let field = tools.regex.Regex.new(r"^(?:@\w+(?:\([^)\n]*\))? )*(?:pub |priv )?(\w+)\s*:\s*(?:std\.)?([^=]+)")
+    for file in files {
+        for m in start.find_all(file.code) {
+            let fields: Vec<Field> = []
+            for part in parts(file.code[m.end..end_of_block(file.code, m.end)]) {
+                let f = field.find(part) ?? continue
+                let kind = std.text.trim_view(f.group(part, 2)).to_owned()
+                fields.push(Field { name: f.group(part, 1).to_owned(), kind })
+            }
+            let line = tools.regex.line_number(file.code, m.group_start(1))
+            types.add(Type {
+                name: m.group(file.code, 1).to_owned()
+                path: file.path.clone()
+                folder: folder_of(file.path)
+                line
+                fields
+                is_explained: is_explained(file.source, line)
+                // What a table or an answer looks like is settled by others.
+                is_record: m.group(file.code, 0).contains("sql.Row") || m.group(file.code, 0).contains("Json")
+            })
+        }
+    }
+    types
+}
+priv fn Types.add(mut types: Types, move t: Type) {
+    let at = types.all.len()
+    put(mut types.by_name, t.name, at)
+    for f in t.fields { put(mut types.by_field, f.name, at) }
+    types.all.push(t)
+}
+priv fn put(mut places: Map<str, Vec<u64>>, key: str, at: u64) {
+    let all = places.get_cloned(key) ?? []
+    all.push(at)
+    places.insert(key.clone(), all)
+}
+
+/// The struct that `kind` names in a file of this folder: `State`, `server.link.State`, `Option<Turn>`.
+fn Types.named(types: Types, folder: str, kind: str) -> Option<u64> {
+    let words = inner(kind).split(".")
+    let name = words[words.len() - 1].clone()
+    let within = if words.len() > 1 { "/${words[words.len() - 2]}" } else { "" }
+    let found: Option<u64> = .None
+    for i in types.by_name.get_cloned(name) ?? return .None {
+        let fits = if within.is_empty() { types.all[i].folder == folder } else { types.all[i].folder.ends_with(within) }
+        if !fits { continue }
+        if found is .Some(_) { return .None }
+        found = .Some(i)
+    }
+    found
+}
+/// What an Option or a box holds.
+priv fn inner(kind: str) -> str {
+    let text = kind.replace(">", "")
+    for around in ["Option<", "std.rc.Rc<", "Rc<", "std.box.Box<", "Box<"] { text = text.replace(around, "") }
+    text
+}
+/// The only struct with all of these fields: in this folder, or else anywhere.
+fn Types.with_fields(types: Types, folder: str, names: Vec<str>) -> Option<u64> {
+    if names.is_empty() { return .None }
+    let near: Vec<u64> = []
+    let all: Vec<u64> = []
+    for i in types.by_field.get_cloned(names[0]) ?? return .None {
+        if !names.all({ name => types.all[i].field(name) is .Some(_) }) { continue }
+        if types.all[i].folder == folder { near.push(i) }
+        all.push(i)
+    }
+    if near.len() == 1 { return .Some(near[0]) }
+    if near.is_empty() && all.len() == 1 { .Some(all[0]) } else { .None }
+}
+/// The struct at the end of `turn.held`, when `first` is what the first word has.
+fn Types.follow(types: Types, folder: str, first: str, rest: Vec<str>) -> Option<u64> {
+    let at = types.named(folder, first) ?? return .None
+    for name in rest {
+        let field = types.all[at].field(name) ?? return .None
+        at = types.named(types.all[at].folder, types.all[at].fields[field].kind) ?? return .None
+    }
+    .Some(at)
+}

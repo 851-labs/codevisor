@@ -5,6 +5,18 @@
 ///   states     in apps/client, a struct with several bools, or with a bool beside an optional value. What excludes
 ///              each other is one enum whose cases carry their data. Where they really have nothing to do with each
 ///              other, the comment above the struct says why: `// Independent: …`.
+///   hidden     in the client, the server, the updater and packages/blood, what gives away a state that has no name:
+///                switches     a struct with a bool and another bool or optional value that change one by one
+///                combination  the same bools and optional values asked together in several functions
+///                opposites    two of them that are never on together, or always the same, wherever a value is made
+///                words        a text that gets fixed words and is asked for them
+///                keys         a constant in front of a key in a set, as in `set.has("$LANE$id")`
+///                minus        -1 for a value that isn't there
+///              All of it is an enum, or an Option. What isn't a state says why in the comment above it, `// Not a
+///              state: …`. The finds from before the rule are in hidden/known.txt, which only gets shorter: take out
+///              the line of what you correct. `./b style --suspects` lists what only a person can judge, with its
+///              place: `flags`, `options`, `texts`, `zero` and `sets`. `--known` lists the finds that wait, and
+///              `--server` says only what is about the server and its updater.
 ///   icons      a case of kit.Symbol outside of apps/client/icons, which can switch the whole set.
 ///   platform   C, Objective-C or C++ in apps/client that isn't in a folder called mac, linux or windows.
 ///   kinds      a package in apps/client whose package.blood doesn't begin with its kind, as in `/// Part: …`, or that
@@ -38,8 +50,15 @@ pub fn main() -> u8 {
         let root = tools.common.root()
         if tools.common.args().contains("--help") { return print_rules(root) }
         let repo = Repo.read(root) ?? return tools.common.print_error("style: packages/blood/upstream.json can't be read")
+        let asked = tools.common.args()
+        if asked.contains("--suspects") || asked.contains("--known") {
+            let weight: tools.style.hidden.Weight = if asked.contains("--known") { .Sure } else { .Suspect }
+            for f in tools.style.hidden.find(repo.stateful) { if f.weight == weight { print_line(f.message()) } }
+            return 0
+        }
+        let only_server = asked.contains("--server")
         let lines = [
-            "${v.message}  [$rule]" for (rule, v) in repo.findings()
+            "${v.message}  [$rule]" for (rule, v) in repo.findings() if !only_server || is_of_server(v.message)
         ]
         if lines.is_empty() {
             print_line("ok: style")
