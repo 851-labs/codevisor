@@ -95,8 +95,8 @@ fn State.advance(mut s: State, replies: [client.simulators.Event]) -> bool needs
     for event in replies {
         if s.refreshed(event) { changed = true; continue }
         if s.frame_event(event) { changed = true; continue }
-        if s.settings.receive(event) {
-            if s.manager.target() is .Some(target) { s.settings.submit(target) }
+        if s.manager.target() is .Some(target) && s.settings.receive(event, target) {
+            s.settings.submit(target)
             changed = true
             continue
         }

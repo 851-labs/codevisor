@@ -1,7 +1,7 @@
 namespace client.simulator
 
 @derive(Copy) pub enum Picker { Location, Filter, Input, Output }
-priv fn Picker.items(p: Picker, value: api.SimulatorSettings) -> Vec<(str, str)> {
+fn Picker.items(p: Picker, value: api.SimulatorSettings) -> Vec<(str, str)> {
     match p {
         .Location => [
             ("none", "None"), ("apple", "Apple Park"), ("city-run", "City Run"),
@@ -16,6 +16,9 @@ priv fn Picker.items(p: Picker, value: api.SimulatorSettings) -> Vec<(str, str)>
             let devices = if p is .Input { value.audio_inputs.clone() } else { value.audio_outputs.clone() }
             if devices is .Some(all) {
                 for device in all { options.push((device.uid.clone(), device.name.clone())) }
+            }
+            if p.selected(value) is .Some(uid) && !options.any({ item => item.0 == uid }) {
+                options.push((uid.clone(), "Unavailable Device"))
             }
             options
         }
@@ -33,7 +36,9 @@ priv fn Picker.selected(p: Picker, value: api.SimulatorSettings) -> Option<str> 
 fn Picker.open(p: Picker, value: api.SimulatorSettings, id: str, mut c: ui.Cmds<Msg>) {
     let selected = p.selected(value) ?? return
     let menu = ui.Menu.new<Msg>()
-    for (key, title) in p.items(value) {
+    let routes = p is .Input | .Output
+    let items = p.items(value)
+    for (key, title) in items {
         let edit = api.SimulatorSettingsChange { udid: id.clone() }
         match p {
             .Location => edit.location = .Some(api.SimulatorLocation.from_text(key))
@@ -43,6 +48,7 @@ fn Picker.open(p: Picker, value: api.SimulatorSettings, id: str, mut c: ui.Cmds<
         }
         menu.item(title, .Change(move edit))
         menu.checked(key == selected)
+        if routes && key == "system" && items.len() > 1 { menu.line() }
     }
     c.pop_up(move menu)
 }

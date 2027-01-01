@@ -3,7 +3,7 @@ namespace client.simulator
 priv struct PageUnderTest { pane: State, dark: bool = false, delivered: Vec<Delivery> = [] }
 impl ui.App<Msg> for PageUnderTest {
     fn draw(a: PageUnderTest, mut v: ui.View<Msg>) {
-        a.pane.draw(ui.Size { w: 600.0, h: 500.0 }, kit.standard_palette(a.dark), mut v)
+        a.pane.draw(ui.Size { w: v.width(), h: v.height() }, kit.standard_palette(a.dark), mut v)
     }
     fn on(mut a: PageUnderTest, m: Msg, mut c: ui.Cmds<Msg>) {
         provide { client.samples.simulators.Host } {
@@ -45,12 +45,12 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
     provide { ui.WindowHost } {
         for dark in [false, true] {
             let theme: ui.tokens.Theme = if dark { .Dark } else { .Light }
-            let sh = ui.Window.open(600.0, 500.0, "Simulator", theme, ui.SurfaceMode.Headless {})
+            let sh = ui.Window.open(600.0, 660.0, "Simulator", theme, ui.SurfaceMode.Headless {})
             defer sh.close()
             assert sh.is_open()
             let pane = State.new(client.workspaces.MachineId { text: "studio" }, client.simulators.Preferences {})
             let page = PageUnderTest { pane, dark }
-            let scene = ui.Scene.open<Msg>(256, 600.0, 500.0)
+            let scene = ui.Scene.open<Msg>(256, 600.0, 660.0)
             scene.set_look(ui.Look.standard(dark))
             scene.prefer(.Instant)
             ui.dispatch(mut scene, mut page, .Device(.Show))
@@ -193,4 +193,13 @@ test "device order follows family order even when the host lists a tablet first"
     pane.manager.catalog = .Ready(move list)
     pane.populate()
     assert pane.menu.options[0].id == "one" && pane.menu.options[1].id == "two"
+}
+
+test "the selected audio route stays visible when it disconnects and returns by ID" {
+    let settings = api.SimulatorSettings { location: .None, audio_output: .Some("desk") }
+    let missing = Picker.Output.items(settings)
+    assert missing.len() == 2 && missing[1] == ("desk", "Unavailable Device")
+    settings.audio_outputs = .Some([api.SimulatorAudioDevice { uid: "desk", name: "Speakers" }])
+    let restored = Picker.Output.items(settings)
+    assert restored.len() == 2 && restored[1] == ("desk", "Speakers")
 }
