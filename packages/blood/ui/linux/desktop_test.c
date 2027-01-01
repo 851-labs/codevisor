@@ -3,10 +3,14 @@
 // Desktop that only takes notes.
 #define _GNU_SOURCE
 #include "bus.h"
+#include "drag.h"
 #include "portal.h"
+#include "../mac/host_numbers_mac.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #define PORTAL "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
@@ -166,7 +170,24 @@ static char raised[128];
 static void note_raise(Window *w, const char *token) { (void)w; (void)snprintf(raised, sizeof raised, "%s", token); }
 static const char *note_foreign(Window *w) { (void)w; return "x11:2a"; }
 static void nothing(Window *w) { (void)w; }
-static const Desktop notes = { .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing };
+// What another app has on every board, one type and its bytes.
+static struct { const char *type, *text; } other_app;
+static const char *const *note_types(Board board, uint32_t *count) { (void)board; *count = other_app.type ? 1u : 0u; return &other_app.type; }
+static uint8_t *note_read(Board board, const char *type, size_t *len) {
+    (void)board;
+    assert(other_app.type && !strcmp(type, other_app.type));
+    *len = strlen(other_app.text);
+    return (uint8_t *)strdup(other_app.text);
+}
+static bool note_write(Board board, const Cargo *cargo) { (void)board; (void)cargo; return true; }
+static struct { uint32_t ways; DragWay first; } lent_as;
+static bool note_drag(Window *w, uint32_t ways, DragWay first, const DragPicture *picture) { (void)w; (void)picture; lent_as = (typeof(lent_as)){ ways, first }; return true; }
+static DragWay answered;
+static void note_answer(Window *w, DragWay way, uint32_t ways) { (void)w; assert(!way || ways & way); answered = way; }
+static const Desktop notes = {
+    .raise = note_raise, .foreign = note_foreign, .close = nothing, .limit = nothing,
+    .types = note_types, .read = note_read, .write = note_write, .drag = note_drag, .answer = note_answer,
+};
 
 static HostEvent last_of(uint64_t host, uint32_t kind) {
     HostEvent all[64], found = { 0 };
@@ -249,9 +270,103 @@ static void test_notices(uint64_t host) {
 }
 static void test_uris(void) {
     char out[16];
+    Bytes uri = { 0 };
+    assert(bytes_add_uri(&uri, "/a b/\xC3\xBC%") && uri.len == strlen("file:///a%20b/%C3%BC%25") && !memcmp(uri.at, "file:///a%20b/%C3%BC%25", uri.len));
+    assert(path_of_uri((const char *)uri.at, uri.len, out, sizeof out) == 8u && !strcmp(out, "/a b/\xC3\xBC%"));
+    bytes_free(&uri);
     assert(path_of_uri("file:///a", 9u, out, sizeof out) == 2u && !strcmp(out, "/a"));
     assert(!path_of_uri("file:///a%0", 11u, out, sizeof out) && !path_of_uri("file:///a%00", 12u, out, sizeof out) && !path_of_uri("http://a/b", 10u, out, sizeof out));
     assert(!path_of_uri("file:///far-too-long-for-it", 27u, out, sizeof out) && !path_of_uri("file://", 7u, out, sizeof out));
+}
+
+static bool holds(const Bytes *b, const char *text) { return b && b->len >= strlen(text) && memmem(b->at, b->len, text, strlen(text)); }
+// The one parcel that the app reads from `from`, and its source.
+static ParcelHead parcel_from(uint64_t host, uint32_t from, char *source, size_t cap) {
+    uint8_t wire[1024];
+    const uint64_t len = blood_ui_parcels(host, from, NULL, 0u);
+    ParcelHead p = { 0 };
+    *source = 0;
+    if (!len) return p;
+    assert(len <= sizeof wire && blood_ui_parcels(host, from, wire, sizeof wire) == len);
+    Wire w = wire_of(wire, len);
+    (void)wire_struct(&w, &p, sizeof p);
+    const Words words = wire_words(&w);
+    assert(w.state == WIRE_GOOD && words.len < cap);
+    memcpy(source, words.at, words.len);
+    source[words.len] = 0;
+    return p;
+}
+static const char two_pixels[] = "P3 2 1 255 255 0 0 0 0 255\n"; // A picture.
+static void test_cargo(const char *folder) {
+    char path[256], out[256];
+    (void)snprintf(path, sizeof path, "%s/a b.ppm", folder);
+    FILE *file = fopen(path, "w");
+    assert(file && fputs(two_pixels, file) >= 0 && !fclose(file));
+    Cargo *c = cargo_create();
+    assert(c && cargo_add_file(c, path) && cargo_add_file(c, "/c"));
+    assert(holds(cargo_read(c, TYPE_FILES), "/a%20b.ppm\r\nfile:///c") && holds(cargo_read(c, "UTF8_STRING"), "/a b.ppm\n/c") && !cargo_read(c, TYPE_PNG));
+    cargo_free(c);
+    c = cargo_create();
+    const char *types[CARGO_TYPES];
+    assert(c && cargo_add_picture(c, open(path, O_RDONLY | O_CLOEXEC), "../x/Sky.jpeg", PICTURE_WITH_FILE) && cargo_types(c, types) == 2u);
+    // It is read from what was open then.
+    assert(!remove(path) && holds(cargo_read(c, TYPE_PNG), "\x89PNG"));
+    const Bytes *address = cargo_read(c, TYPE_FILES);
+    size_t n = address ? path_of_uri((const char *)address->at, strcspn((const char *)address->at, "\r\n"), out, sizeof out) : 0u;
+    assert(n && !strcmp(strrchr(out, '/'), "/-x-Sky.png") && !access(out, R_OK));
+    cargo_free(c);
+    c = cargo_create();
+    assert(c && cargo_add_picture(c, open("/dev/null", O_RDONLY | O_CLOEXEC), "no", PICTURE_ALONE) && !cargo_read(c, TYPE_PNG));
+    cargo_free(c);
+}
+static void test_clipboard(uint64_t host) {
+    char source[256];
+    uint8_t text[16];
+    assert(blood_ui_clipboard_write(host, (const uint8_t *)"own", 3u) && blood_ui_clipboard_read(host, NULL, 0u) == 3u);
+    board_keep(BOARD_CLIPBOARD, NULL);
+    other_app = (typeof(other_app)){ "STRING", "theirs" };
+    assert(blood_ui_clipboard_read(host, NULL, 0u) == 6u && blood_ui_clipboard_read(host, text, sizeof text) == 6u && !memcmp(text, "theirs", 6u));
+    assert(!parcel_from(host, UI_PARCELS_CLIPBOARD, source, sizeof source).kind && !*source);
+    other_app = (typeof(other_app)){ TYPE_FILES, "# from a file manager\r\nfile:///etc/\r\n" };
+    const ParcelHead p = parcel_from(host, UI_PARCELS_CLIPBOARD, source, sizeof source);
+    assert(p.kind == UI_PARCEL_FOLDER && p.state == UI_PARCEL_READY && !strcmp(source, "file:/etc"));
+}
+static uint32_t drop_seen(uint64_t host) { return last_of(host, UI_EV_DROP).mods; }
+static void test_drops(uint64_t host) {
+    char source[256];
+    BORROW(w, host);
+    other_app = (typeof(other_app)){ TYPE_FILES, "file:///etc/hosts" };
+    // Nothing is read before it lands, and the app answers once for as long as nothing changes.
+    assert(!drag_over(w, 10.0f, 20.0f, WAY_COPY | WAY_MOVE, ASKS_NOTHING) && (drop_seen(host) & 7u) == UI_DROP_OVER);
+    assert(parcel_from(host, UI_PARCELS_OVER, source, sizeof source).state == UI_PARCEL_LISTED && !strcmp(source, "file:/etc/hosts"));
+    assert(drag_way() == WAY_NONE && blood_ui_answer_drop(host, UI_TAKES_MOVE | UI_TAKES_PATHS) && answered == WAY_MOVE);
+    assert(drag_over(w, 10.0f, 20.0f, WAY_COPY | WAY_MOVE, ASKS_NOTHING) && drag_way() == WAY_MOVE && !drop_seen(host));
+    // The person holds Ctrl: an app that would still move the files doesn't get them.
+    assert(!drag_over(w, 10.0f, 20.0f, WAY_COPY | WAY_MOVE, ASKS_COPY) && drop_seen(host) & UI_DROP_OPT && drag_way() == WAY_NONE);
+    assert(blood_ui_answer_drop(host, UI_TAKES_COPY | UI_TAKES_PATHS) && answered == WAY_COPY && drag_lands(w) == WAY_COPY);
+    assert((drop_seen(host) & 7u) == UI_DROP_LAND && parcel_from(host, UI_PARCELS_LANDED, source, sizeof source).state == UI_PARCEL_READY);
+    assert(!blood_ui_answer_drop(host, UI_TAKES_COPY) && drag_lands(w) == WAY_NONE && !drop_seen(host));
+    // Where the app takes nothing, nothing lands.
+    (void)drag_over(w, 10.0f, 20.0f, WAY_COPY, ASKS_NOTHING);
+    assert(blood_ui_answer_drop(host, UI_TAKES_NOT) && answered == WAY_NONE && drag_lands(w) == WAY_NONE && (drop_seen(host) & 7u) == UI_DROP_LEAVE);
+}
+static void test_lending(uint64_t host) {
+    BORROW(w, host);
+    Bytes wire = { 0 };
+    const LentFile file = { .w = 20.0f, .h = 20.0f, .path_bytes = 10u };
+    assert(bytes_add_number(&wire, 1u) && bytes_add(&wire, &file, sizeof file) && bytes_add(&wire, "/etc/hosts", 10u));
+    assert(!blood_ui_lend_files(host, 1u, wire.at, wire.len));
+    w->held = 1u << UI_BUTTON_LEFT;
+    const uint64_t number = blood_ui_lend_files(host, 1u, wire.at, wire.len);
+    assert(number && !w->held && lent_as.ways == (WAY_COPY | WAY_MOVE | WAY_LINK) && lent_as.first == WAY_MOVE && drop_seen(host) == UI_DROP_LENT);
+    assert(holds(cargo_read(board_cargo(BOARD_DRAG), TYPE_FILES), "file:///etc/hosts") && !blood_ui_lent(host));
+    // Over the window that it came from, it is known as its own.
+    assert(!drag_over(w, 1.0f, 1.0f, WAY_COPY | WAY_MOVE | WAY_LINK, ASKS_NOTHING) && drop_seen(host) & UI_DROP_OWN);
+    drag_leaves(w);
+    drag_ends(WAY_COPY);
+    drag_ends(WAY_COPY);
+    assert(blood_ui_lent(host) == (number << 8 | UI_TAKES_COPY) && !blood_ui_lent(host) && !board_cargo(BOARD_DRAG));
+    bytes_free(&wire);
 }
 
 int main(void) {
@@ -271,6 +386,10 @@ int main(void) {
     test_files(host);
     test_notices(host);
     test_uris();
+    test_cargo(getenv("HOME"));
+    test_clipboard(host);
+    test_drops(host);
+    test_lending(host);
     {
         BORROW(w, host);
         w->desktop = NULL;

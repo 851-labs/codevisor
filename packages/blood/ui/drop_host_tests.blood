@@ -24,6 +24,9 @@ priv const TEXT_TYPE: str = "public.utf8-plain-text"
 priv const FILE_TYPE: str = "public.file-url"
 priv const LINK_TYPE: str = "public.url"
 
+/// Whether an app can give a file that it only writes after the drop. On Linux it is there by then.
+fn promises() -> bool { std.os.target_os() == 1u8 }
+
 priv fn told(items: [ui.Parcel]) -> str {
     let all: Vec<str> = []
     for i in items {
@@ -271,12 +274,12 @@ priv fn dropped() -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.PrivateBoa
         defer put_away()
         let d = Desk.open()
         defer d.windows.close()
-        put(FILE_TYPE, "file:///usr/share/dict/README", false)
-        put(TEXT_TYPE, "README", true)
+        put(FILE_TYPE, "file:///etc/hosts", false)
+        put(TEXT_TYPE, "hosts", true)
         put(FILE_TYPE, "file:///usr/share/", true)
         put(FILE_TYPE, "file:///nowhere/lost.png", true)
         d.paste()
-        assert d.s.log == ["text ready 'README' 0x0, folder ready 'share' 0x0, other lost 'lost.png' 0x0"]
+        assert d.s.log == ["text ready 'hosts' 0x0, folder ready 'share' 0x0, other lost 'lost.png' 0x0"]
     }
 }
 
@@ -337,7 +340,7 @@ priv fn copy(d: Desk, p: ui.Parcel) -> bool needs { ui.WindowHost } {
         let wire = ui.engine.parcel_wire(held)
         assert ui.PrivateBoard.promise(wire.view_of()) == 1
         d.paste()
-        assert d.s.log == ["picture ready '' 2x1"]
+        assert d.s.log == [if promises() { "picture ready '' 2x1" } else { "picture ready 'Image.png' 2x1" }]
     }
 }
 
@@ -409,9 +412,10 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
         let wire = ui.engine.parcel_wire(ui.Parcel { name: "Sky", width: 5000, height: 5000, ..held })
         assert ui.PrivateBoard.promise(wire.view_of()) == 1
         let _ = d.drag(ui.engine.DROP_OVER, 20.0)
-        assert d.windows.scene(ONLY) is .Some(w) && told(w.drops.items.view_of()) == "picture listed '' 0x0"
+        let name = if promises() { "" } else { "Sky.png" }
+        assert d.windows.scene(ONLY) is .Some(w) && told(w.drops.items.view_of()) == "picture listed '$name' 0x0"
         assert d.drag(ui.engine.DROP_LAND, 20.0)
-        assert d.s.log.is_empty()
+        assert d.s.log.is_empty() == promises()
         assert ui.PrivateBoard.arrive(10_000) == 1
         d.turn()
         assert d.s.log == ["picture ready 'Sky.png' 2x1"]
@@ -424,11 +428,11 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.ProbeHost, ui.P
         put(TEXT_TYPE, "words", false)
         let d = Desk.open()
         defer d.windows.close()
-        let file = ui.Parcel { kind: .Text, source: "file:/usr/share/dict/README", name: "README" }
+        let file = ui.Parcel { kind: .Text, source: "file:/etc/hosts", name: "hosts" }
         assert copy(d, file)
         assert !copy(d, ui.Parcel { source: "file:/nowhere/lost", ..file })
         d.paste()
-        assert d.s.log == ["text ready 'README' 0x0"]
+        assert d.s.log == ["text ready 'hosts' 0x0"]
     }
 }
 

@@ -1,88 +1,115 @@
-// The clipboard, what other apps drag here or get from us, and menus and dialogs of the system.
+// The clipboards of the system, and what we gave them. drag.c has the board of a drag.
+#include "board.h"
+#include "drag.h"
 #include "portal.h"
+#include "../mac/host_numbers_mac.h"
 #include <string.h>
 
+// What is ours, until another app puts something else there.
+static Cargo *ours[BOARD_COUNT];
 // For tests: a board of the app alone, so that they never touch the person's clipboard.
-static struct {
-    enum { BOARD_OF_SYSTEM, BOARD_PRIVATE } which;
-    uint8_t *text; // BOARD_PRIVATE
-    size_t len;
-} board;
-static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static const char plain_text[] = "public.utf8-plain-text";
+static struct { enum { BOARD_OF_SYSTEM, BOARD_PRIVATE } which; Cargo *cargo; } tests;
 
-static bool keep(const uint8_t *text, size_t len) {
-    uint8_t *copy = malloc(len + 1u);
-    if (!copy) return false;
-    if (len) memcpy(copy, text, len);
-    free(board.text);
-    board.text = copy;
-    board.len = len;
+Cargo *board_cargo(Board board) { return ours[board]; }
+void board_keep(Board board, Cargo *cargo) {
+    if (ours[board] != cargo) cargo_free(ours[board]);
+    ours[board] = cargo;
+}
+Source board_source(const Window *w, Board board) {
+    if (tests.which == BOARD_PRIVATE) return (Source){ .kind = SOURCE_CARGO, .cargo = tests.cargo };
+    if (ours[board]) return (Source){ .kind = SOURCE_CARGO, .cargo = ours[board] };
+    return w->desktop ? (Source){ .kind = SOURCE_DESKTOP, .desktop = w->desktop, .board = board } : (Source){ 0 };
+}
+bool board_write(const Window *w, Board board, Cargo *cargo) {
+    if (tests.which == BOARD_PRIVATE) {
+        cargo_free(tests.cargo);
+        tests.cargo = cargo;
+        return true;
+    }
+    if (!w->desktop || !w->desktop->write(board, cargo)) {
+        cargo_free(cargo);
+        return false;
+    }
+    board_keep(board, cargo);
     return true;
+}
+
+// ---- Boards of tests
+
+Cargo *board_of_tests(void) { return tests.which == BOARD_PRIVATE ? tests.cargo : NULL; }
+
+// They name types as the Mac does.
+static const char *type_of(const char *name) {
+    static const char *const names[][2] = {
+        { "public.utf8-plain-text", TYPE_TEXT }, { "public.file-url", TYPE_FILES }, { "public.url", TYPE_FILES }, { "public.png", TYPE_PNG },
+    };
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) if (strcmp(name, names[i][0]) == 0) return names[i][1];
+    return name;
 }
 uint64_t blood_ui_private_board(const uint8_t *type, uint64_t type_len, const uint8_t *bytes, uint64_t len, uint64_t more) {
     if ((type_len && !type) || (len && !bytes)) return 0;
-    pthread_mutex_lock(&mu);
-    board.which = type_len ? BOARD_PRIVATE : BOARD_OF_SYSTEM;
-    const bool text = type_len == sizeof plain_text - 1u && memcmp(type, plain_text, type_len) == 0;
-    const bool kept = text ? keep(bytes, len) : (more && type_len) || keep(NULL, 0u);
-    pthread_mutex_unlock(&mu);
-    return kept;
+    Cargo *cargo = more && tests.cargo ? tests.cargo : type_len ? cargo_create() : NULL;
+    if (cargo != tests.cargo) cargo_free(tests.cargo);
+    tests = (typeof(tests)){ .which = type_len ? BOARD_PRIVATE : BOARD_OF_SYSTEM, .cargo = cargo };
+    char *name = words_copy((Words){ (const char *)type, type_len });
+    const bool good = !type_len || (name && cargo && cargo_add(cargo, type_of(name), bytes, len));
+    free(name);
+    return good;
 }
 
+// ---- The clipboard
+
 uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t cap) {
+    static struct { uint8_t *text; size_t len; } read;
     BORROW(w, host);
     if (!w) return 0;
-    pthread_mutex_lock(&mu);
     // The app asks for the length first and then for the text, which is the same one.
-    if (board.which == BOARD_OF_SYSTEM && w->desktop && !(out && cap)) {
-        free(board.text);
-        board.len = 0u;
-        board.text = w->desktop->read(NULL, &board.len);
-        board.len = board.text ? ui_utf8_clamp(board.text, board.len, board.len) : 0u;
+    if (!(out && cap)) {
+        free(read.text);
+        read.text = source_text(board_source(w, BOARD_CLIPBOARD), &read.len);
+        return read.len;
     }
-    uint64_t n = board.len;
-    if (out && cap) {
-        if (n > cap) n = 0u;
-        if (n) memcpy(out, board.text, n);
-    }
-    pthread_mutex_unlock(&mu);
-    return n;
+    if (read.len > cap) return 0;
+    if (read.len) memcpy(out, read.text, read.len);
+    return read.len;
 }
 uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text, uint64_t len) {
     BORROW(w, host);
     if (!w || (len && !text) || ui_utf8_clamp(text, len, len) != len) return 0;
-    pthread_mutex_lock(&mu);
-    const bool kept = board.which == BOARD_PRIVATE ? keep(text, len) : w->desktop && w->desktop->write(text, len);
-    pthread_mutex_unlock(&mu);
-    return kept;
+    Cargo *cargo = cargo_create();
+    if (!cargo) return 0;
+    if (cargo_add(cargo, TYPE_TEXT, text, len)) return board_write(w, BOARD_CLIPBOARD, cargo);
+    cargo_free(cargo);
+    return 0;
 }
 
+uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out, uint64_t cap) {
+    static Bytes pasted;
+    BORROW(w, host);
+    if (!w) return 0;
+    if (from == UI_PARCELS_CLIPBOARD && !cap) {
+        bytes_free(&pasted);
+        (void)parcels_of(board_source(w, BOARD_CLIPBOARD), PARCELS_PASTED, &pasted);
+    }
+    const Bytes *wire = from == UI_PARCELS_CLIPBOARD ? &pasted : drag_parcels((uint32_t)from);
+    if (!wire) return 0;
+    if (out && cap >= wire->len && wire->len) memcpy(out, wire->at, wire->len);
+    return wire->len;
+}
+
+// ---- Menus and dialogs
+
+// The window draws its menus itself.
 uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, float x, float y, float w, float h, const uint8_t *menu, uint64_t len) {
     (void)host; (void)token; (void)style; (void)x; (void)y; (void)w; (void)h; (void)menu; (void)len;
     return 0;
 }
 uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { (void)host; (void)id; return 0; }
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *wire, uint64_t len) {
-    enum { ASK_FILES = 3, ASK_NOTICE = 8 }; // ../menu_host.blood and ../window/desktop.blood.
+    enum { ASK_NOTICE = 8 }; // ../window/desktop.blood.
     BORROW(w, host);
     if (!w || !w->desktop || (len && !wire)) return 0;
-    if (kind == ASK_FILES) return portal_files(w, (uint32_t)token, wire, len);
+    if (kind == UI_ASK_FILES) return portal_files(w, (uint32_t)token, wire, len);
     return kind == ASK_NOTICE && portal_notice(w, wire, len);
 }
 uint64_t blood_ui_answers(uint64_t host, uint64_t token, uint8_t *out, uint64_t cap) { return portal_chosen(host, (uint32_t)token, out, cap); }
-
-uint64_t blood_ui_parcels(uint64_t host, uint64_t from, uint8_t *out, uint64_t cap) { (void)host; (void)from; (void)out; (void)cap; return 0; }
-uint64_t blood_ui_look_at(const uint8_t *paths, uint64_t len, uint8_t *out, uint64_t cap) { (void)paths; (void)len; (void)out; (void)cap; return 0; }
-uint64_t blood_ui_answer_drop(uint64_t host, uint64_t takes) { (void)host; (void)takes; return 0; }
-uint64_t blood_ui_send_parcel(uint64_t host, float x, float y, float w, float h, float radius, const uint8_t *parcel, uint64_t len) {
-    (void)host; (void)x; (void)y; (void)w; (void)h; (void)radius; (void)parcel; (void)len;
-    return 0;
-}
-uint64_t blood_ui_lend_files(uint64_t host, uint64_t movable, const uint8_t *files, uint64_t len) { (void)host; (void)movable; (void)files; (void)len; return 0; }
-uint64_t blood_ui_lent(uint64_t host) { (void)host; return 0; }
-uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) { (void)id; (void)path; (void)len; return 0; }
-uint64_t blood_ui_release_parcel(uint64_t id) { (void)id; return 0; }
-uint64_t blood_ui_drag_private(uint64_t host, uint64_t phase, float x, float y) { (void)host; (void)phase; (void)x; (void)y; return 0; }
-uint64_t blood_ui_promise_private(const uint8_t *parcel, uint64_t len) { (void)parcel; (void)len; return 0; }
-uint64_t blood_ui_arrive_private(uint64_t wait_ms) { (void)wait_ms; return 0; }

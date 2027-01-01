@@ -1,6 +1,7 @@
 // What a window needs from the system it is shown on. wayland.c and x11.c each fill in one Desktop, and host.c, frame.c
 // and input.c don't know which of them it is. Everything here runs on the thread that polls.
 #pragma once
+#include "cargo.h"
 #include "host.h"
 #include "settings.h"
 #include <poll.h>
@@ -8,10 +9,19 @@
 // A side of a window, or two of them for a corner.
 typedef enum { EDGE_NONE = 0, EDGE_TOP = 1, EDGE_BOTTOM = 2, EDGE_LEFT = 4, EDGE_RIGHT = 8 } WindowEdge;
 // The cursors of an app, and after them those of the corners.
-enum { CURSOR_NWSE = UI_CURSOR_LAST + 1u, CURSOR_NESW, CURSOR_COUNT };
+enum { CURSOR_NWSE = UI_CURSOR_LAST + 1u, CURSOR_NESW, CURSOR_DROPS_NOT, CURSOR_DROPS_COPY, CURSOR_DROPS_MOVE, CURSOR_DROPS_LINK, CURSOR_COUNT };
 
 // The name of the app for the system: that of its desktop file.
 #define APP_ID "dev.codevisor.Codevisor"
+
+// Where one app leaves something for another: what was copied, what is selected, which the middle button pastes, and what
+// is being dragged.
+typedef enum { BOARD_CLIPBOARD, BOARD_SELECTION, BOARD_DRAG, BOARD_COUNT } Board;
+// How a drag ends. Those that somebody allows are or-ed.
+typedef enum { WAY_NONE = 0, WAY_COPY = 1, WAY_MOVE = 2, WAY_LINK = 4 } DragWay;
+// What a drag shows under the pointer: pixels as BGRA with their alpha in them, and where their corner lies from the
+// pointer, in pixels.
+typedef struct { uint32_t width, height; int32_t x, y; uint8_t *pixels; } DragPicture;
 
 struct Desktop {
     // Makes the window, not yet shown, and says what the renderer draws on. `native` is then set.
@@ -36,9 +46,17 @@ struct Desktop {
     void (*caret)(Window *w); // `w->caret` changed: where an input method shows what it offers.
     bool (*display)(Window *w, bool at_pointer, DisplayMetrics *out);
     float (*refresh_hz)(const Window *w); // Of the screen it is on, or 0.
-    // The clipboard. What `read` gives is the caller's to free.
-    uint8_t *(*read)(const char *type, size_t *len);
-    bool (*write)(const uint8_t *text, size_t len);
+    // What another app left on a board: as which types it can be had, until the next event, and it as one of them, which
+    // the caller frees.
+    const char *const *(*types)(Board board, uint32_t *count);
+    uint8_t *(*read)(Board board, const char *type, size_t *len);
+    // Something of ours is there from now on. board_cargo() has it whenever somebody asks.
+    bool (*write)(Board board, const Cargo *cargo);
+    // The person drags the cargo of BOARD_DRAG from the window, until drag_ends(). It allows `ways`, and `first` is the one
+    // for somebody who asks for none.
+    bool (*drag)(Window *w, uint32_t ways, DragWay first, const DragPicture *picture);
+    // How the app takes what is over its window, and in which ways it would if the person asked for them.
+    void (*answer)(Window *w, DragWay way, uint32_t ways);
     // What to poll, after everything that is here already was handled. Each goes with one `slept`.
     struct pollfd (*sleeps)(void);
     void (*slept)(short happened);

@@ -1,6 +1,7 @@
 // Windows on a screen: which system shows them, what it tells them, and when the next frame of each is due.
 #define _GNU_SOURCE
 #include "bus.h"
+#include "drag.h"
 #include "portal.h"
 #include <errno.h>
 #include <math.h>
@@ -44,6 +45,7 @@ bool desktop_open(Window *w, UiSurface *surface) {
 void desktop_close(Window *w) {
     input_forget(w);
     portal_forget(w->handle);
+    drag_forget(w->handle);
     if (w->native) w->desktop->close(w);
     free(w->title);
     w->wake = -1; // It belongs to all of them.
