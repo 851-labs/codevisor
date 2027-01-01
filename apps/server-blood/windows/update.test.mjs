@@ -65,7 +65,7 @@ test(
     const archive = join(home, "server.tar.gz")
     const env = {
       SystemRoot: process.env.SystemRoot,
-      PATH: process.env.PATH,
+      PATH: join(process.env.SystemRoot, "System32"),
       PATHEXT: process.env.PATHEXT,
       HOME: home,
       USERPROFILE: home,
@@ -160,6 +160,10 @@ test(
       const health = await ownedServer()
       assert.equal(health.bootId, "handoff")
       assert.equal(health.version, "0.2.0")
+      for (const dir of ["bin", "libexec"]) {
+        const runtime = "vcruntime140.dll"
+        assert.deepEqual(readFileSync(join(root, dir, runtime)), readFileSync(join(bin, runtime)))
+      }
       assert.equal(read(join(root, "bin/ffmpeg.exe")), "video stand-in")
       assert.equal(read(selection), "42")
       assert.match(command("status"), new RegExp(String(port)))

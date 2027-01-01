@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs"
 import { join } from "node:path"
 
 import { ghosttyLibrary } from "../ghostty.mjs"
@@ -9,6 +17,20 @@ import { mascotArt } from "../mascot-art.mjs"
 import { netLibrary } from "../net.mjs"
 import { quickjsSources } from "../quickjs.mjs"
 import { sandboxPrograms } from "../sandbox-programs.mjs"
+
+export function copyWindowsRuntime(bin) {
+  const redist = process.env.VCToolsRedistDir
+  if (!redist) return
+  const x64 = join(redist, "x64")
+  const crt = readdirSync(x64).find((name) => /^Microsoft\.VC\d+\.CRT$/i.test(name))
+  if (!crt) throw new Error("Missing x64 Visual C++ redistributable")
+  mkdirSync(bin, { recursive: true })
+  const name = "vcruntime140.dll"
+  const source = join(x64, crt, name)
+  const target = join(bin, name)
+  if (existsSync(target) && readFileSync(target).equals(readFileSync(source))) return
+  copyFileSync(source, target)
+}
 
 export async function windowsEnvironment(repo, output, blooded) {
   const ghostty = await ghosttyLibrary(repo, output)

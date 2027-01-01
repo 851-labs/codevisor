@@ -30,6 +30,8 @@ export function stageWindowsBlood(root, bin, development = false) {
   if (!existsSync(video)) throw new Error("Missing staged ffmpeg.exe")
   const suffix = development ? "-dev.exe" : ".exe"
   const programs = [
+    ["vcruntime140.dll", "bin/vcruntime140.dll"],
+    ["vcruntime140.dll", "libexec/vcruntime140.dll"],
     ["codevisor-server" + suffix, "bin/codevisor-server.exe"],
     ["codevisor-runner" + suffix, "libexec/codevisor-runner.exe"],
     ...["codevisor-sandbox.exe", "codevisor-desktop.exe", "codevisor-browser-host.exe"].map(

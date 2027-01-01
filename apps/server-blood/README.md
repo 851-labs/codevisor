@@ -52,7 +52,9 @@ check runs separately from packaging the TypeScript server.
 For Windows x64 native tests and `node dev.mjs programs codevisor-desk`, use an x64
 Visual Studio developer shell with the Windows SDK, LLVM (clang, llvm-lib and lld-link),
 the pinned Rust toolchain and installed workspace dependencies. Ghostty uses Zig's
-Windows MSVC target. The database conformance kit talks to the desk over standard
+Windows MSVC target. The developer shell supplies the x64 redistributable through
+VCToolsRedistDir. With a standalone SDK, supply vcruntime140.dll in the build's
+bin folder before staging. The archive needs that DLL in both bin and libexec. The database conformance kit talks to the desk over standard
 input and output on Windows. Build the runner with `node dev.mjs programs codevisor-runner`.
 Build the server with `node dev.mjs programs codevisor-server`. This also compiles
 `bin/codevisor-desktop.exe` with the .NET Framework x64 compiler. Computer Use
