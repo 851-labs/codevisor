@@ -9,7 +9,7 @@ const longDraft = Array.from(
   (_, i) => "Draft line " + String(i + 1).padStart(2, "0")
 ).join("\n")
 export const doneChat = "Add skin tones to the picker"
-const loadedChat = [
+export const loadedChat = [
   open("Cache prompt prefixes between runs"),
   open(doneChat),
   ["await", "Does search find the variants too?"]

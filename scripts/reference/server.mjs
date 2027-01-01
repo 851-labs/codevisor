@@ -148,12 +148,12 @@ const bodyOf = async (request) => {
   return request.json()
 }
 
-const syncAnswer = async (path, request) => {
+const syncAnswer = async (machine, path, request) => {
   const match = path.match(/^\/v1\/sync\/([^/]+)$/)
   if (!match) return notFound
   const body = await bodyOf(request)
   const entries = body.entries ?? []
-  return { namespace: match[1], entries: syncedSettings(match[1], entries) }
+  return { namespace: match[1], entries: syncedSettings(match[1], entries, machine) }
 }
 
 const fileAnswer = (url) => {
@@ -253,7 +253,7 @@ const answer = async (machine, url, request) => {
   for (const found of answers) {
     if (found !== notFound) return found
   }
-  return syncAnswer(path, request)
+  return syncAnswer(machine, path, request)
 }
 
 const keepalive = ({ data: { since, machine } }) => ({

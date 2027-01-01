@@ -1,8 +1,7 @@
 import { worktreeActivity } from "./setup.mjs"
-import { ago, demoId } from "./world.mjs"
+import { ago, demoId, workingSeconds } from "./world.mjs"
 
 const startedAgo = 20 * 60
-const workingSeconds = 95
 const itemsPerChat = 100
 
 const tonesAnswer = `Every hand and face now has its five tones. Press and hold an emoji to choose one, and the picker uses it from then on.

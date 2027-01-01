@@ -1,5 +1,5 @@
 import { serverId } from "./records.mjs"
-import { machines } from "./world.mjs"
+import { chatNamed, demoId, harnesses, machines } from "./world.mjs"
 
 const skills = [
   ["release-notes", "Turn merged changes into a short changelog."],
@@ -255,5 +255,17 @@ const synced = {
   )
 }
 
-export const syncedSettings = (namespace, entries) =>
-  entries.length > 0 ? entries : (synced[namespace] ?? [])
+export const syncedSettings = (namespace, entries, machine) => {
+  if (entries.length > 0) return entries
+  if (namespace === "workspace-sections" && machine?.sections) {
+    const later = demoId(780)
+    return [
+      entry("section:" + later, { name: "Later", position: "0000000000001" }),
+      entry("section:" + demoId(781), { name: "Ideas", position: "0000000000002" }),
+      entry("member:" + chatNamed("Rotate the TLS certificates").workspaceId, { section: later })
+    ]
+  }
+  if (namespace === "harnesses" && machine && !machine.fleet)
+    return harnesses.map(({ id, name }) => entry(id, { name, enabled: true, installed: true }))
+  return synced[namespace] ?? []
+}

@@ -10,7 +10,21 @@ public final class WorkingElapsedClock {
   @ObservationIgnored private var watchers = 0
   @ObservationIgnored private var ticker: Task<Void, Never>?
 
+  #if DEBUG
+    @ObservationIgnored private var frozen = false
+
+    public func freezeForReference(at date: Date) {
+      ticker?.cancel()
+      ticker = nil
+      frozen = true
+      now = date
+    }
+  #endif
+
   public func watch() {
+    #if DEBUG
+      guard !frozen else { return }
+    #endif
     watchers += 1
     guard ticker == nil else { return }
 

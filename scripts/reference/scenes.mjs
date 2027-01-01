@@ -1,8 +1,9 @@
 import { botTours } from "./bots.mjs"
-import { chatScenes, doneChat, open } from "./chat-scenes.mjs"
+import { chatScenes, doneChat, loadedChat, open } from "./chat-scenes.mjs"
 import { readUntil } from "./feed.mjs"
 import { simulatorTours } from "./panes.mjs"
 import { launchTours } from "./setup.mjs"
+import { sidebarTours } from "./sidebar.mjs"
 import { machines } from "./world.mjs"
 
 const prefer = (key, value) => ["say", `prefer ${key} ${JSON.stringify(value)}`]
@@ -90,7 +91,7 @@ export const tours = {
   chats: {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
-      "chat-done": [open(doneChat)],
+      "chat-done": loadedChat,
       ...Object.fromEntries(inspectorTabs.map((tab) => [`inspector-${tab}`, [inspector(tab)]]))
     }
   },
@@ -98,9 +99,17 @@ export const tours = {
     independent: true,
     preferences: { "workspace.inspectorPresented": true, "workspace.inspectorTab": "info" },
     shots: {
-      "chat-working": [open("Cache prompt prefixes between runs"), ["await", "Ran 2 commands"]],
+      "chat-working": [
+        open(doneChat),
+        open("Cache prompt prefixes between runs"),
+        ["await", "Ran 2 commands"]
+      ],
       "chat-question": [open("Fix search for flag emoji")],
-      "chat-failed": [open("Add an RSS feed to the blog")],
+      "chat-failed": [
+        open("Redesign the pricing page"),
+        open("Add an RSS feed to the blog"),
+        ["await", "Retry"]
+      ],
       "chat-without-inspector": [prefer("workspace.inspectorPresented", false), open(doneChat)]
     }
   },
@@ -137,16 +146,16 @@ export const tours = {
   },
   "chat-model": {
     preferences: { "workspace.inspectorPresented": true },
-    shots: { "chat-model": [open(doneChat), ["press", "Model"]] }
+    shots: { "chat-model": [...loadedChat, ["press", "Model"]] }
   },
   "chat-effort": {
     preferences: { "workspace.inspectorPresented": true },
-    shots: { "chat-effort": [open(doneChat), ["press", "Model parameters"]] }
+    shots: { "chat-effort": [...loadedChat, ["press", "Model parameters"]] }
   },
   "chat-input": {
     preferences: { "workspace.inspectorPresented": true },
     shots: {
-      "chat-find": [open(doneChat), ["say", "find tone"]]
+      "chat-find": [...loadedChat, ["say", "find tone"]]
     }
   },
   "chat-research": {
@@ -191,7 +200,7 @@ export const tours = {
   },
   "chat-plan": {
     preferences: { "workspace.inspectorPresented": true },
-    shots: { "chat-plan": [open("Add rate limiting to the API")] }
+    shots: { "chat-plan": [open(doneChat), open("Add rate limiting to the API")] }
   },
   "new-location": {
     shots: {
@@ -336,6 +345,7 @@ export const tours = {
     }
   },
   ...botTours,
+  ...sidebarTours,
   sidebar: {
     shots: {
       "new-chat": [],
