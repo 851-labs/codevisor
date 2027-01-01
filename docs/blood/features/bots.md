@@ -49,7 +49,7 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 - [ ] (L) Fork across machines and find or clone missing repositories on the destination.
 - [ ] (L) Start a bot in a sandbox, verify its destination and retry a failed workspace link without making a second bot.
 
-Bot screen comparisons in both appearances wait for Pictures of the Swift app to compare with.
+Swift comparisons cover the list, conversation, thread and New Bot in both appearances.
 
 ## Swift references
 
@@ -64,11 +64,11 @@ Bot screen comparisons in both appearances wait for Pictures of the Swift app to
 
 ## Blood client notes
 
-The list labels working, unanswered and failed turns in words as well as color. Its keyboard selection moves within the existing virtual list. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
+The list reserves two lines for the preview and uses the typing bubble while working. Screen readers hear “Working”. Unlike Swift’s single waiting label, a question and a request for approval have distinct text. An unread preview has a leading dot and heavier text until selected. Keyboard stepping wraps through visible bots and skips Feed. Only a visible working portrait requests frames, and Reduce Motion keeps the same face still. Bot homes contribute previews to Bots and stay out of Code.
 
 The editor shows a live preview above the identity choices. Renaming needs no model discovery, so an existing bot can be renamed when its harness is unavailable. While a save is pending the row shows the edit over the latest server record. A refusal reveals that record again and keeps the draft available. Local lists, collapsed groups and selection live in the client cache.
 
-Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared Pinned group above custom groups. Unpinning or ungrouping returns it to its machine. The same section and member records work in Swift. Empty groups stay available as move destinations in the menu. A folded section shows its count. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
+Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared Pinned group above custom groups. Unpinning or ungrouping returns it to the shared list of online bots. Pinned and custom groups stay above the loose bots, so the pinned rows keep a stable place across machines. The same section and member records work in Swift. Empty groups stay available as move destinations in the menu. A folded section shows its count. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
 
 The docked sidebar identifies the current bot. With the sidebar hidden, the avatar and name sit in the toolbar. Threads, the call button and More share one toolbar group. More and the row menu both open the editor. Projects is a shortcut to that same sheet. The mascot picker keeps a separate draft so Cancel restores the previous appearance without losing a typed name.
 

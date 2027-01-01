@@ -9,49 +9,96 @@ priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f3
     c.line(a.at(x, y), a.at(ex, ey), ui.canvas.StrokeStyle { width: width * a.scale, ink, caps: ui.CAP_ROUND })
 }
 pub fn mascot<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool) {
+    figure(mut v, b, side, moving, false)
+}
+
+fn figure<Msg>(mut v: ui.View<Msg>, b: api.BotMascot, side: f32, moving: bool, asleep: bool) {
     if moving { v.keep_moving() }
     v.canvas("mascot", ui.Size { w: side, h: side }) { mut c, t =>
         let wave = if moving { std.f32.sin(t.cycle_ms(1600) * 6.283185) } else { 0.0 }
-        let a = Pose { scale: side / 100.0, rise: wave * 3.0, glance: wave * 4.0 }
+        let a = Pose { scale: side / 100.0, rise: wave * 2.0, glance: wave * 3.0 }
         let (color, border) = palette(b.color)
         let ink = ui.Color.from_rgb(border, 1.0)
-        let body = ui.Color.from_rgb(color, 1.0)
-        a.line(mut c, 46.0, 57.0, 54.0, 57.0, 66.0, ink)
-        a.line(mut c, 46.0, 57.0, 54.0, 57.0, 59.0, body)
+        let base = ui.Color.from_rgb(bottom(b.color), 1.0)
+        a.body(mut c, ui.Color.from_rgb(color, 1.0), base, ink)
         a.hat(mut c, b, ink)
-        a.face(mut c, b, ink)
+        a.face(mut c, b, ink, asleep)
+        if moving {
+            for sign in [-1.0f32, 1.0] {
+                let x = 50.0 + sign * 17.0
+                let y = 73.0 + wave * sign * 3.5
+                a.line(mut c, x, y, x - sign * 4.0, y + 4.0, 12.0, ink)
+                a.line(mut c, x, y, x - sign * 4.0, y + 4.0, 8.0, base)
+            }
+        } else if asleep {
+            for (x, y, w) in [(74.0f32, 22.0f32, 6.0f32), (82.0, 8.0, 9.0)] {
+                a.line(mut c, x, y, x + w, y, 2.0, ink)
+                a.line(mut c, x + w, y, x, y + w, 2.0, ink)
+                a.line(mut c, x, y + w, x + w, y + w, 2.0, ink)
+            }
+        }
     }
     v.decorative()
 }
-priv fn Pose.face(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color) {
-    let glasses = swatch(b.eyewear_color ?? "", ink)
-    for x in [36.0f32, 64.0] {
-        let rim = b.eyewear == "specs" || b.eyewear == "monocle" && x > 50.0
-        if rim && a.scale < 0.65 {
-            let eye = x + a.glance * 0.5
-            a.line(mut c, eye, 58.0, eye, 62.0, 7.0, ink)
-            c.arc(a.at(x, 60.0), 12.5 * a.scale, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 1.1, ink })
-            continue
+/// The outline from bot-mascot's body, mirrored across the eye. Each strip joins the
+/// upper contour to the lower one, including the space between the feet.
+priv fn Pose.body(a: Pose, mut c: ui.canvas.Ctx, top: ui.Color, base: ui.Color, ink: ui.Color) {
+    let edge = [
+        (0.0f32, 34.0f32, 78.0f32), (4.0, 34.0, 79.0), (7.0, 34.0, 81.5),
+        (8.5, 34.1, 85.0), (9.5, 34.2, 92.0), (10.0, 34.3, 94.0), (12.0, 34.8, 95.0),
+        (17.0, 37.2, 95.0), (20.0, 40.0, 94.8), (22.4, 44.0, 93.0), (23.5, 47.0, 91.0), (24.0, 51.0, 89.5)
+    ]
+    for sign in [-1.0f32, 1.0] {
+        for i in 1..edge.len() {
+            let (x, y, z) = edge[i - 1]
+            let (u, v, w) = edge[i]
+            let l = 50.0 + sign * x
+            let r = 50.0 + sign * u
+            let left = a.at(l, y)
+            let right = a.at(r, v)
+            let foot = a.at(l, z)
+            let toe = a.at(r, w)
+            c.tri(left, right, foot, top, top, base, 0)
+            c.tri(foot, right, toe, base, top, base, 0)
         }
-        let eye = x + a.glance
-        a.line(mut c, eye, 54.0, eye, 65.0, 10.0, ink)
-        a.line(mut c, eye - 1.0, 54.0, eye, 54.0, 3.0, ui.Color.from_rgb(0xffffff, 1.0))
-        if rim {
-            c.arc(a.at(x, 60.0), 13.0 * a.scale, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 3.0 * a.scale, ink })
+        let x = 50.0 + sign * 24.0
+        a.line(mut c, x, 51.0, x, 89.5, 2.4, ink)
+        for i in 1..edge.len() {
+            let (x, y, z) = edge[i - 1]
+            let (u, v, w) = edge[i]
+            a.line(mut c, 50.0 + sign * x, y, 50.0 + sign * u, v, 2.4, ink)
+            a.line(mut c, 50.0 + sign * x, z, 50.0 + sign * u, w, 2.4, ink)
         }
     }
+}
+
+priv fn Pose.face(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color, asleep: bool) {
+    let x = 50.0 + a.glance
+    let glint = ui.Color.from_rgb(0xffffff, 1.0)
+    if asleep {
+        a.line(mut c, 45.0, 55.0, 55.0, 56.0, 2.6, ink)
+    } else {
+        a.line(mut c, x, 55.0, x, 57.0, 15.0, ink)
+        a.line(mut c, x + 3.0, 53.0, x + 3.2, 53.0, 3.7, glint)
+        if a.scale > 0.6 { a.line(mut c, x - 3.0, 59.0, x - 2.8, 59.0, 1.8, glint) }
+    }
+    let rim = swatch(b.eyewear_color ?? "", ink)
     match b.eyewear {
-        "specs" => a.line(mut c, 48.0, 57.0, 52.0, 57.0, 3.0, ink)
+        "specs" | "monocle" => {
+            if b.eyewear == "specs" {
+                a.line(mut c, 26.0, 54.0, 38.0, 54.0, 2.5, rim)
+                a.line(mut c, 62.0, 54.0, 74.0, 54.0, 2.5, rim)
+            }
+            let stroke = ui.canvas.StrokeStyle { width: 2.0 * a.scale, ink: rim }
+            c.arc(a.at(50.0, 56.0), 12.0 * a.scale, 0.0, 6.283185, stroke)
+        }
         "shades" | "goggles" | "nightVision" | "safety" | "welder" | "anaglyph" => {
-            a.line(mut c, 28.0, 59.0, 72.0, 59.0, 25.0, glasses)
-            for x in [35.0f32, 65.0] {
-                let lens: u32 = match b.eyewear {
-                    "anaglyph" => if x < 50.0 { 0xff5555 } else { 0x44bbee }
-                    "nightVision" => 0x7ef784, "safety" => 0x92dcec, "goggles" => 0xea8252
-                    "welder" => 0x225545, _ => 0x202132
-                }
-                a.line(mut c, x - 4.0, 59.0, x + 4.0, 59.0, 18.0, ui.Color.from_rgb(lens, 1.0))
-                a.line(mut c, x - 5.0, 60.0, x, 54.0, 3.0, ui.Color.from_rgb(0xffffff, 0.8))
+            let lens = swatch(b.eyewear_color ?? "", ui.Color.from_rgb(0x305797, 1.0))
+            a.line(mut c, 26.0, 53.0, 74.0, 53.0, 5.0, rim)
+            for i in [40.0f32, 60.0] {
+                let color = if b.eyewear == "anaglyph" && i < 50.0 { ui.Color.from_rgb(0xff5555, 1.0) } else { lens }
+                a.line(mut c, i - 2.0, 56.0, i + 2.0, 56.0, 16.0, color)
+                a.line(mut c, i - 3.0, 56.0, i, 53.0, 2.0, glint.scale_alpha(0.7))
             }
         }
         _ => {}
@@ -64,12 +111,12 @@ priv fn Pose.hat(a: Pose, mut c: ui.canvas.Ctx, b: api.BotMascot, ink: ui.Color)
     let red = ui.Color.from_rgb(0xf34a58, 1.0)
     match b.hat {
         "antennae" => {
-            a.line(mut c, 50.0, 24.0, 50.0, 10.0, 4.0, ink)
-            a.line(mut c, 50.0, 10.0, 51.0, 10.0, 12.0, red)
+            a.line(mut c, 50.0, 34.0, 50.0, 17.0, 4.0, ink)
+            a.line(mut c, 50.0, 16.0, 51.0, 16.0, 10.0, ink)
         }
         "crown" => {
             for x in [32.0f32, 50.0, 68.0] {
-                a.line(mut c, x, 13.0, x, 29.0, 12.0, gold)
+                a.line(mut c, x, 18.0, x, 30.0, 9.0, gold)
             }
             a.line(mut c, 32.0, 28.0, 68.0, 28.0, 13.0, gold)
             a.line(mut c, 50.0, 27.0, 51.0, 27.0, 7.0, red)
@@ -195,4 +242,28 @@ fn swatch(id: str, fallback: ui.Color) -> ui.Color {
         _ => return fallback
     }
     ui.Color.from_rgb(rgb, 1.0)
+}
+
+/// Lower gradient stops from packages/bot-mascot/src/data/bot-mascot-data.json.
+priv fn bottom(id: str) -> u32 {
+    match id {
+        "classic" => 0xE0E1E7
+        "mint" => 0x6FD6B8
+        "lilac" => 0xA68CF5
+        "bubblegum" => 0xFF8DBF
+        "sky" => 0x7DC2F5
+        "tomato" => 0xF2553F
+        "electric" => 0x4A4DF0
+        "dream" => 0xFFC4A3
+        "ruby" => 0xD42A4F
+        "tangerine" => 0xFF8F33
+        "lime" => 0xB4DC3C
+        "clover" => 0x5DC46A
+        "aqua" => 0x2EC4D4
+        "grape" => 0xB054E8
+        "orchid" => 0xE059D0
+        "cocoa" => 0xA0663F
+        "slate" => 0x8E9AAF
+        _ => 0xFFB938
+    }
 }

@@ -51,3 +51,9 @@ The call stays with its bot session and host when the window changes pages. Open
 The pill stays in the client window. It starts above the composer so it leaves the message field free. Dragging stores its relative center and bottom in the local preference row `voice.callPill.anchor`. The position is clamped on resize. Swift uses an independent panel with an absolute screen position in user defaults, so the two positions are independent. A caption appears above the pill when space permits. The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
 
 Run `./b test apps/client/voice apps/client/window/tests/voice_tests.blood` for the state changes and the sample window. On Linux, `dbus-run-session -- bash apps/client/voice/device/linux/test.sh` creates a private PipeWire server with a null sink, checks preview output, duplex input and output, and cancels setup at eight points. It refuses to run if other audio outputs appear. This check cannot establish echo quality on physical speakers.
+
+### Linux call check
+
+With a scratch server and a private PipeWire null sink, opening a thread hid Call. Returning to the bot restored it. Calling without a key offered Retry and Dismiss. Retrying with a local test provider went from Connecting with mute disabled to a timed call with captions. The provider answered the server’s session request with a real WebRTC peer. The app and the server used the normal call routes.
+
+The speaker monitor received decoded audio. With synthetic input connected to the echo canceller, the peer measured PCM16 peaks above 10,000 before mute, 1 while muted and above 9,000 after unmuting. End call restored the phone button and closed the provider session. This checks transport, controls and device routing. Provider quality, physical echo cancellation and comparison with a Swift call remain open.

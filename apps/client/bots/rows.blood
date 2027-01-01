@@ -7,7 +7,8 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     if s.new_posts is .Some(n) { rows.push(client.filing.feed_row(n)) }
     let archived: Vec<kit.navigation.Item> = []
     let grouped = Map.new<str, Vec<kit.navigation.Item>>()
-    let machines: Vec<kit.navigation.Item> = []
+    let online: Vec<kit.navigation.Item> = []
+    let offline: Vec<kit.navigation.Item> = []
     s.homes = Map.new<str, client.workspaces.BotSession>()
     let sessions = Map.new<str, u64>()
     for i in 0..known.sessions.len() {
@@ -49,7 +50,8 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                 grouped.push_entry(parent.clone(), move item)
                 continue
             }
-            item.parent = .Some(if b.is_archived { "archive" } else { group.clone() })
+            if b.is_archived { item.parent = .Some("archive") }
+            else if m.reach is .Offline { .. } { item.parent = .Some(group.clone()) }
             if b.is_archived { archived.push(move item) } else { active.push(move item) }
         }
         if m.reach is .Online {
@@ -66,16 +68,17 @@ fn State.rebuild(mut s: State, known: client.workspaces.Snapshot, now: u64) {
                 }
                 .Ready => {}
             }
-        }
-        let name = if m.reach is .Offline { .. } { "${m.name} · Offline" } else { m.name.clone() }
-        s.section(mut machines, group, name, move active)
+            online.append_move(move active)
+        } else { s.section(mut offline, group, "${m.name} · Offline", move active) }
     }
     for (_, id, title) in s.groups.names {
         let key = "section:$id"
         let members = grouped.lookup(key) ?? []
         s.section(mut rows, key, title, members)
     }
-    rows.append_move(move machines)
+    online.sort_by({ a, b => s.position(a.id).cmp(s.position(b.id)) })
+    rows.append_move(move online)
+    rows.append_move(move offline)
     if s.groups.sync is .Refused(why) | .Offline(why) {
         let retry = kit.navigation.Item.new("sync", "Reload groups", client.icons.Icon.Again.symbol())
         retry.subtitle = why.clone()
@@ -124,9 +127,9 @@ pub fn State.find(s: State, key: str) -> Option<view api.Bot> {
 priv fn bot_row(
     machine: client.workspaces.MachineId, b: api.Bot) -> kit.navigation.Item {
     let row = kit.navigation.Item.new(bot_key(machine, b), b.name, .None)
-    row.height = 80.0
+    row.height = 82.0
     row.preview = .Some(.Message)
-    row.indentation = 52.0
+    row.indentation = 50.0
     row.subtitle = "No messages yet"
     row
 }

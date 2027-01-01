@@ -47,7 +47,7 @@ fn sessions() -> Vec<client.workspaces.BotSession> {
         session("laptop", "Pixel", .Working, "")
         session("laptop", "Orbit", .Question, "")
         session("laptop", "Scout", .Unread, "All checks passed.")
-        session("laptop", "Bramble", .None, "The new icons are ready for review. I added both sizes.")
+        session("laptop", "Bramble", .None, "The new icons are ready.")
         session("studio", "Reed", .None, "")
         session("studio", "Echo", .Failed { reason: "Build stopped" }, "")
     ]
@@ -216,7 +216,7 @@ priv fn conversation(id: str) -> Vec<api.BotMessage> {
         "Pixel" => "The small portraits are in place. I’m checking the light and dark versions now."
         "Orbit" => "Should I keep the original shortcuts?"
         "Scout" => "All checks passed."
-        "Bramble" => "The new icons are ready for review. I added both sizes."
+        "Bramble" => "The new icons are ready."
         "Echo" => "The build stopped while compiling the preview."
         _ => return []
     }

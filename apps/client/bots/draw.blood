@@ -4,9 +4,11 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
     v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
         s.list.draw_with(p.on_pane(), mut v, w, h, .None) { mut v, item, height, motion =>
             if s.find(item.id) is .Some(b) {
-                let at = ui.Rect.new(26.0, height / 2.0 - 23.0, 40.0, 40.0)
+                let at = ui.Rect.new(20.0, height / 2.0 - 28.0, 48.0, 48.0)
                 kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
-                    mascot(mut v, b.mascot, at.w, motion && s.editor is .Closed && item.preview is .Some(.Typing))
+                    let working = motion && !s.sheet_open() && item.preview is .Some(.Typing)
+                    let asleep = item.preview is .Some(.Message | .Unread) && s.selected != .Some(item.id.clone())
+                    figure(mut v, b.mascot, at.w, working, asleep)
                 }
             }
         }
@@ -15,7 +17,6 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
 pub fn State.page(
     s: State, docked: bool, size: ui.Size, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
 ) {
-    if draw_groups(s.groups, p, mut v) { return }
     if s.selected is .Some(key) && s.find(key) is .Some(_) {
         let page = s.pages.current(key) ?? return
         let raised = page.thread() is .Some(_) || (!docked && page.home())

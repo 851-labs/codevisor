@@ -375,7 +375,12 @@ test "bots keep their selection and leave Code's tabs in place" {
     assert !d.scene.wants_frame_now()
     press(mut d, .Bots)
     assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
-    d.click("This Mac")
+    assert !d.shows("This Mac")
+    provide { client.samples.Everything } {
+        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
+        deliver_bots(mut d)
+    }
+    d.click("Pinned")
     rest(mut d)
     assert !d.shows("Pixel, Working…")
     assert !d.scene.wants_frame_now()
@@ -454,6 +459,8 @@ test "pin a bot and move it to a group without losing its selection" {
         assert d.shows("Pinned")
         d.send_msg(.Bots(.Arrange(.New(.Some("Pixel")))))
         d.send_msg(.Bots(.Arrange(.Name("Review"))))
+        rest(mut d)
+        assert d.shows("Create Group")
         d.click("Create Group")
         deliver_bots(mut d)
         assert d.shows("Review") && !d.shows("Pinned")
