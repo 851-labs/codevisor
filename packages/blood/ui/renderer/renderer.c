@@ -120,7 +120,9 @@ struct UiRenderer {
     bool                   configured;
     UiExtent               extent;
     float                  width, height; // in points
-    Texture                target;
+    Texture                target, page;
+    uint64_t               page_key;
+    uint32_t               page_cuts, page_lenses, last_cuts;
     Instances              quads, tris, glyphs, strokes, images, clips;
     WGPUBuffer             frame_buffer;
     WGPUBindGroup          frame_group;
@@ -751,6 +753,7 @@ typedef struct {
     // The quads that are glass or a blur, in the order they are drawn, and where the upper layer starts.
     uint32_t              glass_ix[MAX_GLASS];
     uint32_t              glass_n, upper_quads;
+    uint32_t              page_glyphs, page_quads;
     uint32_t              cuts, lenses; // how many bands with glass came before
     WGPUColor             clear;
 } Frame;
@@ -834,7 +837,7 @@ static void take_looks(UiRenderer *r);
 #include "glass.inc"
 #include "looks.inc"
 
-static void draw_layer(Frame *f, const Layer *l) {
+static void draw_layer(Frame *f, const Layer *l, uint32_t start, uint32_t end) {
     const QuadInst *quads = f->r->quads.items;
     const TriInst *tris = f->r->tris.items;
     const ImageInst *images = f->r->images.items;
@@ -843,6 +846,8 @@ static void draw_layer(Frame *f, const Layer *l) {
     for (uint32_t b = ui_band_mask_next(l->mask, 0u); b <= UI_MAX_DRAW_BAND; b = ui_band_mask_next(l->mask, b + 1u)) {
         uint32_t q_end = ui_quad_band_end(quads, q.start, q.end, b), t_end = ui_tri_band_end(tris, t.start, t.end, b);
         uint32_t i_end = ui_image_band_end(images, i.start, i.end, b), s_end = ui_stroke_band_end(strokes, s.start, s.end, b);
+        if (b >= end) break;
+        if (b < start) { q.start = q_end; t.start = t_end; i.start = i_end; s.start = s_end; continue; }
         draw_glass(f, q.start, q_end, (Under){ q.start, t.start, i.start, s.start, l->glyphs[b].start });
         draw_instances(f, PIPE_QUAD, &f->r->quads, NULL, q.start, q_end);
         draw_instances(f, PIPE_TRI, &f->r->tris, NULL, t.start, t_end);
@@ -854,6 +859,78 @@ static void draw_layer(Frame *f, const Layer *l) {
         i.start = i_end;
         s.start = s_end;
     }
+}
+
+// Include overlay bands confined to the toolbar in the saved page. Stop
+// at the first band that reaches the page itself, or the window controls.
+static uint32_t toolbar(Frame *f, const Layer *l, Under *n, uint64_t *key) {
+    const UiRenderer *r = f->r;
+    const QuadInst *qs = r->quads.items;
+    const GlyphInst *gs = r->glyphs.items;
+    if (l->images.end || l->tris.end || l->strokes.end) return 0;
+    float line = r->height * 0.15f;
+    uint32_t next = 0;
+    for (uint32_t b = ui_band_mask_next(l->mask, 0u); b < UI_MAX_DRAW_BAND; b = ui_band_mask_next(l->mask, b + 1u)) {
+        uint32_t end = ui_quad_band_end(qs, n->quads, l->quads.end, b);
+        // The last text band can share its number with a newly opened overlay.
+        if (end == n->quads && ui_band_mask_next(l->mask, b + 1u) >= UI_MAX_DRAW_BAND) break;
+        for (uint32_t i = n->quads; i < end; ++i) if (qs[i].rect[1] + qs[i].rect[3] > line) return next;
+        for (uint32_t i = n->glyphs; i < l->glyphs[b].end; ++i)
+            if (gs[i].pos[1] / r->extent.scale > line) return next;
+        n->quads = end;
+        n->glyphs = l->glyphs[b].end;
+        sum_add(key, &b, sizeof(b));
+        sum_add(key, n, sizeof(*n));
+        next = b + 1;
+    }
+    return next;
+}
+
+static uint32_t draw_page(Frame *f, const Layer layers[2]) {
+    const Layer *l = &layers[0];
+    // On a software adapter the page under a menu can cost more than the menu.
+    // Keep its pixels apart from overlays. A zero key means there is no saved page.
+    UiRenderer *r = f->r;
+    uint64_t key = 0;
+    uint32_t bands = 0;
+    if (r->gpu->info.kind == UI_GPU_SOFTWARE && f->upper_quads && f->upper_quads < layers[1].quads.end &&
+        !l->images.end && !l->tris.end && !l->strokes.end) {
+        Under n = { l->quads.end, l->tris.end, 0, l->strokes.end, 0 };
+        for (uint32_t b = ui_band_mask_next(l->mask, 0u); b <= UI_MAX_DRAW_BAND; b = ui_band_mask_next(l->mask, b + 1u))
+            n.glyphs = l->glyphs[b].end;
+        bands = toolbar(f, &layers[1], &n, &key);
+        f->page_glyphs = n.glyphs;
+        f->page_quads = n.quads;
+        uint64_t seen = look_of(r, &f->clear, n, (Box){ 0, 0, r->width, r->height });
+        sum_add(&key, &seen, sizeof(seen));
+        // look_of normalizes clip numbers and ignores band numbers. Here changes of order count.
+        sum_add(&key, l, sizeof(*l));
+        sum_add(&key, r->quads.items, (size_t)n.quads * sizeof(QuadInst));
+    }
+    if (key && key == r->page_key) {
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT, dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = r->page.tex;
+        dst.texture = r->target.tex;
+        WGPUExtent3D size = { r->target.w, r->target.h, 1 };
+        wgpuCommandEncoderCopyTextureToTexture(f->enc, &src, &dst, &size);
+        f->cuts = r->page_cuts;
+        f->lenses = r->page_lenses;
+        return bands;
+    }
+    f->pass = start_pass(r, f->enc, r->target.view, &f->clear);
+    if (f->pass) wgpuRenderPassEncoderSetBindGroup(f->pass, 0, r->frame_group, 0, NULL);
+    draw_layer(f, l, 0, UI_MAX_DRAW_BAND + 1u);
+    if (bands) draw_layer(f, &layers[1], 0, bands);
+    r->page_key = 0;
+    if (key && make_texture(r, &r->page, r->target.w, r->target.h, 1, TARGET_FORMAT,
+            WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding)) {
+        end_pass(&f->pass);
+        copy_from_target(f, &r->page, 0, 0, 0, 0, r->target.w, r->target.h);
+        r->page_key = key;
+        r->page_cuts = f->cuts;
+        r->page_lenses = f->lenses;
+    }
+    return bands;
 }
 
 // Puts the instances of one kind in the order they are drawn in, and tells both layers where theirs are.
@@ -909,7 +986,7 @@ static bool send_atlas(UiRenderer *r, Texture *t, WGPUTextureFormat format, uint
 
 static bool make_target(UiRenderer *r) {
     return make_texture(r, &r->target, r->extent.width_px, r->extent.height_px, 1, TARGET_FORMAT,
-        WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding);
+        WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding);
 }
 
 #include "show.inc"
@@ -1003,10 +1080,8 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     const float a = (float)(frame->clear_rgba & 255u) / 255.0f, by = a / 255.0f;
     f.clear = (WGPUColor){ (float)(frame->clear_rgba >> 24) * by, (float)(frame->clear_rgba >> 16 & 255u) * by, (float)(frame->clear_rgba >> 8 & 255u) * by, a };
     start_times(r);
-    f.pass = start_pass(r, f.enc, r->target.view, &f.clear);
-    if (f.pass) wgpuRenderPassEncoderSetBindGroup(f.pass, 0, r->frame_group, 0, NULL);
-    draw_layer(&f, &layers[0]);
-    draw_layer(&f, &layers[1]);
+    uint32_t bands = draw_page(&f, layers);
+    draw_layer(&f, &layers[1], bands, UI_MAX_DRAW_BAND + 1u);
     end_pass(&f.pass);
     copy_looks(r, f.enc);
     uint64_t waited = 0;
@@ -1014,7 +1089,7 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
     WGPUTexture shown = shows ? show_frame(&f, frame, &waited) : NULL;
     copy_times(r, f.enc);
     bool ok = submit(r, f.enc);
-    if (!ok) forget_glass(r);
+    if (!ok) { r->page_key = 0; forget_glass(r); }
     else {
         read_looks(r);
         read_times(r);
@@ -1026,12 +1101,29 @@ uint64_t ui_renderer_draw(UiRenderer *r, const UiFrame *frame, const UiGlyphSour
         waited += now_us() - given;
         wgpuTextureRelease(shown);
     }
+    r->last_cuts = f.cuts;
     glass_rests(r, f.glass_n > 0u);
     if (!ok || (shows && !shown)) return 0;
     r->cost.frame = r->submitted;
     r->cost.wait_ns = waited * 1000u;
     uint64_t took = now_us() - start;
     return took > waited + 1u ? took - waited : 1u;
+}
+
+// A software adapter can prepare one blur of the saved page once the
+// compositor has taken the frame. Do nothing while the window is busy.
+void ui_renderer_prepare_overlay(UiRenderer *r) {
+    if (!r || !r->page_key || r->gpu->lost || r->page_cuts != r->last_cuts ||
+        r->page_cuts >= GLASS_CUTS || ui_renderer_pending(r, 0)) return;
+    GlassCut *cut = &r->glass.cuts[r->page_cuts];
+    if (cut->page_key == r->page_key || !blur_textures(r, cut)) return;
+    Frame f = { .r = r, .enc = wgpuDeviceCreateCommandEncoder(r->gpu->device, NULL) };
+    if (!f.enc) return;
+    r->draw_n = 0;
+    GlassWatches w = { 0 };
+    glass_blur(&f, cut, &w, NULL, r->page.view);
+    cut->places = 0;
+    cut->page_key = submit(r, f.enc) ? r->page_key : 0;
 }
 
 uint64_t ui_renderer_pending(UiRenderer *r, uint64_t token) {
@@ -1094,6 +1186,8 @@ static bool extent_ok(const UiRenderer *r, UiExtent e) {
 bool ui_renderer_resize(UiRenderer *r, UiExtent extent) {
     if (!r || !extent_ok(r, extent)) return false;
     if (extent.width_px != r->extent.width_px || extent.height_px != r->extent.height_px || extent.margin_px != r->extent.margin_px) r->configured = false;
+    if (r->extent.width_px != extent.width_px || r->extent.height_px != extent.height_px ||
+        r->extent.scale != extent.scale) r->page_key = 0;
     r->extent = extent;
     r->width = (float)extent.width_px / extent.scale;
     r->height = (float)extent.height_px / extent.scale;
@@ -1133,6 +1227,7 @@ void ui_renderer_destroy(UiRenderer *r) {
     free(r->slots);
     drop_texture(r, &r->atlas);
     drop_texture(r, &r->color_atlas);
+    drop_texture(r, &r->page);
     drop_texture(r, &r->target);
     drop_texture_groups(r);
     Instances *all[] = { &r->quads, &r->tris, &r->glyphs, &r->strokes, &r->images, &r->clips };

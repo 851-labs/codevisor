@@ -373,12 +373,36 @@ static void glass_look(Frame *f, const GlassCut *cut, const GlassWatches *w) {
     looks->state = LOOK_MEASURED;
 }
 
+// A single narrow piece has no card bleed (glass_body). Its widest sample has radius 16,
+// so it reaches at most level 3 of the half-size chain. Preserve the full-size coordinates:
+// clipping the pass instead of resizing it keeps the sample locations and rounding identical.
+static void blur_pass(Frame *f, WGPUTextureView to, Pipe which, WGPUTextureView from, const DrawData *data,
+                      const Box *area, uint32_t width, uint32_t height) {
+    WGPURenderPassEncoder pass = fill_pass(f, to, true, which, from, data, data ? sizeof(*data) : 0);
+    if (!pass) return;
+    if (area) {
+        if (box_empty(*area)) { end_pass(&pass); return; }
+        float sx = (float)width / f->r->width, sy = (float)height / f->r->height;
+        uint32_t x = (uint32_t)(area->x0 * sx), y = (uint32_t)(area->y0 * sy);
+        uint32_t end_x = min_u32(width, (uint32_t)ceilf(area->x1 * sx));
+        uint32_t end_y = min_u32(height, (uint32_t)ceilf(area->y1 * sy));
+        if (end_x <= x || end_y <= y) { end_pass(&pass); return; }
+        wgpuRenderPassEncoderSetScissorRect(pass, x, y, end_x - x, end_y - y);
+    }
+    draw(f->r, pass, 3, 1, 0);
+    end_pass(&pass);
+}
+
 // What is under the glass with a texel for each point, which is how AppKit's glass sees it, and its blurs.
-static void glass_blur(Frame *f, const GlassCut *cut, const GlassWatches *w) {
+static void glass_blur(Frame *f, const GlassCut *cut, const GlassWatches *w, const Box *area, WGPUTextureView source) {
     const UiRenderer *r = f->r;
     DrawData first = { .look = { 0.25f / r->width, 0.25f / r->height } };
-    fill(f, cut->near.view, PIPE_BLUR_FIRST, r->target.view, &first, sizeof(first));
-    for (uint32_t i = 0; i < cut->levels; i++) fill(f, cut->level[i], PIPE_BLUR, i ? cut->level[i - 1u] : cut->near.view, NULL, 0);
+    blur_pass(f, cut->near.view, PIPE_BLUR_FIRST, source, &first, area, cut->near.w, cut->near.h);
+    uint32_t levels = area ? min_u32(4u, cut->levels) : cut->levels;
+    for (uint32_t i = 0; i < levels; i++) {
+        blur_pass(f, cut->level[i], PIPE_BLUR, i ? cut->level[i - 1u] : cut->near.view, NULL, area,
+                  max_u32(cut->blur.w >> i, 1u), max_u32(cut->blur.h >> i, 1u));
+    }
     if (w->n && cut->levels > 1u) glass_look(f, cut, w);
 }
 
@@ -522,6 +546,8 @@ static bool glass_changed(Frame *f, GlassCut *cut, uint32_t from, uint32_t to, U
     uint64_t sum = 1u;
     sum_add(&sum, w, sizeof(*w));
     sum_add(&sum, &blurs, sizeof(blurs));
+    uint32_t count = to - from;
+    sum_add(&sum, &count, sizeof(count));
     if (same && cut->watched == sum) return false;
     cut->watched = sum;
     memcpy(cut->place, place, n * sizeof(place[0]));
@@ -540,7 +566,22 @@ static void glass_prepare(Frame *f, GlassCut *cut, uint32_t from, uint32_t to, U
     end_pass(&f->pass);
     if (bar) film_blur(f, &cut->bars, bars, VEIL_BAR);
     if (material) film_blur(f, &cut->materials, materials, VEIL_MATERIAL);
-    if (glass && blurs) glass_blur(f, cut, &w);
+    if (glass && blurs) {
+        const QuadInst *q = &((const QuadInst *)f->r->quads.items)[f->glass_ix[from]];
+        bool narrow = to == from + 1u && !is_lens(q) && f->r->width >= 320 && f->r->height >= 240 &&
+                       fminf(q->rect[2], q->rect[3]) <= 40.0f;
+        // Allow the bend and ripple, bilinear filtering and the four blur steps
+        // (at most five source texels each, doubling at every level).
+        Box area = in_window(f->r, box_grow(rect_box(&q->rect), 104.0f));
+        UiRenderer *r = f->r;
+        if (r->page_key && cut->page_key == r->page_key && under.quads == f->page_quads &&
+            under.glyphs == f->page_glyphs && !under.images && !under.tris && !under.strokes) {
+            if (w.n && cut->levels > 1u) glass_look(f, cut, &w);
+        } else {
+            cut->page_key = 0;
+            glass_blur(f, cut, &w, narrow ? &area : NULL, r->target.view);
+        }
+    }
     if (glass) glass_sharp(f, cut, from, to);
 }
 

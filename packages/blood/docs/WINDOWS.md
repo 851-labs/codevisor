@@ -209,3 +209,18 @@ the renderer on WARP to compile stages. Subsequent builds reuse a static library
 `build/windows-shaders` keyed by architecture and source. Without a matching cache or
 native Rust toolchain the script warns and uses stock wgpu. Direct Blood builds also use
 stock wgpu. The installed executable needs none of these build tools.
+
+## First command palette
+
+On the same x64 WARP desktop and sample workspace the first Ctrl+K took 220.69 ms in
+the earlier trace. A frame breakdown showed two full-window blurs costing about 110 ms
+together, including one for a 28-point field. The software renderer now keeps the page
+behind the overlay. Windows gives it a chance to prepare a blur after 500 ms without a
+new frame. The small field only needs nearby texels. The normal path still draws the
+whole effect if the window has not settled.
+
+Five fresh windows, each already settled, took 89.18, 84.76, 94.48, 97.76 and 85.98 ms
+from keydown to completion of the first nonempty frame and a compositor flush. Median
+89.18 ms. This is a synchronized diagnostic measurement, not the time for a key pressed
+while the window is still opening. The renderer test compares an immediate open with
+one after preparation and checks that changing the page invalidates the saved pixels.
