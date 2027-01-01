@@ -29,7 +29,7 @@ pub enum Intent {
     Cancel
     Copy(str)
     Visit(client.workspaces.MachineId, client.workspaces.ChatId)
-    Follow(core.RequestId)
+    Follow(core.RequestId), PollRemote(core.RequestId)
 }
 fn Activity.refresh(mut a: Activity) {
     a.local.refresh()
@@ -73,6 +73,7 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }
         .Close => a.detail = .Closed
+        .PollRemote(id) => if a.remote is .Ready(active, _) && active == id { a.remote.refresh() }
         .Follow(id) => if a.detail is .Output(_, _, data) && data is .Ready(old, _) && old == id {
             a.detail.refresh()
         }

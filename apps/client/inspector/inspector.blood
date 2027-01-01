@@ -99,8 +99,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let usage = event.answer is .Limits(.Ok(_))
             let sample = event.answer is .Stats(.Ok(_))
             if event.answer is .Stats(_) { s.readings.latency.finish(id, cmds.now(), sample) }
+            let remote = event.answer is .Remote(.Ok(_))
             let output = event.answer is .Output(.Ok(_))
             s.readings.receive(move event)
+            if remote && s.readings.activity.remote is .Ready(active, _) && active == id {
+                cmds.after(std.time.millis(5000), .Work(.PollRemote(id)))
+            }
             if usage && s.readings.limits is .Ready(active, _) && active == id {
                 cmds.after(std.time.millis(120000), .UpdateUsage(id))
             }
