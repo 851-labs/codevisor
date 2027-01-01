@@ -535,10 +535,10 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const ImeCursor *cursor, uint64_
     // Another `pad` means that the app took the marked text itself.
     const bool taken = w->caret.active && cursor->active && w->caret.pad != cursor->pad;
     if (!cursor->active || taken) ui_ime_buf_clear(&w->preedit);
-    const bool moved = memcmp(&w->caret, cursor, sizeof *cursor) != 0;
+    const bool moved = memcmp(&w->caret, cursor, sizeof *cursor) != 0, opens = !w->caret.active;
     w->caret = *cursor;
     pthread_mutex_unlock(&w->mu);
-    if (moved && w->desktop) w->desktop->caret(w);
+    if (moved && w->desktop) w->desktop->caret(w, taken || opens ? CARET_ANEW : CARET_MOVED);
     return 1;
 }
 uint64_t blood_ui_set_text_spots(uint64_t host, const TextSpot *spots, uint64_t count) {

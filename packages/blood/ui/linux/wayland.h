@@ -91,7 +91,7 @@ extern struct Wayland {
         int32_t begin, end;
         enum { MARKED_NONE, MARKED_NEW } marked;
     } typing; // What one `done` of the input method brings.
-    bool texts_open; // It was told that there is a text.
+    Letters texts_open; // What it was told of the text that has the keyboard.
 } wl;
 
 // Where an event of the system is, in points of the app.

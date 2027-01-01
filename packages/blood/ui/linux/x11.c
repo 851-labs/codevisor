@@ -2,6 +2,7 @@
 // threads of its own, and would take events away from a thread that sleeps until one comes.
 #define _GNU_SOURCE
 #include "x11.h"
+#include "ibus.h"
 #define Window XWindow // Ours has the same name.
 #include <X11/Xlib.h>
 #undef Window
@@ -305,7 +306,15 @@ static bool x11_display(Window *w, bool at_pointer, DisplayMetrics *out) {
     }
     return true;
 }
-static void x11_caret(Window *w) { (void)w; }
+static void x11_caret(Window *w, CaretNews news) {
+    if (x11.keyed != w) return;
+    const Native *n = native_of(w);
+    const float px = window_zoom(w) * w->scale, margin = frame_margin(w) * w->scale;
+    ibus_follows(w, news, (const int32_t[]){
+        n->x + (int32_t)lroundf(w->caret.x * px + margin), n->y + (int32_t)lroundf(w->caret.y * px + margin),
+        (int32_t)fmaxf(1.0f, w->caret.w * px), (int32_t)fmaxf(1.0f, w->caret.h * px),
+    });
+}
 
 static void state_changed(Window *w) {
     Native *n = native_of(w);
@@ -560,8 +569,9 @@ void x11_handle(const xcb_generic_event_t *e) {
             Window *w = x11_window(f->event);
             // A grab, as for a shortcut of the desktop, takes the keyboard for a moment only.
             if (!w || f->mode == XCB_NOTIFY_MODE_GRAB || f->mode == XCB_NOTIFY_MODE_UNGRAB || f->detail == XCB_NOTIFY_DETAIL_POINTER) return;
-            if (type == XCB_FOCUS_OUT) keys_drop();
+            if (type == XCB_FOCUS_OUT) { keys_drop(); ibus_leaves(w); }
             x11.keyed = type == XCB_FOCUS_IN ? w : NULL;
+            if (type == XCB_FOCUS_IN) x11_caret(w, CARET_ANEW);
             window_focus(w, type == XCB_FOCUS_IN ? WINDOW_FOCUSED : WINDOW_BLURRED);
             return;
         }
