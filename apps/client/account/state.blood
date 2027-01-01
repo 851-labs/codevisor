@@ -43,6 +43,9 @@ pub fn Account.person(a: Account) -> Option<view Person> {
 }
 pub fn Account.progress(a: Account, deed: Deed) -> client.remote.Ask { a.deeds.progress({ d => d == deed }) }
 
+/// The page of the account shows, which has the agents too.
+pub fn Account.open(mut a: Account) { if a.agents.value() is .None && a.agents.ask() is .Rest { a.agents.want() } }
+
 /// A password has to be this long.
 priv const MIN_PASSWORD: u64 = 8
 

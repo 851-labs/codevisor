@@ -157,13 +157,16 @@ priv fn Known.inside(
     mut sections: Vec<client.settings.rows.Section<Msg>>
 ) {
     let .Some(inside) = load.value() else { return }
-    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    let counts: Vec<str> = []
     for kind in client.plugins.PartKind.values() {
-        let count = [one.name.clone() for one in inside.parts if one.kind == kind].len()
-        if count == 0 { continue }
-        rows.push(.open("parts ${kind_words(kind)}", kind_title(kind), .Words("$count"), Msg.Show(.Parts(p.id.clone(), kind))))
+        let count: u64 = 0
+        for one in inside.parts { if one.kind == kind { count += 1 } }
+        if count > 0 { counts.push("${kind_title(kind)}: $count") }
     }
-    if !rows.is_empty() { sections.push(client.settings.rows.Section.new("What It Brings", move rows)) }
+    if !counts.is_empty() {
+        let row = client.settings.rows.Row.open("inside", "What it brings", .Quiet, Msg.Show(.Inside(p.id.clone())))
+        sections.push(client.settings.rows.Section.new("", [row.about(std.text.join(counts, ", "))]))
+    }
     if inside.automations.is_empty() { return }
     let automations: Vec<client.settings.rows.Row<Msg>> = []
     for one in inside.automations {

@@ -89,8 +89,9 @@ pub fn Skills.take_updates(s: Skills) -> Vec<Update> needs { SkillService } {
     for e in move SkillService.take_events() { out.push(.Event(move e)) }
     out
 }
-/// Says whether skills were added just now, which ends the page for it.
-pub fn Skills.on(mut s: Skills, move u: Update) -> bool {
+/// What ends the page that the person is at.
+@derive(Eq) pub enum Turn { Added, Removed(str) }
+pub fn Skills.on(mut s: Skills, move u: Update) -> Option<Turn> {
     match move u {
         .Sent(.List, id) => s.list.sent(id)
         .Sent(.Read, id) => s.change_open({ mut load => load.sent(id) })
@@ -100,7 +101,7 @@ pub fn Skills.on(mut s: Skills, move u: Update) -> bool {
         .Sent(.Deed(deed), id) => s.deeds.sent(deed, id)
         .Event(.Listed(id, answer)) => s.list.take(id, move answer)
         .Event(.Read(id, answer)) => {
-            let .Some((of, load)) = std.mem.take(mut s.open) else { return false }
+            let .Some((of, load)) = std.mem.take(mut s.open) else { return .None }
             load.take(id, move answer)
             s.open = .Some((move of, move load))
         }
@@ -111,7 +112,7 @@ pub fn Skills.on(mut s: Skills, move u: Update) -> bool {
             s.change_open({ mut load => load.want() })
         }
     }
-    false
+    .None
 }
 priv fn Skills.change_open(mut s: Skills, change: (mut client.remote.Load<str>) -> ()) {
     let .Some((of, load)) = std.mem.take(mut s.open) else { return }
@@ -126,24 +127,24 @@ priv fn Skills.take_found(mut s: Skills, id: core.RequestId, answer: Result<Vec<
         .Err(why) => .Looking { link: link.clone(), ask: .Failed(why.clone()) }
     }
 }
-priv fn Skills.finish(mut s: Skills, deed: Deed) -> bool {
+priv fn Skills.finish(mut s: Skills, deed: Deed) -> Option<Turn> {
     s.list.want()
     match deed {
         .Save { id, text } => {
             if s.open is .Some(o) && o.0 == id { s.open = .Some((id.clone(), .Known(text.clone(), .Rest))) }
-            false
+            .None
         }
         .Remove(id) => {
             s.list.change { mut all => all.retain { one => one.id != id } }
-            false
+            .Some(.Removed(id.clone()))
         }
         .Create { .. } => {
             s.draft = Draft {}
-            true
+            .Some(.Added)
         }
         .Add { .. } => {
             s.search = .Idle
-            true
+            .Some(.Added)
         }
     }
 }
@@ -160,7 +161,7 @@ test "those of a link that are not there yet are chosen, and go to the list toge
     s.run(.AddChosen)
     assert s.deeds.wanted() == [Deed.Add { link: "example.com/skills", ids: ["a"] }]
     let _ = s.on(.Sent(.Deed(.Add { link: "example.com/skills", ids: ["a"] }), id(2)))
-    assert s.on(.Event(.Done(id(2), .Ok(())))) && s.search is .Idle && s.list.is_wanted()
+    assert s.on(.Event(.Done(id(2), .Ok(())))) == .Some(.Added) && s.search is .Idle && s.list.is_wanted()
 }
 test "a text that was saved stays as it is, and one that couldn't be saved says so" {
     let s = Skills.new()

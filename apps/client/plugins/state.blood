@@ -47,11 +47,11 @@ pub fn Draft.is_ready(d: Draft) -> bool {
 pub enum Update { Sent(Question, core.RequestId), Event(Event) }
 pub enum Question { List, Inside, Deed(Deed), Connect }
 /// What the app does next.
-pub enum Turn {
+@derive(Eq) pub enum Turn {
     OpenPage(str)
-    /// A plugin or a server was added, so its page is next.
-    ShowPlugin(str)
-    ShowList
+    /// A server of your own is there, so its page is next.
+    Added(str)
+    Removed(str)
 }
 
 pub fn Plugins.new() -> Plugins { Plugins {} }
@@ -151,7 +151,6 @@ pub fn Plugins.on(mut p: Plugins, move u: Update) -> Option<Turn> {
             p.list.want()
             if p.setup is .Some(s) && (s.what is .Plugin(id) | .Account { plugin: id, .. }) && id == plugin {
                 p.setup = .None
-                return .Some(.ShowPlugin(plugin))
             }
         }
         .Event(.Changed) => {
@@ -171,7 +170,6 @@ priv fn Plugins.take_connection(
 ) -> Option<Turn> {
     let .Some(s) = p.setup else { return .None }
     if !(s.stage is .Sending(ask)) || !ask.awaits(id) { return .None }
-    let (.Plugin(plugin) | .Account { plugin, .. }) = s.what.clone()
     match answer {
         .Err(why) => {
             p.change_setup({ mut s => s.stage = .Sending(.Failed(why.clone())) })
@@ -184,7 +182,7 @@ priv fn Plugins.take_connection(
         .Ok(.Done) => {
             p.setup = .None
             p.list.want()
-            .Some(.ShowPlugin(plugin))
+            .None
         }
     }
 }
@@ -204,7 +202,7 @@ priv fn Plugins.finish(mut p: Plugins, deed: Deed) -> Option<Turn> {
                 all.retain { one => one.id != id || one.origin is .Catalog }
                 for one in mut all { if one.id == id { one.machines = [] } }
             }
-            return .Some(.ShowList)
+            return .Some(.Removed(id.clone()))
         }
         .RemoveAccount { plugin, account } => p.list.change { mut all =>
             for one in mut all {
@@ -221,7 +219,7 @@ priv fn Plugins.finish(mut p: Plugins, deed: Deed) -> Option<Turn> {
         })
         .SaveServer { plugin: .None, name, .. } => {
             p.draft = Draft {}
-            return .Some(.ShowPlugin(name.clone()))
+            return .Some(.Added(name.clone()))
         }
         .SaveServer { .. } | .SetExtra { .. } | .SetToken { .. } => {}
     }
@@ -249,7 +247,7 @@ test "a plugin is connected step by step, and a key that is missing holds it up"
     assert p.setup is .Some(s) && s.stage is .Sending(.Wanted)
     let _ = p.on(.Sent(.Connect, id(1)))
     assert p.on(.Event(.Connection(id(1), .Ok(.InBrowser("https://example.com"))))) is .Some(.OpenPage(_))
-    assert p.on(.Event(.Connected("linear"))) is .Some(.ShowPlugin(_)) && p.setup is .None
+    assert p.on(.Event(.Connected("linear"))) is .None && p.setup is .None && p.list.is_wanted()
 }
 test "one that needs nothing is connected with one click, and a refusal can be tried again" {
     let p = Plugins.new()
@@ -267,6 +265,6 @@ test "one from the catalog that is removed can be added again" {
     p.list = .Known([there], .Rest)
     p.run(.Begin(.Remove("linear")))
     let _ = p.on(.Sent(.Deed(.Remove("linear")), id(1)))
-    assert p.on(.Event(.Done(id(1), .Ok(())))) is .Some(.ShowList)
+    assert p.on(.Event(.Done(id(1), .Ok(())))) == .Some(.Removed("linear"))
     assert p.of("linear") is .Some(one) && !one.is_there()
 }

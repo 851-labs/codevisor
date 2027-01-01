@@ -11,7 +11,7 @@ namespace client.plugins.settings
     OpenPage(str), Show(Page)
 }
 @derive(Copy, Eq) pub enum DraftPart { Name, Kind, Place, SignIn }
-@derive(Eq) pub enum Page { List, Catalog, AddServer, One(str), Parts(str, client.plugins.PartKind) }
+@derive(Eq) pub enum Page { List, Catalog, AddServer, One(str), Inside(str) }
 @derive(Eq) pub enum Out { Act(client.plugins.Act), Show(Page), OpenPage(str) }
 pub struct Known { pub plugins: view client.plugins.Plugins, pub machines: view Vec<client.workspaces.Machine> }
 
@@ -139,21 +139,23 @@ fn Known.name_of(k: Known, id: client.workspaces.MachineId) -> str {
     "another machine"
 }
 
-pub fn parts(id: str, kind: client.plugins.PartKind, k: Known) -> client.settings.rows.Page<Msg> {
-    let about = client.settings.waiting.About { icon: .Plugin, things: kind_words(kind), without_machines: "" }
+pub fn inside(id: str, k: Known) -> client.settings.rows.Page<Msg> {
+    let about = client.settings.waiting.About { icon: .Plugin, things: "tools", without_machines: "" }
     let load = k.plugins.inside_of(id) ?? return client.settings.rows.Page { body: .Loading("") }
     if client.settings.waiting.for_one(about, load, Msg.Act(.Look)) is .Some(body) { return client.settings.rows.Page { body } }
     let inside = load.value() ?? return client.settings.rows.Page { body: .Loading("") }
-    let rows = [
-        client.settings.rows.Row.value<Msg>("part ${one.name}", one.name, "").about(one.about)
-        for one in inside.parts if one.kind == kind
-    ]
-    client.settings.rows.Page.new([client.settings.rows.Section.new("", move rows)])
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    for kind in client.plugins.PartKind.values() {
+        let title = kind_title(kind)
+        let rows = [
+            client.settings.rows.Row.value<Msg>("$title ${one.name}", one.name, "").about(one.about)
+            for one in inside.parts if one.kind == kind
+        ]
+        if !rows.is_empty() { sections.push(client.settings.rows.Section.new(title, move rows)) }
+    }
+    client.settings.rows.Page.new(move sections)
 }
-fn kind_words(kind: client.plugins.PartKind) -> str {
-    match kind { .Tool => "tools", .Skill => "skills", .Event => "events", .Pane => "panes" }
-}
-pub fn kind_title(kind: client.plugins.PartKind) -> str {
+fn kind_title(kind: client.plugins.PartKind) -> str {
     match kind { .Tool => "Tools", .Skill => "Skills", .Event => "Events", .Pane => "Panes" }
 }
 

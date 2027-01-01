@@ -91,23 +91,26 @@ priv fn Projects.place_for_branches(p: Projects, id: str) -> Option<Checkout> {
     }
     .None
 }
-pub fn Projects.on(mut p: Projects, move u: Update) {
+/// Gives back the project that was deleted from its last machine.
+pub fn Projects.on(mut p: Projects, move u: Update) -> Option<str> {
     match move u {
         .Sent(.List(machine), id) => p.machines.sent(machine, id)
         .Sent(.Branches, id) => p.change_branches({ mut load => load.sent(id) })
         .Sent(.Deed(target), id) => p.deeds.sent(target, id)
         .Event(.Listed(id, answer)) => { let _ = p.machines.take(id, move answer) }
         .Event(.Branches(id, answer)) => if p.branches is .Some(_) {
-            let .Some((of, load)) = std.mem.take(mut p.branches) else { return }
+            let .Some((of, load)) = std.mem.take(mut p.branches) else { return .None }
             load.take(id, move answer)
             p.branches = .Some((move of, move load))
         }
         .Event(.Done(id, answer)) => if p.deeds.take(id, answer) is .Some(t) {
             p.machines.change { mut all => apply(mut all, t) }
             p.machines.want(.Some(t.machine))
+            if t.deed is .Delete { .. } && p.of(t.group) is .None { return .Some(t.group) }
         }
         .Event(.Changed(machine)) => p.machines.want(.Some(machine))
     }
+    .None
 }
 priv fn Projects.change_branches(mut p: Projects, change: (mut client.remote.Load<Vec<RemoteBranch>>) -> ()) {
     let .Some((of, load)) = std.mem.take(mut p.branches) else { return }
@@ -144,8 +147,8 @@ priv fn two_machines() -> Projects {
     for id in ["a", "b"] {
         number += 1
         let n = core.RequestId.new(number)
-        p.on(.Sent(.List(machine(id).id), n))
-        p.on(.Event(.Listed(n, .Ok([repository("in-$id"), Project { id: "notes", name: "Notes", folder: "~/notes" }]))))
+        let _ = p.on(.Sent(.List(machine(id).id), n))
+        let _ = p.on(.Event(.Listed(n, .Ok([repository("in-$id"), Project { id: "notes", name: "Notes", folder: "~/notes" }]))))
     }
     p
 }
@@ -160,10 +163,10 @@ test "another base branch counts on every machine, and one that failed says so" 
     p.run(.Begin { group: "example.com/robin/ledger", deed: .StartFrom(next.clone()) })
     let wanted = p.deeds.wanted()
     assert wanted.len() == 2
-    p.on(.Sent(.Deed(wanted[0].clone()), core.RequestId.new(8)))
-    p.on(.Sent(.Deed(wanted[1].clone()), core.RequestId.new(9)))
-    p.on(.Event(.Done(core.RequestId.new(8), .Ok(()))))
-    p.on(.Event(.Done(core.RequestId.new(9), .Err(.Unreachable { reason: "It’s off" }))))
+    let _ = p.on(.Sent(.Deed(wanted[0].clone()), core.RequestId.new(8)))
+    let _ = p.on(.Sent(.Deed(wanted[1].clone()), core.RequestId.new(9)))
+    let _ = p.on(.Event(.Done(core.RequestId.new(8), .Ok(()))))
+    let _ = p.on(.Event(.Done(core.RequestId.new(9), .Err(.Unreachable { reason: "It’s off" }))))
     assert p.progress("example.com/robin/ledger", { d => d is .StartFrom(_) }) is .Failed(_)
     assert p.all()[0].repository() is .Some((_, base)) && base == next
 }

@@ -28,7 +28,7 @@ pub struct Form {
 pub enum Update { Sent(Question, core.RequestId), Event(Event) }
 pub enum Question { Read, Deed(Deed) }
 /// What the page is about is gone, or something new is there.
-pub enum Turn { Created, Deleted }
+@derive(Eq) pub enum Turn { Created(Subject), Deleted(Subject) }
 
 pub fn Sandboxes.new() -> Sandboxes { Sandboxes {} }
 /// The page of this one shows. What was typed for another one is gone.
@@ -152,11 +152,16 @@ pub fn Sandboxes.on(mut s: Sandboxes, move u: Update) -> Option<Turn> {
         .Event(.Done(id, answer)) => if s.deeds.take(id, answer) is .Some(deed) {
             s.setup.want()
             s.setup.change { mut all => apply(mut all, deed) }
-            return match deed {
-                .SaveProvider { id: .None, .. } | .SaveSize { id: .None, .. } => .Some(.Created)
-                .DeleteProvider(_) | .DeleteSize(_) => .Some(.Deleted)
+            let turn: Option<Turn> = match deed {
+                .SaveProvider { id: .None, vendor, .. } => .Some(.Created(.NewProvider { vendor: vendor.clone() }))
+                .SaveSize { id: .None, provider, .. } => .Some(.Created(.NewSize { provider: provider.clone() }))
+                .DeleteProvider(id) => .Some(.Deleted(.Provider(id.clone())))
+                .DeleteSize(id) => .Some(.Deleted(.Size(id.clone())))
                 .Agree { .. } | .SaveProvider { .. } | .SaveSize { .. } => .None
             }
+            // The next one that is filled in begins empty.
+            if turn is .Some(_) { s.form = .None }
+            return turn
         }
         .Event(.Changed) => s.setup.want()
     }
@@ -222,7 +227,7 @@ test "a new provider needs its token, and one that is there keeps it" {
     let wanted = s.deeds.wanted()
     assert wanted.len() == 1
     let _ = s.on(.Sent(.Deed(wanted[0].clone()), id(1)))
-    assert s.on(.Event(.Done(id(1), .Ok(())))) is .Some(.Created)
+    assert s.on(.Event(.Done(id(1), .Ok(())))) is .Some(.Created(_))
     s.open(.Provider("p"))
     s.run(.SetName("My Cloud"))
     assert s.deeds.wanted().len() == 1
