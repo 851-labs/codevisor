@@ -9,7 +9,7 @@ pub fn State.draw(s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Pal
     v.scope(tab.id.text, { (move m: Msg) -> Msg => m }) { mut v =>
         kit.dock.panes(mut v, "panes", tab.panes, look, p, { (move m: kit.dock.Msg) -> Msg => .Panes(m) }, {
             (id: kit.dock.PaneId) -> str => tab.title_of(id)
-        }) { mut v, move one => tab.draw_leaf(one, several, s.drag, keys, p, mut v) }
+        }) { mut v, move one => tab.draw_leaf(one, several, s.drag, s.main_chat, keys, p, mut v) }
         tab.panes.draw_edge_preview(mut v, "panes", s.drag, look, p) { move to => .Drop(to) }
     }
 }
@@ -19,7 +19,7 @@ priv fn Tab.title_of(t: Tab, id: kit.dock.PaneId) -> str {
 }
 priv fn Tab.draw_leaf(
     t: Tab, one: kit.dock.PaneView, several: bool, drag: kit.reorder.DragSession
-    keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+    main: Option<client.workspaces.ChatId>, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
     let pane = one.pane
@@ -29,7 +29,10 @@ priv fn Tab.draw_leaf(
                 kit.dock.header(mut v, p) { mut v =>
                     let look = ui.Style { font: p.font(.Body), color: .Some(one.header_color(p)) }
                     v.text_box("title", leaf.title, .Fill, .Fixed(p.line_height(.Body)), v.style(look))
-                    let button = kit.IconButton { side: 22.0, symbol_size: 11.0, role: .Ghost }
+                    let button = kit.IconButton {
+                        side: 22.0, symbol_size: 11.0, role: .Ghost
+                        state: kit.ControlState { is_enabled: !leaf.is_main(main) }
+                    }
                     kit.icon_button(
                         mut v, "close", "Close Split", client.icons.Icon.Dismiss.symbol(), button, p,
                         .ClosePane(t.id.text.clone(), pane)
