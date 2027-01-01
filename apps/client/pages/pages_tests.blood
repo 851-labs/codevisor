@@ -544,3 +544,38 @@ test "successive file previews reuse the tab until typing makes it permanent" {
     s.open_file("three.md", false)
     assert s.tabs.len() == count + 1
 }
+
+test "a repeated close remains hidden through a transport loss and an already absent answer" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [remote_tab("A"), remote_tab("B")]
+    }
+    let s = State.new(w)
+    let c = ui.Cmds.new<Msg>()
+    for _ in 0..2 { let _ = s.on(.Tab(.Close("B")), mut c) }
+    let saved: Vec<PendingClose> = []
+    s.collect_closes(mut saved)
+    assert saved.len() == 1
+    let visible = w.clone()
+    visible.tabs = [remote_tab("A")]
+    let again = State.new(visible)
+    again.resume_closes(w, saved)
+    let id = core.RequestId.new(10)
+    let _ = again.on(.Removing("B", id), mut c)
+    let _ = again.on(.Written(client.pane_sync.Answer {
+        workspace: w.id.clone(), id, result: .Err(.Interrupted { reason: "Away" })
+    }), mut c)
+    assert again.tabs.len() == 1 && again.next_write is .Idle
+    let _ = again.on(.RetryClose(id), mut c)
+    assert again.next_write is .Close(0)
+    let last = core.RequestId.new(11)
+    let _ = again.on(.Removing("B", last), mut c)
+    let _ = again.on(.Written(client.pane_sync.Answer {
+        workspace: w.id.clone(), id: last, result: .Err(.Refused { status: 404, message: "Already closed" })
+    }), mut c)
+    w.tabs[0].title = "Renamed"
+    again.reconcile(w, 0)
+    assert again.tabs.len() == 1 && again.selected_id() == "A"
+    again.reconcile(visible, 0)
+    assert again.removals.is_empty()
+}

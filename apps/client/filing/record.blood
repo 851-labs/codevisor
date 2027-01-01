@@ -1,0 +1,31 @@
+namespace client.filing
+
+@derive(std.Json) pub struct SavedPreferences { priv saved: Vec<api.SyncEntry>, priv pending: Vec<Preference> }
+@derive(std.Json) pub struct SavedGroups { priv saved: Vec<api.SyncEntry>, priv pending: Vec<api.SyncEntry> }
+
+fn Preferences.unsent(p: Preferences) -> Vec<Preference> {
+    let changes = p.queued.clone()
+    if p.transfer is .Writing(_, sent) {
+        for e in sent {
+            if !changes.any({ other => other.key == e.key }) { changes.push(e.clone()) }
+        }
+    }
+    move changes
+}
+pub fn Preferences.record(p: Preferences) -> SavedPreferences {
+    SavedPreferences { saved: p.saved.clone(), pending: p.unsent() }
+}
+pub fn Preferences.restore(mut p: Preferences, move record: SavedPreferences) {
+    p.saved = move record.saved
+    p.queued = move record.pending
+    p.transfer = .Cached
+}
+pub fn Groups.record(g: Groups) -> SavedGroups {
+    let pending = if g.sync is .Pending(rows) | .Writing(_, rows) { rows.clone() } else { [] }
+    SavedGroups { saved: g.entries.clone(), pending }
+}
+pub fn Groups.restore(mut g: Groups, move record: SavedGroups) {
+    g.entries = move record.saved
+    g.rebuild(record.pending)
+    g.sync = if record.pending.is_empty() { .Cached } else { .Pending(move record.pending) }
+}

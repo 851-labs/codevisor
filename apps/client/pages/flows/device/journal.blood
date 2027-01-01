@@ -1,0 +1,37 @@
+namespace client.pages
+
+enum Durability { Stored(u64), Writing(core.RequestId, u64), Failed(u64), Unreadable }
+struct Navigation {
+    disk: Durability = .Stored(0)
+    revision: u64 = 0
+    edits: u64 = 0
+    closes: Vec<PendingClose> = []
+}
+
+
+pub fn Layouts.navigation_needed(
+    mut l: Layouts, batch: core.RequestId, edits: u64, move closes: Vec<PendingClose>
+) -> bool {
+    if closes != l.navigation.closes || l.navigation.edits != edits {
+        l.navigation.closes = move closes
+        l.navigation.edits = edits
+        l.navigation.revision += 1
+    }
+    let revision = l.navigation.revision
+    match l.navigation.disk {
+        .Unreadable => return false
+        .Stored(n) | .Writing(_, n) | .Failed(n) => if revision == n { return false }
+    }
+    l.navigation.disk = .Writing(batch, revision)
+    true
+}
+
+pub fn Layouts.navigation_saved(mut l: Layouts, batch: core.RequestId, outcome: Result<(), LayoutFailure>) -> bool {
+    if l.navigation.disk is .Writing(id, revision) && id == batch {
+        l.navigation.disk = if outcome is .Ok(_) { .Stored(revision) } else { .Failed(revision) }
+        return true
+    }
+    false
+}
+
+pub fn Layouts.unreadable(mut l: Layouts) { l.navigation.disk = .Unreadable }

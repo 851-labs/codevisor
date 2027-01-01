@@ -2,31 +2,46 @@ namespace client.sidebar
 
 enum Saving {
     Pending(client.workspaces.WorkspaceChange)
-    Writing(client.workspaces.WorkspaceChange, core.RequestId)
+    Retry(client.workspaces.WorkspaceChange, u64)
+    Writing(client.workspaces.WorkspaceChange, core.RequestId, u64)
+    Accepted(client.workspaces.WorkspaceChange)
+    Waiting(client.workspaces.WorkspaceChange, core.RequestId, u64)
     Refused(client.workspaces.WorkspaceChange, str)
 }
 
 fn Saving.change(s: Saving) -> view client.workspaces.WorkspaceChange {
-    match s { .Pending(c) | .Writing(c, _) | .Refused(c, _) => c }
-}
-
-fn State.busy(s: State, id: client.workspaces.WorkspaceId) -> bool {
-    s.saving.any({ one => !(one is .Refused(_, _)) && one.change().workspace == id })
-}
-
-fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
-    if s.busy(change.workspace) { return }
-    s.saving.retain { one => one.change().workspace != change.workspace }
-    if known.machine(change.machine) is .Some(m) && m.reach is .Online(_) {
-        s.saving.push(.Pending(move change))
-    } else {
-        s.saving.push(.Refused(move change, "Machine offline"))
+    match s {
+        .Pending(c) | .Retry(c, _) | .Writing(c, _, _) | .Accepted(c) | .Waiting(c, _, _) | .Refused(c, _) => c
     }
 }
 
-fn State.next_change(s: State) -> Option<Msg> needs { client.workspaces.Filing } {
+fn State.busy(s: State, id: client.workspaces.WorkspaceId) -> bool {
+    s.saving.any({ one => one is .Writing(c, _, _) && c.workspace == id })
+}
+
+priv fn same_field(a: client.workspaces.Edit, b: client.workspaces.Edit) -> bool {
+    match a {
+        .Rename(_) => b is .Rename(_)
+        .Archive | .Restore => b is .Archive | .Restore
+        .Order { .. } => b is .Order { .. }
+        .MarkRead(chat, _) | .Unread(chat) => b is .MarkRead(other, _) | .Unread(other) && other == chat
+    }
+}
+
+fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
+    if known.machine(change.machine).is_none() { return }
+    s.saving.retain { one =>
+        let old = one.change()
+        old.machine != change.machine || old.workspace != change.workspace || !same_field(old.edit, change.edit)
+    }
+    s.saving.push(.Pending(move change))
+    s.revision += 1
+}
+
+fn State.next_change(s: State, known: client.workspaces.Snapshot) -> Option<Msg> needs { client.workspaces.Filing } {
     for one in s.saving {
-        if one is .Pending(c) {
+        if one is .Pending(c) | .Retry(c, _) && !s.busy(c.workspace)
+            && known.machine(c.machine) is .Some(m) && m.reach is .Online(_) {
             return .Some(.Sent(c.clone(), client.workspaces.Filing.ask(c.machine, .Change(c.clone()))))
         }
     }
@@ -36,24 +51,49 @@ fn State.next_change(s: State) -> Option<Msg> needs { client.workspaces.Filing }
 fn State.changed(
     mut s: State, id: core.RequestId, move result: Result<(), api.Failure>
 ) -> Option<Out> {
-    let i = s.saving.find_index({ one => one is .Writing(_, ticket) && ticket == id }) ?? return .None
-    let .Writing(change, _) = move (s.saving.remove(i) ?? return .None) else { return .None }
-    match move result {
-        .Ok(_) => {
-            if change.edit is .Archive { s.filed_archives.push(change.workspace.clone()) }
-            return .Some(.Saved(move change))
-        }
-        .Err(reason) => s.saving.push(.Refused(move change, reason.message()))
+    let i = s.saving.find_index({ one => one is .Writing(_, ticket, _) && ticket == id }) ?? return .None
+    let .Writing(change, _, attempts) = move (s.saving.remove(i) ?? return .None) else { return .None }
+    s.revision += 1
+    if result is .Err(why) && why.is_for_later() {
+        let n = if why is .Refused { status, .. } && status >= 500 { attempts + 1 } else { attempts }
+        if n >= 5 { s.saving.push(.Refused(move change, why.message())) }
+        else { s.saving.push(.Waiting(move change, id, n)) }
+        return .None
     }
-    .None
+    if result is .Err(.Refused { status: 404, .. }) && change.edit is .Archive {
+        s.saving.push(.Accepted(change.clone()))
+        return .Some(.Saved(move change))
+    }
+    if result is .Err(why) {
+        let reason = if why is .Refused { status: 404, .. } {
+            "Workspace no longer available"
+        } else { why.message() }
+        s.saving.push(.Refused(move change, move reason))
+        return .None
+    }
+    if change.edit is .Archive { s.filed_archives.push(change.workspace.clone()) }
+    s.saving.push(.Accepted(change.clone()))
+    .Some(.Saved(move change))
 }
 
-fn State.notices(s: State, mut rows: Vec<kit.navigation.Item>) {
+fn State.notices(s: State, known: client.workspaces.Snapshot, mut rows: Vec<kit.navigation.Item>) {
     for one in s.saving {
         if one is .Refused(c, reason) {
-            let item = kit.navigation.Item.new("retry:${c.workspace.text}", "Retry change", client.icons.Icon.Again.symbol())
+            let name = if known.workspace(c.workspace) is .Some(w) { w.title.clone() }
+                else if archived(known, c.workspace) is .Some(w) { w.title.clone() }
+                else { "workspace" }
+            let title = match c.edit {
+                .Rename(t) => "Retry rename to $t"
+                .Archive => "Retry archiving $name"
+                .Restore => "Retry restoring $name"
+                .Order { .. } => "Retry moving $name"
+                .Unread(_) | .MarkRead(_, _) => "Retry updating $name"
+            }
+            let item = kit.navigation.Item.new("retry:${c.workspace.text}", title, client.icons.Icon.Again.symbol())
             item.is_fixed = true
             item.subtitle = reason.clone()
+            item.tooltip = "$title. $reason"
+            item.accessibility_label = "${item.title}. $reason"
             item.height = 44.0
             rows.push(move item)
         }
@@ -62,14 +102,20 @@ fn State.notices(s: State, mut rows: Vec<kit.navigation.Item>) {
 
 pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.WorkspaceChange) {
     if c.edit is .Restore {
-        let i = known.archived.find_index({ w => w.id == c.workspace }) ?? return
+        let i = known.archived.find_index({ w => w.id == c.workspace && w.machine == c.machine }) ?? return
         let w = known.archived.remove(i) ?? return
         known.workspaces.push(move w)
         return
     }
-    let i = known.workspaces.find_index({ w => w.id == c.workspace }) ?? return
+    let i = known.workspaces.find_index({ w => w.id == c.workspace && w.machine == c.machine }) ?? return
     match c.edit {
-        .Rename(title) => known.workspaces[i].title = title.clone()
+        .Rename(title) => {
+            known.workspaces[i].title = title.clone()
+            let main = known.workspaces[i].main_chat.clone()
+            for tab in mut known.workspaces[i].tabs {
+                if tab.content is .Chat { id, .. } && main is .Some(key) && key == id { tab.title = title.clone() }
+            }
+        }
         .Archive => {
             let w = known.workspaces.remove(i) ?? return
             known.archived.push(move w)
@@ -99,7 +145,7 @@ pub fn edit(w: client.workspaces.Workspace, move what: client.workspaces.Edit) -
 
 /// A navigation event can confirm a change before its HTTP response.
 fn confirmed(c: client.workspaces.WorkspaceChange, rows: Vec<client.workspaces.Workspace>) -> bool {
-    let i = rows.find_index({ w => w.id == c.workspace }) ?? return c.edit is .Archive
+    let i = rows.find_index({ w => w.id == c.workspace && w.machine == c.machine }) ?? return c.edit is .Archive
     let w = rows[i]
     match c.edit {
         .Archive => false
@@ -121,7 +167,7 @@ test "a rejected workspace edit removes only its own overlay and retains the rea
     }
     let known = client.workspaces.Snapshot { workspaces: [w.clone()] }
     let id = core.RequestId.new(1)
-    s.saving.push(.Writing(edit(w, .Rename("Tasks")), id))
+    s.saving.push(.Writing(edit(w, .Rename("Tasks")), id, 0))
     s.show(known, .NewChat, 0)
     assert s.list.item("workspace:notes") is .Some(row) && row.title == "Tasks"
     assert known.workspaces[0].title == "Notes"
@@ -139,7 +185,7 @@ fn State.controls(
     s: State, mut row: kit.navigation.Item, w: client.workspaces.Workspace, known: client.workspaces.Snapshot
 ) {
     if row.is_fixed || s.busy(w.id) { return }
-    if s.groups.sync is .Ready && s.preferences.transfer is .Ready | .Writing(_, _) {
+    if s.groups.editable() && s.preferences.transfer is .Ready | .Cached | .Writing(_, _) {
         if s.groups.parent(w.id.text) == .Some("section:${client.filing.PINNED}") {
             row.actions.push(kit.navigation.Action {
                 symbol: client.icons.Icon.Unpin.symbol(), label: "Unpin ${row.title}"
@@ -150,7 +196,7 @@ fn State.controls(
             })
         }
     }
-    if known.machine(w.machine) is .Some(m) && m.reach is .Online(_) {
+    if known.machine(w.machine).is_some() {
         row.actions.push(kit.navigation.Action {
             symbol: client.icons.Icon.Archive.symbol(), label: "Archive ${row.title}"
         })

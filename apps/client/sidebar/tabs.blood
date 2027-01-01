@@ -103,7 +103,9 @@ pub fn State.follow(
     let first = !s.strips.contains(id)
     if first || changed {
         let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
-        if changed || items.len() > 1 { s.show(known, selection, now) }
+        if changed || items.len() > 1 || (known.workspace(id) is .Some(w) && w.tabs.len() > 1) {
+            s.show(known, selection, now)
+        }
     } else if (try s.strips.get(id)) is .Ok(strip) {
         if strip.active == active { return }
         let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
@@ -175,4 +177,24 @@ fn State.tab_menu(s: State, row: str, tab: Tab, mut menu: ui.Menu<Msg>) {
         }
         menu.item("Close Tab", .CloseTab(tab.clone()))
     }
+}
+
+test "the first restored strip hides panes closed while away even on an unselected page" {
+    let host = client.workspaces.MachineId { text: "desk" }
+    let id = client.workspaces.WorkspaceId { text: "notes" }
+    let w = client.workspaces.Workspace { id: id.clone(), title: "Notes", machine: host.clone() }
+    for key in ["main", "extra"] {
+        w.tabs.push(client.workspaces.Tab {
+            id: client.workspaces.TabId { text: key.clone() }, title: key.clone(), content: .Terminal
+        })
+    }
+    let known = client.workspaces.Snapshot { workspaces: [move w], machines: [
+        client.workspaces.Machine { id: host, name: "Desktop", kind: .Server, reach: .Connecting }
+    ] }
+    let s = State.new()
+    s.show(known, .NewChat, 0)
+    let extra = Tab { workspace: id.clone(), id: "extra" }.key()
+    assert s.list.item(extra).is_some()
+    s.follow(known, .NewChat, id, [], "", 1)
+    assert s.list.item(extra).is_none()
 }

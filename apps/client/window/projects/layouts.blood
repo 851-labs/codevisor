@@ -13,6 +13,7 @@ pub fn State.finish_layout_drags(mut s: State) {
 pub fn State.pending_layouts(mut s: State) -> (core.RequestId, Vec<client.pages.LayoutWrite>) {
     let batch = s.history.kept.layouts.next_batch()
     let writes: Vec<client.pages.LayoutWrite> = []
+    if move s.navigation_write(batch) is .Some(write) { writes.push(move write) }
     for page in mut s.pages {
         if move page.take_layout_write(batch) is .Some(write) { writes.push(move write) }
     }
@@ -23,6 +24,9 @@ pub fn State.finish_layout(
     mut s: State, batch: core.RequestId, outcome: Result<(), client.pages.LayoutFailure>
 ) -> Option<Msg> {
     let report: Option<Msg> = .None
+    if s.history.layouts.navigation_saved(batch, outcome) && outcome is .Err(.Write(why)) {
+        report = .Some(.LayoutFailed(why.clone()))
+    }
     for page in mut s.pages {
         if page.layout_saved(batch, outcome) && outcome is .Err(.Write(reason)) {
             report = .Some(.LayoutFailed(reason.clone()))

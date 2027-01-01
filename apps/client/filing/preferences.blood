@@ -1,17 +1,23 @@
 namespace client.filing
 
 /// A change stays visible while earlier writes complete. Only the rejected write is rolled back.
-pub struct Preference { pub key: str, pub value: Option<api.Json> }
+@derive(std.Json) enum Date { New, Stamped(api.SyncTimestamp) }
+@derive(std.Json) pub struct Preference {
+    pub key: str, pub value: Option<api.Json>
+    priv date: Date = .New
+}
 pub enum Transfer {
-    Needed, Reading(core.RequestId), Ready, Writing(core.RequestId, Vec<Preference>), Failed(str)
+    Cached, Needed, Reading(core.RequestId), Ready, Writing(core.RequestId, Vec<Preference>), Failed(str)
 }
 pub struct Preferences {
+    pub generation: u64 = 0
     priv saved: Vec<api.SyncEntry> = []
     priv queued: Vec<Preference> = []
     pub transfer: Transfer = .Needed
 }
 pub fn Preferences.new() -> Preferences { Preferences {} }
 pub fn Preferences.set(mut p: Preferences, key: str, move value: Option<api.Json>) {
+    p.generation += 1
     p.queued.retain { one => one.key != key }
     p.queued.push(Preference { key: key.clone(), value })
     if p.transfer is .Failed(_) { p.transfer = .Needed }
@@ -25,28 +31,53 @@ pub fn Preferences.get(p: Preferences, key: str) -> Option<api.Json> {
     .None
 }
 pub fn Preferences.pending(p: Preferences) -> bool { p.transfer is .Ready && !p.queued.is_empty() }
-pub fn Preferences.entries(p: Preferences, uuid: str, now: i64) -> Vec<api.SyncEntry> {
+pub fn Preferences.needs_stamp(p: Preferences) -> bool { p.queued.any({ one => one.date is .New }) }
+
+/// Timestamp at edit time. Reconnecting later must not make an older edit win.
+pub fn Preferences.stamp(mut p: Preferences, uuid: str, now: i64) {
+    if uuid.is_empty() { p.transfer = .Failed("Could not date the change."); return }
+    let stamp = p.next_stamp(uuid, now)
+    for one in mut p.queued {
+        if one.date is .New { one.date = .Stamped(stamp.clone()) }
+    }
+    p.generation += 1
+}
+priv fn Preferences.next_stamp(p: Preferences, uuid: str, now: i64) -> api.SyncTimestamp {
     let stamp = api.SyncTimestamp { wall_ms: now, device_id: uuid.clone(), counter: 0 }
     for e in p.saved {
         if e.timestamp.wall_ms >= stamp.wall_ms { stamp.wall_ms = e.timestamp.wall_ms + 1 }
     }
+    if p.transfer is .Writing(_, sent) {
+        for e in sent {
+            if e.date is .Stamped(t) && t.wall_ms >= stamp.wall_ms { stamp.wall_ms = t.wall_ms + 1 }
+        }
+    }
+    move stamp
+}
+pub fn Preferences.entries(p: Preferences, uuid: str, now: i64) -> Vec<api.SyncEntry> {
+    let next = p.next_stamp(uuid, now)
     let entries: Vec<api.SyncEntry> = []
     for one in p.queued {
         let value = one.value.clone() ?? api.Json { text: "null" }
+        let stamp = if one.date is .Stamped(old) { old.clone() } else { next.clone() }
         entries.push(change(one.key, move value, one.value.is_none(), stamp))
     }
     entries
 }
 pub fn Preferences.sent(mut p: Preferences, ticket: core.RequestId) {
-    if p.transfer is .Needed { p.transfer = .Reading(ticket) }
+    if p.transfer is .Needed | .Cached { p.transfer = .Reading(ticket) }
     else if p.pending() { p.transfer = .Writing(ticket, std.mem.take(mut p.queued)) }
 }
 pub fn Preferences.answer(mut p: Preferences, ticket: core.RequestId,
     move result: Result<api.SyncDocument, api.Failure>) {
     if !(p.transfer is .Writing(id, _) && id == ticket) && !(p.transfer is .Reading(id) && id == ticket) { return }
+    p.generation += 1
     match move result {
         .Ok(doc) => { p.saved = move doc.entries; p.transfer = .Ready }
-        .Err(reason) => p.transfer = .Failed(reason.message())
+        .Err(reason) => {
+            if reason.is_for_later() { p.queued = p.unsent() }
+            p.transfer = .Failed(reason.message())
+        }
     }
 }
 
@@ -62,4 +93,26 @@ test "a rejected preference write leaves a later change visible and ignores a st
     assert p.get("sidebar.rowDetail.handle") == .Some(api.Json.of(false))
     p.answer(id, .Ok(api.SyncDocument { namespace_: "client-preferences", entries: [] }))
     assert p.transfer is .Failed("Try again")
+}
+
+test "saving a pin after a restart preserves the edit date and a newer remote pin wins" {
+    let p = Preferences { transfer: .Ready }
+    let first: Vec<str> = ["blue"]
+    let last: Vec<str> = ["red"]
+    p.set("pins", .Some(api.Json.of(first)))
+    p.stamp("desk", 10)
+    let again = Preferences.new()
+    again.restore(p.record())
+    let newer = change("pins", api.Json.of(last), false, api.SyncTimestamp {
+        wall_ms: 20, device_id: "laptop", counter: 0
+    })
+    let doc = api.SyncDocument { namespace_: "client-preferences", entries: [newer] }
+    let id = core.RequestId.new(1)
+    again.sent(id)
+    again.answer(id, .Ok(doc.clone()))
+    assert again.entries("desk", 30)[0].timestamp.wall_ms == 10
+    let write = core.RequestId.new(2)
+    again.sent(write)
+    again.answer(write, .Ok(doc))
+    assert again.get("pins") == .Some(api.Json.of(last))
 }

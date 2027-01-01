@@ -297,6 +297,7 @@ fn State.hear_machines(mut s: State, move updates: Vec<client.workspaces.Machine
         }
         for one in move to_ask { s.chosen.harnesses.machines.want(.Some(one)) }
     }
+    if rows { s.project_navigation(now) }
     if machines { s.chosen.harnesses.follow(s.known.machines) }
     for one in move back { s.chosen.harnesses.machines.want(.Some(one)) }
     if machines { s.feed.set_machines(s.known.machines, now) }

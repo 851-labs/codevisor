@@ -1,0 +1,28 @@
+namespace client.pages
+
+@derive(std.Json, Eq) pub struct PendingClose {
+    pub machine: client.workspaces.MachineId
+    pub workspace: client.workspaces.WorkspaceId
+    pub pane: str
+    pub index: u64
+}
+
+/// Save accepted closes too. A cached listing from before the response still shows the pane.
+pub fn State.collect_closes(s: State, mut rows: Vec<PendingClose>) {
+    for r in s.removals {
+        rows.push(PendingClose {
+            machine: s.machine.clone(), workspace: s.id.clone(), pane: r.id.clone(), index: r.index
+        })
+    }
+}
+
+/// The layout was restored without these panes. Keep the server copy for rollback on refusal.
+pub fn State.resume_closes(mut s: State, w: client.workspaces.Workspace, rows: Vec<PendingClose>) {
+    for r in rows {
+        if r.machine == s.machine && r.workspace == s.id {
+            s.removals.push(Removal { id: r.pane.clone(), index: r.index, progress: .Queued })
+        }
+    }
+    s.remote = w.tabs.clone()
+    s.next_write = s.next_change()
+}
