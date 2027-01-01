@@ -1144,6 +1144,36 @@ test "a desktop opens on its workspace machine in a tab or split, and closing th
     }
 }
 
+test "leaving a desktop tab releases input and returning uses the existing stream" {
+    let d = open_window(1440.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    d.type_text("screen sharing")
+    d.key(.Enter)
+    rest(mut d)
+    d.click("Open Linux Desktop")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    let route = d.page.state.screen() ?? return assert false
+    let _ = d.page.state.desktop_batch(route)
+    d.send_msg(route.message(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 })))
+    press(mut d, .PreviousTab)
+    rest(mut d)
+    assert d.page.state.screen() is .None && d.page.state.hidden_desktop(route)
+    let hidden = d.page.state.desktop_batch(route) ?? return assert false
+    assert !hidden.receipt && hidden.requests.len() == 1 && hidden.requests[0] is .Release
+    press(mut d, .NextTab)
+    rest(mut d)
+    assert d.page.state.screen() == .Some(route.clone()) && !d.page.state.hidden_desktop(route)
+    let visible = d.page.state.desktop_batch(route) ?? return assert false
+    assert visible.requests.is_empty() && d.shows("Disconnect") && !d.shows("Send Clipboard")
+    press(mut d, .Close)
+    rest(mut d)
+    assert !d.page.state.hidden_desktop(route)
+}
+
 test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
     let d = open_window(1440.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")

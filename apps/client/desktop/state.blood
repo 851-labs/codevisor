@@ -183,6 +183,22 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
 }
 
+/// A hidden Linux desktop keeps decoding, but it cannot take control or count a presentation.
+pub fn State.hidden_batch(mut s: State) -> Batch {
+    s.requests.retain { job =>
+        job is .Key(_, false) | .Pointer(0, _, _) | .Release | .Close
+    }
+    if s.connection is .Live { control, .. } && !(control is .ViewOnly) {
+        s.release_input()
+        let _ = s.connection.on(.ControlChanged(.ViewOnly), 0)
+        s.requests.push(.Release)
+    }
+    s.timing.key = .Idle
+    let batch = s.batch()
+    batch.receipt = false
+    move batch
+}
+
 /// Release keys while we still own the lease. A toolbar click or a focus change
 /// may route the corresponding key-up to a completely different window.
 priv fn State.release_input(mut s: State) {

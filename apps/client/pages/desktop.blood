@@ -13,12 +13,17 @@ pub fn State.desktop(s: State) -> Option<(str, kit.dock.PaneId)> {
     .None
 }
 
-pub fn State.desktop_batch(mut s: State, pane: kit.dock.PaneId) -> Option<client.desktop.Batch> {
-    let i = s.selected
+pub fn State.hidden_desktop(s: State, tab: str, pane: kit.dock.PaneId) -> bool {
+    let i = s.index_of(tab) ?? return false
+    i != s.selected && s.tabs[i].leaves.any({ l => l.pane == pane && l.content is .Desktop(.Viewing(_)) })
+}
+
+pub fn State.desktop_batch(mut s: State, tab: str, pane: kit.dock.PaneId) -> Option<client.desktop.Batch> {
+    let i = s.index_of(tab) ?? return .None
     let j = s.tabs[i].leaves.find_index({ l => l.pane == pane && l.content is .Desktop(.Viewing(_)) }) ?? return .None
     let old = std.mem.replace(mut s.tabs[i].leaves[j].content, .Placeholder(.Empty))
     let .Desktop(.Viewing(part)) = move old else { return .None }
-    let batch = part.batch()
+    let batch = if i == s.selected { part.batch() } else { part.hidden_batch() }
     s.tabs[i].leaves[j].content = .Desktop(.Viewing(move part))
     .Some(move batch)
 }

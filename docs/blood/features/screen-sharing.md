@@ -2,7 +2,7 @@
 
 ## Left
 
-- [ ] (M) Open a running Linux desktop from New Tab and in a split, switch tabs and return to the right machine. Check both layouts against Swift with a live desktop.
+- [ ] (M) Match Swift’s pictures for a running Linux desktop opened from New Tab and in a split, including when I come back from another tab.
 - [ ] (M) Preview a live desktop from the Machine card without sending input, then open it in a tab or window. Match the light and dark Machine card pictures.
 - [ ] (M) Reopen the same window for the same machine and keep two machines visible at once. Today starting another viewer pauses the first.
 - [ ] (M) Offer the right desktop for the machine. Explain when the machine is missing, unsupported or has no desktop, and keep me from viewing this Mac through itself.
@@ -95,6 +95,10 @@ The test measures key send to the first changed decoded picture. The viewer meas
 | Linux, view only                     | Linux, control                                            |
 | ------------------------------------ | --------------------------------------------------------- |
 | ![View only](screens/linux-view.png) | ![Controlling a test terminal](screens/linux-control.png) |
+
+### Switching tabs
+
+New Tab and splits were checked against a running scratch Linux desktop. Switch to a new tab while controlling the desktop, then come back. The same VNC connection stays open and the desktop returns in View Only. Keeping the connection avoids taking over another viewer on return. Releasing control keeps a hidden tab from holding keys or a mouse button while I type elsewhere. A hidden picture does not count as presented. Closing the pane, leaving the workspace or starting a different viewer still releases the stream.
 
 ## Selecting a viewer
 

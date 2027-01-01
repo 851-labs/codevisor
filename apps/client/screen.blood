@@ -26,6 +26,10 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
     desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost
 } {
     let current = a.window.screen()
+    // A hidden tab still owns its stream. Reopening VNC here could displace a different viewer.
+    if current is .None && a.screen is .Attached(old, .Vnc) | .Ended(old) {
+        if a.window.hidden_desktop(old) { current = .Some(old.clone()) }
+    }
     if a.screen is .Attached(old, target) && current != .Some(old.clone()) {
         let detach = old.detach()
         if target is .Native(_) { mac_viewer.MacViewer.send(.Close) } else { desktops.Desktops.send(.Close) }
