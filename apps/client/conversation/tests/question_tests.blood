@@ -3,6 +3,8 @@ namespace client.conversation
 test "number keys choose on each page, Other takes text and Return sends one answer" {
     provide { client.samples.Chats, client.samples.Answers } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
+        say(mut d, .Request(.Some(.Question(client.samples.flag_questions()))))
+        d.draw_frames(2)
         assert d.shows("What should flag search match?")
         d.click("Message")
         d.key(.Char('3'))
@@ -41,6 +43,8 @@ test "an incoming question and a remote dismissal leave typing and the insertion
 test "a page timer cannot advance after navigating back and an old click cannot dismiss a new plan" {
     provide { client.samples.Chats } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
+        say(mut d, .Request(.Some(.Question(client.samples.flag_questions()))))
+        d.draw_frames(2)
         let first = d.page.state.questions.revision()
         d.send_msg(.CardInput(first, .Choose(0)))
         d.send_msg(.CardInput(first, .Next))
@@ -60,6 +64,8 @@ test "a page timer cannot advance after navigating back and an old click cannot 
 test "the selected answer stays checked when the keyboard highlight moves" {
     provide { client.samples.Chats } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
+        say(mut d, .Request(.Some(.Question(client.samples.flag_questions()))))
+        d.draw_frames(2)
         d.click("Both")
         d.advance_ms(300)
         d.click("Emoji picker")
@@ -74,6 +80,8 @@ test "the selected answer stays checked when the keyboard highlight moves" {
 test "Space advances after a quarter second on a single choice and stays on multiple choice" {
     provide { client.samples.Chats } {
         let d = open_chat("fix-search-for-flag-emoji-chat")
+        say(mut d, .Request(.Some(.Question(client.samples.flag_questions()))))
+        d.draw_frames(2)
         d.click("Message")
         d.key(.Down)
         d.key(.Space)
@@ -118,5 +126,16 @@ test "an arriving plan leaves the editor mounted even as I erase and replace the
         assert d.shows("Message")
         d.type_text("Try again")
         assert d.page.state.composer.text() == "Try again"
+    }
+}
+
+test "the pending question appears once with its introduction through an unrelated update" {
+    provide { client.samples.Chats } {
+        let d = open_chat("fix-search-for-flag-emoji-chat")
+        assert d.shows("How should search find a flag?")
+        assert !d.shows("Waiting for an answer") && !d.shows("Waiting for your answer")
+        say(mut d, .Waiting([]))
+        d.draw_frames(3)
+        assert d.shows("By country name") && !d.shows("Waiting for an answer")
     }
 }

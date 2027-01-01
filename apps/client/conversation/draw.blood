@@ -58,11 +58,14 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         let recovery = s.connection_position(column, p, mut v)
         let extra = if recovery is .Above { 36.0 } else { 0.0 }
         let scroller: Option<transcript.Thumb> = .None
+        let end: Option<f32> = .None
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
-            scroller = s.transcript.draw_under_bars(
+            let (thumb, bottom) = s.transcript.draw_with_end(
                 p, mut v, size.w, size.h, h + above + extra + COMPOSER_BOTTOM + GAP, 0.0
                 kit.video.Player.new(), .Quote, header
             )
+            scroller = move thumb
+            end = bottom
         }
         draw_fade(y - above - extra, size, p, mut v)
         match recovery {
@@ -115,11 +118,18 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, 
         }
         if accessory { s.children.draw_count(x + 12.0, y - above, p, mut v) }
         if ask > 0.0 {
-            kit.place(mut v, "questions", ui.Rect.new(x, y - above_questions + goal + strip, column, ask)) { mut v =>
+            let inline = s.questions.in_turn()
+            let width = if inline { std.num.min(column, 620.0) } else { column }
+            let top = y - above_questions + goal + strip
+            // The answer stays reachable when reading earlier messages or when there are other controls.
+            if inline && s.transcript.is_at_end() && above == ask + 8.0 && end is .Some(last) {
+                top = std.num.min(top, std.num.max(header, last + 32.0))
+            }
+            kit.place(mut v, "questions", ui.Rect.new(x, top, width, ask)) { mut v =>
                 let revision = s.questions.revision()
                 v.scope("request", { (move m: client.questions.Msg) -> Msg => .CardInput(revision, move m) }) { mut v =>
                     let permits = owns_keys && s.composer.allows_answer_keys() && s.search is .Closed
-                    s.questions.draw(column, p, permits, mut v, proposal)
+                    s.questions.draw(width, p, permits, mut v, proposal)
                 }
             }
         }

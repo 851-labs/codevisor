@@ -2,7 +2,22 @@ namespace client.samples
 
 fn flag_question() -> client.chats.Questionnaire {
     client.chats.Questionnaire {
-        id: "flag-matching", questions: [
+        id: "flag-matching", message: "Flags are two letters each.", questions: [
+            client.chats.Question {
+                id: "search", title: "How should search find a flag?", other: true
+                options: [
+                    client.chats.AnswerOption { label: "By country name" }
+                    client.chats.AnswerOption { label: "By country code" }
+                    client.chats.AnswerOption { label: "Both" }
+                ]
+            }
+        ]
+    }
+}
+
+pub fn flag_questions() -> client.chats.Questionnaire {
+    client.chats.Questionnaire {
+        id: "flag-pages", questions: [
             client.chats.Question {
                 id: "search", title: "What should flag search match?", other: true
                 options: [
