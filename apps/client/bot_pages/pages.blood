@@ -6,6 +6,7 @@ pub fn Pages.show(mut p: Pages, key: str, machine: client.workspaces.MachineId, 
     for item in mut p.pages {
         if item.key != key { continue }
         if item.state.session != b.session_id { item.state = State.new(machine, b) }
+        item.state.mount(b)
         return
     }
     p.pages.push(Open { key: key.clone(), state: State.new(machine, b) })

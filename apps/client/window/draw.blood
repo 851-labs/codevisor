@@ -182,7 +182,10 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
     kit.place(mut v, "content", room) { mut v =>
         if s.side is .Bots {
             v.scope("bots", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
-                s.bots.page(s.panes.placement(.Sidebar) is .Beside, ui.Size { w: room.w, h: room.h }, p, mut v)
+                s.bots.page(
+                    s.panes.placement(.Sidebar) is .Beside, ui.Size { w: room.w, h: room.h },
+                    s.commands.keymap, p, mut v
+                )
             }
         } else if s.shown is .Archived(_) {
             v.scope("archived", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>

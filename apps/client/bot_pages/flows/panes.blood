@@ -63,7 +63,7 @@ fn Topic.present(t: Topic, mut panes: Vec<Pane>, now: u64) {
         if pane.page is .Thread(id) && id == t.id { pane.chat.present(move items, now); return }
     }
 }
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+fn State.draw_chat(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     for pane in s.panes {
         if pane.page != s.page { continue }
         let page = pane.page.clone()

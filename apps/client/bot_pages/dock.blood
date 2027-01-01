@@ -1,0 +1,82 @@
+namespace client.bot_pages
+
+/// Cached history has no workspace until its bot arrives from the directory.
+enum Deck { Cached, Mounted(client.workspaces.Workspace, client.pages.State) }
+
+fn State.mount(mut s: State, b: api.Bot) {
+    if b.workspace_id.is_empty() || b.is_archived { s.deck = .Cached; return }
+    let id = client.workspaces.WorkspaceId { text: std.text.lower(b.workspace_id) }
+    if s.deck is .Mounted(old, _) && old.id == id { return }
+    let w = client.workspaces.Workspace {
+        id, machine: s.machine.clone(), title: b.name.clone(), project_id: b.project_id.clone()
+        root: if b.root_path.is_empty() { .None } else { .Some(b.root_path.clone()) }
+    }
+    let chat = client.workspaces.ChatId { text: std.text.lower(s.session) }
+    let page = client.pages.State.hosted(w, b.name, chat)
+    s.deck = .Mounted(move w, move page)
+}
+
+pub fn State.draw(
+    s: State, size: ui.Size, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    if s.home() && s.deck is .Mounted(_, page) {
+        v.stack("deck", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            page.draw_hosted(
+                keys, size, p, mut v, { (move m: kit.dock.Msg) -> Msg => .Dock(.Panes(m)) },
+                { (move m: client.pages.Msg) -> Msg => .Dock(move m) }
+            ) { mut v, room => s.draw_chat(room, p, mut v) }
+        }
+    } else { s.draw_chat(size, p, mut v) }
+}
+
+fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>) {
+    let .Mounted(w, page) = move std.mem.replace(mut s.deck, .Cached) else { return }
+    let _ = cmds.scope({ (move x: client.pages.Msg) -> Msg => .Dock(move x) }) { mut c =>
+        page.on(move m, mut c)
+    }
+    s.deck = .Mounted(move w, move page)
+}
+
+pub fn State.layout_snapshot(s: State) -> Option<client.pages.LayoutSnapshot> {
+    if s.home() && s.deck is .Mounted(_, page) { return .Some(page.layout_snapshot()) }
+    .None
+}
+
+pub fn Pages.apply_layout(
+    mut p: Pages, key: str, move action: client.pages.LayoutAction, focus: bool, mut cmds: ui.Cmds<Msg>
+) -> Result<(), client.pages.LayoutError> {
+    match action {
+        .Split(_, _) | .Move(_, _, _) | .Resize(_, _, _, _) => {}
+        .NewTab | .Detach(_) | .ReorderTabs(_) => return .Err(.InvalidTarget)
+    }
+    let i = p.pages.find_index({ item => item.key == key && item.state.home() }) ?? return .Err(.MissingTab)
+    let .Mounted(w, page) = move std.mem.replace(mut p.pages[i].state.deck, .Cached) else { return .Err(.MissingTab) }
+    let result = cmds.scope({ (move m: client.pages.Msg) -> Msg => .Dock(move m) }) { mut c =>
+        page.apply_layout(move action, focus, mut c)
+    }
+    p.pages[i].state.deck = .Mounted(move w, move page)
+    result
+}
+
+pub fn Pages.ask_docks(mut p: Pages, selected: Option<str>) -> Vec<(str, Msg)> needs { client.pages.Services } {
+    let out: Vec<(str, Msg)> = []
+    for item in mut p.pages {
+        let shows = selected is .Some(key) && item.key == key && item.state.home()
+        if !shows && !(item.state.deck is .Mounted(_, d) && d.pending_content()) { continue }
+        let .Mounted(w, page) = move std.mem.replace(mut item.state.deck, .Cached) else { continue }
+        for m in move page.ask(w, shows) { out.push((item.key.clone(), .Dock(move m))) }
+        item.state.deck = .Mounted(move w, move page)
+    }
+    out
+}
+
+pub fn Pages.deliver_docks(p: Pages, mut events: Vec<client.contents.PaneEvent>) -> Vec<(str, Msg)> {
+    let out: Vec<(str, Msg)> = []
+    for item in p.pages {
+        if events.is_empty() { break }
+        if item.state.deck is .Mounted(_, page) {
+            for m in move page.deliver(mut events) { out.push((item.key.clone(), .Dock(move m))) }
+        }
+    }
+    out
+}
