@@ -62,3 +62,6 @@ pub service Plugins {
     fn ask(machine: MachineId, request: PluginRequest, fields: Vec<(str, str)>) -> core.RequestId
     fn take_events() -> Vec<PluginEvent>
 }
+
+/// A card opens a review, never an install or a sign-in without confirmation.
+@derive(Eq, Show) pub enum PluginLink { Catalog(str), Installed(str), Unavailable }

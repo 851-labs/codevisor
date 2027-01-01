@@ -36,3 +36,46 @@ fn Record.question_owner(r: Record, id: str) -> Option<u64> {
     }
     .None
 }
+
+priv fn card(id: str, state: api.PluginSetupState, req: api.PluginSetupRequest) -> Option<client.chats.Interaction> {
+    let outcome: client.chats.Outcome = match state {
+        .Pending => .Waiting
+        .Connected => .Answered([])
+        .Unrecognized(_) => return .None
+    }
+    let link: client.workspaces.PluginLink = if req.server_id is .Some(server) && !server.is_empty() {
+        .Installed(server.clone())
+    } else if req.catalog_id is .Some(catalog) && !catalog.is_empty() {
+        .Catalog(catalog.clone())
+    } else { .Unavailable }
+    let description = std.text.trim(req.description ?? "")
+    let sentences = std.text.split(description, ". ")
+    let text = if description.is_empty() { req.reason.clone() }
+        else if sentences.len() > 1 { "${sentences[0]}." } else { description.clone() }
+    .Some(client.chats.plugin_card(id, req.name, text, move link, move outcome))
+}
+
+fn plugin_history(item: api.TranscriptItem, mut parts: Vec<client.chats.Part>) {
+    let .Some(entries) = item.plugin_setups else { return }
+    for entry in entries {
+        if card(entry.id, entry.state, entry.request) is .Some(a) { parts.push(.Asked(a.clone())) }
+    }
+}
+
+fn Record.receive_plugin(mut r: Record, payload: api.Json, said: Said, mut changes: Vec<client.chats.Change>) {
+    let event = payload.read<api.PluginSetupPayload>() ?? return
+    let a = card(event.setup_id, event.state, event.request) ?? return
+    let i = if r.question_owner(event.setup_id) is .Some(owner) { owner }
+        else if event.state is .Pending { r.turn_index(said) ?? return }
+        else { return }
+    let .Turn(turn) = r.items[i] else { return }
+    let next = turn.clone()
+    let at = turn.parts.find_index({ part => part is .Asked(old) && old.request.id == event.setup_id })
+    if at is .Some(j) {
+        let .Asked(old) = turn.parts[j] else { return }
+        if old.plugin().is_none() || old.outcome is .Answered(_) || old == a { return }
+        next.parts[j] = .Asked(move a)
+    } else { next.parts.push(.Asked(move a)) }
+    r.items[i] = .Turn(move next)
+    changes.push(.Item(r.items[i].clone()))
+}

@@ -22,6 +22,11 @@ fn State.on_page_out(
             let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
             s.choose(.OpenProgress, .Text(move saved))
         }
+        .Some(.PluginSettings(link)) => {
+            let space = s.known.workspace(s.pages[i].id()) ?? return
+            s.chosen.plugins.follow(space.machine, link)
+            s.open_settings(.Some(client.settings.places.Link { place: .Plugins }), cmds.now())
+        }
         .Some(.AccountSettings(chat, issue)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
             let link = match agent_of(space, chat) {

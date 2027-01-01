@@ -64,3 +64,29 @@ test "the answer stays above the continuation named by a setup resolution" {
     assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.setup_request() == .Some(.Chrome(.SetUp))
     assert r.items[1] is .Turn(t) && t.id == "next" && t.progress is .Running(.Thinking)
 }
+
+test "a connected plugin updates its own turn after the agent moved on and a replay cannot reopen it" {
+    let info = r#""plugin":"library","catalogId":"lib","name":"Library","reason":"Read notes","auth":"fields""#
+    let capabilities = r#"{"tools":[],"events":[],"skills":[],"panes":[],"ingress":[]}"#
+    let machine = r#"{"id":"m","name":"Here"}"#
+    let request = "{$info,\"machine\":$machine,\"capabilities\":$capabilities}"
+    let card = "{\"id\":\"install\",\"state\":\"pending\",\"request\":$request}"
+    let first = answer("first", "", ",\"pluginSetups\":[$card]")
+    let next = answer("next", "Working", r#","isGenerating":true"#)
+    let r = Record.of(std.json.decode<api.TranscriptPage>(page(1, [first, next], ""))?)
+    assert r.request().is_none()
+    let .Turn(turn) = r.items[0] else { assert false; return }
+    assert turn.parts[0] is .Asked(a) && a.outcome is .Waiting && a.plugin() is .Some(.Catalog("lib"))
+    let changes: Vec<client.chats.Change> = []
+    let outgoing: Vec<Outgoing> = []
+    for state in ["connected", "pending"] {
+        let text = "{\"sessionUpdate\":\"plugin_setup\",\"setupId\":\"install\",\"state\":\"$state\",\"request\":$request}"
+        r.take(api.EventEnvelope {
+            id: 2, server_id: "s", kind: .SessionOutput, subject_id: "s"
+            created_at: "2026-01-01T00:00:11.000Z", payload: api.Json { text }
+        }, mut outgoing, mut changes)
+    }
+    assert changes.len() == 1 && r.request().is_none()
+    assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.outcome is .Answered(_)
+    assert r.items[1] is .Turn(t) && t.parts.len() == 1 && t.parts[0] is .Said(_)
+}
