@@ -12,6 +12,9 @@ pub fn State.draw(
         .Desktop(part) => v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
             part.draw(size, p, mut v)
         }
+        .Side(part) => v.scope("side", { (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut v =>
+            part.draw(size, p, mut v)
+        }
         .Chat(part) => v.scope("chat", { (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut v =>
             part.draw(size, p, mut v, header)
         }

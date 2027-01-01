@@ -16,7 +16,7 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
         let .Chat(chat) = move leaf.content else { return }
         chat.end_presentation()
         Kept.Controller(.Chat(move chat), move leaf.terminal_resource)
-    } else if leaf.content is .Shell(_) {
+    } else if leaf.content is .Shell(_) | .Side(_) {
         Kept.Controller(move leaf.content, move leaf.terminal_resource)
     } else {
         s.remember(move leaf.content)

@@ -157,7 +157,7 @@ pub fn State.place(s: State) -> Place {
     match t.leaves[t.focused_leaf()].content {
         .Shell(_) => .Shell, .Editor(_) => .Editor, .Review(_) => .Review
         .Chat(_) => .Chat
-        .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
+        .Side(_) | .NewTab(_) | .Placeholder(_) | .Desktop(_) | .Simulator(_) => .Other
     }
 }
 pub fn State.allows(s: State, a: Action) -> bool {

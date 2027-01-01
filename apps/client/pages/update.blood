@@ -10,7 +10,12 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .RetryPane(id) => s.retry_pane(id)
         .Edited(sent) => { s.edits.sent(sent); return .None }
-        .Written(answer) => s.written(answer, mut cmds)
+        .Written(answer) => {
+            if s.side_request(answer.id) is .Some((tab, pane)) {
+                return s.on_content(tab, pane, .Side(.Answer(move answer)), mut cmds)
+            }
+            s.written(answer, mut cmds)
+        }
         .PaneMenu(id, pane) => {
             if s.selected_id() == id { s.pane_menu(pane, mut cmds) }
             return .None
@@ -125,7 +130,7 @@ pub fn State.focus_current<M>(mut s: State, mut cmds: ui.Cmds<M>) {
     let leaf = t.leaves[t.focused_leaf()]
     s.entry = .Idle
     if leaf.content.surface() is .Some(field) { cmds.focus(field); return }
-    if leaf.content is .Chat(_) { s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane) }
+    if leaf.content is .Chat(_) | .Side(_) { s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane) }
     cmds.focus(t.panes.pane_id(leaf.pane))
 }
 priv fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Option<(u64, u64)> {
@@ -162,12 +167,17 @@ priv fn State.on_content(
         if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
     }
     let edited = part.has_edits()
-    if (edited || part is .Chat(_) | .Shell(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
+    if (edited || part is .Chat(_) | .Shell(_) | .Side(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
         s.touched.push((tab.clone(), pane))
     }
     if edited { s.tabs[i].lifetime = .Permanent }
     match out {
+        .Some(.Reserve(key)) => s.tabs[i].leaves[j].origin = .Shared(key.clone())
         .Some(.Becomes { title, content }) => {
+            if s.selected == i && s.tabs[i].panes.focused() == pane
+                && (content is .NewChat || s.tabs[i].leaves[j].descriptor is .NewChat) {
+                s.entry = .AwaitingSurface(tab.clone(), pane)
+            }
             s.tabs[i].lifetime = .Permanent
             let leaf = s.tabs[i].leaves[j]
             if leaf.title == title && leaf.descriptor == content && before == edited { return .None }
@@ -270,7 +280,14 @@ pub fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>) -> Ve
                 } else { l.content.accepts(e) }
             }) is .Some(i) {
                 let event = events.remove(i) catch { std.NotFound => continue }
-                let msg = client.contents.Msg.event(move event)
+                let msg: client.contents.Msg = if l.content is .Side(_) {
+                    match move event {
+                        .Upload(e) => .Side(.Compose(.Uploaded(move e)))
+                        .Model(e) => .Side(.Compose(.Model(move e)))
+                        .Found(_) | .Browser(_) | .Answered(_) | .Image(_) | .Body(_) | .Chat(_)
+                        | .Document(_) | .Review(_) | .Terminal(_) => continue
+                    }
+                } else { client.contents.Msg.event(move event) }
                 out.push(.Content { tab: tab.id.text.clone(), pane: l.pane, msg: move msg })
             }
         }
@@ -343,6 +360,15 @@ pub fn State.chat_message(s: State, chat: client.workspaces.ChatId, move msg: cl
             if leaf.descriptor is .Chat { id, .. } && id == chat {
                 return .Some(.Content { tab: tab.id.text.clone(), pane: leaf.pane, msg: move msg })
             }
+        }
+    }
+    .None
+}
+
+priv fn State.side_request(s: State, id: core.RequestId) -> Option<(str, kit.dock.PaneId)> {
+    for tab in s.tabs {
+        for leaf in tab.leaves {
+            if leaf.content is .Side(part) && part.awaits(id) { return .Some((tab.id.text.clone(), leaf.pane)) }
         }
     }
     .None
