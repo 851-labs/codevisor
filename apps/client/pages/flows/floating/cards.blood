@@ -3,7 +3,6 @@ namespace client.pages
 
 struct Card {
     tab: str, pane: kit.dock.PaneId, frame: Frame
-    natives: kit.NativeState = kit.NativeState.new()
 }
 /// A card is a region of the keyboard, as a pane of the dock is.
 priv fn card_region(tab: str, pane: kit.dock.PaneId) -> ui.Id { ui.key("floating").child(tab).child("pane-${pane.n}") }

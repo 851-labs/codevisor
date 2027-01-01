@@ -43,7 +43,6 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             workspace: s.id.clone(), machine: s.machine.clone(), edit: .Unread(move chat)
         }))
         .ClosedAnswer(e) => { s.closed_answer(move e, mut cmds); return .None }
-        .WindowNative(key, m) => { s.window_native(key, move m, mut cmds); return .None }
         .ReturnWindow(key) => { s.return_window(key, mut cmds); return .None }
         .FloatFocused => {
             let id = s.selected_id().to_owned()

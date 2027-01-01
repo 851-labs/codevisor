@@ -32,13 +32,13 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] A test notification arrives with our icon, and clicking it leaves the view alone. With notifications turned off for Codevisor in Windows, the settings say so and lead to the right page, and after allowing them there the hint goes away.
 - [x] With "System" as the appearance each window opens in the theme of Windows, and follows when it changes.
 - [x] Web pages open in tabs, splits and windows of their own, and move between them with what was typed. Links, popups with a form, questions, downloads, choosing a file, find, zoom, developer tools and the app's shortcuts work from inside a page. When Chromium ends by itself the page says so, and Try Again or Ctrl+R brings it back.
+- [x] Several windows: a pane in its own window keeps working when the main one closes, and goes back to its place when its own closes. It comes back after a restart. Ctrl+Q asks once in the window in front, and Ctrl+, opens the settings from each. Nothing uses the processor while nobody does anything.
+- [x] The Notifications page has the sections, the order and the controls of the Mac's in both themes. Only what it says about permission is Windows' own.
 
 ## Left
 
-- [ ] Compare Notifications again after the settings changes. In both themes the Windows sample shows an extra permission warning, different section names and a different sidebar order. The custom list starts below the fold.
 - [ ] Listen to the previews and the test alert on hardware with an audio device.
 - [ ] Really sign out with the app open. The trial used the Restart Manager, which sends the same messages.
-- [ ] Work in several windows and check focus, close and reopen.
 - [ ] Check 150% on a larger display and move the window between screens of different scales. The single 1280 × 800 display offered only 100% and 125% in Windows Settings.
 - [ ] On hardware, resume from sleep and continue the chat. On the VM, `powercfg /a` reports no standby state and no hibernation.
 - [ ] Check the fresh install on bare Windows 11 x64 and Arm64 with hardware graphics.

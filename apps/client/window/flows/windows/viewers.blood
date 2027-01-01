@@ -104,17 +104,19 @@ fn State.draw_viewer(s: State, id: u64, mut v: ui.View<Msg>) {
     let i = s.windows.viewers.find_index({ item => item.id == id }) ?? return
     let p = s.tools.palette(v.look())
     let size = ui.Size { w: v.width(), h: v.height() }
-    if s.windows.viewers[i].display is .Active(part) {
-        v.scope("viewer", { (move m: client.desktop.Msg) -> Msg => .Viewer(id, .Input(move m)) }) { mut v =>
-            part.draw(size, p, mut v)
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if s.windows.viewers[i].display is .Active(part) {
+            v.scope("viewer", { (move m: client.desktop.Msg) -> Msg => .Viewer(id, .Input(move m)) }) { mut v =>
+                part.draw(size, p, mut v)
+            }
+        } else {
+            let style = v.style(ui.Style { bg: .Some(p.content_background) })
+            v.col("paused", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style }) { mut v =>
+                kit.button(mut v, "open", "Open Desktop", kit.Button {}, p, .Viewer(id, .Resume))
+            }
         }
-    } else {
-        let style = v.style(ui.Style { bg: .Some(p.content_background) })
-        v.col("paused", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style }) { mut v =>
-            kit.button(mut v, "open", "Open Desktop", kit.Button {}, p, .Viewer(id, .Resume))
-        }
+        s.draw_natives(.Viewer(id), p, mut v)
     }
-    s.draw_natives(.Viewer(id), p, mut v)
 }
 
 pub fn State.take_simulators(mut s: State) -> Vec<client.simulator.Mount> {

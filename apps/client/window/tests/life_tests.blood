@@ -139,7 +139,8 @@ priv fn quitting_by_key<P: ui.App<Msg>>(mut d: kit.testing.TestWindow<P, Msg>) -
     if !(d.scene.waiting_alert() is .Some(_)) && d.scene.menus.dialogs.is_empty() { return "asked nothing" }
     serve_drawn(mut d)
     d.advance_ms(400)
-    if !d.shows("Do not ask me again") { return "showed nothing" }
+    let .Some(at) = d.scene.place_named("Do not ask me again") else { return "showed nothing" }
+    if at.x < 0.0 || at.y < 0.0 { return "asked out of sight" }
     d.click("Quit")
     serve_drawn(mut d)
     // Nothing answers here whether a setting was saved, and the app waits only so long.
@@ -152,7 +153,7 @@ test "quit has its key and shows its question while the app still starts" {
     assert d.page.state.launch.covered()
     assert quitting_by_key(mut d) == "asked and quit"
 }
-test "quit has its key and shows its question over a file and in the window of a pane" {
+test "quit has its key and its question over a file, and also in the window of a pane, which opens the settings too" {
     let d = open_window(1280.0, client.samples.snapshot())
     let logo = client.media.Source { origin: .Local("logo.png"), kind: .Picture, name: "logo.png" }
     d.send_msg(Msg.preview([logo], 0, ui.Id.none()))
@@ -169,6 +170,9 @@ test "quit has its key and shows its question over a file and in the window of a
     rest(mut e)
     let key = e.page.state.pages[i].windows()[0].key
     let pane = kit.testing.TestWindow.open(820.0, 680.0, OutsidePage { state: move e.page.state, key })
+    pane.draw_frames(2)
+    pane.key(.Char(','), ui.Mods { cmd: true })
+    assert pane.page.state.settings is .Some(_)
     assert quitting_by_key(mut pane) == "asked and quit"
 }
 
