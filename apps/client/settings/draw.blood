@@ -1,13 +1,13 @@
 /// How the settings look: the list of pages under the search, and to its right the page under its bar.
 namespace client.settings
 
-priv const LIST_WIDTH: f32 = 220.0
+priv const LIST_WIDTH: f32 = 185.0
 /// The list gives way in a narrow window.
 priv const MAX_LIST_SHARE: f32 = 0.38
 /// Longer lines than on a page this wide are hard to read, and a switch is too far from its name.
-priv const MAX_PAGE_WIDTH: f32 = 640.0
+priv const MAX_PAGE_WIDTH: f32 = 675.0
 priv const PAGE_PADDING: f32 = 20.0
-priv const PAGE_TOP: f32 = kit.SPACE_M
+priv const PAGE_TOP: f32 = PAGE_PADDING
 priv const PAGE_BOTTOM: f32 = 28.0
 
 /// In all of `size`.
@@ -107,9 +107,7 @@ priv fn State.draw_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         v.describe_heading(1)
         if s.place is .Projects {
             let add = Msg.Form(.Send(.Project(.Add), .Press))
-            v.key(.Char('n'), ui.Mods { cmd: true, shift: true }, .Form(.Send(.Project(.Add), .Press)))
-            v.key(.Char('r'), ui.Mods { cmd: true }, .Form(.Send(.Project(.Refresh), .Press)))
-            let name = kit.tooltip_text("Add Project", kit.key_symbols("shift+cmd+n"))
+            let name = "Add Project"
             kit.toolbar_button(mut v, "add", name, client.icons.Icon.Add.symbol(), kit.ControlState {}, p, move add)
             kit.tooltip(mut v, "add", s.tooltips, name) { move m => .Tooltip(move m) }
         }

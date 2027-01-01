@@ -56,3 +56,7 @@ Changing a destination or a project default queues a local write immediately. Th
 After building the server, client and drive tool, run `node packages/blood/scripts/project-recovery.mjs` on Linux or macOS. It pauses a disposable server, kills the client without shutdown, restarts both and checks the recovered choice. It also forces a disk error and checks that retry releases the remote change.
 
 The project list opens a group from the entire row. Branches come from every online Git checkout. Replies merge in checkout order, so the first nonempty listing supplies the default marker even if another machine responds first. A failed checkout leaves the other machines’ branches available. Reload Branches retries the lookup.
+
+Storage in Settings → Projects lists online computers, excluding sandboxes. Selecting another disk asks for confirmation in that machine’s row so the other machines remain usable. Only a copy in progress can be cancelled. A failed operation first reloads the machine’s current storage state. It never repeats a move automatically.
+
+For the Swift Projects reference, use `./b drive start --samples --all-online --size 900x872 --light` or `--dark`. Open Settings and choose Projects. All three demo machines are online in the Swift capture. Without the flag the demo server is offline, as in the disconnected sidebar example.

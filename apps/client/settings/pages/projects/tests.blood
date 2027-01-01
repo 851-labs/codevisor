@@ -221,6 +221,7 @@ test "a storage move needs a connected destination and confirmation, including a
 test "the wire format for a move shows progress and allows cancellation only while copying" {
     let text = "{\"diskId\":\"system\",\"connected\":true,\"disks\":[],\"move\":"
     let body = "{\"state\":\"copying\",\"diskId\":\"spare\",\"copiedBytes\":500000,\"totalBytes\":1000000}}"
+    // A decoding failure must fail this test before any move is shown.
     let info = std.json.decode<api.MachineStorage>("$text$body") ?? return assert false
     assert storage_status(info) == "Moving 500 KB of 1 MB"
     let id = core.RequestId.new(12)
