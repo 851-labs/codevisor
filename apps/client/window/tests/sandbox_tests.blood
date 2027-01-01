@@ -1,7 +1,7 @@
 namespace client.window
 
 priv fn settle_setup(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
-    for _ in 0..18 {
+    for _ in 0..32 {
         let messages = d.page.state.take_news()
         if messages.is_empty() { rest(mut d); d.redraw(); return }
         for m in move messages { d.send_msg(m) }
@@ -15,7 +15,8 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
         d.click("Machine")
         rest(mut d)
         d.click("Linux · Private repository")
-        rest(mut d)
+        settle_setup(mut d)
+        assert d.says("couldn’t be cloned")
         d.click("Message")
         assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
@@ -30,24 +31,39 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
         assert d.shows("Message")
     }
 }
-test "no capacity returns to the editable prompt without a new machine" {
+test "capacity is known before send and changing profiles keeps the draft" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
         d.click("Machine")
         rest(mut d)
-        d.click("GPU · At capacity")
+        d.click("GPU · At capacity, Full")
         rest(mut d)
         d.click("Message")
         assert d.focused_name().starts_with("Message")
         d.type_text("Check emoji search")
         d.key(.Enter)
         settle_setup(mut d)
-        assert d.shows("Choose Profile")
-        d.click("Choose Profile")
+        assert d.shows("Check Again")
+        d.click("Check Again")
         settle_setup(mut d)
-        assert d.focused_name().starts_with("Message")
-        assert d.page.state.known.machines.len() == 3
+        assert d.shows("Check Again")
+        d.click("Machine")
+        rest(mut d)
+        d.type_text("Desktop")
+        rest(mut d)
+        d.click("Desktop · No eligible host, No eligible host")
+        settle_setup(mut d)
+        assert d.shows("Check Again")
+        d.click("Machine")
+        rest(mut d)
+        d.click("Linux")
+        settle_setup(mut d)
+        d.click("Message")
+        d.key(.Enter)
+        settle_setup(mut d)
+        assert d.page.state.title() == "Check emoji search"
+        assert d.page.state.known.machines.len() == 4
     }
 }
 
@@ -131,5 +147,41 @@ test "the sandbox sheets cancel without saving and submit the active profile fie
         d.click("Add Profile")
         settle_setup(mut d)
         assert d.shows("Build Linux") && !d.shows("New Profile")
+    }
+}
+
+test "an uploaded attachment survives an unsupported sandbox send and a switch back to the host" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        settle_setup(mut d)
+        d.type_text("Check this file")
+        let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
+        d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
+        settle_setup(mut d)
+        d.click("Machine")
+        rest(mut d)
+        d.click("Linux")
+        settle_setup(mut d)
+        d.click("Message")
+        d.key(.Enter)
+        settle_setup(mut d)
+        assert d.shows("Edit Message")
+        d.click("Edit Message")
+        settle_setup(mut d)
+        d.click("Machine")
+        rest(mut d)
+        d.click("This Mac")
+        settle_setup(mut d)
+        d.click("Message")
+        d.key(.Enter)
+        for _ in 0..12 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            if d.page.state.shown is .Workspace(_) { break }
+        }
+        let events = client.chats.Chats.take_events()
+        assert events.any({ e => e.changes.any({ change =>
+            change is .Item(.Prompt(p)) && p.text == "Check this file"
+                && p.attachments.len() == 1 && p.attachments[0].name == "diagram.png"
+        }) })
     }
 }
