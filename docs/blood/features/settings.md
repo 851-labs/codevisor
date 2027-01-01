@@ -16,6 +16,19 @@ Open Settings with ⌘, and use ⌘[ / ⌘] for local Back/Forward. General is i
 
 **Reconsider** Local deletion and automatic retention have very different scopes. Repeat device scope on the final action.
 
+## Left
+
+- [ ] (M) Open Settings in a window of its own, with the size, the sidebar order, the spacing and the switches of the Swift app in light and dark. Today it covers the main window.
+- [ ] (M) Change a setting that counts on all my machines: usage analytics, crash reports, the experiments and how long archived chats are kept. Today they are kept only on this computer, and the time for archived chats not at all.
+- [ ] (S) Let Codevisor open when I log in, and see when the system has turned that off.
+- [ ] (S) Choose Stable or Alpha, with the choice locked while an update is checked or installed. This waits for the updater.
+- [ ] (S) Grant Full Disk Access from General and see it change after I come back. Screen Recording and Accessibility are there, and I have tried their buttons only with made-up answers.
+- [ ] (M) Delete all app data on this Mac, with Delete and Restart, a clear scope and a message if something couldn't be deleted. The question is there, and nothing is deleted yet.
+- [ ] (M) Switch experiments on and see their pages, commands and buttons come and go at once. Only Feed does that so far.
+- [ ] (S) Follow a link to a plugin, a list in a plugin, the plugin catalog or an account page. Links to a harness, its sign-in, a project and a sandbox profile work.
+- [ ] (M) Choose the disk for a machine's storage, watch the copy and the short pause of its chats, and remove the old copy. Say when a disk is missing. It belongs to Projects, and nobody has started it.
+- [ ] (S) Use ⌘[, ⌘] and ⌘F in Settings from the same list as every other shortcut, so that I can change them.
+
 ## Parity check
 
 Follow a management link into a nested settings page. Navigate back, change a switch and verify its device or account scope after restart. A disappearing destination must leave valid navigation.

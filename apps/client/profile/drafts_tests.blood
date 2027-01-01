@@ -4,66 +4,63 @@ priv fn at(place: str) -> client.drafts.DraftPlace { client.drafts.DraftPlace { 
 priv fn written(place: str, text: str) -> client.drafts.Draft {
     client.drafts.Draft { place: at(place), text: text.clone() }
 }
-priv fn text_at(folder: str, place: str) -> str needs { Database } {
+priv fn text_at(folder: str, place: str) -> str needs { sqlite.Native, std.sys.Fs } {
     if client.drafts.find(drafts(folder), at(place)) is .Some(d) { d.text.clone() } else { "" }
+}
+/// As the worker does it.
+priv fn keeps(folder: str, draft: client.drafts.Draft) -> bool needs { sqlite.Native, std.sys.Fs } {
+    let file: Option<client.storage.Database> = .None
+    let is_kept = keep_draft(mut file, folder, draft)
+    if move file is .Some(d) { client.storage.Database.close(move d) }
+    is_kept
 }
 
 @tag("live") test "drafts are there again after a start, one for each place, and a sent one is gone" {
-    provide { std.sys.Host, Database } {
-        let folder = "drafts-${std.Uuid.text(std.Uuid.v4()?)}"
-        defer { let _ = try std.sys.Fs.remove_tree(folder) }
-        std.sys.Fs.make_dir_all(folder)?
+    provide { std.sys.Host, sqlite.Native } {
+        let temporary = std.test.TempDir.with_prefix("drafts")?
+        defer std.test.TempDir.close_quiet(move temporary)
+        let folder = temporary.path()
         assert drafts(folder).is_empty()
         let chat = "chat/a \"quoted\" one"
         let first = client.drafts.Draft { caret: 5, ..written("feed", "It’s\n\"half\" done") }
         let other = client.drafts.Draft {
             place: at(chat), files: ["/a/b.png"], extra: r#"{"mode":"plan"}"#
         }
-        assert keep_draft(folder, written("feed", "It")) && keep_draft(folder, first) && keep_draft(folder, other)
+        assert keeps(folder, written("feed", "It")) && keeps(folder, first) && keeps(folder, other)
         let all = drafts(folder)
         assert all.len() == 2
         assert client.drafts.find(all, at("feed")) is .Some(d) && d == first
         assert client.drafts.find(all, at(chat)) is .Some(d) && d == other
-        assert keep_draft(folder, client.drafts.Draft { place: at("feed") })
+        assert keeps(folder, client.drafts.Draft { place: at("feed") })
         assert client.drafts.find(drafts(folder), at("feed")) is .None
-        // Longer than the room that the first reading has.
         let long = std.text.repeat("long ", 80000)
-        assert keep_draft(folder, written("feed", long)) && text_at(folder, "feed").len() == long.len()
+        assert keeps(folder, written("feed", long)) && text_at(folder, "feed").len() == long.len()
     }
 }
 
 @tag("live") test "the drafts of the Swift app come over once, and never over one that is newer" {
-    provide { std.sys.Host, Database } {
-        let folder = "drafts-${std.Uuid.text(std.Uuid.v4()?)}"
-        defer { let _ = try std.sys.Fs.remove_tree(folder) }
-        std.sys.Fs.make_dir_all(folder)?
-        assert save(folder, r#"{"hasCompletedOnboarding":true}"#)
-        assert swift_value(folder, "settings") == .Some(r#"{"hasCompletedOnboarding":true}"#)
+    provide { std.sys.Host, sqlite.Native } {
+        let temporary = std.test.TempDir.with_prefix("drafts")?
+        defer std.test.TempDir.close_quiet(move temporary)
+        let folder = temporary.path()
+        let settings = r#"{"hasCompletedOnboarding":true}"#
+        write_values(folder, [.Put { table: .Values, key: "settings", json: settings.clone() }])?
+        assert swift_value(folder, "settings") == .Some(settings.clone())
         assert swift_value(folder, "composer-drafts") is .None
-        assert keep_draft(folder, written("chat/a", "New"))
+        assert keeps(folder, written("chat/a", "New"))
         let old: Vec<client.drafts.Draft> = [written("chat/a", "Old"), written("chat/b", "Old too")]
         assert !has_imported(folder, "swift-composer") && import_drafts(folder, "swift-composer", old)
         assert has_imported(folder, "swift-composer")
         assert text_at(folder, "chat/a") == "New" && text_at(folder, "chat/b") == "Old too"
         // It was sent, and the next start doesn't bring it back.
-        assert keep_draft(folder, client.drafts.Draft { place: at("chat/b") })
+        assert keeps(folder, client.drafts.Draft { place: at("chat/b") })
         assert import_drafts(folder, "swift-composer", old) && text_at(folder, "chat/b") == ""
         assert import_drafts(folder, "another", []) && has_imported(folder, "another")
     }
 }
 
-@tag("live") test "the switch of the feed is kept where the Swift app keeps it" {
-    provide { std.sys.Host, Database } {
-        let folder = "drafts-${std.Uuid.text(std.Uuid.v4()?)}"
-        defer { let _ = try std.sys.Fs.remove_tree(folder) }
-        std.sys.Fs.make_dir_all(folder)?
-        assert local_row(.Feed) && preference_key(.Feed) == "featureFlags.feed"
-        assert read_preference(folder, .Feed) is .None
-        let none = std.buf.filled<u8>(1, 0)
-        let saved = Database.preference(
-            std.bytes.of_str(folder), std.bytes.of_str("featureFlags.feed"), std.bytes.of_str("true")
-            mut std.buf.slice_mut<u8>(mut none, 0, 0)
-        )
-        assert saved == 1 && read_preference(folder, .Feed) == .Some(.On(true))
-    }
+test "the switch of the feed is kept where the Swift app keeps it" {
+    let all = changes(.Feed, .On(true))?
+    assert all.len() == 1 && all[0] is .Put { table: .Preferences, key, json }
+        && key == "featureFlags.feed" && json == "true"
 }

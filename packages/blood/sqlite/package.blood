@@ -1,0 +1,12 @@
+/// SQLite, the library of the system: opens a database file, reads it and changes it.
+Package {
+    name: "sqlite"
+    caps: []
+    test_caps: [.Env, .Fs]
+    ffi: Ffi {
+        symbols: ["blood_sqlite_*"]
+        macos: Link { c_sources: ["sqlite_host.c"], c_flags: ["-std=c23"] }
+        linux: Link { c_sources: ["sqlite_host.c"], c_flags: ["-std=c23"], libs: ["dl"] }
+        windows: Link { c_sources: ["sqlite_host.c"], c_flags: ["-std=c23"] }
+    }
+}

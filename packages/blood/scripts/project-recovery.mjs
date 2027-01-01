@@ -10,7 +10,10 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { gitExecutable } from "../../worktrees/dist/index.js"
 import { fakeAgentEnvironment } from "./fake-agent.mjs"
 
-const completedOnboarding = `CREATE TABLE client_values(key TEXT PRIMARY KEY, value BLOB NOT NULL, updated_at TEXT NOT NULL);
+const completedOnboarding = `CREATE TABLE client_schema_migrations(id INTEGER PRIMARY KEY, name TEXT, checksum TEXT, applied_at TEXT);
+    INSERT INTO client_schema_migrations VALUES(1,'','','');
+    CREATE TABLE client_preferences(key TEXT PRIMARY KEY, value BLOB NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE client_values(key TEXT PRIMARY KEY, value BLOB NOT NULL, updated_at TEXT NOT NULL);
     INSERT INTO client_values VALUES('settings','{"hasCompletedOnboarding":true}','');`
 const scratch = mkdtempSync(join(tmpdir(), "project-recovery-"))
 const env = { ...fakeAgentEnvironment(scratch), TMPDIR: scratch, MISO_BACKGROUND: "1", UI_GPU: "software" }
@@ -71,7 +74,7 @@ async function terminate(child) {
 try {
   mkdirSync(join(scratch, "miso-drive"), { mode: 0o700 })
   mkdirSync(join(data, "client"))
-  const db = new DatabaseSync(join(data, "client", "welcome.sqlite"))
+  const db = new DatabaseSync(join(data, "client", "client.sqlite"))
   db.exec(completedOnboarding)
   db.close()
   execFileSync(gitExecutable(), ["init", "-q", folder], { env })

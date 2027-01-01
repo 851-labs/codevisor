@@ -1,19 +1,18 @@
-/// Adapter: the local settings that launch and notification delivery need before the first window.
+/// Adapter: what this app keeps for itself on this computer: the settings, and how far the first start came.
 Package {
     name: "client.profile"
     caps: [.Clock, .Fs, .Process]
-    test_caps: [.Random]
+    test_caps: [.Env, .Scheduler]
     deps: [
         Dep { name: "client.errors" }
         Dep { name: "client.drafts" }, Dep { name: "client.launch" }, Dep { name: "client.preferences" }
-        Dep { name: "core" }, Dep { name: "worker", caps: [.Clock] }
+        Dep { name: "client.storage", caps: [.Clock, .Fs], allow_ffi: true }, Dep { name: "core" }
+        Dep { name: "sqlite", allow_ffi: true }, Dep { name: "worker", caps: [.Clock] }
     ]
     ffi: Ffi {
         symbols: ["cv_profile_*"]
-        macos: Link {
-            c_sources: ["linux/settings.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"]
-        }
-        linux: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"], libs: ["dl"] }
-        windows: Link { c_sources: ["linux/settings.c"], c_flags: ["-std=c23"] }
+        macos: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
+        linux: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"] }
+        windows: Link { c_sources: ["mac/defaults.c"], c_flags: ["-std=c23"] }
     }
 }

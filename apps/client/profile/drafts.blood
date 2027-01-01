@@ -2,56 +2,94 @@
 /// wait for the disk, so they are for the start, before the first frame.
 namespace client.profile
 
+/// Each place has a value of its own, with its name behind this.
+priv const DRAFT: str = "draft."
+/// Each import that has gone through has one too.
+priv const IMPORTED: str = "drafts-imported."
+
 pub layer LiveDrafts(line: view worker.ClientEnd<Job, client.launch.Change>): client.drafts.Drafts {
     fn save(draft: client.drafts.Draft) {
         line.send_latest(.Draft(draft.clone()), { job => job is .Draft(old) && old.place == draft.place })
     }
 }
 
-/// Everything that was written and not sent, the oldest first.
-pub fn drafts(folder: str) -> Vec<client.drafts.Draft> needs { Database } {
-    let text = read_text({ (mut room: [u8]) -> u64 =>
-        Database.drafts(std.bytes.of_str(folder), mut room)
-    }) ?? return []
-    // Only this file writes them, and the database leaves out damaged ones.
-    std.json.decode<Vec<client.drafts.Draft>>(text) ?? []
+/// Everything that was written and not sent, the oldest first. Damaged ones are left out.
+pub fn drafts(folder: str) -> Vec<client.drafts.Draft> needs { sqlite.Native, std.sys.Fs } {
+    let out: Vec<client.drafts.Draft> = []
+    for (_, json) in (read_values(folder, DRAFT) ?? []) {
+        if move (try std.json.decode<client.drafts.Draft>(json)) is .Ok(draft) { out.push(move draft) }
+    }
+    out
 }
 
 /// What the Swift app keeps in `client_values` under `key`, such as `composer-drafts`, as it wrote it.
-pub fn swift_value(folder: str, key: str) -> Option<str> needs { Database } {
-    read_text({ (mut room: [u8]) -> u64 =>
-        Database.value(std.bytes.of_str(folder), std.bytes.of_str(key), mut room)
-    })
+pub fn swift_value(folder: str, key: str) -> Option<str> needs { sqlite.Native, std.sys.Fs } {
+    read_value(folder, .Values, key) ?? .None
+}
+
+/// The same for what isn't text, such as the bytes of a file under `composer-draft-attachment-…`.
+pub fn swift_bytes(folder: str, key: str) -> Option<Vec<u8>> needs { sqlite.Native, std.sys.Fs } {
+    read_bytes(folder, key) ?? .None
 }
 
 /// Whether `import_drafts` has gone through under this name, so that nothing has to be read for it.
-pub fn has_imported(folder: str, name: str) -> bool needs { Database } {
-    Database.take_over(std.bytes.of_str(folder), std.bytes.of_str(name), std.bytes.of_str("")) == 2
+pub fn has_imported(folder: str, name: str) -> bool needs { sqlite.Native, std.sys.Fs } {
+    swift_value(folder, "$IMPORTED$name") is .Some(_)
 }
 
 /// Takes over drafts of another app, once for each `name`. A place that has one already keeps its own. Either all of
 /// it is there afterwards and it never happens again, or nothing is and the next start tries again. So a draft that
 /// was sent or cleared doesn't come back. Call it with an empty list too, when there was nothing to take over.
-pub fn import_drafts(folder: str, name: str, all: Vec<client.drafts.Draft>) -> bool needs { Database } {
+pub fn import_drafts(
+    folder: str, name: str, all: Vec<client.drafts.Draft>
+) -> bool needs { sqlite.Native, std.sys.Fs } {
+    if has_imported(folder, name) { return true }
     let list: Vec<client.drafts.Draft> = []
     for d in all { client.drafts.put(mut list, d) }
-    Database.take_over(std.bytes.of_str(folder), std.bytes.of_str(name), std.bytes.of_str(std.json.encode(list))) != 0
+    let changes: Vec<client.storage.Change> = [
+        client.storage.Change.PutNew { table: .Values, key: "$DRAFT${d.place.text}", json: std.json.encode(d) }
+        for d in list
+    ]
+    changes.push(.Put { table: .Values, key: "$IMPORTED$name", json: "true" })
+    (try write_values(folder, changes.view_of())) is .Ok(_)
 }
 
 /// Whether it is on the disk now.
-fn keep_draft(folder: str, draft: client.drafts.Draft) -> bool needs { Database } {
-    let value = if draft.is_empty() { "" } else { std.json.encode(draft) }
-    Database.draft(std.bytes.of_str(folder), std.bytes.of_str(draft.place.text), std.bytes.of_str(value)) == 1
+fn keep_draft(
+    mut file: Option<client.storage.Database>, folder: str, draft: client.drafts.Draft
+) -> bool needs { sqlite.Native, std.sys.Fs } {
+    let key = "$DRAFT${draft.place.text}"
+    let change: client.storage.Change = if draft.is_empty() { .Remove { table: .Values, key } } else {
+        .Put { table: .Values, key, json: std.json.encode(draft) }
+    }
+    (try save(mut file, folder, [change])) is .Ok(_)
 }
 
-/// The text that `read` puts into the room it gets. It says how long the text is, also when the room is too small.
-priv fn read_text(read: (mut [u8]) -> u64) -> Option<str> {
-    let room = 262144u64
-    loop {
-        let bytes = std.buf.filled<u8>(room, 0)
-        let n = read(mut std.buf.slice_mut<u8>(mut bytes, 0, room))
-        if n == 0 { return .None }
-        if n <= room { return .Some(std.bytes.to_str(std.buf.slice<u8>(bytes, 0, n)) ?? return .None) }
-        room = n
-    }
+fn read_value(
+    folder: str, table: client.storage.Table, key: str
+) -> Option<str> needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    let .Some(d) = move client.storage.Database.open_existing(folder)? else { return .None }
+    defer client.storage.Database.close(move d)
+    d.value(table, key)?
+}
+priv fn read_bytes(
+    folder: str, key: str
+) -> Option<Vec<u8>> needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    let .Some(d) = move client.storage.Database.open_existing(folder)? else { return .None }
+    defer client.storage.Database.close(move d)
+    d.bytes(.Values, key)?
+}
+priv fn read_values(
+    folder: str, prefix: str
+) -> Vec<(str, str)> needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    let .Some(d) = move client.storage.Database.open_existing(folder)? else { return [] }
+    defer client.storage.Database.close(move d)
+    d.values_from(.Values, prefix)?
+}
+priv fn write_values(
+    folder: str, changes: [client.storage.Change]
+) needs { sqlite.Native, std.sys.Fs } fails { client.storage.Problem } {
+    let d = client.storage.Database.open(folder)?
+    defer client.storage.Database.close(move d)
+    d.apply(changes)?
 }

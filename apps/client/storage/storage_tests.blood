@@ -1,0 +1,140 @@
+namespace client.storage
+
+const OLD_TIME: str = "2001-01-01T00:00:00Z"
+
+@tag("live") test "the file has what the Swift app looks for, and is made only once" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let client = "${folder.path()}/client"
+        if move Database.open_existing(client)? is .Some(d) {
+            Database.close(move d)
+            assert false
+        }
+        assert !std.sys.Fs.exists(client)?
+        for _ in 0..2 { Database.close(Database.open(client)?) }
+        let file = sqlite.Database.open("$client/client.sqlite", .Existing)?
+        defer sqlite.Database.close(move file)
+        assert file.read("SELECT id, name, checksum FROM client_schema_migrations", [])? == [[
+            sqlite.Value.Int(1), .Text("initial client persistence")
+            .Text("1e4439902098ae341ebfe5b593484b6a9907c412d1ae84c5c5ada4204cbfbdac")
+        ]]
+        // SHA-256 of the number, the name and the text, each in a line.
+        let made_of = "1\n$NAME\n${TABLES.trim_end()}"
+        assert std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(made_of))) == CHECKSUM
+    }
+}
+@tag("live") test "a field changes, and everything beside it stays" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = Database.open(folder.path())?
+        defer Database.close(move d)
+        let old = r#"{"later":{"size":1.50,"when":757382400.123456},"sounds":true}"#
+        d.apply([.Put { table: .Values, key: "settings", json: old.clone() }])?
+        d.apply([.PutField { table: .Values, key: "settings", field: "sounds", json: "false" }])?
+        d.apply([.PutField { table: .Values, key: "settings", field: "a.new one", json: "\"x\"" }])?
+        let now = d.value(.Values, "settings")? ?? ""
+        assert now.starts_with(r#"{"later":{"size":1.50,"when":757382400.123456},"sounds":false"#)
+        d.apply([.PutField { table: .Preferences, key: "first", field: "on", json: "true" }])?
+        assert d.value(.Preferences, "first")? == .Some(r#"{"on":true}"#)
+        assert d.value(.Values, "first")? == .None
+    }
+}
+@tag("live") test "the bytes of a file that the Swift app put there come back as they are" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = Database.open(folder.path())?
+        defer Database.close(move d)
+        let bytes: Vec<u8> = [137, 80, 0, 255, 10]
+        d.file.run(
+            "INSERT INTO client_values (key, value, updated_at) VALUES ('picture', ?, '$OLD_TIME')"
+            [.Bytes(bytes.clone())]
+        )?
+        assert d.bytes(.Values, "picture")? == .Some(move bytes)
+        assert d.bytes(.Values, "another")? is .None
+    }
+}
+@tag("live") test "values are found by how their key begins, and a key is no pattern" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = Database.open(folder.path())?
+        defer Database.close(move d)
+        let all: Vec<Change> = []
+        for key in ["draft.b", "draft.a", "draft%", "draftxa"] {
+            all.push(.Put { table: .Values, key: key.clone(), json: "1" })
+        }
+        d.apply(all.view_of())?
+        assert d.values_from(.Values, "draft.")? == [("draft.b", "1"), ("draft.a", "1")]
+        assert d.values_from(.Values, "draft%")? == [("draft%", "1")]
+        d.apply([
+            .PutNew { table: .Values, key: "draft.a", json: "2" }, .PutNew { table: .Values, key: "draft.c", json: "2" }
+        ])?
+        assert d.value(.Values, "draft.a")? == .Some("1") && d.value(.Values, "draft.c")? == .Some("2")
+        d.apply([.Remove { table: .Values, key: "draft.a" }, .Remove { table: .Values, key: "draft.c" }])?
+        assert d.values_from(.Values, "draft.")?.len() == 1
+    }
+}
+@tag("live") test "of several changes all are made or none, and the next ones work again" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let d = Database.open(folder.path())?
+        defer Database.close(move d)
+        let first: Change = .Put { table: .Values, key: "a", json: "1" }
+        let broken: Change = .PutField { table: .Values, key: "b", field: "x", json: "not json" }
+        assert (try d.apply([first.clone(), broken])) is .Err(_)
+        let nowhere: Change = .PutFile { path: "${folder.path()}/no/folder", text: "x" }
+        assert (try d.apply([first.clone(), nowhere])) is .Err(_)
+        assert d.value(.Values, "a")? == .None
+        d.apply([first, .PutFile { path: "${folder.path()}/channel", text: "alpha" }])?
+        assert d.value(.Values, "a")? == .Some("1")
+        assert std.sys.Fs.read_text("${folder.path()}/channel")? == "alpha"
+    }
+}
+@tag("live") test "a file of a newer version is left alone" {
+    provide { std.sys.Host, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        Database.close(Database.open(folder.path())?)
+        {
+            let file = sqlite.Database.open("${folder.path()}/client.sqlite", .Existing)?
+            defer sqlite.Database.close(move file)
+            file.run("INSERT INTO client_schema_migrations VALUES (2, 'next', '', ?)", [.Text(OLD_TIME)])?
+        }
+        match try Database.open(folder.path()) {
+            .Ok(d) => { Database.close(move d); assert false }
+            .Err(why) => assert why.reason == "A newer version of Codevisor has changed the file."
+        }
+    }
+}
+@tag("live") test "each feature hears of its own saves, and a file that can't be opened is tried again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, sqlite.Native } {
+        let folder = std.test.TempDir.with_prefix("storage")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let client = "${folder.path()}/client"
+        // A file where the folder should be.
+        std.sys.Fs.write_atomic(client, std.bytes.of_str("x"))?
+        let (near, far) = worker.open<Job, Saved>()
+        let (drafts, choices) = (Line.new(1, near), Line.new(2, near))
+        scope {
+            let work = fork { run_worker(far, client) }
+            defer std.tasks.Task.cancel(move work)
+            let change: Change = .Put { table: .Values, key: "a", json: "1" }
+            drafts.save(core.RequestId.new(1), [change.clone()])
+            assert near.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+            assert choices.take_saved().is_empty()
+            let saved = drafts.take_saved()
+            assert saved.len() == 1 && saved[0].outcome == .Err(Problem { reason: "The file can’t be opened." })
+            assert (try std.sys.Fs.remove(client)) is .Ok(_)
+            choices.save(core.RequestId.new(1), [change])
+            assert near.flush(worker.now_ms() + 5000, { id => .Flush(id) })
+            assert drafts.take_saved().is_empty()
+            let saved = choices.take_saved()
+            assert saved.len() == 1 && saved[0].outcome == .Ok(())
+        }
+        near.close(move far)
+    }
+}

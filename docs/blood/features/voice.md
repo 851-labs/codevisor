@@ -12,6 +12,12 @@ Voice choice and credential state come from `voice` sync. User defaults `voice.c
 
 **Reconsider** A second call immediately ends the first, even if setup fails. Indicate the current call before switching.
 
+## Left
+
+- [ ] (S) Paste, replace or remove my OpenAI key for voice in Settings, and see that it is saved or why it isn't. There is no page yet.
+- [ ] (S) Choose the voice and hear it, stop it, and hear it again after it ended. Say when it can't be played.
+- [ ] (S) Have the page only while the Voice experiment is on, and go back to another page when it is switched off.
+
 ## Parity check
 
 Stop a preview and replay after natural completion. Interrupt call startup, retry, mute and hang up. Late levels and disconnects from a replaced call must leave the current one intact.

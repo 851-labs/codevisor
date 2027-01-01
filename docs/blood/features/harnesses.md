@@ -15,6 +15,22 @@ Under `/v1/harnesses` list with optional lifecycle, `/rescan`, `/check-updates`,
 
 **Reconsider** A working CLI, selected account, valid provider and available model are independent. Show the specific missing step instead of one unavailable badge.
 
+## Left
+
+- [ ] (M) Sign in to a harness from Settings with my browser, a code or a key, and use it at once. The whole way is there, tried only with made-up answers.
+- [ ] (M) Turn a harness on or off for all my machines, and add one that isn't there yet, also for a machine that is away now.
+- [ ] (M) Add another account, give it a name, choose the one to use, sign out or remove it, and learn whether that counts on one machine or on all.
+- [ ] (M) Update a harness and watch it. See when a check fails, when the version is unknown, and when a chat has to finish first.
+- [ ] (S) See the state of each machine change by itself while something is installed, updated or signed in. Installing has been tried only from a chat.
+- [ ] (S) Look again for harnesses that I installed myself, and try again when one is installed but doesn't start, with what it said.
+- [ ] (S) Uninstall a harness everywhere after a question that says that chats and accounts stay.
+- [ ] (S) Know where a harness comes from: part of Codevisor, a desktop app, a package manager or a file, and copy the command when I have to install it myself.
+- [ ] (L) Connect providers to OpenCode and Pi: search the list, choose how to sign in, answer each question, replace or remove a key.
+- [ ] (M) Keep several profiles of OpenCode: add, rename, switch and remove one, each with its own providers.
+- [ ] (S) See sign-ins that came from a file and count on all machines beside those of one machine, and why a file didn't work.
+- [ ] (S) Be offered the chats that I had with an agent before Codevisor when I add a project, with Import or Not Now. This waits for client-projects.
+- [ ] (M) The page beside the Swift one in light and dark: the list, one harness and its accounts.
+
 ## Parity check
 
 Check shared and machine-only sign-ins side by side. Remove shared credentials, switch profiles and reload. Retain independent local sign-ins. Distinguish stale account state from a missing CLI.

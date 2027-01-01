@@ -13,6 +13,18 @@ Mac credentials use Keychain-backed storage. Account roster, identity and sessio
 
 **Reconsider** A provider sign-in can either link or switch identity. Name the intended account before redirecting.
 
+## Left
+
+- [ ] (L) Sign in with GitHub, Apple or email, come back from the browser to the app, and start over after a wrong, late or cancelled answer. This waits for client-foundation.
+- [ ] (M) See in Settings who is signed in, that the session is being checked, that it has expired, or that the cloud can't be reached. There is no page yet.
+- [ ] (M) Create an account with an email address and a password, enter the code from the mail and ask for another one.
+- [ ] (S) Reset a forgotten password with a code and a new password, and go back one step without losing what I typed.
+- [ ] (S) Sign out, with a clear word about what stays on this computer and which machines I no longer reach.
+- [ ] (M) See the accounts that are linked to mine and link another one, without switching to a different account by mistake.
+- [ ] (M) With Connected agents on, copy the MCP address, see which agents are connected and disconnect one after a question.
+- [ ] (S) Approve a device that asks to join, with its name and where it asks from.
+- [ ] (S) Delete my cloud account for good after a clear question, and see that it is being deleted or why it wasn't.
+
 ## Parity check
 
 Sign out after registering a local machine. Explicit sign-out deregisters an app-managed machine. Expired sessions and externally managed registrations have different lifetimes. A second browser sign-in supersedes the first. A late callback can bring back the window without completing the newer attempt.

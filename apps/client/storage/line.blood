@@ -1,0 +1,52 @@
+/// The worker that has the file, and a line to it for each feature.
+namespace client.storage
+
+pub enum Job { Save { line: u64, id: core.RequestId, changes: Vec<Change> }, Flush(u64) }
+/// How a save went, for the line that asked.
+pub struct Saved { priv line: u64, pub id: core.RequestId, pub outcome: Result<(), Problem> }
+
+/// A feature's way to the file. Its ids are its own.
+pub struct Line { priv number: u64, priv near: worker.ClientEnd<Job, Saved> }
+
+/// `number` tells the features apart. `main` counts them.
+pub fn Line.new(number: u64, near: worker.ClientEnd<Job, Saved>) -> Line { Line { number, near: near.clone() } }
+/// Does all of `changes` or none, and says in `take_saved` how it went.
+pub fn Line.save(l: Line, id: core.RequestId, move changes: Vec<Change>) {
+    l.near.send(.Save { line: l.number, id, changes: move changes }, refused)
+}
+pub fn Line.take_saved(l: Line) -> Vec<Saved> {
+    let number = l.number
+    l.near.take_events_if({ saved => saved.line == number })
+}
+priv fn refused(job: Job) -> Saved {
+    match job {
+        .Save { line, id, .. } => Saved { line, id, outcome: .Err(Problem { reason: "There is too much to save at once." }) }
+        .Flush(_) => Saved { line: 0, id: core.RequestId.new(0), outcome: .Ok(()) }
+    }
+}
+
+/// Opens the file for the first job. If that fails, the next one tries again.
+pub fn run_worker(end: std.sync.Channel<worker.WorkerEnd<Job, Saved>>, folder: str) needs {
+    sqlite.Native, worker.Wake, std.sys.Fs
+} {
+    let jobs = end.recv() ?? return
+    defer worker.WorkerEnd.release(move jobs)
+    let open: Option<Database> = .None
+    while move jobs.next() is .Some(job) {
+        match move job {
+            .Flush(id) => jobs.mark_flushed(id)
+            .Save { line, id, changes } => {
+                let outcome = try save(mut open, folder, changes.view_of())
+                jobs.post(Saved { line, id, outcome: move outcome })
+            }
+        }
+    }
+    if move open is .Some(database) { Database.close(move database) }
+}
+priv fn save(
+    mut open: Option<Database>, folder: str, changes: [Change]
+) needs { sqlite.Native, std.sys.Fs } fails { Problem } {
+    if folder.is_empty() { fail Problem { reason: "This window was opened without a folder to keep it in." } }
+    open_once(mut open, folder)?
+    if open is .Some(database) { database.apply(changes)? }
+}
