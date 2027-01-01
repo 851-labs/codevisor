@@ -27,6 +27,7 @@ fn Row.last_line_indent<Msg>(row: Row, mut v: ui.View<Msg>, m: kit.Metrics) -> f
 priv const LINE_GAP: f32 = 15.0
 @budget(max_heap_allocs: 0)
 priv fn Line.gap_above(line: Line, above: LineAbove) -> f32 {
+    if line.placement is .RunChip { return 0.0 }
     if line.placement is .Entry | .Thinking {
         return match above { .Nothing => 0.0, .Title => 13.0, .Line(_) => if line.is_text() { 6.5 } else { 5.0 } }
     }
@@ -74,7 +75,7 @@ priv fn layout_section<Msg>(
             y += line.gap_above(above) * share
             let run = line.subagent is .Some(agent) && agent.kind is .Run(_)
             let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if line.is_in_group { 24.0 } else { 23.0 }
-            let h = c.theme.size(if run { 46.0 } else { ordinary })
+            let h = c.theme.size(if line.placement is .RunChip { 23.0 } else if run { 46.0 } else { ordinary })
             let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
             let at = shown.lines.len()
             shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })

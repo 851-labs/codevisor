@@ -73,9 +73,12 @@ priv fn Phase.restart(p: Phase) -> Phase {
         .Paging(_, _, _) | .Queued(_) | .Ready | .Failed => .Queued(0)
     }
 }
+priv fn State.set_find_space(mut s: State, height: f32) {
+    if s.pane_header > 0.0 { s.transcript.set_reading_top(s.pane_header + height) }
+    else { s.transcript.top = height }
+}
 fn State.start_find(mut s: State) {
-    let height = kit.FIND_CAPSULE_HEIGHT
-    s.transcript.top = s.pane_header + height + 24.0
+    s.set_find_space(kit.FIND_CAPSULE_HEIGHT + 24.0)
     s.transcript.highlight = .None
     let phase: Phase = if s.find.to_query().text.is_empty() { .Ready }
     else if s.search is .Open(r) { r.phase.restart() } else { .Queued(0) }
@@ -189,7 +192,7 @@ fn State.on_find(mut s: State, move m: kit.FindMsg, mut cmds: ui.Cmds<Msg>) {
     let action = s.find.on(move m)
     if action is .Close {
         s.search = .Closed
-        s.transcript.top = s.pane_header
+        s.set_find_space(0.0)
         s.transcript.highlight = .None
         cmds.focus(s.composer.surface_id())
     } else if action is .Search { s.start_find() }

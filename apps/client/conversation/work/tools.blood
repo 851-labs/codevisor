@@ -101,7 +101,7 @@ priv fn tool_icon(kind: client.chats.StepKind) -> client.icons.Icon {
     match kind {
         .Command => .Terminal, .Read | .ReadFile(_) => .File, .Write => .Markup
         .Move => .Changes, .Delete => .Remove, .Search | .WebSearch => .Search, .Fetch => .Browser
-        .Agent => .Harness, .ImageGeneration => .Image, .Other(_) => .Working
+        .Agent => .Bot, .ImageGeneration => .Image, .Other(_) => .Working
     }
 }
 
