@@ -29,8 +29,7 @@ fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palett
         let saved = if section is .Links { g.links.items() is .Some(items) && !items.is_empty() }
             else { g.media.items() is .Some(items) && !items.is_empty() }
         let status = if saved { "Offline · Last known" } else { "Offline" }
-        let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
-        v.text_box("offline", status, .Fixed(w), .Hug, ink)
+        tab_notice(mut v, status, w, p)
     }
     v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("items", ui.Box { w: .Fixed(w), gap: kit.SPACE_M }) { mut v =>

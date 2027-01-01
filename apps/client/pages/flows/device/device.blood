@@ -9,7 +9,9 @@ namespace client.pages
     recent_files: Option<RecentFiles> = .None
     windows: Option<Vec<SavedWindow>> = .None
 }
+@derive(std.Json) struct SavedRun { pane: u64, owner: str, tool: str, title: str }
 @derive(std.Json) struct SavedTab {
+    runs: Option<Vec<SavedRun>> = .None
     pending: Option<Vec<PendingPane>> = .None
     terminals: Option<Vec<SavedTerminal>> = .None
     reviews: Option<Vec<SavedReview>> = .None
@@ -46,7 +48,14 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let terminals: Vec<SavedTerminal> = []
         let reviews: Vec<SavedReview> = []
         let imported: Vec<Link> = []
+        let runs: Vec<SavedRun> = []
         for l in tab.leaves {
+            if l.descriptor is .Run { owner, tool } {
+                runs.push(SavedRun {
+                    pane: l.pane.n, owner: owner.text.clone(), tool: tool.clone(), title: l.title.clone()
+                })
+                continue
+            }
             if move l.content.terminal_bookmark() is .Some(mark) {
                 terminals.push(SavedTerminal { pane: l.pane.n, bookmark: move mark })
             }
@@ -63,7 +72,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
             match l.origin {
                 .Shared(id) | .Failed { id, .. } => shared.push(Link { pane: l.pane.n, id: id.clone() })
                 .Local | .Publishing(_, _) | .Retry(_) => {
-                    if l.descriptor is .Empty | .NewChat { continue }
+                    if l.descriptor is .Empty | .NewChat | .Run { .. } { continue }
                     let body = client.pane_sync.record(l.title, l.descriptor, l.resource_key(s.id, tab.id.text))
                     if l.origin is .Publishing(id, _) | .Retry(id) { body.id = .Some(id.clone()) }
                     pending.push(PendingPane { pane: l.pane.n, body })
@@ -73,6 +82,7 @@ pub fn State.device_layout(s: State) -> Option<str> {
         let tree = tab.panes.tree.store_shares()?
         let identities = [Link { pane: l.pane.n, id: l.wire_id.clone() } for l in tab.leaves]
         tabs.push(SavedTab {
+            runs: if runs.is_empty() { .None } else { .Some(move runs) }
             terminals: if terminals.is_empty() { .None } else { .Some(move terminals) }
             pending: if pending.is_empty() { .None } else { .Some(move pending) }
             imported: .Some(move imported), reviews: if reviews.is_empty() { .None } else { .Some(move reviews) }
@@ -144,6 +154,17 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
                 let _ = tree.close(p)
                 continue
             }
+        }
+        if saved.runs is .Some(runs) && runs.find_index({ r => r.pane == p.n }) is .Some(n) {
+            let run = runs[n]
+            let owner = client.workspaces.ChatId { text: run.owner.clone() }
+            if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == owner }) || run.tool.is_empty() {
+                let _ = tree.close(p)
+                continue
+            }
+            leaf.descriptor = .Run { owner, tool: run.tool.clone() }
+            leaf.content = client.contents.State.new(leaf.descriptor)
+            leaf.title = run.title.clone()
         }
         if leaf.origin is .Local && saved.drafts.contains(p.n) {
             leaf.title = "Side Chat"

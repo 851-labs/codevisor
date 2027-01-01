@@ -41,7 +41,7 @@ priv fn State.append_blank(mut s: State) {
     s.tabs.push(Tab.new(id, NEW_TAB_TITLE, .Empty))
 }
 
-priv fn State.split_at(
+fn State.split_at(
     mut s: State, i: u64, j: u64, side: kit.dock.Side, now: u64
 ) -> Option<kit.dock.PaneId> {
     let own = s.tabs[i].leaves[j].pane

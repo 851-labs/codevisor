@@ -127,7 +127,7 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     }
     .None
 }
-priv fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Option<(u64, u64)> {
+fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Option<(u64, u64)> {
     if s.index_of(tab) is .Some(i) && s.tabs[i].leaves.find_index({ l => l.pane == pane }) is .Some(j) {
         return .Some((i, j))
     }
@@ -149,6 +149,11 @@ priv fn State.on_content(
     if m is .Editor(.Mounted(source, _, _)) && i == s.selected && j == s.tabs[i].focused_leaf() {
         cmds.focus(source)
     }
+    if m is .Chat(.OpenRun(tool, title, placement)) {
+        s.open_run(i, j, tool, title, placement, mut cmds)
+        return .None
+    }
+    let mirror = m is .Chat(.Event(_))
     // A window of its own has no region around it.
     if s.window_of(tab, pane).is_some() {
         if m is .NewTab(.Mounted(id)) | .Picker(.Mounted(id)) { cmds.focus(id) }
@@ -164,6 +169,7 @@ priv fn State.on_content(
     } }) { mut c =>
         s.tabs[i].leaves[j].content.on(move m, mut c, s.recent_files.paths)
     }
+    if mirror { s.follow_runs(i, j, cmds.now()) }
     let part = s.tabs[i].leaves[j].content
     if mark != part.terminal_bookmark() { s.device.changed() }
     let edited = part.has_edits()

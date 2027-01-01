@@ -18,6 +18,7 @@ fn leaf_key(tab: str, pane: kit.dock.PaneId) -> str { "leaf:$tab:${pane.n}" }
 priv fn Leaf.context(l: Leaf) -> api.ClientPaneContext {
     let kind = match l.descriptor {
         .Desktop { .. } => "screenSharing"
+        .Run { .. } => "subagent"
         .Simulator { .. } => "simulator"
         .Empty => "newTab", .NewChat | .Chat { .. } => "chat", .Terminal => "terminal"
         .Browser { .. } => "browser", .File { .. } => "document", .Changes => "review"

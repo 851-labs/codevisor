@@ -30,12 +30,22 @@ pub struct WorkStep {
 }
 
 /// A subagent, by the harness's name for it.
-@derive(Eq, Show) pub struct SubagentLink { pub id: str, pub title: str }
+@derive(Copy, Eq, Show) pub enum RunStatus { Working, Failed, Stopped, Done }
+@derive(Eq, Show) pub enum AgentTarget { Chat, Run(RunStatus) }
+@derive(Eq, Show) pub struct SubagentLink {
+    pub kind: AgentTarget = .Chat, pub id: str, pub title: str
+}
 /// How a line with a link reads: `prefix`, and `name` is the link.
 struct LinkText { prefix: str, name: str, tooltip: str }
 fn Line.link_text(l: Line) -> Option<LinkText> {
     if l.subagent is .Some(link) {
         let title = if link.title.is_empty() { "Subagent" } else { link.title.clone() }
+        if link.kind is .Run(state) {
+            let status = match state {
+                .Working => "Working", .Failed => "Failed", .Stopped => "Stopped", .Done => "Done"
+            }
+            return .Some(LinkText { prefix: status, name: title, tooltip: "$status · Open agent conversation" })
+        }
         return .Some(LinkText { prefix: "Asked a subagent: ", name: title, tooltip: "Show what it does" })
     }
     if l.file.is_empty() { return .None }

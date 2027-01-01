@@ -13,6 +13,9 @@ pub fn State.draw(
         .Browser(part) => v.scope("browser", { (move m: client.browser.Msg) -> Msg => .Browser(move m) }) { mut v =>
             part.draw(size, p, mut v, layout.placement is .Pane, layout.selected || layout.header == 0.0)
         }
+        .Run(reader) => v.scope("run", { (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut v =>
+            reader.draw(size, p, mut v)
+        }
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
             part.draw_pane(size, p, mut v)
         }
@@ -49,7 +52,7 @@ pub fn State.draw(
 priv fn placeholder_text(content: client.workspaces.TabContent) -> str {
     match content {
         .Simulator { .. } => "Opening Simulator…"
-        .Empty | .NewChat | .Chat { .. } | .Terminal | .Changes | .Desktop { .. } => ""
+        .Empty | .Run { .. } | .NewChat | .Chat { .. } | .Terminal | .Changes | .Desktop { .. } => ""
         .Browser { address } => address.clone(), .File { path } => path.clone()
     }
 }

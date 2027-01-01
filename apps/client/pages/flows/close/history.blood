@@ -46,6 +46,12 @@ fn State.record(mut s: State, index: u64, from: str, move leaf: Leaf) {
 }
 fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let entry = s.recent.pop() catch { std.NotFound => return .None }
+    if entry.descriptor is .Run { owner, tool } {
+        let (tab, pane) = s.locate_chat(owner) ?? return .None
+        let (i, j) = s.locate_content(tab, pane) ?? return .None
+        s.open_run(i, j, tool, entry.title, .Tab, mut cmds)
+        return .Some(.WentIn)
+    }
     if entry.descriptor is .File { path } && s.tabs.any({ t =>
         t.leaves.any({ l => l.content.file() is .Some(name) && name == path })
     }) {

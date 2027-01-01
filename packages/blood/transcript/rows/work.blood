@@ -164,6 +164,10 @@ priv fn draw_work_line(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, line:
     let ink = kit.markdown.TextColor.Secondary.color(g.p)
     let group = line.placement is .Entry && line.children_end > spot.line + 1
         && r.row.lines[spot.line + 1].is_in_group && !r.row.lines[spot.line + 1].is_text()
+    if line.subagent is .Some(agent) && agent.kind is .Run(state) {
+        draw_run(mut v, g, r, line, spot, y, inset, state)
+        return
+    }
     if !group && !line.symbol.is_none() {
         // Its image starts before the column. What shows of it doesn't.
         kit.Glyph {

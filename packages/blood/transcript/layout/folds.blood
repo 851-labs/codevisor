@@ -72,7 +72,9 @@ priv fn layout_section<Msg>(
         } else {
             let share = line.appear_progress(mut v)
             y += line.gap_above(above) * share
-            let h = c.theme.size(if line.has_leading_arrow { 26.0 } else if line.is_in_group { 24.0 } else { 23.0 })
+            let run = line.subagent is .Some(agent) && agent.kind is .Run(_)
+            let ordinary: f32 = if line.has_leading_arrow { 26.0 } else if line.is_in_group { 24.0 } else { 23.0 }
+            let h = c.theme.size(if run { 46.0 } else { ordinary })
             let open = expansion(mut v, s, mut shown, i, c.theme.metrics)
             let at = shown.lines.len()
             shown.lines.push(LineLayout { line: i, y, h, open_progress: open, appear_progress: share })

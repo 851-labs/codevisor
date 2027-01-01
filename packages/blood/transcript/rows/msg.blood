@@ -65,6 +65,7 @@ pub enum Msg {
     /// `me` is the control that had the click, for the keyboard to come back to.
     OpenLink { row: RowId, to: str, me: ui.Id }
     /// What a line of work links to.
+    RunMenu(LineId)
     OpenLineLink { line: LineId, me: ui.Id }
     /// A file over a message.
     LoadAttachment(str)
@@ -120,6 +121,7 @@ pub enum Msg {
     /// The same in a tab of the app.
     OpenLinkInTab(str)
     OpenFile(str)
+    RunMenu(SubagentLink)
     OpenSubagent(SubagentLink)
     /// An image, by its id.
     LoadAttachment(str)

@@ -35,6 +35,18 @@ pub fn State.ask(
     let out: Vec<Msg> = []
     if shows {
         let tab = s.tabs[s.selected]
+        for l in tab.leaves {
+            if l.descriptor is .Run { owner, .. } && s.locate_chat(owner) is .Some((key, pane))
+                && key != tab.id.text && s.locate_content(key, pane) is .Some((i, j))
+                && !s.touched.any({ a => a.0 == key && a.1 == pane }) {
+                if s.tabs[i].leaves[j].content is .Chat(parent) {
+                    parent.shown()
+                    if parent.ask(space.machine, true) is .Some(m) {
+                        out.push(.Content { tab: key.clone(), pane, msg: .Chat(move m) })
+                    }
+                }
+            }
+        }
         for l in tab.leaves { l.poll(space, tab.id.text, true, mut out, options) }
     }
     for c in s.cards {

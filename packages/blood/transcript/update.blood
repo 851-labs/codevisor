@@ -110,6 +110,9 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<O
             s.focus_on_return = me
             return s.open_link(row, to)
         }
+        .RunMenu(line) => if s.line_index(line) is .Some((row, index)) {
+            if s.rows[row].lines[index].subagent is .Some(link) { return .Some(.RunMenu(link.clone())) }
+        }
         .OpenLineLink { line, me } => if s.line_index(line) is .Some((row, index)) {
             if s.rows[row].lines[index].subagent is .Some(link) { return .Some(.OpenSubagent(link.clone())) }
             s.focus_on_return = me

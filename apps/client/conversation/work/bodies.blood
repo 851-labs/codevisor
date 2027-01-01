@@ -149,7 +149,7 @@ fn State.drop_hidden(mut s: State, now: u64) {
     if !changed.is_empty() { s.sync_rows(.Items(move changed), now) }
 }
 
-priv fn reading_for(owner: str, source: client.chats.Body) -> Reading {
+fn reading_for(owner: str, source: client.chats.Body) -> Reading {
     let at: client.chats.BodyPosition = match source.location { .Pages => .Page(0), .Details => .Details(.None) }
     Reading { owner: owner.clone(), line: body_id(source), source: source.clone(), progress: .Ask { at, text: "" } }
 }

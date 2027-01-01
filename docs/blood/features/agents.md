@@ -23,17 +23,16 @@ Start one independent child and then enough to scroll. Open the count with Space
 
 Open an active run, reload its parent and receive a follow-up. Keep one continuous conversation. Close the parent and verify stale viewers disappear.
 
+A run opens on the right with one click. Use the context menu for a separate tab. The viewer follows the parent’s chat and fetches paged replies through the same body service as the transcript. Only the local layout stores the parent and call IDs, so opening a viewer does not create another session.
+
 ## Left
 
 - [ ] See a child that is still being set up and follow it into its chat when it is ready. (M) waits for client-sandboxes to expose pending agents by creator
-- [ ] Tell whether a delegated run is working, failed, stopped or finished, and open it separately from an independent child chat. (M)
 - [ ] Read a live run beside its parent without a second composer. Keep earlier messages through refreshes and include follow-ups and later runs in the same conversation. (L)
-- [ ] Open a run in Split View or New Tab in a tabbed workspace. Reuse an existing view of that run. Otherwise open to the right or replace the same parent’s viewer, with an explicit foreground tab beside the parent. (L) waits for client-layout
 - [ ] See when the viewer is still fetching details and when the agent is unavailable. Stop looking after 12 detail requests or eight older pages. Read already loaded or cached work offline. (M)
 - [ ] Visit a child from the inspector, archive an eligible child from either list, see it disappear everywhere and get an explanation if archiving fails. (M)
 - [ ] Keep children on their original machines when their parent moves and follow changes made in another window. (M) waits for a second scratch machine
 - [ ] Keep unselected children of known, archived and bot parents out of the sidebar even when pinned. Find forks separately and open bot agents on their own pages. (M) waits for a scratch bot with an agent
-- [ ] Use the usual split, tab and close commands. Restore each viewer to the right parent and run, and drop stale viewers when their parent closes or is missing on reopen. (M) waits for client-layout
 
 ## Swift references
 

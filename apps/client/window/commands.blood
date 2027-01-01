@@ -202,7 +202,10 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     // A thread was opened from the posts, so the way back leads to them first.
     if s.inspector.reading() && c is .Back | .Close { return s.handle(.Inspector(.History(.Close)), mut cmds) }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return s.on_feed(.Back, mut cmds) }
-    if c is .Back | .Forward { return s.travel(c is .Back, mut cmds) }
+    if c is .Back | .Forward {
+        if move s.travel(c is .Back, now) is .Some(target) { let _ = s.open_chat(target, mut cmds) }
+        return
+    }
     if c is .NextRow | .PreviousRow && s.panes.placement(.Sidebar) is .Hidden {
         return s.perform(if c is .NextRow { .NextTab } else { .PreviousTab }, mut cmds)
     }

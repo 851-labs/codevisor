@@ -123,7 +123,10 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
             }
             "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
             "agent_message_patch" | "agent_message_chunk" => {
-                if said.parent_tool_call_id is .Some(_) { continue }
+                if said.parent_tool_call_id is .Some(_) {
+                    let _ = said.agent_message(mut turn, true)
+                    continue
+                }
                 let id = said.message_id ?? continue
                 let revision = said.state_revision ?? 0
                 let message = client.chats.Message {

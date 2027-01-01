@@ -17,6 +17,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         .Clock(wall) => s.take_clock(move wall, mut cmds)
         .ClockDue(at) => if s.resume_clock is .Read { until_ms, .. } && until_ms == at { s.note_resume() }
         .Queue(action) => s.queue_action(move action, mut cmds)
+        .OpenRun(_, _, _) => {}
         .AnimateChildren => if s.children.dots is .Idle(i) {
             s.children.dots = .Scheduled(i)
             cmds.after(std.time.millis(125), .ChildFrame)
@@ -178,11 +179,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             if toggle is .Some(_) { s.drop_hidden(now) }
             if out is .Some(.AddToChat) { s.add_quote(mut cmds); return .None }
-            if out is .Some(.OpenSubagent(link)) {
-                if s.children.destination(link.id) is .Some(target) { cmds.send(move target) }
-                else { s.original = .ChildMissing }
-                return .None
-            }
+            if s.agent_action(out, mut cmds) { return .None }
             return s.on_transcript(move out, now)
         }
     }

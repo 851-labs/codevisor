@@ -1,0 +1,128 @@
+namespace client.pages
+
+/// The owner is a chat, not a particular tab. Moving the parent leaves the viewer attached.
+fn State.open_run(
+    mut s: State, i: u64, j: u64, tool: str, title: str, placement: client.conversation.RunPlacement,
+    mut cmds: ui.Cmds<Msg>
+) {
+    let .Chat { id, .. } = s.tabs[i].leaves[j].descriptor else { return }
+    let owner = id.clone()
+    let descriptor = client.workspaces.TabContent.Run { owner: owner.clone(), tool: tool.clone() }
+    for k in 0..s.tabs.len() {
+        let at = s.tabs[k].leaves.find_index({ l => l.descriptor == descriptor }) ?? continue
+        let pane = s.tabs[k].leaves[at].pane
+        s.selected = k
+        let _ = s.tabs[k].panes.tree.focus_on(pane)
+        s.refresh_strip()
+        return
+    }
+    s.selected = i
+    let at = 0u64
+    if placement is .Tab {
+        s.open_tab()
+    } else if s.tabs[i].leaves.find_index({ l =>
+        l.descriptor is .Run { owner: chat, .. } && chat == owner
+    }) is .Some(k) {
+        at = k
+    } else {
+        let .Some(pane) = s.split_at(i, j, .Right, cmds.now()) else {
+            cmds.announce("There isn’t room for a split. Open the agent in a new tab.")
+            return
+        }
+        let key = leaf_key(s.tabs[i].id.text, pane)
+        at = s.tabs[i].leaves.len()
+        s.tabs[i].leaves.push(Leaf {
+            wire_id: key, pane, title: title.clone(), content: client.contents.State.new(descriptor)
+        })
+    }
+    let tab = s.selected
+    let pane = s.tabs[tab].leaves[at].pane
+    s.tabs[tab].lifetime = .Permanent
+    s.tabs[tab].leaves[at].title = title.clone()
+    s.tabs[tab].leaves[at].content = client.contents.State.new(descriptor)
+    s.tabs[tab].leaves[at].descriptor = move descriptor
+    let _ = s.tabs[tab].panes.tree.focus_on(pane)
+    s.follow_runs(i, j, cmds.now())
+    s.device.changed()
+    s.refresh_strip()
+}
+
+/// Only a change to the parent can advance a mirror. A viewer never polls or sends a prompt.
+fn State.follow_runs(mut s: State, i: u64, j: u64, now: u64) {
+    if !(s.tabs[i].leaves[j].content is .Chat(_)) { return }
+    let .Chat { id, .. } = s.tabs[i].leaves[j].descriptor else { return }
+    let owner = id.clone()
+    for k in 0..s.tabs.len() {
+        for n in 0..s.tabs[k].leaves.len() {
+            let .Run { owner: chat, tool } = s.tabs[k].leaves[n].descriptor else { continue }
+            if chat != owner { continue }
+            let key = tool.clone()
+            let old = std.mem.replace(mut s.tabs[k].leaves[n].content, .Run(.Unavailable))
+            let .Run(reader) = move old else { continue }
+            let parent = std.mem.replace(mut s.tabs[i].leaves[j].content, .Run(.Unavailable))
+            let .Chat(part) = move parent else { continue }
+            let next = part.follow_run(move reader, key, now)
+            s.tabs[i].leaves[j].content = .Chat(move part)
+            s.tabs[k].leaves[n].content = .Run(move next)
+        }
+    }
+}
+
+/// Only local leaves are removed here. Closing a viewer never deletes its owner's session.
+fn State.prune_runs(mut s: State) {
+    if !s.tabs.any({ t => t.leaves.any({ l => l.descriptor is .Run { .. } }) }) { return }
+    let owners = Set.new<client.workspaces.ChatId>()
+    for tab in s.tabs {
+        for leaf in tab.leaves {
+            if leaf.descriptor is .Chat { id, .. } { let _ = owners.insert(id.clone()) }
+        }
+    }
+    let i = s.tabs.len()
+    while i > 0 {
+        i -= 1
+        let j = s.tabs[i].leaves.len()
+        while j > 0 {
+            j -= 1
+            let .Run { owner, .. } = s.tabs[i].leaves[j].descriptor else { continue }
+            if owners.contains(owner) { continue }
+            if s.tabs[i].leaves.len() == 1 {
+                let _ = s.tabs.remove(i) catch { std.NotFound => break }
+                if s.selected > i { s.selected -= 1 }
+                break
+            }
+            let pane = s.tabs[i].leaves[j].pane
+            let _ = s.tabs[i].panes.tree.close(pane)
+            let _ = s.tabs[i].leaves.remove(j) catch { std.NotFound => continue }
+        }
+    }
+    if s.tabs.is_empty() { s.placeholder() }
+    s.selected = std.num.min(s.selected, s.tabs.len() - 1)
+}
+
+test "agent viewers split, replace only their own neighbor, reuse and restore by chat and tool" {
+    let chat = client.workspaces.ChatId { text: "owner" }
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }
+        tabs: [client.workspaces.Tab {
+            title: "Build", id: client.workspaces.TabId { text: "parent" }
+            content: .Chat { id: chat, attention: .None }
+        }]
+    }
+    let s = State.new(w)
+    let cmds = ui.Cmds.new<Msg>()
+    s.open_run(0, 0, "one", "First", .Split, mut cmds)
+    assert s.tabs[0].leaves.len() == 2
+    s.open_run(0, 0, "two", "Second", .Split, mut cmds)
+    assert s.tabs[0].leaves.len() == 2 && s.tabs[0].leaves[1].title == "Second"
+    s.open_run(0, 0, "one", "First", .Tab, mut cmds)
+    assert s.selected == 1 && s.tabs.len() == 2
+    s.open_run(0, 0, "two", "Second", .Tab, mut cmds)
+    assert s.selected == 0 && s.tabs.len() == 2
+    let restored = State.from_layout(w, s.device_layout() ?? return assert false)
+    assert restored.tabs[0].leaves[1].descriptor is .Run { owner, tool: "two" } && owner.text == "owner"
+    assert restored.tabs[1].leaves[0].descriptor is .Run { tool: "one", .. }
+    w.tabs.clear()
+    restored.reconcile(w, 0)
+    assert !restored.tabs.any({ t => t.leaves.any({ l => l.descriptor is .Run { .. } }) })
+}

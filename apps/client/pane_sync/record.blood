@@ -9,7 +9,7 @@ priv struct DesktopPreferences { schema_version: u64, preferred_display_id: Opti
 pub fn record(title: str, content: client.workspaces.TabContent, resource: str) -> api.UpsertWorkspacePaneRequest {
     let pane = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "chat", title: title.clone() }
     match content {
-        .Empty => pane.pane_type = "new-tab"
+        .Empty | .Run { .. } => pane.pane_type = "new-tab"
         .NewChat => {}
         .Chat { id, .. } => { pane.resource_kind = .Some("session"); pane.resource_id = .Some(id.text.clone()) }
         .Terminal => {

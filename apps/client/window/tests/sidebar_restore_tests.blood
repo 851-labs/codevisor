@@ -96,16 +96,15 @@ test "the latest offline rename and order survive quitting and an old listing" {
     let source = client.samples.snapshot()
     let w = source.workspaces[0].clone()
     for m in mut source.machines { m.reach = .Offline { reason: "Away", last_seen: .None } }
-    let next = State.new(source.clone())
-    let c = ui.Cmds.new<Msg>()
+    let next = open_window(1280.0, source)
     for title in ["Old edit", "Final title"] {
-        next.handle(.Sidebar(.Edit(client.sidebar.edit(w, .Rename(title.clone())))), mut c)
+        next.send_msg(.Sidebar(.Edit(client.sidebar.edit(w, .Rename(title.clone())))))
     }
-    next.handle(.Sidebar(.Edit(client.sidebar.edit(w, .Order {
+    next.send_msg(.Sidebar(.Edit(client.sidebar.edit(w, .Order {
         position: "A", revision: w.revision
-    }))), mut c)
-    assert next.known.workspace(w.id) is .Some(row) && row.title == "Final title" && row.position == "A"
-    let (_, writes) = next.pending_layouts()
+    }))))
+    assert next.page.state.known.workspace(w.id) is .Some(row) && row.title == "Final title" && row.position == "A"
+    let (_, writes) = next.page.state.pending_layouts()
     let again = State.new(source.clone())
     again.restore_navigation(.Some(writes[0].json.clone()))
     assert again.sidebar.pending().len() == 2
@@ -121,11 +120,10 @@ test "relaunch resumes tab edits on an unselected page without changing the visi
         content: .File { path: "notes.md" }
     }
     source.workspaces[0].tabs.push(move t)
-    let s = State.new(source.clone())
-    s.open(w.id, 0)
-    let c = ui.Cmds.new<Msg>()
-    s.handle(.Page(w.id.clone(), .Tab(.Rename { id: "notes", title: "Review" })), mut c)
-    let (_, writes) = s.pending_layouts()
+    let s = open_window(1280.0, source)
+    s.send_msg(Msg.open(w.id.clone()))
+    s.send_msg(.Page(w.id.clone(), .Tab(.Rename { id: "notes", title: "Review" })))
+    let (_, writes) = s.page.state.pending_layouts()
     assert writes[0].key == NAVIGATION_KEY
     let again = State.new(source.clone())
     again.restore_navigation(.Some(writes[0].json.clone()))
