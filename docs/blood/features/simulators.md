@@ -17,6 +17,14 @@
 - [x] Choose Apple Park, City Run, City Bicycle Ride and Freeway Drive. Returning to None stopped travel.
 - [x] Reopen Device Settings after changing appearance, text size and contrast. The iPhone reported Dark, accessibility medium and increased contrast. Xcode 26 hid unsupported controls.
 - [x] On Apple TV, Back returned to Settings, TV and ⇧⌘H went Home and a test app received Play/Pause. The menu omitted keyboard and rotation commands.
+- [x] Drag between Home pages on an iPad, tap Safari and type. Both panes followed the same device. Closing one left Home and typing working in the other.
+- [x] Switch from Safari back to the editor. ⌘S wrote the edit to disk.
+- [x] Remove the selected iPad outside the app. The picker returned, and selecting a stopped phone cleared the old picture and showed Start.
+- [x] On an iPhone 17 Pro, the rounded frame, cutout and buttons turned with Safari. The right button locked the phone.
+
+![iPhone frame and side buttons](screens/simulator-phone.png)
+
+![One iPad after a swipe in the right pane](screens/simulator-panes.png)
 
 ![Play/Pause reaching a tvOS test app](screens/simulator-tv.png)
 
@@ -30,13 +38,12 @@
 
 A check stays open until it works on a real Mac and the matching view has been compared with Swift. Live iPhone video and switching to Dark have worked on a Mac. The new tab checks the Mac’s advertised simulator support. Compared `simulator-device`, `simulator-picker` and `simulator-settings` in light and dark. The Blood sample has a larger, rounder display and a searchable picker. Swift shows a smaller display with a shadow and a native menu. Linux samples show grouped settings and retain disconnected audio routes. The Linux scratch server hides Simulator. On Mac, starting the host before connecting restores Simulator in New Tab. A failed video request now leaves the device controls available and reports the stream failure separately from the machine’s online state. Device Settings opens over the running screen. Closing the popover keeps queued edits until the Mac answers. Opening the searchable device menu keeps the current device selected until another is chosen.
 
-- [ ] (S) Return to the picker if the saved device was removed. Keep my previous choice if the server refuses a switch. waits for client-mac-2
-- [ ] (M) Drag, swipe from an edge and pinch with Option on iPhone. Check tapping, typing, dragging and pinching on iPad. waits for client-mac-2
-- [ ] (S) Return to an editor after using the simulator and save an edit with ⌘S. waits for client-mac-2
-- [ ] (M) See the same live device in two panes. Hiding or closing one should release held keys and touches without stopping the other. Switching to a stopped device should clear the old picture. waits for client-mac-2
+- [ ] (S) Keep my previous choice if the server refuses a switch. waits for client-mac-2
+- [ ] (M) Pinch with Option on iPhone and iPad. waits for client-mac-2
+- [ ] (M) Release held keys and touches when one of two panes closes or hides. waits for client-mac-2
 - [ ] (M) Recover when the Mac goes offline or a running device cannot be shown. Release held input, keep unavailable actions disabled and let me try again. waits for client-mac-2
-- [ ] (L) See the actual device bezel, screen cutouts and corners at any pane size. waits for client-mac-2 for device dimensions and the Swift comparison
-- [ ] (S) Press and hold the side buttons in their correct positions. waits for client-mac-2
+- [ ] (L) Match Swift’s bezel artwork and screen masks at different pane sizes. waits for client-mac-2
+- [ ] (S) Hold a side button and release it, including after dragging off it. waits for client-mac-2
 - [ ] (M) On a Mac with no devices, add the first simulator with a name, model and compatible OS. See progress and a useful error if creation or renaming fails. waits for client-mac-2
 - [ ] (S) Adjust Liquid Glass and see the saved value when I reopen Device Settings. waits for client-mac-2
 - [ ] (S) Try each color vision filter and grayscale, then turn the filter off. waits for client-mac-2
