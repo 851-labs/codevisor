@@ -89,7 +89,7 @@ Only the guard writes this record. The app writes its own report, `first-launch.
 | Custom sounds                                                                                          | `~/Library/Application Support/Codevisor/sounds`                                           | Blood client, same place                                                                                  |
 | Alpha or Stable                                                                                        | `~/.codevisor/data/app-update-channel`                                                     | Blood updater, before its first check                                                                     |
 | Login item, server agent                                                                               | macOS, by bundle id                                                                        | Login item stays. The Blood app registers the agent again at launch, as today's app does                  |
-| Accessibility, Screen Recording, Full Disk Access, folders, microphone, notifications, local network   | macOS, by bundle id and requirement                                                        | Nobody. They stay valid because the identity stays. Tried, except local network                           |
+| Accessibility, Screen Recording, Full Disk Access, folders, microphone, notifications, local network   | macOS, by bundle id and requirement                                                        | Nobody. They stay valid because the identity stays. Tried                                                 |
 | Keyboard shortcuts                                                                                     | Not stored. The app has a fixed list                                                       | Blood client has the same list                                                                            |
 | Caches                                                                                                 | `~/Library/Caches/Codevisor`                                                               | Rebuilt                                                                                                   |
 
@@ -219,19 +219,20 @@ Before and after are compared by database rows, stored values, preferences, file
 | Works                                    | Blood app 18 seconds after asking for the update, healthy one second later                                                       |
 | Works, with the real Blood server inside | Healthy 8 seconds after asking. The download is 87 MB instead of 366 MB                                                          |
 | Works, in menu bar mode                  | The same, and the setting is still on                                                                                            |
-| Crashes at launch                        | Old app back 2 seconds after the second crash                                                                                    |
-| Damages the data                         | Old app back after 2 seconds, with the kept databases. The damaged one stays beside them                                         |
+| Crashes at launch                        | Old app back 2 seconds after the second crash. No "quit unexpectedly", and the old app says that it is back                      |
+| Damages the data                         | The database has a broken first page, broken pages in the middle, or is cut off. Each time the old app is back one second later  |
+| Signed in                                | Still signed in. The test cloud answers the new version with the session that the old one stored                                 |
 | Hangs                                    | Old app back after 64 seconds                                                                                                    |
 | Power cut while the new version starts   | After the restart the change goes on by itself and ends healthy                                                                  |
 | Power cut at every other step            | Tested with made-up versions: the disk is copied before each step, and the guard goes on from each copy                          |
 | Going back from a healthy version        | Old app back after 3 seconds, with everything written since. The TypeScript server reads the database that the Blood server used |
 | The same build again after a failure     | Refused, with a message                                                                                                          |
 
-Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, the Keychain items of the browser, the sign-in and the device, login item, server agent.
+Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 
-**Servers without the app** went the same way from the real published server (0.1.120): the last TypeScript version after 9 seconds, Blood healthy 3 seconds after asking, and back by hand after 2. They came back by themselves after 4 seconds from damaged data, with what the old server had written at its very end, and after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear. On Linux with systemd it takes a few seconds more.
+**Servers without the app** went the same way from the real published server (0.1.120): the last TypeScript version after 9 seconds, Blood healthy 3 seconds after asking, and back by hand after 2. They came back by themselves after 4 seconds from each of the three kinds of damage, with what the old server had written at its very end, and after 45 seconds from a version that ends without a word. Each of its two starts gets 20 seconds to appear. On Linux with systemd it takes a few seconds more.
 
-**Not proven yet:** notarization, which needs approval. Every program in the bundle has our signature, the hardened runtime and a timestamp, and the only thing macOS misses is the notarization itself. Local network, because this virtual Mac never asks for it.
+**Not proven yet:** notarization, which needs approval. Every program in the bundle has our signature, the hardened runtime and a timestamp, and the only thing macOS misses is the notarization itself.
 
 ## Order of work
 
