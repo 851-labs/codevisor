@@ -1,13 +1,13 @@
 namespace client.control.live
 
 pub struct Answer { pub ticket: client.control.Ticket, pub result: Result<api.ClientContext, client.control.Refusal> }
-pub struct Pending { pub request: client.control.Request, pub until: u64 }
+pub struct Pending { pub request: client.control.Request }
 
 pub layer Live(line: view worker.ClientEnd<Answer, Pending>): client.control.Control needs { std.sys.Clock } {
     fn take_requests() -> Vec<client.control.Request> {
         let out: Vec<client.control.Request> = []
         for p in move line.take_events() {
-            if worker.now_ms() < p.until { out.push(move p.request) }
+            if !p.request.expired(worker.now_ms()) { out.push(move p.request) }
         }
         out
     }
@@ -87,14 +87,35 @@ priv fn connect(
     loop {
         let .Ok(.Text(text)) = move (try socket.next(90000)) else { return true }
         let request = client.control.read(route.machine, generation, text) ?? return true
+        let received = worker.now_ms()
         if request.command is .Page(.NewChat(page)) && page.project_id is .Some(id) {
-            let start = worker.now_ms()
             let projects = api.Transport.send(to, api.get_projects()).read<Vec<api.Project>>()
-            request.command = validate(id, projects, worker.now_ms().saturating_sub(start))
+            if !connected(mut socket, route, generation, received + 3000) { return true }
+            request.command = validate(id, projects, worker.now_ms().saturating_sub(received))
         }
         splits.check(mut request)
-        let reply = perform(state, turn, replies, mut splits, move request) ?? return true
+        let reply = perform(state, turn, replies, mut splits, move request, received + 4000) ?? return true
         if (try socket.send_text(reply)) is .Err(_) { return true }
+    }
+}
+
+/// A project lookup can outlive the socket. Drain any competing requests before
+/// handing the change to the window so a close behind them cancels it too.
+priv fn connected(mut socket: http_client.WebSocket, route: Route, generation: u64, until: u64) -> bool needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock
+} {
+    loop {
+        match move (try socket.next(2)) {
+            .Err(.TimedOut) => return true
+            .Ok(.Text(text)) => {
+                let next = client.control.read(route.machine, generation, text) ?? return false
+                let why = client.control.Refusal { message: "Window is changing" }
+                let reply = client.control.response(next.ticket.id, .Err(why))
+                if (try socket.send_text(reply)) is .Err(_) { return false }
+                if worker.now_ms() >= until { return false }
+            }
+            _ => return false
+        }
     }
 }
 
@@ -102,10 +123,14 @@ priv fn connect(
 priv fn perform(
     state: std.sync.Mutex<worker.SharedState<(), Pending>>
     turn: std.sync.Channel<()>, replies: std.sync.Channel<Answer>, mut splits: client.control.Splits
-    move request: client.control.Request
+    move request: client.control.Request, until: u64
 ) -> Option<str> needs { worker.Wake, std.sys.Clock } {
     let ticket = request.ticket.clone()
-    let until = worker.now_ms() + 4000
+    if request.command is .Refuse(reason) {
+        let why = client.control.Refusal { message: reason.clone() }
+        return .Some(client.control.response(ticket.id, .Err(why)))
+    }
+    request.lifetime = .Socket(until)
     if request.command is .Context {
         if turn.recv_timeout(3_000_000_000) is .Err(_) { return .None }
     } else if turn.try_recv() is .Err(_) {
@@ -113,7 +138,7 @@ priv fn perform(
         return .Some(client.control.response(ticket.id, .Err(why)))
     }
     defer { let _ = turn.try_send(()) }
-    worker.shared_lock(state).with { mut line => line.post(Pending { request: move request, until }) }
+    worker.shared_lock(state).with { mut line => line.post(Pending { request: move request }) }
     loop {
         let remaining = until.saturating_sub(worker.now_ms())
         let .Ok(answer) = move replies.recv_timeout(remaining * 1_000_000) else { return .None }

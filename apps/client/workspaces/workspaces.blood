@@ -35,6 +35,7 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
 @derive(Eq, Show) pub struct Machine {
     pub id: MachineId, pub name: str, pub kind: MachineKind, pub reach: Reach
     pub desktop: DesktopSupport = .Unsupported
+    pub sandbox: Option<api.SandboxOrigin> = .None
     pub simulators: SimulatorSupport = .Unavailable
 }
 

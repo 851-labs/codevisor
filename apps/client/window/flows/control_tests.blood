@@ -320,3 +320,37 @@ test "opening a checked project closes Settings only after the project check suc
     send_request(mut d, .Project("ledger"))
     assert d.page.state.settings is .None && d.page.state.shown is .NewChat
 }
+
+test "the skill editor blocks changes but lets the agent read Settings" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    let settings = api.ClientPageRequestSettings { section: .Some("skills") }
+    send_request(mut d, .Page(.Settings(settings)))
+    d.page.state.chosen.skills.on(.New)
+    assert d.page.state.chosen.skills.dialog() is .Some(_)
+    let dismiss = asked("laptop", .Page(.Dismiss(api.ClientPageRequestDismiss {})))
+    assert (try d.page.state.direct(dismiss)) is .Err(reason) && reason.message == "Dismiss the Settings sheet first"
+    assert (try d.page.state.direct(asked("laptop", .Context))) is .Ok(_)
+    assert d.page.state.settings is .Some(_)
+}
+
+test "a ready project never permits a new chat directly on a sandbox" {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines {
+        if machine.id.text == "laptop" {
+            machine.sandbox = .Some(api.SandboxOrigin { provider: "cloud", owner_device_id: "desktop" })
+        }
+    }
+    let d = open_window(1280.0, known)
+    let id = client.workspaces.MachineId { text: "laptop" }
+    let before = d.page.state.context(id, true)
+    let request = asked("laptop", .Project("ledger"))
+    assert (try d.page.state.direct(request)) is .Err(reason) && reason.message == "New Chat can't target a sandbox machine"
+    assert d.page.state.context(id, true) == before
+}
+
+test "a sandbox icon on a local server does not prevent New Chat" {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines { if machine.id.text == "laptop" { machine.kind = .Sandbox } }
+    let d = open_window(1280.0, known)
+    assert (try d.page.state.direct(asked("laptop", .Project("ledger")))) is .Ok(_)
+}

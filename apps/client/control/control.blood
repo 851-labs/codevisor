@@ -19,7 +19,9 @@ pub struct Ticket {
     pub connection: u64
     pub id: str
 }
-pub struct Request { pub ticket: Ticket, pub command: Command }
+pub enum Lifetime { Local, Socket(u64) }
+pub struct Request { pub ticket: Ticket, pub command: Command, pub lifetime: Lifetime = .Local }
+pub fn Request.expired(r: Request, now: u64) -> bool { r.lifetime is .Socket(until) && now >= until }
 pub service Control {
     fn take_requests() -> Vec<Request>
     fn answer(ticket: Ticket, result: Result<api.ClientContext, Refusal>)

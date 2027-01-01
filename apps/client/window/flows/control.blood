@@ -5,8 +5,10 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     let machine = request.ticket.machine
     if request.command is .Context { return [] }
     if s.launch.covered() { fail refused("Complete onboarding first") }
-    if s.settings is .Some(settings) && settings.place() is .Sandboxes && s.chosen.sandboxes.dialog() is .Some(_) {
-        fail refused("Dismiss the Settings sheet first")
+    if s.settings is .Some(settings) {
+        let sheet = (settings.place() is .Sandboxes && s.chosen.sandboxes.dialog() is .Some(_))
+            || (settings.place() is .Skills && s.chosen.skills.dialog() is .Some(_))
+        if sheet { fail refused("Dismiss the Settings sheet first") }
     }
     if s.launch.disk.is_open() { fail refused("Dismiss the Settings sheet first") }
     if s.side is .Bots && s.bots.sheet_open() { fail refused("Dismiss the window's sheet first") }
@@ -115,7 +117,7 @@ pub fn State.context(s: State, machine: client.workspaces.MachineId, active: boo
 
 priv fn State.start_chat(s: State, host: client.workspaces.Machine, move project: Option<str>) -> Vec<Msg>
     fails { client.control.Refusal } {
-    if host.kind is .Sandbox { fail refused("New Chat can't target a sandbox machine") }
+    if host.sandbox is .Some(_) { fail refused("New Chat can't target a sandbox machine") }
     if s.draft.target_problem(host.id, .None) is .Some(why) { fail refused(why) }
     let changes: Vec<Msg> = []
     if s.settings is .Some(_) { changes.push(.Settings(.Close)) }
