@@ -10,6 +10,7 @@ pub enum Desktop {
     Managing(client.desktop_setup.flow.State, Vec<client.desktop_setup.flow.Msg>)
 }
 pub enum Msg {
+    Recorded(client.projects.Receipt), RetryProjectSave
     Launch(client.launch.Msg)
     Disk(client.welcome.DiskMsg)
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)

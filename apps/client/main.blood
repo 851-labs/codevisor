@@ -56,8 +56,11 @@ pub fn main() -> u8 {
                 }
             }
             .Machines(folders) => {
-                a.window.restore_copies(projects.live.copies(folders.cache))
-                if move projects.live.last(folders.cache) is .Some(choice) { a.window.restore_target(move choice) }
+                let record = projects.storage.read(folders.project_folder()) ?? projects.Checkpoint {
+                    target: projects.live.last(folders.cache), copies: projects.live.copies(folders.cache)
+                }
+                a.window.restore_copies(move record.copies)
+                if move record.target is .Some(choice) { a.window.restore_target(move choice) }
                 let workers = Workers.open()
                 if a.window.desktop is .Some(.Restoring(_)) {
                     workers.local.send_latest(.Viewer, { _ => false })
@@ -87,6 +90,7 @@ pub fn main() -> u8 {
                     uploads.live.Live(workers.uploads, folders.cache.clone())
                     inspections.live.Live(workers.inspections)
                     library.LiveSkills(workers.skills)
+                    projects.storage.Disk, projects.storage.Live(workers.records)
                     projects.live.Live(workers.starts)
                     library.LivePlugins(workers.plugins)
                     chats.live.LiveChats(workers.chats)
@@ -117,11 +121,10 @@ pub fn main() -> u8 {
                         }) {
                             a.window.tools.look(r)
                         }
+                        a.window.record_projects()
                     }
                 }
                 workers.close()
-                projects.live.keep_copies(folders.cache, a.window.project_copies())
-                projects.live.remember(folders.cache, a.window.last_target())
             }
         }
         a.output.close()
