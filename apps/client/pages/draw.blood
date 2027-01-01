@@ -24,23 +24,24 @@ fn Tab.draw_leaf(
 ) {
     let leaf = t.leaves[t.leaves.find_index({ l => l.pane == one.pane }) ?? return]
     let pane = one.pane
-    v.col("leaf", ui.Box { h: .Fill }) { mut v =>
-        if several {
-            t.draw_header(one, leaf, drag, p, mut v)
-        }
-        v.stack("content", ui.Box { h: .Fill }) { mut v =>
+    let bar = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
+    let top = if leaf.content is .Chat(_) { 0.0 } else { bar }
+    v.stack("leaf", ui.Box { h: .Fill }) { mut v =>
+        v.stack("content", ui.Box { h: .Fill, pad: ui.Insets { top } }) { mut v =>
             v.scope("part", { (move m: client.contents.Msg) -> Msg => .Content {
                 tab: t.id.text.clone(), pane, msg: move m
             } }) { mut v =>
-                let top = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
                 let size = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
-                leaf.content.draw(leaf.title, keys, size, p, mut v)
+                leaf.content.draw(leaf.title, keys, size, p, mut v, bar)
             }
             if several && !one.is_focused {
                 let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
                 v.rect("inactive", ui.Box { w: .Fill, h: .Fill, style: v.style(tint) })
                 v.decorative()
             }
+        }
+        if several {
+            v.col("bar", ui.Box { h: .Fixed(bar) }) { mut v => t.draw_header(one, leaf, drag, p, mut v) }
         }
     }
 }

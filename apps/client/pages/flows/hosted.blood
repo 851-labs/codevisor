@@ -16,7 +16,8 @@ pub fn State.hosted(w: client.workspaces.Workspace, title: str, chat: client.wor
 
 pub fn State.draw_hosted<M: std.Storable>(
     s: State, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<M>
-    pane_msg: (move kit.dock.Msg) -> M from {}, send: (move Msg) -> M from {}, home: (mut ui.View<M>, ui.Size) -> ()
+    pane_msg: (move kit.dock.Msg) -> M from {}, send: (move Msg) -> M from {}
+    home: (mut ui.View<M>, ui.Size, f32) -> ()
 ) {
     let tab = s.tabs[s.selected]
     let several = tab.panes.tree.docked_count() > 1
@@ -26,20 +27,21 @@ pub fn State.draw_hosted<M: std.Storable>(
     }) { mut v, move one =>
         let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == one.pane }) ?? return]
         if leaf.is_main(s.main_chat) {
-            v.col("home", ui.Box { h: .Fill }) { mut v =>
-                if several {
-                    v.scope("header", { (move m: Msg) -> M => send(move m) }) { mut v =>
-                        tab.draw_header(one, leaf, s.drag, p, mut v)
-                    }
-                }
+            v.stack("home", ui.Box { h: .Fill }) { mut v =>
                 let top = if several { kit.dock.HEADER_HEIGHT } else { 0.0 }
-                let room = ui.Size { w: one.final_size.w, h: std.num.max(1.0, one.final_size.h - top) }
                 v.stack("body", ui.Box { h: .Fill }) { mut v =>
-                    home(mut v, room)
+                    home(mut v, one.final_size, top)
                     if several && !one.is_focused {
                         let tint = ui.Style { bg: .Some(p.window_background.with_alpha(0.3)), blocks_input: false }
                         v.rect("inactive", ui.Box { w: .Fill, h: .Fill, style: v.style(tint) })
                         v.decorative()
+                    }
+                }
+                if several {
+                    v.col("bar", ui.Box { h: .Fixed(top) }) { mut v =>
+                        v.scope("header", { (move m: Msg) -> M => send(move m) }) { mut v =>
+                            tab.draw_header(one, leaf, s.drag, p, mut v)
+                        }
                     }
                 }
             }
