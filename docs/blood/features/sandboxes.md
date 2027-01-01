@@ -23,12 +23,12 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing. Verification waits for provider access.
 - [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes. Verification waits for provider access.
 - [ ] (M) Pick a saved profile for a bot and keep my edits if its machine cannot start.
-- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure.
+- [ ] (M) Check each machine’s version, see partial or missing reports, review update details, apply an update and check again after a failure. Verification waits for provider access.
 - [ ] (M) Retrieve an archived chat from a second authorized device. Verification waits for provider access.
 - [ ] (L) Open a restored chat on a new machine with its messages and model. Verification waits for provider access.
 - [ ] (M) Open an older backup and share a checkpoint with another account device. Tell me which device must open it first.
-- [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use.
-- [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails.
+- [ ] (M) See affected workspaces before deleting a provider and its profiles, archive them together and block removal of a size still in use. Verification waits for provider access.
+- [ ] (M) Confirm removing a running machine separately from deleting a saved chat and recover if either operation fails. Verification waits for provider access.
 
 ## Configure
 
@@ -147,8 +147,9 @@ old sign-in. Duplicate labels require Edit Plugin so adding a connection cannot 
 replace another account.
 
 While a provider or profile is in use, the page names each workspace and offers Archive.
-Swift can archive several workspaces as part of deleting a provider. Orchard asks separately
-because removing each sandbox loses unpushed changes. Paused workspaces count too.
+Review All Backups checks every machine for a provider and lists the workspaces before
+Archive All. A changed list requires a fresh review. Provider deletion remains separate
+because archiving a chat should not silently delete a reusable configuration. Paused workspaces count too.
 Orchard checks the backup before offering to remove the machine. A late refusal restores
 the previous settings. Removing a machine without a backup and deleting an existing backup
 have separate confirmations, so each can name what is lost.
@@ -166,6 +167,7 @@ and sending from the conversation both reconnect the same machine. Messages stay
 in the sending queue until it answers. The first message starts the wake, and
 more messages join the same queue.
 
+Details shows release notes and Update for a running machine or Wake when paused.
 Remove Sandbox is under Details. Keeping permanent removal away from Pause and
 Archive avoids a row of five controls and makes room to explain the missing backup.
 

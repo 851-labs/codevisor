@@ -276,3 +276,47 @@ test "sample sign-ins do not follow a changed MCP server or OAuth client" {
     assert s.account.environment.git is .Saved
     assert s.account.environment.plugins[0].plugin is .Https(_, .OAuth("another", .Saved))
 }
+
+test "reviewing two workspaces needs a separate confirmation and keeps profile deletion blocked" {
+    let s = loaded()
+    for id in ["one", "two"] {
+        s.account.instances.push(client.sandboxes.Instance {
+            id: id.clone(), workspace: "Review $id", provider: "sample", profile: "small"
+            version: .Current("1"), power: .Running
+        })
+    }
+    let before = s.account.clone()
+    s.on(.Ask(.Profile("sample", "small")))
+    s.on(.ReviewAll)
+    assert s.change is .Ready && s.account == before
+    s.on(.Cancel)
+    s.on(.Ask(.Provider("sample")))
+    s.on(.ReviewAll)
+    let id = core.RequestId.new(5)
+    let .Queued(.ReviewGroup(plan), _) = s.change else { return assert false }
+    let reviewed = plan.clone()
+    s.learn(.Started(id, .ReviewGroup(reviewed.clone()), before.clone()))
+    s.learn(.Answer(client.sandboxes.Answer { id, reply: .Snapshot(before.clone()) }))
+    assert s.screen is .Confirm(.Group(_)) && s.account == before
+    s.on(.Cancel)
+    assert s.screen is .Overview && s.account == before
+    s.screen = .Confirm(.Group(reviewed.clone()))
+    s.on(.Confirm)
+    s.on(.Confirm)
+    assert s.change is .Queued(.ArchiveAll(group), _) && group == reviewed
+}
+
+test "version details offer the next available action for this machine" {
+    let s = loaded()
+    s.account.instances.push(client.sandboxes.Instance {
+        id: "one", workspace: "Ledger", provider: "sample", profile: "small"
+        version: .Available("1", "2", "Faster wake"), power: .Running
+    })
+    let page = s.details("one")
+    let .Sections(groups) = page.body else { return assert false }
+    assert groups[0].note == "Faster wake" && groups[0].buttons[2].title == "Update"
+    s.account.instances[0].power = .Paused
+    let paused = s.details("one")
+    let .Sections(next) = paused.body else { return assert false }
+    assert next[0].buttons.len() == 2 && next[0].buttons[1].title == "Wake"
+}

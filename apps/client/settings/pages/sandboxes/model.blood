@@ -26,7 +26,7 @@ enum Screen {
 }
 @derive(Eq) pub enum Removal {
     Provider(str), Profile(str, str), Instance(str), Backup(str), Integration(str),
-    Archive(str, client.sandboxes.Backup)
+    Archive(str, client.sandboxes.Backup), Group(client.sandboxes.ArchiveGroup)
 }
 @derive(Copy, Eq) pub enum SandboxField {
     Name, Size, Image, CustomImage, Project, Repo, Region, Label, Address, Account, ClientId
@@ -38,7 +38,7 @@ enum Screen {
     Field(SandboxField), Input(SandboxField, str), Enable, Git, Integrations, NewPlugin, Secret
     EditPlugin(str), BlankSecret
     EditField(str, SandboxField), Commit(str, SandboxField, str), RemoveProfile(str, str)
-    Ask(Removal), Cancel, Confirm, Save, Again
+    ReviewAll, Ask(Removal), Cancel, Confirm, Save, Again
     Pause(str), Wake(str), Check(str), Details(str), Apply(str), Archive(str), Restore(str), Into(str, str), Share(str)
 }
 pub enum SandboxUpdate {
@@ -78,6 +78,8 @@ pub fn Sandboxes.learn(mut s: Sandboxes, move update: SandboxUpdate) {
                     match op {
                         .Check(_) | .Load => {}
                         .Pause(_) | .Wake(_) | .Apply(_) | .Share(_, _) => {}
+                        .ReviewGroup(plan) => s.screen = .Confirm(.Group(plan.clone()))
+                        .ArchiveAll(_) => s.screen = .Backups
                         .Destroy(_) | .Archive(_) | .Delete(_) => s.screen = .Backups
                         .Save(_) | .Restore(_, _) | .ArchiveCheck(_) => s.screen = .Overview
                     }
@@ -199,6 +201,10 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
         .Cancel => {
             if s.screen is .Plugin(env, _, _) { s.screen = .Environment(env.clone()) }
             else { s.screen = .Overview }
+        }
+        .ReviewAll => if s.screen is .Confirm(.Provider(id)) {
+            let group = s.account.group(id)
+            if group.current(s.account) { s.queue(.ReviewGroup(move group)) }
         }
         .Confirm => if s.screen is .Confirm(removal) { s.remove(removal.clone()) }
         .Wake(id) => s.queue(.Wake(move id))

@@ -25,6 +25,7 @@ pub fn orchard_account() -> client.sandboxes.Account {
 fn Orchard.change(mut s: Orchard, op: client.sandboxes.Operation) -> client.sandboxes.Reply {
     match op {
         .Load => {}
+        .ReviewGroup(plan) | .ArchiveAll(plan) => return s.archive_group(plan, op)
         .Save(account) => {
             for box in s.account.instances {
                 if !account.providers.any({ p => p.id == box.provider

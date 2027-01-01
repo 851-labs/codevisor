@@ -53,6 +53,7 @@ pub layer Sandboxes:
             if initial is .Some(account) { s.account = account.clone() }
             let reply = s.change(operation)
             if reply is .Snapshot(_) { s.keep_selection(operation) }
+            if operation is .ArchiveAll(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
             if operation is .Restore(key, _) | .Share(key, _) && reply is .Snapshot(_) {
@@ -76,6 +77,9 @@ pub layer Sandboxes:
         for key in removed { SandboxPrompts.forget(key) }
         if !updates.is_empty() {
             if operation is .Pause(box) { SandboxPrompts.pause(box) }
+            if operation is .ArchiveAll(plan) {
+                for m in plan.machines { SandboxPrompts.checkpoint("chat-${m.id}", "backup-${m.id}") }
+            }
             if operation is .Archive(box) { SandboxPrompts.checkpoint("chat-$box", "backup-$box") }
             if operation is .Destroy(box) { SandboxPrompts.forget("chat-$box") }
         }

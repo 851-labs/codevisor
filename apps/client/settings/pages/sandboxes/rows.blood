@@ -114,6 +114,7 @@ fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>
         .Queued(op, _) | .Waiting(_, op, _) => {
             let word = match op {
                 .Load => "Loading sandboxes…", .Check(_) => "Checking versions…", .Apply(_) => "Updating sandbox…"
+                .ReviewGroup(_) => "Checking backups…", .ArchiveAll(_) => "Archiving workspaces…"
                 .ArchiveCheck(_) => "Checking backup…", .Archive(_) => "Archiving…", .Destroy(_) => "Removing sandbox…"
                 .Restore(_, _) => "Restoring chat…", .Share(_, _) => "Sharing backup…", .Delete(_) => "Removing backup…"
                 .Pause(_) => "Pausing…", .Wake(_) => "Waking sandbox…"
@@ -275,12 +276,21 @@ fn Sandboxes.details(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
             sandbox_button("Remove Sandbox…", .Ask(.Instance(id.clone())))
         ]))
         if box.version is .Available(_, _, detail) { group.note = detail.clone() }
-        group.buttons = [sandbox_button("Done", .Cancel), sandbox_button("Check Again", .Check(id.clone()))]
+        group.buttons = [sandbox_button("Done", .Cancel)]
+        match box.power {
+            .Paused => group.buttons.push(sandbox_button("Wake", .Wake(id.clone())))
+            .Waking => group.note = "Waiting for this sandbox to reconnect…"
+            .Running => {
+                group.buttons.push(sandbox_button("Check Again", .Check(id.clone())))
+                if box.version is .Available(_, _, _) { group.buttons.push(sandbox_button("Update", .Apply(id.clone()))) }
+            }
+        }
     }
     page_of([move group])
 }
 fn Sandboxes.confirmation(s: Sandboxes, removal: Removal) -> client.settings.rows.Page<Msg> {
     let (title, about, button) = match removal {
+        .Group(_) => ("Archive all these workspaces?", "Each chat will be saved and its machine removed. Unpushed changes will be lost. The provider and profiles stay.", "Archive All")
         .Provider(_) => ("Delete provider and profiles?", "Deleting the provider also deletes its profiles. Saved chats stay on your devices.", "Delete Provider")
         .Profile(_, _) => ("Delete this profile?", "Only this profile will be deleted. The provider, other profiles and saved chats stay.", "Delete Profile")
         .Instance(_) => ("Remove this sandbox?", "The machine and unsaved work are deleted. No new backup will be made. The profile and existing backups stay.", "Remove Sandbox")
@@ -290,6 +300,11 @@ fn Sandboxes.confirmation(s: Sandboxes, removal: Removal) -> client.settings.row
     }
     let group = section(title, [])
     group.note = about
+    if removal is .Group(plan) {
+        for m in plan.machines {
+            group.rows.push(client.settings.rows.Row.value("work-${m.id}", m.workspace, "Workspace"))
+        }
+    }
     for p in s.account.providers {
         if removal is .Provider(id) && p.id == id {
             let count = if p.profiles.len() == 1 { "1 profile" } else { "${p.profiles.len()} profiles" }
@@ -312,6 +327,10 @@ fn Sandboxes.confirmation(s: Sandboxes, removal: Removal) -> client.settings.row
         }
         group.note = "Archive each workspace before deleting. Archiving saves the chat and removes the sandbox. Push your changes first."
         group.buttons = [sandbox_button("Cancel", .Cancel)]
+        if removal is .Provider(id) && s.account.group(id).machines.len() > 1 {
+            group.note = "Review all backups together or archive one workspace at a time. Push your changes first."
+            group.buttons.push(sandbox_button("Review All Backups…", .ReviewAll))
+        }
         return page_of([move group])
     }
     for box in s.account.instances {
