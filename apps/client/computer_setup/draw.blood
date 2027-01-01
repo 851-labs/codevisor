@@ -7,33 +7,40 @@ pub fn State.draw(s: State, target: Option<client.computer.Target>, device: clie
         if x.chat != t.chat { continue }
         let dialog = x.stage.dialog() ?? return
         let o = kit.Dialog {
-            header: .Setup, title: "Allow Computer Use", confirm_title: "Continue", w: 460.0
+            header: .Setup, title: "Allow Computer Use", confirm_title: "Continue"
+            cancel_title: "Not Now", w: 460.0
             can_confirm: can_continue(t, device), symbol: client.icons.Icon.Desktop.symbol(), position: .Top
         }
         let local = t.machine.text == "local"
         if !local { o.text = "Turn on Accessibility for Codevisor on the Mac running this chat." }
         else if device.access(.Accessibility) is .NotNeeded {
-            o.text = "Computer Use requires a Mac. Cancel to continue chatting."
+            o.text = "Computer Use requires a Mac. Choose Not Now to continue chatting."
         }
         let id = x.id.clone()
         kit.dialog(mut v, id, dialog, o, p, { m => .Act(id.clone(), .Sheet(m)) }) { mut v, w =>
             if local && !(device.access(.Accessibility) is .NotNeeded) {
-                row(id, .Accessibility, device, w, p, mut v)
-                divider("screen", p, mut v)
-                row(id, .ScreenRecording, device, w, p, mut v)
-                if device.access(.ScreenRecording) is .AfterRestart {
-                    divider("again", p, mut v)
-                    let state = kit.ControlState { is_enabled: device.progress(.Restart) != .Some(.Pending) }
-                    let b = kit.Button { state }
-                    let box = ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }
-                    v.row("restart", box) { mut v =>
-                        badge(client.icons.Icon.Again.symbol(), p, mut v)
-                        let label = v.style(ui.Style { color: .Some(p.label) })
-                        v.text("title", "Restart to finish Screen Recording", label)
-                        v.space()
-                        kit.button(mut v, "again", "Restart", b, p, .Act(id.clone(), .Restart))
+                let fill = p.quaternary.scale_alpha(0.4)
+                let bg = v.style(ui.Style { bg: .Some(fill), radius: p.clamped_radius(12.0) })
+                let card = ui.Box { w: .Fixed(w), h: .Hug, pad: ui.Insets.xy(14.0, 4.0), style: bg }
+                v.col("permissions", card) { mut v =>
+                    let inner = w - 28.0
+                    row(id, .Accessibility, device, inner, p, mut v)
+                    divider("screen", p, mut v)
+                    row(id, .ScreenRecording, device, inner, p, mut v)
+                    if device.access(.ScreenRecording) is .AfterRestart {
+                        divider("again", p, mut v)
+                        let state = kit.ControlState { is_enabled: device.progress(.Restart) != .Some(.Pending) }
+                        let b = kit.Button { state }
+                        let box = ui.Box { w: .Fill, h: .Fixed(54.0), align: .Center, gap: 12.0 }
+                        v.row("restart", box) { mut v =>
+                            badge(client.icons.Icon.Again.symbol(), p, mut v)
+                            let label = v.style(ui.Style { color: .Some(p.label) })
+                            v.text("title", "Restart to finish Screen Recording", label)
+                            v.space()
+                            kit.button(mut v, "again", "Restart", b, p, .Act(id.clone(), .Restart))
+                        }
+                        problem(device.progress(.Restart), "restart-error", p, mut v)
                     }
-                    problem(device.progress(.Restart), "restart-error", p, mut v)
                 }
             }
             if x.stage is .Refused(_, reason) { error_line("error", reason, p, mut v) }
@@ -61,7 +68,8 @@ priv fn row(id: str, permission: client.device.Permission, device: client.device
             if access is .Granted | .AfterRestart {
                 v.system_symbol("ok", client.icons.Icon.Done.symbol().name(), 12.0, 11.0, ui.SYMBOL_MEDIUM,
                     .Color { color: p.green })
-                v.text("granted", "Granted", v.style(ui.Style { font: p.font(.Callout), color: .Some(p.green) }))
+                let font = p.font_with_face(.Callout, ui.FACE_MEDIUM)
+                v.text("granted", "Granted", v.style(ui.Style { font, color: .Some(p.green) }))
             } else {
                 let pending = progress == .Some(.Pending) || access is .Unknown
                 let state = kit.ControlState { is_enabled: !pending }
