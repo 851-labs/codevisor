@@ -77,6 +77,14 @@ test "Search and Return choose a stopped simulator, Escape cancels removal" {
             let list = scene.show(mut page, mut sh, ui.OutlineText {})
             let _ = sh.present_offscreen(mut scene, list, true)
             assert sh.screenshot(if dark { "build/manager-dark.png" } else { "build/manager-light.png" })
+            ui.dispatch(mut scene, mut page, .Admin(.Close))
+            let stream = client.simulators.StreamId { number: 5 }
+            let device = page.pane.manager.target() ?? return assert false
+            ui.dispatch(mut scene, mut page, .Screen(.Attach(device, stream)))
+            ui.dispatch(mut scene, mut page, .Screen(.Lost(stream, "Can’t connect to the simulator stream.")))
+            let failure = scene.show(mut page, mut sh, ui.OutlineText {})
+            let _ = sh.present_offscreen(mut scene, failure, true)
+            assert sh.screenshot(if dark { "build/retry-dark.png" } else { "build/retry-light.png" })
             ui.dispatch(mut scene, mut page, .Device(.Block(.Offline)))
             let offline = scene.show(mut page, mut sh, ui.OutlineText {})
             let _ = sh.present_offscreen(mut scene, offline, true)
@@ -334,4 +342,25 @@ test "Done lets a second edit reach the host after the first save returns" {
         assert d.page.pane.advance(replies)
         assert d.page.pane.settings is .Closed
     }
+}
+
+test "Retry requests a fresh stream for the same running phone without restarting it" {
+    let pane = State.workspace(client.workspaces.MachineId { text: "studio" }, .Some("one"))
+    let d = kit.testing.TestWindow.open(620.0, 470.0, PageUnderTest { pane })
+    d.send_msg(.Device(.Show))
+    let device = d.page.pane.manager.target() ?? return assert false
+    let stream = client.simulators.StreamId { number: 5 }
+    d.send_msg(.Screen(.Attach(device.clone(), stream)))
+    d.send_msg(.Screen(.Lost(stream, "Can’t connect to the simulator stream.")))
+    d.advance_ms(100)
+    assert d.page.pane.visible_target() is .None
+    assert d.shows("Device Settings…") && d.shows("Try Again")
+    d.click("Try Again")
+    assert d.page.pane.visible_target() == .Some(device.clone())
+    assert d.page.pane.stream() is .None
+    let fresh = client.simulators.StreamId { number: 6 }
+    d.send_msg(.Screen(.Attach(device, fresh)))
+    d.send_msg(.Screen(.Lost(stream, "Old request")))
+    assert d.page.pane.stream() == .Some(fresh)
+    assert !d.shows("Try Again")
 }
