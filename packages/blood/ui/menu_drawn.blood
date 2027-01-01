@@ -1,0 +1,145 @@
+/// The menus and alerts that the window draws itself, where the system has none that a program could ask for
+/// (`CAP_DRAWN_MENUS`, `CAP_DRAWN_ALERTS`). The app asks for them as everywhere, and one part of the window, such as
+/// `kit.native_layer`, draws what `View.native_ask` gives and answers with `Cmds.answer_native`.
+namespace ui
+
+/// A menu or an alert that waits to be drawn.
+@derive(Eq)
+pub struct NativeAsk {
+    /// Another one has another number.
+    pub number: u32
+    /// How often its items have changed since it opened.
+    pub turn: u32
+    pub what: DrawnNative
+}
+@derive(Eq)
+pub enum DrawnNative {
+    /// `owner` is the node it belongs to. `pointer` is where in the window it was pressed, or none for a key.
+    Menu { items: Vec<ui.MenuNode>, style: ui.MenuStyle, owner: ui.Id, pointer: Option<(f32, f32)> }
+    /// The first button is the default one, and they count from 1.
+    Alert { title: str, text: str, critical: bool, buttons: Vec<(str, ui.AlertRole)> }
+}
+
+/// What the window has to draw in front of everything else, until it is answered. Ask in every draw: a menu that
+/// nobody draws doesn't open.
+pub fn View.native_ask<Msg>(mut v: ui.View<Msg>) -> Option<NativeAsk> {
+    v.stop_memo()
+    v.draws_natives = true
+    v.native.clone()
+}
+
+/// Answers what `View.native_ask` gave: with the number of an item or a button, with that of a submenu that is filled
+/// when it opens, or with 0 when it closed without a choice.
+pub fn Cmds.answer_native<Msg>(mut c: ui.Cmds<Msg>, choice: u32) {
+    c.asks.push(ui.HostAsk { kind: .Answer(choice), wire: std.bytes.Bytes.new(), choices: ui.engine.Choices {} })
+}
+
+/// Takes the errands for what the window draws itself on a host with these `CAP_*`, and gives the events that the host
+/// has to send it.
+fn Scene.serve_drawn<Msg>(mut w: ui.Scene<Msg>, caps: u64) -> Vec<ui.engine.HostEvent> {
+    let out: Vec<ui.engine.HostEvent> = []
+    let draws = w.slab.v.draws_natives
+    let errands = move w.menus.errands
+    w.menus.errands = []
+    for errand in move errands {
+        match move errand {
+            .Popup { token, owner, style, pointer, wire } if draws && (caps & ui.CAP_DRAWN_MENUS) != 0 => {
+                if !w.menus.keep_drawn(.Menu, token, wire, ui.engine.DrawnPlace { style, owner, pointer }) { ui.engine.close_popup(mut w) }
+                w.invalidate()
+            }
+            .Ask { kind: ui.engine.ASK_ALERT, token, wire } if draws && (caps & ui.CAP_DRAWN_ALERTS) != 0 => {
+                if w.menus.keep_drawn(.Alert, token, wire, ui.engine.DrawnPlace {}) { w.invalidate() }
+            }
+            .Ask { kind: ui.engine.ASK_FILL, token, wire } if w.menus.front(true) is .Some(_) => {
+                w.menus.fill_kept(token, wire.view_of())
+                w.invalidate()
+            }
+            .Pick { id } if w.menus.front(true) is .Some(_) && w.menus.popup is .Some(_) => {
+                if w.answer_kept(true, id, []) is .Some(ev) { out.push(ev) }
+            }
+            .Answer { id } => {
+                // A command of the system comes after the menu has closed, so that the keyboard is back where it was.
+                let is_system = id >= ui.engine.STANDARD_ITEM
+                if w.answer_kept(true, if is_system { 0 } else { id }, []) is .Some(ev) { out.push(ev) }
+                if is_system && w.menus.run_standard(id, w.now_ns) is .Some(ev) { out.push(ev) }
+            }
+            other => w.menus.errands.push(move other)
+        }
+    }
+    out
+}
+
+namespace ui.engine
+
+@derive(Copy, Eq)
+struct DrawnPlace { style: ui.MenuStyle = .Context, owner: ui.Id = ui.Id.none(), pointer: Option<(f32, f32)> = .None, turn: u32 = 0 }
+
+/// What the next draw has to show.
+fn MenuDesk.to_draw<Msg>(d: MenuDesk<Msg>) -> Option<ui.NativeAsk> {
+    let k = d.front(true)?
+    let .Some(at) = d.kept[k].drawn else { return .None }
+    let what: ui.DrawnNative = if d.kept[k].kind is .Menu {
+        .Menu { items: [drawn_item(n) for n in d.kept[k].items if !is_left_out(n)], style: at.style, owner: at.owner, pointer: at.pointer }
+    } else { read_alert(d.kept[k].wire.view_of()) }
+    .Some(ui.NativeAsk { number: d.kept[k].token, turn: at.turn, what: move what })
+}
+/// Whether a draw with `native` still shows the right one.
+fn MenuDesk.drew<Msg>(d: MenuDesk<Msg>, native: Option<ui.NativeAsk>) -> bool {
+    let .Some(k) = d.front(true) else { return native is .None }
+    let .Some(n) = native else { return false }
+    n.number == d.kept[k].token && d.kept[k].drawn is .Some(at) && at.turn == n.turn
+}
+
+// What macOS carries out itself
+
+/// Items with a number from here on are commands of the system, by their place on the wire.
+const STANDARD_ITEM: u32 = 0x8000_0000
+
+/// What each command is called, and its key as `EV_KEY` has it. Without a key `run_standard` knows it.
+priv fn standard_command(command: ui.MenuCommand) -> Option<(str, Option<(u32, bool)>)> {
+    match command {
+        .Undo => .Some(("Undo", .Some(('z', false)))), .Redo => .Some(("Redo", .Some(('z', true))))
+        .Cut => .Some(("Cut", .Some(('x', false)))), .Copy => .Some(("Copy", .Some(('c', false))))
+        .Paste => .Some(("Paste", .Some(('v', false))))
+        .SelectAll => .Some(("Select All", .Some(('a', false))))
+        .Quit => .Some(("Quit", .None)), .FullScreen => .Some(("Full Screen", .None))
+        .Hide | .HideOthers | .ShowAll | .Close | .Minimize | .Zoom | .BringAllToFront | .About | .Services => .None
+    }
+}
+priv fn is_left_out(n: ui.MenuNode) -> bool { n is .Standard { command } && standard_command(command) is .None }
+priv fn drawn_item(n: ui.MenuNode) -> ui.MenuNode {
+    let .Standard { command } = n else { return n.clone() }
+    let .Some((label, _)) = standard_command(command) else { return n.clone() }
+    .Item { id: STANDARD_ITEM | command.raw().to_u32(), label: move label, chord: .None, enabled: true, checked: false }
+}
+/// Does what the item `choice` of a drawn menu stands for: it gives the event for it, or leaves an errand.
+fn MenuDesk.run_standard<Msg>(mut d: MenuDesk<Msg>, choice: u32, now_ns: u64) -> Option<HostEvent> {
+    let at = ui.MENU_COMMANDS.find_index({ c => c.raw().to_u32() == choice - STANDARD_ITEM })?
+    let command = ui.MENU_COMMANDS[at]
+    let (_, key) = standard_command(command)?
+    if command is .FullScreen { d.errands.push(.FullScreen) }
+    if command is .Quit { return .Some(HostEvent { kind: EV_QUIT, mods: 0, a: 0, b: 0, t_ns: now_ns }) }
+    let (letter, shift) = key?
+    .Some(HostEvent { kind: EV_KEY, mods: mac_mod_bits(ui.Mods { cmd: true, shift }), a: letter.to_i32(), b: 0, t_ns: now_ns })
+}
+
+/// `[critical: u8][title][text]([role: u8][label])*`, as `alert_wire` writes it.
+priv fn read_alert(bytes: [u8]) -> ui.DrawnNative {
+    let at: u64 = 1
+    let title = kept_text(bytes, mut at)
+    let text = kept_text(bytes, mut at)
+    let buttons: Vec<(str, ui.AlertRole)> = []
+    while at < bytes.len() {
+        let role: ui.AlertRole = match bytes[at] & 3 { 1 => .Cancel, 2 => .Destructive, _ => .Normal }
+        at += 1
+        buttons.push((kept_text(bytes, mut at), role))
+    }
+    .Alert { title: move title, text: move text, critical: !bytes.is_empty() && bytes[0] == 1, buttons: move buttons }
+}
+
+/// Keeps the menu or alert of an errand for the next draw, if the system has none and the window draws them.
+fn MenuDesk.keep_drawn<Msg>(mut d: MenuDesk<Msg>, kind: KeptKind, token: u32, wire: std.bytes.Bytes, place: DrawnPlace) -> bool {
+    let items = if kind is .Menu { read_menu(wire.view_of()) ?? return false } else { [] }
+    d.kept.push(Kept { kind, token, wire: wire.clone(), items: move items, drawn: .Some(place) })
+    true
+}

@@ -76,6 +76,9 @@ pub struct View<Msg> {
     priv hovered: ui.Id = ui.Id.none()
     /// The node whose context menu is open.
     menu_owner: ui.Id = ui.Id.none()
+    /// What the window has to draw in place of the system, and whether this draw asked for it.
+    native: Option<ui.NativeAsk> = .None
+    draws_natives: bool = false
     /// The node that takes the drag over the window.
     drop_owner: ui.Id = ui.Id.none()
     /// Set when `draw` read the viewport, so a resize rebuilds instead of relaying out.
@@ -227,6 +230,7 @@ pub fn View.begin<Msg>(mut v: ui.View<Msg>) {
     v.reads_hover = false
     v.reads_touch = false
     v.reads_measure = false
+    v.draws_natives = false
     v.measure_miss = false
     v.measure.clear_pending()
     v.measure_font_epoch = v.measure.font_epoch
@@ -1259,6 +1263,7 @@ priv fn scope_enter<Msg, Child>(mut v: ui.View<Msg>, key: str, start_open: u64, 
         hovered: v.hovered
         touch: v.touch
         menu_owner: v.menu_owner
+        native: std.mem.replace(mut v.native, .None)
         drop_owner: v.drop_owner
         reads_viewport: false
         reads_hover: false
@@ -1313,6 +1318,8 @@ priv fn scope_restore_buffers<Msg, Child>(
     v.reads_hover = v.reads_hover || child.reads_hover
     v.reads_touch = v.reads_touch || child.reads_touch
     v.reads_measure = v.reads_measure || child.reads_measure
+    v.native = std.mem.replace(mut child.native, .None)
+    v.draws_natives = v.draws_natives || child.draws_natives
     v.measure_miss = v.measure_miss || child.measure_miss
     v.edit_gen = child.edit_gen
     v.last_group_gen = child.last_group_gen

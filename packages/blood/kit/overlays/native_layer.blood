@@ -1,0 +1,159 @@
+/// The menus and alerts that an app asks the system for, drawn by the window itself where the system has none: on Linux,
+/// and the alerts on Windows. The app uses `cmds.context_menu`, `cmds.pop_up`, `cmds.alert` and the rest as on the Mac.
+///
+/// Draw it at the end of the window's root, in every draw. One is enough for a window:
+///
+/// ```blood
+/// kit.native_layer(mut v, s.natives, p) { move m => .Native(move m) }
+/// // and in `on`
+/// .Native(m) => s.natives.on(move m, mut cmds) { move m => .Native(move m) }
+/// ```
+namespace kit
+
+pub enum NativeMsg {
+    /// What `View.native_ask` gave, when it is new or its items are. `layer` covers the window.
+    Ask { ask: ui.NativeAsk, layer: ui.Id }
+    /// The app closed it.
+    Gone
+    Menu(MenuMsg)
+    Alert(DialogMsg)
+    /// One of an alert's buttons for which a dialog has no place.
+    Press(u32)
+}
+
+/// What is open. `Closed` has the number of the last one: the window hears only after the next frame that it was
+/// answered, and asks for it until then.
+priv enum NativeShown {
+    Closed(u32), Menu { ask: ui.NativeAsk, menu: MenuState }, Alert { ask: ui.NativeAsk, dialog: DialogState }
+}
+pub struct NativeState { priv shown: NativeShown = .Closed(0) }
+pub fn NativeState.new() -> NativeState { NativeState {} }
+/// Whether a menu or an alert is on screen.
+pub fn NativeState.is_open(s: NativeState) -> bool { !(s.shown is .Closed(_)) }
+priv fn NativeState.shows(s: NativeState, ask: ui.NativeAsk) -> bool {
+    match s.shown {
+        .Menu { ask: old, .. } | .Alert { ask: old, .. } => old.number == ask.number && old.turn == ask.turn
+        .Closed(number) => number == ask.number
+    }
+}
+
+// What happens
+
+pub fn NativeState.on<Msg>(mut s: NativeState, move m: NativeMsg, mut c: ui.Cmds<Msg>, send: (move NativeMsg) -> Msg) {
+    match move m {
+        .Ask { ask, layer } => s.open(move ask, layer, mut c, send)
+        .Gone => s.shown = .Closed(0)
+        .Menu(m) => if s.shown is .Menu { ask, menu } && ask.what is .Menu { items, .. } {
+            let now = menu.clone()
+            let picked = now.on(m, items, mut c) { m => send(.Menu(m)) }
+            let open = now.is_open()
+            s.shown = if open { .Menu { ask: ask.clone(), menu: move now } } else { .Closed(ask.number) }
+            if picked is .Some(id) { c.answer_native(id) } else if !open { c.answer_native(0) }
+        }
+        .Alert(m) => if s.shown is .Alert { ask, dialog } && ask.what is .Alert { buttons, .. } {
+            let places = AlertPlaces.of(buttons)
+            // Escape does nothing when there is no way back.
+            if m is .Close(.Cancel) && places.cancel is .None { return }
+            let now = dialog
+            let answer = now.on(m, mut c) ?? {
+                s.shown = .Alert { ask: ask.clone(), dialog: now }
+                return
+            }
+            s.shown = .Closed(ask.number)
+            let choice = match answer { .Confirm => places.confirm, .Alternate => places.alternate, .Cancel => places.cancel }
+            c.answer_native(if choice is .Some(i) { i.to_u32() + 1 } else { 0 })
+        }
+        .Press(choice) => if s.shown is .Alert { ask, dialog } {
+            let now = dialog
+            now.close(mut c)
+            s.shown = .Closed(ask.number)
+            c.answer_native(choice)
+        }
+    }
+}
+priv fn NativeState.open<Msg>(
+    mut s: NativeState, move ask: ui.NativeAsk, layer: ui.Id, mut c: ui.Cmds<Msg>, send: (move NativeMsg) -> Msg
+) {
+    let .Menu { items, style, owner, pointer } = ask.what else {
+        let dialog = DialogState.new()
+        dialog.open()
+        s.shown = .Alert { ask: move ask, dialog }
+        return
+    }
+    // The same one with more in it: the menu finds its rows again by itself.
+    if s.shown is .Menu { ask: old, menu } && old.number == ask.number {
+        s.shown = .Menu { ask: ask.clone(), menu: menu.clone() }
+        return
+    }
+    let menu = MenuState.new()
+    let place = match style {
+        .Context => match pointer { .Some((x, y)) => MenuMsg.OpenAt { id: layer, x, y }, .None => MenuMsg.Toggle(owner) }
+        .PullDown => MenuMsg.Toggle(owner)
+        .PopUp => MenuMsg.OpenOver { id: owner, lead: POP_UP_TITLE_INSET, row: checked_item(items) }
+        .Over { id, lead } => MenuMsg.OpenOver { id: owner, lead, row: id }
+    }
+    let _ = menu.on(place, items, mut c) { m => send(.Menu(m)) }
+    s.shown = .Menu { ask: ask.clone(), menu: move menu }
+}
+/// The item that a pop-up button shows, or the first one.
+priv fn checked_item(items: [ui.MenuNode]) -> u32 {
+    let first: u32 = 0
+    for n in items {
+        let .Item { id, checked, .. } = n else { continue }
+        if checked { return id }
+        if first == 0 { first = id }
+    }
+    first
+}
+/// Where the title of a `pop_up_button` starts.
+priv const POP_UP_TITLE_INSET: f32 = 10.0
+
+/// Which button of an alert each button of a dialog is, as an index. The first is the default one.
+@derive(Copy) priv struct AlertPlaces { confirm: Option<u64>, alternate: Option<u64>, cancel: Option<u64> }
+priv fn AlertPlaces.of(buttons: [(str, ui.AlertRole)]) -> AlertPlaces {
+    let cancel = buttons.find_index({ b => b.1 is .Cancel })
+    let others = [i for i in 0..buttons.len() if cancel != .Some(i)]
+    // An alert with nothing but a way back has one button, which Return presses too.
+    if others.is_empty() { return AlertPlaces { confirm: cancel, alternate: .None, cancel } }
+    AlertPlaces { confirm: .Some(others[0]), alternate: if others.len() > 1 { .Some(others[1]) } else { .None }, cancel }
+}
+
+// How it looks
+
+pub fn native_layer<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
+    let ask = v.native_ask()
+    match ask {
+        .Some(a) if !s.shows(a) => v.tell_first(send(.Ask { ask: a.clone(), layer: v.scope_id().child("native") }))
+        .None if s.is_open() => v.tell_first(send(.Gone))
+        _ => {}
+    }
+    v.stack("native", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        draw_native_menu(mut v, s, p, send)
+        draw_native_alert(mut v, s, p, send)
+    }
+}
+priv fn draw_native_menu<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
+    let none = MenuState.new()
+    let look = CustomMenuStyle { top_inset: 0.0 }
+    if s.shown is .Menu { ask, menu } && ask.what is .Menu { items, .. } {
+        custom_menu(mut v, "menu", menu, items, look, p) { m => send(.Menu(m)) }
+    } else { custom_menu(mut v, "menu", none, [], look, p) { m => send(.Menu(m)) } }
+}
+priv fn button_title(buttons: [(str, ui.AlertRole)], i: Option<u64>) -> str { if i is .Some(k) { buttons[k].0.clone() } else { "" } }
+priv fn draw_native_alert<Msg: std.Clone>(mut v: ui.View<Msg>, s: NativeState, p: Palette, send: (move NativeMsg) -> Msg) {
+    let .Alert { ask, dialog } = s.shown else { return }
+    let .Alert { title, text, critical, buttons } = ask.what else { return }
+    let at = AlertPlaces.of(buttons)
+    let look = Dialog {
+        title: title.clone(), text: text.clone(), symbol: if critical { .ExclamationmarkTriangleFill } else { .None }
+        confirm_title: button_title(buttons, at.confirm), alternate_title: button_title(buttons, at.alternate)
+        cancel_title: if at.cancel == at.confirm { "" } else { button_title(buttons, at.cancel) }
+        is_destructive: at.confirm is .Some(i) && buttons[i].1 is .Destructive
+    }
+    kit.dialog(mut v, "alert", dialog, look, p, { (m: DialogMsg) -> Msg => send(.Alert(m)) }) { mut v, w =>
+        for i in 0..buttons.len() {
+            if at.confirm == .Some(i) || at.alternate == .Some(i) || at.cancel == .Some(i) { continue }
+            button(mut v, "more $i", buttons[i].0, Button { size: .Large, w }, p, send(.Press(i.to_u32() + 1)))
+        }
+    }
+}

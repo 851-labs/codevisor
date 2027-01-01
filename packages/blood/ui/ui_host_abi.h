@@ -281,6 +281,8 @@
 #define UI_CAP_IME               (1uLL << 14)
 // Bits 15..=17 are reserved in packages/blood/ui/window/caps.blood (do not advertise until promoted).
 #define UI_CAP_QUAD_FROST        (1uLL << 18)
+#define UI_CAP_DRAWN_MENUS       (1uLL << 19)
+#define UI_CAP_DRAWN_ALERTS      (1uLL << 20)
 #endif
 
 // Prototype contracts for ui_host_abi_gen.h (59 WindowHost functions + Blood-side callback

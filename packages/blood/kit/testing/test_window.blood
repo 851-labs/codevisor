@@ -91,12 +91,14 @@ pub fn TestWindow.click_at<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<
     d.send_input(.Up { x, y })
     d.draw_frames(2)
 }
-/// Asks for the menu at this place.
+/// Asks for the menu at this place, and lets the button go.
 pub fn TestWindow.right_click_at<Page: ui.App<Msg>, Msg: std.Clone>(mut d: TestWindow<Page, Msg>, x: f32, y: f32) {
-    d.send_host_event(ui.engine.HostEvent {
-        kind: ui.engine.EV_DOWN, mods: 1 << ui.engine.BUTTON_SHIFT, t_ns: d.scene.now_ns
-        a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
-    })
+    for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+        d.send_host_event(ui.engine.HostEvent {
+            kind, mods: 1 << ui.engine.BUTTON_SHIFT, t_ns: d.scene.now_ns
+            a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32()
+        })
+    }
 }
 /// The cursor that shows when the pointer comes to this place and rests there.
 pub fn TestWindow.cursor_at<Page: ui.App<Msg>, Msg: std.Clone>(

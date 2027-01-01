@@ -68,6 +68,7 @@ Blood, in `packages/blood/ui`:
 | `glass.blood` | glass and materials, declared as views |
 | `look.blood` | how the Mac looks now: appearance, accent, accessibility options, system colors |
 | `menu_host.blood` | the menu bar, context menus, alerts, file panels and the photo picker as data |
+| `menu_drawn.blood` | the menus and alerts that the window draws by itself where the system has none: what it shows, and its answer |
 | `menu_kept.blood` | the menus, alerts, file panels and photo pickers of a window without a screen, for a tool to answer |
 | `picture.blood` | pictures by name, which the renderer paints and keeps |
 | `touch.blood` | which control is pressed, held and for how long, dragged or focused, for `draw` |
@@ -180,6 +181,10 @@ What macOS does decides. We keep our side of a conflict in these places.
 - The caret of a window at rest blinks by drawing the last frame again with the caret lighter or darker (`mac/caret_mac.inc`, `QUAD_CARET`). Nothing is laid out for that. Upstream's `FieldBlink` and `FieldFocus` are gone.
 - A window that nobody can see draws nothing, and its motion ticks slowly until it shows again, once a second if it never ends (`mac/cover_mac.inc`). So does one whose display is gone, and each window draws once when displays wake or change. `MISO_BACKGROUND=1` turns that off for captures.
 - After five seconds, a window at rest keeps only the picture it shows: not its other drawables, nor its blurs. A blinking caret needs them, so a window with one keeps them.
+
+**Menus without a system's**
+- `CAP_DRAWN_MENUS` and `CAP_DRAWN_ALERTS` say that a host has no menus or no alerts, which is so on Linux. The app asks as on the Mac (`cmds.context_menu`, `cmds.pop_up`, `cmds.alert`), `View.native_ask` says what is open, `kit.native_layer` draws it, and `cmds.answer_native` answers. The same path answers for `./b drive`, so a tool sees the menu that a person sees. A window that never draws the layer gets no menus there.
+- The commands that macOS handles by itself (`MenuCommand.Cut`, `.SelectAll` and so on) become ordinary rows of such a menu, and the ones with no meaning outside macOS are left out.
 
 **Input**
 - `Look.window_buttons` tells an app whether the window's three buttons lie over its content: not in full screen, and not in a pane of another window.

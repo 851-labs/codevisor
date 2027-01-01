@@ -18,7 +18,7 @@ pub fn Scene.keep_natives<Msg>(mut w: ui.Scene<Msg>) { w.menus.keeps = true }
 
 /// The one in front. The app waits for its answer.
 pub fn Scene.native<Msg>(w: ui.Scene<Msg>) -> Option<Native> {
-    let .Some(k) = w.menus.front() else { return .None }
+    let .Some(k) = w.menus.front(false) else { return .None }
     let bytes = w.menus.kept[k].wire.view_of()
     match w.menus.kept[k].kind {
         .Menu => .Some(.Menu { items: [n.clone() for n in w.menus.kept[k].items] })
@@ -54,18 +54,20 @@ pub fn Scene.native<Msg>(w: ui.Scene<Msg>) -> Option<Native> {
 /// Answers the one in front: the number of a menu item or a button, or 0 to close it. A file panel or a photo
 /// picker takes `paths`, and none cancel it. The app hears of it with its next events.
 pub fn Scene.answer_native<Msg>(mut w: ui.Scene<Msg>, host: u64, choice: u32, move paths: Vec<str>) needs { ui.WindowHost } {
-    let .Some(k) = w.menus.front() else { return }
-    if w.menus.kept[k].items.any({ n => n is .SubmenuStart { later, .. } && later != 0 && later == choice }) {
-        let token = w.menus.kept[k].token.to_i64()
-        let _ = ui.WindowHost.post_event(
-            host, ui.engine.EV_MENU.to_u64(), ui.engine.ANSWER_LATER.to_u64(), choice.to_i64(), token
-        )
-        return
+    let .Some(ev) = w.answer_kept(false, choice, move paths) else { return }
+    let _ = ui.WindowHost.post_event(host, ev.kind.to_u64(), ev.mods.to_u64(), ev.a.to_i64(), ev.b.to_i64())
+}
+/// The event that tells the app. `drawn` ones are those that the window draws itself, the others wait for a tool.
+fn Scene.answer_kept<Msg>(mut w: ui.Scene<Msg>, drawn: bool, choice: u32, move paths: Vec<str>) -> Option<ui.engine.HostEvent> {
+    let k = w.menus.front(drawn)?
+    let ev = ui.engine.HostEvent {
+        kind: ui.engine.EV_MENU, mods: ui.engine.ANSWER_LATER, a: choice.to_i32(), b: w.menus.kept[k].token.to_i32(), t_ns: w.now_ns
     }
-    let one = w.menus.kept.remove(k) catch { std.NotFound {} => return }
-    let mods = if one.kind is .Menu { ui.engine.ANSWER_POPUP } else { ui.engine.ANSWER_DIALOG }
+    if w.menus.kept[k].items.any({ n => n is .SubmenuStart { later, .. } && later != 0 && later == choice }) { return .Some(ev) }
+    let one = w.menus.kept.remove(k) catch { std.NotFound {} => return .None }
     w.menus.chosen = move paths
-    let _ = ui.WindowHost.post_event(host, ui.engine.EV_MENU.to_u64(), mods.to_u64(), choice.to_i64(), one.token.to_i64())
+    if drawn { w.invalidate() }
+    .Some(ui.engine.HostEvent { mods: if one.kind is .Menu { ui.engine.ANSWER_POPUP } else { ui.engine.ANSWER_DIALOG }, ..ev })
 }
 
 namespace ui.engine
@@ -76,6 +78,8 @@ struct Kept {
     kind: KeptKind, token: u32, wire: std.bytes.Bytes
     /// What is in a menu by now.
     items: Vec<ui.MenuNode> = []
+    /// Where a menu that the window draws opens, and how often its items changed. None for one that waits for a tool.
+    drawn: Option<ui.engine.DrawnPlace> = .None
 }
 
 /// The items of a menu as the app sent it. macOS opens nothing for one that can't be read, so it has none here either.
@@ -100,6 +104,7 @@ fn MenuDesk.fill_kept<Msg>(mut d: MenuDesk<Msg>, token: u32, bytes: [u8]) {
     let new = read_menu(bytes[4..bytes.len()]) ?? return
     if at == 0 {
         d.kept[k].items = move new
+        d.kept[k].turn()
         return
     }
     let out: Vec<ui.MenuNode> = []
@@ -118,12 +123,15 @@ fn MenuDesk.fill_kept<Msg>(mut d: MenuDesk<Msg>, token: u32, bytes: [u8]) {
         }
     }
     d.kept[k].items = move out
+    d.kept[k].turn()
 }
+priv fn Kept.turn(mut k: Kept) { if k.drawn is .Some(at) { k.drawn = .Some(DrawnPlace { turn: at.turn + 1, ..at }) } }
 
-/// Which of `MenuDesk.kept` is in front: a menu, or the sheet that came first.
-fn MenuDesk.front<Msg>(d: MenuDesk<Msg>) -> Option<u64> {
-    if d.kept.find_index({ one => one.kind is .Menu }) is .Some(i) { return .Some(i) }
-    if d.kept.is_empty() { .None } else { .Some(0) }
+/// Which of `MenuDesk.kept` is in front: a menu, or the sheet that came first. Those that the window draws are apart.
+fn MenuDesk.front<Msg>(d: MenuDesk<Msg>, drawn: bool) -> Option<u64> {
+    let menu = d.kept.find_index({ one => one.kind is .Menu && (one.drawn is .Some(_)) == drawn })
+    if menu is .Some(_) { return menu }
+    d.kept.find_index({ one => (one.drawn is .Some(_)) == drawn })
 }
 
 /// One text after its `u32` length. Empty at the end of the bytes.

@@ -183,6 +183,9 @@ pub const CAP_A11Y: u64 = 8192u64
 pub const CAP_IME: u64 = 16384u64
 /// Per-quad `ui.engine.QUAD_FROST` overlay backdrop blur (bit 18; bits `15..=17` are reserved in `packages/blood/ui/window/caps.blood`).
 pub const CAP_QUAD_FROST: u64 = 262144
+/// The system has no menus, or no alerts, that a program can ask for, and the window draws them (`menu_drawn.blood`).
+pub const CAP_DRAWN_MENUS: u64 = 524288
+pub const CAP_DRAWN_ALERTS: u64 = 1048576
 
 /// Full capability mask reported by the macOS Metal host (`bits 0..=14` and `18`, skipping reserved `15..=17`).
 pub const CAP_MAC_ALL: u64 = 0x47FFF
