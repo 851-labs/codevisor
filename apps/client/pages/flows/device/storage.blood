@@ -7,6 +7,7 @@ pub const SWIFT_LAYOUT_KEY: str = "device-layout-v1"
 enum LayoutRows { Unavailable, Loaded(Map<str, str>) }
 
 pub struct Layouts {
+    pub fields: Vec<PendingField> = []
     pub waiting: Vec<PendingClose> = []
     priv navigation: Navigation = Navigation {}
     priv revision: u64 = 0
