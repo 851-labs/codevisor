@@ -1,0 +1,122 @@
+namespace client
+
+struct Devices {
+    streams: simulators.Streams = simulators.Streams.new()
+    serial: u64 = 0
+    panes: Vec<simulators.PaneId> = []
+    viewers: Vec<Viewer> = []
+    held: Vec<(simulators.PaneId, simulator.Delivery)> = []
+}
+/// A second pane joining an idle device needs both its last geometry and its current texture.
+struct Viewer {
+    id: simulators.StreamId
+    slot: u32
+    geometry: Option<simulators.DeviceState> = .None
+    picture: Option<kit.video.Surface> = .None
+}
+
+priv fn Devices.show(mut d: Devices, pane: simulators.PaneId, target: Option<simulators.Target>)
+    needs { simulators.Video } {
+    for effect in move d.streams.show(pane, target) {
+        match move effect {
+            .Release(_, _) => {}
+            .Close(id) => {
+                simulators.Video.close(id)
+                d.viewers.retain { v => v.id != id }
+            }
+            .Open(id, device) => {
+                if d.viewers.len() >= simulators.VIEWERS { continue }
+                let slot = 43u32
+                while d.viewers.any({ v => v.slot == slot }) { slot += 1 }
+                d.viewers.push(Viewer { id, slot })
+                simulators.Video.open(id, device)
+            }
+        }
+    }
+}
+
+priv fn Devices.connect(mut d: Devices, mut mounts: Vec<simulator.Mount>) -> bool needs { simulators.Video } {
+    let next: Vec<simulators.PaneId> = []
+    let previous = std.mem.take(mut d.held)
+    for m in mut mounts {
+        let pane = m.state.bind(mut d.serial)
+        previous.retain { pair => pair.0 != pane }
+        for release in move m.state.release_on_close() { d.held.push((pane, move release)) }
+        for delivery in move m.state.take_inputs() {
+            if d.streams.accepts(pane, delivery.stream) { simulators.Video.send(delivery.stream, delivery.input) }
+        }
+        if m.visible && m.state.visible_target().is_some() { next.push(pane) }
+    }
+    for (pane, release) in move previous {
+        if d.streams.accepts(pane, release.stream) { simulators.Video.send(release.stream, release.input) }
+    }
+    for old in move std.mem.take(mut d.panes) { if !next.contains(old) { d.show(old, .None) } }
+    d.panes = move next
+    let changed = false
+    for m in mut mounts {
+        if !m.visible { continue }
+        let target = m.state.visible_target() ?? continue
+        let pane = m.state.bind(mut d.serial)
+        d.show(pane, .Some(target.clone()))
+        let id = d.streams.stream_for(pane) ?? continue
+        if m.state.stream() == .Some(id) { continue }
+        changed = true
+        m.state.present(.Attach(move target, id))
+        let i = d.viewers.find_index({ v => v.id == id }) ?? {
+            m.state.present(.Lost(id, "Close another simulator and retry."))
+            d.show(pane, .None)
+            continue
+        }
+        if d.viewers[i].geometry is .Some(g) { m.state.present(.Geometry(id, g.clone())) }
+        if d.viewers[i].picture is .Some(p) { m.state.present(.Picture(id, p)) }
+    }
+    changed
+}
+
+fn App.update_simulator(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) needs {
+    simulators.Simulators, simulators.Video, simulators.Screenshots, ui.WindowHost
+} {
+    let mounts = a.window.take_simulators()
+    if mounts.is_empty() && a.devices.panes.is_empty() { return }
+    let changed = simulator.poll(mut mounts)
+    if a.devices.connect(mut mounts) { changed = true }
+    let lost: Vec<simulators.StreamId> = []
+    for v in mut a.devices.viewers {
+        let id = v.id
+        for event in move simulators.Video.updates(id) {
+            let msg: simulator.ScreenEvent = match move event {
+                .Geometry(g) => {
+                    v.geometry = .Some(g.clone())
+                    .Geometry(id, move g)
+                }
+                .Failed(why) => .Lost(id, move why)
+                .Picture(frame) => {
+                    let slot = ui.ExternalSlot { raw: v.slot }
+                    let width = frame.width.to_u64()
+                    let height = frame.height.to_u64()
+                    if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
+                        let _ = a.devices.streams.update(id, .Streaming)
+                        let surface = kit.video.Surface { image: ui.ImageId.external(slot), width, height }
+                        v.picture = .Some(surface)
+                        .Picture(id, surface)
+                    } else { .Lost(id, "Can’t display the simulator picture.") }
+                }
+            }
+            changed = true
+            for m in mut mounts { if m.state.stream() == .Some(id) { m.state.present(msg.clone()) } }
+            if msg is .Lost(_, why) {
+                let _ = a.devices.streams.update(id, .Failed(why.clone()))
+                lost.push(id)
+                break
+            }
+        }
+    }
+    if !lost.is_empty() {
+        let panes = a.devices.panes.clone()
+        for pane in panes {
+            if a.devices.streams.stream_for(pane) is .Some(id) && lost.contains(id) { a.devices.show(pane, .None) }
+        }
+    }
+    a.window.put_simulators(move mounts)
+    if changed { w.invalidate(); a.send(mut w, .Start) }
+}

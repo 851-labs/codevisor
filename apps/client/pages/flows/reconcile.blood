@@ -10,6 +10,13 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         if w.tabs.find_index({ item => item.id == before.id }) is .Some(k) {
             let item = w.tabs[k]
             if item == before { continue }
+            if item.content is .Simulator { udid } {
+                if s.edits.observe_device(item.id.text, udid) { continue }
+                if s.tabs[i].leaves[j].descriptor == item.content {
+                    s.tabs[i].leaves[j].title = item.title.clone()
+                    continue
+                }
+            }
             let same = before.content == item.content || before.content is .Chat { id, .. }
                 && item.content is .Chat { id: other, .. } && id == other
             if !same { s.tabs[i].leaves[j].content = client.contents.State.new(item.content) }
@@ -148,6 +155,13 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
     if a.workspace != s.id { return }
     if s.edits.answer(a) is .Some((key, edit, reason)) {
         match edit {
+            .Simulator(_) => if s.locate(key) is .Some((i, j)) {
+                for tab in s.remote {
+                    if tab.id.text != key { continue }
+                    s.tabs[i].leaves[j].descriptor = tab.content.clone()
+                    s.tabs[i].leaves[j].content = client.contents.State.new(tab.content)
+                }
+            }
             .Name(_) => if s.locate(key) is .Some((i, _)) { s.tabs[i].name = .None }
             .Position(_) => {
                 let selected = s.selected_id().to_owned()

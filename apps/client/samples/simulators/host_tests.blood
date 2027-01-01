@@ -59,17 +59,18 @@ test "Only compatible devices can be created and the host keeps the new device s
 
 test "A rotation replaces the sample frame, and closing drops any pending picture" {
     provide { Screens } {
+        let id = client.simulators.StreamId { number: 1 }
         let target = client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
-        client.simulators.Video.open(target)
-        let first = client.simulators.Video.updates()
+        client.simulators.Video.open(id, target)
+        let first = client.simulators.Video.updates(id)
         assert first.len() == 2 && first[1] is .Picture(frame) && frame.height > frame.width
-        client.simulators.Video.send(.Rotate(.LandscapeRight))
-        let second = client.simulators.Video.updates()
+        client.simulators.Video.send(id, .Rotate(.LandscapeRight))
+        let second = client.simulators.Video.updates(id)
         assert second.len() == 2 && second[0] is .Geometry(g) && g.orientation == .LandscapeRight
         assert second[1] is .Picture(wide) && wide.width > wide.height
-        client.simulators.Video.send(.Rotate(.Portrait))
-        client.simulators.Video.close()
-        assert client.simulators.Video.updates().is_empty()
+        client.simulators.Video.send(id, .Rotate(.Portrait))
+        client.simulators.Video.close(id)
+        assert client.simulators.Video.updates(id).is_empty()
     }
 }
 
@@ -98,5 +99,21 @@ test "Settings coalesce rapid edits, adopt host values and roll back a refusal" 
         assert s.receive(client.simulators.Event { id, result: .Err(move failure) })
         assert s is .Refused(old, _) && old.reduce_motion == .Some(false)
         for e in client.simulators.Simulators.take_events() { assert !s.receive(e) }
+    }
+}
+
+test "rotating and closing one stream leaves its neighbor's picture and input alone" {
+    provide { Screens } {
+        let a = client.simulators.StreamId { number: 1 }
+        let b = client.simulators.StreamId { number: 2 }
+        let machine = client.workspaces.MachineId { text: "studio" }
+        client.simulators.Video.open(a, client.simulators.Target { machine: machine.clone(), udid: "one" })
+        client.simulators.Video.open(b, client.simulators.Target { machine, udid: "two" })
+        client.simulators.Video.send(a, .Rotate(.LandscapeRight))
+        client.simulators.Video.close(a)
+        let events = client.simulators.Video.updates(b)
+        assert events.len() == 2 && events[0] is .Geometry(g) && g.orientation == .Portrait
+        assert events[1] is .Picture(frame) && frame.width == 222
+        client.simulators.Video.close(b)
     }
 }

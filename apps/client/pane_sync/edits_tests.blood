@@ -19,3 +19,13 @@ test "a rejected older name cannot undo a new name and a position waits for the 
     e.observe("a", "New", "high")
     assert e.entries.is_empty()
 }
+
+test "an earlier device snapshot cannot replace a newer simulator selection" {
+    let e = Edits {}
+    e.queue("a", .Simulator(.Some("one")))
+    e.queue("a", .Simulator(.Some("two")))
+    e.queue("a", .Name("Phone"))
+    assert e.observe_device("a", .Some("one"))
+    assert !e.observe_device("a", .Some("two"))
+    assert e.name("a") == .Some("Phone")
+}

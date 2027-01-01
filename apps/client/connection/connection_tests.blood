@@ -27,6 +27,7 @@ priv fn kind_of(c: client.workspaces.TabContent) -> str {
     match c {
         .NewChat => "NewChat", .Chat { attention, .. } => "$attention".replace("Attention.", ""), .File { path } => path.clone()
         .Desktop { .. } => "Desktop"
+        .Simulator { .. } => "Simulator"
         .Browser { address } => address.clone(), .Terminal => "Terminal", .Changes => "Changes", .Empty => "Empty"
     }
 }
@@ -45,14 +46,15 @@ test "records become the workspaces and tabs of the sidebar" {
         pane("shell", "terminal", r#","position":"c","liveTitle":"npm test""#)
         pane("main", "chat", r#","position":"a","resourceId":"A""#), pane("second", "chat", r#","position":"b","resourceId":"b""#)
         pane("page", "browser", r#","position":"d","metadata":"{\"url\":\"http://localhost:3000\"}""#)
-        pane("code", "file", r#","position":"e","resourceId":"src/a.ts""#), pane("sim", "simulator", "")
+        pane("code", "file", r#","position":"e","resourceId":"src/a.ts""#)
+        pane("sim", "simulator", r#","position":"f""#), pane("other", "unknown", "")
     ], ""))?
     let all = workspaces_of(r, client.workspaces.MachineId { text: "m" })
     assert all[0].main_chat is .Some(id) && id.text == "a"
     assert all[0].tabs[2].stored_title == "shell" && all[0].tabs[2].position == "c"
     assert all[0].tabs[0].stored_title == "main" && all[0].tabs[0].title == "Fix it"
     assert lines(r) == [
-        "Fix it (emojis): Fix it Question, chat b Failed { reason: the usage limit is reached }, npm test Terminal, page http://localhost:3000, code src/a.ts"
+        "Fix it (emojis): Fix it Question, chat b Failed { reason: the usage limit is reached }, npm test Terminal, page http://localhost:3000, code src/a.ts, sim Simulator"
         "Older (emojis): "
     ]
 }
@@ -195,4 +197,15 @@ test "only version one screen sharing panes with display preferences can be rest
     let spaces = workspaces_of(r, client.workspaces.MachineId { text: "m" })
     assert spaces.len() == 1 && spaces[0].tabs.len() == 1
     assert spaces[0].tabs[0].content is .Desktop { display: .Some("wide") }
+}
+
+test "simulator panes restore the chosen device or picker and skip unknown schemas" {
+    let saved = pane("Phone", "simulator", r#","metadata":"{\"schemaVersion\":1,\"udid\":\"one\"}""#)
+    let other = pane("Other", "simulator", r#","metadata":"{\"schemaVersion\":2}""#)
+    let empty = pane("Picker", "simulator", "")
+    let r = read_all(records(1, [workspace("w", "Demo", "")], [], [saved, other, empty], ""))?
+    let spaces = workspaces_of(r, client.workspaces.MachineId { text: "m" })
+    assert spaces.len() == 1 && spaces[0].tabs.len() == 2
+    assert spaces[0].tabs.any({ t => t.content is .Simulator { udid: .Some("one") } })
+    assert spaces[0].tabs.any({ t => t.content is .Simulator { udid: .None } })
 }

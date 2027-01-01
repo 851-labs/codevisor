@@ -114,6 +114,11 @@ priv fn tab_of(
             .Desktop { display: prefs.preferred_display_id.clone() }
         }
         "review" => .Changes
+        "simulator" => {
+            let prefs = std.json.decode<client.simulators.Preferences>(p.metadata ?? r#"{"schemaVersion":1}"#) ?? return .None
+            if prefs.schema_version != 1 { return .None }
+            .Simulator { udid: prefs.udid.clone() }
+        }
         _ => return .None
     }
     let tab = client.workspaces.Tab {

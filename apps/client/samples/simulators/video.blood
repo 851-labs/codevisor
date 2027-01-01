@@ -1,22 +1,37 @@
 namespace client.samples.simulators
 
 /// A synthetic color chart. The source stays upright, as it does on the Mac.
+priv struct Display { id: client.simulators.StreamId, events: Vec<client.simulators.Update>, tablet: bool }
 pub layer Screens: client.simulators.Video {
-    let events: std.sync.Mutex<Vec<client.simulators.Update>> = std.sync.Mutex.new([])
-    fn open(target: client.simulators.Target) { events.with { mut queue => queue = chart(.Portrait) } }
-    fn close() { events.with { mut queue => queue.clear() } }
-    fn send(input: client.simulators.Input) {
-        if input is .Rotate(direction) { events.with { mut queue => queue = chart(direction) } }
+    let displays: std.sync.Mutex<Vec<Display>> = std.sync.Mutex.new([])
+    fn open(stream: client.simulators.StreamId, target: client.simulators.Target) {
+        displays.with { mut all =>
+            let tablet = target.udid == "two"
+            all.push(Display { id: stream, events: chart(.Portrait, tablet), tablet })
+        }
     }
-    fn updates() -> Vec<client.simulators.Update> { events.with { mut queue => std.mem.take(mut queue) } }
+    fn close(stream: client.simulators.StreamId) { displays.with { mut all => all.retain { e => e.id != stream } } }
+    fn send(stream: client.simulators.StreamId, input: client.simulators.Input) {
+        if input is .Rotate(direction) {
+            displays.with { mut all =>
+                for d in mut all { if d.id == stream { d.events = chart(direction, d.tablet) } }
+            }
+        }
+    }
+    fn updates(stream: client.simulators.StreamId) -> Vec<client.simulators.Update> {
+        displays.with { mut all =>
+            for d in mut all { if d.id == stream { return std.mem.take(mut d.events) } }
+            []
+        }
+    }
 }
 
-priv fn chart(orientation: client.simulators.Orientation) -> Vec<client.simulators.Update> {
+priv fn chart(orientation: client.simulators.Orientation, tablet: bool) -> Vec<client.simulators.Update> {
     let geometry = client.simulators.DeviceState {
         orientation, can_rotate: true, display: .None, postures: [],
         posture: .None, screen_turns: .None, mountings: .None
     }
-    let frame = rfb.Bitmap { width: 148, height: 320 }
+    let frame = rfb.Bitmap { width: if tablet { 222 } else { 148 }, height: 320 }
     for y in 0..frame.height.to_u64() {
         for x in 0..frame.width.to_u64() {
             frame.rgba.push((32 + x * 140 / frame.width.to_u64()).to_u8())

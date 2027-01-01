@@ -1,0 +1,52 @@
+namespace client.pages
+
+pub fn State.take_simulators(mut s: State, shown: bool, mut out: Vec<client.simulator.Mount>) {
+    let selected = s.selected
+    let index = 0u64
+    for tab in mut s.tabs {
+        let current = index == selected
+        index += 1
+        for leaf in mut tab.leaves {
+            let .Simulator { udid } = leaf.descriptor else { continue }
+            let visible = shown && (current && !tab.panes.tree.is_hidden(leaf.pane)
+                || s.cards.any({ c => c.tab == tab.id.text && c.pane == leaf.pane }))
+            let state = if leaf.content is .Placeholder(_) {
+                if !visible { continue }
+                client.simulator.State.workspace(s.machine, udid)
+            } else {
+                if !(leaf.content is .Simulator(_)) { continue }
+                let replacement = client.contents.State.Placeholder(leaf.descriptor.clone())
+                let .Simulator(part) = move std.mem.replace(mut leaf.content, move replacement) else { continue }
+                move part
+            }
+            out.push(client.simulator.Mount {
+                location: .Pane(s.id.clone(), tab.id.text.clone(), leaf.pane), visible, state: move state
+            })
+        }
+    }
+}
+
+pub fn State.put_simulator(mut s: State, tab: str, pane: kit.dock.PaneId, move part: client.simulator.State) {
+    let i = s.index_of(tab) ?? return
+    let j = s.tabs[i].leaves.find_index({ l => l.pane == pane }) ?? return
+    let descriptor = client.workspaces.TabContent.Simulator { udid: part.manager.preferences.udid.clone() }
+    if s.tabs[i].leaves[j].descriptor != descriptor {
+        if s.tabs[i].leaves[j].origin is .Shared(key) | .Publishing(key, _) {
+            s.edits.queue(key, .Simulator(part.manager.preferences.udid.clone()))
+        }
+        s.tabs[i].leaves[j].descriptor = move descriptor
+    }
+    s.tabs[i].leaves[j].content = .Simulator(move part)
+}
+
+pub fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
+    let tab = s.tabs[s.selected]
+    if tab.leaves[tab.focused_leaf()].content is .Simulator(part) { return part.commands() }
+    .None
+}
+
+pub fn State.simulator_action(s: State, move m: client.simulator.Msg) -> Option<Msg> {
+    let _ = s.simulator_commands() ?? return .None
+    let tab = s.tabs[s.selected]
+    .Some(.Content { tab: tab.id.text.clone(), pane: tab.leaves[tab.focused_leaf()].pane, msg: .Simulator(move m) })
+}

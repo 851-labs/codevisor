@@ -39,6 +39,7 @@ namespace client.workspaces
     NewChat
     Chat { id: ChatId, attention: Attention }
     Terminal
+    Simulator { udid: Option<str> }
     Desktop { display: Option<str> }
     Browser { address: str }
     File { path: str }
