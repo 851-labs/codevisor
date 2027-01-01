@@ -22,7 +22,7 @@ pub const MARK: str = codevisor_mark.SYMBOL
     ShowUnchanged, Upload
     Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
     VideoFile, AudioFile, FileMenu, PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
-    Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
+    TaskList, Done, Warning, Again, Remove, Add, PlaySound, Key, SkillBook, SkillActions
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer
     /// The feed.
@@ -70,7 +70,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive
         .ChatFailed => .ChatAlert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Disconnected
-        .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
+        .TaskList | .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
         .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close

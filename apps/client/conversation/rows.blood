@@ -28,7 +28,12 @@ fn rows_of(
         out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
     }
     let retry = retry_prompt(c, access)
+    let progress = has_tasks(c)
     for item in c.items {
+        if progress && item is .Turn(t) && t.progress is .Running(.Writing | .Thinking)
+            && timeline_end(t) == 0 && c.items[c.items.len() - 1].id() == t.id {
+            out.push(.Changed(working_row(t, 0, bodies)))
+        }
         let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
             keep_rows(mut out, item)
@@ -65,6 +70,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     let .Turn(t) = item else { return }
     if t.progress is .Ended { seconds } {
         if shows_work(t, seconds) { out.push(.Unchanged(row_id(t.id, "work"))) }
+        keep_proposal(mut out, t)
         for part in t.parts {
             if part is .Did(step) && generation(step, t.progress) is .Some(_) {
                 out.push(.Unchanged(row_id(t.id, "tool ${step.id}")))
@@ -83,6 +89,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
     if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
     let end = timeline_end(t)
     if end > 0 || t.progress is .Running(.Reasoning) { out.push(.Unchanged(row_id(t.id, "working"))) }
+    keep_proposal(mut out, t)
     for i in 0..t.parts.len() {
         let part = t.parts[i]
         if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
@@ -111,6 +118,9 @@ priv fn has_saved_work(t: client.chats.Turn) -> bool {
 }
 
 priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
+    if t.proposal is .Some(_) && t.details is .Here && t.parts.len() <= 1 {
+        return t.parts.len() == 1 && t.parts[0] is .Did(_)
+    }
     seconds > 0 || !(t.details is .Here) || t.parts.len() > 1 || t.parts.len() == 1 && t.parts[0] is .Did(_)
 }
 
@@ -131,6 +141,7 @@ priv fn turn_rows(
     let n = t.parts.len()
     if t.progress is .Ended { seconds } {
         if work_row(t, seconds, bodies) is .Some(row) { out.push(move row) }
+        proposal_rows(mut out, t, bodies)
         for part in t.parts {
             if part is .Asked(a) { out.push(question_row(t.id, a)) }
             if part is .Did(step) && generation(step, t.progress) is .Some(state) {
@@ -164,6 +175,7 @@ priv fn turn_rows(
     let is_writing = t.progress is .Running(.Writing)
     let end = timeline_end(t)
     if end > 0 || t.progress is .Running(.Reasoning) { out.push(working_row(t, end, bodies)) }
+    proposal_rows(mut out, t, bodies)
     for i in 0..n {
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
@@ -199,7 +211,7 @@ priv fn turn_rows(
             accept_title: ""
         }).with_id(row_id(t.id, "end")))
         .Failed { reason } | .Retryable(reason) => out.push(transcript.Row.card(transcript.Card {
-            style: .Failure, symbol: client.icons.Icon.Failed.symbol(), title: "Agent stopped with an error"
+            style: .Failure, symbol: client.icons.Icon.Warning.symbol(), title: "Agent stopped with an error"
             detail: reason.clone(), accept_title: if offers_retry { "Retry" } else { "" }
         }).with_id(row_id(t.id, "end")))
         .Running(_) | .Ended { .. } => {}
@@ -233,7 +245,7 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     let .Turn(client.chats.Turn { progress: .Running(activity), .. }) = c.items[n - 1] else { return .None }
     if c.items[n - 1] is .Turn(turn) {
         // A reopened turn may still say Thinking when its calls arrive from the details page.
-        if activity is .Thinking && timeline_end(turn) > 0 { return .None }
+        if activity is .Thinking && (has_tasks(c) || timeline_end(turn) > 0) { return .None }
         if activity is .Working(_) && turn.parts.any({ part => part is .Did(_) }) { return .None }
     }
     let text = match activity {

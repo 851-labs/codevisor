@@ -3,18 +3,20 @@ namespace client.questions
 priv const ROW: f32 = 34.0
 priv const PLAN_HEIGHT: f32 = 96.0
 priv const VISIBLE: u64 = 5
-pub fn State.height(s: State) -> f32 {
+pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
     let form = match s.state {
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return 0.0
     }
     let page = form.pages[form.page]
     let input = page.other() || page.spec.kind is .Approval
-    let plan = if form.purpose is .Plan(doc) && !doc.is_empty() { PLAN_HEIGHT + 4.0 } else { 0.0 }
+    let plan = if !has_proposal && form.purpose is .Plan(doc) && !doc.is_empty() { PLAN_HEIGHT + 4.0 } else { 0.0 }
     plan + 100.0 + ROW * std.num.min(VISIBLE, page.count()).to_f32() + if input { 34.0 } else { 0.0 }
 }
 
-pub fn State.draw(s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: ui.View<Msg>) {
+pub fn State.draw(
+    s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: ui.View<Msg>, has_proposal: bool = false
+) {
     let f = match s.state {
         .Editing(f) | .Failed(f, _) => f
         .Idle | .Sending(_, _) | .Waiting(_, _) | .Answered(_) | .Continue(_) | .PlanCleared(_) => return
@@ -22,7 +24,7 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: u
     let i = f.page
     let page = f.pages[i]
     let width = w - 24.0
-    let box = ui.Box { w: .Fixed(w), h: .Fixed(s.height()) }
+    let box = ui.Box { w: .Fixed(w), h: .Fixed(s.height(has_proposal)) }
     v.glass_box("ask", p.glass(p.clamped_radius(18.0)), box) { mut v =>
         let id = "${f.request.id} ${page.spec.id}"
         v.col(id, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 4.0 }) { mut v =>
@@ -34,7 +36,7 @@ pub fn State.draw(s: State, w: f32, p: kit.Palette, permits_keys: bool, mut v: u
                 else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
             let title = if s.state is .Failed(_, why) { why.clone() } else { count.clone() }
             v.text("header", title, v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) }))
-            if f.purpose is .Plan(doc) && !doc.is_empty() {
+            if !has_proposal && f.purpose is .Plan(doc) && !doc.is_empty() {
                 let style = v.style(ui.Style { color: .Some(p.label), font: p.font(.Body) })
                 v.scroll("Proposed plan", ui.Box { w: .Fill, h: .Fixed(PLAN_HEIGHT) }) { mut v =>
                     v.text_box("document", doc, .Fill, .Hug, style)

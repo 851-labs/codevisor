@@ -1,0 +1,27 @@
+/// The task list can change many times independently of a proposed plan.
+namespace client.chats.live
+
+fn tasks(entries: Vec<api.SessionPlanEntry>) -> Vec<client.chats.Task> {
+    let todo: Vec<client.chats.Task> = []
+    for entry in entries {
+        if entry.content.trim().is_empty() { continue }
+        todo.push(client.chats.Task {
+            text: entry.content.clone(), stage: match entry.status {
+                .Completed => .Done, .InProgress => .Active, .Pending | .Unrecognized(_) => .Pending
+            }
+        })
+    }
+    move todo
+}
+
+fn Record.save_proposal(mut r: Record, said: Said, markdown: str, mut changes: Vec<client.chats.Change>) {
+    if markdown.is_empty() { return }
+    let i = r.turn_index(said) ?? return
+    let .Turn(turn) = r.items[i] else { return }
+    let next = turn.clone()
+    next.proposal = .Some(client.chats.Proposal {
+        markdown: markdown.clone(), more: remaining_text(markdown, said.detail_resource)
+    })
+    r.items[i] = .Turn(move next)
+    changes.push(.Item(r.items[i].clone()))
+}

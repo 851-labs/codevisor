@@ -122,18 +122,21 @@ priv fn draw_margins<Msg>(mut v: ui.View<Msg>, a: DocPainter) {
         let block: view Block = a.doc.blocks[b.block]
         let color = if block.quote > 0 || block.note > 0 { TextColor.Secondary } else { TextColor.Label }
         if !block.marker.is_empty() {
-            if a.doc.presentation is .Conversation { color = .Secondary }
-            kit.paint_text(
-                mut v, block.marker, a.x + block.marker_x, a.y + b.y + b.line_baseline(0), 28.0, a.p.font(
-                    .Body
-                ), color.color(a.p),
-            )
+            let font = a.p.font(.Body)
+            let x = b.x - block.indent + block.marker_x
+            let width = 28.0
+            if a.doc.presentation is .Conversation {
+                color = .Secondary
+                width = std.f32.ceil(v.measure_text(block.marker, font))
+                x = b.x - std.num.max(18.0, width + 8.0)
+            }
+            kit.paint_text(mut v, block.marker, a.x + x, a.y + b.y + b.line_baseline(0), width, font, color.color(a.p))
         }
         let above: u64 = if b.block > 0 { a.doc.blocks[b.block - 1].quote } else { 0 }
         for q in 0..block.quote {
             // The bar of a quote that goes on closes the gap to the block above.
             let up = if q < above { block.before } else { 0.0 }
-            let bar = ui.Rect.new(a.x + q.to_f32() * QUOTE_INDENT, a.y + b.y - up, 2.0, b.height() + up)
+            let bar = ui.Rect.new(a.x + b.x - block.indent + q.to_f32() * QUOTE_INDENT, a.y + b.y - up, 2.0, b.height() + up)
             kit.fill_rect(mut v, bar, a.p.mixed_ink(SEPARATOR_ALPHA))
         }
     }

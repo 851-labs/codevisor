@@ -1,0 +1,34 @@
+namespace client.conversation
+
+test "a saved plan precedes the final answer and survives an unrelated queue change" {
+    provide { client.samples.Chats } {
+        let d = open_chat("add-rate-limiting-to-the-api-chat")
+        d.advance_ms(500)
+        let rows = d.page.state.transcript.row_texts()
+        assert rows[1].starts_with("1. Count requests") && rows[2] == "I’ve drafted a plan for the API limits."
+        say(mut d, .Request(.None))
+        say(mut d, .Waiting([]))
+        d.advance_ms(500)
+        assert d.page.state.transcript.row_texts() == rows
+    }
+}
+
+test "Progress opens with the keyboard, updates in place and leaves with the last task" {
+    provide { client.samples.Chats } {
+        let d = open_chat("redesign-the-pricing-page-chat")
+        assert d.page.state.progress_panel is .Collapsed
+        assert d.page.state.transcript.row_texts()[1] == "Working for 2m 7s"
+        d.press_with_keyboard("Progress")
+        d.advance_ms(500)
+        assert d.page.state.progress_panel is .Expanded
+        say(mut d, .Todo([client.chats.Task { text: "Measure", stage: .Active }]))
+        assert d.page.state.progress_panel is .Expanded
+        d.press_with_keyboard("Progress")
+        assert d.page.state.progress_panel is .Collapsed
+        say(mut d, .Todo([client.chats.Task { text: "Measure", stage: .Done }]))
+        assert !has_tasks(d.page.state.known)
+        assert d.page.state.transcript.row_texts().len() == 2
+        say(mut d, .Todo([]))
+        assert d.page.state.transcript.row_texts().len() == 2
+    }
+}

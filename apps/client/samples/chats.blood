@@ -137,6 +137,21 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
     if id.starts_with("draft-") { return client.chats.Chat {} }
     if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
     let name = id.strip_suffix("-chat") ?? id.clone()
+    if name == "redesign-the-pricing-page" {
+        return client.chats.Chat {
+            items: [prompt("ask", "Redesign the pricing page."), .Turn(client.chats.Turn {
+                id: "work", elapsed: .Fixed(127), progress: .Running(.Writing)
+                parts: [.Said(client.chats.Message {
+                    id: "status", text: "I’ll start with the plan cards and check the layout on narrow screens."
+                })]
+            })]
+            todo: [
+                client.chats.Task { text: "Check the existing prices", stage: .Done }
+                client.chats.Task { text: "Lay out the plan cards", stage: .Active }
+                client.chats.Task { text: "Test on a phone", stage: .Pending }
+            ]
+        }
+    }
     if name == "check-the-picker-in-chrome" {
         return client.chats.Chat {
             items: [prompt("ask", "Check the picker in Chrome."), turn("test", [
@@ -219,7 +234,13 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
             ]
         })
     }
-    if name == "add-rate-limiting-to-the-api" { chat.request = .Some(.PlanApproval(rate_limit_plan())) }
+    if name == "add-rate-limiting-to-the-api" && chat.items[1] is .Turn(t) {
+        let proposal = t.clone()
+        proposal.proposal = .Some(client.chats.Proposal { markdown: rate_limit_plan() })
+        chat.items[0] = prompt("ask", "Add rate limiting to the API.")
+        chat.items[1] = .Turn(move proposal)
+        chat.request = .Some(.PlanApproval(rate_limit_plan()))
+    }
     if name == "fix-search-for-flag-emoji" {
         chat.request = .Some(.Question(flag_question()))
     }

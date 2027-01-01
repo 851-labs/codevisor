@@ -51,6 +51,7 @@ namespace client.chats
 /// Elapsed time at the first event or snapshot. Samples can hold the clock still for pictures.
 @derive(Copy, Eq, Show) pub enum Elapsed { Live(u64), Fixed(u64) }
 @derive(Eq, Show) pub struct Turn {
+    pub proposal: Option<Proposal> = .None
     pub elapsed: Elapsed = .Live(0)
     pub id: str
     pub parts: Vec<Part> = []
@@ -77,6 +78,7 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 /// What is known of a chat.
 // Independent: the history cursor, goal and current request change separately on the session socket.
 @derive(Eq, Show) pub struct Chat {
+    pub todo: Vec<Task> = []
     pub gate: Option<Gate> = .None
     pub request: Option<Request> = .None
     pub goal: Option<Goal> = .None

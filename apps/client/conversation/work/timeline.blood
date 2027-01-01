@@ -102,6 +102,7 @@ fn State.observe_timer(mut s: State, now: u64) {
     let n = s.known.items.len()
     if n > 0 && s.known.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.elapsed is .Live(initial) {
         let timed = t.progress is .Running(.Reasoning) || timeline_end(t) > 0
+            || has_tasks(s.known) && t.progress is .Running(.Writing | .Thinking)
         s.transcript.watch_work(row_id(t.id, "working"), now, initial, timed)
     } else { s.transcript.stop_clock() }
 }

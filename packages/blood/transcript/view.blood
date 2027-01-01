@@ -192,6 +192,7 @@ fn draw_row(mut v: ui.View<Msg>, g: DrawContext, shown: RowLayout) {
 /// A message or a file: what lies under its words, the words, its panels, and its links.
 priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let shown = r.shown
+    if r.row.reply_style is .Proposal { draw_proposal(mut v, g, r) }
     if r.row.shape is .Prompt && shown.bubble.h > 0.0 {
         let b = shown.bubble
         let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
@@ -199,6 +200,7 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     }
     let a = g.text_drawing(r)
     a.paint(mut v)
+    if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
     if r.row.delivery is .Sending(since) {
         let x = r.x + g.plan.page_size.column - 48.0
@@ -219,6 +221,7 @@ priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
 
 /// What a screen reader calls a row, before what it says.
 fn Row.accessibility_name(r: Row) -> str {
+    if r.reply_style is .Proposal { return "Proposed Plan" }
     if r.card is .Some(c) && !c.has_actions() { return "Notice" }
     match r.shape {
         .Prompt => "You", .Reply => "Answer", .Work => "Work", .Actions => "Answer actions", .Status => "Status"

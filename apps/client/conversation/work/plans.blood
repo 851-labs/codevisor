@@ -1,0 +1,16 @@
+namespace client.conversation
+
+fn keep_proposal(mut out: Vec<transcript.RowUpdate>, t: client.chats.Turn) {
+    let .Some(doc) = t.proposal else { return }
+    if doc.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
+    out.push(.Unchanged(row_id(t.id, "plan")))
+}
+
+fn proposal_rows(mut out: Vec<transcript.Row>, t: client.chats.Turn, bodies: Vec<Reading>) {
+    let .Some(doc) = t.proposal else { return }
+    if doc.more is .Some(source) {
+        out.push(transcript.Row.work(message_disclosure(source, bodies, "plan")).with_id(body_id(source)))
+    }
+    let text = message_text(doc.markdown, doc.more, bodies).to_owned()
+    out.push(transcript.Row.proposal(text).with_id(row_id(t.id, "plan")))
+}

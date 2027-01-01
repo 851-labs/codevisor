@@ -1,6 +1,11 @@
 /// A turn in display order. A tool can interrupt a message and more text can follow it.
 namespace client.chats
 
+/// The proposal belongs to the turn even after the decision leaves the composer.
+@derive(Eq, Show) pub struct Proposal { pub markdown: str, pub more: Option<Body> = .None }
+@derive(Eq, Show) pub struct Task { pub text: str, pub stage: TaskStage }
+@derive(Copy, Eq, Show) pub enum TaskStage { Pending, Active, Done }
+
 @derive(Eq, Show) pub enum Part { Said(Message), Did(Step), Asked(Interaction) }
 @derive(Eq, Show) pub enum Details { OnServer, Loading(u64), Here, Failed(str) }
 
