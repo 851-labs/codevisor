@@ -4314,9 +4314,10 @@ uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_
 // 10. blood_ui_poll
 static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
     BORROW_SHELL(s, host);
-    if (!s || !ev_buf || ev_cap == 0uLL) return 0uLL;
+    if (!s || (!ev_buf && ev_cap)) return 0uLL;
 
     if (s->headless) {
+        if (!ev_cap) return 0uLL;
         collect_glass(s);
         AcquireSRWLockExclusive(&s->mu);
         bool custom = s->custom_headless;
@@ -4427,7 +4428,9 @@ static uint64_t poll_internal(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf
         (void)push_event_shell(s, (HostEvent){ .kind = EV_TICK, .t_ns = mono_ns() });
         s->next_tick_ns = now + TICK_NS;
     }
-    return drain_inbox(s, ev_buf, ev_cap);
+    // A zero-length poll pumps the thread's messages for Runner.rest. Leave
+    // every window's events queued until its separate blood_ui_drain call.
+    return ev_cap ? drain_inbox(s, ev_buf, ev_cap) : 0uLL;
 }
 
 uint64_t blood_ui_poll(uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap) {
@@ -4440,7 +4443,7 @@ uint64_t blood_ui_poll_live(
     uint64_t host, uint64_t wait_ms, HostEvent *ev_buf, uint64_t ev_cap,
     UiLiveEventFn on_live, uint64_t ctx
 ) {
-    if (!ev_buf || ev_cap == 0uLL || tl_win_in_live_cb) return 0uLL;
+    if ((!ev_buf && ev_cap) || tl_win_in_live_cb) return 0uLL;
     bool entered = on_live && win_live_enter(host);
 
     UiLiveEventFn prev_fn = tl_win_live_fn;
