@@ -1,0 +1,33 @@
+namespace client.connection
+
+/// Follow chat owners once per navigation snapshot. A detached or archived parent ends a chain.
+fn hosted(
+    all: api.NavigationSnapshot, roots: Vec<client.workspaces.BotSession>
+) -> Map<str, Vec<client.workspaces.BotAgent>> {
+    let projects = Map.new<str, str>()
+    let parents = Map.new<str, str>()
+    let homes = Set.new<str>()
+    for p in all.projects { let _ = projects.insert(p.id.clone(), p.name.clone()) }
+    for home in roots { let _ = homes.insert(home.id.clone()) }
+    for chat in all.sessions {
+        if (chat.is_detached ?? false) || (chat.is_archived ?? false) { continue }
+        let parent = chat.created_by_agent_id.clone() ?? chat.forked_from_agent_id.clone() ?? continue
+        let _ = parents.insert(chat.id.clone(), parent)
+    }
+    let out = Map.new<str, Vec<client.workspaces.BotAgent>>()
+    for chat in all.sessions {
+        let at = parents.lookup(chat.id) ?? continue
+        let seen = Set.new<str>()
+        while seen.insert(at.clone()) {
+            if homes.contains(at) {
+                out.push_entry(at.clone(), client.workspaces.BotAgent {
+                    session: chat.id.clone(), title: chat.title.clone(), project: projects.lookup(chat.project_id)
+                    harness: chat.harness_id.clone(), attention: attention_of(chat)
+                })
+                break
+            }
+            at = parents.lookup(at) ?? break
+        }
+    }
+    out
+}

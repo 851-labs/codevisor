@@ -7,6 +7,8 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
+    Call, More, Manage(str)
+    Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
     Shift(str, bool), Ordered(core.RequestId)
     Arrange(Arrange), For(str, Action)
@@ -22,6 +24,7 @@ pub struct State {
     priv placement: client.bot_order.State = .Idle
     priv homes: Map<str, client.workspaces.BotSession> = Map.new<str, client.workspaces.BotSession>()
     priv projects: client.bot_projects.State = .Closed
+    priv pages: client.bot_pages.Pages = client.bot_pages.Pages.new()
     priv groups: Groups = Groups {}
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
@@ -38,9 +41,13 @@ pub fn State.new() -> State {
     State { list: kit.navigation.State.new("Bots", options) }
 }
 
-pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs { client.workspaces.Bots } {
+pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Vec<Msg>
+    needs { client.workspaces.Bots, client.chats.Chats } {
     let out: Vec<Msg> = []
     s.ask_editor(mut out)
+    if shows && s.selected is .Some(key) {
+        for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
+    }
     if s.placement.ask() is .Some(id) { out.push(.Ordered(id)) }
     if move s.projects.ask() is .Some(m) { out.push(.Project(move m)) }
     if !s.directories.is_empty() { if move s.groups.ask(known) is .Some(m) { out.push(move m) } }
@@ -51,7 +58,11 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Vec<Msg> needs 
     }
     out
 }
-pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot) {
+pub fn State.hear(mut s: State,
+    update: client.workspaces.MachineUpdate, known: client.workspaces.Snapshot, now: u64
+) {
+    s.pages.hear(update, now)
+    if update is .Event { event, .. } && event.kind is .BotMessage { s.cache = .Records }
     if update is .Machines(all) {
         for m in all {
             if m.reach is .Online && !(known.machine(m.id) is .Some(old) && old.reach is .Online) {
@@ -76,14 +87,32 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
     match move msg {
+        .Manage(key) => {
+            if s.editor is .Queued(_) | .Saving(_, _) { return false }
+            let (i, j) = s.index.lookup(key) ?? return false
+            let d = s.directories[i]
+            let show = client.bot_projects.Msg.Show(d.machine.clone(), d.records[j].clone())
+            s.selected = .Some(key.clone())
+            s.list.select(key, cmds.now())
+            s.changed()
+            s.editor = .Closed
+            s.groups.prompt = .Closed
+            s.open_page(cmds.now())
+            s.project_on(move show, mut cmds)
+            return false
+        }
+        .Call => return false
+        .More => { s.menu(s.selected, .Button, mut cmds); return false }
         .Ordered(id) => { s.placement.sent(id); return false }
         .Shift(key, up) => s.shift(key, up)
-        .Project(m) => {
-            cmds.scope({ (move a: client.bot_projects.Msg) -> Msg => .Project(move a) }) { mut c =>
-                s.projects.on(move m, mut c)
+        .Talk(key, m) => {
+            if m is .Published(_) { s.cache = .Records }
+            cmds.scope({ (move sub: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move sub) }) { mut c =>
+                s.pages.on(key, move m, mut c)
             }
             return false
         }
+        .Project(m) => { s.project_on(move m, mut cmds); return false }
         .Arrange(a) => s.groups.on(move a)
         .For(key, action) => {
             s.selected = .Some(move key)
@@ -101,7 +130,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
             return false
         }
         .Answers(events) => {
-            for e in move events { s.receive(move e) }
+            for e in move events { s.receive(move e, cmds.now()) }
         }
         .List(m) => {
             let action = cmds.scope({ (move one: kit.navigation.Msg) -> Msg => .List(move one) }) { mut c =>
@@ -114,6 +143,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     if s.index.contains(id) {
                         s.changed()
                         s.selected = .Some(move id)
+                        s.open_page(cmds.now())
                         s.projects = .Closed
                         s.groups.prompt = .Closed
                         s.edit(.Cancel, mut cmds)
@@ -122,7 +152,7 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
                     for d in mut s.directories { if id == "retry:${d.machine.text}" { d.load = .Needed } }
                 }
                 .Some(.Dropped { id, group, before }) => s.drop(id, group, before)
-                .Some(.Menu(key)) => { s.menu(key, mut cmds); return false }
+                .Some(.Menu(key)) => { s.menu(key, .Row, mut cmds); return false }
                 .Some(.Toggled(id)) => {
                     s.changed()
                     if s.folded.contains(id) { s.folded.retain { one => one != id } } else { s.folded.push(move id) }
@@ -150,16 +180,22 @@ pub fn State.step(mut s: State, back: bool, now: u64) {
     let id = s.order[next].clone()
     s.selected = .Some(id.clone())
     s.list.select(id, now)
+    s.open_page(now)
     s.changed()
 }
 
-priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent) {
+priv fn State.receive(mut s: State, move e: client.workspaces.BotEvent, now: u64) {
     if e.answer is .Ordered(result) {
         s.placement.answer(e.id, result)
         if s.placement is .Saved(p) {
             let _ = s.saved_positions.insert("${p.machine.text}:${p.workspace}", p.clone())
             s.placement = .Idle
         }
+        return
+    }
+    if e.answer is .Threads(_) | .Conversation(_) | .Messages(_) {
+        if e.answer is .Conversation(.Ok(_)) { s.cache = .Records }
+        s.pages.answer(e, now)
         return
     }
     if move s.projects.answer(e) is .Some((machine, bot)) {

@@ -1,0 +1,57 @@
+namespace client.bot_pages
+
+test "page replies and live arrivals overlap without duplicates or losing the older cursor" {
+    let h = History<i64> {}
+    let first = core.RequestId.new(1)
+    h.sent(first)
+    h.insert(6, { n => n })
+    h.page(first, [3, 4, 5, 6], true, { n => n })
+    h.older()
+    assert h.request() is .Some(.Before(3))
+    let second = core.RequestId.new(2)
+    h.sent(second)
+    h.insert(7, { n => n })
+    h.page(first, [0], false, { n => n })
+    h.page(second, [1, 2, 3], false, { n => n })
+    assert h.messages == [1, 2, 3, 4, 5, 6, 7]
+    assert h.cursor is .End
+}
+
+test "a cached history refreshes on its own machine and deduplicates the live turn" {
+    let pages = Pages {}
+    let message = api.BotMessage {
+        id: "m", session_id: "one", sequence: 4, sender: .Bot, text: "Ready", created_at: ""
+    }
+    pages.restore([client.workspaces.BotHistory {
+        key: "row", machine: "machine", session: "one", bot: "a", messages: [message.clone()]
+    }])
+    let event = api.EventEnvelope {
+        kind: .BotMessage, id: 7, server_id: "", subject_id: "one", created_at: ""
+        payload: api.Json.of(api.BotMessageEventPayload { message })
+    }
+    pages.hear(.Event { machine: client.workspaces.MachineId { text: "machine" }, event }, 0)
+    let cached = pages.cache(client.workspaces.MachineId { text: "machine" })
+    assert cached.len() == 1 && cached[0].messages.len() == 1 && cached[0].messages[0].text == "Ready"
+}
+
+test "the session stream delivers public messages separately from private harness output" {
+    let pages = Pages {}
+    pages.restore([client.workspaces.BotHistory {
+        key: "row", machine: "machine", session: "one", bot: "a", messages: []
+    }])
+    let message = api.BotMessage {
+        id: "m", session_id: "one", sequence: 4, sender: .Bot, text: "Ready", created_at: ""
+    }
+    let prompt = client.chats.Prompt { id: "system", text: "Internal event" }
+    let event = client.chats.ChatEvent {
+        chat: client.workspaces.ChatId { text: "one" }, changes: [.Item(.Prompt(prompt))], published: [message]
+    }
+    let updates = pages.chat_events(event)
+    assert updates.len() == 2
+    let (_, full) = updates[0]
+    let (_, published) = updates[1]
+    assert published is .Published(all) && all.len() == 1 && all[0].text == "Ready"
+    assert full is .Chat(.Full, _)
+    event.chat.text = "other"
+    assert pages.chat_events(event).is_empty()
+}

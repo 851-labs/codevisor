@@ -29,7 +29,7 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if !menu.is_empty() { menu.line() }
             menu.item("New Project…", .Source)
-            cmds.pop_up(move menu)
+            cmds.pull_down(move menu)
         }
         .Source => if s is .Ready(p) { s = .Source(p.clone(), "") }
         .Path(path) => if s is .Source(p, _) { s = .Source(p.clone(), move path) }
@@ -88,7 +88,8 @@ pub fn State.answer(
         .Saved(.Err(error)) | .Projects(.Err(error)) | .Created(.Err(error)) => {
             s = .Failed(move page, task.clone(), error.message())
         }
-        .Ordered(_) | .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_) => {}
+        .Messages(_) | .Conversation(_) | .Threads(_)
+        | .Ordered(_) | .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_) => {}
     }
     .None
 }

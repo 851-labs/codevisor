@@ -106,3 +106,30 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 priv fn State.sync_rows(mut s: State, changed: Vec<str>, now: u64) {
     s.transcript.sync(rows_of(s.known, changed), now)
 }
+
+/// A conversation with its own history source still uses the normal composer, delivery queue and transcript.
+pub fn State.present(mut s: State, move items: Vec<client.chats.Item>, now: u64) {
+    let chat = client.chats.Chat { items, waiting: std.mem.take(mut s.known.waiting) }
+    s.hear(client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Whole(move chat)] }, now)
+}
+
+/// Acknowledgements for a filtered chat must never surface unrelated entries from the full session.
+pub fn State.delivery(s: State, event: client.chats.ChatEvent) -> Vec<client.chats.Change> {
+    let out: Vec<client.chats.Change> = []
+    for change in event.changes {
+        if change is .Waiting(queue) { out.push(.Waiting(s.own_queue(queue))) }
+        if change is .Whole(chat) { out.push(.Waiting(s.own_queue(chat.waiting))) }
+        if change is .Item(.Prompt(p)) && s.known.waiting.any({ w => w.prompt.id == p.id }) {
+            out.push(change.clone())
+        }
+    }
+    out
+}
+
+priv fn State.own_queue(s: State, queue: Vec<client.chats.WaitingPrompt>) -> Vec<client.chats.WaitingPrompt> {
+    let own: Vec<client.chats.WaitingPrompt> = []
+    for entry in queue {
+        if s.known.waiting.any({ w => w.prompt.id == entry.prompt.id }) { own.push(entry.clone()) }
+    }
+    own
+}

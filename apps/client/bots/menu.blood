@@ -1,9 +1,11 @@
 namespace client.bots
 
-fn State.menu(s: State, key: Option<str>, mut cmds: ui.Cmds<Msg>) {
+enum Anchor { Row, Button }
+fn State.menu(s: State, key: Option<str>, anchor: Anchor, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
     let enabled = s.groups.sync is .Ready
     if key is .Some(row) && s.find(row) is .Some(b) {
+        if !b.is_archived { menu.item("Projects", .Manage(row.clone())) }
         for a in [Action.Edit, .Fork, if b.is_archived { Action.Restore } else { Action.Archive }, .Delete] {
             menu.item(a.title(), .For(row.clone(), a))
         }
@@ -36,7 +38,10 @@ fn State.menu(s: State, key: Option<str>, mut cmds: ui.Cmds<Msg>) {
         menu.item("New Bot", .Editor(.Begin(.New)))
         if enabled { menu.item("New Group…", .Arrange(.New(.None))) }
     }
-    cmds.context_menu_at(s.list.menu_id(key), move menu)
+    match anchor {
+        .Button => cmds.pull_down(move menu)
+        .Row => cmds.context_menu_at(s.list.menu_id(key), move menu)
+    }
 }
 fn Groups.draw(g: Groups, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
     if g.prompt is .Name { draft, target } {
@@ -103,4 +108,10 @@ fn State.drop(mut s: State, key: str, parent: Option<str>, before: Option<str>) 
     s.placement = .Pending(client.bot_order.Place {
         machine: home.machine.clone(), workspace: home.workspace.clone(), position, revision: home.revision
     })
+}
+
+fn State.project_on(mut s: State, move m: client.bot_projects.Msg, mut cmds: ui.Cmds<Msg>) {
+    cmds.scope({ (move a: client.bot_projects.Msg) -> Msg => .Project(move a) }) { mut c =>
+        s.projects.on(move m, mut c)
+    }
 }

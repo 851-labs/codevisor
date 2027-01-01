@@ -1,11 +1,19 @@
 namespace client.workspaces
 
+@derive(Eq, Show) pub struct BotAgent {
+    pub session: str, pub title: str, pub project: Option<str>, pub harness: str, pub attention: Attention
+}
 @derive(Eq, Show) pub struct BotSession {
+    pub agents: Vec<BotAgent> = []
     pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
 }
 pub struct BotModel { pub harness: str, pub option: str, pub value: str, pub title: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") pub struct ThreadPage {
+    pub messages: Vec<api.ThreadMessage>, pub has_more: bool
+}
 pub enum BotRequest {
+    Threads(str), Messages(str, Option<i64>), Conversation(str, Option<i64>)
     Order(str, api.UpdateWorkspaceRequestSidebarOrder)
     Projects, Folder(str), Clone(str)
     Sections, Put(Vec<api.SyncEntry>)
@@ -20,6 +28,9 @@ pub enum BotRequest {
     Detach(str, str)
 }
 pub enum BotAnswer {
+    Threads(Result<Vec<api.Thread>, api.Failure>)
+    Messages(Result<ThreadPage, api.Failure>)
+    Conversation(Result<api.BotConversationPage, api.Failure>)
     Ordered(Result<api.Workspace, api.Failure>)
     Projects(Result<Vec<api.Project>, api.Failure>), Created(Result<api.Project, api.Failure>)
     Sections(Result<api.SyncDocument, api.Failure>)
@@ -30,7 +41,12 @@ pub enum BotAnswer {
     Options(Result<api.BotMascotOptions, api.Failure>)
 }
 pub struct BotEvent { pub id: core.RequestId, pub answer: BotAnswer }
-@derive(std.Json) pub struct BotDirectory { pub machine: str, pub records: Vec<api.Bot> }
+@derive(std.Json) pub struct BotDirectory {
+    pub machine: str, pub records: Vec<api.Bot>, pub history: Vec<BotHistory> = []
+}
+@derive(std.Json) pub struct BotHistory {
+    pub key: str, pub machine: str, pub bot: str, pub session: str, pub messages: Vec<api.BotMessage>
+}
 @derive(std.Json) pub struct BotLayout {
     pub selected: Option<str> = .None
     pub sections: Vec<api.SyncEntry> = []

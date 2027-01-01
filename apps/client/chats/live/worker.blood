@@ -92,10 +92,21 @@ fn post(
     l: worker.SharedState<Hub, client.chats.ChatEvent>, chat: client.workspaces.ChatId
     move changes: Vec<client.chats.Change>
 ) needs { worker.Wake } {
-    if changes.is_empty() { return }
-    l.post_merged(client.chats.ChatEvent { chat: chat.clone(), changes: move changes }, { old, mut new =>
+    publish(l, chat, move changes, [])
+}
+fn publish(
+    l: worker.SharedState<Hub, client.chats.ChatEvent>, chat: client.workspaces.ChatId
+    move changes: Vec<client.chats.Change>, move published: Vec<api.BotMessage>
+) needs { worker.Wake } {
+    if changes.is_empty() && published.is_empty() { return }
+    let event = client.chats.ChatEvent { chat: chat.clone(), changes, published }
+    l.post_merged(move event, { old, mut new =>
         let is_same = old.chat == new.chat
         if is_same {
+            if !old.published.is_empty() {
+                let more = std.mem.replace(mut new.published, old.published.clone())
+                new.published.append_move(move more)
+            }
             let later = std.mem.replace(mut new.changes, old.changes.clone())
             for change in move later { client.chats.add_change(mut new.changes, move change) }
         }
@@ -196,9 +207,15 @@ priv fn take_heard(
 ) needs { worker.Wake } {
     let i = l.state.index_of(number) ?? return
     let changes: Vec<client.chats.Change> = []
+    let messages: Vec<api.BotMessage> = []
     match heard {
         .Event(event) => {
             let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return }
+            if event.kind is .BotMessage {
+                if move (try event.payload.read<api.BotMessageEventPayload>()) is .Ok(body) {
+                    messages.push(move body.message)
+                }
+            }
             r.take(event, mut l.state.followed[i].outgoing, mut changes)
             l.state.followed[i].record = .Some(move r)
         }
@@ -212,7 +229,7 @@ priv fn take_heard(
     }
     let merged: Vec<client.chats.Change> = []
     for c in move changes { client.chats.add_change(mut merged, move c) }
-    post(l, l.state.followed[i].chat, move merged)
+    publish(l, l.state.followed[i].chat, move merged, move messages)
 }
 
 priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {

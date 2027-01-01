@@ -119,3 +119,16 @@ test "a chat after a long day draws no more than a short one, and nothing while 
         assert counts[1] <= counts[0] + 8
     }
 }
+
+test "a filtered conversation sees the local prompt in a queue with internal project notices" {
+    let s = State.new(client.workspaces.ChatId { text: "bot" })
+    let own = client.chats.WaitingPrompt {
+        prompt: client.chats.Prompt { id: "mine", text: "Check the draft" }, stage: .Queued
+    }
+    let notice = client.chats.WaitingPrompt {
+        prompt: client.chats.Prompt { id: "setup", text: "Project added" }, stage: .Queued
+    }
+    s.known.waiting.push(own.clone())
+    let event = client.chats.ChatEvent { chat: s.chat.clone(), changes: [.Waiting([notice, own.clone()])] }
+    assert s.delivery(event) == [client.chats.Change.Waiting([own])]
+}

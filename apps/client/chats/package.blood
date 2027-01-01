@@ -2,5 +2,5 @@
 Package {
     name: "client.chats"
     caps: []
-    deps: [Dep { name: "client.workspaces" }]
+    deps: [Dep { name: "api" }, Dep { name: "client.workspaces" }]
 }

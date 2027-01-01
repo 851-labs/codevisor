@@ -22,7 +22,8 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
                 else if !page.choices.any({ x => page.can_add(x) }) {
                     note(mut v, "No other Git repositories on this machine", p)
                 }
-                kit.button(mut v, "add", "Add Project", kit.Button { role: .Primary }, p, .Pick)
+                let menu = kit.PopUpButton { is_pull_down: true }
+                kit.pop_up_button(mut v, "add", "Add Project", "Add Project", menu, p, .Pick)
             }
             .Queued(page, task) | .Waiting(page, task, _) => {
                 page.rows(.Some(task.clone()), p, mut v)

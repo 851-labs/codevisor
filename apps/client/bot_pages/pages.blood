@@ -1,0 +1,101 @@
+namespace client.bot_pages
+
+struct Open { key: str, state: State }
+pub struct Pages { priv pages: Vec<Open> = [] }
+pub fn Pages.show(mut p: Pages, key: str, machine: client.workspaces.MachineId, b: api.Bot) {
+    for item in mut p.pages {
+        if item.key != key { continue }
+        if item.state.session != b.session_id { item.state = State.new(machine, b) }
+        return
+    }
+    p.pages.push(Open { key: key.clone(), state: State.new(machine, b) })
+}
+pub fn Pages.retain(mut p: Pages, present: Map<str, (u64, u64)>) {
+    p.pages.retain { item => present.contains(item.key) }
+}
+pub fn Pages.ask(p: Pages, key: str) -> Vec<Msg> needs { client.workspaces.Bots, client.chats.Chats } {
+    for item in p.pages { if item.key == key { return item.state.ask() } }
+    []
+}
+pub fn Pages.answer(mut p: Pages, e: client.workspaces.BotEvent, now: u64) {
+    for item in mut p.pages { item.state.answer(e, now) }
+}
+pub fn Pages.hear(mut p: Pages, update: client.workspaces.MachineUpdate, now: u64) {
+    for item in mut p.pages { item.state.hear(update, now) }
+}
+pub fn Pages.on(mut p: Pages, key: str, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    for item in mut p.pages { if item.key == key { item.state.on(move msg, mut cmds); return } }
+}
+pub fn Pages.current(p: Pages, key: str) -> Option<view State> {
+    for item in p.pages { if item.key == key { return .Some(item.state) } }
+    .None
+}
+
+/// Keep a bounded tail in the same local cache as the list. Reopen by requesting the latest page.
+pub fn Pages.cache(p: Pages, machine: client.workspaces.MachineId) -> Vec<client.workspaces.BotHistory> {
+    let out: Vec<client.workspaces.BotHistory> = []
+    for item in p.pages {
+        if item.state.machine != machine { continue }
+        let rows = item.state.history.messages
+        if rows.is_empty() { continue }
+        let start = if rows.len() > 100 { rows.len() - 100 } else { 0 }
+        out.push(client.workspaces.BotHistory {
+            key: item.key.clone(), machine: item.state.machine.text.clone(), bot: item.state.bot.clone()
+            session: item.state.session.clone(), messages: [rows[i].clone() for i in start..rows.len()]
+        })
+    }
+    out
+}
+pub fn Pages.restore(mut p: Pages, move saved: Vec<client.workspaces.BotHistory>) {
+    for old in move saved {
+        let state = State {
+            machine: client.workspaces.MachineId { text: move old.machine }
+            session: move old.session, bot: move old.bot
+        }
+        state.history.messages = move old.messages
+        state.start()
+        if !state.history.messages.is_empty() {
+            state.history.cursor = .Older(state.history.messages[0].sequence)
+        }
+        p.pages.push(Open { key: move old.key, state })
+    }
+}
+
+pub fn Pages.observe(mut p: Pages, key: str, home: client.workspaces.BotSession, now: u64) {
+    let agents = home.agents
+    for item in mut p.pages {
+        if item.key != key { continue }
+        if item.state.page is .Agent(id) && !agents.any({ a => a.session == id }) {
+            item.state.page = .Conversation
+        }
+        item.state.panes.retain { pane =>
+            !(pane.page is .Agent(id) && !agents.any({ a => a.session == id }))
+        }
+        item.state.agents = agents.clone()
+        if item.state.attention != home.attention {
+            item.state.attention = home.attention.clone()
+            item.state.present(now)
+        }
+    }
+}
+
+pub fn Pages.new() -> Pages { Pages {} }
+pub fn Pages.chat_events(p: Pages, event: client.chats.ChatEvent) -> Vec<(str, Msg)> {
+    let out: Vec<(str, Msg)> = []
+    for item in p.pages {
+        for pane in item.state.panes {
+            if !pane.chat.accepts(event) { continue }
+            if pane.page is .Conversation {
+                if !event.published.is_empty() { out.push((item.key.clone(), .Published(event.published.clone()))) }
+                if event.changes.any({ c => c is .Whole(_) }) { out.push((item.key.clone(), .Refresh)) }
+                let changes = pane.chat.delivery(event)
+                if changes.is_empty() { continue }
+                let waiting = client.chats.ChatEvent { chat: event.chat.clone(), changes }
+                out.push((item.key.clone(), .Chat(.Conversation, .Event(waiting))))
+            } else {
+                out.push((item.key.clone(), .Chat(pane.page.clone(), .Event(event.clone()))))
+            }
+        }
+    }
+    out
+}

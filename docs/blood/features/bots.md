@@ -47,3 +47,11 @@ Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared
 Projects can be managed from the bot page without opening the identity editor. A new folder or clone must be a Git repository on the destination before attachment. If setup succeeds and the checkout fails, retry attaches the existing project again. Removing the last checkout leaves the bot available.
 
 Drag a bot within a section to reorder it or choose Move Up or Move Down from the row menu. Navigation supplies the bot workspace’s position and revision. The client patches just its sidebar order. Dragging a bot between groups changes membership too. Switching machines requires a fork, so a drop on another machine leaves the bot where it was.
+
+The conversation and its full session view share the ordinary chat component. A bot’s public history comes from its conversation endpoint. Sending, retrying a refused message and stopping a turn use the ordinary session service. The bot messages endpoint posts as the bot and is never used to submit a user prompt. Full Transcript opens a separate read-only view in the bot pane, keeping the draft in place. Threads are read-only too. A hosted agent uses its own chat session. The call control is reserved for voice.
+
+Each opened bot keeps its page while switching. The list cache includes up to 100 recent conversation messages per bot. An earlier page uses the oldest sequence as its cursor and merges with live arrivals by sequence. The server remains the source for full transcripts and thread history.
+
+Public bot messages arrive on the ordinary session socket. The machine socket carries thread messages and navigation. The public conversation shows delivery status only for prompts submitted there, so internal events such as attaching a project stay in Full Transcript. An incoming message and the queue can mention the same prompt before it starts. They share one row.
+
+The live client currently connects to one local server. Forking works on that machine. A different destination needs the machine service to resolve a fleet identity, discover its repositories and connect to a provisioned sandbox. Sandbox provisioning, identity verification and retrying the workspace link are still open.

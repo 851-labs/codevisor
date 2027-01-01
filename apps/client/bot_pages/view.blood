@@ -1,0 +1,91 @@
+namespace client.bot_pages
+
+pub fn State.thread(s: State) -> Option<view api.Thread> {
+    let .Thread(id) = s.page else { return .None }
+    for t in s.threads { if t.thread_id == id { return .Some(t) } }
+    .None
+}
+pub fn State.controls(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    match s.page {
+        .Full => {
+            v.key(.Escape, ui.Mods {}, .Conversation)
+            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
+            note(mut v, "full", "Full Transcript", p)
+        }
+        .Agent(id) => {
+            for a in s.agents {
+                if a.session != id { continue }
+                note(mut v, "agent", a.title, p)
+                let project = a.project ?? "Loading project…"
+                note(mut v, "project", "$project · ${a.harness}", p)
+                let status = match a.attention {
+                    .Working => "Working…", .Question => "Needs your answer", .None => "Ready"
+                    .Failed { reason } => "Failed · $reason", .Unread => "Unread"
+                }
+                note(mut v, "status", status, p)
+            }
+            v.key(.Escape, ui.Mods {}, .Conversation)
+            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
+        }
+        .Conversation => {
+            kit.button(mut v, "full", "Full Transcript", kit.Button {}, p, .Full)
+            if s.agents.len() + s.threads.len() > 1 {
+                let menu = kit.PopUpButton { is_pull_down: true }
+                kit.pop_up_button(mut v, "pick", "Threads and Agents", "Threads and Agents", menu, p, .Pick)
+                history_controls(s.history, p, mut v)
+                return
+            }
+            for a in s.agents {
+                let show = Msg.Agent(a.session.clone())
+                kit.button(mut v, a.session, "Inspect ${a.title}", kit.Button {}, p, move show)
+            }
+            history_controls(s.history, p, mut v)
+            match s.list {
+                .Failed(reason) => {
+                    note(mut v, "threads", reason, p)
+                    kit.button(mut v, "retry", "Reload Threads", kit.Button {}, p, .Retry)
+                }
+                .Needed | .Waiting(_) => note(mut v, "loading", "Loading threads…", p)
+                .Ready => {
+                    for t in s.threads {
+                        let names = participants(t, s.bot)
+                        let open = Msg.Open(t.thread_id.clone())
+                        kit.button(mut v, t.thread_id, "Thread with $names", kit.Button {}, p, move open)
+                    }
+                }
+            }
+        }
+        .Thread(id) => {
+            v.key(.Escape, ui.Mods {}, .Conversation)
+            for t in s.visited {
+                if t.id == id { history_controls(t.history, p, mut v) }
+            }
+            kit.button(mut v, "back", "Back to Conversation", kit.Button {}, p, .Conversation)
+        }
+    }
+}
+pub fn participants(thread: api.Thread, bot: str) -> str {
+    let result = ""
+    for x in thread.participants {
+        if x.bot_id is .Some(id) && id == bot { continue }
+        if !result.is_empty() { result.push(", ") }
+        result.push(x.name)
+    }
+    if result.is_empty() { "Participants" } else { result }
+}
+priv fn history_controls<T>(h: History<T>, p: kit.Palette, mut v: ui.View<Msg>) {
+    match h.read {
+        .Ready => if h.cursor is .Older(_) {
+            kit.button(mut v, "older", "Load Earlier Messages", kit.Button {}, p, .Older)
+        }
+        .Failed(reason_task, reason) => {
+            let label = if reason_task is .Latest { "Reload Messages" } else { "Retry Earlier Messages" }
+            note(mut v, "failure", reason, p)
+            kit.button(mut v, "retry-history", label, kit.Button {}, p, .Older)
+        }
+        .Queued(_) | .Waiting(_, _) => note(mut v, "fetching", "Loading messages…", p)
+    }
+}
+priv fn note(mut v: ui.View<Msg>, id: str, text: str, p: kit.Palette) {
+    v.text(id, text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+}

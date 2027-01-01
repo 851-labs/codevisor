@@ -1,0 +1,131 @@
+namespace client.bot_pages
+
+pub enum Msg {
+    Published(Vec<api.BotMessage>), Refresh
+    Chat(Page, client.conversation.Msg), Pick, Full, Agent(str), Open(str), Conversation, Older, Retry
+    Sent(Target, core.RequestId)
+}
+pub enum Target { Topics, Home, Thread(str) }
+@derive(Eq) pub enum Page { Conversation, Full, Thread(str), Agent(str) }
+enum List { Needed, Waiting(core.RequestId), Ready, Failed(str) }
+struct Topic { id: str, history: History<api.ThreadMessage> = History<api.ThreadMessage> {} }
+pub struct State {
+    priv machine: client.workspaces.MachineId
+    priv bot: str
+    priv attention: client.workspaces.Attention = .None
+    priv agents: Vec<client.workspaces.BotAgent> = []
+    priv session: str
+    priv panes: Vec<Pane> = []
+    priv page: Page = .Conversation
+    priv threads: Vec<api.Thread> = []
+    priv list: List = .Needed
+    priv history: History<api.BotMessage> = History<api.BotMessage> {}
+    priv visited: Vec<Topic> = []
+}
+pub fn State.new(machine: client.workspaces.MachineId, b: api.Bot) -> State {
+    let s = State { machine: machine.clone(), bot: b.id.clone(), session: b.session_id.clone() }
+    s.start()
+    s
+}
+fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Published(messages) => {
+            for message in move messages {
+                if message.session_id == s.session { s.history.insert(move message, { m => m.sequence }) }
+            }
+            s.present(cmds.now())
+        }
+        .Refresh => if s.history.read is .Ready { s.history.read = .Queued(.Latest) }
+        .Chat(page, m) => s.chat_on(page, move m, mut cmds)
+        .Pick => {
+            let menu = ui.Menu.new<Msg>()
+            for agent in s.agents { menu.item("Inspect ${agent.title}", .Agent(agent.session.clone())) }
+            for topic in s.threads {
+                let names = participants(topic, s.bot)
+                menu.item("Thread with $names", .Open(topic.thread_id.clone()))
+            }
+            cmds.pull_down(move menu)
+        }
+        .Full => s.page = .Full
+        .Agent(id) => if s.agents.any({ a => a.session == id }) {
+            s.add(.Agent(id.clone()), id)
+            s.page = .Agent(move id)
+        }
+        .Open(id) => if s.threads.any({ t => t.thread_id == id }) {
+            if !s.visited.any({ t => t.id == id }) { s.visited.push(Topic { id: id.clone() }) }
+            s.add(.Thread(id.clone()), id)
+            s.page = .Thread(move id)
+        }
+        .Conversation => s.page = .Conversation
+        .Older => match s.page {
+            .Full | .Agent(_) => {}
+            .Conversation => s.history.older()
+            .Thread(key) => for t in mut s.visited { if t.id == key { t.history.older() } }
+        }
+        .Retry => s.list = .Needed
+        .Sent(target, id) => match target {
+            .Topics => s.list = .Waiting(id)
+            .Home => s.history.sent(id)
+            .Thread(key) => for t in mut s.visited { if t.id == key { t.history.sent(id) } }
+        }
+    }
+}
+fn Fetch.before(q: Fetch) -> Option<i64> { match q { .Latest => .None, .Before(i) => .Some(i) } }
+
+pub fn State.ask(s: State) -> Vec<Msg> needs { client.workspaces.Bots, client.chats.Chats } {
+    let out: Vec<Msg> = []
+    s.ask_chats(mut out)
+    if s.list is .Needed {
+        out.push(.Sent(.Topics, client.workspaces.Bots.ask(s.machine, .Threads(s.bot.clone()))))
+    }
+    match s.page {
+        .Full | .Agent(_) => {}
+        .Conversation => if s.history.request() is .Some(q) {
+            let request = client.workspaces.BotRequest.Conversation(s.session.clone(), q.before())
+            out.push(.Sent(.Home, client.workspaces.Bots.ask(s.machine, request)))
+        }
+        .Thread(key) => for t in s.visited {
+            if t.id == key && t.history.request() is .Some(q) {
+                let request = client.workspaces.BotRequest.Messages(key.clone(), q.before())
+                out.push(.Sent(.Thread(key.clone()), client.workspaces.Bots.ask(s.machine, request)))
+            }
+        }
+    }
+    out
+}
+fn State.answer(mut s: State, event: client.workspaces.BotEvent, now: u64) {
+    match event.answer {
+        .Threads(result) => if s.list is .Waiting(ticket) && ticket == event.id {
+            match result {
+                .Ok(topics) => {
+                    s.threads = topics.clone()
+                    s.list = .Ready
+                    if s.page is .Thread(key) && !topics.any({ t => t.thread_id == key }) { s.page = .Conversation }
+                    s.visited.retain { t => topics.any({ one => one.thread_id == t.id }) }
+                }
+                .Err(why) => s.list = .Failed(why.message())
+            }
+        }
+        .Conversation(result) => if s.history.read is .Waiting(id, _) && id == event.id {
+            match result {
+                .Ok(page) => {
+                    s.history.page(event.id, page.messages.clone(), page.has_more, { m => m.sequence })
+                    s.present(now)
+                }
+                .Err(why) => s.history.error(event.id, why)
+            }
+        }
+        .Messages(result) => for t in mut s.visited {
+            if !(t.history.read is .Waiting(id, _) && id == event.id) { continue }
+            match result {
+                .Ok(page) => {
+                    t.history.page(event.id, page.messages.clone(), page.has_more, { m => m.sequence })
+                    t.present(mut s.panes, now)
+                }
+                .Err(why) => t.history.error(event.id, why)
+            }
+        }
+        .Ordered(_) | .Listed(_) | .Sections(_) | .Deleted(_) | .Options(_) | .Models(_)
+        | .Created(_) | .Projects(_) | .Saved(_) => {}
+    }
+}
