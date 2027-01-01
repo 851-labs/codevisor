@@ -94,6 +94,7 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
 }
 /// An independent child session on the same machine, including those without a pane.
 @derive(Eq, Show) pub struct ChildChat {
+    pub project: str = ""
     pub id: ChatId, pub title: str, pub harness: str, pub attention: Attention
 }
 @derive(Eq, Show) pub struct Tab {

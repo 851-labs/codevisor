@@ -68,6 +68,7 @@ pub enum Msg {
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
     Queue(QueueAction)
+    AnimateChildren, ChildFrame
     Children(kit.PopoverMsg), VisitChild(client.workspaces.MachineId, client.workspaces.ChatId)
     Installation(client.chats.Installation), InstallPressed(client.workspaces.ChatId, client.chats.Installation)
     ShowTool(str), RevealConnection(u64), ResetTab

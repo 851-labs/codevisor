@@ -17,7 +17,7 @@ The last column names the agent that builds an area in the new client. Ask the l
 | [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   | client-projects, page: client-settings               |
 | [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 | client-layout                                        |
 | [Inspector, agents, tasks and automations](inspector.md)          | L    | Layout, sessions, machines, files, plugins            | client-inspector                                     |
-| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | client-transcript                                    |
+| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | client-inspector                                     |
 | [Session delivery, steering and queue](sessions.md)               | XL   | Machines, sync, composer, transcript                  | client-foundation                                    |
 | [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          | client-composer                                      |
 | [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-welcome                                       |
