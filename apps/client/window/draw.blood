@@ -19,6 +19,12 @@ pub fn draw_window(_id: WindowId, s: State, mut v: ui.View<Msg>) {
 
 priv fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let (w, h) = (v.width(), v.height())
+    if s.simulator is .Some(part) {
+        v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
+            part.draw(ui.Size { w, h }, p, mut v)
+        }
+        return
+    }
     if s.desktop is .Some(part) {
         v.scope("desktop", { (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut v =>
             part.draw(ui.Size { w, h }, p, mut v)

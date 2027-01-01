@@ -1,0 +1,102 @@
+namespace client.simulators
+
+@derive(Copy, Eq) pub enum Orientation { Portrait, LandscapeRight, PortraitUpsideDown, LandscapeLeft }
+pub fn Orientation.turned(o: Orientation, clockwise: bool) -> Orientation {
+    match o {
+        .Portrait => if clockwise { .LandscapeRight } else { .LandscapeLeft }
+        .LandscapeRight => if clockwise { .PortraitUpsideDown } else { .Portrait }
+        .PortraitUpsideDown => if clockwise { .LandscapeLeft } else { .LandscapeRight }
+        .LandscapeLeft => if clockwise { .Portrait } else { .PortraitUpsideDown }
+    }
+}
+priv fn Orientation.name(o: Orientation) -> str {
+    match o {
+        .Portrait => "portrait", .LandscapeRight => "landscapeRight"
+        .PortraitUpsideDown => "portraitUpsideDown", .LandscapeLeft => "landscapeLeft"
+    }
+}
+
+@derive(Copy, Eq) pub enum Button { Home, SoftwareKeyboard, Back, PlayPause }
+priv fn Button.name(b: Button) -> str {
+    match b { .Home => "home", .SoftwareKeyboard => "hid:12:184", .Back => "menu", .PlayPause => "play-pause" }
+}
+
+@derive(Copy, Eq) pub enum TouchPhase { Began, Moved, Ended, Cancelled }
+priv fn TouchPhase.name(p: TouchPhase) -> str {
+    match p { .Began => "began", .Moved => "moved", .Ended => "ended", .Cancelled => "cancelled" }
+}
+@derive(Eq, std.Json) pub struct Touch {
+    pub id: u64, pub x: f64, pub y: f64
+    @std.Json(omit_empty: true) pub edge: Option<str> = .None
+}
+@derive(Eq) pub enum Input {
+    Key(u8, bool)
+    Button(Button, bool)
+    Touch(TouchPhase, Vec<Touch>)
+    Crown(f64)
+    Rotate(Orientation)
+    Posture(str)
+}
+
+@derive(std.Json) priv struct KeyEvent { usage: u8, down: bool }
+@derive(std.Json) priv struct ButtonEvent { name: str, down: bool }
+@derive(std.Json) priv struct TouchEvent { phase: str, touches: Vec<Touch> }
+@derive(std.Json) priv struct Scroll { delta: f64 }
+/// Swift Codable labels the sole unnamed associated value "_0".
+@derive(std.Json) priv struct Value { _0: str }
+
+/// ScreenSharingSimulatorMessage, sent on the simulator channel independently of video.
+pub fn Input.encode(input: Input) -> Option<str> {
+    let (tag, body) = match input {
+        .Key(usage, down) => ("key", std.json.encode(KeyEvent { usage, down }))
+        .Button(button, down) => ("button", std.json.encode(ButtonEvent { name: button.name(), down }))
+        .Touch(phase, touches) => ("touch", std.json.encode(TouchEvent { phase: phase.name(), touches: touches.clone() }))
+        .Crown(delta) => ("crown", std.json.encode(Scroll { delta }))
+        .Rotate(o) => ("rotate", std.json.encode(Value { _0: o.name() }))
+        .Posture(name) => ("posture", std.json.encode(Value { _0: name.clone() }))
+    }
+    let wire = "{\"version\":1,\"message\":{\"$tag\":$body}}"
+    if wire.len() > 4096 { .None } else { .Some(move wire) }
+}
+
+// Independent: the host reports rotation support, display selection and hinge positions separately.
+pub struct DeviceState {
+    pub orientation: Orientation
+    pub can_rotate: bool
+    pub display: Option<str>
+    pub postures: Vec<str>
+    pub posture: Option<str>
+    pub screen_turns: Option<i64>
+    pub mountings: Option<std.Map<str, i64>>
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct StateBody {
+    orientation: str
+    can_rotate: bool
+    display: Option<str>
+    postures: Vec<str>
+    posture: Option<str>
+    screen_turns: Option<i64>
+    mountings: Option<std.Map<str, i64>>
+}
+@derive(std.Json) priv struct StateValue { _0: StateBody }
+@derive(std.Json) priv struct Message { state: StateValue }
+@derive(std.Json) priv struct Envelope { version: u64, message: Message }
+
+pub fn device_state(text: str) -> Option<DeviceState> {
+    if text.len() > 4096 { return .None }
+    let envelope = std.json.decode<Envelope>(text) ?? return .None
+    if envelope.version != 1 { return .None }
+    let body = move envelope.message.state._0
+    let orientation: Orientation = match body.orientation {
+        "portrait" => .Portrait
+        "landscapeRight" => .LandscapeRight
+        "portraitUpsideDown" => .PortraitUpsideDown
+        "landscapeLeft" => .LandscapeLeft
+        _ => return .None
+    }
+    .Some(DeviceState {
+        orientation, can_rotate: body.can_rotate, display: move body.display, postures: move body.postures
+        posture: move body.posture, screen_turns: body.screen_turns, mountings: move body.mountings
+    })
+}

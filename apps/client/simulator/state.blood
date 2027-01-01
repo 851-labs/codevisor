@@ -2,14 +2,19 @@ namespace client.simulator
 
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
+    Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
-    New, Rename, Edit(str), Save, Cancel
+    Retry, New, Rename, Edit(str), Save, Cancel
 }
 pub struct State {
     pub manager: client.simulators.Manager
+    priv screen: Screen = .Detached
     priv page: Page = .Devices
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
     priv menu: kit.ComboMenu = kit.ComboMenu { options: [] }
+    // A turn drains these before the next draw. An action can start at most one host request.
+    priv pending: Vec<client.simulators.Msg> = []
+    priv outgoing: Vec<Delivery> = []
     priv field: ui.Id = ui.Id.none()
 }
 
@@ -45,13 +50,44 @@ priv fn State.open(mut s: State, move page: Page) {
     }
 }
 
-pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client.simulators.Simulators } {
-    match move msg {
-        .Device(event) => {
-            if event is .Answer(e) && !s.manager.awaits(e) { return }
-            s.manager.on(move event)
+pub fn State.take_inputs(mut s: State) -> Vec<Delivery> { std.mem.take(mut s.outgoing) }
+
+pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators } {
+    let changed = !s.pending.is_empty()
+    for action in move std.mem.take(mut s.pending) {
+        if s.screen is .Failed(_) { s.screen = .Detached }
+        s.manager.on(move action)
+        if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+    }
+    // A successful edit can also return the refreshed catalog in the same turn in samples.
+    for _ in 0..2 {
+        let replies = client.simulators.Simulators.take_events()
+        if replies.is_empty() { break }
+        for event in move replies {
+            if !s.manager.awaits(event) { continue }
+            s.manager.on(.Answer(move event))
             if !(s.manager.operation is .Failed(_)) { s.open(.Devices) }
+            changed = true
         }
+    }
+    if s.screen is .Waiting(a) | .Showing(a, _) {
+        if !(s.page is .Devices) || !(s.manager.operation is .Idle)
+            || s.manager.target() != .Some(a.target.clone()) {
+            let release = s.detach()
+            s.outgoing.append_move(move release)
+        }
+    }
+    changed
+}
+
+pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
+    match move msg {
+        .Screen(event) => {
+            let batch = s.screen_event(move event)
+            s.outgoing.append_move(move batch)
+        }
+        .Device(event) => s.pending.push(move event)
+        .Retry => if s.screen is .Failed(_) { s.screen = .Detached }
         .New => s.open(.Types)
         .Rename => if move s.manager.device() is .Some(d) { s.open(.Rename(move d.name)) }
         .Edit(text) => match s.page {
@@ -60,19 +96,19 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client
             .Devices | .Types | .Versions(_) => {}
         }
         .Save => match s.page {
-            .Name(kind, os, name) => s.manager.on(.Create(api.SimulatorCreateDevice {
+            .Name(kind, os, name) => s.pending.push(.Create(api.SimulatorCreateDevice {
                 device_type_identifier: kind.clone(), runtime_identifier: os.clone(), name: name.clone()
             }))
-            .Rename(name) => s.manager.on(.Rename(name.clone()))
+            .Rename(name) => s.pending.push(.Rename(name.clone()))
             .Devices | .Types | .Versions(_) => {}
         }
-        .Cancel => { s.manager.on(.Cancel); s.open(.Devices) }
+        .Cancel => { s.pending.push(.Cancel); s.open(.Devices) }
         .Focus(id) => { s.field = id; c.focus(id) }
         .Pick(event) => {
             let choice = s.panel.on(move event, s.menu, mut c) ?? return
             match s.page {
                 .Devices => {
-                    s.manager.on(.Choose(.Some(move choice.id)))
+                    s.pending.push(.Choose(.Some(move choice.id)))
                     s.field = ui.Id.none()
                 }
                 .Types => s.open(.Versions(move choice.id))
@@ -81,4 +117,11 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) needs { client
             }
         }
     }
+}
+
+pub fn State.visible_target(s: State) -> Option<client.simulators.Target> {
+    if s.page is .Devices && s.manager.operation is .Idle && !(s.screen is .Failed(_)) {
+        return s.manager.target()
+    }
+    .None
 }

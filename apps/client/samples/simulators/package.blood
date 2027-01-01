@@ -3,6 +3,7 @@ Package {
     name: "client.samples.simulators"
     caps: []
     deps: [
+        Dep { name: "rfb" }
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "client.simulators" }
     ]
 }

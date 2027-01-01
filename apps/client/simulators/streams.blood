@@ -73,3 +73,12 @@ pub fn Streams.retry(mut s: Streams, id: StreamId) -> Vec<Effect> {
     }
     []
 }
+
+pub fn Streams.stream_for(s: Streams, pane: PaneId) -> Option<StreamId> {
+    for stream in s.active {
+        if stream.panes.contains(pane) { return .Some(stream.id) }
+    }
+    .None
+}
+
+pub fn Streams.new() -> Streams { Streams {} }

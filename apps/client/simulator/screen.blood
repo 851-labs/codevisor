@@ -1,0 +1,150 @@
+namespace client.simulator
+
+pub enum ScreenEvent {
+    Attach(client.simulators.Target, client.simulators.StreamId)
+    Picture(client.simulators.StreamId, kit.video.Surface)
+    Geometry(client.simulators.StreamId, client.simulators.DeviceState)
+    Lost(client.simulators.StreamId, str)
+    Input(client.simulators.StreamId, ui.InputEvent)
+    Press(client.simulators.StreamId, client.simulators.Button)
+    Rotate(client.simulators.StreamId, bool)
+    Posture(client.simulators.StreamId, str)
+}
+pub struct Delivery { pub stream: client.simulators.StreamId, pub input: client.simulators.Input }
+enum Screen { Detached, Waiting(Access), Showing(Access, kit.video.Surface), Failed(str) }
+struct Access {
+    id: client.simulators.StreamId
+    target: client.simulators.Target
+    geometry: Option<client.simulators.DeviceState> = .None
+    contacts: Contacts = Contacts {}
+}
+
+priv fn deliveries(id: client.simulators.StreamId, move batch: Vec<client.simulators.Input>) -> Vec<Delivery> {
+    let out: Vec<Delivery> = []
+    for input in move batch { out.push(Delivery { stream: id, input: move input }) }
+    move out
+}
+
+fn State.detach(mut s: State) -> Vec<Delivery> {
+    let previous = std.mem.replace(mut s.screen, .Detached)
+    if move previous is .Showing(access, _) { return deliveries(access.id, access.contacts.release()) }
+    []
+}
+
+priv fn Access.allows(a: Access, family: str, button: client.simulators.Button) -> bool {
+    match button {
+        .Home => true
+        .SoftwareKeyboard => family == "iPhone" || family == "iPad"
+        .Back | .PlayPause => family == "Apple TV"
+    }
+}
+
+fn State.screen_event(mut s: State, move event: ScreenEvent) -> Vec<Delivery> {
+    let device = s.manager.running() ?? return s.detach()
+    if event is .Attach(target, id) {
+        if target.machine != s.manager.machine || target.udid != device.udid { return [] }
+        let release = s.detach()
+        s.screen = .Waiting(Access { id, target: target.clone() })
+        return move release
+    }
+    let previous = std.mem.replace(mut s.screen, .Detached)
+    let (a, frame) = match move previous {
+        .Showing(access, image) => (move access, Option<kit.video.Surface>.Some(image))
+        .Waiting(access) => (move access, Option<kit.video.Surface>.None)
+        .Detached => return []
+        .Failed(reason) => { s.screen = .Failed(move reason); return [] }
+    }
+    let messages: Vec<client.simulators.Input> = []
+    let family = device.device_type.product_family
+    match move event {
+        .Lost(id, reason) if a.id == id => {
+            s.screen = .Failed(reason.clone())
+            return deliveries(a.id, a.contacts.release())
+        }
+        .Picture(id, image) if a.id == id && image.width > 0 && image.height > 0 && !image.image.is_none() => {
+            frame = .Some(image)
+        }
+        .Geometry(id, geometry) if a.id == id => a.geometry = .Some(geometry.clone())
+        .Input(id, e) if a.id == id && frame is .Some(_) => messages = a.contacts.input(e)
+        .Press(id, button) if a.id == id && frame is .Some(_) && a.allows(family, button) => {
+            messages = [.Button(button, true), .Button(button, false)]
+        }
+        .Rotate(id, right) if a.id == id && frame is .Some(_) && family != "Apple TV" => {
+            if a.geometry is .Some(g) && g.can_rotate { messages.push(.Rotate(g.orientation.turned(right))) }
+        }
+        .Posture(id, name) if a.id == id && frame is .Some(_) => {
+            if a.geometry is .Some(g) && g.postures.contains(name) { messages.push(.Posture(name.clone())) }
+        }
+        .Attach(_, _) | .Picture(_, _) | .Geometry(_, _) | .Input(_, _) | .Lost(_, _)
+        | .Press(_, _) | .Rotate(_, _) | .Posture(_, _) => {}
+    }
+    let id = a.id
+    s.screen = if frame is .Some(image) { .Showing(move a, image) } else { .Waiting(move a) }
+    deliveries(id, move messages)
+}
+
+/// Fallback for devices without a chrome asset. Swift leaves six points around the display.
+fn Access.canvas(a: Access, image: kit.video.Surface, device: api.SimulatorDevice, size: ui.Size,
+    p: kit.Palette, mut v: ui.View<Msg>) {
+    let family = device.device_type.product_family
+    let area = ui.Size { w: std.num.max(1.0, size.w - 52.0), h: std.num.max(1.0, size.h - 154.0) }
+    let r = image.fit(area)
+    let room = ui.Size { w: r.w, h: r.h }
+    let bezel = v.style(ui.Style { bg: .Some(kit.black(1.0)), radius: p.clamped_radius(6.0) })
+    let box = ui.Box { w: .Fixed(r.w + 12.0), h: .Fixed(r.h + 12.0), pad: ui.Insets.all(6.0), style: bezel }
+    v.col("device", box) { mut v =>
+        kit.video.video_surface(mut v, "screen", image, room, .None, device.name)
+        v.describe_name("${device.name} screen")
+        v.describe_role(.Embed)
+        v.always_tab()
+        let cmd = ui.Mods { cmd: true }
+        v.on_key(.Char('h'), ui.Mods { cmd: true, shift: true }, .Screen(.Press(a.id, .Home)))
+        if a.allows(family, .SoftwareKeyboard) {
+            v.on_key(.Char('k'), cmd, .Screen(.Press(a.id, .SoftwareKeyboard)))
+        }
+        if family != "Apple TV" && a.geometry is .Some(g) && g.can_rotate {
+            v.on_key(.Left, cmd, .Screen(.Rotate(a.id, false)))
+            v.on_key(.Right, cmd, .Screen(.Rotate(a.id, true)))
+        }
+        v.on_input { move e =>
+            if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }
+            if e.mods.cmd && e.kind is .Key { .. } { return .Pass }
+            .Send(.Screen(.Input(a.id, move e)))
+        }
+        v.text_input(ui.Rect.new(0.0, 0.0, 1.0, 1.0), 0, 0, [], 0)
+    }
+    let row = ui.Box { w: .Hug, h: .Hug, gap: kit.SPACE_S, align: .Center }
+    v.row("buttons", row) { mut v =>
+        let b = kit.Button { size: .Small }
+        if family == "Apple TV" {
+            kit.button(mut v, "back", "Back", b, p, .Screen(.Press(a.id, .Back)))
+            kit.button(mut v, "tv", "TV", b, p, .Screen(.Press(a.id, .Home)))
+            kit.button(mut v, "play", "Play/Pause", b, p, .Screen(.Press(a.id, .PlayPause)))
+        } else {
+            kit.button(mut v, "home", "Home", b, p, .Screen(.Press(a.id, .Home)))
+            if a.allows(family, .SoftwareKeyboard) {
+                let key = Msg.Screen(.Press(a.id, .SoftwareKeyboard))
+                kit.button(mut v, "keyboard", "Toggle Software Keyboard", b, p, key)
+            }
+            if a.geometry is .Some(g) && g.can_rotate {
+                kit.button(mut v, "left", "Rotate Left", b, p, .Screen(.Rotate(a.id, false)))
+                kit.button(mut v, "right", "Rotate Right", b, p, .Screen(.Rotate(a.id, true)))
+            }
+        }
+    }
+    if a.geometry is .Some(g) && !g.postures.is_empty() {
+        v.row("postures", row) { mut v =>
+            for name in g.postures {
+                kit.button(mut v, name, name, kit.Button { size: .Small }, p, .Screen(.Posture(a.id, name.clone())))
+            }
+        }
+    }
+    v.row("manage", row) { mut v =>
+        let b = kit.Button { size: .Small, role: .Ghost }
+        kit.button(mut v, "choose", "Choose Simulator", b, p, .Device(.Choose(.None)))
+        kit.button(mut v, "restart", "Restart", b, p, .Device(.Restart))
+        kit.button(mut v, "shutdown", "Shut Down", b, p, .Device(.Shutdown))
+        kit.button(mut v, "rename", "Rename…", b, p, .Rename)
+        kit.button(mut v, "delete", "Delete…", b, p, .Device(.Delete))
+    }
+}

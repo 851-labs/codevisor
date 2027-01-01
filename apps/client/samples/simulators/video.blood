@@ -1,0 +1,30 @@
+namespace client.samples.simulators
+
+/// A synthetic color chart. Rotation changes the frame dimensions as well as the metadata.
+pub layer Screens: client.simulators.Video {
+    let events: std.sync.Mutex<Vec<client.simulators.Update>> = std.sync.Mutex.new([])
+    fn open(target: client.simulators.Target) { events.with { mut queue => queue = chart(.Portrait) } }
+    fn close() { events.with { mut queue => queue.clear() } }
+    fn send(input: client.simulators.Input) {
+        if input is .Rotate(direction) { events.with { mut queue => queue = chart(direction) } }
+    }
+    fn updates() -> Vec<client.simulators.Update> { events.with { mut queue => std.mem.take(mut queue) } }
+}
+
+priv fn chart(orientation: client.simulators.Orientation) -> Vec<client.simulators.Update> {
+    let geometry = client.simulators.DeviceState {
+        orientation, can_rotate: true, display: .None, postures: [],
+        posture: .None, screen_turns: .None, mountings: .None
+    }
+    let sideways = orientation is .LandscapeLeft | .LandscapeRight
+    let frame = rfb.Bitmap { width: if sideways { 320 } else { 148 }, height: if sideways { 148 } else { 320 } }
+    for y in 0..frame.height.to_u64() {
+        for x in 0..frame.width.to_u64() {
+            frame.rgba.push((32 + x * 140 / frame.width.to_u64()).to_u8())
+            frame.rgba.push((48 + y * 165 / frame.height.to_u64()).to_u8())
+            frame.rgba.push(210)
+            frame.rgba.push(255)
+        }
+    }
+    [.Geometry(move geometry), .Picture(move frame)]
+}

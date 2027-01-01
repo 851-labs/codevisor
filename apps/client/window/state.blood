@@ -8,6 +8,7 @@ pub enum Msg {
     Arrange(str, client.workspaces.WorkspaceId, client.pages.LayoutAction, bool)
     Destination(client.workspaces.WorkspaceId, api.ClientNavigationRequestDestination)
     Target(client.workspaces.MachineId, Option<str>)
+    Simulator(client.simulator.Msg)
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)
     Import(client.add_project.ImportMsg)
@@ -42,6 +43,7 @@ pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.side
 
 pub struct State {
     priv receipt: Receipt = .None
+    pub simulator: Option<client.simulator.State> = .None
     pub desktop: Option<client.desktop.State> = .None
     priv adding: client.add_project.State = .Closed
     priv imports: client.add_project.Imports = client.add_project.Imports.new()
@@ -88,6 +90,7 @@ fn State.page_index(s: State) -> Option<u64> {
 }
 /// What the window is called.
 pub fn State.title(s: State) -> str {
+    if s.simulator is .Some(_) { return "Simulator" }
     if s.desktop is .Some(_) { return "Desktop" }
     if s.page_index() is .Some(i) { s.pages[i].title().to_owned() } else { "Codevisor" }
 }

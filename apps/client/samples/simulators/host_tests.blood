@@ -56,3 +56,19 @@ test "Only compatible devices can be created and the host keeps the new device s
         assert s.running() is .None
     }
 }
+
+test "A rotation replaces the sample frame, and closing drops any pending picture" {
+    provide { Screens } {
+        let target = client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
+        client.simulators.Video.open(target)
+        let first = client.simulators.Video.updates()
+        assert first.len() == 2 && first[1] is .Picture(frame) && frame.height > frame.width
+        client.simulators.Video.send(.Rotate(.LandscapeRight))
+        let second = client.simulators.Video.updates()
+        assert second.len() == 2 && second[0] is .Geometry(g) && g.orientation == .LandscapeRight
+        assert second[1] is .Picture(wide) && wide.width > wide.height
+        client.simulators.Video.send(.Rotate(.Portrait))
+        client.simulators.Video.close()
+        assert client.simulators.Video.updates().is_empty()
+    }
+}

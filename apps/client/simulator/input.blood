@@ -1,0 +1,102 @@
+namespace client.simulator
+
+/// The simulator uses a US keyboard even when the viewer types on another layout.
+fn us(ch: u32) -> Option<(u8, bool)> {
+    if ch >= 'a' && ch <= 'z' { return .Some(((ch - 'a' + 4).to_u8(), false)) }
+    if ch >= 'A' && ch <= 'Z' { return .Some(((ch - 'A' + 4).to_u8(), true)) }
+    let plain = "1234567890 -=[]\\;'\u{60},./"
+    let shift = "!@#$%^&*() _+{}|:\"~<>?"
+    let usages: [u8; 22] = [
+        30,31,32,33,34,35,36,37,38,39,44,45,46,47,48,49,51,52,53,54,55,56
+    ]
+    for i in 0..usages.len() {
+        if plain.byte(i).to_u32() == ch { return .Some((usages[i], false)) }
+        if shift.byte(i).to_u32() == ch { return .Some((usages[i], true)) }
+    }
+    .None
+}
+priv fn usage(key: ui.KeyIn) -> Option<u8> {
+    match key {
+        .Char { ch } => .Some((us(ch) ?? return .None).0)
+        .Enter => .Some(40), .Escape => .Some(41), .Backspace => .Some(42), .Tab => .Some(43), .Space => .Some(44)
+        .F { n } => .Some(57 + n)
+        .Insert => .Some(73), .Home => .Some(74), .PageUp => .Some(75), .Delete => .Some(76)
+        .End => .Some(77), .PageDown => .Some(78), .Right => .Some(79), .Left => .Some(80)
+        .Down => .Some(81), .Up => .Some(82)
+        .Hotkey { .. } | .Command { .. } => .None
+    }
+}
+
+enum Gesture { Idle, Drag(Vec<client.simulators.Touch>) }
+struct Contacts {
+    keys: Vec<u8> = []
+    gesture: Gesture = .Idle
+}
+
+priv fn Contacts.key(mut s: Contacts, code: u8, down: bool, mut out: Vec<client.simulators.Input>) {
+    if down {
+        if !s.keys.contains(code) { s.keys.push(code) }
+    } else {
+        if !s.keys.contains(code) { return }
+        s.keys.retain { k => k != code }
+    }
+    out.push(.Key(code, down))
+}
+
+fn Contacts.release(mut s: Contacts) -> Vec<client.simulators.Input> {
+    let out: Vec<client.simulators.Input> = []
+    while (try s.keys.pop()) is .Ok(code) { out.push(.Key(code, false)) }
+    if move std.mem.replace(mut s.gesture, .Idle) is .Drag(points) { out.push(.Touch(.Cancelled, move points)) }
+    move out
+}
+
+priv fn edge(x: f32, y: f32, size: ui.Size) -> Option<str> {
+    if y >= size.h - 12.0 { return .Some("bottom") }
+    if y <= 12.0 { return .Some("top") }
+    if x <= 12.0 { return .Some("left") }
+    if x >= size.w - 12.0 { return .Some("right") }
+    .None
+}
+
+fn Contacts.input(mut s: Contacts, e: ui.InputEvent) -> Vec<client.simulators.Input> {
+    let out: Vec<client.simulators.Input> = []
+    match e.kind {
+        .Cancel | .Blur => return s.release()
+        .Mods => {
+            for (code, down) in [(224u8, e.mods.ctrl), (225u8, e.mods.shift), (226u8, e.mods.opt)] {
+                if down != s.keys.contains(code) { s.key(code, down, mut out) }
+            }
+        }
+        .Key { key, .. } => if !e.mods.cmd && usage(key) is .Some(k) { s.key(k, true, mut out) }
+        .KeyUp { key } => if usage(key) is .Some(k) { s.key(k, false, mut out) }
+        .Text { text } => for c in text.chars() {
+            let (code, shift) = us(c.to_u64().to_u32()) ?? continue
+            let held = s.keys.contains(225)
+            if shift != held { out.push(.Key(225, shift)) }
+            out.push(.Key(code, true))
+            out.push(.Key(code, false))
+            if shift != held { out.push(.Key(225, held)) }
+        }
+        .Down { button: .Left, .. } | .Move | .Up { button: .Left } => {
+            let begin = e.kind is .Down { .. }
+            if begin != (s.gesture is .Idle) || e.rect.w <= 0.0 || e.rect.h <= 0.0 { return [] }
+            let pinch = if s.gesture is .Drag(old) { old.len() == 2 } else { e.mods.opt }
+            let x = std.num.clamp(e.x / e.rect.w, 0.0, 1.0).to_f64()
+            let y = std.num.clamp(e.y / e.rect.h, 0.0, 1.0).to_f64()
+            let size = ui.Size { w: e.rect.w, h: e.rect.h }
+            let points: Vec<client.simulators.Touch> = [client.simulators.Touch {
+                id: 0, x, y, edge: if begin && !pinch { edge(e.x, e.y, size) } else { .None }
+            }]
+            if pinch { points.push(client.simulators.Touch { id: 1, x: 1.0 - x, y: 1.0 - y }) }
+            let ending = e.kind is .Up { .. }
+            let phase: client.simulators.TouchPhase = if begin { .Began } else if ending { .Ended } else { .Moved }
+            s.gesture = if ending { .Idle } else { .Drag(points.clone()) }
+            out.push(.Touch(phase, move points))
+        }
+        .Wheel { dy, precise, .. } => if dy != 0.0 {
+            out.push(.Crown(if precise { dy.to_f64() / 40.0 } else { dy.to_f64() }))
+        }
+        _ => {}
+    }
+    move out
+}
