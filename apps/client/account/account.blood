@@ -1,0 +1,71 @@
+/// Who the person is. With an account their machines find each other, and settings are the same on all of them.
+namespace client.account
+
+@derive(Eq) pub enum Session {
+    SignedOut
+    SignedIn(Person)
+    /// They were signed in, and have to do it again.
+    Expired(Person)
+}
+@derive(Eq) pub struct Person {
+    pub email: str
+    pub name: str = ""
+    /// How they can sign in to this account.
+    pub linked: Vec<Provider> = []
+}
+@derive(Copy, Eq, Show, std.Variants) pub enum Provider { GitHub, Apple, Email }
+pub fn Provider.title(p: Provider) -> str { match p { .GitHub => "GitHub", .Apple => "Apple", .Email => "Email" } }
+/// Another agent that may use Codevisor, such as Claude or ChatGPT.
+@derive(Eq) pub struct ConnectedAgent { pub id: str, pub name: str, pub since: str = "" }
+@derive(Eq) pub struct ConnectedAgents {
+    /// What the person gives to an agent to connect it.
+    pub address: str
+    pub all: Vec<ConnectedAgent>
+}
+
+/// What the cloud is asked for while somebody signs in. Each has the address, so that it can be asked again.
+@derive(Eq) pub enum Step {
+    /// The browser opens, and the rest happens there.
+    WithBrowser(Provider)
+    WithPassword { email: str, password: str }
+    Create { email: str, password: str }
+    /// The code that came by email, for a new account.
+    Verify { email: str, code: str }
+    /// Another code, for a new account.
+    SendAgain(str)
+    SendResetCode(str)
+    ResetPassword { email: str, code: str, password: str }
+}
+@derive(Eq) pub enum Deed {
+    SignOut, DeleteAccount
+    /// One more way to sign in to this account.
+    Link(Provider)
+    DisconnectAgent(str)
+}
+pub service AccountService {
+    fn load() -> core.RequestId
+    fn agents() -> core.RequestId
+    fn providers() -> core.RequestId
+    fn cancel()
+    fn sign_in(step: Step) -> core.RequestId
+    fn act(deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Providers(core.RequestId, Result<Vec<Provider>, api.Failure>)
+    Loaded(core.RequestId, Result<Session, api.Failure>)
+    Agents(core.RequestId, Result<ConnectedAgents, api.Failure>)
+    /// What comes after a step.
+    Stepped(core.RequestId, Result<After, api.Failure>)
+    Done(core.RequestId, Result<Outcome, api.Failure>)
+    Changed
+}
+@derive(Eq) pub enum After {
+    /// The person goes on there. Once they are done, `Changed` says so.
+    Page(str)
+    SignedIn(Person)
+    /// A code was sent to their address.
+    CodeSent
+    PasswordSet
+}
+@derive(Eq) pub enum Outcome { Done, Page(str), SignInAgain }

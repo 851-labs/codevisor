@@ -1,0 +1,6 @@
+/// Words: the machines page and the service behind it.
+Package {
+    name: "client.machines"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

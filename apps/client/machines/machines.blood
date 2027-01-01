@@ -1,0 +1,31 @@
+/// Settings uses the same machine and reach as navigation. Only the additional details live here.
+namespace client.machines
+
+@derive(Eq, Show) pub struct Details {
+    pub machine: client.workspaces.Machine
+    pub origin: Origin
+    pub system: str = ""
+    pub version: str = ""
+}
+@derive(Eq, Show) pub enum Origin {
+    ThisComputer, Account, DirectAddress(str), Sandbox(client.workspaces.SandboxOrigin)
+}
+@derive(Eq, Show) pub enum Lan { NotSetUp, Off, On, Blocked { app: bool, server: bool } }
+@derive(Eq, Show) pub struct Roster { pub all: Vec<Details>, pub lan: Lan }
+@derive(Eq, Show) pub enum Deed {
+    Edit { name: str, icon: client.workspaces.MachineKind }
+    TrustKey
+    Disconnect
+}
+
+pub service MachineSettingsService {
+    fn refresh() -> core.RequestId
+    fn set_lan(on: bool) -> core.RequestId
+    fn act(machine: client.workspaces.MachineId, deed: Deed) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Event {
+    Loaded(core.RequestId, Result<Roster, api.Failure>)
+    Done(core.RequestId, Result<(), api.Failure>)
+    Changed
+}

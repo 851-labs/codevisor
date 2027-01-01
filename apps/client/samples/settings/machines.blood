@@ -1,0 +1,86 @@
+namespace client.samples
+
+pub fn roster() -> client.machines.Roster {
+    let all: Vec<client.machines.Details> = []
+    for m in snapshot().machines {
+        all.push(client.machines.Details {
+            machine: m.clone()
+            origin: if m.id.text == "laptop" { .ThisComputer } else { .Account }
+            system: if m.id.text == "vps" { "Linux" } else { "macOS" }
+        })
+    }
+    client.machines.Roster { all: move all, lan: .On }
+}
+priv struct MachineWorld {
+    serial: u64 = 0
+    roster: client.machines.Roster
+    events: Vec<client.machines.Event> = []
+}
+priv fn MachineWorld.next(mut w: MachineWorld) -> core.RequestId {
+    w.serial += 1
+    core.RequestId.new(w.serial)
+}
+priv fn MachineWorld.change(
+    mut w: MachineWorld, machine: client.workspaces.MachineId, deed: client.machines.Deed
+) -> Result<(), api.Failure> {
+    let index = w.roster.all.find_index({ row => row.machine.id == machine })
+        ?? return .Err(.Refused { status: 404, message: "Machine not found" })
+    match deed {
+        .Edit { name, icon } => {
+            w.roster.all[index].machine.name = name.clone()
+            w.roster.all[index].machine.kind = icon
+        }
+        .Disconnect => {
+            if w.roster.all[index].origin is .ThisComputer {
+                return .Err(.Refused { status: 400, message: "Sign out to disconnect this computer." })
+            }
+            w.roster.all.retain { row => row.machine.id != machine }
+        }
+        .TrustKey => w.roster.all[index].machine.reach = .Connecting
+    }
+    .Ok(())
+}
+pub layer MachineSettingsService: client.machines.MachineSettingsService {
+    let state: std.sync.Mutex<MachineWorld> = std.sync.Mutex.new(MachineWorld { roster: roster() })
+    fn refresh() -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            w.events.push(.Loaded(id, .Ok(w.roster.clone())))
+            id
+        }
+    }
+    fn set_lan(on: bool) -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            w.roster.lan = if on { .On } else { .Off }
+            w.events.push(.Done(id, .Ok(())))
+            w.events.push(.Changed)
+            id
+        }
+    }
+    fn act(machine: client.workspaces.MachineId, deed: client.machines.Deed) -> core.RequestId {
+        state.with { mut w =>
+            let id = w.next()
+            let result = w.change(machine, deed)
+            let changed = result is .Ok(_)
+            w.events.push(.Done(id, move result))
+            if changed { w.events.push(.Changed) }
+            id
+        }
+    }
+    fn take_events() -> Vec<client.machines.Event> {
+        state.with { mut w => move std.mem.replace(mut w.events, []) }
+    }
+}
+
+test "a machine edit changes its name and icon together and leaves its identity alone" {
+    provide { MachineSettingsService } {
+        let key = roster().all[1].machine.id.clone()
+        let _ = client.machines.MachineSettingsService.act(key, .Edit { name: "Test", icon: .Office })
+        let _ = client.machines.MachineSettingsService.set_lan(false)
+        let id = client.machines.MachineSettingsService.refresh()
+        let events = client.machines.MachineSettingsService.take_events()
+        assert events.len() == 5 && events[4] is .Loaded(n, .Ok(list)) && n == id && list.lan is .Off
+            && list.all[1].machine.name == "Test" && list.all[1].machine.id == key && list.all[1].machine.kind == .Office
+    }
+}
