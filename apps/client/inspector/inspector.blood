@@ -5,7 +5,7 @@ namespace client.inspector
 fn Section.segment(s: Section, harness: str) -> kit.Segment {
     let symbol: kit.Symbol = match s {
         .Info => .InfoCircle, .Harness => client.icons.for_harness(harness)
-        .Machine => client.icons.Icon.Desktop.shaded(), .Media => client.icons.Icon.Image.symbol()
+        .Machine => client.icons.Icon.Desktop.shaded(), .Media => client.icons.Icon.Media.symbol()
         .Links => .Link, .Files => client.icons.Icon.Project.symbol()
     }
     kit.Segment { title: s.title(), symbol }

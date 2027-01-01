@@ -73,7 +73,7 @@ priv fn progress_header(
     kit.hit_area(mut v, "Progress", kit.ControlState {}, .ToggleProgress)
     v.describe_role(.Disclosure)
     v.describe(if open { ui.EXPANDED } else { ui.COLLAPSED }, "$count $title")
-    kit.Glyph { symbol: client.icons.Icon.TaskList.symbol(), color: p.secondary, size: 11.0 }.draw(mut v, "list", 4.0, 5.0)
+    kit.Glyph { symbol: client.icons.Icon.TaskList.symbol(), color: p.secondary, size: 10.0 }.draw(mut v, "list", 4.0, 5.0)
     kit.place_at(mut v, "arrow", w - 18.0, 7.0) { mut v =>
         let turn = v.spring("turn", if open { 1.0 } else { 0.0 }, p.motion().token())
         kit.chevron(mut v, turn, 12.0, p.tertiary)

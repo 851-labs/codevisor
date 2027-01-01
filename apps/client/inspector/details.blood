@@ -82,7 +82,7 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
             rows.push(fact("Detached", .ArrowTriangleBranch, head.clone()))
         }
         if git.pull_request is .Some(.None) && (git.branch.is_some() || git.detached_head.is_some()) {
-            rows.push(fact("Pull Request", .ArrowTriangleBranch, "No pull request"))
+            rows.push(fact("Pull Request", client.icons.Icon.PullRequest.symbol(), "No pull request"))
         }
     }
     if space.worktree is .Some(name) && !name.is_empty() {

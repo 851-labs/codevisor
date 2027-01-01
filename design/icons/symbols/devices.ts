@@ -31,13 +31,13 @@ const withDetail = (
 
 const screen = body({ left: 1.2, top: 2, right: 14.8, bottom: 11 }, 1.55, 1.2)
 const stand = (pen: Pen): Shape[] => [
-  ...pen.line([at(8, 11), at(8, 13.8)], { width: 1.8 }),
-  ...pen.line([at(5.1, 14.1), at(10.9, 14.1)], { width: 1.05 })
+  ...pen.line([at(8, 11), at(8, 13.8)], { width: 1.5 }),
+  ...pen.line([at(5.1, 14.1), at(10.9, 14.1)], { width: 0.9 })
 ]
 const nothing = (): Shape[] => []
 
 const glass = body({ left: 1.2, top: 2, right: 14.8, bottom: 10.4 }, 1.55, 0.9)
-const FRAME = 0.88
+const FRAME = 0.84
 const monitor = (name: string, title: string, inside: (pen: Pen) => Shape[]): Icon => ({
   ...withDetail(name, title, screen, inside, stand),
   outlined: (pen) => [

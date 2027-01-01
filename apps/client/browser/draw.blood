@@ -54,11 +54,13 @@ pub fn State.toolbar(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>, 
                     kit.button(mut v, "zoom", "${s.percent}%", small, p, .Zoom(.Reset))
                 }
                 let button = kit.IconButton { role: .Ghost, side: 32.0 }
+                // As strong as the address beside it.
+                let ink = kit.Palette { secondary: p.label, ..p }
                 if s.busy() {
-                    kit.icon_button(mut v, "stop", "Stop", client.icons.Icon.Dismiss.symbol(), button, p,
+                    kit.icon_button(mut v, "stop", "Stop", client.icons.Icon.Dismiss.symbol(), button, ink,
                         .Navigate(.Stop))
                 } else {
-                    kit.icon_button(mut v, "reload", "Reload", client.icons.Icon.Again.symbol(), button, p,
+                    kit.icon_button(mut v, "reload", "Reload", client.icons.Icon.Again.symbol(), button, ink,
                         .Navigate(.Reload))
                 }
             }

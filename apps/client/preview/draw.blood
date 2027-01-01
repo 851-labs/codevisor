@@ -5,7 +5,7 @@ fn Gallery.button(
     g: Gallery, key: str, name: str, icon: client.icons.Icon, keys: str, move message: Msg, p: kit.Palette,
     mut v: ui.View<Msg>
 ) {
-    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 13.0 }
+    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 15.0 }
     kit.icon_button(mut v, key, name, icon.symbol(), look, p, move message)
     kit.tooltip(mut v, key, g.tips, kit.tooltip_text(name, keys)) { move t => .Tip(move t) }
 }
@@ -240,7 +240,7 @@ priv fn Gallery.save_button(g: Gallery, save: Save, p: kit.Palette, mut v: ui.Vi
     let marked = g.stage is .Image(_, _, .Mark(_, _, _), _)
     let name = if marked { "Save Marked Copy…" } else { "Download" }
     let state = kit.ControlState { is_enabled: !save.busy() }
-    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 13.0, state }
+    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 15.0, state }
     let action: Msg = if marked { .SaveAs } else { .Download }
     kit.icon_button(mut v, "save", name, client.icons.Icon.Download.symbol(), look, p, move action)
     let tip = kit.tooltip_text(name, if marked { "⌘S" } else { "" })

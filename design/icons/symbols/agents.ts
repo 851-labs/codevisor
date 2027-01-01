@@ -15,6 +15,7 @@ import {
   mirrored
 } from "../source/shapes.ts"
 import type { Lobe } from "../source/shapes.ts"
+import { ADDED_ABOVE, marked } from "./states.ts"
 
 const figure: Corner[] = [
   at(3.1, 1.9, 3.75, EASE),
@@ -35,6 +36,18 @@ export const bot: Icon = {
     secondary("eye", pen.dot(8, 6.3, 1.45))
   ],
   filled: (pen) => [primary("body", pen.solid(figure), cut(pen.plain(circle(8, 6.3, 1.75))))]
+}
+
+const ASIDE = { x: 7, y: 7.6 }
+const lookingUp: Icon = {
+  ...bot,
+  outlined: (pen) => [
+    primary("body", pen.ring(figure, { width: 1.06 })),
+    secondary("eye", pen.dot(ASIDE.x, ASIDE.y, 1.45))
+  ],
+  filled: (pen) => [
+    primary("body", pen.solid(figure), cut(pen.plain(circle(ASIDE.x, ASIDE.y, 1.55))))
+  ]
 }
 
 const figureBehind: Corner[] = [
@@ -162,4 +175,9 @@ export const reasoning: Icon = {
   large: { outlined: brainWith(bothHalves(largeHalf), largeFold) }
 }
 
-export const agents: ReadonlyArray<Icon> = [bot, reasoning, subagents]
+export const agents: ReadonlyArray<Icon> = [
+  bot,
+  marked(lookingUp, "bot-new", "New bot", ADDED_ABOVE),
+  reasoning,
+  subagents
+]

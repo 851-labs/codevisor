@@ -5,7 +5,8 @@ import { primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { circle, mirrored } from "../source/shapes.ts"
-import { DETAIL, crossed, holding, window } from "./shared.ts"
+import { DETAIL, crossed, holding, turned, window } from "./shared.ts"
+import { CHECKED, FAILED, RUNNING, marked } from "./states.ts"
 
 const NODE = 1.6
 
@@ -35,6 +36,64 @@ export const branch: Icon = {
       trunk(pen, 4.3, (y) => pen.solid(circle(4.3, y, NODE)))
     ),
     secondary("branch", branched(pen))
+  ]
+}
+
+const raised = (pen: Pen): Shape[] => [
+  ...pen.dot(11.7, 3.4, 1.85),
+  ...pen.line([at(11.7, 4), at(11.7, 7.4, 2), at(4.3, 7.4)])
+]
+const checkedOut: Icon = {
+  ...branch,
+  outlined: (pen) => [branch.outlined(pen)[0]!, secondary("branch", raised(pen))],
+  filled: (pen) => [branch.filled!(pen)[0]!, secondary("branch", raised(pen))]
+}
+
+const merged: Icon = {
+  name: "pull-request-merged",
+  title: "Merged pull request",
+  outlined: (pen) => [
+    primary(
+      "base",
+      trunk(pen, 3.9, (y) => pen.ring(circle(3.9, y, NODE)))
+    ),
+    secondary(
+      "merge",
+      pen.line([at(3.9, 5), at(3.9, 9.3, 3.4), at(10.5, 9.3)]),
+      pen.ring(circle(12.1, 9.3, NODE))
+    )
+  ]
+}
+const closed: Icon = {
+  name: "pull-request-closed",
+  title: "Closed pull request",
+  outlined: (pen) => [
+    primary(
+      "base",
+      trunk(pen, 3.9, (y) => pen.ring(circle(3.9, y, NODE)))
+    ),
+    secondary(
+      "request",
+      turned(crossed(pen, 12.1, 3.4, 2.5), 45, { x: 12.1, y: 3.4 }),
+      pen.line([at(12.1, 7.4), at(12.1, 11)]),
+      pen.ring(circle(12.1, 12.6, NODE))
+    )
+  ]
+}
+const draft: Icon = {
+  name: "pull-request-draft",
+  title: "Draft pull request",
+  outlined: (pen) => [
+    primary(
+      "base",
+      trunk(pen, 3.9, (y) => pen.ring(circle(3.9, y, NODE)))
+    ),
+    secondary(
+      "request",
+      pen.dot(12.1, 3.4, 1),
+      pen.dot(12.1, 7.6, 1),
+      pen.ring(circle(12.1, 12.6, NODE))
+    )
   ]
 }
 
@@ -116,4 +175,17 @@ const unified = holding(
   { width: 0.95 }
 )
 
-export const git: ReadonlyArray<Icon> = [branch, pullRequest, changes, unified, code, functionIcon]
+export const git: ReadonlyArray<Icon> = [
+  branch,
+  pullRequest,
+  draft,
+  marked(checkedOut, "pull-request-running", "Pull request, its checks are running", RUNNING),
+  marked(checkedOut, "pull-request-passed", "Pull request, its checks passed", CHECKED),
+  marked(checkedOut, "pull-request-failed", "Pull request, a check failed", FAILED),
+  merged,
+  closed,
+  changes,
+  unified,
+  code,
+  functionIcon
+]

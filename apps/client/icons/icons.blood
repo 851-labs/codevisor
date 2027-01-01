@@ -28,7 +28,8 @@ pub fn app_symbol() -> kit.Symbol { .Custom { name: MARK, width: ICON_SIDE } }
     NeedsAnswer, NeedsApproval, Pin, Unpin, Archive
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
-    Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting
+    PullRequest, DraftPullRequest, ChecksRunning, ChecksPassed, ChecksFailed, MergedPullRequest, ClosedPullRequest
+    Code, Image, Media, Scope, Comment, Function, Dismiss, Send, Stop, Failed, Waiting
     Goal, Queued, SendNow, SaveQueued
     VideoFile, AudioFile, FileMenu, ShowPreview, ShowEditor
     PreviousItem, NextItem, Markup, UndoMark, RedoMark, CopyOriginal, Download
@@ -47,7 +48,6 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
         match i {
             .ShowUnchanged => return .Custom { name: "arrow.up.and.down", width: ICON_SIDE }
             .ComputerUse => return .Custom { name: "macwindow.and.cursorarrow", width: ICON_SIDE }
-            .PlaySound => return .Custom { name: "play.circle", width: ICON_SIDE }
             .Accessibility => return .Custom { name: "accessibility", width: ICON_SIDE }
             .ScreenRecording => return .Custom { name: "rectangle.dashed.badge.record", width: ICON_SIDE }
             _ => {}
@@ -73,7 +73,8 @@ pub fn Icon.shaded(i: Icon) -> kit.Symbol {
 /// Those that color a few words, or that must be seen from afar, stand on a solid shape: a thin line shows too little
 /// of the color. Stop and Play are as every player has them, and a person without a picture is a shape on a color.
 priv fn Icon.is_solid(i: Icon) -> bool {
-    i is .Done | .Warning | .Stop | .Liked | .Person | .Play | .NeedsAnswer | .ChatFailed | .Quieter | .Louder
+    i is .Done | .Viewed | .Warning | .Stop | .Liked | .Person | .Play | .NeedsAnswer | .ChatFailed | .Quieter
+        | .Louder
 }
 priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
     match i {
@@ -81,7 +82,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .BotCall => .Call, .BotThreads => .Chats, .BotActions => .More, .ConversationBack => .Back
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .DevelopmentWorktree => .Bug
-        .NewTab => .Add, .Bot | .NewBot => .Bot, .NewProject => .FolderNew, .ToLine => .GoToLine
+        .NewTab => .Add, .Bot => .Bot, .NewBot => .BotNew, .NewProject => .FolderNew, .ToLine => .GoToLine
         .OneMoreTab => .TabNew, .CloseTab => .TabClose, .PreviousTab => .TabPrevious, .NextTab => .TabNext
         .ClosePane => .SplitClose, .PreviousPane => .SplitPrevious, .NextPane => .SplitNext
         .FloatPane => .Float, .ReturnPane => .PictureInPictureExit
@@ -105,17 +106,24 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .Pin => .Pin, .Unpin => .PinOff, .Archive => .Archive
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
-        .TaskList | .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
+        .TaskList => .Tasks
+        .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
         .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Unchecked
+        .PullRequest => .PullRequest, .DraftPullRequest => .PullRequestDraft
+        .ChecksRunning => .PullRequestRunning, .ChecksPassed => .PullRequestPassed
+        .ChecksFailed => .PullRequestFailed, .MergedPullRequest => .PullRequestMerged
+        .ClosedPullRequest => .PullRequestClosed
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
-        .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
+        .Code => .Code, .Image => .Image, .Media => .Images, .Comment => .Chat
+        .Function => .Function, .Dismiss => .Close
         .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting
         .SaveQueued => .Complete, .Goal => .Goal, .Queued => .Queued, .SendNow => .SendNow
         .ShowPreview => .Preview, .ShowEditor => .Edit
         .VideoFile => .Video, .AudioFile => .VolumeHigh, .FileMenu => .More
         .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
         .CopyOriginal => .Copy, .Download => .Download
-        .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
+        .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add
+        .PlaySound => .PlaySound
         .Key => .Key, .SkillBook => .Skills, .SkillActions => .Options
         .Account => .Person, .Machines => .Desktop, .MachineActions | .AccountActions => .Options
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard

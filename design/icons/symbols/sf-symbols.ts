@@ -244,7 +244,7 @@ export const FROM_SF_SYMBOLS: Readonly<Record<string, string>> = {
   "pin.slash": "pin-off",
   pip: "picture-in-picture",
   "pip.exit": "picture-in-picture-exit",
-  "play.circle": "play",
+  "play.circle": "play-sound",
   "play.fill": "play.fill",
   "playpause.fill": "play-pause",
   plus: "add",
