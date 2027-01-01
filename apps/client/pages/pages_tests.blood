@@ -25,3 +25,17 @@ test "nested sidebar actions preserve identity through reordering and late close
     assert s.selected_id() == last
     assert s.on(.Tab(.Close(last)), mut cmds) is .Some(.ClosedLast)
 }
+
+test "splitting to the left and above gives the new leaf focus and closing collapses the branch" {
+    let s = workspace()
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitLeft, mut cmds)
+    let left = s.tabs[0].panes.focused()
+    let _ = s.run(.SplitUp, mut cmds)
+    let top = s.tabs[0].panes.focused()
+    assert s.tabs[0].panes.tree.panes() == [top, left, first]
+    let _ = s.run(.Close, mut cmds)
+    assert s.tabs[0].panes.tree.panes() == [left, first]
+    assert s.tabs[0].panes.focused() == left
+}

@@ -1,38 +1,130 @@
-/// The page of an empty tab: a button for each thing that it can become.
+/// The search at the center of an empty pane.
 namespace client.new_tab
 
-@derive(Copy, Eq, Show, std.Variants) pub enum Choice { Chat, Terminal, Browser, Changes }
+@derive(Copy, Eq, Show, std.Variants) pub enum Choice { Chat, Browser, Terminal, File, Changes }
 fn Choice.title(c: Choice) -> str {
-    match c { .Chat => "New Chat", .Terminal => "Terminal", .Browser => "Browser", .Changes => "Changes" }
+    match c {
+        .Chat => "Side Chat", .Browser => "Browser", .Terminal => "Terminal", .File => "File", .Changes => "Changes"
+    }
 }
-fn Choice.content(c: Choice) -> client.workspaces.TabContent {
+priv fn Choice.words(c: Choice) -> str {
+    match c {
+        .Chat => "side chat new chat", .Browser => "new browser", .Terminal => "new terminal"
+        .File => "open file", .Changes => "review changes"
+    }
+}
+fn Choice.content(c: Choice, path: str) -> client.workspaces.TabContent {
     match c {
         .Chat => .NewChat, .Terminal => .Terminal, .Browser => .Browser { address: "" }
-        .Changes => .Changes
+        .File => .File { path: path.clone() }, .Changes => .Changes
     }
 }
 
-@derive(Copy, Eq) pub enum Msg { Choose(Choice) }
+pub enum Msg { Mounted(ui.Id), Search(str), Step(bool), Choose(Choice), Back, Open }
 @derive(Eq, Show) pub enum Out { Chosen { title: str, content: client.workspaces.TabContent } }
-/// It remembers nothing: a choice ends it.
-@derive(Copy, Eq) pub struct State {}
-
-pub fn State.on(_s: State, m: Msg) -> Out {
-    let .Choose(choice) = m
-    .Chosen { title: choice.title(), content: choice.content() }
+enum Page { Options { query: str, selected: u64 }, File(str) }
+pub struct State {
+    priv page: Page = .Options { query: "", selected: 0 }
+    priv field: ui.Id = ui.Id.none()
 }
-priv const BUTTONS_WIDTH: f32 = 220.0
-pub fn State.draw(_s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.col("page", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_L }) { mut v =>
-        let title = ui.Style { font: p.centered(.Title3, ui.FACE_SEMIBOLD), color: .Some(p.label) }
-        v.text("title", "Open in This Tab", v.style(title))
-        v.describe_heading(2)
-        v.col("choices", ui.Box { w: .Fixed(BUTTONS_WIDTH), gap: kit.SPACE_S }) { mut v =>
-            for c in Choice.values() {
-                let look = kit.Button {
-                    symbol: client.icons.for_tab(c.content()).symbol(), w: BUTTONS_WIDTH, size: .Large
+pub fn State.new() -> State { State {} }
+pub fn State.surface_id(s: State) -> ui.Id { s.field }
+
+priv fn matches(query: str) -> Vec<Choice> {
+    let needle = std.text.lower(std.text.trim(query))
+    let choices = Choice.values()
+    choices.retain { c => needle.is_empty() || std.text.contains(c.words(), needle) }
+    choices
+}
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Mounted(id) => {
+            if s.field.is_none() { cmds.focus(id) }
+            s.field = id
+        }
+        .Search(text) => {
+            s.page = if s.page is .File(_) { .File(text.clone()) } else {
+                .Options { query: text.clone(), selected: 0 }
+            }
+        }
+        .Step(back) => if s.page is .Options { query, selected } {
+            let count = matches(query).len()
+            if count > 0 {
+                let next = (selected + if back { count - 1 } else { 1 }) % count
+                s.page = .Options { query: query.clone(), selected: next }
+            }
+        }
+        .Choose(.File) => {
+            s.page = .File("")
+            cmds.focus(s.field)
+        }
+        .Choose(c) => return .Some(.Chosen { title: c.title(), content: c.content("") })
+        .Back => {
+            s.page = .Options { query: "", selected: 0 }
+            cmds.focus(s.field)
+        }
+        .Open => if s.page is .File(text) {
+            let path = std.text.trim(text)
+            if !path.is_empty() {
+                return .Some(.Chosen { title: path.clone(), content: Choice.File.content(path) })
+            }
+        }
+    }
+    .None
+}
+
+priv const RADIUS: f32 = 18.0
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let w = std.num.clamp(size.w - 40.0, 80.0, 360.0)
+    let pad = kit.SPACE_M
+    let inner = w - pad * 2.0
+    let page = ui.Box { h: .Fill, align: .Center, justify: .Center }
+    v.col("page", page) { mut v =>
+        let box = ui.Box { w: .Fixed(w) }
+        v.glass_box("picker", p.glass(p.clamped_radius(RADIUS)), box) { mut v =>
+            let rows = ui.Box { gap: kit.SPACE_S, pad: ui.Insets.all(pad) }
+            v.col("choices", rows) { mut v =>
+                let id = kit.field_id(v.scope_id().child("search"))
+                if id != s.field { v.tell_first(.Mounted(id)) }
+                let keys = v.is_focused(id)
+                match s.page {
+                    .Options { query, selected } => {
+                        let field = kit.SearchField {
+                            w: inner, prompt: "Open in This Tab", accessibility_label: "Search new tab options"
+                        }
+                        kit.search_field(mut v, "search", query, field, p) { move text => .Search(text) }
+                        let choices = matches(query)
+                        if choices.is_empty() {
+                            let look = ui.Style { color: .Some(p.secondary), font: p.font(.Body) }
+                            v.text("empty", "No matching options", v.style(look))
+                        } else if keys {
+                            v.key(.Down, ui.Mods {}, .Step(false))
+                            v.key(.Up, ui.Mods {}, .Step(true))
+                            v.key(.Enter, ui.Mods {}, .Choose(choices[selected]))
+                        }
+                        for i in 0..choices.len() {
+                            let c = choices[i]
+                            let look = kit.Button {
+                                symbol: client.icons.for_tab(c.content("")).symbol(), w: inner, size: .Large
+                                role: if keys && i == selected { .Primary } else { .Ghost }
+                            }
+                            kit.button(mut v, c.title(), c.title(), look, p, .Choose(c))
+                        }
+                    }
+                    .File(path) => {
+                        let field = kit.SearchField { w: inner, prompt: "Workspace file path", clears_on_escape: false }
+                        kit.search_field(mut v, "search", path, field, p) { move text => .Search(text) }
+                        if keys {
+                            v.key(.Escape, ui.Mods {}, .Back)
+                            v.key(.Enter, ui.Mods {}, .Open)
+                        }
+                        let enabled = !std.text.trim(path).is_empty()
+                        let state = kit.ControlState { is_enabled: enabled }
+                        let button = kit.Button { w: inner, role: .Primary, state }
+                        kit.button(mut v, "open", "Open File", button, p, .Open)
+                        kit.button(mut v, "back", "Back", kit.Button { w: inner }, p, .Back)
+                    }
                 }
-                kit.button(mut v, c.title(), c.title(), look, p, .Choose(c))
             }
         }
     }

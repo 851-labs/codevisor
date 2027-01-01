@@ -3,7 +3,8 @@ namespace client.pages
 
 /// What a person does with tabs and panes, from a key, a menu or a button.
 @derive(Copy, Eq, Show, std.Variants) pub enum Action {
-    NewTab, NextTab, PreviousTab, SplitRight, SplitDown, NextPane, PreviousPane
+    NewTab, NextTab, PreviousTab, SplitLeft, SplitRight, SplitUp, SplitDown, NextPane, PreviousPane
+    FocusLeft, FocusRight, FocusUp, FocusDown, CloseTab
     Save, ShowFind, Jump, Undo, Redo, Scope, Files, Switch, Previous, Next, Viewed, Comment
     /// The pane with the keyboard, or its tab when it is the only one there.
     Close
@@ -70,7 +71,9 @@ fn State.refresh_strip(mut s: State) {
     let can_close = s.tabs.len() > 1
     s.strip = [{
         let leaf = t.leaves[t.focused_leaf()]
-        kit.tab_bar.Tab { id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close }
+        kit.tab_bar.Tab {
+            id: t.id.text.clone(), title: leaf.tab_title(t.name), symbol: leaf.content.symbol(), can_close
+        }
     } for t in s.tabs]
 }
 pub fn State.selected_id(s: State) -> view str { s.tabs[s.selected].id.text }
@@ -101,6 +104,8 @@ pub fn State.allows(s: State, a: Action) -> bool {
         .ShowFind => place is .Shell | .Editor
         .Save | .Jump | .Undo | .Redo => place is .Editor
         .Scope | .Files | .Switch | .Previous | .Next | .Viewed | .Comment => place is .Review
+        .SplitLeft | .SplitUp | .CloseTab => true
+        .FocusLeft | .FocusRight | .FocusUp | .FocusDown => s.tabs[s.selected].leaves.len() > 1
         .NewTab | .Close | .NextTab | .PreviousTab | .NextPane | .PreviousPane | .SplitRight | .SplitDown => true
     }
 }

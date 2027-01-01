@@ -121,6 +121,13 @@ pub fn State.run(mut s: State, a: Action, mut cmds: ui.Cmds<Msg>) -> Option<Out>
         .Next => s.send(client.contents.Msg.next(), mut cmds)
         .Viewed => s.send(client.contents.Msg.viewed(), mut cmds)
         .Comment => s.send(client.contents.Msg.comment(), mut cmds)
+        .SplitLeft => s.command(.Split(.Left), mut cmds), .SplitUp => s.command(.Split(.Top), mut cmds)
+        .FocusLeft => s.command(.Focus(.Left), mut cmds), .FocusRight => s.command(.Focus(.Right), mut cmds)
+        .FocusUp => s.command(.Focus(.Top), mut cmds), .FocusDown => s.command(.Focus(.Bottom), mut cmds)
+        .CloseTab => {
+            let id = s.selected_id().to_owned()
+            s.on(.Tab(.Close(id)), mut cmds)
+        }
         .SplitRight => s.command(.Split(.Right), mut cmds), .SplitDown => s.command(.Split(.Bottom), mut cmds)
         .NextPane => s.command(.Next, mut cmds), .PreviousPane => s.command(.Previous, mut cmds)
         .Close => {
