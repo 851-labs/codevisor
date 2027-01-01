@@ -157,7 +157,7 @@ priv fn tile(o: kit.ComboOption, selected: bool, w: f32, p: kit.Palette, mut v: 
             kit.fill_rounded(mut v, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0), 5.0, p.accent)
         }
         kit.place_styled(mut v, "icon", ui.Rect.new(x - 24.0, 8.0, 48.0, 48.0), ui.Style {}) { mut v =>
-            kit.draw_symbol(mut v, "folder", o.symbol, 24.0, 42.0, ui.SYMBOL_REGULAR, p.blue)
+            v.icon("folder", "folder", ui.Size { w: 48.0, h: 48.0 }, ui.IconSpec { kind: .File, tint: .Native {} })
         }
         let ink = if selected { p.on_accent } else { p.label }
         kit.place_text(mut v, "name", o.title, ui.Rect.new(4.0, 62.0, w - 8.0, 21.0),

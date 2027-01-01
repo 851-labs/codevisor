@@ -640,7 +640,7 @@ test "adding a folder on the selected machine keeps the draft" {
     d.type_text("Check emoji search")
     d.send_msg(.Run("project.new"))
     rest(mut d)
-    d.click("Add project on This Mac")
+    d.click("Add project on Mac Studio")
     provide { client.samples.Everything } {
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         d.click("Choose Folder…")

@@ -18,7 +18,7 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
         v.describe_name(title)
         let panel = v.style(ui.Style {
             bg: .Some(p.window_background), radius: p.clamped_radius(20.0), clip_children: true
-            border: .Some(p.separator), border_w: 0.5, shadow_blur: 36.0, shadow_dy: 10.0, shadow_alpha: p.shadow(0.3)
+            border: .Some(p.separator), border_w: 0.5, shadow_blur: 8.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.14)
         })
         let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: panel }
         let pad = ui.Insets.all(20.0)
