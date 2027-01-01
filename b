@@ -30,6 +30,7 @@ if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}${CI:-}" ]; the
         exit $result
     fi
 fi
+build_unoptimized_on_mac() { if [ "$(uname -s)" = Darwin ]; then BLOOD_FLAGS=${BLOOD_FLAGS:---dev}; fi; }
 build_app() (
     mkdir -p build
     arch=${platform#*-}
@@ -70,19 +71,22 @@ server)
     ;;
 client)
     shift
-    companion=host
+    companion=host is_measured=no
     for argument in "$@"; do
+        case "$argument" in --bench) is_measured=yes ;; esac
         case "$argument" in
         --samples) companion=off ;;
         --bench | --script | --shot | --pictures | --headless) companion=off; export MISO_BACKGROUND=1 ;;
         esac
     done
+    if [ "$is_measured" = no ]; then build_unoptimized_on_mac; fi
     build_app debug "$companion"
     if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
     exec build/client "$@"
     ;;
 drive)
     shift
+    build_unoptimized_on_mac
     build_app
     exec sh "$scripts/tool.sh" drive "$@"
     ;;
