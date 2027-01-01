@@ -32,14 +32,14 @@ await_report_of() {
   done
 }
 
-new_build=900000
+old_build="$(build)"
 spoiled=""
 ends=$((SECONDS + 300))
 while ((SECONDS < ends)); do
   case "$(state)" in *restored* | *healthy* | *restore_failed*) exit 0 ;; esac
   installed="$(build)"
   process="$(app_process)"
-  if [[ "$installed" == "$new_build" && -n "$process" && "$process" != "$spoiled" ]] && kill -0 "$process"; then
+  if [[ "$installed" != "$old_build" && "$installed" != none && -n "$process" && "$process" != "$spoiled" ]] && kill -0 "$process"; then
     case "$behavior" in
       crashes-at-once) kill -SEGV "$process" ;;
       crashes)

@@ -58,7 +58,7 @@ waiting_for_exit ─▶ keeping_data ─▶ swapping ─▶ installed ─▶ sta
 - `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
 - `keeping_data` copies the databases once more, after the old version has ended and before the new one opens them. See below.
 - `not_installed`: the old app is still there. The guard opens it.
-- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds, or for 10 minutes while it says `checking`. One that never said anything in that time gets a second start too. The guard counts its own waiting, so sleep doesn't count.
+- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds. A server that checks its data shows some several times a second. One that never said anything in that time gets a second start too. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
 - After the change the guard stays 10 seconds with an old server that it started, and starts it again if it ends, at most four times. Nobody else would. This is no part of the change: the record is final and the guard's lock is free before it begins.
 - **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.

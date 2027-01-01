@@ -9,10 +9,8 @@ pub struct Patience {
     /// How long a new version has to appear among the programs that run. macOS checks a new app before its first start,
     /// and a large one takes a while.
     pub appearing_ms: i64 = 20_000
-    /// How long a new version may say nothing.
+    /// How long a new version may say nothing. One that reads all of its data says so several times a second.
     pub silence_ms: i64 = 60_000
-    /// How long it may say nothing while it reads all of its data.
-    pub checking_ms: i64 = 600_000
     /// How long the old version has to run before the guard leaves it alone. A server that finds its database in use
     /// takes a few seconds to end.
     pub staying_ms: i64 = 10_000
@@ -218,9 +216,12 @@ priv fn Attempt.judge(
         .DamagedData => .Some(Event.NewVersionFailed { why: .DamagedData })
         .Closed => .None
         .Waiting | .Starting | .Checking => {
-            if !Machine.is_running(report.process) { return .Some(Event.NewVersionEnded { why: .Crashed }) }
-            let longest = if report.progress == .Checking { patience.checking_ms } else { patience.silence_ms }
-            if watch.silent_ms >= longest { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
+            if !Machine.is_running(report.process) {
+                // It can have said why between the look at its report and this one. Then the next look knows.
+                if Report.read(attempt.report, attempt.new_build) != watch.heard { return .None }
+                return .Some(Event.NewVersionEnded { why: .Crashed })
+            }
+            if is_silent { .Some(Event.NewVersionFailed { why: .Silent }) } else { .None }
         }
     }
 }

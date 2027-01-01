@@ -8,7 +8,7 @@ struct Trial {
     attempt: Attempt
 }
 
-const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, checking_ms: 20_000, poll_ms: 20 }
+const QUICK: Patience = Patience { exit_ms: 1_500, appearing_ms: 3_000, placing_ms: 1_500, silence_ms: 3_000, poll_ms: 20 }
 
 /// What a made-up version does after it started.
 @derive(Copy, std.Eq)
@@ -29,7 +29,7 @@ priv const STARTS: Act = Act.Say { what: .Starting }
 const WORKS: Vec<Act> = [STARTS, Act.Say { what: .Healthy }, Act.Idle]
 const CRASHES: Vec<Act> = [STARTS, Act.End]
 priv const READS_LONG: Vec<Act> = [STARTS, Act.Read, Act.Say { what: .Healthy }, Act.Idle]
-priv const HANGS: Vec<Act> = [STARTS, Act.Idle]
+const HANGS: Vec<Act> = [STARTS, Act.Idle]
 priv const ENDS_AT_ONCE: Vec<Act> = [Act.End]
 priv const SAYS_NOTHING: Vec<Act> = [Act.Idle]
 priv const FAILS: Vec<Act> = [STARTS, Act.Say { what: .Failed }, Act.Idle]
@@ -58,7 +58,7 @@ priv fn shell_script(build: u64, does: Vec<Act>) -> str {
         lines.push(match does[step] {
             .Say { what } => "say '${std.json.encode(what)}' $step"
             .Wait => "say '${std.json.encode(Progress.Waiting)}' $step; while grep -qE '\"state\":(\"prepared\"|.\"keeping_data\")' \"$$root/update.json\"; do sleep 0.05; done"
-            .Read => "say '${std.json.encode(Progress.Checking)}' $step; sleep 4"
+            .Read => "for part in 1 2 3 4 5; do say '${std.json.encode(Progress.Checking)}' $step$$part; sleep 1; done"
             .Idle => "while :; do sleep 0.2; done"
             .End => "exit 1"
             .Damage => "echo broken > \"$$root/data\"; echo stale > \"$$root/data-wal\""
@@ -80,7 +80,7 @@ priv fn node_script(build: u64, does: Vec<Act>) -> str {
         lines.push(match does[step] {
             .Say { what } => "say(${std.json.encode(what)}, $step)"
             .Wait => ""
-            .Read => "say(${std.json.encode(Progress.Checking)}, $step); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000)"
+            .Read => "for (let part = 1; part <= 5; part++) { say(${std.json.encode(Progress.Checking)}, $step * 10 + part); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000) }"
             .Idle => "setInterval(() => {}, 1000)"
             .End => "process.exit(1)"
             .Damage => "fs.writeFileSync(root + '/data', 'broken'); fs.writeFileSync(root + '/data-wal', 'stale')"
@@ -169,6 +169,23 @@ fn Trial.ends(trial: Trial) -> State needs { Machine, std.sys.Clock, std.sys.Fs,
     // What is on disk and what the guard thinks are the same.
     assert (Attempt.read(trial.record) ?? done.clone()).state == done.state
     done.state
+}
+
+/// Until what ends only once has ended, however long a busy computer takes to start it.
+priv fn Trial.await_first_end(trial: Trial) needs { Machine, std.sys.Clock, std.sys.Fs } {
+    for _ in 0..1_000 {
+        if exists("${trial.root}/tried") && !Machine.runs_from(trial.attempt.place.current()) { return }
+        std.time.sleep(std.time.millis(20))
+    }
+}
+
+/// The last start can take a moment to write its line.
+priv fn Trial.starts_as(trial: Trial, expected: str) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
+    for _ in 0..300 {
+        if trial.starts() == expected { return true }
+        std.time.sleep(std.time.millis(30))
+    }
+    false
 }
 
 /// The builds that were started, in order. The guard doesn't wait for the last one to write its line.
@@ -278,7 +295,7 @@ test "a version that crashes once gets another start" {
     }
 }
 
-test "a version that reads a lot of data gets more time" {
+test "a version that reads a lot of data has the time for it while it says so" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         let end = outcome(READS_LONG, .Beside)?
         assert end.state == .Healthy
@@ -333,8 +350,9 @@ test "an old version that ends right after it came back is started again" {
             std.sys.write_text("${trial.root}/app/script", script(1, [Act.EndOnce, Act.Idle]))?
             assert trial.ends() == State.Restored { why: .Reported }
             let attempt = Attempt.read(trial.record) ?? trial.attempt.clone()
+            trial.await_first_end()
             attempt.look_after_old(trial.record, Patience { staying_ms: 400, returning_ms: 1_500, poll_ms: 20 })
-            assert trial.starts() == "2 1 1"
+            assert trial.starts_as("2 1 1")
             assert trial.is_running()
         }
     }
