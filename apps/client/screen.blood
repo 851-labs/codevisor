@@ -70,7 +70,8 @@ fn App.transfer_screen(
             }
         }
     }
-    if receipt && t.rebuilt { a.send_screen(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
+    // The message that brought the picture has built the view already. What counts is that a frame went out.
+    if receipt && t.seq != 0 { a.send_screen(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
     if !(subscription is .Off) {
         let revision: Option<u64> = if sh.panel_has_key_focus() { sh.clipboard_revision() } else { .None }
         if revision is .Some(version) {
