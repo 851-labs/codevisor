@@ -1,0 +1,175 @@
+namespace client.settings.pages
+
+/// The shared definition doesn't include this machine's override. Read each switch once per list revision.
+struct PluginInventory { machine: client.workspaces.MachineId, state: InventoryState }
+enum Effective { Reading(core.RequestId, str), Known(api.MachineMcpState), Unavailable }
+enum InventoryState { Reading(core.RequestId), Listed(Vec<api.McpServer>), Switches(Vec<Effective>), Unavailable }
+
+fn Plugins.read_lists(
+    p: Plugins, current: client.workspaces.MachineId, machines: Vec<client.workspaces.Machine>,
+    mut out: Vec<PluginUpdate>
+) needs { client.workspaces.Plugins } {
+    if !(p.screen is .Installed && p.task is .Ready) { return }
+    for m in machines {
+        if !(m.reach is .Online(_)) { continue }
+        let state: InventoryState = if p.lists.find({ r => r.machine == m.id }) is .Some(list) {
+            if list.state is .Listed(servers) { check_switches(m.id, servers) } else { continue }
+        } else if m.id == current { check_switches(m.id, p.servers) }
+        else { .Reading(client.workspaces.Plugins.ask(m.id, .Servers, [])) }
+        out.push(.Inventory(PluginInventory { machine: m.id.clone(), state }))
+    }
+}
+priv fn check_switches(
+    machine: client.workspaces.MachineId, servers: Vec<api.McpServer>
+) -> InventoryState needs { client.workspaces.Plugins } {
+    let all: Vec<Effective> = []
+    for s in servers {
+        let request = client.workspaces.Plugins.ask(machine, .Status(s.id.clone()), [])
+        all.push(.Reading(request, s.id.clone()))
+    }
+    .Switches(all)
+}
+fn Plugins.started_list(mut p: Plugins, move list: PluginInventory) {
+    p.lists.retain { r => r.machine != list.machine }
+    p.lists.push(list)
+}
+fn Plugins.list_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool {
+    for r in mut p.lists {
+        let .Some(state) = r.answer(e) else { continue }
+        r.state = move state
+        return true
+    }
+    false
+}
+priv fn PluginInventory.answer(r: PluginInventory, e: client.workspaces.PluginEvent) -> Option<InventoryState> {
+    if r.state is .Reading(id) && id == e.id {
+        return if e.answer is .Ok(.Servers(items)) { .Some(.Listed(items.clone())) } else { .Some(.Unavailable) }
+    }
+    let .Switches(items) = r.state else { return .None }
+    for index in 0..items.len() {
+        let .Reading(id, server) = items[index] else { continue }
+        if id != e.id { continue }
+        let next = items.clone()
+        // The request identifies the machine. The local route has an alias, unlike the server's machine ID.
+        next[index] = if e.answer is .Ok(.Enabled(value)) && value.server.id == server {
+            .Known(value.clone())
+        } else { .Unavailable }
+        return .Some(.Switches(move next))
+    }
+    .None
+}
+enum Condition { Ready, Connecting, Authorize, Problem(str) }
+fn Plugins.summary(p: Plugins, server: api.McpServer) -> str {
+    let count: u64 = 0
+    let on: u64 = 0
+    let ready: u64 = 0
+    let state = Condition.Ready
+    for r in p.lists {
+        let .Switches(items) = r.state else { continue }
+        for i in items {
+            let .Known(value) = i else { continue }
+            let s = value.server
+            if s.name != server.name { continue }
+            count += 1
+            if !value.enabled { continue }
+            on += 1
+            match s.connection_state {
+                .Connected => ready += 1
+                .Connecting => if state is .Ready { state = .Connecting }
+                .NeedsAuthorization | .Expired => state = .Authorize
+                .Disconnected | .NeedsSetup | .Error | .Unavailable | .Unrecognized(_) => {
+                    if !(state is .Authorize) { state = .Problem(status(s).words()) }
+                }
+            }
+        }
+    }
+    if count == 0 {
+        for list in p.lists {
+            let .Switches(items) = list.state else {
+                if list.state is .Unavailable { continue }
+                return "Checking…"
+            }
+            if items.any({ i => i is .Reading(_, _) }) { return "Checking…" }
+        }
+        return "Unavailable"
+    }
+    if on == 0 { return "Off" }
+    match state {
+        .Authorize => if server.auth_type is .Oauth && ready > 0 {
+            return "Connected on $ready of $on machines"
+        } else { return "Needs sign-in" }
+        .Problem(detail) => return detail.clone()
+        .Connecting => return "Connecting…"
+        .Ready => {}
+    }
+    if on < count { return "On $on of $count machines" }
+    if server.kind is .Managed { "Connected" } else { "On" }
+}
+
+fn installed(
+    p: Plugins, machine: client.workspaces.Machine, machines: Vec<client.workspaces.Machine>
+) -> client.settings.rows.Page<Msg> {
+    let builtin = section("Built-in Tools", [])
+    let installed = section("Plugins", [])
+    for s in p.servers {
+        let open = client.settings.rows.Row.open("server-${s.id}", s.name, .Quiet, Msg.Plugin(.Open(s.id.clone())))
+        if s.kind is .Managed {
+            installed.rows.push(open.with_icon(.Plugins).about(p.summary(s)))
+        } else {
+            let icon: client.icons.Icon = if s.kind is .ComputerUse { .Desktop } else { .Browser }
+            builtin.rows.push(open.with_icon(icon).about(p.summary(s)))
+        }
+    }
+    if installed.rows.is_empty() {
+        installed.rows.push(client.settings.rows.Row.value<Msg>("empty", "No plugins added yet.", ""))
+    }
+    let groups: Vec<client.settings.rows.Section<Msg>> = []
+    if !builtin.rows.is_empty() { groups.push(move builtin) }
+    groups.push(move installed)
+    let options = [(m.id.text.clone(), m.name.clone()) for m in machines]
+    let page = page_of(move groups)
+    page.add = .Some(client.settings.rows.Button {
+        title: "Add Plugin", msg: Msg.Plugin(.Menu(machine.id.text.clone(), options)), opens_menu: true
+    })
+    page
+}
+
+fn Plugins.after_status(mut p: Plugins, q: client.workspaces.PluginRequest, server: api.McpServer) {
+    if server.kind is .BrowserUse { p.task = .Queued(.Chrome(server.id.clone())) }
+    if q is .Status(_) && server.kind is .Managed && server.catalog_id is .Some(_) &&
+        (p.screen is .Server(_) | .Accounts(_, _, _)) {
+        p.task = .Queued(.Accounts(server.id.clone()))
+    }
+}
+
+fn account_rows(id: str, items: Vec<api.PluginAccount>, hooks: Hooks) -> client.settings.rows.Section<Msg> {
+    let group = section("Accounts", [])
+    for a in items {
+        let title = a.label ?? a.identity ?? "Account"
+        let status: client.settings.rows.Status = if a.status is .Ok { .Done("Signed in") } else {
+            .Warning("Sign in again")
+        }
+        let buttons: Vec<client.settings.rows.Button<Msg>> = []
+        if a.status is .Reauthorize && a.method is .Oauth2 {
+            let values = api.SavePluginAccountRequest { values: std.Map.new() }
+            let login = client.workspaces.Login.Again(a.id.clone(), (a.identity ?? title).clone(), values)
+            buttons.push(plug_button("Sign In Again", .Ask(.SignIn(id.clone(), login))))
+        }
+        buttons.push(plug_button("Edit…", .Configure(id.clone(), .Existing(a.clone()))))
+        buttons.push(plug_button("Remove…", .Confirm(.RemoveAccount(id.clone(), a.id.clone()))))
+        let item = row("account-${a.id}", title, .Buttons { status, buttons })
+        if a.identity is .Some(name) && name != title { item = item.about(name) }
+        group.rows.push(item)
+        hooks.rows(a.id, mut group)
+    }
+    if hooks is .Failed {
+        group.rows.push(client.settings.rows.Row.button("hooks", "Webhook URLs unavailable",
+            plug_button("Try Again", .ReloadHooks)))
+    } else if hooks is .Check(_) | .Checking(_) {
+        group.rows.push(row("hooks", "Webhooks", .Buttons { status: .Busy("Checking…"), buttons: [] }))
+    }
+    if items.is_empty() { group.rows.push(client.settings.rows.Row.value<Msg>("empty", "No accounts yet", "")) }
+    let before = [a.id.clone() for a in items]
+    group.buttons = [plug_button("Add Account", .Configure(id.clone(), .New(before)))]
+    group
+}

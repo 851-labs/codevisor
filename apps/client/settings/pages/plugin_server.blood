@@ -181,11 +181,11 @@ fn Plugins.read_peers(
         out.push(.Peer(Peer { machine: m.id.clone(), name: name.clone(), state }))
     }
 }
-priv fn Plugins.current_name(p: Plugins) -> Option<str> {
+fn Plugins.current_name(p: Plugins) -> Option<str> {
     let id = match p.screen {
-        .Server(key) | .Chrome(key, _) => key.clone()
+        .Server(key) | .Chrome(key, _) | .Accounts(key, _, _) => key.clone()
         .Account(_) | .SignIn(_, _, _, _) | .Installed | .Catalog(_, _) | .Entry(_, _) | .Tools(_, _)
-        | .Accounts(_, _, _) | .Events(_) | .Add(_) => return .None
+        | .Events(_) | .Add(_) => return .None
     }
     for server in p.servers { if server.id == id { return .Some(server.name.clone()) } }
     .None
@@ -227,9 +227,12 @@ fn Plugins.peer_answer(mut p: Plugins, e: client.workspaces.PluginEvent) -> bool
 }
 fn Plugins.reset_peers(mut p: Plugins, update: client.workspaces.MachineUpdate) {
     match update {
-        .Machines(all) => p.peers.retain { r =>
-            all.any({ m => m.id == r.machine && m.reach is .Online(_) }) &&
-                (r.state is .Change(_, _) | .Saving(_, _, _))
+        .Machines(all) => {
+            p.lists = []
+            p.peers.retain { r =>
+                all.any({ m => m.id == r.machine && m.reach is .Online(_) }) &&
+                    (r.state is .Change(_, _) | .Saving(_, _, _))
+            }
         }
         .Missed { machine } => p.invalidate(machine)
         .Event { machine, event } => if event.kind is .SyncChanged | .McpUpdated | .ServerFeaturesUpdated {
@@ -239,6 +242,7 @@ fn Plugins.reset_peers(mut p: Plugins, update: client.workspaces.MachineUpdate) 
     }
 }
 priv fn Plugins.invalidate(mut p: Plugins, machine: client.workspaces.MachineId) {
+    p.lists.retain { r => r.machine != machine }
     p.peers.retain { r => r.machine != machine || (r.state is .Change(_, _) | .Saving(_, _, _)) }
 }
 fn Plugins.change_peer(mut p: Plugins, machine: client.workspaces.MachineId, on: bool) {

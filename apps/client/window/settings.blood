@@ -176,7 +176,15 @@ pub enum Learned {
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     let next: Option<client.settings.places.Link> = .None
     match move what {
-        .Plugin(update) => s.chosen.plugins.learn(move update)
+        .Plugin(update) => {
+            let attempt = update.attempt()
+            if !(update is .Poll(_)) || (s.settings is .Some(open) && open.place() is .Plugins) {
+                s.chosen.plugins.learn(move update)
+            }
+            if attempt is .Some(id) && s.chosen.plugins.awaiting(id) {
+                cmds.after(std.time.millis(2_000), .Learned(.Plugin(.Poll(id))))
+            }
+        }
         .Project(update) => {
             if update is .Answer(id, .Storage(.Ok(info))) {
                 let delay = if info.move_ is .Some(_) { 1000 } else { 30000 }

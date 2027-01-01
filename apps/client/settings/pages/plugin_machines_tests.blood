@@ -64,3 +64,52 @@ test "Computer Use requires both permissions and turns off only after a confirme
     gate(computer_access(device), mut item)
     assert item.state is .Off { .. }
 }
+
+test "built-in status counts matching tools once per machine and ignores stale replies" {
+    let p = Plugins.new()
+    let remote = client.workspaces.MachineId { text: "laptop" }
+    let s = custom_server()
+    let local = client.workspaces.MachineId { text: "local" }
+    let here = api.MachineMcpState { machine_id: "local", server: s.clone(), enabled: true, disabled_here: false }
+    p.learn(.Inventory(PluginInventory { machine: local, state: .Switches([.Known(here)]) }))
+    let id = core.RequestId.new(6)
+    let other = api.MachineMcpState { machine_id: "server-id", server: s.clone(), enabled: false, disabled_here: true }
+    p.learn(.Inventory(PluginInventory { machine: remote.clone(), state: .Switches([.Reading(id, s.id.clone())]) }))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Enabled(other.clone())) }))
+    assert p.summary(s) == "On 1 of 2 machines"
+    p.observe(.Missed { machine: remote })
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Enabled(other)) }))
+    assert p.summary(s) == "Connected"
+}
+
+test "opening an installed plugin loads its accounts but toggling it keeps the detail in place" {
+    let p = Plugins.new()
+    let s = custom_server()
+    s.catalog_id = .Some("scratch")
+    p.servers = [s.clone()]
+    p.on(.Open("scratch"))
+    let state = api.MachineMcpState { machine_id: "local", server: s, enabled: true, disabled_here: false }
+    let id = core.RequestId.new(12)
+    p.learn(.Started(id, .Status("scratch")))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Enabled(state.clone())) }))
+    assert p.task is .Queued(.Accounts("scratch"))
+    p.screen = .Accounts("scratch", [], .None)
+    state.enabled = false
+    let next = core.RequestId.new(13)
+    p.learn(.Started(next, .Enable("scratch", false)))
+    p.learn(.Answer(client.workspaces.PluginEvent { id: next, answer: .Ok(.Enabled(state)) }))
+    assert p.task is .Ready && p.screen is .Accounts(_, _, _) && !p.servers[0].enabled
+}
+
+test "a refresh after removal cannot swallow the first click on another plugin" {
+    let p = Plugins.new()
+    let id = core.RequestId.new(33)
+    p.learn(.Started(id, .Servers))
+    p.on(.Open("library"))
+    p.learn(.Answer(client.workspaces.PluginEvent { id, answer: .Ok(.Servers([])) }))
+    assert p.screen is .Server(name) && name == "library"
+    assert p.task is .Queued(.Status(_))
+    p.task = .Queued(.Enable("library", false))
+    p.on(.Home)
+    assert p.task is .Queued(.Enable(_, false))
+}

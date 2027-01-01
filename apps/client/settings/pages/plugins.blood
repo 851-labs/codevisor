@@ -1,6 +1,7 @@
 namespace client.settings.pages
 
 pub struct Plugins {
+    priv lists: Vec<PluginInventory> = []
     priv peers: Vec<Peer> = []
     priv target: TargetMachine = .First
     priv servers: Vec<api.McpServer> = []
@@ -26,12 +27,13 @@ enum PluginTask {
     Failed(client.workspaces.PluginRequest, str), Invalid(str)
 }
 pub enum PluginUpdate {
-    Peer(Peer)
-    Fetching(core.RequestId, str), FormClosed, Timeout(core.RequestId)
+    Inventory(PluginInventory), Peer(Peer)
+    Fetching(core.RequestId, str), FormClosed, Poll(core.RequestId), Timeout(core.RequestId)
     Started(core.RequestId, client.workspaces.PluginRequest)
     Answer(client.workspaces.PluginEvent)
 }
 @derive(Eq) pub enum PluginAction {
+    Menu(str, Vec<(str, str)>)
     Peer(client.workspaces.MachineId, bool), RepeatPeer(client.workspaces.MachineId, bool)
     ReloadPeer(client.workspaces.MachineId), CopyUrl(str), ReloadHooks, AddName, DropName(u64), Earlier(u64)
     Configure(str, client.workspaces.AccountMode), Answer(str), Write(str, str)
@@ -42,7 +44,6 @@ pub enum PluginUpdate {
 @derive(Copy, Eq) pub enum PluginField {
     Key(u64), Search, Machine, Name, Transport, Url, Command, Arguments, Auth, Scopes, ClientId
 }
-
 fn Plugins.machine(
     p: Plugins, machines: Vec<client.workspaces.Machine>
 ) -> Option<view client.workspaces.Machine> from { machines } {
@@ -63,7 +64,10 @@ pub fn Plugins.news(
         return out
     }
     let machine = p.machine(machines) ?? return out
-    if open { p.read_peers(machine.id, machines, mut out) }
+    if open {
+        p.read_lists(machine.id, machines, mut out)
+        p.read_peers(machine.id, machines, mut out)
+    }
     if open && p.task is .Ready && p.screen is .Accounts(id, _, hooks) {
         hooks.ask(machine.id, id, mut out)
     }
@@ -99,7 +103,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
     if !relevant { return }
     p.task = match p.screen {
         .Events(_) => .Queued(.Subscriptions)
-        .Accounts(id, _, _) => .Queued(.Accounts(id.clone()))
+        .Accounts(id, _, _) => .Queued(.Status(id.clone()))
         .Tools(id, _) => .Queued(.Tools(id.clone()))
         .SignIn(id, login, .Waiting(_), _) | .SignIn(id, login, .Pending(_), _) => check_login(id, login)
         .SignIn(_, _, _, _) => .Ready
@@ -110,6 +114,7 @@ pub fn Plugins.observe(mut p: Plugins, update: client.workspaces.MachineUpdate) 
 }
 pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
     let e = match move update {
+        .Inventory(list) => return p.started_list(move list)
         .Peer(peer) => return p.started_peer(move peer)
         .Fetching(id, key) => {
             p.fetching(id, key)
@@ -117,6 +122,10 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .FormClosed => {
             if p.collecting() && p.task is .Queued(_) { p.task = .Ready }
+            return
+        }
+        .Poll(id) => {
+            if p.awaiting(id) && p.task is .Ready { p.on(.Check) }
             return
         }
         .Timeout(id) => {
@@ -134,7 +143,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
         }
         .Answer(event) => move event
     }
-    if p.peer_answer(e) { return }
+    if p.list_answer(e) || p.peer_answer(e) { return }
     if p.screen is .Accounts(_, _, _) && p.hook_answer(e) { return }
     let .Waiting(id, request) = p.task else { return }
     if e.id != id { return }
@@ -179,6 +188,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             if p.screen is .SignIn(server, .Server, _, _) && servers.any({ s =>
                 s.id == server && s.connection_state is .Connected
             }) { p.screen = .Server(server.clone()) }
+            p.lists = []
             p.servers = move servers
         }
         .Ok(.Catalog(list)) => p.screen = .Catalog("", list.entries)
@@ -206,7 +216,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
             p.servers.push(move server)
         }
         .Ok(.Enabled(state)) => {
-            if state.server.kind is .BrowserUse { p.task = .Queued(.Chrome(state.server.id.clone())) }
+            p.after_status(q, state.server)
             for s in mut p.servers {
                 if s.id != state.server.id { continue }
                 s = state.server.clone()
@@ -281,6 +291,7 @@ pub fn Plugins.learn(mut p: Plugins, move update: PluginUpdate) {
 }
 pub fn Plugins.on(mut p: Plugins, move a: PluginAction) { p.act(move a, []) }
 pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
+    if p.interrupts_check(a) { p.task = .Ready }
     if p.task is .Queued(_) | .Waiting(_, _) { return }
     if a is .Retry && p.task is .Failed(q, _) {
         if p.screen is .Account(d) && (q is .SaveAccount(_, _, _) | .SignIn(_, _)) {
@@ -298,6 +309,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .CancelLogin => if p.screen is .SignIn(id, _, _, _) { p.screen = .Server(id.clone()) }
         .Home => {
             if p.target is .Chosen(_) && p.servers.is_empty() { p.target = .First }
+            p.lists = []
             p.screen = .Installed
             p.task = .Needed
         }
@@ -333,7 +345,7 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .ReloadHooks => if p.screen is .Accounts(id, accounts, _) {
             p.screen = .Accounts(id.clone(), accounts.clone(), p.hooks_for(id, accounts))
         }
-        .CopyUrl(_) => {}
+        .Menu(_, _) | .CopyUrl(_) => {}
         .AddName => if p.screen is .Add(d) {
             let draft = d.clone()
             draft.names.push((draft.next, ""))
@@ -376,10 +388,6 @@ pub fn Plugins.act(mut p: Plugins, move a: PluginAction, entered: Vec<str>) {
         .Field(_) | .Toggle(_) | .Confirm(_) | .Retry => {}
     }
 }
-priv fn check_login(id: str, login: client.workspaces.Login) -> PluginTask {
-    if login is .Server { .Queued(.Servers) } else { .Queued(.Accounts(id.clone())) }
-}
-
 pub fn Plugins.collecting(p: Plugins) -> bool {
     if p.task is .Queued(.Accounts(_)) { return false }
     p.screen is .Account(_) | .Add(_)

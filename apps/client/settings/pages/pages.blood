@@ -75,6 +75,7 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
 }
 /// What a page is called, which for one thing is its name.
 pub fn title(place: client.settings.places.Place, known: Known) -> str {
+    if place is .Plugins && known.plugins.current_name() is .Some(name) { return name }
     if place is .Project(group) { return known.projects.detail_title(group) }
     if place is .Harness(id) && known.harnesses.any_of(id) is .Some(one) { return one.name.clone() }
     if place is .SandboxProfile(id) {
