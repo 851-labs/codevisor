@@ -363,7 +363,7 @@ fn State.remember(mut s: State, move content: client.contents.State) {
     }
 }
 
-fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+priv fn State.send(mut s: State, move msg: client.contents.Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let t = s.tabs[s.selected]
     let pane = t.leaves[t.focused_leaf()].pane
     let tab = t.id.text.clone()
@@ -402,4 +402,20 @@ priv fn State.side_request(s: State, id: core.RequestId) -> Option<(str, kit.doc
         }
     }
     .None
+}
+
+/// Interpret fragments only on links. A file picked in the tree can literally end in "#L2".
+fn State.open_link(mut s: State, link: str, mut cmds: ui.Cmds<Msg>) {
+    let at = std.text.rfind(link, "#L") ?? 0
+    if at > 0 {
+        let suffix = link[at + 2..link.len()]
+        let end = std.text.rfind(suffix, "-L") ?? suffix.len()
+        let line = std.text.parse_u64(suffix[0..end]) ?? 0
+        if line > 0 {
+            s.open_file(link[0..at], false)
+            let _ = s.send(.Editor(.Destination(line)), mut cmds)
+            return
+        }
+    }
+    s.open_file(link, false)
 }
