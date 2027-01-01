@@ -38,7 +38,7 @@ Related Swift tests include [VoiceCallCenter](../../../packages/swift/CodevisorC
 
 The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
 
-A desktop call gets a floating panel with room for two caption lines. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
+A desktop call gets a single floating capsule, as in Swift. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
 
 On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
 
@@ -48,7 +48,7 @@ Run `./b test apps/client/voice apps/client/window/tests/voice_tests.blood` for 
 
 ### Linux call check
 
-With a scratch server and a private PipeWire null sink, opening a thread hid Call. Returning to the bot restored it. Calling without a key offered Retry and Dismiss. Retrying with a local test provider went from Connecting with mute disabled to a timed call with captions. The provider answered the server’s session request with a real WebRTC peer. The app and the server used the normal call routes.
+With a scratch server and a private PipeWire null sink, opening a thread hid Call. Returning to the bot restored it. Calling without a key offered Retry and Dismiss. Retrying with a local test provider went from Connecting with mute disabled to a timed call. The provider answered the server’s session request with a real WebRTC peer. The app and the server used the normal call routes.
 
 The speaker monitor received decoded audio. With synthetic input connected to the echo canceller, the peer measured PCM16 peaks above 10,000 before mute, 1 while muted and above 9,000 after unmuting. End call restored the phone button and closed the provider session. This checks transport, controls and device routing. Provider quality, physical echo cancellation and comparison with a Swift call remain open.
 
@@ -56,7 +56,7 @@ The speaker monitor received decoded audio. With synthetic input connected to th
 
 The summary takes a click back to the original machine and bot. As in the Swift handle, a movement of up to three points still counts as a click. Dragging farther only moves the controls, even if the pointer returns to the start. Keyboard activation opens the bot directly. A call stays muted and keeps its start time through these moves.
 
-Both servers use `session.output_transcript.delta` for live speech. The client also understands the older response transcript events. Only the current turn's words are kept in the pill. Finishing the turn clears the buffer for the next one.
+The panel omits captions pending a product decision. The version that shows them is preserved on `client-voice-captions`.
 
 The Linux checks use an isolated server, two scratch profiles, a local WebRTC peer and virtual sound devices. They cover a delayed answer after cancellation, switching bots and a second client calling the same bot. The first client releases its input when the server closes its line. A peer lost without a normal close can only be described as a lost connection. No account or provider credential is needed.
 
@@ -73,3 +73,9 @@ Only voice sync on the local server reloads the selection. Feature flag sync ref
 In light and dark on Linux, the scratch server accepted a replacement key, removal and a fresh save. The voice menu changed the stored choice. Synthetic previews ended, replayed and stopped on request. With the sound server unavailable the page suggested checking the speakers. Switching the experiment off returned to General and switching it on restored the row.
 
 In a private X11 desktop the panel stayed above another page and worked with the main window minimized. Clicking the name raised the minimized window. Alt+Tab, Tab and Return reached mute and hangup. Opening a new call restored its dragged position. Replacing the saved coordinates with a point beyond the desktop brought the entire panel back within the visible area.
+
+### Comparing the call panel
+
+The Swift reference runner targets the main window and Settings. Its server provides the voice settings fixture, with no live call or simulated audio peer to create the separate floating panel. In `./b compare --list`, `chat-calls` is a transcript of tool calls and `settings-voice` is the settings page. Neither captures the Swift panel. Until there is an in-call Swift fixture, use the Swift views above for geometry and compare desktop captures of a synthetic call.
+
+The 52-point capsule has a 36-point bot portrait, 32-point microphone and 48 by 32 end button. The window leaves 24 points on every side for the shadow. Composited X11 uses an alpha surface and limits pointer input to the capsule. On X11 without compositing the server clips the window itself to that outline, giving up the shadow to keep the surrounding desktop visible.

@@ -23,7 +23,7 @@ pub enum WindowRole {
     /// Beside the main one, like Settings: it can't be minimized, fill the screen or become a tab.
     Auxiliary
     /// Without a title bar, over the windows of all apps and on every Space, also while another app is in front.
-    Floating { focus: ui.PanelFocus = .NonActivating }
+    Floating { focus: ui.PanelFocus = .NonActivating, capsule_inset: u8 = 0 }
 }
 
 /// How a window opens and what it may do.
@@ -435,7 +435,9 @@ priv fn Runner.open_window<WinId: std.Eq + std.Copy, Msg: std.Clone>(
     let (min_w_pt, min_h_pt) = (spec.least.w, spec.least.h)
     let mode: ui.SurfaceMode = if r.headless is .Some(scale) { .Headless { scale } } else {
         match spec.role {
-            .Floating { focus } => .FloatingPanel { start_hidden: true, focus, min_w_pt, min_h_pt }
+            .Floating { focus, capsule_inset } => .FloatingPanel {
+                start_hidden: true, focus, capsule_inset, min_w_pt, min_h_pt
+            }
             .Main | .Auxiliary => .Standard {
                 start_hidden: true, unified_toolbar: true, auxiliary: spec.role is .Auxiliary, min_w_pt, min_h_pt
             }
