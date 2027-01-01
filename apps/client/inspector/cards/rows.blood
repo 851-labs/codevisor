@@ -2,13 +2,13 @@ namespace client.inspector
 
 /// The value ends at the card edge. Its label stays put as the digits change.
 fn metric(mut v: ui.View<Msg>, key: str, one: kit.Description, w: f32, p: kit.Palette) {
-    let title = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+    let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
     let side = std.num.min(w * 0.6, std.f32.ceil(v.measure_text(one.term, title)))
-    let face = if one.is_mono { ui.FACE_MONO } else { ui.FACE_REGULAR }
-    let font = ui.Font.aligned(p.size(if one.is_mono { .Callout } else { .Body }), face, .Right)
+    let face = if one.is_mono { ui.FACE_TABULAR_MONO } else { ui.FACE_REGULAR }
+    let font = ui.Font.aligned(p.size(.Body), face, .Right)
     let ink = v.style(ui.Style { font, color: .Some(p.secondary) })
     let label = v.style(ui.Style { font: title, color: .Some(p.label) })
-    v.row(key, ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, kit.SPACE_S), align: .Center, gap: kit.SPACE_S }) {
+    v.row(key, ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: kit.SPACE_S }) {
         mut v =>
         v.describe_role(.ListItem)
         v.describe_name("${one.term}: ${one.value}")

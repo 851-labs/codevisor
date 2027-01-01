@@ -1,0 +1,97 @@
+namespace client.inspector
+
+/// Only active categories consume context. Reserved space follows them in the meter.
+enum Allocation { Active, Reserved, Free, Deferred }
+fn allocation(c: api.SessionContextCategory) -> Allocation {
+    if c.is_deferred == .Some(true) { return .Deferred }
+    match c.name { "Free space" => .Free, "Autocompact buffer" => .Reserved, _ => .Active }
+}
+priv fn rank(c: api.SessionContextCategory) -> i64 {
+    match allocation(c) { .Active => 0, .Reserved => 1, .Free => 2, .Deferred => 3 }
+}
+fn breakdown(context: api.SessionContext) -> Vec<api.SessionContextCategory> {
+    let rows = context.categories.clone()
+    let free = std.num.max(0, context.max_tokens - context.total_tokens)
+    for c in rows {
+        if allocation(c) is .Reserved { free -= std.num.clamp(c.tokens, 0, free) }
+    }
+    if context.max_tokens > 0 && !rows.any({ c => allocation(c) is .Free }) {
+        rows.push(api.SessionContextCategory { name: "Free space", tokens: free })
+    }
+    rows.sort_by({ a, b =>
+        if allocation(a) is .Active && allocation(b) is .Active { b.tokens.cmp(a.tokens) }
+        else { rank(a).cmp(rank(b)) }
+    })
+    move rows
+}
+priv fn tint(c: api.SessionContextCategory, p: kit.Palette) -> ui.Color {
+    if allocation(c) is .Reserved | .Deferred { return p.secondary.scale_alpha(0.35) }
+    if allocation(c) is .Free { return p.secondary.scale_alpha(0.15) }
+    match c.name {
+        "Messages" | "Input" => p.blue
+        "Cached input" | "Custom agents" => p.cyan
+        "Output" | "MCP tools" => p.green
+        "Reasoning" | "Memory files" => p.purple
+        "System tools" => p.orange
+        "System prompt" => p.yellow
+        _ => match c.color ?? "" {
+            "claude" => p.orange, "warning" => p.yellow, "success" => p.green
+            "permission" | "suggestion" => p.blue, _ => p.secondary
+        }
+    }
+}
+priv fn segment(mut v: ui.View<Msg>, x: f32, end: f32, color: ui.Color) {
+    if end > x { kit.fill_rounded(mut v, ui.Rect.new(x, 0.0, end - x, 8.0), 1.0, color) }
+}
+fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit.Palette) {
+    let total = context.max_tokens
+    let used = context.total_tokens
+    let rows = breakdown(context)
+    if total > 0 {
+        let percent = load_text(.Some(100.0 * used.to_f64() / total.to_f64()))
+        metric(mut v, "usage", row("$percent used", "${tokens(used)} / ${tokens(total)}", true), w, p)
+        v.stack("breakdown", ui.Box { w: .Fixed(w), h: .Fixed(8.0) }) { mut v =>
+            v.describe_role(.Progress)
+            v.describe_name("Context, $used tokens used of $total")
+            kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, w, 8.0), 4.0, p.fill)
+            let x: f32 = 0.0
+            let end = w * ui.clamp01(used.to_f32() / total.to_f32())
+            for c in rows {
+                if c.tokens <= 0 || allocation(c) is .Free | .Deferred { continue }
+                if allocation(c) is .Reserved && x < end { segment(mut v, x, end, p.blue); x = end }
+                let bound = if allocation(c) is .Reserved { w } else { end }
+                let next = std.num.min(bound, x + w * c.tokens.to_f32() / total.to_f32())
+                segment(mut v, x, next, tint(c, p))
+                x = next
+            }
+            segment(mut v, x, end, p.blue)
+        }
+        v.spacer("end", .Fixed(1.0), .Fixed(15.0))
+    } else { metric(mut v, "used", row("Used", "$used tokens", true), w, p) }
+    for i in 0..rows.len() {
+        let c = rows[i]
+        let deferred = allocation(c) is .Deferred
+        let value = tokens(c.tokens)
+        let percent = if total > 0 && !deferred {
+            let n = std.f64.floor(1000.0 * c.tokens.to_f64() / total.to_f64() + 0.5).to_i64()
+            "${n / 10}.${n % 10}%"
+        } else { "—" }
+        kit.divider(mut v, "line-$i", p)
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: kit.SPACE_S }
+        v.row("category-$i", b) { mut v =>
+            v.describe_role(.ListItem)
+            let share = if deferred { "deferred" } else { percent.clone() }
+            v.describe_name("${c.name}: $value tokens, $share")
+            v.stack("color", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0) }) { mut v =>
+                kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, 10.0, 10.0), 2.0, tint(c, p))
+            }
+            let ink = if deferred { p.secondary } else { p.label }
+            let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
+            let font = ui.Font.aligned(p.size(.Body), ui.FACE_TABULAR_MONO, .Right)
+            v.text_box("name", c.name, .Fill, .Hug, v.style(ui.Style { font: title, color: .Some(ink) }))
+            v.text_box("value", value, .Fixed(49.0), .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
+            v.text_box("percent", percent, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+            v.decorative()
+        }
+    }
+}
