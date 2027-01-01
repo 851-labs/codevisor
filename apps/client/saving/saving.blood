@@ -19,6 +19,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Saved>): client.med
     fn take_results() -> Vec<client.media.Saved> { line.take_events() }
 }
 pub shareable extern service Image {
+    fn pdf(path: [u8], page: u64, output: [u8]) -> u64 = "cv_markup_pdf"
     fn frame(w: u64, h: u64, pixels: [u8]) -> u64 = "cv_markup_frame"
     fn open(path: [u8]) -> u64 = "cv_markup_open"
     fn width(handle: u64) -> u64 = "cv_markup_width"

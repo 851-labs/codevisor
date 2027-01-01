@@ -97,3 +97,67 @@ test "a short read is accepted only at the end of the original" {
     assert extent("bytes 99-198/800", wanted, 100) is .None
     assert extent("bytes 100-199/800", wanted, 99) is .None
 }
+
+@tag("live") test "Mac renders one rotated and cropped PDF page without a command line reader" {
+    if std.os.target_os() != 1 { return }
+    provide { std.sys.Host, client.saving.Image } {
+        let folder = std.test.TempDir.with_prefix("pages")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/pages.pdf"
+        let pdf = "%PDF-1.4\n"
+        pdf.push("1 0 obj\n")
+        pdf.push("<< /Type /Catalog /Pages 2 0 R >>\n")
+        pdf.push("endobj\n")
+        pdf.push("2 0 obj\n")
+        pdf.push("<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>\n")
+        pdf.push("endobj\n")
+        pdf.push("3 0 obj\n")
+        pdf.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Contents 6 0 R >>\n")
+        pdf.push("endobj\n")
+        pdf.push("4 0 obj\n")
+        pdf.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 200] /CropBox [0 0 100 200] /Rotate 9")
+        pdf.push("0 /Contents 6 0 R >>\n")
+        pdf.push("endobj\n")
+        pdf.push("5 0 obj\n")
+        pdf.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1024 2048] /Contents 7 0 R >>\n")
+        pdf.push("endobj\n")
+        pdf.push("6 0 obj\n")
+        pdf.push("<< /Length 23 >>\n")
+        pdf.push("stream\n")
+        pdf.push("0 0 1 rg 0 0 50 50 re f\n")
+        pdf.push("endstream\n")
+        pdf.push("endobj\n")
+        pdf.push("7 0 obj\n")
+        pdf.push("<< /Length 25 >>\n")
+        pdf.push("stream\n")
+        pdf.push("0 0 1 rg 0 0 512 512 re f\n")
+        pdf.push("endstream\n")
+        pdf.push("endobj\n")
+        pdf.push("xref\n")
+        pdf.push("0 8\n")
+        pdf.push("0000000000 65535 f\r\n")
+        pdf.push("0000000009 00000 n\r\n")
+        pdf.push("0000000058 00000 n\r\n")
+        pdf.push("0000000127 00000 n\r\n")
+        pdf.push("0000000214 00000 n\r\n")
+        pdf.push("0000000335 00000 n\r\n")
+        pdf.push("0000000424 00000 n\r\n")
+        pdf.push("0000000497 00000 n\r\n")
+        pdf.push("trailer\n")
+        pdf.push("<< /Size 8 /Root 1 0 R >>\n")
+        pdf.push("startxref\n")
+        pdf.push("572\n")
+        pdf.push("%%EOF")
+        store(path, std.bytes.of_str(pdf))?
+        let first = document(path, .Pdf, .Full, .Some(folder.path()))
+        assert first.document is .Page { index: 1, total: 3, .. } && first.width == 1024 && first.height == 2048
+        let second = document(path, .Pdf, .Page(2), .Some(folder.path()))
+        assert second.document is .Page { index: 2, total: 3, .. } && second.width == 2048 && second.height == 1024
+        // A 50-point square on a 100-point page must fill the same pixels as 512 points on a 1024-point page.
+        let third = document(path, .Pdf, .Page(3), .Some(folder.path()))
+        if first.document is .Page { image: a, .. } && third.document is .Page { image: b, .. } {
+            assert std.sys.Fs.read(a)? == std.sys.Fs.read(b)?
+        } else { assert false }
+        assert document(path, .Pdf, .Page(4), .Some(folder.path())).document is .Unavailable(_)
+    }
+}
