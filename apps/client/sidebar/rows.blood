@@ -76,7 +76,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation
         let closed = s.folded.contains(group)
         let heading = kit.navigation.Item.heading(key, title)
         heading.can_move = id != client.filing.PINNED
-        heading.drop_policy = .Into
         heading.is_expanded = .Some(!closed)
         if closed { heading.detail = "${members.len()}" }
         out.push(move heading)

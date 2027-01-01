@@ -67,3 +67,10 @@ test "the proposed position uses the visible gap and the revision supplied by th
     assert s.list.items()[2].title == "Work 3"
     assert known.workspaces[1].title == "Work 2"
 }
+
+test "a section accepts a gap between rows as well as a drop on its title" {
+    let s = State.new()
+    s.groups.names.push(("0", "notes", "Notes"))
+    s.show(client.workspaces.Snapshot {}, .NewChat, 0)
+    assert s.list.item("section:notes") is .Some(row) && row.drop_policy is .Reorder
+}
