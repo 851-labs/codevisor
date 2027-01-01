@@ -38,6 +38,22 @@ pub fn device_id(machine: client.workspaces.MachineId) -> Option<str> {
     if id.is_empty() { .None } else { .Some(id) }
 }
 
+/// How many machines the account has with this one, without those somebody made for a while. Nothing while the
+/// account hasn't answered.
+pub fn Account.count(a: Account, device: Option<str>) -> Option<u64> {
+    match a.session {
+        .SignedOut => return .Some(1)
+        .Checking | .Locked | .Expired(_) => return .None
+        // What it had last counts as well.
+        .Offline(_) => if a.machines.is_empty() { return .None }
+        .SignedIn(_) => {}
+    }
+    let own = device ?? return .None
+    let others = 0u64
+    for m in a.machines { if m.sandbox.is_none() && m.device != own { others += 1 } }
+    .Some(others + 1)
+}
+
 /// Always keep the local navigation id, including when the cloud lists this computer under a device id.
 pub fn Account.roster(
     a: Account, local: client.workspaces.Machine, device: Option<str>, lan: client.machines.Lan

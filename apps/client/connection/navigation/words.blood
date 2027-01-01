@@ -73,6 +73,7 @@ fn collect_workspaces(
             position: position_of(w), revision: w.sidebar_order_revision
             id: client.workspaces.WorkspaceId { text: w.id.clone() }, title: w.name.clone(), machine: machine.clone()
             project_id: w.project_id.clone(), project: move project, tabs: move tabs
+            archived_at: if w.is_archived { .Some((w.archived_at ?? w.created_at).clone()) } else { .None }
         }
         if w.is_archived { archived.push(move item) } else { out.push(move item) }
     }

@@ -170,6 +170,8 @@ fn State.show_window(mut s: State) {
     s.windows.main = .Front(if s.windows.main is .Front(raised) | .Behind(raised) { raised + 1 } else { 0 })
 }
 pub fn State.is_open(s: State) -> bool { !(s.windows.main is .Closed) }
+/// The account said how many machines it has.
+pub fn Msg.count_machines(n: u64) -> Msg { .Learned(.Shared(.AccountMachines, .Text("$n"))) }
 pub fn Msg.show_window() -> Msg { .Run(Command.ShowWindow.id()) }
 /// What the window is called.
 pub fn State.title(s: State) -> str {

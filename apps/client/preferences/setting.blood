@@ -12,6 +12,8 @@ namespace client.preferences
     InspectorPresented, InspectorTab, InspectorCollapsed, OpenProgress
     SidebarMode, SidebarCollapsed, SidebarSelections, SidebarGroups,
     SidebarArchive, SidebarList, SidebarPinned
+    /// How many machines the account had last. The sidebar groups by it before the account has answered.
+    AccountMachines
     Appearance, Shortcuts, PaletteUsage
     Notifications, Banners, Sounds, FinishedSound, QuestionSound
     UpdateChannel
@@ -63,6 +65,7 @@ pub fn Setting.default_value(s: Setting) -> Value {
         .SidebarArchive | .SidebarCollapsed => .On(false)
         .DesktopChoices | .FavoriteModels | .OpenProgress | .HarnessNotices => .Text("[]")
         .SidebarList | .SidebarPinned | .InspectorPresented => .On(true)
+        .AccountMachines => .Text("0")
         .InspectorTab => .Text("info"), .InspectorCollapsed => .Text("[]")
         .Appearance => .Text(SYSTEM_LOOK), .Shortcuts | .PaletteUsage => .Text("")
         .FinishedSound | .QuestionSound => .Text(GLASS)
@@ -87,6 +90,7 @@ pub fn Setting.places(s: Setting) -> Vec<Place> {
         .SidebarArchive => [.PreferenceRow("sidebar.archivedExpanded")]
         .SidebarList => [.PreferenceRow("sidebar.listExpanded")]
         .SidebarPinned => [.PreferenceRow("sidebar.pinnedExpanded")]
+        .AccountMachines => [.PreferenceData("machines.lastKnownAccountMachineCount")]
         .FavoriteModels => [.PreferenceData("composer.favoriteModels")]
         .DesktopChoices => [.PreferenceRow("workspace.desktopChoices")]
         .InspectorPresented => [.PreferenceRow("workspace.inspectorPresented")]
@@ -116,8 +120,8 @@ priv fn feature(name: str) -> Vec<Place> {
 pub fn Setting.is_remembered(s: Setting) -> bool {
     match s {
         .SidebarMode | .SidebarCollapsed | .SidebarSelections | .SidebarGroups | .SidebarArchive | .SidebarList
-        | .SidebarPinned | .InspectorPresented | .InspectorTab | .InspectorCollapsed | .DesktopChoices | .CallAnchor
-        | .FavoriteModels | .OpenProgress | .HarnessNotices | .PaletteUsage => true
+        | .SidebarPinned | .AccountMachines | .InspectorPresented | .InspectorTab | .InspectorCollapsed
+        | .DesktopChoices | .CallAnchor | .FavoriteModels | .OpenProgress | .HarnessNotices | .PaletteUsage => true
         .AskBeforeQuitting | .AskBeforeClosing | .MenuBarMode | .KeepArchived | .ShareAnalytics | .ShareCrashReports
         | .Appearance | .Shortcuts | .Notifications | .Banners | .Sounds | .FinishedSound | .QuestionSound
         | .UpdateChannel | .ConnectedAgents | .DeveloperMode | .Feed | .IosDistribution | .SentryEvents

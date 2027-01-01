@@ -252,24 +252,32 @@ test "a row's buttons can stand beside its detail, also for the keyboard" {
 fn acts(d: kit.testing.TestWindow<Model, Msg>, id: str) -> bool {
     d.scene.rect_of(row_id(d, id).child("face").child("action0").child("button").child("image")) is .Some(_)
 }
-test "a short slip still clicks, a drag doesn't choose, and a release outside does nothing" {
+fn drops(d: kit.testing.TestWindow<Model, Msg>) -> Vec<Event> {
+    [e.clone() for e in d.page.events if e is .Dropped { .. }]
+}
+test "a row opens when the button goes down, once, also where it can't be dragged or is then dragged" {
     let s = listed([Item.new("a", "A", .None), Item.new("b", "B", .None), Item.new("c", "C", .None)], "b")
     s.can_drag_rows = true
     let d = desk(move s)
     d.send_input(.Down { x: 120.0, y: 12.0 })
+    assert d.page.events == [.Selected { id: "a", by: .Click }]
     d.send_input(.Move { x: 121.0, y: 12.0 })
     d.send_input(.Up { x: 121.0, y: 12.0 })
-    assert d.page.events == [.Selected { id: "a", by: .Click }]
+    assert d.page.events.len() == 1
     d.send_input(.Down { x: 120.0, y: 12.0 })
     d.send_input(.Move { x: 122.0, y: 20.0 })
     d.send_input(.Move { x: 122.0, y: 77.0 })
     assert d.page.list.drag is .Some(_)
     d.send_input(.Up { x: 122.0, y: 77.0 })
-    assert d.page.events.len() == 2 && d.page.events[1] == .Dropped { id: "a", group: .None, before: .None }
+    assert d.page.events[1..] == [
+        Event.Selected { id: "a", by: .Click }, .Dropped { id: "a", group: .None, before: .None }
+    ]
     d.page.list.can_drag_rows = false
     d.send_input(.Down { x: 120.0, y: 40.0 })
+    d.send_input(.Move { x: 120.0, y: 77.0 })
+    assert d.page.list.drag is .None
     d.send_input(.Up { x: 120.0, y: 300.0 })
-    assert d.page.events.len() == 2
+    assert d.page.events[3..] == [Event.Selected { id: "b", by: .Click }]
 }
 
 test "a row is dragged to the end of a long list, and still dragged when it moves or becomes a group" {
@@ -281,8 +289,8 @@ test "a row is dragged to the end of a long list, and still dragged when it move
     d.draw_frames(1200)
     assert d.page.list.offset(d.scene.now_ns) > 1000.0
     d.send_input(.Up { x: 120.0, y: H - 20.0 })
-    assert !d.page.list.is_dragging() && d.page.events.len() == 1
-    assert d.page.events[0] is .Dropped { id, .. } && id == "0"
+    assert !d.page.list.is_dragging() && drops(d).len() == 1
+    assert drops(d)[0] is .Dropped { id, .. } && id == "0"
     // The rows change under the pointer.
     show(mut d, "0")
     d.send_input(.Down { x: 120.0, y: 12.0 })
@@ -299,7 +307,7 @@ test "a row is dragged to the end of a long list, and still dragged when it move
     d.send_input(.Move { x: 120.0, y: 90.0 })
     assert d.page.list.is_dragging()
     d.send_input(.Up { x: 120.0, y: 90.0 })
-    assert !d.page.list.is_dragging() && d.page.events.len() == 2
+    assert !d.page.list.is_dragging() && drops(d).len() == 2
 }
 
 test "a row stays dragged through two changes in a row, and is never dropped in itself" {
@@ -318,7 +326,7 @@ test "a row stays dragged through two changes in a row, and is never dropped in 
     assert d.page.list.is_dragging()
     d.send_input(.Up { x: 120.0, y: 20.0 })
     d.draw_frames(60)
-    assert !d.page.list.is_dragging() && d.page.events.is_empty()
+    assert !d.page.list.is_dragging() && drops(d).is_empty()
 }
 
 test "a row dropped on a folder goes to its start, and beside another row to that place" {
@@ -329,16 +337,16 @@ test "a row dropped on a folder goes to its start, and beside another row to tha
     d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
     d.send_input(.Move { x: 120.0, y: 27.0 + 12.0 })
     d.send_input(.Up { x: 120.0, y: 27.0 + 12.0 })
-    assert d.page.events == [.Dropped { id: "archive", group: .Some("projects"), before: .Some("notes") }]
+    assert drops(d) == [.Dropped { id: "archive", group: .Some("projects"), before: .Some("notes") }]
     d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
     d.send_input(.Move { x: 120.0, y: 27.0 * 3.0 + 4.0 })
     d.send_input(.Up { x: 120.0, y: 27.0 * 3.0 + 4.0 })
-    assert d.page.events[1] == .Dropped { id: "archive", group: .Some("projects"), before: .Some("calendar") }
+    assert drops(d)[1] == .Dropped { id: "archive", group: .Some("projects"), before: .Some("calendar") }
     // Beside the list it goes nowhere.
     d.send_input(.Down { x: 120.0, y: 27.0 * 4.0 + 12.0 })
     d.send_input(.Move { x: 400.0, y: 40.0 })
     d.send_input(.Up { x: 400.0, y: 40.0 })
-    assert d.page.events.len() == 2
+    assert drops(d).len() == 2
 }
 
 test "renaming keeps the new title on Return and the old one on Escape" {
@@ -429,12 +437,12 @@ test "Escape ends a drag for as long as the button is down, and the row moves ba
     assert !d.page.list.is_dragging() && d.page.list.drag is .Some(_)
     d.send_input(.Up { x: 120.0, y: 70.0 })
     d.draw_frames(40)
-    assert d.page.list.drag is .None && d.page.events.len() == 1
+    assert d.page.list.drag is .None && drops(d).is_empty()
     assert !d.scene.wants_frame()
     d.send_input(.Down { x: 120.0, y: 12.0 })
     d.send_input(.Move { x: 120.0, y: 77.0 })
     d.send_input(.Up { x: 120.0, y: 77.0 })
-    assert d.page.events[1] == .Dropped { id: "a", group: .None, before: .None }
+    assert drops(d) == [.Dropped { id: "a", group: .None, before: .None }]
 }
 
 fn head(id: str, moves: bool) -> Item { Item { can_move: moves, is_expanded: .Some(true), ..Item.heading(id, id) } }

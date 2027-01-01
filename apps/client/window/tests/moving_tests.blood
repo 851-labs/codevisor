@@ -197,8 +197,11 @@ test "archive, read without a composer, cycle tabs and restore" {
         let d = open_window(1280.0, client.samples.snapshot())
         open_workspace_by_id(mut d)
         press(mut d, .ArchiveWorkspace)
+        // Nobody waits for the server to see the next one.
+        let next = d.page.state.shown.clone()
+        assert next is .Workspace(id) && id.text != client.samples.WITH_TABS
         deliver_bots(mut d)
-        assert d.shows("Archived")
+        assert d.page.state.shown == next && d.shows("Archived")
         assert !d.shows("Add skin tones to the picker, archived")
         d.click("Archived")
         rest(mut d)
@@ -221,6 +224,21 @@ test "archive, read without a composer, cycle tabs and restore" {
         deliver_bots(mut d)
         assert d.page.state.title() == "Add skin tones to the picker"
         assert !d.shows("Archived")
+    }
+}
+
+test "a chat that another device archives makes room for the next one" {
+    provide { client.samples.Everything } {
+        let known = client.samples.snapshot()
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        let i = known.workspaces.find_index({ w => w.id.text == client.samples.WITH_TABS }) ?? return assert false
+        let gone = known.workspaces.remove(i)?
+        let machine = gone.machine.clone()
+        let mine = [w.clone() for w in known.workspaces if w.machine == machine]
+        d.send_msg(.Machines([.Workspaces { machine, workspaces: mine, archived: [move gone] }]))
+        rest(mut d)
+        assert d.page.state.shown is .Workspace(id) && id.text != client.samples.WITH_TABS && d.shows("Message")
     }
 }
 

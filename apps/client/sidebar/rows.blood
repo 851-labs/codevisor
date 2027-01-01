@@ -37,7 +37,7 @@ pub fn State.set_feed(mut s: State, new_posts: Option<u64>) -> bool {
 @derive(Copy, Eq) pub enum Grouping { Automatic, Machine, Project, None }
 
 fn State.grouping(s: State) -> Grouping {
-    if s.choice == .Automatic { .None } else { s.choice }
+    if s.choice != .Automatic { s.choice } else if s.account_machines >= 2 { .Machine } else { .None }
 }
 
 fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection) -> Vec<kit.navigation.Item> {

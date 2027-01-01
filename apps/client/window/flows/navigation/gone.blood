@@ -1,0 +1,21 @@
+namespace client.window
+
+/// Where the open workspace was before something new came.
+fn State.machine_in_front(s: State) -> Option<client.workspaces.MachineId> {
+    if s.shown is .Workspace(id) && s.known.workspace(id) is .Some(w) { .Some(w.machine.clone()) } else { .None }
+}
+/// What to open when the open workspace isn't there anymore. One that was archived elsewhere, or went away with its
+/// `machine`, makes room for the next one in the list, which still shows it. Instead of one that was deleted there is
+/// a new chat.
+fn State.instead_of_gone(
+    s: State, machine: Option<client.workspaces.MachineId>
+) -> Option<client.sidebar.Selection> {
+    let .Workspace(id) = s.shown else { return .None }
+    if s.known.workspace(id).is_some() { return .None }
+    let is_filed = client.sidebar.archived(s.known, id).is_some()
+        || machine is .Some(m) && s.known.machine(m).is_none()
+    .Some(if is_filed { s.sidebar.next_after(id, s.known) } else { .NewChat })
+}
+fn State.show_instead(mut s: State, to: client.sidebar.Selection, now: u64) {
+    if to is .Workspace(id) { s.open(id.clone(), now) } else { s.show(.NewChat, now) }
+}

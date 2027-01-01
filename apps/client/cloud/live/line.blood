@@ -15,7 +15,8 @@ pub enum Job {
 }
 pub enum Event {
     Account(client.account.Event), Machine(client.machines.Event), Cached(client.account.Person)
-    Peers(Vec<client.connection.Remote>)
+    /// The machines to connect to, and how many the account has as far as it said.
+    Peers(Vec<client.connection.Remote>, Option<u64>)
 }
 
 priv fn next(serial: std.sync.Mutex<u64>) -> core.RequestId {

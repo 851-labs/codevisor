@@ -28,6 +28,85 @@ priv fn same_field(a: client.workspaces.Edit, b: client.workspaces.Edit) -> bool
     }
 }
 
+/// Changes a workspace. Nobody looks at one that goes to the archive, so the next one opens at once.
+fn State.edit_row(
+    mut s: State, move change: client.workspaces.WorkspaceChange, known: client.workspaces.Snapshot
+    selection: Selection, now: u64
+) -> Option<Out> {
+    // Whoever rents a machine is asked first.
+    let leaves = change.edit is .Archive && selection == .Workspace(change.workspace.clone())
+        && !(known.machine(change.machine) is .Some(m) && is_rented(m))
+    let next: Option<Selection> = if leaves { .Some(s.next_after(change.workspace, known)) } else { .None }
+    s.begin(known, move change)
+    if move next is .Some(to) {
+        s.show(known, to, now)
+        return .Some(.GoIn(.Row(move to)))
+    }
+    s.show(known, selection, now)
+    .None
+}
+
+/// What opens instead of a workspace that leaves the list: the row that moves up into its place, else the one
+/// above it, else the nearest one in another group.
+pub fn State.next_after(
+    s: State, gone: client.workspaces.WorkspaceId, known: client.workspaces.Snapshot
+) -> Selection {
+    let rows = s.list.items()
+    let all: Vec<(u64, Selection)> = []
+    let group = 0u64
+    let at: Option<u64> = .None
+    for i in 0..rows.len {
+        if rows[i].id.starts_with("tab:") { continue }
+        if move Selection.of_row(rows[i].id) is .Some(.Workspace(id)) {
+            if id == gone { at = .Some(all.len()) } else if known.workspace(id).is_none() { continue }
+            all.push((group, .Workspace(move id)))
+        } else { group += 1 }
+    }
+    if at is .None { return if all.is_empty() { .NewChat } else { all[0].1.clone() } }
+    let i = at ?? 0
+    let (below, above) = (i + 1 < all.len(), i > 0)
+    if below && all[i + 1].0 == all[i].0 { all[i + 1].1.clone() }
+    else if above && all[i - 1].0 == all[i].0 { all[i - 1].1.clone() }
+    else if below { all[i + 1].1.clone() }
+    else if above { all[i - 1].1.clone() }
+    else { .NewChat }
+}
+
+test "what opens next moves up, or is above, or is in the nearest group, and is still there" {
+    let s = State.new()
+    let known = listing(["p", "q", "b", "y", "z"])
+    let rows = [kit.navigation.Item.new(id, id, .None) for id in [
+        "workspace:p", "workspace:q", "one", "workspace:b", "two", "workspace:y", "tab:y", "workspace:z"
+    ]]
+    s.list.apply(move rows, .None, .None, 0)
+    for (gone, next) in [("y", "z"), ("z", "y"), ("p", "q"), ("q", "p"), ("b", "y")] {
+        assert s.next_after(client.workspaces.WorkspaceId { text: gone.clone() }, known) == opened(next)
+    }
+    let _ = known.workspaces.pop()?
+    assert s.next_after(client.workspaces.WorkspaceId { text: "y" }, known) == opened("b")
+}
+test "archiving the open workspace opens the next one at once, and another one leaves it open" {
+    let s = State.new()
+    let known = listing(["a", "b", "c"])
+    let (a, b, c) = (known.workspaces[0].clone(), known.workspaces[1].clone(), known.workspaces[2].clone())
+    s.show(known, opened("b"), 0)
+    assert s.edit_row(edit(a, .Archive), known, opened("b"), 1).is_none()
+    assert s.edit_row(edit(b, .Rename("B")), known, opened("b"), 1).is_none()
+    assert s.edit_row(edit(b, .Archive), known, opened("b"), 2) is .Some(.GoIn(.Row(to))) && to == opened("c")
+    assert s.list.selected() == .Some("workspace:c") && s.list.item("workspace:b").is_none()
+    assert s.edit_row(edit(c, .Archive), known, opened("c"), 3) is .Some(.GoIn(.Row(.NewChat)))
+}
+priv fn opened(id: str) -> Selection { .Workspace(client.workspaces.WorkspaceId { text: id.clone() }) }
+priv fn listing(ids: Vec<str>) -> client.workspaces.Snapshot {
+    let m = client.workspaces.MachineId { text: "m" }
+    client.workspaces.Snapshot {
+        machines: [client.workspaces.Machine { id: m.clone(), name: "Desktop", kind: .Server, reach: .Online(.Relay) }]
+        workspaces: [client.workspaces.Workspace {
+            title: id.clone(), machine: m.clone(), id: client.workspaces.WorkspaceId { text: id.clone() }
+        } for id in ids]
+    }
+}
+
 fn State.begin(mut s: State, known: client.workspaces.Snapshot, move change: client.workspaces.WorkspaceChange) {
     if known.machine(change.machine).is_none() || s.reads_already(change) { return }
     s.saving.retain { one =>
@@ -126,7 +205,8 @@ pub fn apply_change(mut known: client.workspaces.Snapshot, c: client.workspaces.
         }
         .Archive => {
             let w = known.workspaces.remove(i) ?? return
-            known.archived.push(move w)
+            let rest = std.mem.replace(mut known.archived, [move w])
+            known.archived.append_move(move rest)
         }
         .Restore | .MarkRead(_, _) | .Unread(_) => {}
         .Order { position, .. } => known.workspaces[i].position = position.clone()
@@ -197,14 +277,18 @@ fn State.controls(
     }
 }
 
-fn State.press_control(mut s: State, id: str, action: str, known: client.workspaces.Snapshot) {
-    let .Some(.Workspace(key)) = Selection.of_row(id) else { return }
-    let row = s.list.item(id) ?? return
-    if !row.actions.any({ button => button.label == action }) { return }
-    let w = known.workspace(key) ?? return
+/// Pins at once, and returns what the machine of the workspace has to do.
+fn State.press_control(
+    mut s: State, id: str, action: str, known: client.workspaces.Snapshot
+) -> Option<client.workspaces.WorkspaceChange> {
+    let .Some(.Workspace(key)) = Selection.of_row(id) else { return .None }
+    let row = s.list.item(id) ?? return .None
+    if !row.actions.any({ button => button.label == action }) { return .None }
+    let w = known.workspace(key) ?? return .None
+    if action == "Archive ${row.title}" { return .Some(edit(w, .Archive)) }
     if action == "Pin ${row.title}" { s.arrange(.Pin(key.text.clone())) }
     else if action == "Unpin ${row.title}" { s.arrange(.Move(key.text.clone(), "")) }
-    else if action == "Archive ${row.title}" { s.begin(known, edit(w, .Archive)) }
+    .None
 }
 
 test "a row names its buttons and ignores a stale action after pinning" {
@@ -221,22 +305,24 @@ test "a row names its buttons and ignores a stale action after pinning" {
     s.show(known, .NewChat, 0)
     let id = "workspace:notes"
     assert s.list.item(id) is .Some(row) && row.actions.len() == 2 && row.actions[0].label == "Pin Notes"
-    s.press_control(id, "Pin Notes", known)
+    assert s.press_control(id, "Pin Notes", known).is_none()
     s.show(known, .NewChat, 0)
     assert s.list.item(id) is .Some(row) && row.actions[0].label == "Unpin Notes"
-    s.press_control(id, "Pin Notes", known)
+    assert s.press_control(id, "Pin Notes", known).is_none()
     assert s.groups.parent("notes") == .Some("section:${client.filing.PINNED}")
-    s.press_control(id, "Archive Notes", known)
-    assert s.saving.len() == 1
+    assert s.press_control(id, "Archive Notes", known) is .Some(change) && change.edit is .Archive
 }
 
+priv fn is_rented(m: client.workspaces.Machine) -> bool {
+    m.kind is .Sandbox && m.sandbox is .Some(origin) && origin.provider == "Orchard"
+}
 /// Transfer the archive to the owner of the rented machine before the filing service can see it.
 pub fn State.take_sandbox_archive(mut s: State, known: client.workspaces.Snapshot) -> Option<str> {
     for i in 0..s.saving.len() {
         let .Pending(change) = s.saving[i] else { continue }
         if !(change.edit is .Archive) { continue }
         let .Some(machine) = known.machine(change.machine) else { continue }
-        if machine.kind is .Sandbox && machine.sandbox is .Some(origin) && origin.provider == "Orchard" {
+        if is_rented(machine) {
             let _ = s.saving.remove(i) ?? return .None
             return .Some(machine.id.text.clone())
         }

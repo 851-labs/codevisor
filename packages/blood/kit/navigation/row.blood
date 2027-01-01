@@ -62,7 +62,8 @@ fn State.draw_row(
     let live = !slot.is_removing()
     let height = ui.engine.on_pixels(row.y + row.metrics.height) - ui.engine.on_pixels(row.y)
     let answers = live && !s.is_dragging() && item.takes_input() && !(s.style is .Menu)
-    let hovered = answers && v.hover_within(v.scope_id().child(key))
+    // Only the window in front shows what a click would do.
+    let hovered = answers && p.is_key && v.hover_within(v.scope_id().child(key))
     let cut = height < row.metrics.content_height
     // With Reduce Motion a new row is in its place at once and only fades in.
     let alpha = if f.is_motion_reduced && s.transition.is_some() && slot.from.opacity < 1.0 {
@@ -105,11 +106,13 @@ fn State.draw_row(
     let says_all = item.spoken().contains(item.subtitle)
     v.describe_help(item.spoken(), if says_all { "" } else { item.subtitle[0..] })
     let carried = s.is_dragging() && s.drag is .Some(d) && d.id == item.id
-    let moves = if item.role is .Item { !item.is_fixed } else { item.can_move }
-    if carried || s.can_drag_rows && moves && !editing {
-        // A press left over from a drag whose list went away.
-        let stale = s.is_drag_cancelled || s.is_dragging()
-        v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => drag_msg(item.id, e, stale) })
+    let moves = s.can_drag_rows && if item.role is .Item { !item.is_fixed } else { item.can_move }
+    let opens = item.role is .Item && !(s.style is .Menu)
+    if carried || (moves || opens) && !editing {
+        let hold = Hold {
+            opens, moves: carried || moves, is_stale: s.is_drag_cancelled || s.is_dragging()
+        }
+        v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => drag_msg(item.id, e, hold) })
     }
     if item.is_label() {
         v.describe_heading(2)
@@ -146,12 +149,22 @@ priv fn State.open_beside_reply(s: State, id: str, move e: ui.InputEvent) -> ui.
     if !(e.kind is .Up { button: .Left }) { return .Pass }
     if ui.Rect.new(0.0, 0.0, e.rect.w, e.rect.h).contains(e.x, e.y) { .Send(.OpenBeside(id.clone())) } else { .Take }
 }
+/// What the pointer does to a row while its button is down.
+@derive(Copy) priv struct Hold {
+    /// The row opens as soon as the button goes down. A heading waits for its release.
+    opens: bool
+    moves: bool
+    /// A press left over from a drag whose list went away.
+    is_stale: bool
+}
 /// What a press that moves on the row `id` asks for.
-priv fn drag_msg(id: str, e: ui.DragEvent, stale: bool) -> Option<Msg> {
-    if e.kind is .Cancel || e.kind is .Start && stale { return .Some(.CancelDrag { keys: false }) }
+priv fn drag_msg(id: str, e: ui.DragEvent, hold: Hold) -> Option<Msg> {
+    if e.kind is .Cancel || e.kind is .Start && hold.is_stale { return .Some(.CancelDrag { keys: false }) }
+    if e.kind is .Start { return if hold.opens { .Some(.Press(id.clone())) } else { .None } }
+    if !hold.moves { return .None }
     if e.strayed < DRAG_THRESHOLD {
         // The engine leaves the click of a row that can be dragged to it.
-        return if e.kind is .End && e.rect.contains(e.x, e.y) { .Some(.Press(id.clone())) } else { .None }
+        return if !hold.opens && e.kind is .End && e.rect.contains(e.x, e.y) { .Some(.Press(id.clone())) } else { .None }
     }
     if e.kind is .End { return .Some(.Drop) }
     let out = e.x < e.rect.x || e.x >= e.rect.right()
