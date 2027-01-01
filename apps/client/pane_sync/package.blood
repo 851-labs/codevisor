@@ -1,0 +1,6 @@
+/// Words: changes to the shared panes of a workspace.
+Package {
+    name: "client.pane_sync"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }]
+}

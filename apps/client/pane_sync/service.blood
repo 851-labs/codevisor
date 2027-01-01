@@ -1,0 +1,18 @@
+namespace client.pane_sync
+
+/// Each write changes just one pane, even when it moves between two others.
+@derive(Eq, Show) pub enum Write {
+    Open { title: str, content: client.workspaces.TabContent, resource: str }
+    Rename(str), Position(str), Close
+}
+pub struct Change {
+    pub workspace: client.workspaces.WorkspaceId, pub pane: str, pub write: Write
+}
+pub struct Answer {
+    pub id: core.RequestId, pub workspace: client.workspaces.WorkspaceId, pub result: Result<(), api.Failure>
+}
+pub service Panes {
+    fn new_id() -> str
+    fn submit(machine: client.workspaces.MachineId, change: Change) -> core.RequestId
+    fn take_events() -> Vec<Answer>
+}

@@ -4,7 +4,7 @@ namespace client.samples
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
     Search, Browser, Projects, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
-    Models
+    Models, Panes
     Plugins, Skills, Preferences, Computer
 }
 
@@ -267,4 +267,23 @@ pub fn with_agents() -> client.workspaces.Snapshot {
         }
     }
     out
+}
+priv struct PaneQueue {
+    serial: u64 = 0
+    events: Vec<client.pane_sync.Answer> = []
+}
+pub layer Panes: client.pane_sync.Panes {
+    let queue: std.sync.Mutex<PaneQueue> = std.sync.Mutex.new(PaneQueue {})
+    fn new_id() -> str {
+        queue.with { mut q => q.serial += 1; "sample-pane-${q.serial}" }
+    }
+    fn submit(machine: client.workspaces.MachineId, change: client.pane_sync.Change) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            q.events.push(client.pane_sync.Answer { id, workspace: change.workspace.clone(), result: .Ok(()) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.pane_sync.Answer> { queue.with { mut q => std.mem.take(mut q.events) } }
 }

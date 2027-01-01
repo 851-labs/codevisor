@@ -1,0 +1,57 @@
+namespace client.pane_sync.live
+
+pub struct Question { priv change: client.pane_sync.Change }
+@derive(std.Json) struct Address { url: str }
+
+fn record(title: str, content: client.workspaces.TabContent, resource: str) -> api.UpsertWorkspacePaneRequest {
+    let pane = api.UpsertWorkspacePaneRequest { provider_id: "codevisor", pane_type: "chat", title: title.clone() }
+    match content {
+        .Empty => pane.pane_type = "new-tab"
+        .NewChat => {}
+        .Chat { id, .. } => { pane.resource_kind = .Some("session"); pane.resource_id = .Some(id.text.clone()) }
+        .Terminal => {
+            pane.pane_type = "terminal"
+            pane.resource_kind = .Some("terminal")
+            pane.resource_id = .Some(resource.clone())
+        }
+        .Changes => pane.pane_type = "review"
+        .File { path } => {
+            pane.pane_type = "file"
+            pane.resource_kind = .Some("file")
+            pane.resource_id = .Some(path.clone())
+        }
+        .Browser { address } => {
+            pane.pane_type = "browser"
+            pane.metadata = .Some(std.json.encode(Address { url: address.clone() }))
+        }
+    }
+    pane
+}
+
+impl client.calls.Question<client.pane_sync.Answer> for Question {
+    fn request(q: Self) -> api.Request {
+        let w = q.change.workspace.text
+        let pane = q.change.pane
+        match q.change.write {
+            .Open { title, content, resource } => api.put_workspace_pane(w, pane, record(title, content, resource))
+            .Rename(name) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
+                title: .Some(name.clone())
+            })
+            .Position(key) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
+                position: .Some(key.clone())
+            })
+            .Close => api.post_workspace_pane_close(w, pane)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.pane_sync.Answer {
+        client.pane_sync.Answer { id, workspace: q.change.workspace.clone(), result: reply.done() }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.pane_sync.Answer>>): client.pane_sync.Panes
+    needs { std.sys.Clock, std.sys.Random } {
+    fn new_id() -> str { client.filing_stamp.new().0 }
+    fn submit(machine: client.workspaces.MachineId, change: client.pane_sync.Change) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { change: change.clone() }) }
+    }
+    fn take_events() -> Vec<client.pane_sync.Answer> { line.with { mut l => l.take_events() } }
+}

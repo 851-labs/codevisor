@@ -4,6 +4,12 @@ namespace client.pages
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     let out: Option<Out> = .None
     match move m {
+        .Publishing(tab, pane, id, request) => s.publishing(tab, pane, id, request)
+        .Removing(id, request) => if s.removals.find_index({ r => r.id == id }) is .Some(i) {
+            s.removals[i].progress = .Sending(request)
+        }
+        .RetryPane(id) => s.retry_pane(id)
+        .Written(answer) => s.written(answer, mut cmds)
         .FloatFocused => {
             let id = s.selected_id().to_owned()
             let pane = s.tabs[s.selected].panes.focused()
@@ -276,9 +282,10 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
 
 /// History stores descriptors. Only documents retain live state, including edits and undo.
 fn State.record(mut s: State, index: u64, move leaf: Leaf) {
+    s.remove_shared(index, leaf)
     if leaf.descriptor is .Empty { return }
     if s.recent.len() == 20 { let _ = s.recent.remove(0) catch { std.NotFound => return } }
-    s.recent.push(Recent { index, title: move leaf.title, descriptor: move leaf.descriptor })
+    s.recent.push(Recent { source: move leaf.origin, index, title: move leaf.title, descriptor: move leaf.descriptor })
     s.remember(move leaf.content)
 }
 priv fn State.reopen(mut s: State, mut cmds: ui.Cmds<Msg>) {
