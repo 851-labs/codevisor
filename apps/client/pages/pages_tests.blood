@@ -346,3 +346,26 @@ test "layout actions preserve leaf identity and reject stale branches without ch
     assert s.tabs.len() == 1 && s.layout_snapshot().tabs[0].active_leaf_id == second
     assert s.recent.is_empty()
 }
+
+test "terminal output in flight follows a detached controller" {
+    let source = remote_tab("terminal")
+    source.content = .Terminal
+    let s = State.new(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "demo" }, title: "Scratch"
+        machine: client.workspaces.MachineId { text: "local" }, tabs: [source]
+    })
+    let cmds = ui.Cmds.new<Msg>()
+    let target = client.workspaces.Target {
+        machine: s.machine.clone(), workspace: s.id.clone(), tab: s.selected_id().to_owned()
+        pane: s.tabs[0].panes.focused().n
+    }
+    let leaf = s.layout_snapshot().tabs[0].active_leaf_id.clone()
+    assert s.apply_layout(.Split(leaf.clone(), .Right), false, mut cmds) is .Ok(_)
+    assert s.apply_layout(.Detach(leaf), true, mut cmds) is .Ok(_)
+    let events: Vec<client.contents.PaneEvent> = [
+        .Terminal(.Stream { target, session: "demo", update: .Batch(1, "output") })
+    ]
+    let replies = s.deliver(mut events)
+    assert events.is_empty() && replies.len() == 1
+    assert replies[0] is .Content { tab, pane, .. } && tab == s.selected_id() && pane == s.tabs[1].panes.focused()
+}

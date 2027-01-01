@@ -12,8 +12,11 @@ priv bundle Services = {
 priv fn Leaf.poll(
     l: Leaf, space: client.workspaces.Workspace, tab: str, visible: bool, mut out: Vec<Msg>
 ) needs { Services } {
-    let (key, pane) = l.address ?? (tab.clone(), l.pane)
-    if move l.content.ask(space, key, pane.n, visible) is .Some(m) {
+    let reply = match l.address {
+        .Some((key, pane)) => l.content.ask(space, key, pane.n, visible)
+        .None => l.content.ask(space, tab, l.pane.n, visible)
+    }
+    if move reply is .Some(m) {
         out.push(.Content { tab: tab.clone(), pane: l.pane, msg: move m })
     }
 }
