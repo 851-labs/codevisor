@@ -84,7 +84,10 @@ fn State.refreshed(mut s: State, event: client.simulators.Event) -> bool {
     let .Ok(.Devices(list)) = event.result else { return false }
     if s.manager.catalog is .Ready(current) && current == list { return false }
     s.manager.catalog = .Ready(list.clone())
-    if s.manager.device() is .None { s.manager.preferences.udid = .None }
+    if s.manager.device() is .None {
+        s.manager.preferences.udid = .None
+        s.picker = kit.ComboBox.new()
+    }
     if s.manager.running() is .None { s.settings = .Closed }
     s.populate()
     true

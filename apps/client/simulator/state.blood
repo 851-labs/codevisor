@@ -3,7 +3,7 @@ namespace client.simulator
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
     Screenshot(client.simulators.StreamId), Chosen, Dismiss
-    Manage, Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
+    Switch(kit.ComboMsg), Manage, Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
     Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
     Retry, New, Rename, Edit(str), Save, Cancel
@@ -16,6 +16,7 @@ pub struct State {
     priv shot: Screenshot = .Idle
     priv screen: Screen = .Detached
     priv page: Page = .Devices
+    priv picker: kit.ComboBox = kit.ComboBox.new()
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
     priv menu: kit.ComboMenu = kit.ComboMenu { options: [] }
     // A turn drains these before the next draw. An action can start at most one host request.
@@ -31,20 +32,39 @@ pub fn State.new(machine: client.workspaces.MachineId, preferences: client.simul
 priv fn State.open(mut s: State, move page: Page) {
     s.page = move page
     s.field = ui.Id.none()
+    s.picker = kit.ComboBox.new()
     s.panel = kit.ComboPanelState.new()
     s.populate()
 }
 
+priv fn family_order(family: str) -> u64 {
+    match family {
+        "iPhone" => 0, "iPad" => 1, "Apple Watch" => 2, "Apple TV" => 3, "Apple Vision" => 4
+        _ => 5
+    }
+}
+
 fn State.populate(mut s: State) {
     s.menu.options.clear()
+    s.menu.selected = ""
     let .Ready(list) = s.manager.catalog else { return }
     match s.page {
-        .Devices => for d in list.devices {
-            let status = if client.simulators.power(d) is .Booted { "Running" } else { d.state.clone() }
-            s.menu.options.push(kit.ComboOption {
-                id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name} · $status"
-                keywords: d.device_type.name.clone()
-            })
+        .Devices => {
+            s.menu.selected = s.manager.preferences.udid.clone() ?? ""
+            let order: Vec<u64> = [i for i in 0..list.devices.len()]
+            order.sort_by { a, b =>
+                let left = family_order(list.devices[a].device_type.product_family)
+                let right = family_order(list.devices[b].device_type.product_family)
+                left.cmp(right).then(a.cmp(b))
+            }
+            for i in order {
+                let d = list.devices[i]
+                let status = if client.simulators.power(d) is .Booted { "Running" } else { d.state.clone() }
+                s.menu.options.push(kit.ComboOption {
+                    id: d.udid.clone(), title: d.name.clone(), detail: "${d.runtime.name} · $status"
+                    keywords: d.device_type.name.clone()
+                })
+            }
         }
         .Types => for kind in list.device_types {
             if list.runtimes.any({ r => r.device_type_identifiers.contains(kind.identifier) }) {
@@ -100,11 +120,16 @@ pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
         .Screenshot(id) => s.choose_path(id, mut c)
         .Chosen => s.chosen(c.paths())
         .Dismiss => if !s.shot.busy() { s.shot = .Idle }
+        .Switch(event) => if s.page is .Devices && s.settings is .Closed {
+            let choice = s.picker.on(move event, s.menu, mut c) ?? return
+            if s.menu.selected != choice.id { s.pending.push(.Choose(.Some(move choice.id))) }
+        }
         .Manage => if s.manager.running() is .Some(_) {
             let menu = ui.Menu.new<Msg>()
             menu.item("Restart", .Device(.Restart))
             menu.item("Shut Down", .Device(.Shutdown))
             menu.line()
+            menu.item("New Simulator…", .New)
             menu.item("Rename…", .Rename)
             menu.item("Delete…", .Device(.Delete))
             menu.destructive()

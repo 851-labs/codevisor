@@ -12,7 +12,7 @@ namespace client.simulator
 
 pub fn State.commands(s: State) -> Option<Commands> {
     let .Showing(a, _) = s.screen else { return .None }
-    if !(s.settings is .Closed) || !(a.responder is .Screen) { return .None }
+    if s.picker.is_open() || !(s.settings is .Closed) || !(a.responder is .Screen) { return .None }
     let device = s.manager.running() ?? return .None
     let family = device.device_type.product_family
     .Some(Commands {
