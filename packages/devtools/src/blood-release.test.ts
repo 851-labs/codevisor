@@ -43,13 +43,9 @@ const pinnedTo = <Release extends { readonly sha256: string }>(
 const serving = (bytes: Buffer | string) => async () =>
   new Response(new Uint8Array(Buffer.from(bytes)))
 
-test("the Mac client and the server use the same compiler, and other clients the portable one", () => {
+test("the Mac client uses its own compiler, and other clients the portable one", () => {
   assert.equal(clientUse("darwin"), "mac")
   assert.equal(clientUse("win32"), "portable")
-  assert.equal(
-    bloodRelease("mac", "darwin", "arm64").url,
-    bloodRelease("server", "darwin", "arm64").url
-  )
   assert.notEqual(
     bloodRelease("server", "linux", "x64").url,
     bloodRelease("portable", "linux", "x64").url
@@ -67,8 +63,8 @@ test("Windows x64 server tools use zip releases with Windows executables", () =>
 
 test("a platform without a pinned archive is refused", () => {
   assert.throws(
-    () => bloodRelease("server", "win32", "arm64"),
-    /Unsupported Blood platform: win32-arm64/
+    () => bloodRelease("server", "darwin", "x64"),
+    /Unsupported Blood platform: darwin-x64/
   )
   assert.throws(() => zigRelease("win32", "arm64"), /Unsupported Zig platform: win32-arm64/)
 })

@@ -49,7 +49,26 @@ priv fn yaml_scalar(doc: yaml.Doc, id: yaml.NodeId) -> Value {
     if doc.as_bool(id) is .Some(on) { return flag(on) }
     if doc.as_i64(id) is .Some(whole) { return real(whole.to_f64()) }
     if doc.as_f64(id) is .Some(known) { return real(known) }
+    if doc.tag(id) is .None && wide_number(said) is .Some(wide) { return real(wide) }
     text(said)
+}
+
+// YAML counts a whole number of any length as a number, but only reads one that fits in 64 bits.
+priv fn wide_number(said: str) -> Option<f64> {
+    if !is_whole(said) { return .None }
+    let .Ok(known) = try std.num.parse_f64(said) else { return .None }
+    .Some(known)
+}
+
+priv fn is_whole(said: str) -> bool {
+    let digits = said.strip_prefix("-") ?? said.strip_prefix("+") ?? said
+    if digits.len() == 0 { return false }
+    let at: u64 = 0
+    while at < digits.len() {
+        if !std.text.is_ascii_digit(digits.byte(at)) { return false }
+        at += 1
+    }
+    true
 }
 
 priv fn yaml_name(key: Value) -> str {
