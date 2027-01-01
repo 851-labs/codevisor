@@ -41,6 +41,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
             assert lines[2].contains("client.draw_window")
             assert lines[2].contains("open chat")
             assert !lines[2].contains("production")
+            assert lines[2].contains("\"environment\":\"development\"")
         }
     }
 }
