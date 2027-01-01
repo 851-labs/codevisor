@@ -3,6 +3,7 @@ namespace server.managed
 pub linear struct Desk {
     pub records: Records,
     pub keys: server.app.Notes,
+    first: FirstAnswers,
     pub facts: server.app.Notes,
     pub uploaded: server.app.Notes,
     pub messages: server.app.Notes,
@@ -21,6 +22,7 @@ pub fn Desk.new() -> Desk {
     Desk {
         records: Records.new(),
         keys: server.app.Notes.new(),
+        first: FirstAnswers.new(),
         facts: server.app.Notes.new(),
         uploaded: server.app.Notes.new(),
         messages: server.app.Notes.new(),
@@ -40,6 +42,7 @@ pub fn Desk.share(desk: Desk) -> Desk {
     Desk {
         records: desk.records.share(),
         keys: desk.keys.share(),
+        first: desk.first.share(),
         facts: desk.facts.share(),
         uploaded: desk.uploaded.share(),
         messages: desk.messages.share(),
@@ -56,9 +59,10 @@ pub fn Desk.share(desk: Desk) -> Desk {
 }
 
 pub fn Desk.release(move desk: Desk) {
-    let Desk { records, keys, facts, uploaded, messages, installed, live, uploads, sightings, branches, gate, navigation, skills, plugins } = move desk
+    let Desk { records, keys, first, facts, uploaded, messages, installed, live, uploads, sightings, branches, gate, navigation, skills, plugins } = move desk
     Records.release(move records)
     server.app.Notes.release(move keys)
+    FirstAnswers.release(move first)
     server.app.Notes.release(move facts)
     server.app.Notes.release(move uploaded)
     server.app.Notes.release(move messages)

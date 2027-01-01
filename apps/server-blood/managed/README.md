@@ -16,3 +16,19 @@
 Repeated activity and early polls leave deadlines alone. Only scheduled checks can start.
 Every failure increments the streak. Retries wait 10, 20, 40, then at most 60 seconds.
 Success clears the streak and updates the remembered branch only when a push was saved.
+
+## Managed account requests
+
+| From            | Event                           | To and effect                                                                |
+| --------------- | ------------------------------- | ---------------------------------------------------------------------------- |
+| New link        | Ordinary account                | Unspecified. No managed answer                                               |
+| New link        | Project launch                  | Project. Keep first answer in project slot                                   |
+| New link        | Chat launch                     | Chat with ID. Keep first answer for that chat                                |
+| Any             | Worker starts                   | Carry the typed runner request, preserving its ID and purpose                |
+| Any             | Worker refused                  | Reply with failure and release worker                                        |
+| Managed         | Before turn                     | Return the existing empty success                                            |
+| Project or Chat | First request without rejection | Consume and return the matching first answer                                 |
+| Project         | Rejection or no first answer    | Discard any first answer and ask project provider                            |
+| Chat            | Rejection or no first answer    | Discard any first answer and verify the binding and account before answering |
+| Unspecified     | Managed OAuth request           | Reject with existing moved error                                             |
+| Ordinary server | Either callback                 | Use existing shared account handler                                          |
