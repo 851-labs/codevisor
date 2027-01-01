@@ -31,6 +31,8 @@ struct Workers {
     mac: worker.ClientEnd<mac_viewer.live.Job, mac_viewer.live.Output>
     priv mac_end: std.sync.Channel<worker.WorkerEnd<mac_viewer.live.Job, mac_viewer.live.Output>>
     desktops: worker.ClientEnd<desktops.Request, desktops.Event>
+    viewer_starts: std.sync.Channel<desktops.live.Start>
+    viewer_links: std.sync.Mutex<Vec<desktops.live.Window>>
     priv desktop_end: std.sync.Channel<worker.WorkerEnd<desktops.Request, desktops.Event>>
     terminals: worker.ClientEnd<console.Job, workspaces.TerminalEvent>
     priv terminal_end: std.sync.Channel<worker.WorkerEnd<console.Job, workspaces.TerminalEvent>>
@@ -142,6 +144,7 @@ fn Workers.open() -> Workers {
         previews: move previews, preview_end: move preview_end
         control_line: move control_line, control_end: move control_end
         mac: move mac, mac_end: move mac_end
+        viewer_starts: std.sync.Channel.new<desktops.live.Start>(16), viewer_links: std.sync.Mutex.new([])
         desktops: move screens, desktop_end: move desktop_end
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
@@ -187,6 +190,7 @@ fn Workers.run_while(
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {
     let servers = folders.servers()
+    let viewer_count = servers.len()
     scope {
         let companion = fork { run_companion(folders.server_data) }
         defer std.tasks.Task.cancel(move companion)
@@ -280,6 +284,8 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move directing)
         let viewing = fork { mac_viewer.live.run(k.mac_end) }
         defer std.tasks.Task.cancel(move viewing)
+        let viewers: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..viewer_count { viewers.push(fork { desktops.live.run_windows(k.viewer_starts) }) }
         let sharing = fork { desktops.live.run(k.desktop_end) }
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
@@ -315,6 +321,7 @@ fn Workers.run_while(
         let _ = k.transfers.flush(deadline, { id => .Flush(id) })
         let _ = k.files.with { mut l => l.flush(deadline) }
         let _ = k.machines.flush(deadline, { id => .Flush(id) })
+        for task in move viewers { std.tasks.Task.cancel(move task) }
     }
 }
 fn Workers.close(move k: Workers) {
@@ -325,7 +332,7 @@ fn Workers.close(move k: Workers) {
         audio, audio_end,
         mac, mac_end,
         sound, sound_end, phone, phone_end,
-        desktops, desktop_end,
+        desktops: screens, desktop_end, viewer_starts, viewer_links,
         machines, chats, chats_end
         documents, docs_end,
         filing, filing_end, startup, startup_end, layouts, layouts_end,
@@ -367,7 +374,8 @@ fn Workers.close(move k: Workers) {
     mac.close(move mac_end)
     sound.close(move sound_end)
     calls.Line.close(std.sync.Mutex.into_inner(move phone), move phone_end)
-    desktops.close(move desktop_end)
+    desktops.live.close_windows(move viewer_starts, move viewer_links)
+    screens.close(move desktop_end)
     terminals.close(move terminal_end)
     archives.close(move archives_end)
     uploads.close(move uploads_end)
