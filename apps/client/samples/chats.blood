@@ -167,6 +167,10 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
                         item: "cache", key: "tool:test", field: "rawOutput", revision: 1, bytes: 55
                     }]
                 })
+                .Did(client.chats.Step {
+                    id: "edit", title: "Edited cache.ts", kind: .Write, stage: .Done { exit: .None }
+                    patch: .Some("src/cache.ts\n-const key = prompt\n+const key = prefix + prompt")
+                })
                 .Said(client.chats.Message { id: "retry", text: "I fixed the cache key. I’ll run the tests again." })
                 .Did(client.chats.Step {
                     id: "retry", title: "Running tests", kind: .Command, summary: "bun test", stage: .Running

@@ -1,4 +1,4 @@
-namespace client.checkout
+namespace client.workspaces
 
 /// Longest increasing subsequence of lines unique on both sides. Repeated boilerplate is matched from the ends
 /// of each gap. Even with two entirely different files the work is bounded by O(n log n) and space by O(n).
@@ -41,11 +41,11 @@ priv fn lines(s: str) -> Vec<str> {
     else { let last = parts.len() - 1; parts[last].push("  ∖ No newline at end of file") }
     move parts
 }
-fn hunks(before: str, after: str) -> Vec<client.workspaces.Hunk> {
+pub fn hunks(before: str, after: str) -> Vec<Hunk> {
     let old = lines(before)
     let new = lines(after)
     let matches = anchors(old, new)
-    let out: Vec<client.workspaces.Hunk> = []
+    let out: Vec<Hunk> = []
     let i: u64 = 0
     let j: u64 = 0
     while i < old.len() || j < new.len() {
@@ -53,7 +53,7 @@ fn hunks(before: str, after: str) -> Vec<client.workspaces.Hunk> {
         let other = j
         while i < old.len() && j < new.len() && old[i] == new[j] { i += 1; j += 1 }
         if start < i {
-            out.push(client.workspaces.Hunk { old: start + 1, new: other + 1, body: .Context(old[start..i].to_vec()) })
+            out.push(Hunk { old: start + 1, new: other + 1, body: .Context(old[start..i].to_vec()) })
         }
         if i == old.len() && j == new.len() { break }
         let x = old.len()
@@ -62,7 +62,7 @@ fn hunks(before: str, after: str) -> Vec<client.workspaces.Hunk> {
             if anchor.old >= i && anchor.new >= j { x = anchor.old; y = anchor.new; break }
         }
         while x > i && y > j && old[x - 1] == new[y - 1] { x -= 1; y -= 1 }
-        out.push(client.workspaces.Hunk {
+        out.push(Hunk {
             old: i + 1, new: j + 1, body: .Replace { removed: old[i..x].to_vec(), added: new[j..y].to_vec() }
         })
         i = x

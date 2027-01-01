@@ -24,7 +24,7 @@ priv fn patch(f: api.GitDiffFile) -> client.workspaces.Patch {
         if f.status is .Deleted { return .DeletedEmpty }
         if f.status is .Added { return .CreatedEmpty }
     }
-    .Text(hunks(old, new))
+    .Text(client.workspaces.hunks(old, new))
 }
 priv fn changes(reply: api.Reply) -> Result<client.workspaces.Diff, api.Failure> {
     let result = match move reply.read<api.GitDiff>() { .Ok(v) => move v, .Err(e) => return .Err(move e) }

@@ -22,6 +22,7 @@ namespace client.chats
     pub revision: i64 = 0
     pub position: i64 = 0
     pub output: str = ""
+    pub patch: Option<str> = .None
     pub summary: str = ""
     pub bodies: Vec<Body> = []
     pub children: Vec<Step> = []

@@ -11,19 +11,30 @@ enum Fetch {
     Ask { at: client.chats.BodyPosition, text: str }
     Loading { id: core.RequestId, text: str }
     Here(str)
+    Patch(str)
     Failed(str)
 }
 fn body_id(source: client.chats.Body) -> transcript.RowId {
     row_id(source.item, "body ${source.key} ${source.field} ${source.revision} ${source.bytes}")
 }
-fn body_step(source: client.chats.Body, bodies: Vec<Reading>, start: str) -> transcript.WorkStep {
+fn body_step(
+    source: client.chats.Body, bodies: Vec<Reading>, start: str, kind: client.chats.StepKind
+) -> transcript.WorkStep {
     let id = body_id(source)
-    let name = match source.field { "rawInput" => "input", "rawOutput" => "output", _ => source.field.clone() }
+    let name = match source.field {
+        "rawInput" => "input", "rawOutput" => "output", "content" if kind is .Write => "diff"
+        _ => source.field.clone()
+    }
     let step = transcript.WorkStep { id: .Some(id), title: "Show full $name", detail: "Loading…" }
     for body in bodies {
         if body.line != id { continue }
         match body.progress {
             .Ask { .. } | .Loading { .. } => {}
+            .Patch(patch) => {
+                step.title = "Show less"
+                step.detail = ""
+                step.patch = .Some(patch.clone())
+            }
             .Here(text) => {
                 step.title = "Show less"
                 step.detail = if text.is_empty() { "No output" }
@@ -69,7 +80,9 @@ fn State.receive_body(mut s: State, event: client.chats.BodyEvent, now: u64) {
                     body.progress = .Ask { at: at.clone(), text: move text }
                     return
                 }
-                body.progress = .Here(move text)
+                body.progress = if body.source.field == "content" && client.chats.patch_body(text) is .Some(patch) {
+                    .Patch(move patch)
+                } else { .Here(move text) }
             }
         }
         let _ = changed.insert(body.owner.clone())
@@ -136,7 +149,7 @@ fn message_disclosure(source: client.chats.Body, bodies: Vec<Reading>) -> transc
         if body.line != id { continue }
         match body.progress {
             .Ask { .. } | .Loading { .. } => {}
-            .Here(_) => { step.title = "Show less"; step.detail = "" }
+            .Here(_) | .Patch(_) => { step.title = "Show less"; step.detail = "" }
             .Failed(reason) => step.detail = "$reason\nReopen to try again."
         }
     }
