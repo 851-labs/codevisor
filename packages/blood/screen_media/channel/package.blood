@@ -1,0 +1,12 @@
+/// Adapter: Codevisor Net endpoints and the v2 media channel.
+Package {
+    name: "screen_media.channel"
+    caps: []
+    ffi: Ffi {
+        symbols: ["cv_channel_call"]
+        common: Link { include_dirs: ["."] }
+        linux: Link { c_sources: ["linux/loader.c"], libs: ["dl", "pthread"] }
+        macos: Link { c_sources: ["mac/loader.c"] }
+        windows: Link { c_sources: ["windows/loader.c"] }
+    }
+}

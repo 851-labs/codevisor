@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "screen-channel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+codevisor-net = {path = "../../../net/crates/codevisor-net"}
+codevisor-media = {path = "../../../net/crates/codevisor-media"}
+tokio = {version = "1", features = ["rt-multi-thread", "sync", "time", "macros"]}
+anyhow = "1"
+hex = "0.4"
+ed25519-dalek = "3"
+serde_json = "1"

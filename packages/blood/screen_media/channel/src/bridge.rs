@@ -1,0 +1,142 @@
+use super::*;
+use tokio::runtime::{Builder, Runtime};
+
+enum State {
+    Ready,
+    Offered(String),
+    Watching(Session),
+}
+
+struct Bridge {
+    state: State,
+    reply: Vec<u8>,
+    endpoint: NetEndpoint,
+    rt: Runtime,
+}
+
+impl Bridge {
+    fn new() -> Result<Self> {
+        let rt = Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let endpoint = rt.block_on(NetEndpoint::bind(config()))?;
+        Ok(Self {
+            rt,
+            endpoint,
+            state: State::Ready,
+            reply: vec![],
+        })
+    }
+    fn call(&mut self, operation: u64, bytes: &[u8]) -> Result<Vec<u8>> {
+        match operation {
+            1 => Ok(serde_json::to_vec(&app())?),
+            2 => {
+                let args = serde_json::from_slice(bytes)?;
+                let body = start(&self.endpoint, &args)?;
+                self.state = State::Offered(field(&args, "hostKey")?.into());
+                Ok(serde_json::to_vec(&body)?)
+            }
+            3 => {
+                let State::Offered(host) = &self.state else {
+                    anyhow::bail!("no offer")
+                };
+                let grant = serde_json::from_slice(bytes)?;
+                let watched = self.rt.block_on(async {
+                    timeout(
+                        Duration::from_secs(15),
+                        connect(&self.endpoint, host, &grant),
+                    )
+                    .await
+                })??;
+                self.state = State::Watching(watched);
+                Ok(vec![])
+            }
+            _ => {
+                let State::Watching(session) = &mut self.state else {
+                    anyhow::bail!("not open")
+                };
+                match operation {
+                    4 => Ok(match session.inbox.try_recv() {
+                        Ok(data) => data,
+                        Err(mpsc::error::TryRecvError::Disconnected) => vec![0],
+                        Err(mpsc::error::TryRecvError::Empty) => vec![],
+                    }),
+                    5 if bytes.len() == 9 && bytes[0] < 8 => {
+                        session
+                            .media
+                            .ack_ltr(bytes[0], u64::from_be_bytes(bytes[1..].try_into()?));
+                        Ok(vec![])
+                    }
+                    6 if bytes.len() == 1 && bytes[0] < 8 => {
+                        session.media.request_refresh(bytes[0], true);
+                        Ok(vec![])
+                    }
+                    11..=18 => {
+                        self.rt.block_on(async {
+                            timeout(
+                                Duration::from_secs(1),
+                                session.send((operation - 10) as u8, bytes),
+                            )
+                            .await
+                        })??;
+                        Ok(vec![])
+                    }
+                    _ => anyhow::bail!("unknown operation"),
+                }
+            }
+        }
+    }
+}
+
+// One caller per worker. No borrowed data survives the call. A reply is
+// consumed by a separate copy call so the worker allocates exactly once.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn cv_media_v1(
+    handle: u64,
+    op: u64,
+    data: *const u8,
+    n: usize,
+    out: *mut u8,
+    len: usize,
+) -> u64 {
+    std::panic::catch_unwind(|| {
+        if op == 0 {
+            return Bridge::new().map_or(0, |b| Box::into_raw(Box::new(b)) as u64);
+        }
+        if handle == 0 {
+            return 0;
+        }
+        if op == 99 {
+            let mut b = unsafe { Box::from_raw(handle as *mut Bridge) };
+            b.state = State::Ready;
+            b.rt.block_on(b.endpoint.close());
+            return 1;
+        }
+        let b = unsafe { &mut *(handle as *mut Bridge) };
+        if op == 98 {
+            if len != b.reply.len() || len == 0 || out.is_null() {
+                return 0;
+            }
+            unsafe { std::ptr::copy_nonoverlapping(b.reply.as_ptr(), out, len) };
+            b.reply.clear();
+            return 1;
+        }
+        let input = if n == 0 {
+            &[][..]
+        } else {
+            if data.is_null() {
+                return 0;
+            }
+            unsafe { std::slice::from_raw_parts(data, n) }
+        };
+        match b.call(op, input) {
+            Ok(reply) => {
+                b.reply = reply;
+                b.reply.len() as u64 + 1
+            }
+            Err(_) => 0,
+        }
+    })
+    .unwrap_or(0)
+}

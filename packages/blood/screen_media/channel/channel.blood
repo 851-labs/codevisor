@@ -1,0 +1,24 @@
+namespace screen_media.channel
+
+pub shareable extern service Native {
+    fn call(handle: u64, op: u64, input: [u8], mut out: [u8]) -> u64 = "cv_channel_call"
+}
+
+pub fn call(handle: u64, op: u64, input: [u8]) -> Option<Vec<u8>> needs { Native } {
+    let output: Vec<u8> = []
+    let n = Native.call(handle, op, input, mut output)
+    if n == 0 || n > 33554433 { return .None }
+    if n > 1 {
+        output.resize_u8(n - 1, 0)
+        if Native.call(handle, 98, [], mut output) == 0 { return .None }
+    }
+    .Some(move output)
+}
+
+pub fn open() -> Option<u64> needs { Native } {
+    let output: Vec<u8> = []
+    let handle = Native.call(0, 0, [], mut output)
+    if handle == 0 { return .None }
+    .Some(handle)
+}
+pub fn close(handle: u64) needs { Native } { let _ = call(handle, 99, []) }

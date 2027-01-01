@@ -1,6 +1,6 @@
 namespace screen_media.decode
 
-pub extern service Native {
+pub shareable extern service Native {
     fn byte_stream() -> bool = "cv_tile_byte_stream"
     fn open() -> u64 = "cv_tile_open"
     fn close(handle: u64) = "cv_tile_close"

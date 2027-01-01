@@ -1,0 +1,100 @@
+namespace client.mac_viewer.live
+
+enum Decoder { Keyframe, Running(u64) }
+struct Video {
+    canvas: screen_media.Assembly
+    layout: screen_media.Layout
+    decoders: Vec<Decoder>
+}
+
+fn Video.new(f: screen_media.Frame) -> Option<Video> {
+    let layout = f.layout() ?? return .None
+    let canvas = screen_media.Assembly.new(f) ?? return .None
+    let decoders: Vec<Decoder> = []
+    for _ in 0..layout.count.to_u64() { decoders.push(.Keyframe) }
+    .Some(Video { canvas: move canvas, layout, decoders: move decoders })
+}
+fn Video.reset(mut v: Video, i: u64) needs { screen_media.decode.Native } {
+    if v.decoders[i] is .Running(handle) { screen_media.decode.Native.close(handle) }
+    v.decoders[i] = .Keyframe
+}
+fn Video.close(move v: Video) needs { screen_media.decode.Native } {
+    for d in move v.decoders { if d is .Running(handle) { screen_media.decode.Native.close(handle) } }
+}
+
+fn Video.decode(mut v: Video, f: screen_media.Frame, stream: u8, key: bool, move data: Vec<u8>)
+    -> screen_media.Outcome needs { screen_media.decode.Native } {
+    let i = stream.to_u64()
+    if i >= v.decoders.len() { return .Invalid }
+    let handle = match v.decoders[i] {
+        .Keyframe => {
+            if !key { return .Invalid }
+            let opened = screen_media.decode.Native.open()
+            if opened == 0 { return .Invalid }
+            v.decoders[i] = .Running(opened)
+            opened
+        }
+        .Running(h) => h
+    }
+    let format: screen_media.Format = if screen_media.decode.Native.byte_stream() { .AnnexB } else { .LengthPrefixed }
+    let _ = screen_media.prepare(mut data, format) ?? return .Invalid
+    let w = v.layout.width
+    let h = v.layout.rows(stream)
+    let pixels = Vec.filled(w * h * 4, 0u8)
+    if !screen_media.decode.Native.decode(handle, data, w, h, mut pixels) { return .Invalid }
+    v.canvas.receive(f, stream, move pixels)
+}
+
+fn Media.frame(mut m: Media, packet: Vec<u8>) needs {
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+} {
+    if packet.len() < 2 || packet[1] >= 8 { return }
+    let stream = packet[1]
+    let i = stream.to_u64()
+    let result = screen_media.Outcome.Waiting
+    if packet[0] == 10 {
+        if move std.mem.take(mut m.video) is .Some(v) {
+            if i < v.decoders.len() {
+                v.reset(i)
+                result = v.canvas.skipped(stream)
+                let _ = screen_media.channel.call(m.handle, 6, [stream])
+            }
+            m.video = .Some(move v)
+        }
+    } else {
+        if packet.len() < 14 { return }
+        let end = 14 + packet[4].to_u64()
+        if end >= packet.len() { return }
+        let f = screen_media.metadata(packet[14..end]) ?? return
+        let layout = f.layout() ?? return
+        if stream >= layout.count { return }
+        if m.video is .Some(previous) && previous.layout != layout {
+            if packet[2] == 0 { return }
+            if move std.mem.take(mut m.video) is .Some(old) { Video.close(move old) }
+        }
+        let v = std.mem.take(mut m.video) ?? Video.new(f) ?? return
+        result = v.decode(f, stream, packet[2] == 1, packet[end..].to_vec())
+        if result is .Invalid {
+            v.reset(i)
+            let _ = screen_media.channel.call(m.handle, 6, [stream])
+        } else if packet[5] == 1 {
+            let ack = Vec.filled(9, 0u8)
+            ack[0] = stream
+            for j in 0..8 { ack[j + 1] = packet[j + 6] }
+            let _ = screen_media.channel.call(m.handle, 5, ack)
+        }
+        m.video = .Some(move v)
+    }
+    if result is .Picture && m.video is .Some(video) {
+        let rgba = video.canvas.picture() ?? return
+        let frame = rfb.Bitmap {
+            width: video.layout.width.to_u16(), height: video.layout.height.to_u16(), rgba: move rgba
+        }
+        if m.number == 0 {
+            let _ = m.connection.on(.FirstFrame(.ViewOnly), worker.now_ms())
+            m.events.push(.Desktop(.Connection(m.connection.clone())))
+        }
+        m.number += 1
+        m.events.push(.Desktop(.Picture { frame: move frame, number: m.number }))
+    }
+}

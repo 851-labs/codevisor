@@ -1,0 +1,6 @@
+/// Words: viewing a Mac in the desktop pane.
+Package {
+    name: "client.mac_viewer"
+    caps: []
+    deps: [Dep { name: "client.desktops" }, Dep { name: "client.workspaces" }]
+}

@@ -1,0 +1,34 @@
+namespace client.mac_viewer.live
+
+test "A missing preferred display never opens another screen" {
+    let q = query("viewer", "capabilities", .None, "", .None)
+    assert q.body.contains(r#""viewerId":"viewer""#)
+    let h = Host {
+        version: 1, status: "available", displays: [Display { id: "wide", name: "Wide", width: 1200, height: 800 }]
+        engines: .Some(["v2"]), abilities: .Some(["app-sessions", "display-switch"])
+        reason: .None, message: .None, holder_name: .None, display: .None, challenge: .None
+        media: .None, session: .None
+    }
+    assert h.refusal("wide") is .None
+    assert h.refusal("missing") is .Some(.NoDisplay)
+    h.status = "stopped"
+    h.reason = .Some("stopped-on-host")
+    assert h.refusal("wide") is .Some(.StoppedOnHost)
+    h.reason = .Some("taken-over")
+    h.holder_name = .Some("Tablet")
+    assert h.refusal("wide") == .Some(.TakenOver(.Some("Tablet")))
+}
+
+test "A simulator is targeted by UDID even on a host without a desktop" {
+    let target = "simulator:01234567-89ab-cdef-0123-456789abcdef"
+    let q = query("viewer", "capabilities", .None, target, .None)
+    assert q.body.contains(target)
+    let h = Host {
+        version: 1, status: "available", displays: []
+        engines: .Some(["v2"]), abilities: .Some(["app-sessions"])
+        reason: .None, message: .None, holder_name: .None, display: .None, challenge: .None
+        media: .None, session: .None
+    }
+    assert h.refusal(target) is .None
+    assert h.refusal("") is .Some(.UpdateNeeded)
+}

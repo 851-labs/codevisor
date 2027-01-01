@@ -1,0 +1,103 @@
+namespace client.mac_viewer.live
+
+@derive(std.Json) struct Display { id: str, name: str, width: u64, height: u64 }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Challenge { host_key: str, nonce: str }
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Grant {
+    endpoint_id: str, relay_url: Option<str>, direct_addrs: Vec<str>, token: str
+}
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Host {
+    version: u64, status: str, reason: Option<str>, message: Option<str>, holder_name: Option<str>
+    displays: Vec<Display>, display: Option<Display>, challenge: Option<Challenge>
+    engines: Option<Vec<str>>, abilities: Option<Vec<str>>, media: Option<Grant>, session: Option<str>
+}
+
+fn Host.refusal(h: Host, display: str) -> Option<client.desktops.Failure> {
+    if h.version != 1 { return .Some(.UpdateNeeded) }
+    if h.status != "available" && h.status != "busy" { return .Some(h.failure()) }
+    let abilities = h.abilities ?? return .Some(.UpdateNeeded)
+    let engines = h.engines ?? return .Some(.UpdateNeeded)
+    let target = display.starts_with("simulator:")
+    if !abilities.contains("app-sessions") || (!target && !abilities.contains("display-switch")) {
+        return .Some(.UpdateNeeded)
+    }
+    if !engines.contains("v2") {
+        return .Some(.UpdateNeeded)
+    }
+    if target { return .None }
+    if h.displays.is_empty() { return .Some(.NoDisplay) }
+    if display != "" && !h.displays.any({ d => d.id == display }) { return .Some(.NoDisplay) }
+    .None
+}
+
+fn Host.failure(h: Host) -> client.desktops.Failure {
+    match h.reason ?? "" {
+        "display-asleep" => .DisplayAsleep
+        "display-unavailable" | "no-display" => .NoDisplay
+        "permission-missing" => .PermissionMissing
+        "session-switched" => .SessionSwitched
+        "stopped-on-host" => .StoppedOnHost
+        "taken-over" => .TakenOver(h.holder_name.clone())
+        "in-use" => .InUse(h.holder_name.clone())
+        "update-needed" => .UpdateNeeded
+        "nothing-to-view" => .NothingToView(h.message.clone())
+        _ if h.status == "permission-required" => .PermissionMissing
+        _ => if h.status == "busy" { .InUse(h.holder_name.clone()) } else { .Unclassified(h.message.clone()) }
+    }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Query {
+    version: u64 = 1, operation: str, workspace_id: str, pane_id: str, viewer_id: str
+    app: Option<api.Json>, display_id: Option<str>, session: Option<str>
+}
+fn query(id: str, operation: str, app: Option<api.Json>, display: str, session: Option<str>) -> api.Request {
+    let q = Query {
+        operation: operation.clone(), workspace_id: id.clone(), pane_id: id.clone(), viewer_id: id.clone()
+        app: app.clone(), display_id: if display.starts_with("simulator:") { .Some(display.clone()) } else { .None }
+        session: session.clone()
+    }
+    api.Request { method: .Post, path: "/v1/screen-sharing", body: std.json.encode(q) }
+}
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct Offer {
+    host_key: str, nonce: str, viewer_id: str, display_id: str
+}
+
+struct Owner {
+    id: str, at: api.Address, display: str, session: Option<str> = .None
+}
+
+fn Owner.ask(o: Owner, operation: str, app: Option<api.Json>) -> Option<Host> needs { api.Transport } {
+    let q = query(o.id, operation, app, o.display, o.session)
+    api.Transport.send(o.at, q).read<Host>().ok()
+}
+
+fn Owner.stop(o: Owner) needs { api.Transport } {
+    if o.session is .Some(_) { let _ = o.ask("stop", .None) }
+}
+
+fn Owner.start(mut o: Owner, handle: u64) -> Option<client.desktops.Failure>
+    needs { api.Transport, screen_media.channel.Native } {
+    let data = screen_media.channel.call(handle, 1, []) ?? return .Some(.UnsupportedOnThisDevice)
+    let app = api.Json { text: std.text.from_utf8_lossy(data) }
+    let host = o.ask("capabilities", .Some(app)) ?? return .Some(.CantReach)
+    if host.refusal(o.display) is .Some(why) { return .Some(why.clone()) }
+    for _ in 0..3 {
+        let c = host.challenge ?? return .Some(.UpdateNeeded)
+        let offer = Offer {
+            host_key: c.host_key, nonce: c.nonce, viewer_id: o.id.clone(), display_id: o.display.clone()
+        }
+        let input = std.bytes.of_str(std.json.encode(offer))
+        let bytes = screen_media.channel.call(handle, 2, input) ?? return .Some(.UpdateNeeded)
+        let request = api.Request { method: .Post, path: "/v1/screen-sharing", body: std.text.from_utf8_lossy(bytes) }
+        host = api.Transport.send(o.at, request).read<Host>().ok() ?? return .Some(.CantReach)
+        if host.reason == .Some("proof-rejected") { continue }
+        o.session = host.session.clone()
+        if host.version != 1 || host.status != "connecting" { return .Some(host.failure()) }
+        let grant = host.media ?? return .Some(.NetworkBlocked)
+        if screen_media.channel.call(handle, 3, std.bytes.of_str(std.json.encode(grant))) is .None {
+            return .Some(.NetworkBlocked)
+        }
+        return .None
+    }
+    .Some(.PermissionMissing)
+}
