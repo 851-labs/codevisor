@@ -98,8 +98,6 @@ fn entry_of_file(f: client.workspaces.Entry) -> Entry {
     Entry.new(.File(f.path.clone()), .Files, f.name, client.icons.for_file(f.path), folder)
 }
 
-/// How many steps of `SearchQuery.distance` a setting stands back. A command that has the word comes before it.
-priv const SETTING_STEPS: u64 = 15
 /// How many of a section a search shows. Whoever wants another one types on.
 priv const MOST_OF_SECTION: u64 = 12
 
@@ -112,13 +110,16 @@ fn find(all: Vec<Entry>, query: str, usage: kit.Usage, workspace: str) -> Vec<ki
         return in_sections(all, [i for i in 0..all.len()], order, all.len(), workspace)
     }
     let found = kit.closest([q.distance(e.text) for e in all]) { (i, far) -> u64 =>
-        // The title itself is always the first. Whoever types "feed" wants to see it, though, and not its setting.
-        let (is_setting, near) = (all[i].section is .Settings, kit.MOST_USAGE_STEPS - usage.steps(all[i].row.id))
-        if is_setting { far + near + SETTING_STEPS } else if far == 0 { 0 } else { far + near }
+        if far == 0 { 0 } else { far + kit.MOST_USAGE_STEPS - usage.steps(all[i].row.id) }
     }
-    // The section with the best match is the first.
+    // A filename or settings row can match exactly. Keep both behind the matching commands and destinations.
     let order: Vec<Section> = []
-    for i in found { if !order.contains(all[i].section) { order.push(all[i].section) } }
+    for secondary in [false, true] {
+        for i in found {
+            let section = all[i].section
+            if (section is .Files | .Settings) == secondary && !order.contains(section) { order.push(section) }
+        }
+    }
     in_sections(all, found, order, MOST_OF_SECTION, workspace)
 }
 priv fn in_sections(

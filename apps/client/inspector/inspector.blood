@@ -246,8 +246,12 @@ pub fn State.restore_tab(mut s: State, key: str) {
     for section in Section.values() { if section.id() == key { s.select(section); return } }
 }
 /// The sections that there are now: the id of each, its title and its icon.
-pub fn State.choices(s: State, harness: str) -> Vec<(str, str, kit.Symbol)> {
-    [(one.id(), one.title(), one.segment(harness).symbol.clone()) for one in s.sections()]
+pub fn State.choices(
+    s: State, harness: str, machine: Option<view client.workspaces.Machine>
+) -> Vec<(str, str, kit.Symbol)> {
+    let sandbox = machine is .Some(m) && m.sandbox.is_some()
+    [(one.id(), one.title(), one.segment(harness).symbol.clone()) for one in s.sections()
+        if !sandbox || !(one is .Machine)]
 }
 
 pub fn State.readable_transcript(s: State) -> Option<client.workspaces.ChatPlace> {

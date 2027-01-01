@@ -357,7 +357,7 @@ pub fn command_palette<Msg: std.Clone>(
     let h = if o.shape is .Window { list_h } else { 0.0 }
     palette_search_field(mut v, s.query, o, ui.Size { w: r.w, h }, list, p, send)
     if !s.is_embedded { v.key(.Escape, ui.Mods {}, send(.Dismiss)) }
-    for one in o.shortcuts { v.key(one.key, one.mods, send(.Key(one))) }
+    for one in o.shortcuts { v.key_first(one.key, one.mods, send(.Key(one))) }
     v.end(move head)
     v.end(move on)
     v.end(move panel)
