@@ -1,0 +1,98 @@
+namespace client.sidebar
+
+@derive(Eq, Show) pub struct Tab {
+    pub workspace: client.workspaces.WorkspaceId
+    pub id: str
+}
+fn Tab.key(t: Tab) -> str { "tab:${t.workspace.text.len()}:${t.workspace.text}:${t.id}" }
+
+struct Strip {
+    items: Vec<kit.tab_bar.Tab>
+    active: str
+}
+
+fn State.append_workspace(
+    s: State, mut rows: Vec<kit.navigation.Item>, w: client.workspaces.Workspace,
+    known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+) {
+    let row = workspace_row(w, known, mode, move parent)
+    let strip = try s.strips.get(w.id)
+    let count = if strip is .Ok(data) { data.items.len() } else { w.tabs.len() }
+    if count < 2 { rows.push(move row); return }
+    let expanded = s.expanded.contains(w.id)
+    row.is_expanded = .Some(expanded)
+    let indentation = row.indentation + 20.0
+    let owner = row.id.clone()
+    rows.push(move row)
+    if !expanded { return }
+    if strip is .Ok(data) {
+        for t in data.items { rows.push(nested(w.id, t.id, t.title, t.symbol, owner, indentation)) }
+    } else {
+        for t in w.tabs {
+            let symbol = client.icons.for_tab(t.content).symbol()
+            rows.push(nested(w.id, t.id.text, t.title, symbol, owner, indentation))
+        }
+    }
+}
+
+priv fn nested(
+    workspace: client.workspaces.WorkspaceId, id: str, title: str, symbol: kit.Symbol, owner: str, indent: f32
+) -> kit.navigation.Item {
+    let tab = Tab { workspace: workspace.clone(), id: id.clone() }
+    let row = kit.navigation.Item.new(tab.key(), title, symbol.clone())
+    row.parent = .Some(owner.clone())
+    row.indentation = indent
+    row.accessibility_label = "$title, nested tab"
+    row.actions = [kit.navigation.Action { symbol: client.icons.Icon.Dismiss.symbol(), label: "Close Tab" }]
+    row
+}
+
+fn State.tab(s: State, id: str) -> Option<Tab> {
+    if !id.starts_with("tab:") { return .None }
+    let item = s.list.item(id) ?? return .None
+    let parent = item.parent.clone() ?? return .None
+    let .Some(.Workspace(workspace)) = Selection.of_row(parent) else { return .None }
+    let prefix = "tab:${workspace.text.len()}:${workspace.text}:"
+    if !id.starts_with(prefix) { return .None }
+    .Some(Tab { workspace: workspace.clone(), id: id[prefix.len()..].clone() })
+}
+
+pub fn State.follow(
+    mut s: State, known: client.workspaces.Snapshot, selection: Selection, id: client.workspaces.WorkspaceId,
+    items: Vec<kit.tab_bar.Tab>, active: str, now: u64
+) {
+    let changed = (try s.strips.get(id)) is .Ok(old) && old.items != items
+    let first = !s.strips.contains(id)
+    if first || changed {
+        let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
+        if changed || s.expanded.contains(id) { s.show(known, selection, now) }
+    } else if (try s.strips.get(id)) is .Ok(strip) {
+        if strip.active == active { return }
+        let _ = s.strips.insert(id.clone(), Strip { items: items.clone(), active: active.clone() })
+    }
+    if selection is .Workspace(key) && key == id && s.expanded.contains(id) {
+        s.list.select(Tab { workspace: id.clone(), id: active.clone() }.key(), now)
+    }
+}
+
+fn State.target(s: State, id: str) -> Option<Out> {
+    if s.tab(id) is .Some(tab) { return .Some(.Tab(tab.clone(), .Open)) }
+    Selection.of_row(id).map({ move one => match move one {
+        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key)
+    } })
+}
+
+fn State.tab_position(s: State, tab: Tab, before: Option<str>) -> Option<u64> {
+    let owner = Selection.Workspace(tab.workspace.clone()).row_id()
+    let at = 0u64
+    for row in s.list.items() {
+        if row.parent != .Some(owner.clone()) || row.id == tab.key() { continue }
+        if before == .Some(row.id.clone()) { return .Some(at) }
+        at += 1
+    }
+    if before.is_none() { .Some(at) } else { .None }
+}
+
+pub fn State.focus_id(s: State) -> ui.Id { s.list.focus_id() }
+
+pub fn State.select_tab(mut s: State, tab: Tab, now: u64) { s.list.select(tab.key(), now) }

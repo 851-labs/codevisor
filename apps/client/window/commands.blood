@@ -212,7 +212,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .Back | .Forward => {}
         .NextRow | .PreviousRow => {
             if s.side is .Bots { s.bots.step(c is .PreviousRow, now) }
-            else { s.step_sidebar(c is .PreviousRow, false, now) }
+            else { s.step_sidebar(c is .PreviousRow, false, mut cmds) }
         }
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
@@ -230,8 +230,8 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .ToggleSidebar => s.panes.toggle(.Sidebar, now)
         .ToggleInspector => s.panes.toggle(.Inspector, now)
-        .NextWorkspace => s.step_sidebar(false, true, now)
-        .PreviousWorkspace => s.step_sidebar(true, true, now)
+        .NextWorkspace => s.step_sidebar(false, true, mut cmds)
+        .PreviousWorkspace => s.step_sidebar(true, true, mut cmds)
         // Without a page there is only the window to close, and the app ends with its last window.
         .Close | .CloseWindow | .Quit => s.quit(mut cmds)
         .Settings => s.open_settings(.None, mut cmds)
