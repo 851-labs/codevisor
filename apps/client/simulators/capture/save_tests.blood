@@ -1,0 +1,8 @@
+namespace client.simulators.capture
+
+test "A screenshot has a device query and only PNG data can replace the selected file" {
+    let q = request("phone")
+    assert q.method is .Get && q.path == "/v1/simulators/screenshot?udid=phone"
+    assert !png([]) && !png([123, 34, 101, 114, 114, 111, 114, 34, 125])
+    assert png([137, 80, 78, 71, 13, 10, 26, 10, 0])
+}

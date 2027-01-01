@@ -1,0 +1,56 @@
+namespace client.simulator
+
+enum Screenshot {
+    Idle
+    Choosing(client.simulators.Target)
+    Submit(client.simulators.Target, str)
+    Writing(core.RequestId)
+    Saved
+    Failed(str)
+}
+fn Screenshot.busy(s: Screenshot) -> bool { s is .Choosing(_) | .Submit(_, _) | .Writing(_) }
+
+fn State.choose_path(mut s: State, id: client.simulators.StreamId, mut c: ui.Cmds<Msg>) {
+    if s.shot.busy() || !(s.settings is .Closed) { return }
+    let .Showing(a, _) = s.screen else { return }
+    if a.id != id || s.visible_target() != .Some(a.target.clone()) { return }
+    let device = s.manager.running() ?? return
+    let name = device.name.replace("/", "-").replace("\\", "-")
+    s.shot = .Choosing(a.target.clone())
+    c.save_file(ui.FilePanel { name: "Simulator Screenshot - $name.png" }, .Chosen)
+}
+
+fn State.chosen(mut s: State, paths: [str]) {
+    if !(s.shot is .Choosing(_)) { return }
+    let .Choosing(target) = move std.mem.replace(mut s.shot, .Idle) else { return }
+    if paths.is_empty() || paths[0].is_empty() || s.visible_target() != .Some(target.clone()) { return }
+    s.shot = .Submit(move target, paths[0].clone())
+}
+
+pub fn State.save_screenshot(mut s: State) -> bool needs { client.simulators.Screenshots } {
+    if s.shot is .Submit(target, path) {
+        s.shot = .Writing(client.simulators.Screenshots.save(target, path))
+        return true
+    }
+    false
+}
+
+pub fn State.saved(mut s: State, result: client.simulators.Saved) -> bool {
+    if s.shot is .Writing(id) && id == result.id {
+        s.shot = match result.result { .Ok(_) => .Saved, .Err(why) => .Failed(why.message()) }
+        return true
+    }
+    false
+}
+fn Screenshot.status(s: Screenshot, p: kit.Palette, mut v: ui.View<Msg>) {
+    let text = match s {
+        .Idle | .Choosing(_) => return
+        .Submit(_, _) | .Writing(_) => "Saving screenshot…"
+        .Saved => "Screenshot saved"
+        .Failed(why) => why.clone()
+    }
+    v.row("status", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.SPACE_S }) { mut v =>
+        v.text("message", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        if !s.busy() { kit.button(mut v, "dismiss", "Dismiss", kit.Button { size: .Small }, p, .Dismiss) }
+    }
+}

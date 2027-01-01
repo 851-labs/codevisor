@@ -2,7 +2,8 @@ namespace client.simulator
 
 enum Page { Devices, Types, Versions(str), Name(str, str, str), Rename(str) }
 pub enum Msg {
-    Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
+    Screenshot(client.simulators.StreamId), Chosen, Dismiss
+    Manage, Settings, Done, Options(Picker), Change(api.SimulatorSettingsChange)
     Screen(ScreenEvent)
     Device(client.simulators.Msg), Pick(kit.ComboPanelMsg), Focus(ui.Id)
     Retry, New, Rename, Edit(str), Save, Cancel
@@ -10,6 +11,7 @@ pub enum Msg {
 pub struct State {
     pub manager: client.simulators.Manager
     priv settings: client.simulators.Settings = .Closed
+    priv shot: Screenshot = .Idle
     priv screen: Screen = .Detached
     priv page: Page = .Devices
     priv panel: kit.ComboPanelState = kit.ComboPanelState.new()
@@ -91,6 +93,19 @@ pub fn State.update(mut s: State) -> bool needs { client.simulators.Simulators }
 
 pub fn State.on(mut s: State, move msg: Msg, mut c: ui.Cmds<Msg>) {
     match move msg {
+        .Screenshot(id) => s.choose_path(id, mut c)
+        .Chosen => s.chosen(c.paths())
+        .Dismiss => if !s.shot.busy() { s.shot = .Idle }
+        .Manage => if s.manager.running() is .Some(_) {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Restart", .Device(.Restart))
+            menu.item("Shut Down", .Device(.Shutdown))
+            menu.line()
+            menu.item("Rename…", .Rename)
+            menu.item("Delete…", .Device(.Delete))
+            menu.destructive()
+            c.pull_down(move menu)
+        }
         .Settings => if s.manager.running() is .Some(_) { s.settings = .Opening }
         .Done => s.settings = .Closed
         .Options(picker) => if s.settings.shown() is .Some(value) && s.manager.target() is .Some(target) {

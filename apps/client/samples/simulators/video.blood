@@ -28,3 +28,16 @@ priv fn chart(orientation: client.simulators.Orientation) -> Vec<client.simulato
     }
     [.Geometry(move geometry), .Picture(move frame)]
 }
+
+/// Sample windows never write a file selected on the person's machine.
+pub layer Screenshots: client.simulators.Screenshots {
+    let events: std.sync.Mutex<Vec<client.simulators.Saved>> = std.sync.Mutex.new([])
+    fn save(target: client.simulators.Target, path: str) -> core.RequestId {
+        let id = core.RequestId.new(1)
+        events.with { mut q =>
+            q.push(client.simulators.Saved { id, result: .Err(.Sample) })
+        }
+        id
+    }
+    fn results() -> Vec<client.simulators.Saved> { events.with { mut q => std.mem.take(mut q) } }
+}

@@ -9,6 +9,7 @@ struct Commands {
     items: Vec<kit.CommandPaletteItem> = []
     /// What the menu bar says, to give it to the system only when that changes.
     menu_bar: str = ""
+    simulator: Option<client.simulator.Commands> = .None
 }
 fn Commands.new() -> Commands {
     Commands { keymap: kit.commands.Keymap.new([c.for_kit() for c in Command.values()]) }
@@ -184,6 +185,7 @@ priv fn Command.closes_settings(c: Command) -> bool {
 }
 /// Whether the window can do it now.
 priv fn State.can_run(s: State, c: Command) -> bool {
+    if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.is_open() { return c is .Close | .CloseWindow | .Quit | .Undo | .Redo }
     if s.settings.is_some() && (c is .Back | .Forward) { return false }
     if c is .Back { return s.history.back.any({ d => s.can_visit(d) }) }
@@ -276,10 +278,17 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
 }
 
 /// Gives the system the menu bar when something in it is different.
+priv fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
+    if s.preview.is_open() || s.settings.is_some() { return .None }
+    if s.simulator is .Some(part) { return part.commands() }
+    .None
+}
 fn State.refresh_menu_bar(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let says = "${s.appearance == .System} ${s.appearance == .Dark}"
     for c in Command.values() { says.push(" ${s.can_run(c)}") }
-    if says == s.commands.menu_bar { return }
+    let device = s.simulator_commands()
+    if says == s.commands.menu_bar && s.commands.simulator == device { return }
+    s.commands.simulator = device
     cmds.menu_bar(s.menu_bar())
     s.commands.menu_bar = move says
 }
@@ -328,6 +337,9 @@ priv fn State.menu_bar(s: State) -> ui.Menu<Msg> {
         w.line()
         w.menu("Appearance") { mut a => kit.add_appearance_items(mut a, s.appearance) { look => .SetAppearance(look) } }
         w.standard(.FullScreen)
+    }
+    if s.simulator_commands() is .Some(items) {
+        items.add(mut m) { move action => .Simulator(move action) }
     }
     m.menu("Window") { mut w =>
         w.standard(.Minimize)

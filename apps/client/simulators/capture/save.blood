@@ -1,0 +1,57 @@
+namespace client.simulators.capture
+
+pub enum Job { Save(core.RequestId, client.simulators.Target, str), Flush(u64) }
+
+pub layer Live(line: view worker.ClientEnd<Job, client.simulators.Saved>): client.simulators.Screenshots {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn save(target: client.simulators.Target, path: str) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send_latest(.Save(id, target.clone(), path.clone()), { _ => false })
+        id
+    }
+    fn results() -> Vec<client.simulators.Saved> { line.take_events() }
+}
+
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.simulators.Saved>>) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) {
+        match job {
+            .Flush(id) => line.mark_flushed(id)
+            .Save(id, target, path) => line.post(client.simulators.Saved { id, result: download(target, path) })
+        }
+    }
+}
+
+fn request(udid: str) -> api.Request {
+    let q = api.Request.new(.Get, "/v1/simulators/screenshot")
+    q.add_query("udid", udid)
+    q
+}
+
+priv fn download(target: client.simulators.Target, path: str) -> Result<(), client.simulators.SaveFailure> needs {
+    client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll
+} {
+    let host = match move client.calls.Addresses.address(target.machine) {
+        .Ok(at) => move at
+        .Err(reason) => return .Err(.Host(reason.message()))
+    }
+    match move api.live.transfer(host, request(target.udid), []) {
+        .Err(reason) => .Err(.Host(reason.message()))
+        .Ok(bytes) => {
+            if !png(bytes.view_of()) { return .Err(.InvalidImage) }
+            if (try std.sys.Fs.write_atomic(path, bytes.view_of())) is .Err(_) {
+                return .Err(.Disk)
+            }
+            .Ok(())
+        }
+    }
+}
+fn png(data: [u8]) -> bool {
+    let signature: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    if data.len <= 8 { return false }
+    for i in 0..8 { if data[i] != signature[i] { return false } }
+    true
+}
