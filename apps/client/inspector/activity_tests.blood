@@ -117,3 +117,29 @@ test "closing a task or opening a schedule ignores delayed task answers and time
     assert a.detail is .Automation(name, _) && name == "digest"
     assert a.detail.panel() is .Opening { anchor: target } && target == anchor
 }
+
+test "retrying unavailable output leaves other cards alone and a rejected stop brings back the task" {
+    let a = Activity {}
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(5)
+    let task: client.inspections.Task = .Local("main", "index")
+    a.local = .Ready(id, client.inspections.SessionTasks {
+        background_tasks: [api.BackgroundTask {
+            id: "index", task_type: "shell", description: "Rebuild index", status: "running", can_stop: .Some(true)
+        }]
+    })
+    let _ = a.on(.Inspect(task.clone(), ui.key("row")), mut c)
+    a.detail.start(id)
+    a.detail.finish(id, .Err(.Unreachable { reason: "Offline" }))
+    let _ = a.on(.RetryOutput, mut c)
+    assert a.detail is .Output(_, _, .Needed) && a.local is .Ready(_, _)
+    let _ = a.on(.Propose(.Stop(task.clone())), mut c)
+    assert a.operation.pending(.Stop(task.clone())) && a.detail is .Closed
+    a.start(.Change, id)
+    a.changed(id, .Err(.Unreachable { reason: "Offline" }))
+    assert !a.operation.pending(.Stop(task.clone())) && a.task_status(task) == "running"
+    let _ = a.on(.Accept, mut c)
+    a.start(.Change, id)
+    a.changed(id, .Ok(()))
+    assert a.local is .Due(list) && list.background_tasks.is_empty()
+}

@@ -55,7 +55,7 @@ pub enum Intent {
     ChildMenu(str)
     OutputMenu
     CopyOutput
-    Close
+    RetryOutput
     Propose(client.inspections.Action)
     Accept
     Cancel
@@ -89,11 +89,27 @@ fn Activity.changed(mut a: Activity, id: core.RequestId, move result: Result<(),
                 if op is .Stop(_) { a.detail = .Closed }
                 a.refresh()
                 if op is .Archive(chat) && a.children is .Due(rows) {
-                    let kept: Vec<api.AgentSummary> = []
-                    for row in rows.items {
-                        if row.agent_id != chat { kept.push(row.clone()) }
-                    }
-                    a.children = .Due(api.AgentList { items: move kept })
+                    a.children = .Due(api.AgentList { items: [r.clone() for r in rows.items if r.agent_id != chat] })
+                }
+                if op is .RemoveSubscription(key) && a.subscriptions is .Due(rows) {
+                    a.subscriptions = .Due(api.PluginEventSubscriptionsResponse {
+                        subscriptions: [r.clone() for r in rows.subscriptions if r.id != key]
+                    })
+                }
+                if op is .RemoveFiles(_, machine) && a.mirrors is .Due(rows) {
+                    a.mirrors = .Due(client.inspections.Mirrors {
+                        items: [r.clone() for r in rows.items if r.machine.machine_id != machine]
+                    })
+                }
+                if op is .Stop(.Local(_, key)) && a.local is .Due(rows) {
+                    a.local = .Due(client.inspections.SessionTasks {
+                        background_tasks: [r.clone() for r in rows.background_tasks if r.id != key]
+                    })
+                }
+                if op is .Stop(.Remote(_, key)) && a.remote is .Due(rows) {
+                    a.remote = .Due(client.inspections.RemoteTasks {
+                        items: [r.clone() for r in rows.items if r.task_id != key]
+                    })
                 }
                 a.operation = .Idle
             }
@@ -128,7 +144,7 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
         .CopyOutput => if a.detail is .Output(_, _, data) && data.data() is .Some(output) {
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }
-        .Close => a.detail = .Closed
+        .RetryOutput => a.detail.refresh()
         .PollRemote(id) => if a.remote.completed(id) { a.remote.refresh() }
         .Follow(id) => if a.detail is .Output(_, _, data) && data is .Ready(old, _) && old == id {
             a.detail.refresh()

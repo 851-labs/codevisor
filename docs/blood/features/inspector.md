@@ -17,19 +17,19 @@ Items checked only with sample data stay here until they work against a real ser
 - [ ] (M) See my machine’s processor and graphics history, memory, disk and uptime change under load, including a machine with no GPU reading. Keep missing readings distinct from zero.
 - [ ] (M) See connection latency and when it is being measured, separately from the time spent waiting for a stats reply. Keep the last readings through a disconnect.
 - [ ] (M) See background tasks from the main chat and remote machines together. Tell a finished task from one that disappeared or is still waiting for a remote update.
-- [ ] (M) Open task details, follow long output as it arrives and copy the whole output, including lines above the visible area.
+- [ ] (M) Follow long task output as it arrives and copy all of it, including lines above the visible area. waits for a scratch harness with task output
 - [ ] (M) Jump from a task to the exact tool in the chat or to its terminal, even when the turn is folded or the chat is not open.
-- [ ] (M) Stop a local or remote task, see that the stop is pending and get the task back if the stop fails. Prevent changes while its machine is offline.
+- [ ] (M) Stop a local or remote task, see that the stop is pending and confirm the task is gone after success. waits for a scratch harness with stoppable tasks
 - [ ] (M) See images and timed videos from messages and tools, load past 60 items and open previews, including photos from an older server.
 - [ ] (M) Browse past 100 links, see site details and previews, copy a destination and open it in my default browser.
 - [ ] (M) Open a link inside the current workspace and come back to the chat. waits for client-files
 - [ ] (S) Keep existing media and links marked as stale offline, retry a failed page and distinguish a failed load from an empty list.
 - [ ] (M) Open or preview the right desktop from Machine without starting a second viewer. waits for client-desktops
 - [ ] (M) See new tasks, child agents and automations as the chat produces output or the workspace changes, without switching tabs.
-- [ ] (M) Read an automation’s schedule, trigger, event, instructions, pause reason and next wake in local time.
-- [ ] (S) Confirm that removing an automation stops future wakes, and keep it visible if removal fails.
-- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request.
-- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails.
+- [ ] (M) See why a paused automation stopped waking the chat. waits for a paused scratch automation
+- [ ] (S) Keep the automation visible if removal fails. waits for a scratch server that refuses removal
+- [ ] (M) See where files are mirrored, copy the path and distinguish loading, up to date, sync failure and a failed list request. waits for a second scratch machine
+- [ ] (M) Confirm which machine’s mirrored files will be removed and recover if the removal fails. waits for a second scratch machine
 - [ ] (S) Hide Machine while a sandbox target is pending or starting and return to Info if necessary. waits for client-sandboxes
 - [ ] (S) Open the bot’s full transcript from Debug when Developer Mode is on.
 - [ ] (L) On a phone, drag the page and pill together, pause halfway, reverse direction and land by swipe speed and distance with resistance at either end. waits for the phone client
@@ -43,6 +43,7 @@ Items checked only with sample data stay here until they work against a real ser
 - The compact strip clips text to the moving selection and draws each icon once so it stays sharp even when the selection reverses. Reduce Motion moves the selection immediately.
 - When the server checks a branch and finds no pull request, Info says “No pull request”. A skipped lookup leaves the row out. This distinguishes a completed check from missing data without showing a decoder error.
 - Open a relative by its title, or open a read-only transcript with the machine button. The child row’s context menu offers Archive Agent, including by Shift-F10. The extra confirmation avoids archiving a chat when trying to open it.
+- Tasks, Automations and Mirrors each show one compact row per item. Open the row for details. Keep output errors and retry beside the output so retrying does not refresh unrelated cards. The Stop button is named “Stop Task” for assistive technology to distinguish it from stopping the agent.
 - Files starts at the same row and uses the same order and 23-point spacing as Swift. The kit draws file-type icons. Git status letters remain visible alongside color, and search and upload sit below the tree to leave the first row in place. Changes opens in a separate pane. Switching from a chat to Changes or a file returns Harness to Info.
 
 - ⌘⌥B Show/Hide Inspector while a workspace is open. Select Info, Harness, Machine, Media, Links or Files. Keep selection visible when tab titles overflow, with fades and left/right controls. Expand sections independently. Update with workspace and session. Hide inapplicable cards.

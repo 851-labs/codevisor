@@ -117,7 +117,12 @@ priv fn Activity.task_panel(
             work_button(mut v, "chat", "Show in Chat", true, p, move go)
         }
         v.spacer("space", .Fill, .Fixed(1.0))
-        if info.can_stop { work_button(mut v, "stop", "Stop", enabled, p, .Propose(.Stop(task.clone()))) }
+        if info.can_stop {
+            let b = kit.Button {
+                size: .Small, state: kit.ControlState { is_enabled: enabled }, accessibility_label: "Stop Task"
+            }
+            kit.button(mut v, "stop", "Stop", b, p, .Work(.Propose(.Stop(task.clone()))))
+        }
     }
 }
 priv fn output_area(
@@ -136,8 +141,10 @@ priv fn output_area(
                 v.text_box("lines", lines, .Fill, .Hug, ink)
             }
             v.on_menu(.Work(.OutputMenu))
+            v.key(.Char('c'), ui.Mods { cmd: true }, .Work(.CopyOutput))
         }
     }
     let status = data.status(online)
     if !status.is_empty() { message(mut v, "output-state", status, p) }
+    if data.problem() { work_button(mut v, "retry", "Try Again", online, p, .RetryOutput) }
 }
