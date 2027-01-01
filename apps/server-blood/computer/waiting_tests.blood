@@ -1,0 +1,22 @@
+namespace server.computer
+
+test "missing timeout, zero, invalid input and a shortened wait remain distinct" {
+    let args = server.values.object()
+    assert (try patience_in(args)) is .Ok(.Default)
+    assert (try patience_in(args.clone().with_number("timeout_ms", 0))) is .Ok(.Requested { ms: 0 })
+    assert (try patience_in(args.clone().with_number("timeout_ms", 30000))) is .Ok(.Requested { ms: 30000 })
+    assert (try patience_in(args.clone().with_text("timeout_ms", "0"))) is .Err(_)
+    assert (try patience_in(args.clone().with_real("timeout_ms", 0.5))) is .Err(_)
+    assert (try patience_in(args.clone().with_real("timeout_ms", -2.0))) is .Err(_)
+    assert (try patience_in(args.clone().with_number("timeout_ms", 30001))) is .Err(_)
+    let budget: Budget = .Default
+    assert budget.within(999) == .Default
+    assert budget.within(1000) == .Clamped { ms: 1000 }
+    assert budget.within(10000) == .Default
+}
+
+test "text and role must occur on the same line when both are supplied" {
+    let target: Target = .Both { role: "AXButton", text: "Sample" }
+    assert !target.matches("1 AXButton Other\n2 AXWindow Sample")
+    assert target.matches("1 AXButton Sample")
+}
