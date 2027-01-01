@@ -20,6 +20,10 @@ for argument in "$@"; do
 done
 # Whoever replays a failure has its token from one or the other.
 if [ -n "${MISO_REPLAY:-}" ]; then which=all; fi
+runner=blood
+case "$(uname -s):$has_callers:$*" in
+    MINGW*:no:packages/blood/ui | MINGW*:no:"packages/blood/ui --slot all-ui --timeout "*) runner=windows-ui ;;
+esac
 sh "$scripts/test-names.sh" "$@"
 if [ "$has_callers" = no ]; then
     # No namespace has a space.
@@ -53,7 +57,11 @@ case " $* " in *" --tag "* | *" --tag="*) ;; *)
     case "$which" in ordinary) set -- "$@" --skip-tag live ;; live) set -- "$@" --tag live ;; esac ;;
 esac
 result=0
-"$blood" test "$@" || result=$?
+if [ "$runner" = windows-ui ]; then
+    node "$scripts/test-ui-windows.mjs" "$blood" "$@" || result=$?
+else
+    "$blood" test "$@" || result=$?
+fi
 if [ "$result" != 0 ] && [ "$which" = ordinary ]; then
     echo "test: live tests were left out. --live runs those, and --all both." >&2
 fi
