@@ -439,7 +439,7 @@ priv fn lent(p: ui.Parcel) -> Vec<str> needs { ui.WindowHost, ui.AppHost, ui.Pro
         let dir = std.r#test.TempDir.with_prefix("blood-ui")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bytes: Vec<u8> = Vec.filled(3000, 7)
-        std.sys.Fs.write("${dir.path()}/Waves.mov", bytes.view_of())?
+        std.sys.Fs.write("${dir.path()}/Waves.mov", bytes)?
         let film = ui.Parcel { kind: .Other, source: "file:${dir.path()}/Waves.mov", name: "Waves.mov" }
         let wire = ui.engine.parcel_wire(film)
         assert ui.PrivateBoard.promise(wire.view_of()) == 1
