@@ -127,7 +127,7 @@ test("a Blood feed is published only for the systems that the release names", (t
   assert.equal(existsSync(uploaded("blood")), false)
 
   publish("stable", "1.2.3", false, {
-    systems: "macos-arm64-app linux-x64-app linux-arm64-app linux-x64-server"
+    systems: "macos-arm64-app linux-x64-app linux-arm64-app windows-x64-app linux-x64-server"
   })
   const { payload } = JSON.parse(readFileSync(uploaded("blood", "stable.json"), "utf8"))
   const { build, packages } = JSON.parse(Buffer.from(payload, "base64").toString())
@@ -138,6 +138,7 @@ test("a Blood feed is published only for the systems that the release names", (t
       ["macos-arm64-app", "Codevisor-macOS-arm64.zip"],
       ["linux-x64-app", "Codevisor-Linux-x64.tar.gz"],
       ["linux-arm64-app", "Codevisor-Linux-arm64.tar.gz"],
+      ["windows-x64-app", "Codevisor-Windows-x64.tar.gz"],
       ["linux-x64-server", "codevisor-server-linux-x64.tar.gz"]
     ]
   )

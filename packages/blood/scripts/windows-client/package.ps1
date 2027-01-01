@@ -25,9 +25,6 @@ foreach ($name in 'bin','libexec','terminal') {
 foreach ($file in 'Codevisor.exe','Codevisor.names','report-build.json','screen_channel.dll','LICENSE','THIRD_PARTY_NOTICES.md') {
     Copy-Item -LiteralPath "$Client\$file" -Destination "$payload\bin\$file" -Force
 }
-if (Test-Path -LiteralPath "$payload\bin\codevisor-update.exe") {
-    throw 'Stage the app guard in libexec\codevisor-update.exe, not bin'
-}
 foreach ($name in 'bin\Codevisor.exe','bin\screen_channel.dll','bin\codevisor-server.exe','libexec\codevisor-update.exe',
                    'libexec\codevisor-runner.exe','bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe',
                    'bin\codevisor-desktop.exe','bin\codevisor-processes.exe','bin\vcruntime140.dll','libexec\vcruntime140.dll') {
@@ -45,31 +42,33 @@ foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse) {
     } finally { $reader.Dispose() }
 }
 [IO.File]::WriteAllText("$out\windows-build","$Build")
-$manifest = [ordered]@{ version = $Version; buildNumber = $Build } | ConvertTo-Json -Compress
+$keyModule = ([Uri](Resolve-Path -LiteralPath "$PSScriptRoot/../../../../scripts/release/blood-app/update-key.mjs").Path).AbsoluteUri
+$updateKey = node --input-type=module -e "import { updateKey } from '$keyModule'; process.stdout.write(updateKey(process.env))"
+if ($LASTEXITCODE -or !$updateKey) { throw 'The app needs the key of the update feed' }
+$manifest = [ordered]@{ version = $Version; buildNumber = $Build; updateKey = $updateKey } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText("$payload\BUILD.json",$manifest)
+[IO.File]::WriteAllText("$payload\VERSION","$Version`n")
 rc.exe /nologo "/fo$out/app.res" "$PSScriptRoot/../../../../apps/client/installed/windows/app.rc"
 if ($LASTEXITCODE) { throw 'The icon failed to compile' }
-function Build-Launcher([string]$Name, [string]$Folder, [string[]]$Defines) {
-    $object = "$out/$Name.obj"
-    clang --driver-mode=cl "--target=$target-pc-windows-msvc" /nologo /std:c++20 /EHsc /MT /O2 @Defines /c "$PSScriptRoot/desktop.cpp" "/Fo$object"
-    if ($LASTEXITCODE) { throw "$Name compilation failed" }
-    lld-link $object "$out/app.res" "/out:$Folder/Codevisor.exe" /Brepro /subsystem:windows /manifest:embed shell32.lib user32.lib ole32.lib uuid.lib propsys.lib windowsapp.lib advapi32.lib
-    if ($LASTEXITCODE) { throw "$Name link failed" }
-}
-Build-Launcher 'selector' $out @("/DINSTALLED_BUILD=$Build")
-Build-Launcher 'desktop' $payload @()
-Copy-Item -LiteralPath "$payload\bin\vcruntime140.dll" -Destination $payload
+$starter = "$PSScriptRoot/../../../../apps/client/installed/windows/starter.c"
+clang --driver-mode=cl "--target=$target-pc-windows-msvc" /nologo /clang:-std=c23 /MT /O2 /W4 /WX /c $starter "/Fo$out/starter.obj"
+if ($LASTEXITCODE) { throw 'The starter failed to compile' }
+lld-link "$out/starter.obj" "$out/app.res" "/out:$out/Codevisor.exe" /Brepro /subsystem:windows /manifest:embed shell32.lib user32.lib ole32.lib uuid.lib propsys.lib advapi32.lib
+if ($LASTEXITCODE) { throw 'The starter failed to link' }
 $options = @("/DOUT=$out","/DBUILD=$Build","/DVERSION=$Version","/DARCH=$Arch")
 if ($CertificateThumbprint) {
     $sign = @{ CertificateThumbprint = $CertificateThumbprint; TimestampUrl = $TimestampUrl }
     foreach ($name in 'bin\Codevisor.exe','bin\screen_channel.dll','bin\codevisor-server.exe',
                       'bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe','bin\codevisor-desktop.exe',
-                      'bin\codevisor-processes.exe','libexec\codevisor-runner.exe','libexec\codevisor-update.exe','Codevisor.exe') {
+                      'bin\codevisor-processes.exe','libexec\codevisor-runner.exe','libexec\codevisor-update.exe') {
         & "$PSScriptRoot/sign.ps1" -File "$payload\$name" @sign
     }
     & "$PSScriptRoot/sign.ps1" -File "$out\Codevisor.exe" @sign
     $options += @("/DCERT=$CertificateThumbprint","/DTIMESTAMP=$TimestampUrl")
 }
+$archive = "$out\Codevisor-Windows-$Arch.tar.gz"
+& "$env:SystemRoot\System32\tar.exe" -czf $archive -C $out payload
+if ($LASTEXITCODE) { throw 'The archive for updates failed' }
 if ($Trial) {
     $nonce = [guid]::NewGuid().ToString('N')
     $options += "/DTRIAL=$nonce"

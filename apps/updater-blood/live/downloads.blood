@@ -7,16 +7,17 @@ priv const TEXT_SECONDS: str = "60"
 priv const DOWNLOAD_SECONDS: str = "7200"
 priv const DOWNLOAD_MS: u64 = 7_300_000
 
-pub layer NativeDownloads: updater.Downloads needs { std.sys.Fs, std.sys.Process } {
+/// `certificates` is a file with more of them that `curl` takes, or nothing.
+pub layer NativeDownloads(certificates: str): updater.Downloads needs { std.sys.Fs, std.sys.Process } {
     fn text(url: str, most_bytes: u64) -> Option<str> {
-        let args = curl_args(TEXT_SECONDS)
+        let args = curl_args(TEXT_SECONDS, certificates)
         args.append_cloned(["--max-filesize", "$most_bytes", "--", url.clone()])
         tool(curl(), args, LONG_MS)
     }
     fn download(url: str, to: str, bytes: u64) -> bool {
         // The server refuses to continue what is already whole.
         if size_of(to) == bytes { return true }
-        let args = curl_args(DOWNLOAD_SECONDS)
+        let args = curl_args(DOWNLOAD_SECONDS, certificates)
         args.append_cloned(["--continue-at", "-", "--max-filesize", "$bytes", "--output", to.clone(), "--", url.clone()])
         let is_done = tool(curl(), args, DOWNLOAD_MS) is .Some(_)
         is_done && size_of(to) == bytes
@@ -60,10 +61,17 @@ priv fn tar() -> str {
     }
 }
 
+/// Every `curl` but the one of Windows reads this by itself. What comes is checked against the key of the feed anyway.
+pub fn given_certificates() -> str needs { std.sys.Env } {
+    if std.os.target_os() == 2 { std.sys.Env.var_non_empty("CURL_CA_BUNDLE") ?? "" } else { "" }
+}
+
 /// The person's own settings for `curl` could send it anywhere, so they aren't read. That has to be the first word.
-priv fn curl_args(seconds: str) -> Vec<str> {
-    [
+priv fn curl_args(seconds: str, certificates: str) -> Vec<str> {
+    let args: Vec<str> = [
         "-q", "--proto", "=https", "--proto-redir", "=https", "--fail", "--silent", "--location", "--max-redirs", "5"
         "--connect-timeout", "20", "--max-time", seconds.clone()
     ]
+    if !certificates.is_empty() { args.append_cloned(["--cacert", certificates.clone()]) }
+    args
 }

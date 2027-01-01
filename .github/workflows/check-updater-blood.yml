@@ -66,16 +66,6 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version-file: .node-version
-      - name: Trust a certificate for the made-up feed
-        shell: bash
-        run: |
-          folder="$RUNNER_TEMP/tls"
-          mkdir -p "$folder"
-          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
-            -addext subjectAltName=DNS:localhost -keyout "$(cygpath -m "$folder")/key.pem" \
-            -out "$(cygpath -m "$folder")/certificate.pem"
-          certutil.exe -addstore Root "$(cygpath -w "$folder/certificate.pem")"
-          echo "CODEVISOR_TRIAL_TLS=$(cygpath -w "$folder")" >> "$GITHUB_ENV"
       - name: Test the updater and change between made-up versions
         shell: cmd
         run: |

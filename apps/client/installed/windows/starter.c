@@ -9,7 +9,7 @@
 #include <tlhelp32.h>
 
 enum Problem { Fine, Unusable, BadWords, Missing, StillOpen };
-enum { LONGEST_END_MS = 5000 };
+enum { LONGEST_END_MS = 5000, LONGEST_WAIT_MS = 60000 };
 
 static bool version_of(WCHAR out[static PATH_ROOM], const WCHAR *root, long long build) {
     return build > 0 && swprintf(out, PATH_ROOM, L"%ls" VERSIONS L"%lld", root, build) > 0 && build_in(out) == build;
@@ -99,6 +99,13 @@ static enum Problem end_programs(const WCHAR *root) {
     return problem;
 }
 
+static void wait_for(DWORD process) {
+    const HANDLE handle = OpenProcess(SYNCHRONIZE, FALSE, process);
+    if (!handle) return;
+    WaitForSingleObject(handle, LONGEST_WAIT_MS);
+    CloseHandle(handle);
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     WCHAR program[PATH_ROOM], root[PATH_ROOM];
     const DWORD length = GetModuleFileNameW(nullptr, program, PATH_ROOM);
@@ -109,6 +116,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     leave(root, 1);
     if (count == 2 && !wcscmp(words[1], L"--end")) return end_programs(root);
     if (count == 3 && !wcscmp(words[1], L"--shortcut")) return make_shortcut(words[2], program);
+    if (count == 3 && !wcscmp(words[1], L"--after")) {
+        wait_for(wcstoul(words[2], nullptr, 10));
+        return start(root);
+    }
     const bool has_link = count == 3 && !wcscmp(words[1], L"--url") && is_link(words[2]);
     return count == 1 || has_link ? start(root) : BadWords;
 }

@@ -7,6 +7,8 @@ pub struct Launch {
     pub env: Option<server.environment.Environment> = .None,
     pub input: std.sys.StdinMode = .Null,
     pub timeout_ns: u64 = 0,
+    /// It leaves another program running behind. Windows would end that one together with this one.
+    pub leaves_program: bool = false,
 }
 
 pub fn Launch.start(launch: Launch) -> std.sys.IoChild needs { std.sys.Process } fails { server.thrown.Thrown } {
@@ -41,6 +43,6 @@ priv fn Launch.spawn(launch: Launch) -> std.sys.IoChild needs { std.sys.Process 
     command.cwd = launch.folder.clone()
     command.timeout_ns = launch.timeout_ns
     if launch.env is .Some(env) { command.env = .Some(env.entries()) }
-    let streams = std.sys.SpawnOptions { stdin: launch.input, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }
+    let streams = std.sys.SpawnOptions { stdin: launch.input, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true, detached: launch.leaves_program && std.os.target() == .Windows }
     std.sys.spawn_io(command, streams)?
 }

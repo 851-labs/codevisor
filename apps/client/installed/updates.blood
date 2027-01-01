@@ -117,8 +117,11 @@ fn Setup.call(
 ) -> Option<std.sys.Output> needs { std.tasks.Tasks, std.sys.Process } {
     let cmd = std.sys.command(s.program)
     cmd.args = words.clone()
+    // Windows ends what a program leaves behind together with it, unless it was detached.
+    let leaves_guard = words[0] == "prepare" || words[0] == "go-back"
     let how = std.sys.SpawnOptions {
         stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true
+        detached: leaves_guard && std.os.target() == .Windows
     }
     let child = (try std.sys.spawn_io(cmd, how)).ok()?
     for _ in 0..limit_ms / LOOK_EVERY_MS {

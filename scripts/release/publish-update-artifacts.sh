@@ -169,6 +169,7 @@ for system in ${BLOOD_SYSTEMS:-}; do
   case "$system" in
     macos-arm64-app) name=Codevisor-macOS-arm64.zip ;;
     linux-x64-app|linux-arm64-app) name="Codevisor-Linux-${system:6:-4}.tar.gz" ;;
+    windows-x64-app) name=Codevisor-Windows-x64.tar.gz ;;
     *-server) name="codevisor-server-${system%-server}.tar.gz" ;;
     *) echo "BLOOD_SYSTEMS names an unknown system: $system" >&2; exit 1 ;;
   esac

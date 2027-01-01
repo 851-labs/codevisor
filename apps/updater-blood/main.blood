@@ -14,8 +14,8 @@ pub fn main() -> u8 {
             ("go-back", 2) => go_back(args[1])
             ("tidy", 2) => tidy(args[1])
             ("status", 2) => status(args[1])
-            ("check", 2) => provide { updater.live.NativeDownloads } { check(args[1]) }
-            ("fetch", 2) => provide { updater.live.NativeDownloads } { fetch(args[1]) }
+            ("check", 2) => provide { updater.live.NativeDownloads(updater.live.given_certificates()) } { check(args[1]) }
+            ("fetch", 2) => provide { updater.live.NativeDownloads(updater.live.given_certificates()) } { fetch(args[1]) }
             _ => refuse(USAGE, 64)
         }
     }

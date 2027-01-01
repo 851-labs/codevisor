@@ -80,5 +80,5 @@ is free, but never before the new version has shown that it works. The Blood ser
 `node ../../scripts/blood.mjs test .` in this folder. The tests use real folders and processes in a temporary directory
 and never an installed Codevisor.
 
-`node --test trial.test.mjs` goes through whole changes with the built program and a feed of its own. On Windows it
-fetches only when `CODEVISOR_TRIAL_TLS` names a folder with a `key.pem` and a `certificate.pem` that Windows trusts.
+`node --test trial.test.mjs` goes through whole changes with the built program and a feed of its own. It needs
+`openssl`. The `curl` of Windows leaves out `CURL_CA_BUNDLE`, so there the updater hands that file over.

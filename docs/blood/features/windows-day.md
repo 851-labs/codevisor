@@ -1,6 +1,6 @@
 # A working day on Windows
 
-Use a per-user trial install, its own loopback Windows server and a temporary project. The trial redirects shell registration, home and data. Never use management credentials. Test with a harness executable in the temporary profile. Keep screenshots and binaries out of the source tree.
+Use a per-user trial install, its own loopback Windows server and a temporary project. The trial redirects shell registration, home and data, and its server has a port of its own. Never use management credentials. Test with a harness executable in the temporary profile. Keep screenshots and binaries out of the source tree.
 
 The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Display Adapter at 1280 × 800. OpenCode 2.7.0 listed free models in standalone mode with an empty profile.
 
@@ -27,6 +27,8 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] Notification area mode: the icon stays when the window closes, a click opens the window again, and its menu has Open, Settings and Quit. Quit asks first, also without a window. The menu key opens the menu of a row.
 - [x] Asked to end as at a sign-out, with a message half written, the app ended by itself after about 0.1 s and had the message after the next start.
 - [x] The main window and the settings come back where they were, with their size and maximized if they were. The floating call controls move into view when their display goes away. The host test plays both, as the rehearsal machine has one display.
+- [x] The installed app opens from Start, keeps to one copy, and runs its own server, which goes on when the app ends. A link opens its workspace in the open window. Settings → General has "Open at login", and Windows lists Codevisor under Apps > Startup.
+- [x] The app updates itself from a signed feed, goes back from a version that crashes, can be installed over, and leaves only the person's data when it is removed (`packages/blood/scripts/windows-client/try-app.mjs`). No console window shows up in all of that.
 
 ## Left
 
