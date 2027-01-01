@@ -1,7 +1,7 @@
 namespace client.welcome
 
-pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    let title = match g {
+pub fn draw(s: State, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let title = match s.gate {
         .Ready => return
         .Opening | .Reading => "Opening Codevisor"
         .Updating(_) | .Health(_, .Upgrade(_), _) => "Updating Codevisor"
@@ -35,7 +35,7 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
             let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
             v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
             v.describe_heading(1)
-            match g {
+            match s.gate {
                 .Setup(progress, ask) => {
                     let panel = v.style(ui.Style {
                         bg: .Some(p.content_background), radius: p.clamped_radius(18.0)
@@ -52,12 +52,11 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
                 }
                 .Server(_, .Offline(reason)) | .Problem(.Server(reason)) => {
                     note(reason, p, mut v)
-                    retry(p, mut v)
-                    kit.button(mut v, "remote", "Continue Anyway", kit.Button {}, p, .Continue)
+                    recovery(s.help, true, p, mut v)
                 }
                 .Problem(.LocalData(reason) | .Upgrade(reason) | .FirstRun(reason) | .Save(reason)) => {
                     note(reason, p, mut v)
-                    retry(p, mut v)
+                    recovery(s.help, false, p, mut v)
                 }
                 .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
                 .Updating(detail) | .Health(_, .Upgrade(detail), _) => note(detail, p, mut v)
@@ -71,10 +70,11 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
 }
 priv fn retry(p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     v.key(.Enter, ui.Mods {}, .Retry)
-    kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary }, p, .Retry)
+    kit.button(mut v, "retry", "Try Again", kit.Button { role: .Primary, size: .Large }, p, .Retry)
 }
 priv fn note(text: str, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
-    v.text(text, text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
+    let style = ui.Style { font: p.font(.Body), color: .Some(p.secondary), text_align: .Some(.Center) }
+    v.text_box(text, text, .Fixed(std.num.min(440.0, v.width() - 64.0)), .Hug, v.style(style))
 }
 priv fn row(title: str, step: client.launch.Step, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
     let detail = match step {
@@ -107,7 +107,7 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
         }
         .Folders(folder) => {
             note("Allow access to ${folder.name} to add these projects?", p, mut v)
-            for name in folder.projects { note(name, p, mut v) }
+            note(std.text.join(folder.projects, ", "), p, mut v)
             kit.button(mut v, "allow", "Allow", primary, p, .Allow(.Allow))
             kit.button(mut v, "skip", "Not Now", kit.Button {}, p, .Allow(.Decline))
         }
@@ -138,4 +138,28 @@ priv fn git(state: client.launch.Installation, p: kit.Palette, mut v: ui.View<cl
     }
     v.key(.Enter, ui.Mods {}, .Install)
     kit.button(mut v, "install", "Install", kit.Button { role: .Primary, size: .Large }, p, .Install)
+}
+
+priv fn recovery(help: client.launch.Help, remote: bool, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    let state = kit.ControlState { is_enabled: help is .Idle | .Failed(_) }
+    v.col("actions", ui.Box { h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+        v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            retry(p, mut v)
+            if remote {
+                let b = kit.Button { size: .Large, help: "Open Codevisor without the local server." }
+                kit.button(mut v, "remote", "Continue Anyway", b, p, .Continue)
+            } else {
+                let b = kit.Button { size: .Large, state }
+                kit.button(mut v, "folder", "Show Data Folder", b, p, .Help(.Data))
+            }
+        }
+        let b = kit.Button { role: .Ghost, state, help: "Review a new GitHub issue in your browser before posting." }
+        kit.button(mut v, "report", "Report Issue…", b, p, .Help(.Report))
+        match help {
+            .Idle => {}
+            .Opening(_) | .Queued(_) => kit.spinner(mut v, "opening", "Opening…", 16.0, p)
+            .Failed(.Data) => note("Couldn’t open the data folder. Check its permissions.", p, mut v)
+            .Failed(.Report) => note("Couldn’t open your browser. Try again.", p, mut v)
+        }
+    }
 }

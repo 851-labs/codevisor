@@ -4,6 +4,7 @@ pub enum Out { None, Open, Check, Save, Reveal }
 priv enum Catalog { Idle, Waiting(core.RequestId), Loaded(client.launch.Step) }
 pub struct State {
     pub gate: client.launch.Gate = .Ready
+    pub help: client.launch.Help = .Idle
     priv catalog: Catalog = .Idle
 }
 pub fn State.new() -> State { State {} }
@@ -40,7 +41,8 @@ priv fn prompt(status: api.FirstRunStatus) -> client.launch.Prompt {
     .None
 }
 priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
-    if status.state is .NotApplicable || (status.state is .Done && status.harnesses is .None) {
+    let prior = status.state is .Done && status.harnesses is .None && prompt(status) is .None
+    if status.state is .NotApplicable || prior {
         s.gate = .Ready
         return .Reveal
     }
@@ -49,7 +51,17 @@ priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
         return .None
     }
     let step = match s.catalog { .Loaded(step) => step.clone(), _ => client.launch.Step.Pending }
-    s.gate = .Setup(progress(status, step), prompt(status))
+    let next = prompt(status)
+    if s.gate is .Setup(_, current) {
+        if current is .Waiting(_, q) | .Sending(q) | .Refused(q, _) {
+            if (next is .Folders(folder) && q is .Folder(id, _) && folder.id == id)
+                || (next is .Login && q is .Login(_)) {
+                s.gate = .Setup(progress(status, step), current.clone())
+                return .None
+            }
+        }
+    }
+    s.gate = .Setup(progress(status, step), move next)
     .None
 }
 pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
@@ -126,7 +138,17 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
         .Login(choice) => if s.gate is .Setup(p, .Login) {
             s.gate = .Setup(p.clone(), .Sending(.Login(move choice)))
         }
+        .Help(target) => {
+            if s.help is .Queued(_) | .Opening(_) { return .None }
+            if s.gate is .Problem(.Server(_)) | .Server(_, .Offline(_)) {
+                if target == .Report { s.help = .Queued(target) }
+            } else if s.gate is .Problem(_) { s.help = .Queued(target) }
+        }
+        .HelpResult(target, result) => {
+            if s.help == .Opening(target) { s.help = if result is .Opened { .Idle } else { .Failed(target) } }
+        }
         .Retry => {
+            s.help = .Idle
             if s.gate is .Problem(.FirstRun(_)) { s.gate = .Checking; return .Check }
             if s.gate is .Problem(.Save(_)) { s.gate = .Saving; return .Save }
             if s.gate is .Problem(_) | .Server(_, .Offline(_)) { s.gate = .Opening; return .Open }
@@ -146,6 +168,10 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
 }
 
 pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup, client.models.Models } {
+    if s.help is .Queued(target) {
+        s.help = .Opening(target)
+        client.launch.Local.send(.OpenHelp(target))
+    }
     match s.gate {
         .Health(profile, .Git(.Requested), probe) => {
             s.gate = .Health(profile.clone(), .Git(.Opening), probe.clone())
