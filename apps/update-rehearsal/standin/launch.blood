@@ -18,6 +18,10 @@ pub fn Places.update(places: Places, name: str) -> str { "${places.home}/.codevi
 pub fn Places.rehearsal(places: Places, name: str) -> str { "${places.home}/rehearsal/$name" }
 pub fn Places.database(places: Places) -> str { "${places.home}/.codevisor/data/codevisor-server.sqlite" }
 
+pub fn Places.record(places: Places) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(places.update("update.json"))).ok() ?? ""
+}
+
 /// Says how far this launch is. Written before anything else happens.
 pub fn FirstLaunch.say(
     mut launch: FirstLaunch, progress: str, places: Places
@@ -51,10 +55,14 @@ priv const LOOKS: u64 = 600
 /// Nobody may open the data while the guard copies it for the last time. Without a guard that would never end.
 pub fn await_last_copy(places: Places) needs { std.sys.Clock, std.sys.Fs } {
     for _ in 0..LOOKS {
-        let record = (try std.sys.Fs.read_text(places.update("update.json"))).ok() ?? ""
-        if !is_being_copied(record) { return }
+        if !is_being_copied(places.record()) { return }
         std.time.sleep(std.time.millis(50))
     }
+}
+
+/// Whether the guard still waits for this version to work.
+fn is_change_open(record: str) -> bool {
+    record.contains("\"state\":{\"starting\"") || record.contains("\"state\":{\"installed\"") || is_being_copied(record)
 }
 
 fn is_being_copied(record: str) -> bool {

@@ -1,7 +1,15 @@
-import { closeSync, openSync, rmSync, writeSync } from "node:fs"
+import { closeSync, openSync, rmSync, statSync, truncateSync, writeSync } from "node:fs"
 
-const database = process.env.DAMAGED_DATABASE
-rmSync(`${database}-wal`, { force: true })
-const file = openSync(database, "r+")
-writeSync(file, Buffer.alloc(4096, "x"), 0, 4096, 0)
-closeSync(file)
+const PAGE = 4096
+const { DAMAGED_DATABASE: database, DAMAGE: kind } = process.env
+const middle = Math.floor(statSync(database).size / PAGE / 2) * PAGE
+
+for (const end of ["-wal", "-shm"]) rmSync(`${database}${end}`, { force: true })
+if (kind === "cut off") truncateSync(database, middle)
+else overwrite(kind === "in the middle" ? middle : 0)
+
+function overwrite(at) {
+  const file = openSync(database, "r+")
+  writeSync(file, Buffer.alloc(PAGE, "x"), 0, PAGE, at)
+  closeSync(file)
+}

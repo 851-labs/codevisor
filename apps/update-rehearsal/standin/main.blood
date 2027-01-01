@@ -11,9 +11,17 @@ extern service Mac {
     fn notifications() -> i64 = "standin_notifications"
     fn local_network(address: [u8], port: u16) -> i64 = "standin_local_network"
     fn keychain(service: [u8], account: [u8]) -> i64 = "standin_keychain"
+    /// Whether the cloud still knows the person by the session in the Keychain.
+    fn session(service: [u8], address: [u8]) -> i64 = "standin_session"
     fn preference(key: [u8]) -> i64 = "standin_preference"
     fn login_item() -> i64 = "standin_login_item"
     fn register_agent(name: [u8]) -> i64 = "standin_register_agent"
+    /// Whether this process is a program inside this app.
+    fn is_ours(process: i64) -> i64 = "standin_is_ours"
+    fn end(process: i64) = "standin_end"
+    /// From now on a crash leaves its stack in this file and macOS asks nothing about it.
+    fn crash_quietly(path: [u8]) = "standin_crash_quietly"
+    fn crash_as_usual() = "standin_crash_as_usual"
     fn show(text: [u8]) = "standin_show"
     fn hang() = "standin_hang"
     fn crash() = "standin_crash"
@@ -22,6 +30,7 @@ extern service Mac {
 priv const AGENT: str = "com.851labs.Codevisor.ServerAgent.plist"
 priv const CLOUD: str = "com.851labs.Codevisor.cloud-session"
 priv const BROWSER: str = "com.851labs.HerdMan.browser.safe-storage"
+priv const SESSION: str = "https://cloud.codevisor.dev/api/auth/get-session"
 priv const SLOW_STEPS: u64 = 60
 
 pub fn main() -> u8 {
@@ -43,26 +52,29 @@ priv fn first_launch(
     places: Places
 ) needs { Mac, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let launch = FirstLaunch { build: Mac.build(), process: std.os.current_pid().to_u64(), progress: "", step: 0 }
+    // "Codevisor quit unexpectedly" would stand in front of the old version, which is back by then.
+    if is_change_open(places.record()) { Mac.crash_quietly(places.update("crash.txt")) }
+    let before = said_by_server(places)
     launch.say("waiting", places)?
     watch_again(places)
     await_last_copy(places)
     launch.say("starting", places)?
     match behavior(places) {
-        .Works => work(mut launch, places)?
+        .Works => work(mut launch, places, before)?
         .IsSlow => {
             for _ in 0..SLOW_STEPS {
                 std.time.sleep(std.time.millis(1000))
                 launch.say("starting", places)?
             }
-            work(mut launch, places)?
+            work(mut launch, places, before)?
         }
         .Crashes => Mac.crash()
         .Hangs => Mac.hang()
-        .DamagesData => {
-            std.sys.write_text(places.database(), "This was a database.")?
-            std.sys.write_text("${places.database()}-wal", "This was its journal.")?
-            launch.say("damaged_data", places)?
-            Mac.hang()
+        .Damages { how } => {
+            // launchd can be faster. The server has to open the damaged data, so it starts once more.
+            Mac.end(ServerStart.read(said_by_server(places)).pid)
+            damage(places.database(), how)?
+            work(mut launch, places, said_by_server(places))?
         }
     }
 }
@@ -72,11 +84,20 @@ priv fn behavior(places: Places) -> Behavior needs { std.sys.Fs } {
     Behavior.named(name) ?? .Works
 }
 
-priv fn work(mut launch: FirstLaunch, places: Places) needs { Mac, std.sys.Fs } fails { std.sys.IoError } {
+priv fn work(
+    mut launch: FirstLaunch, places: Places, before: str
+) needs { Mac, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let _ = Mac.register_agent(AGENT)
+    let server = await_server(mut launch, places, before)?
+    if server != .Ready {
+        launch.say(if server == .DamagedData { "damaged_data" } else { "failed" }, places)?
+        Mac.hang()
+    }
     let report = Report { build: launch.build, findings: findings(neighbor(places)) }
     std.sys.Fs.make_dir_all(places.rehearsal(""))?
     std.sys.write_text(places.rehearsal("standin.json"), std.json.encode(report))?
     launch.say("healthy", places)?
+    Mac.crash_as_usual()
     Mac.show(report.lines())
 }
 
@@ -97,6 +118,7 @@ priv fn findings(neighbor: str) -> Vec<Finding> needs { Mac } {
         finding("Keychain: device id", Mac.keychain(CLOUD, "app-device-id")),
         finding("Keychain: device key", Mac.keychain(CLOUD, "app-device-secret-key")),
         finding("Keychain: sign-in", Mac.keychain(CLOUD, "session-token")),
+        finding("Signed in to the cloud", Mac.session(CLOUD, SESSION)),
         finding("Keychain: browser", Mac.keychain(BROWSER, "Codevisor Browser")),
         finding("Preference: menu bar mode", Mac.preference("CodevisorRunsInMenuBar")),
         finding("Preference: browser host", Mac.preference("BrowserHostId")),

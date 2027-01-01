@@ -47,6 +47,7 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
       model.reportFailure(error.localizedDescription)
     }
     updater.automaticallyChecksForUpdates = false
+    announceReturn()
     AppUpdateHandoff.enqueueClearStatus()
     AppUpdateHandoff.enqueueChannel(allowsAlpha: model.allowsAlphaUpdates)
     if let feedURL = feedURLString(for: updater) {
@@ -66,6 +67,14 @@ final class SparkleUpdateController: NSObject, SPUUpdaterDelegate {
       AppUpdateHandoff.enqueueChannel(allowsAlpha: allowsAlpha)
       self?.updater.resetUpdateCycle()
     }
+  }
+
+  private func announceReturn() {
+    guard updateGuard.claimReturnNotice() else { return }
+    ErrorReporter.shared.notify(
+      "The update didn't work on this Mac",
+      message: "The version you had is back, with your data. Codevisor can update again when a newer version is out."
+    )
   }
 
   private func beginInstall() {

@@ -8,7 +8,7 @@ pub enum Behavior {
     IsSlow
     Crashes
     Hangs
-    DamagesData
+    Damages { how: Damage }
 }
 
 pub fn Behavior.named(name: str) -> Option<Behavior> {
@@ -17,7 +17,9 @@ pub fn Behavior.named(name: str) -> Option<Behavior> {
         "slow" => .Some(.IsSlow)
         "crashes" => .Some(.Crashes)
         "hangs" => .Some(.Hangs)
-        "damages-data" => .Some(.DamagesData)
+        "damages-first-page" => .Some(.Damages { how: .FirstPage })
+        "damages-middle" => .Some(.Damages { how: .InTheMiddle })
+        "cuts-off-data" => .Some(.Damages { how: .CutOff })
         _ => .None
     }
 }

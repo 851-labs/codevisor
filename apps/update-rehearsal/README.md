@@ -8,7 +8,8 @@ and the stand-in itself refuse to start anywhere else. Only the test for servers
 ## Parts
 
 - `standin/`: an app that shows which permissions, Keychain items and settings of the old app it can use. It behaves as
-  `~/rehearsal/behavior` says: `works`, `slow`, `crashes`, `hangs` or `damages-data`.
+  `~/rehearsal/behavior` says: `works`, `slow`, `crashes`, `hangs`, `damages-first-page`, `damages-middle` or
+  `cuts-off-data`. Damage is found by the real server inside, and the stand-in only passes on what that says.
 - `scripts/make-standin.mjs`: lays out and signs the stand-in on a Mac that has the Developer ID certificate, and
   compares its designated requirement with the published app's. Leave `.app` out of the folder's name there: macOS would
   list it as a second Codevisor.
@@ -35,7 +36,7 @@ that state. Programs aren't asked to end, and what is still in memory is lost. G
 ## A server without the app
 
 `server.test.mjs` starts the server that people have today, as it was published. It takes the last TypeScript version
-first and from there the Blood server, goes back, gets a version that damages the data and one that doesn't start, and
+first and from there the Blood server, goes back, gets three versions that damage the data, each in another way, and one that doesn't start, and
 goes forward again. It has its own folder, port and data, and needs no virtual machine on a Mac. On Linux the server is a
 service of this account, so it refuses to start where there is a Codevisor already.
 `.github/workflows/rehearse-server-update.yml` shows how to get the published server, build the other two and serve the

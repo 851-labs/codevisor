@@ -75,6 +75,7 @@ struct UpdateGuardTests {
   @Test(
     "A build that had to give its place back isn't offered again",
     arguments: [
+      (#"{"reopening":{"why":"crashed"}}"#, 2, true),
       (#"{"restored":{"why":"crashed"}}"#, 2, true),
       (#"{"restore_failed":{"why":"crashed"}}"#, 2, true),
       (#"{"restored":{"why":"crashed"}}"#, 3, false),
@@ -86,6 +87,25 @@ struct UpdateGuardTests {
     defer { folders.remove() }
     try folders.writeRecord(build: 2, state: state)
     #expect(folders.updateGuard().rulesOut(build) == expected)
+  }
+
+  @Test(
+    "The version that came back by itself says so once",
+    arguments: [
+      (#"{"reopening":{"why":"crashed"}}"#, true),
+      (#"{"restored":{"why":"damaged_data"}}"#, true),
+      (#"{"restored":{"why":"asked"}}"#, false),
+      (#""healthy""#, false),
+    ])
+  func announcesItsReturn(state: String, expected: Bool) throws {
+    let folders = Folders()
+    defer { folders.remove() }
+    let suite = "update-guard-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try folders.writeRecord(build: 2, state: state)
+    #expect(folders.updateGuard().claimReturnNotice(defaults: defaults) == expected)
+    #expect(!folders.updateGuard().claimReturnNotice(defaults: defaults))
   }
 
   @Test("Without a record every build is fine")

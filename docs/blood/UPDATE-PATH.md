@@ -58,7 +58,7 @@ waiting_for_exit ─▶ keeping_data ─▶ swapping ─▶ installed ─▶ sta
 - `prepared` is for Sparkle, which swaps the app itself. `waiting_for_exit` and `swapping` are for our own updater.
 - `keeping_data` copies the databases once more, after the old version has ended and before the new one opens them. See below.
 - `not_installed`: the old app is still there. The guard opens it.
-- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds. The guard counts its own waiting, so sleep doesn't count.
+- `starting` turns into `restoring` when the app ends twice, reports `failed` or `damaged_data`, or shows no progress for 60 seconds, or for 10 minutes while it says `checking`. The guard counts its own waiting, so sleep doesn't count.
 - Quitting by hand isn't a failure. The app reports `closed`, and the next launch continues in `starting`.
 - **The version changes last.** Databases go back first, then the app, in one step. If the power goes in between, the new version still starts and brings the guard back. The old one couldn't.
 
@@ -101,11 +101,12 @@ For everyone building the client. In this order:
 
 1. **Take the lock** `Runtime/app-instance-<hash>.lock` as `AppInstanceLease.swift` does. The hand-over releases it when the installed build number is the new one. If another copy runs, show it and quit.
 2. **Report `waiting`** in `~/.codevisor/update/first-launch.json` with the build number and the process, before anything else. Then, if `update.json` isn't in a final state, start `~/.codevisor/update/codevisor-update resume <record>`. After a power cut nobody else brings the guard back. **Open no database** while the state is `prepared` or `keeping_data`, for at most 30 seconds. Then report `starting`, and again at each step below with a higher `step`. The server starts the guard and waits in the same way.
+   Until `healthy`, catch a crash yourself: write its stack to `crash.txt` beside the report and end at once. Otherwise macOS puts "quit unexpectedly" in front of the old app, which is back by then. `standin/native/crashes.c` shows how.
 3. **Check the data's age.** The last Swift version leaves a mark in `client.sqlite`. If the file exists without the mark, the person skipped that version (Homebrew, disk image). Install the last Swift version, which upgrades the data and crosses over by itself. Never guess at older formats.
-4. **Open `client.sqlite`.** Don't change its tables. If it can't be read, report `failed` and touch nothing.
+4. **Open `client.sqlite`.** Don't change its tables. Read all of it once with `quick_check` and say `checking` meanwhile. If it is damaged and the kept copy isn't, report `damaged_data`. If it can't be read for another reason, report `failed`. Touch nothing in both cases.
 5. **Read preferences and the Keychain** in the main program, without showing a prompt. A refused item means "sign in again" for that item only. Never delete it.
 6. **Start as before**: menu bar mode without a window if it was on, otherwise the main window at its old place with its tabs, selection and drafts.
-7. **Register the server agent**, start the server and wait until it answers with this build's version. Report progress while it upgrades data.
+7. **Register the server agent**, start the server and wait until it answers with this build's version. The guard only hears the app, so pass on what the server writes to `server-startup.json`: every step as `starting`, the work `check-data` as `checking`, and a failure with the code `SQLITE_CORRUPT` or `SQLITE_NOTADB` as `damaged_data`. `standin/server.blood` shows how.
 8. **Let paused chats continue.** The server does this. The client only shows it.
 9. **Report `healthy`** when the database is open, the server answers and the window or menu bar icon is there. Nothing optional, such as network or sign-in, may delay it.
 10. **Then clean up**: remove `app-update-status.json`. Keep the way back. The server looks every hour whether its time is over.
@@ -126,6 +127,10 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 **How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later, Settings has "Go back to the previous version".
 
 **Which data the old app gets.** The current data, with all new chats. The database clones are only used if the current file is damaged.
+
+**Damage is looked for once.** A damaged first page or a file that is cut off shows at once, but damage in the middle only when somebody reads there, which can be weeks later, when the old data is gone. So the first start after an update reads every table, for about a second per 3 GB. If the kept copy has damage too, it is older than the update. Going back wouldn't help then, so the start goes on.
+
+**What people see.** The old app says once that the update didn't work and that their version is back.
 
 **No loop.** The old app reads the guard's record and refuses the build that came back, with a message. A higher build is offered as usual.
 
@@ -180,7 +185,7 @@ Today's appcast and server feeds stay as long as anyone runs a Swift or TypeScri
 | Agents lose the access to folders that people gave them                         | Tried: macOS keeps it for the app, also when the server or an agent opens the folder. After the change the Blood server and its shells opened Desktop and Documents without a question. Nothing has to change for it |
 | The Keychain asks for a password                                                | Same id and team, main program only. Tried with the browser's key and with made-up sign-in items that the app's own Swift code wrote: no question in either direction. Another identity of the same team was refused |
 | After a power cut the new version ends before it can start the guard            | Reporting and starting the guard come first in the launch. The server does it too. If both fail, the old app is still in `~/.codevisor/update/old-version`                                                           |
-| macOS shows "quit unexpectedly" when the new version crashes                    | It stays on the screen beside the old app. Harmless, and we can't take it away                                                                                                                                       |
+| macOS shows "quit unexpectedly" when the new version crashes                    | Until it is `healthy`, the new version catches its crashes, so macOS sees an ordinary end. One that dies before it can do that, for example because a library is missing, still gets the dialog                      |
 | Blood misreads a stored value and writes back less                              | Tests with files from the last Swift version. Unknown fields are kept. Clones exist                                                                                                                                  |
 | Blood app starts but is unusable, and reports `healthy`                         | "Go back" in Settings, and Alpha first                                                                                                                                                                               |
 | The app folder belongs to an administrator                                      | Sparkle asks for the password today. The guard needs the same, or says before the update that there is no way back                                                                                                   |

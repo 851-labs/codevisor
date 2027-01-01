@@ -33,7 +33,9 @@ if ! is_trusted; then
   echo "Answer the administrator dialog on the screen"
   until is_trusted; do sleep 1; done
 fi
-grep -q "$host" /etc/hosts || echo "127.0.0.1 $host" | sudo tee -a /etc/hosts >/dev/null
+for address in 127.0.0.1 ::1; do
+  grep -q "^$address $host" /etc/hosts || echo "$address $host" | sudo tee -a /etc/hosts >/dev/null
+done
 sudo dscacheutil -flushcache
 
 daemon=/Library/LaunchDaemons/rehearsal.feed.plist
