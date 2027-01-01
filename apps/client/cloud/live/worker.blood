@@ -5,6 +5,8 @@ struct State {
     store: client.cloud.vault.Scope
     origin: str
     folder: str
+    scheme: str = ""
+    pending: Option<client.cloud.browser.Attempt> = .None
     account: client.cloud.Account = client.cloud.Account {}
     device: Option<str> = .None
     routes: Vec<relay_link.Route> = []
@@ -90,14 +92,41 @@ fn State.handle(mut s: State, end: worker.WorkerEnd<Job, Event>, job: Job) needs
             end.post(.Account(.Agents(id, move result)))
         }
         .SignIn(id, step) => {
-            let answer = email_step(s.store, s.origin, step)
+            s.pending = .None
+            let answer: Result<client.account.After, api.Failure> = if step is .WithBrowser(provider) {
+                match move s.launch(id, provider, false) {
+                    .Ok(url) => .Ok(.Page(move url))
+                    .Err(why) => .Err(move why)
+                }
+            } else { email_step(s.store, s.origin, step) }
             let signed = answer is .Ok(.SignedIn(_))
             end.post(.Account(.Stepped(id, move answer)))
             if signed { s.update(.None); changed(end) }
         }
-        .Cancel => {}
+        .Cancel => s.pending = .None
+        .Callback(url) => {
+            let active = s.pending.clone() ?? return
+            let reply = client.cloud.browser.take(mut s.pending, url) ?? return
+            let id = active.id
+            let answer = s.finish(reply)
+            let signed = answer is .Ok(.SignedIn(_))
+            if reply.link is .Some(_) {
+                let result: Result<client.account.Outcome, api.Failure> = match move answer {
+                    .Ok(_) => .Ok(.Done)
+                    .Err(why) => .Err(move why)
+                }
+                end.post(.Account(.Done(id, move result)))
+            } else { end.post(.Account(.Stepped(id, move answer))) }
+            if signed { s.update(.None); changed(end) }
+        }
         .Act(id, deed) => {
-            let result = act(s.store, s.origin, deed)
+            if deed is .SignOut | .DeleteAccount { s.pending = .None }
+            let result: Result<client.account.Outcome, api.Failure> = if deed is .Link(provider) {
+                match move s.launch(id, provider, true) {
+                    .Ok(url) => .Ok(.Page(move url))
+                    .Err(why) => .Err(move why)
+                }
+            } else { act(s.store, s.origin, deed) }
             if result is .Ok(.Done) && deed is .SignOut | .DeleteAccount {
                 s.account = client.cloud.Account { session: .SignedOut }
                 s.revision += 1
@@ -145,6 +174,11 @@ pub fn run(
             store: .Development(instance.clone()), origin: "http://127.0.0.1:$port", folder: folder.clone()
         }
         .Local => State { store: .Development("local"), origin: "", folder: folder.clone() }
+    }
+    s.scheme = match mode {
+        .Installed => "codevisor"
+        .Scratch { instance, .. } => "codevisor-dev-$instance"
+        .Local => ""
     }
     provide { Remote(s.origin.clone()) } {
         if s.origin.is_empty() {

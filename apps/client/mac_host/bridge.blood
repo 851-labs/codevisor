@@ -55,3 +55,13 @@ pub fn respond(ticket: u64, move reply: Reply) -> bool needs { Native } {
         }
     }
 }
+
+/// Only the application loop on the main thread drains these.
+pub fn opened_url() -> Option<str> needs { Native } {
+    let bytes: Vec<u8> = []
+    let size = Native.call(8, 0, [], mut bytes)
+    if size == 0 || size > 8192 { return .None }
+    bytes.resize_u8(size, 0)
+    if Native.call(8, 0, [], mut bytes) != size { return .None }
+    (try std.bytes.to_str(bytes)).ok()
+}

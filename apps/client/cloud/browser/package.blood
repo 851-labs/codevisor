@@ -1,0 +1,6 @@
+/// Adapter: one pending sign-in in the system browser.
+Package {
+    name: "client.cloud.browser"
+    caps: [.Random]
+    deps: [Dep { name: "core" }, Dep { name: "client.account" }]
+}

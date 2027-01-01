@@ -107,7 +107,7 @@ priv layer Mail: https.Client {
         if r.url.ends_with("sign-in/email") {
             return .Some(https.Response { status: 403, body: r#"{"code":"EMAIL_NOT_VERIFIED"}"# })
         }
-        if r.url.ends_with("verify-email") {
+        if r.url.ends_with("verify-email") || r.url.ends_with("one-time-token/verify") {
             return .Some(https.Response { status: 200, body: "{}", header: .Some("confirmed") })
         }
         .Some(https.Response { status: 200, body: "{}" })
@@ -161,5 +161,21 @@ test "the cached person is available while validation waits and a later change c
             let next = client.account.AccountService.load()
             assert end.try_next() is .Some(.Load(n)) && n == next
         }
+    }
+}
+
+test "a browser sign-in verifies its ticket and a link never replaces the session" {
+    provide { Mail, Replies, Memory } {
+        let s = State { store: .Development("browser"), folder: "", origin: "trial" }
+        let login = client.cloud.browser.Reply { link: .None, token: .Some("ticket") }
+        assert s.finish(login) is .Ok(.SignedIn(_))
+        assert s.token() == .Ok("confirmed")
+        s.store.write(.Session, .Some("original"))?
+        s.account.session = .SignedIn(client.cloud.User { id: "another" })
+        let link = client.cloud.browser.Reply { link: .Some("another"), token: .Some("ticket") }
+        assert s.finish(link) is .Err(_)
+        assert s.token() == .Ok("original")
+        assert s.finish(client.cloud.browser.Reply { token: .None, link: .None }) is .Err(_)
+        assert s.token() == .Ok("original")
     }
 }

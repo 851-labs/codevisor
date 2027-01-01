@@ -7,6 +7,7 @@ pub enum Job {
     Agents(core.RequestId)
     SignIn(core.RequestId, client.account.Step)
     Cancel
+    Callback(str)
     Act(core.RequestId, client.account.Deed)
     Refresh(core.RequestId)
     SetLan(core.RequestId, bool)

@@ -19,8 +19,11 @@ static void load_host(void) {
     if (lib) host = (Host)dlsym(lib, "cv_mac_bridge_v1");
 }
 
+extern uint64_t ui_take_open_url(uint8_t *, uint64_t) __attribute__((weak_import));
+
 uint64_t cv_mac_host_call(uint64_t op, uint64_t ticket, const uint8_t *input, uint64_t count,
                           uint8_t *output, uint64_t capacity) {
+    if (op == 8) return ui_take_open_url ? ui_take_open_url(output, capacity) : 0;
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, load_host);
     return host ? host(op, ticket, input, count, output, capacity) : 0;

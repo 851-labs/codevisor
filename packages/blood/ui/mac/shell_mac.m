@@ -2098,7 +2098,30 @@ static bool visit_pick_reopen_shell(void *ptr, void *ctx_ptr) {
 
 static void sync_displays(void);
 
+static NSMutableArray<NSData *> *pending_open_urls;
+
+uint64_t ui_take_open_url(uint8_t *out, uint64_t capacity) {
+    NSData *data = pending_open_urls.firstObject;
+    if (!data) return 0;
+    if (data.length <= capacity) {
+        memcpy(out, data.bytes, data.length);
+        [pending_open_urls removeObjectAtIndex:0];
+    }
+    return data.length;
+}
+
 @implementation UiAppDelegate
+- (void)application:(NSApplication *)app openURLs:(NSArray<NSURL *> *)urls {
+    (void)app;
+    if (!pending_open_urls) pending_open_urls = [NSMutableArray new];
+    for (NSURL *url in urls) {
+        NSData *data = [url.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
+        if (data.length == 0 || data.length > 8192) continue;
+        if (pending_open_urls.count >= 16) [pending_open_urls removeObjectAtIndex:0];
+        [pending_open_urls addObject:data];
+    }
+    post_wakeup_event();
+}
 - (void)applicationDidChangeScreenParameters:(NSNotification *)n { (void)n; sync_displays(); }
 - (void)screensDidWake:(NSNotification *)n { (void)n; sync_displays(); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
