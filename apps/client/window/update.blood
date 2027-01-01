@@ -206,6 +206,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        .FileOffer(m) => s.offer_event(move m, mut cmds)
+        .Preview(.Saved(e)) if s.commands.offer is .Writing(id, _) && id == e.id => {
+            s.offer_event(.Finished(move e), mut cmds)
+        }
         .Preview(m) => s.on_preview(move m, mut cmds)
         .Machines(updates) => s.hear_machines(move updates, now)
         .Run(id) => if command_named(id) is .Some(c) { s.run(c, mut cmds) }
@@ -310,6 +314,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 } else {
                     cmds.alert(ui.Alert.new<Msg>("Chat changed", "Select the files again in the intended chat."))
                 }
+            }
+            if out is .Some(.CopyFile(path)) && s.page_index() is .Some(i) {
+                s.offer_file(i, path, .Copy, mut cmds)
             }
             if out is .Some(.Renamed(old, next)) && s.page_index() is .Some(i) {
                 s.pages[i].renamed(old, next)

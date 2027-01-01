@@ -38,6 +38,7 @@ pub enum Msg {
     /// The last pane of the last tab was closed. What becomes of the page is for the window to say.
     ClosedLast
     Working(Confirmation), Attention(client.workspaces.WorkspaceChange)
+    FileOffer(str, client.workspaces.FileAction)
     Preview(Vec<client.chats.PreviewFile>, i64, ui.Id)
     /// The person went into what the page shows now, and the keyboard goes along.
     WentIn

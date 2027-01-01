@@ -26,12 +26,13 @@ pub struct State {
 pub enum Msg {
     Attach, Preparing(core.RequestId), Received(client.media.Event), NoFolder
     Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
-    Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyPath, Dismiss
+    Open(kit.tree.Opening), Upload, Chosen, Download, Rename, CopyFile, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
 }
 pub enum Out {
-    Open(str, kit.tree.Opening), Renamed(str, str), Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
+    CopyFile(str), Open(str, kit.tree.Opening), Renamed(str, str)
+    Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
 }
 pub fn State.new() -> State {
     State {
@@ -218,6 +219,11 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 cmds.save_file(ui.FilePanel { name }, .Chosen)
             } else { s.transfer = .Status("Choose one file to download") }
         }
+        .CopyFile => {
+            let paths = s.visible().selected_ids()
+            if paths.len() == 1 && !s.visible().is_folder(paths[0]) { return .Some(.CopyFile(paths[0].clone())) }
+            s.transfer = .Status("Choose one file to copy")
+        }
         .CopyPath => {
             let text = ""
             for id in s.visible().selected_ids() {
@@ -314,6 +320,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     }
     if v.is_focused(s.visible().focus_id()) {
         let command = ui.Mods { cmd: true }
+        v.key_first(.Char('c'), command, .CopyFile)
         v.key_first(.Char('l'), command, .Attach)
         v.key_first(.Char('f'), command, .Find(kit.field_id(browser.child("actions").child("query"))))
         v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
@@ -335,6 +342,7 @@ priv fn State.menu(s: State, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
     let selected = s.visible().selected_ids()
     if selected.len() == 1 && !s.visible().is_folder(selected[0]) {
+        menu.item("Copy", .CopyFile)
         menu.item("Preview", .Open(.Peek))
         menu.item("Open in New Tab", .Open(.Keep))
         menu.line()

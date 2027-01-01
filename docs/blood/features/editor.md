@@ -3,9 +3,10 @@
 ## Left
 
 - [ ] (S) Recognize a temporary tab by its italics, keep it with a double-click and hide tab actions in tabless bot workspaces. waits for client-sidebar
-- [ ] (M) Keep my cursor, selection, undo history and unsaved text through pane moves and renames, including while the new path loads.
 - [ ] (S) Tell why draft and sent attachments are read-only.
-- [ ] (M) Reach transfers from File Actions and preview formats other than Markdown.
+- [ ] (M) Switch between source and rendered HTML with linked files from the workspace. waits for client-browser and client-reader
+- [ ] (M) Preview a 3D model from the file pane. waits for client-reader
+- [ ] (S) Share a file from File Actions using the system share sheet.
 
 ## Open and edit
 

@@ -18,6 +18,7 @@ fn State.on_page_out(
     mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
 ) {
     match move out {
+        .Some(.FileOffer(path, action)) => s.offer_file(i, path, action, mut cmds, host)
         .Some(.Progress(chat, panel)) => {
             let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
             s.choose(.OpenProgress, .Text(move saved))

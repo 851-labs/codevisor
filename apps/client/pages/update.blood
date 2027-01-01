@@ -145,6 +145,9 @@ priv fn State.on_content(
     let (i, j) = s.locate_content(tab, pane) ?? return .None
     let tab = s.tabs[i].id.text.clone()
     let pane = s.tabs[i].leaves[j].pane
+    if m is .Editor(.Offer(action)) && s.tabs[i].leaves[j].content.file() is .Some(path) {
+        return .Some(.FileOffer(path.clone(), action))
+    }
     // Loading a file removes the picker before its source field exists.
     if m is .Editor(.Mounted(source, _, _)) && i == s.selected && j == s.tabs[i].focused_leaf()
         && !(s.tabs[i].lifetime is .Preview) {

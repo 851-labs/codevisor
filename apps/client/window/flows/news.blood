@@ -195,19 +195,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     if s.has_feed() { for m in move s.feed.ask() { out.push(.Feed(move m)) } }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
-    // A cached thumbnail can finish synchronously. Take replies before starting this poll's requests.
-    s.inspector.cancel_images()
-    let images: Vec<client.contents.PaneEvent> = []
-    for e in move client.media.Library.take_events() {
-        if s.inspector.expects_image(e.id) { out.push(.Inspector(s.inspector.image_event(move e))) }
-        else if s.feed.expects_image(e.id) { out.push(.Feed(.Picture(move e))) }
-        else { images.push(.Image(move e)) }
-    }
-    if s.has_feed() && move s.feed.ask_pictures() is .Some(m) { out.push(.Feed(move m)) }
-    if !images.is_empty() {
-        s.deliver(mut images, mut out)
-        for image in move images { if image is .Image(event) { out.push(.Preview(.Event(move event))) } }
-    }
+    s.take_copies(mut out)
     let selected = s.page_index()
     for i in 0..s.pages.len() {
         let shows = selected == .Some(i)
@@ -241,7 +229,7 @@ pub fn State.take_news(mut s: State, now_ms: u64 = 0) -> Vec<Msg> needs { News }
     for u in move s.chosen.sandboxes.news(boxes) { out.push(.Learned(.Sandbox(move u))) }
     out
 }
-priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
+fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
     for m in move s.bots.deliver_docks(mut events) { out.push(.Bots(move m)) }
     for page in s.pages {
         if events.is_empty() { break }

@@ -34,7 +34,7 @@ pub enum Msg {
     Show(Section), Files(client.files.Msg)
 }
 pub enum Out {
-    Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
+    CopyFile(str), Attach, Copies(client.workspaces.ChatId, Vec<ui.Parcel>)
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Terminal(str), Desktop(client.desktop.Transport), Window(client.desktop.Transport)
     Preview(Vec<client.media.Source>, i64, ui.Id)
@@ -153,6 +153,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let out = cmds.scope({ (move m: client.files.Msg) -> Msg => .Files(move m) }) { mut c =>
                 s.files.on(move msg, mut c)
             }
+            if out is .Some(.CopyFile(path)) { return .Some(.CopyFile(path.clone())) }
             if out is .Some(.Attach) { return .Some(.Attach) }
             if out is .Some(.Copies(chat, items)) { return .Some(.Copies(chat.clone(), items.clone())) }
             if out is .Some(.Renamed(old, next)) { return .Some(.Renamed(old.clone(), next.clone())) }
