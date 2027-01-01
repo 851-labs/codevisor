@@ -57,7 +57,7 @@ priv fn Answer.words(a: Answer) -> client.chats.Turn {
     let text = ANSWER[..a.said].clone()
     client.chats.Turn {
         id: a.turn.clone()
-        messages: if text.is_empty() { [] } else { [client.chats.Message { id: "text", text: move text }] }
+        parts: if text.is_empty() { [] } else { [.Said(client.chats.Message { id: "text", text: move text })] }
         progress: if a.is_stopped { .Stopped }
             else if a.said == 0 { .Running(.Thinking) }
             else if a.said < ANSWER.len() { .Running(.Writing) }
@@ -69,9 +69,17 @@ priv fn prompt(id: str, text: str) -> client.chats.Item {
     .Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })
 }
 priv fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.chats.Item {
-    let all: Vec<client.chats.Message> = []
-    for i in 0..messages.len() { all.push(client.chats.Message { id: "$i", text: messages[i].clone() }) }
-    .Turn(client.chats.Turn { id: id.clone(), messages: move all, progress: progress.clone() })
+    let all: Vec<client.chats.Part> = []
+    for i in 0..messages.len() {
+        all.push(.Said(client.chats.Message { id: "$i", text: messages[i].clone() }))
+        if id == "tones" && i == 0 {
+            all.push(.Did(client.chats.Step {
+                id: "search", title: "Find the picker", kind: .Command, stage: .Done { exit: .Some(0) }
+                summary: "rg withTone src"
+            }))
+        }
+    }
+    .Turn(client.chats.Turn { id: id.clone(), parts: move all, progress: progress.clone() })
 }
 /// What was said in the chat with this id, from `snapshot`.
 pub fn sample_chat(id: str) -> client.chats.Chat {

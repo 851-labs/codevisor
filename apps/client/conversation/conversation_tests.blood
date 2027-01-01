@@ -99,7 +99,7 @@ test "streaming at the end leaves the middle of a long history in place" {
     provide { client.samples.Chats } {
         let d = open_chat("earlier-work-0-chat")
         let answer = client.chats.Turn {
-            id: "latest", progress: .Running(.Writing), messages: [client.chats.Message { id: "one", text: "First" }]
+            id: "latest", progress: .Running(.Writing), parts: [.Said(client.chats.Message { id: "one", text: "First" })]
         }
         say(mut d, .Item(.Turn(answer.clone())))
         d.advance_ms(600)
@@ -110,13 +110,13 @@ test "streaming at the end leaves the middle of a long history in place" {
         let before = d.scene.rect_of(row)
         assert before is .Some(_)
         for i in 0..20 {
-            answer.messages[0].text = "First **answer** $i"
+            answer.parts[0] = .Said(client.chats.Message { id: "one", text: "First **answer** $i" })
             say(mut d, .Item(.Turn(answer.clone())))
             d.draw_frames(1)
             assert d.scene.rect_of(row) == before
         }
         // A replacement may have the same number of messages and a new identity.
-        answer.messages[0] = client.chats.Message { id: "two", text: "Corrected" }
+        answer.parts[0] = .Said(client.chats.Message { id: "two", text: "Corrected" })
         say(mut d, .Item(.Turn(answer)))
         let n = d.page.state.transcript.rows.len()
         assert d.page.state.transcript.rows[n - 1].id == message_row_id("latest", "two")

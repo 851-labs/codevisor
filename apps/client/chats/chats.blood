@@ -3,9 +3,17 @@
 namespace client.chats
 
 /// What a person sent. Its id is given when it is sent, and the server keeps it.
-@derive(Eq, Show) pub struct Prompt { pub id: str, pub text: str }
+@derive(Eq, Show) pub struct Prompt {
+    pub id: str
+    pub text: str
+    pub attachments: Vec<Attachment> = []
+}
 /// Some text of the agent, as Markdown. It can say several things in a turn, with work between them.
-@derive(Eq, Show) pub struct Message { pub id: str, pub text: str }
+@derive(Eq, Show) pub struct Message {
+    pub id: str
+    pub text: str
+    pub attachments: Vec<Attachment> = []
+}
 @derive(Eq, Show) pub enum Progress {
     Running(Activity)
     /// `seconds` is how long it took, or 0 when that isn't known.
@@ -23,7 +31,12 @@ namespace client.chats
     /// The agent asked something.
     WaitingForAnswer
 }
-@derive(Eq, Show) pub struct Turn { pub id: str, pub messages: Vec<Message> = [], pub progress: Progress }
+@derive(Eq, Show) pub struct Turn {
+    pub id: str
+    pub parts: Vec<Part> = []
+    pub progress: Progress
+    pub details: Details = .Here
+}
 @derive(Eq, Show) pub enum Item { Prompt(Prompt), Turn(Turn) }
 pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => t.id } }
 

@@ -75,7 +75,7 @@ pub fn Chat.put(mut c: Chat, move item: Item) {
 priv fn prompt(id: str) -> Item { .Prompt(Prompt { id: id.clone(), text: id.clone() }) }
 priv fn turn(id: str, text: str) -> Item {
     let said = Message { id: id.clone(), text: text.clone() }
-    .Turn(Turn { id: id.clone(), messages: [said], progress: .Running(.Writing) })
+    .Turn(Turn { id: id.clone(), parts: [.Said(said)], progress: .Running(.Writing) })
 }
 test "changes that wait for a busy window come to the same as each by itself" {
     let changes: Vec<Change> = [
