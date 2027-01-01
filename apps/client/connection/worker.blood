@@ -17,6 +17,7 @@ struct Hub {
 struct Known {
     machine: client.workspaces.Machine
     route: client.workspaces.Route = .ThisComputer
+    label: Option<(str, client.workspaces.MachineKind)> = .None
     /// As its server says it.
     icon: Option<str> = .None
     records: Option<api.NavigationSnapshot> = .None
@@ -341,7 +342,7 @@ priv fn set_reach(
     post_machines(l)
 }
 priv fn post_machines(l: worker.SharedState<Hub, client.workspaces.MachineUpdate>) needs { worker.Wake } {
-    let rows = [m.machine.clone() for m in l.state.machines if !l.state.removed.contains(m.machine.id)]
+    let rows = [m.displayed() for m in l.state.machines if !l.state.removed.contains(m.machine.id)]
     l.post_merged(.Machines(move rows), { old, mut _new => old is .Machines(_) })
 }
 /// Says what a machine has now, in place of what the window hasn't taken yet.

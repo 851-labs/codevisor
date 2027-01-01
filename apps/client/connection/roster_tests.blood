@@ -6,6 +6,9 @@ namespace client.connection
     } {
         let listener = http_client.testing.listen()?
         defer std.sys.Net.close_quiet(move listener)
+        // The other server listens but never accepts or answers. It must not hold up navigation or retry.
+        let slow = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move slow)
         let script = std.sync.Mutex.new(http_client.testing.Script.new([
             ("/v1/info", .Json(INFO.clone()))
             ("/v1/navigation", .Refusal(404, "{}"))
@@ -15,7 +18,7 @@ namespace client.connection
         ]))
         let servers: Vec<Server> = [Server {
             id: client.workspaces.MachineId { text: "local" }, name: "Here", kind: .IMac
-            place: .At(api.Address { url: "unavailable" })
+            place: .At(api.Address { url: http_client.testing.url(slow) })
         }]
         let peer = client.workspaces.Machine {
             id: client.workspaces.MachineId { text: "other" }, name: "Other", kind: .Sandbox, reach: .Connecting
@@ -69,4 +72,25 @@ test "a server missing a required API needs an update, while an outage or a perm
     assert server.failure_reach(.Refused { status: 403, message: "" }) is .Offline { .. }
     assert server.failure_reach(.Refused { status: 503, message: "" }) is .Offline { .. }
     assert server.failure_reach(.Interrupted { reason: "No answer" }) is .Offline { .. }
+}
+
+test "account names survive server info, and signing out restores the local name without a second connection" {
+    let local = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "local" }, name: "System", kind: .IMac, reach: .Online(.ThisComputer)
+    }
+    let hub = Hub { machines: [Known { machine: local.clone() }], seen: [] }
+    let renamed = client.workspaces.Machine { name: "Desk", kind: .MacMini, ..local.clone() }
+    let peer = client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "cloud:peer" }, name: "Office", kind: .Server, reach: .Connecting
+    }
+    let rows: Vec<Remote> = [
+        Remote { machine: renamed, route: .ThisComputer }
+        Remote { machine: peer, endpoint: .Some(api.Address { url: "test" }) }
+    ]
+    assert hub.roster(1, rows).len() == 1 && hub.machines.len() == 2
+    hub.machines[1].machine.name = "System"
+    hub.machines[1].machine.kind = .IMac
+    assert hub.machines[0].displayed().name == "Desk" && hub.machines[0].displayed().kind is .MacMini
+    assert hub.machines[1].displayed().name == "Office" && hub.machines[1].displayed().kind is .Server
+    assert hub.roster(1, []).is_empty() && hub.machines[0].displayed().name == "System"
 }

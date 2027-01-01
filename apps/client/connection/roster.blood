@@ -36,9 +36,17 @@ fn stop_removed(mut running: Vec<Following>, rows: Vec<Remote>) needs { std.task
     }
 }
 
+/// A server may report its hardware name after the account has already supplied a custom one.
+fn Known.displayed(k: Known) -> client.workspaces.Machine {
+    let m = k.machine.clone()
+    if k.label is .Some((name, kind)) { m.name = name.clone(); m.kind = kind }
+    m
+}
+
 /// Keep indices stable while independent tasks hold them. Removing a machine clears its data.
 fn Hub.roster(mut h: Hub, fixed: u64, rows: Vec<Remote>) -> Vec<Plan> {
     let starts: Vec<Plan> = []
+    for i in 0..fixed { h.machines[i].label = .None }
     for i in fixed..h.machines.len() {
         let id = h.machines[i].machine.id.clone()
         if rows.any({ r => r.machine.id == id }) { continue }
@@ -50,7 +58,11 @@ fn Hub.roster(mut h: Hub, fixed: u64, rows: Vec<Remote>) -> Vec<Plan> {
     for r in rows {
         let m = r.machine
         let i = h.machines.find_index({ k => k.machine.id == m.id }) ?? h.machines.len()
-        if i < fixed { continue }
+        if i < fixed {
+            if r.route is .ThisComputer { h.machines[i].label = .Some((m.name.clone(), m.kind)) }
+            continue
+        }
+        if r.route is .ThisComputer { continue }
         if i == h.machines.len() { h.machines.push(Known { machine: m.clone() }) }
         let old = h.machines[i].machine.reach.clone()
         let reach = if r.address() is .None { m.reach.clone() }
@@ -59,8 +71,7 @@ fn Hub.roster(mut h: Hub, fixed: u64, rows: Vec<Remote>) -> Vec<Plan> {
         h.removed.retain { id => id != m.id }
         h.machines[i].route = r.route
         h.machines[i].machine.reach = move reach
-        h.machines[i].machine.name = m.name.clone()
-        h.machines[i].machine.kind = m.kind
+        h.machines[i].label = .Some((m.name.clone(), m.kind))
         h.machines[i].machine.sandbox = m.sandbox.clone()
         if r.address() is .Some(at) {
             let server = Server {

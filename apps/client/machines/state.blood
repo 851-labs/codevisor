@@ -4,8 +4,16 @@ namespace client.machines
 pub struct Machines {
     pub roster: client.remote.Load<Roster> = .First(.Rest)
     pub editing: Editing = .Nobody
+    priv retry: Retry = .Idle
     priv deeds: client.remote.Deeds<Target> = client.remote.no_deeds()
 }
+priv enum Retry { Idle, Wanted }
+pub fn Machines.take_retry(mut s: Machines) -> bool {
+    if s.retry is .Idle { return false }
+    s.retry = .Idle
+    true
+}
+
 /// A name and a kind that aren't saved yet.
 @derive(Eq) pub enum Editing {
     Nobody
@@ -62,7 +70,7 @@ pub fn Machines.run(mut s: Machines, move act: Act) {
             if !name.is_empty() { s.begin(.Machine(id, .Edit { name, icon })) }
         }
         .CancelEdit => s.editing = .Nobody
-        .Look => s.roster.want()
+        .Look => { s.retry = .Wanted; s.roster.want() }
     }
 }
 /// Of one machine one thing is done at a time, and the last choice counts.
@@ -161,4 +169,13 @@ test "the switch for the local network stays where it was put" {
     s.on(.Sent(.Deed(.Lan(true)), core.RequestId.new(1)))
     s.on(.Event(.Done(core.RequestId.new(1), .Err(.Unreachable { reason: "It’s off" }))))
     assert s.lan() is .Off && s.lan_progress() is .Failed(_)
+}
+
+test "Try Again checks presence and wakes the connection workers once" {
+    let s = Machines.new()
+    s.open()
+    assert !s.take_retry()
+    s.run(.Look)
+    assert s.roster.is_wanted() && s.take_retry()
+    assert !s.take_retry()
 }

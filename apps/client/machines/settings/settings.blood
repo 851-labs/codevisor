@@ -74,7 +74,7 @@ pub fn page(k: Known) -> client.settings.rows.Page<Msg> {
     for m in k.all() { if m.sandbox is .None && !(m.kind is .Sandbox) { rows.push(k.machine_row(m)) } }
     client.settings.rows.Page.new([
         client.settings.rows.Section.new("Machines", move rows).noted(
-            "To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."
+            "Install Codevisor on the other computer. Sign in to the same account in the app or run codevisor auth login in a terminal. The machine appears here automatically."
         )
         client.settings.rows.Section.new("", [k.lan_row()]).noted(
             "Connect to your machines directly over the local network when available."
@@ -102,6 +102,7 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         .Connecting | .CatchingUp | .Starting | .Updating | .Restarting => .Busy(m.reach.label())
     }
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    if m.reach is .Offline { .. } | .UpdateNeeded { buttons.push(.new("Try Again", .Act(.Look))) }
     if has_new_key && details is .Some(one) && one.changed_key is .Some(key) {
         buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: m.name.clone(), key: key.clone() }))
     }
@@ -131,9 +132,9 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
     } else { "" }
     if m.reach is .Online(.Lan) { about = "Local network" }
     else if m.reach is .Online(.Relay) { about = "Codevisor Cloud relay" }
-    else if m.reach is .UpdateNeeded { about = "Update Codevisor on this machine to connect." }
+    else if m.reach is .UpdateNeeded { about = "Update Codevisor on ${m.name}, then try again." }
     else if has_new_key { about = "Nothing is sent to it until you trust its new key." }
-    else if m.reach is .Offline { reason, .. } && !reason.is_empty() { about = reason.clone() }
+    else if m.reach is .Offline { reason, .. } { about = offline(reason) }
     let state: client.settings.rows.RowState<Msg> = .Ready
     if k.settings.deed_on(m.id) is .Some((deed, ask)) {
         let failed = match deed {
@@ -146,6 +147,21 @@ priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.sett
         .with_icon(client.icons.for_machine(m.kind)).about(about).found_by("computer server device rename disconnect")
         .in_state(move state)
 }
+
+priv fn offline(reason: str) -> str {
+    if reason == "Cloud unavailable" { return "Check this computer’s internet connection." }
+    if reason == "Machine key unavailable" { return "Open Codevisor on that computer to refresh its key." }
+    if reason == "Offline" || reason.is_empty() { return "Wake the computer or open Codevisor on it." }
+    reason.clone()
+}
+
+test "a cloud outage and an absent machine need different remedies" {
+    assert offline("Cloud unavailable").contains("internet")
+    assert offline("Offline").contains("Wake")
+    assert offline("Machine key unavailable").contains("key")
+    assert offline("Access denied") == "Access denied"
+}
+
 priv fn Known.lan_row(k: Known) -> client.settings.rows.Row<Msg> {
     let (id, title) = ("lan", "Connect over LAN")
     let now = k.settings.lan()
