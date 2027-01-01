@@ -196,11 +196,14 @@ uint64_t blood_ui_popup_menu(uint64_t host, uint64_t token, uint64_t style, floa
 
 #include "files.inc"
 #include "tray.inc"
+#include "toast.inc"
 
 uint64_t blood_ui_ask(uint64_t host, uint64_t kind, uint64_t token, const uint8_t *bytes, uint64_t n) {
     BORROW_SHELL(s, host);
     if (!s)
         return 0;
+    if (kind >= TOAST_SHOW && kind <= TOAST_SENT && !s->headless)
+        return toast_request(s->hwnd, host, kind, token, bytes, n);
     if (kind == ASK_TRAY || kind == ASK_NOTICE)
         return tray_request(s, kind, bytes, n);
     if (kind == ASK_FILES)
