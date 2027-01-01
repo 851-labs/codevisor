@@ -10,7 +10,7 @@ namespace http_client
     Unreachable
     /// It ended before the whole answer was here.
     Ended
-    /// The time was over first, or the task was cancelled.
+    /// The deadline passed. The caller can still wait for the rest of the message.
     TimedOut
     /// What came isn't what HTTP says, or is too much.
     Malformed
@@ -145,7 +145,8 @@ fn Connection.send(mut c: Connection, bytes: [u8]) needs { std.sys.Net } fails {
 }
 /// Waits for more, and says whether there was any before the end.
 priv fn Connection.receive_or_end(mut c: Connection) -> bool needs { std.sys.Net, std.sys.Poll } fails { HttpFailure } {
-    let came = std.sync.wait_any(mut c.waits, [c.news], .Some(c.deadline_ns)) ?? fail HttpFailure.TimedOut
+    // Only a deadline is retryable. A cancelled preview would otherwise keep polling at quit.
+    let came = std.sync.wait_any(mut c.waits, [c.news], .Some(c.deadline_ns)) ?? fail HttpFailure.Ended
     if came is .None { fail HttpFailure.TimedOut }
     (std.sys.Net.recv_upto(c.socket, mut c.received, READ_BYTES) ?? fail HttpFailure.Ended) > 0
 }

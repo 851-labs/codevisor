@@ -47,6 +47,25 @@ priv fn with_server(
     out
 }
 
+@tag("live") test "a quiet connection can be polled again after a deadline but not after cancellation" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener) ?? 0
+        let c = Connection.open("http://127.0.0.1:$port", 5000) ?? { assert false; return }
+        defer c.close()
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        c.limit(1)
+        assert (try c.receive()) is .Err(.TimedOut)
+        scope {
+            c.limit(1000)
+            std.tasks.scope_token().cancel()
+            assert (try c.receive()) is .Err(.Ended)
+        }
+    }
+}
+
 @tag("live") test "several questions go through one connection, until the server ends it" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let (said, asked) = with_server([
