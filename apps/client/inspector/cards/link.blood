@@ -5,9 +5,10 @@ fn site_name(url: str) -> str {
     let path = url.strip_prefix("https://") ?? url.strip_prefix("http://") ?? return url.clone()
     let end = path.len()
     for sep in ["/", "#", "?", "\\"] {
-        if path.find(sep) is .Some(i) { end = std.num.min(end, i) }
+        end = std.num.min(end, path.find(sep) ?? end)
     }
-    let parts = path[..end].split("@")
+    let authority = path[..end].clone()
+    let parts = authority.split("@")
     if parts.is_empty() || parts[parts.len() - 1].is_empty() { return url.clone() }
     parts[parts.len() - 1].clone()
 }
