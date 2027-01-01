@@ -190,7 +190,35 @@ static void expect(bool (*side)(void), const char *what) {
 static void press(Window *w, uint32_t code) { keys_press(w, code, false); keys_release(w, code); }
 static void put_caret(uint32_t active, uint32_t epoch, float x) { assert(blood_ui_set_ime_cursor(app, &(ImeCursor){ .x = x, .y = 5.0f, .w = 1.0f, .h = 20.0f, .active = active, .pad = epoch }, 1u)); }
 
+// Wayland doesn't say which key the input method gives back, so the times tell.
+static void test_marks(void) {
+    const uint64_t ms = 1000000uLL, at = (UINT32_MAX + 5000uLL) * ms;
+    Marks m = { 0 };
+    // Return in Korean: it was pressed, the syllable comes, and then the key. The next one is another.
+    marks_change(&m, true, false, at);
+    marks_change(&m, false, true, at + 400u * ms);
+    assert(marks_confirmed(&m, (uint32_t)(at / ms) + 399u, at + 401u * ms) && !marks_confirmed(&m, (uint32_t)(at / ms) + 399u, at + 402u * ms));
+    // First nothing is marked any more, and then the syllable comes.
+    marks_change(&m, true, false, at);
+    marks_change(&m, false, false, at + 400u * ms);
+    marks_change(&m, false, true, at + 401u * ms);
+    marks_change(&m, false, false, at + 401u * ms);
+    assert(marks_confirmed(&m, (uint32_t)(at / ms) + 399u, at + 402u * ms));
+    // The input method kept the key that chose a word, or a click did. The Return after it is one of its own.
+    marks_change(&m, true, false, at);
+    marks_change(&m, false, true, at + 400u * ms);
+    assert(!marks_confirmed(&m, (uint32_t)(at / ms) + 430u, at + 430u * ms));
+    // So is one on a system with another clock.
+    marks_change(&m, true, false, at);
+    marks_change(&m, false, true, at + 400u * ms);
+    assert(!marks_confirmed(&m, (uint32_t)(at / ms) - 9000u, at + 1400u * ms));
+    // Nothing was marked, as with an emoji from a panel.
+    marks_change(&m, false, true, at);
+    assert(!marks_confirmed(&m, (uint32_t)(at / ms) - 1u, at));
+}
+
 int main(void) {
+    test_marks();
     pthread_t thread;
     (void)dbus_threads_init_default();
     assert(pthread_create(&thread, NULL, other_side, NULL) == 0);

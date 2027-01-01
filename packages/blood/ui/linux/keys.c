@@ -229,3 +229,19 @@ void keys_run(uint64_t now) {
     keys.repeat.due = now - keys.repeat.due > each ? now + each : keys.repeat.due + each;
     press(keys.repeat.window, keys.repeat.code, KEY_REPEATS, false);
 }
+
+// Both come within a moment, also when the app is busy. A system with another clock can't hold back a later key for longer.
+#define GIVES_BACK_NS 500000000uLL
+void marks_change(Marks *m, bool shows, bool commits, uint64_t now) {
+    // Some clear what is marked first and commit it next.
+    const bool had = m->state == MARKS_SHOWN || (m->state == MARKS_CLEARED && now - m->since < GIVES_BACK_NS);
+    if (shows) *m = (Marks){ .state = MARKS_SHOWN };
+    else if (had && commits) *m = (Marks){ .state = MARKS_COMMITTED, .since = now };
+    else if (m->state == MARKS_SHOWN) *m = (Marks){ .state = MARKS_CLEARED, .since = now };
+}
+bool marks_confirmed(Marks *m, uint32_t pressed_ms, uint64_t now) {
+    const Marks before = *m;
+    if (before.state != MARKS_SHOWN) *m = (Marks){ .state = MARKS_NONE };
+    // The time of a key is that of the clock of `now`, in its last 32 bits.
+    return before.state == MARKS_COMMITTED && now - before.since < GIVES_BACK_NS && (int32_t)(pressed_ms - (uint32_t)(before.since / 1000000uLL)) <= 0;
+}
