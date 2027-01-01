@@ -2,13 +2,18 @@ namespace client.preview
 
 enum Save {
     Idle, Choosing(str, client.media.Representation), Submit(client.media.Export)
-    Writing(core.RequestId), Done(client.media.ResultOfSave)
+    Prepared(client.media.Export, str)
+    Writing(core.RequestId, client.media.Export), Done(str), Failed(client.media.Export, str)
 }
-fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_) }
+fn Save.busy(s: Save) -> bool { s is .Choosing(_, _) | .Submit(_) | .Writing(_, _) | .Prepared(_, _) }
 priv fn Gallery.copy_request(g: Gallery) -> Option<(str, client.media.Representation)> {
     if g.stage is .Movie(video, _) { return .Some((video.path.clone(), .Original)) }
     if g.stage is .Unsupported(path) { return .Some((path.clone(), .Original)) }
-    let .Image(image, _, mode) = g.stage else { return .None }
+    if g.stage is .Reading(doc) { return .Some((doc.path.clone(), .Original)) }
+    if g.stage is .Unreadable(path, _) | .Image(_, _, .Inspect, .Pdf(path, _, _)) {
+        return .Some((path.clone(), .Original))
+    }
+    let .Image(image, _, mode, _) = g.stage else { return .None }
     let path = image.source.strip_prefix("file:") ?? return .None
     let .Mark(marks, _, _) = mode else { return .Some((path, .Original)) }
     let lines: Vec<client.media.Line> = []
@@ -30,19 +35,56 @@ fn State.save_as(mut s: State, mut c: ui.Cmds<Msg>) {
 fn State.chosen(mut s: State, paths: [str]) {
     if !(s.save is .Choosing(_, _)) { return }
     let .Choosing(source, content) = std.mem.replace(mut s.save, .Idle) else { return }
-    if !paths.is_empty() { s.save = .Submit(client.media.Export { source, content, to: paths[0].clone() }) }
+    if !paths.is_empty() { s.save = .Submit(client.media.Export { source, content, to: .Picked(paths[0].clone()) }) }
 }
 fn State.status(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let label = match s.save {
         .Idle | .Choosing(_, _) => return
-        .Writing(_) | .Submit(_) => "Saving copy…"
-        .Done(.Saved(_)) => "Copy saved"
-        .Done(.Failed(reason)) => reason.clone()
+        .Prepared(_, _) => "Opening…"
+        .Writing(_, r) | .Submit(r) => if r.to is .Panel(_, _) { "Preparing local copy…" } else { "Saving copy…" }
+        .Done(path) => {
+            let parts = path.replace("\\", "/").split("/")
+            if parts.len() > 1 { "Saved ${parts[parts.len() - 1]} in ${parts[parts.len() - 2]}" } else { "Saved $path" }
+        }
+        .Failed(_, reason) => reason.clone()
     }
-    v.row("status", ui.Box { w: .Fill, justify: .Center, align: .Center, gap: kit.SPACE_S }) { mut v =>
-        v.text("message", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
-        if s.save is .Done(_) {
+    let style = v.style(ui.Style { bg: .Some(p.window_background), border: .Some(p.separator), border_w: 1.0 })
+    let box = ui.Box { w: .Fill, h: .Fixed(32.0), justify: .Center, align: .Center, gap: kit.SPACE_S, style }
+    v.row("status", box) { mut v =>
+        let short = kit.truncate(mut v, label, p.font(.Body), std.num.max(70.0, v.width() - 440.0), .Middle)
+        v.text("message", short, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        let button = kit.Button { role: .Ghost, size: .Small }
+        if s.save is .Writing(_, _) | .Submit(_) {
+            kit.progress(mut v, "progress", "Saving", .None, kit.Progress { w: 80.0 }, p)
+        }
+        if s.save is .Done(_) && v.width() > 500.0 {
+            let open = if std.os.target_os() == 1 { "Show in Finder" } else { "Show in Folder" }
+            kit.button(mut v, "show", open, button, p, .Reveal)
+            kit.button(mut v, "copy", "Copy Path", button, p, .CopyPath)
+        }
+        if s.save is .Failed(_, _) { kit.button(mut v, "retry", "Try Again", button, p, .RetrySave) }
+        if s.save is .Done(_) | .Failed(_, _) {
             kit.button(mut v, "dismiss", "Dismiss", kit.Button { role: .Ghost, size: .Small }, p, .Dismiss)
         }
+    }
+}
+
+fn State.export_action(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if m is .Download | .Panel(_) && !s.save.busy() && s.shown is .Some(g) {
+        let .Some((source, content)) = g.copy_request() else { return }
+        let name = if content is .Marked(_) { "Marked.png" } else { g.items[g.at].name.clone() }
+        let to: client.media.Destination = if m is .Panel(panel) { .Panel(panel, name.clone()) }
+            else { .Downloads(name.clone()) }
+        s.save = .Submit(client.media.Export { source, content, to })
+    } else if m is .CopyPath && s.save is .Done(path) {
+        c.copy_text(path.clone())
+    } else if m is .Reveal && s.save is .Done(path) {
+        s.save = .Submit(client.media.Export { source: path.clone(), content: .Original, to: .Reveal })
+    } else if m is .RetrySave && s.save is .Failed(_, _) {
+        let .Failed(r, _) = std.mem.replace(mut s.save, .Idle) else { return }
+        if r.to is .Picked(_) {
+            s.save = .Choosing(move r.source, move r.content)
+            c.save_file(ui.FilePanel {}, .Chosen)
+        } else { s.save = .Submit(move r) }
     }
 }

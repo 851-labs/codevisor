@@ -26,7 +26,7 @@ test "waiting for a copy and loading are distinct and old results never replace 
     assert s.shown is .Some(g) && g.at == 1 && g.stage is .Loading(_, _)
     assert s.cancel == [core.RequestId.new(1)]
     s.on(reply(2, .Ready(client.media.CopyOnDisk { path: "b" })), mut c)
-    assert s.shown is .Some(f) && f.stage is .Failed(_)
+    assert s.shown is .Some(f) && f.stage is .Unsupported(path) && path == "b"
     s.on(.Retry, mut c)
     assert s.shown is .Some(r) && r.stage is .Request
 }
@@ -37,9 +37,9 @@ test "swiping pages circularly after the gesture ends and never discards markup"
     s.on(.Mark, mut c)
     s.on(.Swipe(.Began, 0.0, 0.0), mut c)
     s.on(.Swipe(.Changed, 70.0, 0.0), mut c)
-    assert s.shown is .Some(a) && a.stage is .Image(_, _, .Mark(_, _, _))
+    assert s.shown is .Some(a) && a.stage is .Image(_, _, .Mark(_, _, _), _)
     s.on(.Swipe(.Ended, 0.0, 0.0), mut c)
-    assert s.shown is .Some(b) && b.at == 0 && b.stage is .Image(_, _, .Mark(_, _, _))
+    assert s.shown is .Some(b) && b.at == 0 && b.stage is .Image(_, _, .Mark(_, _, _), _)
     s.on(.Cancel, mut c)
     s.on(.Swipe(.Began, 0.0, 0.0), mut c)
     s.on(.Swipe(.Ended, 80.0, 0.0), mut c)
@@ -66,13 +66,13 @@ test "Save As snapshots the drawing before a change of selection and ignores a l
     s.on(.Next, mut c)
     let names: Vec<str> = ["new.png"]
     s.chosen(names.view_of())
-    assert s.save is .Submit(r) && r.source == "a" && r.to == "new.png"
+    assert s.save is .Submit(r) && r.source == "a" && r.to is .Picked(name) && name == "new.png"
         && r.content is .Marked(lines) && lines.len() == 1 && lines[0].points.len() == 4
     s.on(.Writing(core.RequestId.new(2)), mut c)
     s.on(.Saved(client.media.Saved { id: core.RequestId.new(1), result: .Saved("old.png") }), mut c)
-    assert s.save is .Writing(_)
+    assert s.save is .Writing(_, _)
     s.on(.Saved(client.media.Saved { id: core.RequestId.new(2), result: .Failed("full") }), mut c)
-    assert s.save is .Done(.Failed(why)) && why == "full"
+    assert s.save is .Failed(_, why) && why == "full"
     s.on(.Dismiss, mut c)
     assert s.save is .Idle
 }
@@ -107,4 +107,68 @@ test "a copy that arrives later can only refresh its own page" {
     s.on(.Started(core.RequestId.new(3)), mut c)
     s.on(.CheckCopy(core.RequestId.new(2)), mut c)
     assert s.shown is .Some(g) && g.at == 1 && g.stage is .Loading(_, _)
+}
+
+test "retry a download after paging without changing the original choice" {
+    let c = ui.Cmds.new<Msg>()
+    let s = opened()
+    s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "local", width: 100, height: 100 })), mut c)
+    s.on(.Download, mut c)
+    s.on(.Next, mut c)
+    s.on(.Writing(core.RequestId.new(5)), mut c)
+    s.on(.Saved(client.media.Saved { id: core.RequestId.new(5), result: .Failed("Disk full") }), mut c)
+    s.on(.RetrySave, mut c)
+    assert s.save is .Submit(r) && r.to is .Downloads(name) && name == "a" && r.source == "local"
+    s.on(.Writing(core.RequestId.new(6)), mut c)
+    s.on(.Saved(client.media.Saved { id: core.RequestId.new(6), result: .Saved("Downloads/a") }), mut c)
+    s.on(.Reveal, mut c)
+    assert s.save is .Submit(action) && action.source == "Downloads/a" && action.to is .Reveal
+}
+
+test "the share offer keeps the original name and a late copy cannot open over the next item" {
+    let c = ui.Cmds.new<Msg>()
+    let s = opened()
+    s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "cache.original", width: 24, height: 24 })), mut c)
+    s.on(.Panel(.Share), mut c)
+    assert s.save is .Submit(r) && r.to is .Panel(.Share, name) && name == "a" && r.source == "cache.original"
+    s.on(.Writing(core.RequestId.new(5)), mut c)
+    s.on(.Next, mut c)
+    s.on(.Saved(client.media.Saved { id: core.RequestId.new(5), result: .Saved("offers/a") }), mut c)
+    assert s.save is .Idle
+}
+
+test "page stepping stays inside the PDF and only marked exports use the bitmap" {
+    let s = opened()
+    let c = ui.Cmds.new<Msg>()
+    s.on(reply(1, .Ready(client.media.CopyOnDisk {
+        path: "book", width: 120, height: 240, document: .Page { image: "first.png", index: 1, total: 2 }
+    })), mut c)
+    s.on(.Page(3), mut c)
+    s.on(.Download, mut c)
+    assert s.save is .Submit(first) && first.source == "book" && first.content is .Original
+    s.save = .Idle
+    s.on(.Page(2), mut c)
+    assert s.shown is .Some(g) && g.at == 0 && g.stage is .Sheet(path, 2) && path == "book"
+    s.on(.Started(core.RequestId.new(2)), mut c)
+    s.on(reply(2, .Ready(client.media.CopyOnDisk {
+        path: "book", width: 120, height: 240, document: .Page { image: "second.png", index: 2, total: 2 }
+    })), mut c)
+    s.on(.Mark, mut c)
+    s.on(.Page(1), mut c)
+    s.on(.Download, mut c)
+    assert s.save is .Submit(marked) && marked.source == "second.png" && marked.content is .Marked(_)
+    s.on(.Cancel, mut c)
+    assert s.shown is .Some(b) && b.stage is .Image(_, _, .Inspect, .Pdf(_, 2, 2))
+}
+
+test "switching source and reading view preserves the original download" {
+    let s = opened()
+    let c = ui.Cmds.new<Msg>()
+    s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "notes", document: .Text("# Sample") })), mut c)
+    s.on(.Source, mut c)
+    assert s.shown is .Some(g) && g.stage is .Reading(doc) && doc.format is .Source
+    s.on(.Source, mut c)
+    s.on(.Download, mut c)
+    assert s.shown is .Some(a) && a.stage is .Reading(page) && page.format is .Markdown
+    assert s.save is .Submit(r) && r.source == "notes" && r.content is .Original
 }

@@ -1,0 +1,70 @@
+namespace client.preview
+
+fn Stage.available(stage: Stage) -> bool {
+    stage is .Image(_, _, _, _) | .Movie(_, _) | .Unsupported(_) | .Unreadable(_, _) | .Reading(_)
+}
+
+enum Format { Markdown, Source, Html }
+enum Link { Idle, Requested(str), Opening(core.RequestId), Failed }
+struct Reading { path: str, text: str, format: Format, page: kit.markdown.State, link: Link = .Idle }
+
+pub fn State.opening(s: State, id: core.RequestId) -> bool {
+    s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Opening(sent) && sent == id
+}
+
+fn Reading.open(path: str, text: str, kind: client.media.Kind) -> Reading {
+    if kind is .Html {
+        return Reading {
+            path: path.clone(), text: text.clone(), format: .Html, page: kit.markdown.State.code(text, "html")
+        }
+    }
+    Reading { path: path.clone(), text: text.clone(), format: .Markdown, page: kit.markdown.State.new(text) }
+}
+
+fn Gallery.read(mut g: Gallery, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if !(g.stage is .Reading(_)) { return }
+    let .Reading(doc) = std.mem.replace(mut g.stage, .Request) else { return }
+    if m is .Source {
+        if doc.format is .Markdown {
+            doc.format = .Source
+            doc.page = kit.markdown.State.code(doc.text, "markdown")
+        } else if doc.format is .Source {
+            doc.format = .Markdown
+            doc.page = kit.markdown.State.new(doc.text)
+        }
+    } else if m is .Opening(id) { doc.link = .Opening(id) }
+    else if m is .Answer(e) && doc.link is .Opening(id) && id == e.id() {
+        doc.link = if e is .Failed(_) { .Failed } else { .Idle }
+    } else if move m is .Rendered(msg) {
+        let out = c.scope({ (move next: kit.markdown.Msg) -> Msg => .Rendered(move next) }) { mut c =>
+            doc.page.on(move msg, mut c)
+        }
+        if out is .Some(.Open(url)) { doc.link = .Requested(url.clone()) }
+    }
+    g.stage = .Reading(move doc)
+}
+
+fn Gallery.document_controls(g: Gallery, p: kit.Palette, mut v: ui.View<Msg>) {
+    let small = kit.Button { role: .Ghost, size: .Small }
+    if g.stage is .Reading(doc) && !(doc.format is .Html) {
+        let title = if doc.format is .Source { "Show Preview" } else { "Show Source" }
+        kit.button(mut v, "source", title, small, p, .Source)
+    }
+    if g.stage is .Image(_, _, .Inspect, .Pdf(_, at, count)) {
+        if at > 1 { kit.button(mut v, "back", "Previous Page", small, p, .Page(at - 1)) }
+        v.text("page", "$at / $count", v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+        if at < count { kit.button(mut v, "forward", "Next Page", small, p, .Page(at + 1)) }
+    }
+}
+
+fn Reading.draw(doc: Reading, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if doc.link is .Failed {
+        v.text("failure", "Can’t open this link.", v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+    }
+    let pad = ui.Insets.all(kit.SPACE_L)
+    kit.scroll.area(mut v, "page", p, ui.Box { h: .Fill }, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
+        v.scope("markdown", { (move m: kit.markdown.Msg) -> Msg => .Rendered(move m) }) { mut v =>
+            let _ = doc.page.draw(p, mut v, "Preview", std.num.max(1.0, width - kit.SPACE_L * 2.0))
+        }
+    }
+}

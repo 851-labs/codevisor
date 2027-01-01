@@ -1,0 +1,57 @@
+namespace client.media.live
+
+/// Preserve the original even if the viewer cannot render it.
+fn document(path: str, kind: client.media.Kind, size: client.media.Size, folder: Option<str>)
+    -> client.media.CopyOnDisk needs { std.sys.Fs, client.saving.Image, std.sys.Process, std.sys.Random } {
+    let copy = client.media.CopyOnDisk { path: path.clone() }
+    if kind is .Pdf {
+        copy.document = .Unavailable("Can’t display this PDF.")
+        let .Some(dir) = folder else { return copy }
+        let index = if size is .Page(i) { i } else { 1u64 }
+        let total = pages(path) ?? return copy
+        if index < 1 || index > total { return copy }
+        let image = render(path, dir, index) ?? return copy
+        let handle = client.saving.Image.open(std.bytes.of_str(image))
+        if handle == 0 { return copy }
+        defer client.saving.Image.close(handle)
+        copy.width = client.saving.Image.width(handle)
+        copy.height = client.saving.Image.height(handle)
+        copy.document = .Page { image, index, total }
+    } else {
+        copy.document = .Unavailable("Can’t read this document.")
+        let .Ok(info) = try std.sys.Fs.stat(path) else { return copy }
+        if info.len > 1048576 {
+            copy.document = .Unavailable("Too large to preview. Save a copy to read the whole document.")
+        } else {
+            let text: Option<str> = try std.sys.Fs.read_text(path)
+            let .Some(contents) = move text else { return copy }
+            copy.document = .Text(move contents)
+        }
+    }
+    move copy
+}
+
+priv fn pages(path: str) -> Option<u64> needs { std.sys.Process } {
+    let cmd = std.sys.command("pdfinfo")
+    cmd.timeout_ns = 10000000000
+    cmd.args.push(path.clone())
+    let output = (try std.sys.Process.run(cmd)).ok()?
+    if !(output.status is .Code(0)) { return .None }
+    for line in output.stdout.split("\n") {
+        if (try line.strip_prefix("Pages:")) is .Ok(value) {
+            return .Some(std.num.parse_u64(value.trim()) ?? return .None)
+        }
+    }
+    .None
+}
+
+/// No shell. One bounded bitmap on the worker, even for a long document.
+priv fn render(path: str, dir: str, index: u64) -> Option<str> needs { std.sys.Process, std.sys.Random } {
+    let id = std.Uuid.v4() ?? return .None
+    let base = "$dir/${std.Uuid.text(id)}"
+    let cmd = std.sys.command("pdftoppm")
+    cmd.timeout_ns = 15000000000
+    cmd.args = ["-f", "$index", "-l", "$index", "-scale-to", "2048", "-singlefile", "-png", path.clone(), base.clone()]
+    if (try std.sys.Process.run_status(cmd)) is .Ok(o) && o.status is .Code(0) { return .Some("$base.png") }
+    .None
+}

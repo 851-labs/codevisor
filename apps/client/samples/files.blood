@@ -143,7 +143,11 @@ pub layer Exports: client.media.Exports {
         queue.with { mut q =>
             let id = core.RequestId.new(q.next)
             q.next += 1
-            q.events.push(client.media.Saved { id, result: .Saved(request.to.clone()) })
+            let path = match request.to {
+                .Picked(path) => path.clone(), .Downloads(name) => "Downloads/$name"
+                .Panel(_, name) => name.clone(), .Reveal => request.source.clone()
+            }
+            q.events.push(client.media.Saved { id, result: .Saved(move path) })
             id
         }
     }

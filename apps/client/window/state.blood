@@ -281,7 +281,7 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
     }
 }
 pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui.Window, mut w: ui.Scene<Msg>)
-    -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost } {
+    -> bool needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost, ui.MacPanelHost } {
     let (changed, busy) = s.preview.advance(mut output, mut sh, s.tools.headless.is_on)
     if changed { w.invalidate() }
     busy

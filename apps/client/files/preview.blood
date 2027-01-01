@@ -1,7 +1,7 @@
 namespace client.files
 
 /// Keep text files in the editor. A gallery is the pictures and recordings in this folder or search.
-priv fn opens(kind: client.media.Kind) -> bool { kind is .Picture | .Video | .Audio }
+priv fn opens(kind: client.media.Kind) -> bool { kind is .Picture | .Video | .Audio | .Pdf }
 pub fn State.preview(s: State, w: client.workspaces.Workspace, path: str)
     -> Option<(Vec<client.media.Source>, i64, ui.Id)> {
     if !opens(client.media.kind(path, "")) { return .None }

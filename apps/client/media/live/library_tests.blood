@@ -40,3 +40,17 @@ test "a workspace path is an encoded query and cannot add parameters" {
     let q = workspace_request("/demo/x&y#1.png")
     assert q.method is .Get && q.path == "/v1/fs/file?path=%2Fdemo%2Fx%26y%231.png"
 }
+
+@tag("live") test "reading a Markdown attachment preserves the bytes and leaves the original available" {
+    provide { std.sys.Host, client.saving.Image } {
+        let folder = std.test.TempDir.with_prefix("reading")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let path = "${folder.path()}/copy.original"
+        let content = "# Sample\n\n**Details**"
+        store(path, std.bytes.of_str(content))?
+        let copy = document(path, .Markdown, .Full, .None)
+        assert copy.path == path && copy.document is .Text(text) && text == content
+        let pdf = document(path, .Pdf, .Full, .None)
+        assert pdf.path == path && pdf.document is .Unavailable(_)
+    }
+}

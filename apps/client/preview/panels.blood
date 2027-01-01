@@ -1,0 +1,25 @@
+namespace client.preview
+
+/// The copy belongs to the item whose menu was pressed. Never offer it over another item.
+fn State.cancel_panel(mut s: State) {
+    if s.save is .Prepared(_, _) { s.save = .Idle }
+    if s.save is .Writing(_, r) | .Submit(r) && r.to is .Panel(_, _) { s.save = .Idle }
+}
+
+fn State.present_panel(mut s: State, host: u64) -> bool needs { ui.MacPanelHost } {
+    if std.os.target_os() != 1 { return false }
+    if !(s.save is .Prepared(_, _)) { return false }
+    let .Prepared(request, path) = std.mem.replace(mut s.save, .Idle) else { return false }
+    let .Panel(kind, _) = request.to else { return false }
+    let from = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let wire = ui.engine.lend_wire([(path, from, 0u32)])
+    let ticket = match kind {
+        .Share => ui.MacPanelHost.share(host, wire.view_of())
+        .QuickLook => ui.MacPanelHost.preview(host, 1, 0, 0, wire.view_of())
+    }
+    if ticket == 0 {
+        let why = if kind is .Share { "Can’t open the share sheet." } else { "Quick Look is unavailable." }
+        s.save = .Failed(move request, why.clone())
+    }
+    true
+}
