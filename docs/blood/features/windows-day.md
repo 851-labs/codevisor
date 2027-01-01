@@ -29,6 +29,7 @@ The rehearsal machine runs Windows Server 2025 x64 with the Microsoft Basic Disp
 - [x] The main window and the settings come back where they were, with their size and maximized if they were. The floating call controls move into view when their display goes away. The host test plays both, as the rehearsal machine has one display.
 - [x] The installed app opens from Start, keeps to one copy, and runs its own server, which goes on when the app ends. A link opens its workspace in the open window. Settings → General has "Open at login", and Windows lists Codevisor under Apps > Startup.
 - [x] The app updates itself from a signed feed, goes back from a version that crashes, can be installed over, and leaves only the person's data when it is removed (`packages/blood/scripts/windows-client/try-app.mjs`). No console window shows up in all of that.
+- [x] A test notification arrives with our icon, and clicking it leaves the view alone. With notifications turned off for Codevisor in Windows, the settings say so and lead to the right page, and after allowing them there the hint goes away.
 
 ## Left
 

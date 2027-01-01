@@ -35,7 +35,6 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 
 ## Left
 
-- [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
 - [ ] (M) Listen to both Mac alerts after relaunch. The Mac used for the file checks had no audio output device. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
