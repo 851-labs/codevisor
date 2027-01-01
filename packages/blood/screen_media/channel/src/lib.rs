@@ -284,3 +284,4 @@ mod tests {
 mod audio;
 mod bridge;
 mod cursor;
+mod voice;
