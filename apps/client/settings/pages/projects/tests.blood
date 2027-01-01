@@ -2,7 +2,7 @@ namespace client.settings.pages
 
 priv fn project_machine() -> client.workspaces.Machine {
     client.workspaces.Machine {
-        id: client.workspaces.MachineId { text: "host" }, name: "Desktop", kind: .Desktop, reach: .Online
+        id: client.workspaces.MachineId { text: "host" }, name: "Desktop", kind: .MacStudio, reach: .Online
     }
 }
 priv fn project_page() -> Projects {
@@ -242,7 +242,7 @@ test "offline computers and sandboxes do not offer disk moves" {
     let host = project_machine()
     host.kind = .Sandbox
     assert s.storage_rows([host.clone()]) is .None
-    host.kind = .Desktop
+    host.kind = .MacStudio
     host.reach = .Offline { reason: "Off" }
     assert s.storage_rows([host.clone()]) is .None
 }

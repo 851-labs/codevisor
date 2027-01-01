@@ -4,7 +4,7 @@ namespace client.samples
 const WAITING: str = "waiting"
 /// One that takes forever to answer.
 pub fn waiting() -> client.workspaces.Snapshot {
-    client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .Desktop, .Online)] }
+    client.workspaces.Snapshot { machines: [machine(WAITING, "Mac mini", .MacMini, .Online)] }
 }
 /// One that is away.
 pub fn offline() -> client.workspaces.Snapshot {

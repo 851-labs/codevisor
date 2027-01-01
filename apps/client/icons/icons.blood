@@ -6,8 +6,11 @@ namespace client.icons
 @derive(Copy, Eq, Show, std.Variants) pub enum Icon {
     BotCall, BotThreads, BotActions, ConversationBack
     NewChat, Search, ShowSidebar, ShowInspector, NewTab
-    Laptop, Desktop, Server, Sandbox, CheckoutSize
+    Laptop, IMac, MacMini, MacStudio, MacPro, Pc, Server, Sandbox
+    NetworkStorage, Chip, Cloud, Globe, Home, Office, Lab, CheckoutSize
     EmptyTab, Chat, Terminal, Browser, File, Changes
+    /// The screen of a machine, as opposed to the machine.
+    Desktop
     Simulator, SimulatorHome, SimulatorKeyboard, Screenshot, RotateLeft, RotateRight, DeviceSettings, DeviceActions
     FloatPane, ReturnPane
     Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
@@ -39,10 +42,13 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .NewChat => .NewChat, .Search => .Search, .ShowSidebar => .Sidebar, .ShowInspector => .Inspector
         .NewTab => .Add
         .FloatPane => .Float, .ReturnPane => .PictureInPictureExit
-        .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox
+        .Laptop => .Laptop, .IMac => .AllInOne, .MacMini => .MiniComputer, .MacStudio => .StudioComputer
+        .MacPro => .Workstation, .Pc => .Tower, .Server => .Server, .Sandbox => .Sandbox
+        .NetworkStorage => .DiskNetwork, .Chip => .Processor, .Cloud => .Cloud, .Globe => .Web, .Home => .Home
+        .Office => .Organization, .Lab => .Lab
         .CheckoutSize => .Disk
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
-        .Changes => .Changes
+        .Changes => .Changes, .Desktop => .Desktop
         .Simulator => .Phone, .SimulatorHome => .Home, .SimulatorKeyboard => .Keyboard, .Screenshot => .Screenshot
         .RotateLeft => .RotateLeft, .RotateRight => .RotateRight, .DeviceSettings => .Settings, .DeviceActions => .More
         .ClaudeCode => .ClaudeCode, .Codex => .Ai, .OpenCode => .Terminal
@@ -71,7 +77,11 @@ pub fn for_harness(id: str) -> Icon {
     match id { "claude-code" => .ClaudeCode, "codex" => .Codex, "opencode" => .OpenCode, _ => .Harness }
 }
 pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
-    match kind { .Laptop => .Laptop, .Desktop => .Desktop, .Server => .Server, .Sandbox => .Sandbox }
+    match kind {
+        .Laptop => .Laptop, .IMac => .IMac, .MacMini => .MacMini, .MacStudio => .MacStudio, .MacPro => .MacPro
+        .Pc => .Pc, .Server => .Server, .Sandbox => .Sandbox, .NetworkStorage => .NetworkStorage, .Chip => .Chip
+        .Cloud => .Cloud, .Globe => .Globe, .Terminal => .Terminal, .Home => .Home, .Office => .Office, .Lab => .Lab
+    }
 }
 pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {

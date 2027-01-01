@@ -48,7 +48,7 @@ pub fn snapshot() -> client.workspaces.Snapshot {
         sessions: sessions()
         updates: 3
         machines: [
-            machine("laptop", "This Mac", .Laptop, .Online), machine("studio", "Mac Studio", .Desktop, .Online)
+            machine("laptop", "This Mac", .Laptop, .Online), machine("studio", "Mac Studio", .MacStudio, .Online)
             machine("vps", "VPS", .Server, .Offline { reason: "It hasn’t answered for 5 minutes" })
         ]
         workspaces: [

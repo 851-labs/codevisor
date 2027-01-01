@@ -37,7 +37,7 @@ priv fn id(text: str) -> client.workspaces.MachineId { client.workspaces.Machine
 priv fn machines(studio: client.workspaces.Reach) -> Vec<client.workspaces.Machine> {
     [
         client.workspaces.Machine { id: id("laptop"), name: "Laptop", kind: .Laptop, reach: .Online }
-        client.workspaces.Machine { id: id("studio"), name: "Studio", kind: .Desktop, reach: studio.clone() }
+        client.workspaces.Machine { id: id("studio"), name: "Studio", kind: .MacStudio, reach: studio.clone() }
     ]
 }
 priv fn agent() -> client.feed.posts.Person {
