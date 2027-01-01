@@ -1,0 +1,38 @@
+/// A task over a page with rows of its own, such as signing in with email. The page says in each draw whether one is
+/// open, from what is known, as it does with its rows.
+namespace client.settings.rows
+
+pub struct Sheet<M> {
+    /// Another id is another step: what was typed for the last one is forgotten, and the keyboard goes to its first
+    /// control.
+    pub id: str
+    /// Its title and how its buttons are called. Leave `focus` out.
+    pub look: kit.Dialog
+    pub page: Page<M>
+    pub confirm: M
+    /// Also what Escape does.
+    pub cancel: M
+    pub alternate: Option<M> = .None
+    pub back: Option<M> = .None
+}
+/// What is typed in the fields of a sheet and isn't in its rows yet, by their ids. Of a secret nobody hears more than
+/// how many characters it has.
+pub struct Typed { pub fields: Vec<(str, str)> = [], pub secrets: Vec<(str, u64)> = [] }
+/// The text of a field: what is typed there now, or else what its row has.
+pub fn Typed.text(t: Typed, row: str, saved: str) -> str {
+    for (id, text) in t.fields { if id == row { return text.clone() } }
+    saved.clone()
+}
+pub fn Typed.length(t: Typed, row: str) -> u64 {
+    for (id, count) in t.secrets { if id == row { return count } }
+    0
+}
+
+pub fn Sheet.map<A, B>(move s: Sheet<A>, wrap: (move A) -> B) -> Sheet<B> {
+    let Sheet { id, look, page, confirm, cancel, alternate, back } = move s
+    Sheet {
+        id, look, page: (move page).map(wrap), confirm: wrap(move confirm), cancel: wrap(move cancel)
+        alternate: match move alternate { .Some(m) => .Some(wrap(move m)), .None => .None }
+        back: match move back { .Some(m) => .Some(wrap(move m)), .None => .None }
+    }
+}

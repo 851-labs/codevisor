@@ -1,0 +1,192 @@
+/// The account as far as it is known, and what the person is doing with it.
+namespace client.account
+
+pub struct Account {
+    pub standing: client.remote.Load<Session> = .First(.Rest)
+    /// The ways to sign in that the cloud offers.
+    pub ways: client.remote.Load<Vec<Provider>> = .First(.Rest)
+    pub agents: client.remote.Load<ConnectedAgents> = .First(.Rest)
+    pub entry: Entry = .Rest
+    priv deeds: client.remote.Deeds<Deed> = client.remote.no_deeds()
+    /// A sign-in was given up, for the cloud to forget too.
+    priv dropped: Dropped = .Nothing
+}
+@derive(Copy, Eq) priv enum Dropped { Nothing, SignIn }
+@derive(Eq) pub enum Act {
+    SignIn(Provider)
+    Show(Form), WriteEmail(str), WriteCode(str)
+    /// Sends the form, or asks for another code. The password comes from its field when it is sent.
+    Send(Errand)
+    /// What failed in the browser is tried once more.
+    Again
+    Back, Cancel
+    Begin(Deed)
+    Look, LookForAgents
+}
+pub enum Update { Sent(Question, core.RequestId), Dropped, Event(Event) }
+pub enum Question { Standing, Ways, Agents, Step, Deed(Deed) }
+
+pub fn Account.new() -> Account { Account {} }
+pub fn Account.session(a: Account) -> Option<view Session> {
+    if a.standing.value() is .Some(now) { .Some(now) } else { .None }
+}
+pub fn Account.person(a: Account) -> Option<Person> {
+    match a.session() { .Some(.SignedIn(who)) => .Some(who.clone()), .Some(.SignedOut | .Expired(_)) | .None => .None }
+}
+pub fn Account.progress(a: Account, deed: Deed) -> client.remote.Ask { a.deeds.progress({ d => d == deed }) }
+
+/// A page of the account shows.
+pub fn Account.open(mut a: Account) {
+    if a.standing.value() is .None && a.standing.ask() is .Rest { a.standing.want() }
+    if a.ways.value() is .None && a.ways.ask() is .Rest { a.ways.want() }
+}
+/// The page of the connected agents shows, which others can change at any time.
+pub fn Account.open_agents(mut a: Account) { a.agents.want() }
+
+pub fn Account.run(mut a: Account, move act: Act) {
+    match move act {
+        .SignIn(.Email) => a.entry = .Email(EmailEntry { email: a.last_email() })
+        .SignIn(provider) => a.entry = .Browser { provider, page: "", ask: .Wanted }
+        .Show(form) => a.change_email { mut e => e = e.at(form) }
+        .WriteEmail(text) => a.change_email { mut e => e.email = std.text.trim(text).clone() }
+        .WriteCode(text) => a.change_email { mut e => e.code = digits_of(text) }
+        .Send(errand) => a.send(errand)
+        .Again => if a.entry is .Browser { provider, .. } { a.entry = .Browser { provider, page: "", ask: .Wanted } }
+        .Back => {
+            let .Email(e) = a.entry else { return }
+            let .Some(before) = e.form.before() else { return }
+            a.entry = .Email(e.at(before))
+        }
+        .Cancel => {
+            if a.entry is .Rest { return }
+            a.entry = .Rest
+            a.dropped = .SignIn
+        }
+        .Begin(deed) => a.deeds.begin(deed)
+        .Look => { a.standing.want(); a.ways.want() }
+        .LookForAgents => a.agents.want()
+    }
+}
+priv fn Account.last_email(a: Account) -> str {
+    if a.session() is .Some(.Expired(who)) { who.email.clone() } else { "" }
+}
+priv fn Account.change_email(mut a: Account, change: (mut EmailEntry) -> ()) {
+    let .Email(now) = a.entry else { return }
+    let next = now.clone()
+    change(mut next)
+    a.entry = .Email(move next)
+}
+priv fn Account.send(mut a: Account, errand: Errand) {
+    a.change_email { mut e =>
+        if e.is_busy() { return }
+        if e.form is .PasswordSet { e = e.at(.SignIn) } else { e.work = .Some(Work { errand, ask: .Wanted }) }
+    }
+}
+
+/// The step that the cloud is asked for now, with the password that is in its field.
+pub fn Account.wanted_step(a: Account, password: str) -> Option<Step> {
+    match a.entry {
+        .Browser { provider, ask: .Wanted, .. } => .Some(.WithBrowser(provider))
+        .Email(e) => if e.work is .Some(Work { errand, ask: .Wanted }) { e.step(errand, password) } else { .None }
+        .Rest | .Browser { .. } => .None
+    }
+}
+/// Sends what is wanted, and brings what came in. The window calls it once a turn. `password` is what was typed, which
+/// isn't kept here.
+pub fn Account.take_updates(a: Account, password: str) -> Vec<Update> needs { AccountService } {
+    let out: Vec<Update> = []
+    if a.dropped is .SignIn {
+        AccountService.cancel()
+        out.push(.Dropped)
+    }
+    if a.standing.is_wanted() { out.push(.Sent(.Standing, AccountService.load())) }
+    if a.ways.is_wanted() { out.push(.Sent(.Ways, AccountService.providers())) }
+    if a.agents.is_wanted() { out.push(.Sent(.Agents, AccountService.agents())) }
+    if a.wanted_step(password) is .Some(step) { out.push(.Sent(.Step, AccountService.sign_in(step))) }
+    for d in a.deeds.wanted() { out.push(.Sent(.Deed(d.clone()), AccountService.act(d))) }
+    for e in move AccountService.take_events() { out.push(.Event(move e)) }
+    out
+}
+/// Gives back a page that should open now.
+pub fn Account.on(mut a: Account, move u: Update) -> Option<str> {
+    match move u {
+        .Sent(.Standing, id) => a.standing.sent(id)
+        .Sent(.Ways, id) => a.ways.sent(id)
+        .Sent(.Agents, id) => a.agents.sent(id)
+        .Sent(.Step, id) => a.set_entry_ask(.Sent(id))
+        .Sent(.Deed(deed), id) => a.deeds.sent(deed, id)
+        .Dropped => a.dropped = .Nothing
+        .Event(.Loaded(id, answer)) => {
+            a.standing.take(id, move answer)
+            // The browser is done. Whoever types an address and a password is signed in by the answer to that.
+            if a.person() is .Some(_) { a.entry = .Rest }
+        }
+        .Event(.Providers(id, answer)) => a.ways.take(id, move answer)
+        .Event(.Agents(id, answer)) => a.agents.take(id, move answer)
+        .Event(.Stepped(id, answer)) => return a.take_step(id, answer)
+        .Event(.Done(id, .Ok(.Page(url)))) => if a.deeds.take(id, .Ok(())) is .Some(_) { return .Some(url.clone()) }
+        .Event(.Done(id, answer)) => match a.deeds.take(id, finished(answer)) {
+            .Some(.SignOut | .DeleteAccount) => {
+                a.standing.change { mut now => now = .SignedOut }
+                a.standing.want()
+                a.agents = .First(.Rest)
+            }
+            .Some(.Link(_)) => a.standing.want()
+            .Some(.DisconnectAgent(gone)) => {
+                a.agents.change { mut now => now.all.retain { one => one.id != gone } }
+                a.agents.want()
+            }
+            .None => {}
+        }
+        .Event(.Changed) => a.standing.want()
+    }
+    .None
+}
+/// The cloud does some things only for whoever signed in a moment ago.
+priv fn finished(answer: Result<Outcome, api.Failure>) -> Result<(), api.Failure> {
+    match answer {
+        .Ok(.Done | .Page(_)) => .Ok(())
+        .Ok(.SignInAgain) => .Err(.Refused { status: 401, message: "Sign out and in again first, so that it’s surely you." })
+        .Err(why) => .Err(why.clone())
+    }
+}
+priv fn Account.set_entry_ask(mut a: Account, move ask: client.remote.Ask) {
+    a.entry = match a.entry {
+        .Rest => .Rest
+        .Browser { provider, page, .. } => .Browser { provider, page: page.clone(), ask }
+        .Email(e) => {
+            let next = e.clone()
+            if next.work is .Some(work) { next.work = .Some(Work { errand: work.errand, ask }) }
+            .Email(move next)
+        }
+    }
+}
+priv fn Account.take_step(mut a: Account, id: core.RequestId, answer: Result<After, api.Failure>) -> Option<str> {
+    let is_awaited = match a.entry {
+        .Rest => false
+        .Browser { ask, .. } => ask.awaits(id)
+        .Email(e) => e.ask().awaits(id)
+    }
+    if !is_awaited { return .None }
+    match answer {
+        .Err(why) => a.set_entry_ask(.Failed(why.clone()))
+        .Ok(.SignedIn(who)) => {
+            a.standing.change { mut now => now = .SignedIn(who.clone()) }
+            a.standing.want()
+            a.entry = .Rest
+        }
+        .Ok(.Page(url)) => if a.entry is .Browser { provider, .. } {
+            a.entry = .Browser { provider, page: url.clone(), ask: .Rest }
+            return .Some(url.clone())
+        }
+        .Ok(.CodeSent) => a.change_email { mut e =>
+            let mail: Mail = if e.work is .Some(Work { errand: .NewCode, .. }) { .Another } else { .First }
+            let next: Form = match e.form {
+                .SignIn | .Create | .Verify(_) => .Verify(mail), .Forgot | .Reset(_) | .PasswordSet => .Reset(mail)
+            }
+            e = e.at(next)
+        }
+        .Ok(.PasswordSet) => a.change_email { mut e => e = e.at(.PasswordSet) }
+    }
+    .None
+}

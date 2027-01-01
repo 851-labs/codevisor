@@ -36,9 +36,17 @@ pub fn Row.sentence<M>(id: str, text: str) -> Row<M> {
 }
 /// More words that the search finds it by.
 pub fn Row.found_by<M>(move r: Row<M>, words: str) -> Row<M> { Row { words: words.clone(), ..r } }
-pub fn Row.with_icon<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { symbol: icon.symbol(), ..r } }
+pub fn Row.with_icon<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { lead: .Symbol(icon.symbol()), ..r } }
 /// Something that isn't one of our icons, such as the logo of a harness.
-pub fn Row.with_symbol<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> { Row { symbol, ..r } }
+pub fn Row.with_symbol<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> {
+    Row { lead: .Symbol(symbol), ..r }
+}
+/// For a row that is about one thing as a whole, such as a permission.
+pub fn Row.with_tile<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { lead: .Tile(icon.symbol()), ..r } }
+/// For the one row that says who somebody is.
+pub fn Row.with_portrait<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> {
+    Row { lead: .Portrait(icon.symbol()), ..r }
+}
 pub fn Row.in_state<M>(move r: Row<M>, move state: RowState<M>) -> Row<M> { Row { state, ..r } }
 
 /// For whom the section counts, beside its title.
@@ -47,6 +55,8 @@ pub fn Section.counts_for<M>(move s: Section<M>, scope: Scope) -> Section<M> { S
 pub fn Section.noted<M>(move s: Section<M>, note: str) -> Section<M> { Section { note: note.clone(), ..s } }
 /// Why nothing in it can be changed now. An empty reason is none.
 pub fn Section.off_for<M>(move s: Section<M>, reason: str) -> Section<M> { Section { off_reason: reason.clone(), ..s } }
+/// Words under the rows that lead to something else.
+pub fn Section.with_links<M>(move s: Section<M>, move links: Vec<Button<M>>) -> Section<M> { Section { links, ..s } }
 pub fn Section.with_buttons<M>(move s: Section<M>, move buttons: Vec<Button<M>>) -> Section<M> {
     Section { buttons, ..s }
 }
@@ -101,16 +111,17 @@ priv fn map_button<A, B>(move b: Button<A>, wrap: (move A) -> B) -> Button<B> {
     Button { title, msg: wrap(move msg), kind, icon, opens_menu, is_enabled }
 }
 priv fn map_section<A, B>(move s: Section<A>, wrap: (move A) -> B) -> Section<B> {
-    let Section { layout, title, rows, scope, note, buttons, button_pad, off_reason } = move s
+    let Section { layout, title, symbol, rows, scope, note, links, buttons, button_pad, off_reason } = move s
     Section {
-        layout, title, rows: [map_row(move r, wrap) for r in move rows], scope, note
+        layout, title, symbol, rows: [map_row(move r, wrap) for r in move rows], scope, note
+        links: [map_button(move b, wrap) for b in move links]
         buttons: [map_button(move b, wrap) for b in move buttons], button_pad, off_reason
     }
 }
 priv fn map_row<A, B>(move r: Row<A>, wrap: (move A) -> B) -> Row<B> {
-    let Row { id, title, detail, words, symbol, control, state, editor_layout, accessory, submit } = move r
+    let Row { id, title, detail, tone, words, lead, control, state, editor_layout, accessory, submit } = move r
     Row {
-        id, title, detail, words, symbol, editor_layout, control: map_control(move control, wrap)
+        id, title, detail, tone, words, lead, editor_layout, control: map_control(move control, wrap)
         accessory: map_optional_button(move accessory, wrap), submit
         state: match move state {
             .Ready => .Ready, .Saving => .Saving, .Off { reason } => .Off { reason }

@@ -3,6 +3,12 @@ namespace client.window
 /// A newer click invalidates the previous worker receipt, even if it is an undo.
 enum ProjectDisk { Saved(u64), Changed(u64), Writing(u64), Failed(u64) }
 
+/// What is kept of the projects, and the first messages that are on their way to new chats.
+struct Records {
+    disk: ProjectDisk = .Saved(0)
+    sending: Vec<Delivery> = []
+}
+
 fn ProjectDisk.changed(mut d: ProjectDisk) {
     let n = match d { .Saved(n) | .Changed(n) | .Writing(n) | .Failed(n) => n }
     d = .Changed(n + 1)
@@ -16,15 +22,15 @@ fn ProjectDisk.receive(mut d: ProjectDisk, result: client.projects.Receipt) {
 }
 
 pub fn State.record_projects(mut s: State) needs { client.projects.ProjectStore } {
-    let .Changed(serial) = s.chosen.project_disk else { return }
+    let .Changed(serial) = s.chosen.records.disk else { return }
     let record = client.projects.Checkpoint {
         target: s.last_target(), recent: .Some(s.draft.history()), copies: s.project_copies()
-        sending: .Some([d.message().to_owned() for d in s.chosen.sending])
+        sending: .Some([d.message().to_owned() for d in s.chosen.records.sending])
         favorites: .Some(s.draft.favorites()), first: s.draft.first_message()
         add_machine: s.adding.last_machine.clone()
     }
     client.projects.ProjectStore.put(serial, move record)
-    s.chosen.project_disk = .Writing(serial)
+    s.chosen.records.disk = .Writing(serial)
 }
 
 test "only a receipt for the latest edit releases project writes" {
@@ -46,7 +52,7 @@ fn State.project_sources(s: State) -> Vec<client.projects.Candidate> {
 }
 
 fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<Msg>) -> Option<client.new_chat.Out> {
-    if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.project_disk.changed() }
+    if m is .Machine(.List(.Favorite(_))) | .Project(.List(.Favorite(_))) { s.chosen.records.disk.changed() }
     let starting = m is .Compose(.DraftStarted(_, _))
     let switching = m is .Compose(.DraftStarted(target, _)) && s.draft.switching(target)
     let picked = m is .Compose(.DraftPick(_)) | .Compose(.Pick(_, _))
@@ -57,7 +63,7 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
         s.draft.save_reply(w.machine, chat, mut s.history.kept.unsent)
     }
     if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) {
-        s.chosen.sending.push(.Following(move saved))
+        s.chosen.records.sending.push(.Following(move saved))
     }
     let picker = m is .Machine(_) | .Project(_) | .Location(_) | .Folder
     let previous: Option<client.projects.LastTarget> = if picker { s.last_target() } else { .None }
@@ -67,9 +73,9 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
             && s.known.machine(id) is .Some(host) {
             s.chosen.projects.listed(host, all)
             s.project_headings(cmds.now())
-            s.chosen.project_disk.changed()
+            s.chosen.records.disk.changed()
         }
-        if e.answer is .Saved(_) { s.chosen.project_disk.changed() }
+        if e.answer is .Saved(_) { s.chosen.records.disk.changed() }
         if e.answer is .Saved(.Ok(_)) && s.draft.saving(e.id) is .Some(choice) {
             s.chosen.projects.share(choice)
         }
@@ -79,11 +85,11 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
         s.draft.on(move m, s.known, copies, mut c)
     }
     if s.sidebar.pending_setup(s.draft.pending_row()) { s.sidebar.show(s.known, s.shown, cmds.now()) }
-    if plan || pending != s.draft.delivery() { s.chosen.project_disk.changed() }
+    if plan || pending != s.draft.delivery() { s.chosen.records.disk.changed() }
     if starting { s.draft.use_defaults(s.history.kept.choices.current, switching) }
     if picked { s.draft.store_choice(mut s.history.kept.choices.current) }
     if picker && (previous != s.last_target() || worktree != s.draft.using_worktree()) {
-        s.chosen.project_disk.changed()
+        s.chosen.records.disk.changed()
     }
     move out
 }
@@ -91,7 +97,7 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
     needs { client.projects.ProjectStore, client.projects.Projects } {
     s.record_projects()
     for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
-    let stored = s.chosen.project_disk is .Saved(_)
+    let stored = s.chosen.records.disk is .Saved(_)
     if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let projects = s.settings is .Some(page) && page.place().in_list() is .Projects
     let grouped = s.sidebar.groups_projects()
@@ -119,7 +125,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
         s.adding.on(move m, s.known, mut c)
     }
     if refresh { s.adding.exclude(s.chosen.projects.copies()) }
-    if previous != s.adding.last_machine { s.chosen.project_disk.changed() }
+    if previous != s.adding.last_machine { s.chosen.records.disk.changed() }
     if s.draft.installing() {
         if dismissed { s.draft.cancel_setup() }
         else if s.adding.state.automatic() is .Some(stage) { s.draft.stage(stage, now) }
@@ -128,7 +134,7 @@ fn State.on_add_project(mut s: State, move m: client.add_project.Msg, now: u64, 
     if move added is .Some(a) {
         s.chosen.projects.refresh()
         if s.known.machine(a.machine) is .Some(host) { s.chosen.projects.added(host, a.project) }
-        s.chosen.project_disk.changed()
+        s.chosen.records.disk.changed()
         if s.draft.installing() {
             s.draft.installed(move a.machine, move a.project, now)
             return

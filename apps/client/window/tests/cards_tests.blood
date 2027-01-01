@@ -66,11 +66,11 @@ test "the settings say in the row what the card would say" {
 }
 test "projects that can’t be saved are on the same card, and are saved once more from there" {
     let d = open_cards()
-    d.page.state.chosen.project_disk = .Writing(4)
+    d.page.state.chosen.records.disk = .Writing(4)
     d.send_msg(.Recorded(.Failed(4)))
     rest(mut d)
     d.click("Try Again")
-    assert d.page.state.chosen.project_disk is .Changed(5)
+    assert d.page.state.chosen.records.disk is .Changed(5)
 }
 test "what a harness says is there until somebody has read it, and only once on this computer" {
     let d = open_cards()

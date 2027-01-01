@@ -120,10 +120,35 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
             }
         }
     }
+    if !section.links.is_empty() {
+        v.row("links", ui.Box { pad: ui.Insets { top: LINKS_GAP } }) { mut v =>
+            for k in 0..section.links.len() {
+                if k > 0 { v.spacer("before $k", .Fill, .Fixed(1.0)) }
+                draw_link("link $k", section.links[k], !is_off, p, mut v)
+            }
+        }
+    }
     if section.buttons.is_empty() { return }
     let pad = section.button_pad
     v.row("buttons", ui.Box { justify: .End, gap: kit.SPACE_S, pad }) { mut v =>
         for k in 0..section.buttons.len() { s.draw_button("button $k", section.buttons[k], !is_off, p, mut v) }
+    }
+}
+priv const LINKS_GAP: f32 = 16.0
+priv fn draw_link<M: std.Clone + std.Storable>(
+    key: str, b: client.settings.rows.Button<M>, is_enabled: bool, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    let state = kit.ControlState { is_enabled: is_enabled && b.is_enabled }
+    let font = p.font(.Callout)
+    let (w, h) = (std.f32.ceil(v.measure_text(b.title, font)), p.line_height(.Callout))
+    let id = kit.hit_id(v.scope_id().child(key))
+    let look = v.style(ui.Style { focus_for: id, radius: p.metrics.radii.small })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: look }) { mut v =>
+        let pressed = if v.is_pressed(id) { p.accent.scale_alpha(0.6) } else { p.accent }
+        let ink = if state.is_enabled { pressed } else { p.tertiary }
+        v.text_box("words", b.title, .Fixed(w), .Fixed(h), v.style(ui.Style { font, color: .Some(ink) }))
+        v.decorative()
+        kit.hit_area(mut v, b.title, state, .Send(b.msg.clone(), .Press))
     }
 }
 /// What the section is called, for whom it counts, and why nothing in it can be changed.

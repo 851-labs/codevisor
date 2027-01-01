@@ -26,3 +26,15 @@ pub fn State.take_group(mut s: State) -> Vec<(str, str)> {
 pub fn State.forget(mut s: State, key: str) {
     s.grouped.retain { field => field.0 != key }
 }
+/// What is typed in the fields and not sent yet, for whoever decides whether that is enough.
+pub fn State.typed(s: State) -> client.settings.rows.Typed {
+    client.settings.rows.Typed {
+        fields: [(d.row.clone(), d.text.clone()) for d in s.drafts if d.stage is .Typing]
+        secrets: [(f.0.clone(), f.1.count()) for f in s.grouped]
+    }
+}
+/// Hands out a secret and keeps it, because the cloud can refuse it and the person then goes on from there.
+pub fn State.copy_secret(s: State, key: str) -> str {
+    for f in s.grouped { if f.0 == key { return f.1.copied() } }
+    ""
+}

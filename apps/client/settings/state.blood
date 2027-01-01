@@ -10,6 +10,8 @@ pub enum Msg {
     /// The keyboard goes from the search or the list to the page.
     EnterPage
     Form(form.Msg<pages.Msg>)
+    /// The sheet of a page: its rows, and its buttons.
+    SheetForm(form.Msg<pages.Msg>), Sheet(kit.DialogMsg)
     AccountSheet(kit.DialogMsg)
     SkillSheet(kit.DialogMsg)
     SandboxSheet(kit.DialogMsg), CopyDockerfile, ClearCopy(u64)
@@ -36,6 +38,7 @@ pub struct State {
     /// What `place` has on it now, so that `draw` only shows it.
     priv page: rows.Page<pages.Msg>
     priv form: form.State
+    priv sheet: SheetLayer = .Closed
     priv account: AccountLayer = .Closed
     priv skill: SkillLayer = .Closed
     priv sandbox: SandboxLayer = .Closed
@@ -89,6 +92,7 @@ pub fn State.open(
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     if s.place is .Voice && !known.preferences.is_on(.Voice) { s.place = .General }
     s.page = pages.page(s.place, known)
+    s.update_sheet(known)
     s.update_sandbox(known.sandboxes)
     s.update_skill(known.skills)
     s.update_count = known.updates.overview.count()

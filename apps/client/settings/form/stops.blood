@@ -83,6 +83,12 @@ priv fn State.stops<M>(s: State, page: client.settings.rows.Page<M>, root: ui.Id
             for r in all[i].rows { s.add_row_stops(r, row_id(sections, i, r.id), mut line, mut out) }
         }
         line += 1
+        for k in 0..all[i].links.len() {
+            if !all[i].links[k].is_enabled { continue }
+            let id = kit.hit_id(sections.child("section $i").child("links").child("link $k"))
+            out.push(Stop { id, line })
+        }
+        if !all[i].links.is_empty() { line += 1 }
         for k in 0..all[i].buttons.len() {
             if !all[i].buttons[k].is_enabled { continue }
             let id = kit.hit_id(sections.child("section $i").child("buttons").child("button $k"))

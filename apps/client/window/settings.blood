@@ -4,8 +4,7 @@ namespace client.window
 /// Everything the settings are about. It is there without their window, because other parts read it too.
 struct Chosen {
     voice: client.voice.line.State = client.voice.line.State.new()
-    sending: Vec<Delivery> = []
-    project_disk: ProjectDisk = .Saved(0)
+    records: Records = Records {}
     projects: client.settings.pages.Projects = client.settings.pages.Projects.new()
     archive: SandboxArchive = .Idle
     sandboxes: client.settings.pages.Sandboxes = client.settings.pages.Sandboxes.new()
@@ -15,9 +14,11 @@ struct Chosen {
     device: client.device.Device = client.device.Device.new()
     harnesses: client.harnesses.Harnesses = client.harnesses.Harnesses.new()
     updates: client.updates.Watch = client.updates.Watch.new()
+    cloud: Cloud = Cloud {}
 }
 fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
     client.settings.pages.Known {
+        account: s.chosen.cloud.account, roster: s.chosen.cloud.roster
         voice: s.chosen.voice.options, calling: s.chosen.voice.call.attempt() is .Some(_)
         projects: s.chosen.projects, sandboxes: s.chosen.sandboxes, plugins: s.chosen.plugins
         preferences: s.chosen.preferences, device: s.chosen.device
@@ -30,16 +31,20 @@ fn State.known_to_settings(s: State) -> client.settings.pages.Known from { s } {
 }
 fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmds<Msg>) {
     let .Some(settings) = std.mem.take(mut s.settings) else { return }
+    let before = settings.place()
     let out = cmds.scope({ (move m: client.settings.Msg) -> Msg => .Settings(move m) }) { mut c =>
         settings.on(move m, s.known_to_settings(), mut c)
     }
     s.chosen.projects.follow(settings.place())
+    if settings.place() != before { s.entered_page(settings.place()) }
     s.settings = .Some(move settings)
     if out.is_empty() { return }
     let links: Vec<client.settings.places.Link> = []
     for one in move out {
         match move one {
             .Close => s.close_settings(mut cmds)
+            .Page(.Account(act)) => s.chosen.cloud.account.run(move act)
+            .Page(.Machines(act)) => s.chosen.cloud.roster.run(move act)
             .Page(.Voice(action)) => s.voice_choice(move action)
             .Page(.Choose(setting, value)) => s.choose(setting, move value)
             .Page(.Retry(setting)) => {
@@ -60,7 +65,7 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
                 if s.adding.state.modal() { cmds.focus_in(client.add_project.region_id()) }
             }
             .Page(.Project(action)) => {
-                if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.project_disk.changed() }
+                if action is .Run(_) | .Base(_) | .Picked(_) | .Retry(_) { s.chosen.records.disk.changed() }
                 let confirming = action is .Confirm
                 let retry = action is .Retry(_)
                 s.chosen.projects.on(move action, s.known.machines)
@@ -167,6 +172,7 @@ pub enum Learned {
     Plugin(client.settings.pages.PluginUpdate), Skill(client.settings.pages.SkillUpdate)
     Preference(client.preferences.Update), Device(client.device.Update), Harness(client.harnesses.Update)
     Updates(client.updates.News)
+    Account(client.account.Update), Roster(client.machines.Update), RefreshMachines
 }
 fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
     let next: Option<client.settings.places.Link> = .None
@@ -192,7 +198,7 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
                 let delay = if info.move_ is .Some(_) { 1000 } else { 30000 }
                 cmds.after(std.time.millis(delay), .Learned(.Project(.Poll(id))))
             }
-            if update is .Answer(_, .Listed(.Ok(_)) | .Updated(_) | .Removed(_)) { s.chosen.project_disk.changed() }
+            if update is .Answer(_, .Listed(.Ok(_)) | .Updated(_) | .Removed(_)) { s.chosen.records.disk.changed() }
             if update is .Answer(_, .Updated(.Ok(_)) | .Removed(.Ok(_))) { s.draft.reload_projects() }
             let listed = update is .Answer(_, .Listed(.Ok(_)) | .Updated(.Ok(_)) | .Removed(.Ok(_)))
             s.chosen.projects.learn(move update)
@@ -217,6 +223,19 @@ fn State.learn(mut s: State, move what: Learned, mut cmds: ui.Cmds<Msg>) {
             }
             if s.chosen.updates.overview().app is .MustEnd { s.on_quitting(.Begin, mut cmds) }
             s.tell_sidebar(cmds.now())
+        }
+        .Account(u) => if s.chosen.cloud.account.on(move u) is .Some(url) { s.chosen.device.begin(.OpenWebPage(url)) }
+        .Roster(u) => {
+            if u is .Event(.Loaded(_, _)) && !s.chosen.cloud.refresh_pending
+                && s.settings is .Some(open) && open.place() is .Machines {
+                s.chosen.cloud.refresh_pending = true
+                cmds.after(std.time.millis(10_000), .Learned(.RefreshMachines))
+            }
+            s.chosen.cloud.roster.on(move u)
+        }
+        .RefreshMachines => {
+            s.chosen.cloud.refresh_pending = false
+            if s.settings is .Some(open) && open.place() is .Machines { s.chosen.cloud.roster.open() }
         }
         .Device(u) => {
             if s.chosen.device.completed_test(u) is .Some(id) {
@@ -298,12 +317,14 @@ fn State.runs_in_menu_bar(s: State) -> bool { s.controls_workspace() && s.chosen
 fn State.learned(mut s: State) -> Vec<Msg> needs {
     client.preferences.Store, client.device.Host, client.workspaces.Skills, client.workspaces.Plugins
     client.harnesses.HarnessService, client.updates.Updates, client.local_time.LocalTime
+    client.account.AccountService, client.machines.MachineSettingsService
 } {
     let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.local_updates(.Some(.Voice))]
     for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
     for u in move s.chosen.harnesses.take_updates() { out.push(.Learned(.Harness(move u))) }
     let channel = s.chosen.preferences.text(.UpdateChannel)
     if s.chosen.updates.go_on(s.known.machines, channel) is .Some(news) { out.push(.Learned(.Updates(move news))) }
+    s.ask_cloud(mut out)
     let show = s.settings is .Some(page) && page.place() is .Plugins
     let submission: Vec<(str, str)> = []
     if show && s.chosen.plugins.ready_to_send(s.known.machines) {

@@ -9,6 +9,7 @@ namespace client
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered, Feed, FeedPictures, FeedEmpty, Cards
     Photos, URLs, Activity, OfflineInspector, Harness, Machine, Files, Editor, Review
+    Account, AccountEmail, AccountSignedIn, LinkedAccounts, ConnectedAgents, MachineList, MachineEdit
     Settings, Updates, UpdatesUnderWay, ProjectSettings, Appearance, Notifications, Shortcuts, Plugins
     SandboxSettings, SandboxProfile, SandboxInUse, SandboxEmpty, SandboxEdit, SandboxNew, SandboxVendor
     Skills, Developer
@@ -37,6 +38,10 @@ priv fn Picture.name(p: Picture) -> str {
         .Harness => "inspector-harness", .Machine => "inspector-machine"
         .Editor => "editor", .Files => "files", .Review => "review"
         .ProjectSettings => "settings-projects"
+        .Account => "settings-account", .AccountEmail => "settings-cloud-email"
+        .AccountSignedIn => "settings-account-signed-in", .LinkedAccounts => "settings-linked-accounts"
+        .ConnectedAgents => "settings-connected-agents"
+        .MachineList => "settings-machines", .MachineEdit => "settings-machine-edit"
         .Updates => "settings-updates", .UpdatesUnderWay => "settings-updates-under-way"
         .SandboxSettings => "settings-sandboxes"
         .SandboxEmpty => "settings-sandboxes-empty"
@@ -101,6 +106,34 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
         .Shortcuts => [settings_page(.Shortcuts)], .Plugins => [settings_page(.Plugins)]
         .ProjectSettings => [settings_page(.Projects)]
+        .Account => account_page(.Account, .SignedOut)
+        .AccountEmail => {
+            let steps = account_page(.Account, .SignedOut)
+            steps.push(.Settings(.Form(.Send(.Account(.Act(.SignIn(.Email))), .Press))))
+            steps
+        }
+        .AccountSignedIn => account_page(.Account, .SignedIn(samples.person()))
+        .LinkedAccounts => account_page(.LinkedAccounts, .SignedIn(samples.person()))
+        .ConnectedAgents => {
+            let steps = account_page(.ConnectedAgents, .SignedIn(samples.person()))
+            let id = core.RequestId.new(702)
+            steps.push(.Learned(.Account(.Sent(.Agents, id))))
+            steps.push(.Learned(.Account(.Event(.Agents(id, .Ok(samples.connected_agents()))))))
+            steps
+        }
+        .MachineList | .MachineEdit => {
+            let id = core.RequestId.new(703)
+            let steps: Vec<window.Msg> = [
+                settings_page(.Machines), .Learned(.Roster(.Sent(.Roster, id)))
+                .Learned(.Roster(.Event(.Loaded(id, .Ok(samples.roster())))))
+            ]
+            if p is .MachineEdit {
+                steps.push(.Settings(.Form(.Send(.Machines(.Act(.Edit {
+                    id: workspaces.MachineId { text: "studio" }, name: "Mac Studio", icon: .MacStudio
+                })), .Press))))
+            }
+            steps
+        }
         .Updates => [settings_page(.Updates)]
         .UpdatesUnderWay => [
             .Learned(.Preference(.Changed(.UpdateChannel, .Text(samples.STILL_CHANNEL.clone()))))
@@ -201,6 +234,14 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .NewChat => [], .Tabs => [.Sidebar(.Group(.Machine)), open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
+}
+priv fn account_page(place: settings.places.Place, session: account.Session) -> Vec<window.Msg> {
+    let (who, ways) = (core.RequestId.new(701), core.RequestId.new(704))
+    [
+        settings_page(place), .Learned(.Account(.Sent(.Standing, who))), .Learned(.Account(.Sent(.Ways, ways)))
+        .Learned(.Account(.Event(.Loaded(who, .Ok(session.clone())))))
+        .Learned(.Account(.Event(.Providers(ways, .Ok(account.Provider.values())))))
+    ]
 }
 /// As somebody does who has turned it on.
 fn show_feed() -> Vec<window.Msg> { [.Learned(.Preference(.Changed(.Feed, .On(true)))), .Run("feed")] }

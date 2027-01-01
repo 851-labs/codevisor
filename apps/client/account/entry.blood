@@ -1,0 +1,98 @@
+/// A sign-in from the first choice to the end.
+namespace client.account
+
+/// How far the person is with signing in.
+@derive(Eq) pub enum Entry {
+    /// Nobody is signing in.
+    Rest
+    /// The browser has it. `page` opens it again, and is empty until the cloud has said where.
+    Browser { provider: Provider, page: str, ask: client.remote.Ask }
+    Email(EmailEntry)
+}
+@derive(Eq) pub struct EmailEntry {
+    pub form: Form = .SignIn
+    pub email: str = ""
+    pub code: str = ""
+    pub work: Option<Work> = .None
+}
+/// What the cloud was asked last, and how far that is.
+@derive(Eq) pub struct Work { pub errand: Errand, pub ask: client.remote.Ask }
+@derive(Copy, Eq, Show) pub enum Errand {
+    /// What the form is for.
+    Form
+    NewCode
+}
+@derive(Copy, Eq, Show) pub enum Form {
+    SignIn, Create
+    /// A code came by email, for the new account.
+    Verify(Mail)
+    /// The address, to get a code for another password.
+    Forgot
+    Reset(Mail)
+    /// There is another password now, to sign in with.
+    PasswordSet
+}
+/// Whether this is the first code that was sent there.
+@derive(Copy, Eq, Show) pub enum Mail { First, Another }
+
+/// A password has to be this long, and not longer than that.
+pub const MIN_PASSWORD: u64 = 8
+pub const MAX_PASSWORD: u64 = 128
+priv const MAX_EMAIL: u64 = 254
+pub const CODE_LENGTH: u64 = 6
+
+/// Whether mail could go there. Only the cloud knows whether it does.
+pub fn is_address(text: str) -> bool {
+    let parts = std.text.split(std.text.trim(text), "@")
+    if parts.len() != 2 || parts[0].is_empty() || text.len() > MAX_EMAIL { return false }
+    parts[1].contains(".") && !std.text.trim(text).contains(" ")
+}
+pub fn is_code(text: str) -> bool { text.len() == CODE_LENGTH && digits_of(text) == text }
+/// What was typed or pasted without all that no code has, such as spaces.
+pub fn digits_of(text: str) -> str {
+    let out = ""
+    for c in text.chars() { if c >= '0' && c <= '9' && out.len() < CODE_LENGTH { out.push_char(c) } }
+    out
+}
+/// Whether the form could be sent with this address, this code and a password of so many characters.
+pub fn Form.is_complete(f: Form, email: str, code: str, password: u64) -> bool {
+    let is_new = password >= MIN_PASSWORD && password <= MAX_PASSWORD
+    match f {
+        .SignIn => is_address(email) && password > 0, .Create => is_address(email) && is_new
+        .Verify(_) => is_code(code), .Forgot => is_address(email)
+        .Reset(_) => is_code(code) && is_new, .PasswordSet => true
+    }
+}
+/// Where Back goes, if there is a step before this one.
+pub fn Form.before(f: Form) -> Option<Form> {
+    match f {
+        .SignIn | .PasswordSet => .None, .Create | .Verify(_) | .Forgot => .Some(.SignIn), .Reset(_) => .Some(.Forgot)
+    }
+}
+/// What to ask the cloud for.
+fn EmailEntry.step(e: EmailEntry, errand: Errand, password: str) -> Option<Step> {
+    let email = std.text.lower(std.text.trim(e.email))
+    match (e.form, errand) {
+        (.SignIn, .Form) => .Some(.WithPassword { email, password: password.clone() })
+        (.Create, .Form) => .Some(.Create { email, password: password.clone() })
+        (.Verify(_), .Form) => .Some(.Verify { email, code: e.code.clone() })
+        (.Verify(_), .NewCode) => .Some(.SendAgain(email))
+        (.Forgot, .Form) | (.Reset(_), .NewCode) => .Some(.SendResetCode(email))
+        (.Reset(_), .Form) => .Some(.ResetPassword { email, code: e.code.clone(), password: password.clone() })
+        (.PasswordSet, .Form) | (.PasswordSet | .SignIn | .Create | .Forgot, .NewCode) => .None
+    }
+}
+pub fn EmailEntry.ask(e: EmailEntry) -> client.remote.Ask {
+    if e.work is .Some(work) { work.ask.clone() } else { .Rest }
+}
+/// Whether the cloud is asked now, so that nothing else can be sent.
+pub fn EmailEntry.is_busy(e: EmailEntry) -> bool { !(e.ask() is .Rest | .Failed(_)) }
+/// Another form, with the address and nothing else of this one.
+fn EmailEntry.at(e: EmailEntry, form: Form) -> EmailEntry { EmailEntry { form, email: e.email.clone() } }
+
+test "an address, a code and a password are checked before the cloud is" {
+    assert is_address(" me@example.com ") && !is_address("me@example") && !is_address("me example.com") && !is_address("@a.b")
+    assert digits_of("123 456") == "123456" && is_code("123456") && !is_code("12345") && !is_code("12345a")
+    assert Form.SignIn.is_complete("me@example.com", "", 1) && !Form.Create.is_complete("me@example.com", "", 7)
+    assert Form.Reset(.First).is_complete("", "123456", 8) && !Form.Reset(.First).is_complete("", "123", 8)
+}

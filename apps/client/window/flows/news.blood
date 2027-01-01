@@ -20,7 +20,7 @@ pub bundle News = {
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
     client.answers.Answers, client.answers.Archives
     client.harnesses.HarnessService, client.feed.posts.FeedService, client.local_time.LocalTime
-    client.updates.Updates
+    client.updates.Updates, client.account.AccountService, client.machines.MachineSettingsService
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -155,7 +155,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     if move s.draft.models(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     else if move s.draft.ask_upload(s.known) is .Some(m) { out.push(.Draft(move m)) }
-    else if move s.draft.ask(s.known, visible, s.chosen.project_disk is .Saved(_)) is .Some(m) {
+    else if move s.draft.ask(s.known, visible, s.chosen.records.disk is .Saved(_)) is .Some(m) {
         out.push(.Draft(move m))
     }
     if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }

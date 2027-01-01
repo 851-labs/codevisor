@@ -71,7 +71,9 @@ fn State.open_settings(mut s: State, link: Option<client.settings.places.Link>, 
     if s.settings is .None {
         s.chosen.harnesses.follow(s.known.machines)
         s.chosen.harnesses.machines.want(.None)
-        s.settings = .Some(client.settings.State.open(link, s.known_to_settings(), now))
+        let settings = client.settings.State.open(link, s.known_to_settings(), now)
+        s.entered_page(settings.place())
+        s.settings = .Some(move settings)
         return
     }
     if move s.settings.take() is .Some(settings) {

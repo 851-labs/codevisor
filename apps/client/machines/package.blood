@@ -2,5 +2,5 @@
 Package {
     name: "client.machines"
     caps: []
-    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.remote" }, Dep { name: "client.workspaces" }]
 }

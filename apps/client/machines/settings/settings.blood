@@ -1,0 +1,158 @@
+/// The machines with how each is reached, and the one thing that helps when it isn't.
+namespace client.machines.settings
+
+@derive(Eq) pub enum Msg {
+    Act(client.machines.Act)
+    /// What the person typed or chose comes with these.
+    Name, Icon, UseLan
+    OpenNetworkSettings
+    /// What can be done with this machine.
+    ShowMenu(About)
+    AskTrust { id: client.workspaces.MachineId, name: str }
+    AskDisconnect { id: client.workspaces.MachineId, name: str }
+}
+@derive(Eq) pub enum Out { Act(client.machines.Act), OpenNetworkSettings }
+/// A machine as its menu needs it.
+@derive(Eq) pub struct About {
+    pub id: client.workspaces.MachineId, pub name: str, pub icon: client.workspaces.MachineKind
+    pub can: Abilities
+}
+/// What a machine's menu offers besides another name.
+@derive(Copy, Eq) pub enum Abilities { Edit, Leave, TrustOrLeave }
+pub struct Known {
+    pub machines: view Vec<client.workspaces.Machine>
+    pub settings: view client.machines.Machines
+    /// Whether somebody is signed in, so that this computer is in the account.
+    pub has_account: bool
+}
+
+pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    match move m {
+        .Act(act) => return .Some(.Act(move act))
+        .Name => return .Some(.Act(.WriteName(given.text())))
+        .Icon => return .Some(.Act(.ChooseIcon(icon_of(given.text())?)))
+        .UseLan => return .Some(.Act(.Begin(.Lan(!(given is .Switch(false))))))
+        .OpenNetworkSettings => return .Some(.OpenNetworkSettings)
+        .ShowMenu(m) => show_menu(m, mut cmds)
+        .AskTrust { id, name } => ask(
+            "Trust the new key for “$name”?"
+            "“$name” is presenting a different encryption key than the one this device remembers. That happens if the machine was re-provisioned — but it can also mean something between you and the machine is intercepting traffic. Only trust the new key if you expected this change."
+            "Trust New Key", .Machine(id, .TrustKey), mut cmds
+        )
+        .AskDisconnect { id, name } => ask(
+            "Disconnect “$name”?"
+            "“$name” will be signed out of your cloud account. Nothing on the machine itself is changed — run codevisor auth login there to reconnect it."
+            "Disconnect Machine", .Machine(id, .Disconnect), mut cmds
+        )
+    }
+    .None
+}
+priv fn ask(title: str, text: str, button: str, move target: client.machines.Target, mut cmds: ui.Cmds<Msg>) {
+    let alert = ui.Alert.new<Msg>(title, text)
+    alert.button(button, .Destructive, .Act(.Begin(move target)))
+    alert.cancel("Cancel")
+    cmds.alert(move alert)
+}
+priv fn show_menu(m: About, mut cmds: ui.Cmds<Msg>) {
+    let menu = ui.Menu.new<Msg>()
+    if m.can is .TrustOrLeave {
+        menu.item("Trust New Key…", .AskTrust { id: m.id.clone(), name: m.name.clone() })
+        menu.line()
+    }
+    menu.item("Edit…", .Act(.Edit { id: m.id.clone(), name: m.name.clone(), icon: m.icon }))
+    if m.can is .Leave | .TrustOrLeave {
+        menu.line()
+        menu.item("Disconnect…", .AskDisconnect { id: m.id.clone(), name: m.name.clone() })
+        menu.destructive()
+    }
+    cmds.pull_down(move menu)
+}
+
+pub fn page(k: Known) -> client.settings.rows.Page<Msg> {
+    let rows: Vec<client.settings.rows.Row<Msg>> = []
+    // Sandboxes have a page of their own.
+    for m in k.all() { if m.sandbox is .None && !(m.kind is .Sandbox) { rows.push(k.machine_row(m)) } }
+    client.settings.rows.Page.new([
+        client.settings.rows.Section.new("Machines", move rows).noted(
+            "To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."
+        )
+        client.settings.rows.Section.new("", [k.lan_row()]).noted(
+            "Connect to your machines directly over the local network when available."
+        )
+    ])
+}
+/// Those that the window works with, then those that so far are only in the account. A new name counts here at once.
+priv fn Known.all(k: Known) -> Vec<client.workspaces.Machine> {
+    let out = [m.clone() for m in k.machines]
+    let .Some(now) = k.settings.roster.value() else { return out }
+    for one in now.all {
+        match out.find_index({ m => m.id == one.machine.id }) {
+            .Some(i) => { out[i].name = one.machine.name.clone(); out[i].kind = one.machine.kind }
+            .None => out.push(one.machine.clone())
+        }
+    }
+    out
+}
+priv fn Known.machine_row(k: Known, m: client.workspaces.Machine) -> client.settings.rows.Row<Msg> {
+    let details = k.settings.of(m.id)
+    let has_new_key = m.reach is .KeyChanged
+    let status: client.settings.rows.Status = match m.reach {
+        .Online(_) => .Online(m.reach.label()), .Offline { .. } => .Offline(m.reach.label())
+        .KeyChanged | .UpdateNeeded => .Warning(m.reach.label())
+        .Connecting | .CatchingUp | .Starting | .Updating | .Restarting => .Busy(m.reach.label())
+    }
+    let buttons: Vec<client.settings.rows.Button<Msg>> = []
+    if has_new_key { buttons.push(.new("Review…", .AskTrust { id: m.id.clone(), name: m.name.clone() })) }
+    // Only the account can keep another name, and only of a machine that is in it.
+    let can: Option<Abilities> = match details {
+        .Some(one) => match one.origin {
+            .ThisComputer => if k.has_account { .Some(.Edit) } else { .None }
+            .Account => .Some(if has_new_key { .TrustOrLeave } else { .Leave })
+            .DirectAddress(_) | .Sandbox(_) => .None
+        }
+        .None => .None
+    }
+    if can is .Some(can) {
+        let it = About { id: m.id.clone(), name: m.name.clone(), icon: m.kind, can }
+        buttons.push(client.settings.rows.Button {
+            opens_menu: true
+            ..client.settings.rows.Button.with_icon("Actions for ${m.name}", .MachineActions, Msg.ShowMenu(it))
+        })
+    }
+    let about = if details is .Some(one) {
+        match one.origin {
+            .ThisComputer => if k.has_account { "Codevisor Cloud" } else { client.settings.rows.this_computer() }
+            .Account => "Codevisor Cloud", .DirectAddress(text) => text.clone(), .Sandbox(_) => ""
+        }
+    } else { "" }
+    if has_new_key { about = "Nothing is sent to it until you trust its new key." }
+    else if m.reach is .Offline { reason, .. } && !reason.is_empty() { about = reason.clone() }
+    let state: client.settings.rows.RowState<Msg> = .Ready
+    if k.settings.deed_on(m.id) is .Some((deed, ask)) {
+        let failed = match deed {
+            .Edit { .. } => "This wasn’t saved.", .TrustKey => "The key isn’t trusted yet."
+            .Disconnect => "It is still connected."
+        }
+        state = client.settings.waiting.row_state(ask, failed, Msg.Act(.Begin(.Machine(m.id.clone(), deed.clone()))))
+    }
+    client.settings.rows.Row.new("machine ${m.id.text}", m.name, .Buttons { status, buttons: move buttons })
+        .with_icon(client.icons.for_machine(m.kind)).about(about).found_by("computer server device rename disconnect")
+        .in_state(move state)
+}
+priv fn Known.lan_row(k: Known) -> client.settings.rows.Row<Msg> {
+    let (id, title) = ("lan", "Connect over LAN")
+    let now = k.settings.lan()
+    let row: client.settings.rows.Row<Msg> = match now {
+        .NotSetUp => .button(id, title, .new("Set Up…", Msg.UseLan))
+        .Off | .On => .switch(id, title, now is .On, Msg.UseLan)
+        .Blocked { app, server } => {
+            let names = if app && server { "Codevisor and node" } else if app { "Codevisor" } else { "node" }
+            client.settings.rows.Row.button(id, title, .new("Open System Settings", Msg.OpenNetworkSettings))
+                .about("Turn on $names in System Settings › Privacy & Security › Local Network.")
+        }
+    }
+    let (ask, wanted) = (k.settings.lan_progress(), !(now is .On))
+    row.found_by("local network direct wifi permission").in_state(
+        client.settings.waiting.row_state(ask, "This wasn’t saved.", Msg.Act(.Begin(.Lan(wanted))))
+    )
+}

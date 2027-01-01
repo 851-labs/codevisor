@@ -283,7 +283,7 @@ pub fn State.restore_projects(mut s: State, move record: client.projects.Checkpo
     if move record.recent is .Some(recent) { s.draft.restore_history(move recent) }
     if move record.target is .Some(choice) { s.restore_target(move choice) }
     if move record.sending is .Some(all) {
-        for saved in move all { s.chosen.sending.push(.Restoring(move saved)) }
+        for saved in move all { s.chosen.records.sending.push(.Restoring(move saved)) }
     }
     if move record.first is .Some(first) {
         s.draft.restore_first(move first)

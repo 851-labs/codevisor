@@ -5,6 +5,9 @@ namespace client.settings.pages
 
 /// What the pages show. The window owns all of it.
 pub struct Known {
+    pub account: view client.account.Account
+    /// What the account says of the machines in `machines`.
+    pub roster: view client.machines.Machines
     pub projects: view Projects
     pub sandboxes: view Sandboxes
     pub plugins: view Plugins
@@ -23,6 +26,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 
 /// What the controls do.
 @derive(Eq) pub enum Msg {
+    Account(client.account.settings.Msg), Machines(client.machines.settings.Msg)
     Voice(client.voice.line.Choice)
     Project(ProjectAction)
     Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
@@ -43,6 +47,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 @derive(Copy, Eq) pub enum Question { DeleteAppData, ResetAllKeys }
 /// For the window.
 @derive(Eq) pub enum Out {
+    Account(client.account.Act), Machines(client.machines.Act)
     Voice(client.voice.line.Choice)
     Project(ProjectAction)
     Plugin(PluginAction), Skill(SkillAction), Sandbox(SandboxAction)
@@ -59,6 +64,11 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
 
 pub fn page(place: client.settings.places.Place, known: Known) -> client.settings.rows.Page<Msg> {
     match place {
+        .Account => client.account.settings.page(known.for_account()).map({ move m => Msg.Account(move m) })
+        .LinkedAccounts =>
+            client.account.settings.linked_accounts(known.for_account()).map({ move m => Msg.Account(move m) })
+        .ConnectedAgents => client.account.settings.agents(known.for_account()).map({ move m => Msg.Account(move m) })
+        .Machines => client.machines.settings.page(known.for_machines()).map({ move m => Msg.Machines(move m) })
         .General => general(known), .Updates => updates(known)
         .Appearance => appearance(known), .Notifications => notifications(known)
         .Voice => if known.preferences.is_on(.Voice) { voice(known) } else { page_of([]) }
@@ -71,6 +81,20 @@ pub fn page(place: client.settings.places.Place, known: Known) -> client.setting
         .Shortcuts => shortcuts(known), .Developer => developer(known)
         .Harnesses => client.harnesses.settings.list(known.for_harnesses()).map({ move m => Msg.Harness(move m) })
         .Harness(id) => client.harnesses.settings.one(id, known.for_harnesses()).map({ move m => Msg.Harness(move m) })
+    }
+}
+/// The task that is open over a page, if there is one.
+pub fn sheet(
+    place: client.settings.places.Place, known: Known, typed: client.settings.rows.Typed
+) -> Option<client.settings.rows.Sheet<Msg>> {
+    match place.in_list() {
+        .Account => .Some(client.account.settings.sheet(known.account, typed)?.map({ move m => Msg.Account(move m) }))
+        .Machines => .Some(
+            client.machines.settings.sheet(known.for_machines(), typed)?.map({ move m => Msg.Machines(move m) })
+        )
+        .Projects | .Sandboxes | .General | .Updates | .Notifications | .Shortcuts | .Appearance | .Harnesses | .Plugins
+        | .Skills | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) | .Project(_) | .LinkedAccounts
+        | .ConnectedAgents => .None
     }
 }
 /// What a page is called, which for one thing is its name.
@@ -93,6 +117,10 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
         for place in group {
             if place is .Voice && !known.preferences.is_on(.Voice) { continue }
             out.push(place.clone())
+            if place is .Account && known.account.person() is .Some(_) {
+                out.push(.LinkedAccounts)
+                if known.preferences.is_on(.ConnectedAgents) { out.push(.ConnectedAgents) }
+            }
             if place is .Projects { known.projects.add_places(mut out) }
             if place is .Sandboxes {
                 for f in known.sandboxes.account.other_profiles { out.push(.SandboxProfile(f.id.clone())) }
@@ -105,12 +133,43 @@ pub fn all(known: Known) -> Vec<client.settings.places.Place> {
     }
     out
 }
+priv fn Known.for_account(k: Known) -> client.account.settings.Known from { k } {
+    client.account.settings.Known {
+        account: k.account, shows_agents: k.preferences.is_on(.ConnectedAgents)
+    }
+}
+priv fn Known.for_machines(k: Known) -> client.machines.settings.Known from { k } {
+    client.machines.settings.Known {
+        machines: k.machines, settings: k.roster, has_account: k.account.person() is .Some(_)
+    }
+}
 priv fn Known.for_harnesses(k: Known) -> client.harnesses.settings.Known from { k } {
     client.harnesses.settings.Known { harnesses: k.harnesses, machines: k.machines }
 }
 
 pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
     match move m {
+        .Account(m) => {
+            let out = cmds.scope({ (move m: client.account.settings.Msg) -> Msg => .Account(move m) }) { mut c =>
+                client.account.settings.on(move m, given, mut c)
+            }
+            return match move out {
+                .Some(.Act(act)) => [.Account(act)], .Some(.OpenPage(url)) => [.Begin(.OpenWebPage(url))]
+                .Some(.Show(below)) => [.Go(client.settings.places.Link {
+                    place: match below { .LinkedAccounts => .LinkedAccounts, .Agents => .ConnectedAgents }
+                })]
+                .None => []
+            }
+        }
+        .Machines(m) => {
+            let out = cmds.scope({ (move m: client.machines.settings.Msg) -> Msg => .Machines(move m) }) { mut c =>
+                client.machines.settings.on(move m, given, mut c)
+            }
+            return match move out {
+                .Some(.Act(act)) => [.Machines(act)], .Some(.OpenNetworkSettings) => [.Begin(.OpenNetworkSettings)]
+                .None => []
+            }
+        }
         .Voice(action) => {
             if action is .Key(_) { return [.Voice(.Key(given.text()))] }
             if action is .Select(_) { return [.Voice(.Select(given.text()))] }

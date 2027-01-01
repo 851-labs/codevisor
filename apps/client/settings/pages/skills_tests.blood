@@ -54,7 +54,7 @@ test "the Skills list keeps descriptions searchable and addresses actions by dir
     assert list.rows.len() == 1
     let entry = list.rows[0]
     assert entry.title == "Review" && entry.detail.is_empty() && entry.words == "Check labels"
-    assert entry.symbol == client.icons.Icon.SkillBook.symbol()
+    assert entry.lead is .Symbol(icon) && icon == client.icons.Icon.SkillBook.symbol()
     let .Buttons { buttons, .. } = entry.control else { assert false; return }
     assert buttons.len() == 1 && buttons[0].opens_menu
     assert buttons[0].msg is .Skill(.Actions("review-copy"))

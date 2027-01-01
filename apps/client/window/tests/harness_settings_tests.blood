@@ -2,7 +2,7 @@
 namespace client.window
 
 /// At this page. No machine has answered yet.
-priv fn open_page(move place: client.settings.places.Place) -> kit.testing.TestWindow<Page, Msg> {
+fn open_page(move place: client.settings.places.Place) -> kit.testing.TestWindow<Page, Msg> {
     let d = open_window(1280.0, client.samples.snapshot())
     d.send_msg(.OpenSettings(client.settings.places.Link { place }))
     d.advance_ms(100)

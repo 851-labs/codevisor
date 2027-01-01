@@ -42,6 +42,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
             "--menu-bar" => .Flag
             "--samples" | "--many" | "--all-online" => .Flag
             "--client-data" | "--server-data" | "--also-server" | "--cache" => .Value
+            "--dev-cloud-port" | "--instance-id" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
             _ => .Unknown
         }

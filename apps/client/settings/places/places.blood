@@ -2,17 +2,20 @@
 namespace client.settings.places
 
 @derive(Eq, Show) pub enum Place {
-    Projects, Sandboxes
+    Account, Machines, Projects, Sandboxes
     General, Updates, Notifications, Shortcuts, Appearance
     Harnesses, Plugins, Skills, Voice
     Developer
     /// One of them, by its id.
     Harness(str), SandboxProfile(str), Project(str)
+    /// Below the account: the ways to sign in to it, and the agents that may use it.
+    LinkedAccounts, ConnectedAgents
 }
-/// The pages of the list in its order: what agents work on and where, this app, what agents work with, and the rest.
+/// The pages of the list in its order: who somebody is, what agents work on and where, this app, what agents work with,
+/// and the rest.
 pub fn groups() -> Vec<Vec<Place>> {
     [
-        [.Projects, .Sandboxes]
+        [.Account, .Machines, .Projects, .Sandboxes]
         [.General, .Updates, .Notifications, .Shortcuts, .Appearance]
         [.Harnesses, .Plugins, .Skills, .Voice]
         [.Developer]
@@ -27,11 +30,12 @@ pub fn listed() -> Vec<Place> {
 /// The page that it lies below, if it isn't in the list itself.
 pub fn Place.parent(p: Place) -> Option<Place> {
     match p {
+        .LinkedAccounts | .ConnectedAgents => .Some(.Account)
         .Project(_) => .Some(.Projects)
         .SandboxProfile(_) => .Some(.Sandboxes)
         .Harness(_) => .Some(.Harnesses)
         .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins
-        | .Skills | .Projects | .Sandboxes => .None
+        | .Skills | .Account | .Machines | .Projects | .Sandboxes => .None
     }
 }
 /// The row of its parent that leads to it.
@@ -39,8 +43,9 @@ pub fn Place.row_in_parent(p: Place) -> str {
     match p {
         .SandboxProfile(id) => "profile-$id"
         .Harness(id) | .Project(id) => id.clone()
+        .LinkedAccounts => "linked-accounts", .ConnectedAgents => "agents"
         .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Voice | .Developer | .Harnesses | .Plugins
-        | .Skills | .Projects | .Sandboxes => ""
+        | .Skills | .Account | .Machines | .Projects | .Sandboxes => ""
     }
 }
 /// The one of the list that shows as chosen.
@@ -52,7 +57,8 @@ pub fn Place.title(p: Place) -> str {
         .General => "General", .Updates => "Updates", .Appearance => "Appearance", .Notifications => "Notifications"
         .Shortcuts => "Shortcuts", .Voice => "Voice", .Developer => "Developer", .Harnesses | .Harness(_) => "Harnesses"
         .Plugins => "Plugins", .Skills => "Skills", .Projects | .Project(_) => "Projects", .Sandboxes => "Sandboxes"
-        .SandboxProfile(_) => "Sandbox profile"
+        .SandboxProfile(_) => "Sandbox profile", .Account => "Account", .Machines => "Machines"
+        .LinkedAccounts => "Connected Accounts", .ConnectedAgents => "Connected Agents"
     }
 }
 /// What a link calls it. It stays when the title changes.
@@ -62,6 +68,8 @@ pub fn Place.id(p: Place) -> str {
         .Shortcuts => "shortcuts", .Voice => "voice",
         .Developer => "developer", .Harnesses => "harnesses", .Plugins => "plugins"
         .Skills => "skills", .Projects => "projects", .Sandboxes => "sandboxes"
+        .Account => "account", .Machines => "machines"
+        .LinkedAccounts => "account/accounts", .ConnectedAgents => "account/agents"
         .Project(id) => "projects/${encoded(id)}"
         .SandboxProfile(id) => "sandboxes/${encoded(id)}"
         .Harness(id) => "harnesses/${encoded(id)}"
@@ -81,8 +89,10 @@ pub fn Place.from_id(id: str) -> Option<Place> {
 priv fn Place.below(p: Place, item: str) -> Option<Place> {
     match p {
         .Harnesses => .Some(.Harness(item.clone()))
-        .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Project(_)
-        | .Voice | .Developer | .Harness(_) | .SandboxProfile(_) => .None
+        .General | .Updates | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Project(_) | .Voice
+            | .Developer | .Harness(_) | .SandboxProfile(_) | .Machines | .LinkedAccounts | .ConnectedAgents => .None
+        .Account => if item == "accounts" { .Some(.LinkedAccounts) } else if item == "agents" { .Some(.ConnectedAgents) }
+            else { .None }
         .Projects => .Some(.Project(item.clone()))
         .Sandboxes => .Some(.SandboxProfile(item.clone()))
     }
@@ -127,5 +137,9 @@ test "a link to one thing and a row of it takes any name" {
     assert link.to_text() == "codevisor://settings/harnesses/my%20agent%2F2%23#on%20studio"
     assert Link.from_text(link.to_text()) == .Some(link.clone())
     assert Link.from_text("codevisor://settings/general/else") is .None
+    for place in [Place.LinkedAccounts, .ConnectedAgents] {
+        let link = Link { place: place.clone() }
+        assert Link.from_text(link.to_text()) == .Some(link) && place.in_list() == .Account
+    }
     assert link.place.in_list() == .Harnesses && Place.Developer.in_list() == .Developer
 }

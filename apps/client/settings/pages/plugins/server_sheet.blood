@@ -23,7 +23,7 @@ fn transport_row(d: client.workspaces.ServerDraft) -> client.settings.rows.Row<M
 }
 fn folded(id: str, title: str, group: ServerGroup, state: FoldState) -> client.settings.rows.Section<Msg> {
     let header = client.settings.rows.Row.open(id, title, .Quiet, Msg.Plugin(.Fold(group)))
-    header.symbol = if state is .Expanded { .ChevronDown } else { .ChevronRight }
+    header.lead = if state is .Expanded { .Symbol(.ChevronDown) } else { .Symbol(.ChevronRight) }
     section("", [move header])
 }
 fn consent(name: str) -> client.settings.rows.Section<Msg> {

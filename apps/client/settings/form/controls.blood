@@ -80,7 +80,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
         .Open { status, .. } => {
             v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: kit.LABEL_GAP }) { mut v =>
                 draw_status(status, widest - CHEVRON_SIDE - kit.LABEL_GAP, p, mut v)
-                let fold = r.symbol is .ChevronDown | .ChevronRight
+                let fold = r.lead is .Symbol(.ChevronDown) | .Symbol(.ChevronRight)
                 if !fold { kit.chevron(mut v, 0.0, CHEVRON_SIDE, p.tertiary) }
             }
         }
@@ -180,6 +180,16 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
             }
             return
         }
+        .Online(words) | .Offline(words) => {
+            let tone: kit.Tone = if status is .Online(_) { .Success } else { .Neutral }
+            v.row("reach", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: DOT_GAP }) { mut v =>
+                kit.status_dot(mut v, "dot", "", tone, p)
+                v.decorative()
+                let ink = ui.Style { font: p.font(.Callout), color: .Some(p.secondary) }
+                v.text_box("words", words, .Hug, .Fixed(p.line_height(.Callout)), v.style(ink))
+            }
+            return
+        }
         .Words(words) | .Busy(words) => (words.clone(), Option.None, p.secondary)
         .Done(words) => (words.clone(), .Some(.Done), p.green)
         .Warning(words) => (words.clone(), .Some(.Warning), p.orange)
@@ -195,6 +205,7 @@ priv fn draw_status<Msg>(status: client.settings.rows.Status, w: f32, p: kit.Pal
     if short != words { v.describe_name(words) }
 }
 priv const STATUS_SIDE: f32 = 14.0
+priv const DOT_GAP: f32 = 5.0
 priv const PROGRESS_WIDTH: f32 = 96.0
 
 priv fn State.draw_area<M: std.Clone + std.Storable>(

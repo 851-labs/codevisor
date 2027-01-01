@@ -39,7 +39,7 @@ test "the keyboard starts in the list of pages, where typing searches and Escape
     let d = open_settings()
     assert title(d) == "General" && d.focused_name().starts_with("Settings") && !d.shows("Search settings")
     // The rows begin under the buttons of the window, and make room for the field while it shows.
-    let top = d.rect_of("Projects").y
+    let top = d.rect_of("Account").y
     assert top == 60.0
     d.type_text("dark")
     d.advance_ms(200)
@@ -48,7 +48,7 @@ test "the keyboard starts in the list of pages, where typing searches and Escape
     d.key(.Escape)
     d.advance_ms(600)
     assert d.focused_name().starts_with("Settings") && !d.shows("Search settings") && title(d) == "Appearance"
-    assert d.rect_of("Projects").y == top
+    assert d.rect_of("Account").y == top
     d.key(.Char('f'), CMD)
     d.advance_ms(200)
     assert d.focused_name().starts_with("Search settings")
@@ -159,7 +159,8 @@ test "plugin credentials never reach the client.sqlite settings store" {
     let d = open_settings()
     provide {
         NoPluginWrites, client.samples.Computer, client.samples.Skills, client.samples.Plugins, client.samples.Harnesses
-        client.samples.Updates, client.samples.SampleTime
+        client.samples.Updates, client.samples.SampleTime, client.samples.AccountService
+        client.samples.MachineSettingsService
     } {
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .Plugins }))
         for _ in 0..3 { for m in move d.page.state.learned() { d.send_msg(m) } }

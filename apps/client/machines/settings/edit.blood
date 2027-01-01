@@ -1,0 +1,48 @@
+/// The sheet with the name and the icon of one machine.
+namespace client.machines.settings
+
+priv const NAME: str = "name"
+priv const KINDS: [(client.workspaces.MachineKind, str, str); 15] = [
+    (.Laptop, "laptop", "MacBook"), (.IMac, "imac", "iMac"), (.MacMini, "mac-mini", "Mac mini")
+    (.MacStudio, "mac-studio", "Mac Studio"), (.MacPro, "mac-pro", "Mac Pro"), (.Pc, "pc", "PC")
+    (.Server, "server", "Server"), (.NetworkStorage, "network-storage", "Network Storage"), (.Chip, "chip", "Chip")
+    (.Cloud, "cloud", "Cloud"), (.Globe, "globe", "Globe"), (.Terminal, "terminal", "Terminal"), (.Home, "home", "Home")
+    (.Office, "office", "Office"), (.Lab, "lab", "Lab")
+]
+fn icon_of(id: str) -> Option<client.workspaces.MachineKind> {
+    for (kind, name, _) in KINDS { if name == id { return .Some(kind) } }
+    .None
+}
+
+/// While somebody gives a machine another name or icon.
+pub fn sheet(k: Known, typed: client.settings.rows.Typed) -> Option<client.settings.rows.Sheet<Msg>> {
+    let .Machine { id, name, icon } = k.settings.editing else { return .None }
+    let shown = typed.text(NAME, name)
+    let title = if std.text.trim(shown).is_empty() { "Machine" } else { std.text.trim(shown).clone() }
+    let is_this = k.settings.of(id) is .Some(one) && one.origin is .ThisComputer
+    let look = kit.Dialog {
+        header: .SetupTile, symbol: client.icons.for_machine(icon).symbol(), title, w: kit.SETUP_WIDTH
+        subtitle: if is_this { client.settings.rows.this_computer() } else { "Codevisor Cloud" }
+        confirm_title: "Save", can_confirm: !std.text.trim(shown).is_empty()
+    }
+    let leave: Option<Msg> = .None
+    if !is_this {
+        look.alternate_title = "Disconnect…"
+        look.alternate_role = .Removal
+        leave = .Some(.AskDisconnect { id: id.clone(), name: name.clone() })
+    }
+    let chosen = "imac"
+    let kinds: Vec<client.settings.rows.Choice> = []
+    for (one, key, title) in KINDS {
+        if one == icon { chosen = key.clone() }
+        kinds.push(.new(key.clone(), title.clone()))
+    }
+    let rows: Vec<client.settings.rows.Row<Msg>> = [
+        client.settings.rows.Row.new(NAME, "Name", .Field { value: name.clone(), prompt: "Machine name", msg: Msg.Name })
+        client.settings.rows.Row.choice("icon", "Icon", move kinds, chosen, Msg.Icon)
+    ]
+    .Some(client.settings.rows.Sheet {
+        id: "edit ${id.text}", look, page: client.settings.rows.Page.new([.new("", move rows)])
+        confirm: Msg.Act(.Save), cancel: Msg.Act(.CancelEdit), alternate: leave
+    })
+}

@@ -50,6 +50,9 @@ pub struct Section<M> {
     pub scope: Option<Scope> = .None
     /// Under the rows.
     pub note: str = ""
+    /// Under the rows as words in the color of the app, the first at the front and the last at the end. They lead to
+    /// something else than what the rows are for, such as a forgotten password.
+    pub links: Vec<Button<M>> = []
     /// Under the rows at the end, for what belongs to the whole list, such as “Add Sound…”.
     pub button_pad: ui.Insets = ui.Insets { top: kit.SPACE_M }
     pub buttons: Vec<Button<M>> = []
@@ -72,7 +75,7 @@ pub struct Row<M> {
     /// More words that find it, such as “dark” for “Appearance”.
     pub words: str = ""
     /// An icon of ours, or the logo of what the row is about.
-    pub symbol: kit.Symbol = .None
+    pub lead: kit.FormLead = .None
     pub control: Control<M>
     /// For a full document, the heading of its section labels it and the row title is spoken.
     pub editor_layout: EditorLayout = .Below
@@ -133,6 +136,8 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
     /// There is nothing to say.
     Quiet
     Words(str)
+    /// A green or a gray dot and quiet words: whether something can be reached.
+    Online(str), Offline(str)
     Done(str)
     Warning(str)
     Busy(str)
@@ -143,7 +148,8 @@ pub fn Choice.new(id: str, title: str) -> Choice { Choice { id: id.clone(), titl
 pub fn Status.words(s: Status) -> str {
     match s {
         .Quiet => ""
-        .Words(text) | .Done(text) | .Warning(text) | .Busy(text) | .Progress { words: text, .. } => text.clone()
+        .Words(text) | .Online(text) | .Offline(text) | .Done(text) | .Warning(text) | .Busy(text)
+        | .Progress { words: text, .. } => text.clone()
     }
 }
 @derive(Copy, Eq, Show) pub enum ButtonKind { Plain, Link, Primary, Destructive, Removal }

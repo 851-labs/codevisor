@@ -9,7 +9,7 @@ pub fn roster() -> client.machines.Roster {
             system: if m.id.text == "vps" { "Linux" } else { "macOS" }
         })
     }
-    client.machines.Roster { all: move all, lan: .On }
+    client.machines.Roster { all: move all, lan: .NotSetUp }
 }
 priv struct MachineWorld {
     serial: u64 = 0
