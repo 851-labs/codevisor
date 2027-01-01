@@ -27,7 +27,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
 priv fn State.foreground(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added> {
     if m is .Focus(id) { c.focus(id); return .None }
     if m is .Open { s = .Choosing; return .None }
-    if m is .Host(host) { s = .Open(host.clone(), .Queued(.Recent)); return .None }
     if m is .Cancel { s.dismiss(); return .None }
     if m is .Event(e) {
         if s is .Open(machine, .Git(.Authorizing(r, login))) && login.poll is .Checking(id)
@@ -72,16 +71,9 @@ priv fn State.foreground(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Opti
 }
 fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
     match move answer {
-        .Recent(.Ok(all)) => {
-            let items = [kit.ComboOption {
-                id: r.path.clone(), title: r.name.clone(), detail: r.path.clone()
-                symbol: client.icons.Icon.Project.symbol()
-            } for r in all]
-            .Recent(kit.ComboMenu { options: items }, kit.ComboPanelState.new())
-        }
         .Folder(.Ok(folder)) => {
             let hidden = match task { .List(_, h) => h, .Go(f, _) => f.hidden
-                .Recent | .Add(_) | .Create(_, _) => false }
+                .Add(_) | .Create(_, _) => false }
             let items = [kit.ComboOption {
                 id: e.path.clone(), title: e.name.clone(), detail: if e.is_git_repo { "Git" } else { "" }
                 symbol: client.icons.Icon.Project.symbol()
@@ -96,7 +88,7 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
         }
         .Added(.Err(why)) | .Recent(.Err(why)) | .Created(.Err(why)) | .Folder(.Err(why)) =>
             .Failed(task.clone(), why.message())
-        .Profiles(_) | .Sandbox(_) |
+        .Recent(.Ok(_)) | .Profiles(_) | .Sandbox(_) |
         .Managed(_) | .History(_) | .Saved(_) | .Git(_)
         | .Added(.Ok(_)) | .Listed(_) | .Scratch(_) | .Worktree(_) | .Started(_) =>
             .Failed(task.clone(), "The machine returned an unexpected answer.")
@@ -113,20 +105,20 @@ priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
         (.Failed(.Go(f, text), _), .Back) => .Enter(move f, .Path(move text))
         (.Failed(.Create(f, text), _), .Back) => .Enter(move f, .Name(move text))
         (.Failed(.Add(path), _), .Back) => .Selected(move path)
-        (_, .Recent) | (.Selected(_), .Back) => .Queued(.Recent)
         (_, .Browse) => .Queued(.List("~", false))
-        (.Recent(menu, panel), .Pick(m)) => {
-            let keyboard = m is .Choose
-            if m is .Query { .. } { menu.selected = "" }
-            if panel.on(move m, menu, mut c) is .Some(choice) {
-                if keyboard { return .Selected(choice.id.clone()) }
-                menu.selected = choice.id.clone()
-            }
-            .Recent(move menu, move panel)
+        (.Recent(menu, .Queued), .Asked(id)) => .Recent(move menu, .Waiting(id))
+        (.Recent(menu, .Failed), .Retry) => .Recent(move menu, .Queued)
+        (.Recent(menu, status), .Tile(path)) => {
+            if menu.options.any({ o => o.id == path }) { menu.selected = move path }
+            .Recent(move menu, move status)
         }
-        (.Recent(menu, panel), .Submit) => {
-            if menu.selected.is_empty() { return .Recent(move menu, move panel) }
+        (.Recent(menu, status), .Submit) => {
+            if menu.selected.is_empty() { return .Recent(move menu, move status) }
             .Queued(.Add(move menu.selected))
+        }
+        (.Recent(menu, status), .ConfirmTile) => {
+            if menu.selected.is_empty() { return .Recent(move menu, move status) }
+            .Selected(move menu.selected)
         }
         (.Browse(f, panel), .Pick(m)) => {
             if panel.on(move m, f.menu, mut c) is .Some(choice) { return .Queued(.List(choice.id.clone(), f.hidden)) }

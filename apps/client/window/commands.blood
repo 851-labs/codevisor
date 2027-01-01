@@ -205,7 +205,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if s.windows.main is .Closed { return c.runs_without_window() || c is .Feed && s.has_feed() }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
     if s.preview.is_open() { return c is .Close | .CloseWindow | .ShowWindow | .Quit | .Undo | .Redo }
-    if s.adding.modal() { return c is .Close | .CloseWindow | .NewChat | .ShowWindow | .Quit }
+    if s.adding.state.modal() { return c is .Close | .CloseWindow | .NewChat | .ShowWindow | .Quit }
     if s.settings.is_some() && (c is .Back | .Forward) { return false }
     if c is .Feed { return s.has_feed() }
     if c is .Back && s.shows_feed() && s.feed.shows_thread() { return true }
@@ -258,12 +258,12 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         // What it shows would be under what was open there.
         if !(c is .ShowWindow) {
             if s.preview.is_open() { s.on_preview(.Close, mut cmds) }
-            if s.adding.modal() { s.adding.dismiss() }
+            if s.adding.state.modal() { s.adding.state.dismiss() }
         }
     }
-    if s.adding.modal() {
+    if s.adding.state.modal() {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
-        if c is .CloseWindow | .NewChat { s.adding.dismiss() }
+        if c is .CloseWindow | .NewChat { s.adding.state.dismiss() }
     }
     if s.preview.is_open() {
         if c is .Close { return s.on_preview(.Close, mut cmds) }
@@ -309,7 +309,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }
         .Feed => { s.show_feed(now); s.feed_takes_keyboard(mut cmds) }
-        .NewProject => s.adding.show()
+        .NewProject => s.adding.state.show()
         .NewChat => { s.side = .Code; s.show(.NewChat, now); s.draft.focus(mut cmds) }
         .ShowCommands => {
             let all = [s.command_now(c) for c in Command.values() if c != .ShowCommands]

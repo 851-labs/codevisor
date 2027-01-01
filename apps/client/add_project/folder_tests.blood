@@ -79,3 +79,83 @@ test "a source with a remote and no environment files goes straight to the acces
     }
     assert r.review(source) is .Queued(_, .Access(link)) && link == url
 }
+
+priv fn hosts() -> client.workspaces.Snapshot {
+    client.workspaces.Snapshot { machines: [
+        client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: "studio" }, name: "Studio"
+            kind: .MacStudio, reach: .Online, desktop: .ThisMac
+        }
+        client.workspaces.Machine {
+            id: client.workspaces.MachineId { text: "lab" }, name: "Lab"
+            kind: .Server, reach: .Online, desktop: .LinuxSetup
+        }
+    ] }
+}
+
+priv fn step(mut d: Dialog, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    let _ = d.on(move m, hosts(), mut c)
+}
+
+priv fn recent_answer(id: u64, name: str) -> Msg {
+    let item = api.ProjectRecommendation { name: name.clone(), path: "/$name", session_count: 1 }
+    .Event(client.projects.Event { id: core.RequestId.new(id), answer: .Recent(.Ok([item])) })
+}
+
+test "switching machines keeps each list until its own refresh and ignores late replies" {
+    let d = Dialog { state: .Choosing }
+    let a = client.workspaces.MachineId { text: "studio" }
+    let b = client.workspaces.MachineId { text: "lab" }
+    step(mut d, .Host(a.clone()))
+    step(mut d, .Asked(core.RequestId.new(1)))
+    step(mut d, recent_answer(1, "garden"))
+    step(mut d, .Tile("/garden"))
+    step(mut d, .Host(b.clone()))
+    assert d.state is .Open(_, .Recent(menu, .Queued)) && menu.options.is_empty()
+    step(mut d, .Asked(core.RequestId.new(2)))
+    step(mut d, .Host(a.clone()))
+    step(mut d, .Asked(core.RequestId.new(3)))
+    step(mut d, recent_answer(2, "tools"))
+    assert d.state is .Open(_, .Recent(menu, .Waiting(_))) && menu.options[0].id == "/garden"
+        && menu.selected.is_empty()
+    step(mut d, .Tile("/garden"))
+    step(mut d, recent_answer(3, "new"))
+    assert d.state is .Open(_, .Recent(menu, .Ready)) && menu.options[0].id == "/new" && menu.selected.is_empty()
+    step(mut d, .Cancel)
+    d.state.show()
+    step(mut d, .Host(move a))
+    assert d.state is .Open(_, .Recent(menu, .Queued)) && menu.options[0].id == "/new"
+}
+
+test "empty suggestions differ from failure and retry keeps the machine" {
+    let d = Dialog { state: .Choosing }
+    let host = client.workspaces.MachineId { text: "lab" }
+    step(mut d, .Host(host.clone()))
+    step(mut d, .Asked(core.RequestId.new(4)))
+    step(mut d, .Event(client.projects.Event {
+        id: core.RequestId.new(4), answer: .Recent(.Err(.Interrupted { reason: "Connection lost" }))
+    }))
+    assert d.state is .Open(_, .Recent(_, .Failed))
+    step(mut d, .Retry)
+    assert d.state is .Open(current, .Recent(_, .Queued)) && current == host
+    step(mut d, .Asked(core.RequestId.new(5)))
+    step(mut d, .Event(client.projects.Event { id: core.RequestId.new(5), answer: .Recent(.Ok([])) }))
+    assert d.state is .Open(current, .Recent(menu, .Ready)) && current == host && menu.options.is_empty()
+}
+
+test "only this Mac opens a system folder panel and a delayed answer cannot change another machine" {
+    let d = Dialog { state: .Choosing }
+    let host = client.workspaces.MachineId { text: "studio" }
+    step(mut d, .Host(host.clone()))
+    step(mut d, .Browse)
+    let .Open(_, .Recent(_, .Picking(first))) = d.state else { return assert false }
+    step(mut d, .Arrived(first))
+    assert d.state is .Open(current, .Recent(_, .Queued)) && current == host
+    step(mut d, .Browse)
+    let .Open(_, .Recent(_, .Picking(second))) = d.state else { return assert false }
+    step(mut d, .Host(client.workspaces.MachineId { text: "lab" }))
+    step(mut d, .Arrived(second))
+    step(mut d, .Browse)
+    assert d.state is .Open(remote, .Queued(.List("~", false))) && remote.text == "lab"
+}

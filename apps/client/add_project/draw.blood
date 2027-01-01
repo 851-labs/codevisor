@@ -18,18 +18,22 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
         v.describe_name(title)
         let panel = v.style(ui.Style {
             bg: .Some(p.window_background), radius: p.clamped_radius(20.0), clip_children: true
-            border: .Some(p.separator), border_w: 0.5, shadow_blur: 36.0, shadow_dy: 10.0, shadow_alpha: p.shadow(0.3)
+            border: .Some(p.separator), border_w: 0.5, shadow_blur: 8.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.14)
         })
         let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: panel }
-        let pad = ui.Insets { top: 24.0, left: 24.0, bottom: 24.0, right: 24.0 }
+        let pad = ui.Insets.all(20.0)
         kit.scroll.area(mut v, "sheet", p, size, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
-            s.contents(known, title, width - 48.0, p, mut v)
+            s.contents(known, title, width - 40.0, p, mut v)
         }
     }
 }
 
 priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, width: f32, p: kit.Palette,
     mut v: ui.View<Msg>) {
+    if s is .Open(id, .Recent(menu, status)) {
+        recent_sheet(id, known, menu, status, width, p, mut v)
+        return
+    }
     v.col("add project", ui.Box { h: .Hug, align: .Center, gap: kit.SPACE_M }) { mut v =>
         let font = p.font_with_face(.Title2, ui.FACE_SEMIBOLD)
         v.text("title", title, v.style(ui.Style { font, color: .Some(p.label) }))
@@ -78,7 +82,7 @@ priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Git(state) => state.draw(w, p, mut v)
         .Queued(task) | .Waiting(task, _) => {
             let text = match task {
-                .Recent => "Finding recent folders…", .List(_, _) | .Go(_, _) => "Opening folder…"
+                .List(_, _) | .Go(_, _) => "Opening folder…"
                 .Create(_, _) => "Creating folder…", .Add(_) => "Adding project…"
             }
             note(mut v, text, p)
@@ -90,15 +94,7 @@ priv fn Page.draw(page: Page, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
                 kit.button(mut v, "edit", "Edit", kit.Button {}, p, .Back)
             } else { kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse) }
         }
-        .Recent(menu, s) => {
-            if menu.options.is_empty() { note(mut v, "No Recent Folders", p) } else { panel(mut v, s, menu, w, p) }
-            v.row("footer", ui.Box { w: .Fixed(w), h: .Hug, gap: kit.SPACE_S }) { mut v =>
-                kit.button(mut v, "browse", "Choose Folder…", kit.Button {}, p, .Browse)
-                kit.button(mut v, "clone", "Clone Repository…", kit.Button {}, p, .Clone)
-                v.rect("space", ui.Box { w: .Fill })
-                primary(mut v, "Add", !menu.selected.is_empty(), p, .Submit)
-            }
-        }
+        .Recent(_, _) => {}
         .Browse(f, s) => {
             v.key(.Up, ui.Mods { cmd: true }, .Parent)
             v.key(.Char('.'), ui.Mods { cmd: true, shift: true }, .Hidden)
