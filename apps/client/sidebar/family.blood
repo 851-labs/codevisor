@@ -1,0 +1,149 @@
+namespace client.sidebar
+
+/// Indexed by snapshot position. A quiet child contributes activity even when omitted.
+struct Family {
+    revealed: Option<client.workspaces.WorkspaceId> = .None
+    links: Vec<Link> = []
+    waiting: Set<u64> = Set.new<u64>()
+    quiet: Set<client.workspaces.WorkspaceId> = Set.new<client.workspaces.WorkspaceId>()
+    children: Map<u64, Vec<u64>> = Map.new<u64, Vec<u64>>()
+}
+@derive(Copy, Eq) enum Link { Root, Fork(u64), Created(u64), Hidden }
+
+fn Link.owner(link: Link) -> Option<u64> {
+    match link { .Root | .Hidden => .None, .Fork(i) | .Created(i) => .Some(i) }
+}
+
+priv fn pinned(groups: client.filing.Groups, w: client.workspaces.Workspace) -> bool {
+    groups.parent(w.id.text) == .Some("section:${client.filing.PINNED}")
+}
+
+fn family(known: client.workspaces.Snapshot, groups: client.filing.Groups, shown: Selection) -> Family {
+    let f = Family {}
+    let chats = Map.new<client.workspaces.ChatId, u64>()
+    let archived = Map.new<client.workspaces.ChatId, client.workspaces.MachineId>()
+    for w in known.archived {
+        for t in w.tabs {
+            if t.content is .Chat { id, .. } { let _ = archived.insert(id.clone(), w.machine.clone()) }
+        }
+    }
+    for i in 0..known.workspaces.len() {
+        for t in known.workspaces[i].tabs {
+            if t.content is .Chat { id, .. } { let _ = chats.insert(id.clone(), i) }
+        }
+    }
+    for i in 0..known.workspaces.len() {
+        let w = known.workspaces[i]
+        let link = Link.Root
+        let date = ""
+        for t in w.tabs {
+            let .Fork { chat, machine } | .Created { chat, machine } = t.parent else { continue }
+            let quiet = t.parent is .Created { .. }
+            if quiet { let _ = f.quiet.insert(w.id.clone()) }
+            if link != .Root && t.created >= date { continue }
+            let .Some(parent) = chats.lookup(chat) else {
+                if quiet && archived.lookup(chat) == .Some(machine.clone()) { link = .Hidden; date = t.created.clone() }
+                continue
+            }
+            if parent == i || known.workspaces[parent].machine != machine { continue }
+            if quiet && t.content is .Chat { attention: .Working, .. } { let _ = f.waiting.insert(parent) }
+            if !quiet && pinned(groups, w) && !pinned(groups, known.workspaces[parent]) { continue }
+            link = if quiet { .Created(parent) } else { .Fork(parent) }
+            date = t.created.clone()
+        }
+        f.links.push(link)
+    }
+    f.break_cycles()
+    for i in 0..f.links.len() {
+        let visible = shown is .Workspace(id) && id == known.workspaces[i].id
+        if visible && f.quiet.contains(known.workspaces[i].id) { f.revealed = .Some(known.workspaces[i].id.clone()) }
+        if f.links[i] is .Hidden && visible { f.links[i] = .Root }
+        if f.links[i] is .Created(_) && !visible { continue }
+        let parent = f.links[i].owner() ?? continue
+        while f.links[parent] is .Created(next) {
+            if shown is .Workspace(id) && id == known.workspaces[parent].id { break }
+            parent = next
+        }
+        if f.links[parent] is .Hidden { f.links[i] = .Root }
+        else { f.children.push_entry(parent, i) }
+    }
+    f
+}
+
+/// Remove every edge inside a cycle, retaining links that lead into it.
+priv fn Family.break_cycles(mut f: Family) {
+    let seen = Set.new<u64>()
+    for i in 0..f.links.len() {
+        if seen.contains(i) || f.links[i].owner().is_none() { continue }
+        let path: Vec<u64> = []
+        let at = i
+        while seen.insert(at) {
+            path.push(at)
+            at = f.links[at].owner() ?? break
+        }
+        if f.links[at].owner().is_none() { continue }
+        if path.find_index({ one => one == at }) is .Some(first) {
+            for j in first..path.len() { f.links[path[j]] = .Root }
+        }
+    }
+}
+
+fn State.append_family(
+    s: State, mut rows: Vec<kit.navigation.Item>, root: u64,
+    known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+) {
+    let todo: Vec<(u64, Option<str>, f32)> = [(root, move parent, 0.0)]
+    while move (try todo.pop()) is .Ok((at, owner, depth)) {
+        let w = known.workspaces[at]
+        let row = workspace_row(w, known, mode, move owner)
+        row.indentation += depth
+        if s.family.waiting.contains(at) && w.attention() is .None {
+            row.symbol = client.icons.Icon.Working.symbol()
+            row.accessibility_label = "${row.title}, waiting for a child agent"
+        }
+        if s.family.quiet.contains(w.id) { row.is_fixed = true }
+        if (try s.family.children.get(at)) is .Ok(children) {
+            for j in 0..children.len() {
+                todo.push((children[children.len() - j - 1], .Some(row.id.clone()), std.num.min(80.0, depth + 18.0)))
+            }
+        }
+        s.append_workspace(mut rows, w, move row)
+    }
+}
+
+test "a cycle loses its own edges but keeps its descendants" {
+    let f = Family { links: [.Fork(1), .Created(2), .Fork(1), .Created(0)] }
+    f.break_cycles()
+    assert f.links == [.Fork(1), .Root, .Root, .Created(0)]
+}
+
+test "quiet work stays visible without an owner and waits on a known owner only while running" {
+    let machine = client.workspaces.MachineId { text: "m" }
+    let chat = client.workspaces.ChatId { text: "owner" }
+    let owner = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "a" }, title: "Owner", machine: machine.clone()
+        tabs: [client.workspaces.Tab {
+            title: "Owner", id: client.workspaces.TabId { text: "a" }
+            content: .Chat { id: chat.clone(), attention: .None }
+        }]
+    }
+    let child = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "b" }, title: "Child", machine: machine.clone()
+        tabs: [client.workspaces.Tab {
+            title: "Child", id: client.workspaces.TabId { text: "b" }, parent: .Created { chat, machine }
+            content: .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Working }
+        }]
+    }
+    let known = client.workspaces.Snapshot { workspaces: [child.clone()] }
+    let groups = client.filing.Groups.new()
+    assert family(known, groups, .NewChat).links == [.Root]
+    known.archived = [owner.clone()]
+    assert family(known, groups, .NewChat).links == [.Hidden]
+    assert family(known, groups, .Workspace(child.id.clone())).links == [.Root]
+    known.archived.clear()
+    known.workspaces.push(owner)
+    let f = family(known, groups, .NewChat)
+    assert f.waiting.contains(1) && !f.children.contains(1)
+    known.workspaces[0].tabs[0].content = .Chat { id: client.workspaces.ChatId { text: "child" }, attention: .Question }
+    assert !family(known, groups, .NewChat).waiting.contains(1)
+}

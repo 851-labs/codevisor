@@ -5,7 +5,7 @@ namespace client
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
     Bots, BotEditor, BotProjects
     NewChat, Chat, Links
-    CloseWindow, Tabs, Nested, Split, Drawer, Palette
+    CloseWindow, Tabs, Nested, Agents, Split, Drawer, Palette
     History
     Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Plugins, Skills, Developer, SettingsSearch, NarrowSettings
@@ -13,6 +13,7 @@ namespace client
 priv fn Picture.name(p: Picture) -> str {
     match p {
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
+        .Agents => "child-agents"
         .History => "chat-history"
         .Editor => "editor", .Files => "files", .Review => "review"
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
@@ -54,7 +55,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
             window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" }), .Run("pane.close")
         ]
         .Links => [window.Msg.open(workspaces.WorkspaceId { text: "chart-token-spend-per-model" })]
-        .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
+        .Agents | .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .Nested => [open, .Sidebar(.List(.Toggle("workspace:${samples.WITH_TABS}")))]
         .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
@@ -93,7 +94,10 @@ fn App.next_picture(
         on(mut app, move msg, move cmds)
     }
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
-    a.window = window.State.new(if picture is .History { samples.long_snapshot(1) } else { samples.snapshot() })
+    let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
+        samples.long_snapshot(1)
+    } else { samples.snapshot() }
+    a.window = window.State.new(move snapshot)
     a.window.tools = move tools
     dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.

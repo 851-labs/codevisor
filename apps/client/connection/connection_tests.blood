@@ -157,3 +157,17 @@ test "hosted chats follow their parents and ignore archived and detached childre
     let found = hosted(all, [root]).lookup("a") ?? return assert false
     assert [x.session.clone() for x in found] == ["b", "c"]
 }
+
+test "the sidebar keeps archived work separate and follows agent origins and server order" {
+    let r = read_all(records(1, [
+        workspace("w", "Active", r#","sidebarPosition":"a","sidebarOrderRevision":7"#)
+        workspace("old", "Archived", "").replace(r#""isArchived":false"#, r#""isArchived":true"#)
+    ], [
+        session("x", r#","createdByAgentId":"owner","createdByAgentMachineId":"remote","forkedFromAgentId":"other""#)
+    ], [pane("a", "chat", r#","resourceId":"x""#)], ""))?
+    let (active, archived) = collect_workspaces(r, client.workspaces.MachineId { text: "s" })
+    assert active.len() == 1 && archived.len() == 1 && archived[0].id.text == "old"
+    assert active[0].position == "a" && active[0].revision == .Some(7)
+    assert active[0].tabs[0].harness == "codex"
+    assert active[0].tabs[0].parent is .Created { chat, machine } && chat.text == "owner" && machine.text == "remote"
+}

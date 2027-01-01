@@ -124,3 +124,21 @@ pub layer Filing: client.workspaces.Filing {
     }
     fn take_events() -> Vec<client.workspaces.FilingEvent> { queue.with { mut q => std.mem.take(mut q.events) } }
 }
+
+/// A fork and an agent-created workspace. Opening the latter reveals it under its owner.
+pub fn with_agents() -> client.workspaces.Snapshot {
+    let out = snapshot()
+    for w in mut out.workspaces {
+        if w.id.text == "fix-search-for-flag-emoji" {
+            w.tabs[0].parent = .Created {
+                machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "${WITH_TABS}-chat" }
+            }
+        }
+        if w.id.text == "add-an-rss-feed-to-the-blog" {
+            w.tabs[0].parent = .Fork {
+                machine: w.machine.clone(), chat: client.workspaces.ChatId { text: "redesign-the-pricing-page-chat" }
+            }
+        }
+    }
+    out
+}
