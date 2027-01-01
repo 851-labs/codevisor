@@ -7,8 +7,7 @@ Owned by client-errors. The switch is **Settings → General → Send crash and 
 - [ ] (S) Explain in General that the two privacy choices apply to every computer on my account. (waits for client-settings and client-foundation)
 - [ ] (L) Keep my choice on all my machines. An older copy of my settings must never switch reporting back on. (waits for client-settings and client-foundation)
 - [ ] (M) When I see the same error repeatedly, send it once. Keep ordinary notices, cancelled actions, refusals and connection drops out of reports. (waits for app-life)
-- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials.
-- [ ] (M) Show support which general steps and local or remote changes led to a problem without identifying a machine or project.
+- [ ] (L) When I allow reports, tell Codevisor about unexpected errors while I work, without sending my chats, names, paths, addresses or credentials. (waits for the release owner for production delivery)
 - [ ] (S) Include which optional features I had enabled without sending any of my settings text. (waits for client-settings)
 - [ ] (M) Include the version, build and update channel I was using, my operating system and its version, and my graphics hardware. Keep test builds out of customer reports.
 - [ ] (M) Tell support whether my saved data was damaged, its folder was unavailable or a change could not be saved.
@@ -35,6 +34,7 @@ Swift’s `PrivacySettingsSync.swift` gives an inherited on choice the oldest ti
 ## What can travel
 
 - Use fixed action names and failure types. Never pass a message, key press, URL, log line, request, thread name, file, memory dump, user or machine identifier to the reporter. Swift also disables automatic breadcrumbs, tracing, network capture, logging and default personal information.
+- For sync changes, keep only the local or remote origin and one of the 15 event kinds in Swift’s `DiagnosticsClient.allowedSyncEventKinds`. A live navigation session change counts as a session update. Ignore the initial snapshot, unknown kinds, output and authentication events. The recorder takes one numeric code per step and never receives the event body.
 - Keep at most eight actions and 64 frames, innermost first locally. Resolve frame numbers against the matching binary and reverse them for Sentry. Never trust symbols supplied by the pending file. Discard unknown builds.
 - The appcast writer takes version, build and channel. Use the short version in the client release, the decimal build in dist and alpha or stable in update_channel. Keep the system version numeric and the graphics vendor from a fixed list. Never send the raw driver description.
 - Only a distributed release may use production. The trial transport can connect only to loopback. Samples, tests and development runs must never open production transport.

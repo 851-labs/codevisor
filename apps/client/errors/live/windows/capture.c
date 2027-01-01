@@ -62,7 +62,7 @@ void cv_report_fault(uint8_t kind) {
     save(context, kind);
 }
 void cv_report_note(uint8_t step) {
-    if (step > 0 && step <= 6)
+    if (step > 0 && step <= 36)
         InterlockedExchange64(&steps, ((uint64_t)InterlockedCompareExchange64(&steps, 0, 0) << 8) | step);
 }
 static volatile LONG64 deadline;

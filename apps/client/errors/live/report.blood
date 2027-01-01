@@ -25,6 +25,18 @@ priv fn version_number(text: str) -> bool {
     true
 }
 priv fn step_name(code: u8) -> Option<str> {
+    if code >= 7 && code <= 36 {
+        let changes: [str; 15] = [
+            "project.created", "project.updated", "project.deleted"
+            "worktree.created", "session.created", "session.updated"
+            "session.deleted", "session.attention.updated", "session.archived"
+            "session.unarchived", "workspace.updated", "workspace.deleted"
+            "workspace.pane.updated", "workspace.pane.deleted", "harness.lifecycle.updated"
+        ]
+        let source = if code < 22 { "local" } else { "remote" }
+        let change = changes[(code.to_u64() - 7) % 15]
+        return .Some("$source $change")
+    }
     match code {
         1 => .Some("start"), 2 => .Some("open workspace"), 3 => .Some("open chat")
         4 => .Some("send prompt"), 5 => .Some("settings"), 6 => .Some("draw"), _ => .None

@@ -110,3 +110,26 @@ test "the reporter hides its own calls and compiler hashes" {
     assert readable("client.main") == .Some("client.main")
     assert readable("client.main /fake/secret") is .None
 }
+
+@tag("live") test "changes have only an allowlisted action and origin, even across a restart" {
+    provide { std.sys.Host, Native, Live } {
+        let path = "capture-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer discard(path)
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        client.errors.Reports.note(.Sync(.Local, .ProjectCreated))
+        client.errors.Reports.note(.Sync(.Remote, .HarnessLifecycleUpdated))
+        client.errors.Reports.note(.Sync(.Remote, .SessionUpdated))
+        client.errors.Reports.report(.RenderFailed)
+        Native.stop()
+        let record = std.json.decode<Record>(std.sys.Fs.read_text(path)?)?
+        assert record.steps == [7, 36, 27]
+        let r = sample()
+        r.steps = record.steps.clone()
+        let .Some(body) = envelope(r, example(), lookup) else { return assert false }
+        assert body.contains("local project.created")
+        assert body.contains("remote harness.lifecycle.updated")
+        assert body.contains("remote session.updated")
+        r.steps = [37]
+        assert envelope(r, example(), lookup) is .None
+    }
+}

@@ -1,7 +1,16 @@
 namespace client.errors
 
 /// No associated text. A caller cannot pass a title, a path or the reason a call failed.
-@derive(Copy, Eq, Show) pub enum Step { Start, OpenWorkspace, OpenChat, SendPrompt, Settings, Draw }
+@derive(Copy, Eq, Show) pub enum Step {
+    Start, OpenWorkspace, OpenChat, SendPrompt, Settings, Draw, Sync(Source, Change)
+}
+@derive(Copy, Eq, Show) pub enum Source { Local, Remote }
+@derive(Copy, Eq, Show) pub enum Change {
+    ProjectCreated, ProjectUpdated, ProjectDeleted, WorktreeCreated
+    SessionCreated, SessionUpdated, SessionDeleted, SessionAttentionUpdated
+    SessionArchived, SessionUnarchived, WorkspaceUpdated, WorkspaceDeleted
+    WorkspacePaneUpdated, WorkspacePaneDeleted, HarnessLifecycleUpdated
+}
 @derive(Copy, Eq, Show) pub enum Fault { RestoreFailed, RenderFailed, BloodTrap, NativeCrash, WindowHang }
 pub service Reports {
     fn note(step: Step)
