@@ -35,7 +35,7 @@ priv fn word(p: client.chats.Progress) -> str {
     match p {
         .Running(activity) => "$activity".replace("Activity.", "")
         .Declined(detail) | .NotInstalled(detail) => detail.clone()
-        .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } => reason.clone()
+        .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } | .Retryable(reason) => reason.clone()
     }
 }
 /// A chat that hears one event after another.
@@ -250,7 +250,7 @@ test "a provider refusal carries its own explanation live and after reopening" {
     assert h.shown == opened.shown
     assert h.shown.items[0] is .Turn(t) && t.progress == .Declined("No thanks")
     let old = hearing(page(0, [answer("t", "", r#","stopDetail":"Network trouble""#)], ""))?
-    assert old.shown.items[0] is .Turn(t) && t.progress == .Failed { reason: "Network trouble" }
+    assert old.shown.items[0] is .Turn(t) && t.progress == .Retryable("Network trouble")
 }
 
 test "an installation error keeps its explanation through a generic turn end" {
@@ -277,4 +277,32 @@ test "reopening a working turn counts from its recorded start and ignores a cloc
     assert quiet.items[0] is .Turn(t) && t.elapsed == .Live(42)
     assert initial_age(start, start, start + 162_500, -120_000) == 42
     assert initial_age(start, start - 1000, start - 2000) == 0
+}
+
+test "thoughts are activity only and a child cannot change the parent indicator" {
+    let h = hearing(page(0, [answer("t", "Hello", r#","isGenerating":true"#)], ""))?
+    let thought = r#"{"sessionUpdate":"agent_thought_chunk","chatItemId":"t","text":"Unshown"}"#
+    let child = r#"{"sessionUpdate":"agent_thought_chunk","chatItemId":"t","parentToolCallId":"a"}"#
+    assert h.hear("session.output", child) == "t: Hello (Writing)"
+    assert h.hear("session.output", thought) == "t: Hello (Reasoning)"
+    assert h.hear("session.output", thought) == "t: Hello (Reasoning)"
+    let reply = r#"{"sessionUpdate":"agent_message_chunk","chatItemId":"t","text":"!"}"#
+    assert h.hear("session.output", reply) == "t: Hello! (Writing)"
+}
+
+test "an error with no provider explanation is still an error on reopening" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"error"}"#)
+    let again = hearing(page(1, [answer("t", "", r#","stopReason":"error""#)], ""))?
+    assert h.shown == again.shown
+    assert line(h.shown) == "t:  (The agent stopped with an error.)"
+}
+
+test "a retryable turn without details has the same recovery live and on reopening" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let end = r#"{"turnState":"ended","chatItemId":"t","stopReason":"error","retryable":true}"#
+    let _ = h.hear("session.updated", end)
+    let again = hearing(page(1, [answer("t", "", r#","stopReason":"error","retryable":true"#)], ""))?
+    assert h.shown == again.shown
+    assert h.shown.items[0] is .Turn(t) && t.progress is .Retryable(_)
 }

@@ -41,7 +41,7 @@ fn Line.link_text(l: Line) -> Option<LinkText> {
     .Some(LinkText { prefix: "Read ", name: file_name(l.file).to_owned(), tooltip: l.file.clone() })
 }
 
-@derive(Copy, Eq) enum Placement { Plain, Header, Entry }
+@derive(Copy, Eq) enum Placement { Plain, Header, Entry, Thinking }
 /// Byte length of the command before the output, in the same selectable block.
 @derive(Copy, Eq) pub enum OutputStyle { Plain, Terminal(u32), Source }
 /// One line of work. Its children follow it, up to `children_end`.
@@ -164,6 +164,14 @@ priv fn add_step(
     }
     for next in step.children { add_step(mut lines, mut doc, next, .Some(step), assets) }
     if !step.title.is_empty() { lines[me].children_end = lines.len() }
+}
+
+/// The final live line of a working timeline. It has no body or disclosure.
+pub fn Row.show_thinking(mut row: Row) {
+    if row.lines.is_empty() || !(row.lines[0].placement is .Header) { return }
+    let end = row.lines.len() + 1
+    row.lines.push(Line { placement: .Thinking, title: "Thinking", children_end: end })
+    row.lines[0].children_end = end
 }
 
 /// Returns the stable identity after a disclosure opens, so its owner can fetch the contents.

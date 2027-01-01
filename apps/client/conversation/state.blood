@@ -4,7 +4,10 @@ namespace client.conversation
 /// Only the composer that takes over from New Chat should claim the keyboard on mount.
 enum DraftFocus { Idle, AwaitingField }
 
+@derive(Copy, Eq) pub enum Access { Interactive, ReadOnly }
+
 pub struct State {
+    priv access: Access = .Interactive
     priv children: Children = Children {}
     priv install: client.chats.Installation = .Unknown
     priv draft_focus: DraftFocus = .Idle
@@ -88,8 +91,8 @@ pub enum Msg {
 }
 
 /// It asks for the chat as soon as it shows.
-pub fn State.new(chat: client.workspaces.ChatId) -> State {
-    let s = State { chat: chat.clone() }
+pub fn State.new(chat: client.workspaces.ChatId, access: Access = .Interactive) -> State {
+    let s = State { chat: chat.clone(), access }
     s.transcript.assets.workspace_files = true
     s.transcript.assets.presentation = .Conversation
     s.transcript.page.top = 28.0

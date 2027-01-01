@@ -1,7 +1,10 @@
 /// The card under a turn that waits for a person: an approval, a question, or a turn that failed.
 namespace transcript
 
+@derive(Copy, Eq) pub enum CardStyle { Standard, Failure }
+
 @derive(Eq) pub struct Card {
+    pub style: CardStyle = .Standard
     pub symbol: kit.Symbol
     pub title: str
     pub detail: str
@@ -39,13 +42,43 @@ priv fn Card.button_layout<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Met
 }
 
 fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
-    if !c.has_actions() { return if c.folder.is_empty() { 80.0 } else { 106.0 } }
+    if c.style is .Failure {
+        let lines = c.notice_text(mut v, failure_width(w) - 24.0, m.font(.Callout)).lines.len()
+        return 40.0 + std.num.max(1, lines).to_f32() * 16.0 + if c.has_actions() { 36.0 } else { 0.0 }
+    }
+    if !c.has_actions() {
+        let lines = c.notice_text(mut v, w - CARD_PADDING * 2.0, m.font(.Body)).lines.len()
+        return (if c.folder.is_empty() { 60.0 } else { 86.0 }) + std.num.max(1, lines).to_f32() * CARD_LINE_HEIGHT
+    }
     let button = m.heights.of(.Large)
     let words = (if c.folder.is_empty() { 90.0 } else { 116.0 }) + button
     if c.button_layout(mut v, w, m) is .Stacked { words + button + kit.SPACE_S } else { words }
 }
 
+/// Notices can contain a multiline explanation. Use the same breaks for drawing and the scroll extent.
+priv fn Card.notice_text<Msg>(c: Card, mut v: ui.View<Msg>, width: f32, font: ui.Font) -> ui.RichText {
+    v.wrap_rich(c.detail, [ui.RichSpan { end: c.detail.len().to_u32(), font }], std.num.max(1.0, width))
+}
+
+priv fn Card.draw_notice(c: Card, mut v: ui.View<Msg>, g: DrawContext, w: f32) {
+    let compact = c.style is .Failure
+    let font = if compact { g.p.font(.Callout) } else { g.p.font(.Body) }
+    let ink = if compact { g.p.secondary } else { g.p.label }
+    let line = if compact { 16.0 } else { CARD_LINE_HEIGHT }
+    let flow = c.notice_text(mut v, w, font)
+    let h = flow.lines.len().to_f32() * line
+    let at = v.open_stack("detail", ui.Box { w: .Fixed(w), h: .Fixed(h) })
+    for i in 0..flow.lines.len() {
+        let l = flow.lines[i]
+        let words = c.detail[l.start.to_u64()..l.end.to_u64()]
+        kit.paint_text(mut v, words, 0.0, line - 4.0 + i.to_f32() * line, w, font, ink)
+    }
+    v.describe(ui.READ_ONLY, c.detail)
+    v.end(move at)
+}
+
 fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+    if c.style is .Failure { draw_failure(mut v, g, r, c); return }
     let w = g.plan.page_size.column
     let h = r.shown.h - r.shown.gap_above
     let at = kit.open_place_at(mut v, "card", r.x, r.y)
@@ -64,7 +97,9 @@ fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
             card_line(mut v, g, "title", c.title, w - 60.0, CardLineStyle { font: bold, ink })
         }
         v.col("about", ui.Box { w: .Fill, h: .Hug, gap: 2.5 }) { mut v =>
-            card_line(mut v, g, "detail", c.detail, wide, CardLineStyle { font: g.p.font(.Body), ink })
+            if c.has_actions() {
+                card_line(mut v, g, "detail", c.detail, wide, CardLineStyle { font: g.p.font(.Body), ink })
+            } else { c.draw_notice(mut v, g, wide) }
             if !c.folder.is_empty() {
                 let font = g.p.font_with_face(.Subheadline, ui.FACE_MONO)
                 card_line(
@@ -147,4 +182,34 @@ priv fn Row.first_button(r: Row, rows: ui.Id) -> Option<ui.Id> {
     let which = if card.decline_title.is_empty() || !card.can_decline { "accept" } else { "decline" }
     let all = rows.child(r.id.view_key()).child("card").child("all")
     .Some(kit.hit_id(all.child("buttons").child(which)))
+}
+
+/// The inline failure notice uses a narrower column than a question.
+priv fn failure_width(column: f32) -> f32 { std.num.min(column, 520.0) }
+
+priv fn draw_failure(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+    let w = failure_width(g.plan.page_size.column)
+    let room = w - 24.0
+    let at = kit.open_place_at(mut v, "card", r.x, r.y)
+    let all = v.open_col("all", ui.Box {
+        w: .Fixed(w), h: .Fixed(r.shown.h - r.shown.gap_above)
+        pad: ui.Insets { top: 12.0, left: 12.0, right: 12.0, bottom: 12.0 }
+        style: v.style(ui.Style { bg: .Some(g.p.ink(0.045)), radius: 24.0 })
+    })
+    let head = v.open_stack("head", ui.Box { w: .Fill, h: .Fixed(16.0) })
+    let font = g.p.font_with_face(.Callout, ui.FACE_BOLD)
+    let short = kit.truncate_if_needed(mut v, c.title, font, room - 20.0, .Tail)
+    kit.paint_text(mut v, kit.truncated_or_full(short, c.title), 20.0, 12.0, room - 20.0, font, g.p.label)
+    v.describe(ui.READ_ONLY, c.title)
+    v.end(move head)
+    c.draw_notice(mut v, g, room)
+    if c.has_actions() {
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed(36.0), pad: ui.Insets { top: 12.0 } }) { mut v =>
+            let look = kit.Button { role: .Primary, w: room, h: 24.0, state: kit.ControlState { is_enabled: c.can_accept } }
+            kit.button(mut v, "accept", c.accept_title, look, g.p, .RetryAnswer(r.row.id))
+        }
+    }
+    v.end(move all)
+    kit.Glyph { symbol: c.symbol, color: g.p.red }.draw(mut v, "icon", 11.0, 12.0)
+    v.end(move at)
 }

@@ -103,6 +103,16 @@ priv fn Record.apply_details(mut r: Record, item: str, move change: ChangeOfDeta
 }
 
 priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bool) {
+    // Only the most recent top-level activity of a current page can restore a live indicator.
+    if !newer && turn.progress is .Running(.Thinking | .Writing) {
+        let i = entries.len()
+        while i > 0 {
+            i -= 1
+            if entries[i].parent_tool_call_id is .Some(_) { continue }
+            if entries[i].session_update is .Some("agent_thought_chunk") { turn.progress = .Running(.Reasoning) }
+            break
+        }
+    }
     for said in entries {
         match said.session_update ?? "" {
             "tool_call" | "tool_call_update" => { let _ = said.apply_tool(mut turn) }
@@ -125,6 +135,7 @@ priv fn merge_entries(mut turn: client.chats.Turn, entries: Vec<Said>, newer: bo
             _ => {}
         }
     }
+    cancel_unfinished(mut turn)
     turn.parts.sort_by({ a, b => position(a).cmp(position(b)) })
 }
 
@@ -161,4 +172,31 @@ test "steps fetched during streaming cannot roll a newer message or a tool back"
     assert turn.parts[1] is .Did(step) && step.stage is .Done { exit: .Some(0) }
     assert turn.parts[2] is .Said(last) && last.text == "Ready"
     assert r.apply_details("turn", .Failed("late")) is .None
+}
+
+test "only current details can restore a thought and only until the next message" {
+    let turn = client.chats.Turn { id: "t", progress: .Running(.Writing) }
+    let thought = Said { session_update: .Some("agent_thought_chunk") }
+    merge_entries(mut turn, [thought.clone()], true)
+    assert turn.progress == .Running(.Writing)
+    let words = Said { session_update: .Some("agent_message_chunk"), message_id: .Some("m"), text: .Some("Hi") }
+    merge_entries(mut turn, [thought.clone(), words], false)
+    assert turn.progress == .Running(.Writing)
+    merge_entries(mut turn, [thought.clone()], false)
+    assert turn.progress == .Running(.Reasoning) && turn.parts.len() == 1
+    turn.progress = .Stopped
+    merge_entries(mut turn, [thought], false)
+    assert turn.progress == .Stopped
+}
+
+test "opening stopped work cancels unfinished child calls but keeps completed calls" {
+    let t = client.chats.Turn { id: "t", progress: .Stopped }
+    let child = Said {
+        session_update: .Some("tool_call"), tool_call_id: .Some("c"), parent_tool_call_id: .Some("a")
+        status: .Some("in_progress")
+    }
+    let done = Said { session_update: .Some("tool_call"), tool_call_id: .Some("d"), status: .Some("completed") }
+    merge_entries(mut t, [child, done], false)
+    assert t.parts[0] is .Did(a) && a.stage is .Cancelled && a.children[0].stage is .Cancelled
+    assert t.parts[1] is .Did(d) && d.stage is .Done { .. }
 }

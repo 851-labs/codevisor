@@ -20,12 +20,14 @@ enum Changed { All, Items(Set<str>) }
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
     install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting, now: u64 = 0
+    access: Access = .Interactive
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier || earlier is .Complete {
         let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
         out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
     }
+    let retry = retry_prompt(c, access)
     for item in c.items {
         let is_new = match changed { .All => true, .Items(ids) => ids.contains(item.id()) }
         if !is_new {
@@ -40,7 +42,8 @@ fn rows_of(
             .Turn(t) => {
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
                     && install is .Available { .. } | .Failed { .. } | .Installing(_) | .Installed(_)
-                for row in move turn_rows(t, bodies, tiles, active) { out.push(.Changed(move row)) }
+                let offers = retry is .Some((id, _)) && id == row_id(t.id, "end")
+                for row in move turn_rows(t, bodies, tiles, active, offers) { out.push(.Changed(move row)) }
             }
         }
     }
@@ -77,8 +80,9 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         }
         return
     }
+    if has_saved_work(t) { out.push(.Unchanged(row_id(t.id, "work"))) }
     let end = timeline_end(t)
-    if end > 0 { out.push(.Unchanged(row_id(t.id, "working"))) }
+    if end > 0 || t.progress is .Running(.Reasoning) { out.push(.Unchanged(row_id(t.id, "working"))) }
     for i in 0..t.parts.len() {
         let part = t.parts[i]
         if i < end && !(part is .Did(step) && step.kind is .ImageGeneration) { continue }
@@ -96,9 +100,14 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         out.push(.Unchanged(id))
     }
     if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
-    if t.progress is .Stopped | .Failed { .. } | .Declined(_) | .NotInstalled(_) {
+    if t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Declined(_) | .NotInstalled(_) {
         out.push(.Unchanged(row_id(t.id, "end")))
     }
+}
+
+/// A stopped or failed turn has no completed-work header. Reveal its saved steps in place.
+priv fn has_saved_work(t: client.chats.Turn) -> bool {
+    !(t.details is .Here) && t.progress is .Stopped | .Failed { .. } | .Retryable(_)
 }
 
 priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
@@ -116,6 +125,7 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(
     t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], has_installer: bool = false
+    offers_retry: bool = false
 ) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
@@ -140,9 +150,20 @@ priv fn turn_rows(
         if separate_files(t) { out.push(file_row(t, tiles)) }
         return out
     }
+    if has_saved_work(t) {
+        let id = row_id(t.id, "work")
+        let detail = match t.details {
+            .Failed(reason) => "$reason\nReopen to try again."
+            .OnServer | .Loading(_) | .Here => "Loading steps…"
+        }
+        let step = transcript.WorkStep {
+            id: .Some(id), title: "Show work", children: [transcript.WorkStep { note: detail }]
+        }
+        out.push(transcript.Row.work(step).with_id(id))
+    }
     let is_writing = t.progress is .Running(.Writing)
     let end = timeline_end(t)
-    if end > 0 { out.push(working_row(t, end, bodies)) }
+    if end > 0 || t.progress is .Running(.Reasoning) { out.push(working_row(t, end, bodies)) }
     for i in 0..n {
         if i < end && !(t.parts[i] is .Did(step) && step.kind is .ImageGeneration) { continue }
         if t.parts[i] is .Asked(a) { out.push(question_row(t.id, a)); continue }
@@ -177,8 +198,9 @@ priv fn turn_rows(
             } else { detail.clone() }
             accept_title: ""
         }).with_id(row_id(t.id, "end")))
-        .Failed { reason } => out.push(transcript.Row.card(transcript.Card {
-            symbol: client.icons.Icon.Failed.symbol(), title: "The agent couldn’t finish", detail: reason.clone(), accept_title: ""
+        .Failed { reason } | .Retryable(reason) => out.push(transcript.Row.card(transcript.Card {
+            style: .Failure, symbol: client.icons.Icon.Failed.symbol(), title: "Agent stopped with an error"
+            detail: reason.clone(), accept_title: if offers_retry { "Retry" } else { "" }
         }).with_id(row_id(t.id, "end")))
         .Running(_) | .Ended { .. } => {}
     }
@@ -217,7 +239,7 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
     let text = match activity {
         .Thinking => "Thinking", .Working(title) => first_line(title)
         .WaitingForAnswer => return .Some(transcript.Row.note("Waiting for your answer").with_id(activity_row_id()))
-        .Writing => return .None
+        .Writing | .Reasoning => return .None
     }
     .Some(transcript.Row.status(text).with_id(activity_row_id()))
 }

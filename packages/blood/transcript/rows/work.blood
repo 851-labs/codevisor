@@ -25,16 +25,17 @@ fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to:
         let spot = r.shown.lines[i]
         let line: view Line = r.row.lines[spot.line]
         let top = r.y + spot.y
-        if line.placement is .Entry {
+        if line.placement is .Entry | .Thinking {
+            let dot = line.is_text() || line.placement is .Thinking
             let middle = top + if line.is_text() { 10.0 } else { spot.h / 2.0 }
-            let size: f32 = if line.is_text() { 5.0 } else { 16.0 }
+            let size: f32 = if dot { 5.0 } else { 16.0 }
             let ink = kit.markdown.TextColor.Secondary.color(g.p)
             let x = r.x + 9.0
             let rule = g.p.separator
             if i != from {
                 kit.fill_rect(mut v, ui.Rect.new(x - 1.0, top, 2.0, middle - top - size / 2.0 - 2.0), rule)
             }
-            if line.is_text() {
+            if dot {
                 kit.fill_rect(mut v, ui.Rect.new(x - 2.5, middle - 2.5, 5.0, 5.0), ink, 2.5)
             }
             let next = next_after_section(r.shown, r.row, i, to)
@@ -66,6 +67,8 @@ fn draw_lines(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, from: u64, to:
             draw_text_access(mut v, g, r, line, spot, top)
         } else if line.is_strip() {
             draw_strip(mut v, g, r, spot.line, top)
+        } else if line.placement is .Thinking {
+            draw_thinking(mut v, g, r.x + 26.0, top, spot.h)
         } else if line.has_leading_arrow {
             draw_line_with_leading_arrow(mut v, g, r, line, spot, top)
         } else {

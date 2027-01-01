@@ -203,7 +203,7 @@ pub fn sample_chat(id: str) -> client.chats.Chat {
         "add-rate-limiting-to-the-api" => turn(
             "work", ["I’ve drafted a plan for the API limits."], .Ended { seconds: 16 }
         )
-        "add-an-rss-feed-to-the-blog" => turn("work", [], .Failed { reason: "The build broke." })
+        "add-an-rss-feed-to-the-blog" => turn("work", [], .Retryable("The build broke."))
         _ => turn("work", ["Done. The tests pass, and the change is in one commit."], .Ended { seconds: 38 })
     }
     let chat = client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }

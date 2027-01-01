@@ -78,7 +78,7 @@ priv fn item_of(i: api.TranscriptItem, pending: Option<api.QuestionPayload>, wal
     }
     let progress: client.chats.Progress = if i.is_generating {
         .Running(if i.text.is_empty() { .Thinking } else { .Writing })
-    } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds) }
+    } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds, i.retryable ?? false) }
     let elapsed = if i.is_generating {
         initial_age(milliseconds(i.started_at ?? i.created_at), milliseconds(i.updated_at), wall_ms)
     } else { 0 }
@@ -101,14 +101,27 @@ priv fn seconds_between(from: i64, to: i64) -> u64 {
     if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
 /// How a turn ended.
-priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
+priv fn end_of(
+    reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64, retryable: bool
+) -> client.chats.Progress {
+    let end = outcome(reason, kind, detail, seconds)
+    if end is .Failed { reason: message } && (retryable || !detail.is_empty()) {
+        return .Retryable(message.clone())
+    }
+    move end
+}
+
+priv fn outcome(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
     if reason == "cancelled" { return .Stopped }
     if kind is .Some(.Refused) { return .Declined(detail.clone()) }
     if kind is .Some(.NotInstalled) {
         return .NotInstalled(if detail.is_empty() { "The agent isn’t installed on this machine." } else { detail.clone() })
     }
     if !detail.is_empty() { return .Failed { reason: detail.clone() } }
-    let .Some(why) = kind else { return .Ended { seconds } }
+    let .Some(why) = kind else {
+        if reason == "error" { return .Failed { reason: STOPPED_WITH_ERROR.clone() } }
+        return .Ended { seconds }
+    }
     .Failed { reason: match why {
         .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
         .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted.", .Refused => "The provider declined this message."
@@ -147,6 +160,7 @@ priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
     turn_state: Option<str> = .None
     stop_reason: Option<str> = .None
     stop_kind: Option<api.TurnStopKind> = .None
+    retryable: Option<bool> = .None
     stop_detail: Option<str> = .None
     message: Option<str> = .None
     attachments: Option<Vec<api.AttachmentRef>> = .None
@@ -182,8 +196,8 @@ fn Record.take(
         .SessionOutput => r.take_output(said, event.created_at, mut changes)
         .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
         .SessionError => if r.turn_index(said) is .Some(i) {
-            let detail = said.message ?? STOPPED_WITH_ERROR
-            r.end_turn(i, end_of("error", said.stop_kind, detail, 0), mut changes)
+            let detail = said.message ?? said.stop_detail ?? ""
+            r.end_turn(i, end_of("error", said.stop_kind, detail, 0, said.retryable ?? false), mut changes)
         }
         .SessionQueueUpdated => {
             note_queue(mut outgoing, said.queue)
@@ -227,6 +241,7 @@ priv fn Record.end_turn(
         }
     }
     finished.progress = move end
+    cancel_unfinished(mut finished)
     r.items[i] = .Turn(move finished)
     changes.push(.Item(r.items[i].clone()))
 }
@@ -270,9 +285,15 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
         .Some("ended") => {
             let i = r.turn_index(said) ?? return
             // What went wrong was said before, and better.
-            if r.items[i] is .Turn(t) && t.progress is .Failed { .. } | .NotInstalled(_) | .Declined(_) { return }
+            if r.items[i] is .Turn(t) {
+                if t.progress is .Retryable(_) | .NotInstalled(_) | .Declined(_) { return }
+                if t.progress is .Failed { .. } && said.stop_detail is .None && said.retryable != .Some(true) { return }
+            }
             let seconds = seconds_between(r.began, at)
-            r.end_turn(i, end_of(said.stop_reason ?? "", said.stop_kind, said.stop_detail ?? "", seconds), mut changes)
+            let end = end_of(
+                said.stop_reason ?? "", said.stop_kind, said.stop_detail ?? "", seconds, said.retryable ?? false
+            )
+            r.end_turn(i, move end, mut changes)
         }
         _ => {}
     }
@@ -285,11 +306,12 @@ priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: V
         let .Turn(turn) = r.items[i] else { return }
         let next = turn.clone()
         if !said.apply_tool(mut next) { return }
+        cancel_unfinished(mut next)
         if next.progress is .Running(_) { next.elapsed = .Live(seconds_between(r.began, milliseconds(stamp))) }
         if next.progress is .Running(activity) && said.parent_tool_call_id is .None {
             let active = active_tool(next)
             if active is .Some(title) { next.progress = .Running(.Working(title)) }
-            else if activity is .Working(_) { next.progress = .Running(.Thinking) }
+            else if activity is .Working(_) | .Reasoning { next.progress = .Running(.Thinking) }
         }
         r.items[i] = .Turn(move next)
         changes.push(.Item(r.items[i].clone()))
@@ -298,7 +320,7 @@ priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: V
     if said.parent_tool_call_id is .Some(_) { return }
     let activity: client.chats.Activity = match said.session_update ?? "" {
         "agent_message_patch" | "agent_message_chunk" => .Writing
-        "agent_thought_chunk" => .Thinking
+        "agent_thought_chunk" => .Reasoning
         _ => return
     }
     let i = r.turn_index(said) ?? return
