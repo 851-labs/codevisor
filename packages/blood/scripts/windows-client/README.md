@@ -2,7 +2,7 @@
 
 `package.ps1` makes the setup of the Windows app and the archive that updates bring. Nothing here is signed or published by itself. Use a Visual Studio 2022 developer shell for the target architecture with Clang, LLD, the Windows SDK and NSIS 3.13 on PATH, and run the commands from the checkout root.
 
-Run `./b package` first. The installer takes Codevisor.exe, Codevisor.names, report-build.json, screen_channel.dll and the license files together from `build/packages/Codevisor`. Use `-Client` to point at a different unpacked portable build. Supply these three directories from the matching server and updater builds with `-App`.
+Run `./b package` first. The installer takes Codevisor.exe, Codevisor.names, report-build.json, screen_channel.dll, the browser and the license files together from `build/packages/Codevisor`. Use `-Client` to point at a different unpacked portable build. Supply these three directories from the matching server and updater builds with `-App`.
 
 - `bin` holds codevisor-server.exe, codevisor-sandbox.exe, codevisor-processes.exe, codevisor-desktop.exe, codevisor-browser-host.exe and vcruntime140.dll.
 - `libexec` holds codevisor-runner.exe, codevisor-update.exe and vcruntime140.dll.

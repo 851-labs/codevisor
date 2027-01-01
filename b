@@ -88,6 +88,7 @@ client)
     if [ "$is_measured" = no ]; then build_unoptimized_on_mac; fi
     build_app debug "$companion"
     if [ $# = 0 ]; then set -- --server-data "$(node "$scripts/server.mjs" --folder)" --cache build/client-cache; fi
+    case "$platform" in win32-*) if [ "$window" = yes ]; then node "$scripts/browser/windows.mjs"; fi ;; esac
     if [ "$platform" = darwin-arm64 ] && [ "$window" = yes ]; then
         queue sh "$scripts/browser/client.sh"
         exec build/cef/CodevisorClient.app/Contents/MacOS/CodevisorClient "$@"
@@ -134,6 +135,7 @@ package)
     esac
     BLOOD_FLAGS="--release ${BLOOD_FLAGS:-}"
     build_app release host
+    case "$platform" in win32-*) node "$scripts/browser/windows.mjs" ;; esac
     case "$platform" in
     linux-*) exec node "$scripts/linux/package.mjs" "$@" ;;
     *) exec node "$scripts/package-desktop.mjs" "$@" ;;

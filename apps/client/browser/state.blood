@@ -258,6 +258,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<web
         .Navigate(.Back) if !s.back() => return .None
         .Navigate(.Forward) if !s.forward() => return .None
         .Navigate(.Stop) if !s.busy() => return .None
+        // Chromium may have nothing left to load again, not even the address.
+        .Navigate(.Reload | .IgnoreCache) if s.load is .Failed(_, _) => return .Some(.Visit(s.address.clone()))
         .Navigate(action) => return .Some(action.clone())
         .Update(e) => s.receive(e.clone())
     }

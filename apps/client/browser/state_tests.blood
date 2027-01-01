@@ -40,7 +40,8 @@ test "a failure outlives loading completion and a retry rejects old callbacks" {
     d.send_msg(.Update(event(2, .Started("chrome-error://chromewebdata/"))))
     assert d.shows("Can’t Find Server")
     d.click("Try Again")
-    assert d.page.sent == [.Visit(HOME.clone())]
+    d.send_msg(.Navigate(.Reload))
+    assert d.page.sent == [.Visit(HOME.clone()), .Visit(HOME.clone())]
     d.page.state.load = .Starting(webview.Page { slot: 42 })
     d.send_msg(.Update(event(2, .Started(HOME.clone()))))
     d.send_msg(.Update(event(1, .Failed(-102))))

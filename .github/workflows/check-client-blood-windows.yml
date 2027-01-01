@@ -84,6 +84,10 @@ jobs:
           pushd "%RUNNER_TEMP%"
           film-test.exe || exit /b 1
           popd
+          clang --target=aarch64-pc-windows-msvc -std=c23 -D_CRT_SECURE_NO_WARNINGS -fsyntax-only packages\blood\webview\windows\page.c packages\blood\webview\windows\page_test.c || exit /b 1
+          node packages\blood\scripts\browser\windows.mjs || exit /b 1
+          clang -std=c23 -D_CRT_SECURE_NO_WARNINGS packages\blood\webview\windows\page.c packages\blood\webview\windows\page_test.c -o build\page-test.exe -luser32 -lgdi32 || exit /b 1
+          build\page-test.exe || exit /b 1
           call b.cmd check --all || exit /b 1
           set UI_GPU=software
           "%ProgramFiles%\Git\bin\sh.exe" packages/blood/ui/renderer/test.sh || exit /b 1

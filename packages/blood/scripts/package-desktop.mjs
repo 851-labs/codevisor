@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { parseArgs } from "node:util"
 import { clientLibraries } from "../../../scripts/release/blood-app/bundle.mjs"
@@ -36,6 +36,7 @@ if (mac) {
   copyFileSync("build/client.exe", join(bin, "Codevisor.exe"))
   openWithoutConsole(join(bin, "Codevisor.exe"))
   copyFileSync("build/screen_channel.dll", join(bin, "screen_channel.dll"))
+  cpSync("build/browser", join(bin, "browser"), { recursive: true, filter: (file) => basename(file) !== "stamp" })
   writeNames("build/client.map", "build/client.exe", join(bin, "Codevisor.names"))
   writeFileSync(join(bin, "report-build.json"), JSON.stringify({ version: values.version.split(/[+-]/)[0], number: values.build, system: "Windows" }))
   stageRuntime(bin, process.env.VCToolsRedistDir)

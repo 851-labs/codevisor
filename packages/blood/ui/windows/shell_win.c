@@ -594,6 +594,11 @@ typedef struct WinShell {
     bool              wants_glass;
     bool              glass_dark;
     bool              dwm_glass_applied;
+    // Until then a field that gets the keyboard gets it because of a key that came from a page (surface_views.inc).
+    uint64_t          page_key_until;
+    uint32_t         *surface_slots; // With `surface_places`, `surface_count` of them.
+    float            *surface_places;
+    uint64_t          surface_count;
     bool              uses_dcomp;
     uint32_t          resizing_programmatic_depth;
     bool              fullscreen;
@@ -968,12 +973,15 @@ static void on_a11y_action(void *ctx, uint32_t action, uint64_t node_id) {
 // -----------------------------------------------------------------------------
 // Keyboard, Modifier & Surrogate-Pair Decoding
 // -----------------------------------------------------------------------------
+// The modifiers of a key that a page gave back, while the window takes it: see take_page_key.
+static const uint32_t *page_key_mods;
 static bool win_is_altgr(void) {
-    return ((GetKeyState(VK_CONTROL) & 0x8000) != 0) && ((GetKeyState(VK_RMENU) & 0x8000) != 0);
+    return !page_key_mods && ((GetKeyState(VK_CONTROL) & 0x8000) != 0) && ((GetKeyState(VK_RMENU) & 0x8000) != 0);
 }
 
 static uint32_t win_current_mods(void) {
     uint32_t m = 0u;
+    if (page_key_mods) return *page_key_mods;
     if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) m |= UI_MOD_CMD;
     if ((GetKeyState(VK_SHIFT) & 0x8000) != 0)   m |= UI_MOD_SHIFT;
     if ((GetKeyState(VK_MENU) & 0x8000) != 0)    m |= UI_MOD_OPT;
@@ -1993,6 +2001,7 @@ static void send_touch(WinShell *s, UINT message, Contact contact) {
 #include "drop.inc"
 #include "outgoing.inc"
 #include "places.inc"
+#include "surface_views.inc"
 static inline LRESULT def_window_proc_unborrowed(
     UiHostBorrow *wb, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 ) {
@@ -2023,6 +2032,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         return def_window_proc_unborrowed(&wb, hwnd, msg, wp, lp);
     }
 
+    if (msg == page_key_message()) return take_page_key(s, wp, lp);
     if (s->taskbar_created && msg == s->taskbar_created) {
         tray_install(s);
         return 0;
@@ -2339,6 +2349,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         case WM_DPICHANGED: {
             UINT new_dpi = HIWORD(wp);
             if (new_dpi >= 48u) s->scale = (float)new_dpi / 96.0f;
+            place_surface_boxes(s);
             AcquireSRWLockShared(&s->a11y_mu);
             if (s->a11y) ui_win_a11y_set_scale(s->a11y, s->scale, ui_scale_of(s));
             ReleaseSRWLockShared(&s->a11y_mu);
@@ -2472,6 +2483,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
 
         case WM_KILLFOCUS: {
+            click_through_page(s, (HWND)wp);
             uint64_t ts = mono_ns();
             s->pending_high_surrogate = 0u;
             s->consumed_keys = 0u;
@@ -2552,6 +2564,7 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
         case WM_MBUTTONDOWN: {
+            take_keyboard_back(s);
             uint32_t btn = msg == WM_LBUTTONDOWN ? UI_BUTTON_LEFT
                 : (msg == WM_RBUTTONDOWN ? UI_BUTTON_RIGHT : UI_BUTTON_MIDDLE);
             uint8_t bit = (uint8_t)(1u << btn);
@@ -3450,6 +3463,7 @@ static void destroy_shell(WinShell *s, bool save_png) {
     clear_items(&s->dropped_items);
     free(s->selection.data);
     free(s->spots);
+    forget_surface_places(s);
     free(s);
 }
 
@@ -4043,6 +4057,7 @@ uint64_t blood_ui_close(uint64_t host) {
         app_host = 0uLL;
         close_app_window();
     }
+    drop_surface_boxes(host);
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, close_shell_deferred);
     return 0uLL;
 }
@@ -5767,6 +5782,7 @@ uint64_t blood_ui_set_ui_scale(uint64_t host, uint64_t scale_milli) {
     resize_hwnd_for_shell(s);
     if (!win_shell_alive(s)) return 0uLL;
     resize_gpu_for_shell(s);
+    place_surface_boxes(s);
     return 1uLL;
 }
 
@@ -6127,6 +6143,7 @@ uint64_t blood_ui_set_ime_cursor(uint64_t host, const UiImeCursor *cursor, uint6
             }
             (void)ImmAssociateContextEx(s->hwnd, NULL, 0u);
         } else {
+            if (GetTickCount64() < s->page_key_until) take_keyboard_back(s);
             if (activated) (void)ImmAssociateContextEx(s->hwnd, NULL, IACE_DEFAULT);
             sync_ime_windows(s);
         }
@@ -6262,4 +6279,3 @@ uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
-uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr, uint64_t slots_len, const float *geometry_ptr, uint64_t geometry_len) { return 0; }

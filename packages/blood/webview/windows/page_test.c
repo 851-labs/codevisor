@@ -1,0 +1,217 @@
+// The browser on Windows as the client uses it: page.c with its real program beside it, in a plain window.
+// Needs build/browser, a desktop, and nothing from the network.
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include <tlhelp32.h>
+
+extern int32_t web_start(void);
+extern uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size);
+extern void web_action(uint32_t slot, int32_t action, const uint8_t *text, size_t length);
+extern uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity);
+extern uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale);
+extern int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view);
+extern void web_stop(void);
+
+#include "protocol.h"
+
+enum { PATIENCE_MS = 20000, WIDTH = 640, HEIGHT = 480 };
+static HWND client;
+static HANDLE news;
+
+void blood_windows_wake(void) { SetEvent(news); }
+uint64_t blood_win_surface_view(uint64_t host, uint64_t slot, uint64_t window) {
+    (void)host;
+    (void)slot;
+    const HWND page = (HWND)(uintptr_t)window;
+    if (!page) return 1;
+    SetParent(page, client);
+    return MoveWindow(page, 0, 0, WIDTH, HEIGHT, TRUE);
+}
+static char said[32768];
+// Waits until the page says `what`. All that it said before is in `said` then too.
+static bool hears(uint32_t slot, const char *what) {
+    const ULONGLONG until = GetTickCount64() + PATIENCE_MS;
+    size_t size = 0;
+    while (GetTickCount64() < until) {
+        MsgWaitForMultipleObjects(1, &news, FALSE, 50, QS_ALLINPUT);
+        for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+        const uint64_t more = web_take(slot, (uint8_t *)said + size, sizeof said - size - 1);
+        if (size + more >= sizeof said - 1) size = 0;
+        else size += more;
+        said[size] = 0;
+        if (strstr(said, what)) return true;
+    }
+    fprintf(stderr, "page %u never said %s, but: %.600s\n", slot, what, said);
+    return false;
+}
+static void open_page(uint32_t slot, const char *address) {
+    const uint64_t window = web_open(slot, (const uint8_t *)address, strlen(address), NULL, 0);
+    assert(window && web_attach(1, slot, window));
+}
+static void act(uint32_t slot, int action, const char *text) { web_action(slot, action, (const uint8_t *)text, strlen(text)); }
+static void visit(uint32_t slot, const char *page) {
+    char address[4096];
+    sprintf_s(address, sizeof address, "data:text/html,%s", page);
+    act(slot, ACTION_VISIT, address);
+}
+static void picture_has(uint32_t slot, uint8_t red, uint8_t green, uint8_t blue) {
+    uint32_t width = 0, height = 0;
+    double scale = 0;
+    act(slot, ACTION_CAPTURE, "");
+    assert(hears(slot, "\"picture\":true"));
+    const uint64_t size = web_pixels(slot, NULL, 0, &width, &height, &scale);
+    uint8_t *pixels = malloc(size);
+    assert(size && pixels && web_pixels(slot, pixels, size, &width, &height, &scale) == size);
+    printf("picture %ux%u at %.2f\n", width, height, scale);
+    assert(width == (uint32_t)WIDTH && height == (uint32_t)HEIGHT && size == (uint64_t)width * height * 4);
+    const uint8_t *middle = pixels + (size_t)(height / 2 * width + width / 2) * 4;
+    printf("middle %u %u %u %u\n", middle[0], middle[1], middle[2], middle[3]);
+    assert(middle[0] == red && middle[1] == green && middle[2] == blue && middle[3] == 255);
+    free(pixels);
+}
+static HWND innermost(int x, int y) {
+    HWND inside = ChildWindowFromPointEx(client, (POINT){x, y}, CWP_SKIPINVISIBLE);
+    for (HWND next; (next = GetWindow(inside, GW_CHILD));) inside = next;
+    return inside;
+}
+static void click(int x, int y) {
+    const HWND inside = innermost(x, y);
+    PostMessageW(inside, WM_MOUSEMOVE, 0, MAKELPARAM(x, y));
+    PostMessageW(inside, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+    PostMessageW(inside, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+}
+static void end_browser(void) {
+    PROCESSENTRY32W entry = {.dwSize = sizeof entry};
+    const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    for (BOOL more = Process32FirstW(all, &entry); more; more = Process32NextW(all, &entry)) {
+        if (entry.th32ParentProcessID != GetCurrentProcessId() || _wcsicmp(entry.szExeFile, BROWSER_PROGRAM)) continue;
+        const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
+        assert(process && TerminateProcess(process, 1));
+        CloseHandle(process);
+    }
+    CloseHandle(all);
+}
+// Ctrl is down for a moment only. Windows that lie in each other share what is down, also across programs.
+static void press_control(WORD key) {
+    BYTE before[256], keys[256];
+    GetKeyboardState(before);
+    memcpy(keys, before, sizeof keys);
+    keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80;
+    SetKeyboardState(keys);
+    PostMessageW(innermost(WIDTH / 2, HEIGHT / 2), WM_KEYDOWN, key, 1);
+    Sleep(100);
+    SetKeyboardState(before);
+}
+static UINT key_message;
+static WPARAM handed_over;
+static LRESULT CALLBACK client_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+    if (message == key_message && (wp >> 16 & 0xFFFF) == WM_KEYDOWN) handed_over = wp;
+    return DefWindowProcW(window, message, wp, lp);
+}
+static bool hands_over(WPARAM what) {
+    for (const ULONGLONG until = GetTickCount64() + PATIENCE_MS; handed_over != what && GetTickCount64() < until; Sleep(10))
+        for (MSG m; PeekMessageW(&m, NULL, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+    if (handed_over != what) fprintf(stderr, "the page gave the key %llx\n", handed_over);
+    return handed_over == what;
+}
+
+int main(void) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    news = CreateEventW(NULL, FALSE, FALSE, NULL);
+    key_message = RegisterWindowMessageW(KEY_MESSAGE);
+    const WNDCLASSW kind = {.lpfnWndProc = client_proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = L"PageTest"};
+    RegisterClassW(&kind);
+    client = CreateWindowExW(0, L"PageTest", L"Browser test", WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 40, 40, WIDTH + 40, HEIGHT + 60, NULL, NULL, kind.hInstance, NULL);
+    const ULONGLONG begun = GetTickCount64();
+    assert(client && web_start());
+
+    open_page(1, "data:text/html,<title>First %22page%22</title><body style='background:rgb(0,128,255)'>");
+    assert(hears(1, "\"finished\":true") && strstr(said, "\"started\":true") && strstr(said, "First \\u0022page\\u0022") && strstr(said, "\"zoom\":100"));
+    printf("first page after %llu ms\n", GetTickCount64() - begun);
+    picture_has(1, 0, 128, 255);
+    act(1, ACTION_SHOW, "");
+
+    visit(1, "<title>Second</title><script>document.title += window.chrome ? 1 : 2</script>find me, find me");
+    assert(hears(1, "\"finished\":true") && strstr(said, "\"back\":1"));
+    act(1, ACTION_FIND, "find me");
+    assert(hears(1, "\"matches\":2"));
+    act(1, ACTION_BACK, "");
+    assert(hears(1, "\"finished\":true") && strstr(said, "First") && strstr(said, "\"forward\":1"));
+
+    act(1, ACTION_CHECK, "{\"id\":7,\"expression\":\"1 < 2\"}");
+    assert(hears(1, "\"activity\":{\"id\":7,\"safe\":true,\"known\":true}"));
+    act(1, ACTION_DEVICE, "{\"id\":8,\"width\":320,\"height\":480,\"ratio\":2,\"mobile\":true,\"touch\":true}");
+    assert(hears(1, "\"resize\":{\"id\":8,\"ok\":true}"));
+    act(1, ACTION_DEVICE, "{\"id\":9,\"width\":0,\"height\":0,\"ratio\":1,\"mobile\":false,\"touch\":false}");
+    assert(hears(1, "\"resize\":{\"id\":9,\"ok\":true}"));
+
+    visit(1, "<body onload='document.title = prompt(%22Name?%22, %22Ada%22)'>");
+    assert(hears(1, "\"dialog\":{") && strstr(said, "\"message\":\"Name?\"") && strstr(said, "\"answer\":\"Ada\""));
+    char reply[64];
+    sprintf_s(reply, sizeof reply, "{\"id\":%d,\"accept\":true,\"text\":\"Grace \\u00e9\"}", atoi(strstr(said, "\"dialog\":{\"id\":") + 15));
+    act(1, ACTION_ANSWER, reply);
+    assert(hears(1, "\"title\":\"Grace \xc3\xa9\""));
+
+    visit(1, "<body onmousedown='document.title = %22down%22' onclick='document.title = %22clicked%22' "
+             "onkeydown='for (const t = Date.now(); Date.now() - t < 200;);'>");
+    assert(hears(1, "\"finished\":true"));
+    Sleep(300);
+    click(WIDTH / 2, HEIGHT / 2);
+    assert(hears(1, "clicked"));
+    // The page thinks about each key. Until it gives this one back, nobody holds Ctrl any more.
+    act(1, ACTION_FOCUS, "");
+    Sleep(300);
+    press_control('K');
+    assert(hands_over('K' | WM_KEYDOWN << 16 | (WPARAM)KEY_CONTROL << 32));
+
+    // A popup keeps its opener, and waits for the client in the slot that it was offered.
+    act(1, ACTION_OFFER, "2");
+    visit(1, "<body onclick='w = window.open(%22about:blank%22); w.document.write(%22<title>Child</title><body style=background:lime><script>opener.document.title = 1 + 1</script>%22); w.document.close()'>");
+    assert(hears(1, "\"finished\":true"));
+    Sleep(300);
+    click(WIDTH / 2, HEIGHT / 2);
+    assert(hears(1, "\"title\":\"2\"") && strstr(said, "\"popup\":2"));
+    const uint64_t child = web_open(2, NULL, 0, NULL, 0);
+    assert(child && web_attach(1, 2, child));
+    assert(hears(2, "\"title\":\"Child\""));
+    picture_has(2, 0, 255, 0);
+
+    // Ctrl+T belongs to the app, also while a page has the keyboard.
+    act(2, ACTION_SHOW, "");
+    act(2, ACTION_CLOSE, "");
+    assert(hears(2, "\"closed\":true"));
+    act(1, ACTION_VISIT, "http://127.0.0.1:45874/");
+    assert(hears(1, "\"error\":-102"));
+
+    // A page that crashes says so, and can be loaded again.
+    act(1, ACTION_VISIT, "chrome://crash");
+    assert(hears(1, "\"error\":-1000"));
+    visit(1, "<title>After the crash</title>");
+    assert(hears(1, "After the crash"));
+
+    // Each machine has a proxy. Without one that answers nothing may be reached, not even this computer.
+    static const char proxy[] = "{\"machine\":\"one\",\"endpoint\":\"http://127.0.0.1:45874\",\"username\":\"a\",\"password\":\"b\"}";
+    static const char address[] = "http://127.0.0.1:45875/";
+    const uint64_t window = web_open(3, (const uint8_t *)address, sizeof address - 1, (const uint8_t *)proxy, sizeof proxy - 1);
+    assert(window && web_attach(1, 3, window));
+    assert(hears(3, "\"error\":-130"));
+
+    // So can all pages when the whole browser ends by itself.
+    end_browser();
+    assert(hears(1, "\"error\":-1000") && hears(3, "\"error\":-1000"));
+    visit(1, "<title>A new browser</title><body style='background:rgb(9,8,7)'>");
+    assert(hears(1, "\"finished\":true") && strstr(said, "A new browser"));
+    picture_has(1, 9, 8, 7);
+    web_action(3, ACTION_VISIT, (const uint8_t *)address, sizeof address - 1);
+    assert(hears(3, "\"error\":-130"));
+
+    const ULONGLONG ending = GetTickCount64();
+    web_stop();
+    printf("ended after %llu ms\n", GetTickCount64() - ending);
+    assert(GetTickCount64() - ending < 1500);
+    puts("the browser works");
+}

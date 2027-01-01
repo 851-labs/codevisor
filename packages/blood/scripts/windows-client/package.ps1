@@ -25,7 +25,9 @@ foreach ($name in 'bin','libexec','terminal') {
 foreach ($file in 'Codevisor.exe','Codevisor.names','report-build.json','screen_channel.dll','LICENSE','THIRD_PARTY_NOTICES.md') {
     Copy-Item -LiteralPath "$Client\$file" -Destination "$payload\bin\$file" -Force
 }
-foreach ($name in 'bin\Codevisor.exe','bin\screen_channel.dll','bin\codevisor-server.exe','libexec\codevisor-update.exe',
+Copy-Item -LiteralPath "$Client\browser" -Destination "$payload\bin\browser" -Recurse
+foreach ($name in 'bin\Codevisor.exe','bin\browser\codevisor-browser.exe','bin\browser\codevisor-browser.dll','bin\browser\libcef.dll',
+                   'bin\screen_channel.dll','bin\codevisor-server.exe','libexec\codevisor-update.exe',
                    'libexec\codevisor-runner.exe','bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe',
                    'bin\codevisor-desktop.exe','bin\codevisor-processes.exe','bin\vcruntime140.dll','libexec\vcruntime140.dll') {
     if (!(Test-Path -LiteralPath "$payload\$name" -PathType Leaf)) { throw "Missing $name" }
@@ -58,6 +60,10 @@ if ($LASTEXITCODE) { throw 'The starter failed to link' }
 $options = @("/DOUT=$out","/DBUILD=$Build","/DVERSION=$Version","/DARCH=$Arch")
 if ($CertificateThumbprint) {
     $sign = @{ CertificateThumbprint = $CertificateThumbprint; TimestampUrl = $TimestampUrl }
+    # The bootstrap of Chromium only loads libraries of its own publisher once it is signed.
+    Get-ChildItem -LiteralPath "$payload\bin\browser" -File | Where-Object Extension -in '.exe','.dll' | ForEach-Object {
+        & "$PSScriptRoot/sign.ps1" -File $_.FullName @sign
+    }
     foreach ($name in 'bin\Codevisor.exe','bin\screen_channel.dll','bin\codevisor-server.exe',
                       'bin\codevisor-sandbox.exe','bin\codevisor-browser-host.exe','bin\codevisor-desktop.exe',
                       'bin\codevisor-processes.exe','libexec\codevisor-runner.exe','libexec\codevisor-update.exe') {
