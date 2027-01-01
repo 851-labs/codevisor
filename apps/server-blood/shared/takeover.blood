@@ -2,7 +2,17 @@ namespace server.shared
 
 priv struct Adoption { login: server.values.Value, credential: server.vault.Reference, previous: Option<server.values.Value> }
 
-priv struct ClaudeGrants { is_live: bool, is_unsure: bool, holders: Vec<(str, server.vault.Reference)> }
+priv struct ClaudeGrants { offer: Offer, holders: Vec<(str, server.vault.Reference)> }
+
+priv enum Offer { Available, Uncertain, Managed }
+
+priv fn Offer.observe(mut offer: Offer, finding: Offer) {
+    match finding {
+        .Available => {},
+        .Uncertain => { if offer is .Available { offer = .Uncertain } },
+        .Managed => { offer = .Managed },
+    }
+}
 
 priv const KEY_BYTES: u64 = 32
 priv const ID_LENGTH_IN_TAKEOVER: u64 = 32
@@ -13,7 +23,7 @@ pub fn transfer_offer(app: server.app.App) -> Option<server.values.Value> needs 
     let login = movable(claude_machine(app).read(app)?) ?? return .None
     if was_signed_out(app, account_id_for(login))? { return .None }
     let grants = claude_grants(app)?
-    if grants.is_live || grants.is_unsure { return .None }
+    let .Available = grants.offer else { return .None }
     .Some(server.values.object().with_some_text("email", login.owned("email")))
 }
 
@@ -117,15 +127,15 @@ priv fn announce_takeover(app: server.app.App) needs { server.app.AppHost } fail
 }
 
 priv fn claude_grants(app: server.app.App) -> ClaudeGrants needs { server.app.AppHost } fails { server.vault.Refusal } {
-    let found = ClaudeGrants { is_live: false, is_unsure: false, holders: [] }
+    let found = ClaudeGrants { offer: .Available, holders: [] }
     for account in accounts(app)? {
         if !account.is_text("harnessId", "claude-code") || !account.has("credential") { continue }
         match try server.vault.token_for(app, account.record("credential"), .None) {
             .Ok(bundle) => {
-                if bundle.is_text("ownership", "managed") { found.is_live = true }
+                if bundle.is_text("ownership", "managed") { found.offer.observe(.Managed) }
                 if bundle.owned("refreshToken") is .Some(token) && server.vault.reference_in(account.record("credential")) is .Some(reference) { found.holders.push((token, reference)) }
             },
-            .Err(refusal) => { if refusal.is_outage || (refusal.reason != .SignInAgain && refusal.reason != .Revoked) { found.is_unsure = true } },
+            .Err(refusal) => { if refusal.is_outage || (refusal.reason != .SignInAgain && refusal.reason != .Revoked) { found.offer.observe(.Uncertain) } },
         }
     }
     found
@@ -155,4 +165,15 @@ priv fn random_key() -> str needs { std.sys.Random } fails { server.vault.Refusa
 
 priv fn report(reference: server.vault.Reference, login: server.values.Value, outcome: str) needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("Machine login takeover ${login.said("harnessId")} login=${server.vault.fingerprint(.Some(reference.id.clone()))} presented=${server.vault.fingerprint(login.owned("refreshToken"))}: $outcome")
+}
+
+test "a managed grant suppresses the transfer offer regardless of probe order" {
+    let offer = Offer.Available
+    offer.observe(.Uncertain)
+    offer.observe(.Available)
+    assert offer is .Uncertain
+    offer.observe(.Managed)
+    assert offer is .Managed
+    offer.observe(.Uncertain)
+    assert offer is .Managed
 }
