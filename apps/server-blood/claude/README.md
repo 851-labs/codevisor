@@ -49,3 +49,19 @@ Active and Settling queue prompts. Exited refuses them with its failure. Retirin
 | Any permission      | Open, restore interrupted turn or successful mode request | Start in Bypass. Restore or select Ask, AcceptEdits, Bypass, Plan, DontAsk or Auto       |
 
 A rejected request leaves that choice alone. Earlier successful requests still stand.
+
+## Fork transcript delivery
+
+| From                          | Input                                    | To and effect                                                                                              |
+| ----------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| No row                        | Fork command starts                      | Searching(serial). Ignore duplicate starts                                                                 |
+| No row                        | Direct thread arrives first              | Direct, accept this and later messages                                                                     |
+| Searching                     | Transcript absent                        | Stay Searching                                                                                             |
+| Searching or Reading          | Poll without a complete thread message   | Reading(cursor), advance over complete lines only                                                          |
+| Searching, Reading or Showing | Read a user or assistant message         | Showing(cursor), deliver the messages                                                                      |
+| Showing                       | Empty poll                               | Stay Showing with the updated cursor                                                                       |
+| Any polling state             | Direct thread, task finish or settlement | Poll once more. Showing becomes Mirrored and suppresses direct copies. Searching and Reading become Direct |
+| Direct or Mirrored            | Further task finishes                    | Stay stopped                                                                                               |
+| Any                           | Settlement or turn cleanup               | Remove row. Retired sessions and stale serials stop polling                                                |
+
+Failure, kill and stop mark the fork failed independently of how its messages arrived.

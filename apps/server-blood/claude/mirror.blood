@@ -1,0 +1,43 @@
+namespace server.claude
+
+enum Mirror {
+    Searching { serial: u64 },
+    Reading { cursor: Cursor },
+    Showing { cursor: Cursor },
+    Direct,
+    Mirrored,
+}
+
+struct Cursor { serial: u64, path: str, offset: u64 }
+enum Batch { Empty { cursor: Cursor }, Messages { cursor: Cursor }, Finish }
+
+fn Mirror.serial(mirror: Mirror) -> Option<u64> {
+    match mirror {
+        .Searching { serial } => .Some(serial),
+        .Reading { cursor } | .Showing { cursor } => .Some(cursor.serial),
+        .Direct | .Mirrored => .None,
+    }
+}
+
+fn Mirror.on(mut mirror: Mirror, batch: Batch) {
+    match mirror {
+        .Direct | .Mirrored => {},
+        .Searching { .. } | .Reading { .. } => mirror = match batch {
+            .Empty { cursor } => .Reading { cursor: cursor.clone() },
+            .Messages { cursor } => .Showing { cursor: cursor.clone() },
+            .Finish => .Direct,
+        },
+        .Showing { .. } => mirror = match batch {
+            .Empty { cursor } | .Messages { cursor } => .Showing { cursor: cursor.clone() },
+            .Finish => .Mirrored,
+        },
+    }
+}
+
+fn Mirror.cursor(mirror: Mirror, profile: str, key: str, task: str) -> Option<Cursor> needs { std.sys.Fs } {
+    match mirror {
+        .Searching { serial } => .Some(Cursor { serial, path: transcript_of(profile, key, task)?, offset: 0 }),
+        .Reading { cursor } | .Showing { cursor } => .Some(cursor.clone()),
+        .Direct | .Mirrored => .None,
+    }
+}
