@@ -45,7 +45,8 @@ test "code inside HTML and Markdown, up to where it ends" {
         "Tag p", "Punctuation >",
     ]
     assert colors("# A\n```swift\n/*\n```\n**b** `c` snake_case_x", "md") == [
-        "Heading # A", "Punctuation ```swift", "Comment /*", "Punctuation ```", "Strong **b**", "String `c`",
+        "Punctuation #", "Heading A", "Punctuation ```swift", "Comment /*", "Punctuation ```",
+        "Strong **b**", "String `c`",
     ]
     assert colors("echo 1;", "php")[0] == "Keyword echo"
 }
