@@ -115,13 +115,16 @@ const serverCommand = (): readonly [string, ...ReadonlyArray<string>] => {
   const hidden = (process.env["BLOOD_SERVER_HIDES"] ?? "")
     .split(":")
     .filter((path) => existsSync(path))
-  if (hidden.length === 0) return [binary]
+  const command: [string, ...string[]] = binary.endsWith(".mjs")
+    ? [process.execPath, binary]
+    : [binary]
+  if (hidden.length === 0) return command
   const paths = hidden.map((path) => `(literal ${JSON.stringify(realpathSync(path))})`).join(" ")
   return [
     "/usr/bin/sandbox-exec",
     "-p",
     `(version 1)(allow default)(deny file* process-exec ${paths})`,
-    binary
+    ...command
   ]
 }
 
@@ -163,7 +166,8 @@ const settingsFor = (
   sandboxesEveryMs: Number(process.env["BLOOD_SERVER_SANDBOXES_EVERY_MS"] ?? 30_000),
   cliReleases: JSON.parse(process.env["BLOOD_SERVER_CLI_RELEASES"] ?? "{}"),
   installsNativeHost: process.env["BLOOD_SERVER_INSTALLS_NATIVE_HOST"] === "1",
-  runner: process.platform === "win32" ? windowsRunner(socket) : { socket }
+  runner:
+    process.platform === "win32" && !binary.endsWith(".mjs") ? windowsRunner(socket) : { socket }
 })
 
 const collect = (child: ChildProcess) => {

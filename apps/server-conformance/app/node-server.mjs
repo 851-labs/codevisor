@@ -97,6 +97,7 @@ const server = await run(
     services,
     defaultServerConfig({
       ...settings,
+      onShutdownRequested: () => void stop(),
       updater:
         settings.updater &&
         makeSelfUpdater({
@@ -116,7 +117,9 @@ const server = await run(
 )
 console.log(`Codevisor server listening at ${server.url}`)
 
-process.once("SIGTERM", async () => {
+process.once("SIGTERM", stop)
+
+async function stop() {
   await run(server.close)
   process.exit(0)
-})
+}
