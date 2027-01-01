@@ -166,7 +166,10 @@ describe("server native host installation", () => {
       platform: "linux"
     })
     const pointed = installServerNativeHost(join(home, "data"), {
-      env: { CODEVISOR_DEV_WORKTREE: "fudge", CODEVISOR_NATIVE_MESSAGING_DIRS: `${throwaway}${delimiter}` },
+      env: {
+        CODEVISOR_DEV_WORKTREE: "fudge",
+        CODEVISOR_NATIVE_MESSAGING_DIRS: `${throwaway}${delimiter}`
+      },
       home,
       platform: "linux"
     })
