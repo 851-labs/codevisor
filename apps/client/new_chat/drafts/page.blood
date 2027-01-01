@@ -16,6 +16,7 @@ fn State.follow_up_draft(mut s: State, mut book: client.composer.DraftBook) {
 }
 
 fn State.on_follow_up(mut s: State, move m: client.composer.Msg, mut c: ui.Cmds<Msg>) -> Option<Out> {
+    if s.submitted().is_some() { return s.write_reply(move m, mut c) }
     let .Some(page) = move std.mem.replace(mut s.first, .None) else { return .None }
     if m is .Mounted { field } { c.focus(field) }
     let out = c.scope({ (move m: client.composer.Msg) -> Msg => .FollowUp(move m) }) { mut cmds =>

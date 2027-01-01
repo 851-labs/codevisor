@@ -125,6 +125,13 @@ fn Sandboxes.with_status(s: Sandboxes, move page: client.settings.rows.Page<Msg>
                 page.body = .Sections(move busy)
             }
         }
+        .Opening(_) => {
+            page.body = .Loading("Waiting for the restored machine to connect…")
+            page.notices.push(client.settings.rows.Notice {
+                id: "opening", title: "Chat restored", text: "You can open it later from the sidebar."
+                button: .Some(sandbox_button("Stay in Settings", .Cancel))
+            })
+        }
         .Initial | .Ready => {}
     }
     page

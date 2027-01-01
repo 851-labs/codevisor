@@ -25,7 +25,7 @@ fn State.refresh(mut s: State, now: u64) {
 }
 fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if s.first is .Some(page) { s.starting(page, size, p, mut v); return }
-    let h = if s.progress is .Sandbox(_, _) { std.num.min(64.0, size.h * 0.22) }
+    let h = if s.submitted().is_some() { std.num.min(64.0, size.h * 0.22) }
         else { std.num.max(40.0, size.h - 108.0) }
     v.col("starting chat", ui.Box { h: .Fill, align: .Center, gap: kit.SPACE_M }) { mut v =>
         v.scope("prompt", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
@@ -64,6 +64,7 @@ fn State.status(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
                 kit.button(mut v, "edit", "Edit Message", kit.Button {}, p, .Edit)
             }
         }
+        if s.submitted().is_some() { s.reply_editor(size, p, mut v) }
     }
 }
 
@@ -217,7 +218,7 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
     s.refresh(now)
 }
 
-priv fn State.submitted(s: State) -> Option<view Prompt> {
+fn State.submitted(s: State) -> Option<view Prompt> {
     match s.progress {
         .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
         .Next(prompt, step) | .Waiting(prompt, step, _) => {

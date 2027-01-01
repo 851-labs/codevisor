@@ -63,6 +63,9 @@ fn State.on_draft(mut s: State, move m: client.new_chat.Msg, mut cmds: ui.Cmds<M
         | .Compose(.Search(.Panel(.Choose))) | .Compose(.Search(.Panel(.Pick(_))))
     let plan = m is .Plan(_)
     let pending = s.draft.delivery()
+    if m is .Sent(space, chat) && s.known.workspace(space) is .Some(w) {
+        s.draft.save_reply(w.machine, chat, mut s.history.unsent)
+    }
     if m is .Sent(_, _) && move s.draft.first_message() is .Some(saved) {
         s.chosen.sending.push(.Following(move saved))
     }
