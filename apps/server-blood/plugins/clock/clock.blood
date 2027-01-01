@@ -33,41 +33,47 @@ pub fn display(source: server.values.Value) -> server.values.Value needs { serve
     server.values.object().with_text("label", moment_label(zone, seconds_in(moment(due)))).with_text("firesAt", due)
 }
 
-pub fn due_run(source: server.values.Value, cursor: Option<str>, now: f64) -> Option<Fired> needs { server.clocks.Zones } {
+pub enum Schedule {
+    Waiting { due: f64 },
+    Fired { due: f64 },
+    Recurring { cron: server.clocks.Cron, zone: time.TimeZone, since: f64 },
+    Invalid,
+}
+
+pub fn schedule(source: server.values.Value, cursor: Option<str>) -> Schedule needs { server.clocks.Zones } {
     let args = source.record("arguments")
     let fired = moment(cursor ?? "")
     if !source.is_text("eventName", "every") {
-        let due = moment(args.said("dueAt")) ?? return .None
-        return if fired is .None && due <= now { .Some(fired_run(source, due, now, 0)) } else { .None }
+        let due = moment(args.said("dueAt")) ?? return .Invalid
+        return if fired is .Some(_) { .Fired { due } } else { .Waiting { due } }
     }
-    let plan = plan_of(args)?
-    let since = std.f64.max(fired ?? plan.since, plan.since)
-    let due = plan.cron.due(plan.zone, seconds_in(.Some(since)), seconds_in(.Some(now)))?
-    .Some(fired_run(source, due.at.to_f64() * MS_IN_SECOND, now, due.missed))
+    let .Ok(cron) = try server.clocks.cron_in(args.said("cron")) else { return .Invalid }
+    let zone = server.clocks.zone_named(args.said("timezone")) ?? return .Invalid
+    let start = moment(args.said("since")) ?? 0.0
+    .Recurring { cron, zone, since: std.f64.max(fired ?? start, start) }
 }
 
-pub fn wait_ms(source: server.values.Value, now: f64) -> f64 needs { server.clocks.Zones } {
-    let next = next_run(source, now) ?? return LONGEST_WAIT_MS
+pub fn Schedule.due_run(schedule: Schedule, source: server.values.Value, now: f64) -> Option<Fired> {
+    match schedule {
+        .Invalid | .Fired { .. } => .None,
+        .Waiting { due } => if due <= now { .Some(fired_run(source, due, now, 0)) } else { .None },
+        .Recurring { cron, zone, since } => {
+            let due = cron.due(zone, seconds_in(.Some(since)), seconds_in(.Some(now)))?
+            .Some(fired_run(source, due.at.to_f64() * MS_IN_SECOND, now, due.missed))
+        },
+    }
+}
+
+pub fn Schedule.wait_ms(schedule: Schedule, now: f64) -> f64 {
+    let next = match schedule {
+        .Invalid => return LONGEST_WAIT_MS,
+        .Waiting { due } | .Fired { due } => if now < due { due } else { return LONGEST_WAIT_MS },
+        .Recurring { cron, zone, .. } => {
+            let at = cron.next(zone, seconds_in(.Some(now))) ?? return LONGEST_WAIT_MS
+            at.to_f64() * MS_IN_SECOND
+        },
+    }
     std.f64.min(std.f64.max(next - now, 0.0), LONGEST_WAIT_MS)
-}
-
-priv struct Plan { cron: server.clocks.Cron, zone: time.TimeZone, since: f64 }
-
-priv fn plan_of(args: server.values.Value) -> Option<Plan> needs { server.clocks.Zones } {
-    let .Ok(cron) = try server.clocks.cron_in(args.said("cron")) else { return .None }
-    let zone = server.clocks.zone_named(args.said("timezone")) ?? return .None
-    .Some(Plan { cron, zone, since: moment(args.said("since")) ?? 0.0 })
-}
-
-priv fn next_run(source: server.values.Value, now: f64) -> Option<f64> needs { server.clocks.Zones } {
-    let args = source.record("arguments")
-    if source.is_text("eventName", "every") {
-        let plan = plan_of(args) ?? return .None
-        let next = plan.cron.next(plan.zone, seconds_in(.Some(now))) ?? return .None
-        return .Some(next.to_f64() * MS_IN_SECOND)
-    }
-    let due = moment(args.said("dueAt")) ?? return .None
-    if now < due { .Some(due) } else { .None }
 }
 
 priv fn fired_run(source: server.values.Value, due: f64, now: f64, missed: u64) -> Fired {

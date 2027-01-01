@@ -97,11 +97,12 @@ priv fn Worker.run_once(worker: Worker) -> f64 needs { server.app.AppHost } fail
 
 priv fn Worker.run_clock(worker: Worker) -> f64 needs { server.app.AppHost } fails { Trouble } {
     let now = server.text.now_ms()
-    if server.plugins.clock.due_run(worker.source, worker.cursor()?, now) is .Some(fired) {
+    let schedule = server.plugins.clock.schedule(worker.source, worker.cursor()?)
+    if schedule.due_run(worker.source, now) is .Some(fired) {
         worker.take([fired.occurrence])?
         worker.save_cursor(.Some(fired.cursor))?
     }
-    server.plugins.clock.wait_ms(worker.source, now)
+    schedule.wait_ms(now)
 }
 
 fn Worker.cursor(worker: Worker) -> Option<str> needs { server.app.AppHost } fails { Trouble } {

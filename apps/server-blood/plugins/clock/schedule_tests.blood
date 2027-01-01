@@ -1,0 +1,29 @@
+namespace server.plugins.clock
+
+test "a saved clock cursor prevents a second reminder even after a clock rollback" {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
+        let due = "2026-01-01T00:00:00Z"
+        let now = moment(due) ?? 0.0
+        let source = server.values.object().with_text("eventName", "at").with("arguments", server.values.object().with_text("dueAt", due))
+        let waiting = schedule(source, .Some("invalid"))
+        assert waiting.due_run(source, now - 1.0) is .None
+        assert waiting.due_run(source, now) is .Some(_)
+        let fired = schedule(source, .Some(due))
+        assert fired.due_run(source, now) is .None
+        assert fired.wait_ms(now - 1.0) == 1.0
+        assert fired.wait_ms(now) == LONGEST_WAIT_MS
+    }
+}
+
+test "a recurring cursor advances the lower bound without replaying the latest minute" {
+    provide { std.sys.Host, server.clocks.WindowsZones } {
+        let args = server.values.object().with_text("cron", "* * * * *").with_text("timezone", "UTC").with_text("since", "2026-11-14T14:00:00.000Z")
+        let source = server.values.object().with_text("eventName", "every").with("arguments", args)
+        let now = 1794664920000.0
+        let first = schedule(source, .Some("2026-11-14T13:00:00.000Z"))
+        assert first.due_run(source, now) is .Some(run) && run.occurrence.record("data").number_of("missedRuns") == .Some(1.0)
+        let next = schedule(source, .Some("2026-11-14T14:02:00.000Z"))
+        assert next.due_run(source, now) is .None
+        assert next.wait_ms(now) == 60000.0
+    }
+}
