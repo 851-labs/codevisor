@@ -738,6 +738,17 @@ static NSString *image_stem(NSString *title, NSString *otherwise) {
     CGImageRelease(image);
     return png;
 }
+// In another format, or nil if macOS can't write that one.
+- (NSData *)as:(UTType *)type {
+    NSMutableData *out = [NSMutableData data];
+    CGImageRef image = [self newImage];
+    CGImageDestinationRef to = image ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)out, (__bridge CFStringRef)type.identifier, 1, NULL) : NULL;
+    if (to) CGImageDestinationAddImage(to, image, NULL);
+    bool good = to && CGImageDestinationFinalize(to);
+    if (to) CFRelease(to);
+    CGImageRelease(image);
+    return good ? out : nil;
+}
 - (void)pasteboard:(NSPasteboard *)board item:(NSPasteboardItem *)item provideDataForType:(NSPasteboardType)type {
     (void)board;
     NSData *png = [self png];
@@ -1020,7 +1031,7 @@ static bool drag_carried(uint64_t host, UiCarried *what, NSRect at, CGFloat radi
 // Copies the parcel in `wire` (see carried_from), or with a `radius` of 0 or more starts
 // to drag it from the rect, in points. The Mac beeps if it can't be copied.
 // Writes what is held to a file, in a folder that only this person can open. The ending of `path` says what it becomes:
-// the same as it came, or a PNG.
+// the same as it came, or another format.
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) {
     @autoreleasepool {
         NSString *to = [[NSString alloc] initWithBytes:path length:len encoding:NSUTF8StringEncoding];
@@ -1042,11 +1053,10 @@ uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path, uint64_t len) {
         bool measured = measure_image(source, &p);
         UTType *is = measured ? [UTType typeWithIdentifier:(__bridge NSString *)CGImageSourceGetType(source)] : nil;
         if (source) CFRelease(source);
-        bool same = is && [wanted isEqual:is];
-        if (!measured || !(same || [wanted isEqual:UTTypePNG])) return 0;
+        if (!measured || !wanted) return 0;
         what.width = p.width;
         what.height = p.height;
-        NSData *bytes = same ? what.data : [what png];
+        NSData *bytes = [wanted isEqual:is] ? what.data : [wanted isEqual:UTTypePNG] ? [what png] : [what as:wanted];
         if (!bytes || ![files createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:own error:NULL]) return 0;
         return [bytes writeToFile:to options:NSDataWritingAtomic error:NULL];
     }

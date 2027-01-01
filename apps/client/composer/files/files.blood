@@ -165,7 +165,7 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
     for f in s.files {
         match f.stage {
             .Elsewhere(_, _) | .Unreadable(_) => continue
-            .Held => return .Some(.File(.Saved(f.id, client.uploads.Uploads.paste_path())))
+            .Held => return .Some(.File(.Saved(f.id, client.uploads.Uploads.paste_path(f.name))))
             .Local => {}
             .Sending { at, .. } | .Ready(at, _) | .Failed(at, _) => if at == machine { continue }
         }

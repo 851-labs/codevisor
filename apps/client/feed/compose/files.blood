@@ -12,7 +12,7 @@ pub enum FileMsg {
     Sent(Vec<client.feed.attached.Start>), Late
     Retry(str), Remove(str)
 }
-struct Pasted { place: str, parcel: ui.Parcel }
+struct Pasted { place: str, parcel: ui.Parcel, kind: client.feed.posts.MediaKind }
 fn pasted_at(all: Vec<Pasted>, place: str) -> u64 { all.count { one => one.place == place } }
 
 priv const TYPES: [str; 15] = [
@@ -148,7 +148,7 @@ priv fn State.add(mut s: State, move items: Vec<ui.Parcel>, limit: Option<u64>, 
             continue
         }
         if path.is_empty() {
-            s.pasted.push(Pasted { place: place.clone(), parcel: move item })
+            s.pasted.push(Pasted { place: place.clone(), parcel: move item, kind })
             continue
         }
         let file = file_at(path, item, kind)
@@ -211,10 +211,12 @@ priv fn State.save_pasted(mut s: State, held: str, path: Option<str>, mut cmds: 
     let .Some(one) = move s.pasted.try_remove(i) else { return }
     if path is .Some(to) {
         cmds.save_parcel(held, to)
-        let name = if one.parcel.name.ends_with(".png") { one.parcel.name.clone() } else { "Image.png" }
-        let file = file_at(to, ui.Parcel { name, ..one.parcel }, .Picture)
+        // One that was only pixels has no name that says what it is.
+        let has_name = client.media.kind(one.parcel.name, "") is .Picture | .Video
+        let name = if has_name { one.parcel.name.clone() } else { "Image.png" }
+        let file = file_at(to, ui.Parcel { name, ..one.parcel }, one.kind)
         let _ = s.change_files(one.place) { mut files => files.push(file.clone()); true }
         s.mark_changed(one.place)
-    } else { s.say(.Some("There is no place on this computer to keep the image.")) }
+    } else { s.say(.Some("There is no place on this computer to keep it.")) }
     cmds.release_parcel(held)
 }

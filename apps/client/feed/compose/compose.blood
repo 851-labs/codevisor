@@ -136,7 +136,8 @@ pub fn State.ask(
         out.push(.Asked([(client.feed.posts.FeedService.load_people(m), m.clone()) for m in online]))
     }
     for one in s.pasted {
-        out.push(.Files(.Saved { held: one.parcel.source.clone(), path: client.uploads.Uploads.paste_path() }))
+        let path = client.uploads.Uploads.paste_path(one.parcel.name)
+        out.push(.Files(.Saved { held: one.parcel.source.clone(), path }))
     }
     if s.sheet is .Some(sheet) && machine is .Some(at) {
         let starts = client.feed.attached.send(sheet.draft.files, at)
