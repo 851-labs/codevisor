@@ -1,0 +1,13 @@
+/// Adapter: activity announcements and a view-only screen stream for the selected chat.
+Package {
+    name: "client.computer.live"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    deps: [
+        Dep { name: "client.computer" }, Dep { name: "client.desktops" }
+        Dep { name: "client.mac_viewer.live", caps: [.Clock, .Random, .Scheduler], allow_ffi: true }
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "worker", caps: [.Clock] }, Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
+        Dep { name: "screen_media.channel", allow_ffi: true }, Dep { name: "screen_media.decode", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,10 @@
+namespace client.computer.live
+
+test "only computer tool notices can open the view-only channel" {
+    assert is_computer(r#"{"type":"tool","tool":"computer"}"#)
+    assert !is_computer(r#"{"type":"status","tool":"computer"}"#)
+    assert !is_computer(r#"{"type":"tool","tool":"browser"}"#)
+    assert !is_computer("invalid")
+    assert valid_id("01234567-89ab-cdef-0123-456789abcdef")
+    assert !valid_id("01234567-89ab-cdef-0123-456789abc&ef")
+}

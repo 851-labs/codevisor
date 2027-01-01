@@ -176,3 +176,33 @@ pub layer Setup: client.desktop_setup.Setup {
     }
     fn take_events() -> Vec<client.desktop_setup.Event> { events.with { mut q => std.mem.take(mut q) } }
 }
+pub fn preview_workspace() -> client.workspaces.Workspace {
+    workspace("laptop", "emojis", "Check the palette", .Working)
+}
+
+pub layer Preview: client.computer.Preview {
+    let events: std.sync.Mutex<Vec<client.computer.Event>> = std.sync.Mutex.new([])
+    fn send(move request: client.computer.Request) {
+        events.with { mut queue =>
+            queue = []
+            if request is .Follow(target, generation) && target.chat.text == "check-the-palette-chat" {
+                queue.push(client.computer.Event { generation, update: .Starting("Color Meter") })
+                let frame = test_card()
+                let update = client.computer.Update.Desktop(.Picture { frame: move frame, number: 1 })
+                queue.push(client.computer.Event { generation, update: move update })
+                let pixels: Vec<u8> = []
+                for y in 0..10 {
+                    for x in 0..8 {
+                        if x * 5 > y * 4 { pixels.append_copy([0, 0, 0, 0]) }
+                        else if x == 0 || y == 9 || x * 5 + 6 > y * 4 { pixels.append_copy([255, 255, 255, 255]) }
+                        else { pixels.append_copy([30, 30, 30, 255]) }
+                    }
+                }
+                let shape = rfb.Bitmap { width: 8, height: 10, rgba: pixels }
+                let cursor = client.computer.Update.Pointer { shape: move shape, x: 88, y: 29 }
+                queue.push(client.computer.Event { generation, update: move cursor })
+            }
+        }
+    }
+    fn take_events() -> Vec<client.computer.Event> { events.with { mut q => std.mem.take(mut q) } }
+}

@@ -29,3 +29,11 @@ Related Swift tests include [ComputerUseLivePreviewHost](../../../packages/swift
 - `apps/macos/Codevisor/Features/Session/ComputerUse` — [ComputerUsePiPOverlay.swift](../../../apps/macos/Codevisor/Features/Session/ComputerUse/ComputerUsePiPOverlay.swift)
 
 [All areas](README.md)
+
+## Blood boundaries
+
+The server routes tool calls, tracks session lifetime and publishes completed recordings. On macOS it hands native work to the authenticated local companion. The companion still owns Accessibility elements and actions, capture, recording, the cursor and the independent menu bar Stop action. Screen Recording and Accessibility are OS decisions. A missing companion must be reported as unavailable.
+
+The live-preview socket announces which tool a chat uses. Its JPEG frames are browser frames. To see the controlled application, request the screen-sharing target `computer-use:<lowercase chat UUID>`. Require that exact target in capabilities. Never fall back to a desktop. The preview has no input or clipboard operations. Dismissal releases only the viewer. Changing chats or closing the viewer drops the old textures and invalidates queued pictures.
+
+Swift uses hover and resize handles. The Blood card also exposes placement, sizing and expansion to the keyboard when the card has focus, so those actions do not require a pointer. The surface and cursor share the desktop viewer’s source-pixel coordinates. The frame fits a 320 × 260 box by default and the card uses a 12-point inset.

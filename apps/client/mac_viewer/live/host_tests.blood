@@ -39,3 +39,20 @@ test "A VNC host answers a native probe without becoming a network error" {
     let host = std.json.decode<Host>(r#"{"version":1,"status":"available","provider":"vnc","displays":[]}"#)?
     assert host.refusal("") is .Some(.UnsupportedOnThisDevice)
 }
+test "a Computer Use viewer requires the exact app target and cannot fall back to a desktop" {
+    let chat = "computer-use:01234567-89ab-cdef-0123-456789abcdef"
+    let host = Host {
+        version: 1, status: "available", displays: [Display { id: "desktop", name: "Desktop", width: 1200, height: 800 }]
+        engines: .Some(["v2"]), abilities: .Some(["app-sessions"])
+        reason: .None, message: .None, holder_name: .None, display: .None, challenge: .None
+        media: .None, session: .None
+    }
+    assert host.refusal(chat) is .Some(.UpdateNeeded)
+    host.displays[0].id = chat.clone()
+    assert host.refusal(chat) is .None
+    host.status = "busy"
+    assert host.refusal(chat) is .Some(.InUse(_))
+    for op in ["capabilities", "heartbeat", "stop"] {
+        assert query("viewer", op, .None, chat, .None).body.contains(chat)
+    }
+}

@@ -7,6 +7,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if !loading && s.launch.gate is .Setup(p, _) && p.models is .Running(_) {
         cmds.after(std.time.millis(20000), .Launch(.Timeout))
     }
+    s.follow_computer()
     if s.page_index() is .Some(i) {
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
@@ -17,6 +18,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     let now = cmds.now()
     match move m {
+        .Computer(m) => s.computer.on(move m)
         .Start => {}
         .Launch(m) => {
             if m is .Opened(_) { cmds.after(std.time.millis(6000), .Launch(.Slow)) }

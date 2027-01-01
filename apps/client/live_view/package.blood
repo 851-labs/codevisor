@@ -1,0 +1,10 @@
+/// Part: the view-only preview of an agent's current application.
+Package {
+    name: "client.live_view"
+    caps: []
+    deps: [
+        Dep { name: "client.computer" }
+        Dep { name: "client.workspaces" }, Dep { name: "client.desktops" }, Dep { name: "client.icons" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }
+    ]
+}
