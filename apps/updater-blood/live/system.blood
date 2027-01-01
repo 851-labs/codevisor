@@ -111,7 +111,9 @@ priv fn start_in_scope(program: str, args: Vec<str>) -> bool needs { std.sys.Pro
 }
 
 priv const NOWHERE: str = "/dev/null"
-priv const START_WITH_LOG: str = "log=$$1; shift; \"$$0\" \"$$@\" </dev/null >>\"$$log\" 2>&1 &"
+/// Without a log it starts all the same. The shell doesn't get that far when it can't open a file for the output.
+priv const OPEN_LOG: str = "log=$$1; shift; mkdir -p \"$${log%/*}\" 2>/dev/null; true 2>/dev/null >>\"$$log\" || log=$NOWHERE"
+priv const START_WITH_LOG: str = "$OPEN_LOG; \"$$0\" \"$$@\" </dev/null >>\"$$log\" 2>&1 &"
 
 /// Not as a child of the guard: it would stay in the list of processes after it ended, and look as if it still ran.
 /// On Windows the launcher of the server writes the log.

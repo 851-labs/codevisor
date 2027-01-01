@@ -470,6 +470,24 @@ test "of the two copies only the one that counts stays, and then none" {
     }
 }
 
+/// On Windows the launcher of the server writes the log.
+test "a version starts also when its log has no folder yet, or can't be written" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        if is_windows() { return }
+        for folder in ["new folder/logs", "data"] {
+            let dir = std.r#test.TempDir.with_prefix("updater-log")?
+            defer dir.close_quiet()
+            let trial = trial(dir.path(), WORKS, .InPlace)?
+            defer trial.finish()
+            let log = "${trial.root}/$folder/server.log"
+            let .Program { path, args, .. } = trial.attempt.runs else { continue }
+            trial.attempt.runs = .Program { path: path.clone(), args: args.clone(), log: .Some(log.clone()) }
+            assert trial.ends() == .Healthy
+            assert std.sys.Fs.exists(log)? == (folder != "data")
+        }
+    }
+}
+
 test "a version that the person closes is watched again at the next launch" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         for layout in layouts() {
