@@ -44,7 +44,7 @@ priv fn App.direct_without_window(mut a: App, mut w: ui.Scene<window.Msg>)
     let closed = control.Refusal { message: "Window was closed" }
     match move std.mem.replace(mut a.transition, .Idle) {
         .Idle => {}
-        .Opening(request) => a.transition = .Opening(move request)
+        .Opening(request) => if !request.expired(worker.now_ms()) { a.transition = .Opening(move request) }
         .Reading(request, cookie, _) => {
             control.native.Native.cancel(cookie)
             control.Control.answer(request.ticket, .Err(closed))

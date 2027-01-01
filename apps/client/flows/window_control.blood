@@ -44,9 +44,11 @@ fn App.direct_window(mut a: App, mut w: ui.Scene<window.Msg>, host: u64, active:
     match move std.mem.replace(mut a.transition, .Idle) {
         .Idle => {}
         .Opening(request) => {
+            if request.expired(now) { return }
             a.transition = .Reading(move request, control.native.Native.query(host), now + 500)
         }
         .Reading(request, cookie, deadline) => {
+            if request.expired(now) { control.native.Native.cancel(cookie); return }
             if now >= deadline {
                 control.native.Native.cancel(cookie)
                 control.Control.answer(request.ticket, .Err(control.Refusal { message: "Window did not answer" }))
@@ -90,6 +92,7 @@ priv fn App.dispatch_request(
     mut a: App, mut w: ui.Scene<window.Msg>, host: u64, active: bool, request: control.Request,
     state: Option<control.native.Observation>
 ) needs { control.native.Native, control.Control, std.sys.Clock } {
+    if request.expired(worker.now_ms()) { return }
     if !(request.command is .Context) && (w.waiting_alert() is .Some(_) || (state is .Some(o) && o.sheet)) {
         control.Control.answer(request.ticket, .Err(control.Refusal { message: "Dismiss the window’s sheet first" }))
         return

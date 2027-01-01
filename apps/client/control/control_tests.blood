@@ -74,3 +74,12 @@ test "rotating a split keeps the leaf order but invalidates a resize from the pr
     tab.splits = .Some([branch])
     assert !same_direction([tab], edit, direction)
 }
+
+test "the socket deadline still applies after the window takes a request" {
+    let machine = client.workspaces.MachineId { text: "local" }
+    let request = Request { ticket: Ticket { machine, id: "request", connection: 1 }, command: .Context }
+    assert !request.expired(9000)
+    request.lifetime = .Socket(4000)
+    assert !request.expired(3999)
+    assert request.expired(4000)
+}
