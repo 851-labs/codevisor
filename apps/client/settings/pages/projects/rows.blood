@@ -106,7 +106,7 @@ fn projects(k: Known, screen: ProjectScreen) -> client.settings.rows.Page<Msg> {
                     }
                     let online = project_online(k.machines, h.machine)
                     let button = action("Delete…", .Remove(h.machine.clone(), p.id.clone()))
-                    button.kind = .Destructive
+                    button.kind = .Removal
                     button.is_enabled = online && !h.busy()
                     let path = location(p)
                     let detail = if online { path.clone() } else { "Offline · $path" }
