@@ -3,7 +3,6 @@ namespace server.command
 priv const ATTEMPTS: u64 = 60
 priv const STOP_ATTEMPTS: u64 = 20
 priv const PID_FILE: str = "server.pid"
-priv const LOG_FILE: str = "server.log"
 
 priv fn startup_attempts() -> u64 { if std.os.target() == .Windows { WINDOWS_START_ATTEMPTS } else { ATTEMPTS } }
 
@@ -49,7 +48,7 @@ pub fn restart(desk: Desk, given: Option<u64>) -> u8 needs { server.app.AppHost 
     start(desk, given)
 }
 
-fn log_file(desk: Desk) -> str { server.files.join(desk.logs, LOG_FILE) }
+fn log_file(desk: Desk) -> str { server.telemetry.server_log(desk.logs) }
 
 priv fn pid_file(desk: Desk) -> str { server.files.join(desk.data, PID_FILE) }
 
