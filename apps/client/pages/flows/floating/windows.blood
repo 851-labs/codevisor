@@ -47,6 +47,16 @@ fn State.return_window(mut s: State, key: ui.Id, mut cmds: ui.Cmds<Msg>) {
     s.card(tab, pane, .Return, mut cmds)
 }
 
+/// Menus and alerts belong to the scene that issued the native request.
+fn State.window_native(mut s: State, key: ui.Id, move m: kit.NativeMsg, mut cmds: ui.Cmds<Msg>) {
+    let i = s.outside(key) ?? return
+    s.cards[i].natives.on(move m, mut cmds) { move m => .WindowNative(key, move m) }
+}
+pub fn State.window_overlays(s: State, key: ui.Id, p: kit.Palette, mut v: ui.View<Msg>) {
+    let c = s.cards[s.outside(key) ?? return]
+    kit.native_layer(mut v, c.natives, p) { move m => .WindowNative(key, move m) }
+}
+
 pub fn State.draw_window(
     s: State, key: ui.Id, keys: kit.commands.Keymap, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
 ) {

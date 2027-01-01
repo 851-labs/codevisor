@@ -9,12 +9,14 @@ fn State.run_in_page(mut s: State, i: u64, action: client.pages.Action, mut cmds
     s.on_page_out(i, move out, mut cmds)
 }
 fn State.preview_files(mut s: State, machine: str, files: Vec<client.chats.PreviewFile>, at: i64,
-    me: ui.Id, mut cmds: ui.Cmds<Msg>
+    me: ui.Id, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
 ) {
     let items = [preview_source(file, machine) for file in files]
-    s.on_preview(.Open(move items, at, me), mut cmds)
+    s.on_preview(.Open(move items, at, me), mut cmds, host)
 }
-fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>) {
+fn State.on_page_out(
+    mut s: State, i: u64, move out: Option<client.pages.Out>, mut cmds: ui.Cmds<Msg>, host: client.preview.Host = .Main
+) {
     match move out {
         .Some(.Progress(chat, panel)) => {
             let saved = s.pages[i].save_progress(s.chosen.preferences, chat, panel)
@@ -31,7 +33,7 @@ fn State.on_page_out(mut s: State, i: u64, move out: Option<client.pages.Out>, m
         }
         .Some(.Preview(files, at, me)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
-            s.preview_files(space.machine.text, files, at, me, mut cmds)
+            s.preview_files(space.machine.text, files, at, me, mut cmds, host)
         }
         .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {

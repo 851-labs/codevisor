@@ -16,7 +16,7 @@ pub enum Msg {
     Edited(client.pane_sync.Sent)
     Written(client.pane_sync.Answer), RetryPane(str), RetryClose(core.RequestId)
     ClosedAnswer(client.contents.PaneEvent)
-    ReturnWindow(ui.Id), FloatFocused
+    ReturnWindow(ui.Id), WindowNative(ui.Id, kit.NativeMsg), FloatFocused
     PaneMenu(str, kit.dock.PaneId), SplitPane(str, kit.dock.PaneId, kit.dock.Side)
     Unread(client.workspaces.ChatId), MarkRead(client.workspaces.ChatId, i64)
     Card(str, kit.dock.PaneId, CardAction)

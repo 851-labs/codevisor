@@ -33,14 +33,26 @@ fn State.draw_pane_window(s: State, key: ui.Id, mut v: ui.View<Msg>) {
     let size = ui.Size { w: v.width(), h: v.height() }
     for page in s.pages {
         if !page.owns_window(key) { continue }
-        for command in [Command.Close, .CloseWindow] {
-            if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
-                let chord = keys.chords()[0]
-                v.key_first(chord.key, chord.mods, .Page(page.id().to_owned(), .ReturnWindow(key)))
+        let preview = s.preview.shows_in(.Pane(key))
+        v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if !preview { for command in [Command.Close, .CloseWindow] {
+                if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
+                    let chord = keys.chords()[0]
+                    v.key_first(chord.key, chord.mods, .Page(page.id().to_owned(), .ReturnWindow(key)))
+                }
+            } }
+            v.scope("detached", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
+                page.draw_window(key, s.commands.keymap, size, p, mut v)
             }
-        }
-        v.scope("detached", { (move m: client.pages.Msg) -> Msg => .Page(page.id().to_owned(), move m) }) { mut v =>
-            page.draw_window(key, s.commands.keymap, size, p, mut v)
+            if preview {
+                v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
+                    s.preview.draw(size, p, mut v)
+                }
+            }
+            let pane = page.id().to_owned()
+            v.scope("overlay", { (move m: client.pages.Msg) -> Msg => .Page(pane.clone(), move m) }) { mut v =>
+                page.window_overlays(key, p, mut v)
+            }
         }
         return
     }
