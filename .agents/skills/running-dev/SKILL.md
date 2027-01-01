@@ -487,8 +487,8 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   typecheck of one package, and one Vitest file. They get fewer jobs while the
   Mac is busy. They wait only
   for each other: half as many as there are usable cores run at once. A test
-  of all of `packages/blood/ui` is a build, because it takes more than 10 GB.
-  Name the files you changed instead.
+  of all of `packages/blood/ui` is a build, because it takes long and about
+  5 GB. Name the files you changed instead.
 - Long commands start in the order they came, as soon as the Mac has room. The
   queue measures what is really busy, up to 80% of the cores that macOS lets
   us use. A hot Mac switches cores off: 14 can become 6, and Activity Monitor
@@ -498,8 +498,12 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   full for 10 seconds. At most 6 run at once, or half as many as
   there are usable cores. Two always may, and
   one that has run for 10 minutes no longer counts as one of these.
-- When macOS warns that memory is short, only one build and two short
-  commands run. While the chip
+- The queue counts memory too. Each command says how much it may take: 1 GB
+  for a short one, 3 for a picked test of Blood and for a build, 8 for all
+  tests of Blood. It starts when that fits in what is free, with 30% of the
+  Mac kept back and what running commands still have to take counted.
+- When it doesn't fit, or macOS warns that memory is short, only one build, one
+  picked test of Blood and two other short commands run. While the chip
   is above 85 °C, no long command starts. That needs the optional
   `~/.codevisor-development/bin/mac-sensors`; `mac-sensors TPDX` reads it.
 - A dev runner holds cores while it builds, not while the app runs.
@@ -510,7 +514,8 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   runs, the place comes back when that ends.
 - Put a heavy command that isn't one of our scripts in the queue yourself:
   `node scripts/heavy.mjs <command>`, or `node scripts/heavy.mjs --short
-<command>` when it takes a few seconds, such as one test file.
+<command>` when it takes a few seconds, such as one test file. Add `--gigabytes <count>` when it takes more than
+  that kind usually does.
 
 The code is `packages/devtools/src/cpu-queue.ts` and `cpu-queue-line.ts`. CI, Linux and Windows don't
 queue.

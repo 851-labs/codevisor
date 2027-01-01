@@ -4,12 +4,13 @@ import { basename, isAbsolute, join, resolve as resolvePath } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { joinLine, lookAtSlots, type RunningBuild, type Slot } from "./cpu-queue-line.ts"
-import { type MacLoad, macLoad } from "./cpu-queue-load.ts"
+import { gigabytesByFamily, type MacLoad, macLoad } from "./cpu-queue-load.ts"
 import { runsSwift, swiftTemporaryFolder } from "./swift-temporary.ts"
 
 export interface CpuQueue {
   readonly folder: string
   readonly load: (measuringMilliseconds: number) => Promise<MacLoad>
+  readonly gigabytesOf?: (pids: ReadonlyArray<number>) => ReadonlyArray<number>
 }
 
 export type Pace = "short" | "long"
@@ -17,6 +18,7 @@ export type Pace = "short" | "long"
 export interface CoreRequest {
   readonly wanted?: number
   readonly pace?: Pace
+  readonly gigabytes?: number
   readonly environment?: Environment
   readonly queue?: CpuQueue
   readonly say?: (message: string) => void
@@ -43,13 +45,16 @@ const buildsThatAlwaysRun = 2
 const mostShortCommands = 6
 const shortCommandsThatAlwaysRun = 2
 const longBuildMilliseconds = 10 * 60_000
+const usualGigabytes: Readonly<Record<Pace, number>> = { short: 1, long: 3 }
+const gigabytesOfLargeCommand = 2
 const warmUpMilliseconds = 10_000
 const pollMilliseconds = 250
 const buildMeasuringMilliseconds = 1000
 const shortMeasuringMilliseconds = 100
 const reminderMilliseconds = 30_000
 const bloodPackageOfManyGigabytes = join("packages", "blood", "ui")
-const lineOf: Readonly<Record<Pace, string>> = { short: "waiting-short", long: "waiting" }
+const linesOf: Readonly<Record<Pace, string>> = { short: "waiting-short", long: "waiting" }
+const lineOfLargeShortCommands = "waiting-short-large"
 
 export function machineQueue(): CpuQueue {
   return { folder: join(homedir(), ".codevisor-development", "cpu-queue"), load: macLoad }
@@ -123,6 +128,7 @@ const isTestFile = (word: string): boolean => /\.test\.[cm]?[jt]sx?$/.test(word)
 export async function takeCores({
   wanted = usualCores,
   pace = "long",
+  gigabytes = usualGigabytes[pace],
   environment = process.env,
   queue = machineQueue(),
   say = console.error
@@ -131,8 +137,14 @@ export async function takeCores({
   if (inherited !== undefined) return grantOf(Math.min(inherited, wanted))
   if (isUnqueued(environment)) return grantOf(wanted)
   const start = pace === "short" ? startShortCommand : startBuild
-  return waitForTurn(join(queue.folder, lineOf[pace]), () => start(queue, wanted), say)
+  const line = join(queue.folder, lineFor(pace, gigabytes))
+  return waitForTurn(line, () => start(queue, wanted, gigabytes), say)
 }
+
+const lineFor = (pace: Pace, gigabytes: number): string =>
+  pace === "short" && gigabytes >= gigabytesOfLargeCommand
+    ? lineOfLargeShortCommands
+    : linesOf[pace]
 
 async function waitForTurn(
   line: string,
@@ -155,24 +167,59 @@ async function waitForTurn(
   }
 }
 
-async function startShortCommand(queue: CpuQueue, wanted: number): Promise<CoreGrant | undefined> {
+async function startShortCommand(
+  queue: CpuQueue,
+  wanted: number,
+  gigabytes: number
+): Promise<CoreGrant | undefined> {
   const { free, running } = lookAtSlots(join(queue.folder, "running-short"), mostShortCommands)
   if (free === undefined) return undefined
 
   const load = await queue.load(shortMeasuringMilliseconds)
-  if (running.length >= mostShortCommandsOn(load)) {
+  const hasRoom = hasRoomFor(gigabytes, load, queue)
+  const isLarge = gigabytes >= gigabytesOfLargeCommand
+  const isHeldUp =
+    isLarge && !hasRoom
+      ? running.some((other) => (other.gigabytes ?? 0) >= gigabytesOfLargeCommand)
+      : running.length >= mostShortCommandsOn(load, hasRoom)
+  if (isHeldUp) {
     free.close()
     return undefined
   }
-  return buildIn(free, Math.min(wanted, Math.max(fewestCores, quietCores(load, []))))
+  return buildIn(free, Math.min(wanted, Math.max(fewestCores, quietCores(load, []))), gigabytes)
 }
 
-const mostShortCommandsOn = ({ usable, isShortOfMemory }: MacLoad): number =>
-  isShortOfMemory
-    ? shortCommandsThatAlwaysRun
-    : Math.max(shortCommandsThatAlwaysRun, Math.floor(usable / fewestCores))
+function hasRoomFor(gigabytes: number, load: MacLoad, queue: CpuQueue): boolean {
+  const all = [
+    ...lookAt(queue, "running", mostBuilds),
+    ...lookAt(queue, "running-short", mostShortCommands)
+  ]
+  const known = all.filter((build) => build.pid !== undefined)
+  const used = (queue.gigabytesOf ?? gigabytesByFamily)(known.map(({ pid }) => pid ?? 0))
+  const usedBy = new Map(known.map((build, index) => [build, used[index] ?? 0]))
+  const promised = all.reduce(
+    (sum, build) => sum + Math.max(0, (build.gigabytes ?? 0) - (usedBy.get(build) ?? 0)),
+    0
+  )
+  return load.freeGigabytes - promised >= gigabytes
+}
 
-async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | undefined> {
+function lookAt(queue: CpuQueue, folder: string, count: number): ReadonlyArray<RunningBuild> {
+  const { free, running } = lookAtSlots(join(queue.folder, folder), count)
+  free?.close()
+  return running
+}
+
+function mostShortCommandsOn(load: MacLoad, hasRoom: boolean): number {
+  if (!hasRoom || load.isShortOfMemory) return shortCommandsThatAlwaysRun
+  return Math.max(shortCommandsThatAlwaysRun, Math.floor(load.usable / fewestCores))
+}
+
+async function startBuild(
+  queue: CpuQueue,
+  wanted: number,
+  gigabytes: number
+): Promise<CoreGrant | undefined> {
   const { free, running } = lookAtSlots(join(queue.folder, "running"), mostBuilds)
   if (free === undefined) return undefined
 
@@ -184,11 +231,13 @@ async function startBuild(queue: CpuQueue, wanted: number): Promise<CoreGrant | 
 
   const quiet = quietCores(load, running)
   const least = Math.min(fewestCores, wanted)
-  const alwaysRun = load.isShortOfMemory ? 1 : buildsThatAlwaysRun
+  const isShortOfMemory = load.isShortOfMemory || !hasRoomFor(gigabytes, load, queue)
+  const alwaysRun = isShortOfMemory ? 1 : buildsThatAlwaysRun
   const recent = running.filter(({ startedAt }) => Date.now() - startedAt < longBuildMilliseconds)
-  const counted = load.isShortOfMemory ? running : recent
-  if (counted.length < alwaysRun) return buildIn(free, Math.min(wanted, Math.max(least, quiet)))
-  if (!load.isShortOfMemory && quiet >= least) return buildIn(free, Math.min(wanted, quiet))
+  const counted = isShortOfMemory ? running : recent
+  if (counted.length < alwaysRun)
+    return buildIn(free, Math.min(wanted, Math.max(least, quiet)), gigabytes)
+  if (!isShortOfMemory && quiet >= least) return buildIn(free, Math.min(wanted, quiet), gigabytes)
 
   free.close()
   return undefined
@@ -204,8 +253,8 @@ function quietCores({ usable, busy }: MacLoad, running: ReadonlyArray<RunningBui
   return Math.floor(usable * shareOfTheMac - busy - warmingUp)
 }
 
-function buildIn(slot: Slot, cores: number): CoreGrant {
-  const build = { cores, startedAt: Date.now() }
+function buildIn(slot: Slot, cores: number, gigabytes: number): CoreGrant {
+  const build = { cores, startedAt: Date.now(), gigabytes }
   slot.record(build)
   let isReleased = false
   return {

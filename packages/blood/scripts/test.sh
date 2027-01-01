@@ -22,18 +22,7 @@ for argument in "$@"; do
 done
 # Whoever replays a failure has its token from one or the other.
 if [ -n "${MISO_REPLAY:-}" ]; then which=all; fi
-runner=blood
-case "$(uname -s):$has_callers" in
-    MINGW*:no)
-        case "$*" in
-            packages/blood/ui | packages/blood/ui/ | "packages/blood/ui --slot all-ui --timeout "*) runner=windows-ui ;;
-        esac ;;
-esac
 sh "$scripts/test-names.sh" "$@"
-if [ "$has_callers" = no ]; then
-    # No namespace has a space.
-    set -- "$@" $(sh "$scripts/own-tests.sh" "$@")
-fi
 # The token of a failure from packages/blood/random_tests. Whoever replays it wants to see that it ran, also when all is
 # well.
 if [ -n "${MISO_REPLAY:-}" ]; then
@@ -84,11 +73,10 @@ case " $* " in
 esac
 case "$store" in side-*) set -- "$@" --slot "$store" ;; esac
 result=0
-if [ "$runner" = windows-ui ]; then
-    node "$scripts/test-ui-windows.mjs" "$blood" "$@" || result=$?
-else
-    "$blood" test "$@" 9>&- || result=$?
-fi
+# In groups, because all tests of the engine at once take 19 GB to compile, and a group 3 to 5.
+reach=own
+if [ "$has_callers" = yes ]; then reach=callers; fi
+node "$scripts/test-groups.mjs" "$blood" "$reach" "$@" 9>&- || result=$?
 if [ "$result" != 0 ] && [ "$which" = ordinary ]; then
     echo "test: live tests were left out. --live runs those, and --all both." >&2
 fi
