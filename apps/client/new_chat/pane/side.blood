@@ -3,59 +3,81 @@ namespace client.new_chat
 
 pub struct Side {
     pub draft: State = State.new()
-    priv phase: SidePhase = .Editing
+    priv phase: SidePhase = .Editing(.Fresh)
 }
 struct FirstPrompt {
     text: str, files: Vec<client.chats.Attachment>
     pane: str, chat: client.workspaces.ChatId
 }
+enum Destination {
+    Fresh
+    Pane(str)
+    Chat(str, client.workspaces.ChatId)
+}
 enum SidePhase {
-    Editing
-    Preparing(Prompt)
+    Editing(Destination)
+    Preparing(Prompt, Destination)
     Reserving(FirstPrompt, core.RequestId)
     Reserved(FirstPrompt)
     Promoting(FirstPrompt, core.RequestId)
+    Choosing(FirstPrompt)
+    Setting(FirstPrompt, core.RequestId)
     Delivering(FirstPrompt)
     Sent(client.workspaces.ChatId, str)
-    Failed(str)
+    Failed(str, Destination)
 }
 pub enum SideMsg {
     Compose(client.composer.Msg)
     Reserved(str, client.workspaces.ChatId, core.RequestId)
+    ResumeChat(str, client.workspaces.ChatId)
+    ResumePane(str, client.workspaces.ChatId)
     Promoting(core.RequestId)
+    Setting(core.RequestId)
+    Deliver
     Answer(client.pane_sync.Answer)
     Sent, Open, Failed(str)
 }
 pub enum SideOut {
     Reserve(str)
-    Chat(client.workspaces.ChatId, str)
+    Chat(client.workspaces.ChatId, str, Option<client.models.Selection>)
 }
 
 pub fn Side.new() -> Side { Side {} }
+pub fn Side.reserved(pane: str, chat: Option<client.workspaces.ChatId>) -> Side {
+    let target: Destination = match chat { .Some(id) => .Chat(pane.clone(), id.clone()), .None => .Pane(pane.clone()) }
+    Side { phase: .Editing(move target) }
+}
+pub fn Side.pending(s: Side) -> bool { !(s.phase is .Sent(_, _)) }
 pub fn Side.needs_draft(s: Side) -> bool { s.draft.writing is .First || s.draft.composer.needs_draft() }
 pub fn Side.surface(s: Side) -> ui.Id { s.draft.composer.surface_id() }
 pub fn Side.awaits(s: Side, id: core.RequestId) -> bool {
-    s.phase is .Reserving(_, request) | .Promoting(_, request) && request == id
+    s.phase is .Reserving(_, request) | .Promoting(_, request) | .Setting(_, request) && request == id
 }
 pub fn Side.busy(s: Side) -> bool {
     match s.phase {
-        .Editing | .Failed(_) => false
-        .Preparing(_) | .Reserving(_, _) | .Reserved(_) | .Promoting(_, _) | .Delivering(_) | .Sent(_, _) => true
+        .Editing(_) | .Failed(_, _) => false
+        .Preparing(_, _) | .Reserving(_, _) | .Reserved(_) | .Promoting(_, _) | .Choosing(_) | .Setting(_, _)
+        | .Delivering(_) | .Sent(_, _) => true
     }
 }
 pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Option<SideMsg>
     needs { client.models.Models, client.uploads.Uploads, client.pane_sync.Panes, client.chats.Chats } {
-    if visible && !s.busy() || s.phase is .Preparing(_) {
+    if visible && !s.busy() || s.phase is .Preparing(_, _) {
         if s.draft.composer.ask_draft(w.machine, w.root) is .Some(m) { return .Some(.Compose(move m)) }
         if s.draft.composer.ask_upload(w.machine) is .Some(m) { return .Some(.Compose(move m)) }
     }
     match s.phase {
-        .Editing | .Failed(_) | .Reserving(_, _) | .Promoting(_, _) => .None
-        .Preparing(_) => {
+        .Editing(_) | .Failed(_, _) | .Reserving(_, _) | .Promoting(_, _) | .Setting(_, _) => .None
+        .Preparing(_, target) => {
             if w.project_id.is_empty() { return .Some(.Failed("This workspace has no project.")) }
             if s.draft.composer.selection().is_none() {
                 if s.draft.lookup is .Pending { return .None }
                 return .Some(.Failed("Choose a model to start the side chat."))
+            }
+            if target is .Chat(pane, chat) { return .Some(.ResumeChat(pane.clone(), chat.clone())) }
+            if target is .Pane(pane) {
+                let chat = client.workspaces.ChatId { text: client.pane_sync.Panes.new_id() }
+                return .Some(.ResumePane(pane.clone(), chat))
             }
             let pane = client.pane_sync.Panes.new_id()
             let chat = client.workspaces.ChatId { text: client.pane_sync.Panes.new_id() }
@@ -79,12 +101,29 @@ pub fn Side.ask(s: Side, w: client.workspaces.Workspace, visible: bool) -> Optio
             }
             .Some(.Promoting(client.pane_sync.Panes.submit(w.machine, change)))
         }
+        .Choosing(first) => {
+            let choice = s.draft.composer.selection() ?? return .Some(.Failed("Choose a model."))
+            let mode = choice.mode_id ?? return .Some(.Deliver)
+            let change = client.pane_sync.Change {
+                workspace: w.id.clone(), pane: first.pane.clone(), write: .Mode(first.chat.clone(), mode.clone())
+            }
+            .Some(.Setting(client.pane_sync.Panes.submit(w.machine, change)))
+        }
         .Delivering(first) => {
             client.chats.Chats.open(w.machine, first.chat)
             let _ = client.chats.Chats.send(first.chat, first.text, first.files)
             .Some(.Sent)
         }
         .Sent(_, _) => .Some(.Open)
+    }
+}
+
+fn Side.destination(s: Side) -> Destination {
+    match s.phase {
+        .Editing(target) | .Failed(_, target) | .Preparing(_, target) => target.clone()
+        .Reserved(first) | .Promoting(first, _) => .Pane(first.pane.clone())
+        .Choosing(first) | .Setting(first, _) | .Delivering(first) => .Chat(first.pane.clone(), first.chat.clone())
+        .Reserving(_, _) | .Sent(_, _) => .Fresh
     }
 }
 
@@ -98,29 +137,44 @@ pub fn Side.on(mut s: Side, move m: SideMsg, mut cmds: ui.Cmds<SideMsg>) -> Opti
                 s.draft.composer.on(move m, .Ready, mut c)
             }
             if move out is .Some(.Submit(text, files)) {
-                s.phase = .Preparing(Prompt { text, attachments: move files })
+                if s.phase is .Editing(target) | .Failed(_, target) {
+                    s.phase = .Preparing(Prompt { text, attachments: move files }, target.clone())
+                }
             }
         }
-        .Reserved(pane, chat, request) => if s.phase is .Preparing(prompt) {
+        .Reserved(pane, chat, request) => if s.phase is .Preparing(prompt, _) {
             let first = FirstPrompt {
                 text: prompt.text.clone(), files: prompt.attachments.clone(), pane: pane.clone(), chat
             }
             s.phase = .Reserving(move first, request)
             return .Some(.Reserve(move pane))
         }
+        .ResumeChat(pane, chat) => if s.phase is .Preparing(prompt, _) {
+            let first = FirstPrompt { text: prompt.text.clone(), files: prompt.attachments.clone(), pane, chat }
+            s.phase = .Choosing(move first)
+        }
+        .ResumePane(pane, chat) => if s.phase is .Preparing(prompt, _) {
+            let first = FirstPrompt { text: prompt.text.clone(), files: prompt.attachments.clone(), pane, chat }
+            s.phase = .Reserved(move first)
+        }
+        .Setting(request) => if s.phase is .Choosing(first) { s.phase = .Setting(first.clone(), request) }
+        .Deliver => if s.phase is .Choosing(first) { s.phase = .Delivering(first.clone()) }
         .Promoting(request) => if s.phase is .Reserved(first) { s.phase = .Promoting(first.clone(), request) }
         .Answer(a) => {
             if !s.awaits(a.id) { return .None }
-            if a.result is .Err(why) { s.phase = .Failed(why.message()) }
+            if a.result is .Err(why) { s.phase = .Failed(why.message(), s.destination()) }
             else if s.phase is .Reserving(first, _) { s.phase = .Reserved(first.clone()) }
-            else if s.phase is .Promoting(first, _) { s.phase = .Delivering(first.clone()) }
+            else if s.phase is .Promoting(first, _) { s.phase = .Choosing(first.clone()) }
+            else if s.phase is .Setting(first, _) { s.phase = .Delivering(first.clone()) }
         }
-        .Failed(reason) => s.phase = .Failed(move reason)
+        .Failed(reason) => s.phase = .Failed(move reason, s.destination())
         .Sent => if s.phase is .Delivering(first) {
             s.draft.composer.accepted()
             s.phase = .Sent(first.chat.clone(), title(first.text))
         }
-        .Open => if s.phase is .Sent(chat, name) { return .Some(.Chat(chat.clone(), name.clone())) }
+        .Open => if s.phase is .Sent(chat, name) {
+            return .Some(.Chat(chat.clone(), name.clone(), s.draft.composer.selection()))
+        }
     }
     .None
 }
@@ -140,7 +194,7 @@ pub fn Side.draw(s: Side, size: ui.Size, p: kit.Palette, mut v: ui.View<SideMsg>
                 v.scope("message", { (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut v =>
                     s.draft.composer.draw(layout, layout.height(), .Ready, p, mut v)
                 }
-                if s.phase is .Failed(why) {
+                if s.phase is .Failed(why, _) {
                     v.text("notice", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
                 }
             }

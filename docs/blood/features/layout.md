@@ -6,7 +6,7 @@
 - [ ] (M) Switch from Swift without losing my layout, floating pane positions or local drafts. Going back to Swift must leave its tabs untouched. waits for client-mac
 - [ ] (S) Match Swift’s New Tab spacing and selection in short splits, including the last choice and “No matching options”. waits for swift-reference
 - [ ] (S) See Desktop and Simulator appear and disappear as a remote machine changes what it supports. waits for client-mac
-- [ ] (M) Keep my Side Chat draft when a real machine refuses the first send. Match the loading state and carry my selected mode into the new chat.
+- [ ] (M) Keep the Side Chat composer in place while sending and match the Swift transition. Retry a promotion or mode change the server refuses without starting another chat.
 - [ ] (M) Open File at my workspace folder and browse to a file without typing its full path. Keep a preview open when I edit it. waits for client-files
 - [ ] (L) Open and navigate a Browser tab here and come back to the same address. waits for client-files
 - [ ] (M) Switch between chats, terminals, files and Changes and have the title, icon, activity, inspector and keyboard follow the active pane. Hidden panes must never take my typing or drops.
@@ -35,7 +35,7 @@
 
 ## Open and arrange
 
-Side Chat uses this workspace’s machine and project. The composer keeps its text until the server confirms the pane promotion and delivery takes the prompt. After Reopen, focus waits for the new field to mount. On Linux a scratch server accepted the first message in a split and the reply stayed there. The test for a refused promotion uses a scripted answer.
+Side Chat uses this workspace’s machine and project. The composer keeps its text until the server confirms the pane promotion and delivery takes the prompt. After Reopen, focus waits for the new field to mount. On Linux a scratch server accepted the first message in a split and the reply stayed there. A failed first send kept the draft and Plan mode through a restart with the scratch server offline at send time. After reconnecting, the reply arrived in the same split with Plan selected. Refusals after reserving the pane or creating the session still use scripted answers. The saved layout keeps the draft identity alongside the shared pane until delivery so retries can reuse the same destination.
 
 On macOS, New Tab excludes this Mac as Swift does. On Linux, a server can offer a separate virtual desktop on the same host. New Tab uses the inspector’s desktop support check so a person can reach that setup from either place. Both menus refresh when the server reports a change.
 

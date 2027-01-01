@@ -108,3 +108,25 @@ test "a failed read cannot overwrite the previous layout with a fresh page" {
     let _ = page.run(.SplitRight, mut c)
     assert page.take_layout_write(core.RequestId.new(1)).is_none()
 }
+
+test "the first prompt keeps its editor across a rejected reservation or a delayed promotion" {
+    let w = scratch_workspace()
+    let s = State.new(w)
+    s.open_tab()
+    s.tabs[1].leaves[0].origin = .Shared("pending")
+    s.tabs[1].leaves[0].descriptor = .NewChat
+    s.tabs[1].leaves[0].content = client.contents.State.new(.NewChat)
+    let record = s.device_layout() ?? return assert false
+    let local = State.from_layout(w, record)
+    assert local.tabs[1].leaves[0].content is .Side(_) && local.tabs[1].leaves[0].origin is .Local
+    w.tabs.push(client.workspaces.Tab {
+        id: client.workspaces.TabId { text: "pending" }, title: "Draft", content: .Empty
+    })
+    let restored = State.from_layout(w, record)
+    assert restored.tabs.len() == 2 && restored.tabs[1].leaves[0].content is .Side(_)
+    w.tabs[1].content = .Chat { id: client.workspaces.ChatId { text: "side" }, attention: .None }
+    restored.reconcile(w, 0)
+    assert restored.tabs[1].leaves[0].content is .Side(_)
+    let promoted = State.from_layout(w, record)
+    assert promoted.tabs.len() == 2 && promoted.tabs[1].leaves[0].content is .Side(_)
+}

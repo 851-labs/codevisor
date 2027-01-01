@@ -37,10 +37,12 @@ pub fn State.device_layout(s: State) -> Option<str> {
             if l.descriptor is .NewChat && l.draft_source is .Swift(id) {
                 imported.push(Link { pane: l.pane.n, id: id.clone() })
             }
+            // The server can already have a pane or session while the first prompt is still local.
+            if l.content is .Side(side) && side.pending() { drafts.push(l.pane.n) }
             match l.origin {
                 .Shared(id) | .Publishing(id, _) | .Retry(id) | .Failed { id, .. } =>
                     shared.push(Link { pane: l.pane.n, id: id.clone() })
-                .Local => if l.descriptor is .NewChat { drafts.push(l.pane.n) }
+                .Local => {}
             }
         }
         let tree = tab.panes.tree.store_shares()?
@@ -79,15 +81,25 @@ priv fn SavedTab.restore(saved: SavedTab, w: client.workspaces.Workspace, mut se
             if w.tabs.find_index({ item => item.id.text == key }) is .Some(k) {
                 let item = w.tabs[k]
                 leaf.origin = .Shared(key.clone())
-                if item.content is .Terminal { leaf.terminal_resource = item.resource.clone() }
-                leaf.title = item.title.clone()
-                leaf.descriptor = item.content.clone()
-                leaf.content = client.contents.State.new(item.content)
-            } else {
+                if saved.drafts.contains(p.n) && item.content is .Empty | .Chat { .. } | .NewChat {
+                    let chat: Option<client.workspaces.ChatId> = match item.content {
+                        .Chat { id, .. } => .Some(id.clone()), _ => .None
+                    }
+                    leaf.title = "Side Chat"
+                    leaf.descriptor = .NewChat
+                    leaf.content = .Side(client.new_chat.Side.reserved(key, chat))
+                } else {
+                    if item.content is .Terminal { leaf.terminal_resource = item.resource.clone() }
+                    leaf.title = item.title.clone()
+                    leaf.descriptor = item.content.clone()
+                    leaf.content = client.contents.State.new(item.content)
+                }
+            } else if !saved.drafts.contains(p.n) {
                 let _ = tree.close(p)
                 continue
             }
-        } else if saved.drafts.contains(p.n) {
+        }
+        if leaf.origin is .Local && saved.drafts.contains(p.n) {
             leaf.title = "Side Chat"
             leaf.descriptor = .NewChat
             leaf.content = client.contents.State.new(.NewChat)

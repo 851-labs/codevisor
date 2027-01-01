@@ -3,6 +3,7 @@ namespace client.pane_sync
 /// Each write changes just one pane, even when it moves between two others.
 @derive(Eq) pub enum Write {
     Promote(api.CreateSessionRequest)
+    Mode(client.workspaces.ChatId, str)
     Open { title: str, content: client.workspaces.TabContent, resource: str }
     Rename(str), Position(str), Simulator(Option<str>), Close
 }
