@@ -25,7 +25,7 @@ struct Form {
     models: Catalog<Vec<client.workspaces.BotModel>> = .Needed
     model: u64 = 0
     selections: Map<str, str> = Map.new<str, str>()
-    transfer: bool = false
+    transfer: bool = true
 }
 fn Action.title(a: Action) -> str {
     match a {

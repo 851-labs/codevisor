@@ -71,7 +71,8 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
             o.header = .Leading
             o.is_destructive = f.action is .Delete
             if o.is_destructive {
-                o.text = "This permanently deletes the chat and worktrees. Unpushed work will be lost."
+                o.title = "Delete ${f.name}?"
+                o.text = "Its chat and worktrees will be removed. Unpushed work will be lost."
             }
         }
         .Queued(f) | .Saving(_, f) => {
@@ -99,18 +100,21 @@ pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Pal
     kit.dialog_with_icon(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }, side, { mut v, size =>
         if s.editor is .Editing(f) | .Loading(f) | .Failed(f, _) && side > 0.0 { f.portrait(size, p, mut v) }
     }) { mut v, w =>
-        if s.editor is .Loading(f) { f.identity(known, w, p, mut v) }
-        if s.editor is .Failed(f, _) && f.action is .Edit { f.identity(known, w, p, mut v) }
+        if s.editor is .Loading(f) { s.identity(f, known, w, p, mut v) }
+        if s.editor is .Failed(f, _) && f.action is .Edit { s.identity(f, known, w, p, mut v) }
         if s.editor is .Editing(f) {
             if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
             else if f.action is .Edit {
                 v.col("settings", ui.Box { w: .Fixed(w), h: .Hug, gap: 20.0 }) { mut v =>
-                    f.identity(known, w, p, mut v)
+                    s.identity(f, known, w, p, mut v)
                     v.scope("attached", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
                         s.projects.draw(w, p, mut v)
                     }
+                    v.scope("options", { (move m: client.bot_pages.Msg) -> Msg => .Talk(f.key(), move m) }) { mut v =>
+                        s.pages.model_section(f.key(), w, p, mut v)
+                    }
                 }
-            } else { f.identity(known, w, p, mut v) }
+            } else { s.identity(f, known, w, p, mut v) }
         }
     }
 }
@@ -122,7 +126,9 @@ priv fn Form.portrait(f: Form, size: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         badge(mut v, "circle", f.look, ui.Rect.new(0.0, 0.0, side, side))
     }
 }
-priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.identity(
+    s: State, f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
     let machine = if f.host is .Sandbox(profile) { "Sandbox · ${profile.name}" }
         else if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
     v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
@@ -144,7 +150,12 @@ priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit
             kit.form_group(mut v, "model", "Model", "", w, p) { mut v => f.model_picker(w, p, mut v) }
         }
         if f.action is .Fork {
-            kit.form_group(mut v, "agents", "Agents", "Move all agents to the new bot.", w, p) { mut v =>
+            let source = if s.find(f.key()) is .Some(b) { b.name.clone() } else { "this bot" }
+            let target = std.text.trim(f.name)
+            let name = if target.is_empty() { "the new bot" } else { target.clone() }
+            let detail = if f.transfer { "All agents belonging to $source will be transferred to $name." }
+                else { "All agents will stay with $source." }
+            kit.form_group(mut v, "agents", "Agents", detail, w, p) { mut v =>
                 let label = "Transfer All Agents"
                 kit.form_row(mut v, "line", kit.FormRow { title: label.clone(), w, is_first: true }, p) { mut v =>
                     kit.switch(mut v, "transfer", label, f.transfer, kit.Switch {}, p) { on => .Editor(.Transfer(on)) }
@@ -177,4 +188,19 @@ priv fn picker(mut v: ui.View<Msg>, value: str, w: f32, p: kit.Palette) -> kit.P
     let look = kit.PopUpButton { is_borderless: true }
     look.w = std.num.min(kit.max_form_control_width(w), kit.pop_up_button_width(mut v, value, look, p.metrics))
     move look
+}
+
+fn Form.key(f: Form) -> str { "bot:${f.machine.text}:${f.id}" }
+
+pub fn State.ask_model(s: State) -> Option<Msg> needs { client.models.Models } {
+    let .Editing(f) = s.editor else { return .None }
+    if !(f.action is .Edit) { return .None }
+    let key = f.key()
+    let m = s.pages.ask_model(key) ?? return .None
+    .Some(.Talk(move key, move m))
+}
+
+pub fn State.model_event(s: State, e: client.models.Event) -> Option<Msg> {
+    let (key, m) = s.pages.model_event(e)?
+    .Some(.Talk(move key, move m))
 }

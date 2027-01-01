@@ -224,3 +224,9 @@ pub fn State.end_presentation(mut s: State) {
 }
 
 pub fn State.favorite_models(mut s: State, saved: str) { s.composer.favorite_models(saved) }
+
+pub fn State.model_section(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("model", { (move m: client.composer.Msg) -> Msg => .Composer(move m) }) { mut v =>
+        s.composer.model_section(w, p, mut v)
+    }
+}

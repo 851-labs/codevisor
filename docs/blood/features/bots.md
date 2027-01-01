@@ -27,10 +27,6 @@ Related Swift tests include [BotEditorModel](../../../packages/swift/CodevisorCo
 
 ## Left
 
-- [ ] (M) Change an existing bot’s session model and effort from Edit Bot.
-- [ ] (M) Choose whether to move my agents when I fork a bot.
-- [ ] (S) See what deleting a bot loses, including unpushed work, and recover if deletion fails.
-- [ ] (M) Inspect a hosted agent while its project loads and return to the same split when it closes, disappears or is archived.
 - [ ] (M) Open Full Transcript in a separate window and see when history is unavailable.
 - [ ] (M) Attach an existing Git project, create or clone one and remove the last project. Explain blocked removals and incompatible folders.
 - [ ] (L) Use bots on another machine, keep cached bots while offline and catch up on changes when it reconnects.
@@ -41,7 +37,7 @@ On Linux a scratch server exercised creating a bot without projects, saving mode
 
 Dragging a bot between groups persisted after restart. The server returned the selected face, hat, glasses and colors after a save, and the accessories were gone after choosing None. Cancel restored the earlier selections. A reply with a picture loaded a thumbnail and opened the window’s Preview. A refresh after 52 messages caught up across a missing page while keeping the older cached rows. Refused moves still need fault testing.
 
-On a scratch server, requests for input and approval and a failed turn each changed the sidebar as the events arrived. With reduced motion, two captures of a working face were identical. Resizing a split, entering a thread and returning preserved the divider position. Moving the second pane kept the chat open. Renaming the bot updated its pane title without losing the draft or the neighboring tab. The hosted agent case has only run in tests.
+On a scratch server, requests for input and approval and a failed turn each changed the sidebar as the events arrived. With reduced motion, two captures of a working face were identical. Resizing a split, entering a thread and returning preserved the divider position. Moving the second pane kept the chat open. Renaming the bot updated its pane title without losing the draft or the neighboring tab.
 
 Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot and Edit Mascot in both appearances. The plain name field keeps a keyboard ring so Tab always shows which control is active. The sample model catalog differs by harness. The shared chat controls, accessory shapes and sheet spacing still differ. The 2× Linux pictures check the body against light and dark backgrounds. A working bot moves only while visible and with motion enabled.
 
@@ -58,11 +54,13 @@ Swift comparisons cover the list, conversation, split, thread, New Bot, Edit Bot
 
 ## Blood client notes
 
+A local fork starts with Transfer All Agents on, as in Swift. Turning it off says who keeps the agents. On a Linux scratch server a hosted agent stayed with the source on the first fork and moved to the second fork. Inspecting it and going back preserved the bot and file split. Archiving it during inspection restored those same two panes. The deletion warning names the bot and explains the loss of unpushed work. Disconnecting the scratch server during deletion kept the bot. Retrying after reconnecting showed the confirmation again and removed only the confirmed fork.
+
 A server-attributed greeting adds a centered Bot created marker at the beginning of the conversation. The creation time is available to screen readers. The first public message starts its own local time group. On Linux two scratch questions had one time heading between them and the marker in light and dark, including after reopening.
 
 New Bot groups models by signed-in harness and starts with its current model. On Linux the scratch server stored a different model chosen with the keyboard. With its test harness disabled, New Bot showed the empty state and Edit Bot still saved a new name. Rechecking availability kept the draft while the harness came back. Disconnecting during a rename left the name editable. One click on Try Again saved the corrected name after reconnecting.
 
-To change a bot’s instructions, split the conversation, choose File and open AGENTS.md. Edit the Notes section below the server-managed instructions. Two successive edits saved to the scratch bot’s own workspace. Swift also uses the workspace file. Its editor can additionally change an existing session’s model where a controller is available.
+To change a bot’s instructions, split the conversation, choose File and open AGENTS.md. Edit the Notes section below the server-managed instructions. Two successive edits saved to the scratch bot’s own workspace. Swift also uses the workspace file. Edit Bot changes a connected session’s model and parameters immediately, using the same picker state as the chat. A scratch bot retained a new model, reasoning effort and speed after reopening.
 
 The shared transcript draws outgoing messages in the accent color and replies in bubbles. Both direct conversations and threads show local time on the first message and after gaps over fifteen minutes. A scratch server delivered a reply after an eighteen-minute gap. Its timestamp and both sides of the conversation stayed in place after splitting. The comparison sample keeps the bot working to cover the animated face and stop control.
 

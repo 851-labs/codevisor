@@ -32,7 +32,7 @@ pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Lay
     if !s.quotes.shown.is_empty() { extra += 30.0 }
     // Reserve the busy row even before an answer starts. Typing the first letter
     // must not move the editor when Send appears alongside Stop.
-    let controls = if w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
+    let controls = if s.model_surface is .Inline && w < 320.0 && !(s.picker is .Initial) { SIDE + 4.0 } else { 0.0 }
     let c = Layout { w, menu, controls, extra, look: move look, flow: move flow }
     if s.model_notice() is .Some(_) { c.reserve_notice() }
     c

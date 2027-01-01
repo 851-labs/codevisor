@@ -3,7 +3,9 @@ namespace client.composer
 
 enum Preview { Small, Large }
 
+pub enum ModelSurface { Inline, Settings }
 pub struct State {
+    pub model_surface: ModelSurface = .Inline
     priv tips: kit.TooltipState = kit.TooltipState.new()
     priv sync: DraftSync = .First
     priv search: Search = .Closed
@@ -60,6 +62,7 @@ pub enum Msg {
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, OpenControl(Control)
     Rechecking(core.RequestId)
     Pick(client.models.OptionId, str)
+    Setting(client.models.OptionId)
     File(FileMsg), Uploaded(client.uploads.Event)
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }
     SendPressed, QueuePressed, StopPressed, StopButton
@@ -122,6 +125,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
             s.picker_title = s.picker.title()
         }
         .OpenControl(control) => s.open_control(control, mut cmds)
+        .Setting(option) => s.setting(option, mut cmds)
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field

@@ -30,7 +30,7 @@ priv fn open_control_menu(h: client.models.Harness, control: Control, mut cmds: 
 }
 
 fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    if room < 48.0 || s.picker is .Initial { return }
+    if s.model_surface is .Settings || room < 48.0 || s.picker is .Initial { return }
     match s.picker {
         .Ready(h) => draw_options(h, room, p, mut v)
         .Draft(d) => if d.catalog is .Ready { all, selected } {
@@ -116,4 +116,72 @@ priv fn option_widths(room: f32, model: f32, effort: f32, mode: f32) -> (f32, f3
     let level = std.num.min(effort, available - std.num.min(mode, half))
     let kind = std.num.min(mode, available - level)
     (std.num.min(model, room - level - kind), level, kind)
+}
+
+/// Present the current chat's model and parameters in a settings sheet. The composer
+/// owns the selection, optimistic pick, confirmation and rollback in both places.
+pub fn State.model_section(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let detail = if s.picker is .Refused(_, why) { why.clone() } else { "" }
+    kit.form_group(mut v, "session", "Model", detail, w, p) { mut v =>
+        match s.picker {
+            .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) => {
+                let row = kit.FormRow { title: "Loading Models…", w, is_first: true }
+                kit.form_row(mut v, "loading", row, p) { mut v =>
+                    kit.spinner(mut v, "wait", "Loading Models…", 16.0, p)
+                }
+            }
+            .Failed(why) => {
+                let row = kit.FormRow { title: why.clone(), w, is_first: true }
+                kit.form_row(mut v, "error", row, p) { mut v =>
+                    kit.button(mut v, "retry", "Retry", kit.Button {}, p, .OpenPicker)
+                }
+            }
+            .Ready(h) | .Refused(h, _) => model_rows(h, true, w, p, mut v)
+            .Pending(h, _) | .Saving(_, h, _) => model_rows(h, false, w, p, mut v)
+            .Draft(_) => {}
+        }
+    }
+}
+
+priv fn model_rows(h: client.models.Harness, enabled: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let first = true
+    for model in [true, false] {
+        for opt in h.options {
+            let .Config(id) = opt.id else { continue }
+            if id == "mode" || opt.choices.is_empty() { continue }
+            if (id == "model") != model { continue }
+            let name = opt.current.clone()
+            for choice in opt.choices { if choice.value == opt.current { name = choice.title.clone() } }
+            let row = kit.FormRow { title: opt.title.clone(), w, is_first: first }
+            kit.form_row(mut v, id, row, p) { mut v =>
+                let look = kit.PopUpButton {
+                    is_borderless: true
+                    state: kit.ControlState { is_enabled: enabled }
+                }
+                let wide = kit.pop_up_button_width(mut v, name, look, p.metrics)
+                look.w = std.num.min(kit.max_form_control_width(w), wide)
+                kit.pop_up_button(mut v, "value", opt.title, name, look, p, .Setting(opt.id.clone()))
+            }
+            first = false
+        }
+    }
+    if first {
+        let empty = kit.FormRow { title: "No models available", w, is_first: true }
+        kit.form_value(mut v, "empty", empty, "", p)
+    }
+}
+
+fn State.setting(s: State, option: client.models.OptionId, mut cmds: ui.Cmds<Msg>) {
+    if s.picker is .Ready(h) | .Refused(h, _) {
+        for opt in h.options {
+            if opt.id != option { continue }
+            let menu = ui.Menu.new<Msg>()
+            for item in opt.choices {
+                menu.item(item.title, .Pick(opt.id.clone(), item.value.clone()))
+                menu.checked(item.value == opt.current)
+            }
+            cmds.pop_up(move menu)
+            return
+        }
+    }
 }

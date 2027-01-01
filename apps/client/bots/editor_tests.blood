@@ -3,7 +3,7 @@ namespace client.bots
 test "fork sends a separate model selection and an explicit agent transfer choice" {
     let form = Form {
         action: .Fork, machine: client.workspaces.MachineId { text: "test" }, id: "source", name: "  Ink  "
-        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }, transfer: true
+        look: api.BotMascot { color: "sunny", hat: "none", eyewear: "none" }
         models: .Ready([client.workspaces.BotModel {
             harness: "test", option: "model", value: "deep", title: "Deep"
         }])
@@ -11,6 +11,9 @@ test "fork sends a separate model selection and an explicit agent transfer choic
     let .Fork(id, request) = form.request() else { return assert false }
     assert id == "source" && request.name == .Some("Ink")
     assert request.move_agents == .Some(true)
+    form.transfer = false
+    let .Fork(_, keep) = form.request() else { return assert false }
+    assert keep.move_agents == .Some(false)
     assert request.config_selections is .Some(config) && config.lookup("model") == .Some("deep")
 }
 
