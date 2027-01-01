@@ -72,7 +72,7 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
     menu.line()
     let tree = s.tabs[i].panes.tree
     let pane = tree.focused()
-    if tree.is_hidden(pane) {
+    if tree.is_hidden(pane) || s.window_of(id, pane).is_some() {
         menu.item("Return to Workspace", .Card(id.clone(), pane, .Return))
     } else if tree.docked_count() > 1 {
         menu.item("Float Pane", .Card(id.clone(), pane, .Float))
@@ -80,6 +80,8 @@ fn State.menu(s: State, id: str, mut cmds: ui.Cmds<Msg>) {
         menu.enabled(can_move)
         menu.item("Move to New Window", .Card(id.clone(), pane, .Window))
         menu.enabled(can_move)
+    } else if s.tabs[i].leaves.len() == 1 && s.tabs[i].leaves[0].content is .Browser(_) {
+        menu.item("Move to New Window", .Card(id.clone(), pane, .Window))
     }
     menu.item("Close Tab", .Tab(.Close(id.clone())))
     menu.enabled(s.tabs.len() == 1 || s.strip[i].can_close)

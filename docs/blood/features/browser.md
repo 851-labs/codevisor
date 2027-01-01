@@ -13,15 +13,15 @@
 - [x] (M) Find on the focused page with ⌘F and ⌘G or ⌘⇧G. Zoom in, out and reset without triggering chat shortcuts.
 - [x] (M) Track active, complete, canceled and failed downloads. Cancel, open, reveal in Finder or clear them.
 - [ ] (L) Cover a live or scrolling page with a sheet, palette or split drag without a flash or stale interactive picture. Freeze hidden pages, release memory and reload safely when needed.
-- [ ] (M) Move a live page into a separate browser window and back to the workspace. waits for client-layout
-- [ ] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
+- [x] (M) Move a live page into a separate browser window and back to the workspace.
+- [x] (M) Open Developer Tools with ⌘⌥I and switch between responsive, phone (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) views. Set width and height from 1 to 10,000, rotation, pixel ratio from 0.1 to 8, mobile and touch options, reset and see resize failures.
 - [ ] (L) Let a connected chat open, select, control and close only its own pages, with permission prompts, download progress and device emulation. Refuse missing or disconnected targets and requests to quit the app. waits for client-control to connect the chat to its pages through the existing browser host socket
 
 ## Browse
 
 - Open a browser in the workspace on the target machine. Restore its address or start at Google. Address field accepts HTTP(S) or search, suggests history and remote completions. Preserve focus while editing. Show blank/invalid, starting, first paint, loading with Stop, ready, failed with Back/Try Again and closed. Keep URL, title and favicon in the pane.
 - Back, Forward, Reload, ignore cache, open link in new tab, handle popups and page dialogs including Leave/Stay for unsaved work. Open in a separate browser window and return to workspace. Handle hidden pages, frozen snapshots, memory release and reload. A retained image is not interactive.
-- Open Location ⌘L, Developer Tools ⌘⌥I, Reload ⌘R, ignore cache ⌘⇧R, Zoom ⌘+ or ⌘=, ⌘−, reset ⌘0. Find on Page ⌘F, next ⌘G, previous ⌘⇧G. Browser focus takes precedence over transcript actions.
+- Open Location ⌘L, Developer Tools ⌘⌥I, device sizes ⌘⌥M, Reload ⌘R, ignore cache ⌘⇧R, Zoom ⌘+ or ⌘=, ⌘−, reset ⌘0. Find on Page ⌘F, next ⌘G, previous ⌘⇧G. Browser focus takes precedence over transcript actions.
 - Responsive viewport, phone 390×844, tablet 820×1180, desktop 1440×900, manual width/height 1–10000, rotate, pixel ratio 0.1–8, mobile, touch and reset. Surface resize failure. Downloads menu tracks active, complete, canceled and failed transfers. Cancel, Open, Show in Finder or Clear.
 - Scope browser automation to the connected chat and its targets. Support target creation, activation, attachment and closure, permission prompts, download progress and emulated devices. Reject missing chat/target, disconnected session and attempts to close the app. Distinguish DNS, connection, proxy, secure connection, offline and redirect failures.
 

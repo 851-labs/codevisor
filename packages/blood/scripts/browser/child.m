@@ -43,7 +43,7 @@ static BOOL save(uint32_t slot) {
     return [png writeToFile:@"build/cef/child.png" atomically:YES];
 }
 
-static BOOL load(NSView *container, uint32_t slot) {
+static BOOL load(NSView *container, uint32_t slot, double start) {
     NSString *html = @"<title>Emoji picker</title><main style='font:20px system-ui;max-width:540px;margin:15% auto'>"
                      @"<h1>Emoji picker</h1><p>Find a symbol by name.</p><p>👋 🖐 ✋ 👍 👏</p></main>";
     NSString *encoded = [[html dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
@@ -83,9 +83,56 @@ static BOOL load(NSView *container, uint32_t slot) {
         if (event[@"error"] || event[@"closed"]) return NO;
         if ([event[@"title"] isEqual:expected]) title = YES;
         if (event[@"finished"]) web_action(slot, 8, NULL, 0);
-        if (event[@"picture"]) return title && save(slot);
+        if (event[@"picture"]) {
+            if (!title || !save(slot)) return NO;
+            if (slot == 1) fprintf(stderr, "Cold to first saved PNG: %.1f ms\n",
+                                   (NSProcessInfo.processInfo.systemUptime - start) * 1000);
+            if (port) return YES;
+            NSDictionary *device = @{@"id":@1, @"width":@390, @"height":@844, @"ratio":@2,
+                                     @"touch":@YES, @"mobile":@YES};
+            NSData *params = [NSJSONSerialization dataWithJSONObject:device options:0 error:NULL];
+            web_action(slot, 26, params.bytes, params.length);
+        }
+        if (event[@"resize"]) {
+            if (![event[@"resize"][@"ok"] boolValue]) return NO;
+            NSString *query = @"screen.width===390 && screen.height===844 && devicePixelRatio===2"
+                               " && navigator.maxTouchPoints>0";
+            NSDictionary *test = @{@"id":@1, @"expression":query};
+            NSData *check = [NSJSONSerialization dataWithJSONObject:test options:0 error:NULL];
+            web_action(slot, 23, check.bytes, check.length);
+        }
+        if (event[@"activity"]) {
+            if (![event[@"activity"][@"safe"] boolValue]) return NO;
+            web_action(slot, 24, NULL, 0);
+            web_action(slot, 25, NULL, 0);
+            return YES;
+        }
     }
     return NO;
+}
+
+static BOOL releaseHidden(NSView *container) {
+    @autoreleasepool {
+        for (int i = 2; i <= 5; ++i) web_action(i, 7, NULL, 0);
+        NSArray *views = container.subviews;
+        for (NSUInteger i = 1; i < views.count; ++i) [views[i] removeFromSuperview];
+    }
+    NSMutableIndexSet *waiting = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(2, 4)];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (waiting.count && deadline.timeIntervalSinceNow > 0) @autoreleasepool {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        for (int i = 2; i <= 5; ++i) {
+            uint8_t bytes[8192];
+            size_t n = web_take(i, bytes, sizeof bytes);
+            if (!n || n > sizeof bytes) continue;
+            NSData *data = [NSData dataWithBytes:bytes length:n];
+            NSDictionary *event = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (event[@"closed"]) [waiting removeIndex:i];
+        }
+    }
+    if (waiting.count) return NO;
+    measure(1);
+    return YES;
 }
 
 int main(void) {
@@ -101,12 +148,11 @@ int main(void) {
         @autoreleasepool {
             NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 960, 600)
                 styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
-            for (int i = 1; i <= 5; i++) {
-                if (!load(window.contentView, i)) { valid = NO; break; }
-                if (i == 1) fprintf(stderr, "Cold to first saved PNG: %.1f ms\n",
-                                    (NSProcessInfo.processInfo.systemUptime - start) * 1000);
+            for (int i = 1; i <= 5; i++) @autoreleasepool {
+                if (!load(window.contentView, i, start)) { valid = NO; break; }
                 if (i == 1 || i == 5) measure(i);
             }
+            if (valid) valid = releaseHidden(window.contentView);
             window.contentView = nil;
         }
         web_stop();

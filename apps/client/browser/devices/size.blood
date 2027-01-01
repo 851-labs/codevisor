@@ -1,0 +1,104 @@
+namespace client.browser
+
+enum Status { Normal, Applying, Applied, Problem(str) }
+enum Input { Mouse, Touch, MobileMouse, MobileTouch }
+struct Device {
+    width: str = "390", height: str = "844", ratio: str = "2"
+    input: Input = .MobileTouch
+    id: u64 = 0, status: Status = .Normal
+}
+@derive(Copy) pub enum Preset { Responsive, Phone, Tablet, Desktop }
+pub enum SizeMsg { Menu, Select(Preset), Width(str), Height(str), Ratio(str), Mobile, Touch, Rotate, Apply, Reset }
+
+priv fn Device.metrics(d: Device) -> Option<webview.Metrics> {
+    let width = std.num.parse_u64(d.width) ?? return .None
+    let height = std.num.parse_u64(d.height) ?? return .None
+    let ratio = std.num.parse_f64(d.ratio) ?? return .None
+    if width < 1 || width > 10000 || height < 1 || height > 10000 || !(ratio >= 0.1 && ratio <= 8.0) {
+        return .None
+    }
+    let mobile = d.input is .MobileMouse | .MobileTouch
+    let touch = d.input is .Touch | .MobileTouch
+    .Some(webview.Metrics { id: d.id, width, height, ratio, mobile, touch })
+}
+
+priv fn Device.preset(p: Preset, id: u64) -> Device {
+    match p {
+        .Responsive => Device { width: "1024", height: "768", ratio: "1", input: .Mouse, id }
+        .Phone => Device { id }
+        .Tablet => Device { width: "820", height: "1180", id }
+        .Desktop => Device { width: "1440", height: "900", ratio: "1", input: .Mouse, id }
+    }
+}
+
+fn Device.change(mut d: Device, m: SizeMsg, mut cmds: ui.Cmds<Msg>) -> Option<webview.Command> {
+    match m {
+        .Menu => {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Responsive", .Size(.Select(.Responsive)))
+            menu.item("Phone · 390 × 844", .Size(.Select(.Phone)))
+            menu.item("Tablet · 820 × 1180", .Size(.Select(.Tablet)))
+            menu.item("Desktop · 1440 × 900", .Size(.Select(.Desktop)))
+            menu.line()
+            menu.item("Mobile", .Size(.Mobile))
+            menu.checked(d.input is .MobileMouse | .MobileTouch)
+            menu.item("Touch", .Size(.Touch))
+            menu.checked(d.input is .Touch | .MobileTouch)
+            cmds.pop_up(move menu)
+            return .None
+        }
+        .Width(w) => { d.width = w.clone(); return .None }
+        .Height(h) => { d.height = h.clone(); return .None }
+        .Ratio(r) => { d.ratio = r.clone(); return .None }
+        .Select(p) => d = Device.preset(p, d.id)
+        .Mobile => d.input = if d.input is .MobileTouch | .MobileMouse { .Mouse } else { .MobileTouch }
+        .Touch => d.input = match d.input {
+            .Mouse => .Touch, .Touch => .Mouse, .MobileMouse => .MobileTouch, .MobileTouch => .MobileMouse
+        }
+        .Rotate => {
+            let w = d.width.clone()
+            d.width = d.height.clone()
+            d.height = move w
+        }
+        .Reset => {
+            d.id += 1
+            d.status = .Applying
+            let size = webview.Metrics { id: d.id, width: 0, height: 0, ratio: 1.0, mobile: false, touch: false }
+            return .Some(.Resize(size))
+        }
+        .Apply => {}
+    }
+    d.id += 1
+    let .Some(size) = d.metrics() else {
+        d.status = .Problem("Use 1–10000 pixels and a pixel ratio from 0.1 to 8.")
+        return .None
+    }
+    d.status = .Applying
+    .Some(.Resize(size))
+}
+
+fn Device.answer(mut d: Device, result: webview.ResizeResult) {
+    if d.id != result.id { return }
+    d.status = if !result.ok { .Problem("Couldn’t resize the page.") } else { .Applied }
+}
+
+fn State.dimensions(s: State, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.device.status is .Normal { return }
+    let bar = ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, gap: kit.SPACE_XS }
+    v.row("devices", bar) { mut v =>
+        let small = kit.Button { size: .Small }
+        kit.button(mut v, "sizes", "Dimensions", small, p, .Size(.Menu))
+        let d = s.device
+        if width > 440.0 {
+            let field = kit.TextField { w: 58.0 }
+            kit.text_field(mut v, "width", "Width", d.width, field, p) { move t => .Size(.Width(move t)) }
+            kit.text_field(mut v, "height", "Height", d.height, field, p) { move t => .Size(.Height(move t)) }
+            kit.text_field(mut v, "ratio", "DPR", d.ratio, field, p) { move t => .Size(.Ratio(move t)) }
+            kit.button(mut v, "apply", "Apply", small, p, .Size(.Apply))
+        }
+        kit.icon_button(mut v, "rotate", "Rotate", client.icons.Icon.RotateRight.symbol(),
+            kit.IconButton { role: .Ghost, side: 24.0 }, p, .Size(.Rotate))
+        kit.button(mut v, "reset", "Reset", small, p, .Size(.Reset))
+    }
+    if s.device.status is .Problem(text) { kit.field_error(mut v, "resize", text, width, p) }
+}

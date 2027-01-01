@@ -7,6 +7,9 @@ fn State.pane_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
             let spec = dev_tools.window.spec("Pane-${pane.key.hash()}", ui.Size { w: 820.0, h: 680.0 }, s.appearance)
             spec.least = ui.Size { w: 320.0, h: 332.0 }
             spec.faces = kit.theme_fonts()
+            if page.window_content(pane.key) is .Some((_, _, .Browser { .. })) {
+                browser_keys(mut spec.own_keys)
+            }
             for command in [Command.Close, .CloseWindow] {
                 if s.commands.keymap.keys_in(command.id(), []) is .Some(keys) && keys.chords().len() == 1 {
                     spec.own_keys.push(keys.chords()[0].to_menu_keys())

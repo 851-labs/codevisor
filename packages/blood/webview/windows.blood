@@ -1,0 +1,27 @@
+namespace webview
+
+pub fn Window.remember(mut w: Window, key: ui.Id, host: u64) {
+    if w.windows.find_index({ item => item.0 == key }) is .Some(i) { w.windows[i].1 = host }
+    else { w.windows.push((key, host)) }
+}
+
+fn Window.parent(w: Window, page: Page) -> u64 {
+    for pair in w.parents { if pair.0 == page { return pair.1 } }
+    w.host
+}
+
+/// The native page moves with its pane. Image handles belong to the old renderer.
+pub fn Window.place(mut w: Window, page: Page, outside: Option<ui.Id>) -> bool needs { Pages } {
+    let next = w.host
+    if outside is .Some(key) {
+        let i = w.windows.find_index({ one => one.0 == key }) ?? return false
+        next = w.windows[i].1
+    }
+    let i = w.parents.find_index({ pair => pair.0 == page }) ?? return false
+    let old = w.parents[i].1
+    if old == next || !Pages.transfer(page, old, next) { return false }
+    w.parents[i].1 = next
+    for image in w.pictures { if image.0 == page { Pages.release(old, image.1) } }
+    w.pictures.retain { image => image.0 != page }
+    true
+}

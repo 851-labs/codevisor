@@ -21,12 +21,7 @@ priv fn State.ask_for_main(s: State, raised: u64, mut sh: ui.app.Shell<WindowId,
     let spec = dev_tools.window.spec("Codevisor", s.tools.headless.size ?? DEFAULT_SIZE, s.appearance)
     spec.least = MIN_SIZE
     spec.former_kind = FORMER_PLACE
-    let shortcuts: Vec<u32> = ['l', 'r', 'k', 'w', 'f', 'g', '+', '=', '-', '0']
-    for ch in shortcuts {
-        spec.own_keys.push(ui.keys(.Char { ch }, ui.Mods { cmd: true }))
-    }
-    spec.own_keys.push(ui.keys(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }))
-    spec.own_keys.push(ui.keys(.Char { ch: 'r' }, ui.Mods { cmd: true, shift: true }))
+    browser_keys(mut spec.own_keys)
     spec.faces = kit.theme_fonts()
     sh.window(.Main, s.title(), move spec, .Run(Command.CloseWindow.id()))
     sh.on_open(.Start)
@@ -296,4 +291,15 @@ priv fn State.draw_page(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<
             }
         }
     }
+}
+
+fn browser_keys(mut keys: Vec<ui.KeyChord>) {
+    let shortcuts: Vec<u32> = ['l', 'r', 'k', 'w', 'f', 'g', '+', '=', '-', '0']
+    for ch in shortcuts {
+        keys.push(ui.keys(.Char { ch }, ui.Mods { cmd: true }))
+    }
+    keys.push(ui.keys(.Char { ch: 'm' }, ui.Mods { cmd: true, opt: true }))
+    keys.push(ui.keys(.Char { ch: 'i' }, ui.Mods { cmd: true, opt: true }))
+    keys.push(ui.keys(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }))
+    keys.push(ui.keys(.Char { ch: 'r' }, ui.Mods { cmd: true, shift: true }))
 }

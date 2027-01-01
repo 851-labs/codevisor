@@ -21,11 +21,27 @@ static int32_t holdWindow(uint32_t slot, uint64_t view) {
     offscreen[@(slot)] = win;
     return 1;
 }
+static NSMutableDictionary<NSNumber *, NSView *> *containers;
 extern uint64_t blood_mac_surface_view(uint64_t host, uint64_t slot, uint64_t view);
 int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view) {
     @autoreleasepool {
         uint64_t attached = blood_mac_surface_view(host, slot, view);
-        if (!view || !attached) return holdWindow(slot, view);
+        if (!view) {
+            [containers removeObjectForKey:@(slot)];
+            return holdWindow(slot, 0);
+        }
+        if (!attached) return holdWindow(slot, view);
+        if (!containers) containers = [NSMutableDictionary new];
+        containers[@(slot)] = (__bridge NSView *)(void *)(uintptr_t)view;
+        return 1;
+    }
+}
+int32_t web_transfer(uint32_t slot, uint64_t from, uint64_t to) {
+    @autoreleasepool {
+        NSView *view = containers[@(slot)];
+        if (!view) return 0;
+        if (!blood_mac_surface_view(to, slot, (uintptr_t)(__bridge void *)view)) return 0;
+        blood_mac_surface_view(from, slot, 0);
         return 1;
     }
 }
@@ -80,6 +96,7 @@ void web_stop(void) {
 @interface WebContainer : NSView
 @property(nonatomic) uint32_t slot;
 @property(nonatomic, copy) NSString *initial;
+@property(nonatomic, copy) NSDictionary *device;
 - (void)changed;
 @end
 
@@ -308,6 +325,7 @@ static NSMutableDictionary *updateSlot(NSNumber *slot) {
 static NSMutableDictionary *update(cef_browser_t *browser) {
     return updateSlot(slots[@(browser->get_identifier(browser))]);
 }
+static void resizePage(cef_browser_t *, NSNumber *, const uint8_t *, size_t);
 @implementation WebContainer
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
@@ -320,6 +338,10 @@ static NSMutableDictionary *update(cef_browser_t *browser) {
 }
 - (void)settled {
     cef_browser_t *b = browsers[@(self.slot)].pointerValue;
+    if (b && self.device) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:self.device options:0 error:NULL];
+        resizePage(b, @(self.slot), data.bytes, data.length);
+    }
     if (b) update(b)[@"changed"] = @YES;
 }
 @end
@@ -329,11 +351,103 @@ static NSMutableDictionary<NSNumber *, NSArray *> *sizes;
 static NSMutableDictionary<NSNumber *, NSNumber *> *requests;
 static int sequence;
 
+// The observer also receives unrelated DevTools messages. Identify our own calls by id.
+static NSMutableDictionary<NSNumber *, NSDictionary *> *activity;
+static dispatch_source_t pressure;
+
+static void watchPressure(void) {
+    pressure = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0,
+        DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL, dispatch_get_main_queue());
+    if (!pressure) return;
+    dispatch_source_set_event_handler(pressure, ^{
+        for (NSNumber *key in browsers.allKeys) updateSlot(key)[@"pressure"] = @YES;
+    });
+    dispatch_resume(pressure);
+}
+
+static void activityResult(NSNumber *slot, BOOL safe) {
+    NSDictionary *request = activity[slot];
+    if (!request) return;
+    updateSlot(slot)[@"activity"] = @{@"id":request[@"id"], @"safe":@(safe)};
+    [activity removeObjectForKey:slot];
+}
+static BOOL sendMethod(cef_browser_host_t *host, int identifier, NSString *method, NSDictionary *params) {
+    NSDictionary *request = @{@"id":@(identifier), @"method":method, @"params":params};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
+    return data && host->send_dev_tools_message(host, data.bytes, data.length);
+}
+
+static void inspect(cef_browser_t *b, NSNumber *slot, int action, const uint8_t *bytes, size_t length) {
+    cef_browser_host_t *host = b->get_host(b);
+    if (action == 22) {
+        cef_window_info_t info = {.size = sizeof(info), .runtime_style = CEF_RUNTIME_STYLE_ALLOY};
+        cef_browser_settings_t settings = {.size = sizeof(settings)};
+        static cef_client_t tools = {.base = BASE(cef_client_t)};
+        host->show_dev_tools(host, &info, &tools, &settings, NULL);
+    } else if (action == 23) {
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        NSDictionary *check = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        int identifier = ++sequence;
+        activity[slot] = @{@"id":check[@"id"], @"call":@(identifier)};
+        NSDictionary *params = @{@"expression":check[@"expression"], @"returnByValue":@YES};
+        if (host->has_dev_tools(host) || !registrations[slot] ||
+            !sendMethod(host, identifier, @"Runtime.evaluate", params)) activityResult(slot, NO);
+    } else {
+        sendMethod(host, ++sequence, @"Page.setWebLifecycleState", @{@"state":action == 24 ? @"frozen" : @"active"});
+    }
+    RELEASE(host);
+}
+
+static NSMutableDictionary<NSNumber *, NSDictionary *> *resizes;
+static void resizeResult(NSNumber *slot, BOOL ok) {
+    updateSlot(slot)[@"resize"] = @{@"id":resizes[slot][@"id"], @"ok":@(ok)};
+    [resizes removeObjectForKey:slot];
+}
+
+static void resizePage(cef_browser_t *browser, NSNumber *slot, const uint8_t *bytes, size_t length) {
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    NSDictionary *size = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (!size) return;
+    cef_browser_host_t *host = browser->get_host(browser);
+    NSView *child = (__bridge NSView *)host->get_window_handle(host);
+    WebContainer *container = (WebContainer *)child.superview;
+    CGFloat w = [size[@"width"] doubleValue], h = [size[@"height"] doubleValue];
+    NSRect bounds = container.bounds;
+    BOOL reset = w == 0 && h == 0;
+    CGFloat scale = reset ? 1 : MIN(1, MIN(NSWidth(bounds) / w, NSHeight(bounds) / h));
+    NSString *method = reset ? @"Emulation.clearDeviceMetricsOverride" : @"Emulation.setDeviceMetricsOverride";
+    NSDictionary *params = reset ? @{} : @{@"width":@(w), @"height":@(h), @"scale":@(scale),
+        @"dontSetVisibleSize":@YES, @"deviceScaleFactor":size[@"ratio"], @"mobile":size[@"mobile"]};
+    int first = ++sequence, second = ++sequence;
+    resizes[slot] = @{@"id":size[@"id"], @"first":@(first), @"second":@(second)};
+    if (!registrations[slot] || !(scale > 0) || !sendMethod(host, first, method, params) ||
+        !sendMethod(host, second, @"Emulation.setTouchEmulationEnabled", @{@"enabled":size[@"touch"]})) {
+        resizeResult(slot, NO);
+    } else {
+        container.device = reset ? nil : size;
+        child.autoresizingMask = reset ? NSViewWidthSizable | NSViewHeightSizable : NSViewNotSizable;
+        child.frame = reset ? bounds : NSMakeRect((NSWidth(bounds) - w*scale)/2, (NSHeight(bounds) - h*scale)/2,
+                                                   w*scale, h*scale);
+    }
+    RELEASE(host);
+}
+
 static void result(cef_dev_tools_message_observer_t *self, cef_browser_t *b, int identifier, int success,
                    const void *bytes, size_t size) {
     NSNumber *slot = slots[@(b->get_identifier(b))];
     RELEASE(b);
-    if (!slot || ![requests[slot] isEqual:@(identifier)]) return;
+    if (!slot) return;
+    if ([resizes[slot][@"first"] isEqual:@(identifier)] || [resizes[slot][@"second"] isEqual:@(identifier)]) {
+        if (!success || [resizes[slot][@"second"] isEqual:@(identifier)]) resizeResult(slot, success);
+        return;
+    }
+    if ([activity[slot][@"call"] isEqual:@(identifier)]) {
+        NSData *data = [NSData dataWithBytes:bytes length:size];
+        NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        activityResult(slot, [json[@"result"][@"value"] isEqual:@YES]);
+        return;
+    }
+    if (![requests[slot] isEqual:@(identifier)]) return;
     NSData *reply = [NSData dataWithBytes:bytes length:size];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *json = success ? [NSJSONSerialization JSONObjectWithData:reply options:0 error:NULL] : nil;
@@ -690,6 +804,8 @@ static void closed(cef_life_span_handler_t *self, cef_browser_t *b) {
     NSNumber *slot = slots[key];
     if (slot) {
         clearDialog(slot);
+        [activity removeObjectForKey:slot];
+        [resizes removeObjectForKey:slot];
         for (WebTransfer *transfer in transfers[slot].allValues) {
             if (transfer.callback) [reserved removeObject:transfer.path];
         }
@@ -828,6 +944,9 @@ static BOOL startPage(WebContainer *view, NSString *value, const uint8_t *bytes,
 
 uint64_t web_open(uint32_t slot, const uint8_t *url, size_t length, const uint8_t *proxy, size_t size) {
     if (!registrations) {
+        activity = [NSMutableDictionary new];
+        resizes = [NSMutableDictionary new];
+        watchPressure();
         transfers = [NSMutableDictionary new];
         reserved = [NSMutableSet new];
         dialogs = [NSMutableDictionary new];
@@ -856,6 +975,8 @@ void web_action(uint32_t slot, int32_t action, const uint8_t *url, size_t length
         [updates removeObjectForKey:@(slot)];
     }
     if (!b) return;
+    if (action == 26) { resizePage(b, @(slot), url, length); return; }
+    if (action >= 22 && action <= 25) { inspect(b, @(slot), action, url, length); return; }
     if (action >= 18 && action <= 21) { downloadAction(@(slot), action, url, length); return; }
     if (action == 17) { answerDialog(@(slot), url, length); return; }
     if (action >= 10 && action <= 16) { pageCommand(b, action, url, length); return; }
@@ -902,6 +1023,7 @@ uint64_t web_take(uint32_t slot, uint8_t *out, size_t capacity) {
     return json.length;
 }
 void web_stop(void) {
+    if (pressure) { dispatch_source_cancel(pressure); pressure = nil; }
     @autoreleasepool {
         for (NSNumber *slot in browsers.allKeys) {
             cef_browser_t *b = browsers[slot].pointerValue;

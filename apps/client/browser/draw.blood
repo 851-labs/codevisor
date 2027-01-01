@@ -4,6 +4,7 @@ pub fn State.draw(
     s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, controls: bool = true, active: bool = true
 ) {
     v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        s.dimensions(size.w, p, mut v)
         s.find_bar(size.w, active, p, mut v)
         if controls { s.toolbar(size.w, p, mut v, active) }
         if s.field is .Invalid(_, reason) { kit.field_error(mut v, "problem", reason, size.w, p) }
@@ -19,7 +20,8 @@ pub fn State.draw(
             .Closed => kit.empty_state(mut v, "closed", kit.EmptyState { title: "Page Closed" }, p, .None, .None)
             .Unopened | .Connecting(_) => {}
             .Sample => s.sample(size, p, mut v)
-            .Starting(page) | .Loading(page) | .WaitingForPaint(page) | .Painting(page) | .Ready(page) => {
+            .Starting(page) | .Loading(page) | .WaitingForPaint(page) | .Painting(page) | .Ready(page)
+            | .Hidden(page, _) | .Checking(page, _, _) | .Frozen(page) => {
                 kit.web.surface(mut v, "page", page.slot, s.snapshot, p.content_background)
             }
         }

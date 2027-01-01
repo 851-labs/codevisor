@@ -158,3 +158,57 @@ test "proxy diagnosis uses only the authority and preserves a failure it cannot 
     assert diagnosed(-111, "dns") == -105 && diagnosed(-324, "refused") == -102
     assert diagnosed(-379, "") == -379 && diagnosed(-111, "timeout") == -118
 }
+
+test "inactive pages wait five minutes and a late activity report cannot freeze a visible page" {
+    let s = opened()
+    let page = webview.Page { slot: 42 }
+    let window = webview.Window.new()
+    s.load = .Ready(page)
+    assert !s.retention(page, false, mut window) && window.wait == 300000
+    window.now = 300000
+    assert s.retention(page, false, mut window)
+    assert s.load is .Checking(_, 1, .Freeze)
+    assert s.retention(page, true, mut window)
+    s.checked(page, webview.Activity { id: 1, safe: true })
+    assert s.load is .Ready(_)
+    s.inspect_hidden(page)
+    s.checked(page, webview.Activity { id: 2, safe: false })
+    assert s.load is .Ready(_)
+    s.inspect_hidden(page)
+    s.checked(page, webview.Activity { id: 3, safe: true })
+    assert s.load is .Unopened && s.address == HOME && s.icon.is_none()
+}
+
+test "a quiet background page thaws in place before it regains focus" {
+    let s = opened()
+    let page = webview.Page { slot: 42 }
+    let window = webview.Window.new()
+    s.load = .Hidden(page, 0)
+    assert s.retention(page, false, mut window)
+    s.checked(page, webview.Activity { id: 1, safe: true })
+    assert s.load is .Frozen(_) && s.commands[1] == .Freeze
+    assert s.retention(page, true, mut window)
+    assert s.load is .Ready(_) && s.commands[2] == .Thaw
+}
+
+test "device metrics validate dimensions, rotate, reset and ignore stale resize results" {
+    let d = Device {}
+    let c = ui.Cmds.new<Msg>()
+    let .Some(.Resize(phone)) = d.change(.Select(.Phone), mut c) else { return assert false }
+    assert phone.width == 390 && phone.height == 844 && phone.touch && phone.mobile
+    let .Some(.Resize(wide)) = d.change(.Rotate, mut c) else { return assert false }
+    assert wide.width == 844 && wide.height == 390 && wide.ratio == 2.0
+    d.answer(webview.ResizeResult { id: phone.id, ok: false })
+    assert d.status is .Applying
+    d.answer(webview.ResizeResult { id: wide.id, ok: false })
+    assert d.status is .Problem(_)
+    d.ratio = "8.1"
+    assert d.change(.Apply, mut c).is_none()
+    d.ratio = "0.1"
+    d.height = "10001"
+    assert d.change(.Apply, mut c).is_none()
+    d.height = "10000"
+    assert d.change(.Apply, mut c).is_some()
+    let .Some(.Resize(reset)) = d.change(.Reset, mut c) else { return assert false }
+    assert reset.width == 0 && reset.height == 0 && !reset.touch
+}
