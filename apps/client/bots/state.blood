@@ -7,7 +7,7 @@ struct Directory {
     records: Vec<api.Bot> = []
 }
 pub enum Msg {
-    Call, More, Manage(str)
+    Sheet(kit.DialogMsg), Call, More, Manage(str)
     Talk(str, client.bot_pages.Msg)
     Project(client.bot_projects.Msg)
     Shift(str, bool), Ordered(core.RequestId)
@@ -26,6 +26,7 @@ pub struct State {
     priv projects: client.bot_projects.State = .Closed
     priv pages: client.bot_pages.Pages = client.bot_pages.Pages.new()
     priv groups: client.filing.Groups = client.filing.Groups.new()
+    priv sheet: kit.DialogState = kit.DialogState.new()
     priv editor: Editor = .Closed
     priv directories: Vec<Directory> = []
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
@@ -44,6 +45,11 @@ pub fn State.new() -> State {
 pub fn State.ask(s: State, known: client.workspaces.Snapshot, shows: bool) -> Vec<Msg>
     needs { client.workspaces.Bots, client.chats.Chats } {
     let out: Vec<Msg> = []
+    if s.editor is .Target {
+        for m in known.machines {
+            if m.reach is .Online { out.push(.Editor(.Target(m.id.clone()))); break }
+        }
+    }
     s.ask_editor(mut out)
     if shows && s.selected is .Some(key) {
         for m in move s.pages.ask(key) { out.push(.Talk(key.clone(), move m)) }
@@ -86,19 +92,22 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, now: u64) {
     s.rebuild(known, now)
 }
 pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) -> bool {
+    defer { if s.editor is .Closed && s.sheet.is_open() { s.sheet.close(mut cmds) } }
     match move msg {
+        .Sheet(m) => {
+            s.sheet_on(m, known, mut cmds)
+            return false
+        }
         .Manage(key) => {
             if s.editor is .Queued(_) | .Saving(_, _) { return false }
-            let (i, j) = s.index.lookup(key) ?? return false
-            let d = s.directories[i]
-            let show = client.bot_projects.Msg.Show(d.machine.clone(), d.records[j].clone())
+            if !s.index.contains(key) { return false }
             s.selected = .Some(key.clone())
             s.list.select(key, cmds.now())
             s.changed()
             s.editor = .Closed
             s.groups.prompt = .Closed
             s.open_page(cmds.now())
-            s.project_on(move show, mut cmds)
+            s.begin(.Edit)
             return false
         }
         .Call => return false
@@ -106,18 +115,38 @@ pub fn State.on(mut s: State, move msg: Msg, known: client.workspaces.Snapshot, 
         .Ordered(id) => { s.placement.sent(id); return false }
         .Shift(key, up) => s.shift(key, up)
         .Talk(key, m) => {
+            if m is .Full && s.selected != .Some(key.clone()) { s.reopen(key, known, cmds.now()) }
             if m is .Published(_) { s.cache = .Records }
             cmds.scope({ (move sub: client.bot_pages.Msg) -> Msg => .Talk(key.clone(), move sub) }) { mut c =>
                 s.pages.on(key, move m, mut c)
             }
             return false
         }
-        .Project(m) => { s.project_on(move m, mut cmds); return false }
+        .Project(m) => {
+            if m is .Show(machine, bot) {
+                s.sheet.open()
+                s.editor = .Loading(Form {
+                    action: .Edit, machine: machine.clone(), id: bot.id.clone(), name: bot.name.clone()
+                    look: bot.mascot.clone()
+                })
+            }
+            s.project_on(move m, mut cmds)
+            return false
+        }
         .Arrange(a) => s.groups.on(move a)
         .For(key, action) => {
             s.selected = .Some(move key)
             s.changed()
             s.begin(action)
+        }
+        .Editor(.Begin(.New)) => { s.new_bot(known); return false }
+        .Editor(.Machines) => {
+            let menu = ui.Menu.new<Msg>()
+            for m in known.machines {
+                if m.reach is .Online { menu.item(m.name, .Editor(.Target(m.id.clone()))) }
+            }
+            cmds.pop_up(move menu)
+            return false
         }
         .Editor(e) => {
             s.edit(move e, mut cmds)

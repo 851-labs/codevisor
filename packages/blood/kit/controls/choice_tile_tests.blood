@@ -1,0 +1,23 @@
+namespace kit.choice_tile_tests
+
+@derive(Eq, Show) priv enum Msg { Pick }
+priv struct Page { count: u64 = 0 }
+impl ui.App<Msg> for Page {
+    fn draw(s: Page, mut v: ui.View<Msg>) {
+        let p = kit.standard_palette(true)
+        let look = kit.ChoiceTile { side: 76.0, state: kit.ControlState { is_enabled: s.count < 2 } }
+        kit.choice_tile(mut v, "tile", "Circle", s.count > 0, look, p, .Pick) { mut v, side =>
+            kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, side, side), side / 2.0, p.accent)
+        }
+    }
+    fn on(mut s: Page, _m: Msg, mut _cmds: ui.Cmds<Msg>) { s.count += 1 }
+}
+test "a named preview tile takes clicks and keys until disabled" {
+    let d = kit.testing.TestWindow.open(200.0, 200.0, Page {})
+    d.click("Circle")
+    assert d.page.count == 1
+    d.press_with_keyboard("Circle")
+    assert d.page.count == 2
+    d.click("Circle")
+    assert d.page.count == 2
+}

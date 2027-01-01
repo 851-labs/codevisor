@@ -5,6 +5,7 @@ fn State.menu(s: State, key: Option<str>, anchor: Anchor, mut cmds: ui.Cmds<Msg>
     let menu = ui.Menu.new<Msg>()
     let enabled = s.groups.sync is .Ready
     if key is .Some(row) && s.find(row) is .Some(b) {
+        menu.item("Full Transcript", .Talk(row.clone(), .Full))
         if !b.is_archived { menu.item("Projects", .Manage(row.clone())) }
         for a in [Action.Edit, .Fork, if b.is_archived { Action.Restore } else { Action.Archive }, .Delete] {
             menu.item(a.title(), .For(row.clone(), a))

@@ -15,12 +15,27 @@ pub enum State {
     Failed(Page, Task, str)
 }
 
+pub fn State.open(machine: client.workspaces.MachineId, bot: api.Bot) -> State {
+    .Queued(Page { machine: machine.clone(), bot: bot.clone() }, .List)
+}
+pub fn State.count(s: State) -> u64 {
+    match s {
+        .Closed => 0
+        .Queued(p, .Attach(_)) | .Waiting(p, .Attach(_), _) => p.bot.projects.len() + 1
+        .Queued(p, .Detach(_)) | .Waiting(p, .Detach(_), _) => p.bot.projects.len().saturating_sub(1)
+        .Ready(p) | .Source(p, _) | .Queued(p, _) | .Waiting(p, _, _) | .Failed(p, _, _) => p.bot.projects.len()
+    }
+}
+pub fn State.changing(s: State) -> bool {
+    s is .Queued(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_))
+        | .Waiting(_, .Attach(_) | .Detach(_) | .Create(_) | .Clone(_), _)
+}
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if (s is .Waiting(_, _, _) | .Queued(_, _)) && !(msg is .Sent(_)) { return }
     let clone_repo = msg is .Clone
     match move msg {
         .Show(machine, bot) => s = .Queued(Page { machine, bot }, .List)
-        .Close => s = .Closed
+        .Close => if s is .Source(page, _) { s = .Ready(page.clone()) } else { s = .Closed }
         .Retry => if s is .Failed(p, task, _) { s = .Queued(p.clone(), task.clone()) }
         .Pick => if s is .Ready(p) {
             let menu = ui.Menu.new<Msg>()

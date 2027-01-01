@@ -3,7 +3,7 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Bots, BotEditor, BotProjects
+    Bots, BotEditor, BotMascot, BotProjects
     NewChat, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
     History, Find, Quote, Ordered
@@ -12,6 +12,7 @@ namespace client
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
+        .BotMascot => "bot-mascot"
         .BotProjects => "bot-projects", .BotEditor => "bot-editor", .Bots => "bots"
         .Agents => "child-agents"
         .Ordered => "workspace-order"
@@ -36,6 +37,10 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     match p {
         .BotProjects => [
             .Run("bots"), .Bots(.Project(.Show(workspaces.MachineId { text: "laptop" }, samples.with_repository())))
+        ]
+        .BotMascot => [
+            .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))
+            .Bots(.Editor(.Category(.Headwear)))
         ]
         .BotEditor => [
             .Run("bot.new"), .Bots(.Editor(.Target(workspaces.MachineId { text: "laptop" })))

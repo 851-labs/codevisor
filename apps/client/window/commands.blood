@@ -248,7 +248,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         }
         .ArchiveBot => s.bots.begin(.Archive)
         .NewBot | .Bots => {
-            if c is .NewBot { s.bots.begin(.New) }
+            if c is .NewBot { s.bots.new_bot(s.known) }
             s.side = .Bots
             s.panes.show_page(false)
             s.bots.show(s.known, now)

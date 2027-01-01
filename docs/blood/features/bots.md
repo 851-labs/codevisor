@@ -44,7 +44,9 @@ The editor shows a live preview above the identity choices. Renaming needs no mo
 
 Open a row menu with Shift+F10 or Control+Enter. Pinning moves a bot to a shared Pinned group above custom groups. Unpinning or ungrouping returns it to its machine. The same section and member records work in Swift. Empty groups stay available as move destinations in the menu. A folded section shows its count. An offline machine keeps its cached rows with an Offline label and disappears if it has none.
 
-Projects can be managed from the bot page without opening the identity editor. A new folder or clone must be a Git repository on the destination before attachment. If setup succeeds and the checkout fails, retry attaches the existing project again. Removing the last checkout leaves the bot available.
+The docked sidebar identifies the current bot. With the sidebar hidden, the avatar and name sit in the toolbar. Threads, the reserved call button and More share one toolbar group. More and the row menu both open the editor. Projects is a shortcut to that same sheet. The mascot picker keeps a separate draft so Cancel restores the previous appearance without losing a typed name.
+
+Project changes take effect immediately. A new folder or clone must be a Git repository on the destination before attachment. If setup succeeds and the checkout fails, retry attaches the existing project again. Removing the last checkout leaves the bot available.
 
 Drag a bot within a section to reorder it or choose Move Up or Move Down from the row menu. Navigation supplies the bot workspace’s position and revision. The client patches just its sidebar order. Dragging a bot between groups changes membership too. Switching machines requires a fork, so a drop on another machine leaves the bot where it was.
 

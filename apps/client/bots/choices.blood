@@ -1,47 +1,16 @@
 namespace client.bots
 
-fn Form.menu(f: Form, field: Field, mut cmds: ui.Cmds<Msg>) {
-    let .Ready(options) = f.options else { return }
+fn Form.model_menu(f: Form, mut cmds: ui.Cmds<Msg>) {
     let menu = ui.Menu.new<Msg>()
-    match field {
-        .Body => for color in options.colors {
-            menu.item(color.title, .Editor(.Choose(field, color.id.clone())))
-            menu.checked(color.id == f.look.color)
-        }
-        .Model => if f.models is .Ready(models) {
-            for i in 0..models.len() {
-                menu.item(models[i].title, .Editor(.Choose(field, "$i")))
-                menu.checked(i == f.model)
-            }
-        }
-        .Hat | .Glasses => {
-            let current = if field is .Hat { f.look.hat.clone() } else { f.look.eyewear.clone() }
-            menu.item("None", .Editor(.Choose(field, "none")))
-            menu.checked(current == "none")
-            let items = if field is .Hat { options.hats.clone() } else { options.eyewear.clone() }
-            for one in items {
-                if one.id == "none" { continue }
-                menu.item(one.title, .Editor(.Choose(field, one.id.clone())))
-                menu.checked(one.id == current)
-            }
-        }
-        .HatColor | .LensColor => if f.accessory(field) is .Some(one) {
-            let current = f.value(field)
-            if one.has_auto ?? false {
-                menu.item("Automatic", .Editor(.Choose(field, "auto")))
-                menu.checked(current == "auto")
-            }
-            if one.swatches is .Some(colors) {
-                for color in colors {
-                    menu.item(color.title, .Editor(.Choose(field, color.id.clone())))
-                    menu.checked(current == color.id)
-                }
-            }
+    if f.models is .Ready(models) {
+        for i in 0..models.len() {
+            menu.item(models[i].title, .Editor(.Choose(.Model, "$i")))
+            menu.checked(i == f.model)
         }
     }
     cmds.pop_up(move menu)
 }
-fn Form.accessory(f: Form, field: Field) -> Option<view api.BotMascotChoice> {
+priv fn Form.accessory(f: Form, field: Field) -> Option<view api.BotMascotChoice> {
     let .Ready(o) = f.options else { return .None }
     if field is .HatColor {
         for x in o.hats { if x.id == f.look.hat { return .Some(x) } }
@@ -62,15 +31,85 @@ fn Form.choose(mut f: Form, field: Field, id: str) {
         }
     }
 }
-fn Form.value(f: Form, field: Field) -> str {
-    let .Ready(o) = f.options else { return "" }
-    match field {
-        .Body => for x in o.colors { if x.id == f.look.color { return x.title.clone() } }
-        .Hat => for x in o.hats { if x.id == f.look.hat { return x.title.clone() } }
-        .Glasses => for x in o.eyewear { if x.id == f.look.eyewear { return x.title.clone() } }
-        .HatColor => return (f.look.hat_color ?? "auto").clone()
-        .LensColor => return (f.look.eyewear_color ?? "auto").clone()
-        .Model => if f.models is .Ready(models) && f.model < models.len() { return models[f.model].title.clone() }
+fn Form.customize(f: Form, category: Category, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Ready(options) = f.options else { return }
+    let side = std.num.min(190.0, w * 0.32)
+    let room = w - side - 24.0
+    v.row("categories", ui.Box { h: .Hug, gap: 24.0 }) { mut v =>
+        v.col("tools", ui.Box { w: .Fixed(side), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+            for item in Category.values() {
+                let title = match item { .Color => "Color", .Headwear => "Headwear", .Eyewear => "Eyewear" }
+                let role: kit.ButtonRole = if item == category { .Plain } else { .Ghost }
+                kit.button(mut v, title, title, kit.Button { role, w: side }, p, .Editor(.Category(item)))
+                if item == category { v.describe(ui.SELECTED, "") }
+            }
+        }
+        v.col("preview", ui.Box { w: .Fixed(room), h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
+            mascot(mut v, f.look, 180.0, false)
+            match category {
+                .Color => {
+                    let colors: Vec<Paint> = []
+                    for one in options.colors {
+                        let (rgb, _) = palette(one.id)
+                        let ink = ui.Color.from_rgb(rgb, 1.0)
+                        colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink })
+                    }
+                    paints(colors, f.look.color, .Body, room, p, mut v)
+                }
+                .Headwear => f.parts(.Hat, options.hats, room, p, mut v)
+                .Eyewear => f.parts(.Glasses, options.eyewear, room, p, mut v)
+            }
+        }
     }
-    "None"
+}
+struct Paint { id: str, title: str, ink: ui.Color }
+priv fn paints(colors: Vec<Paint>, current: str, field: Field, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let n = std.num.max(1, (room / 36.0).floor().to_u64())
+    for line in 0..(colors.len() + n - 1) / n {
+        v.row("paint-$line", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+            for i in line * n..std.num.min(colors.len(), (line + 1) * n) {
+                let c = colors[i]
+                let look = kit.ChoiceTile { side: 30.0, radius: 15.0, inset: 3.0 }
+                let pick = Msg.Editor(.Choose(field, c.id.clone()))
+                kit.choice_tile(mut v, c.id, c.title, c.id == current, look, p, move pick) { mut v, side =>
+                    kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, side, side), side / 2.0, c.ink)
+                }
+            }
+        }
+    }
+}
+priv fn Form.parts(
+    f: Form, field: Field, items: Vec<api.BotMascotChoice>, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let worn = if field is .Hat { f.look.hat.clone() } else { f.look.eyewear.clone() }
+    let tone: Field = if field is .Hat { .HatColor } else { .LensColor }
+    if f.accessory(tone) is .Some(part) && part.swatches is .Some(options) && !options.is_empty() {
+        let colors: Vec<Paint> = []
+        if part.has_auto ?? false {
+            colors.push(Paint { id: "auto", title: "Automatic", ink: swatch(f.look.color, p.label) })
+        }
+        for one in options {
+            colors.push(Paint { id: one.id.clone(), title: one.title.clone(), ink: swatch(one.id, p.label) })
+        }
+        let color = if field is .Hat { f.look.hat_color.clone() } else { f.look.eyewear_color.clone() }
+        paints(colors, color ?? "auto", tone, w, p, mut v)
+    }
+    let n = std.num.max(1, ((w + 12.0) / 88.0).floor().to_u64())
+    let side = (w + 12.0) / n.to_f32() - 12.0
+    let choices: Vec<(str, str)> = [("none", "None")]
+    for item in items { if item.id != "none" { choices.push((item.id.clone(), item.title.clone())) } }
+    for row in 0..(choices.len() + n - 1) / n {
+        v.row("items-$row", ui.Box { h: .Hug, gap: 12.0 }) { mut v =>
+            for i in row * n..std.num.min(choices.len(), (row + 1) * n) {
+                let (id, title) = choices[i]
+                let look = kit.ChoiceTile { side }
+                let pick = Msg.Editor(.Choose(field, id.clone()))
+                kit.choice_tile(mut v, id, title, id == worn, look, p, move pick) { mut v, size =>
+                    let preview = f.look.clone()
+                    if field is .Hat { preview.hat = id.clone() } else { preview.eyewear = id.clone() }
+                    mascot(mut v, preview, size, false)
+                }
+            }
+        }
+    }
 }

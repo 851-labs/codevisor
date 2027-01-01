@@ -1,94 +1,130 @@
 namespace client.bots
 
-fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.key(.Escape, ui.Mods {}, .Editor(.Cancel))
-    let box = ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }
-    v.col("edit bot", box) { mut v =>
-        match s.editor {
-            .Closed => {}
-            .Target => {
-                title(mut v, "Choose a machine", p)
-                let count: u64 = 0
-                for m in known.machines {
-                    if !(m.reach is .Online) { continue }
-                    count += 1
-                    let look = kit.Button { w: 224.0, symbol: client.icons.for_machine(m.kind).symbol() }
-                    kit.button(mut v, m.id.text, m.name, look, p, .Editor(.Target(m.id.clone())))
-                }
-                if count == 0 { note(mut v, "No machines available", p) }
+fn State.sheet_on(mut s: State, m: kit.DialogMsg, known: client.workspaces.Snapshot, mut cmds: ui.Cmds<Msg>) {
+    if s.editor is .Closed | .Queued(_) | .Saving(_, _) { return }
+    match m {
+        .Shown { .. } => { let _ = s.sheet.on(m, mut cmds) }
+        .Close(.Confirm) => {
+            if s.editor is .Failed(_, _) { s.edit(.Retry, mut cmds) }
+            else if s.editor is .Loading(_) { s.edit(.Retry, mut cmds) }
+            else { s.edit(.Save, mut cmds) }
+            if s.editor is .Queued(_) { s.rebuild(known, cmds.now()) }
+        }
+        .Close(.Cancel) => s.edit(.Cancel, mut cmds)
+        .Close(.Alternate) => {}
+    }
+}
+pub fn State.draw_editor(s: State, known: client.workspaces.Snapshot, p: kit.Palette, mut v: ui.View<Msg>) {
+    let o = kit.Dialog { title: "New Bot", confirm_title: "Create", position: .Top, w: 460.0 }
+    match s.editor {
+        .Closed => return
+        .Target => { o.text = "No machines available"; o.can_confirm = false }
+        .Loading(f) => {
+            o.title = f.action.title()
+            o.confirm_title = "Try Again"
+            if f.options is .Failed(reason) { o.text = reason.clone() }
+            else if f.models is .Failed(reason) { o.text = reason.clone() }
+            else { o.text = "Checking availability and resolving models…"; o.can_confirm = false }
+        }
+        .Editing(f) => {
+            o.title = f.action.title()
+            o.confirm_title = if f.action is .Fork { "Fork" } else if f.action is .New { "Create" } else { "Save" }
+            o.can_confirm = f.valid() && !s.projects.changing()
+            if f.action is .Edit && known.machine(f.machine) is .Some(machine) {
+                let name = std.text.trim(f.name)
+                o.title = if name.is_empty() { "New Bot" } else { name.clone() }
+                let n = s.projects.count()
+                let label = if n == 1 { "project" } else { "projects" }
+                o.text = "${machine.name} · $n $label"
             }
-            .Loading(f) => {
-                title(mut v, f.action.title(), p)
-                if f.options is .Failed(reason) { retry(mut v, reason, p) }
-                else if f.models is .Failed(reason) { retry(mut v, reason, p) }
-                else { note(mut v, "Checking availability and resolving models…", p) }
-            }
-            .Editing(f) => f.draw(p, mut v)
-            .Confirm(f) => {
-                title(mut v, "${f.action.title()} · ${f.name}", p)
-                if f.action is .Delete {
-                    note(mut v, "This permanently deletes the chat and worktrees. Unpushed work will be lost.", p)
-                }
-                let look = kit.Button { role: if f.action is .Delete { .Destructive } else { .Primary } }
-                kit.button(mut v, "confirm", f.action.title(), look, p, .Editor(.Save))
-            }
-            .Queued(f) | .Saving(_, f) => {
-                title(mut v, f.name, p)
-                note(mut v, "Saving…", p)
-                return
-            }
-            .Failed(f, reason) => {
-                title(mut v, "${f.action.title()} failed", p)
-                retry(mut v, reason, p)
+            if f.appearance is .Customizing(_, _) {
+                o.text = ""
+                o.title = "Edit Mascot"
+                o.w = 680.0
+                o.confirm_title = "Done"
+                o.can_confirm = true
             }
         }
-        kit.button(mut v, "cancel", "Cancel", kit.Button { role: .Ghost }, p, .Editor(.Cancel))
-    }
-}
-priv fn title(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
-    let font = p.font_with_face(.Large, ui.FACE_SEMIBOLD)
-    v.text("title", text, v.style(ui.Style { font, color: .Some(p.label) }))
-}
-priv fn note(mut v: ui.View<Msg>, text: str, p: kit.Palette) {
-    v.text("note", text, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
-}
-priv fn retry(mut v: ui.View<Msg>, reason: str, p: kit.Palette) {
-    note(mut v, reason, p)
-    kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Editor(.Retry))
-}
-priv fn Form.draw(f: Form, p: kit.Palette, mut v: ui.View<Msg>) {
-    title(mut v, f.action.title(), p)
-    mascot(mut v, f.look, 120.0, false)
-    kit.text_field(mut v, "name", "Bot name", f.name, kit.TextField { w: 284.0, prompt: "Bot name" }, p) { move t =>
-        .Editor(.Name(move t))
-    }
-    f.picker(.Body, "Color", p, mut v)
-    f.picker(.Hat, "Headwear", p, mut v)
-    f.picker(.HatColor, "Hat color", p, mut v)
-    f.picker(.Glasses, "Eyewear", p, mut v)
-    f.picker(.LensColor, "Frame color", p, mut v)
-    if !(f.action is .Edit) { f.picker(.Model, "Model", p, mut v) }
-    if f.action is .Fork {
-        let items = kit.title_segments(["Keep agents", "Move agents"])
-        let index: u64 = if f.transfer { 1 } else { 0 }
-        kit.segmented_control(mut v, "agents", "Agent transfer", items, [index], kit.Segmented { w: 284.0 }, p) { i =>
-            .Editor(.Transfer(i == 1))
+        .Confirm(f) => {
+            o.title = "${f.action.title()} “${f.name}”?"
+            o.confirm_title = f.action.title()
+            o.position = .Center
+            o.is_destructive = f.action is .Delete
+            if o.is_destructive {
+                o.text = "This permanently deletes the chat and worktrees. Unpushed work will be lost."
+            }
+        }
+        .Queued(f) | .Saving(_, f) => {
+            o.title = f.action.title()
+            o.confirm_title = "Saving…"
+            o.can_confirm = false
+            o.cancel_title = ""
+        }
+        .Failed(f, reason) => {
+            o.title = "${f.action.title()} failed"
+            o.text = reason.clone()
+            o.confirm_title = "Try Again"
         }
     }
-    let button = kit.Button { role: .Primary, w: 284.0, state: kit.ControlState { is_enabled: f.valid() } }
-    kit.button(mut v, "save", if f.action is .New { "Create Bot" } else { "Save" }, button, p, .Editor(.Save))
-}
-priv fn Form.picker(f: Form, field: Field, label: str, p: kit.Palette, mut v: ui.View<Msg>) {
-    if field is .HatColor | .LensColor {
-        let one = f.accessory(field) ?? return
-        if !(one.swatches is .Some(items) && !items.is_empty()) { return }
+    if s.editor is .Loading(f) | .Editing(f) && f.action is .New && !(f.appearance is .Customizing(_, _)) {
+        o.focus = ["setup", "identity", "rows", "name", "line", "trailing", "value", "field"]
     }
-    v.row(label, ui.Box { w: .Fixed(284.0), h: .Hug, align: .Center }) { mut v =>
-        note(mut v, label, p)
-        v.decorative()
-        v.rect("space", ui.Box { w: .Fill })
-        let value = f.value(field)
-        let shown = if value == "auto" { "Automatic" } else { value.clone() }
-        kit.pop_up_button(mut v, "pick", label, shown, kit.PopUpButton { w: 180.0 }, p, .Editor(.Pick(field)))
+    kit.dialog(mut v, "editor", s.sheet, o, p, { m => .Sheet(m) }) { mut v, w =>
+        if s.editor is .Loading(f) && f.action is .New { f.identity(known, w, p, mut v) }
+        if s.editor is .Editing(f) {
+            if f.appearance is .Customizing(_, category) { f.customize(category, w, p, mut v) }
+            else {
+                f.identity(known, w, p, mut v)
+                if f.action is .Edit {
+                    v.scope("attached", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
+                        s.projects.draw(w, p, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn Form.identity(f: Form, known: client.workspaces.Snapshot, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let machine = if known.machine(f.machine) is .Some(m) { m.name.clone() } else { "Machine unavailable" }
+    v.col("setup", ui.Box { h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
+        let ready = !(f.action is .New) || f.models is .Ready(_) && f.options is .Ready(_)
+        let state = kit.ControlState { is_enabled: ready }
+        let preview = kit.ChoiceTile { side: 80.0, radius: 40.0, inset: 4.0, role: .Button, state }
+        kit.choice_tile(mut v, "portrait", "Edit Mascot", false, preview, p, .Editor(.Customize)) { mut v, side =>
+            mascot(mut v, f.look, side, false)
+        }
+        kit.form_group(mut v, "identity", "", "", w, p) { mut v =>
+            let first = kit.FormRow { title: "Name", is_first: true, w }
+            kit.form_row(mut v, "name", first, p) { mut v =>
+                let field = kit.TextField { w: kit.max_form_control_width(w), prompt: "Bot name" }
+                kit.text_field(mut v, "value", "Bot name", f.name, field, p) { move t => .Editor(.Name(move t)) }
+            }
+            let row = kit.FormRow { title: "Machine", w }
+            if f.action is .New {
+                kit.form_row(mut v, "machine", row, p) { mut v =>
+                    let look = kit.PopUpButton { is_borderless: true }
+                    kit.pop_up_button(mut v, "pick", "Machine", machine, look, p, .Editor(.Machines))
+                }
+            } else { kit.form_value(mut v, "machine", row, machine, p) }
+        }
+        if !(f.action is .Edit) && f.models is .Ready(_) {
+            kit.form_group(mut v, "model", "", "", w, p) { mut v => f.model_picker(w, p, mut v) }
+        }
+        if f.action is .Fork {
+            kit.form_group(mut v, "agents", "Agents", "Move all agents to the new bot.", w, p) { mut v =>
+                let label = "Transfer All Agents"
+                kit.form_row(mut v, "line", kit.FormRow { title: label.clone(), w, is_first: true }, p) { mut v =>
+                    kit.switch(mut v, "transfer", label, f.transfer, kit.Switch {}, p) { on => .Editor(.Transfer(on)) }
+                }
+            }
+        }
+    }
+}
+priv fn Form.model_picker(f: Form, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Ready(models) = f.models else { return }
+    let row = kit.FormRow { title: "Model", w, is_first: true }
+    kit.form_row(mut v, "model", row, p) { mut v =>
+        let look = kit.PopUpButton { is_borderless: true, w: 180.0 }
+        kit.pop_up_button(mut v, "pick", "Model", models[f.model].title, look, p, .Editor(.PickModel))
     }
 }

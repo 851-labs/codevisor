@@ -154,7 +154,7 @@ fn palette(id: str) -> (u32, u32) {
         _ => (0xFFE27A, 0x3B2410)
     }
 }
-priv fn swatch(id: str, fallback: ui.Color) -> ui.Color {
+fn swatch(id: str, fallback: ui.Color) -> ui.Color {
     let rgb: u32 = match id {
         "red" => 0xE5484D
         "orange" => 0xFF8A3D

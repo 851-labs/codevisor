@@ -3,7 +3,7 @@ Package {
     name: "client.bot_projects"
     caps: []
     deps: [
-        Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "client.icons", allow_ffi: true }, Dep { name: "api" }, Dep { name: "core" }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
         Dep { name: "client.workspaces" }
     ]
