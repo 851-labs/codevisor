@@ -1,0 +1,19 @@
+/// A native page over a picture of itself. The window hides the native view in the same transaction
+/// that presents a sheet, drag or other overlay. The picture must already be under the view by then.
+namespace kit.web
+
+@derive(Copy) pub enum Snapshot {
+    Waiting
+    Ready { image: ui.ImageId, size: ui.Size }
+}
+
+/// Leave room for a divider that paints half a point inside the pane. Even that hairline would
+/// otherwise hide the whole native view. The picture keeps its scale while the pane changes size.
+pub fn surface<Msg>(mut v: ui.View<Msg>, key: str, slot: u32, snapshot: Snapshot, background: ui.Color) {
+    let style = v.style(ui.Style { bg: .Some(background), clip_children: true })
+    let box = ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(0.5), style }
+    v.stack(key, box) { mut v =>
+        if snapshot is .Ready { image, size } { v.image("snapshot", size, image) }
+        v.surface("native", slot, .Fill, .Fill)
+    }
+}
