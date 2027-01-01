@@ -12,6 +12,8 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Saved>): client.med
 }
 pub shareable extern service Image {
     fn open(path: [u8]) -> u64 = "cv_markup_open"
+    fn width(handle: u64) -> u64 = "cv_markup_width"
+    fn height(handle: u64) -> u64 = "cv_markup_height"
     fn draw(handle: u64, rgb: u32, width: f32, points: [f32]) = "cv_markup_draw"
     fn save(handle: u64, path: [u8]) -> u64 = "cv_markup_save"
     fn close(handle: u64) = "cv_markup_close"

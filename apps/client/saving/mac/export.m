@@ -71,3 +71,11 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
     }
 }
 void cv_markup_close(uint64_t handle) { CGContextRelease((CGContextRef)(uintptr_t)handle); }
+
+uint64_t cv_markup_width(uint64_t handle) {
+    return CGBitmapContextGetWidth((CGContextRef)(uintptr_t)handle);
+}
+
+uint64_t cv_markup_height(uint64_t handle) {
+    return CGBitmapContextGetHeight((CGContextRef)(uintptr_t)handle);
+}
