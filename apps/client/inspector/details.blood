@@ -94,7 +94,7 @@ fn Readings.info(r: Readings, of: Subject) -> Vec<InfoRow> {
         rows.push(fact("Size", client.icons.Icon.CheckoutSize.symbol(), "Loading…"))
     }
     if of.machine is .Some(m) && !m.name.is_empty() {
-        rows.push(fact("Machine", client.icons.for_machine(m.kind).symbol(), m.name.clone()))
+        rows.push(fact("Machine", client.icons.for_machine(m.kind).shaded(), m.name.clone()))
     }
     rows
 }

@@ -59,6 +59,14 @@ pub fn Icon.solid(i: Icon) -> kit.Symbol {
     // These have one drawing for both.
     .Custom { name: if i is .Harness | .Appearance | .Voice { name } else { "$name.fill" }, width: ICON_SIDE }
 }
+/// With a weaker fill in the screen of a computer, where the icon tells which machine something is on. In a list of
+/// them, and where a row is about the machine itself, the lines alone are calmer.
+pub fn Icon.shaded(i: Icon) -> kit.Symbol {
+    if i is .Laptop | .Desktop | .IMac {
+        return .Custom { name: "${i.drawing().symbol_name()}.shaded", width: ICON_SIDE }
+    }
+    i.symbol()
+}
 /// Those that color a few words, or that must be seen from afar, stand on a solid shape: a thin line shows too little
 /// of the color. Stop and Play are as every player has them, and a person without a picture is a shape on a color.
 priv fn Icon.is_solid(i: Icon) -> bool {
@@ -102,8 +110,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .PreviousItem => .Back, .NextItem => .Forward, .Markup => .Edit, .UndoMark => .Undo, .RedoMark => .Redo
         .CopyOriginal => .Copy, .Download => .Download
         .Done => .Complete, .Warning => .Alert, .Again => .Reload, .Remove => .Delete, .Add => .Add, .PlaySound => .Play
-        .Key => .Key, .SkillBook => .Book, .SkillActions => .More
-        .Account => .Person, .Machines => .Desktop, .MachineActions => .More
+        .Key => .Key, .SkillBook => .Skills, .SkillActions => .Options
+        .Account => .Person, .Machines => .Desktop, .MachineActions => .Options
         .General => .Settings, .Appearance => .Appearance, .Notifications => .Notifications, .Shortcuts => .Keyboard
         .Plugins => .Plugin, .Skills => .Skills, .Voice => .Voice, .Developer => .Build
         .Feed => .Feed, .NewPost => .NewChat, .ShowNewest => .MoveUp, .Mention => .Mention, .Like | .Liked => .Like

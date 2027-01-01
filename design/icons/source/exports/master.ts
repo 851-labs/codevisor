@@ -1,7 +1,8 @@
 import { alignedContours } from "../align.ts"
 import { commandsOf, contoursOf } from "../contour.ts"
-import type { Drawings, Icon } from "../icon.ts"
-import type { Tone } from "../pen.ts"
+import type { Drawings, Icon, Shade } from "../icon.ts"
+import { secondary } from "../pen.ts"
+import type { Pen, Tone } from "../pen.ts"
 import type { Command, Point } from "../polygon.ts"
 import { GRID, MIDDLE_OF_CAPITALS, drawnWith } from "../render.ts"
 import type { Variant } from "../render.ts"
@@ -15,6 +16,7 @@ export interface Master {
 export interface MasterLayer {
   readonly name: string
   readonly tone: Tone
+  readonly percent?: number
   readonly weights: ReadonlyArray<ReadonlyArray<Command>>
 }
 
@@ -33,6 +35,18 @@ export const beginningsOf = (
       ? bothVariants(icon, { drawings: icon.turnsFrom, beside: icon, ending: ".from" }, strokes)
       : []
   )
+
+export const shadedOf = (icons: ReadonlyArray<Icon>, strokes: ReadonlyArray<number>): Master[] =>
+  icons.flatMap((icon) => (icon.shade ? [withShade(icon, icon.shade, strokes)] : []))
+
+const withShade = (icon: Icon, shade: Shade, strokes: ReadonlyArray<number>): Master => {
+  const under = { outlined: (pen: Pen) => [secondary("shade", shade.draw(pen))] }
+  const below = masterOf(icon, { drawings: under, ending: ".shaded" }, "outlined", strokes)
+  const above = masterOf(icon, { drawings: icon, ending: ".shaded" }, "outlined", strokes)
+  const shaded = below.layers.map((layer) => ({ ...layer, percent: shade.percent }))
+  const inked = above.layers.filter((layer) => layer.weights[0]!.length > 0)
+  return { ...above, layers: [...shaded, ...inked] }
+}
 
 interface Part {
   readonly drawings: Drawings

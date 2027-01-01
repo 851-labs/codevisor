@@ -44,9 +44,19 @@ pub fn Row.sentence<M>(id: str, text: str) -> Row<M> {
 /// More words that the search finds it by.
 pub fn Row.found_by<M>(move r: Row<M>, words: str) -> Row<M> { Row { words: words.clone(), ..r } }
 pub fn Row.with_icon<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { lead: .Symbol(icon.symbol()), ..r } }
-/// Something that isn't one of our icons, such as the logo of a harness.
-pub fn Row.with_symbol<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> {
-    Row { lead: .Symbol(symbol), ..r }
+/// Its screen is filled, as where the row is about that and not about the computer.
+pub fn Row.with_shaded_icon<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> {
+    Row { lead: .Symbol(icon.shaded()), ..r }
+}
+/// For one of many things that somebody has brought along, such as a project.
+pub fn Row.with_quiet_icon<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> {
+    Row { lead: .QuietSymbol(symbol), ..r }
+}
+/// What the row is about has a logo, such as a harness.
+pub fn Row.with_logo<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> { Row { lead: .Logo(symbol), ..r } }
+/// The row says something else about it, such as its update.
+pub fn Row.with_quiet_logo<M>(move r: Row<M>, move symbol: kit.Symbol) -> Row<M> {
+    Row { lead: .QuietLogo(symbol), ..r }
 }
 /// For a row that is about one thing as a whole, such as a permission.
 pub fn Row.with_tile<M>(move r: Row<M>, icon: client.icons.Icon) -> Row<M> { Row { lead: .Tile(icon.symbol()), ..r } }

@@ -86,7 +86,7 @@ fn State.handle(
             if e.answer is .Recent(.Ok(all)) {
                 let items = [kit.ComboOption {
                     id: r.path.clone(), title: r.name.clone(), detail: r.path.clone()
-                    symbol: client.icons.Icon.Project.symbol()
+                    symbol: client.icons.Icon.Project.solid()
                 } for r in all]
                 saved.retain { prior => prior.machine != host }
                 saved.push(Saved { machine: host.clone(), options: items.clone() })

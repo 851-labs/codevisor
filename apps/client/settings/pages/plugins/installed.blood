@@ -116,10 +116,10 @@ fn installed(
     for s in p.servers {
         let open = client.settings.rows.Row.open("server-${s.id}", s.name, .Quiet, Msg.Plugin(.Open(s.id.clone())))
         if s.kind is .Managed {
-            installed.rows.push(open.with_icon(.Plugins).about(p.summary(s)))
+            installed.rows.push(open.with_quiet_icon(client.icons.Icon.Plugins.symbol()).about(p.summary(s)))
         } else {
-            let icon: client.icons.Icon = if s.kind is .ComputerUse { .Desktop } else { .Browser }
-            builtin.rows.push(open.with_icon(icon).about(p.summary(s)))
+            let row = if s.kind is .ComputerUse { open.with_shaded_icon(.Desktop) } else { open.with_icon(.Browser) }
+            builtin.rows.push(row.about(p.summary(s)))
         }
     }
     if installed.rows.is_empty() {

@@ -121,7 +121,7 @@ export const FROM_SF_SYMBOLS: Readonly<Record<string, string>> = {
   "doc.text": "file-text",
   "doc.text.magnifyingglass": "file-search",
   ellipsis: "more",
-  "ellipsis.circle": "more",
+  "ellipsis.circle": "options",
   envelope: "email",
   "envelope.fill": "email.fill",
   escape: "key-escape",

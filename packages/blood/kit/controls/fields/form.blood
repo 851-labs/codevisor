@@ -86,6 +86,12 @@ priv fn close_group<Msg>(mut v: ui.View<Msg>, move g: OpenGroup, footer: str, p:
 @derive(Eq) pub enum FormLead {
     None
     Symbol(Symbol)
+    /// In gray, for one of many things that somebody has brought along, such as a project.
+    QuietSymbol(Symbol)
+    /// The logo of what the row is about. It has no strokes, so it may be larger.
+    Logo(Symbol)
+    /// Smaller and in gray, where the row says something else about it, such as its update.
+    QuietLogo(Symbol)
     /// On a gray square, for a row that is about one thing as a whole, such as a permission. Its title is stronger.
     Tile(Symbol)
     /// On a large gray circle, for the one row that says who somebody is.
@@ -121,8 +127,10 @@ priv const MAX_CONTROL_SHARE: f32 = 0.55
 
 /// The room of a symbol before a title, the same for all of them so that the titles line up.
 priv const FORM_SYMBOL_SLOT: f32 = 20.0
-/// A laptop is 18 points wide at this size, as on the Mac.
-priv const FORM_SYMBOL_SIZE: f32 = 16.0
+/// A laptop is 17 points wide at this size and its lines are one point, as on the Mac.
+priv const FORM_SYMBOL_SIZE: f32 = 14.0
+priv const FORM_LOGO_SIZE: f32 = 18.0
+priv const FORM_QUIET_LOGO_SIZE: f32 = 16.0
 priv const FORM_TILE_SIDE: f32 = 26.0
 priv const FORM_TILE_SYMBOL_SIZE: f32 = 14.0
 priv const FORM_TILE_ALPHA: f32 = 0.06
@@ -182,7 +190,8 @@ pub fn form_row<Msg>(
 priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut v: ui.View<Msg>) {
     draw_lead(r.lead, p, mut v)
     let title_font = match r.lead {
-        .None | .Symbol(_) => p.font(.Body), .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
+        .None | .Symbol(_) | .QuietSymbol(_) | .Logo(_) | .QuietLogo(_) => p.font(.Body)
+        .Tile(_) => p.font_with_face(.Body, ui.FACE_MEDIUM)
         .Portrait(_) => p.font(.Headline)
     }
     let words = v.open_col(
@@ -204,12 +213,19 @@ priv fn draw_row_words<Msg>(r: FormRow, above: f32, below: f32, p: Palette, mut 
     v.end(move words)
 }
 
+priv fn draw_lead_symbol<Msg>(symbol: Symbol, size: f32, color: ui.Color, p: Palette, mut v: ui.View<Msg>) {
+    let room = ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }
+    v.stack("symbol", room) { mut v =>
+        draw_symbol(mut v, "image", symbol, FORM_SYMBOL_SLOT / 2.0, size, 0, color)
+    }
+}
 priv fn draw_lead<Msg>(lead: FormLead, p: Palette, mut v: ui.View<Msg>) {
     match lead {
         .None => ()
-        .Symbol(symbol) => v.stack(
-            "symbol", ui.Box { w: .Fixed(FORM_SYMBOL_SLOT), h: .Fixed(p.line_height(.Body)) }
-        ) { mut v => draw_symbol(mut v, "image", symbol, FORM_SYMBOL_SLOT / 2.0, FORM_SYMBOL_SIZE, 0, p.label) }
+        .Symbol(symbol) => draw_lead_symbol(symbol, FORM_SYMBOL_SIZE, p.label, p, mut v)
+        .QuietSymbol(symbol) => draw_lead_symbol(symbol, FORM_SYMBOL_SIZE, p.secondary, p, mut v)
+        .Logo(symbol) => draw_lead_symbol(symbol, FORM_LOGO_SIZE, p.label, p, mut v)
+        .QuietLogo(symbol) => draw_lead_symbol(symbol, FORM_QUIET_LOGO_SIZE, p.secondary, p, mut v)
         .Tile(symbol) => {
             let side = ui.Sizing.Fixed(FORM_TILE_SIDE)
             let look = ui.Style { radius: 6.0, bg: .Some(p.ink(FORM_TILE_ALPHA)) }

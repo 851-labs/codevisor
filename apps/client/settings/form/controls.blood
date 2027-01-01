@@ -175,7 +175,10 @@ fn State.draw_button<M: std.Clone + std.Storable>(
     // A circle with a triangle in it needs more room than a sign.
     let symbol_size: f32 = if icon is .PlaySound { 20.0 } else { 13.0 }
     let look = kit.IconButton { role: .Ghost, opens_menu: b.opens_menu, symbol_size, state }
-    kit.icon_button(mut v, key, b.title, icon.symbol(), look, p, move send)
+    // All that a row can do is behind it, so it is as strong as the title.
+    let is_strong = icon is .MachineActions | .SkillActions
+    let ink = if is_strong { kit.Palette { secondary: p.label, ..p } } else { p }
+    kit.icon_button(mut v, key, b.title, icon.symbol(), look, ink, move send)
     kit.tooltip(mut v, key, s.tooltips, b.title) { move m => .Tooltip(move m) }
 }
 /// A few words, no wider than `w`.

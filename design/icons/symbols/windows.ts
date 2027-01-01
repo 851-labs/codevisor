@@ -1,6 +1,6 @@
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
-import type { Pen, Shape } from "../source/pen.ts"
+import type { Layer, Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { EASE, body, circle, flipped, mirrored } from "../source/shapes.ts"
@@ -28,10 +28,41 @@ const slab = ({ left, top, right, bottom }: Box, r = 0.46): Corner[] => [
 ]
 const openPanel = slab({ left: 3.3, top: 5, right: 5.4, bottom: 11 })
 const closedPanel = slab({ left: 5, top: 3.4, right: 5.95, bottom: 12.6 }, 0.2)
+const PANELS = body({ left: 1, top: 2.8, right: 15, bottom: 13.2 }, 2.35, 1.45)
+const DIVIDER = 6
+const ENTRIES = [5.6, 7.85, 10.1]
 
-const panelPair = (name: string, title: string, side: (panel: Corner[]) => Corner[]): Icon[] => {
-  const open = withPanel(name, title, side(openPanel))
-  const closed = withPanel(`${name}-closed`, `${title}, closed`, side(closedPanel))
+const listed = (
+  name: string,
+  title: string,
+  side: Side,
+  panel: Corner[],
+  isOpen: boolean
+): Icon => ({
+  ...withPanel(name, title, side(panel)),
+  outlined: (pen) => [
+    primary("window", pen.ring(PANELS, FRAME)),
+    secondary("divider", pen.line(side([at(DIVIDER, 2.9), at(DIVIDER, 13.1)]), { width: DETAIL })),
+    entries(pen, side, isOpen)
+  ]
+})
+
+const entries = (pen: Pen, side: Side, isOpen: boolean): Layer => {
+  const lines = ENTRIES.flatMap((y) => pen.line(side([at(2.75, y), at(4.35, y)]), { width: 0.8 }))
+  const layer = secondary("entries", lines)
+  if (isOpen) return layer
+  const [behind] = side([at(DIVIDER, 8)])
+  return {
+    ...layer,
+    finish: (all) => all.map((c) => ({ ...c, points: c.points.map(() => behind!) }))
+  }
+}
+
+type Side = (points: Corner[]) => Corner[]
+
+const panelPair = (name: string, title: string, side: Side): Icon[] => {
+  const open = listed(name, title, side, openPanel, true)
+  const closed = listed(`${name}-closed`, `${title}, closed`, side, closedPanel, false)
   return [open, { ...closed, turnsFrom: open }]
 }
 

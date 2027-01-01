@@ -15,7 +15,7 @@ pub fn sheet(k: Known) -> Option<client.settings.rows.Sheet<Msg>> {
             let one = k.harnesses.any_of(id)?
             let rows: Vec<client.settings.rows.Row<Msg>> = []
             rows.push(client.settings.rows.Row.value<Msg>("source", "Built-in harness", "")
-                .with_symbol(client.icons.for_harness(id)))
+                .with_logo(client.icons.for_harness(id)))
             if one.program is .Installed { version, update } {
                 rows.push(.value("version", "Version", if version.is_empty() { "Unknown" } else { version.clone() }))
                 if update is .Available(newer) {
