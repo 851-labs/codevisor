@@ -219,7 +219,8 @@ priv fn activity_row(c: client.chats.Chat) -> Option<transcript.Row> {
         && turn.parts.any({ part => part is .Did(_) }) { return .None }
     let text = match activity {
         .Thinking => "Thinking", .Working(title) => first_line(title)
-        .WaitingForAnswer => "Waiting for your answer", .Writing => return .None
+        .WaitingForAnswer => return .Some(transcript.Row.note("Waiting for your answer").with_id(activity_row_id()))
+        .Writing => return .None
     }
     .Some(transcript.Row.status(text).with_id(activity_row_id()))
 }
