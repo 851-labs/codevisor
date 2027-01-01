@@ -53,7 +53,7 @@ pub fn Session.follow(session: Session, move incoming: std.sync.Channel<server.h
 pub fn Session.wind_up(session: Session) needs { server.harness.EmitHost } {
     session.change { mut state =>
         state.forget_children()
-        state.end_turn(Outcome { is_cancelled: true })
+        state.end_turn(.Cancelled)
     }
 }
 
@@ -89,7 +89,7 @@ priv fn Session.take_in(session: Session, event: server.harness.Incoming) needs 
             session.wait_until_ready()
             session.change { mut state =>
                 state.emitter.error(message)
-                state.end_turn(stopped_with(message))
+                state.end_turn(.Failed { detail: message.clone() })
             }
             session.client.give_up(message)
         },

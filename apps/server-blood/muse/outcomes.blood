@@ -3,29 +3,39 @@ namespace server.muse
 priv const AUTH_REQUIRED: str = "authRequired"
 priv const SIGN_IN_CODE: f64 = -32000.0
 
-pub struct Outcome { pub stop: server.values.Value = server.values.object(), pub is_cancelled: bool = false }
-
-pub fn signed_out() -> Outcome {
-    Outcome { stop: server.values.object().with_text("stopDetail", "Sign in to Muse Code to continue.").with_text("stopKind", AUTH_REQUIRED) }
+pub enum Outcome {
+    Completed,
+    Cancelled,
+    SignedOut,
+    Quota { detail: str, resets: Option<f64> },
+    Failed { detail: str },
+    Retryable { detail: str },
 }
 
-pub fn stopped_with(detail: str) -> Outcome { Outcome { stop: server.values.object().with_text("stopDetail", detail) } }
+fn Outcome.stop(outcome: Outcome) -> server.values.Value {
+    match outcome {
+        .Completed | .Cancelled => server.values.object(),
+        .SignedOut => server.values.object().with_text("stopDetail", "Sign in to Muse Code to continue.").with_text("stopKind", AUTH_REQUIRED),
+        .Quota { detail, resets } => server.harness.usage_limit_stop(detail, resets),
+        .Failed { detail } => server.values.object().with_text("stopDetail", detail),
+        .Retryable { detail } => server.values.object().with_text("stopDetail", detail).with_flag("retryable", true),
+    }
+}
 
 pub fn outcome_of(event: server.values.Value) -> Outcome {
-    if event.is_text("terminal", "cancelled") { return Outcome { is_cancelled: true } }
-    if !event.is_text("terminal", "failed") { return Outcome {} }
+    if event.is_text("terminal", "cancelled") { return .Cancelled }
+    if !event.is_text("terminal", "failed") { return .Completed }
     let error = event.record("error")
-    if error.is_text("kind", AUTH_REQUIRED) { return signed_out() }
+    if error.is_text("kind", AUTH_REQUIRED) { return .SignedOut }
 
     let detail = server.text.either(error.filled("message"), event.filled("reason")) ?? "Muse stopped with an error."
     if error.object_of("quota") is .Some(quota) {
-        return Outcome { stop: server.harness.usage_limit_stop(detail, server.harness.milliseconds_moment(quota.number_of("resetsAtMs"))) }
+        return .Quota { detail, resets: server.harness.milliseconds_moment(quota.number_of("resetsAtMs")) }
     }
-    let failed = stopped_with(detail)
-    if error.is_on("retryable") { Outcome { stop: failed.stop.with_flag("retryable", true) } } else { failed }
+    if error.is_on("retryable") { .Retryable { detail } } else { .Failed { detail } }
 }
 
-pub fn refusal_outcome(refusal: server.harness.Refusal) -> Outcome { if refusal_kind(refusal) == AUTH_REQUIRED { signed_out() } else { stopped_with(refusal.message) } }
+pub fn refusal_outcome(refusal: server.harness.Refusal) -> Outcome { if refusal_kind(refusal) == AUTH_REQUIRED { .SignedOut } else { .Failed { detail: refusal.message.clone() } } }
 
 pub fn problem_of(refusal: server.harness.Refusal) -> server.harness.Failure {
     server.harness.Failure { message: refusal.message.clone(), auth_required: refusal.code == .Some(SIGN_IN_CODE) }
@@ -34,4 +44,12 @@ pub fn problem_of(refusal: server.harness.Refusal) -> server.harness.Failure {
 priv fn refusal_kind(refusal: server.harness.Refusal) -> str {
     let .Some(data) = server.values.parse_json_text(refusal.data) else { return "" }
     data.owned("kind") ?? ""
+}
+
+test "the terminal decides whether error details apply and quota takes priority over retry" {
+    let error = server.values.object().with_flag("retryable", true).with("quota", server.values.object())
+    let event = server.values.object().with("error", error)
+    assert outcome_of(event) is .Completed
+    assert outcome_of(event.clone().with_text("terminal", "cancelled")) is .Cancelled
+    assert outcome_of(event.with_text("terminal", "failed")) is .Quota { .. }
 }

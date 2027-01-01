@@ -62,3 +62,16 @@ Only Following, Queued, Finishing and FinalRead hold up the parent. The reader p
 | Attached               | Incoming notice, request or process exit    | Wait for adoption before handling                            |
 | Preparing or Refreshed | Same incoming events                        | Handle immediately                                           |
 | Any                    | Session released                            | Release associated resources                                 |
+
+## Muse terminal outcomes
+
+| Input                                                        | Outcome                              | Wire effect                                     |
+| ------------------------------------------------------------ | ------------------------------------ | ----------------------------------------------- |
+| Replacement or non-failure end                               | Completed                            | No extra fields                                 |
+| Cancelled terminal or shutdown                               | Cancelled                            | Cancelled reason                                |
+| Failed terminal or refused request with authentication error | SignedOut                            | Authentication kind and existing sign-in detail |
+| Other failure with quota                                     | Quota with detail and optional reset | Existing usage-limit fields                     |
+| Other retryable failure                                      | Retryable with detail                | Include retryable flag                          |
+| Other failure, refusal or process exit                       | Failed with detail                   | Include detail only                             |
+
+Outcomes are fixed when received. A local cancellation still overrides the stop reason without removing accompanying details.
