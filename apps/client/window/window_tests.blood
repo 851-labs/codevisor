@@ -23,6 +23,9 @@ fn press(mut d: kit.testing.TestWindow<Page, Msg>, c: Command) {
     let keys = d.page.state.commands.keymap.keys_in(c.id(), d.page.state.places()) ?? return assert false
     for one in keys.chords() { d.key(one.key, one.mods) }
 }
+priv fn open_workspace_by_id(mut d: kit.testing.TestWindow<Page, Msg>) {
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+}
 fn rest(mut d: kit.testing.TestWindow<Page, Msg>) { d.advance_ms(1500) }
 priv fn tabs(d: kit.testing.TestWindow<Page, Msg>) -> Vec<str> {
     let i = d.page.state.page_index() ?? return []
@@ -97,6 +100,21 @@ test "in a narrow window the sidebar is a drawer, and what is chosen there close
         if closes == "button" { d.click("Toggle Sidebar") } else { d.key(.Escape) }
         rest(mut d)
         assert (closes.clone(), d.shows("Chart token spend per model")) == (closes.clone(), false)
+    }
+}
+test "nothing lies under the buttons of the window, whichever side they are on" {
+    for w in [1280.0f32, 600.0] {
+        let d = open_window(w, client.samples.snapshot())
+        d.scene.set_look(ui.Look { buttons_left: 1, buttons_right: 2, ..ui.Look.standard(false) })
+        let (left, right) = d.scene.slab.v.look.caption_insets()
+        open_workspace_by_id(mut d)
+        for name in ["Toggle Sidebar", "Toggle Inspector", "Close Settings"] {
+            if name == "Close Settings" { d.send_msg(.Run("settings")) }
+            if name == "Toggle Inspector" && w == 600.0 { d.send_msg(.Run("inspector")) }
+            rest(mut d)
+            let at = d.rect_of(name)
+            assert ("$w $name", at.x >= left && at.right() <= w - right) == ("$w $name", true)
+        }
     }
 }
 test "the palette runs what can be done now" {
