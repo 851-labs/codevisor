@@ -404,6 +404,8 @@ priv fn run_due_steps<Msg>(mut k: DevTools, own: u64, mut w: ui.Scene<Msg>) -> u
         match act {
             .Event { kind, mods, a, b } => {
                 if kind == ui.engine.EV_TEXT && !side && k.headless.is_on && w.focused().is_none() {
+                    // A press queued in this turn can give the field focus. Check after the host delivers it.
+                    if posted { return 0 }
                     k.report_error("nothing has the keyboard, so nobody hears the text")
                 }
                 post(host, kind, mods, a, b)

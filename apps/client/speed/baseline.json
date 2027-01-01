@@ -1,6 +1,84 @@
 [
   {
     "date": "2027-01-01",
+    "commit": "60f59b778",
+    "chip": "AMD EPYC 7443 24-Core Processor, 48 cores, Linux",
+    "macos": "",
+    "blood": "0.0.28",
+    "load": 0.08,
+    "values": [
+      {
+        "name": "first_frame_ms",
+        "value": 155.886
+      },
+      {
+        "name": "scroll_p50_ms",
+        "value": 0.517
+      },
+      {
+        "name": "scroll_p95_ms",
+        "value": 0.716
+      },
+      {
+        "name": "switch_p50_ms",
+        "value": 0.4
+      },
+      {
+        "name": "switch_p95_ms",
+        "value": 0.626
+      },
+      {
+        "name": "drag_p50_ms",
+        "value": 0.561
+      },
+      {
+        "name": "drag_p95_ms",
+        "value": 1.005
+      },
+      {
+        "name": "type_p50_ms",
+        "value": 0.815
+      },
+      {
+        "name": "type_p95_ms",
+        "value": 1.439
+      },
+      {
+        "name": "stream_p50_ms",
+        "value": 1.519
+      },
+      {
+        "name": "stream_p95_ms",
+        "value": 2.17
+      },
+      {
+        "name": "read_p50_ms",
+        "value": 0.951
+      },
+      {
+        "name": "read_p95_ms",
+        "value": 1.218
+      },
+      {
+        "name": "idle_frames",
+        "value": 0.0
+      },
+      {
+        "name": "memory_mb",
+        "value": 155.034
+      },
+      {
+        "name": "memory_many_mb",
+        "value": 166.93
+      },
+      {
+        "name": "size_mb",
+        "value": 24.927
+      }
+    ]
+  },
+  {
+    "date": "2027-01-01",
     "commit": "4cb4eab26",
     "chip": "AMD EPYC 7702 64-Core Processor, 128 cores, Linux",
     "macos": "",
