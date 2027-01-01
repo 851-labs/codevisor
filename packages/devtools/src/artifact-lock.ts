@@ -21,7 +21,14 @@ export interface ArtifactLockOptions {
 }
 
 const retryMilliseconds = 250
-const renameConflicts: ReadonlySet<string> = new Set(["EEXIST", "ENOTEMPTY", "ENOTDIR", "EISDIR"])
+const windowsConflicts = process.platform === "win32" ? ["EPERM"] : []
+const renameConflicts: ReadonlySet<string> = new Set([
+  "EEXIST",
+  "ENOTEMPTY",
+  "ENOTDIR",
+  "EISDIR",
+  ...windowsConflicts
+])
 const ownerName = /^owner-(\d+)-/
 
 export async function withArtifactLock<T>(

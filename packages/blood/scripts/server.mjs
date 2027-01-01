@@ -33,12 +33,15 @@ if (process.argv.includes("--folder")) {
 }
 
 const heavy = join(root, "scripts/heavy.mjs")
-const built = spawnSync(
-  process.execPath,
-  [heavy, "--short", "bun", "run", "--cwd", "apps/server", "build"],
-  { cwd: root, stdio: "inherit" }
-)
-if (built.status !== 0) process.exit(built.status ?? 1)
+const make = (...command) => {
+  const made = spawnSync(process.execPath, [heavy, "--short", ...command], {
+    cwd: root,
+    stdio: "inherit"
+  })
+  if (made.status !== 0) process.exit(made.status ?? 1)
+}
+make("bun", "run", "--cwd", "apps/server", "build")
+if (process.platform === "win32") make("node", "scripts/build-windows-helpers.mjs")
 
 await ensureDevelopmentDirectories(layout)
 const command = devServerCommand(root, localDevelopmentEnvironment(layout, environment))

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -71,7 +71,9 @@ async function build(into) {
 
 async function targetFolder(work) {
   if (process.platform !== "win32") return join(work, "target")
-  return mkdtemp(join(tmpdir(), "sc-"))
+  const outsideTempWhereScannersHoldNewFiles = join(homedir(), ".codevisor-development")
+  await mkdir(outsideTempWhereScannersHoldNewFiles, { recursive: true })
+  return mkdtemp(join(outsideTempWhereScannersHoldNewFiles, "sc-"))
 }
 
 function windowsLinkers(tools) {
