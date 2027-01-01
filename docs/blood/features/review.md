@@ -2,10 +2,8 @@
 
 ## Left
 
-- [ ] (M) Open Changes from the workspace’s changes control and see it refresh as the checkout changes or an agent starts another turn.
-- [ ] (M) Remember the comparison, base and viewed files per pane after reopening. Keep identical files marked, clear changed ones and forget removed paths.
-- [ ] (M) Review long lines without losing horizontal position. Fold each file independently, reveal unchanged lines in steps and keep neighboring lines in place through refresh.
-- [ ] (S) See the old path on a rename with edits. Count binary, oversized, empty, rename-only and unchanged-content files correctly in real comparisons, including truncated results.
+- [ ] (S) Open Changes from the workspace’s changes control. waits for client-inspector
+- [ ] (S) Account for omitted paths in a truncated comparison, including empty and binary files.
 - [ ] (M) See the correct pull request and base for this workspace when the branch or checkout changes. waits for client-inspector
 
 ## Compare
