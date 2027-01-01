@@ -120,16 +120,15 @@ While the way back is open: no server migrations, no new formats, no removed fil
 
 The rehearsal shows that these things survive, because nothing touches them. The client has to read them before people can cross:
 
-| Missing                                                                                                | Step | Who builds it, in [the areas](features/README.md) |
-| ------------------------------------------------------------------------------------------------------ | ---- | ------------------------------------------------- |
-| Taking the last Swift version first when its mark is missing                                           | 3    | Updates                                           |
-| The rest of the settings. Notifications, sidebar, inspector and the last workspace come across already | 5    | Settings                                          |
-| Sign-in and this device's key out of the Keychain                                                      | 5    | Cloud account                                     |
-| Menu bar mode                                                                                          | 6    | Menu bar, Dock and app lifetime                   |
-| Window place, the open tabs and message drafts. Splits come across already                             | 6    | Layout, composer, window                          |
-| Asking for a permission, and showing which ones are there                                              | -    | Launch, onboarding and permissions                |
-| Checking for updates with the Blood updater, "Go back to the previous version", and step 10            | 10   | Updates                                           |
-| Ending without a question when macOS or the guard asks, as today's app does                            | -    | Menu bar, Dock and app lifetime                   |
+| Missing                                                                                                                                          | Step | Who builds it, in [the areas](features/README.md) |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ---- | ------------------------------------------------- |
+| Taking the last Swift version first when its mark is missing                                                                                     | 3    | Updates                                           |
+| The rest of the settings. Notifications, sidebar, inspector and the last workspace come across already                                           | 5    | Settings                                          |
+| Sign-in and this device's key out of the Keychain                                                                                                | 5    | Cloud account                                     |
+| Starting in the menu bar. The setting comes across already                                                                                       | 6    | Menu bar, Dock and app lifetime                   |
+| Window place, the open tabs and message drafts. Splits come across already. Readers for window place and drafts exist, but nothing uses them yet | 6    | Layout, composer, window                          |
+| Checking for updates with the Blood updater, "Go back to the previous version", and step 10                                                      | 10   | Updates                                           |
+| Ending without a question when macOS or the guard asks, as today's app does                                                                      | -    | Menu bar, Dock and app lifetime                   |
 
 ## The way back
 
@@ -169,6 +168,13 @@ A clone takes no space at first. After the swap the old app takes about 1 GB, an
 Machines cross at different times, so both clients must work with both servers.
 
 **Each system crosses once its Blood build exists.** The signed feed lists one package per system. A system without a package stays where it is. `publish-update-artifacts.sh` writes that feed only for the systems named in `BLOOD_SYSTEMS`, and nothing sets it yet.
+
+**The app on Windows** is new, so nobody crosses to it. Its installer lays it out so that the first update finds what the guard expects:
+
+- `%LOCALAPPDATA%\Programs\Codevisor`, per person and without administrator rights. The guard can't write to Program Files or into an MSIX package.
+- Each version in `versions\windows-<build>`, with `BUILD.json` at its top, `vcruntime140.dll` beside every program and the guard in `libexec\codevisor-update.exe`.
+- `windows-build` beside `versions`, with the number of the version that starts.
+- A small `Codevisor.exe` at the top that only starts that version. Shortcuts, `codevisor://` links and start at login point to it, never to the folder of a version.
 
 **Every server takes the last TypeScript version first.** The server feed of today has one version for everybody, so a server from before it would have jumped straight to Blood with its old updater: without a guard and without a way back. Now the last TypeScript version stays at the top of the feed for good, and the Blood version is beside it in `next`, with the build that it `crossesFrom`. Older servers don't know `next` and take the one at the top. The last TypeScript server and every Blood server look at `next` too. `publish-update-artifacts.sh` writes it when `BLOOD_CROSSES_FROM` names that build, and nothing sets it yet. What reads the top of the feed for a fresh install, such as `install.sh`, `install.ps1` and the cloud, gets the last TypeScript version and crosses from there.
 
