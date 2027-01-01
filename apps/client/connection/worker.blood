@@ -8,6 +8,7 @@ priv const EVENTS_PATH: str = "/v1/events/socket"
 /// What the tasks know together.
 struct Hub {
     machines: Vec<Known>
+    removed: Vec<client.workspaces.MachineId> = []
     /// What the file has. A machine that doesn't answer stays in it as it was.
     seen: Vec<SeenMachine>
     watched: Vec<Watched> = []
@@ -44,6 +45,7 @@ pub fn run_worker(
     let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, move hub)
     // One signal is enough for whoever saves all after it.
     let changed = std.sync.Channel.new<()>(1)
+    let pending = std.sync.Mutex.new(Vec.new_linear<Start>())
     let reads = [std.sync.Channel.new<()>(1) for _ in servers]
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -53,8 +55,29 @@ pub fn run_worker(
         }
         tasks.push(fork { save_changes(state, changed, folder) })
         let lists = last_bots(folder)
+        let running = Vec.new_linear<Following>()
         while move jobs.next() is .Some(job) {
             match move job {
+                .Roster(rows) => {
+                    stop_removed(mut running, rows)
+                    let starts = worker.shared_lock(state).with { mut l =>
+                        let starts = l.state.roster(servers.len(), rows)
+                        post_machines(l)
+                        starts
+                    }
+                    for start in starts {
+                        let i = start.index
+                        if running.any({ r => r.index == i }) { continue }
+                        let read = std.sync.Channel.unbounded<Direction>()
+                        let signal = read.sink()
+                        pending.with { mut list => list.push_linear(Start { plan: start.clone(), read: move read }) }
+                        let task = fork { follow_remote(i, pending, servers[0].place, state, changed) }
+                        running.push_linear(Following {
+                            index: i, server: start.server.clone(), task: move task, signal: move signal
+                        })
+                    }
+                    let _ = changed.try_send(())
+                }
                 .Bots(all) => lists.directories = move all
                 .Layout(layout) => {
                     lists.layout = move layout
@@ -63,6 +86,9 @@ pub fn run_worker(
                 .LookAt(chats) => {
                     worker.shared_lock(state).with { mut l => l.state.watch(chats) }
                     for i in 0..servers.len() { read_and_post(i, state, reads[i]) }
+                    for r in running {
+                        if mark_watched(r.index, state) { let _ = r.signal.try_send(.Read) }
+                    }
                 }
                 .Flush(id) => {
                     save(state, folder)
@@ -71,8 +97,10 @@ pub fn run_worker(
                 }
             }
         }
+        std.Vec.drain_with(move running, { move r => r.stop() })
         for one in move tasks { std.tasks.Task.cancel(move one) }
     }
+    std.Vec.drain_with(std.sync.Mutex.into_inner(move pending), { move start => start.release() })
     std.sync.Channel.release(move changed)
     for one in move reads { std.sync.Channel.release(move one) }
     worker.release_state(move state)
@@ -80,7 +108,7 @@ pub fn run_worker(
 }
 
 /// Connects to the machine at `i`, again and again, until this task is cancelled.
-priv fn stay_connected(
+fn stay_connected(
     i: u64, server: Server, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
     changed: std.sync.Channel<()>, read: std.sync.Channel<()>
@@ -244,12 +272,16 @@ priv fn hear(
 priv fn read_and_post(
     i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, read: std.sync.Channel<()>
 ) needs { worker.Wake } {
-    let has_marks = worker.shared_lock(state).with { mut l =>
+    if mark_watched(i, state) { let _ = read.try_send(()) }
+}
+priv fn mark_watched(
+    i: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>
+) -> bool needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
         let has_marks = l.state.read_watched(i)
         if has_marks { post_workspaces(l, i) }
         has_marks
     }
-    if has_marks { let _ = read.try_send(()) }
 }
 /// Shows all that came while it caught up. The server says it again every now and then.
 priv fn catch_up(
@@ -278,7 +310,8 @@ priv fn set_reach(
     post_machines(l)
 }
 priv fn post_machines(l: worker.SharedState<Hub, client.workspaces.MachineUpdate>) needs { worker.Wake } {
-    l.post_merged(.Machines([m.machine.clone() for m in l.state.machines]), { old, mut _new => old is .Machines(_) })
+    let rows = [m.machine.clone() for m in l.state.machines if !l.state.removed.contains(m.machine.id)]
+    l.post_merged(.Machines(move rows), { old, mut _new => old is .Machines(_) })
 }
 /// Says what a machine has now, in place of what the window hasn't taken yet.
 priv fn post_workspaces(l: worker.SharedState<Hub, client.workspaces.MachineUpdate>, i: u64) needs { worker.Wake } {
