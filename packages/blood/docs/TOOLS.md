@@ -24,7 +24,11 @@ Screen readers ask over a bus of their own, which `at-spi-bus-launcher --launch-
 
 The renderer takes any GPU with Vulkan or OpenGL, and Mesa's software driver without one. `UI_GPU=software` asks for that one. `./b pictures` always does, and finds no font of the system but one for emoji that `linux/libraries.lock.json` pins, for the same pixels on every machine. It compares them with `apps/client/pictures/linux`. The pictures of the Mac, one folder higher, show how it is meant to look.
 
-`./b package` builds the client for release and makes `build/packages`: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu and the command `codevisor-app`, which starts the client with the server of this computer. `scripts/linux/try-package.sh` installs a package on a fresh system, opens the window and compares the pictures there. CI does that on eight distributions.
+The first `./b client` build uses Cargo and CMake to build the native screen channel. Linux also needs pkg-config. Worktrees share the compiled library. The client loads it from beside the executable. Picture comparisons use synthetic screens and skip the native channel build.
+
+`./b package` puts a release client and its matching channel library under `build/packages`. On Windows it produces a portable folder and ZIP. On macOS it produces an ad hoc signed app bundle and ZIP.
+
+On Linux `./b package` makes three packages: a `.deb`, an `.rpm` and a package for Arch. Each asks its distribution for the libraries, so nobody installs one by hand. `apps/client/linux` has the entry for the desktop's menu and the command `codevisor-app`, which starts the client with the server of this computer. `scripts/linux/try-package.sh` installs a package on a fresh system, opens the window and compares the pictures there. CI does that on eight distributions.
 
 `./b speed` counts memory as the share that `smaps_rollup` names. Many a container forbids to count instructions, and then it leaves them out.
 

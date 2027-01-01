@@ -29,6 +29,8 @@ if [ "$(uname -s)" = Darwin ] && [ -z "${CODEVISOR_BUILD_CORES:-}${CI:-}" ]; the
 fi
 build_app() (
     mkdir -p build
+    arch=${platform#*-}
+    profile=${1:-debug}
     case "$platform:${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
     win32-arm64:* | win32-*:ARM64)
         if [ -n "${VCToolsInstallDir:-}" ] && [ -n "${WindowsSdkDir:-}" ] && [ -n "${WindowsSDKVersion:-}" ]; then
@@ -36,10 +38,14 @@ build_app() (
             vc="$(cygpath -m "$VCToolsInstallDir")/lib/arm64"
             export LIB="$vc;$sdk/ucrt/arm64;$sdk/um/arm64"
         fi
+        arch=arm64
         set -- --target aarch64-pc-windows-msvc
         ;;
     *) set -- ;;
     esac
+    if [ "$profile" != pictures ]; then
+        queue node "$scripts/screen-channel.mjs" "$arch" "$profile" >&2
+    fi
     case "$platform" in
     win32-*)
         . "$root/packages/blood/ui/windows/shaders/link.sh"
@@ -86,7 +92,7 @@ speed)
     ;;
 pictures)
     shift
-    build_app
+    build_app pictures
     case "$platform" in linux-* | win32-*) export UI_GPU="${UI_GPU:-software}" ;; esac
     case "$platform" in linux-*) . "$scripts/linux/fonts.sh" && fonts_from "${BLOOD_CC%/*}/fonts" ;; esac
     MISO_BACKGROUND=1 exec build/client --pictures "$@"
@@ -98,13 +104,12 @@ compare)
     ;;
 package)
     shift
-    case "$platform" in
-    linux-*) ;;
-    *) echo "./b package makes the packages for Linux, on Linux." >&2; exit 2 ;;
-    esac
     BLOOD_FLAGS="--release ${BLOOD_FLAGS:-}"
-    build_app
-    exec node "$scripts/linux/package.mjs" "$@"
+    build_app release
+    case "$platform" in
+    linux-*) exec node "$scripts/linux/package.mjs" "$@" ;;
+    *) exec node "$scripts/package-desktop.mjs" "$@" ;;
+    esac
     ;;
 headers) exec sh "$scripts/headers.sh" ;;
 api) exec bun "$root/packages/api/blood/generate.ts" ;;
