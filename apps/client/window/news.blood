@@ -64,9 +64,11 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
     for e in move client.links.Browser.take_events() {
-        if s.adding.accepts(e) { out.push(.AddProject(.Git(.Verify(.Answer(e))))) }
+        if s.inspector.awaits_browser(e) { out.push(.Inspector(.Gallery(.Answer(e)))) }
+        else if s.adding.accepts(e) { out.push(.AddProject(.Git(.Verify(.Answer(e))))) }
         else { events.push(.Browser(e)) }
     }
+    if move s.inspector.ask_browser() is .Some(m) { out.push(.Inspector(move m)) }
     if move s.adding.verify() is .Some(m) { out.push(.AddProject(move m)) }
     for e in move client.uploads.Uploads.take_events() {
         if s.draft.accepts_upload(e) { out.push(.Draft(.Compose(.Uploaded(move e)))) }
@@ -114,6 +116,12 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     for m in move s.bots.ask(s.known, s.side is .Bots) { out.push(.Bots(move m)) }
     s.deliver(mut events, mut out)
     for page in s.pages { if page.stop_closed() { out.push(.Page(page.id().to_owned(), .Stopped)) } }
+    // A cached thumbnail can finish synchronously. Take replies before starting this poll's requests.
+    s.inspector.cancel_images()
+    for e in move client.media.Library.take_events() {
+        if s.inspector.expects_image(e.id) { out.push(.Inspector(.Gallery(.Image(move e)))) }
+        else { out.push(.Preview(.Event(move e))) }
+    }
     let selected = s.page_index()
     for i in 0..s.pages.len() {
         let shows = selected == .Some(i)
@@ -121,12 +129,12 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         let space = s.known.workspace(s.pages[i].id()) ?? continue
         if shows && !(s.panes.placement(.Inspector) is .Hidden)
             && s.known.machine(space.machine) is .Some(host) && host.reach is .Online {
+            for m in move s.inspector.thumbnails(space) { out.push(.Inspector(move m)) }
             for m in move s.inspector.measure(space) { out.push(.Inspector(move m)) }
         }
         if shows && move s.inspector.ask(space) is .Some(m) { out.push(.Inspector(move m)) }
         for m in move s.pages[i].ask(space, shows) { out.push(.Page(space.id.clone(), move m)) }
     }
-    for e in move client.media.Library.take_events() { out.push(.Preview(.Event(move e))) }
     for m in move s.preview.ask() { out.push(.Preview(move m)) }
     out.append_move(s.learned())
     let boxes = s.settings is .Some(page) && page.place() is .Sandboxes

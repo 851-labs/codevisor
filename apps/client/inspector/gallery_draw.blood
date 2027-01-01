@@ -1,0 +1,104 @@
+namespace client.inspector
+
+priv fn Page.footer<T>(
+    page: Page<T>, empty: str, online: bool, p: kit.Palette, mut v: ui.View<Msg>, move more: Msg
+) {
+    let text = v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) })
+    if !online {
+        v.text("offline", "Offline · Last known", text)
+        return
+    }
+    match page {
+        .First | .Loading(_) | .More(_, _) | .Appending(_, _, _) | .Reload(_) | .Reloading(_, _) => {
+            kit.spinner(mut v, "waiting", "Loading", 16.0, p)
+        }
+        .Failed(reason) | .Stale(_, _, reason) => {
+            v.text_box("reason", reason, .Fill, .Hug, text)
+            kit.button(mut v, "retry", "Try Again", kit.Button {}, p, move more)
+        }
+        .Ready(_, .Some(_)) => kit.button(mut v, "next", "Load More", kit.Button {}, p, move more)
+        .Ready(items, .None) => if items.is_empty() {
+            kit.empty_state(mut v, "none", kit.EmptyState { title: empty.clone() }, p, .None, .None)
+        }
+    }
+}
+fn Gallery.draw(g: Gallery, section: Section, of: Subject, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let online = of.machine is .Some(host) && host.reach is .Online
+    v.scroll(section.title(), ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("items", ui.Box { w: .Fixed(w), gap: kit.SPACE_M }) { mut v =>
+            if section is .Links {
+                g.draw_links(w, p, mut v)
+                g.links.footer("No Links", online, p, mut v, .Gallery(.MoreLinks))
+            } else {
+                g.draw_media(of.workspace.machine.text, w, p, mut v)
+                g.media.footer("No Media", online, p, mut v, .Gallery(.MoreMedia))
+            }
+        }
+    }
+}
+priv fn Gallery.draw_links(g: Gallery, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let small = kit.Button { size: .Small }
+    if g.browser is .Failed(url) {
+        kit.button(mut v, "retry-open", "Couldn’t open link · Try Again", small, p, .Gallery(.Open(url.clone())))
+    }
+    let .Some(items) = g.links.items() else { return }
+    for i in 0..items.len() {
+        let item = items[i]
+        let safe = item.url.starts_with("https://") || item.url.starts_with("http://")
+        let enabled = safe && g.browser is .Idle | .Failed(_)
+        kit.group(mut v, "link-$i", "", "", ui.Box { pad: ui.Insets.all(kit.SPACE_S), gap: kit.SPACE_S }, p) { mut v =>
+            let title = item.title ?? item.url
+            let ink = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
+            v.text_box("title", title, .Fill, .Hug, ink)
+            if item.title.is_some() { v.text_box("url", item.url, .Fill, .Hug, ink) }
+            let button = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled }, max_w: w }
+            kit.button(mut v, "open", "Open in Default Browser", button, p, .Gallery(.Open(item.url.clone())))
+            kit.button(mut v, "copy", "Copy Link", small, p, .Gallery(.Copy(item.url.clone())))
+        }
+    }
+}
+priv fn Gallery.draw_media(g: Gallery, machine: str, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Some(items) = g.media.items() else { return }
+    for i in 0..items.len() {
+        let item = items[i]
+        let name = item.attachment.name
+        let asset = source(item.attachment, machine)
+        let origin = if item.source is .Tool { "Tool" } else { "Message" }
+        let kind = if item.duration_seconds is .Some(seconds) && seconds < 60 {
+            "Video · ${seconds}s"
+        } else if item.duration_seconds is .Some(seconds) {
+            "Video · ${seconds / 60}m ${seconds % 60}s"
+        } else if asset.kind is .Video { "Video" } else { "Image" }
+        let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
+        v.text("origin-$i", "$origin · $kind", ink)
+        if asset.kind is .Picture {
+            let at = g.tiles.find_index({ t => t.file == item.attachment.file_id })
+            if at is .Some(index) && g.tiles[index].stage is .Ready(image) {
+                let key = "image-$i"
+                let from = kit.hit_id(v.scope_id().child(key))
+                let action: Msg = .Gallery(.Preview(i, from, machine.clone()))
+                kit.images.thumbnail(mut v, key, image, ui.Size { w, h: w }, p, move action)
+                v.text_box("name-$i", name, .Fill, .Hug, ink)
+                continue
+            } else if at is .Some(index) && g.tiles[index].stage is .Failed(why) {
+                v.text_box("reason-$i", why, .Fill, .Hug, ink)
+                let retry: Msg = .Gallery(.Retry(item.attachment.file_id.clone()))
+                kit.button(mut v, "again-$i", "Try Again", kit.Button {}, p, move retry)
+            } else {
+                v.col("loading-$i", ui.Box { w: .Fixed(w), h: .Fixed(w), align: .Center }) { mut v =>
+                    kit.spinner(mut v, "spinner", "Loading image", 16.0, p)
+                }
+            }
+        }
+        let title = name.clone()
+        let key = "media-$i"
+        let action: Msg = .Gallery(.Preview(i, v.scope_id().child(key), machine.clone()))
+        kit.button(mut v, key, title, kit.Button { w, max_w: w }, p, move action)
+    }
+}
+fn Gallery.open_pull(g: Gallery, url: str, p: kit.Palette, mut v: ui.View<Msg>) {
+    let enabled = (url.starts_with("https://") || url.starts_with("http://")) && g.browser is .Idle | .Failed(_)
+    let style = kit.Button { size: .Small, state: kit.ControlState { is_enabled: enabled } }
+    let label = if g.browser is .Failed(old) && old == url { "Try Again" } else { "Open Pull Request" }
+    kit.button(mut v, "pull", label, style, p, .Gallery(.Open(url.clone())))
+}

@@ -1,0 +1,46 @@
+namespace client.inspector
+
+test "pagination retries the same cursor and a refresh keeps visible rows through failures" {
+    let page: Page<i64> = .First
+    let a = core.RequestId.new(1)
+    let b = core.RequestId.new(2)
+    page.start(a)
+    page.finish(a, .Ok(([1], .Some("next"))))
+    page.advance()
+    page.start(b)
+    page.finish(a, .Ok(([9], .None)))
+    assert page is .Appending(_, items, _) && items == [1]
+    page.finish(b, .Err(.Unreachable { reason: "Away" }))
+    assert page is .Stale(items, .Some(next), _) && next == "next" && items == [1]
+    page.advance()
+    page.start(a)
+    page.finish(a, .Ok(([2], .None)))
+    assert page is .Ready(items, .None) && items == [1, 2]
+    page.refresh()
+    page.start(b)
+    page.finish(b, .Err(.Unreachable { reason: "Away" }))
+    assert page is .Stale(items, .None, _) && items == [1, 2]
+}
+
+test "only a missing media endpoint for the active request switches to older photos" {
+    let g = Gallery {}
+    let id = core.RequestId.new(10)
+    g.media.start(id)
+    g.media_reply(core.RequestId.new(9), .Err(.Refused { status: 404, message: "Missing" }))
+    assert g.format is .All && g.media is .Loading(_)
+    g.media_reply(id, .Err(.Refused { status: 404, message: "Missing" }))
+    assert g.format is .Photos && g.media is .First
+    g.media.start(id)
+    g.photos_reply(id, .Ok(api.WorkspacePhotoPage { photos: [] }))
+    assert g.media is .Ready(items, .None) && items.is_empty()
+}
+
+test "switching workspaces releases outstanding image downloads and ignores their results" {
+    let s = State.new()
+    let id = core.RequestId.new(5)
+    s.readings.gallery.tiles.push(Tile { file: "icon", stage: .Loading(id) })
+    assert s.expects_image(id)
+    s.change_workspace()
+    assert !s.expects_image(id)
+    assert s.cancel == [id]
+}
