@@ -545,7 +545,7 @@ test "files stand in a row with their pictures, say how far they are, and Delete
         assert picture.w == 96.0 && picture.h == 96.0 && chip.h == 56.0 && chip.x == picture.x + 212.0
         d.key(.Enter)
         assert d.page.state.asks.is_empty()
-        assert d.tab_to("Attachment $film")
+        assert d.shows("Remove a.txt") && d.tab_to("Attachment $film")
         d.key(.Delete)
         ask(mut d, machine)
         d.advance_ms(600)

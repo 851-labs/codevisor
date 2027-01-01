@@ -96,13 +96,17 @@ priv fn State.draw_file(s: State, i: u64, at: ui.Rect, p: kit.Palette, mut v: ui
     kit.tooltip_for(mut v, me, s.tips, tip) { move m => .Tip(move m) }
     let corner = ui.Rect.new(at.w - REMOVE - REMOVE_MARGIN, REMOVE_MARGIN, REMOVE, REMOVE)
     let is_near = v.is_hovered(me) || v.is_hovered(x) || v.is_focused(me) && p.is_key
-    kit.place_styled(mut v, "remove", corner, ui.Style { opacity: if is_near { 1.0 } else { 0.0 } }) { mut v =>
-        let look = ui.Style {
-            corners: .Circle, bg: .Some(kit.black(0.78)), border: .Some(kit.white(0.85)), border_w: 1.0
+    kit.place(mut v, "remove", corner) { mut v =>
+        // Only what it looks like comes and goes, so that a screen reader always finds it.
+        if is_near {
+            let look = ui.Style {
+                corners: .Circle, bg: .Some(kit.black(0.78)), border: .Some(kit.white(0.85)), border_w: 1.0
+            }
+            kit.decoration(mut v, "look", ui.Rect.new(0.0, 0.0, REMOVE, REMOVE), look) { mut v =>
+                let cross = client.icons.Icon.Dismiss.symbol()
+                kit.draw_symbol(mut v, "cross", cross, REMOVE / 2.0, 9.0, ui.SYMBOL_BOLD, kit.white(1.0))
+            }
         }
-        v.rect("ground", ui.Box { w: .Fill, h: .Fill, style: v.style(look) })
-        let cross = client.icons.Icon.Dismiss.symbol()
-        kit.draw_symbol(mut v, "cross", cross, REMOVE / 2.0, 9.0, ui.SYMBOL_BOLD, kit.white(1.0))
         kit.invisible_button(mut v, "Remove ${f.name}", REMOVE, REMOVE, p, .File(.Remove(f.id)))
         // The file itself is the stop of the keyboard, and Delete takes it out.
         v.skip_tab()
