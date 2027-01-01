@@ -115,7 +115,7 @@ pub fn State.draw(
             }
             if send {
                 kit.place(mut v, "send", ui.Rect.new(x, y, SIDE, SIDE)) { mut v =>
-                    let ready = s.editing_goal() || s.files_ready()
+                    let ready = if s.editing_goal() { availability.can_change_goal() } else { s.files_ready() }
                     let enabled = words && ready && availability != .Unavailable && !s.composing()
                     draw_main_button(if enabled { .Send } else { .None }, p, mut v)
                 }

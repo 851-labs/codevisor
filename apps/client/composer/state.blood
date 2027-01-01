@@ -30,7 +30,8 @@ pub struct State {
     priv picker_title: str = ""
     priv field: ui.Id = ui.Id.none()
 }
-@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
+@derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running, Updating }
+fn Availability.can_change_goal(a: Availability) -> bool { a is .Ready | .Running }
 pub enum Msg {
     Search(SearchMsg)
     CheckSession(core.RequestId), Located(Location), ForkStarted(core.RequestId), CloseFailure

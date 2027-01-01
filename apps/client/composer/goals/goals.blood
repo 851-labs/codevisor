@@ -68,7 +68,7 @@ fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: u
         else if s.goal is .Failed(change, _) { s.goal = .Known(change.original.clone()) }
         return
     }
-    if available == .Unavailable || s.editing_goal() { return }
+    if !available.can_change_goal() || s.editing_goal() { return }
     if m is .Edit { s.edit_goal(); cmds.focus(s.field); return }
     if m is .Retry && s.goal is .Failed(change, _) { s.goal = .Pending(change.clone()); return }
     if m is .Confirm && s.goal is .Confirm(g) {
@@ -83,7 +83,7 @@ fn State.goal_msg(mut s: State, m: GoalMsg, available: Availability, mut cmds: u
     }
 }
 fn State.save_goal(mut s: State, available: Availability) {
-    if available == .Unavailable || s.composing() || !s.editing_goal() { return }
+    if !available.can_change_goal() || s.composing() || !s.editing_goal() { return }
     let text = std.text.trim(s.editor.text)
     if text.is_empty() { return }
     let original = match s.goal {

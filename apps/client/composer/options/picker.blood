@@ -31,7 +31,7 @@ pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.wo
     if s.fork is .Pending {
         return .Some(.ForkStarted(client.models.Models.ask(machine, .Fork(machine.clone(), chat.clone()))))
     }
-    if s.goal is .Pending(change) {
+    if a.can_change_goal() && s.goal is .Pending(change) {
         let request = client.models.Request.Goal(chat.text.clone(), change.action.clone())
         return .Some(.AskedGoal(client.models.Models.ask(machine, request)))
     }

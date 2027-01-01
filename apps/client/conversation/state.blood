@@ -120,6 +120,7 @@ pub fn State.ask(
 
 fn State.availability(s: State) -> client.composer.Availability {
     if s.stage is .Closed | .Failed { .. } { return .Unavailable }
+    if s.known.gate is .Some(_) { return .Updating }
     if s.known.is_running() { .Running } else { .Ready }
 }
 /// The prompt that the machine refused. The buttons of its card are about it.
