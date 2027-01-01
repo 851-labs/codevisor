@@ -1,0 +1,6 @@
+/// Part: pins and named sections shared by Code and Bots.
+Package {
+    name: "client.filing"
+    caps: []
+    deps: [Dep { name: "api" }, Dep { name: "core" }]
+}

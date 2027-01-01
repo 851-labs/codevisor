@@ -13,7 +13,7 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
     }
 }
 pub fn State.page(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    if s.groups.draw(p, mut v) { return }
+    if draw_groups(s.groups, p, mut v) { return }
     if !(s.projects is .Closed) {
         v.scope("projects", { (move m: client.bot_projects.Msg) -> Msg => .Project(move m) }) { mut v =>
             s.projects.draw(p, mut v)

@@ -1,0 +1,22 @@
+namespace client.sidebar_server
+
+pub struct Question { priv request: client.workspaces.FilingRequest }
+impl client.calls.Question<client.workspaces.FilingEvent> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.request {
+            .Sections => api.get_sync("workspace-sections")
+            .Put(entries) => api.put_sync("workspace-sections", api.PutSyncRequest { entries: entries.clone() })
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.workspaces.FilingEvent {
+        client.workspaces.FilingEvent { id, result: reply.read() }
+    }
+}
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.workspaces.FilingEvent>>): client.workspaces.Filing
+    needs { std.sys.Clock, std.sys.Random } {
+    fn stamp() -> (str, i64) { client.filing_stamp.new() }
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.FilingRequest) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { request: request.clone() }) }
+    }
+    fn take_events() -> Vec<client.workspaces.FilingEvent> { line.with { mut l => l.take_events() } }
+}

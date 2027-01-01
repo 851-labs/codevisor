@@ -45,6 +45,7 @@ pub fn main() -> u8 {
                 provide {
                     std.tasks.PoolTasks, window_wake.Native, window_wake.WindowWake, api.live.HttpTransport
                     connection.KnownAddresses, connection.LiveMachines(workers.machines)
+                    sidebar_server.Live(workers.filing)
                     bot_server.Live(workers.bots)
                     checkout.LiveReview(workers.review)
                     checkout.LiveDocuments(workers.documents)

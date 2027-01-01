@@ -1,7 +1,10 @@
 /// The list beside the page: a row for a new chat, then each machine with its workspaces.
 namespace client.sidebar
 
-pub enum Msg { List(kit.navigation.Msg), Group(Grouping), Updates }
+pub enum Msg {
+    List(kit.navigation.Msg), Group(Grouping), Updates
+    Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
+}
 /// As a click on its row.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
     .List(.Press(Selection.Workspace(id.clone()).row_id()))
@@ -15,6 +18,7 @@ pub enum Out {
 
 pub struct State {
     priv list: kit.navigation.State
+    priv groups: client.filing.Groups = client.filing.Groups.new()
     priv choice: Grouping = .Automatic
     priv footer: Footer = .Hidden
     priv folded: Vec<Group> = []
@@ -38,7 +42,8 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
             Group.project(w)
         }
         let heading = if s.grouping(known) == .Machine { Group.Machines } else { Group.Projects }
-        s.folded.retain { one => one != group && one != heading }
+        let section = s.groups.parent(key.text)
+        s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
     s.show(known, selection, now)
 }
@@ -46,6 +51,16 @@ pub fn State.on(
     mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
 ) -> Option<Out> {
     let m = match move m {
+        .Arrange(action) => {
+            s.groups.on(move action)
+            s.show(known, selection, cmds.now())
+            return .None
+        }
+        .Answer(event) => {
+            s.groups.answer(event.id, move event.result)
+            s.show(known, selection, cmds.now())
+            return .None
+        }
         .Updates => return .Some(.Updates)
         .Group(choice) => {
             s.choice = choice
@@ -58,16 +73,21 @@ pub fn State.on(
         s.list.on(move m, mut c)
     }
     match move event {
+        .Some(.Selected { id: "retry-filing", .. }) => {
+            s.groups.on(.Retry)
+            s.show(known, selection, cmds.now())
+        }
         .Some(.Selected { id, .. }) => return Selection.of_row(id).map({ move one => match move one {
             .NewChat => Out.NewChat, .Workspace(id) => Out.Open(id)
         } })
         .Some(.Toggled(id)) => {
-            let group = group_for(id, known) ?? return .None
+            let group = group_for(id, known, s.groups) ?? return .None
             if s.folded.contains(group) { s.folded.retain { one => one != group } } else { s.folded.push(group) }
             s.show(known, selection, cmds.now())
         }
         .Some(.Menu(key)) => {
             let menu = ui.Menu.new<Msg>()
+            s.filing_menu(key, mut menu)
             for (mode, title) in [(Grouping.Automatic, "Automatic"), (.None, "None"), (.Machine, "Machine"), (.Project, "Project")] {
                 menu.item("Group by $title", .Group(mode))
                 menu.checked(s.choice == mode)
@@ -81,6 +101,7 @@ pub fn State.on(
 /// The pane, `w` by `h`.
 pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Msg>) {
     let p = page.on_pane()
+    if s.draw_prompt(w, p, mut v) { return }
     v.stack("all", ui.Box { h: .Fill }) { mut v =>
         let bottom: f32 = if s.footer is .Hidden { 0.0 } else { 32.0 }
         let height = std.num.max(0.0, h - bottom)

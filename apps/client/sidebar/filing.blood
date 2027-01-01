@@ -1,0 +1,67 @@
+namespace client.sidebar
+
+pub fn State.ask(s: State, known: client.workspaces.Snapshot) -> Option<Msg>
+    needs { client.workspaces.Filing } {
+    let .Some(i) = known.machines.find_index({ m => m.reach is .Online }) else { return .None }
+    let machine = known.machines[i].id
+    match s.groups.sync {
+        .Needed => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Sections))))
+        .Preparing(_) => {
+            let (uuid, now) = client.workspaces.Filing.stamp()
+            .Some(.Arrange(.Stamp(uuid, now)))
+        }
+        .Pending(entries) => .Some(.Arrange(.Sent(client.workspaces.Filing.ask(machine, .Put(entries.clone())))))
+        .Ready | .Waiting(_) | .Writing(_, _) | .Offline(_) | .Refused(_) => .None
+    }
+}
+
+pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate) {
+    if update is .Missed { .. } || update is .Event { event, .. } && event.kind is .SyncChanged {
+        s.groups.refresh()
+    }
+    if update is .Machines(machines) && machines.any({ m => m.reach is .Online }) && s.groups.sync is .Offline(_) {
+        s.groups.refresh()
+    }
+}
+fn State.filing_menu(s: State, key: Option<str>, mut menu: ui.Menu<Msg>) {
+    if !(s.groups.sync is .Ready) { return }
+    let pinned = client.filing.PINNED
+    if key is .Some(row) && Selection.of_row(row) is .Some(.Workspace(id)) {
+        let current = s.groups.parent(id.text)
+        if current == .Some("section:$pinned") {
+            menu.item("Unpin", .Arrange(.Move(id.text.clone(), "")))
+        } else { menu.item("Pin", .Arrange(.Pin(id.text.clone()))) }
+        if current.is_some() && current != .Some("section:$pinned") {
+            menu.item("Remove from Section", .Arrange(.Move(id.text.clone(), "")))
+        }
+        for (_, section, name) in s.groups.names {
+            if section == pinned || current == .Some("section:$section") { continue }
+            menu.item("Move to $name", .Arrange(.Move(id.text.clone(), section.clone())))
+        }
+        menu.item("New Section…", .Arrange(.New(.Some(id.text.clone()))))
+    } else {
+        for (_, section, _) in s.groups.names {
+            if section == pinned || key != .Some("section:$section") { continue }
+            menu.item("Rename Section…", .Arrange(.Rename(section.clone())))
+            menu.item("Delete Section", .Arrange(.Dissolve(section.clone())))
+        }
+        menu.item("New Section…", .Arrange(.New(.None)))
+    }
+    menu.line()
+}
+fn State.draw_prompt(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
+    let .Name { draft, target } = s.groups.prompt else { return false }
+    let action = if target is .Create(_) { "Create Section" } else { "Rename Section" }
+    let ready = !std.text.trim(draft).is_empty() && s.groups.sync is .Ready
+    if ready { v.key(.Enter, ui.Mods {}, .Arrange(.Confirm)) }
+    v.key(.Escape, ui.Mods {}, .Arrange(.Cancel))
+    let width = std.num.max(0.0, w - kit.SPACE_M * 2.0)
+    v.col("section", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: kit.SPACE_M }) { mut v =>
+        let field = kit.TextField { w: width, prompt: "Section name" }
+        kit.text_field(mut v, "name", "Section name", draft, field, p) { move t => .Arrange(.Name(move t)) }
+        let state = kit.ControlState { is_enabled: ready }
+        kit.button(mut v, "save", action, kit.Button { role: .Primary, w: width, state }, p, .Arrange(.Confirm))
+        kit.button(mut v, "cancel", "Cancel", kit.Button {}, p, .Arrange(.Cancel))
+    }
+    true
+}

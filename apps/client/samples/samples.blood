@@ -3,7 +3,7 @@ namespace client.samples
 
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
-    SampleMachines, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
+    SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
     Plugins, Skills, Preferences, Computer
 }
 
@@ -93,4 +93,33 @@ pub layer SampleMachines: client.workspaces.MachineService, SampleWorld {
     fn say(update: client.workspaces.MachineUpdate) { updates.with { mut all => all.push(update.clone()) } }
     fn remember_bots(layout: client.workspaces.BotLayout, records: Option<Vec<client.workspaces.BotDirectory>>) {}
     fn take_updates() -> Vec<client.workspaces.MachineUpdate> { updates.with { mut all => std.mem.take(mut all) } }
+}
+
+priv struct FilingQueue {
+    entries: Vec<api.SyncEntry> = []
+    serial: u64 = 0
+    events: Vec<client.workspaces.FilingEvent> = []
+}
+pub layer Filing: client.workspaces.Filing {
+    let queue: std.sync.Mutex<FilingQueue> = std.sync.Mutex.new(FilingQueue {})
+    fn stamp() -> (str, i64) {
+        queue.with { mut q => ("00000000-0000-4000-8000-20000000000${q.serial}", 1000) }
+    }
+    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.FilingRequest) -> core.RequestId {
+        queue.with { mut q =>
+            q.serial += 1
+            let id = core.RequestId.new(q.serial)
+            if request is .Put(entries) {
+                for e in entries {
+                    q.entries.retain { prior => prior.key != e.key }
+                    q.entries.push(e.clone())
+                }
+            }
+            q.events.push(client.workspaces.FilingEvent { id, result: .Ok(api.SyncDocument {
+                namespace_: "workspace-sections", entries: q.entries.clone()
+            }) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.workspaces.FilingEvent> { queue.with { mut q => std.mem.take(mut q.events) } }
 }
