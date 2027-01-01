@@ -139,7 +139,7 @@ priv fn App.show_desk(
     let at = d.windows.find_index({ c => c.window == id })
     let has = if at is .Some(j) { d.windows[j] } else { Copied { window: id } }
     if routes.is_empty() {
-        if at is .Some(j) { let _ = try a.desks.all[i].windows.remove(j) }
+        a.desks.all[i].windows.retain { c => c.window != id }
         return
     }
     if has.picture == d.pictures && has.pointer == d.pointers { return }

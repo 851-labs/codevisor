@@ -81,7 +81,7 @@ pub fn Sessions.take_events_if<Job: std.Storable, Event: std.Storable>(
         let i = all.find_index({ one => one.id == id }) ?? return []
         if all[i].link is .Connected(line) { return line.take_events_if({ e => matches(e) }) }
         if !matches(refused) { return [] }
-        let _ = try all.remove(i)
+        all.retain { one => one.id != id }
         [move refused]
     }
 }

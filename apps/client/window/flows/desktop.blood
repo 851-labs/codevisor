@@ -35,9 +35,18 @@ pub fn State.desktops(s: State) -> Vec<View> {
     move out
 }
 
-pub fn State.around(s: State, id: client.workspaces.MachineId) -> client.desktop.Around {
+pub fn State.around(s: State, id: client.workspaces.MachineId, now_ms: i64) -> client.desktop.Around {
+    let machine = s.known.machine(id)
     client.desktop.Around {
-        machine: if s.known.machine(id) is .Some(machine) { machine.name.clone() } else { "" }
+        machine: if machine is .Some(m) { m.name.clone() } else { "" }
+        route: if machine is .Some(m) && m.reach is .Online(route) {
+            match route {
+                .ThisComputer => "Codevisor on ${client.device.this_system().computer()}", .Lan => "Your local network"
+                .Direct => "Codevisor server", .Relay => "Codevisor Cloud"
+            }
+        } else { "" }
+        connected: if s.desktop_choices(id.text).connected_ms is .Some(then) { client.desktop.ago(now_ms - then) }
+            else { "" }
         // macOS gives them only to an app that the person has allowed to control the computer.
         keeps_system_keys: s.chosen.device.access(.Accessibility) is .NotAsked | .Denied | .AfterRestart
     }

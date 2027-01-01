@@ -21,10 +21,11 @@ fn App.update_view(mut a: App, view: window.View, mut sh: ui.Window, mut w: ui.S
 } {
     let route = view.route.clone()
     let batch = a.window.desktop_batch(view) ?? return
-    let now = a.window.around(batch.machine)
+    let wall_ms = std.time.wall_ns() / 1_000_000
+    let now = a.window.around(batch.machine, wall_ms)
     if now != batch.around { a.send_view(view.window, mut w, route.message(.Around(move now))) }
     if !batch.edits.is_empty() {
-        a.window.remember_desktop(batch.machine.text, batch.edits, std.time.wall_ns() / 1_000_000)
+        a.window.remember_desktop(batch.machine.text, batch.edits, wall_ms)
     }
     // The message that brought the picture has built the view already. What counts is that a frame went out.
     if batch.receipt && t.seq != 0 {

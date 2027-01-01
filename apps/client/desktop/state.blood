@@ -13,8 +13,8 @@ pub enum Msg {
 }
 /// What the window knows and the desktop has words for.
 @derive(Eq) pub struct Around {
-    /// What the person calls the machine.
-    pub machine: str = ""
+    /// What the person calls the machine, what leads to it, and when they last saw its desktop.
+    pub machine: str = "", pub route: str = "", pub connected: str = ""
     /// This Mac keeps ⌘Tab and the like for itself, because the person hasn’t allowed the app to take them.
     pub keeps_system_keys: bool = false
 }
@@ -52,7 +52,6 @@ pub struct State {
     priv edits: Vec<Edit> = []
     priv mode: ModeIntent = .None
     priv preferred_size: Option<PictureSize> = .None
-    priv last_connected: Option<i64> = .None
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
     priv settings: Settings = .Closed
@@ -111,7 +110,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Restore(saved) => if saved.machine == s.machine.text {
             s.preferred_size = saved.picture
-            s.last_connected = saved.connected_ms
             s.copies = if saved.share_clipboard { .OnGrant } else { .Off }
             s.mode = if saved.view_only == .Some(false) { .RestoreControl } else { .None }
             s.local_screenshots = saved.local_screenshots
