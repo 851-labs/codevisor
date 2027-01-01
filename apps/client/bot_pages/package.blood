@@ -4,6 +4,7 @@ Package {
     caps: []
     deps: [
         Dep { name: "client.pane_sync" }
+        Dep { name: "client.mascot", allow_ffi: true }, Dep { name: "transcript", allow_ffi: true }
         Dep { name: "client.pages", allow_ffi: true }
         Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.conversation", allow_ffi: true }

@@ -1,0 +1,63 @@
+/// Messages with a named author use the transcript's normal Markdown selection and links.
+namespace transcript
+
+priv const PORTRAIT: f32 = 28.0
+priv const LEADING: f32 = PORTRAIT + 6.0
+priv const STAMP: f32 = 42.0
+priv const BYLINE: f32 = 20.0
+
+fn State.continues(s: State, i: u64) -> bool {
+    if i == 0 || i >= s.rows.len() { return false }
+    let .Some(a) = s.rows[i].author else { return false }
+    let .Some(b) = s.rows[i - 1].author else { return false }
+    a.timestamp is .None && a.id == b.id && a.name == b.name
+}
+
+fn layout_authored<Msg>(
+    mut v: ui.View<Msg>, s: State, mut shown: RowLayout, doc: kit.markdown.Doc, w: f32,
+    print: kit.markdown.TextTheme, a: Author
+) -> f32 {
+    let top = if a.timestamp is .Some(_) { STAMP } else { 0.0 }
+    if !s.continues(shown.row) { top += BYLINE }
+    let inset = LEADING + BUBBLE_SIDE_PADDING
+    let room = std.num.max(1.0, w - inset - BUBBLE_SIDE_PADDING - BUBBLE_OPPOSITE_GAP)
+    let col = kit.markdown.TextColumn { doc, x: inset, w: room, theme: print }
+    let options = s.text_options(s.rows[shown.row], v.now_ns)
+    let start = top + BUBBLE_TOP_PADDING + bubble_extra_padding(1)
+    let end = kit.markdown.layout_blocks(mut v, options, mut shown.text_layout, col, 0, doc.blocks.len(), start)
+    let width = room
+    if shown.text_layout.texts.len() == 1 && doc.blocks.len() == 1 {
+        let t = shown.text_layout.texts[0]
+        let longest: f32 = 0.0
+        for line in t.text.lines { longest = std.num.max(longest, line.w) }
+        width = std.num.min(room, std.f32.ceil(t.x - inset + longest) + 1.0)
+    }
+    let h = std.num.max(PORTRAIT, std.f32.ceil(end - top) + BUBBLE_BOTTOM_PADDING + bubble_extra_padding(1))
+    shown.bubble = ui.Rect.new(LEADING, top, width + BUBBLE_SIDE_PADDING * 2.0, h)
+    shown.full_bubble = shown.bubble
+    top + h
+}
+
+fn draw_author(
+    mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, a: Author, portrait: (mut ui.View<Msg>, Author, f32) -> ()
+) {
+    let font = g.p.font(.Caption)
+    let w = g.plan.page_size.column
+    let b = r.shown.bubble
+    if a.timestamp is .Some(time) {
+        let width = std.num.min(w, std.f32.ceil(v.measure_text(time, font)) + 1.0)
+        let at = ui.Rect.new(r.x + (w - width) / 2.0, r.y + 14.0, width, STAMP)
+        kit.place_text(mut v, "time", time, at, font, g.p.tertiary)
+    }
+    if !g.s.continues(r.shown.row) {
+        let x = LEADING + BUBBLE_SIDE_PADDING
+        let at = ui.Rect.new(r.x + x, r.y + b.y - BYLINE + 4.0, w - x, BYLINE)
+        kit.place_decorative_text(mut v, "name", a.name, at, font, g.p.secondary)
+    }
+    if !g.s.continues(r.shown.row + 1) {
+        let at = ui.Rect.new(r.x, r.y + b.bottom() - PORTRAIT, PORTRAIT, PORTRAIT)
+        kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
+            portrait(mut v, a, PORTRAIT)
+        }
+    }
+}

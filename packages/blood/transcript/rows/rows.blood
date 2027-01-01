@@ -20,7 +20,11 @@ namespace transcript
     Card
 }
 
+/// A participant in a group conversation. The host supplies the portrait.
+@derive(Eq) pub struct Author { pub id: str, pub name: str, pub timestamp: Option<str> = .None }
+
 pub struct Row {
+    pub author: Option<Author> = .None
     pub delivery: Delivery = .Settled
     /// A transcript that isn't synced gives the row one when it comes in.
     pub id: RowId = RowId {}

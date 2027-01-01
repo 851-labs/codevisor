@@ -24,15 +24,16 @@ fn State.mount(mut s: State, b: api.Bot) {
 
 pub fn State.draw(
     s: State, size: ui.Size, keys: kit.commands.Keymap, p: kit.Palette, mut v: ui.View<Msg>
+    portrait: str -> Option<api.BotMascot>
 ) {
     if s.home() && s.deck is .Mounted(_, page) {
         v.stack("deck", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             page.draw_hosted(
                 keys, size, p, mut v, { (move m: kit.dock.Msg) -> Msg => .Dock(.Panes(m)) },
                 { (move m: client.pages.Msg) -> Msg => .Dock(move m) }
-            ) { mut v, room, header => s.draw_chat(room, p, mut v, header) }
+            ) { mut v, room, header => s.draw_chat(room, p, mut v, portrait, header) }
         }
-    } else { s.draw_chat(size, p, mut v) }
+    } else { s.draw_chat(size, p, mut v, portrait) }
 }
 
 fn State.on_dock(mut s: State, move m: client.pages.Msg, mut cmds: ui.Cmds<Msg>) {

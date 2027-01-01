@@ -213,7 +213,8 @@ priv fn speaker(name: str) -> api.ThreadParticipant {
 }
 priv fn reply() -> api.ThreadMessage {
     api.ThreadMessage {
-        id: "reply", thread_id: "layout", sequence: 1, from_: speaker("Orbit"), created_at: ""
+        id: "reply", thread_id: "layout", sequence: 1, from_: speaker("Orbit")
+        created_at: "2026-06-11T02:30:00Z"
         text: "The new icons are ready to review."
     }
 }

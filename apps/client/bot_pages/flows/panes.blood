@@ -64,18 +64,31 @@ fn State.present(mut s: State, now: u64) {
         if pane.page is .Conversation { pane.chat.present(move items, now); return }
     }
 }
-fn Topic.present(t: Topic, mut panes: Vec<Pane>, now: u64) {
-    let items = [reply(m.id, "**${m.from_.name}**\n\n${m.text}", []) for m in t.history.messages]
+fn Topic.present(t: Topic, mut panes: Vec<Pane>, clock: client.local_time.WallClock, now: u64) {
+    let items = thread_items(t.history.messages, clock)
     for pane in mut panes {
         if pane.page is .Thread(id) && id == t.id { pane.chat.present(move items, now); return }
     }
 }
-fn State.draw_chat(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, header: f32 = 0.0) {
+fn State.draw_chat(
+    s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>
+    portrait: str -> Option<api.BotMascot>, header: f32 = 0.0
+) {
     for pane in s.panes {
         if pane.page != s.page { continue }
         let page = pane.page.clone()
         v.scope("conversation", { (move m: client.conversation.Msg) -> Msg => .Chat(page.clone(), move m) }) { mut v =>
-            if pane.page is .Thread(_) | .Full { pane.chat.read_only(size, p, mut v) }
+            if pane.page is .Thread(_) {
+                pane.chat.read_authored(size, p, mut v) { mut v, author, side =>
+                    if portrait(author.id) is .Some(b) {
+                        let at = ui.Rect.new(0.0, 0.0, side, side)
+                        kit.place_styled(mut v, "face", at, client.mascot.portrait_style(side)) { mut v =>
+                            client.mascot.draw(mut v, b, side, .Idle, .Portrait)
+                        }
+                    }
+                    else { kit.avatar(mut v, "author", kit.Person { name: author.name.clone() }, kit.Avatar { side }, p) }
+                }
+            } else if pane.page is .Full { pane.chat.read_only(size, p, mut v) }
             else { pane.chat.draw(size, p, mut v, header) }
             pane.chat.draw_tips(p, mut v)
         }

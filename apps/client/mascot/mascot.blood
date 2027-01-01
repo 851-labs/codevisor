@@ -16,6 +16,14 @@ priv fn Pose.line(a: Pose, mut c: ui.canvas.Ctx, x: f32, y: f32, ex: f32, ey: f3
     /// The same, for somebody who wants nothing to move.
     StillWorking
 }
+/// The same circular backdrop in light and dark, clipping the feet of the portrait.
+pub fn portrait_style(side: f32) -> ui.Style {
+    let from = ui.Color.from_rgb(0xf7f7f7, 1.0)
+    let to = ui.Color.from_rgb(0xe0e0e0, 1.0)
+    let gradient = ui.Gradient { from, to, vertical: true }
+    ui.Style { radius: side / 2.0, gradient: .Some(gradient), clip_children: true }
+}
+
 @derive(Copy) pub enum Framing { Body, Portrait }
 /// In a square of `side`.
 pub fn draw<Msg>(

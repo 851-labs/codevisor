@@ -21,7 +21,7 @@ pub fn State.hear(mut s: State, update: client.workspaces.MachineUpdate, now: u6
         for t in mut s.visited {
             if t.id == e.message.thread_id {
                 t.history.insert(e.message.clone(), { m => m.sequence })
-                t.present(mut s.panes, now)
+                t.present(mut s.panes, s.clock, now)
             }
         }
         for t in mut s.threads {
