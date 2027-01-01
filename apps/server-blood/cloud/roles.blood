@@ -6,7 +6,7 @@ pub struct Lease { pub role: str, pub version: u64 }
 
 priv struct RoleBoard { entries: Vec<Entry>, link: Option<RoleLink>, last_seq: u64 }
 
-priv struct RoleLink { device: str, availability: str }
+priv struct RoleLink { generation: u64, device: str, availability: str }
 
 @derive(Copy) struct Held { until_ms: f64, renew_ms: f64 }
 
@@ -78,10 +78,11 @@ pub fn Cloud.watch_role(cloud: Cloud, role: str) {
     let _ = cloud.say(membership)
 }
 
-fn Cloud.attach_roles(cloud: Cloud, welcome: server.values.Value, device: str, icon: str) needs { std.sys.Clock } {
+fn Cloud.attach_roles(cloud: Cloud, generation: u64, welcome: server.values.Value, device: str, icon: str) needs { std.sys.Clock } {
     if !welcome.texts_of("features").contains(FEATURE) { return }
-    let link = RoleLink { device: device.clone(), availability: if icon == "laptopcomputer" { "portable" } else { "always-on" } }
+    let link = RoleLink { generation, device: device.clone(), availability: if icon == "laptopcomputer" { "portable" } else { "always-on" } }
     let frames = cloud.roles.state.with_mutex({ mut board =>
+        if !cloud.is_current(generation) { return Vec.new<server.values.Value>() }
         board.link = .Some(link.clone())
         let frames: Vec<server.values.Value> = [board.membership()]
         for at in 0..board.entries.len() { if board.entries[at].state is .Leased { .. } { frames.push(board.renewal(at)) } }
@@ -90,15 +91,20 @@ fn Cloud.attach_roles(cloud: Cloud, welcome: server.values.Value, device: str, i
     cloud.say_all(frames)
 }
 
-fn Cloud.detach_roles(cloud: Cloud) {
-    cloud.roles.state.with_mutex({ mut board =>
-        board.link = .None
-        for entry in mut board.entries { entry.state.on(.Detach) }
-    })
+fn Cloud.detach_roles(cloud: Cloud, generation: u64) {
+    cloud.roles.state.with_mutex({ mut board => board.detach(generation) })
 }
 
-fn Cloud.hear_roles(cloud: Cloud, frame: server.values.Value) needs { std.sys.Clock } {
+priv fn RoleBoard.detach(mut board: RoleBoard, generation: u64) {
+    if board.link is .Some(link) && link.generation == generation {
+        board.link = .None
+        for entry in mut board.entries { entry.state.on(.Detach) }
+    }
+}
+
+fn Cloud.hear_roles(cloud: Cloud, generation: u64, frame: server.values.Value) needs { std.sys.Clock } {
     let frames = cloud.roles.state.with_mutex({ mut board =>
+        if !cloud.is_current(generation) { return Vec.new<server.values.Value>() }
         if frame.is_text("t", "role-lease") { return board.take_lease(frame) }
         let frames: Vec<server.values.Value> = []
         for view in frame.items_of("roles").to_vec() { if board.take_holder(view) is .Some(renewal) { frames.push(renewal) } }
@@ -107,9 +113,10 @@ fn Cloud.hear_roles(cloud: Cloud, frame: server.values.Value) needs { std.sys.Cl
     cloud.say_all(frames)
 }
 
-fn Cloud.keep_roles(cloud: Cloud) needs { std.sys.Clock } {
+fn Cloud.keep_roles(cloud: Cloud, generation: u64) needs { std.sys.Clock } {
     let now = steady_ms()
     let frames = cloud.roles.state.with_mutex({ mut board =>
+        if !cloud.is_current(generation) { return Vec.new<server.values.Value>() }
         let frames: Vec<server.values.Value> = []
         for at in 0..board.entries.len() {
             let .Some(held) = board.entries[at].state.lease() else { continue }
@@ -186,3 +193,12 @@ priv fn RoleBoard.take_lease(mut board: RoleBoard, frame: server.values.Value) -
 priv fn released(role: str, version: u64) -> server.values.Value { server.values.object().with_text("t", "role-release").with_text("role", role).with_number("version", version) }
 
 fn steady_ms() -> f64 needs { std.sys.Clock } { std.sys.Clock.now().to_f64() / NS_PER_MS }
+
+test "late relay teardown cannot detach a newer role link" {
+    let link = RoleLink { generation: 2, device: "sample", availability: "portable" }
+    let board = RoleBoard { link: .Some(link), entries: [], last_seq: 0 }
+    board.detach(1)
+    assert board.link is .Some(_)
+    board.detach(2)
+    assert board.link is .None
+}

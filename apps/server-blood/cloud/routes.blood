@@ -38,7 +38,7 @@ priv fn standing_view(app: server.app.App) -> server.values.Value {
     server.values.object()
         .with_flag("connected", true)
         .with_text("deviceId", member.device)
-        .with_text("state", member.standing)
+        .with_text("state", member.standing.name())
         .with_text("serverUrl", member.address)
         .with_text("managedBy", member.manager)
 }

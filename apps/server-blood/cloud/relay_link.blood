@@ -1,0 +1,152 @@
+namespace server.cloud
+
+linear enum Enrollment {
+    Away { generation: u64 },
+    Joining { generation: u64 },
+    Member { generation: u64, joined: Joined },
+}
+
+@derive(Copy, Eq) enum Dial { Initial, Retry, Recheck }
+@derive(Copy, Eq) enum Standing { Connecting, Reconnecting, Revoked, Connected, Unsupported }
+
+linear enum RelayLink {
+    Dialing { dial: Dial },
+    Greeting { dial: Dial, line: server.http.Outbox },
+    Connected { line: server.http.Outbox },
+    Unsupported,
+}
+
+fn Dial.standing(dial: Dial) -> Standing {
+    match dial {
+        .Initial => .Connecting,
+        .Retry => .Reconnecting,
+        .Recheck => .Revoked,
+    }
+}
+
+fn RelayLink.standing(link: RelayLink) -> Standing {
+    match link {
+        .Dialing { dial } | .Greeting { dial, .. } => dial.standing(),
+        .Connected { .. } => .Connected,
+        .Unsupported => .Unsupported,
+    }
+}
+
+fn Standing.name(standing: Standing) -> str {
+    match standing {
+        .Connecting => "connecting",
+        .Reconnecting => "reconnecting",
+        .Revoked => "revoked",
+        .Connected => "connected",
+        .Unsupported => "unsupported-protocol",
+    }
+}
+
+fn RelayLink.release(move link: RelayLink) {
+    match move link {
+        .Dialing { .. } | .Unsupported => {},
+        .Greeting { line, .. } | .Connected { line } => server.http.Outbox.release(move line),
+    }
+}
+
+fn RelayLink.close(link: RelayLink) {
+    match link {
+        .Dialing { .. } | .Unsupported => {},
+        .Greeting { line, .. } | .Connected { line } => line.close(server.http.NORMAL, "stopping"),
+    }
+}
+
+fn Enrollment.generation(membership: Enrollment) -> u64 {
+    match membership {
+        .Away { generation } | .Joining { generation } | .Member { generation, .. } => generation,
+    }
+}
+
+fn Enrollment.accepts(membership: Enrollment, expected: u64) -> bool {
+    match membership {
+        .Joining { generation } => generation == expected,
+        .Away { .. } | .Member { .. } => false,
+    }
+}
+
+@derive(Copy) enum Departure { Leave, Replace }
+
+fn Enrollment.depart(mut membership: Enrollment, departure: Departure) -> (u64, Enrollment) {
+    let generation = membership.generation() + 1
+    let next: Enrollment = match departure {
+        .Leave => .Away { generation },
+        .Replace => .Joining { generation },
+    }
+    (generation, std.mem.replace(mut membership, move next))
+}
+
+fn Enrollment.release(move membership: Enrollment) {
+    match move membership {
+        .Away { .. } | .Joining { .. } => {},
+        .Member { joined, .. } => Joined.release(move joined),
+    }
+}
+
+linear enum Update {
+    Hold { line: server.http.Outbox },
+    Stand { standing: Standing },
+    Machines { machines: Option<Vec<server.values.Value>> },
+}
+
+fn Update.release(move update: Update) {
+    match move update {
+        .Hold { line } => server.http.Outbox.release(move line),
+        .Stand { .. } | .Machines { .. } => {},
+    }
+}
+
+fn Enrollment.update(mut membership: Enrollment, expected: u64, move update: Update) -> bool {
+    if !(membership is .Member { .. }) || membership.generation() != expected {
+        Update.release(move update)
+        return false
+    }
+    let old = std.mem.replace(mut membership, .Away { generation: expected })
+    match move old {
+        .Member { generation, joined } => {
+            let changed = joined.apply(move update)
+            Enrollment.release(std.mem.replace(mut membership, .Member { generation, joined: move joined }))
+            changed
+        },
+        .Away { .. } | .Joining { .. } => {
+            Update.release(move update)
+            false
+        },
+    }
+}
+
+priv fn Joined.apply(mut joined: Joined, move update: Update) -> bool {
+    match move update {
+        .Machines { machines } => {
+            joined.machines = machines
+            true
+        },
+        .Hold { line } => {
+            let .Dialing { dial } = joined.link else {
+                server.http.Outbox.release(move line)
+                return false
+            }
+            RelayLink.release(std.mem.replace(mut joined.link, .Greeting { dial, line: move line }))
+            true
+        },
+        .Stand { standing } => {
+            let before = joined.link.standing()
+            let next: RelayLink = match standing {
+                .Connecting => .Dialing { dial: .Initial },
+                .Reconnecting => .Dialing { dial: .Retry },
+                .Revoked => .Dialing { dial: .Recheck },
+                .Unsupported => .Unsupported,
+                .Connected => {
+                    let .Greeting { line, .. } = joined.link else { return false }
+                    .Connected { line: line.share() }
+                },
+            }
+            RelayLink.release(std.mem.replace(mut joined.link, move next))
+            before != standing
+        },
+    }
+}
