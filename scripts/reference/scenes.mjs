@@ -270,7 +270,10 @@ export const tours = {
   "computer-use": {
     previewPermissions: true,
     shots: {
-      "computer-use": [open(doneChat), ["say", "computeruse"], ["await", "Allow Computer Use"]]
+      "computer-use": [
+        ["say", "computeruse"],
+        ["await", "Allow Computer Use"]
+      ]
     }
   },
   "pane-changes": {
@@ -290,10 +293,27 @@ export const tours = {
     shots: {
       "pane-terminal": [open(doneChat), ["press", "Terminal"]],
       "pane-browser": [open(doneChat), ["press", "127.0.0.1"]],
-
       "pane-tree": [open(doneChat), inspector("files"), ["press", "src"]],
       "pane-image": [open(doneChat), ["press", "logo.png"]],
       "pane-video": [open(doneChat), ["press", "Northern.mp4"]]
+    }
+  },
+  "file-previews": {
+    preferences: { "workspace.inspectorPresented": true },
+    independent: true,
+    shots: {
+      "files-image": [
+        open("Cache prompt prefixes between runs"),
+        open(doneChat),
+        inspector("media"),
+        ["press", "Icon.png"]
+      ],
+      "files-video": [
+        open("Cache prompt prefixes between runs"),
+        open(doneChat),
+        inspector("media"),
+        ["press", "Video Northern.mp4"]
+      ]
     }
   },
   "pane-editor": {
@@ -305,7 +325,13 @@ export const tours = {
     size: [1560, 940],
     preferences: { "workspace.inspectorPresented": false },
     shots: {
-      "pane-two": [["say", "split two"], open(doneChat)],
+      "pane-two": [
+        open(doneChat),
+        open("Chart token spend per model"),
+        ["say", "split two"],
+        open(doneChat),
+        ["await", "File editor"]
+      ],
       "pane-three": [open("Chart token spend per model"), ["say", "split three"], open(doneChat)]
     }
   },

@@ -189,6 +189,7 @@ export const simulatorTours = {
     }
   },
   "simulator-settings": {
+    size: [1920, 900],
     device: "simulator",
     shots: {
       "simulator-settings": [
