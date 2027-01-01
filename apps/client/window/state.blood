@@ -145,19 +145,50 @@ pub fn State.title(s: State) -> str {
 }
 /// Shows a workspace, with the tabs as they were left.
 pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {
-    let .Some(workspace) = s.known.workspace(id) else { return }
-    if !s.pages.any({ page => page.id() == id }) { s.pages.push(client.pages.State.new(workspace)) }
+    let _ = s.ensure_page(id) ?? return
     s.side = .Code
     s.show(.Workspace(id.clone()), now)
+}
+/// Both navigation and control use the same starting tree, even before a page mounts.
+pub fn State.workspace_page(s: State, w: client.workspaces.Workspace) -> client.pages.State {
+    s.history.layouts.open(w)
+}
+
+/// Sidebar actions can edit a tab without navigating away from the visible workspace.
+priv fn State.ensure_page(mut s: State, id: client.workspaces.WorkspaceId) -> Option<u64> {
+    let workspace = s.known.workspace(id) ?? return .None
+    if s.pages.find_index({ page => page.id() == id }) is .Some(i) { return .Some(i) }
+    let page = s.workspace_page(workspace)
+    s.pages.push(move page)
+    .Some(s.pages.len() - 1)
 }
 fn State.show(mut s: State, move what: client.sidebar.Selection, now: u64) {
     s.history.restore = .Idle
     s.shell.requested = .None
-    if s.shown != what { s.inspector.change_workspace() }
+    if s.shown != what {
+        if s.page_index() is .Some(i) { s.pages[i].cancel_entry() }
+        s.inspector.change_workspace()
+    }
     s.shown = move what
     if s.page_index() is .Some(i) { s.pages[i].observe_children(s.known.workspaces) }
     s.panes.show_page(s.shown is .Workspace(_))
     s.sidebar.select(s.known, s.shown, now)
+}
+priv fn State.handle_tab(
+    mut s: State, tab: client.sidebar.Tab, move action: client.sidebar.TabAction, mut cmds: ui.Cmds<Msg>
+) {
+    let now = cmds.now()
+    if action is .Open {
+        s.open(tab.workspace, now)
+        if s.shown != .Workspace(tab.workspace.clone()) { return }
+        s.sidebar.select_tab(tab, now)
+    } else { let _ = s.ensure_page(tab.workspace) ?? return }
+    let change: client.pages.TabAction = match move action {
+        .Open => .Select(tab.id.clone()), .Close => .Close(tab.id.clone())
+        .Rename(title) => .Rename { id: tab.id.clone(), title: move title }
+        .Move(to) => .Move { id: tab.id.clone(), to }
+    }
+    s.handle(.Page(tab.workspace.clone(), .Tab(move change)), mut cmds)
 }
 fn State.step_sidebar(mut s: State, back: bool, workspaces: bool, mut cmds: ui.Cmds<Msg>) {
     if move s.sidebar.step(s.shown, back, workspaces) is .Some(target) { s.visit(move target, mut cmds) }
@@ -224,3 +255,50 @@ pub fn State.advance_movie(mut s: State, mut output: playback.Output, mut sh: ui
 
 pub fn Msg.gallery_media() -> Msg { .Inspector(.Show(.Media)) }
 pub fn Msg.gallery_links() -> Msg { .Inspector(.Show(.Links)) }
+
+fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<Msg>) {
+    let now = cmds.now()
+    match move target {
+        .Archived(id) => {
+            if client.sidebar.archived(s.known, id) is .Some(w) && s.sidebar.preview_tab(w, .None) {
+                s.side = .Code
+                s.show(.Archived(move id), now)
+            }
+        }
+        .ArchivedTab(tab) => {
+            if client.sidebar.archived(s.known, tab.workspace) is .Some(w)
+                && s.sidebar.preview_tab(w, .Some(tab.id.clone())) {
+                s.side = .Code
+                s.show(.Archived(tab.workspace.clone()), now)
+            }
+        }
+        .Saved(change) => {
+            client.sidebar.apply_change(mut s.known, change)
+            s.sidebar.show(s.known, s.shown, now)
+            if change.edit is .Restore && s.shown == .Archived(change.workspace.clone()) {
+                s.open(change.workspace, now)
+            }
+            if change.edit is .Archive {
+                s.pages.retain { page => page.id() != change.workspace }
+                if s.shown == .Workspace(change.workspace.clone()) { s.show(.NewChat, now) }
+            }
+        }
+        .Disclosures => s.remember_groups()
+        .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
+        .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
+        .NewChat => s.show(.NewChat, now)
+        .Feed => s.show(.Feed, now)
+        .Open(id) => s.open(id, now)
+        .NewTab(id) => {
+            s.open(id, now)
+            if s.shown == .Workspace(id.clone()) && s.page_index() is .Some(i) { s.run_in_page(i, .NewTab, mut cmds) }
+        }
+        .SplitTab(tab, side) => {
+            s.open(tab.workspace, now)
+            if s.shown == .Workspace(tab.workspace.clone()) {
+                s.handle(.Page(tab.workspace.clone(), .MoveTabIntoSplit(tab.id.clone(), side)), mut cmds)
+            }
+        }
+        .Tab(tab, action) => s.handle_tab(tab, move action, mut cmds)
+    }
+}

@@ -115,10 +115,18 @@ priv fn State.on_panes(mut s: State, m: kit.dock.Msg, mut cmds: ui.Cmds<Msg>) ->
     .None
 }
 /// Gives the keyboard to what is in the pane, so that a person can type at once.
-fn State.enter(s: State, mut cmds: ui.Cmds<Msg>) {
+fn State.enter(mut s: State, mut cmds: ui.Cmds<Msg>) { s.focus_current(mut cmds) }
+
+/// Arrowing through the sidebar must not hand the keyboard to a field that mounts a frame later.
+pub fn State.cancel_entry(mut s: State) { s.entry = .Idle }
+
+pub fn State.focus_current<M>(mut s: State, mut cmds: ui.Cmds<M>) {
     let t = s.tabs[s.selected]
     let leaf = t.leaves[t.focused_leaf()]
-    cmds.focus(leaf.content.surface() ?? t.panes.pane_id(leaf.pane))
+    s.entry = .Idle
+    if leaf.content.surface() is .Some(field) { cmds.focus(field); return }
+    if leaf.content is .Chat(_) { s.entry = .AwaitingSurface(t.id.text.clone(), leaf.pane) }
+    cmds.focus(t.panes.pane_id(leaf.pane))
 }
 priv fn State.locate_content(s: State, tab: str, pane: kit.dock.PaneId) -> Option<(u64, u64)> {
     if s.index_of(tab) is .Some(i) && s.tabs[i].leaves.find_index({ l => l.pane == pane }) is .Some(j) {
@@ -149,6 +157,10 @@ priv fn State.on_content(
         s.tabs[i].leaves[j].content.on(move m, mut c)
     }
     let part = s.tabs[i].leaves[j].content
+    if s.entry is .AwaitingSurface(key, target) && key == tab && target == pane && part.surface() is .Some(id) {
+        s.entry = .Idle
+        if s.selected == i && s.tabs[i].panes.focused() == pane { cmds.focus(id) }
+    }
     let edited = part.has_edits()
     if (edited || part is .Chat(_) | .Shell(_)) && !s.touched.any({ k => k.0 == tab && k.1 == pane }) {
         s.touched.push((tab.clone(), pane))
