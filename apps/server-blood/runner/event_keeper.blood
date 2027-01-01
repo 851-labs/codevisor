@@ -12,8 +12,7 @@ pub linear struct EventKeeper {
     priv directory: str,
     priv changes: std.sync.Channel<()>,
     priv to_server: server.wire.Outgoing,
-    priv saved_mark: u64,
-    priv mark_due: Option<u64>,
+    priv mark: Mark,
     priv writes: Writes,
 }
 
@@ -32,15 +31,14 @@ pub fn open_events(data: str, to_server: server.wire.Outgoing) -> (server.journa
         directory,
         changes: move changes,
         to_server: to_server.share(),
-        saved_mark: confirmed,
-        mark_due: .None,
+        mark: .Watching { saved: confirmed },
         writes: .Ready,
     }
     (move journal, move keeper)
 }
 
 pub fn EventKeeper.release(move keeper: EventKeeper) needs { std.sys.Fs } {
-    let EventKeeper { journal, files, directory, changes, to_server, saved_mark, mark_due, writes } = move keeper
+    let EventKeeper { journal, files, directory, changes, to_server, mark, writes } = move keeper
     server.journal.Journal.release(move journal)
     server.journal.Files.release(move files)
     std.sync.Channel.release(move changes)
@@ -61,7 +59,7 @@ pub fn EventKeeper.run(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Cloc
 priv fn EventKeeper.wait_for_change(keeper: EventKeeper) needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     let wait = keeper.writes.wait_ns(now)
-    if keeper.mark_due is .Some(at) { wait = std.num.min(wait, at.saturating_sub(now)) }
+    if keeper.mark is .Scheduled { at, .. } { wait = std.num.min(wait, at.saturating_sub(now)) }
     let _ = keeper.changes.recv_timeout(wait)
     while keeper.changes.try_recv() is .Ok(_) {}
 }
@@ -144,20 +142,55 @@ priv fn EventKeeper.next_records(mut keeper: EventKeeper) -> Vec<server.journal.
     }
 }
 
-priv fn EventKeeper.save_mark_if_due(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    match keeper.mark_due {
-        .Some(due) => { if now >= due { keeper.save_mark() } },
-        .None => { if keeper.journal.confirmed() != keeper.saved_mark { keeper.mark_due = .Some(now + MARK_DELAY_NS) } },
+priv enum Mark {
+    Watching { saved: u64 },
+    Scheduled { saved: u64, at: u64 },
+}
+
+priv fn Mark.due(mut mark: Mark, confirmed: u64, now: u64) -> bool {
+    match mark {
+        .Watching { saved } => {
+            if confirmed != saved { mark = .Scheduled { saved, at: now + MARK_DELAY_NS } }
+            false
+        },
+        .Scheduled { at, .. } => now >= at,
     }
 }
 
-priv fn EventKeeper.save_mark(mut keeper: EventKeeper) needs { std.sys.Fs } {
-    keeper.mark_due = .None
-    let confirmed = keeper.journal.confirmed()
-    if !server.journal.write_confirmed(keeper.directory, confirmed) { return }
+priv fn Mark.finished(mut mark: Mark, written: Option<u64>) {
+    let saved = match mark {
+        .Watching { saved } | .Scheduled { saved, .. } => saved,
+    }
+    mark = .Watching { saved: written ?? saved }
+}
 
-    keeper.saved_mark = confirmed
+priv fn EventKeeper.save_mark_if_due(mut keeper: EventKeeper) needs { std.sys.Fs, std.sys.Clock } {
+    let confirmed = keeper.journal.confirmed()
+    if keeper.mark.due(confirmed, std.sys.Clock.now()) { keeper.save_mark() }
+}
+
+priv fn EventKeeper.save_mark(mut keeper: EventKeeper) needs { std.sys.Fs } {
+    let confirmed = keeper.journal.confirmed()
+    if !server.journal.write_confirmed(keeper.directory, confirmed) {
+        keeper.mark.finished(.None)
+        return
+    }
+    keeper.mark.finished(.Some(confirmed))
     keeper.files.drop_through(confirmed)
     keeper.note_stored()
+}
+
+test "more acknowledgements do not postpone a mark and failed writes retain the prior number" {
+    let mark: Mark = .Watching { saved: 1 }
+    assert !mark.due(1, 0)
+    assert !mark.due(2, 1)
+    assert !mark.due(3, 2)
+    assert mark.due(3, MARK_DELAY_NS + 1)
+    mark.finished(.None)
+    assert mark is .Watching { saved: 1 }
+    assert !mark.due(3, MARK_DELAY_NS + 2)
+    assert mark.due(3, 2 * MARK_DELAY_NS + 2)
+    mark.finished(.Some(3))
+    assert !mark.due(3, 3 * MARK_DELAY_NS)
+    assert mark is .Watching { saved: 3 }
 }

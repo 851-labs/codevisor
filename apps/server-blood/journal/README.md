@@ -24,3 +24,16 @@
 | Either   | Shutdown                      | Attempt one final append immediately, then save the mark and exit |
 
 The keeper waits for the earliest pending mark or retry with the previous one-hour idle cap.
+
+## Saving the journal confirmation
+
+| From      | Event                                | To and effect                                                    |
+| --------- | ------------------------------------ | ---------------------------------------------------------------- |
+| Recovery  | Read confirmed and dropped sequences | Watching with the greater sequence                               |
+| Watching  | Confirmation unchanged               | Keep watching                                                    |
+| Watching  | Confirmation changed                 | Scheduled with the saved sequence and a deadline 200 ms away     |
+| Scheduled | Another confirmation before deadline | Keep deadline and saved sequence                                 |
+| Scheduled | Deadline reached                     | Write latest confirmation                                        |
+| Either    | Shutdown                             | Write latest confirmation immediately                            |
+| Either    | Write succeeds                       | Watching with new sequence. Drop confirmed files and update size |
+| Either    | Write fails                          | Watching with previous sequence. No files dropped                |
