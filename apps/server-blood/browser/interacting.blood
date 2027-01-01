@@ -140,7 +140,10 @@ priv fn answer_dialog(act: Act, page: server.tabs.Page) -> server.values.Value n
 priv fn upload_files(act: Act, page: server.tabs.Page) -> server.values.Value needs { server.app.AppHost } fails { server.thrown.Thrown } {
     let paths = file_paths(act, "paths must be an array of workspace file paths")?
     let place = act.browser.ref_place(page, server.elements.normal_ref(act.args.part("target"))?)
-    let node = place.node ?? fail plain("Unknown or stale file input target; re-snapshot")
+    let node = match place {
+        .NoSnapshot | .Stale => fail plain("Unknown or stale file input target; re-snapshot"),
+        .Found { target } => target.node(),
+    }
     let _ = act.browser.send_to(page, "DOM.setFileInputFiles", server.values.object().with("files", server.values.texts(paths)).with_number("backendNodeId", node))?
     act.browser.action_result(page, act.tool, server.values.object().with_number("fileCount", paths.len()))?
 }

@@ -1,6 +1,6 @@
 namespace server.elements
 
-struct Outline { page: str, deepest: u64, nodes: std.Map<str, u64>, frames: std.Map<str, str>, lines: Vec<str>, is_clipped: bool, next_ref: u64 }
+struct Outline { page: str, deepest: u64, refs: std.Map<str, server.tabs.RefTarget>, lines: Vec<str>, is_clipped: bool, next_ref: u64 }
 
 const MOST_LINES: u64 = 30000
 
@@ -11,7 +11,7 @@ fn Outline.new(page: str, deepest: u64) -> Outline needs { std.sys.Random } {
     let bytes = std.sys.Random.bytes(8) ?? []
     let first: u64 = 0
     for byte in bytes { first = first.wrapping_mul(256).wrapping_add(byte.to_u64()) }
-    Outline { page: page.clone(), deepest, nodes: std.Map.new<str, u64>(), frames: std.Map.new<str, str>(), lines: [], is_clipped: false, next_ref: first % REF_RANGE }
+    Outline { page: page.clone(), deepest, refs: std.Map.new<str, server.tabs.RefTarget>(), lines: [], is_clipped: false, next_ref: first % REF_RANGE }
 }
 
 fn Outline.visit(mut outline: Outline, tree: Tree, at: u64, depth: u64, ancestor: str) {
@@ -34,8 +34,8 @@ priv fn Outline.registered(mut outline: Outline, tree: Tree, branch: Branch) -> 
     if !branch.earns_ref() { return .None }
     let name = "e${outline.next_ref}"
     outline.next_ref += 1
-    let _ = outline.nodes.insert(name.clone(), node)
-    if tree.session != outline.page { let _ = outline.frames.insert(name.clone(), tree.session.clone()) }
+    let target: server.tabs.RefTarget = if tree.session == outline.page { .PageNode { node } } else { .FrameNode { node, session: tree.session.clone() } }
+    let _ = outline.refs.insert(name.clone(), target)
     .Some(name)
 }
 
@@ -92,6 +92,6 @@ test "outlines a page with refs, values and states" {
         outline.next_ref = 5
         outline.visit(tree, 0, 0, "")
         assert outline.lines == ["- RootWebArea \"Home\"", "  - button \"Save  now\" [ref=e5] [focused, expanded=false]"]
-        assert outline.nodes.contains("e5")
+        assert outline.refs.contains("e5")
     }
 }

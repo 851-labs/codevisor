@@ -1,18 +1,37 @@
 namespace server.tabs
 
-pub struct RefPlace { pub has_snapshot: bool, pub node: Option<u64>, pub session: Option<str> }
+pub enum RefTarget { PageNode { node: u64 }, FrameNode { node: u64, session: str } }
+
+pub enum RefPlace { NoSnapshot, Stale, Found { target: RefTarget } }
+
+pub fn RefTarget.node(target: RefTarget) -> u64 {
+    match target {
+        .PageNode { node } | .FrameNode { node, .. } => node,
+    }
+}
+
+pub fn RefTarget.session(target: RefTarget, page: Page) -> str {
+    match target {
+        .PageNode { .. } => page.session.clone(),
+        .FrameNode { session, .. } => session.clone(),
+    }
+}
 
 pub struct SnapshotWindow { pub id: str, pub lines: Vec<str>, pub total: u64, pub is_clipped: bool }
 
 pub fn Browser.keep_snapshot(browser: Browser, page: Page, move snapshot: Snapshot) { browser.look({ mut state => state.keep_snapshot(page.snapshot_key, snapshot.clone()) }) }
 
 pub fn Browser.ref_place(browser: Browser, page: Page, name: str) -> RefPlace {
-    browser.look({ mut state =>
-        let at = state.snapshots.find_index({ kept => kept.key == page.snapshot_key }) ?? return RefPlace { has_snapshot: false, node: .None, session: .None }
-        let node: Option<u64> = try state.snapshots[at].snapshot.nodes.get(name)
-        let session: Option<str> = try state.snapshots[at].snapshot.frames.get(name)
-        RefPlace { has_snapshot: true, node, session }
-    })
+    browser.look({ mut state => state.ref_place(page.snapshot_key, name) })
+}
+
+fn State.ref_place(state: State, key: str, name: str) -> RefPlace {
+    let at = state.snapshots.find_index({ kept => kept.key == key }) ?? return .NoSnapshot
+    let target: Option<RefTarget> = try state.snapshots[at].snapshot.refs.get(name)
+    match target {
+        .None => .Stale,
+        .Some(found) => .Found { target: found.clone() },
+    }
 }
 
 pub fn Browser.snapshot_window(browser: Browser, page: Page, start: u64, most: u64) -> Option<SnapshotWindow> {

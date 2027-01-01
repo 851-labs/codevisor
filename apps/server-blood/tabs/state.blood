@@ -29,7 +29,7 @@ pub struct Seen { pub method: str, pub params: server.values.Value, pub sequence
 
 @derive(Eq, Show) pub struct Hello { pub protocol: f64, pub build: Option<str> }
 
-pub struct Snapshot { pub id: str, pub nodes: std.Map<str, u64>, pub frames: std.Map<str, str>, pub lines: Vec<str>, pub is_clipped: bool }
+pub struct Snapshot { pub id: str, pub refs: std.Map<str, RefTarget>, pub lines: Vec<str>, pub is_clipped: bool }
 
 struct KeptSnapshot { key: str, snapshot: Snapshot }
 

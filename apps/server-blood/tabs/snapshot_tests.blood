@@ -1,0 +1,18 @@
+namespace server.tabs
+
+test "replacing and dropping snapshots changes what a ref resolves to" {
+    let state = State.new(.None)
+    assert state.ref_place("tab", "e1") is .NoSnapshot
+    let refs = std.Map.new<str, RefTarget>()
+    let _ = refs.insert("e1", .FrameNode { node: 5, session: "frame" })
+    state.keep_snapshot("tab", Snapshot { id: "one", refs, lines: [], is_clipped: false })
+    assert state.ref_place("tab", "e1") is .Found { target: .FrameNode { .. } }
+    let fresh = std.Map.new<str, RefTarget>()
+    let _ = fresh.insert("e2", .PageNode { node: 9 })
+    state.keep_snapshot("tab", Snapshot { id: "two", refs: fresh, lines: [], is_clipped: false })
+    assert state.ref_place("tab", "e1") is .Stale
+    assert state.ref_place("tab", "e2") is .Found { target: .PageNode { .. } }
+    state.drop_snapshots("tab")
+    assert state.ref_place("tab", "e2") is .NoSnapshot
+    state.release()
+}
