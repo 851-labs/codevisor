@@ -38,9 +38,8 @@ export const makeFleetOutbox = (options: FleetOutboxOptions): FleetOutbox => {
   return {
     flush: async () => {
       await expire()
-      const queued = await run(options.db.listFleetMessages)
-      const machineIds = new Set(queued.map((message) => message.machineId))
-      await Promise.all([...machineIds].map(destinations.drain))
+      const machineIds = await run(options.db.listFleetDestinations)
+      await Promise.all(machineIds.map(destinations.drain))
     },
     expire
   }

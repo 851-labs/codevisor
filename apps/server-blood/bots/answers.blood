@@ -53,6 +53,7 @@ priv fn answer_fleet(mut db: server.db.Database, call: server.db.Call) -> server
             .Nothing
         },
         "listFleetMessages" => server.db.found_all(queued_calls(mut db)?),
+        "listFleetDestinations" => server.db.found(server.values.texts(called_machines(mut db)?)),
         "nextFleetMessageFor" => server.db.found_maybe(next_call_for(mut db, call.text(0), call.text(1))?),
         "expireFleetBefore" => {
             expire_calls_before(mut db, call.text(0))?
