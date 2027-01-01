@@ -1,0 +1,43 @@
+namespace client.add_project
+
+test "publishing signs in on the source and checks clone access on the destination" {
+    let source = client.workspaces.MachineId { text: "garden" }
+    let target = client.workspaces.MachineId { text: "hill" }
+    let url = "https://example.invalid/team/project.git"
+    let project = api.Project { id: "p", name: "Study", origin: .Codevisor, created_at: "", locations: [] }
+    let setup = api.ProjectSetupSource {
+        project_id: "p", folder_path: "/sample/study", needs_initial_commit: true, env_files: []
+    }
+    let repo = Repository { source: .Copy(source.clone(), project.clone(), setup, []), url: url.clone() }
+    let c = ui.Cmds.new<Msg>()
+    let failed = repo.receive(.Published(.Err(.Refused { status: 422, message: "private" })), mut c)
+    let status = clone_step(move failed, .CheckAccess, mut c)
+    assert status is .Queued(r, g) && g is .Status(_) && r.host_for(target, g) == source
+    let attempt = client.projects.Git.Attempt("trial")
+    assert repo.host_for(target, .Login("example.invalid")) == source
+    assert repo.host_for(target, attempt) == source
+    let login = api.GitAuthFlow { id: "trial", host: "example.invalid", provider: .Github, state: .Complete }
+    let publish = repo.receive(.Login(.Ok(login.clone())), mut c)
+    assert publish is .Queued(_, .Publish(id, body)) && id == project.id && body.initialize == .Some(true)
+    project.repo_url = .Some(url.clone())
+    let check = repo.receive(.Published(.Ok(project)), mut c)
+    assert check is .Queued(r, .Access(link)) && link == url && r.host_for(target, attempt) == target
+    if check is .Queued(r, _) {
+        let started = r.receive(.Login(.Ok(login)), mut c)
+        assert started is .Queued(_, .Clone(body)) && body.url == url
+    }
+}
+
+test "expired codes leave the repository editable and retry checks access again" {
+    let c = ui.Cmds.new<Msg>()
+    let url = "https://example.invalid/team/project.git"
+    let r = Repository { url: url.clone(), name: .Chosen("Study") }
+    let flow = api.GitAuthFlow {
+        id: "trial", host: "example.invalid", provider: .Github, state: .Error
+        message: .Some("Sign-in timed out. Try again. private details"), user_code: .Some("OLD-CODE")
+    }
+    let failed = r.receive(.Login(.Ok(flow)), mut c)
+    assert failed is .Failed(_, why) && why.contains("expired") && !why.contains("private")
+    let again = clone_step(move failed, .Start, mut c)
+    assert again is .Queued(repo, .Access(link)) && link == url && repo.folder() == "Study"
+}

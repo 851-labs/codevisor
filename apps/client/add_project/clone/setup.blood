@@ -13,9 +13,15 @@ pub fn State.setup(mut s: State, move target: client.workspaces.MachineId,
     let repo = Repository { url, name: .Chosen(p.name.clone()), source: .Inspect(move from, move p) }
     s = .Open(move target, .Git(.Queued(move repo, read)))
 }
+// Until publication succeeds the source owns Git authorization, including device-code polling.
+fn Repository.publishing(r: Repository) -> bool {
+    r.source is .Copy(_, project, _, _) && project.repo_url is .None
+}
+
 fn Repository.host_for(r: Repository, target: client.workspaces.MachineId, request: client.projects.Git)
     -> client.workspaces.MachineId {
-    if request is .Source(_) | .Read(_, _) | .Publish(_, _) {
+    if request is .Source(_) | .Read(_, _) | .Publish(_, _)
+        || (r.publishing() && request is .Status(_) | .Login(_) | .Attempt(_)) {
         if r.source is .Inspect(machine, _) | .Copy(machine, _, _, _) { return machine.clone() }
     }
     target.clone()

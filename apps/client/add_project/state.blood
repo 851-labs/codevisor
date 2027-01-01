@@ -44,8 +44,9 @@ pub enum Msg {
 pub struct Added { pub machine: client.workspaces.MachineId, pub project: api.Project }
 
 pub fn State.ask(s: State) -> Option<Msg> needs { client.projects.Projects } {
-    if s is .Open(machine, .Git(.Authorizing(_, login))) && login.poll is .Due {
-        let id = client.projects.Projects.ask(machine, .Git(.Attempt(login.flow.id.clone())))
+    if s is .Open(machine, .Git(.Authorizing(repo, login))) && login.poll is .Due {
+        let request = client.projects.Git.Attempt(login.flow.id.clone())
+        let id = client.projects.Projects.ask(repo.host_for(machine, request), .Git(move request))
         return .Some(.Git(.Polling(id)))
     }
     if s is .Background(machine, .Queued(_, request)) {
