@@ -54,7 +54,7 @@ priv fn Grant.fresh_token(grant: Grant, app: server.app.App, asked: server.value
 }
 
 priv fn token_shown(bundle: server.values.Value, capability: str) -> server.values.Value needs { std.sys.Clock } {
-    let left = (((bundle.number_of("expiresAt") ?? 0.0) - server.text.now_ms()) / 1000.0).floor()
+    let left = ((server.vault.expiry(bundle).millis() - server.text.now_ms()) / 1000.0).floor()
     server.values.object()
         .with("credential", provider_credential(bundle, "$MANAGED_REFRESH$capability"))
         .with_some_text("idToken", bundle.filled("idToken"))

@@ -1,6 +1,5 @@
 namespace server.shared
 
-pub const FOREVER: f64 = 9007199254740991.0
 
 priv const OPENAI_AUTH: str = "https://api.openai.com/auth"
 priv const ID_LENGTH: u64 = 32
@@ -20,7 +19,7 @@ pub fn key_bundle(harness: str, key: str) -> server.values.Value {
         .with_text("authMethod", "apiKey")
         .with_text("subject", "key:${digest(key)}")
         .with_text("accessToken", key)
-        .with_real("expiresAt", FOREVER)
+        .with_real("expiresAt", server.vault.Expiry.Never.millis())
         .with_text("ownership", "managed")
 }
 
@@ -85,7 +84,7 @@ pub fn muse_bundle(document: server.values.Value, ownership: str) -> Option<serv
         .with_text("harnessId", "muse-code")
         .with_text("subject", "meta:${digest(lowered(email) ?? access_token)}")
         .with_text("accessToken", access_token)
-        .with_real("expiresAt", FOREVER)
+        .with_real("expiresAt", server.vault.Expiry.Never.millis())
         .with_text("ownership", ownership)
         .with_some_text("email", email)
         .with("credential", server.values.object().with("meta", meta.clone())))
@@ -98,7 +97,7 @@ pub fn antigravity_bundle(document: server.values.Value, ownership: str) -> Opti
         .with_text("harnessId", "antigravity")
         .with_text("subject", "google:${digest(lowered(email) ?? refresh)}")
         .with_text("accessToken", refresh)
-        .with_real("expiresAt", FOREVER)
+        .with_real("expiresAt", server.vault.Expiry.Never.millis())
         .with_text("ownership", ownership)
         .with_some_text("email", email)
         .with("credential", server.values.object().with("document", document.clone())))

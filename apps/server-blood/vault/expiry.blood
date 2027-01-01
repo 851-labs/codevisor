@@ -1,0 +1,47 @@
+namespace server.vault
+
+@derive(Copy) pub enum Expiry { Missing, Never, At { ms: f64 } }
+
+// The sealed bundle format also appears in provider and relay messages.
+priv const LAST_MS: f64 = 9007199254740991.0
+
+pub fn expiry(bundle: server.values.Value) -> Expiry {
+    let .Some(ms) = bundle.number_of("expiresAt") else { return .Missing }
+    from_millis(ms)
+}
+
+pub fn from_millis(ms: f64) -> Expiry {
+    if ms == LAST_MS { .Never } else { .At { ms } }
+}
+
+pub fn lifetime(tokens: server.values.Value, saved: f64) -> Expiry {
+    let .Some(seconds) = tokens.number_of("expires_in") else { return .Never }
+    from_millis(saved + seconds * 1000.0)
+}
+
+pub fn Expiry.millis(end: Expiry) -> f64 {
+    match end {
+        .Missing => 0.0,
+        .Never => LAST_MS,
+        .At { ms } => ms,
+    }
+}
+
+pub fn Expiry.outlasts(end: Expiry, time: f64) -> bool {
+    match end {
+        .Missing => 0.0 > time,
+        .Never => LAST_MS > time,
+        .At { ms } => ms > time,
+    }
+}
+
+test "missing bundle time and omitted provider lifetime have opposite defaults" {
+    let blank = server.values.object()
+    assert !expiry(blank).outlasts(1.0)
+    let lasting = lifetime(blank, 100.0)
+    assert lasting.millis() == 9007199254740991.0
+    assert expiry(blank.with_real("expiresAt", lasting.millis())) is .Never
+    let timed = lifetime(server.values.object().with_real("expires_in", 2.0), 100.0)
+    assert timed.outlasts(2099.0)
+    assert !timed.outlasts(2100.0)
+}

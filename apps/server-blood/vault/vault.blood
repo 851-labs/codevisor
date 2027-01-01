@@ -156,7 +156,7 @@ priv fn offline_copy(app: server.app.App, reference: Reference, rejected: Option
     let previous = saved_credential(app.settings.data, reference.id) ?? fail refused(.Offline)
     if previous.is_on("revoked") { fail refused(.Revoked) }
     let bundle = reference.opened(previous.said("sealed"))?
-    let outlasts = (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + OFFLINE_VALIDITY_MS
+    let outlasts = expiry(bundle).outlasts(server.text.now_ms() + OFFLINE_VALIDITY_MS)
     if !outlasts || is_rejected(bundle, rejected) { fail refused(.Offline) }
     bundle
 }
@@ -265,13 +265,13 @@ priv fn generation_of(state: Standing) -> f64 { if state.credential is .Some(kno
 priv fn serves(bundle: server.values.Value, rejected: Option<str>) -> bool needs { std.sys.Clock } {
     let is_long = std.text.split(LONG_LIVED, " ").any({ kind => bundle.is_text("harnessId", kind) })
     let validity = if is_long { LONG_VALIDITY_MS } else { SHORT_VALIDITY_MS }
-    (bundle.number_of("expiresAt") ?? 0.0) > server.text.now_ms() + validity && !is_rejected(bundle, rejected)
+    expiry(bundle).outlasts(server.text.now_ms() + validity) && !is_rejected(bundle, rejected)
 }
 
 priv fn is_rejected(bundle: server.values.Value, rejected: Option<str>) -> bool { rejected is .Some(token) && bundle.is_text("accessToken", token) }
 
 priv fn is_newer(bundle: server.values.Value, previous: server.values.Value) -> bool {
-    bundle.said("accessToken") != previous.said("accessToken") && (previous.number_of("expiresAt") ?? 0.0) <= (bundle.number_of("expiresAt") ?? 0.0)
+    bundle.said("accessToken") != previous.said("accessToken") && expiry(previous).millis() <= expiry(bundle).millis()
 }
 
 priv fn is_same_grant(one: server.values.Value, other: server.values.Value) -> bool { one.owned("refreshToken") == other.owned("refreshToken") && one.owned("accessToken") == other.owned("accessToken") }
