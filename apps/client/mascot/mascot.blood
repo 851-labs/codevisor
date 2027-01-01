@@ -55,23 +55,18 @@ priv fn Pose.body(a: Pose, mut c: ui.canvas.Ctx, top: ui.Color, base: ui.Color, 
     a.line(mut c, 34.0, 50.0, 34.0, 87.0, 18.4, ink)
     a.line(mut c, 66.0, 50.0, 66.0, 87.0, 18.4, ink)
     a.line(mut c, 36.0, 68.0, 64.0, 68.0, 22.4, ink)
-    // Round the gap between the feet with the same curve for the rim and the inside shadow.
-    for layer in 0..2 {
-        let edge: f32 = if layer == 0 { 5.0 } else { 3.0 }
-        let tone = if layer == 0 { ink } else { shade }
-        for sign in [-1.0f32, 1.0] {
-            let x = 50.0 + sign * 16.0
-            a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 2.0 * edge + 2.4, tone)
-            for i in 0..9 {
-                let angle = i.to_f32() * 0.19635
-                let end = 50.0 + sign * (11.5 - edge / 2.0) * std.f32.sin(angle)
-                let y = 85.0 - (11.5 - edge / 2.0) * std.f32.cos(angle)
-                a.line(mut c, x, y, end, y, edge, tone)
-            }
-        }
+    for x in [34.0f32, 66.0] {
+        a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 12.4, ink)
+        a.line(mut c, x - 3.0, 90.0, x + 3.0, 90.0, 8.4, shade)
+        a.line(mut c, x, 50.0, x, 87.0, 14.0, shade)
     }
-    for x in [34.0f32, 66.0] { a.line(mut c, x, 50.0, x, 87.0, 14.0, shade) }
-    a.line(mut c, 36.0, 68.0, 64.0, 68.0, 18.0, shade)
+    // The inside of the outline meets both legs on a single semicircle.
+    let arch = a.at(50.0, 86.0)
+    let warm = ui.Color.mix_srgb(top, base, 0.70)
+    let fill = ui.canvas.StrokeStyle { ink: warm, width: 6.0 * a.scale }
+    c.arc(arch, 11.8 * a.scale, 3.141593, 6.283185, fill)
+    let rim = ui.canvas.StrokeStyle { ink, width: 2.4 * a.scale }
+    c.arc(arch, 8.0 * a.scale, 3.141593, 6.283185, rim)
     a.line(mut c, 42.0, 50.0, 58.0, 50.0, 30.0, top)
     // Follow the shoulder curve, then paint straight across to the sides.
     let steps: u64 = if a.scale < 0.8 { 20 } else { 52 }
@@ -222,7 +217,7 @@ priv fn Pose.beanie(a: Pose, mut c: ui.canvas.Ctx, fabric: ui.Color, ink: ui.Col
             a.line(mut c, 49.9 - x, y, 50.1 + x, y, width, color)
         }
     }
-    for y in [31.0f32, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 8.0, ink) }
+    for y in [31.0f32, 33.0, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 8.0, ink) }
     for y in [31.0f32, 33.0, 35.0] { a.line(mut c, 26.5, y, 73.5, y, 4.0, fabric) }
     if a.scale >= 0.6 {
         for i in 0..14 {
