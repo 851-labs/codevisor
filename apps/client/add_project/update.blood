@@ -94,13 +94,23 @@ fn Task.answer(task: Task, move answer: client.projects.Answer) -> Page {
 }
 fn browse(f: Folder) -> Page { .Browse(f.clone(), .Ready) }
 priv fn next_page(move page: Page, move m: Msg, mut c: ui.Cmds<Msg>) -> Page {
+    if m is .Select(_, _) | .Options | .Context(_) | .NewAt(_) {
+        if page is .Enter(f, .Path(_)) | .Failed(.Go(f, _), _) | .Queued(.Go(f, _)) | .Waiting(.Go(f, _), _) {
+            let folder = f.clone()
+            return folder.navigate(.Ready, move m, mut c)
+        }
+    }
     match (move page, move m) {
         (_, .Clone) => .Git(.Editing(Repository {}))
         (.Git(state), .Git(m)) => .Git(clone_step(state.clone(), m.clone(), mut c))
         (.Git(.Queued(r, g)), .Asked(id)) => .Git(.Waiting(move r, move g, id))
         (.Queued(task), .Asked(id)) => .Waiting(move task, id)
         (.Failed(task, _), .Retry) => .Queued(move task)
-        (.Failed(.Go(f, text), _), .Back) => .Enter(move f, .Path(move text))
+        (.Failed(.Go(f, _), _), .Back) | (.Queued(.Go(f, _)), .Back)
+        | (.Waiting(.Go(f, _), _), .Back) => browse(f)
+        (.Failed(.Go(f, _), _), .Type(t)) | (.Queued(.Go(f, _)), .Type(t))
+        | (.Waiting(.Go(f, _), _), .Type(t)) => .Enter(move f, .Path(move t))
+        (.Failed(.Go(f, text), _), .Submit) => .Queued(.Go(move f, move text))
         (.Failed(.Create(f, text), _), .Back) => .Enter(move f, .Name(move text))
         (.Failed(.Add(path), _), .Back) => .Selected(move path)
         (_, .Browse) => .Queued(.List("~", false))

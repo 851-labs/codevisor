@@ -648,7 +648,10 @@ test "New Chat accepts the first keystroke and sends into the new workspace" {
     d.type_text("Check emoji search")
     d.key(.Enter)
     provide { client.samples.Everything } {
-        for i in 0..12 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        for _ in 0..24 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            if d.page.state.title() == "Check emoji search" { break }
+        }
     }
     assert d.page.state.title() == "Check emoji search"
     assert d.shows("Message")

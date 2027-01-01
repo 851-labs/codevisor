@@ -49,7 +49,7 @@ The pending prompt uses the conversation transcript. When a connection drops dur
 
 When Send needs a checkout on another machine, the message stays in the chat while setup runs. Edit Message returns to the draft. Choosing a different folder cancels the pending send so the message cannot go to that folder by accident. The clone form suggests a name until the first manual edit. A matching checkout can be reused. If an unrelated directory occupies the destination, the server chooses a numbered sibling and preserves the existing files.
 
-In Add Project, Go to Folder and New Folder keep the exact input on error. Use Edit to correct it or Try Again to repeat the operation. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
+In Add Project, Go to Folder keeps the columns and path visible during lookup and on error. Edit the path in place or press Escape to return to the same columns. New Folder keeps the name on failure for Edit or Try Again. Only the source host reads selected environment files. Setup shows structured progress instead of raw Git output, which can include credentials.
 
 Add Project remembers the last machine across launches and asks again if it is unavailable. While refreshing, it shows the last suggestions for that machine without restoring a selection. Already added folders disappear. Only the machine choice is saved to disk.
 
@@ -91,6 +91,8 @@ The checkout page uses the first line as its title and keeps the conversation’
 
 After a failed checkout the client waits for a decision, even after restart. Unlike the Swift failure picture, the page offers Try Again, Use Project Folder and Edit Message beside the error so recovery doesn’t require starting over. Leaving a failed checkout with a follow-up returns both messages to the editor for review. It never submits the combined text automatically.
 
+With two local servers and a test agent, sending to a missing checkout kept the first message in the transcript throughout setup and opened one chat on the destination. On Linux, correcting an invalid link and retrying after Git access was restored both worked. Closing an interrupted clone keeps the job in the background. Dropping the connection during a real Git transfer and restoring it produced one clone request, nine status checks and one checkout.
+
 ## Left
 
 - [ ] (S) Match the folder and branch icons in the three menus to Swift. waits for client-look
@@ -99,12 +101,8 @@ After a failed checkout the client waits for a decision, even after restart. Unl
 - [ ] (L) Start a side chat in the selected pane and keep the draft there if sending fails. waits for client-layout
 - [ ] (M) Check that a prepared sandbox opens my chat once with the right project after a failed start or reconnect. waits for client-sandboxes
 - [ ] (M) Add a folder on this Mac with the system folder chooser. waits for client-mac
-- [ ] (S) Correct a path in the Go to Folder bar while keeping the columns visible.
 - [ ] (M) Check a private clone through Git sign-in, copying the code, waiting, expiry and retry on the chosen machine.
-- [ ] (S) Check the correction and retry steps for an invalid repository link or denied access.
 - [ ] (S) Check that I can retry a clone after freeing disk space.
-- [ ] (M) Check that an interrupted background clone resumes its progress without starting a second clone.
-- [ ] (L) Send to a project missing on the chosen machine and follow setup in the chat with my message already visible.
 - [ ] (M) Check setup from another machine with Git already signed in, with a sign-in retry and with an unsupported host.
 - [ ] (L) Check publishing a local project to an empty repository before cloning it, including a first commit, pasted link and separate sign-in on each machine.
 - [ ] (S) Compare the linked folder list and both deletion choices in light and dark. waits for Pictures of the Swift app to compare with

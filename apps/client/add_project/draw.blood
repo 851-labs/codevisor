@@ -1,12 +1,14 @@
 namespace client.add_project
 
 pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let (title, desired): (str, f32) = match s {
+    let (title, desired, pad): (str, f32, ui.Insets) = match s {
         .Background(_, _) | .Finished(_) => { s.badge(p, mut v); return }
         .Closed => return
-        .Open(_, .Git(_)) => ("Clone Repository", 460.0)
-        .Open(_, .Browse(_, _) | .Enter(_, _)) => ("Choose Folder", 640.0)
-        .Choosing | .Open(_, _) => ("Add Project", 480.0)
+        .Open(_, .Git(_)) => ("Clone Repository", 460.0, ui.Insets.all(20.0))
+        .Open(_, .Browse(_, _) | .Enter(_, .Path(_)) | .Failed(.Go(_, _), _)
+            | .Queued(.Go(_, _)) | .Waiting(.Go(_, _), _)) => ("Choose Folder", 640.0, ui.Insets.zero())
+        .Open(_, .Enter(_, .Name(_))) => ("Choose Folder", 640.0, ui.Insets.all(20.0))
+        .Choosing | .Open(_, _) => ("Add Project", 480.0, ui.Insets.all(20.0))
     }
     let width = std.num.min(desired, size.w - 24.0)
     let cover = v.style(ui.Style {
@@ -21,7 +23,6 @@ pub fn State.draw(s: State, known: client.workspaces.Snapshot, size: ui.Size, p:
             border: .Some(p.separator), border_w: 0.5, shadow_blur: 8.0, shadow_dy: 3.0, shadow_alpha: p.shadow(0.14)
         })
         let size = ui.Box { w: .Fixed(width), h: .Hug, max_h: size.h - 24.0, style: panel }
-        let pad = if s is .Open(_, .Browse(_, _)) { ui.Insets.zero() } else { ui.Insets.all(20.0) }
         kit.scroll.area(mut v, "sheet", p, size, kit.scroll.ScrollAreaStyle { pad }) { mut v =>
             s.contents(known, title, width - 40.0, p, mut v)
         }
@@ -36,7 +37,21 @@ priv fn State.contents(s: State, known: client.workspaces.Snapshot, title: str, 
         return
     }
     if s is .Open(_, .Browse(f, child)) {
-        f.columns(child, width + 40.0, p, mut v)
+        f.columns(child, .Hidden, width + 40.0, p, mut v)
+        return
+    }
+    if s is .Open(_, .Enter(f, .Path(text))) {
+        f.columns(.Ready, .Editing(text.clone()), width + 40.0, p, mut v)
+        return
+    }
+    if s is .Open(_, .Failed(.Go(f, text), reason)) {
+        let error = if reason.contains("No such directory") { "Folder not found. Check the path." }
+            else { reason.clone() }
+        f.columns(.Ready, .Failed(text.clone(), error), width + 40.0, p, mut v)
+        return
+    }
+    if s is .Open(_, .Queued(.Go(f, text)) | .Waiting(.Go(f, text), _)) {
+        f.columns(.Ready, .Opening(text.clone()), width + 40.0, p, mut v)
         return
     }
     if s is .Open(id, .Recent(menu, status)) {

@@ -153,13 +153,20 @@ fn Repository.receive(r: Repository, answer: client.projects.GitAnswer, mut c: u
 
 /// Only structured progress leaves the adapter. Git's output can contain credentials.
 pub fn State.observe(mut s: State, update: client.workspaces.MachineUpdate) {
-    if s is .Background(_, .Copying(_, _, _)) {
+    if s is .Background(_, .Copying(_, _, _) | .Interrupted(_, _)) {
         s.show()
         s.progress(update)
         s.hide()
     } else { s.progress(update) }
 }
 priv fn State.progress(mut s: State, update: client.workspaces.MachineUpdate) {
+    if s is .Open(machine, .Git(.Interrupted(r, id))) {
+        if (update is .Missed { machine: changed } && changed == machine)
+            || (update is .Machines(hosts) && hosts.any({ h => h.id == machine && h.reach is .Online(_) })) {
+            s = .Open(machine.clone(), .Git(.Queued(r.clone(), .Check(id.clone()))))
+        }
+        return
+    }
     let .Open(machine, .Git(.Copying(r, id, _))) = s else { return }
     if update is .Missed { machine: changed } && changed == machine {
         s = .Open(machine.clone(), .Git(.Queued(r.clone(), .Check(id.clone()))))
