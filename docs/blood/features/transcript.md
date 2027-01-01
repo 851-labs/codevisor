@@ -26,7 +26,7 @@ Server history plus local client transcript and attachment caches survive restar
 
 ## Left
 
-- [ ] (M) Keep my place when an older page arrives during a live edit, with no repeated messages or lost edits. This waits for client-foundation.
+- [ ] (S) Keep my place when an older page repeats part of a live answer, with no duplicated lines or lost edits after reopening the chat.
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) Stay on the same line when I resize the window, a picture loads or I fold output, and follow new words only when I return to the bottom.
 - [ ] (S) Return to the same place after switching workspaces, including a chat that kept receiving text while I was away.
