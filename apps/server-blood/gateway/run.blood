@@ -12,7 +12,7 @@ pub linear struct Run {
     priv surface: std.sync.Shared<std.sync.Mutex<Surface>>,
 }
 
-priv struct Surface { site: Option<server.values.Value> = .None, app: Option<server.values.Value> = .None, used_browser: bool = false }
+priv struct Surface { browser: BrowserUse = .Unused, app: Option<server.values.Value> = .None }
 
 pub struct StepCall { pub path: str, pub is_internal: bool, pub machine: Option<server.values.Value> }
 
@@ -67,7 +67,7 @@ pub fn Run.is_stopped(run: Run) -> bool needs { std.sys.Clock } { run.app.is_clo
 
 pub fn Run.show_page(run: Run, address: str) needs { server.app.AppHost } {
     let .Some(icon) = site_icon(address) else { return }
-    run.surface.with_mutex({ mut surface => surface.site = .Some(icon.clone()) })
+    run.surface.with_mutex({ mut surface => surface.browser.visit(.Page { icon: icon.clone() }) })
     run.recorder.touch(run.app, icon)
 }
 
@@ -77,9 +77,9 @@ pub fn Run.show_app(run: Run, app: server.values.Value) needs { server.app.AppHo
     run.recorder.touch(run.app, icon)
 }
 
-pub fn Run.note_browser(run: Run) { run.surface.with_mutex({ mut surface => surface.used_browser = true }) }
+pub fn Run.note_browser(run: Run) { run.surface.with_mutex({ mut surface => surface.browser.visit(.Call) }) }
 
-pub fn Run.has_used_browser(run: Run) -> bool { run.surface.with_mutex({ mut surface => surface.used_browser }) }
+pub fn Run.has_used_browser(run: Run) -> bool { run.surface.with_mutex({ mut surface => surface.browser.was_used() }) }
 
 fn Run.begin_step(run: Run, step: StepCall) -> Step needs { server.app.AppHost } {
     let touched: Option<server.values.Value> = if step.is_internal { .None } else { call_icon(run.app, step.path) }
@@ -113,7 +113,7 @@ priv fn Run.closest_icon(run: Run, icon: server.values.Value) -> server.values.V
     if !icon.is_text("kind", "builtin") { return icon.clone() }
     run.surface.with_mutex({ mut surface =>
         let shown: Option<server.values.Value> = .None
-        if icon.is_text("id", "browser") { shown = surface.site.clone() }
+        if icon.is_text("id", "browser") { shown = surface.browser.site() }
         if icon.is_text("id", "computer") { shown = surface.app.clone() }
         shown ?? icon.clone()
     })

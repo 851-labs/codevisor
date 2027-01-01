@@ -1,0 +1,42 @@
+namespace server.gateway
+
+enum BrowserUse { Unused, Called, Site { icon: server.values.Value } }
+
+enum Visit { Call, Page { icon: server.values.Value } }
+
+fn BrowserUse.visit(mut usage: BrowserUse, event: Visit) {
+    match event {
+        .Call => match usage {
+            .Unused => usage = .Called,
+            .Called | .Site { .. } => {},
+        },
+        .Page { icon } => usage = .Site { icon: icon.clone() },
+    }
+}
+
+fn BrowserUse.was_used(usage: BrowserUse) -> bool {
+    match usage {
+        .Unused => false,
+        .Called | .Site { .. } => true,
+    }
+}
+
+fn BrowserUse.site(usage: BrowserUse) -> Option<server.values.Value> {
+    match usage {
+        .Unused | .Called => .None,
+        .Site { icon } => .Some(icon.clone()),
+    }
+}
+
+test "a call counts before a site is known and later calls retain the last site" {
+    let usage: BrowserUse = .Unused
+    assert !usage.was_used()
+    usage.visit(.Call)
+    assert usage.was_used()
+    assert usage.site() is .None
+    usage.visit(.Page { icon: server.values.text("first") })
+    usage.visit(.Call)
+    assert (usage.site() ?? server.values.missing()).as_text() == .Some("first")
+    usage.visit(.Page { icon: server.values.text("second") })
+    assert (usage.site() ?? server.values.missing()).as_text() == .Some("second")
+}
