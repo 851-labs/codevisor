@@ -3,6 +3,7 @@ namespace server.installs
 priv const PREFERRED: [str; 4] = ["brew", "curl", "npm", "uv"]
 
 pub fn install_command(method: server.values.Value) -> str {
+    if std.os.target() == .Windows && method.owned("windowsInstall") is .Some(command) { return command }
     match method.said("kind") {
         "brew" => trimmed("brew install ${cask_flag(method)}${method.said("formula")}"),
         "npm" => npm_install(method, ""),
@@ -12,6 +13,7 @@ pub fn install_command(method: server.values.Value) -> str {
 }
 
 pub fn upgrade_command(method: server.values.Value) -> str {
+    if std.os.target() == .Windows && method.owned("windowsUpgrade") is .Some(command) { return command }
     match method.said("kind") {
         "brew" => trimmed("brew upgrade ${cask_flag(method)}${method.said("formula")}"),
         "npm" => npm_install(method, "@latest"),

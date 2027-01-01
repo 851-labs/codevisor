@@ -9,7 +9,9 @@ pub fn locate(name: str, env: server.environment.Environment) -> Option<str> nee
 
 pub fn locate_all(name: str, env: server.environment.Environment) -> Vec<str> needs { Locating } {
     let candidates: Vec<str> = []
-    if server.files.is_absolute(name) {
+    if std.os.target() == .Windows && name.starts_with(LOCAL_PREFIX) {
+        if env.filled("LOCALAPPDATA") is .Some(folder) { candidates.push(server.files.join(folder, name[LOCAL_PREFIX.len()..].clone())) }
+    } else if server.files.is_absolute(name) {
         candidates.push(name.clone())
     } else if name.starts_with("~/") {
         if env.get("HOME") is .Some(home) { candidates.push("$home${name[1..]}") }

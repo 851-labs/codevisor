@@ -1,9 +1,12 @@
 namespace server.harness
 
+const LOCAL_PREFIX: str = "%LOCALAPPDATA%/"
+
 fn windows_programs(candidates: Vec<str>, env: server.environment.Environment) -> Vec<str> needs { Locating } {
     let found: Vec<str> = []
     let extensions = std.sys.win_parse_pathext_for(env.get("PATHEXT") ?? ".COM;.EXE;.CMD", .AllowScripts)
-    for path in candidates {
+    for candidate in candidates {
+        let path = server.files.normalized(candidate)
         if std.sys.win_is_native_binary_extension(path) {
             if is_program(path) { found.push(path.clone()) }
             continue

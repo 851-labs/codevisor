@@ -9,11 +9,23 @@ static class FakeAgent
 
     static int Main(string[] args)
     {
+        var program = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var version = Path.ChangeExtension(program, "version");
+        if (File.Exists(version))
+        {
+            var response = File.ReadAllLines(version);
+            var log = Environment.GetEnvironmentVariable("FAKE_AGENT_LOG");
+            if (response[2] == "log" && !String.IsNullOrEmpty(log))
+            {
+                File.AppendAllText(log, String.Format("{{\"program\":\"{0}\",\"args\":\"{1}\"}}\n", Path.GetFileNameWithoutExtension(program), String.Join(" ", args)));
+            }
+            Console.WriteLine(response[0]);
+            return Int32.Parse(response[1]);
+        }
         var node = Environment.GetEnvironmentVariable("FAKE_AGENT_NODE");
         var script = Environment.GetEnvironmentVariable("FAKE_AGENT_PROGRAM");
         if (String.IsNullOrEmpty(script))
         {
-            var program = System.Reflection.Assembly.GetExecutingAssembly().Location;
             node = File.ReadAllText(Path.Combine(Path.GetDirectoryName(program), "node.txt"));
             script = Path.ChangeExtension(program, "mjs");
         }

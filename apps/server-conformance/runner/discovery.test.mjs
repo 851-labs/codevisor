@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 
 import { sameOnBoth } from "./agents.mjs"
+import { windowsVersion } from "./windows-agents.mjs"
 
 const answering = (name, text, status = 0) =>
   [
@@ -17,6 +18,7 @@ const quietly = (text) => ["#!/bin/sh", `echo "${text}"`, ""].join("\n")
 
 const install = (side, name, text, status) => {
   const path = join(side.base, "bin", name)
+  if (process.platform === "win32") return windowsVersion(path, text, status)
   rmSync(path, { force: true })
   writeFileSync(path, answering(name, text, status), { mode: 0o755 })
 }
@@ -63,7 +65,8 @@ const scenarios = {
   "looks in the usual places outside the path": async (side) => {
     const folder = join(side.home, ".opencode", "bin")
     mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, "opencode"), quietly("2.7.0"), { mode: 0o755 })
+    if (process.platform === "win32") windowsVersion(join(folder, "opencode"), "2.7.0", 0, false)
+    else writeFileSync(join(folder, "opencode"), quietly("2.7.0"), { mode: 0o755 })
     const outcomes = [await refresh(side), await found(side)]
     rmSync(folder, { recursive: true })
     return [...outcomes, await found(side)]
@@ -76,6 +79,15 @@ const scenarios = {
 }
 
 describe("finding installed harnesses", { concurrency: 3 }, () => {
+  if (process.platform === "win32") {
+    test("finds a Windows installation under LocalAppData", () =>
+      sameOnBoth("codex", {}, async (side) => {
+        const folder = join(side.home, "Programs", "harn")
+        mkdirSync(folder, { recursive: true })
+        windowsVersion(join(folder, "harn"), "3.8.0")
+        return [await refresh(side), await found(side)]
+      }))
+  }
   for (const [name, act] of Object.entries(scenarios)) {
     test(name, () => sameOnBoth("codex", {}, act))
   }
