@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs"
+import { cp } from "node:fs/promises"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -52,7 +53,11 @@ before(async () => {
   if (skip) return
   if (isService && existsSync(unitFile)) throw new Error("This machine has a Codevisor of its own")
   mkdirSync(data, { recursive: true })
-  cpSync(PUBLISHED_SERVER, installed, { recursive: true, verbatimSymlinks: true })
+  await cp(PUBLISHED_SERVER, installed, {
+    recursive: true,
+    dereference: windows,
+    verbatimSymlinks: !windows
+  })
   port = await freePort()
   startPublished()
   await answersAs(buildIn(PUBLISHED_SERVER))

@@ -50,6 +50,9 @@ feed it needs.
 | `FEED_FOLDER`      | The folder that `scripts/feed.mjs` serves. The test writes the archives and their checksums there  |
 | `FEED_AUTHORITY`   | The certificate that the feed's one for `updates.codevisor.dev` comes from                         |
 
+On Windows, run the published server's own `scripts/setup-windows.ps1` in the unpacked folder first. It brings the
+runtime and the dependencies.
+
 On Windows x64 the Blood server needs `libexec/codevisor-update.exe` with its runtime DLL. Keep the Windows launcher,
 setup scripts, and the build metadata in `apps/server/dist` in all three. The test routes the update host to loopback for
 the test server only. The published install stays in place, because it has the launcher, and every later version gets a
