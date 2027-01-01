@@ -29,11 +29,11 @@ test "accepting replaces only the word, undo restores it and dismiss keeps the t
     s.editor.anchor = 11
     s.find_suggestions()
     assert s.suggestions is .Open(_, rows, 0) && rows.len() == 3 && rows[0].title == "/test"
-    s.suggest(.Accept, mut c)
+    let _ = s.suggest(.Accept, .Ready, mut c)
     assert s.text() == "Before /test after"
     let _ = s.on(.Edit(ui.AreaMsg { act: .Undo }), .Ready, mut c)
     assert s.text() == "Before /tes after"
-    s.suggest(.Dismiss, mut c)
+    let _ = s.suggest(.Dismiss, .Ready, mut c)
     assert s.text() == "Before /tes after"
 }
 
@@ -56,10 +56,27 @@ test "the dollar trigger excludes commands and persistent toggles back to the la
     for value in ["persistent", "high"] {
         s.editor.reset("/per")
         s.find_suggestions()
-        s.suggest(.Accept, mut c)
+        let _ = s.suggest(.Accept, .Ready, mut c)
         assert s.text().is_empty()
         assert s.picker is .Pending(_, pick) && pick.value == value
         h.options[1].current = value.clone()
         s.picker = .Ready(h.clone())
     }
+}
+
+test "compact requires a started session, sends its own command and leaves other words in the field" {
+    let h = example("test")
+    h.skills = .Some(api.SessionSkills { invocation_prefix: "/", commands: .Some(["compact"]), skills: [] })
+    let s = State.new()
+    let c = ui.Cmds.new<Msg>()
+    s.picker = .Ready(move h)
+    s.editor.focused = true
+    s.editor.reset("Keep /comp")
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, _) && rows.is_empty()
+    s.sent()
+    s.find_suggestions()
+    assert s.suggestions is .Open(_, rows, _) && rows[0].title == "/compact"
+    assert s.on(.Suggest(.Accept), .Running, mut c) is .Some(.Compact)
+    assert s.text() == "Keep "
 }

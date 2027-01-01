@@ -17,7 +17,7 @@ test "accepting slash goal parks the editor and Escape restores its text, caret 
     s.editor.anchor = 10
     s.find_suggestions()
     assert s.suggestions is .Open(_, rows, _) && rows[0].title == "/goal"
-    s.suggest(.Accept, mut c)
+    let _ = s.suggest(.Accept, .Ready, mut c)
     assert s.editing_goal() && s.text() == "Run the suite"
     s.editor.reset("New objective")
     s.goal_msg(.Back, .Ready, mut c)

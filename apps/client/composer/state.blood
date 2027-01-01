@@ -9,6 +9,7 @@ pub struct State {
     priv suggestions: Suggestions = .Closed
     priv previous_effort: Map<str, str> = Map.new()
     priv skills: Skills = .Unknown
+    priv session: SessionStart = .New
     priv editor: ui.TextArea = ui.TextArea {}
     priv host: UploadHost = .Detached
     priv serial: u64 = 0
@@ -36,6 +37,7 @@ pub enum Msg {
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
 }
 pub enum Out {
+    Compact
     RevealQuote { item_id: str, text: str }
     Submit(str, Vec<client.chats.Attachment>)
     Queue(str, Vec<client.chats.Attachment>)
@@ -51,7 +53,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
     match move m {
         .Goal(msg) => s.goal_msg(msg, availability, mut cmds)
         .AskedGoal(id) => if s.goal is .Pending(change) { s.goal = .Saving(id, change.clone()) }
-        .Suggest(action) => s.suggest(move action, mut cmds)
+        .Suggest(action) => return s.suggest(move action, availability, mut cmds)
         .AskedSkills(id) => s.skills = .Fetching(id)
         .DraftStarted(target, id) => {
             s.start_draft(move target, id)
