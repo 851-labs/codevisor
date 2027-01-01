@@ -1,0 +1,28 @@
+namespace server.cdp
+
+test "activity grants a fresh interval only while requests remain" {
+    let silence = Silence.Idle
+    silence.on(.Sent)
+    assert !silence.check(5, 10)
+    silence.on(.Sent)
+    assert silence.check(15, 10)
+    silence.on(.Notice)
+    assert !silence.check(20, 10)
+    assert silence.check(30, 10)
+    silence.on(.Reply)
+    assert !silence.check(40, 10)
+    silence.on(.Reachable { now: 45 })
+    assert !silence.check(50, 10)
+    assert silence.check(55, 10)
+    silence.on(.Reply)
+    assert !silence.check(100, 10)
+}
+
+test "a late probe cannot arm a future request" {
+    let silence = Silence.Idle
+    silence.on(.Reply)
+    silence.on(.Reachable { now: 10 })
+    silence.on(.Sent)
+    assert !silence.check(100, 10)
+    assert silence.check(110, 10)
+}
