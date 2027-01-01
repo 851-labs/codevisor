@@ -77,7 +77,7 @@ fn setup_header<Msg>(
     }
     h
 }
-priv fn line_count<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> f32 {
+fn line_count<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, w: f32) -> f32 {
     std.num.max(v.wrap_rich(text, [ui.RichSpan { end: text.len().to_u32(), font }], w).lines.len(), 1).to_f32()
 }
 priv fn setup_icon<Msg>(mut v: ui.View<Msg>, o: Dialog, side: f32, p: Palette) {

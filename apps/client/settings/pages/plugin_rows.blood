@@ -133,7 +133,7 @@ fn status(s: api.McpServer) -> client.settings.rows.Status {
         .Error | .Unavailable | .Unrecognized(_) => .Warning("Unavailable")
     }
 }
-priv fn server_page(
+fn server_page(
     p: Plugins, s: api.McpServer, m: client.workspaces.Machine, k: Known
 ) -> client.settings.rows.Page<Msg> {
     let id = s.id
@@ -145,6 +145,9 @@ priv fn server_page(
     let group = section("", [])
     if s.kind is .Managed && s.catalog_id is .None {
         group.rows.push(row("connection", "Connection", .Buttons { status: status(s), buttons: [] }))
+    }
+    if s.kind is .Managed && s.catalog_id is .Some(_) && s.command != .Some("codevisor-plugin") {
+        connection_rows(s, mut group)
     }
     if editable(s) {
         group.rows.push(client.settings.rows.Row.open("edit", "Connection Settings", .Quiet, Msg.Plugin(.Edit(id.clone()))))
@@ -174,6 +177,14 @@ priv fn server_page(
     let sections: Vec<client.settings.rows.Section<Msg>> = []
     if !group.rows.is_empty() || !group.buttons.is_empty() { sections.push(move group) }
     if p.screen is .Accounts(_, items, hooks) { sections.push(account_rows(id, s.enabled, items, hooks)) }
+    if p.screen is .Account(d) && d.mode is .New(before) && before.is_empty() && d.spec.guide is .Some(guide) {
+        let summary = client.settings.rows.Row.sentence<Msg>("summary", guide.summary)
+        let accounts = section("Accounts", [move summary])
+        let add = plug_button("Connect ${s.name}…", .Configure(id.clone(), .New([])))
+        add.kind = .Primary
+        accounts.buttons = [move add]
+        sections.push(move accounts)
+    }
     sections.push(move available)
     if s.kind is .ComputerUse {
         let rows: Vec<client.settings.rows.Row<Msg>> = []
@@ -235,9 +246,14 @@ fn Plugins.has_entry(p: Plugins, id: str) -> bool { p.servers.any({ s => s.catal
 priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
     let setup = item.accounts is .Some(_) && choice is .Inspect(_) && !p.has_entry(item.id)
     if choice is .Inspect(page) && !(page is .Summary) { return preview_page(item, page, setup) }
-    let title = if setup { "About" } else { item.name.clone() }
+    if setup {
+        let links = capability_links(item.capabilities)
+        if links.rows.is_empty() { return page_of([]) }
+        return page_of([move links])
+    }
+    let title = item.name.clone()
     let publisher = client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher)
-    if !setup { publisher.detail = item.description.clone() }
+    publisher.detail = item.description.clone()
     let group = section(title, [move publisher])
     if item.docs_url is .Some(site) {
         if site.starts_with("https://") {
@@ -249,10 +265,6 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
     group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
     if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {
         group.buttons.push(plug_button("Open Plugin", .Open(server.id.clone())))
-    } else if setup {
-        group.buttons = []
-        group.rows.push(client.settings.rows.Row.button("terms", "By installing, you agree to the plugin terms.",
-            plug_button("Plugin terms", .Ask(.Visit("https://codevisor.dev/terms#plugins")))))
     } else if choice is .Inspect(_) && item.install is .Remote(_) {
         group.buttons.push(plug_button("Set Up…", .Ask(.SignInOptions(item.id.clone()))))
     } else if choice is .Choose(.Optional) | .Choose(.Required) {
@@ -262,10 +274,9 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
         group.buttons.push(plug_button("Connect", .Ask(.Install(item.id.clone(), .OAuth))))
     } else { group.buttons.push(plug_button("Install", .Ask(.Install(item.id.clone(), .Automatic)))) }
     let sections: Vec<client.settings.rows.Section<Msg>> = []
-    if !setup { sections.push(group.clone()) }
+    sections.push(move group)
     let links = capability_links(item.capabilities)
     if !links.rows.is_empty() { sections.push(move links) }
-    if setup { sections.push(move group) }
     page_of(move sections)
 }
 priv fn chrome_row(chrome: client.workspaces.Chrome, id: str) -> client.settings.rows.Row<Msg> {

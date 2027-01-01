@@ -166,7 +166,7 @@ priv fn PluginQueue.answer(
                     title: "Choose a workspace", detail: "Use the name from Notebook.", fields: ["workspace", "app"]
                 }
                 api.ResolvedPluginAccountGuideStep {
-                    title: "Finish setup", detail: "Save to use Notebook on your machines.", fields: []
+                    title: "Connect", detail: "Save to use Notebook on your machines.", fields: []
                 }
             ]
         }))

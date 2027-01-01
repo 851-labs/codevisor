@@ -1,0 +1,52 @@
+/// A guide has one expanded step. The caller puts its controls under that heading.
+namespace kit
+
+@derive(Copy, Eq) pub enum StepPosition { Done, Current, Upcoming }
+
+@inline
+pub fn step_card<Msg>(mut v: ui.View<Msg>, key: str, p: Palette, body: (mut ui.View<Msg>) -> ()) {
+    let look = ui.Style {
+        bg: .Some(p.ink(0.05)), radius: p.clamped_radius(12.0), border: .Some(p.ink(0.06)), border_w: 1.0
+    }
+    v.col(key, ui.Box { style: v.style(look) }) { mut v => body(mut v) }
+}
+
+pub fn step_heading<Msg>(
+    mut v: ui.View<Msg>, key: str, title: str, index: u64, count: u64, position: StepPosition,
+    p: Palette, move action: Option<Msg>
+) {
+    let id = hit_id(v.scope_id().child(key))
+    let look = ui.Style { radius: p.metrics.radii.group, focus_for: id }
+    if action is .Some(_) && v.is_hovered(id) {
+        look.bg = .Some(p.ink(if v.is_pressed(id) { 0.1 } else { 0.04 }))
+    }
+    let label = "Step ${index + 1} of $count, $title"
+    if position is .Done { label.push(", done") }
+    v.stack(key, ui.Box { h: .Fixed(40.0), style: v.style(look) }) { mut v =>
+        if action is .None { v.describe_name(label) }
+        let box = ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }
+        v.row("line", box) { mut v =>
+            let marker = ui.Style { radius: 11.0, bg: .Some(p.accent) }
+            if position is .Upcoming {
+                marker = ui.Style { radius: 11.0, border: .Some(p.tertiary), border_w: 1.5 }
+            }
+            let circle = ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: v.style(marker), justify: .Center }
+            v.col("marker", circle) { mut v =>
+                if position is .Done {
+                    draw_symbol(mut v, "check", .Checkmark, 11.0, 12.0, ui.SYMBOL_MEDIUM, p.on_accent)
+                } else {
+                    let color = if position is .Upcoming { p.secondary } else { p.on_accent }
+                    let ink = ui.Style { font: p.centered(.Callout), color: .Some(color) }
+                    v.text_box("number", "${index + 1}", .Fill, .Hug, v.style(ink))
+                }
+            }
+            let font = if position is .Current { p.font_with_face(.Body, ui.FACE_SEMIBOLD) } else { p.font(.Body) }
+            let color = if position is .Upcoming { p.secondary } else { p.label }
+            v.text_box("title", title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(color) }))
+        }
+        v.decorative()
+        if move action is .Some(msg) {
+            hit_area(mut v, label, ControlState {}, move msg)
+        }
+    }
+}

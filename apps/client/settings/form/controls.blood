@@ -102,15 +102,7 @@ fn State.draw_control<M: std.Clone + std.Storable>(
             let look = kit.TextField {
                 w: SECRET_WIDTH, prompt: prompt.clone(), error: problem_of(r), is_plain: true, state
             }
-            v.scope(key, { (move m: kit.SecretMsg) -> Msg<M> => .TypeSecret(r.id.clone(), move m) }) { mut v =>
-                if s.grouped.find({ field => field.0 == r.id }) is .Some(field) {
-                    kit.secure_field(mut v, "field", r.title, field.1, look, p)
-                } else if s.secret is .Some(typed) && typed.0 == r.id {
-                    kit.secure_field(mut v, "field", r.title, typed.1, look, p)
-                } else {
-                    kit.secure_field(mut v, "field", r.title, kit.SecretState.new(), look, p)
-                }
-            }
+            s.secret_input(key, r, look, p, mut v)
             if r.submit is .Beside && s.has_secret(r.id) {
                 kit.button(mut v, "done", done, kit.Button { role: .Primary, state }, p, .TypeSecret(r.id.clone(), .Submit))
             }
@@ -253,5 +245,19 @@ priv fn State.draw_area<M: std.Clone + std.Storable>(
     }
     v.scope("control", { (move m: ui.AreaMsg) -> Msg<M> => .TypeLines(r.id.clone(), move m) }) { mut v =>
         kit.text_area(mut v, "area", r.title, s.editors[i].1, look, p)
+    }
+}
+
+fn State.secret_input<M: std.Clone + std.Storable>(
+    s: State, key: str, r: client.settings.rows.Row<M>, look: kit.TextField, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    v.scope(key, { (move m: kit.SecretMsg) -> Msg<M> => .TypeSecret(r.id.clone(), move m) }) { mut v =>
+        if s.grouped.find({ field => field.0 == r.id }) is .Some(field) {
+            kit.secure_field(mut v, "field", r.title, field.1, look, p)
+        } else if s.secret is .Some(typed) && typed.0 == r.id {
+            kit.secure_field(mut v, "field", r.title, typed.1, look, p)
+        } else {
+            kit.secure_field(mut v, "field", r.title, kit.SecretState.new(), look, p)
+        }
     }
 }

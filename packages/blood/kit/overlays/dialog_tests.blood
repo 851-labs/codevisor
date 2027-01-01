@@ -157,3 +157,22 @@ test "light falls on the top edge of a setup" {
     }
     assert tops.len() == 2 && tops[1] == tops[0] + 1.0
 }
+
+test "connection sheets keep the main action full width and navigation in the top corners" {
+    let d = opened(kit.Dialog {
+        header: .Guide, title: "Set up Notes", w: kit.SETUP_WIDTH, confirm_title: "Connect", back_title: "Back"
+        cancel_title: ""
+    })
+    let (back, close, connect) = (d.rect_of("Back"), d.rect_of("Close"), d.rect_of("Connect"))
+    assert back.x < connect.x && close.right() > connect.right() && close.y == back.y && close.y < connect.y
+    assert connect.w == kit.SETUP_WIDTH - 56.0
+    d.click("Close")
+    assert d.page.log == [kit.DialogResult.Cancel]
+    let install = opened(kit.Dialog {
+        header: .Connect, title: "Notes", w: kit.SETUP_WIDTH, confirm_title: "Add Account", cancel_title: ""
+        alternate_title: "Terms", status: "See the"
+    })
+    assert install.rect_of("Terms").y > install.rect_of("Add Account").bottom()
+    install.click("Terms")
+    assert install.page.log == [kit.DialogResult.Alternate]
+}

@@ -319,8 +319,8 @@ fn Plugins.begin_account(
 pub enum AccountDialog {
     Server { field: str, complete: bool }
     Reading(str)
-    Install { id: str, title: str, detail: str, action: str }
-    Guided { server: str, title: str, index: u64, action: str, complete: bool }
+    Install { id: str, title: str, detail: str, action: str, icon: kit.ConnectionIcon }
+    Guided { server: str, title: str, index: u64, action: str, complete: bool, icon: kit.ConnectionIcon }
     Editing { server: str, title: str, action: str, complete: bool }
     Waiting
 }
@@ -330,7 +330,12 @@ pub fn Plugins.account_dialog(
     if p.screen is .Entry(item, .Inspect(page)) && item.accounts is .Some(spec) && !p.has_entry(item.id) {
         if !(page is .Summary) { return .Some(.Reading(page.title())) }
         if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
+        let icon = kit.ConnectionIcon { name: item.name.clone(), partner: .Some(client.icons.MARK) }
+        for (id, logo) in p.images.entries {
+            if id == item.id && logo is .Ready(path) { icon.image = .Some(path.clone()) }
+        }
         return .Some(.Install {
+            icon: move icon
             id: item.id.clone(), title: item.name.clone(), detail: item.description.clone(), action: add_title(spec)
         })
     }
@@ -342,7 +347,10 @@ pub fn Plugins.account_dialog(
         let last = index + 1 == guide.steps.len()
         let action = if !last { "Continue" } else if d.spec.oauth is .Some(_) { "Sign In" } else { "Connect" }
         let complete = draft.submit_with(entered) is .Ready | .Queued(_)
-        return .Some(.Guided { server: d.server.clone(), title: guide.title.clone(), index, action, complete })
+        let icon = kit.ConnectionIcon { name: d.spec.label.clone() }
+        return .Some(.Guided {
+            server: d.server.clone(), title: guide.title.clone(), index, action, complete, icon: move icon
+        })
     }
     let complete = draft.submit_with(entered) is .Queued(_)
     let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }
@@ -351,5 +359,9 @@ pub fn Plugins.account_dialog(
 }
 pub fn plugin_background(k: Known) -> client.settings.rows.Page<Msg> {
     let p = k.plugins
-    if p.machine(k.machines) is .Some(m) { installed(p, m, k.machines) } else { page_of([]) }
+    let .Some(m) = p.machine(k.machines) else { return page_of([]) }
+    if p.screen is .Account(d) && d.spec.guide is .Some(_) && d.mode is .New(_) {
+        for server in p.servers { if server.id == d.server { return server_page(p, server, m, k) } }
+    }
+    installed(p, m, k.machines)
 }

@@ -107,6 +107,10 @@ priv fn State.draw_section<M: std.Clone + std.Storable>(
     s: State, section: client.settings.rows.Section<M>, w: f32, p: kit.Palette, mut v: ui.View<Msg<M>>
 ) {
     if !section.title.is_empty() { v.describe_name(section.title) }
+    if section.layout is .Steps(index, count) {
+        s.draw_steps(section, index, count, w, p, mut v)
+        return
+    }
     draw_section_title(section, p, mut v)
     let is_off = !section.off_reason.is_empty()
     if section.layout is .Catalog(_) && !section.rows.is_empty() {

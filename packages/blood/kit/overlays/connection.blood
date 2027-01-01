@@ -1,0 +1,115 @@
+/// A connection asks for one choice at a time. Close and Back stay in the corners, outside the scroll area.
+namespace kit
+
+fn Dialog.connection(o: Dialog) -> bool { o.header is .Connect | .Guide }
+
+@inline
+fn connection_header<Msg>(
+    mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette, draw: (mut ui.View<Msg>, f32) -> ()
+) -> f32 {
+    let title = p.font_with_face(.Title, ui.FACE_SEMIBOLD)
+    let small = p.font(.Callout)
+    let top: f32 = if o.header is .Connect { 28.0 } else { 32.0 }
+    let gap: f32 = if o.header is .Connect { 39.0 } else { 18.0 }
+    let h = top + 60.0 + 12.0 + line_count(mut v, o.title, title, w) * p.line_height(.Title) + gap - SPACE_XS
+    if !o.subtitle.is_empty() { h += 4.0 + line_count(mut v, o.subtitle, small, w) * p.line_height(.Callout) }
+    v.col("head", ui.Box { h: .Fixed(h), align: .Center, pad: ui.Insets { top } }) { mut v =>
+        draw(mut v, 60.0)
+        v.spacer("gap", .Fixed(1.0), .Fixed(12.0))
+        let ink = ui.Style { font: title, color: .Some(p.label), text_align: .Some(.Center) }
+        v.text_box("title", o.title, .Fixed(w), .Hug, v.style(ink))
+        v.describe_heading(1)
+        if !o.subtitle.is_empty() {
+            v.spacer("below", .Fixed(1.0), .Fixed(4.0))
+            let quiet = ui.Style { font: small, color: .Some(p.secondary), text_align: .Some(.Center) }
+            v.text_box("subtitle", o.subtitle, .Fixed(w), .Hug, v.style(quiet))
+        }
+    }
+    h
+}
+
+fn connection_corners<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, p: Palette, says: [Msg]) {
+    v.row("corners", ui.Box { h: .Fixed(36.0), pad: ui.Insets { left: 12.0, right: 12.0, top: 12.0 } }) { mut v =>
+        let b = IconButton { side: 24.0, symbol_size: 10.0, symbol_weight: ui.SYMBOL_MEDIUM }
+        if !o.back_title.is_empty() {
+            icon_button(mut v, "back", o.back_title, .ChevronBackward, b, p, says[3].clone())
+        }
+        v.space()
+        icon_button(mut v, "close", "Close", .Xmark, b, p, says[2].clone())
+    }
+}
+
+fn connection_footer(o: Dialog, p: Palette) -> f32 {
+    let inset: f32 = if o.header is .Connect { 40.0 + 14.0 + p.line_height(.Caption) + 28.0 } else { 18.0 + 24.0 }
+    p.height(.Large) + inset - SPACE_XS
+}
+
+fn connection_buttons<Msg: std.Clone>(mut v: ui.View<Msg>, o: Dialog, w: f32, p: Palette, says: [Msg]) {
+    let top: f32 = if o.header is .Connect { 40.0 } else { 18.0 }
+    let box = ui.Box { h: .Fixed(connection_footer(o, p)), align: .Center, pad: ui.Insets { top: top - SPACE_XS } }
+    v.col("buttons", box) { mut v =>
+        let state = ControlState { is_enabled: o.can_confirm }
+        let b = Button { size: .Large, role: .Primary, state, w }
+        button(mut v, "confirm", o.confirm_title, b, p, says[0].clone())
+        if o.header is .Connect {
+            v.spacer("gap", .Fixed(1.0), .Fixed(14.0))
+            let font = p.font(.Caption)
+            let width = std.f32.ceil(v.measure_text(o.alternate_title, font))
+            let line = ui.Box { h: .Fixed(p.line_height(.Caption)), justify: .Center, gap: 3.0 }
+            v.row("terms", line) { mut v =>
+                v.text("notice", o.status, v.style(ui.Style { font, color: .Some(p.secondary) }))
+                let id = hit_id(v.scope_id().child("link"))
+                let look = ui.Style { focus_for: id, radius: p.metrics.radii.small }
+                v.stack("link", ui.Box { w: .Fixed(width), h: .Fill, style: v.style(look) }) { mut v =>
+                    let color = if v.is_pressed(id) { p.secondary }
+                        else if v.is_hovered(id) { p.label } else { p.accent }
+                    v.text("title", o.alternate_title, v.style(ui.Style { font, color: .Some(color) }))
+                    v.decorative()
+                    hit_area(mut v, o.alternate_title, ControlState {}, says[1].clone())
+                }
+            }
+        }
+    }
+}
+
+/// The service alone during setup, or the app and the service on the first invitation.
+pub struct ConnectionIcon {
+    pub name: str
+    pub image: Option<str> = .None
+    pub partner: Option<str> = .None
+}
+pub fn connection_icon<Msg>(mut v: ui.View<Msg>, icon: ConnectionIcon, side: f32, p: Palette) {
+    let box = ui.Box { h: .Fixed(side), gap: 12.0, align: .Center, justify: .Center }
+    v.row("icons", box) { mut v =>
+        let tile = ui.Box { w: .Fixed(side), h: .Fixed(side), justify: .Center }
+        if icon.partner is .Some(mark) {
+            let blue = ui.Gradient {
+                from: ui.Color.from_rgb(0x009AFF, 1.0), to: ui.Color.from_rgb(0x007FFF, 1.0), vertical: true
+            }
+            let logo = v.style(ui.Style {
+                gradient: .Some(blue), radius: 15.0, shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: p.shadow(0.18)
+            })
+            v.stack("partner", ui.Box { style: logo, ..tile }) { mut v =>
+                v.system_symbol("mark", mark, side, 39.0, ui.SYMBOL_REGULAR, .Color { color: white(0.94) })
+            }
+            v.row("dots", ui.Box { w: .Fixed(20.0), h: .Fixed(4.0), gap: 4.0 }) { mut v =>
+                let ink = v.style(ui.Style { bg: .Some(p.tertiary), radius: 2.0 })
+                for i in 0..3 { v.rect("dot $i", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: ink }) }
+            }
+        }
+        let surface = v.style(ui.Style { bg: .Some(p.ink(0.1)), radius: 15.0 })
+        v.col("service", ui.Box { style: surface, ..tile }) { mut v =>
+            if icon.image is .Some(path) {
+                v.picture("logo", ui.Size { w: side, h: side }, ui.Picture { name: path.clone() }, ui.StyleId.none())
+            } else if !icon.name.is_empty() {
+                let text = std.text.upper(icon.name[..std.text.next_grapheme(icon.name, 0)])
+                let ink = ui.Style {
+                    font: p.font_with_face(.LargeTitle, ui.FACE_SEMIBOLD), color: .Some(p.secondary)
+                    text_align: .Some(.Center)
+                }
+                v.text_box("initial", text, .Fill, .Hug, v.style(ink))
+            }
+        }
+    }
+    v.decorative()
+}

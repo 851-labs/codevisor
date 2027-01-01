@@ -33,6 +33,7 @@ fn CatalogImages.receive(mut images: CatalogImages, event: client.media.Event) {
 
 pub fn Plugins.icons(mut p: Plugins, open: bool, machines: Vec<client.workspaces.Machine>)
     needs { client.media.Library } {
+    if open && p.screen is .Entry(_, _) { return }
     let machine = p.machine(machines)
     if !open || !(p.screen is .Catalog(_, _)) || machine is .None || p.images.dark != p.theme {
         for (_, logo) in p.images.entries {

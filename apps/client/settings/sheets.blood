@@ -216,6 +216,9 @@ fn State.update_account(mut s: State, known: pages.Known) {
     if sheet is .None { sheet = known.plugins.account_dialog(pending, s.form.entered()) }
     let .Some(kind) = sheet else { s.account = .Closed; return }
     if move s.account is .Sheet(old, dialog, background, form) {
+        if kind is .Guided { index, .. } && !(old is .Guided { index: previous, .. } && index == previous) {
+            dialog.refocus()
+        }
         if (old is .Reading(_)) != (kind is .Reading(_)) { dialog.refocus() }
         s.account = .Sheet(move kind, dialog, move background, move form)
     } else {
@@ -237,6 +240,9 @@ fn State.on_account_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>
     }
     if kind is .Reading(_) { return [.Page(.Plugin(.Preview(.Summary)))] }
     if kind is .Install { id, .. } {
+        if m is .Close(.Alternate) {
+            return [.Page(.Plugin(.Ask(.Visit("https://codevisor.dev/terms#plugins"))))]
+        }
         if m is .Close(.Confirm) { return [.Page(.Plugin(.Ask(.Install(id.clone(), .Automatic))))] }
         let next = dialog
         next.close(mut cmds)
@@ -278,11 +284,12 @@ fn AccountLayer.draw_sheet(
     }
     if kind is .Install { title, detail, action, .. } {
         opts.title = title.clone()
-        opts.header = .SetupTile
-        opts.symbol = client.icons.Icon.Plugins.symbol()
+        opts.header = .Connect
+        opts.status = "By installing, you agree to the"
+        opts.alternate_title = "Plugin terms."
         opts.subtitle = detail.clone()
         opts.confirm_title = action.clone()
-        opts.cancel_title = "Cancel"
+        opts.cancel_title = ""
         opts.can_confirm = true
     }
     if kind is .Server { field, complete } {
@@ -295,7 +302,9 @@ fn AccountLayer.draw_sheet(
     if kind is .Guided { title, action, index, complete, .. } {
         opts.title = title.clone()
         opts.confirm_title = action.clone()
-        opts.cancel_title = "Cancel"
+        opts.header = .Guide
+        opts.cancel_title = ""
+        opts.focus = guide_focus(page)
         if index > 0 { opts.back_title = "Back" }
         opts.can_confirm = complete
     }
@@ -308,6 +317,16 @@ fn AccountLayer.draw_sheet(
             "fields", "page", "sections", "section 0", "group", "rows", "label", "all", "row", "line"
             "trailing", "end", "control", "field"
         ]
+    }
+    if kind is .Install { icon, .. } | .Guided { icon, .. } {
+        kit.dialog_with_icon(mut v, "account", dialog, opts, p, { m => .AccountSheet(m) }, 60.0, { mut v, side =>
+            kit.connection_icon(mut v, icon, side, p)
+        }) { mut v, w =>
+            v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
+                form.draw(page, ui.Size { w, h: 0.0 }, p, mut v)
+            }
+        }
+        return
     }
     kit.dialog(mut v, "account", dialog, opts, p, { m => .AccountSheet(m) }) { mut v, w =>
         v.scope("fields", { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }) { mut v =>
@@ -351,4 +370,17 @@ priv fn draw_install(state: kit.DialogState, feedback: CopyFeedback, p: kit.Pale
             kit.icon_button(mut v, "copy", label, icon.symbol(), kit.IconButton { role: .Ghost }, p, .CopyDockerfile)
         }
     }
+}
+
+priv fn guide_focus(page: rows.Page<pages.Msg>) -> Vec<str> {
+    let .Sections(groups) = page.body else { return [] }
+    for group in groups {
+        for r in group.rows {
+            if !(r.control is .Field { .. } | .Secret { .. }) { continue }
+            let path: Vec<str> = ["fields", "page", "sections", "section 0", "group", "rows", r.id.clone(), "input", "field"]
+            if r.control is .Secret { .. } { path.push("field") }
+            return path
+        }
+    }
+    []
 }
