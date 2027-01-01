@@ -99,13 +99,19 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
         .Disk(machine, choice) => if project_online(machines, machine) && s.host(machine) is .Some(i) {
             s.hosts[i].storage.choose(move choice)
         }
-        .Open(group) => s.screen = .Detail(move group, .Initial, "")
+        .Open(group) => s.screen = .Detail(move group, .Initial, .Menu)
         .Back => s.screen = .List
         .Refresh => s.refresh()
-        .Reload => if s.screen is .Detail(group, _, _) { s.screen = .Detail(group.clone(), .Initial, "") }
-        .Add | .Search => {}
+        .Reload => if s.screen is .Detail(group, _, _) { s.screen = .Detail(group.clone(), .Initial, .Menu) }
+        .Add | .Search | .PickBranch => {}
+        .Picked(id) => {
+            let .Detail(_, .Ready(all), _) = s.screen else { return }
+            let b = all.find({ b => branch_key(b.remote, b.branch) == id }) ?? return
+            let base = api.ProjectWorktreeBase { remote: b.remote.clone(), branch: b.branch.clone() }
+            s.on(.Base(.Some(move base)), machines)
+        }
         .Filter(text) => if s.screen is .Detail(group, branches, _) {
-            s.screen = .Detail(group.clone(), branches.clone(), move text)
+            s.screen = .Detail(group.clone(), branches.clone(), .Search(move text))
         }
         .Base(base) => s.patch(machines, api.UpdateProjectRequest { worktree_base: .Some(move base) })
         .Run(location) =>
@@ -128,10 +134,10 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
             let i = s.host(machine) ?? return
             if !project_online(machines, machine) || !s.hosts[i].items().any({ p => p == project }) { return }
             s.hosts[i].queue(.Remove(project.id.clone(), scope))
-            s.screen = .Detail(group.clone(), .Initial, "")
+            s.screen = .Detail(group.clone(), .Initial, .Menu)
         }
         .Cancel => if s.screen is .Confirm(group, _, _, _) | .Remove(group, _, _) {
-            s.screen = .Detail(group.clone(), .Initial, "")
+            s.screen = .Detail(group.clone(), .Initial, .Menu)
         }
         .Retry(machine) => if s.host(machine) is .Some(i) && s.hosts[i].change is .Failed(op, _) {
             if !project_online(machines, machine) { return }

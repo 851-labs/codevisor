@@ -80,14 +80,16 @@ fn State.project_news(mut s: State, mut out: Vec<Msg>)
     for r in move client.projects.ProjectStore.receipts() { out.push(.Recorded(move r)) }
     let stored = s.chosen.project_disk is .Saved(_)
     if stored && move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
-    let projects = s.settings is .Some(page) && page.place() is .Projects
+    let projects = s.settings is .Some(page) && page.place().in_list() is .Projects
     for u in move s.chosen.projects.news(projects, stored, s.known.machines, s.draft.picking()) {
         out.push(.Learned(.Project(move u)))
     }
 }
 
 fn State.manage_projects(mut s: State, move group: Option<str>, mut cmds: ui.Cmds<Msg>) {
-    let action: client.settings.pages.ProjectAction = if move group is .Some(id) { .Open(move id) } else { .Back }
-    s.chosen.projects.on(move action, s.known.machines)
+    s.chosen.projects.follow(.Projects)
     s.open_settings(.Some(client.settings.places.Link { place: .Projects }), mut cmds)
+    if move group is .Some(id) {
+        s.on_settings(.Go(client.settings.places.Link { place: .Project(move id) }), mut cmds)
+    }
 }

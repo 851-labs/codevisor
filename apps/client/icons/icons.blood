@@ -86,7 +86,7 @@ pub fn for_machine(kind: client.workspaces.MachineKind) -> Icon {
 pub fn for_place(place: client.settings.places.Place) -> Icon {
     match place {
         .General => .General, .Appearance => .Appearance, .Notifications => .Notifications
-        .Shortcuts => .Shortcuts, .Projects => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
+        .Shortcuts => .Shortcuts, .Projects | .Project(_) => .Project, .Sandboxes | .SandboxProfile(_) => .Sandbox
         .Harnesses | .Harness(_) => .Harness
         .Plugins => .Plugins, .Skills => .Skills, .Developer => .Developer
     }

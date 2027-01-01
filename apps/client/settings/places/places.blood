@@ -5,7 +5,7 @@ namespace client.settings.places
     General, Appearance, Notifications, Shortcuts, Developer
     Harnesses, Plugins, Skills, Projects, Sandboxes
     /// One of them, by its id.
-    Harness(str), SandboxProfile(str)
+    Harness(str), SandboxProfile(str), Project(str)
 }
 /// The pages of the list, in its order. A group without a title is the first.
 pub fn groups() -> Vec<(str, Vec<Place>)> {
@@ -23,6 +23,7 @@ pub fn listed() -> Vec<Place> {
 /// The page that it lies below, if it isn't in the list itself.
 pub fn Place.parent(p: Place) -> Option<Place> {
     match p {
+        .Project(_) => .Some(.Projects)
         .SandboxProfile(_) => .Some(.Sandboxes)
         .Harness(_) => .Some(.Harnesses)
         .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses | .Plugins | .Skills
@@ -33,7 +34,7 @@ pub fn Place.parent(p: Place) -> Option<Place> {
 pub fn Place.row_in_parent(p: Place) -> str {
     match p {
         .SandboxProfile(id) => "profile-$id"
-        .Harness(id) => id.clone()
+        .Harness(id) | .Project(id) => id.clone()
         .General | .Appearance | .Notifications | .Shortcuts | .Developer | .Harnesses | .Plugins | .Skills
         | .Projects | .Sandboxes => ""
     }
@@ -46,7 +47,7 @@ pub fn Place.title(p: Place) -> str {
     match p {
         .General => "General", .Appearance => "Appearance", .Notifications => "Notifications"
         .Shortcuts => "Shortcuts", .Developer => "Developer", .Harnesses | .Harness(_) => "Harnesses"
-        .Plugins => "Plugins", .Skills => "Skills", .Projects => "Projects", .Sandboxes => "Sandboxes"
+        .Plugins => "Plugins", .Skills => "Skills", .Projects | .Project(_) => "Projects", .Sandboxes => "Sandboxes"
         .SandboxProfile(_) => "Sandbox profile"
     }
 }
@@ -56,6 +57,7 @@ pub fn Place.id(p: Place) -> str {
         .General => "general", .Appearance => "appearance", .Notifications => "notifications"
         .Shortcuts => "shortcuts", .Developer => "developer", .Harnesses => "harnesses", .Plugins => "plugins"
         .Skills => "skills", .Projects => "projects", .Sandboxes => "sandboxes"
+        .Project(id) => "projects/${encoded(id)}"
         .SandboxProfile(id) => "sandboxes/${encoded(id)}"
         .Harness(id) => "harnesses/${encoded(id)}"
     }
@@ -74,8 +76,9 @@ pub fn Place.from_id(id: str) -> Option<Place> {
 priv fn Place.below(p: Place, item: str) -> Option<Place> {
     match p {
         .Harnesses => .Some(.Harness(item.clone()))
-        .General | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Projects
+        .General | .Appearance | .Notifications | .Shortcuts | .Plugins | .Skills | .Project(_)
         | .Developer | .Harness(_) | .SandboxProfile(_) => .None
+        .Projects => .Some(.Project(item.clone()))
         .Sandboxes => .Some(.SandboxProfile(item.clone()))
     }
 }
