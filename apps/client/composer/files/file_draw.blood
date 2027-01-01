@@ -20,6 +20,7 @@ fn State.file_bar(s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
         .Sending(_, _) => "Uploading…"
         .Local | .Held => "Preparing…"
         .Failed(_, why) | .Unreadable(why) => why.clone()
+        .Elsewhere(_, _) => "On another machine"
         .Ready(_, file) => "${file.size_bytes} bytes"
     }
     let retry = f.stage is .Failed(_, _)

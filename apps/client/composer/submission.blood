@@ -2,7 +2,7 @@ namespace client.composer
 
 @derive(Copy, Eq, Show, std.Variants) pub enum Destination { Connecting, CheckingSandbox, Full, NoHost, Unavailable }
 @derive(Copy, Eq) enum Submission {
-    Send, Empty, Composing, Uploading, FailedFile, Updating, NoProject, ConnectingHarness
+    Send, Empty, Composing, Uploading, OtherMachine, FailedFile, Updating, NoProject, ConnectingHarness
     SelectModel, NoHarness, SignIn, Blocked(Destination)
 }
 fn Submission.help(reason: Submission) -> str {
@@ -11,6 +11,7 @@ fn Submission.help(reason: Submission) -> str {
         .Empty => "Enter a message or attach a file."
         .Composing => "Confirm the marked text before sending."
         .Uploading => "Waiting for attachments to upload."
+        .OtherMachine => "Switch back to the original machine or choose this file again."
         .FailedFile => "Retry or remove the failed attachment."
         .Updating => "You can change the goal when the update finishes."
         .NoProject => "Choose an available project or machine."
@@ -33,6 +34,7 @@ fn State.submission(s: State, a: Availability) -> Submission {
     if a is .Unavailable { return .NoProject }
     if s.editing_goal() && !a.can_change_goal() { return .Updating }
     if !s.editing_goal() {
+        if s.files.any({ f => f.stage is .Elsewhere(_, _) }) { return .OtherMachine }
         if s.files.any({ f => f.stage is .Unreadable(_) | .Failed(_, _) }) { return .FailedFile }
         if !s.files_ready() { return .Uploading }
     }

@@ -14,6 +14,7 @@ enum Upload {
     Local
     Sending(client.workspaces.MachineId, core.RequestId)
     Failed(client.workspaces.MachineId, str)
+    Elsewhere(client.workspaces.MachineId, client.chats.Attachment)
     Ready(client.workspaces.MachineId, client.chats.Attachment)
 }
 
@@ -53,7 +54,11 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
             s.host = .Connected(machine.clone())
             for f in mut s.files {
                 match f.stage {
-                    .Sending(at, _) | .Failed(at, _) | .Ready(at, _) => if at != machine {
+                    .Elsewhere(at, file) => if at == machine { f.stage = .Ready(at.clone(), file.clone()) }
+                    .Ready(at, file) => if at != machine {
+                        f.stage = if f.source.starts_with("file:") { .Local } else { .Elsewhere(at.clone(), file.clone()) }
+                    }
+                    .Sending(at, _) | .Failed(at, _) => if at != machine {
                         f.stage = if f.source.starts_with("file:") { .Local }
                             else { .Unreadable("Choose this file again on the new machine.") }
                     }
@@ -85,6 +90,7 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
                     menu.item("Preview", .File(.Preview(id)))
                 }
                 .Failed(_, why) => { menu.header(why); menu.item("Retry Upload", .File(.Retry(id))) }
+                .Elsewhere(_, _) => menu.header("Switch back to the original machine or choose this file again.")
                 .Unreadable(why) => menu.header(why)
                 .Held | .Local | .Sending(_, _) => menu.header("Uploading…")
             }
@@ -129,7 +135,7 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
     if !(s.host is .Connected(at) && at == machine) { return .Some(.File(.Connect(machine.clone()))) }
     for f in s.files {
         match f.stage {
-            .Unreadable(_) => continue
+            .Elsewhere(_, _) | .Unreadable(_) => continue
             .Held => return .Some(.File(.Saved(f.id, client.uploads.Uploads.paste_path())))
             .Local => {}
             .Sending(at, _) | .Ready(at, _) | .Failed(at, _) => if at == machine { continue }

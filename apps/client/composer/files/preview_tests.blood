@@ -37,8 +37,24 @@ test "moving a draft never submits a file id or a late completion from the old m
     })
     let c = ui.Cmds.new<Msg>()
     let _ = s.on(.File(.Connect(client.workspaces.MachineId { text: "two" })), .Ready, mut c)
-    assert s.files[0].stage is .Unreadable(_) && s.files[1].stage is .Local
+    assert s.files[0].stage is .Elsewhere(_, _) && s.files[1].stage is .Local
     s.uploaded(client.uploads.Event { id: job, result: .Err(.Unreadable { reason: "Too late" }) })
-    assert s.files[1].stage is .Local && s.submission(.Ready) is .FailedFile
+    assert s.files[1].stage is .Local && s.submission(.Ready) is .OtherMachine
     assert s.on(.File(.Preview(1)), .Ready, mut c) is .None
+}
+
+test "returning to the original machine after a restart recovers an uploaded file without a local copy" {
+    let s = State.from_draft(SavedDraft { text: "", files: [remote_file("image")] })
+    let c = ui.Cmds.new<Msg>()
+    let away = client.workspaces.MachineId { text: "two" }
+    let home = client.workspaces.MachineId { text: "one" }
+    let _ = s.on(.File(.Connect(away.clone())), .Ready, mut c)
+    assert s.submission(.Ready) is .OtherMachine
+    let restored = State.from_draft(s.snapshot())
+    let _ = restored.on(.File(.Connect(away)), .Ready, mut c)
+    assert restored.submission(.Ready) is .OtherMachine
+    assert restored.on(.File(.Preview(1)), .Ready, mut c) is .None
+    let _ = restored.on(.File(.Connect(home)), .Ready, mut c)
+    assert restored.files_ready() && restored.files.len() == 1
+    assert restored.files[0].stage is .Ready(at, file) && at.text == "one" && file.file_id == "image"
 }
