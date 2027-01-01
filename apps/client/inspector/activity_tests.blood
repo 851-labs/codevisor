@@ -107,7 +107,7 @@ test "closing a task or opening a schedule ignores delayed task answers and time
     let anchor = ui.key("row")
     let _ = a.on(.Inspect(.Local("main", "index"), anchor), mut c)
     a.detail.start(id)
-    let _ = a.on(.Panel(.Dismiss { restore: true }, ui.Id.none()), mut c)
+    let _ = a.on(.Panel(.Dismiss { restore: true }), mut c)
     a.detail.finish(id, .Ok(api.BackgroundTaskOutput { lines: ["late"] }))
     assert a.detail is .Closed
     let _ = a.on(.Automation("digest", anchor), mut c)
@@ -134,7 +134,7 @@ test "retrying unavailable output leaves other cards alone and a rejected stop b
     let _ = a.on(.RetryOutput, mut c)
     assert a.detail is .Output(_, _, .Needed) && a.local is .Ready(_, _)
     let _ = a.on(.Propose(.Stop(task.clone())), mut c)
-    assert a.operation.pending(.Stop(task.clone())) && a.detail is .Closed
+    assert a.operation.pending(.Stop(task.clone())) && a.detail is .Output(_, _, _)
     a.start(.Change, id)
     a.changed(id, .Err(.Unreachable { reason: "Offline" }))
     assert !a.operation.pending(.Stop(task.clone())) && a.task_status(task) == "running"
@@ -228,4 +228,30 @@ test "no section without a row while waiting, after failure or with empty last k
     a.subscriptions = .Stale(id, api.PluginEventSubscriptionsResponse { subscriptions: [] }, "Unavailable")
     assert !a.visible_tasks(space) && !a.visible_mirrors("one") && !a.visible_schedules()
     assert a.mirrors.caption(false).is_empty() && a.subscriptions.caption(false).is_empty()
+}
+
+test "output follows the first page and the end, but leaves someone reading earlier lines in place" {
+    let scroll = ui.key("output")
+    let rect = ui.Rect.new(0.0, -100.0, 100.0, 400.0)
+    let middle = ui.Place { rect, seen: ui.Rect.new(0.0, 0.0, 100.0, 200.0) }
+    let bottom = ui.Place { rect, seen: ui.Rect.new(0.0, 100.0, 100.0, 200.0) }
+    let position = OutputPosition.Shown(core.RequestId.new(5))
+    assert OutputPosition.Initial.next(.Some(middle), scroll) is .Follow(_)
+    assert position.next(.Some(middle), scroll) is .Stay
+    assert position.next(.Some(bottom), scroll) is .Follow(_)
+}
+
+test "the task that just stopped cannot dismiss a different output panel" {
+    let a = Activity {}
+    let c = ui.Cmds.new<Msg>()
+    let id = core.RequestId.new(5)
+    let local: client.inspections.Task = .Local("main", "build")
+    let remote: client.inspections.Task = .Remote("project", "build")
+    a.operation = .Sending(id, .Stop(local.clone()))
+    let _ = a.on(.Inspect(remote.clone(), ui.key("remote")), mut c)
+    a.changed(id, .Ok(()))
+    assert a.detail is .Output(active, _, _) && active == remote
+    a.operation = .Sending(id, .Stop(remote.clone()))
+    a.changed(id, .Ok(()))
+    assert a.detail is .Closed
 }

@@ -44,13 +44,14 @@ priv fn Activity.show_tasks(
     if space.main_chat is .Some(chat) && a.local.data() is .Some(tasks) {
         for t in tasks.background_tasks {
             let item: client.inspections.Task = .Local(chat.text.clone(), t.id.clone())
-            if a.operation.pending(.Stop(item.clone())) { continue }
+            let stopping = a.operation.pending(.Stop(item.clone()))
             if count > 0 { kit.divider(mut v, "separator-$count", p) }
             let key = "main-${t.id}"
             let anchor = kit.anchor(v, key)
             let output = t.has_output != .Some(false)
             let action: Intent = if output { .Inspect(move item, anchor) } else { .Task(move item, anchor) }
-            let row = WorkRow { title: t.description.clone(), icon: .Terminal, hint: "${t.description} · ${t.status}" }
+            let title = if stopping { "Stopping… · ${t.description}" } else { t.description.clone() }
+            let row = WorkRow { title, icon: .Terminal, hint: "${t.description} · ${t.status}" }
             row.draw(key, if output { "Show Output" } else { "Show Task" }, w, p, mut v, move action)
             count += 1
         }
@@ -58,12 +59,13 @@ priv fn Activity.show_tasks(
     if a.remote.data() is .Some(tasks) {
         for t in tasks.items {
             let item: client.inspections.Task = .Remote(space.id.text.clone(), t.task_id.clone())
-            if a.operation.pending(.Stop(item.clone())) { continue }
+            let stopping = a.operation.pending(.Stop(item.clone()))
             if count > 0 { kit.divider(mut v, "separator-$count", p) }
             let key = "remote-${t.task_id}"
             let action: Intent = .Inspect(move item, kit.anchor(v, key))
             let row = WorkRow {
-                title: t.description.clone(), icon: .Terminal, hint: "${t.description} · ${t.machine.name}"
+                title: if stopping { "Stopping… · ${t.description}" } else { t.description.clone() }
+                icon: .Terminal, hint: "${t.description} · ${t.machine.name}"
             }
             row.draw(key, "Show Output", w, p, mut v, move action)
             count += 1
@@ -119,17 +121,8 @@ fn Activity.visible_mirrors(a: Activity, space: str) -> bool {
 }
 
 fn Activity.visible_tasks(a: Activity, space: client.workspaces.Workspace) -> bool {
-    if space.main_chat is .Some(chat) && a.local.data() is .Some(tasks) {
-        for t in tasks.background_tasks {
-            if !a.operation.pending(.Stop(.Local(chat.text.clone(), t.id.clone()))) { return true }
-        }
-    }
-    if a.remote.data() is .Some(tasks) {
-        for t in tasks.items {
-            if !a.operation.pending(.Stop(.Remote(space.id.text.clone(), t.task_id.clone()))) { return true }
-        }
-    }
-    false
+    if space.main_chat.is_some() && a.local.data() is .Some(tasks) && !tasks.background_tasks.is_empty() { return true }
+    a.remote.data() is .Some(tasks) && !tasks.items.is_empty()
 }
 
 priv fn Activity.show_subscriptions(a: Activity, w: f32, p: kit.Palette, mut v: ui.View<Msg>) {
@@ -185,7 +178,9 @@ fn State.draw_activity(
     let space = of.workspace
     let a = s.readings.activity
     let b = ui.Box { w: .Fixed(w) }
-    a.draw_operation(online, p, mut v)
+    if !(a.operation is .Requested(.Stop(_)) | .Sending(_, .Stop(_))) {
+        a.draw_operation(online, p, mut v)
+    }
     if a.visible_mirrors(space.id.text) {
         if s.heading(.Mirrors, w, p, mut v) {
             kit.group(mut v, "mirrors", "", a.mirrors.caption(online), b, p) { mut v =>
@@ -222,7 +217,7 @@ fn Activity.task_status(a: Activity, task: client.inspections.Task) -> str {
         .Remote(_, id) => {
             let .Some(list) = a.remote.data() else { return "Remote status unavailable" }
             if list.items.any({ t => t.task_id == id }) { return "Running remotely" }
-            "Waiting for remote status"
+            "Remote task no longer listed"
         }
     }
 }

@@ -8,9 +8,8 @@ pub fn State.draw_activity_panel(
     let style = kit.PopoverStyle {
         placement: kit.Placement { side: .Before, alignment: .Center, gap: 3.0 }, radius: 16.0
     }
-    let scroll = kit.popover_id(v, "work").child("body").child("output")
     let size = ui.Size { w: 360.0, h: 0.0 }
-    kit.popover(mut v, "work", a.detail.panel(), size, style, p, { m => .Work(.Panel(m, scroll)) }) {
+    kit.popover(mut v, "work", a.detail.panel(), size, style, p, { m => .Work(.Panel(m)) }) {
         mut v, width, _height =>
         let box = ui.Box { w: .Fixed(width), gap: 10.0, pad: ui.Insets.xy(14.0, 12.0) }
         v.col("body", box) { mut v =>
@@ -91,7 +90,11 @@ priv fn Activity.task_info(a: Activity, task: client.inspections.Task) -> TaskIn
     }
     if task is .Remote(_, id) && a.remote.data() is .Some(list) {
         for t in list.items {
-            if t.task_id == id { return TaskInfo { title: "${t.description} · ${t.machine.name}", can_stop: true } }
+            if t.task_id == id {
+                return TaskInfo {
+                    title: "${t.description} · ${t.machine.name}", command: .Some(t.command.clone()), can_stop: true
+                }
+            }
         }
     }
     TaskInfo {}
@@ -108,14 +111,17 @@ priv fn Activity.task_panel(
         let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
         v.text_box("title", info.title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(p.label) }))
     }
-    let status = a.task_status(task)
+    let status = if a.operation.pending(.Stop(task.clone())) { "Stopping…" } else { a.task_status(task) }
     message(mut v, "status", if status == "running" { "Running" } else { status.clone() }, p)
     if info.command is .Some(command) && !command.is_empty() { message(mut v, "command", command, p) }
-    if a.detail is .Output(_, _, data) { output_area(data, enabled, w, p, mut v) }
+    if a.detail is .Output(_, panel, data) { output_area(data, panel.position, enabled, w, p, mut v) }
     v.row("buttons", ui.Box { w: .Fixed(w), gap: 6.0 }) { mut v =>
         if info.tool is .Some(tool) && !tool.is_empty() && space.main_chat is .Some(chat) {
             let go = Intent.Tool(space.machine.clone(), chat.clone(), tool.clone())
             work_button(mut v, "chat", "Show in Chat", true, p, move go)
+        }
+        if a.detail is .Output(_, _, log) && log.data() is .Some(output) && !output.lines.is_empty() {
+            work_button(mut v, "copy", "Copy Output", true, p, .CopyOutput)
         }
         v.spacer("space", .Fill, .Fixed(1.0))
         if info.can_stop {
@@ -127,7 +133,8 @@ priv fn Activity.task_panel(
     }
 }
 priv fn output_area(
-    data: Reading<api.BackgroundTaskOutput>, online: bool, w: f32, p: kit.Palette, mut v: ui.View<Msg>
+    data: Reading<api.BackgroundTaskOutput>, position: OutputPosition, online: bool, w: f32,
+    p: kit.Palette, mut v: ui.View<Msg>
 ) {
     if data.data() is .Some(output) {
         if output.lines.is_empty() { message(mut v, "empty", "No output yet", p) }
@@ -136,16 +143,30 @@ priv fn output_area(
             let style = v.style(ui.Style { radius: 8.0, bg: .Some(p.label.with_alpha(0.05)) })
             let box = ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets.all(8.0), style }
             v.scroll("output", box) { mut v =>
+                // The previous layout tells us whether the reader stayed at the end.
+                let scope = v.scope_id()
+                let previous = v.place_of(scope.child("lines"))
+                if data is .Ready(id, _) && !(position is .Shown(old) && old == id) {
+                    let action = position.next(previous, scope)
+                    v.tell(.Work(.Presented(id, action)))
+                }
                 let font = p.font_with_face(.Caption, ui.FACE_MONO)
                 let ink = v.style(ui.Style { font, color: .Some(p.label) })
                 let lines = std.text.join(output.lines, "\n")
                 v.text_box("lines", lines, .Fill, .Hug, ink)
+                v.on_menu(.Work(.OutputMenu))
             }
-            v.on_menu(.Work(.OutputMenu))
             v.key(.Char('c'), ui.Mods { cmd: true }, .Work(.CopyOutput))
         }
     }
     let status = data.status(online)
     if online && !status.is_empty() { message(mut v, "output-state", status, p) }
     if data.problem() { work_button(mut v, "retry", "Try Again", online, p, .RetryOutput) }
+}
+
+fn OutputPosition.next(position: OutputPosition, lines: Option<ui.Place>, scroll: ui.Id) -> ScrollOutput {
+    if position is .Shown(_) && lines is .Some(at) && at.rect.y + at.rect.h > at.seen.y + at.seen.h + 1.0 {
+        return .Stay
+    }
+    .Follow(scroll)
 }
