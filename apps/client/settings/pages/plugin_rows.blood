@@ -37,6 +37,7 @@ fn plugins(k: Known) -> client.settings.rows.Page<Msg> {
                 .Remove(_) | .RemoveAccount(_, _) | .Unsubscribe(_) => "Removing…"
                 .SignIn(_, _) => "Opening browser…", .Detect(_) => "Checking sign-in options…",
                 .SignInOptions(_) => "Checking sign-in options…", .Details(_) => "Loading plugin…"
+                .Guide(_) => "Loading setup steps…", .Visit(_) => "Opening browser…"
                 .Configure(_, _, _) => "Loading account settings…", .SaveAccount(_, _, _) => "Saving account…"
                 .Authorize(_, _, _) => "Opening browser…"
                 .Update(_, _) => "Saving…", .Install(_, _) | .Create(_) => "Connecting…"
@@ -226,7 +227,11 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
         client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher).about(item.description)
     ])
     if item.docs_url is .Some(site) {
-        group.rows.push(client.settings.rows.Row.value<Msg>("website", "Website", site))
+        if site.starts_with("https://") {
+            group.rows.push(client.settings.rows.Row.button(
+                "website", "Website", plug_button("Open", .Ask(.Visit(site.clone())))
+            ))
+        }
     }
     group.buttons = [plug_button("Back to Catalog", .Ask(.Catalog))]
     if p.servers.find({ s => s.catalog_id == .Some(item.id.clone()) }) is .Some(server) {

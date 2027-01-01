@@ -151,3 +151,30 @@ test "an account that needs a secret never puts the secret into client answers" 
     assert editor.submit_account() is .Queued(.SaveAccount(_, .Existing(a), body)) && a.id == "existing"
         && (try body.values.get("required")) is .Err(_)
 }
+
+test "a guide validates the current step, keeps earlier answers and saves under its assigned ID" {
+    let spec = api.PluginAccountSpec { label: "Workspace", fields: [
+        api.ConfigField { key: "name", label: "Name", type_: .String, required: true }
+    ] }
+    let guide = api.ResolvedPluginAccountGuide {
+        title: "Setup", summary: "", account_id: "assigned", steps: [
+            api.ResolvedPluginAccountGuideStep { title: "Workspace", detail: "", fields: ["name"] }
+            api.ResolvedPluginAccountGuideStep { title: "Confirm", detail: "", fields: [] }
+        ]
+    }
+    let p = Plugins.new()
+    let draft = account_draft("scratch", .New([]), spec)
+    draft.setup = .Guide(guide, 0)
+    p.screen = .Account(draft)
+    p.on(.Submit)
+    assert p.task is .Invalid(_)
+    p.on(.Write("name", "Research"))
+    p.on(.Submit)
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 1)
+    p.on(.Earlier(0))
+    assert p.screen is .Account(a) && a.setup is .Guide(_, 0)
+    p.on(.Submit)
+    p.on(.Submit)
+    assert p.task is .Queued(.SaveAccount(_, _, body)) && body.id == .Some("assigned")
+        && body.values.get("name")? == api.Json.of("Research")
+}
