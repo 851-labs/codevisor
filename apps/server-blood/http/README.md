@@ -41,3 +41,17 @@ Input backpressure can pause or resume independently of timers and sends. A call
 | Any               | Take                    | Return the queued frames and stage together. Reset byte count |
 | Any               | Shut or cut             | Closed. Drop queued frames. Cut also wakes the poller         |
 | Closing           | Conversation drains     | Linger, then shut down                                        |
+
+## Tunnel direction
+
+| From                   | Event                                   | To and effect                                         |
+| ---------------------- | --------------------------------------- | ----------------------------------------------------- |
+| New direction          | No bytes queued                         | Reading with reusable buffer                          |
+| New direction          | Bytes already received with the upgrade | Writing from offset zero                              |
+| Reading                | No event or would block                 | Stay Reading                                          |
+| Reading                | Receive data                            | Attempt to write immediately                          |
+| Reading                | End of file                             | Shut. Half-close destination once                     |
+| Writing                | Would block or partial send             | Writing with buffer and updated offset. Suspend reads |
+| Writing                | Send complete                           | Reading with emptied buffer                           |
+| Shut                   | Opposite direction still active         | No poll interest. Leave peer alone                    |
+| Both shut or I/O error | Exit                                    | End tunnel                                            |

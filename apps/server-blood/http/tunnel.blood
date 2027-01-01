@@ -1,66 +1,95 @@
 namespace server.http
 
-@derive(Copy, Eq) enum Flow { Open, Ended, Shut }
-
-priv struct Way { waiting: std.bytes.Bytes, sent: u64 = 0, flow: Flow = .Open }
-
 priv const TUNNEL_BYTES: u64 = 65536
-priv const LAST_WORDS_MS: i32 = 2000
 
 pub fn Connection.tunnel(mut connection: Connection, far: std.os.Fd) needs { Wire } {
     let _ = try std.sys.Net.set_nonblocking(connection.fd, true)
     let _ = try std.sys.Net.set_nonblocking(far, true)
-    let out = Way { waiting: std.mem.replace(mut connection.rx, std.bytes.Bytes.new()) }
-    let back = Way { waiting: std.bytes.Bytes.new() }
-    while out.flow != .Shut || back.flow != .Shut {
+    let out = Way.new(std.mem.replace(mut connection.rx, std.bytes.Bytes.new()))
+    let back = Way.new(std.bytes.Bytes.new())
+    while !(out is .Shut) || !(back is .Shut) {
         let near_wants = out.wants_to_read() | back.wants_to_write()
         let far_wants = back.wants_to_read() | out.wants_to_write()
-        let patience = tunnel_wait(out.flow, back.flow)
         let watched = pair_of(connection.fd, near_wants, far, far_wants)
-        if patience is .Indefinite && connection.watching is .Some(lines) {
+        if connection.watching is .Some(lines) {
             if !windows_tunnel_ready(mut watched, lines) { return }
-        } else if !server.wire.poll_sockets(mut watched, 2, patience).is_ready() { return }
+        } else if !server.wire.poll_sockets(mut watched, 2, .Indefinite).is_ready() { return }
         if !out.move_on(connection.fd, far, watched.items[0].revents) || !back.move_on(far, connection.fd, watched.items[1].revents) { return }
     }
 }
 
-priv fn tunnel_wait(out: Flow, back: Flow) -> server.wire.Patience {
-    if out == .Open || back == .Open { return .Indefinite }
-    .Timed { milliseconds: LAST_WORDS_MS.to_u64() }
+priv enum Way {
+    Reading { buffer: std.bytes.Bytes },
+    Writing { buffer: std.bytes.Bytes, sent: u64 },
+    Shut,
 }
 
-priv fn Way.wants_to_read(way: Way) -> i16 { if way.flow == .Open && way.waiting.is_empty() { std.os.POLLIN } else { 0 } }
+priv fn Way.new(move buffer: std.bytes.Bytes) -> Way {
+    if buffer.is_empty() { .Reading { buffer: move buffer } } else { .Writing { buffer: move buffer, sent: 0 } }
+}
 
-priv fn Way.wants_to_write(way: Way) -> i16 { if way.waiting.is_empty() { 0 } else { std.os.POLLOUT } }
+priv fn Way.wants_to_read(way: Way) -> i16 {
+    match way {
+        .Reading { .. } => std.os.POLLIN,
+        .Writing { .. } | .Shut => 0,
+    }
+}
+
+priv fn Way.wants_to_write(way: Way) -> i16 {
+    match way {
+        .Reading { .. } | .Shut => 0,
+        .Writing { .. } => std.os.POLLOUT,
+    }
+}
 
 priv fn Way.move_on(mut way: Way, from: std.os.Fd, to: std.os.Fd, seen: i16) -> bool needs { Wire } {
-    if way.flow == .Open && way.waiting.is_empty() && seen != 0 && !way.read(from) { return false }
-    if !way.waiting.is_empty() && !way.write(to) { return false }
-    if way.flow == .Ended && way.waiting.is_empty() {
-        way.flow = .Shut
-        let _ = try std.sys.Net.shutdown_write(to)
+    let earlier = std.mem.replace(mut way, .Shut)
+    match move earlier {
+        .Shut => return true,
+        .Writing { buffer, sent } => return way.write(to, move buffer, sent),
+        .Reading { buffer } => {
+            if seen != 0 {
+                match try std.sys.Net.recv_upto(from, mut buffer, TUNNEL_BYTES) {
+                    .Ok(0) => {
+                        let _ = try std.sys.Net.shutdown_write(to)
+                        return true
+                    },
+                    .Ok(_) => return way.write(to, move buffer, 0),
+                    .Err(error) => if !(error.kind is .WouldBlock) { return false },
+                }
+            }
+            way = .Reading { buffer: move buffer }
+            true
+        },
     }
+}
+
+priv fn Way.write(mut way: Way, to: std.os.Fd, move buffer: std.bytes.Bytes, sent: u64) -> bool needs { Wire } {
+    let written = match try std.sys.Net.send_from(to, buffer, sent) {
+        .Ok(count) => count,
+        .Err(error) => if error.kind is .WouldBlock { 0 } else { return false },
+    }
+    way = after_write(move buffer, sent + written)
     true
 }
 
-priv fn Way.read(mut way: Way, from: std.os.Fd) -> bool needs { Wire } {
-    match try std.sys.Net.recv_upto(from, mut way.waiting, TUNNEL_BYTES) {
-        .Ok(0) => way.flow = .Ended,
-        .Ok(_) => {},
-        .Err(error) => return error.kind is .WouldBlock,
-    }
-    true
+priv fn after_write(move buffer: std.bytes.Bytes, sent: u64) -> Way {
+    if sent < buffer.len() { return .Writing { buffer: move buffer, sent } }
+    buffer.clear()
+    .Reading { buffer: move buffer }
 }
 
-priv fn Way.write(mut way: Way, to: std.os.Fd) -> bool needs { Wire } {
-    match try std.sys.Net.send_from(to, way.waiting, way.sent) {
-        .Ok(count) => way.sent += count,
-        .Err(error) => return error.kind is .WouldBlock,
-    }
-    if way.sent < way.waiting.len() { return true }
-    way.waiting.clear()
-    way.sent = 0
-    true
+test "preloaded and partially sent tunnel data block reads until drained" {
+    let empty = Way.new(std.bytes.Bytes.new())
+    assert empty.wants_to_read() == std.os.POLLIN
+    assert empty.wants_to_write() == 0
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(b"abc")
+    let started = Way.new(bytes.clone())
+    assert started.wants_to_read() == 0
+    assert started.wants_to_write() == std.os.POLLOUT
+    assert after_write(bytes.clone(), 1) is .Writing { sent: 1, .. }
+    assert after_write(move bytes, 3) is .Reading { .. }
 }
 
 priv fn pair_of(near: std.os.Fd, near_wants: i16, far: std.os.Fd, far_wants: i16) -> std.os.PollBatch {
@@ -68,10 +97,4 @@ priv fn pair_of(near: std.os.Fd, near_wants: i16, far: std.os.Fd, far_wants: i16
     let other = std.os.poll_batch(far.borrow().raw_fd(), far_wants)
     pair.items[1] = other.items[0]
     pair
-}
-
-test "the tunnel waits indefinitely while either direction can still read" {
-    assert tunnel_wait(.Open, .Shut) is .Indefinite
-    assert tunnel_wait(.Ended, .Open) is .Indefinite
-    assert tunnel_wait(.Ended, .Shut) is .Timed { milliseconds: 2000 }
 }
