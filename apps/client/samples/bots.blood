@@ -88,7 +88,10 @@ priv fn bot(name: str, color: str, hat: str, glasses: str) -> api.Bot {
 priv fn choices() -> api.BotMascotOptions {
     let colors = [api.BotMascotColorChoice {
         id: id.clone(), title: if id == "sunny" { "Sunny" } else { id.clone() }, gradient: [] }
-        for id in ["sunny", "mint", "lilac", "tomato", "lime", "ruby", "sky"]]
+        for id in [
+            "classic", "sunny", "mint", "lilac", "bubblegum", "sky", "tomato", "electric", "dream",
+            "ruby", "tangerine", "lime", "clover", "aqua", "grape", "orchid", "cocoa", "slate"
+        ]]
     let fabric = [api.BotMascotSwatch { id: id.clone(), title: id.clone(), hex: "" } for id in ["blue", "red", "green"]]
     api.BotMascotOptions {
         colors, hats: [
@@ -101,7 +104,7 @@ priv fn choices() -> api.BotMascotOptions {
             api.BotMascotChoice { id: "specs", title: "Round specs" }
             api.BotMascotChoice { id: "shades", title: "Shades", swatches: .Some(fabric), has_auto: .Some(true) }
         ]
-        next_bot_mascot: api.BotMascot { color: "sunny", hat: "beanie", eyewear: "specs" }
+        next_bot_mascot: api.BotMascot { color: "sky", hat: "none", eyewear: "none" }
     }
 }
 priv fn patch(mut b: api.Bot, mascot: Option<api.BotMascotPatch>) {
@@ -130,7 +133,15 @@ priv fn sample_answer(
         }))
         .Options => return .Options(.Ok(choices()))
         .Models => return .Models(.Ok([
-            client.workspaces.BotModel { harness: "codex", option: "model", value: "quick", title: "Codex · Quick" }
+            client.workspaces.BotModel {
+                harness: "codex", option: "model", value: "quick", title: "Codex · Quick"
+                parameters: [client.workspaces.BotParameter {
+                    id: "effort", title: "Effort", current: "high", choices: [
+                        api.SessionConfigSelectOption { name: "Low", value: "low" }
+                        api.SessionConfigSelectOption { name: "High", value: "high" }
+                    ]
+                }]
+            }
             client.workspaces.BotModel { harness: "codex", option: "model", value: "deep", title: "Codex · Deep" }
         ]))
         .List => return .Listed(.Ok(records.clone()))

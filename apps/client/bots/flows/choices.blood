@@ -27,7 +27,12 @@ fn Form.choose(mut f: Form, field: Field, id: str) {
         .HatColor => f.look.hat_color = .Some(id.clone())
         .LensColor => f.look.eyewear_color = .Some(id.clone())
         .Model => if f.models is .Ready(models) {
-            for i in 0..models.len() { if "$i" == id { f.model = i } }
+            for i in 0..models.len() {
+                if "$i" == id && i != f.model {
+                    f.selections = Map.new<str, str>()
+                    f.model = i
+                }
+            }
         }
     }
 }
@@ -35,17 +40,20 @@ fn Form.customize(f: Form, category: Category, w: f32, p: kit.Palette, mut v: ui
     let .Ready(options) = f.options else { return }
     let side = std.num.min(190.0, w * 0.32)
     let room = w - side - 24.0
+    let style = v.style(ui.Style { bg: .Some(p.fill), radius: 12.0 })
+    let tools = ui.Box { w: .Fixed(side), min_h: 432.0, pad: ui.Insets.all(8.0), gap: kit.SPACE_S, style }
     v.row("categories", ui.Box { h: .Hug, gap: 24.0 }) { mut v =>
-        v.col("tools", ui.Box { w: .Fixed(side), h: .Hug, gap: kit.SPACE_S }) { mut v =>
+        v.col("tools", tools) { mut v =>
             for item in Category.values() {
                 let title = match item { .Color => "Color", .Headwear => "Headwear", .Eyewear => "Eyewear" }
-                let role: kit.ButtonRole = if item == category { .Plain } else { .Ghost }
-                kit.button(mut v, title, title, kit.Button { role, w: side }, p, .Editor(.Category(item)))
+                let role: kit.ButtonRole = if item == category { .Primary } else { .Ghost }
+                kit.button(mut v, title, title, kit.Button { role, w: side - 16.0 }, p, .Editor(.Category(item)))
                 if item == category { v.describe(ui.SELECTED, "") }
             }
         }
         v.col("preview", ui.Box { w: .Fixed(room), h: .Hug, align: .Center, gap: 20.0 }) { mut v =>
             mascot(mut v, f.look, 180.0, false)
+            kit.divider(mut v, "line", p)
             match category {
                 .Color => {
                     let colors: Vec<Paint> = []
@@ -64,15 +72,18 @@ fn Form.customize(f: Form, category: Category, w: f32, p: kit.Palette, mut v: ui
 }
 struct Paint { id: str, title: str, ink: ui.Color }
 priv fn paints(colors: Vec<Paint>, current: str, field: Field, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let n = std.num.max(1, (room / 36.0).floor().to_u64())
+    let n = std.num.min(9, std.num.max(1, (room / 44.0).floor().to_u64()))
     for line in 0..(colors.len() + n - 1) / n {
         v.row("paint-$line", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
             for i in line * n..std.num.min(colors.len(), (line + 1) * n) {
                 let c = colors[i]
-                let look = kit.ChoiceTile { side: 30.0, radius: 15.0, inset: 3.0 }
+                let look = kit.ChoiceTile { side: 38.0, radius: 19.0, inset: 3.0 }
                 let pick = Msg.Editor(.Choose(field, c.id.clone()))
                 kit.choice_tile(mut v, c.id, c.title, c.id == current, look, p, move pick) { mut v, side =>
-                    kit.fill_rounded(mut v, ui.Rect.new(0.0, 0.0, side, side), side / 2.0, c.ink)
+                    let to = if field is .Body { ui.Color.from_rgb(bottom(c.id), 1.0) } else { c.ink }
+                    let gradient = ui.Gradient { from: c.ink, to, vertical: true }
+                    let style = v.style(ui.Style { radius: side / 2.0, gradient: .Some(gradient) })
+                    v.rect("color", ui.Box { w: .Fill, h: .Fill, style })
                 }
             }
         }

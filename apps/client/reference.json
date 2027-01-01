@@ -323,7 +323,7 @@
     "press Add project on Mac Studio",
     "press Clone Repository…"
   ],
-  "bots-edit": ["press Bots", "press More", "pick 3"],
+  "bots-edit": ["press Bots", "press More", "press Edit Bot"],
   "pane-tree": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",
@@ -332,7 +332,7 @@
     "press Open src",
     "move 620 110"
   ],
-  "bots-mascot": ["press Bots", "press More", "pick 3", "press Edit Mascot"],
+  "bots-mascot": ["press Bots", "press More", "press Edit Bot", "press Edit Mascot"],
   "files-image": [
     "press Add skin tones to the picker, unread",
     "move 1120 74",

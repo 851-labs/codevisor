@@ -14,20 +14,36 @@ fn models(reply: api.Reply) -> Result<Vec<client.workspaces.BotModel>, api.Failu
                 .Checking | .Unauthenticated | .Expired | .Unavailable | .Error | .Unrecognized(_) => continue
             }
         }
+        let params: Vec<client.workspaces.BotParameter> = []
         for config in cap.config_options {
-            if (config.category ?? "") != "model" { continue }
-            let options = config.options.read<Vec<api.SessionConfigSelectOption>>() ?? []
-            if options.is_empty() {
-                let groups = config.options.read<Vec<api.SessionConfigSelectGroup>>() ?? []
-                for g in move groups { options.append_move(move g.options) }
-            }
+            let category = config.category ?? ""
+            if category == "model" || category == "mode" || config.id == "model" || config.id == "mode" { continue }
+            let choices = values(config)
+            if choices.is_empty() { continue }
+            params.push(client.workspaces.BotParameter {
+                id: config.id.clone(), title: config.name.clone(), current: config.current_value.clone()
+                choices: move choices
+            })
+        }
+        for config in cap.config_options {
+            if (config.category ?? "") != "model" && config.id != "model" { continue }
+            let options = values(config)
             for option in options {
                 out.push(client.workspaces.BotModel {
                     harness: h.id.clone(), option: config.id.clone(), value: option.value.clone()
-                    title: "${h.name} · ${option.name}"
+                    title: "${h.name} · ${option.name}", parameters: params.clone()
                 })
             }
         }
     }
     .Ok(move out)
+}
+
+priv fn values(config: api.SessionConfigOption) -> Vec<api.SessionConfigSelectOption> {
+    let options = config.options.read<Vec<api.SessionConfigSelectOption>>() ?? []
+    if options.is_empty() {
+        let groups = config.options.read<Vec<api.SessionConfigSelectGroup>>() ?? []
+        for g in move groups { options.append_move(move g.options) }
+    }
+    options
 }

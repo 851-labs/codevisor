@@ -8,7 +8,13 @@ namespace client.workspaces
     pub workspace: str = "", pub position: str = "", pub revision: Option<i64> = .None
     pub machine: MachineId, pub id: str, pub attention: Attention, pub preview: str
 }
-pub struct BotModel { pub harness: str, pub option: str, pub value: str, pub title: str }
+pub struct BotParameter {
+    pub id: str, pub title: str, pub current: str, pub choices: Vec<api.SessionConfigSelectOption>
+}
+pub struct BotModel {
+    pub harness: str, pub option: str, pub value: str, pub title: str
+    pub parameters: Vec<BotParameter> = []
+}
 @derive(std.Json) @std.Json(rename_all: "camelCase") pub struct ThreadPage {
     pub messages: Vec<api.ThreadMessage>, pub has_more: bool
 }
