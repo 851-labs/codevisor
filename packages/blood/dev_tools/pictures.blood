@@ -43,9 +43,13 @@ pub struct PictureCheck {
 @derive(Copy, Eq) pub enum Pages { Every, Named }
 
 /// Approved pictures are part of the repository, each in the folder of its app. Those of the Mac show how everything
-/// is meant to look. Linux has other fonts, so what it draws is compared with its own.
+/// is meant to look. Linux and Windows each have their own text rasterizer and reference pictures.
 fn PictureCheck.approved_folder(a: PictureCheck) -> str {
-    if std.os.target() == .Linux { "apps/${a.app}/pictures/linux" } else { "apps/${a.app}/pictures" }
+    match std.os.target() {
+        .Linux => "apps/${a.app}/pictures/linux",
+        .Windows => "apps/${a.app}/pictures/windows",
+        _ => "apps/${a.app}/pictures"
+    }
 }
 
 fn PictureCheck.none() -> PictureCheck { PictureCheck {} }
