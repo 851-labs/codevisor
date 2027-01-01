@@ -90,7 +90,12 @@ test "banners and sounds are independent under the master and menu bar overrides
 test "only bot finishes include a preview" {
     let bot = api.BotMessagePreview { text: "Ready", attachment_names: ["a.txt", "b.txt"] }
     assert Kind.Finished.content("", .None) == Content { title: "Chat finished", body: "Chat" }
-    assert Kind.Finished.content("Build", .Some(bot.clone())) == Content { title: "Build", body: "Ready\n📎 a.txt, b.txt" }
+    let files = match std.os.target_os() { 1 | 2 => "📎 a.txt, b.txt", _ => "Attached a.txt, b.txt" }
+    let message = Content { title: "Build", body: "Ready\n${files}" }
+    assert Kind.Finished.content("Build", .Some(bot.clone())) == message
+    let only_files = api.BotMessagePreview { text: "", attachment_names: bot.attachment_names.clone() }
+    assert Kind.Finished.content(" ", .Some(only_files)) == Content { title: "Chat", body: files }
+    assert Kind.ActionRequired.content("  ", .None).body == "Chat"
     assert Kind.ActionRequired.content("Build", .Some(bot)) == Content { title: "Action required", body: "Build" }
 }
 
