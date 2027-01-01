@@ -18,19 +18,23 @@ Client SQLite `settings` defaults all three switches on and stores paths. Custom
 ## Verified on Mac
 
 - [x] Allow notifications on Mac and send a test alert. Clicking the persistent banner or the Notification Center entry brings the app back to its current view.
+- [x] Finish a chat while another app is active. One alert opened the named chat and cleared the unread dot and Notification Center.
+- [x] Return from System Settings after disabling and enabling alerts. Notifications showed Off and General showed Allowed without a retry.
+- [x] Compare the sound controls with Swift in both themes. The Mac uses circular play icons and a muted empty list.
+- [x] Import two files with the same name. Both notification copies matched after relaunch. Removing one reset only its picker to Glass and removed only its copy.
+
+![A finished chat names its destination](screens/notification-chat.png)
+
+![Sound previews after removing the last import](screens/notification-sounds.png)
 
 ## Left
 
 - [ ] (M) See the banner disappear immediately when I archive an agent without a tab, even if nothing else happens. The Blood server fix needs a live check. The original server still delays this update.
-- [ ] (M) Get a single Notification Center alert on Mac, open the exact chat from it and clear it when read or replaced. (waits for client-mac-2)
 - [ ] (M) Click a Windows toast to open the exact chat and check replacement. One background completion appeared in Windows history and opening the chat cleared just that entry. (waits for client-windows)
 - [ ] (M) Keep alerts silent in menu bar mode and see why in Settings and when restarting into that mode. (waits for app-life)
-- [ ] (M) See the round preview icons, muted empty list and spacing from Swift on the Mac notification page. (waits for client-mac-2)
-- [ ] (M) See whether alerts are allowed, denied, managed or waiting for my choice in General and Notifications. Allow them or open System Settings and see the change on return. (waits for client-mac-2)
 - [ ] (S) Send a test alert on Windows, see success or permission trouble and stay in the same view when clicking the test. (waits for client-windows)
-- [ ] (M) Pick and preview different finished and action sounds from a sorted list, starting with Glass for both. Play the same sounds in Mac banners after relaunch. (waits for client-mac-2)
+- [ ] (M) Listen to both Mac alerts after relaunch. The sorted pickers, separate saved choices and notification files were checked on a silent remote desktop. (waits for client-mac-2)
 - [ ] (S) Listen to each imported sound on Windows with an audio output. (waits for client-windows)
-- [ ] (S) Keep Mac notification copies in sync after relaunch and removal, including two sounds with the same original filename. (waits for client-mac-2)
 - [ ] (M) Receive the same alerts after connecting through the Cloud or moving between networks. (waits for client-foundation)
 
 ## Verified on Windows

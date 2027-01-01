@@ -36,6 +36,7 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     if std.os.target_os() == 1 {
         match i {
             .ComputerUse => return .Custom { name: "macwindow.and.cursorarrow", width: ICON_SIDE }
+            .PlaySound => return .Custom { name: "play.circle", width: ICON_SIDE }
             .Accessibility => return .Custom { name: "accessibility", width: ICON_SIDE }
             .ScreenRecording => return .Custom { name: "rectangle.dashed.badge.record", width: ICON_SIDE }
             _ => {}

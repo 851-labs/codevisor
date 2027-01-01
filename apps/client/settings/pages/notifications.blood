@@ -110,7 +110,7 @@ priv fn own_sounds(k: Known) -> client.settings.rows.Section<Msg> {
             .Buttons { status: .Quiet, buttons: [] })
             .in_state(k.task_state(task)))
     }
-    if rows.is_empty() { rows.push(.value("no-sounds", "No custom sounds", "")) }
+    if rows.is_empty() { rows.push(.sentence("no-sounds", "No custom sounds")) }
     section("Custom Sounds", move rows).with_buttons(
         [.new("Add Sound…", .AskForSound(.Library))]
     )
