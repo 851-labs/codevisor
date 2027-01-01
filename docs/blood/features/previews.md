@@ -4,7 +4,6 @@
 
 - [ ] (L) Seek in a recording on another machine without first fetching the entire recording.
 - [ ] (S) Check a pending attachment, a generated result and a feed post in the live viewer, including a copy arriving from another machine.
-- [ ] (S) Check a picture too large to decode on a live machine and save its original from the fallback screen.
 - [ ] (S) Check Save As, Show in Finder and retry after a refused save with the native file chooser.
 - [ ] (M) Share a local copy of a remote item through the system share menu and see when sharing fails.
 - [ ] (L) Switch between Markdown or HTML source and the rendered page, including linked images and other files relative to the original.

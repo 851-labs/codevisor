@@ -64,7 +64,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                     let image = kit.images.Image {
                         source: "file:${copy.path}", name: item.name.clone(), width: copy.width, height: copy.height
                     }
-                    .Image(move image, kit.viewer.ZoomState.new(.Never), .Inspect)
+                    .Image(move image, kit.viewer.ZoomState.new(.ToFit), .Inspect)
                 }
             } else if item.kind is .Audio | .Video {
                 let video = kit.video.Video {

@@ -158,7 +158,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
     }
     if g.stage is .Image(i, z, mode) {
         match mode {
-            .Inspect => kit.viewer.image(mut v, "image", z, i, room, p, kit.scroll.TopBars {}, Msg.Zoom)
+            .Inspect => kit.viewer.image_without_bar(mut v, "image", z, i, room, p, Msg.Zoom, ui.Insets {})
             .Mark(marks, _, _) => kit.viewer.marked_image(mut v, z, i, marks, room, p, Msg.Zoom, Msg.Draw)
         }
         return
