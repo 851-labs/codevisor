@@ -52,3 +52,14 @@ export const windowsStandIn = (
     setup + "\nawait import(" + JSON.stringify(script.href) + ")\n"
   )
 }
+
+export const windowsServerEnvironment = (home: string) => ({
+  PATH: process.env["PATH"],
+  SystemRoot: process.env["SystemRoot"],
+  USERPROFILE: home,
+  LOCALAPPDATA: home,
+  CODEVISOR_NATIVE_MESSAGING_DIRS: join(home, "Hosts"),
+  APPDATA: home,
+  TEMP: join(home, "tmp"),
+  TMP: join(home, "tmp")
+})
