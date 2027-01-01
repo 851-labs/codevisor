@@ -12,6 +12,14 @@
     "places": ["https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"],
     "sha256": "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
   },
+  "wuffs": {
+    "version": "v0.4.0-alpha.13",
+    "places": [
+      "https://raw.githubusercontent.com/google/wuffs-mirror-release-c/v0.4.0-alpha.13/release/c/wuffs-v0.4.c",
+      "https://cdn.jsdelivr.net/gh/google/wuffs-mirror-release-c@v0.4.0-alpha.13/release/c/wuffs-v0.4.c"
+    ],
+    "sha256": "5b2475dcc2488cace29dc9e62d94b509c2176b8a5e0529387c8c4d369784ad6b"
+  },
   "emoji": {
     "version": "v2.047",
     "places": [

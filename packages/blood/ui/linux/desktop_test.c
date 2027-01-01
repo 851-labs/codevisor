@@ -332,7 +332,7 @@ static ParcelHead parcel_from(uint64_t host, uint32_t from, char *source, size_t
     source[words.len] = 0;
     return p;
 }
-static const char two_pixels[] = "P3 2 1 255 255 0 0 0 0 255\n"; // A picture.
+static const char two_pixels[] = "P6 2 1 255\n\x7F\1\1\1\1\x7F"; // A picture.
 static void test_cargo(const char *folder) {
     char path[256], out[256];
     (void)snprintf(path, sizeof path, "%s/a b.ppm", folder);
