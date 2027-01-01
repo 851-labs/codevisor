@@ -105,7 +105,7 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         if n > 0 && t.parts[n - 1] is .Said(last) {
             if last.more is .Some(source) { out.push(.Unchanged(body_id(source))) }
             out.push(.Unchanged(message_row_id(t.id, last.id)))
-            if last.author is .None { out.push(.Unchanged(row_id(t.id, "actions"))) }
+            if last.style is .Chat { out.push(.Unchanged(row_id(t.id, "actions"))) }
         }
         return
     }
@@ -153,8 +153,18 @@ priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
 priv fn message_control(source: client.chats.Body, bodies: Vec<Reading>) -> transcript.Row {
     transcript.Row.work(message_disclosure(source, bodies)).with_id(body_id(source))
 }
+priv fn message_style(style: client.chats.MessageStyle) -> transcript.MessageStyle {
+    match style {
+        .Chat => .Chat
+        .Direct(time) => .Direct(time.clone())
+        .Thread(a) => .Thread(transcript.Author {
+            id: a.id.clone(), name: a.name.clone(), timestamp: a.timestamp.clone()
+        })
+    }
+}
 priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile>) -> transcript.Row {
     let row = transcript.Row.prompt(message_text(p.text, p.more, bodies).to_owned()).with_id(row_id(p.id, "prompt"))
+    row.style = message_style(p.style)
     attach(mut row, p.attachments, tiles)
     move row
 }
@@ -179,14 +189,10 @@ priv fn turn_rows(
             if last.more is .Some(source) { out.push(message_control(source, bodies)) }
             let text = message_text(last.text, last.more, bodies).to_owned()
             let row = transcript.Row.reply(text).with_id(message_row_id(t.id, last.id))
-            if last.author is .Some(a) {
-                row.author = .Some(transcript.Author {
-                    id: a.id.clone(), name: a.name.clone(), timestamp: a.timestamp.clone()
-                })
-            }
+            row.style = message_style(last.style)
             attach(mut row, answer_files(t), tiles)
             out.push(move row)
-            if last.author is .Some(_) { return out }
+            if !(last.style is .Chat) { return out }
             let actions = transcript.Row.actions(text)
             actions.can_speak = false
             out.push(actions.with_id(row_id(t.id, "actions")))

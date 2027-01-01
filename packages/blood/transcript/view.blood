@@ -228,7 +228,8 @@ priv fn draw_entry(
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
         }
     }
-    if row.author is .Some(a) { draw_author(mut v, g, r, a, portrait) }
+    if row.style is .Direct(.Some(time)) { draw_stamp(mut v, g, r, time) }
+    if row.style is .Thread(a) { draw_author(mut v, g, r, a, portrait) }
     // After the bubble, as the row can only be painted on before it has something in it.
     if row.shape is .Prompt | .Reply {
         draw_attachments(mut v, g, r)
@@ -243,18 +244,22 @@ priv fn draw_entry(
 priv fn draw_text(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
     let shown = r.shown
     if r.row.reply_style is .Proposal { draw_proposal(mut v, g, r) }
-    if (r.row.shape is .Prompt || r.row.author is .Some(_)) && shown.bubble.h > 0.0 {
+    if (r.row.shape is .Prompt || !(r.row.style is .Chat)) && shown.bubble.h > 0.0 {
         let b = shown.bubble
         let round = g.p.clamped_radius(std.num.min(BUBBLE_RADIUS, b.h / 2.0))
-        kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), g.p.ink(kit.markdown.FILL_ALPHA), round)
+        let fill = if r.row.outgoing() { g.p.accent } else { g.p.ink(kit.markdown.FILL_ALPHA) }
+        kit.fill_rect(mut v, ui.Rect.new(r.x + b.x, r.y + b.y, b.w, b.h), fill, round)
     }
     if g.s.highlight is .Match(h) && (try h.all.get(r.row.id)) is .Ok(ranges) {
         paint_message(mut v, g, r, ranges.view_of())
     } else { paint_message(mut v, g, r, []) }
 }
+priv fn Row.outgoing(row: Row) -> bool { row.shape is .Prompt && row.style is .Direct(_) }
+
 priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matches: [(u32, u32)]) {
     let shown = r.shown
     let a = g.text_drawing(r, matches)
+    if r.row.outgoing() { a.p.foreground = g.p.on_accent }
     a.paint(mut v)
     if r.row.reply_style is .Proposal { proposal_icon(mut v, g, r) }
     draw_quotes(mut v, g, r)
@@ -277,7 +282,7 @@ priv fn paint_message(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, matche
 
 /// What a screen reader calls a row, before what it says.
 fn Row.accessibility_name(r: Row) -> str {
-    if r.author is .Some(a) { return a.name.clone() }
+    if r.style is .Thread(a) { return a.name.clone() }
     if r.reply_style is .Proposal { return "Proposed Plan" }
     if r.card is .Some(c) && c.style is .Inline(action) {
         if action is .SetUp | .Declined || !c.decline_title.is_empty() { return c.title.clone() }

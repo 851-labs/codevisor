@@ -63,7 +63,7 @@ fn RowLayout.doc(shown: RowLayout, s: State) -> view kit.markdown.Doc {
 
 /// The space between row `index` and the one above it.
 priv fn gap_above_row<Msg>(mut v: ui.View<Msg>, s: State, index: u64, m: kit.Metrics) -> f32 {
-    if s.rows[index].author is .Some(_) { return if s.continues(index) { 2.0 } else { 12.0 } }
+    if !(s.rows[index].style is .Chat) { return if s.continues(index) { 2.0 } else { 12.0 } }
     let gap = gap_below_row(mut v, s.rows[index - 1], s.rows[index].shape, m)
     if s.rows[index].reply_style is .Proposal { return 20.0 }
     if s.rows[index - 1].reply_style is .Proposal { return 17.0 }
@@ -95,8 +95,8 @@ fn layout_row<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, index: u64) -> Ro
                 let h = layout_prompt(mut v, s, mut shown, doc, w, print)
                 h + if row.delivery is .Sending(_) { 7.0 } else { 0.0 }
             }
-            .Reply | .Note | .Code => if row.author is .Some(a) {
-                layout_authored(mut v, s, mut shown, doc, w, print, a)
+            .Reply | .Note | .Code => if !(row.style is .Chat) {
+                layout_bubble(mut v, s, mut shown, doc, w, print)
             } else {
                 let top = if row.shape is .Reply { layout_media(mut v, row, w, f.m, mut shown) } else { 0.0 }
                 // What was sent can go without a word.
@@ -187,9 +187,12 @@ fn visible_text_end(row: Row, now: u64, pref: ui.MotionPref) -> u32 {
 priv fn layout_prompt<Msg>(
     mut v: ui.View<Msg>, s: State, mut shown: RowLayout, doc: kit.markdown.Doc, w: f32, print: kit.markdown.TextTheme
 ) -> f32 {
-    let top = layout_attachments(mut v, s.rows[shown.row].attachments, w, print.metrics, mut shown.given)
+    let stamp = s.rows[shown.row].stamp_height()
+    let media = layout_attachments(mut v, s.rows[shown.row].attachments, w, print.metrics, mut shown.given)
+    let top = stamp + media
+    for rect in mut shown.given { rect = rect.offset(0.0, stamp) }
     // Files can go without a word.
-    if top > 0.0 && s.rows[shown.row].text.trim().is_empty() { return top - ATTACHMENT_GAP }
+    if media > 0.0 && s.rows[shown.row].text.trim().is_empty() { return top - ATTACHMENT_GAP }
     // TranscriptBubbleMetrics leaves the same space opposite a prompt in a split and in a full window.
     let most = std.num.max(1.0, w - BUBBLE_OPPOSITE_GAP - BUBBLE_SIDE_PADDING * 2.0)
     let (k, t) = kit.markdown.wrap_piece(mut v, doc, s.rows[shown.row].id.raw, 0, most, print)
