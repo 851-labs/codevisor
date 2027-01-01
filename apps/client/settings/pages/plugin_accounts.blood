@@ -95,10 +95,10 @@ fn AccountDraft.submit_account(mut d: AccountDraft) -> PluginTask {
     }
     if d.spec.oauth is .None { return .Queued(.SaveAccount(d.server.clone(), d.mode.clone(), body)) }
     let login: client.workspaces.Login = match d.mode {
-        .Existing(a) => .Again(a.id.clone(), (a.identity ?? "Account").clone())
-        .New(before) => .Add(before.clone())
+        .Existing(a) => .Again(a.id.clone(), (a.identity ?? "Account").clone(), body)
+        .New(before) => .Add(before.clone(), body)
     }
-    .Queued(.Authorize(d.server.clone(), login, body))
+    .Queued(.SignIn(d.server.clone(), login))
 }
 fn account_page(d: AccountDraft) -> client.settings.rows.Page<Msg> {
     let title = if d.mode is .New(_) { "Add Account" } else { "Edit Account" }

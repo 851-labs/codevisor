@@ -136,7 +136,6 @@ priv fn PluginQueue.answer(
         .Accounts(id) => return .Ok(.Accounts(api.PluginAccountsResponse {
             accounts: [a.clone() for a in p.accounts if a.plugin == id]
         }))
-        .Authorize(_, _, _) => return .Ok(.Browser)
         .SaveAccount(id, mode, body) => {
             let key = if mode is .Existing(a) { a.id.clone() } else { "added-${p.serial}" }
             p.accounts.retain { a => a.id != key }
