@@ -543,9 +543,11 @@ serializes concurrent first-time provisioning:
 - The Blood compilers (`blood/toolchains/<version>-<platform>`, about
   240 MB each) and their cache (`blood/cache`) for the Blood client and
   server, pinned in `scripts/blood.lock.json`. `apps/blood/dev.mjs`,
-  `apps/server-blood/dev.mjs` and `scripts/blood.mjs` set them up and trim
-  the cache to 10 GB on every run, which also drops what deleted worktrees
-  left there an hour after its last use. Compilers unused for 30 days are pruned. Never download a
+  `apps/server-blood/dev.mjs` and `scripts/blood.mjs` set them up. Blood
+  keeps the cache under 8 GB by itself while it builds and tests: it drops what
+  was used longest ago and what deleted worktrees left there, but nothing that
+  a compile uses. Never run `blood cache prune`: it also deletes the packages
+  that other worktrees compile with at that moment, and breaks them. Compilers unused for 30 days are pruned. Never download a
   compiler or make a Blood cache yourself.
 
 - The Rust networking library (`net/turbo-cache/` and `net/swift/`): the

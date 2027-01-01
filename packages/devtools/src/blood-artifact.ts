@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process"
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { promisify } from "node:util"
 
 import { ensureStoreEntry, pruneStore, touchStoreEntry } from "./apfs-clone.ts"
 import { withArtifactLock } from "./artifact-lock.ts"
@@ -21,9 +19,8 @@ export interface BloodOptions {
 
 type Environment = Readonly<Record<string, string | undefined>>
 
-const cacheLimitGigabytes = 10
+const cacheLimitGigabytes = 8
 const pinnedCompiler = { BLOOD_TOOLCHAIN: "local" }
-const run = promisify(execFile)
 
 export async function ensureBlood(
   use: BloodUse,
@@ -31,7 +28,7 @@ export async function ensureBlood(
 ): Promise<Blood> {
   const root = bloodArtifactsRoot(environment)
   const tool = environment.BLOOD_BIN || (await ensureToolchain(use, root, unpack))
-  const cache = environment.BLOOD_CACHE_DIR || (await sharedCache(root, tool))
+  const cache = environment.BLOOD_CACHE_DIR || (await sharedCache(root))
   return {
     tool,
     environment: {
@@ -71,16 +68,8 @@ async function ensureToolchain(
   return join(store, entry, release.executable)
 }
 
-async function sharedCache(root: string, tool: string): Promise<string> {
+async function sharedCache(root: string): Promise<string> {
   const cache = join(root, "cache")
   await mkdir(cache, { recursive: true, mode: 0o700 })
-  await dropStaleEntries(tool, cache)
   return cache
-}
-
-async function dropStaleEntries(tool: string, cache: string): Promise<void> {
-  const limit = ["--max-gb", String(cacheLimitGigabytes)]
-  await run(tool, ["cache", "prune", ...limit], {
-    env: { ...process.env, ...pinnedCompiler, BLOOD_CACHE_DIR: cache }
-  }).catch((error: unknown) => console.error(`Could not trim the Blood cache: ${String(error)}`))
 }

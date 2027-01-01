@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -47,7 +47,7 @@ test("two checkouts share one compiler and one cache", async () => {
   assert.deepEqual(one.environment, {
     BLOOD_BIN: one.tool,
     BLOOD_CACHE_DIR: join(root, "cache"),
-    BLOOD_CACHE_MAX_GB: "10",
+    BLOOD_CACHE_MAX_GB: "8",
     BLOOD_TOOLCHAIN: "local"
   })
 })
@@ -61,31 +61,13 @@ test("the client and the server share one cache whatever their versions", async 
   assert.equal(client.environment.BLOOD_CACHE_DIR, server.environment.BLOOD_CACHE_DIR)
 })
 
-test("every use trims the shared cache first", async () => {
+test("setting up runs no command of the compiler, because its pruning breaks other builds", async () => {
   const { root, ensure } = await machine()
-
-  await ensure("server")
-  await ensure("server")
-
-  const trimmed = `${join(root, "cache")} cache prune --max-gb 10\n`
-  assert.equal(await readFile(join(toolchain(root, "server"), "calls"), "utf8"), trimmed.repeat(2))
-})
-
-test("the pinned compiler is used whatever version the workspace names", async () => {
-  const { root, ensure } = await machine({
-    script: '#!/bin/sh\necho "$BLOOD_TOOLCHAIN" >> "$(dirname "$0")/calls"\n'
-  })
 
   const blood = await ensure("server")
 
-  assert.equal(await readFile(join(toolchain(root, "server"), "calls"), "utf8"), "local\n")
+  assert.deepEqual(await readdir(toolchain(root, "server")), ["blood"])
   assert.equal(blood.environment.BLOOD_TOOLCHAIN, "local")
-})
-
-test("a cache that can't be trimmed doesn't stop the build", async () => {
-  const { ensure } = await machine({ script: "#!/bin/sh\nexit 1\n" })
-
-  assert.match((await ensure("server")).tool, /blood$/)
 })
 
 test("a compiler nobody used for 30 days is removed", async () => {
