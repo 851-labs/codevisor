@@ -9,7 +9,9 @@ on:
     paths:
       - apps/macos/ChromiumHelper/**
       - packages/blood/scripts/browser/*.sh
+      - packages/blood/scripts/mac-host.mjs
       - packages/blood/scripts/package-desktop.mjs
+      - packages/blood/scripts/screen-channel.mjs
       - packages/blood/scripts/windows-runtime.mjs
       - packages/devtools/src/chromium-artifact.ts
       - scripts/embed-chromium.mjs
