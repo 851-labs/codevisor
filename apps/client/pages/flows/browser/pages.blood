@@ -23,6 +23,8 @@ pub fn State.browser_turn(
                 }
             }
             let visible = outside.is_some() || shown && selected == i
+            if visible && leaf.origin is .Shared(key) && leaf.descriptor is .Browser { address }
+                && address.is_empty() && part.resume(machine, key) { changed = true }
             if part.turn(mut window, visible, machine, replies, outside) {
                 if part.asks_to_leave() { s.selected = i; rows_changed = true }
                 if part.accepted_close() is .Some(page) {
@@ -35,6 +37,10 @@ pub fn State.browser_turn(
                 }
                 for link in move part.take_links() { links.push((opener.clone(), move link)) }
                 if part.completed_visit() is .Some(visit) {
+                    if leaf.origin is .Shared(key) && client.web.shared(visit.address) is .Some(url) {
+                        let location = client.web.Navigation { url, title: visit.title.clone() }
+                        client.web.Routes.publish(machine, key, location)
+                    }
                     leaf.visited(visit.title, visit.address, mut s.edits)
                     rows_changed = true
                 }

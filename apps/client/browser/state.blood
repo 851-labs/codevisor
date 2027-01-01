@@ -1,7 +1,7 @@
 namespace client.browser
 
 @derive(Copy) enum Load {
-    Unopened, Sample, Connecting(core.RequestId), Unavailable(i32), Starting(webview.Page)
+    Unopened, Sample, Restoring(core.RequestId), Connecting(core.RequestId), Unavailable(i32), Starting(webview.Page)
     Loading(webview.Page), WaitingForPaint(webview.Page)
     Painting(webview.Page), Ready(webview.Page), Failed(webview.Page, i32)
     Diagnosing(webview.Page, i32, core.RequestId), Closed
@@ -9,7 +9,7 @@ namespace client.browser
 }
 fn Load.page(l: Load) -> Option<webview.Page> {
     match l {
-        .Unopened | .Sample | .Connecting(_) | .Unavailable(_) | .Closed => .None
+        .Unopened | .Sample | .Restoring(_) | .Connecting(_) | .Unavailable(_) | .Closed => .None
         .Starting(p) | .Loading(p) | .WaitingForPaint(p) | .Painting(p) | .Ready(p) | .Failed(p, _)
         | .Hidden(p, _) | .Checking(p, _, _) | .Frozen(p) | .Diagnosing(p, _, _) => .Some(p)
     }
@@ -90,12 +90,20 @@ pub fn State.turn(
     let changed = false
     if s.load is .Closed { return false }
     if s.load is .Sample && s.next.is_none() { return false }
+    if s.load is .Restoring(id) {
+        if s.next.is_none() {
+            let i = replies.find_index({ r => r.id == id }) ?? return false
+            s.restore_visit(replies[i].route)
+        }
+        s.load = .Unopened
+        changed = true
+    }
     if s.load is .Connecting(id) {
         let i = replies.find_index({ r => r.id == id }) ?? return false
         let proxy = match replies[i].route {
             .Fixture => ""
             .Offline => { s.load = .Unavailable(-130); return true }
-            .Failed | .Diagnosis(_) => { s.load = .Unavailable(-111); return true }
+            .Failed | .Diagnosis(_) | .Saved(_) => { s.load = .Unavailable(-111); return true }
             .Proxy(config) => std.json.encode(config)
         }
         let .Some(page) = window.open(s.address, proxy) else {
@@ -190,7 +198,7 @@ pub fn State.turn(
 }
 
 fn State.busy(s: State) -> bool {
-    s.load is .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
+    s.load is .Restoring(_) | .Connecting(_) | .Starting(_) | .Loading(_) | .Painting(_) | .WaitingForPaint(_)
 }
 fn State.back(s: State) -> bool { s.history is .Back | .Both }
 fn State.forward(s: State) -> bool { s.history is .Forward | .Both }

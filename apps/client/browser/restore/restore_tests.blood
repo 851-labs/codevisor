@@ -1,0 +1,11 @@
+namespace client.browser
+
+test "only a shareable web address can replace a blank pane on restore" {
+    let s = State.new("")
+    for url in ["file:///tmp", "https://example.org/return?code=secret", "two words"] {
+        s.restore_visit(.Saved(.Some(client.web.Navigation { url: url.clone(), title: "Private" })))
+        assert s.address == HOME && s.title == "Browser"
+    }
+    s.restore_visit(.Saved(.Some(client.web.Navigation { url: "https://example.org/guide", title: "Guide" })))
+    assert s.address == "https://example.org/guide" && s.title == "Guide"
+}

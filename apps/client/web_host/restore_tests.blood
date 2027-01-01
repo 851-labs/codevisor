@@ -1,0 +1,26 @@
+namespace client.web_host
+
+test "read and publish the same navigation record as Swift under the pane id" {
+    let machine = client.workspaces.MachineId { text: "demo" }
+    let q = Open { machine, endpoint: "https://example.org", operation: .Restore("tab-1") }
+    let read = q.request()
+    assert read.method is .Get && read.path == "/v1/browser/state/panes/tab-1"
+    let place = client.web.Navigation { url: "https://example.org/guide", title: "Guide" }
+    q.operation = .Publish("tab-1", place.clone())
+    let send = q.request()
+    assert send.method is .Put && send.path == read.path
+    assert std.json.decode<client.web.Navigation>(send.body)? == place
+}
+
+test "a missing or malformed server record leaves the pane fallback available" {
+    let machine = client.workspaces.MachineId { text: "demo" }
+    let q = Open { machine, endpoint: "https://example.org", operation: .Restore("tab-1") }
+    let id = core.RequestId.new(8)
+    let page = client.web.Navigation { url: "https://example.org/", title: "Shared page" }
+    let reply = q.event(id, .Answered(api.Json.of(Saved { navigation: .Some(page.clone()) })))
+    assert reply.id == id && reply.response is .Saved(.Some(saved)) && saved == page
+    for body in ["{}", "{", r#"{"navigation":null}"#] {
+        let empty = q.event(id, .Answered(api.Json { text: body.clone() }))
+        assert empty.response is .Saved(.None)
+    }
+}
