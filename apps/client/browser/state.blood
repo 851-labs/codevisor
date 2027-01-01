@@ -10,9 +10,11 @@ pub struct State {
     priv life: Life = .Start
     priv location: Location = .Display
     priv field: ui.Id = ui.Id.none()
+    priv snapshot: kit.web.Snapshot = .Waiting
     priv pending: Vec<client.web.Command> = []
 }
 pub enum Msg {
+    Snapshot(core.RequestId, kit.web.Snapshot)
     Started(core.RequestId), Slow(core.RequestId), Event(client.web.Event), Sent
     Mounted(ui.Id), Edit, Type(str), Submit, Cancel, Command(client.web.Command), Retry
 }
@@ -42,6 +44,7 @@ pub fn State.recover(mut s: State) {
 }
 pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     match move m {
+        .Snapshot(id, image) => if s.accepts(id) { s.snapshot = image }
         .Mounted(field) => {
             s.field = field
             if s.location is .Editing(_) | .Invalid(_, _) { cmds.focus(field) }
@@ -67,6 +70,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Command(c) => if s.life is .Open(_, _) { s.pending.push(move c) }
         .Sent => { let _ = s.pending.remove(0) catch { std.NotFound => return } }
         .Started(id) => if s.life is .Start {
+            s.snapshot = .Waiting
             s.life = .Opening(.Quiet(id))
             cmds.after(std.time.millis(100), .Slow(id))
         }

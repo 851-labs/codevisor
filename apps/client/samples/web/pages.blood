@@ -3,7 +3,13 @@ namespace client.samples
 priv struct Browsing { count: u64 = 0, pending: Vec<client.web.Event> = [] }
 
 fn Browsing.visit(mut s: Browsing, id: core.RequestId, url: str) {
-    let page = client.web.Page { address: url.clone(), title: "Emoji picker", back: false, forward: false, activity: .Ready }
+    let lines: Vec<str> = if url == "http://localhost:3000/" {
+        ["Emoji picker", "Find a symbol by name.", "👋 🖐 ✋ 👍 👏"]
+    } else { ["Sample page", url.clone()] }
+    let page = client.web.Page {
+        address: url.clone(), title: lines[0].clone(), back: false, forward: false, activity: .Ready
+        body: .Sample(move lines)
+    }
     s.pending.push(client.web.Event { id, update: .Changed(page) })
 }
 

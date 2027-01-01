@@ -11,7 +11,7 @@ pub fn State.draw(
 ) {
     match s {
         .Web(part) => v.scope("web", { (move m: client.browser.Msg) -> Msg => .Web(move m) }) { mut v =>
-            part.draw(size, p, mut v, placement)
+            part.draw(size, p, mut v, layout.placement, layout.selected)
         }
         .Simulator(part) => v.scope("simulator", { (move m: client.simulator.Msg) -> Msg => .Simulator(move m) }) { mut v =>
             part.draw_pane(size, p, mut v)

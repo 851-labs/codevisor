@@ -53,14 +53,33 @@ pub fn State.controls(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Ms
     }
 }
 
-pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, bar: client.workspaces.PaneBar) {
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>, bar: client.workspaces.PaneBar,
+    selected: bool) {
+    if selected {
+        v.key_first(.Char('l'), ui.Mods { cmd: true }, .Edit)
+        v.key_first(.Char('r'), ui.Mods { cmd: true }, .Command(.Reload))
+        v.key_first(.Char('r'), ui.Mods { cmd: true, shift: true }, .Command(.ReloadFresh))
+    }
     v.col("browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if bar is .Pane { s.controls(ui.Size { w: size.w, h: 44.0 }, p, mut v) }
         if s.location is .Invalid(_, why) {
             v.text("problem", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.red) }))
         }
         match s.life {
-            .Open(id, _) => kit.web.surface(mut v, "page", id.number.to_u32() + 10000u32, .Waiting, p.content_background)
+            .Open(id, page) => match page.body {
+                .Native => kit.web.surface(mut v, "page", id.number.to_u32() + 10000u32, s.snapshot, p.content_background)
+                .Sample(lines) => {
+                    let margin = std.num.max((size.w - 540.0) / 2.0, 12.0)
+                    let pad = ui.Insets { top: size.w * 0.15, left: margin, right: margin }
+                    v.col("sample", ui.Box { pad, gap: 20.0 }) { mut v =>
+                        for i in 0..lines.len() {
+                            let font = if i == 0 { p.font(.Title) } else { p.font(.Body) }
+                            font.size_pt = if i == 0 { 40.0 } else { 20.0 }
+                            v.text("line-$i", lines[i], v.style(ui.Style { font, color: .Some(p.label) }))
+                        }
+                    }
+                }
+            }
             .Start | .Opening(.Quiet(_)) => {}
             .Opening(.Visible(_)) => v.text("progress", "Opening…", v.style(ui.Style { font: p.font(.Body) }))
             .Failed(why) | .Offline(why) => {

@@ -2,9 +2,11 @@ namespace client.web
 
 pub enum Command { Visit(str), Back, Forward, Reload, ReloadFresh, Stop, Focus }
 @derive(Copy) pub enum Activity { Loading, Ready }
+pub enum Body { Native, Sample(Vec<str>) }
 // Independent: a page in the middle of its history can go both back and forward.
 pub struct Page {
     pub address: str, pub title: str, pub activity: Activity
+    pub body: Body = .Native
     pub back: bool, pub forward: bool
 }
 pub enum Update { Changed(Page), Failed(str), Offline(str) }
