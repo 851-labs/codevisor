@@ -166,6 +166,9 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
             s.launch.chrome.draw(s.computer_target(), p, mut v)
         }
         s.draw_computer_setup(p, mut v)
+        v.scope("sandbox archive", { (move m: kit.DialogMsg) -> Msg => .SandboxArchive(move m) }) { mut v =>
+            s.chosen.archive.draw(p, mut v)
+        }
         if s.preview.is_open() {
             v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
                 s.preview.draw(ui.Size { w, h }, p, mut v)

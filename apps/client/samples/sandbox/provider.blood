@@ -263,7 +263,9 @@ fn Orchard.roster(s: Orchard) -> client.workspaces.MachineUpdate {
             .Paused => ("Paused · Send to wake", client.workspaces.Reach.Online(.Relay))
             .Waking => ("Waking sandbox…", client.workspaces.Reach.Connecting)
         }
-        all.push(machine(m.id, name, .Sandbox, reach))
+        let host = machine(m.id, name, .Sandbox, reach)
+        host.sandbox = .Some(client.workspaces.SandboxOrigin { provider: "Orchard", owner: m.target.host.clone() })
+        all.push(move host)
     }
     .Machines(move all)
 }

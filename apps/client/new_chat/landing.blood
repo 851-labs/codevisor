@@ -214,3 +214,33 @@ pub fn State.installed(mut s: State, move machine: client.workspaces.MachineId, 
     s.progress = .Preparing(move text)
     s.refresh(now)
 }
+
+priv fn State.submitted(s: State) -> Option<view Prompt> {
+    match s.progress {
+        .Sandbox(prompt, _) | .Remote(prompt, _, _) | .Unlinked(prompt, _, _) => .Some(prompt)
+        .Next(prompt, step) | .Waiting(prompt, step, _) => {
+            if step is .Sandbox(_) | .Wait(_) | .Retry(_) { return .Some(prompt) }
+            .None
+        }
+        .Editing | .Installing(_, _) | .NeedsHost(_) | .Preparing(_) | .Building(_, _, _) | .Disconnected(_, _, _)
+        | .Checkout(_, _, _) | .Joining(_, _) | .SentToMachine(_, _) | .Halted(_, _, _) | .OpeningBackups(_)
+        | .Failed(_, _, _) => .None
+    }
+}
+pub fn State.pending_title(s: State) -> str {
+    if s.submitted() is .Some(prompt) { title(prompt.text) } else { "New chat" }
+}
+
+/// Only a temporary presentation. No workspace exists yet and no synthetic id reaches the service.
+pub fn State.pending_row(s: State) -> Option<(str, str)> {
+    if s.submitted().is_none() { return .None }
+    let project = if s.project() is .Some(p) { p.name.clone() } else { s.pending_title() }
+    let phase = if s.setup.run is .Interrupted(_, _, _) { "Setup failed" }
+        else if s.setup.run is .Paused(_) { "Paused" }
+        else if s.progress is .Unlinked(_, _, _) { "Disconnected" }
+        else { "Setting up" }
+    let name = "Sandbox"
+    if s.place is .Sandbox(id) && s.profiles is .Ready(all)
+        && all.find({ p => p.id == id }) is .Some(profile) { name = profile.name.clone() }
+    .Some((move project, "$phase · $name"))
+}

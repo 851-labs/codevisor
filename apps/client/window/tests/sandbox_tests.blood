@@ -285,3 +285,41 @@ test "the installation sheet copies instructions and stays on the saved profile"
         assert title(d) == "Linux" && d.shows("Custom image") && !d.shows("Copy Dockerfile")
     }
 }
+
+test "archive from an open sandbox checks the backup, cancels and then saves the chat" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    provide { client.samples.Everything } {
+        settle_setup(mut d)
+        d.click("Machine")
+        rest(mut d)
+        d.click("Linux")
+        settle_setup(mut d)
+        assert d.shows("Harness and model")
+        d.send_msg(.Draft(.Compose(.DraftPick(.Parameter(.Config("model"), "haiku")))))
+        settle_setup(mut d)
+        d.click("Message")
+        d.type_text("Compare invoices")
+        d.key(.Enter)
+        settle_setup(mut d)
+        assert d.page.state.title() == "Compare invoices"
+        d.key(.Char('a'), ui.Mods { cmd: true, shift: true })
+        settle_setup(mut d)
+        assert d.shows("Archive Sandbox")
+        assert d.says("Unpushed changes")
+        d.key(.Escape)
+        settle_setup(mut d)
+        assert d.page.state.title() == "Compare invoices"
+        assert d.page.state.known.machines.len() == 4
+        d.key(.Char('a'), ui.Mods { cmd: true, shift: true })
+        settle_setup(mut d)
+        assert d.shows("Archive Sandbox")
+        d.click("Archive Sandbox")
+        settle_setup(mut d)
+        assert d.page.state.known.machines.len() == 3
+        assert d.page.state.shown is .NewChat
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Sandboxes }))
+        settle_setup(mut d)
+        assert d.says("Compare invoices")
+        assert d.shows("Restore…")
+    }
+}
