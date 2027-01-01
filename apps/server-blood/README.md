@@ -380,3 +380,7 @@ server once the old process has ended. The old version stays in `<root>.previous
 ## Differences from the Node server
 
 [DIFFERENCES.md](DIFFERENCES.md) lists what behaves differently on purpose, and what is missing.
+
+## Windows launcher log
+
+The launcher appends a local `server-launch` line to `logs/server.log` for each numbered server it starts, including rollback. A `server-exit` line records the build, elapsed milliseconds and unsigned Windows exit code. If Windows ends the launcher itself, the final line can be missing and the outcome is unknown. These lines stay on the machine.

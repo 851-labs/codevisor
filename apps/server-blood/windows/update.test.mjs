@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   copyFileSync,
   existsSync,
@@ -222,6 +222,9 @@ test(
       await ownedServer()
       command("stop")
       await waitFor(() => !existsSync(pid))
+      const serverLog = () => read(join(logs, "server.log"))
+      await waitFor(() => serverLog().includes('"event":"server-exit","build":42,'))
+      assert.match(serverLog(), /"event":"server-launch","build":42,/)
       command("start")
       const started = await ownedServer()
       assert.equal(started.version, "0.2.0")
@@ -238,5 +241,55 @@ test(
         command("stop")
       }
     }
+  }
+)
+
+test(
+  "a Windows server which exits during rollback leaves a local exit code",
+  { skip: process.platform !== "win32" },
+  (t) => {
+    const home = mkdtempSync(join(tmpdir(), "rollback log-"))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const dist = launcher(join(home, "installed"))
+    const logs = join(home, "logs")
+    const build = 41
+    writeFileSync(
+      join(dist, "BUILD.json"),
+      JSON.stringify({ target: "windows-x64", buildNumber: build })
+    )
+    writeFileSync(join(dist, "main.js"), "process.exitCode = -1073741819")
+    const env = {
+      SystemRoot: process.env.SystemRoot,
+      HOME: home,
+      USERPROFILE: home,
+      CODEVISOR_DATA_DIR: join(home, "data"),
+      CODEVISOR_LOGS_DIR: logs,
+      CODEVISOR_SENTRY_DSN: "",
+      CODEVISOR_CLOUD_URL: "http://127.0.0.1:1"
+    }
+    const args = [
+      join(dist, "windows-launcher.js"),
+      "main",
+      "serve",
+      "--db",
+      join(home, "private.sqlite")
+    ]
+    const result = spawnSync(process.execPath, args, { cwd: home, env, windowsHide: true })
+    assert.equal(result.status >>> 0, 0xc0000005)
+    const file = join(logs, "server.log")
+    const lines = read(file)
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(lines, [
+      { event: "server-launch", build, elapsedMs: lines[0].elapsedMs },
+      { event: "server-exit", build, elapsedMs: lines[1].elapsedMs, exitCode: 0xc0000005 }
+    ])
+    assert.ok(Number.isSafeInteger(lines[1].elapsedMs) && lines[1].elapsedMs >= lines[0].elapsedMs)
+    const blocked = spawnSync(process.execPath, args, {
+      cwd: home,
+      env: { ...env, CODEVISOR_LOGS_DIR: file },
+      windowsHide: true
+    })
+    assert.equal(blocked.status, result.status)
   }
 )
