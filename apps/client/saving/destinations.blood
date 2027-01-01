@@ -17,7 +17,7 @@ fn perform(r: client.media.Export, downloads: str, cache: str) -> client.media.R
     match r.to {
         .Picked(path) => write(r, path)
         .Reveal => reveal(r.source)
-        .Panel(_, name) => {
+        .Panel(_, name) | .Attachment(name) => {
             if cache.is_empty() { return .Failed("No local folder for a temporary copy.") }
             let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a temporary copy.")
             let folder = "$cache/offers/${std.Uuid.text(id)}"

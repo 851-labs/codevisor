@@ -38,7 +38,8 @@ fn State.on_page_out(
         }
         .Some(.Preview(files, at, me)) => {
             let space = s.known.workspace(s.pages[i].id()) ?? return
-            s.preview_files(space.machine.text, files, at, me, mut cmds, host)
+            let machine = space.machine.text.clone()
+            s.preview_files(machine, files, at, me, mut cmds, host)
         }
         .Some(.Attention(change)) => s.handle(.Sidebar(.Edit(move change)), mut cmds)
         .Some(.ClosedLast) => {

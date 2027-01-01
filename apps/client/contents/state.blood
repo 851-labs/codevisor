@@ -336,6 +336,8 @@ pub fn State.recover(mut s: State, why: client.workspaces.Recovery) {
 pub fn Msg.find_chat() -> Msg { .Chat(.ShowFind) }
 pub fn Msg.find_step(back: bool) -> Msg { .Chat(.Find(if back { .Previous } else { .Next })) }
 pub fn State.can_quote(s: State) -> bool { s is .Chat(part) && part.can_quote() }
+pub fn Msg.attach_side(move file: ui.Parcel) -> Msg { .Side(.Compose(.File(.Dropped([move file])))) }
+pub fn Msg.attach(move file: ui.Parcel) -> Msg { .Chat(.Composer(.File(.Dropped([move file])))) }
 pub fn Msg.add_quote() -> Msg { .Chat(.AddToChat) }
 
 pub fn State.restore_review(mut s: State, saved: client.workspaces.ReviewSettings) {

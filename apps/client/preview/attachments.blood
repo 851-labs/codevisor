@@ -1,0 +1,22 @@
+namespace client.preview
+
+/// The window chooses the destination when it opens this gallery.
+pub fn State.offer(mut s: State, move receiver: Option<Receiver>) {
+    let .Some(g) = std.mem.take(mut s.shown) else { return }
+    g.receiver = move receiver
+    s.shown = .Some(move g)
+}
+
+pub fn State.attachment(mut s: State) -> Option<(Receiver, ui.Parcel)> {
+    if !(s.save is .Attached(_, _)) { return .None }
+    let .Attached(path, name) = std.mem.replace(mut s.save, .Idle) else { return .None }
+    let .Some(g) = s.shown else { return .None }
+    let .Some(to) = g.receiver else { return .None }
+    let file = ui.Parcel { kind: .Other, source: "file:$path", name }
+    if g.stage is .Image(i, _, mode, source) && (mode is .Mark(_, _, _) || source is .Picture) {
+        file.kind = .Image
+        file.width = i.width.to_u32()
+        file.height = i.height.to_u32()
+    }
+    .Some((to.clone(), move file))
+}

@@ -172,3 +172,25 @@ test "switching source and reading view preserves the original download" {
     assert s.shown is .Some(a) && a.stage is .Reading(page) && page.format is .Markdown
     assert s.save is .Submit(r) && r.source == "notes" && r.content is .Original
 }
+
+test "the rendered attachment returns once to its owner and closing cancels delivery" {
+    let c = ui.Cmds.new<Msg>()
+    for close in [false, true] {
+        let s = opened()
+        s.offer(.Some(.Chat { workspace: "workspace", chat: "chat" }))
+        s.on(reply(1, .Ready(client.media.CopyOnDisk { path: "photo", width: 200, height: 140 })), mut c)
+        s.on(.Mark, mut c)
+        s.on(.Attach, mut c)
+        assert s.save is .Submit(r) && r.content is .Marked(_) && r.to is .Attachment(_)
+        let id = core.RequestId.new(5)
+        s.on(.Writing(id), mut c)
+        if close { s.on(.Close, mut c) }
+        s.on(.Saved(client.media.Saved { id, result: .Saved("copy") }), mut c)
+        if !close {
+            let item = s.attachment()
+            assert item is .Some((to, file)) && to is .Chat { chat, .. } && chat == "chat"
+                && file.source == "file:copy" && file.name == "Marked.png" && file.kind is .Image
+        }
+        assert s.attachment() is .None
+    }
+}

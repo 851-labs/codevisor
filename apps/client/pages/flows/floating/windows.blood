@@ -96,3 +96,11 @@ pub fn State.draw_window(
         }
     }
 }
+
+/// Resolve a detached composer again on delivery. The pane can close while the worker renders.
+pub fn State.window_content(s: State, key: ui.Id) -> Option<(str, kit.dock.PaneId, client.workspaces.TabContent)> {
+    let c = s.cards[s.outside(key) ?? return .None]
+    let tab = s.tabs[s.index_of(c.tab) ?? return .None]
+    let leaf = tab.leaves[tab.leaves.find_index({ l => l.pane == c.pane }) ?? return .None]
+    .Some((c.tab.clone(), c.pane, leaf.descriptor.clone()))
+}
