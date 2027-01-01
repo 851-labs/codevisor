@@ -8,8 +8,7 @@
 - [ ] (M) Check sharing a remote file on Mac and report failures after choosing a share destination.
 - [ ] (L) Render HTML and open linked images and files relative to the Markdown or HTML document.
 - [ ] (M) Check Quick Look for native documents on Mac and read PDFs without installing extra tools.
-- [ ] (M) Step through a variable-rate recording accurately on Linux. Wait for a usable frame before capture and retry capture failures.
-- [ ] (M) Mark up and export a video frame. Distinguish an original, a capture and a marked copy before attaching.
+- [ ] (M) Step through a variable-rate recording accurately on Linux.
 - [ ] (L) Load a 3D model with its linked resources and motion, move it, capture the chosen view and mark it up. Retry if loading or capture fails.
 
 ## Inspect and annotate
@@ -30,6 +29,8 @@ The document viewer uses Page Up and Page Down within a PDF so the arrow keys ke
 Show Source and Show Preview switch between Markdown and the reader. HTML currently opens in source view. Text previews are limited to 1 MiB. Larger files are available to download.
 
 Add to Chat puts the selected file in the composer without sending it. In Mark Up it attaches a new PNG of the picture or selected PDF page. Undo, redo and cancel apply only to that view. If the viewer closes or the chat changes while the worker is preparing the PNG, it cannot attach to the next chat.
+
+Mark Up Frame pauses the recording. The player invalidates the last picture on seek and waits for a new frame before offering it to the drawing tools. If a frame never arrives, the viewer offers Retry Capture after ten seconds. Cancel returns to the paused recording. The title shows the PNG name, including the page number or whether the frame has marks. More offers the original outside Mark Up.
 
 ## Storage and wire
 

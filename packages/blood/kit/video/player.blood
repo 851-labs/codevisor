@@ -273,3 +273,11 @@ test "Times read like a clock" {
     assert clock_text(0.0) == "0:00" && clock_text(4.9) == "0:04" && clock_text(61.0) == "1:01"
     assert clock_text(3_725.0) == "1:02:05"
 }
+
+/// Stay on the displayed frame. A loading player still needs to receive its first frame.
+pub fn Player.pause_for_capture(mut s: Player) {
+    if s.phase is .Playing {
+        s.phase = .Paused
+        if !s.has_frame { s.frame_rounds = SEEK_FRAME_ROUNDS }
+    }
+}

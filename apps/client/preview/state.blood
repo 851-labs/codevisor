@@ -23,12 +23,12 @@ struct Gallery {
 }
 enum Stage {
     Request, Loading(core.RequestId, Option<f32>), Waiting(core.RequestId)
-    Movie(kit.video.Video, kit.video.Player)
+    Movie(kit.video.Video, kit.video.Player, Capture)
     Image(kit.images.Image, kit.viewer.ZoomState, Mode, Original)
     Sheet(str, u64), Reading(Reading), Unreadable(str, str)
     Failed(str), Unsupported(str)
 }
-enum Original { Picture, Pdf(str, u64, u64) }
+enum Original { Picture, Pdf(str, u64, u64), Frame(kit.video.Video, kit.video.Player) }
 enum Mode { Inspect, Mark(kit.viewer.Markup, kit.viewer.Tool, kit.viewer.Ink) }
 enum Swipe { Rest, Tracking(f32, f32) }
 pub enum Msg {
@@ -36,7 +36,7 @@ pub enum Msg {
     CheckCopy(core.RequestId), Started(core.RequestId), Event(client.media.Event), Cancelled(u64)
     Opening(core.RequestId), Answer(client.links.Answer)
     Page(u64), Source, Rendered(kit.markdown.Msg)
-    Video(kit.video.VideoMsg)
+    Video(kit.video.VideoMsg), CaptureTimeout(u64)
     Zoom(kit.viewer.ZoomMsg), Swipe(ui.ScrollPhase, f32, f32)
     Mark, Tool(kit.viewer.Tool), Ink(kit.viewer.Ink), Draw(ui.DragEvent), Undo, Redo, Cancel
     Attach, Panel(client.media.Panel), Download, Reveal, CopyPath, RetrySave, SaveAs, Chosen
@@ -54,7 +54,8 @@ fn Stage.pending(stage: Stage) -> Option<core.RequestId> {
     if stage is .Loading(id, _) | .Waiting(id) { return .Some(id) }
     .None
 }
-pub fn State.ask(s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports, client.links.Browser } {
+pub fn State.ask(mut s: State) -> Vec<Msg> needs { client.media.Library, client.media.Exports, client.links.Browser } {
+    s.store_frame()
     let out: Vec<Msg> = []
     if s.shown is .Some(g) && g.stage is .Reading(doc) && doc.link is .Requested(url) {
         out.push(.Opening(client.links.Browser.open(url)))
@@ -105,7 +106,7 @@ priv fn Gallery.accept(mut g: Gallery, move e: client.media.Event) {
                     path: move copy.path, name: item.name.clone(), width: copy.width, height: copy.height
                 }
                 let player = kit.video.Player.play(video.path)
-                .Movie(move video, move player)
+                .Movie(move video, move player, .Idle)
             } else { .Unsupported(move copy.path) }
         }
     }
@@ -178,7 +179,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
     let before = g.at
     match move m {
         .Attach | .Panel(_) | .Download | .Reveal | .CopyPath | .RetrySave | .SaveAs | .Chosen => {}
-        .Writing(_) | .Saved(_) | .Dismiss => {}
+        .Writing(_) | .Dismiss => {}
+        .Saved(result) => g.captured(move result)
         .Open(_, _, _) | .Close | .Cancelled(_) => {}
         .Mounted(id) => { g.focus = id; c.focus(id) }
         .Next => g.step(true, mut s.cancel)
@@ -208,19 +210,27 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
         .Rendered(msg) => g.read(.Rendered(move msg), mut c)
         .Tip(t) => g.tips.on(move t, mut c) { move tip => .Tip(move tip) }
         .Zoom(zoom) => g.picture(.Zoom(zoom), mut c)
-        .Video(m) => if g.stage is .Movie(_, _) {
-            if move std.mem.replace(mut g.stage, .Request) is .Movie(video, player) {
+        .Video(m) => if g.stage is .Movie(_, _, .Idle) | .Movie(_, _, .Failed(_)) {
+            if move std.mem.replace(mut g.stage, .Request) is .Movie(video, player, _) {
                 player.on(m, mut c) { move next => .Video(move next) }
-                g.stage = .Movie(move video, move player)
+                g.stage = .Movie(move video, move player, .Idle)
             }
         }
-        .Mark => g.picture(.Mark, mut c)
+        .Mark => if g.stage is .Movie(_, _, _) { g.capture(mut c) } else { g.picture(.Mark, mut c) }
+        .CaptureTimeout(at) => if g.stage is .Movie(_, _, .Requested(start)) && start == at {
+            let old = std.mem.replace(mut g.stage, .Request)
+            if move old is .Movie(video, player, _) {
+                g.stage = .Movie(move video, move player, .Failed("No frame available"))
+            }
+        }
         .Tool(t) => g.picture(.Tool(t), mut c)
         .Ink(ink) => g.picture(.Ink(ink), mut c)
         .Draw(e) => g.picture(.Draw(e), mut c)
         .Undo => g.picture(.Undo, mut c)
         .Redo => g.picture(.Redo, mut c)
-        .Cancel => g.picture(.Cancel, mut c)
+        .Cancel => if g.stage is .Image(_, _, _, .Frame(_, _)) || g.stage is .Movie(_, _, _) {
+            g.resume()
+        } else { g.picture(.Cancel, mut c) }
         .More => {
             let menu = ui.Menu.new<Msg>()
             if g.stage is .Image(_, _, _, .Pdf(_, _, _)) { menu.item("Copy Page", .Copy) }
@@ -230,7 +240,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>, host: Host = .Ma
                     menu.item("Share…", .Panel(.Share))
                     menu.item("Open in Quick Look", .Panel(.QuickLook))
                 }
-                if g.receiver is .Some(_) { menu.item("Add to Chat", .Attach) }
+                if g.receiver is .Some(_) { menu.item("Add Original to Chat", .Attach) }
                 menu.item("Download", .Download)
                 menu.item("Save As…", .SaveAs)
             }
@@ -271,15 +281,18 @@ pub fn State.advance(
     mut s: State, mut output: playback.Output, mut w: ui.Window, silent: bool
 ) -> (bool, bool) needs { playback.Native, ui.WindowHost, ui.MacUnsafeHost, ui.MacPanelHost } {
     let changed_panel = s.present_panel(w.host_handle())
-    if !(s.shown is .Some(g) && g.stage is .Movie(_, _)) {
+    if s.shown is .Some(g) && g.stage is .Image(_, _, _, .Frame(_, _)) { return (changed_panel, false) }
+    if !(s.shown is .Some(g) && g.stage is .Movie(_, _, _)) {
         output.clear(mut w)
         return (changed_panel, false)
     }
     let .Some(g) = std.mem.take(mut s.shown) else { return (false, false) }
-    let .Movie(video, player) = std.mem.replace(mut g.stage, .Request) else { return (false, false) }
+    let .Movie(video, player, capture) = std.mem.replace(mut g.stage, .Request) else { return (false, false) }
+    if capture is .Requested(_) { player.pause_for_capture() }
     let changed = output.update(mut player, mut w, silent)
+    let captured = capture.advance(output, player, video.path)
     let busy = player.is_busy()
-    g.stage = .Movie(move video, move player)
+    g.stage = .Movie(move video, move player, move capture)
     s.shown = .Some(move g)
-    (changed || changed_panel, busy)
+    (changed || changed_panel || captured, busy)
 }

@@ -1,7 +1,7 @@
 namespace client.preview
 
 fn Stage.available(stage: Stage) -> bool {
-    stage is .Image(_, _, _, _) | .Movie(_, _) | .Unsupported(_) | .Unreadable(_, _) | .Reading(_)
+    stage is .Image(_, _, _, _) | .Movie(_, _, _) | .Unsupported(_) | .Unreadable(_, _) | .Reading(_)
 }
 
 enum Format { Markdown, Source, Html }

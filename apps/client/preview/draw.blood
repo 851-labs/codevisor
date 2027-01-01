@@ -1,7 +1,7 @@
 namespace client.preview
 
 priv const BAR: f32 = 46.0
-priv fn Gallery.button(
+fn Gallery.button(
     g: Gallery, key: str, name: str, icon: client.icons.Icon, keys: str, move message: Msg, p: kit.Palette,
     mut v: ui.View<Msg>
 ) {
@@ -50,7 +50,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
             v.key_first(.Left, ui.Mods {}, .Previous)
             v.key_first(.Right, ui.Mods {}, .Next)
         }
-        if g.stage is .Movie(video, _) {
+        if g.stage is .Movie(video, _, _) {
             if item.kind is .Video {
                 v.key_first(.Char { ch: ',' }, ui.Mods {}, .Video(.Frame(.Previous)))
                 v.key_first(.Char { ch: '.' }, ui.Mods {}, .Video(.Frame(.Next)))
@@ -127,7 +127,8 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             }
             let font = p.font(.Headline)
             let used = if g.stage is .Image(_, _, .Mark(_, _, _), _) { 700.0 } else { 412.0 }
-            let name = kit.truncate(mut v, item.name, font, std.num.max(40.0, w - used), .Middle)
+            let title = if g.stage is .Image(_, _, .Mark(_, _, _), _) { g.marked_name() } else { item.name.clone() }
+            let name = kit.truncate(mut v, title, font, std.num.max(40.0, w - used), .Middle)
             v.text("name", name, v.style(ui.Style { font, color: .Some(p.label) }))
             space(mut v)
         }
@@ -145,6 +146,9 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             v.key_first(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
             v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
         }
+        if item.kind is .Video && g.stage is .Movie(_, _, capture) {
+            g.frame_tools(capture, p, mut v)
+        }
         if g.stage.available() {
             g.button("save", "Download", .Download, "", .Download, p, mut v)
         }
@@ -155,7 +159,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
 
 priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     if g.stage is .Reading(doc) { doc.draw(room.w, p, mut v); return }
-    if g.stage is .Movie(video, player) {
+    if g.stage is .Movie(video, player, _) {
         let look = kit.video.PlayerLook {
             size: room, can_resize: false, radius: 0.0, frame_controls: g.items[g.at].kind is .Video
         }
@@ -176,7 +180,7 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             .Failed(reason) | .Unreadable(_, reason) => reason.clone()
             .Unsupported(_) if g.items[g.at].kind is .Picture => "This picture is too large or can’t be displayed."
             .Unsupported(_) => "No preview available"
-            .Image(_, _, _, _) | .Movie(_, _) | .Reading(_) => return
+            .Image(_, _, _, _) | .Movie(_, _, _) | .Reading(_) => return
         }
         v.text("label", label, v.style(ui.Style { font: p.font(.Body), color: .Some(p.secondary) }))
         if g.stage is .Waiting(id) {

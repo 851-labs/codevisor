@@ -1,8 +1,16 @@
 namespace client.saving
 
-pub enum Job { Save(core.RequestId, client.media.Export), Flush(u64) }
+pub enum Job {
+    Save(core.RequestId, client.media.Export), Flush(u64)
+    Capture(core.RequestId, client.media.Frame)
+}
 pub layer Live(line: view worker.ClientEnd<Job, client.media.Saved>): client.media.Exports {
     let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn capture(move frame: client.media.Frame) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send_latest(.Capture(id, move frame), { _ => false })
+        id
+    }
     fn save(request: client.media.Export) -> core.RequestId {
         let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
         line.send_latest(.Save(id, request.clone()), { _ => false })
@@ -11,6 +19,7 @@ pub layer Live(line: view worker.ClientEnd<Job, client.media.Saved>): client.med
     fn take_results() -> Vec<client.media.Saved> { line.take_events() }
 }
 pub shareable extern service Image {
+    fn frame(w: u64, h: u64, pixels: [u8]) -> u64 = "cv_markup_frame"
     fn open(path: [u8]) -> u64 = "cv_markup_open"
     fn width(handle: u64) -> u64 = "cv_markup_width"
     fn height(handle: u64) -> u64 = "cv_markup_height"
@@ -24,6 +33,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.media.Saved>>, dow
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
         match job {
+            .Capture(id, frame) => line.post(client.media.Saved { id, result: capture(frame, cache) })
             .Flush(id) => line.mark_flushed(id)
             .Save(id, request) => line.post(client.media.Saved { id, result: perform(request, downloads, cache) })
         }
@@ -55,4 +65,26 @@ fn write(r: client.media.Export, target: str) -> client.media.ResultOfSave needs
         }
     }
     .Saved(target.clone())
+}
+
+priv fn capture(frame: client.media.Frame, cache: str) -> client.media.ResultOfSave
+    needs { Image, std.sys.Fs, std.sys.Random } {
+    if cache.is_empty() { return .Failed("No local folder for a frame.") }
+    let id = std.Uuid.v4() ?? return .Failed("Couldn’t create a frame.")
+    let dir = "$cache/frames"
+    if (try std.sys.Fs.make_dir_all(dir)) is .Err(_) { return .Failed("Can’t prepare a frame. Check disk space.") }
+    let path = "$dir/${std.Uuid.text(id)}.png"
+    let handle = Image.frame(frame.width, frame.height, frame.pixels.view_of())
+    if handle == 0 { return .Failed("Couldn’t read this frame.") }
+    defer Image.close(handle)
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600) catch {
+        _ => return .Failed("Can’t save this frame. Check disk space.")
+    }
+    std.sys.Fs.close_quiet(move file)
+    if Image.save(handle, std.bytes.of_str(path)) == 0 {
+        // Failure to remove the private cache entry leaves an unused file, never a successful capture.
+        let _ = try std.sys.Fs.remove(path)
+        return .Failed("Can’t save this frame. Check disk space.")
+    }
+    .Saved(move path)
 }

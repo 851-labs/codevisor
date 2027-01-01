@@ -75,3 +75,20 @@ uint64_t cv_markup_width(uint64_t handle) {
 uint64_t cv_markup_height(uint64_t handle) {
     return ((Raster *)(uintptr_t)handle)->h;
 }
+
+uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t len) {
+    if (!bgra || !w || !h || w > 8192 || h > 8192 || len != w * h * 4) return 0;
+    Raster *d = calloc(1, sizeof *d);
+    if (!d) return 0;
+    d->w = (uint32_t)w;
+    d->h = (uint32_t)h;
+    d->pixels = malloc(len);
+    if (!d->pixels) { free(d); return 0; }
+    for (size_t i = 0; i < len; i += 4) {
+        d->pixels[i] = bgra[i + 2];
+        d->pixels[i + 1] = bgra[i + 1];
+        d->pixels[i + 2] = bgra[i];
+        d->pixels[i + 3] = 255;
+    }
+    return (uintptr_t)d;
+}

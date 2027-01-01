@@ -148,6 +148,14 @@ pub layer Media: client.media.Library {
 priv struct Copies { next: u64 = 1, events: Vec<client.media.Saved> = [] }
 pub layer Exports: client.media.Exports {
     let queue: std.sync.Mutex<Copies> = std.sync.Mutex.new(Copies {})
+    fn capture(move frame: client.media.Frame) -> core.RequestId {
+        queue.with { mut q =>
+            let id = core.RequestId.new(q.next)
+            q.next += 1
+            q.events.push(client.media.Saved { id, result: .Failed("Capture is unavailable in samples.") })
+            id
+        }
+    }
     fn save(request: client.media.Export) -> core.RequestId {
         queue.with { mut q =>
             let id = core.RequestId.new(q.next)

@@ -5,7 +5,7 @@
 
 typedef struct { UINT32 version; void *debug; BOOL no_worker, no_external_codecs; } Startup;
 typedef struct { float x, y; } Point;
-typedef struct { ULONG_PTR token; void *image, *graphics; UINT w, h; } Drawing;
+typedef struct { ULONG_PTR token; void *image, *graphics; UINT w, h; BYTE *frame; } Drawing;
 extern int WINAPI GdiplusStartup(ULONG_PTR *, const Startup *, void *);
 extern void WINAPI GdiplusShutdown(ULONG_PTR);
 extern int WINAPI GdipLoadImageFromFile(const WCHAR *, void **);
@@ -37,6 +37,7 @@ void cv_markup_close(uint64_t handle) {
     if (d->graphics) GdipDeleteGraphics(d->graphics);
     if (d->image) GdipDisposeImage(d->image);
     if (d->token) GdiplusShutdown(d->token);
+    free(d->frame);
     free(d);
 }
 uint64_t cv_markup_open(const uint8_t *bytes, uint64_t count) {
@@ -73,7 +74,7 @@ uint64_t cv_markup_save(uint64_t handle, const uint8_t *bytes, uint64_t count) {
     Drawing *d = (Drawing *)(uintptr_t)handle;
     WCHAR *s = path(bytes, count);
     if (!s) return 0;
-    GdipDeleteGraphics(d->graphics);
+    if (d->graphics) GdipDeleteGraphics(d->graphics);
     d->graphics = NULL;
     int ok = !GdipSaveImageToFile(d->image, s, &png, NULL);
     free(s);
@@ -86,4 +87,25 @@ uint64_t cv_markup_width(uint64_t handle) {
 
 uint64_t cv_markup_height(uint64_t handle) {
     return ((Drawing *)(uintptr_t)handle)->h;
+}
+
+extern int WINAPI GdipCreateBitmapFromScan0(int, int, int, int, BYTE *, void **);
+
+uint64_t cv_markup_frame(uint64_t w, uint64_t h, const uint8_t *bgra, uint64_t len) {
+    if (!bgra || !w || !h || w > 8192 || h > 8192 || len != w * h * 4) return 0;
+    Drawing *d = calloc(1, sizeof *d);
+    Startup input = {.version = 1, .no_external_codecs = TRUE};
+    if (!d) return 0;
+    d->frame = malloc(len);
+    if (!d->frame) { free(d); return 0; }
+    CopyMemory(d->frame, bgra, len);
+    const int pixel_format_32bpp_rgb = 0x22009;
+    if (GdiplusStartup(&d->token, &input, NULL) ||
+        GdipCreateBitmapFromScan0((int)w, (int)h, (int)w * 4, pixel_format_32bpp_rgb, d->frame, &d->image)) {
+        cv_markup_close((uintptr_t)d);
+        return 0;
+    }
+    d->w = (unsigned)w;
+    d->h = (unsigned)h;
+    return (uintptr_t)d;
 }

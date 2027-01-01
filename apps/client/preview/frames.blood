@@ -1,0 +1,71 @@
+namespace client.preview
+
+enum Capture {
+    Idle, Requested(u64), Ready(client.media.Frame), Saving(core.RequestId, u64, u64), Failed(str)
+}
+
+fn Gallery.capture(mut g: Gallery, mut c: ui.Cmds<Msg>) {
+    if !(g.items[g.at].kind is .Video) { return }
+    let .Movie(_, _, state) = g.stage else { return }
+    if state is .Requested(_) | .Ready(_) | .Saving(_, _, _) { return }
+    let .Movie(video, player, _) = std.mem.replace(mut g.stage, .Request) else { return }
+    g.stage = .Movie(move video, move player, .Requested(c.now()))
+    c.after(std.time.millis(10000), .CaptureTimeout(c.now()))
+}
+
+fn Capture.advance(mut stage: Capture, output: playback.Output, player: kit.video.Player, path: str)
+    -> bool needs { playback.Native } {
+    if !(stage is .Requested(_)) || player.is_busy() { return false }
+    if player.has_frame() && move output.snapshot(path) is .Some((width, height, pixels)) {
+        stage = .Ready(client.media.Frame { width, height, pixels })
+    } else { stage = .Failed("No frame available") }
+    true
+}
+
+fn State.store_frame(mut s: State) needs { client.media.Exports } {
+    if !(s.shown is .Some(g) && g.stage is .Movie(_, _, .Ready(_))) { return }
+    let .Some(g) = std.mem.take(mut s.shown) else { return }
+    let .Movie(video, player, .Ready(frame)) = std.mem.replace(mut g.stage, .Request) else { return }
+    let (w, h) = (frame.width, frame.height)
+    let id = client.media.Exports.capture(move frame)
+    g.stage = .Movie(move video, move player, .Saving(id, w, h))
+    s.shown = .Some(move g)
+}
+
+fn Gallery.captured(mut g: Gallery, move result: client.media.Saved) {
+    if !(g.stage is .Movie(_, _, .Saving(id, _, _)) && id == result.id) { return }
+    let .Movie(video, player, .Saving(_, w, h)) = std.mem.replace(mut g.stage, .Request) else { return }
+    g.stage = match move result.result {
+        .Failed(reason) => .Movie(move video, move player, .Failed(move reason))
+        .Saved(path) => {
+            let frame = kit.images.Image { name: "Frame.png", source: "file:$path", width: w, height: h }
+            let marks = Mode.Mark(kit.viewer.Markup.new(), .Pen, .Red)
+            .Image(move frame, kit.viewer.ZoomState.new(.ToFit), move marks, .Frame(move video, move player))
+        }
+    }
+}
+
+fn Gallery.resume(mut g: Gallery) {
+    let old = std.mem.replace(mut g.stage, .Request)
+    if move old is .Image(_, _, _, .Frame(video, player)) | .Movie(video, player, _) {
+        g.stage = .Movie(move video, move player, .Idle)
+    }
+}
+
+fn Gallery.frame_tools(g: Gallery, capture: Capture, p: kit.Palette, mut v: ui.View<Msg>) {
+    let small = kit.Button { role: .Ghost, size: .Small }
+    match capture {
+        .Idle => {
+            g.button("mark", "Mark Up Frame", .Markup, "⌘⇧M", .Mark, p, mut v)
+            v.key_first(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Mark)
+        }
+        .Requested(_) | .Ready(_) | .Saving(_, _, _) => {
+            kit.progress(mut v, "progress", "Capturing frame", .None, kit.Progress { w: 80.0 }, p)
+            kit.button(mut v, "stop", "Cancel", small, p, .Cancel)
+        }
+        .Failed(why) => {
+            v.text("error", why, v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) }))
+            kit.button(mut v, "retry", "Retry Capture", small, p, .Mark)
+        }
+    }
+}
