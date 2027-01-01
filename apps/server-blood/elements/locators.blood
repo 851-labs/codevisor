@@ -10,7 +10,7 @@ pub fn check_locator(locator: server.values.Value, depth: u64) fails { server.th
     if !locator.is_object() { fail plain("locator must be a Playwright-style locator object") }
     check_mode(locator)?
     check_frame(locator.part("frame"))?
-    check_index(locator.part("index"))?
+    let _ = selection(locator.part("index"))?
     for name in ["scope", "and", "or"] { if locator.part(name) is .Some(inner) { check_locator(inner, depth + 1)? } }
     for name in ["name", "label", "placeholder", "text", "altText", "title"] { check_matcher(locator.part(name), "locator.$name")? }
     check_filters(locator.part("filters"), depth)?
@@ -21,17 +21,29 @@ pub fn check_frame(frame: Option<server.values.Value>) fails { server.thrown.Thr
     if !steps.is_list() { fail plain(BAD_FRAME) }
     for step in steps.items().to_vec() {
         if css_of(step) == "" { fail plain(BAD_FRAME) }
-        check_index(step.part("index"))?
+        let _ = selection(step.part("index"))?
     }
 }
 
 fn css_of(step: server.values.Value) -> str { if step.as_text() is .Some(text) { text.to_owned() } else { step.said("css") } }
 
-fn picked(nodes: Vec<u64>, index: Option<server.values.Value>) -> Vec<u64> {
-    let wanted = index ?? return nodes.clone()
-    if nodes.is_empty() { return [] }
-    let at = if wanted.as_number() is .Some(number) { number.to_u64() } else { nodes.len() - 1 }
-    if at < nodes.len() { [nodes[at]] } else { [] }
+enum Selection { All, Last, At { index: u64 } }
+
+fn selection(index: Option<server.values.Value>) -> Selection fails { server.thrown.Thrown } {
+    let given = index ?? return .All
+    if given.as_text() is .Some(text) && text == "last" { return .Last }
+    if given.as_number() is .Some(number) && number >= 0.0 && number.trunc() == number {
+        return .At { index: number.to_u64() }
+    }
+    fail plain("locator.index must be a non-negative integer or last")
+}
+
+fn Selection.pick(selection: Selection, nodes: Vec<u64>) -> Vec<u64> {
+    match selection {
+        .All => nodes.clone(),
+        .Last => if nodes.is_empty() { [] } else { [nodes[nodes.len() - 1]] },
+        .At { index } => if index < nodes.len() { [nodes[index]] } else { [] },
+    }
 }
 
 fn unique_nodes(nodes: Vec<u64>) -> Vec<u64> {
@@ -46,13 +58,6 @@ priv fn check_mode(locator: server.values.Value) fails { server.thrown.Thrown } 
     let texts: Vec<str> = [mode.clone() for mode in TEXT_MODES if locator.said(mode) != "" || locator.record(mode).has("regex")]
     if words.len() + texts.len() != 1 { fail plain("locator must contain exactly one of ref, css, role, label, placeholder, text, altText, title, or testId") }
     if !locator.has("role") && locator.has("name") { fail plain("locator.name is only valid with locator.role") }
-}
-
-priv fn check_index(index: Option<server.values.Value>) fails { server.thrown.Thrown } {
-    let given = index ?? return
-    if given.as_text() is .Some(text) { if text == "last" { return } }
-    let number = given.as_number() ?? -1.0
-    if number < 0.0 || number.trunc() != number { fail plain("locator.index must be a non-negative integer or last") }
 }
 
 priv fn check_matcher(matcher: Option<server.values.Value>, label: str) fails { server.thrown.Thrown } {

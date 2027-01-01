@@ -66,9 +66,10 @@ priv fn only_frame(browser: server.tabs.Browser, page: server.tabs.Page, inside:
 priv fn frame_selector(step: server.values.Value) -> str { "frameLocator(${server.values.text(css_of(step)).to_json()})" }
 
 priv fn frames_within(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, step: server.values.Value) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
+    let wanted = selection(step.part("index"))?
     let reachable = css_within(browser, page, roots, css_of(step))?
-    if !reachable.is_empty() { return picked(reachable, step.part("index")) }
-    picked(css_in_closed_shadows(browser, page, roots, css_of(step))?, step.part("index"))
+    if !reachable.is_empty() { return wanted.pick(reachable) }
+    wanted.pick(css_in_closed_shadows(browser, page, roots, css_of(step))?)
 }
 
 priv fn css_in_closed_shadows(browser: server.tabs.Browser, page: server.tabs.Page, roots: Vec<u64>, selector: str) -> Vec<u64> needs { std.sys.Clock } fails { server.thrown.Thrown } {
