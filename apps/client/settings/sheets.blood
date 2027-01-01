@@ -1,11 +1,14 @@
 namespace client.settings
 
 /// While editing, the page behind the dialog keeps its own focus and field IDs.
+enum CopyFeedback { Ready, Copied(u64) }
 enum SandboxLayer {
+    Image(kit.DialogState, CopyFeedback)
     Closed
     Sheet(pages.SandboxDialog, kit.DialogState, rows.Page<pages.Msg>, form.State)
 }
 fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
+    if s.sandbox is .Image(_, _) && s.place is .SandboxProfile(_) | .Sandboxes { return }
     if !(s.place is .Sandboxes) { s.sandbox = .Closed; return }
     if boxes.dialog() is .Some(kind) {
         if s.sandbox is .Sheet(active, _, _, _) && active == kind { return }
@@ -15,6 +18,12 @@ fn State.update_sandbox(mut s: State, boxes: pages.Sandboxes) {
     } else { s.sandbox = .Closed }
 }
 fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec<Out> {
+    if s.sandbox is .Image(dialog, copy) {
+        let next = dialog
+        if next.on(m, mut cmds) is .Some(_) { s.sandbox = .Closed }
+        else { s.sandbox = .Image(next, copy.clone()) }
+        return []
+    }
     if s.sandbox is .Sheet(kind, dialog, _, _) {
         if m is .Shown { .. } {
             let next = dialog
@@ -42,6 +51,7 @@ fn State.on_sheet(mut s: State, m: kit.DialogMsg, mut cmds: ui.Cmds<Msg>) -> Vec
 fn SandboxLayer.draw_sheet(
     layer: SandboxLayer, form: form.State, page: rows.Page<pages.Msg>, p: kit.Palette, mut v: ui.View<Msg>
 ) {
+    if layer is .Image(state, feedback) { draw_install(state, feedback, p, mut v); return }
     let .Sheet(kind, dialog, _, _) = layer else { return }
     let opts = kit.Dialog { title: "New Profile", header: .Setup, w: 460.0, confirm_title: "Add Profile" }
     if kind is .Create {
@@ -264,6 +274,39 @@ fn AccountLayer.draw_sheet(
             let look = p
             look.metrics.form_row_height = 37.0
             form.draw(page, ui.Size { w, h: 0.0 }, look, mut v)
+        }
+    }
+}
+
+priv fn dockerfile() -> Vec<str> {
+    let dollar = "$"
+    let installer = "${dollar}installer"
+    [
+        "RUN installer=${dollar}(mktemp) && \\"
+        "    curl -fsSL https://www.codevisor.dev/install.sh -o \"$installer\" && \\"
+        "    sh \"$installer\" --sandbox-image && \\"
+        "    rm -f \"$installer\""
+    ]
+}
+
+priv fn draw_install(state: kit.DialogState, feedback: CopyFeedback, p: kit.Palette, mut v: ui.View<Msg>) {
+    let opts = kit.Dialog {
+        title: "Preinstall Codevisor", subtitle: "Add this to your Dockerfile and rebuild."
+        header: .Setup, w: 560.0, confirm_title: "Done", cancel_title: ""
+    }
+    kit.dialog(mut v, "image", state, opts, p, { m => .SandboxSheet(m) }) { mut v, w =>
+        let style = v.style(ui.Style { bg: .Some(p.ink(0.04)), radius: p.clamped_radius(10.0) })
+        let pad = ui.Insets { top: 12.0, bottom: 12.0, left: 14.0, right: 8.0 }
+        v.row("code", ui.Box { style, w: .Fixed(w), h: .Hug, pad }) { mut v =>
+            v.col("lines", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                let font = v.style(ui.Style { font: p.font(.MonoSmall), color: .Some(p.label) })
+                let lines = dockerfile()
+                for i in 0..lines.len() { v.text("line $i", lines[i], font) }
+            }
+            let copied = feedback is .Copied(_)
+            let label = if copied { "Copied" } else { "Copy Dockerfile" }
+            let icon = if copied { client.icons.Icon.Done } else { client.icons.Icon.Copy }
+            kit.icon_button(mut v, "copy", label, icon.symbol(), kit.IconButton { role: .Ghost }, p, .CopyDockerfile)
         }
     }
 }

@@ -3,10 +3,12 @@ namespace client.settings.pages
 pub struct Sandboxes {
     priv account: client.sandboxes.Account = client.sandboxes.Account {}
     priv change: Change = .Initial
+    priv advanced: Advanced = .Collapsed
     priv serial: u64 = 0
     priv screen: Screen = .Overview
 }
 pub fn Sandboxes.new() -> Sandboxes { Sandboxes {} }
+enum Advanced { Collapsed, Expanded(str) }
 enum Change {
     Initial, Ready, Invalid(str)
     Queued(client.sandboxes.Operation, client.sandboxes.Account)
@@ -24,10 +26,11 @@ enum Screen {
     Archive(str, client.sandboxes.Backup)
 }
 @derive(Copy, Eq) pub enum SandboxField {
-    Name, Size, Image, Project, Repo, Region, Label, Address, Account, ClientId, Plugin, Auth, Startup, Release
+    Name, Size, Image, CustomImage, Project, Repo, Region, Label, Address, Account, ClientId
+    Plugin, Auth, Startup, Release
 }
 @derive(Eq) pub enum SandboxAction {
-    CopyImage, Consent, New, Hosts, Manage(str), Vendor(client.sandboxes.Host), Provider(str)
+    InstallImage, Advanced(str), Consent, New, Hosts, Manage(str), Vendor(client.sandboxes.Host), Provider(str)
     AddProfile(str), Profile(str, str), Attach(str, str)
     Field(SandboxField), Input(SandboxField, str), Enable, Git, Integrations, NewPlugin, Secret
     EditField(str, SandboxField), Commit(str, SandboxField, str), RemoveProfile(str, str)
@@ -102,6 +105,10 @@ fn Sandboxes.queue(mut s: Sandboxes, move op: client.sandboxes.Operation) {
     s.change = .Queued(move op, move before)
 }
 pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
+    if action is .Advanced(id) {
+        s.advanced = if s.advanced is .Expanded(old) && old == id { .Collapsed } else { .Expanded(id.clone()) }
+        return
+    }
     if s.change is .Waiting(_, _, _) | .Queued(_, _) { return }
     if action is .Again && s.change is .Failed(op, _) { s.queue(op.clone()); return }
     s.change = .Ready
@@ -128,6 +135,10 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
             let .Some(f) = next.other_profiles.find({ f => f.id == profile }) else { return }
             if next.providers[i].host is .Mac(_) && f.size is .Gpu {
                 s.change = .Invalid("Choose a provider with a GPU for this profile.")
+                return
+            }
+            if next.providers[i].host is .Mac(_) && f.custom is .Custom(_) {
+                s.change = .Invalid("Choose a Cloud provider for a custom image.")
                 return
             }
             next.providers[i].profiles.push(f.clone())
@@ -185,7 +196,7 @@ pub fn Sandboxes.on(mut s: Sandboxes, move action: SandboxAction) {
         .Into(id, profile) => s.queue(.Restore(move id, move profile))
         .Share(id) => s.queue(.Share(move id, "studio"))
         .Commit(id, field, value) => s.commit_profile(id, field, move value)
-        .CopyImage | .Field(_) | .Again | .EditField(_, _) | .RemoveProfile(_, _) => {}
+        .Advanced(_) | .InstallImage | .Field(_) | .Again | .EditField(_, _) | .RemoveProfile(_, _) => {}
     }
 }
 
@@ -209,6 +220,10 @@ fn Sandboxes.input(mut s: Sandboxes, field: SandboxField, move text: str) {
         let next = profile.clone()
         if field is .Name { next.name = move text }
         else if field is .Image { next.image = move text }
+        else if field is .CustomImage {
+            let name = std.text.trim(text)
+            next.custom = if name.is_empty() { .Default } else { .Custom(move name) }
+        }
         else if field is .Startup {
             for item in scenarios() { if item.0 == text { next.startup = item.1 } }
         } else if field is .Release {
@@ -265,7 +280,15 @@ fn Sandboxes.save(mut s: Sandboxes) {
                 s.change = .Invalid("Enter a name and a system image.")
                 return
             }
+            if profile.custom is .Custom(name) && (name.contains(" ") || name.contains("\n")) {
+                s.change = .Invalid("Enter an image name without spaces, or clear Custom image to use the default.")
+                return
+            }
             let i = next.providers.find_index({ p => p.id == id }) ?? return
+            if next.providers[i].host is .Mac(_) && profile.custom is .Custom(_) {
+                s.change = .Invalid("Custom images need an Orchard Cloud provider.")
+                return
+            }
             if next.providers[i].host is .Mac(_) && profile.size is .Gpu {
                 s.change = .Invalid("This host has no GPU available. Choose a CPU profile.")
                 return

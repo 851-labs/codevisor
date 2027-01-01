@@ -8,11 +8,7 @@ fn finish_form(move group: client.settings.rows.Section<Msg>) -> client.settings
     page_of([move group])
 }
 fn profile_form(provider: str, f: client.sandboxes.Profile, mac: bool) -> client.settings.rows.Page<Msg> {
-    let sizes: Vec<client.settings.rows.Choice> = [
-        client.settings.rows.Choice.new("small", "2 CPUs · 4 GB")
-        client.settings.rows.Choice.new("large", "4 CPUs · 8 GB")
-        client.settings.rows.Choice.new("gpu", "4 CPUs · 8 GB · GPU")
-    ]
+    let sizes = sizes_for_host(mac)
     let size = match f.size { .Small => "small", .Large => "large", .Gpu => "gpu" }
     let startup = scenarios()
     let release = reports()
@@ -23,9 +19,11 @@ fn profile_form(provider: str, f: client.sandboxes.Profile, mac: bool) -> client
         client.settings.rows.Row.choice("size", "Machine size", sizes, size, Msg.Sandbox(.Field(.Size)))
         client.settings.rows.Row.value("cost", "While running", f.size.cost())
         sandbox_field("image", "System image", f.image, .Image)
-        sandbox_row("install", "Preinstall Git", [sandbox_button("Copy Instructions", .CopyImage)])
-            .about("Add this line to a Debian image before starting the sandbox.")
     ])
+    if !mac {
+        group.rows.push(custom_image(f, .Create))
+        group.rows.push(install_image())
+    }
     group.rows.push(client.settings.rows.Row.choice("scenario", "Sample startup",
         [client.settings.rows.Choice.new(x.0, x.0) for x in startup],
         startup[scenario].0, Msg.Sandbox(.Field(.Startup))))
@@ -33,7 +31,7 @@ fn profile_form(provider: str, f: client.sandboxes.Profile, mac: bool) -> client
         [client.settings.rows.Choice.new(x.0, x.0) for x in release],
         release[report].0, Msg.Sandbox(.Field(.Release))))
     group.note = if mac { "The sample Mac supports up to 4 CPUs and 8 GB of memory. No GPU is available." }
-        else { "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Choose an image with Git preinstalled." }
+        else { "The host supports up to 4 CPUs, 8 GB of memory and one GPU. Custom images can include Codevisor." }
     let remove = sandbox_button("Delete…", .Ask(.Profile(provider.clone(), f.id.clone())))
     remove.kind = .Destructive
     group.buttons.push(move remove)

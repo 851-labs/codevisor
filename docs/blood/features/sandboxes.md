@@ -16,9 +16,9 @@ Orchard is a simulation. These items stay open until the connected app works and
 - [ ] (M) Find my providers, other profiles and chat backups in long lists and keep changes across restarts on my host or in Cloud. Account storage waits for provider access.
 - [ ] (S) See what keys and sign-ins Cloud will hold and choose whether to enable sandboxes. Verification waits for Cloud access and a Swift picture.
 - [ ] (M) Add my first provider from empty settings, pick a vendor, sign in and choose an eligible Mac or see why none is available. Sign-in waits for provider access and matching sheet styling from client-look.
-- [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits.
-- [ ] (M) Add and edit reusable profiles, see the running price including GPU and recover my previous settings after a failed save.
-- [ ] (M) Choose a custom image, copy the Codevisor installation instructions and rebuild it before starting.
+- [ ] (L) Follow each provider’s setup steps, including required and advanced fields, generated values and host limits. Orchard filters the size menu by host. Verification waits for provider access.
+- [ ] (M) See the current hourly price when I save a provider size, including a GPU. Live prices wait for provider access.
+- [ ] (M) Start a chat from my rebuilt image. Verification waits for provider access.
 - [ ] (M) Load or retry integrations, turn them on or off, choose a project and repository and add or replace a GitHub token.
 - [ ] (L) Connect a bundled plugin or HTTPS MCP server with a label, account and bearer token or OAuth sign-in. Tell me when a plugin is missing.
 - [ ] (M) Confirm revocation, keep unrelated sign-ins and explain refused integration changes.
@@ -71,6 +71,11 @@ In `./b client --samples`, open the machine menu in New Chat. Orchard is an in-m
 Linux and Private repository prepare when selected. The other sample profiles wait for Send so a test can reach each
 recovery screen directly. Private repository fails during clone, Interrupted setup stops the machine,
 Offline never connects, and Unconfirmed start loses the acknowledgement. Paused waits for Wake.
+For a saved Cloud profile, Advanced reveals the optional custom image. Clear it to go back to
+the provider image. The menu shows CPU, memory, GPU and price before committing a change so
+I can compare sizes without changing the saved profile. A Mac host only offers compatible sizes.
+The Dockerfile sheet copies text. Orchard never runs the installer or builds an image.
+
 A failed private checkout leaves the editor in place while I check repository access or choose a different size.
 After Send the failed step opens its log and offers Retry Setup on the reserved machine. This extra action
 avoids a second rental. The Setup timeout sample keeps its machine silent for 30 seconds. Check Status
