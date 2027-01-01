@@ -366,6 +366,7 @@ fn Plugins.begin_account(
 
 pub enum AccountDialog {
     Server { field: str, complete: bool }
+    Reading(str)
     Install { id: str, title: str, detail: str, action: str }
     Editing { server: str, title: str, action: str, complete: bool }
     Waiting
@@ -373,7 +374,8 @@ pub enum AccountDialog {
 pub fn Plugins.account_dialog(
     p: Plugins, pending: Option<(str, str)>, entered: Vec<str>
 ) -> Option<AccountDialog> {
-    if p.screen is .Entry(item, .Inspect) && item.accounts is .Some(spec) && !p.has_entry(item.id) {
+    if p.screen is .Entry(item, .Inspect(page)) && item.accounts is .Some(spec) && !p.has_entry(item.id) {
+        if !(page is .Summary) { return .Some(.Reading(page.title())) }
         if p.task is .Queued(_) | .Waiting(_, _) { return .Some(.Waiting) }
         return .Some(.Install {
             id: item.id.clone(), title: item.name.clone(), detail: item.description.clone(), action: add_title(spec)

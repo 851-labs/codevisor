@@ -218,7 +218,8 @@ fn catalog(p: Plugins, query: str, items: Vec<api.PluginCatalogEntry>) -> client
 fn Plugins.has_entry(p: Plugins, id: str) -> bool { p.servers.any({ s => s.catalog_id == .Some(id.clone()) }) }
 
 priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoice) -> client.settings.rows.Page<Msg> {
-    let setup = item.accounts is .Some(_) && choice is .Inspect && !p.has_entry(item.id)
+    let setup = item.accounts is .Some(_) && choice is .Inspect(_) && !p.has_entry(item.id)
+    if choice is .Inspect(page) && !(page is .Summary) { return preview_page(item, page, setup) }
     let title = if setup { "About" } else { item.name.clone() }
     let publisher = client.settings.rows.Row.value<Msg>("publisher", "Publisher", item.publisher)
     if !setup { publisher.detail = item.description.clone() }
@@ -237,7 +238,7 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
         group.buttons = []
         group.rows.push(client.settings.rows.Row.button("terms", "By installing, you agree to the plugin terms.",
             plug_button("Plugin terms", .Ask(.Visit("https://codevisor.dev/terms#plugins")))))
-    } else if choice is .Inspect && item.install is .Remote(_) {
+    } else if choice is .Inspect(_) && item.install is .Remote(_) {
         group.buttons.push(plug_button("Set Up…", .Ask(.SignInOptions(item.id.clone()))))
     } else if choice is .Choose(.Optional) | .Choose(.Required) {
         if choice is .Choose(.Optional) {
@@ -245,35 +246,12 @@ priv fn entry_page(p: Plugins, item: api.PluginCatalogEntry, choice: InstallChoi
         }
         group.buttons.push(plug_button("Connect", .Ask(.Install(item.id.clone(), .OAuth))))
     } else { group.buttons.push(plug_button("Install", .Ask(.Install(item.id.clone(), .Automatic)))) }
-    let pages: Vec<client.settings.rows.Section<Msg>> = [group]
-    let caps = item.capabilities
-    if !caps.tools.is_empty() {
-        let tools = section("Tools (${caps.tools.len()})", [])
-        for t in caps.tools {
-            let access = if t.effects is .Some(effect) { effect.text() } else { "" }
-            tools.rows.push(client.settings.rows.Row.value<Msg>("t-${t.name}", t.name, access).about(t.description ?? ""))
-        }
-        pages.push(move tools)
-    }
-    contributions(caps, mut pages)
-    page_of(move pages)
-}
-priv fn contributions(caps: api.PluginCapabilities, mut pages: Vec<client.settings.rows.Section<Msg>>) {
-    if !caps.skills.is_empty() {
-        pages.push(section("Skills (${caps.skills.len()})", [
-            client.settings.rows.Row.value<Msg>("s-${s.name}", s.name, "").about(s.description ?? "") for s in caps.skills
-        ]))
-    }
-    if !caps.events.is_empty() {
-        pages.push(section("Events (${caps.events.len()})", [
-            client.settings.rows.Row.value<Msg>("e-${e.name}", e.name, "").about(e.description ?? "") for e in caps.events
-        ]))
-    }
-    if !caps.panes.is_empty() {
-        pages.push(section("Panes (${caps.panes.len()})", [
-            client.settings.rows.Row.value<Msg>("p-${pane.type_}", pane.title, "") for pane in caps.panes
-        ]))
-    }
+    let sections: Vec<client.settings.rows.Section<Msg>> = []
+    if !setup { sections.push(group.clone()) }
+    let links = capability_links(item.capabilities)
+    if !links.rows.is_empty() { sections.push(move links) }
+    if setup { sections.push(move group) }
+    page_of(move sections)
 }
 priv fn chrome_row(chrome: client.workspaces.Chrome, id: str) -> client.settings.rows.Row<Msg> {
     let buttons: Vec<client.settings.rows.Button<Msg>> = []
@@ -332,8 +310,8 @@ fn plugin_action(a: PluginAction, given: client.settings.rows.Given, mut cmds: u
             cmds.alert(move alert)
             []
         }
-        .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_) | .Open(_)
-        | .Add | .Set(_, _)
+        .Preview(_) | .Fold(_) | .AddName | .DropName(_) | .Check | .CancelLogin | .Ask(_) | .Home | .Inspect(_)
+        | .Open(_) | .Add | .Set(_, _)
         | .Retry | .Earlier(_) | .Write(_, _) | .Configure(_, _) | .Edit(_) | .Submit => [.Plugin(a.clone())]
     }
 }

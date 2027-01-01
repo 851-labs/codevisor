@@ -1,0 +1,71 @@
+namespace client.settings.pages
+
+@derive(Copy, Eq) pub enum Preview { Summary, Tools, Skills, Events, Panes }
+
+fn Preview.title(page: Preview) -> str {
+    match page {
+        .Summary => "Capabilities", .Tools => "Tools", .Skills => "Skills", .Events => "Events", .Panes => "Panes"
+    }
+}
+fn Plugins.preview(mut p: Plugins, page: Preview) {
+    if p.screen is .Entry(item, .Inspect(_)) { p.screen = .Entry(item.clone(), .Inspect(page)) }
+}
+fn capability_links(caps: api.PluginCapabilities) -> client.settings.rows.Section<Msg> {
+    let group = section("Capabilities", [])
+    let counts = [
+        (Preview.Tools, caps.tools.len()), (.Skills, caps.skills.len()),
+        (.Events, caps.events.len()), (.Panes, caps.panes.len())
+    ]
+    for (page, count) in counts {
+        if count == 0 { continue }
+        let name = page.title()
+        group.rows.push(client.settings.rows.Row.open(
+            "list-$name", name, .Words("$count"), Msg.Plugin(.Preview(page))
+        ))
+    }
+    group
+}
+fn preview_page(item: api.PluginCatalogEntry, page: Preview, in_sheet: bool) -> client.settings.rows.Page<Msg> {
+    let group = section(if in_sheet { "" } else { page.title() }, details(item.capabilities, page))
+    if !in_sheet { group.buttons = [plug_button("Back", .Preview(.Summary))] }
+    page_of([group])
+}
+fn contributions(caps: api.PluginCapabilities, mut pages: Vec<client.settings.rows.Section<Msg>>) {
+    for page in [Preview.Skills, .Events, .Panes] {
+        let items = details(caps, page)
+        if !items.is_empty() { pages.push(section("${page.title()} (${items.len()})", move items)) }
+    }
+}
+priv fn details(caps: api.PluginCapabilities, page: Preview) -> Vec<client.settings.rows.Row<Msg>> {
+    let items: Vec<client.settings.rows.Row<Msg>> = []
+    match page {
+        .Tools => for t in caps.tools {
+            let access = if t.effects is .Some(effect) { effect.text() } else { "" }
+            items.push(client.settings.rows.Row.value<Msg>("t-${t.name}", t.name, access).about(t.description ?? ""))
+        }
+        .Skills => for s in caps.skills {
+            items.push(client.settings.rows.Row.value<Msg>("s-${s.name}", s.name, "").about(s.description ?? ""))
+        }
+        .Events => for e in caps.events {
+            items.push(client.settings.rows.Row.value<Msg>("e-${e.name}", e.name, "").about(e.description ?? ""))
+        }
+        .Panes => for pane in caps.panes {
+            items.push(client.settings.rows.Row.value<Msg>("p-${pane.type_}", pane.title, ""))
+        }
+        .Summary => {}
+    }
+    items
+}
+
+test "capability counts keep the Swift order and omit empty lists" {
+    let caps = api.PluginCapabilities {
+        tools: [api.PluginToolDigest { name: "read" }, api.PluginToolDigest { name: "write" }]
+        skills: [], events: [api.PluginEventDigest { name: "opened" }]
+        panes: [api.PluginPane { type_: "note", title: "Note", resource_uri: "ui://sample" }], ingress: []
+    }
+    let group = capability_links(caps)
+    assert group.rows.len() == 3
+    assert group.rows[0].control is .Open { status: .Words("2"), msg: .Plugin(.Preview(.Tools)) }
+    assert group.rows[1].title == "Events"
+    assert group.rows[2].title == "Panes"
+}
