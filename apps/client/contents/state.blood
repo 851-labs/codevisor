@@ -4,6 +4,7 @@ namespace client.contents
 
 /// One case for each kind, with the state of its part.
 pub enum State {
+    Run(client.conversation.Run)
     Side(client.new_chat.Side)
     Picker(client.files.Picker)
     Browser(client.browser.State)
@@ -52,6 +53,7 @@ pub enum Out {
 pub fn State.setup_shell(move command: str) -> State { .Shell(client.shell.State.command(move command)) }
 pub fn State.new(content: client.workspaces.TabContent) -> State {
     match content {
+        .Run { .. } => .Run(.Searching(0, 0))
         .Desktop { display } => .Desktop(.Choose(display.clone()))
         .File { path } => if path.ends_with("/") { .Picker(client.files.Picker.new(path)) }
             else { .Editor(client.editor.State.new(path)) }
@@ -72,7 +74,7 @@ pub fn State.symbol(s: State) -> kit.Symbol {
         .Browser(part) if !part.icon.is_none() => return .Image(part.icon)
         .Browser(_) => client.icons.Icon.Browser
         .Simulator(_) => client.icons.Icon.Simulator
-        .Side(_) | .Chat(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
+        .Side(_) | .Chat(_) | .Run(_) => client.icons.Icon.Chat, .Shell(_) => client.icons.Icon.Terminal
         .Picker(_) => client.icons.Icon.File
         .Review(_) => client.icons.Icon.Changes, .NewTab(_) => client.icons.Icon.EmptyTab
     }
@@ -128,6 +130,13 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
                 part.on(move m, mut c)
             }
             s = .Desktop(move part)
+            .None
+        }
+        (.Run(.Reading(read, thread)), .Chat(m)) => {
+            cmds.scope({ (move m: client.conversation.Msg) -> Msg => .Chat(move m) }) { mut c =>
+                let _ = read.on(move m, mut c)
+            }
+            s = .Run(.Reading(move read, move thread))
             .None
         }
         (.Chat(part), .Chat(m)) => {

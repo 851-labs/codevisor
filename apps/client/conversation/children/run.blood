@@ -1,0 +1,177 @@
+namespace client.conversation
+
+/// The viewer never subscribes to another chat. Its steps arrive with the parent's own updates.
+pub enum Run { Searching(u64, u64), Reading(State, Option<str>), Unavailable }
+pub fn Run.draw(r: Run, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    match r {
+        .Reading(part, _) => part.read_only(size, p, mut v)
+        .Searching(_, _) => kit.empty_state(mut v, "finding", kit.EmptyState {
+            title: "Loading Agent…"
+        }, p, .None, .None)
+        .Unavailable => kit.empty_state(mut v, "gone", kit.EmptyState {
+            title: "Agent Unavailable"
+        }, p, .None, .None)
+    }
+}
+
+priv fn run_progress(step: client.chats.Step) -> client.chats.Progress {
+    match step.stage {
+        .Running | .Waiting => .Running(.Writing)
+        .Cancelled => .Stopped
+        .Blocked(reason) | .Failed { reason, .. } => .Failed { reason: reason.clone() }
+        .Done { .. } | .Generated(_) => .Ended { seconds: 0 }
+    }
+}
+
+priv fn run_turn(step: client.chats.Step, id: str) -> client.chats.Item {
+    let parts: Vec<client.chats.Part> = []
+    let index = 0u64
+    for reply in step.replies {
+        while index < step.children.len() && step.children[index].position <= reply.message.position {
+            parts.push(.Did(step.children[index].clone()))
+            index += 1
+        }
+        parts.push(.Said(reply.message.clone()))
+    }
+    while index < step.children.len() {
+        parts.push(.Did(step.children[index].clone()))
+        index += 1
+    }
+    if step.replies.is_empty() && !step.output.is_empty() {
+        parts.push(.Said(client.chats.Message { id: step.id.clone(), text: step.output.clone() }))
+    }
+    .Turn(client.chats.Turn { id: id.clone(), parts, progress: run_progress(step) })
+}
+
+priv fn State.thread_of(s: State, tool: str) -> Option<str> {
+    for item in s.known.items {
+        let .Turn(turn) = item else { continue }
+        for part in turn.parts {
+            if part is .Did(step) && step.id == tool && step.thread is .Spawn(task) | .Resume(task) {
+                return .Some(task.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// A refreshed page can omit older calls or contain only a placeholder for a settled turn.
+/// Keep missing entries in order before the next shared entry, with new replies at the end.
+priv fn retain_history(old: Vec<client.chats.Item>, mut fresh: Vec<client.chats.Item>) {
+    let at = 0u64
+    for prior in old {
+        if fresh.find_index({ item => item.id() == prior.id() }) is .Some(i) {
+            if prior is .Turn(before) && fresh[i] is .Turn(after)
+                && after.parts.is_empty() && !before.parts.is_empty() {
+                let kept = before.clone()
+                kept.progress = after.progress.clone()
+                fresh[i] = .Turn(move kept)
+            }
+            at = i + 1
+        } else {
+            let _ = try fresh.insert(at, prior.clone())
+            at += 1
+        }
+    }
+}
+
+pub fn State.follow_run(mut s: State, move previous: Run, tool: str, now: u64) -> Run {
+    let items: Vec<client.chats.Item> = []
+    let thread = s.thread_of(tool)
+    if thread.is_none() && previous is .Reading(_, saved) { thread = saved.clone() }
+    let folded: Option<str> = .None
+    let busy = false
+    for item in s.known.items {
+        let .Turn(turn) = item else { continue }
+        if turn.details is .Loading(_) { busy = true }
+        if turn.details is .OnServer { folded = .Some(turn.id.clone()) }
+        for part in turn.parts {
+            let .Did(step) = part else { continue }
+            if step.child_chat.is_some() { continue }
+            let related = step.thread is .Spawn(task) | .Resume(task) && thread == .Some(task.clone())
+            if step.id != tool && !related { continue }
+            let key = "${turn.id}:${step.id}"
+            let args = std.json.Cursor.new(step.summary)
+            let prompt = args.str_or("message", "") ?? ""
+            if prompt.is_empty() { prompt = args.str_or("prompt", "") ?? "" }
+            if !prompt.is_empty() {
+                items.push(.Prompt(client.chats.Prompt { id: "request:$key", text: prompt.clone() }))
+            }
+            items.push(run_turn(step, key))
+        }
+    }
+    if !items.is_empty() {
+        let reader = match move previous {
+            .Reading(old, _) => old
+            .Searching(_, _) | .Unavailable => State.new(s.chat)
+        }
+        retain_history(reader.known.items, mut items)
+        if reader.known.items != items { reader.present(move items, now) }
+        return .Reading(move reader, move thread)
+    }
+    let .Searching(details, pages) = previous else { return move previous }
+    if s.stage is .Closed | .Opening | .OpeningSlowly || busy { return move previous }
+    if !(s.stage is .Open) { return .Unavailable }
+    if folded is .Some(id) {
+        if details >= 12 { return .Unavailable }
+        if s.asks.any({ a => a is .Details(key) && key == id }) { return move previous }
+        s.asks.push(.Details(id.clone()))
+        return .Searching(details + 1, pages)
+    }
+    if !s.known.has_earlier || pages >= 8 { return .Unavailable }
+    if s.earlier is .Resting && !s.asks.any({ a => a is .LoadEarlier }) {
+        s.asks.push(.LoadEarlier)
+        return .Searching(details, pages + 1)
+    }
+    move previous
+}
+
+test "the mirror follows the owner's run, keeps settled text during refresh and distinguishes outcomes" {
+    let owner = State.new(client.workspaces.ChatId { text: "workspace" })
+    let step = client.chats.Step { id: "worker", title: "Check labels", kind: .Agent, stage: .Running }
+    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Working" && link.kind is .Run
+    step.stage = .Cancelled
+    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Stopped"
+    step.stage = .Failed { reason: "Unavailable", exit: .None }
+    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Failed"
+    step.stage = .Done { exit: .None }
+    assert tool_step("a", step, []).subagent is .Some(link) && link.status == "Done"
+    step.output = "Checked the labels."
+    owner.known.items = [.Turn(client.chats.Turn { id: "a", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
+    let first = owner.follow_run(.Searching(0, 0), "worker", 1)
+    assert first is .Reading(r, _) && r.known.items.len() == 1
+    owner.known.items.clear()
+    let kept = owner.follow_run(move first, "worker", 2)
+    assert kept is .Reading(r, _) && r.known.items.len() == 1
+}
+
+test "missing runs stop looking after twelve detail requests or eight pages" {
+    let owner = State.new(client.workspaces.ChatId { text: "workspace" })
+    owner.stage = .Open
+    owner.known.has_earlier = true
+    assert owner.follow_run(.Searching(0, 8), "gone", 0) is .Unavailable
+    owner.known.items = [.Turn(client.chats.Turn { id: "a", progress: .Ended { seconds: 1 }, details: .OnServer })]
+    assert owner.follow_run(.Searching(12, 0), "gone", 0) is .Unavailable
+    assert owner.asks.is_empty()
+    assert owner.follow_run(.Searching(0, 0), "gone", 0) is .Searching(1, 0)
+    assert owner.asks[0] is .Details("a")
+}
+
+test "a resumed thread keeps the first result when the parent replaces its page" {
+    let owner = State.new(client.workspaces.ChatId { text: "workspace" })
+    let step = client.chats.Step {
+        id: "first", title: "Check labels", kind: .Agent, stage: .Done { exit: .None },
+        thread: .Spawn("labels"), output: "First result"
+    }
+    owner.known.items = [.Turn(client.chats.Turn { id: "a", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
+    let first = owner.follow_run(.Searching(0, 0), "first", 1)
+    step.id = "second"
+    step.thread = .Resume("labels")
+    step.output = "Second result"
+    owner.known.items = [.Turn(client.chats.Turn { id: "b", progress: .Ended { seconds: 1 }, parts: [.Did(step)] })]
+    let again = owner.follow_run(move first, "first", 2)
+    let .Reading(reader, _) = again else { return assert false }
+    assert reader.known.items.len() == 2
+    assert reader.known.items[0].id() == "a:first"
+    assert reader.known.items[1].id() == "b:second"
+}

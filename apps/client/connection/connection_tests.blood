@@ -27,6 +27,7 @@ priv fn kind_of(c: client.workspaces.TabContent) -> str {
     match c {
         .NewChat => "NewChat", .Chat { attention, .. } => "$attention".replace("Attention.", ""), .File { path } => path.clone()
         .Desktop { .. } => "Desktop"
+        .Run { .. } => "Agent"
         .Simulator { .. } => "Simulator"
         .Browser { address } => address.clone(), .Terminal => "Terminal", .Changes => "Changes", .Empty => "Empty"
     }

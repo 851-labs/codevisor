@@ -120,6 +120,7 @@ fn seconds_between(from: i64, to: i64) -> u64 {
     tool_call_id: Option<str> = .None
     kind: Option<str> = .None
     locations: Option<Vec<Location>> = .None
+    @std.Json(rename: "_meta") meta: Option<api.Json> = .None
     raw_input: Option<api.Json> = .None
     raw_output: Option<api.Json> = .None
     exit_code: Option<i64> = .None
@@ -312,11 +313,15 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
 /// Something that the agent says or does.
 priv fn Record.take_output(mut r: Record, said: Said, stamp: str, mut changes: Vec<client.chats.Change>) {
     let tool = said.session_update is .Some("tool_call" | "tool_call_update")
-    if tool {
+    let reply = said.parent_tool_call_id.is_some()
+        && said.session_update is .Some("agent_message_patch" | "agent_message_chunk")
+    if tool || reply {
         let i = r.turn_index(said) ?? return
         let .Turn(turn) = r.items[i] else { return }
         let next = turn.clone()
-        if !said.apply_tool(mut next) { return }
+        if reply {
+            if !said.agent_message(mut next, false) { return }
+        } else if !said.apply_tool(mut next) { return }
         cancel_unfinished(mut next)
         if next.progress is .Running(_) { next.elapsed = .Live(seconds_between(r.began, milliseconds(stamp))) }
         if next.progress is .Running(activity) && said.parent_tool_call_id is .None {

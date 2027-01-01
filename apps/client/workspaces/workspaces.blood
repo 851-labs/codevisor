@@ -79,6 +79,7 @@ pub fn DesktopSupport.available(s: DesktopSupport) -> bool { s is .LinuxSetup | 
     /// A chat that begins with what the person writes.
     NewChat
     Chat { id: ChatId, attention: Attention }
+    Run { owner: ChatId, tool: str }
     Terminal
     Simulator { udid: Option<str> }
     Desktop { display: Option<str> }

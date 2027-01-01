@@ -64,7 +64,9 @@ enum Ask {
     Stop, CancelResume, LoadEarlier, Details(str), Retry(str), Discard(str), Queue(client.chats.QueueChange)
 }
 
+@derive(Copy) pub enum RunPlacement { Split, Tab }
 pub enum Msg {
+    OpenRun(str, str, RunPlacement)
     Clock(client.local_time.WallClock), ClockDue(i64)
     ToggleProgress
     Queue(QueueAction)
