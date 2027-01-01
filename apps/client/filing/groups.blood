@@ -68,7 +68,7 @@ pub fn Groups.answer(mut g: Groups, id: core.RequestId, move result: Result<api.
 }
 
 pub enum Change { Before(str, Option<str>), Move(str, str), Name(Target, str), Pin(str), Dissolve(str) }
-priv fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
+fn change(key: str, move value: api.Json, deleted: bool, stamp: api.SyncTimestamp) -> api.SyncEntry {
     api.SyncEntry { key: key.clone(), value, deleted: .Some(deleted), timestamp: stamp.clone() }
 }
 priv fn membership(member: str, to: str, stamp: api.SyncTimestamp) -> api.SyncEntry {

@@ -3,7 +3,7 @@ namespace client.sidebar
 
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    RefreshGit, RepaintGit
+    RefreshGit, RepaintGit, Syncing(core.RequestId)
     Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
     Edit(client.workspaces.WorkspaceChange), Sent(client.workspaces.WorkspaceChange, core.RequestId)
@@ -31,6 +31,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 }
 
 pub struct State {
+    priv preferences: client.filing.Preferences = client.filing.Preferences.new()
     priv details: Vec<Property> = [.PullRequest, .Machine, .Status, .Project, .Handle]
     priv git: Git = Git {}
     priv reader: Option<Reader> = .None
@@ -108,7 +109,7 @@ pub fn State.on(
             return .None
         }
         .ToggleProperty(one) => {
-            if s.details.contains(one) { s.details.retain { p => p != one } } else { s.details.push(one) }
+            s.toggle_detail(one)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -190,6 +191,16 @@ pub fn State.on(
             if out.is_none() { s.show(known, selection, cmds.now()) }
             return move out
         }
+        .Syncing(id) => {
+            s.preferences.sent(id)
+            return .None
+        }
+        .Answer(.Preferences(id, result)) => {
+            s.preferences.answer(id, move result)
+            s.read_choices()
+            s.show(known, selection, cmds.now())
+            return .None
+        }
         .Answer(.Sections(id, result)) => {
             s.groups.answer(id, move result)
             s.show(known, selection, cmds.now())
@@ -197,7 +208,7 @@ pub fn State.on(
         }
         .Updates => return .Some(.Updates)
         .Group(choice) => {
-            s.choice = choice
+            s.set_grouping(choice)
             s.show(known, selection, cmds.now())
             return .None
         }
@@ -219,6 +230,10 @@ pub fn State.on(
         }
         .Some(.Toggled("archive")) => {
             s.archive = if s.archive is .Closed { .Open(10) } else { .Closed }
+            s.show(known, selection, cmds.now())
+        }
+        .Some(.Selected { id: "retry-preferences", .. }) => {
+            s.preferences.transfer = .Needed
             s.show(known, selection, cmds.now())
         }
         .Some(.Selected { id: "retry-filing", .. }) => {

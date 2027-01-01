@@ -223,6 +223,7 @@ priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitA
 }
 
 priv struct FilingQueue {
+    preferences: Vec<api.SyncEntry> = []
     entries: Vec<api.SyncEntry> = []
     serial: u64 = 0
     events: Vec<client.workspaces.FilingEvent> = []
@@ -236,6 +237,18 @@ pub layer Filing: client.workspaces.Filing {
         queue.with { mut q =>
             q.serial += 1
             let id = core.RequestId.new(q.serial)
+            if request is .Preferences | .SavePreferences(_) {
+                if request is .SavePreferences(entries) {
+                    for e in entries {
+                        q.preferences.retain { prior => prior.key != e.key }
+                        q.preferences.push(e.clone())
+                    }
+                }
+                q.events.push(.Preferences(id, .Ok(api.SyncDocument {
+                    namespace_: "client-preferences", entries: q.preferences.clone()
+                })))
+                return id
+            }
             if request is .Put(entries) {
                 for e in entries {
                     q.entries.retain { prior => prior.key != e.key }
