@@ -2,12 +2,15 @@ namespace server.installs
 
 pub struct Operation {
     pub harness: str,
-    pub phase: str,
+    pub action: Action,
     pub command: str,
     pub env: Vec<str> = [],
-    pub method: Option<str> = .None,
-    pub target_version: Option<str> = .None,
-    pub removes: Option<str> = .None,
+}
+
+pub enum Action {
+    Install { method: str },
+    Update { method: Option<str>, target: Option<str> },
+    Uninstall { path: str },
 }
 
 priv const PATIENCE_NS: u64 = 600000000000
@@ -29,10 +32,13 @@ pub fn run_operation(app: server.app.App, operation: Operation) -> bool needs { 
 }
 
 pub fn finish_operation(app: server.app.App, packed: server.values.Value) needs { server.app.AppHost } {
-    let operation = unpacked(packed)
+    let .Some(operation) = unpacked(packed) else { return }
     let _ = carry_out(app, operation, packed.said("terminalId"))
-    if operation.phase == "uninstalling" { release_uninstall(app, operation.harness) }
-    if operation.phase == "installing" { release_gate(app, operation.harness) }
+    match operation.action {
+        .Install { .. } => release_gate(app, operation.harness),
+        .Uninstall { .. } => release_uninstall(app, operation.harness),
+        .Update { .. } => {},
+    }
 }
 
 pub fn stop_operation(app: server.app.App, terminal: str) needs { server.app.AppHost } {
@@ -42,7 +48,7 @@ pub fn stop_operation(app: server.app.App, terminal: str) needs { server.app.App
 
 priv fn open_operation(app: server.app.App, operation: Operation) -> str needs { server.app.AppHost } fails { server.http.Refused } {
     let board = app.installs
-    let is_blocked = operation.phase != "uninstalling" && board.uninstalling.has(operation.harness)
+    let is_blocked = !(operation.action is .Uninstall { .. }) && board.uninstalling.has(operation.harness)
     if is_blocked || board.is_running(operation.harness) || !board.starting.add(operation.harness) {
         fail server.http.refused(409, "An operation is already running for ${operation.harness}")
     }
@@ -55,17 +61,31 @@ priv fn open_operation(app: server.app.App, operation: Operation) -> str needs {
 }
 
 priv fn Operation.shown(operation: Operation, terminal: str) -> server.values.Value needs { std.sys.Clock } {
-    operation.tagged(server.values.object().with_text("phase", operation.phase).with_text("startedAt", server.db.now()).with_text("terminalId", terminal))
+    operation.tagged(server.values.object().with_text("phase", operation.action.phase()).with_text("startedAt", server.db.now()).with_text("terminalId", terminal))
 }
 
-priv fn Operation.tagged(operation: Operation, move state: server.values.Value) -> server.values.Value { state.with_some_text("methodId", operation.method).with_some_text("targetVersion", operation.target_version) }
+fn Action.phase(action: Action) -> str {
+    match action {
+        .Install { .. } => "installing",
+        .Update { .. } => "updating",
+        .Uninstall { .. } => "uninstalling",
+    }
+}
+
+priv fn Operation.tagged(operation: Operation, move state: server.values.Value) -> server.values.Value {
+    match operation.action {
+        .Install { method } => state.with_text("methodId", method),
+        .Update { method, target } => state.with_some_text("methodId", method).with_some_text("targetVersion", target),
+        .Uninstall { .. } => state,
+    }
+}
 
 priv fn carry_out(app: server.app.App, operation: Operation, terminal: str) -> bool needs { server.app.AppHost } {
     let tail = ""
     let problem = problem_of(app, operation, terminal, mut tail)
     if problem is .Some(reason) {
         let shown = std.text.trim("$reason\n${std.text.trim(server.harness.plain_text(tail))}").clone()
-        set_operation(app, operation.harness, .Some(operation.tagged(failed_operation(operation.phase, shown).with_text("terminalId", terminal))))
+        set_operation(app, operation.harness, .Some(operation.tagged(failed_operation(operation.action.phase(), shown).with_text("terminalId", terminal))))
         return false
     }
     set_operation(app, operation.harness, .None)
@@ -82,18 +102,18 @@ priv fn problem_of(app: server.app.App, operation: Operation, terminal: str, mut
 }
 
 priv fn settle(app: server.app.App, operation: Operation) -> Option<str> needs { server.app.AppHost } {
-    if operation.removes is .Some(path) { if server.files.exists(path) { return .Some("The installation is still present") } }
+    if operation.action is .Uninstall { path } { if server.files.exists(path) { return .Some("The installation is still present") } }
     refresh_environment(app)
     let installed: Option<str> = .None
-    if operation.phase == "updating" {
-        if operation.target_version is .Some(target) {
+    if operation.action is .Update { target, .. } {
+        if target is .Some(target) {
             installed = awaited_version(app, operation.harness, target)
             if installed is .None { return .Some("Updater exited successfully, but ${operation.harness} is still ${seen_version(app, operation.harness) ?? "unknown"}; expected $target") }
         }
     }
     check_again(app)
     if installed is .Some(version) { record_installed(app, operation.harness, version) }
-    if operation.phase != "uninstalling" { return finish_setup(app, operation.harness) }
+    if !(operation.action is .Uninstall { .. }) { return finish_setup(app, operation.harness) }
     .None
 }
 
@@ -177,25 +197,47 @@ priv fn exit_number(ended: Option<std.sys.Exit>) -> Option<f64> {
 }
 
 priv fn Operation.packed(operation: Operation, terminal: str) -> server.values.Value {
-    server.values.object()
+    let packed = server.values.object()
         .with_text("terminalId", terminal)
         .with_text("harness", operation.harness)
-        .with_text("phase", operation.phase)
+        .with_text("phase", operation.action.phase())
         .with_text("command", operation.command)
         .with("env", server.values.texts(operation.env))
-        .with_some_text("method", operation.method)
-        .with_some_text("target", operation.target_version)
-        .with_some_text("removes", operation.removes)
+    match operation.action {
+        .Install { method } => packed.with_text("method", method),
+        .Update { method, target } => packed.with_some_text("method", method).with_some_text("target", target),
+        .Uninstall { path } => packed.with_text("removes", path),
+    }
 }
 
-priv fn unpacked(packed: server.values.Value) -> Operation {
-    Operation {
-        harness: packed.said("harness"),
-        phase: packed.said("phase"),
-        command: packed.said("command"),
-        env: packed.texts_of("env"),
-        method: packed.owned("method"),
-        target_version: packed.owned("target"),
-        removes: packed.owned("removes"),
+priv fn unpacked(packed: server.values.Value) -> Option<Operation> {
+    let action: Action = match packed.said("phase") {
+        "installing" => .Install { method: packed.owned("method")? },
+        "updating" => .Update { method: packed.owned("method"), target: packed.owned("target") },
+        "uninstalling" => .Uninstall { path: packed.owned("removes")? },
+        _ => return .None,
     }
+    .Some(Operation { harness: packed.said("harness"), action, command: packed.said("command"), env: packed.texts_of("env") })
+}
+
+test "uninstall carries its removal check only to the worker" {
+    let operation = Operation { harness: "sample", action: .Uninstall { path: "example" }, command: "sample" }
+    let packed = operation.packed("terminal")
+    let .Some(work) = unpacked(packed) else { assert false; return }
+    assert work.action is .Uninstall { path: "example" }
+    assert !work.tagged(server.values.object()).has("removes")
+    assert unpacked(packed.without("removes")) is .None
+}
+
+test "the worker keeps install methods and optional update versions distinct" {
+    let install = Operation { harness: "sample", action: .Install { method: "package" }, command: "sample" }
+    let packed = install.packed("terminal")
+    assert unpacked(packed.clone().without("method")) is .None
+    let .Some(work) = unpacked(packed) else { assert false; return }
+    assert work.action is .Install { method: "package" }
+    let update = Operation { harness: "sample", action: .Update { method: .None, target: .Some("2") }, command: "sample" }
+    let .Some(next) = unpacked(update.packed("terminal")) else { assert false; return }
+    let .Update { method, target } = next.action else { assert false; return }
+    assert method is .None
+    assert target == .Some("2")
 }
