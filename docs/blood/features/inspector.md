@@ -14,7 +14,7 @@
 
 - The task button says **Stop Task** so keyboard and screen reader users can distinguish it from the composer’s **Stop**. In the sample conversation, looking up Stop by name selected the composer first. Output stays in the inspector so the conversation remains accessible. Copy Output includes lines outside the visible area.
 - The Machine card labels the time until a stats reply reaches the window **Response**. This includes scheduling and server work, so it can exceed network latency.
-- Link cards keep the URL visible with the title. This lets people check the destination before opening it. Copy Link and Open in Default Browser are separate tab stops with tooltips, so neither action requires a context menu.
+- Link cards show the destination host alongside the title. Hover or focus to check the full URL. Copy Link has its own tab stop so neither action requires a context menu.
 
 ## Move between tabs on a phone
 
