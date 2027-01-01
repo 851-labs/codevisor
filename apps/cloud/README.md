@@ -234,6 +234,8 @@ Tart and Apple containers over its realtime connection.
   Uncommitted changes and unpushed commits are never saved.
 - **Tending** runs every two minutes under an advisory lock. It pauses idle
   sandboxes, renews providers with time limits and recovers interrupted setup.
+  It reads each record when its turn comes and writes it only if nobody else has
+  changed it since, so it can't undo a pause that happens while it checks.
   A worker renews its setup lease every 15 seconds. After a minute without a
   renewal, a replacement can claim that attempt and continue on the same VM.
   The previous worker can no longer update the record. Cancellation takes

@@ -76,12 +76,17 @@ export interface SandboxRecords {
   readonly existing: (id: string) => Promise<StoredSandbox>
   readonly put: (sandbox: StoredSandbox) => Promise<void>
   readonly remove: (id: string) => Promise<void>
+  readonly since: (read: StoredSandbox) => SandboxRecords
+}
+
+export class SandboxChanged extends Error {
+  override readonly name = "SandboxChanged"
 }
 
 export const sandboxRecords = (store: SandboxStore, userId: string): SandboxRecords => {
   const get = async (id: string) =>
     Option.getOrUndefined(decodeSandbox(await store.record(userId, id)))
-  return {
+  const records: SandboxRecords = {
     claimMove: async (id, owner) =>
       Option.getOrUndefined(decodeSandbox(await store.moves.claim({ userId, id, owner }))),
     claimSetup: async (id, owner, successor) =>
@@ -99,8 +104,20 @@ export const sandboxRecords = (store: SandboxStore, userId: string): SandboxReco
       return found
     },
     put: (sandbox) => store.putRecord(userId, sandbox.id, sandbox),
-    remove: (id) => store.removeRecord(userId, id)
+    remove: (id) => store.removeRecord(userId, id),
+    since: (read) => {
+      let last = read
+      return {
+        ...records,
+        put: async (next) => {
+          if (!(await store.replaceRecord(userId, read.id, last, next)))
+            throw new SandboxChanged(`${read.name} changed while Codevisor was checking on it`)
+          last = next
+        }
+      }
+    }
   }
+  return records
 }
 
 export const isStanding = (sandbox: Sandbox): boolean =>

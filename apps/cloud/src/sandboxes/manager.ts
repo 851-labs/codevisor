@@ -34,11 +34,10 @@ import {
   checkpointActiveSandbox,
   cleanFailedProvision,
   destroySandbox,
-  finishWaitingDestroy,
   releaseUnplaced,
   resumeDestroy
 } from "./teardown.js"
-import { lostSandbox, tendSandbox } from "./tend.js"
+import { lostSandbox, tendLatest } from "./tend.js"
 import { archivedOrigin, workspaceFor } from "./workspace-recovery.js"
 
 export interface SandboxManager {
@@ -473,8 +472,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
           continue
         }
         busy.set(key(sandbox.id), "checking")
-        const tended = sandbox.destroyWaitsForDevice === true ? finishWaitingDestroy : tendSandbox
-        const lost = await tended(deps, sandbox)
+        const lost = await tendLatest(deps, sandbox.id)
           .catch((cause: unknown) =>
             deps.log(sandbox.id, [`Checking on it failed: ${messageOf(cause)}`])
           )
