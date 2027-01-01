@@ -56,11 +56,13 @@ enum SimulatorRuntime {
   static func selector(_ name: String) -> Selector { NSSelectorFromString(name) }
 
   static func object(_ target: AnyObject, _ name: String) -> AnyObject? {
-    (target as? NSObject)?.perform(selector(name))?.takeUnretainedValue()
+    guard let object = target as? NSObject, object.responds(to: selector(name)) else { return nil }
+    return object.perform(selector(name))?.takeUnretainedValue()
   }
 
   static func implementation<T>(_ target: AnyObject, _ name: String, as type: T.Type) -> T? {
-    guard let cls = object_getClass(target), let method = class_getMethodImplementation(cls, selector(name))
+    guard let object = target as? NSObject, object.responds(to: selector(name)),
+      let cls = object_getClass(target), let method = class_getMethodImplementation(cls, selector(name))
     else { return nil }
     return unsafeBitCast(method, to: type)
   }

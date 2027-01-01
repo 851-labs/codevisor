@@ -27,7 +27,11 @@ final class ScreenSharingVCPTileSession: @unchecked Sendable {
     self.relay = relay
     let clock = ScreenSharingEncoderPresentationClock(
       framesPerSecond: factory.framesPerSecond, shortestGapNs: ScreenSharingVCPRate.shortestFrameGapNs)
-    state = Mutex(ScreenSharingVCPEncoderState(tile: tile, rate: factory.rate, clock: clock))
+    var initial = ScreenSharingVCPEncoderState()
+    initial.tile = tile
+    initial.rate = factory.rate
+    initial.clock = clock
+    state = Mutex(initial)
     session = try factory.make()
     session.sink.onOutput { [weak self] output in self?.didEncode(output) }
   }

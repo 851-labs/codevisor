@@ -80,7 +80,7 @@ public final class ScreenSharingMetrics: @unchecked Sendable {
 
   public func snapshot() -> Snapshot {
     let (counters, labels, samples) = lock.withLock {
-      (counterValues, labelValues, samples.mapValues { $0.withUnsafeBufferPointer(Array.init) })
+      (counterValues, labelValues, self.samples.mapValues { $0.withUnsafeBufferPointer(Array.init) })
     }
     return Snapshot(counters: counters, labels: labels, timings: samples.mapValues(Self.timing))
   }

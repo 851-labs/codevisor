@@ -1,4 +1,7 @@
-import CodevisorCore
+import CodevisorClient
+#if canImport(CodevisorCore)
+  import CodevisorCore
+#endif
 import CoreGraphics
 import Foundation
 import OSLog

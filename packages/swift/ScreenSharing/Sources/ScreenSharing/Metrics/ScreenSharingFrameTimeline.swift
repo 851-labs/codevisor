@@ -56,7 +56,7 @@ public final class ScreenSharingFrameTimeline: @unchecked Sendable {
   }
 
   public func summary() -> ScreenSharingFrameTimelineSummary? {
-    let (records, unpresented) = lock.withLock { (retained(after: 0), unpresented) }
+    let (records, unpresented) = lock.withLock { (retained(after: 0), self.unpresented) }
     return ScreenSharingFrameTimelineSummary(records: records, unpresentedFrames: unpresented)
   }
 

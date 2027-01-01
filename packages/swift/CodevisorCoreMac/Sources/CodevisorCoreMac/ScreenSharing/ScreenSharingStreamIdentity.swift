@@ -34,7 +34,7 @@ final class ScreenSharingStreamIdentity {
   }
 
   static var updateNeeded: Reply {
-    ScreenSharingHostRefusal.viewerUpdateNeeded(machine: ScreenSharingHostService.machineName()).reply
+    ScreenSharingHostRefusal.viewerUpdateNeeded(machine: Host.current().localizedName ?? "this Mac").reply
   }
 
   func refusal(toIdentify request: Request) -> Reply? {
@@ -92,12 +92,6 @@ final class ScreenSharingStreamIdentity {
     guard let token = request.session else { return nil }
 
     return endings.last { Self.matches($0.token, token) }?.reply
-  }
-
-  static func mediaEndpointKey() async -> String? {
-    guard let endpoint = await ScreenSharingMediaEndpoint.shared.ready() else { return nil }
-
-    return ScreenSharingMediaEndpoint.address(of: endpoint).endpointId
   }
 
   private static func matches(_ token: String, _ candidate: String) -> Bool {

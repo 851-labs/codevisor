@@ -10,6 +10,13 @@ import Foundation
 final class Companion: @unchecked Sendable {
   static let shared = Companion()
   let serial = DispatchQueue(label: "codevisor.mac-host.bridge")
+  private let computer = BridgeWake()
+  private let screens = BridgeWake()
+
+  func wake(_ lane: BridgeLane) -> BridgeWake {
+    lane == .computerUse ? computer : screens
+  }
+
   private var listener: (BridgeSocket, DispatchSourceRead)?
   private var peers: [UInt64: BridgePeer] = [:]
   private var nextPeer: UInt64 = 1
@@ -22,6 +29,7 @@ final class Companion: @unchecked Sendable {
     source.setEventHandler { [weak self] in self?.acceptOne(socket) }
     source.setCancelHandler { close(socket.fd) }
     listener = (socket, source)
+    for lane in BridgeLane.allCases { wake(lane).start() }
     source.activate()
     return true
   }
@@ -64,6 +72,7 @@ final class Companion: @unchecked Sendable {
     listener = nil
     source.cancel()
     for key in Array(peers.keys) { drop(key) }
+    for lane in BridgeLane.allCases { wake(lane).stop() }
     socket.remove()
   }
 
@@ -71,6 +80,7 @@ final class Companion: @unchecked Sendable {
     guard let peer = peers.removeValue(forKey: key) else { return }
     peer.closePeer()
     queue.disconnected(key, lanes: peer.lanes)
+    for lane in peer.lanes { wake(lane).signal() }
   }
 
   private func read(_ key: UInt64) {
@@ -94,6 +104,7 @@ final class Companion: @unchecked Sendable {
         let lane: BridgeLane = kind == "screenSharing" ? .screenSharing : .computerUse
         if queue.enqueue(data, peer: key, id: id, lane: lane) {
           peer.lanes.insert(lane)
+          wake(lane).signal()
         } else if !peer.write(["id": id, "error": "The Mac app is busy."]) {
           return drop(key)
         }

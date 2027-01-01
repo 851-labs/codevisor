@@ -194,8 +194,12 @@ fn Workers.run_while(
 } {
     let servers = folders.servers()
     scope {
-        let companion = fork { run_companion(folders.server_data) }
-        defer std.tasks.Task.cancel(move companion)
+        let hosting = std.os.target_os() == MAC_OS && mac_host.start(folders.server_data)
+        let companion = fork { if hosting { run_companion(folders.server_data) } }
+        defer {
+            std.tasks.Task.cancel(move companion)
+            if hosting { mac_host.stop() }
+        }
         let starting_server = fork { own.run() }
         defer std.tasks.Task.cancel(move starting_server)
         let searching = fork { find.live.run(k.search_end) }

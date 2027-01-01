@@ -13,9 +13,16 @@ const library = "libCodevisorMacHost.dylib"
 export async function stageHost({ source, output, arch, profile, toolchain, compile, environment }) {
   if (!["arm64", "x64"].includes(arch) || !["debug", "release"].includes(profile)) throw new Error("Unknown Mac host target")
   const hash = createHash("sha256").update(toolchain).update("\0").update(await readFile(fileURLToPath(import.meta.url)))
-  const entries = await readdir(join(source, "Sources"), { recursive: true, withFileTypes: true })
-  const inputs = entries.filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
-  inputs.push(join(source, "Package.swift"))
+  const sharing = join(source, "../ScreenSharing")
+  const inputs = [join(source, "Package.swift"), join(sharing, "Package.swift")]
+  const folders = [
+    join(source, "Sources"), join(sharing, "CZlib"),
+    join(sharing, "Sources/ScreenSharing"), join(sharing, "Sources/ScreenSharingV2")
+  ]
+  for (const folder of folders) {
+    const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+    for (const file of entries) if (file.isFile() || file.isSymbolicLink()) inputs.push(join(file.parentPath, file.name))
+  }
   for (const file of inputs.toSorted()) hash.update("\0").update(relative(source, file)).update("\0").update(await readFile(file))
   const key = ["darwin", arch, profile, hash.digest("hex").slice(0, 20)].join("-")
   const cache = await sharedNativeLibrary({

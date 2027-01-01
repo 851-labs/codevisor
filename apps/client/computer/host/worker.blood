@@ -40,7 +40,12 @@ pub fn run(folder: str)
                 .Answer(ticket, reply) => { let _ = client.mac_host.respond(ticket, reply.clone()) }
             }
         }
-        if request is .None && event is .None { std.tasks.sleep(std.time.millis(20)) ?? return }
+        if request is .None && event is .None {
+            let busy = host.active.len() > 0 || host.pending.len() > 0
+                || host.recordings.entries.any({ entry => entry.capture is .Running(_) })
+            let timeout = if busy { host.next - host.now } else { 0u64 }
+            if !client.mac_host.wait(.ComputerUse, timeout) { return }
+        }
     }
 }
 
