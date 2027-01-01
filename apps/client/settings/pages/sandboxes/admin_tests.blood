@@ -62,3 +62,24 @@ test "the sample settings expose every interrupted setup and every version respo
         assert s.screen is .Profile(_, f) && f.release == version
     }
 }
+
+test "paused workspaces prevent deleting their provider and profile even on a stale confirmation" {
+    let s = loaded()
+    s.account.instances.push(client.sandboxes.Instance {
+        id: "one", workspace: "Ledger", provider: "sample", profile: "small", version: .Missing, power: .Paused
+    })
+    let original = s.account.clone()
+    for target in [Removal.Provider("sample"), .Profile("sample", "small")] {
+        s.on(.Ask(target.clone()))
+        s.on(.Confirm)
+        assert s.change is .Ready && s.account == original
+        let page = s.confirmation(target)
+        let .Sections(groups) = page.body else { return assert false }
+        assert groups[0].buttons.len() == 1 && groups[0].rows.len() == 2 && groups[0].rows[1].title == "Ledger"
+        s.on(.Cancel)
+    }
+    s.account.instances[0].provider = "different"
+    s.on(.Ask(.Profile("sample", "small")))
+    s.on(.Confirm)
+    assert s.change is .Queued(.Save(_), _) && s.account.providers[0].profiles.is_empty()
+}

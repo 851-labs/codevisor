@@ -189,32 +189,43 @@ fn Sandboxes.details(s: Sandboxes, id: str) -> client.settings.rows.Page<Msg> {
 }
 fn Sandboxes.confirmation(s: Sandboxes, removal: Removal) -> client.settings.rows.Page<Msg> {
     let (title, about, button) = match removal {
-        .Provider(_) => ("Delete provider and profiles?", "All profiles on this provider will be removed. Saved chats stay. Remove active sandboxes first.", "Delete Provider")
-        .Profile(_, _) => ("Delete this profile?", "The provider and chat backups stay. Remove sandboxes using this profile first.", "Delete Profile")
-        .Instance(_) => ("Remove the running sandbox?", "The machine and unsaved work are deleted. No new backup will be made. The profile and existing backups stay.", "Remove Sandbox")
+        .Provider(_) => ("Delete provider and profiles?", "Deleting the provider also deletes its profiles. Saved chats stay on your devices.", "Delete Provider")
+        .Profile(_, _) => ("Delete this profile?", "Only this profile will be deleted. The provider, other profiles and saved chats stay.", "Delete Profile")
+        .Instance(_) => ("Remove this sandbox?", "The machine and unsaved work are deleted. No new backup will be made. The profile and existing backups stay.", "Remove Sandbox")
         .Backup(_) => ("Delete the saved chat?", "The backup will no longer be available to restore on your devices. Running machines and profiles stay.", "Delete Saved Chat")
         .Integration(_) => ("Revoke this integration?", "New sandboxes will no longer receive this sign-in. Your other integrations stay.", "Revoke")
-        .Archive(_, _) => ("Archive this sandbox?", "Save a chat backup on authorized devices before removing the machine. The provider and profile stay.", "Archive Sandbox")
+        .Archive(_, _) => ("Archive this sandbox?", "Archiving saves the chat on authorized devices and removes the sandbox. Unpushed changes will be lost. The provider and profile stay.", "Archive Sandbox")
     }
     let group = section(title, [])
     group.note = about
     for p in s.account.providers {
         if removal is .Provider(id) && p.id == id {
-            group.rows.push(client.settings.rows.Row.value("provider", p.name, "${p.profiles.len()} profiles"))
+            let count = if p.profiles.len() == 1 { "1 profile" } else { "${p.profiles.len()} profiles" }
+            group.rows.push(client.settings.rows.Row.value("provider", p.name, count))
         }
         for f in p.profiles {
-            if removal is .Profile(_, key) && key == f.id {
+            if removal is .Profile(id, key) && p.id == id && key == f.id {
                 group.rows.push(client.settings.rows.Row.value("profile", f.name, p.name))
             }
         }
     }
-    for box in s.account.instances {
-        let affected = match removal {
-            .Provider(id) => box.provider == id, .Profile(_, key) => box.profile == key
-            .Instance(id) | .Archive(id, _) => box.id == id
-            .Backup(_) | .Integration(_) => false
+    if s.account.instances.any({ box => removal.blocks(box) }) {
+        group.title = if removal is .Provider(_) { "Provider in use" } else { "Profile in use" }
+        for box in s.account.instances {
+            if removal.blocks(box) {
+                group.rows.push(sandbox_row("work-${box.id}", box.workspace, [
+                    sandbox_button("Archive…", .Archive(box.id.clone()))
+                ]))
+            }
         }
-        if affected { group.rows.push(client.settings.rows.Row.value("work-${box.id}", box.workspace, "Workspace")) }
+        group.note = "Archive each workspace before deleting. Archiving saves the chat and removes the sandbox. Push your changes first."
+        group.buttons = [sandbox_button("Cancel", .Cancel)]
+        return page_of([move group])
+    }
+    for box in s.account.instances {
+        if removal is .Instance(id) | .Archive(id, _) && box.id == id {
+            group.rows.push(client.settings.rows.Row.value("work-${box.id}", box.workspace, "Workspace"))
+        }
     }
     if removal is .Backup(id) && s.account.backups.find({ b => b.id == id }) is .Some(b) {
         group.rows.push(client.settings.rows.Row.value("saved", b.workspace, "Saved chat"))

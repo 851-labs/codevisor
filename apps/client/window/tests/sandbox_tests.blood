@@ -51,7 +51,7 @@ test "no capacity returns to the editable prompt without a new machine" {
     }
 }
 
-test "the provider confirmation names the workspace and rolls back an in-use deletion" {
+test "provider deletion offers to archive the workspace before making any change" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
@@ -60,11 +60,11 @@ test "the provider confirmation names the workspace and rolls back an in-use del
         assert d.shows("Add Provider…")
         d.click("Delete…")
         settle_setup(mut d)
-        assert d.shows("Delete Provider")
+        assert d.shows("Provider in use") && !d.shows("Delete Provider")
         assert d.shows("Review search results")
-        d.click("Delete Provider")
+        d.click("Archive…")
         settle_setup(mut d)
-        assert d.shows("Try Again")
+        assert d.shows("Archive Sandbox") && d.shows("Review search results")
         d.click("Cancel")
         settle_setup(mut d)
         assert d.shows("Orchard")
