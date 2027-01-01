@@ -2699,6 +2699,8 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                     return 0;
                 }
             }
+            // The menu key does what Shift+F10 does, as everywhere in Windows.
+            if (vk == VK_APPS) { vk = VK_F10; mods |= UI_MOD_SHIFT; }
             int32_t named = ui_win_vk_to_key(vk);
             if (named != 0) {
                 win_clear_pending_char(s);
@@ -4031,6 +4033,7 @@ static inline bool ui_win_wrong_owner_thread(bool headless, uint32_t owner_tid, 
 
 // The host of the app itself, in app.inc.
 static uint64_t app_host;
+static void close_app_window(void);
 
 // 3. blood_ui_close
 uint64_t blood_ui_close(uint64_t host) {
@@ -4058,7 +4061,10 @@ uint64_t blood_ui_close(uint64_t host) {
     }
     // Re-entrant close while this thread holds BORROW_SHELL (e.g. inside WM_SIZE -> tl_win_live_fn)
     // defers teardown until the outermost borrow ends instead of self-deadlocking.
-    if (host == app_host) app_host = 0uLL;
+    if (host == app_host) {
+        app_host = 0uLL;
+        close_app_window();
+    }
     (void)ui_host_table_close(&g_shells, host, wake_shell_for_close, close_shell_deferred);
     return 0uLL;
 }

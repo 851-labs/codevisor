@@ -2,9 +2,20 @@
 #include <commctrl.h>
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
+// One without a window of ours opens in front all the same, and with the icon of the app.
+static HRESULT CALLBACK alert_opened(HWND hwnd, UINT what, WPARAM wp, LPARAM lp, LONG_PTR alone) {
+    (void)wp;
+    (void)lp;
+    if (what != TDN_CREATED || !alone) return S_OK;
+    const HICON icon = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    SetForegroundWindow(hwnd);
+    return S_OK;
+}
 enum { ALERT_FIRST = 100, ALERT_CHECKED = 0x10000, ALERT_LIMIT = 32 };
 static bool ask_alert(WinShell *s, uint32_t token, const uint8_t *bytes, uint64_t n) {
-    if (!s->hwnd || !bytes || !n || n > 1024 * 1024) return false;
+    // The app itself has no window. Its dialog stands alone, in the middle of the screen.
+    if (s->headless || !bytes || !n || n > 1024 * 1024) return false;
     Wire wire = {bytes, bytes + n};
     uint32_t critical = take_number(&wire, 1);
     WCHAR *title = take_text(&wire, 4), *message = take_text(&wire, 4), *check = NULL;
@@ -33,6 +44,7 @@ static bool ask_alert(WinShell *s, uint32_t token, const uint8_t *bytes, uint64_
         .pszMainIcon = critical ? TD_WARNING_ICON : NULL,
         .dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION,
         .pButtons = buttons, .cButtons = count,
+        .pfCallback = alert_opened, .lpCallbackData = !s->hwnd,
         .nDefaultButton = buttons[normal ? normal - 1 : cancel ? cancel - 1 : 0].nButtonID,
     };
     int picked = 0;

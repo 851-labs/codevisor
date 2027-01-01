@@ -1,9 +1,102 @@
-// The app itself, beside its windows (host/app.blood): a shell without a window and without a surface, whose inbox
-// works like that of a window.
+// The app itself, beside its windows (host/app.blood): a shell without a surface, whose inbox works like that of a
+// window. It has a window that nobody sees, for what Windows tells an app and no window of ours: clicks on its icon in
+// the notification area, that it came to the front, and that the session ends.
 //
-// Still open here: an icon in the notification area (blood_ui_app_set_item), one copy at a time
-// (blood_ui_app_claim), and UI_EV_ACTIVE. Each answers 0 until then, and an app that nobody could reach any more ends
-// with its last window.
+// Still open here: one copy at a time (blood_ui_app_claim), which answers 0 until then.
+enum { ANSWER_ITEM = 5 };
+// Windows waits 5 s for an answer and then ends the process all the same.
+enum { LONGEST_SESSION_END_MS = 4500 };
+// The icon in the notification area is there as long as it has a menu.
+static struct { HWND hwnd; HMENU menu; uint32_t token; UINT taskbar_made; WCHAR label[128]; } app_item;
+
+static void push_to_app(HostEvent event) {
+    BORROW_SHELL(s, app_host);
+    event.t_ns = mono_ns();
+    if (s) (void)push_event_shell(s, event);
+}
+static bool show_app_item(void) {
+    NOTIFYICONDATAW data = {.cbSize = sizeof data, .hWnd = app_item.hwnd, .uID = 1};
+    const UINT dpi = GetDpiForWindow(app_item.hwnd);
+    data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+    data.uCallbackMessage = WM_TRAY;
+    data.hIcon = LoadImageW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                            GetSystemMetricsForDpi(SM_CYSMICON, dpi), 0);
+    const HICON own = data.hIcon;
+    if (!own) data.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    wcscpy_s(data.szTip, ARRAYSIZE(data.szTip), app_item.label);
+    const bool shows = Shell_NotifyIconW(NIM_MODIFY, &data) || Shell_NotifyIconW(NIM_ADD, &data);
+    if (own) DestroyIcon(own);
+    data.uVersion = NOTIFYICON_VERSION_4;
+    return shows && Shell_NotifyIconW(NIM_SETVERSION, &data);
+}
+static void drop_app_item(void) {
+    NOTIFYICONDATAW data = {.cbSize = sizeof data, .hWnd = app_item.hwnd, .uID = 1};
+    if (!app_item.menu) return;
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    DestroyMenu(app_item.menu);
+    app_item.menu = NULL;
+}
+static BOOL CALLBACK raise_window(HWND hwnd, LPARAM raised) {
+    WCHAR name[32];
+    if (!IsWindowVisible(hwnd) || !GetClassNameW(hwnd, name, ARRAYSIZE(name)) || wcscmp(name, g_wndclass_name)) return TRUE;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    *(bool *)raised = SetForegroundWindow(hwnd);
+    return FALSE;
+}
+static void choose_app_item(int x, int y) {
+    // Without a window in front the menu would stay when somebody clicks beside it.
+    SetForegroundWindow(app_item.hwnd);
+    const uint32_t token = app_item.token;
+    const UINT picked = TrackPopupMenuEx(app_item.menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, app_item.hwnd, NULL);
+    PostMessageW(app_item.hwnd, WM_NULL, 0, 0);
+    if (picked) push_to_app((HostEvent){.kind = EV_MENU, .mods = ANSWER_ITEM, .a = (int32_t)picked, .b = (int32_t)token});
+}
+static LRESULT CALLBACK app_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TRAY && app_item.menu) {
+        const UINT what = LOWORD(lp);
+        if (what == WM_CONTEXTMENU) choose_app_item((short)LOWORD(wp), (short)HIWORD(wp));
+        if (what == NIN_SELECT || what == NIN_KEYSELECT) {
+            bool raised = false;
+            EnumThreadWindows(GetCurrentThreadId(), raise_window, (LPARAM)&raised);
+            push_to_app((HostEvent){.kind = UI_EV_REOPEN, .mods = raised, .a = raised});
+        }
+        return 0;
+    }
+    if (msg == WM_ACTIVATEAPP) push_to_app((HostEvent){.kind = UI_EV_ACTIVE, .a = wp != 0});
+    if (msg == WM_ENDSESSION && wp) push_to_app((HostEvent){.kind = EV_QUIT, .mods = UI_QUIT_APP});
+    // Explorer forgets every icon when it starts again.
+    if (msg == app_item.taskbar_made && app_item.menu) show_app_item();
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+// Windows ends the process once every window has answered WM_ENDSESSION. Ours only note there that the app is to quit, and
+// it saves in its next turns. This one answers late, so that the app has ended by itself before.
+static LRESULT CALLBACK session_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ENDSESSION && wp) Sleep(LONGEST_SESSION_END_MS);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+static HWND unseen_window(const WCHAR *name, WNDPROC proc) {
+    const WNDCLASSW kind = {.lpfnWndProc = proc, .hInstance = GetModuleHandleW(NULL), .lpszClassName = name};
+    RegisterClassW(&kind);
+    return CreateWindowExW(0, name, L"", 0, 0, 0, 0, 0, NULL, NULL, kind.hInstance, NULL);
+}
+static DWORD WINAPI hold_session_end(void *unused) {
+    (void)unused;
+    MSG msg;
+    if (unseen_window(L"BloodUiSessionEnd", session_proc))
+        while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
+    return 0;
+}
+static void open_app_window(void) {
+    app_item.taskbar_made = RegisterWindowMessageW(L"TaskbarCreated");
+    app_item.hwnd = unseen_window(L"BloodUiApp", app_proc);
+    const HANDLE holder = CreateThread(NULL, 0, hold_session_end, NULL, 0, NULL);
+    if (holder) CloseHandle(holder);
+}
+static void close_app_window(void) {
+    drop_app_item();
+    if (app_item.hwnd) DestroyWindow(app_item.hwnd);
+    app_item.hwnd = NULL;
+}
 
 uint64_t blood_ui_app_open(uint64_t how) {
     const bool headless = (how & UI_APP_HEADLESS) != 0;
@@ -27,14 +120,34 @@ uint64_t blood_ui_app_open(uint64_t how) {
         return 0;
     }
     s->self_handle = handle;
-    if (!headless)
+    if (!headless) {
         app_host = handle;
+        open_app_window();
+    }
     return handle;
 }
 // Windows has no Dock. A window has its button in the taskbar by itself.
 uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on) { return 0; }
-uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire_ptr, uint64_t wire_len) {
-    BORROW_SHELL(s, app);
-    return s && s->headless;
+uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *bytes, uint64_t n) {
+    bool headless;
+    {
+        BORROW_SHELL(s, app);
+        if (!s) return 0;
+        headless = s->headless;
+    }
+    if (headless) return 1;
+    drop_app_item();
+    if (!n) return 1;
+    Wire wire = {bytes, bytes + n};
+    free(take_text(&wire, 4)); // The icon is that of the program, in its colors, as for every app there.
+    WCHAR *label = take_text(&wire, 4);
+    HMENU menu = label && wire.p ? decode_menu(wire.p, (uint64_t)(wire.end - wire.p)) : NULL;
+    if (menu) wcsncpy_s(app_item.label, ARRAYSIZE(app_item.label), label, _TRUNCATE);
+    free(label);
+    app_item.menu = menu;
+    app_item.token = (uint32_t)token;
+    if (menu && show_app_item()) return 1;
+    drop_app_item();
+    return 0;
 }
 uint64_t blood_ui_app_claim(const uint8_t *path_ptr, uint64_t path_len, uint64_t wait_ms) { return 0; }

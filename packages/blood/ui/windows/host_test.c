@@ -338,6 +338,43 @@ static void test_picture(uint64_t host, HWND window) {
     }
 }
 
+static BOOL CALLBACK find_app_window(HWND hwnd, LPARAM found) {
+    WCHAR name[32];
+    if (!GetClassNameW(hwnd, name, 32) || wcscmp(name, L"BloodUiApp")) return TRUE;
+    *(HWND *)found = hwnd;
+    return FALSE;
+}
+static HostEvent next_of(uint64_t app, unsigned kind) {
+    HostEvent events[32];
+    const int n = blood_ui_poll(app, 0, events, 32);
+    for (int i = 0; i < n; i++)
+        if (events[i].kind == kind) return events[i];
+    return (HostEvent){0};
+}
+// What only the app itself hears, which it still does once its last window is closed.
+static void test_app(uint64_t app, const uint8_t *menu, size_t size) {
+    HWND hwnd = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), find_app_window, (LPARAM)&hwnd);
+    assert(hwnd && !IsWindowVisible(hwnd));
+    SendMessageW(hwnd, WM_ENDSESSION, FALSE, 0);
+    assert(!next_of(app, UI_INBOX_EV_QUIT).kind);
+    SendMessageW(hwnd, WM_ENDSESSION, TRUE, 0);
+    assert(next_of(app, UI_INBOX_EV_QUIT).mods == UI_QUIT_APP);
+    SendMessageW(hwnd, WM_ACTIVATEAPP, TRUE, 0);
+    assert(next_of(app, UI_EV_ACTIVE).a == 1);
+    uint8_t item[128] = {0, 0, 0, 0, 5, 0, 0, 0, 'T', 'r', 'i', 'a', 'l'};
+    assert(size < sizeof item - 13);
+    memcpy(item + 13, menu, size);
+    assert(!blood_ui_app_set_item(app, 7, item, 12 + size));
+    if (!FindWindowW(L"Shell_TrayWnd", NULL)) return; // Nothing shows icons here.
+    assert(blood_ui_app_set_item(app, 7, item, 13 + size));
+    SendMessageW(hwnd, WM_APP + 2, 0, MAKELPARAM(NIN_SELECT, 1));
+    assert(next_of(app, UI_EV_REOPEN).kind == UI_EV_REOPEN);
+    assert(blood_ui_app_set_item(app, 0, NULL, 0));
+    SendMessageW(hwnd, WM_APP + 2, 0, MAKELPARAM(NIN_SELECT, 1));
+    assert(!next_of(app, UI_EV_REOPEN).kind);
+}
+
 int main(void) {
     test_caret();
     test_touch();
@@ -417,13 +454,14 @@ int main(void) {
     assert(blood_ui_post_event(host, UI_INBOX_EV_MENU, 0, 0, 0));
     SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
     SendMessageW(hwnd, WM_CHAR, 0x00e9, 1);
+    SendMessageW(hwnd, WM_KEYDOWN, VK_APPS, 1);
     SendMessageW(hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(120, 200));
     HostEvent ev[32];
     int n = blood_ui_poll(host, 0, ev, 32);
     blood_ui_stop_clock(0);
     int timed = 0;
     int presses = 0;
-    bool typed = false, moved = false, refreshed = false;
+    bool typed = false, moved = false, refreshed = false, asked_for_menu = false;
     for (int i = 0; i < n; i++) {
         if (ev[i].t_ns == 123456789 && (ev[i].kind == UI_INBOX_EV_MENU || ev[i].kind == UI_INBOX_EV_TEXT))
             ++timed;
@@ -433,12 +471,14 @@ int main(void) {
             ++presses;
         if (ev[i].kind == 8 && ev[i].b == 0xe9)
             typed = true;
+        if (ev[i].kind == UI_INBOX_EV_KEY && ev[i].a == UI_KEY_F10 && ev[i].mods == UI_MOD_SHIFT)
+            asked_for_menu = true;
         if (ev[i].kind == 3)
             moved = true;
     }
     assert(timed == 2);
     assert(presses == 3); // Invoke, Select and Expand. No press for a no-op, disabled or stale item.
-    assert(typed && moved && refreshed);
+    assert(typed && moved && refreshed && asked_for_menu);
     test_layout_text(host, hwnd);
 
     // Runner.rest pumps once for all windows. Each window drains its own events later.
@@ -486,9 +526,11 @@ int main(void) {
     }
     assert(GetTickCount64() - start >= 32);
     blood_ui_close(host);
+    while (blood_ui_poll(app, 1, ev, 32)) {}
     assert(blood_ui_post_event(app, UI_EV_REOPEN, 0, 0, 0));
     assert(blood_ui_poll(app, 1000, ev, 32) == 1 && ev[0].kind == UI_EV_REOPEN);
     assert(!blood_ui_poll(app, 1, ev, 32));
+    test_app(app, bar, sizeof bar);
     blood_ui_close(app);
     assert(!blood_ui_post_event(app, UI_EV_REOPEN, 0, 0, 0));
     uint64_t other = blood_ui_app_open(UI_APP_HEADLESS);

@@ -21,6 +21,10 @@
 
 ![Typing into Settings after opening it from the menu](screens/menu-search.png)
 
+## Verified on Windows
+
+The same mode is called "Notification area mode" there. The icon stays when the window closes and comes back when Explorer starts again. A click opens the window or brings it forward. A right click or Shift+F10 opens the menu, and Quit asks its question without a window.
+
 ## Left
 
 - [ ] (S) Log in and find Codevisor open, with "Open at login" turned on. macOS has it on its list, but nobody has logged in to try.
