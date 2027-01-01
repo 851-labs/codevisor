@@ -1,4 +1,3 @@
-//! The local end of a Codevisor channel. Both programs use the same framed stream.
 use anyhow::{Result, bail};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
