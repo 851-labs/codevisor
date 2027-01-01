@@ -5,8 +5,12 @@ pub service Answers {
     fn take_events() -> Vec<Event>
 }
 pub enum Reply {
+    Browser(BrowserAction)
     Answer { question: str, entries: Map<str, api.QuestionAnswerEntry> }
     Dismiss(str)
     ClearPlan
 }
-pub struct Event { pub id: core.RequestId, pub result: Result<(), api.Failure> }
+pub struct Event { pub id: core.RequestId, pub result: Result<Outcome, api.Failure> }
+@derive(Copy, Eq) pub enum BrowserAction { Check, Extensions, Folder, Install, Store }
+@derive(Copy, Eq) pub enum Chrome { Unavailable, Unsupported, Connected, Development, Store, Replace }
+pub enum Outcome { Sent, Browser(Chrome) }

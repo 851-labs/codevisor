@@ -23,16 +23,43 @@ fn flag_question() -> client.chats.Questionnaire {
 }
 
 priv struct AnswerDesk { serial: u64 = 0, events: Vec<client.answers.Event> = [] }
-pub layer Answers: client.answers.Answers {
+pub layer Answers: client.answers.Answers, client.answers.Archives {
     let desk: std.sync.Mutex<AnswerDesk> = std.sync.Mutex.new(AnswerDesk {})
     fn send(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId,
-        _reply: client.answers.Reply) -> core.RequestId {
+        reply: client.answers.Reply) -> core.RequestId {
         desk.with { mut d =>
             d.serial += 1
             let id = core.RequestId.new(d.serial)
-            d.events.push(client.answers.Event { id, result: .Ok(()) })
+            let result: client.answers.Outcome = match reply {
+                .Browser(.Check) => .Browser(.Development)
+                .Browser(.Install | .Store) => .Browser(.Connected)
+                .Browser(_) => .Browser(.Development)
+                .Answer { .. } | .Dismiss(_) | .ClearPlan => .Sent
+            }
+            d.events.push(client.answers.Event { id, result: .Ok(move result) })
             id
         }
     }
+    let files: std.sync.Mutex<Vec<client.answers.Download>> = std.sync.Mutex.new([])
+    fn prepare(_machine: client.workspaces.MachineId) -> core.RequestId {
+        let id = desk.with { mut d => d.serial += 1; core.RequestId.new(d.serial) }
+        files.with { mut all =>
+            all.push(client.answers.Download { id, result: .Err(.Sample) })
+        }
+        id
+    }
+    fn downloads() -> Vec<client.answers.Download> { files.with { mut all => std.mem.take(mut all) } }
     fn take_events() -> Vec<client.answers.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}
+
+pub fn chrome_workspace() -> client.workspaces.Workspace {
+    workspace("laptop", "emojis", "Check the picker in Chrome", .Question)
+}
+fn chrome_question() -> client.chats.Questionnaire {
+    client.chats.Questionnaire { id: "chrome", questions: [
+        client.chats.Question {
+            id: "browser_preference", title: "Connect Chrome", kind: .Setup(.BrowserExtensionSetup)
+            options: [client.chats.AnswerOption { label: "Open Extensions" }]
+        }
+    ] }
 }

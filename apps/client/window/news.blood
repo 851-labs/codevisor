@@ -16,7 +16,7 @@ pub bundle News = {
     client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
-    client.answers.Answers
+    client.answers.Answers, client.answers.Archives
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -93,6 +93,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else { events.push(.Upload(move e)) }
     }
     for e in move client.answers.Answers.take_events() {
+        if s.launch.chrome.answered(e) { out.push(.ChromeSetup(.Updated)); continue }
         if s.computer_setup.answered(e) { out.push(.ComputerSetup(.Updated)); continue }
         if move s.bots.answered(e) is .Some(m) { out.push(.Bots(move m)) }
         else { events.push(.Answered(move e)) }
@@ -104,6 +105,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     }
     for event in move client.chats.Chats.take_events() {
         let e = move event
+        s.launch.chrome.receive(mut e)
         s.computer_setup.receive(mut e)
         if move s.inspector.history_event(e) is .Some(m) { out.push(.Inspector(move m)) }
         if move s.sidebar.history_event(e) is .Some(m) { out.push(.Sidebar(move m)) }
@@ -111,6 +113,8 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         events.push(.Chat(move e))
     }
     // A synchronous first echo belongs to the page promoted by Sent on the next turn.
+    if s.launch.chrome.files() { out.push(.ChromeSetup(.Updated)) }
+    s.launch.chrome.send()
     s.computer_setup.send()
     let visible = s.side is .Code && s.shown is .NewChat
     let channel = s.chosen.preferences.text(.UpdateChannel)

@@ -19,6 +19,7 @@ pub enum Msg {
     Simulator(client.simulator.Msg)
     Setup(client.desktop_setup.pane.Msg), SetupChanged, PollSetup
     Computer(client.live_view.Msg)
+    ChromeSetup(client.chrome_setup.Msg)
     ComputerSetup(client.computer_setup.Msg)
     Desktop(client.desktop.Msg)
     AddProject(client.add_project.Msg)

@@ -1,0 +1,56 @@
+namespace client.answers.live
+
+pub struct Job { priv id: core.RequestId, priv machine: client.workspaces.MachineId }
+pub layer Archives(line: view worker.ClientEnd<Job, client.answers.Download>): client.answers.Archives {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn prepare(machine: client.workspaces.MachineId) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send(Job { id, machine: machine.clone() }, { j =>
+            client.answers.Download { id: j.id, result: .Err(.Busy) }
+        })
+        id
+    }
+    fn downloads() -> Vec<client.answers.Download> { line.take_events() }
+}
+pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.answers.Download>>, cache: str) needs {
+    client.calls.Addresses, worker.Wake, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    let line = end.recv() ?? return
+    defer worker.WorkerEnd.release(move line)
+    while line.next() is .Some(job) {
+        line.post(client.answers.Download { id: job.id, result: prepare(job, cache) })
+    }
+}
+priv fn prepare(job: Job, cache: str) -> Result<client.answers.Bundle, client.answers.DownloadFailure> needs {
+    client.calls.Addresses, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
+} {
+    if cache.is_empty() { return .Err(.NoCache) }
+    let at = match move client.calls.Addresses.address(job.machine) {
+        .Ok(at) => move at, .Err(why) => return .Err(.Server(move why))
+    }
+    let request = api.Request.new(.Get, "/v1/browser-use/extension/archive")
+    let archive = match move api.live.transfer(at, request, []) {
+        .Ok(data) => move data, .Err(why) => return .Err(.Server(move why))
+    }
+    if !zip(archive.view_of()) { return .Err(.Damaged) }
+    let key = std.Uuid.v4() ?? return .Err(.Directory)
+    let folder = "$cache/extensions/${std.Uuid.text(key)}"
+    let file = "$folder/Codevisor Chrome Extension.zip"
+    std.sys.Fs.make_dir_all(folder) catch { _ => return .Err(.Directory) }
+    std.sys.Fs.write_atomic(file, archive.view_of()) catch { _ => return .Err(.Write) }
+    let icon = api.Request.new(.Get, "/v1/browser-use/extension/icon")
+    if move api.live.transfer(at, icon, []) is .Ok(bytes) {
+        let path = "$folder/icon.png"
+        if bytes.view_of().len <= 1048576 && (try std.sys.Fs.write_atomic(path, bytes.view_of())) is .Ok(_) {
+            return .Ok(client.answers.Bundle { file, icon: "file:$path" })
+        }
+    }
+    .Ok(client.answers.Bundle { file, icon: "" })
+}
+priv fn zip(b: [u8]) -> bool {
+    b.len > 30 && b.len <= 33554432 && b[0] == 80 && b[1] == 75 && b[2] == 3 && b[3] == 4
+}
+test "a server error page never becomes a draggable extension" {
+    assert !zip(std.bytes.of_str("<html>Sorry, this extension is unavailable.</html>"))
+    assert !zip([])
+}

@@ -3,7 +3,7 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    Welcome, WelcomeReady, StartupFailure, DiskAccess
+    Welcome, WelcomeReady, StartupFailure, DiskAccess, ConnectChrome
     Bots, BotEditor, BotMascot, BotProjects, SandboxBot
     ComputerUse, ComputerSetup, NewChat, ImportChats, SandboxClone, SandboxFull, Chat, Links, Tools
     CloseWindow, Tabs, Nested, Agents, Archived, Split, Floating, Drawer, Palette
@@ -15,6 +15,7 @@ namespace client
 }
 priv fn Picture.name(p: Picture) -> str {
     match p {
+        .ConnectChrome => "connect-chrome"
         .DiskAccess => "disk-access"
         .Welcome => "welcome", .WelcomeReady => "welcome-ready", .StartupFailure => "startup-failure"
         .ComputerUse => "computer-use"
@@ -51,6 +52,7 @@ fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
 priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
     let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
     match p {
+        .ConnectChrome => [window.Msg.open(samples.chrome_workspace().id)]
         .DiskAccess => {
             let facts = samples.computer()
             facts.number = 2
@@ -201,6 +203,7 @@ fn App.next_picture(
     let snapshot = if picture is .Agents { samples.with_agents() } else if picture is .History {
         samples.long_snapshot(1)
     } else { samples.snapshot() }
+    if picture is .ConnectChrome { snapshot.workspaces.push(samples.chrome_workspace()) }
     if picture is .ComputerUse { snapshot.workspaces.push(samples.preview_workspace()) }
     if picture is .ComputerSetup { samples.add_computer_setup(mut snapshot) }
     if picture is .Archived {
