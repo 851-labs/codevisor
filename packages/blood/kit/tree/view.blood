@@ -237,13 +237,13 @@ fn State.draw_node(s: State, mut v: ui.View<Msg>, f: FrameContext, r: kit.list.R
                 kit.spinner(mut v, "spinner", "Loading", 14.0, p)
             }
         }
-    } else if !n.status.letter().is_empty() {
+    } else if s.options.shows_status_marks && !n.status.letter().is_empty() {
         let font = p.centered(.Subheadline, ui.FACE_SEMIBOLD)
         let line = p.line_height(.Subheadline)
         let ink = r.color(p, n.status.color(p))
         let at = ui.Rect.new(end, (r.h - line) / 2.0, STATUS_WIDTH, line)
         kit.place_decorative_text(mut v, "mark", n.status.letter(), at, font, ink)
-    } else if e.shows_changes() {
+    } else if s.options.shows_status_marks && e.shows_changes() {
         let look = ui.Style { bg: .Some(r.color(p, kit.Tone.Warning.color(p)).scale_alpha(0.8)), corners: .Circle }
         kit.decoration(
             mut v, "dot", ui.Rect.new(end + STATUS_WIDTH / 2.0 - 3.0, r.h / 2.0 - 3.0, 6.0, 6.0), look

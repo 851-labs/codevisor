@@ -19,6 +19,8 @@ const SPINNER_DELAY_MS: i64 = 300
 }
 
 pub struct Options {
+    /// Status is still announced and colors the file name when its extra mark is hidden.
+    pub shows_status_marks: bool = true
     pub allows_multiple: bool = true
     pub click_action: ClickAction = .Open
     /// Names can be edited. Return does it then, and Command with Down opens.

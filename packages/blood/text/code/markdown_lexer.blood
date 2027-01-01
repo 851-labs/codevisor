@@ -30,7 +30,9 @@ fn lex_markdown(s: [u8], mut out: Vec<LineSpan>) {
     }
     let signs = count_of(s, at, '#', 7)
     if signs > 0 && signs < 7 && (at + signs == s.len() || is_blank(s[at + signs])) {
-        paint(mut out, at, s.len(), .Heading)
+        paint(mut out, at, at + signs, .Punctuation)
+        let title = skip_blank(s, at + signs)
+        if title < s.len() { paint(mut out, title, s.len(), .Heading) }
         return
     }
     let marks = list_mark(s, at)

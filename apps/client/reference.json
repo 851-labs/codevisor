@@ -313,9 +313,8 @@
   "pane-browser": ["press localhost:3000, nested tab", "move 620 110"],
   "pane-editor": [
     "press Add skin tones to the picker, unread",
-    "move 1120 74",
-    "wheel -510 0 0.3",
-    "press Files",
+    "key cmd+t",
+    "press File",
     "press README.md",
     "move 620 110"
   ],

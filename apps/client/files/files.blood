@@ -23,7 +23,7 @@ pub struct State {
     priv reopen: Vec<str> = []
 }
 pub enum Msg {
-    Tree(kit.tree.Msg), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
+    Tree(kit.tree.Msg), Find(ui.Id), Search(str), Refresh, Menu, Drop(ui.DropPhase, Vec<ui.Parcel>)
     Open(kit.tree.Opening), Upload, Chosen, Download, CopyPath, Dismiss
     Poll(u64), Checking(core.RequestId)
     Listing(core.RequestId), Sending(core.RequestId), Slow(core.RequestId), Event(client.workspaces.FileEvent)
@@ -32,11 +32,11 @@ pub enum Out { Open(str, kit.tree.Opening) }
 pub fn State.new() -> State {
     State {
         tree: kit.tree.State.new("Files", kit.tree.Options {
-            empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
+            shows_status_marks: false, empty_text: "Empty Folder", empty_folder_detail: "Empty", selects_disclosure: true
             can_drag: false, can_rename: false, compacts_folders: true, keeps_order: true, row_height: 23.0
         })
         matches: kit.tree.State.new("Matches", kit.tree.Options {
-            can_drag: false, can_rename: false, keeps_order: true, empty_text: "No Matches"
+            shows_status_marks: false, can_drag: false, can_rename: false, keeps_order: true, empty_text: "No Matches"
         })
     }
 }
@@ -167,6 +167,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             s.poll_marks()
             s.refresh_tree()
         }
+        .Find(id) => cmds.focus(id)
         .Search(q) => {
             s.cancel_listing()
             s.load = if q.is_empty() { .Waiting(.Directory(.None)) } else { .Waiting(.Search(q.clone())) }
@@ -243,6 +244,8 @@ fn Load.status(load: Load) -> str {
 pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let look = kit.SearchField { w: std.num.max(60.0, w - 34.0), prompt: "Find files" }
     let small = kit.Button { size: .Small }
+    let browser = v.scope_id().child("browser")
+    let controls = v.hover_within(browser) || v.focus_within(browser) || !s.query.is_empty()
     v.col("browser", ui.Box { h: .Fill, gap: kit.SPACE_S }) { mut v =>
         let status = s.status()
         if s.marks is .Known(changes) && changes.truncated && s.load is .Ready(_) {
@@ -269,7 +272,8 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
             .Status(_) => p.height(.Small) + kit.SPACE_S
             .Idle | .Choosing(_) | .Saving(_) | .Sending(_) | .Active(_, .Quiet(_)) => 0.0
         }
-        let room = std.num.max(1.0, h - extra - progress - p.height(.Large) - kit.SPACE_S)
+        let footer = if controls { p.height(.Large) + kit.SPACE_S } else { 0.0 }
+        let room = std.num.max(1.0, h - extra - progress - footer)
         if s.query.is_empty() && s.tree.has_rows() || s.load is .Ready(_)
             | .Failed(.Directory(.Some(_)), _) | .Offline(.Directory(.Some(_)), _)
             | .Waiting(.Directory(.Some(_))) | .Loading(.Directory(.Some(_)), _) {
@@ -278,6 +282,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
                 v.main_stop()
             }
         } else { v.spacer("space", .Fill, .Fixed(room)) }
+        if !controls { return }
         v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             kit.search_field(mut v, "query", s.query, look, p, { move q => .Search(move q) })
             let button = kit.IconButton { role: .Ghost }
@@ -286,6 +291,7 @@ pub fn State.draw(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Msg>)
     }
     if v.is_focused(s.visible().focus_id()) {
         let command = ui.Mods { cmd: true }
+        v.key_first(.Char('f'), command, .Find(kit.field_id(browser.child("actions").child("query"))))
         v.key_first(.Char('o'), command, .Tree(.Rows(.Key { key: .Down, mods: command })))
     }
     v.describe_name("File Browser")
