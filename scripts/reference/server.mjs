@@ -1,5 +1,6 @@
 import { appendFile } from "node:fs/promises"
 
+import { feedFile, feedPage, feedPost, people } from "./feed.mjs"
 import { fileEntries, uploadedFile, workspaceLinks, workspaceMedia } from "./files.mjs"
 import {
   capabilities,
@@ -72,7 +73,8 @@ const plainRoutes = {
   "/v1/events/cursor": () => ({ cursor: eventCursor }),
   "/v1/cloud": (machine) => ({ connected: true, deviceId: machine.deviceId }),
   "/v1/bots": () => ({ bots: [] }),
-  "/v1/feed": () => ({ threads: [] }),
+  "/v1/feed": feedPage,
+  "/v1/feed/people": () => ({ people }),
   ...settingsRoutes,
   "/v1/sync/harnesses/reconcile": () => ({
     published: [],
@@ -172,7 +174,9 @@ const answer = async (machine, url, request) => {
     chatRecordAnswer(machine, path),
     chatAnswer(machine, path),
     workspaceAnswer(machine, path),
-    accountsAnswer(machine, path)
+    accountsAnswer(machine, path),
+    feedPost(path) ?? notFound,
+    (await feedFile(path)) ?? notFound
   ]
   for (const found of answers) {
     if (found !== notFound) return found
@@ -224,6 +228,7 @@ export const serveMachine = (machine, missingLog) =>
       if (file !== notFound) return new Response(file)
 
       const found = await answer(machine, url, request)
+      if (found instanceof Response) return found
       if (found !== notFound) return Response.json(found)
 
       await appendFile(

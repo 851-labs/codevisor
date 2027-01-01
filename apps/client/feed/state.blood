@@ -20,6 +20,8 @@ pub enum Msg {
     /// The browser was asked to show a page, and whether it did.
     PageAsked(core.RequestId), PageAnswered(client.links.Answer)
     Clock(posts.WallClock)
+    /// The author of a post has no chat here any more.
+    ChatIsGone
     /// An age that shows is another one now. Only the last clock that was set counts.
     Tick(u64)
     Toast(kit.ToastMsg), Tip(kit.TooltipMsg)

@@ -75,6 +75,9 @@ fn count_text(n: u64, max: u64 = MAX_COUNT) -> str {
     if n == 0 { "" } else if n > max { "$max+" } else { "$n" }
 }
 
+/// How wide the badge of `count` comes out for `n`.
+fn count_width<Msg>(mut v: ui.View<Msg>, n: u64, m: Metrics) -> f32 { badge_width(mut v, count_text(n), Badge {}, m) }
+
 /// How many of `what` there are: "unread", "files changed". Nothing for none. VoiceOver hears the whole number.
 pub fn count<Msg>(mut v: ui.View<Msg>, key: str, n: u64, what: str, b: Badge, p: Palette) {
     if n == 0 { return }

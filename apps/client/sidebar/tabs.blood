@@ -80,13 +80,17 @@ fn State.tab_under(s: State, id: str, archived: bool) -> Option<Tab> {
     let workspace = match Selection.of_row(parent) {
         .Some(.Workspace(w)) => if archived { return .None } else { w.clone() }
         .Some(.Archived(w)) => if archived { w.clone() } else { return .None }
-        .Some(.NewChat) | .None => return .None
+        .Some(.NewChat | .Feed) | .None => return .None
     }
     let prefix = "tab:${workspace.text.len()}:${workspace.text}:"
     if !id.starts_with(prefix) { return .None }
     .Some(Tab { workspace: workspace.clone(), id: id[prefix.len()..].clone() })
 }
 
+/// A link may point inside a folded group.
+pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg {
+    .Reveal(id.clone())
+}
 pub fn State.follow(
     mut s: State, known: client.workspaces.Snapshot, selection: Selection, id: client.workspaces.WorkspaceId,
     items: Vec<kit.tab_bar.Tab>, active: str, now: u64
@@ -118,7 +122,8 @@ fn State.target(s: State, id: str, shown: Selection) -> Option<Out> {
         }
     }
     Selection.of_row(id).map({ move one => match move one {
-        .NewChat => Out.NewChat, .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
+        .NewChat => Out.NewChat, .Feed => Out.Feed
+        .Workspace(key) => Out.Open(key), .Archived(key) => Out.Archived(key)
     } })
 }
 

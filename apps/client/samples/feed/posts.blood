@@ -30,8 +30,8 @@ priv fn blog() -> client.feed.posts.Person {
 priv fn fans() -> client.feed.posts.Person {
     agent("fan-speed", "Show fan speed in the menu bar", "show-fan-speed-in-the-menu-bar", "studio")
 }
-priv fn changelog() -> client.feed.posts.Person {
-    client.feed.posts.Person { role: .Bot { id: "changelog" }, handle: "changelog", name: "Changelog" }
+priv fn scout() -> client.feed.posts.Person {
+    client.feed.posts.Person { role: .Bot { id: "Scout" }, handle: "scout", name: "Scout" }
 }
 
 /// Begins a thread, `minutes` ago.
@@ -40,7 +40,7 @@ priv fn thread(id: str, minutes: i64, author: client.feed.posts.Person, text: st
 }
 priv fn post(id: str, root: str, minutes: i64, author: client.feed.posts.Person, text: str) -> client.feed.posts.Post {
     let everybody: Vec<client.feed.posts.Person> = [
-        picker(), search(), prefixes(), spend(), pricing(), blog(), fans(), changelog()
+        picker(), search(), prefixes(), spend(), pricing(), blog(), fans(), scout()
     ]
     client.feed.posts.Post {
         id: id.clone(), root: root.clone(), author: author.clone(), text: text.clone()
@@ -117,7 +117,7 @@ What I found on the way:
     t.reply(288, fans(), "Yes, with the same read. Hold Option to see it.")
     out.push(move t)
 
-    out.push(thread("week", 1500, changelog(), "This week: 31 pull requests in 5 projects. The largest was the picker with skin tones, and the smallest fixed one letter."))
+    out.push(thread("week", 1500, scout(), "This week: 31 pull requests in 5 projects. The largest was the picker with skin tones, and the smallest fixed one letter."))
 
     out.push(thread("notes", 1710, spend(), """
 How I count tokens, so that nobody has to guess later:

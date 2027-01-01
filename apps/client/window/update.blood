@@ -19,6 +19,7 @@ pub fn on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         cmds.after(std.time.millis(20000), .Launch(.Timeout))
     }
     s.follow_computer()
+    s.settle_feed(cmds.now())
     if s.page_index() is .Some(i) {
         let page = s.pages[i]
         s.inspector.follow(page.focused_chat())
@@ -186,8 +187,9 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let old = s.destination()
             let .Some(target) = move out else { return }
             let handled = target is .Saved(_) | .NewChatIn { .. }
-            let focus = enter && target is .Open(_)
+            let focus = enter && target is .Open(_) | .Feed
             s.visit(move target, mut cmds)
+            if focus { s.feed_row_pressed(mut cmds) }
             if focus && s.page_index() is .Some(i) {
                 let id = s.pages[i].id().to_owned()
                 let tab = s.pages[i].selected_id().to_owned()
@@ -202,12 +204,15 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Bots(m) => {
             let old = s.destination()
+            let enter = m is .List(.Press(_)) | .List(.Key(.Enter)) | .List(.Key(.Space))
             let picked = cmds.scope({ (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut c =>
                 s.bots.on(move m, s.known, mut c)
             }
+            if picked && enter { s.feed_row_pressed(mut cmds) }
             if picked { s.record(old) }
             if picked && s.panes.placement(.Sidebar) is .Drawer { s.panes.close_drawer() }
         }
+        .Feed(m) => s.on_feed(move m, mut cmds)
         .Inspector(m) => {
             let choice = m is .Tabs(_) | .Fold(_)
             let previous = s.inspector.tab()
@@ -238,13 +243,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                     s.handle(.Page(s.pages[i].id().to_owned(), move m), mut cmds)
                 }
             }
-            if out is .Some(.Visit(machine, chat)) {
-                let target = client.notifications.Target { machine: machine.clone(), chat: chat.clone() }
-                if s.known.workspaces.any({ w => w.machine == machine &&
-                    w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) }) {
-                    s.open_alert(target, mut cmds)
-                } else { s.handle(.Inspector(client.inspector.Msg.read(machine, chat, "Transcript")), mut cmds) }
-            }
+            if out is .Some(.Visit(machine, chat)) { s.visit_chat(machine, chat, mut cmds) }
             if out is .Some(.Preview(items, at, from)) { s.on_preview(.Open(items.clone(), at, from), mut cmds) }
             if out is .Some(.Open(path, permanent)) && s.page_index() is .Some(i) {
                 if s.known.workspace(s.pages[i].id()) is .Some(w)
@@ -268,8 +267,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.on_page_out(i, move out, mut cmds)
         }
-        .Native(m) => s.natives.on(move m, mut cmds) { move m => .Native(move m) }
-        .Tooltip(m) => s.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
+        .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }
+        .Tooltip(m) => s.overlays.tooltips.on(move m, mut cmds) { move m => .Tooltip(move m) }
         .Resized(w) => s.panes.resize(w)
         .SetAppearance(look) => s.choose(.Appearance, .Text(kit.appearance_id(look)))
         .ToggleHud => s.tools.toggle_hud()
@@ -365,6 +364,7 @@ fn State.visit(mut s: State, move target: client.sidebar.Out, mut cmds: ui.Cmds<
         .Updates => s.open_settings(.Some(client.settings.places.Link.to(.Developer, "update-channel")), mut cmds)
         .NewChatIn { machine, project } => s.handle(.Target(move machine, move project), mut cmds)
         .NewChat => s.show(.NewChat, now)
+        .Feed => s.show(.Feed, now)
         .Open(id) => s.open(id, now)
         .NewTab(id) => {
             s.open(id, now)

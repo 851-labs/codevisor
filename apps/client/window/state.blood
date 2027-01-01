@@ -35,7 +35,7 @@ pub enum Msg {
     OpenAlert(client.notifications.Target)
     /// A command of the menu bar, by its name.
     Run(str), Keys(kit.commands.KeySequenceMsg), Palette(kit.CommandPaletteMsg)
-    Sidebar(client.sidebar.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
+    Sidebar(client.sidebar.Msg), Feed(client.feed.Msg), Inspector(client.inspector.Msg), Panes(client.panes.Msg)
     /// For the page of a workspace, which may not show any more.
     Page(client.workspaces.WorkspaceId, client.pages.Msg)
     Preview(client.preview.Msg)
@@ -55,6 +55,11 @@ pub enum Msg {
 /// As a click on its row in the sidebar.
 pub fn Msg.open(id: client.workspaces.WorkspaceId) -> Msg { .Sidebar(client.sidebar.Msg.open(id)) }
 
+/// What the kit shows over the whole window.
+struct Overlays {
+    tooltips: kit.TooltipState = kit.TooltipState.new()
+    natives: kit.NativeState = kit.NativeState.new()
+}
 pub struct State {
     pub launch: client.welcome.State = client.welcome.State.new()
     priv receipt: Receipt = .None
@@ -82,18 +87,19 @@ pub struct State {
     priv side: Side = .Code
     priv bots: client.bots.State = client.bots.State.new()
     priv sidebar: client.sidebar.State = client.sidebar.State.new()
+    priv feed: client.feed.State
     priv inspector: client.inspector.State = client.inspector.State.new()
     priv preview: client.preview.State = client.preview.State.new()
     priv commands: Commands = Commands.new()
-    priv tooltips: kit.TooltipState = kit.TooltipState.new()
-    priv natives: kit.NativeState = kit.NativeState.new()
+    priv overlays: Overlays = Overlays {}
     priv chosen: Chosen = Chosen.new()
     /// They are open over everything else until a window of their own can have them.
     priv settings: Option<client.settings.State> = .None
 }
-/// `known` is what was seen last, so that the first frame has it.
-pub fn State.new(move known: client.workspaces.Snapshot) -> State {
-    let s = State { known }
+/// `known` is what was seen last, so that the first frame has it. Posts after `read_until_ms` are new.
+pub fn State.new(move known: client.workspaces.Snapshot, read_until_ms: i64 = 0) -> State {
+    let s = State { known, feed: client.feed.State.new(read_until_ms) }
+    s.feed.set_machines(s.known.machines, 0)
     s.show(.NewChat, 0)
     s
 }
@@ -111,7 +117,8 @@ fn State.page_index(s: State) -> Option<u64> {
 pub fn State.title(s: State) -> str {
     if s.simulator is .Some(_) { return "Simulator" }
     if s.desktop is .Some(_) { return "Desktop" }
-    if s.page_index() is .Some(i) { s.pages[i].title().to_owned() } else { "Codevisor" }
+    if s.page_index() is .Some(i) { return s.pages[i].title().to_owned() }
+    if s.shows_feed() { "Feed" } else { "Codevisor" }
 }
 /// Shows a workspace, with the tabs as they were left.
 pub fn State.open(mut s: State, id: client.workspaces.WorkspaceId, now: u64) {

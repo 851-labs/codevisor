@@ -1,6 +1,9 @@
-/// Part: pins and named sections shared by Code and Bots.
+/// Part: what the lists of Code and Bots share: pins, named sections, and the row of the feed.
 Package {
     name: "client.filing"
     caps: []
-    deps: [Dep { name: "client.bot_order" }, Dep { name: "api" }, Dep { name: "core" }]
+    deps: [
+        Dep { name: "client.bot_order" }, Dep { name: "api" }, Dep { name: "core" }
+        Dep { name: "kit", allow_ffi: true }, Dep { name: "client.icons", allow_ffi: true }
+    ]
 }

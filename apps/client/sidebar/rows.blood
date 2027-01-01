@@ -10,18 +10,25 @@ priv const WORKSPACE_INDENTATION: f32 = 7.0
 
 fn Selection.row_id(s: Selection) -> str {
     match s {
-        .NewChat => NEW_CHAT_ROW.clone(), .Workspace(id) => "$WORKSPACE_PREFIX${id.text}"
+        .NewChat => NEW_CHAT_ROW.clone(), .Feed => client.filing.FEED_ROW.clone()
+        .Workspace(id) => "$WORKSPACE_PREFIX${id.text}"
         .Archived(id) => "archived:${id.text}"
     }
 }
 /// What the row opens, or nothing for the row of a machine.
 fn Selection.of_row(id: str) -> Option<Selection> {
     if id == NEW_CHAT_ROW { return .Some(.NewChat) }
+    if id == client.filing.FEED_ROW { return .Some(.Feed) }
     if id.starts_with("archived:") {
         return .Some(.Archived(client.workspaces.WorkspaceId { text: id[9..].clone() }))
     }
     if !id.starts_with(WORKSPACE_PREFIX) { return .None }
     .Some(.Workspace(client.workspaces.WorkspaceId { text: id[WORKSPACE_PREFIX.len()..].clone() }))
+}
+
+/// The row of the feed, or none. True when it is another one than before, which `show` has to draw.
+pub fn State.set_feed(mut s: State, new_posts: Option<u64>) -> bool {
+    std.mem.replace(mut s.new_posts, new_posts) != new_posts
 }
 
 @derive(Copy, Eq) pub enum Grouping { Automatic, Machine, Project, None }
@@ -36,6 +43,7 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
     out[0].height = 30.0
     out[0].accessibility_label = "New Chat"
     out[0].indentation = -1.0
+    if s.new_posts is .Some(n) { out.push(client.filing.feed_row(n)) }
     s.notices(mut out)
     let mode = s.grouping()
     let headings: Vec<kit.navigation.Item> = []
@@ -234,10 +242,21 @@ test "folded machines keep their row and hide their workspaces" {
     s.folded.push(.Machine(home))
     assert [r.id.clone() for r in s.rows(known, .NewChat)] == ["new-chat", "Machines", "machine:m"]
 }
+test "somebody who has the feed finds it under New Chat, with the number of new posts" {
+    let s = State.new()
+    assert s.set_feed(.Some(3)) && !s.set_feed(.Some(3))
+    let rows = s.rows(client.workspaces.Snapshot {}, .NewChat)
+    assert [r.id.clone() for r in rows] == ["new-chat", "feed"]
+    assert rows[1].indicator == .Count(3) && rows[1].accessibility_label == "Feed, 3 new posts"
+    assert s.set_feed(.Some(0)) && s.rows(client.workspaces.Snapshot {}, .NewChat)[1].indicator is .None
+    s.show(client.workspaces.Snapshot {}, .NewChat, 0)
+    assert s.step(.NewChat, false, false) is .Some(.Feed)
+    assert s.set_feed(.None) && s.rows(client.workspaces.Snapshot {}, .NewChat).len() == 1
+}
 test "a row opens what it was made for" {
     let one = Selection.Workspace(client.workspaces.WorkspaceId { text: "a:b" })
     assert Selection.of_row(one.row_id()) == .Some(one)
-    assert Selection.of_row(Selection.NewChat.row_id()) == .Some(Selection.NewChat)
+    for it in [Selection.NewChat, .Feed] { assert Selection.of_row(it.row_id()) == .Some(it.clone()) }
     assert Selection.of_row("machine:m") is .None
 }
 

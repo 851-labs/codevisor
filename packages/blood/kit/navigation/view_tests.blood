@@ -593,3 +593,13 @@ test "an elapsed time refresh updates the slot and the item without touching a n
     assert list.item("timer") is .Some(row) && row.subtitle == "2s"
     assert list.items()[0].subtitle == "2s"
 }
+
+priv fn count_in_row(n: u64) -> ui.Rect {
+    let d = desk(listed([Item { indicator: .Count(n), ..Item.new("a", "Posts", .Doc) }], "a"))
+    d.draw_frames(2)
+    d.scene.rect_of(row_id(d, "a").child("face").child("count").child("at")) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+}
+test "a count at the end of a row grows to the left" {
+    let (few, many) = (count_in_row(3), count_in_row(300))
+    assert few.h > 0.0 && few.w >= few.h && many.w > few.w && many.x + many.w == few.x + few.w
+}

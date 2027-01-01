@@ -6,7 +6,7 @@ const HEADING_CHEVRON: f32 = 22.0
 /// The side of a symbol at the end of a row, and what it takes with the gap before it.
 priv const END_SYMBOL: f32 = 16.0
 priv const TRAILING_STEP: f32 = 23.0
-priv const INDICATOR_STEP: f32 = 21.0
+priv const INDICATOR_GAP: f32 = 5.0
 /// A line of small words.
 priv const SMALL_LINE_HEIGHT: f32 = 14.0
 
@@ -33,9 +33,10 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     let trailing_x = end - END_SYMBOL
     let trails = !item.trailing_symbol.is_none() && !l.shows_actions
     if trails { end -= TRAILING_STEP }
-    let indicator_x = end - END_SYMBOL
+    let indicator_w = if item.indicator is .Count(n) { kit.count_width(mut v, n, p.metrics) } else { END_SYMBOL }
+    let indicator_x = end - indicator_w
     let indicates = !(item.indicator is .None) && !l.shows_actions
-    if indicates { end -= INDICATOR_STEP }
+    if indicates { end = indicator_x - INDICATOR_GAP }
 
     let font = if heading {
         p.font_with_face(.Subheadline, ui.FACE_SEMIBOLD)
@@ -107,7 +108,13 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
 
     let spot = SymbolSpot { x: trailing_x, mid: k.mid, box: END_SYMBOL, size_pt: 12.0, color: quiet }
     if trails { spot.draw(mut v, "trailing", item.trailing_symbol) }
-    if indicates {
+    if indicates && item.indicator is .Count(n) {
+        let h = p.metrics.badge_height
+        let at = ui.Rect.new(indicator_x, k.mid - h / 2.0, indicator_w, h)
+        kit.decoration(mut v, "count", at, ui.Style {}) { mut v =>
+            kit.count(mut v, "count", n, "", kit.Badge { tone: .Accent }, p)
+        }
+    } else if indicates {
         let ink = s.content_color(p, l, item.indicator.tint().color(p))
         SymbolSpot {
             x: indicator_x, size_pt: item.indicator.size(), color: ink, ..spot

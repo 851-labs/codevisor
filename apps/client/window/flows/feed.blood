@@ -1,0 +1,46 @@
+/// The feed in the window. Both lists have a row for it, and it is the same page beside either of them.
+namespace client.window
+
+/// It is there only for somebody who turned it on.
+fn State.has_feed(s: State) -> bool { s.chosen.preferences.is_on(.Feed) }
+fn State.shows_feed(s: State) -> bool { if s.side is .Bots { s.bots.shows_feed() } else { s.shown is .Feed } }
+/// Beside the list that shows.
+fn State.show_feed(mut s: State, now: u64) { if s.side is .Bots { s.bots.open_feed(now) } else { s.show(.Feed, now) } }
+
+/// After every message, whatever it was: the feed hears whether it shows, and both lists how many posts are new.
+fn State.settle_feed(mut s: State, now: u64) {
+    if !s.has_feed() && s.shown is .Feed { s.show(.NewChat, now) }
+    if s.shows_feed() { s.feed.open(now) } else { s.feed.leave() }
+    let new_posts: Option<u64> = if s.has_feed() { .Some(s.feed.unread_count()) } else { .None }
+    if s.sidebar.set_feed(new_posts) { s.sidebar.show(s.known, s.shown, now) }
+    if s.bots.set_feed(new_posts) && s.side is .Bots { s.bots.show(s.known, now) }
+}
+fn State.feed_takes_keyboard(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.shows_feed() { return }
+    s.feed.open(cmds.now())
+    s.on_feed(.TakeKeyboard, mut cmds)
+}
+/// Its row was pressed, which also leads out of a thread.
+fn State.feed_row_pressed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.shows_feed() { return }
+    s.on_feed(.Back, mut cmds)
+    s.feed_takes_keyboard(mut cmds)
+}
+fn State.on_feed(mut s: State, move m: client.feed.Msg, mut cmds: ui.Cmds<Msg>) {
+    let out = cmds.scope({ (move m: client.feed.Msg) -> Msg => .Feed(move m) }) { mut c => s.feed.on(move m, mut c) }
+    let .Some(.OpenChat { machine, chat }) = move out else { return }
+    let old = s.destination()
+    let chat = client.workspaces.ChatId { text: move chat }
+    if s.open_chat(client.notifications.Target { machine: machine.clone(), chat: chat.clone() }, mut cmds) {
+        return s.record(old)
+    }
+    // An archived one can still be read.
+    for w in s.known.archived {
+        if w.machine != machine || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { continue }
+        let id = w.id.clone()
+        s.side = .Code
+        s.show(.Archived(move id), cmds.now())
+        return s.record(old)
+    }
+    s.on_feed(.ChatIsGone, mut cmds)
+}

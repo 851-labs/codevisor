@@ -7,7 +7,9 @@ impl ui.App<Msg> for Page {
     fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) { on(mut page.state, m.clone(), mut cmds) }
 }
 fn open_window(w: f32, known: client.workspaces.Snapshot) -> kit.testing.TestWindow<Page, Msg> {
-    let d = kit.testing.TestWindow.open(w, 820.0, Page { state: State.new(known.clone()) })
+    let d = kit.testing.TestWindow.open(w, 820.0, Page {
+        state: State.new(known.clone(), client.samples.READ_UNTIL_MS)
+    })
     d.send_msg(.Start)
     d
 }
