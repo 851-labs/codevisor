@@ -71,9 +71,11 @@ test "a connected plugin updates its own turn after the agent moved on and a rep
     let machine = r#"{"id":"m","name":"Here"}"#
     let request = "{$info,\"machine\":$machine,\"capabilities\":$capabilities}"
     let card = "{\"id\":\"install\",\"state\":\"pending\",\"request\":$request}"
-    let first = answer("first", "", ",\"pluginSetups\":[$card]")
+    let other = "{\"id\":\"second\",\"state\":\"pending\",\"request\":$request}"
+    let first = answer("first", "", ",\"pluginSetups\":[$card,$other]")
     let next = answer("next", "Working", r#","isGenerating":true"#)
-    let r = Record.of(std.json.decode<api.TranscriptPage>(page(1, [first, next], ""))?)
+    let snapshot = std.json.decode<api.TranscriptPage>(page(1, [first, next], ""))?
+    let r = Record.of(snapshot)
     assert r.request().is_none()
     let .Turn(turn) = r.items[0] else { assert false; return }
     assert turn.parts[0] is .Asked(a) && a.outcome is .Waiting && a.plugin() is .Some(.Catalog("lib"))
@@ -86,7 +88,10 @@ test "a connected plugin updates its own turn after the agent moved on and a rep
             created_at: "2026-01-01T00:00:11.000Z", payload: api.Json { text }
         }, mut outgoing, mut changes)
     }
+    client.chats.prepend_history(mut r.items, items_of(snapshot))
     assert changes.len() == 1 && r.request().is_none()
+    assert r.items[0] is .Turn(t) && t.parts.len() == 2
+    assert r.items[0] is .Turn(t) && t.parts[1] is .Asked(a) && a.request.id == "second" && a.outcome is .Waiting
     assert r.items[0] is .Turn(t) && t.parts[0] is .Asked(a) && a.outcome is .Answered(_)
     assert r.items[1] is .Turn(t) && t.parts.len() == 1 && t.parts[0] is .Said(_)
 }
