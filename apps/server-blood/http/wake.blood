@@ -1,0 +1,51 @@
+namespace server.http
+
+enum Wake { Idle, Scheduled { at: u64 }, Immediate, Both { at: u64 } }
+
+fn Wake.request(mut wake: Wake) {
+    wake = match wake {
+        .Idle | .Immediate => .Immediate,
+        .Scheduled { at } | .Both { at } => .Both { at },
+    }
+}
+
+fn Wake.schedule(mut wake: Wake, at: u64) {
+    wake = match wake {
+        .Idle | .Scheduled { .. } => .Scheduled { at },
+        .Immediate | .Both { .. } => .Both { at },
+    }
+}
+
+fn Wake.deadline(wake: Wake) -> Option<u64> {
+    match wake {
+        .Idle | .Immediate => .None,
+        .Scheduled { at } | .Both { at } => .Some(at),
+    }
+}
+
+fn Wake.take(mut wake: Wake, now: u64) -> bool {
+    match wake {
+        .Idle => return false,
+        .Immediate => wake = .Idle,
+        .Scheduled { at } => {
+            if at > now { return false }
+            wake = .Idle
+        },
+        .Both { at } => wake = if at > now { .Scheduled { at } } else { .Idle },
+    }
+    true
+}
+
+test "an immediate wake retains a future timer and coalesces a due timer" {
+    let wake: Wake = .Idle
+    wake.schedule(2)
+    wake.request()
+    assert wake.take(1)
+    assert !wake.take(1)
+    assert wake.deadline() == .Some(2)
+    wake.request()
+    wake.schedule(4)
+    assert wake.take(4)
+    assert !wake.take(4)
+    assert wake.deadline() is .None
+}

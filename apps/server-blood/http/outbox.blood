@@ -2,7 +2,7 @@ namespace server.http
 
 pub linear struct Outbox { priv state: std.sync.Shared<std.sync.Mutex<Waiting>>, priv waker: std.sys.Waker, priv speech: Speech }
 
-priv struct Waiting { frames: Vec<Vec<u8>>, bytes: u64, stage: Stage, is_woken: bool, wake_at: Option<u64>, is_deaf: bool, masks: u64 }
+priv struct Waiting { frames: Vec<Vec<u8>>, bytes: u64, stage: Stage, wake: Wake, is_deaf: bool, masks: u64 }
 
 @derive(Copy, Eq) enum Stage { Open, Closing, Closed }
 
@@ -32,12 +32,12 @@ pub fn Outbox.close(outbox: Outbox, code: u16, reason: str) {
 }
 
 pub fn Outbox.wake(outbox: Outbox) {
-    outbox.state.with_mutex({ mut waiting => waiting.is_woken = true })
+    outbox.state.with_mutex({ mut waiting => waiting.wake.request() })
     outbox.waker.wake()
 }
 
 pub fn Outbox.wake_at(outbox: Outbox, at_ns: u64) {
-    outbox.state.with_mutex({ mut waiting => waiting.wake_at = .Some(at_ns) })
+    outbox.state.with_mutex({ mut waiting => waiting.wake.schedule(at_ns) })
     outbox.waker.wake()
 }
 
@@ -55,19 +55,16 @@ pub fn Outbox.waiting_bytes(outbox: Outbox) -> u64 { outbox.state.with_mutex({ m
 pub fn Outbox.is_open(outbox: Outbox) -> bool { outbox.state.with_mutex({ mut waiting => waiting.stage == .Open }) }
 
 fn Outbox.new(waker: std.sys.Waker, speech: Speech) -> Outbox needs { std.sys.Clock } {
-    let waiting = Waiting { frames: [], bytes: 0, stage: .Open, is_woken: false, wake_at: .None, is_deaf: false, masks: std.sys.Clock.now() }
+    let waiting = Waiting { frames: [], bytes: 0, stage: .Open, wake: .Idle, is_deaf: false, masks: std.sys.Clock.now() }
     Outbox { state: std.sync.Shared.new_mutex(waiting), waker: waker.share(), speech }
 }
 
-fn Outbox.due(outbox: Outbox) -> Option<u64> { outbox.state.with_mutex({ mut waiting => waiting.wake_at }) }
+fn Outbox.due(outbox: Outbox) -> Option<u64> { outbox.state.with_mutex({ mut waiting => waiting.wake.deadline() }) }
 
 fn Outbox.take(outbox: Outbox, now_ns: u64) -> Taken {
     outbox.state.with_mutex({ mut waiting =>
         waiting.bytes = 0
-        let is_due = waiting.wake_at is .Some(at) && at <= now_ns
-        if is_due { waiting.wake_at = .None }
-        let is_woken = waiting.is_woken || is_due
-        waiting.is_woken = false
+        let is_woken = waiting.wake.take(now_ns)
         Taken { frames: std.mem.replace(mut waiting.frames, []), is_woken, stage: waiting.stage }
     })
 }

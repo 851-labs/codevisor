@@ -14,3 +14,18 @@
 | Known or Chunked | Keep-alive after partial read                       | Drain within the existing limit or close             |
 | Ready            | Keep-alive                                          | Wait up to one minute for the next request           |
 | Any              | Invalid framing, failed I/O, timeout or final close | Leave serving loop                                   |
+
+## Outbox wake requests
+
+| From                                                 | Event                | To and effect                             |
+| ---------------------------------------------------- | -------------------- | ----------------------------------------- |
+| Idle or Immediate                                    | Request a wake       | Immediate                                 |
+| Scheduled or Both                                    | Request a wake       | Both, retaining the deadline              |
+| Idle or Scheduled                                    | Schedule             | Scheduled with the latest deadline        |
+| Immediate or Both                                    | Schedule             | Both with the latest deadline             |
+| Idle                                                 | Take                 | Stay idle without a callback              |
+| Scheduled                                            | Take before deadline | Keep the timer without a callback         |
+| Both                                                 | Take before deadline | Scheduled. Deliver the immediate callback |
+| Immediate, or either timed state at or past deadline | Take                 | Idle. Deliver one callback                |
+
+Input backpressure can pause or resume independently of timers and sends. A caller may ask for an immediate wake without consuming its future deadline.
