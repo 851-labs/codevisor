@@ -2,14 +2,18 @@
 /// A newer edit of the same field replaces the older one. Late replies can't undo it.
 namespace client.pane_sync
 
-@derive(Eq, Show) pub enum Edit { File(str, str), Name(str), Position(str), Simulator(Option<str>) }
+@derive(Eq, Show) pub enum Edit {
+    Browser(str, str), File(str, str), Name(str), Position(str), Simulator(Option<str>)
+}
 enum Progress { Queued, Sending(core.RequestId), Waiting(core.RequestId), Accepted }
 struct Entry { pane: str, edit: Edit, progress: Progress }
 pub struct Edits { priv entries: Vec<Entry> = [] }
 pub fn Edits.new() -> Edits { Edits {} }
 
 priv fn Edit.same_field(a: Edit, b: Edit) -> bool {
-    a is .File(_, _) && b is .File(_, _) || a is .Name(_) && b is .Name(_) || a is .Position(_) && b is .Position(_)
+    a is .Browser(_, _) && b is .Browser(_, _)
+        || a is .File(_, _) && b is .File(_, _)
+        || a is .Name(_) && b is .Name(_) || a is .Position(_) && b is .Position(_)
         || a is .Simulator(_) && b is .Simulator(_)
 }
 pub fn Edits.queue(mut e: Edits, pane: str, move edit: Edit) {
@@ -21,7 +25,8 @@ pub fn Edits.discard(mut e: Edits, pane: str) { e.entries.retain { one => one.pa
 pub fn Edits.observe(mut e: Edits, pane: str, name: str, position: str) {
     e.entries.retain { one =>
         one.pane != pane || match one.edit {
-            .Name(n) => n != name, .Position(p) => p != position, .Simulator(_) | .File(_, _) => true
+            .Name(n) => n != name, .Position(p) => p != position,
+            .Simulator(_) | .File(_, _) | .Browser(_, _) => true
         }
     }
 }
@@ -36,6 +41,18 @@ pub fn Edits.observe_file(mut e: Edits, pane: str, path: str) -> bool {
 }
 pub fn Edits.file_pending(e: Edits, pane: str) -> bool {
     e.entries.any { one => one.pane == pane && one.edit is .File(_, _) }
+}
+
+pub fn Edits.browser(e: Edits, pane: str) -> Option<(str, str)> {
+    for one in e.entries {
+        if one.pane == pane && one.edit is .Browser(title, url) { return .Some((title.clone(), url.clone())) }
+    }
+    .None
+}
+
+pub fn Edits.observe_browser(mut e: Edits, pane: str, address: str) -> bool {
+    e.entries.retain { one => one.pane != pane || !(one.edit is .Browser(_, url) && url == address) }
+    e.entries.any { one => one.pane == pane && one.edit is .Browser(_, _) }
 }
 
 pub fn Edits.observe_device(mut e: Edits, pane: str, udid: Option<str>) -> bool {
@@ -60,6 +77,7 @@ pub fn Edits.send(
     let i = e.entries.find_index({ one => one.progress is .Queued }) ?? return .None
     let one = e.entries[i]
     let write: Write = match one.edit {
+        .Browser(title, address) => .Browser(title.clone(), address.clone())
         .File(title, path) => .File(title.clone(), path.clone())
         .Name(n) => .Rename(n.clone()), .Position(p) => .Position(p.clone()), .Simulator(id) => .Simulator(id.clone())
     }
@@ -94,6 +112,7 @@ pub fn Edits.refresh(mut e: Edits, before: client.workspaces.Tab, now: client.wo
         one.pane != now.id.text || one.progress is .Sending(_) | .Accepted || match one.edit {
             .Name(_) => before.stored_title == now.stored_title
             .Position(_) => before.position == now.position
+            .Browser(_, _) => before.content == now.content
             .File(_, _) | .Simulator(_) => true
         }
     }
@@ -117,5 +136,5 @@ pub fn Edits.retry(mut e: Edits, id: core.RequestId) {
 }
 
 pub fn Edits.has_fields(e: Edits) -> bool {
-    e.entries.any { one => one.edit is .Name(_) | .Position(_) }
+    e.entries.any { one => one.edit is .Name(_) | .Position(_) | .Browser(_, _) }
 }

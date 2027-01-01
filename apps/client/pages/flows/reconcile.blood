@@ -19,6 +19,7 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
             // Promotion may reach navigation before the POST reply hands the prompt to delivery.
             if s.tabs[i].leaves[j].content is .Side(draft) && draft.pending() { continue }
             if item.content is .File { path } && s.edits.observe_file(item.id.text, path) { continue }
+            if item.content is .Browser { address } && s.edits.observe_browser(item.id.text, address) { continue }
             if item.content is .Simulator { udid } {
                 if s.edits.observe_device(item.id.text, udid) { continue }
                 if s.tabs[i].leaves[j].descriptor == item.content {
@@ -54,6 +55,12 @@ pub fn State.reconcile(mut s: State, w: client.workspaces.Workspace, now: u64) {
         if s.removals.any({ r => r.id == item.id.text }) { continue }
         if s.locate(item.id.text) is .Some((i, j)) {
             if naming == .Some(item.stored_title.clone()) { s.tabs[i].name = .None }
+            // The first page may finish while its initial PUT is still waiting for navigation.
+            let leaf = s.tabs[i].leaves[j]
+            if leaf.origin is .Publishing(_, _) && item.content is .Browser { address: first }
+                && leaf.descriptor is .Browser { address } && address != first {
+                s.edits.queue(item.id.text, .Browser(leaf.title.clone(), address.clone()))
+            }
             s.tabs[i].leaves[j].origin = .Shared(item.id.text.clone())
             continue
         }
@@ -183,9 +190,10 @@ fn State.written(mut s: State, a: client.pane_sync.Answer, mut cmds: ui.Cmds<Msg
                 // Keep the open document, including edits. A denied patch must not overwrite it with a picker.
                 s.tabs[i].leaves[j].origin = .Failed { id: key.clone(), reason: reason.clone() }
             }
-            .Simulator(_) => if s.locate(key) is .Some((i, j)) {
+            .Browser(_, _) | .Simulator(_) => if s.locate(key) is .Some((i, j)) {
                 for tab in s.remote {
                     if tab.id.text != key { continue }
+                    s.tabs[i].leaves[j].title = tab.title.clone()
                     s.tabs[i].leaves[j].descriptor = tab.content.clone()
                     s.tabs[i].leaves[j].content = client.contents.State.new(tab.content)
                 }

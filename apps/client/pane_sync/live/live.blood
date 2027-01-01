@@ -14,6 +14,12 @@ impl client.calls.Question<client.pane_sync.Answer> for Question {
             .Open { title, content, resource } => api.put_workspace_pane(
                 w, pane, client.pane_sync.record(title, content, resource)
             )
+            .Browser(title, address) => {
+                let page = client.pane_sync.record(title, .Browser { address: address.clone() }, "")
+                api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
+                    title: .Some(move page.title), metadata: .Some(move page.metadata)
+                })
+            }
             .File(title, path) => api.patch_workspace_pane(w, pane, api.UpdateWorkspacePaneRequest {
                 title: .Some(title.clone()), resource_kind: .Some(.Some("file")), resource_id: .Some(.Some(path.clone()))
             })

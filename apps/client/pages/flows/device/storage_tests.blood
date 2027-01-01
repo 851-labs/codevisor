@@ -341,3 +341,32 @@ test "restart keeps the last browser address on this device and skips sign-in ca
     let private = s.device_layout() ?? return assert false
     assert !private.contains("secret")
 }
+
+test "reopening a shared browser uses the last public visit even before its acknowledgement" {
+    let w = scratch_workspace()
+    w.tabs[0].content = .Browser { address: "https://example.test/start" }
+    let s = State.new(w)
+    let url = "https://example.test/guide"
+    s.tabs[0].leaves[0].visited("Guide", url, mut s.edits)
+    s.tabs[0].leaves[0].visited("Private title", "https://example.test/return?code=private", mut s.edits)
+    let rows: Vec<PendingField> = []
+    s.collect_fields(mut rows)
+    let text = std.json.encode(rows)
+    assert rows.len() == 1 && !text.contains("private") && !text.contains("Private")
+    let again = State.new(w)
+    again.resume_fields(rows)
+    assert again.title() == "Guide"
+    assert again.tabs[0].leaves[0].content is .Browser(b) && b.address == url
+    w.tabs[0].position = "new"
+    again.reconcile(w, 1)
+    assert again.title() == "Guide" && again.edits.has_fields()
+    w.tabs[0].content = .Browser { address: url.clone() }
+    w.tabs[0].title = "Guide"
+    again.reconcile(w, 2)
+    assert !again.edits.has_fields()
+    w.tabs[0].content = .Browser { address: "https://example.test/newer" }
+    let latest = State.new(w)
+    latest.resume_fields(rows)
+    assert !latest.edits.has_fields()
+    assert latest.tabs[0].leaves[0].content is .Browser(b) && b.address == "https://example.test/newer"
+}
