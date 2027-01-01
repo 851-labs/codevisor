@@ -28,27 +28,29 @@ impl client.calls.Question<client.workspaces.DocumentEvent> for DocumentQuestion
     }
 }
 priv fn read(path: str, reply: api.Reply) -> Result<client.workspaces.Read, api.Failure> {
-    match move reply.read<Disk>() {
-        .Err(.Refused { status: 404, .. }) => .Ok(.Missing)
-        .Err(e) => .Err(move e)
-        .Ok(disk) => {
-            let .Some(content) = move disk.content else {
-                if disk.size > 4 * 1024 * 1024 { return .Ok(.TooLarge) }
-                return .Ok(.Binary)
-            }
-            .Ok(.Open(client.workspaces.Document {
-                content: move content, version: disk.version, writable: disk.writable
-                language: text.Language.of_file(path).name()
-            }))
-        }
+    if reply is .Failed(.Refused { status: 404, .. }) { return .Ok(.Missing) }
+    let disk = match move reply.read<Disk>() { .Ok(d) => move d, .Err(e) => return .Err(move e) }
+    let Disk { content, version, writable, size } = move disk
+    let .Some(value) = move content else {
+        if size > 4 * 1024 * 1024 { return .Ok(.TooLarge) }
+        return .Ok(.Binary)
     }
+    .Ok(.Open(client.workspaces.Document {
+        content: move value, version, writable, language: text.Language.of_file(path).name()
+    }))
 }
 priv fn written(reply: api.Reply) -> Result<client.workspaces.Write, api.Failure> {
-    match move reply.read<Disk>() {
-        .Err(.Refused { status: 409, .. } | .Refused { status: 412, .. }) => .Ok(.Changed)
-        .Err(e) => .Err(move e)
-        .Ok(disk) => .Ok(.Saved(disk.version))
-    }
+    if reply is .Failed(.Refused { status: 409, .. } | .Refused { status: 412, .. }) { return .Ok(.Changed) }
+    let disk = match move reply.read<Disk>() { .Ok(d) => move d, .Err(e) => return .Err(move e) }
+    .Ok(.Saved(disk.version))
+}
+
+test "a live document carries its permission and the version for the next save" {
+    let text = r#"{"content":"file","version":"one","size":4,"writable":false}"#
+    let reply = api.Reply.Answered(api.Json { text })
+    assert read("test.ts", reply) is .Ok(.Open(d)) && !d.writable && d.content == "file"
+    assert written(reply) is .Ok(.Saved("one"))
+    assert written(.Failed(.Refused { status: 409, message: "changed" })) is .Ok(.Changed)
 }
 
 priv fn document_path(folder: Option<str>, path: str) -> Option<str> {
