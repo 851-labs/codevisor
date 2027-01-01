@@ -16,7 +16,7 @@
 - Drag sideways anywhere on a page. The page follows the finger, can be held halfway and turned around, and lands by speed and distance. Past the first and last page it gives way with resistance. The swipe selects the tab it lands on, not the one it passes.
 - Tapping a tab further away slides one page: the far page comes in right beside the one it leaves, and the pages between are not shown.
 - With Reduce Motion a tap fades both page and pill in place. A finger still moves the page.
-- A sideways swipe on a row that has actions of its own opens those actions. Everywhere else it turns the page. Scrolling up and down and the back swipe of a pushed folder or chat are unchanged.
+- A sideways swipe on a row that has actions of its own opens those actions. Everywhere else it turns the page. Scrolling up and down and the back swipe of a pushed folder or chat are unchanged. As in every iPhone list, a finger on a list that still coasts stops it, and the next swipe turns the page.
 - Each page stays loaded once it was shown and keeps its scroll position, and the small header belongs to the page that is scrolled. The pages beside the selected one load ahead. Only pages on screen poll or show a desktop.
 
 ## Storage and service
