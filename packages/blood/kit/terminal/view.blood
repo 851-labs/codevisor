@@ -359,15 +359,18 @@ priv fn State.reply(s: State, move e: ui.InputEvent, f: Frame) -> ui.Reply<Msg> 
         .Leave => if s.hover is .None { .Pass } else { .Send(.Hover(.None)) }
         .Focus => .Send(.Focus(true))
         .Blur => .Send(.Focus(false))
-        .Key { key, .. } => if composing { .Take } else { s.key(key, mods) }
-        .Text { text } => .Send(.Text(move text))
+        .Key { key, .. } => if composing { .Take } else { s.key(key, mods, e.physical) }
+        .Text { text } => {
+            if alt_key(text, mods) is .Some(key) { return s.key(key, mods, ui.PhysicalKey {}) }
+            .Send(.Text(move text))
+        }
         .Paste { text } => if composing { .Take } else { .Send(.Paste(move text)) }
         .Composing { text, .. } => .Send(.Compose(move text))
         _ => .Pass
     }
 }
 
-priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods, physical: ui.PhysicalKey) -> ui.Reply<Msg> {
     match key_use(key, mods, s.selection_drag.has_text()) {
         .Copy => return if s.selection_drag.has_text() { .Send(.Copy) } else { .Pass }
         .SelectAll => return .Send(.SelectAll)
@@ -388,5 +391,5 @@ priv fn State.key(s: State, key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
     }
     // The window goes through its tabs with it.
     if key is .Tab && program_mods(mods).ctrl { return .Pass }
-    .Send(.Key(key, mods))
+    .Send(.Key(program_key(key, physical), mods))
 }

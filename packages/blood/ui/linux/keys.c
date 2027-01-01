@@ -9,7 +9,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 // ui.IME_ON, IME_READ_ONLY, IME_HOLDS_KEYS and IME_COMMANDS in ImeCursor.active, and ui.SECRET_INPUT in its `pad`.
-enum { CARET_IN_TEXT = 1u, CARET_READS = 8u, CARET_HOLDS_KEYS = 16u, CARET_TAKES_COMMANDS = 32u };
+enum { CARET_IN_TEXT = 1u, CARET_READS = 8u, CARET_HOLDS_KEYS = 16u, CARET_TAKES_COMMANDS = 32u, CARET_IN_TERMINAL = 256u };
 #define CARET_IS_SECRET UINT32_MAX
 
 static struct {
@@ -219,6 +219,19 @@ static Key key_of(uint32_t code, typeof(((Key *)0)->how) how) {
 Key keys_named(uint32_t sym, uint32_t mods) {
     return (Key){ .sym = sym, .chord = xkb_keysym_to_lower(sym), .text = xkb_keysym_to_utf32(sym), .mods = mods, .how = KEY_PRESSED };
 }
+// A letter with Control, Alt or the key with the logo is a shortcut, and types nothing. With Alt the program in a terminal
+// wants to know what it would have typed, such as the > of Alt+Shift+period.
+static void shortcut(Window *w, Key key, uint32_t mods) {
+    uint32_t ch = text_of(key.chord);
+    if (ch >= 'A' && ch <= 'Z') ch += 32u;
+    if (!is_text(ch)) return;
+    HostEvent e = { .kind = UI_INBOX_EV_KEY, .mods = mods, .a = (int32_t)ch, .t_ns = host_now() };
+    if (w->caret.active & CARET_IN_TERMINAL && !(mods & (UI_MOD_CMD | UI_MOD_CTRL)) && is_text(key.text)) {
+        e.kind = UI_INBOX_EV_TEXT;
+        e.b = (int32_t)key.text;
+    }
+    window_push(w, e);
+}
 void keys_enter(Window *w, Key key) {
     const bool repeats = key.how == KEY_REPEATS;
     if (composed(w, key.sym, key.mods, repeats)) return;
@@ -232,10 +245,8 @@ void keys_enter(Window *w, Key key) {
         if (!repeats) (void)blood_ui_toggle_fullscreen(w->handle);
     } else if (name) {
         window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = name, .t_ns = host_now() });
-    } else if (mods & (UI_MOD_CMD | UI_MOD_CTRL)) {
-        uint32_t ch = text_of(sym);
-        if (ch >= 'A' && ch <= 'Z') ch += 32u;
-        if (is_text(ch)) window_push(w, (HostEvent){ .kind = UI_INBOX_EV_KEY, .mods = all, .a = (int32_t)ch, .t_ns = host_now() });
+    } else if (mods & (UI_MOD_CMD | UI_MOD_CTRL | UI_MOD_OPT)) {
+        shortcut(w, key, all);
     } else {
         type(w, key.text, all);
     }

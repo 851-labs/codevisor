@@ -49,6 +49,15 @@ priv fn heard(mods: ui.Mods) -> Heard {
     }
     s.heard
 }
+test "the system hears that an editor is a terminal" {
+    let scene = ui.Scene.open<Heard>(64u64, 300.0, 200.0)
+    let shell = ui.FakeShell {}
+    let s = Terminal {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_terminal)
+    scene.input_with(mut s, .Focus { id: ui.key("root") }, draw_terminal) { mut s, move m, move cmds => s.heard = move m; cmds }
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw_terminal)
+    assert scene.slab.shown.ime_cursor.active == ui.IME_ON | ui.IME_TERMINAL
+}
 test "a terminal gets each key that is not for its clipboard" {
     let (plain, shifted) = (ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true })
     match ui.key_style() {

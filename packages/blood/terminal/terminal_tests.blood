@@ -275,6 +275,8 @@ test "keys send what the program asked for" {
     assert t.key(.F(5), KeyMods { alt: true }) == "\u{1b}[15;3~" && t.key(.Enter, none) == "\r"
     assert t.key(.Letter('c'), KeyMods { ctrl: true }) == "\u{3}" && t.key(.Tab, KeyMods { shift: true }) == "\u{1b}[Z"
     assert t.key(.Letter('b'), KeyMods { alt: true }) == "\u{1b}b" && t.key(.Backspace, none) == "\u{7f}"
+    assert t.key(.Letter('b'), KeyMods { alt: true, shift: true }) == "\u{1b}B"
+    assert t.key(.Letter('>'), KeyMods { alt: true, shift: true }) == "\u{1b}>"
     t.feed(b"\x1b[?1h")
     assert t.key(.Up, none) == "\u{1b}OA" && t.key(.Home, none) == "\u{1b}OH"
     assert t.key(.Up, KeyMods { ctrl: true }) == "\u{1b}[1;5A"

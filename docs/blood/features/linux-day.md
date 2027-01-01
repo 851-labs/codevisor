@@ -12,6 +12,8 @@ The trials ran on Ubuntu 24.04 in a container with an NVIDIA GPU and without a s
 - [x] Typing with dead keys, and Korean and Chinese with ibus and Fcitx5. Return confirms marked text and doesn't send the message.
 - [x] Background mode: the app goes on without a window, with an icon and its menu in the tray of KDE, and of GNOME with the extension that Ubuntu brings. Without a tray another start brings the window. It takes 7 MB then and never wakes up.
 - [x] Open at login, on every desktop that starts programs then. Switched off in the desktop's settings, it is off in ours too.
+- [x] Shortcuts with Alt, and on a French keyboard. Alt and a letter type nothing.
+- [x] A terminal: Alt with letters and signs in bash, such as Alt+F and Alt+., Control on a French keyboard, and Korean, also on a server without a language.
 - [x] Hebrew and Arabic, alone and in one line with English: names, buttons, fields, the caret and the selection.
 - [x] Emoji in color, from a font of pictures as in Ubuntu and from one of shapes as in Fedora.
 - [x] A window that was on a larger screen before, and a first one, fit a small screen with their top in sight.

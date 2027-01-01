@@ -557,6 +557,8 @@ priv fn reveal_and_focus(app_init: RevealApp, target: ui.Id) -> (ui.Id, bool, u3
     let sh = ui.Window.headless(.Dark)
     let w = ui.Scene.open<RevealMsg>(64, 240.0, 240.0)
     w.prefer(.Instant)
+    // The ring is for somebody at the keys.
+    w.eph.hand = .Keys
     let text = ui.OutlineText {}
     let _ = w.step_with(app, mut sh, text, reveal_draw)
     ui.dispatch_with(mut w, mut app, .ShowAndFocus(target), reveal_draw, reveal_on)
@@ -602,6 +604,7 @@ test "cmds.focus waits for a fading-in newly revealed on_click row (#3659)" {
     let sh = ui.Window.headless(.Dark)
     let w = ui.Scene.open<RevealMsg>(64, 240.0, 240.0)
     w.prefer(.Full)
+    w.eph.hand = .Keys
     let text = ui.OutlineText {}
     let row_id = ui.key("root").child("row")
 

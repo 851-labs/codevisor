@@ -77,7 +77,7 @@ pub fn button_from_mods(bits: u32) -> ui.Button {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn input_meta_from_host(ev: HostEvent, now_ns: u64) -> InputMeta {
+priv fn input_meta_from_host(ev: HostEvent, now_ns: u64, keys: ui.KeyLayout) -> InputMeta {
     let time_ns = if ev.t_ns != 0u64 { ev.t_ns } else { now_ns }
     if ev.kind == EV_DOWN || ev.kind == EV_UP {
         InputMeta { button: button_from_mods(ev.mods), mods: mac_mods(ev.mods), time_ns }
@@ -86,7 +86,7 @@ priv fn input_meta_from_host(ev: HostEvent, now_ns: u64) -> InputMeta {
     } else if ev.kind == EV_KEY {
         InputMeta {
             mods: mac_mods(ev.mods), time_ns, repeat: (ev.mods & MOD_REPEAT) != 0u32
-            confirmed: (ev.mods & ui.MOD_CONFIRMED) != 0u32, physical: physical_key(ev)
+            confirmed: (ev.mods & ui.MOD_CONFIRMED) != 0u32, physical: physical_key(ev, keys)
         }
     } else if ev.kind == EV_TEXT {
         let scalar: u32 = if ev.b > 0 { ev.b.to_u32() } else { 0u32 }
@@ -99,9 +99,12 @@ priv fn input_meta_from_host(ev: HostEvent, now_ns: u64) -> InputMeta {
     }
 }
 
-priv fn physical_key(ev: HostEvent) -> ui.PhysicalKey {
+/// `ev` is as shortcuts are written.
+priv fn physical_key(ev: HostEvent, keys: ui.KeyLayout) -> ui.PhysicalKey {
     let code = if ev.kind != EV_MODS && ev.b > 0 { ev.b.to_u32() } else { 0u32 }
-    ui.PhysicalKey { code, caps_lock: ev.mods & ui.MOD_CAPS_LOCK != 0, function: ev.mods & ui.MOD_FUNCTION != 0 }
+    let has_sign = ev.kind != EV_MODS && ev.a > HOST_KEY_SPACE && ev.a < HOST_KEY_UP
+    let typed: u32 = if !has_sign { 0 } else if is_shortcut(ev) { keys.typed(ev.a.to_u32()) } else { ev.a.to_u32() }
+    ui.PhysicalKey { code, typed, caps_lock: ev.mods & ui.MOD_CAPS_LOCK != 0, function: ev.mods & ui.MOD_FUNCTION != 0 }
 }
 
 pub const A11Y_ACT_PRESS: u32 = 1u32
@@ -680,7 +683,8 @@ pub fn HostEvent.input(ev: ui.engine.HostEvent, pointer_x: f32, pointer_y: f32) 
     } else if ev.kind == ui.engine.EV_KEY && ev.a > 0 {
         Option<ui.Input>.Some { value: ui.Input.Key { key: ui.engine.mac_key(ev.a), mods: ui.engine.mac_mods(ev.mods) } }
     } else if ev.kind == ui.engine.EV_TEXT && ev.b > 0 {
-        Option<ui.Input>.Some { value: ui.Input.Key { key: ui.engine.mac_key(ev.b), mods: ui.engine.mac_mods(ev.mods) } }
+        let named = if ui.engine.is_shortcut(ev) { ev.a } else { ev.b }
+        Option<ui.Input>.Some { value: ui.Input.Key { key: ui.engine.mac_key(named), mods: ui.engine.mac_mods(ev.mods) } }
     } else if ev.kind == ui.engine.EV_HOTKEY {
         Option<ui.Input>.Some { value: ui.Input.Key { key: ui.KeyIn.Hotkey { id: ev.a.to_u32() } } }
     } else if ev.kind == ui.engine.EV_SELECT && ev.a >= 0 && ev.b >= ev.a {
@@ -869,12 +873,12 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
     if ev.kind == EV_KEY_UP {
         if ev.a <= 0 { return (false, InputDriver {}, .Done) }
         let time_ns = if ev.t_ns != 0u64 { ev.t_ns } else { w.now_ns }
-        let (drv, pump) = InputDriver.begin_key_up(mut w, mac_key(ev.a), mac_mods(ev.mods), time_ns, physical_key(ev))
+        let (drv, pump) = InputDriver.begin_key_up(mut w, mac_key(ev.a), mac_mods(ev.mods), time_ns, physical_key(ev, w.slab.v.look.keys))
         return (true, move drv, move pump)
     }
     if ev.kind == EV_MODS {
         let time_ns = if ev.t_ns != 0u64 { ev.t_ns } else { w.now_ns }
-        let (drv, pump) = InputDriver.begin_mods(mut w, mac_mods(ev.mods), time_ns, physical_key(ev))
+        let (drv, pump) = InputDriver.begin_mods(mut w, mac_mods(ev.mods), time_ns, physical_key(ev, w.slab.v.look.keys))
         return (true, move drv, move pump)
     }
     if ev.kind == EV_DROP || ev.kind == EV_MENU {
@@ -891,20 +895,25 @@ priv fn begin_host_dispatch<Msg: std.Clone>(
     }
     let .Some(input) = decoded else { return (false, InputDriver {}, .Done) }
     if only_raises(w, ev) { return (false, InputDriver {}, .Done) }
-    let meta = input_meta_from_host(ev, w.now_ns)
+    let meta = input_meta_from_host(ev, w.now_ns, w.slab.v.look.keys)
     let (drv, pump) = InputDriver.begin_input_with_meta(mut w, input, 0u64, meta)
     (true, move drv, move pump)
 }
 
 /// `UI_MOD_SHIFT`.
 priv const SHIFT_BIT: u32 = 2
+/// A letter with Alt on a PC says its key too.
+@budget(max_heap_allocs: 0)
+fn is_shortcut(ev: HostEvent) -> bool {
+    let mods = mac_mods(ev.mods)
+    if ev.kind == EV_TEXT { return mods.opt && ev.a > 0 }
+    (ev.kind == EV_KEY || ev.kind == EV_KEY_UP) && (mods.cmd || mods.ctrl || mods.opt)
+}
 /// The key of a shortcut as shortcuts are written, whatever the person's keyboard types there. See `ui.KeyLayout`.
 @budget(max_heap_allocs: 0)
 priv fn as_written<Msg>(w: ui.Scene<Msg>, ev: HostEvent) -> HostEvent {
-    let mods = mac_mods(ev.mods)
-    let is_shortcut = (ev.kind == EV_KEY || ev.kind == EV_KEY_UP) && (mods.cmd || mods.ctrl || mods.opt)
-    if !is_shortcut || ev.a <= HOST_KEY_SPACE || ev.a >= HOST_KEY_UP { return ev }
-    let key = w.slab.v.look.keys.sign(ev.a.to_u32(), mods.shift)
+    if !is_shortcut(ev) || ev.a <= HOST_KEY_SPACE || ev.a >= HOST_KEY_UP { return ev }
+    let key = w.slab.v.look.keys.sign(ev.a.to_u32(), mac_mods(ev.mods).shift)
     // ⌘+ is ⌘=, whether + needs Shift there or not.
     HostEvent { a: key.to_i32(), mods: if key == '=' { ev.mods & (0xFFFF_FFFF ^ SHIFT_BIT) } else { ev.mods }, ..ev }
 }

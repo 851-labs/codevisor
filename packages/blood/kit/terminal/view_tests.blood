@@ -84,6 +84,35 @@ test "typing goes to the program" {
     assert heard(mut d) == "\u{1b}OA"
 }
 
+test "on a PC a letter with Alt goes to the program with Escape before it" {
+    if ui.key_style() is .Mac { return }
+    let d = room_with(b"$ ")
+    d.click_at(50.0, 50.0)
+    let (alt, shift) = (4u32, 2u32)
+    let typed_keys: [(u32, i32, i32); 4] = [(alt, 'f', 'f'), (alt | shift, 'f', 'F'), (alt | shift, '.', '>'), (alt, ' ', ' ')]
+    for (mods, key, typed) in typed_keys {
+        d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods, a: key, b: typed, t_ns: 0 })
+    }
+    assert heard(mut d) == "\u{1b}f\u{1b}F\u{1b}>\u{1b} "
+}
+
+test "the program gets what the keys of another keyboard type" {
+    let d = room_with(b"$ ")
+    let french = ui.KeyLayout {}
+    french.keys[5] = '-'
+    french.keys[7] = '_'
+    d.scene.set_look(ui.Look { keys: french, ..ui.Look.standard(false) })
+    d.redraw()
+    d.click_at(50.0, 50.0)
+    let control: u32 = if ui.key_style() is .Mac { 8 } else { 1 }
+    // The key for 8 takes back with Control, as _ does in every shell.
+    let keys: [i32; 3] = ['_', '-', 'c']
+    for a in keys {
+        d.send_host_event(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: control, a, b: 0, t_ns: 0 })
+    }
+    assert heard(mut d) == "\u{1f}\u{1f}\u{3}"
+}
+
 test "a paste arrives as one" {
     let d = room_with(b"\x1b[?2004h")
     d.click_at(50.0, 50.0)

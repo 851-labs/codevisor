@@ -215,6 +215,46 @@ static void test_layouts(Window *w) {
         assert(found);
     }
 }
+// What a key is with others held: {+mods name}, and {+mods name types letter} for the program in a terminal.
+static const char *held(Window *w, uint32_t code, uint32_t mods) {
+    static char said[64];
+    HostEvent all[8];
+    said[0] = 0;
+    keys_set_mods(w, mods, 0u, 0u, 0u);
+    press(w, code);
+    const uint64_t n = blood_ui_drain(app, all, 8u);
+    for (uint64_t i = 0; i < n; i++) {
+        const size_t at = strlen(said);
+        if (all[i].kind == UI_INBOX_EV_KEY) (void)snprintf(said + at, sizeof said - at, "{+%u %c}", all[i].mods, all[i].a);
+        if (all[i].kind == UI_INBOX_EV_TEXT) (void)snprintf(said + at, sizeof said - at, "{+%u %c types %c}", all[i].mods, all[i].a ? all[i].a : '-', all[i].b);
+    }
+    keys_set_mods(w, 0u, 0u, 0u, 0u);
+    return said;
+}
+static void use_layout(const char *name) {
+    keys_take_map(xkb_keymap_new_from_names(keys_context(), &(struct xkb_rule_names){ .layout = name }, XKB_KEYMAP_COMPILE_NO_FLAGS));
+}
+static void test_shortcuts(Window *w) {
+    enum { SHIFT = 1u, CTRL = 4u, ALT = 8u, KEY_1 = 10, KEY_F = 41, KEY_PERIOD = 60,
+           IN_TERMINAL = 1u | 256u };
+    use_layout("us");
+    hear();
+    // A shortcut names the key, not what Shift makes of it, and types nothing.
+    assert(!strcmp(held(w, KEY_1, ALT), "{+4 1}") && !strcmp(held(w, KEY_1, SHIFT | ALT), "{+6 1}"));
+    assert(!strcmp(held(w, KEY_F, SHIFT | CTRL), "{+3 f}") && !strcmp(held(w, KEY_1, SHIFT), "{+2 - types !}"));
+    // French types the numbers with Shift, and ui.KeyLayout knows which number a key is.
+    use_layout("fr");
+    assert(!strcmp(held(w, KEY_1, SHIFT | ALT), "{+6 &}") && !strcmp(held(w, KEY_1, 0u), "{+0 - types &}"));
+
+    // The program in a terminal hears what a key types with Alt.
+    assert(blood_ui_set_ime_cursor(app, &(ImeCursor){ .active = IN_TERMINAL }, 1u));
+    assert(!strcmp(held(w, KEY_1, SHIFT | ALT), "{+6 & types 1}"));
+    use_layout("us");
+    assert(!strcmp(held(w, KEY_F, ALT), "{+4 f types f}") && !strcmp(held(w, KEY_F, SHIFT | ALT), "{+6 f types F}"));
+    assert(!strcmp(held(w, KEY_PERIOD, SHIFT | ALT), "{+6 . types >}"));
+    assert(blood_ui_set_ime_cursor(app, &(ImeCursor){ 0 }, 1u));
+    hear();
+}
 
 // Wayland doesn't say which key the input method gives back, so the times tell.
 static void test_marks(void) {
@@ -255,8 +295,7 @@ int main(void) {
     BORROW(w, app);
     assert(w);
     w->desktop = &screen;
-    keys_take_map(xkb_keymap_new_from_names(keys_context(), &(struct xkb_rule_names){ .layout = "us" }, XKB_KEYMAP_COMPILE_NO_FLAGS));
-    hear();
+    test_shortcuts(w);
     told[0] = 0;
 
     // Without a text nobody asks it.
