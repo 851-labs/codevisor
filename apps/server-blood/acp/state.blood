@@ -16,7 +16,7 @@ pub linear struct State {
     pub grok: server.grok.Grok,
     pub cursor: server.cursor.Cursor,
     pub opencode: server.opencode.Subagents,
-    pub goal_turn: Option<Awaited>,
+    pub grok_work: GrokWork,
     pub recovery: Option<Awaited>,
 }
 
@@ -39,7 +39,7 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter,
         grok: server.grok.Grok.new(),
         cursor: server.cursor.Cursor.new(),
         opencode: server.opencode.Subagents.new(),
-        goal_turn: .None,
+        grok_work: .Idle,
         recovery: .None,
     }
 }
@@ -47,12 +47,12 @@ pub fn State.new(client: server.harness.Client, emitter: server.harness.Emitter,
 pub fn State.release(move state: State) {
     let State {
         session, is_attached, client, emitter, agent, metadata, permissions, questions, skills, skills_wait, running_prompts, flavour, grok, cursor,
-        opencode, goal_turn, recovery,
+        opencode, grok_work, recovery,
     } = move state
     server.harness.Client.release(move client)
     server.harness.Emitter.release(move emitter)
     release_awaited(move skills_wait)
-    release_awaited(move goal_turn)
+    GrokWork.release(move grok_work)
     release_awaited(move recovery)
 }
 

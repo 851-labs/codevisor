@@ -1,0 +1,143 @@
+namespace server.acp
+
+pub linear enum GrokWork {
+    Idle,
+    Prompt { id: str },
+    Goal { goal: Awaited },
+    Both { id: str, goal: Awaited },
+    StoppingPrompt { id: str },
+    StoppingGoal { goal: Awaited },
+    StoppingBoth { id: str, goal: Awaited },
+}
+
+fn GrokWork.can_steer(work: GrokWork) -> bool {
+    match work {
+        .Prompt { .. } | .Goal { .. } | .Both { .. } => true,
+        .Idle | .StoppingPrompt { .. } | .StoppingGoal { .. } | .StoppingBoth { .. } => false,
+    }
+}
+
+fn GrokWork.goal_gate(work: GrokWork) -> Option<server.harness.Gate> {
+    match work {
+        .Idle | .Prompt { .. } | .StoppingPrompt { .. } => .None,
+        .Goal { goal } | .Both { goal, .. } | .StoppingGoal { goal } | .StoppingBoth { goal, .. } => .Some(goal.gate.share()),
+    }
+}
+
+fn GrokWork.start_prompt(mut work: GrokWork, turn: str) {
+    let old = std.mem.replace(mut work, .Idle)
+    let id = turn.clone()
+    let next: GrokWork = match move old {
+        .Idle | .Prompt { .. } | .StoppingPrompt { .. } => .Prompt { id },
+        .Goal { goal } | .Both { goal, .. } | .StoppingGoal { goal } | .StoppingBoth { goal, .. } => .Both { id, goal: move goal },
+    }
+    GrokWork.release(std.mem.replace(mut work, move next))
+}
+
+fn GrokWork.start_goal(mut work: GrokWork, move next: Awaited) {
+    let prompt: Option<str> = match work {
+        .Idle | .Goal { .. } | .StoppingGoal { .. } => .None,
+        .Prompt { id } | .Both { id, .. } | .StoppingPrompt { id } | .StoppingBoth { id, .. } => .Some(id.clone()),
+    }
+    let active: GrokWork = if prompt is .Some(id) { .Both { id: id.clone(), goal: move next } } else { .Goal { goal: move next } }
+    GrokWork.release(std.mem.replace(mut work, move active))
+}
+
+fn GrokWork.stop(mut work: GrokWork) {
+    let old = std.mem.replace(mut work, .Idle)
+    let next: GrokWork = match move old {
+        .Idle => .Idle,
+        .Prompt { id } | .StoppingPrompt { id } => .StoppingPrompt { id },
+        .Goal { goal } | .StoppingGoal { goal } => .StoppingGoal { goal: move goal },
+        .Both { id, goal } | .StoppingBoth { id, goal } => .StoppingBoth { id, goal: move goal },
+    }
+    GrokWork.release(std.mem.replace(mut work, move next))
+}
+
+fn GrokWork.end_prompt(mut work: GrokWork, turn: str) -> bool {
+    match work {
+        .Idle | .Goal { .. } | .StoppingGoal { .. } => return false,
+        .Prompt { id } | .StoppingPrompt { id } | .Both { id, .. } | .StoppingBoth { id, .. } => if id != turn { return false },
+    }
+    let old = std.mem.replace(mut work, .Idle)
+    let next: GrokWork = match move old {
+        .Idle | .Prompt { .. } | .StoppingPrompt { .. } => .Idle,
+        .Goal { goal } | .Both { goal, .. } => .Goal { goal: move goal },
+        .StoppingGoal { goal } | .StoppingBoth { goal, .. } => .StoppingGoal { goal: move goal },
+    }
+    GrokWork.release(std.mem.replace(mut work, move next))
+    true
+}
+
+fn GrokWork.end_goal(mut work: GrokWork, turn: str) -> bool {
+    match work {
+        .Idle | .Prompt { .. } | .StoppingPrompt { .. } => return false,
+        .Goal { goal } | .Both { goal, .. } | .StoppingGoal { goal } | .StoppingBoth { goal, .. } => if goal.key != turn { return false },
+    }
+    let next: GrokWork = match work {
+        .Idle | .Goal { .. } | .StoppingGoal { .. } => .Idle,
+        .Prompt { id } | .Both { id, .. } => .Prompt { id: id.clone() },
+        .StoppingPrompt { id } | .StoppingBoth { id, .. } => .StoppingPrompt { id: id.clone() },
+    }
+    GrokWork.release(std.mem.replace(mut work, move next))
+    true
+}
+
+fn GrokWork.release(move work: GrokWork) {
+    match move work {
+        .Idle | .Prompt { .. } | .StoppingPrompt { .. } => {},
+        .Goal { goal } | .Both { goal, .. } | .StoppingGoal { goal } | .StoppingBoth { goal, .. } => Awaited.settle(move goal),
+    }
+}
+
+test "replacing a goal wakes its stopper and ignores the displaced completion" {
+    let first = server.harness.Gate.new()
+    let second = server.harness.Gate.new()
+    let work: GrokWork = .Idle
+    work.start_goal(Awaited.of("first", first))
+    work.stop()
+    assert !work.can_steer()
+    work.start_goal(Awaited.of("second", second))
+    assert first.is_open()
+    assert !work.end_goal("first")
+    assert !second.is_open()
+    assert work.can_steer()
+    assert work.end_goal("second")
+    assert second.is_open()
+    assert !work.can_steer()
+    GrokWork.release(move work)
+    server.harness.Gate.release(move first)
+    server.harness.Gate.release(move second)
+}
+
+test "stopping overlapping work remains nonsteerable in either completion order" {
+    let gate = server.harness.Gate.new()
+    let work: GrokWork = .Idle
+    work.start_goal(Awaited.of("goal", gate))
+    work.start_prompt("prompt")
+    work.stop()
+    assert work.end_prompt("prompt")
+    assert !work.can_steer()
+    assert !gate.is_open()
+    assert work.end_goal("goal")
+    assert gate.is_open()
+    work.start_prompt("next")
+    work.start_goal(Awaited.of("another", gate))
+    work.stop()
+    assert work.end_goal("another")
+    assert !work.can_steer()
+    assert work.end_prompt("next")
+    assert work is .Idle
+    GrokWork.release(move work)
+    server.harness.Gate.release(move gate)
+}
+
+test "releasing work without a reply wakes a stop waiter" {
+    let gate = server.harness.Gate.new()
+    let work: GrokWork = .Idle
+    work.start_goal(Awaited.of("unstarted", gate))
+    work.stop()
+    GrokWork.release(move work)
+    assert gate.is_open()
+    server.harness.Gate.release(move gate)
+}

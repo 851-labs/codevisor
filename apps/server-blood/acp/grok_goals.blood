@@ -75,7 +75,7 @@ priv fn Session.begin_goal_turn(session: Session, command: str, announces: bool)
             state.emitter.output(thought)
         }
         let gate = server.harness.Gate.new()
-        release_awaited(std.mem.replace(mut state.goal_turn, .Some(Awaited.of(turn, gate))))
+        state.grok_work.start_goal(Awaited.of(turn, gate))
         server.harness.Gate.release(move gate)
         let blocks = server.values.list([server.harness.text_content(command)])
         state.client.ask("session/prompt", .Some(server.values.object().with("prompt", blocks).with_text("sessionId", state.session)))
@@ -93,32 +93,28 @@ priv fn GoalRun.finish(move run: GoalRun) needs { server.harness.HarnessHost } f
 
 priv fn State.end_goal_turn(mut state: State, turn: str, reply: Result<server.values.Value, server.harness.Refusal>) needs { server.harness.EmitHost } {
     let session = state.session.clone()
+    let current = state.grok_work.end_goal(turn)
     let end = match reply {
         .Ok(response) => {
-            let events = state.grok.complete_turn(session)
-            state.relay_all(events)
+            if current {
+                let events = state.grok.complete_turn(session)
+                state.relay_all(events)
+            }
             ended(owned_text(response, "stopReason") ?? "")
         },
-        .Err(_) => {
-            state.grok.drop_turn(session)
-            state.grok.take_failure(session) ?? ended("cancelled")
-        },
+        .Err(_) => state.grok.refused_goal(session, current),
     }
     state.emitter.relay(turn_event(session, turn, "ended", server.values.object().with_text("stopReason", end.reason).with_all(end.stop)))
-    let is_current = state.goal_turn is .Some(running) && running.key == turn
-    if !is_current { return }
-    state.grok.is_cancelling = false
-    settle_awaited(std.mem.replace(mut state.goal_turn, .None))
 }
 
 priv fn Session.stop_goal_turn(session: Session) -> bool needs { server.harness.HarnessHost } {
     let running: Option<server.harness.Gate> = session.change { mut state =>
-        let gate: Option<server.harness.Gate> = if state.goal_turn is .Some(goal) { .Some(goal.gate.share()) } else { .None }
+        let gate: Option<server.harness.Gate> = state.grok_work.goal_gate()
         if gate is .Some(_) {
             let id = state.session.clone()
             state.cancel_questions()
             state.grok.drop_turn(id)
-            state.grok.is_cancelling = true
+            state.grok_work.stop()
             state.client.notify("session/cancel", .Some(server.values.object().with_text("sessionId", id)))
         }
         move gate
@@ -129,8 +125,11 @@ priv fn Session.stop_goal_turn(session: Session) -> bool needs { server.harness.
     true
 }
 
-priv fn GoalRun.release(move run: GoalRun) needs { std.sys.Fs } {
+priv fn GoalRun.release(move run: GoalRun) needs { server.harness.HarnessHost } {
     let GoalRun { session, turn, asked } = move run
+    session.change { mut state =>
+        state.end_goal_turn(turn, .Err(server.harness.Refusal { message: "Could not start the goal worker" }))
+    }
     Session.release(move session)
     server.harness.Pending.drop(move asked)
 }

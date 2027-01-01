@@ -1,17 +1,17 @@
 namespace server.acp
 
-pub fn Session.ask_grok(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
+pub fn Session.ask_grok(session: Session, prompt: server.harness.Prompt, gate: server.harness.Gate, turn: str) -> TurnEnd needs { server.harness.HarnessHost } fails { server.harness.Failure } {
     session.change { mut state =>
         state.forget_grok_failure()
-        state.grok.is_prompting = true
+        state.grok_work.start_prompt(turn)
     }
     let outcome = try session.ask_prompt(prompt, gate)
-    let end = session.change { mut state => state.end_grok_prompt(outcome) }
+    let end = session.change { mut state => state.end_grok_prompt(turn, outcome) }
     server.harness.passed(end)?
 }
 
 pub fn Session.steer_grok(session: Session, prompt: server.harness.Prompt) -> bool needs { std.sys.Random } {
-    let can_steer = session.change { mut state => (state.grok.is_prompting || state.goal_turn is .Some(_)) && !state.grok.is_cancelling }
+    let can_steer = session.change { mut state => state.grok_work.can_steer() }
     if !can_steer { return false }
     let asked = server.values.object()
         .with_text("interjectionId", server.harness.new_id())
@@ -48,13 +48,11 @@ priv fn Session.set_grok_model(session: Session, model: str, effort: Option<str>
 pub fn State.forget_grok_failure(mut state: State) {
     let session = state.session.clone()
     let _ = state.grok.take_failure(session)
-    state.grok.is_cancelling = false
 }
 
-priv fn State.end_grok_prompt(mut state: State, outcome: Result<TurnEnd, server.harness.Failure>) -> Result<TurnEnd, server.harness.Failure> needs { server.harness.EmitHost } {
+priv fn State.end_grok_prompt(mut state: State, turn: str, outcome: Result<TurnEnd, server.harness.Failure>) -> Result<TurnEnd, server.harness.Failure> needs { server.harness.EmitHost } {
     let session = state.session.clone()
-    state.grok.is_prompting = false
-    state.grok.is_cancelling = false
+    if !state.grok_work.end_prompt(turn) { return outcome.clone() }
     let end = if outcome is .Err(_) && state.grok.take_failure(session) is .Some(stop) { Result.Ok(stop) } else { outcome.clone() }
     if end is .Ok(_) {
         let events = state.grok.complete_turn(session)
