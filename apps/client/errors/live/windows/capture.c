@@ -11,6 +11,7 @@ static LPTOP_LEVEL_EXCEPTION_FILTER previous;
 static wchar_t file[32768];
 static LONG64 steps;
 static LONG flags;
+static LONG64 server;
 static uint64_t build;
 static HANDLE window, timer;
 
@@ -45,13 +46,14 @@ static size_t trace(char record[1024], CONTEXT context, unsigned kind) {
 #endif
         }
     }
-    return encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), InterlockedCompareExchange(&flags, 0, 0), frames, count);
+    return encode(record, kind, build, InterlockedCompareExchange64(&steps, 0, 0), InterlockedCompareExchange(&flags, 0, 0),
+                  InterlockedCompareExchange64(&server, 0, 0), frames, count);
 }
-uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+uint64_t cv_report_failure(uint8_t kind, uint8_t *out, uint64_t room) {
     if (room < 1024 || pending == INVALID_HANDLE_VALUE) return 0;
     CONTEXT context;
     RtlCaptureContext(&context);
-    return trace((char *)out, context, 6);
+    return trace((char *)out, context, kind);
 }
 static void save(CONTEXT context, unsigned kind) {
     HANDLE fd = InterlockedExchangePointer(&pending, INVALID_HANDLE_VALUE);
@@ -73,6 +75,9 @@ void cv_report_fault(uint8_t kind) {
 }
 void cv_report_flags(uint8_t value) {
     InterlockedExchange(&flags, value);
+}
+void cv_report_server(uint64_t value) {
+    InterlockedExchange64(&server, value);
 }
 void cv_report_note(uint8_t step) {
     if (step > 0 && step <= 36)
@@ -127,6 +132,7 @@ void cv_report_stop(void) {
     }
     InterlockedExchange64(&steps, 0);
     cv_report_flags(0);
+    cv_report_server(0);
 }
 uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
     HANDLE process = GetCurrentProcess();
@@ -152,4 +158,19 @@ uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
     }
     SymCleanup(process);
     return n;
+}
+
+uint64_t cv_report_packaged(char *out, size_t room) {
+    wchar_t path[32768];
+    DWORD n = GetModuleFileNameW(NULL, path, 32768);
+    if (!n || n >= 32768) return room;
+    wchar_t *file = wcsrchr(path, L'\\');
+    if (!file || sizeof L"\\report-build.json" > (size_t)(path + 32768 - file) * sizeof *file) return room;
+    memcpy(file, L"\\report-build.json", sizeof L"\\report-build.json");
+    HANDLE fd = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fd == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : room;
+    DWORD size = 0;
+    BOOL ok = ReadFile(fd, out, (DWORD)room, &size, NULL);
+    CloseHandle(fd);
+    return ok && size ? size : room;
 }

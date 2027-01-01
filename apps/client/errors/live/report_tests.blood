@@ -168,14 +168,14 @@ test "the reporter hides its own calls and compiler hashes" {
         defer disable(path)
         assert Native.start(std.bytes.of_str(path), 456) == 1
         Native.note(5)
-        let .Some(issue) = write_failure() else { return assert false }
+        let .Some(issue) = failure(.Write) else { return assert false }
         let r = std.json.decode<Record>(issue.record)?
         assert r.kind == 6 && r.steps == [5] && !r.frames.is_empty()
         assert std.sys.Fs.read_text(path)?.is_empty()
         Native.report(4)
         Native.stop()
         assert std.json.decode<Record>(std.sys.Fs.read_text(path)?)?.kind == 4
-        assert write_failure() is .None
+        assert failure(.Write) is .None
     }
 }
 
@@ -199,6 +199,37 @@ test "the reporter hides its own calls and compiler hashes" {
             assert raw.contains("\"feature_flags\":\"$joined\"")
         }
         r.flags = 64
+        assert envelope(r, example(), lookup) is .None
+    }
+}
+
+@tag("live") test "the crash keeps its own server version and excludes health reply text" {
+    provide { std.sys.Host, Native } {
+        let path = "start-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer disable(path)
+        assert Native.start(std.bytes.of_str(path), 456) == 1
+        Native.server(server_release("0.1.120"))
+        for kind in [Failure.ServerStart, .Upgrade, .Setup] {
+            let .Some(issue) = failure(kind) else { return assert false }
+            let r = std.json.decode<Record>(issue.record)?
+            assert !r.frames.is_empty()
+            r.frames = [1]
+            let .Some(raw) = envelope(r, example(), lookup) else { return assert false }
+            assert raw.contains("\"server_version\":\"0.1.120\"")
+            assert raw.contains(match kind {
+                .ServerStart => "ServerStartFailed", .Upgrade => "UpgradeFailed"
+                .Setup => "SetupFailed", .Write => "unexpected"
+            })
+        }
+        Native.report(4)
+        Native.stop()
+        let r = std.json.decode<Record>(std.sys.Fs.read_text(path)?)?
+        assert server_name(r.server) == "0.1.120"
+        for text in ["fake-secret", "127.0.0.1", "1.2.3-fake-token", "1.2.3/fake", "0001.2.3", "1.2", ""] {
+            assert server_release(text) == 0
+        }
+        assert server_name(0) == "unknown"
+        r.server = 1000000000000000001
         assert envelope(r, example(), lookup) is .None
     }
 }

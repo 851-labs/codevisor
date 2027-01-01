@@ -75,6 +75,7 @@ function stage() {
   execFileSync("strip", ["--strip-debug", join(staged, "usr/lib/codevisor/codevisor-app")])
   put(join(root, "build/libscreen_channel.so"), "usr/lib/codevisor/libscreen_channel.so", 0o755)
   writeFileSync(join(staged, "usr/lib/codevisor/build"), `${values.build}\n`)
+  writeFileSync(join(staged, "usr/lib/codevisor/report-build.json"), JSON.stringify({ version: values.version.split(/[+-]/)[0], number: values.build, system: "Linux" }))
   put(join(own, `${APP_ID}.desktop`), `usr/share/applications/${APP_ID}.desktop`)
   put(join(own, `${APP_ID}.metainfo.xml`), `usr/share/metainfo/${APP_ID}.metainfo.xml`)
   for (const size of ICON_SIZES) {
