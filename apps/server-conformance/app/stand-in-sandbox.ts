@@ -27,6 +27,7 @@ import { removeSoon } from "./removing.js"
 import { hostChats, type StandInChat, type StandInChats } from "./stand-in-chats.js"
 import { openCloud, type CloudAnswer, type StandInCloud } from "./stand-in-cloud.js"
 import { openTools } from "./tool-machine.js"
+import { windowsEnvironment, windowsStandIn } from "./windows-stand-ins.js"
 
 export const PATIENCE = { timeout: 20_000, interval: 20 }
 const START_MS = 20_000
@@ -278,7 +279,8 @@ export const environmentOf = (base: string, home: string, bin: string): Record<s
   CODEVISOR_PLUGINS_FOLDER: join(base, "plugins"),
   CODEVISOR_NODE: process.execPath,
   CODEVISOR_CONTAINER_PATH: join(base, "no-container"),
-  CODEVISOR_TART_PATH: join(base, "no-tart")
+  CODEVISOR_TART_PATH: join(base, "no-tart"),
+  ...(process.platform === "win32" ? windowsEnvironment(home, bin) : {})
 })
 
 const installAgent = (
@@ -289,6 +291,13 @@ const installAgent = (
   script: object
 ): void => {
   writeFileSync(join(base, `${name}.json`), JSON.stringify(script))
+  if (process.platform === "win32") {
+    const fixture = new URL(`../runner/${fake}.mjs`, import.meta.url)
+    return windowsStandIn(bin, name, fixture, {
+      FAKE_AGENT_SCRIPT: join(base, name + ".json"),
+      FAKE_AGENT_LOG: join(base, name + ".jsonl")
+    })
+  }
   const env = `FAKE_AGENT_SCRIPT="${join(base, `${name}.json`)}" FAKE_AGENT_LOG="${join(base, `${name}.jsonl`)}"`
   writeScript(
     join(bin, name),
