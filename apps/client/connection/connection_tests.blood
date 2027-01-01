@@ -84,7 +84,9 @@ fn wait_for(
     false
 }
 @tag("live") test "a machine is followed through a lost connection and lost events, and seen again at the next start" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses } {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses, SteadyPath
+    } {
         let chat = pane("main", "chat", r#","resourceId":"a""#)
         let asks = records(9, [], [session("a", r#","actionRequired":true"#)], [], r#","deleted":[]"#)
         let folder = std.test.TempDir.with_prefix("seen")?
@@ -151,7 +153,9 @@ fn wait_for(
     }
 }
 @tag("live") test "the server hears what was read, also when it was away for a moment" {
-    provide { std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses } {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport, KnownAddresses, SteadyPath
+    } {
         let chat = pane("main", "chat", r#","resourceId":"a""#)
         let unread = r#","sidebarState":"unread","unreadCount":2,"latestAttentionSequence":3,"lastSeenAttentionSequence":1"#
         let listener = http_client.testing.listen()?

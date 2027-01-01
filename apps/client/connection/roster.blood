@@ -75,7 +75,7 @@ fn follow_remote(
     i: u64, pending: std.sync.Mutex<Vec<Start>>, home: Place
     state: std.sync.Mutex<worker.SharedState<Hub, client.workspaces.MachineUpdate>>, changed: std.sync.Channel<()>
 ) needs {
-    api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
+    api.Transport, AddressBook, Path, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
     let start = pending.with { mut all =>

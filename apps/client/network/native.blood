@@ -1,0 +1,5 @@
+namespace client.network
+
+pub shareable extern service Native {
+    fn generation() -> u64 = "client_path_generation"
+}

@@ -1,8 +1,10 @@
 namespace client.account_sync
 
-/// The two Swift namespaces. Only copy keys whose type and meaning this client knows.
+/// The Swift namespaces. Only copy keys whose type and meaning this client knows.
 @derive(std.Json) pub struct Record {
     pub settings: Vec<api.SyncEntry> = []
+    pub sidebar: Vec<api.SyncEntry> = []
+    pub sections: Vec<api.SyncEntry> = []
     pub flags: Vec<api.SyncEntry> = []
 }
 pub struct Book {
@@ -53,6 +55,8 @@ fn setting_of(list: str, name: str) -> Option<client.preferences.Setting> {
     .None
 }
 fn Book.entries(b: Book, list: str) -> view Vec<api.SyncEntry> {
+    if list == "client-preferences" { return b.record.sidebar }
+    if list == "workspace-sections" { return b.record.sections }
     if list == "settings" { b.record.settings } else { b.record.flags }
 }
 priv fn merge(mut rows: Vec<api.SyncEntry>, entry: api.SyncEntry) -> bool {
@@ -64,6 +68,8 @@ priv fn merge(mut rows: Vec<api.SyncEntry>, entry: api.SyncEntry) -> bool {
 }
 fn Book.adopt(mut b: Book, list: str, entry: api.SyncEntry) -> bool {
     let changed = if list == "settings" { merge(mut b.record.settings, entry) }
+        else if list == "client-preferences" { merge(mut b.record.sidebar, entry) }
+        else if list == "workspace-sections" { merge(mut b.record.sections, entry) }
         else { merge(mut b.record.flags, entry) }
     if changed { b.revision += 1 }
     changed

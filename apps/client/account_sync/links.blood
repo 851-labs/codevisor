@@ -21,7 +21,7 @@ pub fn Book.drive(mut b: Book, hosts: Vec<client.workspaces.Machine>) needs { cl
     }
     for host in hosts {
         if !(host.reach is .Online(_)) { continue }
-        for list in ["settings", "feature-flags"] {
+        for list in ["settings", "feature-flags", "client-preferences", "workspace-sections"] {
             if !b.links.any({ one => one.machine == host.id && one.list == list }) {
                 b.links.push(Link { machine: host.id.clone(), list: list.clone() })
             }
@@ -59,6 +59,13 @@ pub fn Book.answer(
     if doc.namespace_ != list { b.links[i].transfer = .Retry(now + 5000); return [] }
     let changed: Vec<(client.preferences.Setting, client.preferences.Value)> = []
     for e in doc.entries {
+        if list == "workspace-sections" || list == "client-preferences" {
+            if list == "workspace-sections" && (e.key.starts_with("section:") || e.key.starts_with("member:"))
+                || list == "client-preferences" && e.key.starts_with("sidebar.") {
+                let _ = b.adopt(list, e)
+            }
+            continue
+        }
         let setting = setting_of(list, e.key) ?? continue
         let choice = value(setting, e) ?? continue
         if b.adopt(list, e) { changed.push((setting, move choice)) }

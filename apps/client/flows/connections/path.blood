@@ -1,0 +1,5 @@
+namespace client
+
+layer SystemPath: connection.Path needs { network.Native } {
+    fn generation() -> u64 { network.Native.generation() }
+}

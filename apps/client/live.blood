@@ -191,7 +191,7 @@ fn Workers.run_while(
     mac_host.Native, voice.device.Native, screen_media.channel.Native, screen_media.decode.Native
     computer.permissions.Privacy, login_item.LoginItem, sounds.Audio
     projects.storage.Disk, sqlite.Native, profile.Defaults, saving.Image
-    api.Transport, calls.Addresses, connection.AddressBook, updates.OwnUpdates
+    api.Transport, calls.Addresses, connection.AddressBook, connection.Path, updates.OwnUpdates
     worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process
 } {

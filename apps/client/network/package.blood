@@ -1,0 +1,11 @@
+/// Adapter: notice changes of the network and time spent asleep during connection backoff.
+Package {
+    name: "client.network"
+    caps: []
+    ffi: Ffi {
+        symbols: ["client_path_generation"]
+        linux: Link { c_sources: ["linux/path.c"], c_flags: ["-std=c23"] }
+        macos: Link { c_sources: ["mac/path.m"], c_flags: ["-std=c23", "-fobjc-arc"], frameworks: ["Network", "AppKit"] }
+        windows: Link { c_sources: ["windows/path.c"], c_flags: ["-std=c23"], libs: ["iphlpapi"] }
+    }
+}
