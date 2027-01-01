@@ -10,6 +10,7 @@
 typedef struct { int format; uint32_t rate; uint8_t channels; } Sample;
 typedef struct { uint32_t max, length, prebuffer, minimum, fragment; } Buffer;
 typedef void (*Loaded)(void *, uint32_t, void *);
+typedef void (*Changed)(void *, int, uint32_t, void *);
 typedef void (*Done)(void *, int, void *);
 #define PULSE(F) \
  F(void *, mainloop_new, (void)) F(void, mainloop_free, (void *)) \
@@ -25,11 +26,13 @@ typedef void (*Done)(void *, int, void *);
  F(size_t, stream_readable_size,(void *)) F(int,stream_peek,(void *,const void **,size_t *)) \
  F(int, stream_drop,(void *)) F(size_t,stream_writable_size,(void *)) \
  F(int, stream_write,(void *,const void *,size_t,void (*)(void *),int64_t,int)) \
+ F(void,context_set_subscribe_callback,(void *,Changed,void *)) \
+ F(void *,context_subscribe,(void *,int,Done,void *)) \
  F(int, context_errno,(void *))
 
 typedef struct {
     void *lib, *loop, *context, *input, *output;
-    enum { OPENING, LOADING, STREAMS, FAILED, DENIED, CLOSING, CLOSED } state;
+    enum { OPENING, LOADING, STREAMS, REROUTE, FAILED, DENIED, CLOSING, CLOSED } state;
     uint32_t filter;
     uint64_t mode;
     char mic[80], speaker[80];
@@ -50,6 +53,13 @@ static int pump(Device *d) {
     return 1;
 }
 
+static void changed(void *context, int event, uint32_t index, void *p) {
+    (void)context;
+    (void)index;
+    Device *d = p;
+    if (d->state == STREAMS && (event & 15) == 7) d->state = REROUTE;
+}
+
 static void streams(Device *d) {
     const Sample mono = {3, 48000, 1};
     const Buffer attr = { 9600, 3840, 1920, 960, 960 };
@@ -60,6 +70,11 @@ static void streams(Device *d) {
     if (d->mode) {
         d->input = d->stream_new(d->context, "Voice", &mono, NULL);
         if (!d->input || d->stream_connect_record(d->input, d->mic, &attr, 0x2000) < 0) return;
+    }
+    if (d->mode) {
+        d->context_set_subscribe_callback(d->context, changed, d);
+        void *op = d->context_subscribe(d->context, 1 << 7, NULL, NULL);
+        if (op) d->operation_unref(op);
     }
     d->state = STREAMS;
 }
@@ -100,6 +115,8 @@ void cv_voice_close(uint64_t handle) {
     free(d);
 }
 
+void cv_voice_permissions(void) {}
+
 uint64_t cv_voice_open(uint64_t duplex) {
     Device *d = calloc(1, sizeof(*d));
     if (!d) return 0;
@@ -138,6 +155,7 @@ uint64_t cv_voice_status(uint64_t handle) {
             d->operation_unref(op);
         }
     }
+    if (d->state==REROUTE) return 4;
     if (d->state==FAILED) return 3;
     if (d->state==DENIED) return 2;
     if (d->state!=STREAMS) return 0;

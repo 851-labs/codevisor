@@ -1,9 +1,10 @@
 #define COBJMACROS
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
-#include <initguid.h>
+#include <shellapi.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <initguid.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,17 +19,21 @@ typedef struct {
     IAudioClient2 *in, *out;
     IAudioCaptureClient *mic;
     IAudioRenderClient *speaker;
+    IMMDeviceEnumerator *devices;
+    LPWSTR input_id, output_id;
+    ULONGLONG next_check;
     UINT32 capacity;
     HRESULT result;
     uint8_t queue[11520];
     size_t length;
 } Device;
 
-static HRESULT endpoint(IMMDeviceEnumerator *devices, EDataFlow flow, int call, IAudioClient2 **client) {
+static HRESULT endpoint(IMMDeviceEnumerator *devices, EDataFlow flow, int call, IAudioClient2 **client, LPWSTR *id) {
     IMMDevice *device = NULL;
     HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, flow, call ? eCommunications : eMultimedia, &device);
     if (FAILED(hr)) return hr;
-    hr = IMMDevice_Activate(device, &IID_IAudioClient2, CLSCTX_ALL, NULL, (void **)client);
+    if (call) hr = IMMDevice_GetId(device, id);
+    if (SUCCEEDED(hr)) hr = IMMDevice_Activate(device, &IID_IAudioClient2, CLSCTX_ALL, NULL, (void **)client);
     IMMDevice_Release(device);
     if (FAILED(hr)) return hr;
     AudioClientProperties props = {sizeof props, FALSE, call ? AudioCategory_Communications : AudioCategory_Media, 0};
@@ -41,19 +46,21 @@ static HRESULT endpoint(IMMDeviceEnumerator *devices, EDataFlow flow, int call, 
 }
 
 static HRESULT start(Device *d, int duplex) {
-    IMMDeviceEnumerator *devices = NULL;
     HRESULT hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
-                                  &IID_IMMDeviceEnumerator, (void **)&devices);
+                                  &IID_IMMDeviceEnumerator, (void **)&d->devices);
     if (FAILED(hr)) return hr;
-    hr = endpoint(devices, eRender, duplex, &d->out);
-    if (SUCCEEDED(hr) && duplex) hr = endpoint(devices, eCapture, 1, &d->in);
-    IMMDeviceEnumerator_Release(devices);
+    hr = endpoint(d->devices, eRender, duplex, &d->out, &d->output_id);
+    if (SUCCEEDED(hr) && duplex) hr = endpoint(d->devices, eCapture, 1, &d->in, &d->input_id);
     if (SUCCEEDED(hr)) hr = IAudioClient2_GetBufferSize(d->out, &d->capacity);
     if (SUCCEEDED(hr)) hr = IAudioClient2_GetService(d->out, &IID_IAudioRenderClient, (void **)&d->speaker);
     if (SUCCEEDED(hr) && duplex) hr = IAudioClient2_GetService(d->in, &IID_IAudioCaptureClient, (void **)&d->mic);
     if (SUCCEEDED(hr) && duplex) hr = IAudioClient2_Start(d->in);
     if (SUCCEEDED(hr)) hr = IAudioClient2_Start(d->out);
     return hr;
+}
+
+void cv_voice_permissions(void) {
+    ShellExecuteW(NULL, L"open", L"ms-settings:privacy-microphone", NULL, NULL, SW_SHOWNORMAL);
 }
 
 uint64_t cv_voice_open(uint64_t duplex) {
@@ -64,10 +71,29 @@ uint64_t cv_voice_open(uint64_t duplex) {
     return (uint64_t)d;
 }
 
+static int changed(Device *d, EDataFlow flow, LPCWSTR previous) {
+    IMMDevice *current = NULL;
+    if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(d->devices, flow, eCommunications, &current))) return 0;
+    LPWSTR id = NULL;
+    HRESULT result = IMMDevice_GetId(current, &id);
+    IMMDevice_Release(current);
+    int different = SUCCEEDED(result) && id && wcscmp(previous, id) != 0;
+    CoTaskMemFree(id);
+    return different;
+}
+
 uint64_t cv_voice_status(uint64_t handle) {
     Device *d = (Device *)handle;
     if (!d) return 3;
     if (d->result == E_ACCESSDENIED) return 2;
+    if (d->mic && d->input_id && d->output_id) {
+        if (d->result == AUDCLNT_E_DEVICE_INVALIDATED) return 4;
+        ULONGLONG now = GetTickCount64();
+        if (now >= d->next_check) {
+            d->next_check = now + 1000;
+            if (changed(d, eRender, d->output_id) || changed(d, eCapture, d->input_id)) return 4;
+        }
+    }
     return FAILED(d->result) ? 3 : 1;
 }
 
@@ -117,6 +143,9 @@ void cv_voice_close(uint64_t handle) {
     if (d->speaker) IAudioRenderClient_Release(d->speaker);
     if (d->in) IAudioClient2_Release(d->in);
     if (d->out) IAudioClient2_Release(d->out);
+    CoTaskMemFree(d->input_id);
+    CoTaskMemFree(d->output_id);
+    if (d->devices) IMMDeviceEnumerator_Release(d->devices);
     free(d);
     CoUninitialize();
 }

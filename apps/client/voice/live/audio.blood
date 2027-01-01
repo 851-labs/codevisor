@@ -34,7 +34,7 @@ fn message(text: str, mut caption: str) -> Option<client.voice.Sound> {
     match c.str_or("type", "") ?? "" {
         "session.closed" => match c.str_or("reason", "") ?? "" {
             "expired" => .Some(.Failed(.Timeout))
-            "content" => .Some(.Failed(.Provider("OpenAI ended the call.")))
+            "content" => .Some(.Failed(.Provider("OpenAI ended the call. Retry to start a new one.")))
             "remote_hangup" | "connection_lost" => .Some(.Failed(.Disconnected))
             _ => .Some(.Finished)
         }

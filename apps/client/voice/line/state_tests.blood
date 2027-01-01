@@ -43,3 +43,25 @@ test "retry after denied access ignores old callbacks, mute silences the meter a
     s.on(.Stop, 90003)
     assert s.call is .Idle
 }
+
+test "a replacement that cannot use the microphone still ends the first call" {
+    let s = State {}
+    s.on(.Start(target("first")), 1)
+    s.on(.Event(.Audio(1, .Offer("offer"))), 2)
+    s.on(answer(1, "first"), 3)
+    s.on(.Event(.Audio(1, .Connected)), 4)
+    let _ = s.take()
+    s.on(.Start(target("second")), 5)
+    let jobs = s.take()
+    assert jobs.len() == 3
+    assert jobs[0] is .Send(j) && j.action is .Stop && j.id == 1
+    assert jobs[1] is .Ask(r) && r.question is .HangUp("server") && r.machine.text == "first"
+    assert jobs[2] is .Send(j) && j.action is .Start && j.id == 2
+    s.on(.Event(.Audio(2, .Failed(.MicrophoneDenied))), 6)
+    s.on(.Event(.Audio(1, .Finished)), 7)
+    assert s.call is .Failed(b, .MicrophoneDenied) && b.machine.text == "second"
+    let _ = s.take()
+    s.on(.Permissions, 8)
+    let permissions = s.take()
+    assert permissions.len() == 1 && permissions[0] is .Send(j) && j.action is .Permissions
+}

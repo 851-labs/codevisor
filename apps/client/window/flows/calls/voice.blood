@@ -59,6 +59,9 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
             v.row("failure", ui.Box { pad, h: .Fill, gap: 8.0, align: .Center }) { mut v =>
                 let style = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.label) })
                 v.text_box("reason", reason.message(), .Fill, .Fixed(44.0), style)
+                if reason is .MicrophoneDenied && !(client.device.this_system() is .Linux) {
+                    kit.button(mut v, "permissions", "Settings", kit.Button {}, p, .Voice(.Permissions))
+                }
                 kit.button(mut v, "retry", "Retry", kit.Button {}, p, .Voice(.Retry))
                 kit.icon_button(mut v, "close", "Dismiss", .Xmark, kit.IconButton {}, p, .Voice(.Stop))
             }

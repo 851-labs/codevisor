@@ -19,6 +19,9 @@ fn State.voice_changed(mut s: State, update: client.workspaces.MachineUpdate) {
 
 fn State.dial(mut s: State, now: u64) {
     let bot = s.callable() ?? return
+    s.call_bot(move bot, now)
+}
+priv fn State.call_bot(mut s: State, move bot: client.voice.Bot, now: u64) {
     let online = s.known.machine(bot.machine) is .Some(m) && m.reach is .Online(_)
     s.chosen.voice.options.stop()
     if !online {
@@ -29,6 +32,11 @@ fn State.dial(mut s: State, now: u64) {
     s.chosen.voice.on(.Start(move bot), now)
 }
 fn State.voice_update(mut s: State, move m: client.voice.line.Msg, now: u64) {
+    if m is .Retry && s.chosen.voice.call is .Failed(bot, _) {
+        s.call_bot(bot.clone(), now)
+        s.refresh_settings(now)
+        return
+    }
     if m is .Event(event) {
         if event is .Server(id, reply) { s.flag_reply(id, reply, now) }
         if event is .Server(_, .Settings(_) | .Preview(_)) || event is .Audio(_, .Finished | .Failed(_)) {
