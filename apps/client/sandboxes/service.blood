@@ -2,7 +2,8 @@ namespace client.sandboxes
 
 /// The allocation id survives every status check and retry. A request id identifies only one reply.
 pub enum Request {
-    Prepare(Target), Cancel(core.RequestId), Abandon(str), Claim(str, api.SandboxAgentStart), Start(Target, api.SandboxAgentStart)
+    Prepare(Target), Cancel(core.RequestId), Abandon(str)
+    Claim(str, api.SandboxAgentStart), Start(Target, api.SandboxAgentStart)
     Resume(str), Status(str), Reconnect(str), Wake(str)
 }
 @derive(Eq) pub struct Workspace { pub machine: str, pub workspace: str, pub chat: str }

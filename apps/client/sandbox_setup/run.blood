@@ -38,7 +38,8 @@ pub fn State.on(mut s: State, move msg: Msg) -> Option<Out> needs { client.sandb
         }
         .Send(target, agent) => {
             if s.run is .Paused(box) {
-                s.run = .Resuming(client.sandboxes.Sandboxes.ask(.Wake(box.clone())), .Connect, .Send(move agent.prompt))
+                let wake = client.sandboxes.Sandboxes.ask(.Wake(box.clone()))
+                s.run = .Resuming(wake, .Connect, .Send(move agent.prompt))
             } else if s.run is .Ready(_, _) { return .Some(.Deliver(move agent.prompt)) }
             else if s.run is .Staged(old, box) && old == target {
                 s.run = .Starting(client.sandboxes.Sandboxes.ask(.Claim(box.clone(), move agent)), .Claim)
