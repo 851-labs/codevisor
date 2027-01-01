@@ -786,3 +786,17 @@ test "archive, read without a composer, cycle tabs and restore" {
         assert !d.shows("Archived")
     }
 }
+
+test "the first selection addresses the new chat by ID even with other tabs" {
+    let space = client.samples.snapshot().workspaces[0].clone()
+    let .Chat { id, .. } = space.tabs[0].content else { assert false; return }
+    let page = client.pages.State.new(space)
+    let choice = client.models.Selection {
+        harness_id: "sample", mode_id: .Some("plan"), harness_account_id: .None
+        config_selections: Map.new<str, str>()
+    }
+    let msg = client.contents.Msg.Chat(.InitialSelection(move choice))
+    let absent = client.workspaces.ChatId { text: "unrelated" }
+    assert page.chat_message(absent, msg.clone()) is .None
+    assert page.chat_message(id, move msg) is .Some(.Content { tab, .. }) && tab == space.tabs[0].id.text
+}
