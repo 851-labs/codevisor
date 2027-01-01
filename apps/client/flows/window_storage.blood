@@ -8,6 +8,7 @@ fn restore_layouts(mut state: window.State, folder: str)
     state.restore_choices(db.value(.Values, "composer-defaults")?)
     let rows = db.values_from(.Values, pages.LAYOUT_PREFIX)?
     let swift = db.value(.Values, pages.SWIFT_LAYOUT_KEY) ?? .None
+    if swift is .Some(now) { give_way(db, mut rows, now) }
     state.restore_visits(db.values_from(.Values, web.HISTORY_PREFIX) ?? [])
     state.restore_layouts(move rows, move swift)
     state.restore_navigation(db.value(.Values, window.NAVIGATION_KEY)?)

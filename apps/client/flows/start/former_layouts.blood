@@ -1,0 +1,42 @@
+/// The arrangement of the tabs in the Swift app. Here each workspace gets a record of its own when it is opened, and that
+/// one counts from then on.
+namespace client
+
+/// What the Swift app's layouts said when this app last took them over.
+priv const TAKEN_LAYOUTS: str = "swift-layouts-taken"
+
+/// Removes the records that are older than what the Swift app says now. It was used in between, because an update went
+/// wrong or the person went back. If that can't be written, they stay, and the next start tries again.
+fn give_way(
+    db: storage.Database, mut rows: Vec<(str, str)>, now: str
+) needs { sqlite.Native, std.sys.Fs } {
+    let taken = db.value(.Values, TAKEN_LAYOUTS) ?? return
+    let said = std.json.encode(now)
+    if taken == .Some(said.clone()) { return }
+    let old: Vec<str> = if taken is .Some(_) { pages.arranged_in_swift(now) } else { [] }
+    let changes: Vec<storage.Change> = [.Remove { table: .Values, key: key.clone() } for key in old]
+    changes.push(.Put { table: .Values, key: TAKEN_LAYOUTS, json: said })
+    if (try db.apply(changes.view_of())) is .Err(_) { return }
+    rows.retain { row => !old.any({ key => key == row.0 }) }
+}
+
+@tag("live") test "what somebody arranged in the Swift app after going back counts again" {
+    provide { std.sys.Host, sqlite.Native } {
+        let temp = std.test.TempDir.with_prefix("layouts")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let db = storage.Database.open(temp.path())?
+        defer storage.Database.close(move db)
+        let own: Vec<(str, str)> = [("workspace-layout.aa", "{\"own\":1}"), ("workspace-layout.bb", "{\"own\":2}")]
+        let writes: Vec<storage.Change> = [
+            .Put { table: .Values, key: key.clone(), json: json.clone() } for (key, json) in own
+        ]
+        db.apply(writes.view_of())?
+        let rows = own.clone()
+        for _ in 0..2 {
+            give_way(db, mut rows, "{\"layouts\":[\"AA\",{}]}")
+            assert rows == own
+        }
+        give_way(db, mut rows, "{\"layouts\":[\"AA\",{\"serverId\":\"local\"}]}")
+        assert rows.len() == 1 && rows[0] == own[1] && db.values_from(.Values, pages.LAYOUT_PREFIX)? == rows
+    }
+}
