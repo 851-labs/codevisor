@@ -1,0 +1,162 @@
+/// Extending a selection with the keyboard. What is expected here was measured on an `NSTextView`.
+namespace transcript
+
+priv const TEXT: str = "alpha beta gamma delta\nab\nlong line here ok"
+priv const SHIFT: ui.Mods = ui.Mods { shift: true }
+priv const WORD: ui.Mods = ui.Mods { shift: true, opt: true }
+priv const EDGE: ui.Mods = ui.Mods { shift: true, cmd: true }
+
+/// Clicks on byte `at` of row `row`. The host sends it, since only that says whether Shift is down.
+priv fn click(mut d: kit.testing.TestWindow<Talk, Msg>, row: u64, at: u32, clicks: u32, shift: bool = false) {
+    let (x, y) = {
+        let plan = plan_of(mut d)
+        let spot: (f32, f32) = (0.0, 0.0)
+        for shown in plan.rows {
+            if shown.row != row { continue }
+            let doc = shown.doc(d.page.view)
+            let caret = kit.markdown.Caret { pos: kit.markdown.Pos { text_index: row, byte: at } }
+            let .Some(on) = shown.text_layout.line_of(doc, caret) else { continue }
+            let b: view kit.markdown.LaidText = shown.text_layout.texts[on.text]
+            let across = shown.text_layout.x_at(mut d.scene.slab.v, doc, on, at)
+            spot = (plan.page_size.x + across + 1.0, shown.y + shown.gap_above + b.y + b.line_top(on.line) + 6.0)
+        }
+        plan.release(mut d.scene.slab.v)
+        spot
+    }
+    d.advance_ms(1000)
+    d.send_input(.Move { x, y })
+    let (a, b) = ((x * 16.0).to_i32(), (y * 16.0).to_i32())
+    let held: u32 = if shift { 2 } else { 0 }
+    for _ in 0..clicks {
+        for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+            d.send_host_event(ui.engine.HostEvent { kind, mods: held, a, b, t_ns: d.scene.now_ns })
+        }
+    }
+}
+priv fn clicked(at: u32, clicks: u32) -> kit.testing.TestWindow<Talk, Msg> {
+    let d = desk_of(State.plain_text(TEXT, 0.0, 20.0))
+    click(mut d, 0, at, clicks)
+    move d
+}
+/// What is selected after a key with Shift.
+priv fn after(mut d: kit.testing.TestWindow<Talk, Msg>, key: ui.KeyIn, mods: ui.Mods) -> str {
+    d.send_input(.Key { key, mods })
+    d.page.view.selected_text()
+}
+
+test "Shift and the arrows go by letter, and by word with Option" {
+    let d = clicked(12, 1)
+    assert after(mut d, .Right, SHIFT) == "a"
+    assert after(mut d, .Right, SHIFT) == "am"
+    assert after(mut d, .Left, SHIFT) == "a"
+    assert after(mut d, .Left, SHIFT).is_empty()
+    assert after(mut d, .Left, SHIFT) == "g"
+    let w = clicked(11, 1)
+    assert after(mut w, .Right, WORD) == "gamma"
+    assert after(mut w, .Right, WORD) == "gamma delta"
+    assert after(mut w, .Right, WORD) == "gamma delta\nab"
+    assert after(mut w, .Left, WORD) == "gamma delta\n"
+}
+
+test "Up and Down keep to their column through a shorter line" {
+    let d = clicked(12, 1)
+    assert after(mut d, .Down, SHIFT) == "amma delta\nab"
+    assert after(mut d, .Down, SHIFT) == "amma delta\nab\nlong line he"
+    assert after(mut d, .Down, SHIFT) == "amma delta\nab\nlong line here ok"
+    assert after(mut d, .Up, SHIFT) == "amma delta\nab"
+    assert after(mut d, .Up, SHIFT).is_empty()
+    assert after(mut d, .Up, SHIFT) == "alpha beta g"
+}
+
+test "Command goes to the ends and keeps what is selected" {
+    let d = clicked(12, 2)
+    assert after(mut d, .Left, EDGE) == "alpha beta gamma"
+    assert after(mut d, .Right, EDGE) == "alpha beta gamma delta"
+    assert after(mut d, .Down, EDGE) == TEXT
+    let up = clicked(27, 1)
+    assert after(mut up, .Up, EDGE) == "alpha beta gamma delta\nab\nl"
+}
+
+test "after a double click the keys move the far end, and Shift with a click goes by word" {
+    let d = clicked(12, 2)
+    assert d.page.view.selected_text() == "gamma"
+    assert after(mut d, .Right, SHIFT) == "gamma "
+    assert after(mut d, .Left, SHIFT) == "gamma"
+    assert after(mut d, .Left, SHIFT) == "gamm"
+    let far = clicked(12, 2)
+    click(mut far, 0, 19, 1, true)
+    assert far.page.view.selected_text() == "gamma delta"
+    click(mut far, 0, 7, 1, true)
+    assert far.page.view.selected_text() == "beta gamma"
+    assert after(mut far, .Left, WORD) == "alpha beta gamma"
+}
+
+test "a selection goes on into the next message" {
+    let s = State {}
+    s.push(Row.prompt("First question"))
+    s.push(Row.reply("Some words here.\n\nMore of **them**."))
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    click(mut d, 0, 6, 1)
+    assert after(mut d, .Right, WORD) == "question"
+    assert after(mut d, .Right, WORD) == "question\n\nSome"
+    assert after(mut d, .Down, SHIFT) == "question\n\nSome words here.\nMore"
+    assert after(mut d, .Up, SHIFT) == "question\n\nSome"
+    assert after(mut d, .Left, WORD) == "question"
+}
+
+test "the page follows the end that moves, and without a selection the arrows scroll" {
+    let lines = "line 0"
+    for i in 1..200 { lines.push("\nline $i") }
+    let d = desk_of(State.plain_text(lines, 0.0, 20.0))
+    d.scene.prefer(.Reduced)
+    click(mut d, 0, 2, 1)
+    let top = top_of(mut d, 0) ?? 0.0
+    for _ in 0..60 { d.send_input(.Key { key: .Down, mods: SHIFT }) }
+    d.draw_frames(60)
+    assert d.page.view.selected_text().ends_with("line 59\nli")
+    let low = top_of(mut d, 0) ?? 0.0
+    assert low < top - 100.0
+    for _ in 0..60 { d.send_input(.Key { key: .Up, mods: SHIFT }) }
+    d.draw_frames(60)
+    assert d.page.view.selected_text().is_empty()
+    assert (top_of(mut d, 0) ?? 0.0) > low + 100.0
+    d.page.view.selection = .None
+    d.send_input(.Key { key: .Down, mods: SHIFT })
+    assert d.page.view.selection is .None
+}
+
+test "Option with Up and Down goes by paragraph" {
+    let d = clicked(12, 1)
+    assert after(mut d, .Down, WORD) == "amma delta"
+    assert after(mut d, .Down, WORD) == "amma delta\nab"
+    assert after(mut d, .Up, WORD) == "amma delta\n"
+    assert after(mut d, .Up, WORD).starts_with("alpha")
+}
+
+test "a double click and the keys agree on what a word is" {
+    for (text, word) in [
+        ("main.rs x", "main.rs"), ("snake_case b", "snake_case"), ("don't, no", "don't"), ("foo-bar b", "foo")
+        ("https://a.b/c", "https"), ("path/to/file.txt", "path"), ("日本語の", "日本語"), ("한국어b", "한국어")
+    ] {
+        assert kit.markdown.unit_range(text, 1, .Word) == (0, word.len().to_u32())
+        let d = desk_of(State.plain_text(text, 0.0, 20.0))
+        click(mut d, 0, 0, 1)
+        assert after(mut d, .Right, WORD) == word
+    }
+}
+
+test "Left goes to the next letter where text runs right to left, as in the composer" {
+    let d = desk_of(State.plain_text("אבג abc", 0.0, 20.0))
+    hold_at(mut d, 2)
+    assert after(mut d, .Left, SHIFT) == "ב"
+    assert after(mut d, .Right, SHIFT).is_empty()
+    hold_at(mut d, 7)
+    assert after(mut d, .Right, SHIFT) == "a"
+}
+/// Focuses the text, with the caret at byte `at`.
+priv fn hold_at(mut d: kit.testing.TestWindow<Talk, Msg>, at: u32) {
+    hold_focus(mut d)
+    d.page.view.begin_selection(kit.markdown.Pos { text_index: 0, byte: at }, 1, false)
+    d.redraw()
+}

@@ -9,7 +9,8 @@ priv const HELP: str = """
   ./b upstream status                    what we changed since the version that we follow
   ./b upstream merge miso COMMIT         which files a newer Miso would change, and where it is in the way of ours
   ./b upstream merge blood TAG           the same for a release of Blood, for ui and abi
-  ./b upstream add PACKAGE               takes one more package from Miso, at the version that we follow
+  ./b upstream add PACKAGE               takes one more package from Miso, at the version that we follow. A part of
+                                         an app is named by its folder, such as apps/code/client/transcript
 
 merge writes nothing without --write. With it, conflicts stand in the files as diff3 marks them.
 """
@@ -45,16 +46,18 @@ priv fn run(task: Task, root: str, temp: str)
     match task {
         .Status => {
             let source = Source.open(root, .Miso, known)?
-            let theirs = source.export(known.commit, known.packages, "$temp/theirs")?
-            for line in compare_with_ours(root, theirs, known.packages)? { print_line(line)? }
+            let theirs = source.export(known.commit, source.packages, "$temp/theirs")?
+            for line in compare_with_ours(root, theirs, source.packages)? { print_line(line)? }
         }
-        .Add(name) => {
+        .Add(what) => {
+            let name = std.path.file_name(what) ?? what.clone()
+            let now = known.clone()
+            if (try what.strip_prefix("apps/")) is .Ok(place) { let _ = now.apps.insert(name.clone(), place.clone()) }
             if known.packages.contains(name) { fail UpstreamError { reason: "we have $name already" } }
-            let source = Source.open(root, .Miso, known)?
-            let theirs = source.export(known.commit, [name.clone()], "$temp/theirs")?
+            let source = Source.open(root, .Miso, now)?
+            let theirs = source.export(known.commit, [Followed.new(.Miso, name, now.apps)], "$temp/theirs")?
             if theirs.paths.is_empty() { fail UpstreamError { reason: "Miso has no package $name" } }
             for path in theirs.paths { copy("${theirs.folder}/$path", "$root/$path")? }
-            let now = known.clone()
             now.packages.push(name.clone())
             now.packages.sort()
             write_versions(root, now)?

@@ -32,6 +32,8 @@ struct Workers {
     priv files_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.FileQuestion>, workspaces.FileEvent>>
     machines: worker.ClientEnd<connection.Job, workspaces.MachineUpdate>
     priv machines_end: std.sync.Channel<worker.WorkerEnd<connection.Job, workspaces.MachineUpdate>>
+    chats: worker.ClientEnd<chats.live.Job, chats.ChatEvent>
+    priv chats_end: std.sync.Channel<worker.WorkerEnd<chats.live.Job, chats.ChatEvent>>
 }
 /// How long the program waits for what is still to be saved, once its window is gone.
 priv const QUIT_TIMEOUT_MS: u64 = 2000
@@ -44,6 +46,7 @@ fn Workers.open() -> Workers {
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
     let (terminals, terminal_end) = worker.open<console.Job, workspaces.TerminalEvent>()
+    let (chats, chats_end) = chats.live.open()
     Workers {
         terminals: move terminals, terminal_end: move terminal_end
         documents: std.sync.Mutex.new(move documents), docs_end: move docs_end
@@ -53,6 +56,7 @@ fn Workers.open() -> Workers {
         transfers: move transfers, transfers_end: move transfers_end
         machines: move machines, machines_end: move machines_end
         files: std.sync.Mutex.new(move files), files_end: move files_end
+        chats: move chats, chats_end: move chats_end
     }
 }
 /// Runs them while `body` runs, which is the loop of the window.
@@ -79,19 +83,23 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         defer std.tasks.Task.cancel(move documents)
         let streaming = fork { console.run(k.terminal_end) }
         defer std.tasks.Task.cancel(move streaming)
+        let talking = fork { chats.live.run_worker(k.chats_end) }
+        defer std.tasks.Task.cancel(move talking)
         body()
-        let _ = k.terminals.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.documents.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
-        let _ = k.bots.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
-        let _ = k.skills.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
-        let _ = k.review.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
-        let _ = k.transfers.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
-        let _ = k.files.with { mut l => l.flush(worker.now_ms() + QUIT_TIMEOUT_MS) }
-        let _ = k.machines.flush(worker.now_ms() + QUIT_TIMEOUT_MS, { id => .Flush(id) })
+        let deadline = worker.now_ms() + QUIT_TIMEOUT_MS
+        let _ = k.chats.flush(deadline, { id => .Flush(id) })
+        let _ = k.terminals.flush(deadline, { id => .Flush(id) })
+        let _ = k.documents.with { mut l => l.flush(deadline) }
+        let _ = k.bots.with { mut l => l.flush(deadline) }
+        let _ = k.skills.with { mut l => l.flush(deadline) }
+        let _ = k.review.with { mut l => l.flush(deadline) }
+        let _ = k.transfers.flush(deadline, { id => .Flush(id) })
+        let _ = k.files.with { mut l => l.flush(deadline) }
+        let _ = k.machines.flush(deadline, { id => .Flush(id) })
     }
 }
 fn Workers.close(move k: Workers) {
-    let Workers { terminals, terminal_end, machines,
+    let Workers { terminals, terminal_end, machines, chats, chats_end
         documents, docs_end,
         bots, bots_end,
         skills, skills_end, review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
@@ -103,4 +111,5 @@ fn Workers.close(move k: Workers) {
     transfers.close(move transfers_end)
     calls.Line.close(std.sync.Mutex.into_inner(move files), move files_end)
     machines.close(move machines_end)
+    chats.close(move chats_end)
 }

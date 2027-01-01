@@ -4,4 +4,3 @@ namespace client.workspaces
 @derive(Copy) pub enum Wait { Quiet(core.RequestId), Visible(core.RequestId) }
 pub fn Wait.id(w: Wait) -> core.RequestId { match w { .Quiet(id) | .Visible(id) => id } }
 pub fn Wait.reveal(w: Wait, id: core.RequestId) -> Wait { if w.id() == id { .Visible(id) } else { w } }
-pub enum PaneEvent { Document(DocumentEvent), Review(ReviewEvent), Terminal(TerminalEvent) }

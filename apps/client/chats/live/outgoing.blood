@@ -1,0 +1,72 @@
+/// Prompts that were sent from here, or wait on the machine, until a turn takes them.
+namespace client.chats.live
+
+/// Where one is. Only one that is `Unsent` is sent.
+@derive(Eq) enum OutgoingStage {
+    Unsent
+    /// The machine has it, and its turn begins any moment.
+    Accepted
+    Queued
+    /// It left the queue. Its turn begins, unless someone took it away.
+    LeftQueue
+    Refused { reason: str }
+}
+@derive(Eq) struct Outgoing { prompt: client.chats.Prompt, stage: OutgoingStage }
+
+fn words_of(all: Vec<Outgoing>) -> Vec<client.chats.WaitingPrompt> {
+    [client.chats.WaitingPrompt { prompt: o.prompt.clone(), stage: match o.stage {
+        .Unsent | .Accepted | .LeftQueue => .Sending, .Queued => .Queued
+        .Refused { reason } => .Refused { reason: reason.clone() }
+    } } for o in all]
+}
+fn index_in(all: Vec<Outgoing>, prompt: str) -> Option<u64> { all.find_index({ o => o.prompt.id == prompt }) }
+/// The machine took one, or said no.
+fn note_answer(mut all: Vec<Outgoing>, prompt: str, answer: Result<api.PromptAcceptedResponse, api.Failure>) {
+    // Its turn can have begun before the answer came.
+    let i = index_in(all, prompt) ?? return
+    all[i].stage = match answer {
+        .Ok(api.PromptAcceptedResponse { delivered: .Some(.Queued), .. }) => .Queued
+        .Ok(_) => if all[i].stage is .Unsent { .Accepted } else { return }
+        .Err(why) => .Refused { reason: why.message() }
+    }
+}
+/// Takes in what the machine has in its queue now.
+fn note_queue(mut all: Vec<Outgoing>, queue: Vec<api.PromptQueueItem>) {
+    let before = std.mem.take(mut all)
+    for q in queue {
+        all.push(Outgoing { prompt: client.chats.Prompt { id: q.id.clone(), text: q.text.clone() }, stage: .Queued })
+    }
+    for o in move before {
+        if all.any({ q => q.prompt.id == o.prompt.id }) { continue }
+        let stage: OutgoingStage = if o.stage is .Queued { .LeftQueue } else { o.stage.clone() }
+        all.push(Outgoing { prompt: o.prompt.clone(), stage })
+    }
+}
+/// Everything up to now was heard, so one that left the queue without a turn was taken away.
+fn note_caught_up(mut all: Vec<Outgoing>) { all.retain { o => !(o.stage is .LeftQueue) } }
+
+priv fn stages(all: Vec<Outgoing>) -> Vec<str> {
+    ["${w.prompt.id} ${w.stage}".replace("Stage.", "") for w in words_of(all)]
+}
+priv fn queued(id: str) -> api.PromptQueueItem {
+    api.PromptQueueItem { id: id.clone(), session_id: "s", text: id.clone(), created_at: "", updated_at: "" }
+}
+priv fn accepted(delivered: api.PromptDelivered) -> Result<api.PromptAcceptedResponse, api.Failure> {
+    .Ok(api.PromptAcceptedResponse { accepted: true, session_id: "s", delivered: .Some(delivered.clone()) })
+}
+test "a prompt shows from when it is sent until its turn begins, also while it waits in the queue" {
+    let all = [Outgoing {
+        prompt: client.chats.Prompt { id: id.clone(), text: id.clone() }, stage: .Unsent
+    } for id in ["a", "b", "c"]]
+    note_answer(mut all, "a", accepted(.Queued))
+    note_answer(mut all, "b", .Err(.Refused { status: 409, message: "No" }))
+    note_answer(mut all, "gone", accepted(.Sent))
+    assert stages(all) == ["a Queued", "b Refused { reason: No }", "c Sending"]
+    note_queue(mut all, [queued("other"), queued("a")])
+    assert stages(all) == ["other Queued", "a Queued", "b Refused { reason: No }", "c Sending"]
+    note_queue(mut all, [])
+    note_answer(mut all, "c", accepted(.Sent))
+    assert stages(all) == ["other Sending", "a Sending", "b Refused { reason: No }", "c Sending"]
+    note_caught_up(mut all)
+    assert stages(all) == ["b Refused { reason: No }", "c Sending"]
+}

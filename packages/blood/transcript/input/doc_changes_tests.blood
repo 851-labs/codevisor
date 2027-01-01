@@ -1,0 +1,119 @@
+/// A selection in an answer that is still being written.
+namespace transcript
+
+priv const KEY: RowId = RowId.from_key(5)
+
+priv fn answer(source: str) -> Vec<RowUpdate> { [.Changed(Row.reply(source).with_id(KEY).streaming())] }
+priv fn showing(source: str) -> State {
+    let s = State.new()
+    s.sync(answer(source), 1)
+    move s
+}
+priv fn shown(s: State) -> str { if s.rows[0].doc is .Some(d) { d.text.clone() } else { "" } }
+priv fn select(mut s: State, from: u64, to: u64) {
+    let (a, b) = (
+        kit.markdown.Pos { text_index: 0, byte: from.to_u32() }, kit.markdown.Pos { text_index: 0, byte: to.to_u32() }
+    )
+    s.selection = .Some(kit.markdown.Selection.from_anchor(a, kit.markdown.Caret { pos: b }))
+}
+priv fn select_words(mut s: State, words: str) {
+    let at = shown(s).find(words) ?? 0
+    select(mut s, at, at + words.len())
+}
+/// What of the words is no mark and no space.
+priv fn letters(words: str) -> Vec<u8> {
+    let b: [u8] = words
+    [c for c in b if c >= 128 || std.text.is_ascii_alnum(c)]
+}
+
+test "the same words stay selected when their marks close" {
+    for (before, words, after) in [
+        ("Run `make", "make", "Run `make` now"), ("Run `é", "é", "Run `éé` now")
+        ("So **very bold", "bold", "So **very bold** it is"), ("*a* and *b", "b", "*a* and *b* or c")
+        ("Read [the notes](https://exam", "notes", "Read [the notes](https://example.com) first")
+    ] {
+        let s = showing(before)
+        select_words(mut s, words)
+        assert s.selected_text() == words
+        s.sync(answer(after), 2)
+        assert s.selected_text() == words
+    }
+}
+
+test "a selection is let go when its words go" {
+    let s = showing("Read [the notes](https://exam")
+    select_words(mut s, "https")
+    assert s.selected_text() == "https"
+    assert s.set_reply_text(KEY, "Read [the notes](https://example.com) first", 2)
+    assert s.selection is .None && s.selected_text().is_empty()
+}
+
+test "a press keeps its place for the drag or Shift that follows" {
+    let s = showing("Run `make")
+    s.begin_selection(kit.markdown.Pos { text_index: 0, byte: 5 }, 1, false)
+    s.sync(answer("Run `make` now"), 2)
+    s.begin_selection(kit.markdown.Pos { text_index: 0, byte: 8 }, 1, true)
+    assert s.selected_text() == "make"
+}
+
+test "everything stays selected while more arrives" {
+    let s = showing("Run `make")
+    s.select_all()
+    s.sync(answer("Run `make` now"), 2)
+    assert s.selected_text() == "Run make now"
+}
+
+test "a selection goes when its row becomes something else" {
+    let s = showing("Run make")
+    select_words(mut s, "make")
+    s.sync([.Changed(Row.note("é").with_id(KEY))], 2)
+    assert s.selection is .None && s.selected_text().is_empty()
+}
+
+test "whatever pieces an answer arrives in, a selection keeps its words or goes" {
+    let source = ""
+    for part in [
+        "# Más café", "Run `make é` and **bold *moves*** 🦀 see [the notes][n], ~~old~~.", "- one\n- two `x`"
+        "| a | b |\n|---|---|\n| ü | 日本 |", "```rust\nlet é = 1\n```"
+        "Done, 日本語 at [home](https://example.com/é).", "[n]: https://example.com/notes"
+    ] {
+        source.push(part)
+        source.push("\n\n")
+    }
+    let seed: u64 = 7
+    let kept: u64 = 0
+    let gone: u64 = 0
+    for _ in 0..400 {
+        seed = std.hash.mix64(seed + 1)
+        let at = source.floor_char_boundary(8 + seed % 60)
+        let s = showing(source[0..at])
+        let words: Option<Vec<u8>> = .None
+        while at < source.len() {
+            let text = shown(s)
+            if words is .None && !text.is_empty() {
+                seed = std.hash.mix64(seed + 1)
+                let from = text.floor_char_boundary(seed % text.len())
+                let to = text.floor_char_boundary(std.num.min(text.len(), from + 1 + (seed >> 20) % 24))
+                // Dragged forward and back.
+                if seed & (1 << 40) == 0 { select(mut s, from, to) } else { select(mut s, to, from) }
+                words = .Some(letters(s.selected_text()))
+            }
+            seed = std.hash.mix64(seed + 1)
+            at = source.floor_char_boundary(std.num.min(source.len(), at + 4 + seed % 40))
+            if seed & (1 << 41) == 0 {
+                s.sync(answer(source[0..at]), 2)
+            } else {
+                assert s.set_reply_text(KEY, source[0..at], 2)
+            }
+            let copied = s.selected_text()
+            if s.selection is .None {
+                gone += 1
+                break
+            }
+            assert words == .Some(letters(copied))
+        }
+        if s.selection is .Some(_) { kept += 1 }
+    }
+    // Only an address or a mark that was read as a word goes.
+    assert kept > gone * 3
+}

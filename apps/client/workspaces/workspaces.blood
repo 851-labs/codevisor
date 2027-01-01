@@ -5,6 +5,8 @@ namespace client.workspaces
 @derive(Eq, Hash, Show) pub struct MachineId { pub text: str }
 @derive(Eq, Hash, Show) pub struct WorkspaceId { pub text: str }
 @derive(Eq, Hash, Show) pub struct TabId { pub text: str }
+/// A chat of an agent. It is its own on its machine, and no other machine has one with the same.
+@derive(Eq, Hash, Show) pub struct ChatId { pub text: str }
 
 @derive(Copy, Eq, Show, std.Variants) pub enum MachineKind { Laptop, Desktop, Server, Sandbox }
 /// Whether a machine answers. What was seen of it last stays while it doesn't.
@@ -31,7 +33,9 @@ namespace client.workspaces
 @derive(Eq, Show) pub enum TabContent {
     /// Nothing yet: the person chooses what it becomes.
     Empty
-    Chat { attention: Attention }
+    /// A chat that begins with what the person writes.
+    NewChat
+    Chat { id: ChatId, attention: Attention }
     Terminal
     Browser { address: str }
     File { path: str }
@@ -53,7 +57,7 @@ namespace client.workspaces
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
 pub fn Workspace.attention(w: Workspace) -> Attention {
     let out: Attention = .None
-    for t in w.tabs { if t.content is .Chat { attention: a } && a.urgency() > out.urgency() { out = a.clone() } }
+    for t in w.tabs { if t.content is .Chat { attention: a, .. } && a.urgency() > out.urgency() { out = a.clone() } }
     out
 }
 @budget(max_heap_allocs: 0)
@@ -79,7 +83,9 @@ pub fn Snapshot.is_connecting(s: Snapshot, id: MachineId) -> bool {
 }
 
 priv fn sample_chat(id: str, attention: Attention) -> Tab {
-    Tab { id: TabId { text: id.clone() }, title: id.clone(), content: .Chat { attention: attention.clone() } }
+    Tab { id: TabId { text: id.clone() }, title: id.clone(), content: .Chat {
+        id: ChatId { text: id.clone() }, attention: attention.clone()
+    } }
 }
 test "a workspace shows the most urgent of its chats" {
     let w = Workspace {

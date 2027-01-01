@@ -1,0 +1,218 @@
+/// What a server says about a chat, in the words of the client.
+namespace client.chats.live
+
+/// What is known of a chat: all up to `cursor`, from its first item here on.
+struct Record {
+    items: Vec<client.chats.Item> = []
+    /// Where the items before the first are, if there are any.
+    before: Option<str> = .None
+    cursor: i64 = 0
+    /// The messages that can still grow.
+    growing: Vec<Written> = []
+    /// The tool call that the turn is at, by its id.
+    step: str = ""
+    /// When the turn began, in milliseconds, or 0.
+    began: i64 = 0
+}
+fn Record.of(page: api.TranscriptPage) -> Record {
+    let r = Record { items: items_of(page), before: page.next_before.clone(), cursor: page.event_cursor }
+    for i in page.items {
+        if !i.is_generating { continue }
+        r.began = milliseconds(i.started_at ?? i.created_at)
+        r.growing = [Written.of(message_id(i), i.text, i.text_generation ?? 0)]
+    }
+    r
+}
+fn Record.words(r: Record, outgoing: Vec<Outgoing>) -> client.chats.Chat {
+    client.chats.Chat { items: r.items.clone(), waiting: words_of(outgoing), has_earlier: r.before is .Some(_) }
+}
+fn items_of(page: api.TranscriptPage) -> Vec<client.chats.Item> { [item_of(i) for i in page.items] }
+priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
+    if i.role is .User { return .Prompt(client.chats.Prompt { id: message_id(i), text: i.text.clone() }) }
+    let messages: Vec<client.chats.Message> = if i.text.is_empty() { [] } else {
+        [client.chats.Message { id: message_id(i), text: i.text.clone() }]
+    }
+    let seconds = match (i.started_at, i.ended_at) {
+        (.Some(from), .Some(to)) => seconds_between(milliseconds(from), milliseconds(to)), _ => 0
+    }
+    let progress: client.chats.Progress = if i.is_generating {
+        .Running(if i.text.is_empty() { .Thinking } else { .Writing })
+    } else { end_of(i.stop_reason ?? "", i.stop_kind, i.stop_detail ?? "", seconds) }
+    .Turn(client.chats.Turn { id: i.id.clone(), messages: move messages, progress: move progress })
+}
+/// A message of an agent that gives no ids has that of its turn, until an event names it.
+priv fn message_id(i: api.TranscriptItem) -> str { (i.message_id ?? i.id).clone() }
+priv fn milliseconds(time: str) -> i64 {
+    // A time that can't be read only leaves out how long the turn took.
+    (std.time.parse_rfc3339(time) catch { _ => return 0 }).ns / 1_000_000
+}
+priv fn seconds_between(from: i64, to: i64) -> u64 {
+    if from == 0 || to <= from { 0 } else { ((to - from + 500) / 1000).to_u64() }
+}
+/// How a turn ended.
+priv fn end_of(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
+    if reason == "cancelled" { return .Stopped }
+    let .Some(why) = kind else { return .Ended { seconds } }
+    if !detail.is_empty() { return .Failed { reason: detail.clone() } }
+    .Failed { reason: match why {
+        .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
+        .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted."
+        .PausedForUpdate => "It goes on after the update.", .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
+    } }
+}
+priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
+
+/// The fields of an event about a chat that show here.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct Said {
+    chat_item_id: Option<str> = .None
+    /// The turn that goes on after a prompt that came in the middle.
+    assistant_item_id: Option<str> = .None
+    role: Option<str> = .None
+    session_update: Option<str> = .None
+    message_id: Option<str> = .None
+    text: Option<str> = .None
+    content: Option<api.Json> = .None
+    offset: Option<u64> = .None
+    generation: Option<i64> = .None
+    parent_tool_call_id: Option<str> = .None
+    tool_call_id: Option<str> = .None
+    title: Option<str> = .None
+    status: Option<str> = .None
+    turn_state: Option<str> = .None
+    stop_reason: Option<str> = .None
+    stop_kind: Option<api.TurnStopKind> = .None
+    stop_detail: Option<str> = .None
+    message: Option<str> = .None
+    queue: Vec<api.PromptQueueItem> = []
+}
+
+/// Takes an event in, and adds to `changes` what is different.
+fn Record.take(
+    mut r: Record, event: api.EventEnvelope, mut outgoing: Vec<Outgoing>, mut changes: Vec<client.chats.Change>
+) {
+    r.cursor = event.id
+    // One that can't be read is of a newer server, about something that doesn't show here.
+    let said = event.payload.read<Said>() ?? return
+    match event.kind {
+        .SessionOutput if said.role is .Some("user") => r.take_prompt(said, mut outgoing, mut changes)
+        .SessionOutput => r.take_output(said, mut changes)
+        .SessionUpdated => r.take_turn(said, milliseconds(event.created_at), mut changes)
+        .SessionError => if r.turn_index(said) is .Some(i) {
+            r.end_turn(i, .Failed { reason: (said.message ?? STOPPED_WITH_ERROR).clone() }, mut changes)
+        }
+        .SessionQueueUpdated => {
+            note_queue(mut outgoing, said.queue)
+            changes.push(.Waiting(words_of(outgoing)))
+        }
+        _ => {}
+    }
+}
+/// The turn that an event is about. One that isn't there yet begins with it. What an agent thinks and does names none,
+/// and is about the turn that runs.
+priv fn Record.turn_index(mut r: Record, said: Said) -> Option<u64> {
+    let i = r.items.len()
+    let .Some(id) = said.chat_item_id else {
+        let runs = i > 0 && r.items[i - 1] is .Turn(client.chats.Turn { progress: .Running(_), .. })
+        return if runs { .Some(i - 1) } else { .None }
+    }
+    while i > 0 { i -= 1; if r.items[i].id() == id { return .Some(i) } }
+    r.begin_turn(id)
+    .Some(r.items.len() - 1)
+}
+priv fn Record.begin_turn(mut r: Record, id: str) {
+    r.growing = []
+    r.step = ""
+    r.items.push(.Turn(client.chats.Turn { id: id.clone(), progress: .Running(.Thinking) }))
+}
+priv fn Record.end_turn(
+    mut r: Record, i: u64, move end: client.chats.Progress, mut changes: Vec<client.chats.Change>
+) {
+    let .Turn(turn) = r.items[i] else { return }
+    r.items[i] = .Turn(client.chats.Turn { id: turn.id.clone(), messages: turn.messages.clone(), progress: move end })
+    changes.push(.Item(r.items[i].clone()))
+}
+priv fn Record.take_prompt(
+    mut r: Record, said: Said, mut outgoing: Vec<Outgoing>, mut changes: Vec<client.chats.Change>
+) {
+    let id = said.message_id ?? said.chat_item_id ?? return
+    if r.items.any({ i => i.id() == id }) { return }
+    // The agent takes it in the middle of a turn. What it did before is one item, and what it does now another.
+    let next = said.assistant_item_id ?? ""
+    let n = r.items.len()
+    let splits = !next.is_empty() && n > 0 && r.items[n - 1] is .Turn(t) && t.progress is .Running(_) && t.id != next
+    if splits { r.end_turn(n - 1, .Ended { seconds: 0 }, mut changes) }
+    r.items.push(.Prompt(client.chats.Prompt { id: id.clone(), text: (said.text ?? "").clone() }))
+    changes.push(.Item(r.items[r.items.len() - 1].clone()))
+    if splits {
+        r.begin_turn(next)
+        changes.push(.Item(r.items[r.items.len() - 1].clone()))
+    }
+    if index_in(outgoing, id) is .Some(i) {
+        let _ = outgoing.try_remove(i)
+        changes.push(.Waiting(words_of(outgoing)))
+    }
+}
+/// A turn began or ended.
+priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<client.chats.Change>) {
+    match said.turn_state {
+        .Some("started") => {
+            r.began = at
+            let count = r.items.len()
+            let i = r.turn_index(said) ?? return
+            if r.items.len() > count { changes.push(.Item(r.items[i].clone())) }
+        }
+        .Some("ended") => {
+            let i = r.turn_index(said) ?? return
+            // What went wrong was said before, and better.
+            if r.items[i] is .Turn(client.chats.Turn { progress: .Failed { .. }, .. }) { return }
+            let seconds = seconds_between(r.began, at)
+            r.end_turn(i, end_of(said.stop_reason ?? "", said.stop_kind, said.stop_detail ?? "", seconds), mut changes)
+        }
+        _ => {}
+    }
+}
+/// Something that the agent says or does.
+priv fn Record.take_output(mut r: Record, said: Said, mut changes: Vec<client.chats.Change>) {
+    // What a subagent does is in the details of its call.
+    if said.parent_tool_call_id is .Some(_) { return }
+    let activity: client.chats.Activity = match said.session_update ?? "" {
+        "agent_message_patch" | "agent_message_chunk" => .Writing
+        "agent_thought_chunk" => .Thinking
+        "tool_call" | "tool_call_update" => {
+            let id = said.tool_call_id ?? return
+            match said.status ?? "in_progress" {
+                "pending" | "in_progress" => { r.step = id.clone(); .Working((said.title ?? "Working").clone()) }
+                _ => if r.step == id { .Thinking } else { return }
+            }
+        }
+        "question" => .WaitingForAnswer, "question_resolved" => .Thinking
+        _ => return
+    }
+    let i = r.turn_index(said) ?? return
+    if !(r.items[i] is .Turn(_)) { return }
+    let .Turn(turn) = std.mem.replace(mut r.items[i], .Prompt(client.chats.Prompt { id: "", text: "" })) else { return }
+    let grew = activity is .Writing && r.write(mut turn, said)
+    let moved = turn.progress is .Running(before) && before != activity
+    if moved { turn.progress = .Running(move activity) }
+    r.items[i] = .Turn(move turn)
+    if grew || moved { changes.push(.Item(r.items[i].clone())) }
+}
+/// Adds text to a message of `turn`. Whether there is more of it now.
+priv fn Record.write(mut r: Record, mut turn: client.chats.Turn, said: Said) -> bool {
+    let id = said.message_id ?? turn.id
+    let at = turn.messages.find_index({ m => m.id == id || m.id == turn.id }) ?? turn.messages.len()
+    if at == turn.messages.len() { turn.messages.push(client.chats.Message { id: id.clone(), text: "" }) }
+    let known = r.growing.find_index({ w => w.message == turn.messages[at].id }) ?? r.growing.len()
+    if known == r.growing.len() { r.growing.push(Written.of(id, turn.messages[at].text, 0)) }
+    turn.messages[at].id = id.clone()
+    r.growing[known].message = id.clone()
+    // A server before patches sends only what is new.
+    let more: str = match (said.text, said.content) {
+        (.Some(text), _) => text.clone()
+        (.None, .Some(json)) => std.json.Cursor.new(json.text).str_or("text", "") ?? ""
+        (.None, .None) => ""
+    }
+    r.growing[known].take(mut turn.messages[at].text, Patch {
+        text: more, offset: said.offset ?? r.growing[known].length, generation: said.generation ?? 0
+    })
+}

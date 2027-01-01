@@ -1,0 +1,95 @@
+/// A chat as it is open in a pane. What was said comes from `client.chats.Chats`, and what is typed is here.
+namespace client.conversation
+
+pub struct State {
+    priv chat: client.workspaces.ChatId
+    priv stage: Stage = .Closed
+    priv known: client.chats.Chat = client.chats.Chat {}
+    priv earlier: Earlier = .Resting
+    priv transcript: transcript.State = transcript.State.new()
+    priv editor: ui.TextArea = ui.TextArea {}
+    /// What takes the keys in the composer, when it has been drawn.
+    priv field: ui.Id = ui.Id.none()
+    /// Where the text is in the composer now, for a message that moves from there to its row.
+    priv typed: Option<transcript.TypedPosition> = .None
+    /// What the person wants from the machine, until `ask` passes it on.
+    priv asks: Vec<Ask> = []
+}
+/// Whether somebody tells what is said.
+@derive(Eq, Show) enum Stage {
+    Closed
+    Opening
+    /// It takes so long that the person is told.
+    OpeningSlowly
+    Open
+    Failed { reason: str }
+}
+/// The items before the first one that is known.
+@derive(Copy, Eq, Show) enum Earlier {
+    /// They are asked for when the person gets there.
+    Resting
+    /// They come, or the machine is away. Then they are asked for when the person gets there again.
+    Asked
+}
+enum Ask { Send { text: str, from: Option<transcript.TypedPosition> }, Stop, LoadEarlier, Retry(str), Discard(str) }
+
+pub enum Msg {
+    Event(client.chats.ChatEvent)
+    /// It was asked for the chat.
+    Opening
+    /// The answer takes a while.
+    Slow
+    /// The first thing that was asked went out. A prompt has this id from now on.
+    Sent { id: str }
+    Passed
+    Transcript(transcript.Msg), Edit(ui.AreaMsg), SendPressed, StopPressed, OpenAgain
+    /// The line over the first item came in sight, or went out of it.
+    ReachedFirst, LeftFirst
+    TypedAt(transcript.TypedPosition)
+    Mounted { field: ui.Id }
+}
+@derive(Eq, Show) pub enum Out { OpenFile(str), OpenLink(str) }
+
+/// It asks for the chat as soon as it shows.
+pub fn State.new(chat: client.workspaces.ChatId) -> State { State { chat: chat.clone() } }
+/// Where a person types.
+pub fn State.surface_id(s: State) -> ui.Id { s.field }
+pub fn State.accepts(s: State, event: client.chats.ChatEvent) -> bool { event.chat == s.chat }
+
+/// Asks for one thing that is to be asked, and gives the message that says so. `shows` is whether a person sees the
+/// pane: a chat that nobody sees isn't opened.
+pub fn State.ask(
+    s: State, machine: client.workspaces.MachineId, shows: bool
+) -> Option<Msg> needs { client.chats.Chats } {
+    if s.stage is .Closed {
+        if !shows { return .None }
+        client.chats.Chats.open(machine, s.chat)
+        return .Some(.Opening)
+    }
+    if s.asks.is_empty() { return .None }
+    match s.asks[0] {
+        .Send { text, .. } => return .Some(.Sent { id: client.chats.Chats.send(s.chat, text) })
+        .Stop => client.chats.Chats.stop(s.chat), .LoadEarlier => client.chats.Chats.load_earlier(s.chat)
+        .Retry(prompt) => client.chats.Chats.retry(s.chat, prompt)
+        .Discard(prompt) => client.chats.Chats.discard(s.chat, prompt)
+    }
+    .Some(.Passed)
+}
+
+/// What the round button does.
+@derive(Copy, Eq, Show) enum MainAction {
+    Send
+    /// There is nothing to send.
+    None
+    Stop
+}
+fn State.main_action(s: State) -> MainAction {
+    if has_words(s.editor.shown()) { return if s.stage is .Closed | .Failed { .. } { .None } else { .Send } }
+    if s.known.is_running() { .Stop } else { .None }
+}
+priv fn has_words(text: str) -> bool { !std.text.trim(text).is_empty() }
+/// The prompt that the machine refused. The buttons of its card are about it.
+fn State.refused_prompt(s: State) -> Option<str> {
+    for w in s.known.waiting { if w.stage is .Refused { .. } { return .Some(w.prompt.id.clone()) } }
+    .None
+}

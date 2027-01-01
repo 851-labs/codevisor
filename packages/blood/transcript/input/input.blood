@@ -1,0 +1,130 @@
+/// Turns the pointer and the keyboard into messages.
+namespace transcript
+
+/// How far an arrow key scrolls.
+priv const KEY_SCROLL_STEP: f32 = 46.0
+
+fn on_input(
+    s: State, move e: ui.InputEvent, hit: Option<Hit>, moving: Option<kit.scroll.HorizontalArea>, at: ScrollPosition
+    thumb: Option<Thumb>
+) -> ui.Reply<Msg> {
+    let h = at.window_height
+    match e.kind {
+        .Wheel { dx, dy, precise, phase, momentum } => {
+            let wheel = kit.scroll.AreaWheel.from_event(e, under_pointer(hit), moving) ?? return .Pass
+            let is_step = phase is .None && momentum is .None
+            if is_step && dx.abs() > dy.abs() {
+                return if s.scroll_areas.takes(wheel) { .Send(.ScrollArea(wheel)) } else { .Take }
+            }
+            let is_at_end = dy <= 0.0 && at.up < 0.5 || dy >= 0.0 && at.down < 0.5
+            if s.embedded && s.overscroll == 0.0 && is_at_end && !s.scroll_areas.takes(wheel) {
+                return .Pass
+            }
+            // A step of a mouse wheel eases, and steps add up.
+            if !precise && is_step {
+                return if dy == 0.0 { .Take } else { .Send(.ScrollTo(scroll_target(at, dy, true))) }
+            }
+            let page = WheelInput {
+                from: at.anchor, up: at.up, down: at.down, by: dy, height: h, phase, momentum, at_ns: e.time_ns
+            }
+            .Send(.Wheel { page, wheel })
+        }
+        .Down { button, clicks } => {
+            if kit.opens_menu(button, e.mods) {
+                let .Some(spot) = hit else { return .Pass }
+                return .Menu(.Menu { pos: spot.pos, link: spot.hover.link() })
+            }
+            if !(button is .Left) { return .Pass }
+            if thumb is .Some(t) && t.contains(e.x, e.y) {
+                if t.thumb.thumb_contains(e.y) {
+                    return .Send(.ThumbGrabbed { at: e.y - t.thumb.thumb_y, share: t.progress, height: h })
+                }
+                // Beside the thumb, the page scrolls toward the pointer.
+                return .Send(
+                    .ScrollTo(scroll_target(
+                        at, if e.y < t.thumb.thumb_y { 0.0 - page_step(s, at) } else { page_step(s, at) }, false
+                    ))
+                )
+            }
+            let .Some(spot) = hit else { return .Take }
+            .Send(.Press { pos: spot.pos, clicks, extend: e.mods.shift, x: e.x, y: e.y })
+        }
+        .Move => {
+            if s.thumb_drag is .Some((held, _)) && thumb is .Some(t) {
+                return .Send(.ThumbDragged(std.num.clamp((e.y - held - t.thumb.track.y) / t.travel, 0.0, 1.0)))
+            }
+            if s.pressed_at is .Some((x, y)) {
+                let slop = kit.markdown.SELECTION_SLOP
+                if !s.has_dragged && (e.x - x).abs() < slop && (e.y - y).abs() < slop { return .Take }
+                return .Send(.Drag { x: e.x, y: e.y, from: at.anchor, height: h })
+            }
+            let on_bar = match thumb { .Some(t) => t.contains(e.x, e.y), .None => false }
+            let what = if !on_bar && hit is .Some(spot) { spot.hover } else { Hover.Nothing }
+            if what == s.hover && on_bar == s.is_over_scrollbar() { .Take } else { .Send(.Hover { what, bar: on_bar }) }
+        }
+        .Up { .. } => {
+            let .Some(spot) = hit else { return .Send(.CancelDrag) }
+            .Send(.Release { pos: spot.pos, link: spot.hover.link() })
+        }
+        .Cancel => .Send(.CancelDrag)
+        .Leave => if s.hover is .Nothing && !s.is_over_scrollbar() { .Pass } else {
+            .Send(.Hover { what: .Nothing, bar: false })
+        }
+        .Focus => .Send(.Focus(true))
+        .Blur => .Send(.Focus(false))
+        .Key { key, .. } => on_key(s, key, e.mods, at)
+        _ => .Pass
+    }
+}
+
+priv fn Hover.link(h: Hover) -> Option<(u64, u32)> { if h is .Link { row, link } { .Some((row, link)) } else { .None } }
+priv fn State.is_over_scrollbar(s: State) -> bool { match s.scrollbar { .Some(b) => b.over, .None => false } }
+/// How far a page turns.
+@budget(max_heap_allocs: 0)
+priv fn page_step(s: State, at: ScrollPosition) -> f32 { at.window_height - s.top - s.bottom - 60.0 }
+
+fn on_key(s: State, key: ui.KeyIn, mods: ui.Mods, at: ScrollPosition) -> ui.Reply<Msg> {
+    let page = page_step(s, at)
+    match key {
+        .Char { ch } => {
+            if !mods.cmd { return .Pass }
+            if ch == 'c' && s.selection is .Some(chosen) && !chosen.is_empty() { return .Send(.CopySelection(.Text)) }
+            if ch == 'a' { return .Send(.SelectAll) }
+            .Pass
+        }
+        .PageUp => .Send(.ScrollTo(scroll_target(at, 0.0 - page, false)))
+        .PageDown => .Send(.ScrollTo(scroll_target(at, page, false)))
+        .Space => .Send(.ScrollTo(scroll_target(at, if mods.shift { 0.0 - page } else { page }, false)))
+        .Up => .Send(
+            .ScrollTo(if mods.cmd { to_start(at.up, at.window_height) } else {
+                scroll_target(at, 0.0 - KEY_SCROLL_STEP, false)
+            })
+        )
+        .Down => .Send(
+            .ScrollTo(if mods.cmd { to_end(at.down, at.window_height) } else {
+                scroll_target(at, KEY_SCROLL_STEP, false)
+            })
+        )
+        .Home => .Send(.ScrollTo(to_start(at.up, at.window_height)))
+        .End => .Send(.ScrollTo(to_end(at.down, at.window_height)))
+        _ => .Pass
+    }
+}
+/// Moves smoothly by `by`, as far as there is room. It counts from where the page comes to rest, so
+/// every press of a held key gives its whole step.
+fn scroll_target(at: ScrollPosition, by: f32, quick: bool) -> ScrollTarget {
+    let step = std.num.clamp(by, 0.0 - at.rest_up, at.rest_down)
+    let to: Anchor = if at.rest_down - step < 0.5 {
+        .End
+    } else {
+        match at.final_anchor { .End => .End, .Row { row, within } => .Row { row, within: within + step } }
+    }
+    ScrollTarget { anchor: to, distance: at.offset + step, is_quick: quick }
+}
+/// From far away, only the last stretch is animated.
+fn to_end(down: f32, h: f32) -> ScrollTarget {
+    ScrollTarget { anchor: .End, distance: std.num.min(down, h * 1.5), is_quick: false }
+}
+priv fn to_start(up: f32, h: f32) -> ScrollTarget {
+    ScrollTarget { anchor: .Row { row: 0, within: 0.0 }, distance: 0.0 - std.num.min(up, h * 1.5), is_quick: false }
+}

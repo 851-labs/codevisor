@@ -1,0 +1,147 @@
+/// A chat in each made-up workspace. What is sent gets an answer, which comes a few words at a time.
+namespace client.samples
+
+pub layer Chats: client.chats.Chats {
+    let desk: std.sync.Mutex<ChatDesk> = std.sync.Mutex.new(ChatDesk {})
+    fn open(_machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
+        desk.with { mut d => d.tell(chat, .Whole(sample_chat(chat.text))) }
+    }
+    fn load_earlier(chat: client.workspaces.ChatId) {
+        let older = [turn("older $i", [SEARCH.clone()], .Ended { seconds: 30 }) for i in 0..20]
+        desk.with { mut d => d.tell(chat, .Earlier { items: move older, has_earlier: false }) }
+    }
+    fn send(chat: client.workspaces.ChatId, text: str) -> str {
+        desk.with { mut d =>
+            d.count += 1
+            let id = "sent-${d.count}"
+            d.tell(chat, .Item(.Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })))
+            d.tell(chat, .Waiting([]))
+            d.answers.push(Answer { chat: chat.clone(), turn: "answer-${d.count}" })
+            id
+        }
+    }
+    fn retry(_chat: client.workspaces.ChatId, _prompt: str) {}
+    fn discard(_chat: client.workspaces.ChatId, _prompt: str) {}
+    fn stop(chat: client.workspaces.ChatId) {
+        desk.with { mut d =>
+            for a in mut d.answers { if a.chat == chat { a.is_stopped = true } }
+        }
+    }
+    fn take_events() -> Vec<client.chats.ChatEvent> { desk.with { mut d => d.take_events() } }
+}
+priv struct ChatDesk { count: u64 = 0, events: Vec<client.chats.ChatEvent> = [], answers: Vec<Answer> = [] }
+/// An answer on its way, and how much of it was said.
+priv struct Answer { chat: client.workspaces.ChatId, turn: str, said: u64 = 0, is_stopped: bool = false }
+/// About what a quick agent writes between two frames.
+priv const BYTES_A_TURN: u64 = 4
+
+priv fn ChatDesk.tell(mut d: ChatDesk, chat: client.workspaces.ChatId, move change: client.chats.Change) {
+    if d.events.find_index({ e => e.chat == chat }) is .Some(i) {
+        client.chats.add_change(mut d.events[i].changes, move change)
+    } else { d.events.push(client.chats.ChatEvent { chat: chat.clone(), changes: [move change] }) }
+}
+priv fn ChatDesk.take_events(mut d: ChatDesk) -> Vec<client.chats.ChatEvent> {
+    let answers = std.mem.take(mut d.answers)
+    for a in move answers {
+        d.tell(a.chat, .Item(.Turn(a.words())))
+        if a.said < ANSWER.len() && !a.is_stopped {
+            a.said = std.num.min(ANSWER.len(), a.said + BYTES_A_TURN)
+            // A letter of several bytes comes whole.
+            while a.said < ANSWER.len() && ANSWER.byte(a.said) & 0xc0 == 0x80 { a.said += 1 }
+            d.answers.push(move a)
+        }
+    }
+    std.mem.take(mut d.events)
+}
+priv fn Answer.words(a: Answer) -> client.chats.Turn {
+    let text = ANSWER[..a.said].clone()
+    client.chats.Turn {
+        id: a.turn.clone()
+        messages: if text.is_empty() { [] } else { [client.chats.Message { id: "text", text: move text }] }
+        progress: if a.is_stopped { .Stopped }
+            else if a.said == 0 { .Running(.Thinking) }
+            else if a.said < ANSWER.len() { .Running(.Writing) }
+            else { .Ended { seconds: 4 } }
+    }
+}
+
+priv fn prompt(id: str, text: str) -> client.chats.Item {
+    .Prompt(client.chats.Prompt { id: id.clone(), text: text.clone() })
+}
+priv fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.chats.Item {
+    let all: Vec<client.chats.Message> = []
+    for i in 0..messages.len() { all.push(client.chats.Message { id: "$i", text: messages[i].clone() }) }
+    .Turn(client.chats.Turn { id: id.clone(), messages: move all, progress: progress.clone() })
+}
+/// What was said in the chat with this id, from `snapshot`.
+pub fn sample_chat(id: str) -> client.chats.Chat {
+    if id.starts_with("earlier-work") { return long_chat(LONG_CHAT_TURNS) }
+    let name = id.strip_suffix("-chat") ?? id.clone()
+    if name == WITH_TABS {
+        return client.chats.Chat { items: [
+            prompt("ask", "Let people pick a skin tone for hands and faces, and remember it.")
+            turn("tones", [
+                "I’ll look at how the picker finds an emoji first.", TONES.clone()
+            ], .Ended { seconds: 72 })
+            prompt("more", "Does search find the variants too?"), turn("search", [SEARCH.clone()], .Ended { seconds: 9 })
+        ] }
+    }
+    let ask = name.replace("-", " ")
+    let first = std.text.upper(ask[..1])
+    let last: client.chats.Item = match name {
+        "cache-prompt-prefixes-between-runs" | "show-fan-speed-in-the-menu-bar" => turn(
+            "work", ["I’ll read the code around it first."], .Running(.Working("Run the tests"))
+        )
+        "fix-search-for-flag-emoji" => turn(
+            "work", ["Flags are two letters each. I can match the letters, or the names of the countries."]
+            .Running(.WaitingForAnswer)
+        )
+        "add-an-rss-feed-to-the-blog" => turn("work", [], .Failed { reason: "The build broke." })
+        _ => turn("work", ["Done. The tests pass, and the change is in one commit."], .Ended { seconds: 38 })
+    }
+    client.chats.Chat { items: [prompt("ask", "$first${ask[1..]}."), move last] }
+}
+/// More than most chats ever get.
+priv const LONG_CHAT_TURNS: u64 = 200
+/// A chat after a long day, for ./b speed.
+pub fn long_chat(turns: u64) -> client.chats.Chat {
+    let items: Vec<client.chats.Item> = []
+    for i in 0..turns {
+        items.push(prompt("ask $i", "Step $i: does search find the variants too?"))
+        items.push(turn("turn $i", [if i % 2 == 0 { TONES.clone() } else { SEARCH.clone() }], .Ended { seconds: 30 + i }))
+    }
+    client.chats.Chat { items: move items, has_earlier: true }
+}
+
+priv const TONES: str = """
+Every hand and face now has its five tones. Press and hold an emoji to choose one, and the picker uses it from then on.
+
+- `tones.ts` has the modifiers, and knows which emoji take one.
+- The choice is kept in `settings.json`, for each person.
+
+```ts
+export function withTone(emoji: string, tone: Tone): string {
+  if (tone === "none" || !takesTone(emoji)) return emoji
+  return emoji + MODIFIERS[tone]
+}
+```
+
+Couples with two tones aren’t in yet, because they need a second choice.
+"""
+priv const SEARCH: str = """
+Yes. Search looks at the emoji without its tone, so **wave** finds 👋 and all of its variants as one result.
+
+| Search | Finds |
+| --- | --- |
+| wave | 👋 in your tone |
+| dark wave | 👋🏿 |
+"""
+priv const ANSWER: str = """
+Good idea. I looked at what is there, and this is the shortest way:
+
+1. **Keep the choice** beside the other settings, so that it is there after a restart.
+2. **Show it** where people already look, in the menu of the emoji.
+3. **Test it** with a name that has a tone and one that has none.
+
+Nothing else has to change. The tests pass, and it is in one commit.
+"""

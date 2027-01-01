@@ -1,0 +1,76 @@
+/// One row outside a conversation, such as a card, a message or a line of work. It is as tall as it needs, so the
+/// page around it scrolls. It takes the same messages as a transcript. For text alone there is `kit.markdown`.
+namespace transcript
+
+/// Any one row, such as a card or a quiet line.
+pub fn State.single_row(move row: Row) -> State {
+    let s = State { top: 0.0 - TOP_MARGIN, disables_motion: true, is_embedded_row: true }
+    row.prepare(s.assets)
+    s.push(move row)
+    move s
+}
+
+/// The frame of a row `w` wide that nothing cuts.
+fn single_row_size(w: f32, m: kit.Metrics) -> PageSize { PageSize { w, h: 1.0e6, x: 0.0, column: w, m } }
+
+/// How tall `draw_single_row` comes out with the theme's sizes, `p.m`.
+pub fn State.single_row_height(s: State, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    let row = layout_row(mut v, s, single_row_size(w, m), 0)
+    let h = row.h
+    row.release(mut v)
+    h
+}
+
+/// Draws the text `w` wide at the top left of the open stack and answers how tall it is. `name` is
+/// what VoiceOver calls it.
+pub fn State.draw_single_row(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f32) -> f32 {
+    let row = layout_row(mut v, s, single_row_size(w, p.metrics), 0)
+    let h = row.h
+    let plan = FrameLayout {
+        page_size: single_row_size(
+            w, p.metrics), room_above: 0.0, room_below: 0.0, final_room_above: 0.0, final_room_below: 0.0
+    }
+    plan.rows.push(move row)
+    let selection = live_selection(plan, mut v, s, h)
+    let player = kit.video.Player.new()
+    let g = DrawContext {
+        s, plan, p, now: v.now_ns, animates: v.springs.pref is .Full, selection
+        selection_color: p.selected_text_background(
+            s.focused
+        )
+        player
+    }
+    let style = v.style(ui.Style { opacity: s.page_opacity(mut v) })
+    let box = v.open_stack("alone", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+    let says: view str = if name.is_empty() { s.rows[0].shape.accessibility_name() } else { name }
+    v.describe_name(says)
+    draw_row(mut v, g, plan.rows[0])
+    v.end(move box)
+    let (hit, place, keys) = (
+        plan.hit_for_input(mut v, s), plan.scroll_position(), plan.selection_key_message(mut v, s)
+    )
+    let moving = plan.moving_area(s)
+    v.on_input { move e => if keys is .Some(m) { .Send(m) } else { on_single_row_input(s, e, hit, moving, place, h) } }
+    v.always_tab()
+    // A card has nothing to select. Tab goes to its buttons.
+    if s.rows[0].is_turn_status() { v.skip_tab() }
+    if s.drag is .Some(_) { v.cursor(.Text) }
+    plan.release(mut v)
+    h
+}
+
+priv fn on_single_row_input(
+    s: State, move e: ui.InputEvent, hit: Option<Hit>, moving: Option<kit.scroll.HorizontalArea>, at: ScrollPosition
+    h: f32
+) -> ui.Reply<Msg> {
+    let tame = ui.InputEvent { y: std.num.clamp(e.y, 0.0, h), ..e }
+    match tame.kind {
+        // The page scrolls. Only a long line of code moves by itself, sideways.
+        .Wheel { .. } => {
+            let wheel = kit.scroll.AreaWheel.from_event(tame, under_pointer(hit), moving) ?? return .Pass
+            if s.scroll_areas.takes(wheel) { .Send(.ScrollArea(wheel)) } else { .Pass }
+        }
+        .Key { key, .. } => if key is .Char { .. } { on_key(s, key, tame.mods, at) } else { .Pass }
+        _ => on_input(s, move tame, hit, moving, at, .None)
+    }
+}

@@ -1,0 +1,62 @@
+/// What of the transcript is at a point.
+namespace transcript
+
+@derive(Copy) struct Hit { pos: kit.markdown.Pos, hover: Hover, scrollable: Option<kit.scroll.HorizontalArea> }
+
+/// What is at a point: the nearest place in the text, whether the point is right on it, and the code
+/// block that would scroll sideways there.
+fn FrameLayout.hit<Msg>(plan: FrameLayout, mut v: ui.View<Msg>, s: State, x: f32, y: f32) -> Option<Hit> {
+    let best: Option<(u64, u64, u64)> = .None
+    let score: f32 = 1.0e9
+    for r in 0..plan.rows.len() {
+        let shown = plan.rows[r]
+        // Rows far from the pointer cannot win.
+        let away = std.num.max(0.0, std.num.max(shown.y - y, y - shown.y - shown.h))
+        if away >= score { continue }
+        if shown.text_layout.nearest_line(
+            x - plan.page_size.x, y - shown.y - shown.gap_above
+        ) is .Some((far, body, line)) && far < score {
+            score = far
+            best = .Some((r, body, line))
+        }
+    }
+    let .Some((r, body, line)) = best else { return .None }
+    let shown = plan.rows[r]
+    let on = shown.text_layout.hit_test(
+        mut v, shown.doc(s), body, line, x - plan.page_size.x, y - shown.y - shown.gap_above
+    )
+    let over: Hover = match on.over {
+        .Nothing => .Nothing
+        .Text => .Text
+        .Link(link) => .Link { row: shown.row, link }
+    }
+    let scrollable = on.scrollable
+    // A strip has no text, so the text nearest to the pointer can be in the row above or below it.
+    for row in plan.rows {
+        for spot in row.lines {
+            let strip = row.y + row.gap_above + spot.strip_y
+            if spot.max_scroll > 0.0 && y >= strip && y < strip + kit.images.STRIP_HEIGHT {
+                scrollable = .Some(spot.strip_area(plan.page_size))
+            }
+        }
+    }
+    .Some(Hit { pos: kit.markdown.Pos { text_index: shown.row, byte: on.byte }, hover: over, scrollable })
+}
+fn under_pointer(hit: Option<Hit>) -> Option<kit.scroll.HorizontalArea> {
+    match hit { .Some(spot) => spot.scrollable, .None => .None }
+}
+/// The strip of images on a line.
+priv fn LineLayout.strip_area(line: LineLayout, f: PageSize) -> kit.scroll.HorizontalArea {
+    kit.scroll.HorizontalArea { key: line.strip_key, viewport_len: f.column - STRIP_LEFT, max_offset: line.max_scroll }
+}
+/// The code, table or strip that the fingers move, wherever the pointer is.
+fn FrameLayout.moving_area(plan: FrameLayout, s: State) -> Option<kit.scroll.HorizontalArea> {
+    let .Some(key) = s.scroll_areas.gesture_area() else { return .None }
+    for row in plan.rows {
+        if row.text_layout.area_with_key(key) is .Some(area) { return .Some(area) }
+        for line in row.lines {
+            if line.max_scroll > 0.0 && line.strip_key == key { return .Some(line.strip_area(plan.page_size)) }
+        }
+    }
+    .None
+}

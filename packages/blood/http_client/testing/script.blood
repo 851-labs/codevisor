@@ -16,12 +16,19 @@ pub enum Say {
     Messages(Vec<str>)
     /// The same, but after them the server ends the connection.
     LastMessages(Vec<str>)
+    /// No, with this status and JSON.
+    Refusal(u16, str)
+    /// Nothing. The connection ends, so nobody knows whether the server has done it.
+    Silence
 }
-/// The answers that are left, each for the path that it starts with, and what was asked so far.
+/// The answers that are left, each for the path that it starts with, and what was asked so far: the path, and after a
+/// space what was sent with it.
 pub struct Script { priv answers: Vec<(str, Say)>, pub asked: Vec<str> = [] }
 pub fn Script.new(move answers: Vec<(str, Say)>) -> Script { Script { answers: move answers } }
-priv fn Script.take(mut s: Script, path: str) -> Option<Say> {
-    s.asked.push(path.clone())
+/// One more answer, for what a test knows only while it runs.
+pub fn Script.add(mut s: Script, path: str, move say: Say) { s.answers.push((path.clone(), move say)) }
+priv fn Script.take(mut s: Script, path: str, body: str) -> Option<Say> {
+    s.asked.push(if body.is_empty() { path.clone() } else { "$path $body" })
     let at = s.answers.find_index({ one => path.starts_with(one.0) }) ?? return .None
     let (_, say) = s.answers.remove(at) ?? return .None
     .Some(move say)
@@ -58,11 +65,14 @@ priv fn answer(
 ) needs { std.sys.Net, std.tasks.Tasks } {
     let socket = sockets.recv() ?? return
     let received = std.bytes.Bytes.new()
-    while read_question(socket, mut received) is .Some(question) {
+    while read_question(socket, mut received) is .Some((question, body)) {
         let path = std.text.split(question, " ")[1]
-        let is_open = match move script.with({ mut s => s.take(path) }) {
-            .None => false
+        let is_open = match move script.with({ mut s => s.take(path, body) }) {
+            .None | .Some(.Silence) => false
             .Some(.Json(text)) => send(socket, "HTTP/1.1 200 OK\r\nContent-Length: ${text.len()}\r\n\r\n$text")
+            .Some(.Refusal(status, text)) => send(
+                socket, "HTTP/1.1 $status No\r\nContent-Length: ${text.len()}\r\n\r\n$text"
+            )
             .Some(.Messages(all)) => send_messages(socket, question, all)
             .Some(.LastMessages(all)) => { let _ = send_messages(socket, question, all); false }
         }
@@ -70,19 +80,33 @@ priv fn answer(
     }
     std.sys.Net.close_quiet(move socket)
 }
-/// The head of the next question. The ones of these tests have no body.
-priv fn read_question(socket: std.os.Fd, mut received: std.bytes.Bytes) -> Option<str> needs { std.sys.Net } {
+/// The head of the next question, and its body.
+priv fn read_question(socket: std.os.Fd, mut received: std.bytes.Bytes) -> Option<(str, str)> needs { std.sys.Net } {
     let mark = std.bytes.of_str("\r\n\r\n")
     loop {
         let end = std.bytes.find(received.view_of(), 0, received.len(), mark)
         if end < received.len() {
             let head = std.bytes.to_str(received.view_range(0, end)) ?? return .None
             received.consume(end + mark.len())
-            return .Some(head)
+            let length = content_length(head)
+            while received.len() < length {
+                // A connection that broke doesn't bring the rest.
+                if (std.sys.Net.recv_upto(socket, mut received, 65536) ?? 0) == 0 { return .None }
+            }
+            let body = std.bytes.to_str(received.view_range(0, length)) ?? return .None
+            received.consume(length)
+            return .Some((head, body))
         }
         // A connection that broke has no more questions either.
         if (std.sys.Net.recv_upto(socket, mut received, 65536) ?? 0) == 0 { return .None }
     }
+}
+priv fn content_length(head: str) -> u64 {
+    for line in std.text.split(std.text.lower(head), "\r\n") {
+        // Our own client wrote this number.
+        if (try line.strip_prefix("content-length: ")) is .Ok(n) { return std.num.parse_u64(n) ?? 0 }
+    }
+    0
 }
 priv fn send(socket: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
     (try std.sys.Net.send(socket, std.bytes.of_str(text))) is .Ok(_)

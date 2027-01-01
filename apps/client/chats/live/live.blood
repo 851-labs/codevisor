@@ -1,0 +1,47 @@
+/// Chats from the servers of the machines. `main` starts `run_worker` beside the window and provides the layer, as for
+/// `client.connection`. It finds a machine through `client.calls.Addresses`.
+///
+/// Each open chat has a task that asks for its last items and then follows its events, and another while there is
+/// something to send. "A chat" in packages/blood/docs/SERVICES.md says what happens when a connection ends.
+namespace client.chats.live
+
+pub enum Job {
+    Open { machine: client.workspaces.MachineId, chat: client.workspaces.ChatId }
+    LoadEarlier(client.workspaces.ChatId)
+    Prompt { chat: client.workspaces.ChatId, change: PromptChange }
+    Stop(client.workspaces.ChatId)
+    Flush(u64)
+}
+/// What the person does with a prompt. The last two are for one that the machine refused, by its id.
+pub enum PromptChange { Send(client.chats.Prompt), Retry(str), Discard(str) }
+pub fn open() -> (
+    worker.ClientEnd<Job, client.chats.ChatEvent>, std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>
+) { worker.open<Job, client.chats.ChatEvent>() }
+
+/// The worker takes all of them at once, so none has to make room.
+priv fn pass_on(client_end: worker.ClientEnd<Job, client.chats.ChatEvent>, move job: Job) {
+    client_end.send_latest(move job, { _ => false })
+}
+pub layer LiveChats(
+    client_end: worker.ClientEnd<Job, client.chats.ChatEvent>
+): client.chats.Chats needs { std.sys.Random } {
+    fn open(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) {
+        pass_on(client_end, .Open { machine: machine.clone(), chat: chat.clone() })
+    }
+    fn load_earlier(chat: client.workspaces.ChatId) { pass_on(client_end, .LoadEarlier(chat.clone())) }
+    fn send(chat: client.workspaces.ChatId, text: str) -> str {
+        // A system without random numbers can't open a connection either.
+        let id = std.Uuid.text(std.Uuid.v4() ?? std.Uuid.nil())
+        let prompt = client.chats.Prompt { id: id.clone(), text: text.clone() }
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Send(move prompt) })
+        id
+    }
+    fn retry(chat: client.workspaces.ChatId, prompt: str) {
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Retry(prompt.clone()) })
+    }
+    fn discard(chat: client.workspaces.ChatId, prompt: str) {
+        pass_on(client_end, .Prompt { chat: chat.clone(), change: .Discard(prompt.clone()) })
+    }
+    fn stop(chat: client.workspaces.ChatId) { pass_on(client_end, .Stop(chat.clone())) }
+    fn take_events() -> Vec<client.chats.ChatEvent> { client_end.take_events() }
+}

@@ -1,0 +1,71 @@
+/// What is selected in the rows, and what of it is copied.
+namespace transcript
+
+/// The text of a row, while the row is ready.
+fn State.row_text(s: State, row: u64) -> view str { if s.rows[row].doc is .Some(doc) { doc.text } else { "" } }
+
+fn State.begin_selection(mut s: State, pos: kit.markdown.Pos, clicks: u32, extend: bool) {
+    s.has_dragged = false
+    s.focused = true
+    s.selection = .Some(if extend && s.selection is .Some(chosen) {
+        chosen.extended_to(s.row_text(pos.text_index), pos)
+    } else {
+        kit.markdown.Selection.from_click(s.row_text(pos.text_index), pos, clicks)
+    })
+}
+fn State.select_all(mut s: State) {
+    let n = s.rows.len()
+    if n == 0 { return }
+    for i in 0..n { if s.rows[i].shape.is_text() { s.rows[i].prepare(s.assets) } }
+    s.selection = .Some(kit.markdown.Selection.all(s.last_position()))
+}
+
+/// The selection as plain text. A blank line separates messages.
+fn State.selected_text(s: State) -> str { s.copy_selection(.Text) }
+/// The same as words or as Markdown. Only an answer has any.
+fn State.copy_selection(s: State, kind: kit.markdown.CopyKind) -> str {
+    let .Some(chosen) = s.selection else { return "" }
+    let (a, b) = chosen.ordered()
+    let out = ""
+    for i in a.text_index..std.num.min(b.text_index + 1, s.rows.len()) {
+        let row = s.rows[i]
+        if !row.shape.is_text() { continue }
+        let from = if i == a.text_index { a.byte.to_u64() } else { 0 }
+        let to = if i == b.text_index { b.byte.to_u64() } else { std.u64.MAX }
+        let part = if row.doc is .Some(doc) {
+            row.copy_range(doc, from, to, kind)
+        } else {
+            row.copy_range(row.parse_doc(s.assets), from, to, kind)
+        }
+        if part.is_empty() { continue }
+        if !out.is_empty() { out.push("\n\n") }
+        out.push(part)
+    }
+    move out
+}
+/// Bytes `anchor..to` of the row, without work that is folded away.
+priv fn Row.copy_range(row: Row, doc: kit.markdown.Doc, from: u64, to: u64, kind: kit.markdown.CopyKind) -> str {
+    if row.shape is .Reply { return doc.copy_range(from, to, kind) }
+    if !(row.shape is .Work) { return doc.copy_range(from, to, .Text) }
+    let out = ""
+    let i: u64 = 0
+    while i < row.lines.len() {
+        let line = row.lines[i]
+        if !line.is_text() {
+            i = if line.open { i + 1 } else { line.children_end }
+            continue
+        }
+        for b in line.first_block..line.blocks_end {
+            for p in doc.blocks[b].first..doc.blocks[b].last {
+                let piece = doc.pieces[p]
+                let start = std.num.max(from, piece.start.to_u64())
+                let end = std.num.min(to, piece.end.to_u64())
+                if start >= end { continue }
+                if !out.is_empty() { out.push("\n") }
+                out.push(doc.text[start..end])
+            }
+        }
+        i += 1
+    }
+    move out
+}

@@ -1,0 +1,315 @@
+/// What happens to the transcript with each message.
+namespace transcript
+
+/// How often a drag past an edge moves the page.
+priv const DRAG_SCROLL_INTERVAL: std.time.Duration = std.time.millis(16)
+
+/// Folds, scrolls, selects and copies by itself. Says what the owner has to do, such as open a link.
+pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    match move msg {
+        .Wheel { page, wheel } => s.on_gesture(page, wheel, now)
+        .SendAnimationDone(id) => s.finish_send_animation(id)
+        .RemovalDone(rest) => s.drop_finished_removals(rest, now)
+        .ReachedEnd => if s.anchor is .Row { .. } && s.drag is .None && s.thumb_drag is .None { s.anchor = .End }
+        .ThumbGrabbed { at, share, height } => {
+            s.window_height = height
+            s.thumb_drag = .Some((at, share))
+            s.focused = true
+            s.stop_motion()
+            s.overscroll = 0.0
+            s.show_scrollbar(now)
+        }
+        .ThumbDragged(share) => if s.thumb_drag is .Some((at, _)) {
+            s.thumb_drag = .Some((at, share))
+            s.anchor = s.anchor_at(share)
+            s.prepare_nearby_rows()
+        }
+        .ScrollTo(to) => s.scroll_to(to, now)
+        .ExtendSelection { selection, go } => {
+            s.selection = .Some(selection)
+            if go is .Some(to) { s.scroll_to(to, now) }
+        }
+        .FootnoteLocated(go) => {
+            s.footnote_target = .None
+            if go is .Some(to) { s.scroll_to(to, now) }
+        }
+        .ScrollArea(wheel) => {
+            s.scroll_areas.on_wheel_of_area(wheel, now)
+            s.leave_strip()
+        }
+        .Press { pos, clicks, extend, x, y } => {
+            s.pressed_at = .Some((x, y))
+            s.begin_selection(pos, clicks, extend)
+        }
+        .Drag { x, y, from, height } => {
+            s.drag = .Some((x, y))
+            s.has_dragged = true
+            s.hover = .Text
+            let pull = if y < 0.0 { y } else if y > height { y - height } else { 0.0 }
+            if pull != 0.0 && s.drag_overshoot == 0.0 {
+                s.stop_and_anchor(from)
+                s.drag_timer_id += 1
+                cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(s.drag_timer_id))
+            }
+            s.drag_overshoot = pull
+        }
+        .DragTimer(turn) => if turn == s.drag_timer_id && s.drag_overshoot != 0.0 && s.drag is .Some(_) {
+            if s.anchor is .Row { row, within } {
+                s.anchor = .Row { row, within: within + std.num.clamp(s.drag_overshoot * 0.4, -40.0, 40.0) }
+            }
+            s.show_scrollbar(now)
+            cmds.after(DRAG_SCROLL_INTERVAL, .DragTimer(turn))
+        }
+        .Release { pos, link } => {
+            if s.thumb_drag is .Some(_) {
+                s.thumb_drag = .None
+                s.show_scrollbar(now)
+                return .None
+            }
+            let click = !s.has_dragged
+            if s.selection is .Some(chosen) && s.has_dragged {
+                s.selection = .Some(chosen.extended_to(s.row_text(pos.text_index), pos))
+            }
+            s.drag = .None
+            s.pressed_at = .None
+            s.has_dragged = false
+            s.drag_overshoot = 0.0
+            s.drag_timer_id += 1
+            if click && link is .Some((row, link)) && s.rows[row].link_target(link) is .Some(to) {
+                if s.footnote_position(s.rows[row].id, to) is .Some(at) {
+                    s.footnote_target = .Some(at)
+                    return .None
+                }
+                return s.open_link(s.rows[row].id, to)
+            }
+        }
+        .OpenLink { row, to, me } => {
+            if s.footnote_position(row, to) is .Some(at) {
+                s.footnote_target = .Some(at)
+                return .None
+            }
+            s.focus_on_return = me
+            return s.open_link(row, to)
+        }
+        .OpenLineLink { line, me } => if s.line_index(line) is .Some((row, index)) {
+            if s.rows[row].lines[index].subagent is .Some(link) { return .Some(.OpenSubagent(link.clone())) }
+            s.focus_on_return = me
+            return .Some(.OpenFile(s.rows[row].lines[index].file.clone()))
+        }
+        .OpenAttachment { row, index, me } => if s.row_index(row) is .Some(i) && index < s.rows[i].attachments.len() {
+            s.focus_on_return = me
+            let one = s.rows[i].attachments[index]
+            if one.image is .Some(image) { return .Some(.OpenImage(image.source.clone())) }
+            return .Some(.OpenFile(one.path.clone()))
+        }
+        .Film { row, index, action } => if s.row_index(row) is .Some(i) && index < s.rows[i].films.len() {
+            return .Some(.Video { film: s.rows[i].films[index].video.clone(), action })
+        }
+        .ImageStripInput { line, what, at, room } => {
+            return s.on_strip(StripView { line, scroll_offset: at, visible_width: room }, what, mut cmds)
+        }
+        .ImageInView(to) => {
+            s.image_to_focus = .None
+            cmds.focus(to)
+        }
+        .SpeechLeft => if s.is_speaking() {
+            s.speaking = .Nothing
+            return .Some(.StopSpeaking)
+        }
+        .Accept => return .Some(.Accept)
+        .Decline => return .Some(.Decline)
+        .Menu { pos, link } => {
+            // A right click outside the selection takes the word under it.
+            let kept = s.selection is .Some(chosen) && chosen.contains(pos)
+            if !kept { s.begin_selection(pos, 2, false) }
+            let m = s.text_menu(link)
+            if pos.text_index < s.rows.len() && !s.rows[pos.text_index].extra_actions.is_empty() {
+                m.line()
+                s.rows[pos.text_index].add_menu_items(mut m)
+            }
+            cmds.context_menu(move m)
+        }
+        .CancelDrag => {
+            s.thumb_drag = .None
+            s.drag = .None
+            s.has_dragged = false
+            s.drag_overshoot = 0.0
+            s.pressed_at = .None
+            s.drag_timer_id += 1
+        }
+        .Hover { what, bar } => {
+            s.hover = what
+            s.on_scrollbar_hover(bar, now)
+        }
+        .Focus(on) => { s.focused = on }
+        .ToggleStep { line, from } => if s.line_index(line) is .Some((row, index)) {
+            let open = !s.rows[row].lines[index].open
+            s.rows[row].lines[index].open = open
+            if s.rows[row].lines[index].id is .Some(id) { s.expanded.insert(id, open) }
+            s.keep_in_place(from)
+        }
+        .ToggleWrap { code, from } => {
+            if !s.toggled_wraps.remove(code) { let _ = s.toggled_wraps.insert(code) }
+            s.scroll_areas.remove(code, cmds.now())
+            s.keep_in_place(from)
+        }
+        .CopyCode { row, block, button } => if s.code_block_text(row, block) is .Some(code) {
+            cmds.copy_text(code)
+            s.show_copied(.Code(button), mut cmds)
+        }
+        .CopyAnswer(id) => if s.row_index(id) is .Some(row) {
+            cmds.copy_text(s.rows[row].text.clone())
+            s.show_copied(.Answer(id), mut cmds)
+        }
+        .CopyPlain(id) => if s.row_index(id) is .Some(row) {
+            cmds.copy_text(kit.markdown.Doc.from_markdown(s.rows[row].text).text.clone())
+            s.show_copied(.Answer(id), mut cmds)
+        }
+        .CopyLink { row, to } => {
+            let out = s.open_link(row, to)
+            if out is .Some(.OpenLink(page)) { cmds.copy_text(page.clone()) }
+            if out is .Some(.OpenVideo(path)) { cmds.copy_text(path.clone()) }
+        }
+        .ShowLinkInFinder { row, to } => if s.open_link(row, to) is .Some(.OpenVideo(path)) {
+            return .Some(.ShowInFinder(path))
+        }
+        .OpenLinkInTab { row, to } => if s.open_link(row, to) is .Some(.OpenLink(page)) {
+            return .Some(.OpenLinkInTab(page))
+        }
+        .CopySelection(kind) => {
+            let chosen = s.copy_selection(kind)
+            if !chosen.is_empty() { cmds.copy_text(move chosen) }
+        }
+        .SelectAll => s.select_all()
+        .CopiedTimeout(button) => if s.copied == .Some(button) { s.copied = .None }
+        .Speak(id) => if s.row_index(id) is .Some(row) {
+            let same = s.speaking == .Row(id)
+            s.speaking = if same { .Nothing } else { .Row(id) }
+            if same { return .Some(.StopSpeaking) }
+            return .Some(.Speak(kit.markdown.Doc.from_markdown(s.rows[row].text).text))
+        }
+        .ShowMenu(row) => {
+            let m = ui.Menu.new<Msg>()
+            let i = s.row_index(row) ?? return .None
+            if !s.rows[i].text.is_empty() {
+                m.item("Copy as Plain Text", .CopyPlain(row))
+                kit.add_menu_symbol(mut m, .DocOnDoc)
+                m.item("Copy as Markdown", .CopyAnswer(row))
+                kit.add_menu_symbol(mut m, .DocOnDoc)
+                if !s.rows[i].extra_actions.is_empty() { m.line() }
+            }
+            s.rows[i].add_menu_items(mut m)
+            cmds.pull_down(move m)
+        }
+        .RunRowAction { row, key } => return .Some(.RunRowAction { row, key })
+        .Tip(m) => s.tips.on(move m, mut cmds) { move m => .Tip(move m) }
+    }
+    .None
+}
+
+priv fn State.scroll_to(mut s: State, by: ScrollTarget, now: u64) {
+    s.anchor = by.anchor
+    s.overscroll = 0.0
+    // Pressing again on the way adds to the way left, at the speed it has.
+    let v = s.current_offset(now).v
+    let spring = if by.is_quick { motion.SWIFT.enter } else { motion.REFLOW.enter }
+    s.animate_from(motion.Pose { x: by.distance, v }, spring, now)
+    s.show_scrollbar(now)
+    s.prepare_nearby_rows()
+}
+
+/// A change in place keeps the rows above it where they are. An answer being written stays pinned.
+priv fn State.keep_in_place(mut s: State, from: Option<ScrollAnchor>) {
+    let n = s.rows.len()
+    if s.anchor is .End && n > 1 && (s.rows[n - 1].is_unfinished || s.rows[n - 1].shape is .Status) { return }
+    if from is .Some(at) && s.row_index(at.row) is .Some(row) { s.stop_and_anchor(.Row { row, within: at.within }) }
+}
+/// Stands still at `from`, where the window is drawn right now, in the middle of a move too.
+priv fn State.stop_and_anchor(mut s: State, from: Anchor) {
+    s.anchor = from
+    s.stop_motion()
+    s.overscroll = 0.0
+}
+/// The menu over the text. macOS draws it.
+priv fn State.text_menu(s: State, over: Option<(u64, u32)>) -> ui.Menu<Msg> {
+    let m = ui.Menu.new<Msg>()
+    if over is .Some((row, link)) && s.rows[row].link_target(link) is .Some(to) {
+        let row = s.rows[row].id
+        m.item("Open Link", .OpenLink { row, to: to.clone(), me: ui.Id.none() })
+        kit.add_menu_symbol(mut m, .Safari)
+        let target = s.assets.link_target(to)
+        if target is .Some(.Web(_)) {
+            m.item("Open in Browser Tab", .OpenLinkInTab { row, to: to.clone() })
+            kit.add_menu_symbol(mut m, .Globe)
+        }
+        // A file on this Mac has what the tab of a file has.
+        if target is .Some(.Video(_)) {
+            m.item("Show in Finder", .ShowLinkInFinder { row, to: to.clone() })
+            kit.add_menu_symbol(mut m, .Folder)
+            m.item("Copy Path", .CopyLink { row, to })
+            kit.add_menu_symbol(mut m, .DocOnDoc)
+        } else {
+            m.item("Copy Link", .CopyLink { row, to })
+            kit.add_menu_symbol(mut m, .Link)
+        }
+        m.line()
+    }
+    let some = s.selection is .Some(chosen) && !chosen.is_empty()
+    m.item("Copy", .CopySelection(.Text))
+    kit.add_menu_symbol(mut m, .DocOnDoc)
+    m.enabled(some)
+    m.item("Copy as Markdown", .CopySelection(.Markdown))
+    kit.add_menu_symbol(mut m, .DocOnDoc)
+    m.enabled(some)
+    m.item("Select All", .SelectAll)
+    kit.add_menu_symbol(mut m, .SelectionPinInOut)
+    m
+}
+/// Adds what else can be done with the row.
+priv fn Row.add_menu_items(row: Row, mut m: ui.Menu<Msg>) {
+    for one in row.extra_actions {
+        m.item(one.label, .RunRowAction { row: row.id, key: one.key.clone() })
+        kit.add_menu_symbol(mut m, one.symbol)
+        m.enabled(one.is_enabled)
+    }
+}
+priv fn State.show_copied(mut s: State, button: CopiedButton, mut cmds: ui.Cmds<Msg>) {
+    s.copied = .Some(button)
+    cmds.after(std.time.millis(1000), .CopiedTimeout(button))
+}
+
+/// Where a link of the row goes, by its number among them.
+priv fn Row.link_target(row: Row, link: u32) -> Option<str> {
+    let .Some(doc) = row.doc else { return .None }
+    if link.to_u64() < doc.links.len() { .Some(doc.links[link.to_u64()].clone()) } else { .None }
+}
+/// Where the footnote starts that a link goes to.
+priv fn State.footnote_position(s: State, id: RowId, to: str) -> Option<kit.markdown.Pos> {
+    let row = s.row_index(id) ?? return .None
+    let .Some(doc) = s.rows[row].doc else { return .None }
+    let n = doc.note_at(to)
+    if n == 0 { return .None }
+    .Some(kit.markdown.Pos { text_index: row, byte: doc.pieces[doc.notes[n - 1].piece].start })
+}
+/// Follows a link by where it goes, since its number can change while an answer is written.
+priv fn State.open_link(s: State, id: RowId, to: str) -> Option<Out> {
+    let row = s.row_index(id) ?? return .None
+    let .Some(doc) = s.rows[row].doc else { return .None }
+    if !doc.links.contains(to) { return .None }
+    // Asked again, in case what it goes to was taken away.
+    match s.assets.link_target(to) {
+        .Some(.Web(page)) => .Some(.OpenLink(page))
+        .Some(.File(key)) => .Some(.OpenFile(key))
+        .Some(.Image(id)) => .Some(.OpenImage(id))
+        .Some(.Video(path)) => .Some(.OpenVideo(path))
+        .Some(.Note(_)) => .None
+        .None => .None
+    }
+}
+
+priv fn State.code_block_text(s: State, id: RowId, block: u64) -> Option<str> {
+    let row = s.row_index(id) ?? return .None
+    let .Some(doc) = s.rows[row].doc else { return .None }
+    doc.code_of_block(block)
+}

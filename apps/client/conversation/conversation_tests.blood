@@ -1,0 +1,121 @@
+/// A chat as somebody uses it. What the machine says comes from `client.samples.Chats`, or from the test.
+namespace client.conversation
+
+struct Page { state: State, out: Option<Out> = .None }
+impl ui.App<Msg> for Page {
+    fn draw(page: Page, mut v: ui.View<Msg>) {
+        page.state.draw(ui.Size { w: v.width(), h: v.height() }, kit.palette_of(v.look()), mut v)
+    }
+    fn on(mut page: Page, m: Msg, mut cmds: ui.Cmds<Msg>) {
+        if page.state.on(m.clone(), mut cmds) is .Some(out) { page.out = .Some(move out) }
+    }
+}
+fn open_chat(id: str) -> kit.testing.TestWindow<Page, Msg> needs { client.chats.Chats } {
+    let d = kit.testing.TestWindow.open(900.0, 700.0, Page {
+        state: State.new(client.workspaces.ChatId { text: id.clone() })
+    })
+    for _ in 0..3 { turn(mut d) }
+    d.advance_ms(1500)
+    d
+}
+/// What the program does between two frames.
+fn turn(mut d: kit.testing.TestWindow<Page, Msg>) needs { client.chats.Chats } {
+    while d.page.state.ask(client.workspaces.MachineId { text: "laptop" }, true) is .Some(m) { d.send_msg(m) }
+    for event in move client.chats.Chats.take_events() { d.send_msg(.Event(event)) }
+    d.draw_frames(1)
+}
+/// The chat says something by itself.
+fn say(mut d: kit.testing.TestWindow<Page, Msg>, move change: client.chats.Change) {
+    d.send_msg(.Event(client.chats.ChatEvent { chat: d.page.state.chat.clone(), changes: [move change] }))
+}
+
+test "what is typed is sent with Return, shows at once, and its answer comes in" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let before = d.page.state.known.items.len()
+        d.click("Message")
+        d.type_text("And by day?")
+        d.key(.Enter)
+        assert d.page.state.editor.shown().is_empty() && d.page.state.asks.len() == 1
+        turn(mut d)
+        assert d.page.state.known.items.len() + d.page.state.known.waiting.len() > before
+        for _ in 0..8 { turn(mut d) }
+        assert d.page.state.known.is_running() && d.shows("Stop")
+        // What is typed while the agent works can be sent too.
+        d.type_text("x")
+        assert d.shows("Send")
+        for _ in 0..200 { turn(mut d) }
+        assert !d.page.state.known.is_running() && d.page.state.known.items.len() == before + 2
+    }
+}
+test "the button and Escape stop the agent" {
+    for by in ["button", "escape"] {
+        provide { client.samples.Chats } {
+            let d = open_chat("chart-token-spend-per-model-chat")
+            d.click("Message")
+            d.type_text("Go on")
+            d.click("Send")
+            for _ in 0..6 { turn(mut d) }
+            if by == "button" { d.click("Stop") } else { d.key(.Escape) }
+            for _ in 0..3 { turn(mut d) }
+            let n = d.page.state.known.items.len()
+            let is_stopped = d.page.state.known.items[n - 1] is .Turn(client.chats.Turn { progress: .Stopped, .. })
+            assert (by.clone(), is_stopped) == (by.clone(), true)
+        }
+    }
+}
+test "a message that the machine refused can be sent again" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        say(mut d, .Waiting([client.chats.WaitingPrompt {
+            prompt: client.chats.Prompt { id: "no", text: "Hello" }, stage: .Refused { reason: "It is being updated." }
+        }]))
+        d.advance_ms(600)
+        d.click("Try Again")
+        assert d.page.state.asks.len() == 1 && d.page.state.asks[0] is .Retry("no")
+    }
+}
+test "earlier items are asked for once each time that somebody gets to the first" {
+    provide { client.samples.Chats } {
+        let d = open_chat("earlier-work-0-chat")
+        let count = d.page.state.known.items.len()
+        assert d.page.state.known.has_earlier && d.page.state.earlier == .Resting
+        for _ in 0..800 { d.send_input(.Wheel { x: 450.0, y: 300.0, dx: 0.0, dy: -900.0, precise: true }) }
+        d.advance_ms(600)
+        assert d.page.state.earlier == .Asked && d.page.state.asks.len() == 1
+        // The machine is away: nothing comes, and the window rests.
+        d.page.state.asks = []
+        d.advance_ms(1500)
+        assert d.page.state.asks.is_empty() && !d.scene.wants_frame_now()
+        say(mut d, .Earlier { items: client.samples.sample_chat("x-chat").items, has_earlier: false })
+        d.advance_ms(600)
+        assert d.page.state.earlier == .Resting && d.page.state.known.items.len() == count + 2
+        assert d.page.state.asks.is_empty()
+    }
+}
+test "a chat that can’t be read says why, and is asked for again" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.page.state = State.new(client.workspaces.ChatId { text: "gone" })
+        d.send_msg(.Opening)
+        say(mut d, .Failed { reason: "There is no such chat." })
+        assert d.shows("This chat can’t be read") && d.shows("There is no such chat.")
+        d.click("Try Again")
+        assert d.page.state.stage is .Closed
+    }
+}
+
+test "a chat after a long day draws no more than a short one, and nothing while nobody writes" {
+    provide { client.samples.Chats } {
+        let counts: Vec<u64> = []
+        for turns in [20u64, 400] {
+            let d = open_chat("chart-token-spend-per-model-chat")
+            say(mut d, .Whole(client.samples.long_chat(turns)))
+            d.advance_ms(1500)
+            assert (turns, d.scene.wants_frame_now()) == (turns, false)
+            counts.push(d.scene.node_count())
+        }
+        // What isn't on screen isn't declared.
+        assert counts[1] <= counts[0] + 8
+    }
+}

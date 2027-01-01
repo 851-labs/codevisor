@@ -1,0 +1,174 @@
+/// Which rows the window shows, and where each of them is.
+namespace transcript
+
+struct FrameLayout {
+    page_size: PageSize
+    rows: Vec<RowLayout> = []
+    /// What motion and the rubber band add to every row's place, already in `y`.
+    motion_offset: f32 = 0.0
+    overscroll: f32 = 0.0
+    /// How far the window can still go, from where it is drawn.
+    room_above: f32 = 1.0e9
+    room_below: f32 = 1.0e9
+    /// The same from where it comes to rest.
+    final_room_above: f32 = 1.0e9
+    final_room_below: f32 = 1.0e9
+    /// How much is above the window as it is drawn, also while the rubber band holds it past the end.
+    hidden_above: f32 = 1.0e9
+}
+
+/// Where the window is, for what an input wants to do with it.
+@derive(Copy) struct ScrollPosition {
+    anchor: Anchor, final_anchor: Anchor, up: f32, down: f32, rest_up: f32, rest_down: f32, offset: f32
+    window_height: f32
+}
+fn FrameLayout.scroll_position(plan: FrameLayout) -> ScrollPosition {
+    let offset = plan.motion_offset + plan.overscroll
+    let rest: Anchor = if plan.rows.is_empty() {
+        .End
+    } else {
+        .Row { row: plan.rows[0].row, within: offset - plan.rows[0].y }
+    }
+    ScrollPosition {
+        anchor: plan.anchor(), final_anchor: rest, up: plan.room_above, down: plan.room_below
+        rest_up: plan.final_room_above, rest_down: plan.final_room_below
+        offset, window_height: plan.page_size.h
+    }
+}
+
+/// The space under the last row. What waits for a person sits closer to the end.
+@budget(max_heap_allocs: 0)
+priv fn State.space_below_last_row(s: State) -> f32 {
+    let last = s.rows[s.rows.len() - 1].shape
+    if last is .Status | .Card { BOTTOM_MARGIN } else if last is .Prompt {
+        s.bottom_margin + 29.0
+    } else { s.bottom_margin }
+}
+
+fn FrameLayout.new<Msg>(mut v: ui.View<Msg>, s: State, w: f32, h: f32, cover: f32, m: kit.Metrics) -> FrameLayout {
+    let plan = FrameLayout { page_size: frame(w, h, cover, s.page, m) }
+    let n = s.rows.len()
+    if n == 0 {
+        plan.room_above = 0.0
+        plan.room_below = 0.0
+        plan.hidden_above = 0.0
+        return move plan
+    }
+    let full = v.springs.pref is .Full
+    if full && s.is_moving(v.now_ns) { v.keep_moving() }
+    if full { plan.motion_offset = s.current_offset(v.now_ns).x }
+    plan.overscroll = 0.0 - ui.engine.band(s.overscroll, 0.0, h)
+    let offset = plan.motion_offset + plan.overscroll
+    let low = 0.0 - OVERDRAW - offset
+    let high = h + OVERDRAW - offset
+    let floor = h - s.space_below_last_row() - cover
+    match s.anchor {
+        .End => {
+            let last = layout_row(mut v, s, plan.page_size, n - 1)
+            last.y = floor - last.h
+            plan.rows.push(move last)
+        }
+        .Row { row, within } => {
+            let first = layout_row(mut v, s, plan.page_size, std.num.min(row, n - 1))
+            // Rows that fold away above the window take it along no further than their end.
+            first.y = 0.0 - if first.removed_rows.is_empty() { within } else { std.num.min(within, first.h) }
+            plan.rows.push(move first)
+        }
+    }
+    plan.add_rows_above(mut v, s, low)
+    plan.add_rows_below(mut v, s, high)
+    // The end never leaves the bottom, unless everything fits.
+    if plan.end_y(n) is .Some(end) && end < floor {
+        plan.move_rows(floor - end)
+        plan.add_rows_above(mut v, s, low)
+    }
+    if plan.rows[0].row == 0 && plan.rows[0].y > 0.0 {
+        plan.move_rows(0.0 - plan.rows[0].y)
+        plan.add_rows_below(mut v, s, high)
+    }
+    if plan.rows[0].row == 0 {
+        plan.final_room_above = std.num.max(0.0, 0.0 - plan.rows[0].y)
+        plan.room_above = std.num.max(0.0, plan.final_room_above - plan.motion_offset)
+        plan.hidden_above = std.num.max(0.0, plan.final_room_above - offset)
+    }
+    if plan.end_y(n) is .Some(end) {
+        plan.final_room_below = std.num.max(0.0, end - floor)
+        plan.room_below = std.num.max(0.0, plan.final_room_below + plan.motion_offset)
+    }
+    plan.move_rows(offset)
+    plan.remove_hidden(mut v, h)
+    for row in mut plan.rows { row.position_removed_rows() }
+    move plan
+}
+priv fn FrameLayout.move_rows(mut plan: FrameLayout, by: f32) { for row in mut plan.rows { row.y += by } }
+/// Where the conversation ends, when that is near.
+@budget(max_heap_allocs: 0)
+priv fn FrameLayout.end_y(plan: FrameLayout, n: u64) -> Option<f32> {
+    let last = plan.rows[plan.rows.len() - 1]
+    if last.row + 1 == n { .Some(last.y + last.h) } else { .None }
+}
+priv fn FrameLayout.add_rows_above<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg>, s: State, low: f32) {
+    if plan.rows[0].row == 0 || plan.rows[0].y <= low { return }
+    plan.rows.reverse()
+    loop {
+        let top = plan.rows.len() - 1
+        if plan.rows[top].row == 0 || plan.rows[top].y <= low { break }
+        let y = plan.rows[top].y
+        let above = layout_row(mut v, s, plan.page_size, plan.rows[top].row - 1)
+        above.y = y - above.h
+        plan.rows.push(move above)
+    }
+    plan.rows.reverse()
+}
+priv fn FrameLayout.add_rows_below<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg>, s: State, high: f32) {
+    loop {
+        let last = plan.rows.len() - 1
+        let y = plan.rows[last].y + plan.rows[last].h
+        if plan.rows[last].row + 1 >= s.rows.len() || y >= high { return }
+        let next = layout_row(mut v, s, plan.page_size, plan.rows[last].row + 1)
+        next.y = y
+        plan.rows.push(move next)
+    }
+}
+/// A long scroll passes rows that are not in the window at its end.
+priv fn FrameLayout.remove_hidden<Msg>(mut plan: FrameLayout, mut v: ui.View<Msg>, h: f32) {
+    let kept: Vec<RowLayout> = []
+    let all = std.mem.replace(mut plan.rows, [])
+    let n = all.len()
+    for shown in move all {
+        let seen = shown.y + shown.h > 0.0 - OVERDRAW && shown.y < h + OVERDRAW
+        if seen || n == 1 { kept.push(move shown) } else { shown.release(mut v) }
+    }
+    plan.rows = move kept
+}
+
+/// Returns every paragraph to the view, for the next draw.
+fn FrameLayout.release<Msg>(move plan: FrameLayout, mut v: ui.View<Msg>) {
+    let FrameLayout { rows, .. } = move plan
+    for shown in move rows { shown.release(mut v) }
+}
+
+/// Whether anything shown is still changing its height.
+fn FrameLayout.is_busy(plan: FrameLayout) -> bool {
+    plan.rows.any({ shown => shown.text_layout.is_animating })
+}
+
+/// Where the window comes to rest, by the row's id.
+fn FrameLayout.final_anchor(plan: FrameLayout, s: State) -> Option<ScrollAnchor> {
+    match plan.scroll_position().final_anchor {
+        .Row { row, within } => .Some(ScrollAnchor { row: s.rows[row].id, within }), .End => .None
+    }
+}
+
+/// The row at the top of the window, as an anchor. `up` and `down` count from there.
+priv fn FrameLayout.anchor(plan: FrameLayout) -> Anchor {
+    for shown in plan.rows {
+        let y = shown.y - plan.overscroll
+        if y + shown.h > 0.0 { return .Row { row: shown.row, within: 0.0 - y } }
+    }
+    .End
+}
+/// The same by the row's id, for a button: its message can come after the rows have changed.
+fn FrameLayout.anchor_by_id(plan: FrameLayout, s: State) -> Option<ScrollAnchor> {
+    match plan.anchor() { .Row { row, within } => .Some(ScrollAnchor { row: s.rows[row].id, within }), .End => .None }
+}

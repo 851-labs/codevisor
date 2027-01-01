@@ -1,0 +1,100 @@
+/// Draws an open chat: the transcript, which scrolls under the composer.
+namespace client.conversation
+
+/// The page beside the column, for the scroller and the panels that reach out of it.
+priv const MARGINS: f32 = 68.0
+priv const MIN_COLUMN: f32 = 120.0
+priv const COMPOSER_BOTTOM: f32 = kit.SPACE_L
+/// Between the last row and the composer.
+priv const GAP: f32 = kit.SPACE_L
+priv const FADE_HEIGHT: f32 = 24.0
+
+pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    let column = std.num.min(kit.READING_WIDTH, std.num.max(MIN_COLUMN, size.w - MARGINS))
+    let x = ((size.w - column) / 2.0).floor()
+    let c = ComposerLayout.new(s, column, p, mut v)
+    let h = v.spring("composer height", c.height(), p.scaled_motion(kit.PANEL_RESIZE), column)
+    let y = size.h - h - COMPOSER_BOTTOM
+    // The transcript counts from the left edge of the same column.
+    let typed = c.typed_position(s, 0.0, y)
+    if s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
+    if s.known.is_running() { v.key(.Escape, ui.Mods {}, .StopPressed) }
+
+    v.stack("chat", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        if s.draw_notice(p, mut v) { return }
+        s.watch_first(mut v)
+        let scroller: Option<transcript.Thumb> = .None
+        v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+            scroller = s.transcript.draw_under_bars(p, mut v, size.w, size.h, h + COMPOSER_BOTTOM + GAP)
+        }
+        draw_fade(y, size, p, mut v)
+        kit.place(mut v, "composer", ui.Rect.new(x, y, column, h)) { mut v =>
+            // What the glass doesn't use must not reach the transcript behind it.
+            v.on_input({ (move e) -> ui.Reply<Msg> =>
+                match e.kind { .Down { .. } | .Wheel { .. } => .Take, _ => .Pass }
+            })
+            v.skip_tab()
+            s.draw_composer(c, h, p, mut v)
+        }
+        // The scroller runs down past the composer, over what covers the transcript.
+        v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+            s.transcript.draw_scroller(scroller, p, mut v)
+        }
+    }
+}
+/// Tells when the person gets to the first item that is known, and when they leave it.
+priv fn State.watch_first(s: State, mut v: ui.View<Msg>) {
+    if !s.known.has_earlier { return }
+    // The path of its row in `transcript`.
+    let first = v.scope_id().child("said").child("transcript").child("rows").child(earlier_row_id().view_key())
+    let is_seen = v.place_of(first) is .Some(at) && at.is_seen()
+    match (is_seen, s.earlier) {
+        (true, .Resting) => v.tell(.ReachedFirst), (false, .Asked) => v.tell(.LeftFirst)
+        (true, .Asked) | (false, .Resting) => {}
+    }
+}
+/// What stands in place of the chat while there is none. Whether it did.
+priv fn State.draw_notice(s: State, p: kit.Palette, mut v: ui.View<Msg>) -> bool {
+    if !s.known.items.is_empty() || !s.known.waiting.is_empty() { return false }
+    match s.stage {
+        .Failed { reason } => {
+            let page = kit.EmptyState {
+                symbol: client.icons.Icon.Chat.symbol(), title: "This chat can’t be read", text: reason.clone()
+                action: "Try Again"
+            }
+            kit.empty_state(mut v, "failed", page, p, .Some(.OpenAgain), .None)
+            true
+        }
+        .OpeningSlowly => {
+            v.col("waiting", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                kit.spinner(mut v, "progress", "Opening the chat", 16.0, p)
+            }
+            true
+        }
+        .Closed | .Opening | .Open => false
+    }
+}
+/// What is under the composer fades into the page, so nothing of it comes out below.
+priv fn draw_fade(y: f32, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+    kit.place(mut v, "fade", ui.Rect.new(0.0, y, size.w, std.num.max(0.0, size.h - y))) { mut v =>
+        // What can't be seen can't be pressed.
+        v.on_input({ (move e) -> ui.Reply<Msg> => if e.kind is .Down { .. } { .Take } else { .Pass } })
+        v.skip_tab()
+        v.keep_focus()
+        v.decorative()
+        v.col("fade", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let ramp = ui.Gradient {
+                from: p.content_background.with_alpha(0.0), to: p.content_background, vertical: true
+            }
+            let fading = v.style(ui.Style { gradient: .Some(ramp) })
+            v.rect("ramp", ui.Box { w: .Fill, h: .Fixed(FADE_HEIGHT), style: fading })
+            v.rect("page", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.content_background) }) })
+        }
+    }
+}
+/// The tooltip that is due, at the end of the window's root.
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
+        s.transcript.draw_tooltips(p, mut v)
+    }
+}

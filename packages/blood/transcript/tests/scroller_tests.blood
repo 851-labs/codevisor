@@ -1,0 +1,68 @@
+/// The scroller of a conversation with a toolbar over its start and a message box over its end.
+namespace transcript
+
+priv const TOOLBAR: f32 = 52.0
+priv const MESSAGE_BOX: f32 = 140.0
+
+priv fn boxed_talk() -> kit.testing.TestWindow<Talk, Msg> {
+    let s = talk(400)
+    s.top = TOOLBAR
+    s.bottom = MESSAGE_BOX
+    desk_of(move s)
+}
+/// The scroller as it is drawn now, also where it has faded.
+priv fn scroller_of(mut d: kit.testing.TestWindow<Talk, Msg>) -> Option<Thumb> {
+    let plan = plan_of(mut d)
+    let t = plan.thumb(d.page.view, d.scene.now_ns, true)
+    plan.release(mut d.scene.slab.v)
+    t
+}
+/// Where the last row ends, if it is drawn.
+priv fn last_row_end(mut d: kit.testing.TestWindow<Talk, Msg>) -> Option<f32> {
+    let plan = plan_of(mut d)
+    let end: Option<f32> = .None
+    for shown in plan.rows { if shown.row + 1 == d.page.view.rows.len() { end = .Some(shown.y + shown.h) } }
+    plan.release(mut d.scene.slab.v)
+    end
+}
+
+test "the track runs from under the toolbar past the message box to the corner of the window" {
+    let d = boxed_talk()
+    let t = scroller_of(mut d) ?? return assert false
+    assert t.thumb.hit_area.y == TOOLBAR
+    assert t.thumb.track.y == TOOLBAR + ui.engine.BAR_INSET
+    assert t.thumb.track.bottom() == H - ui.engine.CORNER_CLEAR - ui.engine.BAR_INSET
+}
+
+test "at the end of a long chat the thumb reaches the bottom, and at the start the top" {
+    let d = boxed_talk()
+    assert d.page.view.is_at_end()
+    let end = scroller_of(mut d) ?? return assert false
+    assert (end.thumb.thumb_y + end.thumb.thumb_len - end.thumb.track.bottom()).abs() < 0.5
+    hold_focus(mut d)
+    d.key(.Home)
+    d.draw_frames(60)
+    let start = scroller_of(mut d) ?? return assert false
+    assert row_at(d.page.view) == 0 && (start.thumb.thumb_y - start.thumb.track.y).abs() < 0.5
+}
+
+test "a thumb dragged to the end shows the last line above the message box" {
+    let d = boxed_talk()
+    hold_focus(mut d)
+    d.key(.Home)
+    d.draw_frames(60)
+    wheel(mut d, 10.0)
+    let t = scroller_of(mut d) ?? return assert false
+    let x = W - 5.0
+    d.send_input(.Move { x, y: t.thumb.thumb_y + 5.0 })
+    d.send_input(.Down { x, y: t.thumb.thumb_y + 5.0 })
+    // Where the thumb ends at the end: under the message box.
+    d.send_input(.Move { x, y: H - 12.0 })
+    d.send_input(.Up { x, y: H - 12.0 })
+    d.draw_frames(30)
+    assert d.page.view.is_at_end()
+    let end = last_row_end(mut d) ?? return assert false
+    assert end <= H - MESSAGE_BOX + 0.5 && end > H - MESSAGE_BOX - 40.0
+    let after = scroller_of(mut d) ?? return assert false
+    assert (after.thumb.thumb_y + after.thumb.thumb_len - after.thumb.track.bottom()).abs() < 0.5
+}

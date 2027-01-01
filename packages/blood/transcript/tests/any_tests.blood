@@ -1,0 +1,125 @@
+/// A conversation that changes on its own while someone reads, scrolls and selects in it.
+namespace transcript
+
+priv const PIECES: [str; 10] = [
+    "Some words. ", "\n\n", "**bold", "** ", "`code", "` ", "\n```sh\nls -la\n", "\n```\n", "\n- a point 👩‍🚀 é\n", "\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+]
+
+/// A row as the owner has it. `sent` is what the page was last told of it.
+priv struct OwnerRow { key: u64, kind: u64, text: str, live: bool = false, sent: str = "" }
+priv fn OwnerRow.row(o: OwnerRow) -> Row {
+    let row = match o.kind {
+        0 => Row.prompt(o.text)
+        1 | 2 => if o.live { Row.reply(o.text).streaming() } else { Row.reply(o.text) }
+        3 => Row.work(WorkStep {
+            id: .Some(.from_key(o.key + 1000)), title: "Worked", children: [
+                WorkStep {
+                    id: .Some(.from_key(o.key + 2000)), title: "Read a file", symbol: .Book, detail: o.text.clone()
+                }
+                WorkStep { id: .Some(.from_key(o.key + 3000)), title: o.text.clone(), symbol: .Book }
+            ]
+        })
+        4 => Row.actions(o.text)
+        5 => Row.status("Working")
+        6 => Row.note(o.text)
+        _ => Row.code("a.sh", o.text)
+    }
+    (move row).with_id(.from_key(o.key))
+}
+
+/// What is wrong with it, or "".
+priv fn fault(s: State, owner_rows: Vec<OwnerRow>) -> str {
+    if s.rows.len() != owner_rows.len() { return "count" }
+    for i in 0..owner_rows.len() {
+        if s.rows[i].id != RowId.from_key(owner_rows[i].key) { return "row: $i" }
+        if owner_rows[i].kind <= 2 && s.rows[i].text != owner_rows[i].text { return "text: row $i" }
+        if owner_rows[i].kind <= 2 && s.rows[i].doc is .Some(doc) {
+            let fresh = s.rows[i].parse_doc(s.assets)
+            if doc.text != fresh.text { return "document: row $i" }
+        }
+    }
+    if s.anchor is .Row { row, .. } && row > 0 && row >= owner_rows.len() { return "place" }
+    if s.selection is .Some(chosen) {
+        for p in [chosen.from, chosen.to, chosen.head] {
+            if p.text_index >= owner_rows.len() { return "selected row" }
+            if p.is_end() { continue }
+            let words = s.row_text(p.text_index)
+            if p.byte.to_u64() > words.len() || !words.is_char_boundary(p.byte.to_u64()) { return "selected letter" }
+        }
+    }
+    let _ = s.selected_text()
+    ""
+}
+
+test "whatever comes, grows and goes, the page shows what the owner has, and rests in the end" {
+    random_tests.check_trials(name: "transcript", seed: 901, trials: 120) { mut t =>
+        let made: u64 = 0
+        let owner_rows: Vec<OwnerRow> = []
+        let d = desk_of(State.new())
+        let down = false
+        let wrong = random_tests.run_steps(mut t, 40) { mut t =>
+            let (x, y) = (200.0 + t.pick(600).to_f32(), t.pick(H.to_u64()).to_f32())
+            let does = t.pick(16)
+            t.show("did", "${["new rows", "new rows", "more words", "more words", "more words", "take a row away", "another kind of row", "cut the rows", "wheel", "press", "move", "move", "let go", "key", "click", "wait"][does]} at $x, $y")
+            if does < 8 {
+                match does {
+                    0 | 1 => for _ in 0..1 + t.pick(4) {
+                        made += 1
+                        let text = "Row $made. ${PIECES[t.pick(PIECES.len())]}"
+                        let at = if t.pick(4) == 0 { t.pick(owner_rows.len() + 1) } else { owner_rows.len() }
+                        owner_rows.insert(at, OwnerRow { key: made, kind: t.pick(8), text, live: t.bool() }) ?? ()
+                    }
+                    2 | 3 | 4 => if !owner_rows.is_empty() {
+                        let i = if t.bool() { owner_rows.len() - 1 } else { t.pick(owner_rows.len()) }
+                        owner_rows[i].text.push(PIECES[t.pick(PIECES.len())])
+                    }
+                    5 => if !owner_rows.is_empty() { let _ = owner_rows.try_remove(t.pick(owner_rows.len())) }
+                    6 => if !owner_rows.is_empty() {
+                        let i = t.pick(owner_rows.len())
+                        owner_rows[i].kind = t.pick(8)
+                    }
+                    _ => if !owner_rows.is_empty() { owner_rows.truncate(t.pick(owner_rows.len() + 1)) }
+                }
+                let keeps = t.bool()
+                let next: Vec<RowUpdate> = []
+                for o in mut owner_rows {
+                    let now = "${o.kind} ${o.live} ${o.text}"
+                    next.push(if keeps && o.sent == now { .Unchanged(.from_key(o.key)) } else { .Changed(o.row()) })
+                    o.sent = now
+                }
+                d.page.view.sync(move next, d.scene.now_ns)
+                if t.bool() { d.redraw() }
+            } else {
+                match does {
+                    8 => d.send_input(.Wheel { x, y, dy: t.pick(1200).to_f32() - 700.0, precise: true })
+                    9 => if !down {
+                        d.send_input(.Down { x, y })
+                        down = true
+                    }
+                    10 | 11 => d.send_input(.Move { x: if t.pick(6) == 0 { W - 4.0 } else { x }, y })
+                    12 => if down {
+                        d.send_input(.Up { x, y })
+                        down = false
+                    }
+                    13 => {
+                        let keys: [ui.KeyIn; 8] = [.Up, .Down, .Left, .Right, .Home, .End, .PageUp, .Tab]
+                        let key = keys[t.pick(8)]
+                        d.key(key, ui.Mods { shift: t.bool(), opt: t.pick(4) == 0, cmd: t.pick(4) == 0 })
+                    }
+                    14 => if !down { d.click_at(x, y) }
+                    _ => d.advance_ms(t.pick(600))
+                }
+            }
+            fault(d.page.view, owner_rows)
+        }
+        if !wrong.is_empty() { return wrong }
+        if down { d.send_input(.Up { x: 1.0, y: 1.0 }) }
+        // Only a turn that runs may keep the page moving.
+        for one in mut owner_rows { one.live = false }
+        owner_rows.retain { o => o.kind != 5 }
+        d.page.view.sync([.Changed(o.row()) for o in owner_rows], d.scene.now_ns)
+        d.redraw()
+        d.advance_ms(6000)
+        if d.scene.wants_frame() { "it doesn't come to rest" } else { "" }
+    }
+}

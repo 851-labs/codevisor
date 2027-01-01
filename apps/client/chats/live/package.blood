@@ -1,0 +1,12 @@
+/// Adapter: chats from the servers of the machines. It follows those that are open, and sends what a person writes.
+Package {
+    name: "client.chats.live"
+    caps: [.Clock, .Net, .Random, .Scheduler]
+    test_caps: [.Env]
+    deps: [
+        Dep { name: "api" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.chats" }
+        Dep { name: "client.workspaces" }, Dep { name: "worker", caps: [.Clock] }
+    ]
+    test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]
+}

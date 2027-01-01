@@ -1,0 +1,364 @@
+/// Rows that follow a model. The owner says which rows there are now, by ids that last, and only what
+/// changed is touched: text, folds, the selection and the reader's place all stay.
+namespace transcript
+
+pub enum RowUpdate {
+    /// The row with this id, as it is.
+    Unchanged(RowId)
+    /// A new row, or a new version of one with the same id.
+    Changed(Row)
+}
+
+/// Every row that is synced needs one. Make it with `RowId.from_key`.
+pub fn Row.with_id(move row: Row, id: RowId) -> Row {
+    row.id = id
+    move row
+}
+/// A reply that is still being written.
+pub fn Row.streaming(move row: Row) -> Row {
+    row.is_unfinished = true
+    move row
+}
+
+/// Makes the rows those of `next`.
+pub fn State.sync(mut s: State, move next: Vec<RowUpdate>, now: u64) {
+    let is_first = s.rows.is_empty()
+    let old = std.mem.replace(mut s.rows, [])
+    let place: Map<RowId, u64> = Map.new()
+    for i in 0..old.len() { place.insert(old[i].id, i) }
+    let ids = [row.id for row in old]
+    let stays = [false for _ in ids]
+    for n in next { if place.lookup(n.id()) is .Some(i) { stays[i] = true } }
+    let shapes = [row.shape for row in old]
+    let old_height = s.row_offsets[s.row_offsets.len() - 1]
+    let slots: Vec<Option<Row>> = []
+    for row in move old { slots.push(.Some(move row)) }
+    let removed = RemovedRowsQueue { slots: move slots, stays: move stays, shapes: move shapes }
+
+    // The first old row that no new one has passed yet.
+    let last: u64 = 0
+    // The row that has the one at the top of the window in its removed rows, and how far down that is.
+    let anchor: Option<ScrollAnchor> = .None
+    for n in move next {
+        let at = place.lookup(n.id())
+        let old_row: Option<Row> = .None
+        if at is .Some(i) && removed.slots[i] is .Some(_) {
+            // Nothing took the place of those before it.
+            s.remove_under_last(removed.take_removed(last, i, false), last, removed.shapes, now)
+            old_row = removed.slots[i].take()
+            last = i + 1
+        }
+        match move n {
+            .Unchanged(_) => if move old_row is .Some(row) { s.rows.push(move row) }
+            .Changed(row) => {
+                s.restore_expanded(mut row)
+                // Its first look doesn't fade: the whole conversation comes up then.
+                if !is_first && row.is_turn_status() {
+                    if old_row is .Some(old) && old.shape == row.shape && old.has_same_status(row) {
+                        row.continue_fade(old, now)
+                    } else {
+                        row.appeared_at = now
+                    }
+                }
+                if move old_row is .Some(before) {
+                    if before.shape == row.shape {
+                        s.rows.push(s.updated_row(last - 1, move before, move row, now))
+                        continue
+                    }
+                    s.clear_selection_in_row(last - 1)
+                    row.prepare(s.assets)
+                    let gap = s.old_gap(removed.shapes, last - 1)
+                    row.removed_rows.push(s.removed_rows_of([move before], .Replace, gap, false, now))
+                    s.rows.push(move row)
+                    continue
+                }
+                if is_first {
+                    s.rows.push(move row)
+                    continue
+                }
+                let to = removed.next_kept(last)
+                let from = last
+                let folds = row.contains_removed(removed, last, to)
+                let leave: Vec<Row> = if folds { removed.take_removed(last, to, false) }
+                    else if removed.next_removed(last, to) is .Some(i) {
+                        from = i
+                        removed.take_removed(i, i + 1, true)
+                    } else { [] }
+                if leave.is_empty() {
+                    s.animate_new_row(mut row, now)
+                    s.rows.push(move row)
+                    continue
+                }
+                let is_part = false
+                // Someone reads in there. What was above the window goes at once, as nobody sees it.
+                if s.anchor is .Row { row: top, within } && top > from && top < from + leave.len() {
+                    let seen: Vec<Row> = []
+                    let i = from
+                    for one in move leave {
+                        if i >= top { seen.push(move one) }
+                        i += 1
+                    }
+                    leave = move seen
+                    from = top
+                    is_part = true
+                    anchor = .Some(ScrollAnchor { row: row.id, within })
+                } else if s.anchor is .Row { row: top, within } && top == from {
+                    anchor = .Some(ScrollAnchor { row: row.id, within })
+                }
+                let exit: RemovalMotion = if folds && !row.lines[0].open { .FoldAway } else { .Replace }
+                row.prepare(s.assets)
+                if row.is_unfinished && row.doc is .Some(doc) {
+                    kit.markdown.schedule_reveals(mut row.word_fades, doc.text, 0, now)
+                }
+                row.removed_rows.push(
+                    s.removed_rows_of(move leave, exit, s.old_gap(removed.shapes, from), is_part, now)
+                )
+                s.rows.push(move row)
+            }
+        }
+    }
+    if !is_first { s.remove_under_last(removed.take_removed(last, ids.len(), true), last, removed.shapes, now) }
+    s.remap_row_indices(ids)
+    if anchor is .Some(at) && s.row_index(at.row) is .Some(row) { s.anchor = .Row { row, within: at.within } }
+    s.hover = .Nothing
+    s.update_row_offsets()
+    if is_first { s.prepare_at_end() } else {
+        s.height_change.shift(old_height - s.row_offsets[s.row_offsets.len() - 1], .Spring(ROW_MOTION.enter), now)
+        s.prepare_nearby_rows()
+    }
+}
+
+/// The rows from before a change that aren't on the page yet, by their old numbers.
+priv struct RemovedRowsQueue { slots: Vec<Option<Row>>, stays: Vec<bool>, shapes: Vec<RowKind> }
+/// Where the next row that stays was, from `from` on.
+fn RemovedRowsQueue.next_kept(l: RemovedRowsQueue, from: u64) -> u64 {
+    let i = from
+    while i < l.stays.len() && !l.stays[i] { i += 1 }
+    i
+}
+/// The next one between them that goes and that nobody has taken.
+priv fn RemovedRowsQueue.next_removed(l: RemovedRowsQueue, from: u64, to: u64) -> Option<u64> {
+    for i in from..to { if l.slots[i] is .Some(_) { return .Some(i) } }
+    .None
+}
+/// Takes what is left between them. The line under the turn waits for the row after the work, unless `takes_status` is
+/// set.
+priv fn RemovedRowsQueue.take_removed(mut l: RemovedRowsQueue, from: u64, to: u64, takes_status: bool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    for i in from..to {
+        if l.stays[i] || !takes_status && l.shapes[i] is .Status | .Card { continue }
+        if l.slots[i].take() is .Some(row) { out.push(move row) }
+    }
+    out
+}
+/// Whether the row is work that has one of those between them in it.
+priv fn Row.contains_removed(row: Row, l: RemovedRowsQueue, from: u64, to: u64) -> bool {
+    if !(row.shape is .Work) || row.lines.len() < 2 { return false }
+    for i in from..to {
+        if l.slots[i] is .Some(old) && row.lines.any({ line => line.id == .Some(old.id) }) { return true }
+    }
+    false
+}
+/// The space that was above an old row.
+@budget(max_heap_allocs: 0)
+priv fn State.old_gap(s: State, shapes: Vec<RowKind>, index: u64) -> f32 {
+    if index == 0 { s.page.top + s.top } else { gap_between(shapes[index - 1], shapes[index]) }
+}
+/// Rows that nothing comes for close under the last one on the page. The first of them had the number `from`.
+priv fn State.remove_under_last(mut s: State, move rows: Vec<Row>, from: u64, shapes: Vec<RowKind>, now: u64) {
+    if rows.is_empty() || s.rows.is_empty() { return }
+    let past = s.removed_rows_of(move rows, .CloseGap, s.old_gap(shapes, from), false, now)
+    let n = s.rows.len()
+    s.rows[n - 1].removed_rows.push(move past)
+}
+
+fn RowUpdate.id(n: RowUpdate) -> RowId { match n { .Unchanged(id) => id, .Changed(row) => row.id } }
+/// Whether the row is about the turn that runs, under everything else.
+fn Row.is_turn_status(row: Row) -> bool { row.shape is .Status | .Card }
+/// Whether both are about the same moment of the turn. An account that comes back changes only the buttons.
+priv fn Row.has_same_status(a: Row, b: Row) -> bool {
+    if a.card is .Some(x) && b.card is .Some(y) {
+        x.symbol == y.symbol && x.detail == y.detail && x.folder == y.folder
+    } else {
+        true
+    }
+}
+/// Goes on with the fade of the line that was there, or begins one when it comes back or hides.
+priv fn Row.continue_fade(mut row: Row, before: Row, now: u64) {
+    row.appeared_at = if before.is_hidden && !row.is_hidden { now } else { before.appeared_at }
+    row.hidden_at = if row.is_hidden && !before.is_hidden { now } else { before.hidden_at }
+}
+/// Makes `status` the line under the turn, or takes the line away. No other row is touched, and one that only says
+/// something else stays where it is.
+pub fn State.set_status(mut s: State, move status: Option<Row>, now: u64) {
+    let n = s.rows.len()
+    if n == 0 { return }
+    if move status is .Some(row) {
+        if !(s.rows[n - 1].shape is .Status) || s.rows[n - 1].id != row.id {
+            let all: Vec<RowUpdate> = [.Unchanged(one.id) for one in s.rows if !one.is_turn_status()]
+            all.push(.Changed(move row))
+            return s.sync(move all, now)
+        }
+        let before = std.mem.replace(mut s.rows[n - 1], Row { shape: .Status })
+        row.continue_fade(before, now)
+        s.rows[n - 1] = s.updated_row(n - 1, move before, move row, now)
+        return
+    }
+    if s.rows[n - 1].shape is .Status { s.sync([.Unchanged(one.id) for one in s.rows if !one.is_turn_status()], now) }
+}
+/// A row that was not there opens up.
+priv fn State.animate_new_row(s: State, mut row: Row, now: u64) {
+    row.open_animation = .Some(row_animation(now))
+    row.prepare(s.assets)
+    if row.is_unfinished && row.doc is .Some(doc) {
+        kit.markdown.schedule_reveals(mut row.word_fades, doc.text, 0, now)
+    }
+}
+
+/// Folds follow what the reader chose, wherever a step went.
+priv fn State.restore_expanded(s: State, mut row: Row) {
+    for i in 0..row.lines.len() {
+        if row.lines[i].id is .Some(id) && s.expanded.lookup(id) is .Some(open) { row.lines[i].open = open }
+    }
+}
+
+/// The new version of a row, with what the old one had on screen. `index` was its number.
+priv fn State.updated_row(mut s: State, index: u64, move before: Row, move row: Row, now: u64) -> Row {
+    if before.has_same_content(row) {
+        before.is_unfinished = row.is_unfinished
+        before.can_speak = row.can_speak
+        before.time = row.time.take()
+        before.extra_actions = std.mem.take(mut row.extra_actions)
+        for i in 0..before.lines.len() { before.lines[i].open = row.lines[i].open }
+        return move before
+    }
+    row.open_animation = before.open_animation
+    row.removed_rows = std.mem.take(mut before.removed_rows)
+    row.animate_text_changes(before, now)
+    if s.selection is .Some(chosen) && chosen.has_end_in(index) { before.prepare(s.assets) }
+    let seen = before.doc is .Some(_)
+    if !seen && !(row.shape is .Reply) { return move row }
+    let next = row.doc.take() ?? row.parse_doc(s.assets)
+    let fades = seen && row.shape is .Reply && (
+        row.is_unfinished || before.is_unfinished || !before.word_fades.is_empty()
+    )
+    row.doc = before.doc.take()
+    if fades { row.word_fades = std.mem.replace(mut before.word_fades, []) }
+    s.replace_doc(index, mut row, move next, fades, now)
+    move row
+}
+/// Words that the old version said otherwise turn into the new ones, and lines it didn't have come in.
+priv fn Row.animate_text_changes(mut row: Row, before: Row, now: u64) {
+    if row.shape is .Status {
+        // A time that counts would never stand still.
+        row.text_change = if differs_only_in_digits(before.text, row.text) {
+            .Some(kit.TextTransition.of(row.text))
+        } else { text_change_to(before.text_change, before.text, row.text, now) }
+    }
+    for i in 0..row.lines.len() {
+        let key = row.lines[i].key(row.id, i)
+        let old = before.lines.find_index({ line => line.key(before.id, 0) == key && line.id is .Some(_) })
+        let .Some(k) = old else {
+            if row.lines[i].id is .Some(_) && row.lines[i].is_in_group && before.lines.len() > 1 {
+                row.lines[i].appeared_at = now
+            }
+            continue
+        }
+        let old_line = before.lines[k]
+        row.lines[i].text_change = text_change_to(old_line.text_change, old_line.title, row.lines[i].title, now)
+        row.lines[i].appeared_at = old_line.appeared_at
+    }
+}
+priv fn differs_only_in_digits(before: str, words: str) -> bool {
+    before != words && without_digits(before) == without_digits(words)
+}
+priv fn without_digits(text: str) -> Vec<u8> {
+    let bytes: [u8] = text
+    [b for b in bytes if !std.text.is_ascii_digit(b)]
+}
+priv fn text_change_to(
+    flip: Option<kit.TextTransition>, before: str, words: str, now: u64
+) -> Option<kit.TextTransition> {
+    if before == words { return flip.clone() }
+    let f = flip.clone() ?? kit.TextTransition.of(before)
+    f.set_text(words, now)
+    .Some(f)
+}
+/// Whether both rows show the same thing.
+fn Row.has_same_content(a: Row, b: Row) -> bool {
+    if a.shape != b.shape || a.text != b.text || a.title != b.title || a.card != b.card
+        || a.is_hidden != b.is_hidden || a.attachments != b.attachments || a.films != b.films
+        || a.lines.len() != b.lines.len() {
+        return false
+    }
+    for i in 0..a.lines.len() { if !a.lines[i].has_same_content(b.lines[i]) { return false } }
+    if a.shape is .Work && a.doc is .Some(x) && b.doc is .Some(y) { return x.text == y.text }
+    true
+}
+
+/// Replaces the text of the reply with this id, which only grew. False when there is no such reply.
+pub fn State.set_reply_text(mut s: State, id: RowId, source: str, now: u64) -> bool {
+    let .Some(i) = s.row_index(id) else { return false }
+    if !(s.rows[i].shape is .Reply) { return false }
+    if s.rows[i].text != source { s.parse_reply(i, source.clone(), now) }
+    true
+}
+/// Changes the time beside the buttons with this id.
+pub fn State.set_time_label(mut s: State, id: RowId, move time: Option<TimeLabel>) {
+    let .Some(i) = s.row_index(id) else { return }
+    if s.rows[i].time != time { s.rows[i].time = move time }
+}
+/// Reads a reply again from Markdown that has changed.
+fn State.parse_reply(mut s: State, index: u64, move source: str, now: u64) {
+    let row = std.mem.replace(mut s.rows[index], Row { shape: .Reply })
+    row.prepare(s.assets)
+    row.text = move source
+    row.is_unfinished = true
+    let next = kit.markdown.Doc.from_markdown_with_assets(row.text, s.assets)
+    s.replace_doc(index, mut row, move next, true, now)
+    s.rows[index] = move row
+}
+
+/// Moves everything that points at a row by its number to where that row is now.
+priv fn State.remap_row_indices(mut s: State, ids: Vec<RowId>) {
+    let now: Map<RowId, u64> = Map.new()
+    for i in 0..s.rows.len() { now.insert(s.rows[i].id, i) }
+    if s.anchor is .Row { row, within } {
+        let i = std.num.min(row, ids.len())
+        s.anchor = if i < ids.len() && now.lookup(ids[i]) is .Some(to) { .Row { row: to, within } } else {
+            // Its row went into another one. The nearest above that is still there holds the place.
+            let found: Option<u64> = .None
+            while i > 0 && found is .None {
+                i -= 1
+                found = now.lookup(ids[i])
+            }
+            if found is .Some(to) { .Row { row: to, within: 0.0 } } else { .End }
+        }
+    }
+    if s.selection is .Some(chosen) {
+        let end = chosen.to.text_index == ids.len() - 1 && chosen.to.is_end()
+        s.selection = if remap_position(
+            chosen.from, ids, now
+        ) is .Some(from) && remap_position(chosen.to, ids, now) is .Some(to)
+            && remap_position(chosen.head, ids, now) is .Some(head) {
+            .Some(chosen.with_range(from, to, head))
+        } else if end && !s.rows.is_empty() && remap_position(chosen.from, ids, now) is .Some(from) {
+            let to = kit.markdown.Pos.end_of(s.rows.len() - 1)
+            .Some(chosen.with_range(from, to, to))
+        } else {
+            .None
+        }
+    }
+}
+/// The same place after the rows went from `ids` to `now`.
+priv fn remap_position(p: kit.markdown.Pos, ids: Vec<RowId>, now: Map<RowId, u64>) -> Option<kit.markdown.Pos> {
+    if p.text_index >= ids.len() { return .None }
+    if now.lookup(ids[p.text_index]) is .Some(row) {
+        .Some(kit.markdown.Pos { text_index: row, byte: p.byte })
+    } else { .None }
+}
+/// Adds up the guessed heights again.
+priv fn State.update_row_offsets(mut s: State) {
+    s.row_offsets = [0.0]
+    for i in 0..s.rows.len() { s.row_offsets.push(s.row_offsets[i] + s.rows[i].estimate_height()) }
+}

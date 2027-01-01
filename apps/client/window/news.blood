@@ -6,11 +6,11 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 pub bundle News = {
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Bots, client.workspaces.Terminals, client.workspaces.Skills
-    client.preferences.Store, client.device.Host
+    client.chats.Chats, client.preferences.Store, client.device.Host
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
-    let events: Vec<client.workspaces.PaneEvent> = []
+    let events: Vec<client.contents.PaneEvent> = []
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
     let out: Vec<Msg> = []
     s.deliver(mut events, mut out)
@@ -27,7 +27,8 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { return [Msg.Machines(move updates)] }
     if !updates.is_empty() { out.push(.Machines(move updates)) }
-    let events: Vec<client.workspaces.PaneEvent> = []
+    let events: Vec<client.contents.PaneEvent> = []
+    for e in move client.chats.Chats.take_events() { events.push(.Chat(move e)) }
     for e in move client.workspaces.Documents.take_events() { events.push(.Document(move e)) }
     for e in move client.workspaces.Review.take_events() { events.push(.Review(move e)) }
     for e in move client.workspaces.Terminals.take_events() { events.push(.Terminal(move e)) }
@@ -43,7 +44,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     out.append_move(s.learned())
     out
 }
-priv fn State.deliver(s: State, mut events: Vec<client.workspaces.PaneEvent>, mut out: Vec<Msg>) {
+priv fn State.deliver(s: State, mut events: Vec<client.contents.PaneEvent>, mut out: Vec<Msg>) {
     for page in s.pages {
         if events.is_empty() { break }
         for m in move page.deliver(mut events) { out.push(.Page(page.id().to_owned(), move m)) }

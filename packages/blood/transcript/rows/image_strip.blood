@@ -1,0 +1,86 @@
+/// The images a run of tools looked at, side by side, with the tiles of `kit.images`. The transcript moves the
+/// strip itself: it only draws what is near, and a strip has to be where it was left when its row comes back.
+namespace transcript
+
+const STRIP_LEFT: f32 = SYMBOL_SLOT
+/// How much more than what shows is drawn, so that the next image is there for the keyboard.
+priv const STRIP_OVERDRAW: f32 = 120.0
+
+fn draw_strip(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, index: u64, y: f32) {
+    let line: view Line = r.row.lines[index]
+    let h = kit.images.STRIP_HEIGHT
+    let room = g.plan.page_size.column - STRIP_LEFT
+    let all = kit.images.strip_width(line.images)
+    let most = std.num.max(0.0, all - room)
+    let key = line.key(r.row.id, index)
+    let goal = g.s.scroll_areas.offset(key, most, g.now)
+    // Under fingers it follows at once. Only the arrow keys make it glide.
+    let held: Option<f32> = if g.s.focused_strip == .Some(key) { .None } else { .Some(goal) }
+    let slide = v.spring_held("slide$key", goal, held, g.p.scaled_motion(motion.REFLOW), room)
+    let hold = kit.open_place_at(mut v, "strip$index", r.x + STRIP_LEFT, y)
+    let style = v.style(ui.Style { clip_children: true })
+    let clip = v.open_stack("images", ui.Box { w: .Fixed(room), h: .Fixed(h), style })
+    // A place can't be negative. What is as wide as the images and ends where the last one does can start
+    // further left.
+    let track = v.open_row("track", ui.Box { w: .Fixed(all - slide), h: .Fill, justify: .End })
+    let near = kit.images.tiles_between(line.images, slide - STRIP_OVERDRAW, slide + room + STRIP_OVERDRAW)
+    let me = r.row.line_id(index)
+    kit.images.tiles(mut v, line.images, near.cur..near.end, g.p) { what =>
+        .ImageStripInput { line: me, what, at: slide, room }
+    }
+    for i in near.cur..near.end {
+        let image: view kit.images.Image = line.images[i]
+        let id = kit.images.tile_node_id(v.scope_id(), i)
+        kit.tooltip_for(mut v, id, g.s.tips, image.spoken()) { move m => .Tip(move m) }
+    }
+    v.end(move track)
+    if g.s.focused_strip == .Some(key) && g.s.image_to_focus is .Some((i, tile)) && i < line.images.len() {
+        let (left, right) = kit.images.tile_span(line.images, i)
+        if left < slide + room - 2.0 && right > slide + 2.0 { v.tell(.ImageInView(tile)) }
+    }
+    kit.markdown.HorizontalScroller {
+        owner: key, viewport_len: room, max_scroll: most, offset: slide
+    }.draw(mut v, g.s.scroll_areas, g.p, h)
+    v.end(move clip)
+    if slide < most - 1.0 {
+        // The last of them fades out where there are more.
+        kit.place_at(mut v, "fade", room - kit.images.FADE_WIDTH, 0.0) { mut v =>
+            let gradient = ui.Gradient { from: g.p.content_background.with_alpha(0.0), to: g.p.content_background }
+            let style = v.style(ui.Style { gradient: .Some(gradient) })
+            v.rect("edge", ui.Box { w: .Fixed(kit.images.FADE_WIDTH), h: .Fixed(kit.images.TILE_HEIGHT), style })
+        }
+    }
+    v.end(move hold)
+}
+
+/// Does what the strip `at` asks for, unless it or the image is gone.
+fn State.on_strip(
+    mut s: State, at: StripView, what: kit.images.StripMsg, mut cmds: ui.Cmds<Msg>,
+) -> Option<Out> {
+    let (row, index) = s.line_index(at.line) ?? return .None
+    let line: view Line = s.rows[row].lines[index]
+    if what.index() >= line.images.len() { return .None }
+    match what {
+        .Open { index, tile } => {
+            let source = line.images[index].source.clone()
+            s.focus_on_return = tile
+            return .Some(.OpenImage(move source))
+        }
+        .MoveFocus { index, tile } => {
+            let (left, right) = kit.images.tile_span(line.images, index)
+            let to = if left < at.scroll_offset { left } else if right > at.scroll_offset + at.visible_width {
+                right - at.visible_width
+            } else { at.scroll_offset }
+            let room = at.visible_width
+            let max_offset = std.num.max(0.0, kit.images.strip_width(line.images) - room)
+            let area = kit.scroll.HorizontalArea { key: at.line.key, viewport_len: room, max_offset }
+            s.scroll_areas.jump_to(area, to, cmds.now())
+            s.focused_strip = .Some(at.line.key)
+            s.image_to_focus = .Some((index, tile))
+        }
+        .Drag { .. } | .Copy { .. } => kit.images.export_images(mut cmds, line.images, what)
+    }
+    .None
+}
+/// Which strip it is, and what of it shows.
+@derive(Copy) struct StripView { line: LineId, scroll_offset: f32, visible_width: f32 }

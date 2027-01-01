@@ -4,9 +4,11 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }
-        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.chats" }
         Dep { name: "client.bot_server", caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "client.chats.live", caps: [.Clock, .Net, .Random, .Scheduler] }
+        Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "client.console", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.library", caps: [.Clock, .Scheduler] }
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }

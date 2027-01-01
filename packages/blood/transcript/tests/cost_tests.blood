@@ -1,0 +1,65 @@
+/// What a frame of a settled conversation costs. The numbers are what it takes today: a list or
+/// two for each row, and the words a screen reader gets. Raise one only for a reason.
+namespace transcript
+
+/// The heap allocations of one redraw once the caches are warm.
+priv fn redraw_cost(mut d: kit.testing.TestWindow<Talk, Msg>) -> u64 {
+    for _ in 0..3 {
+        d.scene.invalidate()
+        d.draw_frames(1)
+    }
+    let before = std.perf.heap_allocs()
+    d.redraw()
+    std.perf.heap_allocs() - before
+}
+priv fn desk_with(move row: Row) -> kit.testing.TestWindow<Talk, Msg> {
+    let s = State {}
+    s.push(move row)
+    s.prepare_at_end()
+    let d = desk_of(move s)
+    d.draw_frames(100)
+    move d
+}
+
+test "a frame of a settled conversation allocates little" {
+    let empty = desk_of(State {})
+    assert redraw_cost(mut empty) == 0
+    let markdown = "Some **bold** text and `code`, with [a link to follow](https://example.com/a/long/way).\n\n- one\n- two"
+    let search = WorkStep { title: "Ran fourteen tests that passed", symbol: .Terminal, detail: "ok" }
+    let read = WorkStep {
+        title: "Read ScrollView.swift", file: "a/long/path/to/ScrollView.swift", symbol: .Book, open: true
+        detail: "What it printed, long enough for the heap"
+    }
+    let work = WorkStep {
+        title: "Worked for a long time, 42 seconds", has_leading_arrow: true, open: true, children: [
+            move read, move search
+        ]
+    }
+    let card = Card {
+        symbol: .Lock, title: "Allow Codex to run this command?", detail: "swift test --filter Something"
+        accept_title: "Allow", decline_title: "Decline"
+    }
+    for (row, budget) in [
+        (Row.prompt("A question that is longer than twenty-three bytes"), 6u64),
+        (Row.reply(markdown), 12),
+        (Row.reply("```swift\nlet a = 1\n```"), 7),
+        (Row.reply("| a | b |\n|---|---|\n| one | two |"), 13),
+        (Row.actions("An answer"), 2),
+        (Row.work(work), 10),
+        (Row.card(card), 2),
+    ] {
+        let desk = desk_with(row.clone())
+        let cost = redraw_cost(mut desk)
+        if cost > budget { std.test.fail_msg("${row.text}: $cost of $budget") }
+    }
+}
+
+test "only the rows in the window cost anything" {
+    let short = desk_of(talk(200))
+    let long = desk_of(talk(2000))
+    short.draw_frames(100)
+    long.draw_frames(100)
+    let cost = redraw_cost(mut long)
+    assert cost == redraw_cost(mut short)
+    assert cost <= plan_of(mut long).rows.len() * 6
+}

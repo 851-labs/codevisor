@@ -1,0 +1,97 @@
+/// What a server says about a chat, as the chat shows it.
+namespace client.chats.live
+
+priv fn item(id: str, role: str, text: str, more: str) -> str {
+    let times = r#""createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z""#
+    let base = r#""sessionId":"s","sequence":1,"hasDetails":false,"revision":1"#
+    let is_generating = if std.text.contains(more, "isGenerating") { "" } else { r#","isGenerating":false"# }
+    "{\"id\":\"$id\",\"role\":\"$role\",\"text\":\"$text\",$base,$times$is_generating$more}"
+}
+fn page(cursor: i64, items: Vec<str>, more: str) -> str {
+    "{\"items\":[${std.text.join(items, ",")}],\"hasNewer\":false,\"hasMore\":false,\"eventCursor\":$cursor,\"stateUpdates\":[],\"setupActivities\":[]$more}"
+}
+fn user(id: str, text: str) -> str { item("item-$id", "user", text, ",\"messageId\":\"$id\"") }
+fn answer(id: str, text: str, more: str) -> str { item(id, "assistant", text, more) }
+
+/// A chat in one line, such as `a? | t: Hello (Writing)`.
+fn line(c: client.chats.Chat) -> str {
+    let all: Vec<str> = []
+    for i in c.items {
+        all.push(match i {
+            .Prompt(p) => "${p.text}?"
+            .Turn(t) => "${t.id}: ${std.text.join([m.text.clone() for m in t.messages], " + ")} (${word(t.progress)})"
+        })
+    }
+    for w in c.waiting { all.push("[${w.prompt.text} ${w.stage}]".replace("Stage.", "")) }
+    std.text.join(all, " | ")
+}
+priv fn word(p: client.chats.Progress) -> str {
+    match p {
+        .Running(activity) => "$activity".replace("Activity.", "")
+        .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } => reason.clone()
+    }
+}
+/// A chat that hears one event after another.
+priv struct Hearing { record: Record, outgoing: Vec<Outgoing> = [], shown: client.chats.Chat }
+priv fn hearing(text: str) -> Hearing fails { std.json.Bad } {
+    let record = Record.of(std.json.decode<api.TranscriptPage>(text)?)
+    Hearing { shown: record.words([]), record: move record }
+}
+/// What shows after an event, a second later than the one before. A window that gets only the changes shows the same.
+priv fn Hearing.hear(mut h: Hearing, kind: str, payload: str) -> str {
+    let id = h.record.cursor + 1
+    let changes: Vec<client.chats.Change> = []
+    h.record.take(api.EventEnvelope {
+        id, server_id: "s", kind: api.EventKind.from_text(kind), subject_id: "s"
+        created_at: "2026-01-01T00:00:${id + 10}.000Z", payload: api.Json { text: payload.clone() }
+    }, mut h.outgoing, mut changes)
+    for c in move changes { h.shown.apply(move c) }
+    assert h.shown == h.record.words(h.outgoing)
+    line(h.shown)
+}
+
+test "the items of a page become prompts and turns" {
+    let text = page(7, [
+        user("a", "One"), answer("t1", "Done", r#","startedAt":"2026-01-01T00:00:00.000Z","endedAt":"2026-01-01T00:01:05.000Z""#)
+        user("b", "Two"), answer("t2", "", r#","stopReason":"cancelled""#)
+        user("c", "Three"), answer("t3", "", r#","stopReason":"error","stopKind":"usageLimit""#)
+        user("d", "Four"), answer("t4", "So", r#","isGenerating":true"#)
+    ], r#","nextBefore":"p""#)
+    let r = Record.of(std.json.decode<api.TranscriptPage>(text)?)
+    assert line(r.words([])) == "One? | t1: Done (65s) | Two? | t2:  (Stopped) | Three? | t3:  (The usage limit is reached.) | Four? | t4: So (Writing)"
+    assert r.cursor == 7 && r.words([]).has_earlier && r.words([]).items[0].id() == "a"
+}
+test "a prompt that was sent from here gets its turn, which works, writes and ends" {
+    let h = hearing(page(0, [], ""))?
+    h.outgoing = [Outgoing { prompt: client.chats.Prompt { id: "p", text: "Hi" }, stage: .Unsent }]
+    h.shown = h.record.words(h.outgoing)
+    assert h.hear("session.queue.updated", r#"{"queue":[]}"#) == "[Hi Sending]"
+    assert h.hear("session.output", r#"{"role":"user","messageId":"p","text":"Hi","startsTurn":true,"chatItemId":"i"}"#) == "Hi?"
+    assert h.hear("session.updated", r#"{"turnState":"started","turnId":"x","chatItemId":"t"}"#) == "Hi? | t:  (Thinking)"
+    let call = r#"{"sessionUpdate":"tool_call","toolCallId":"c","title":"ls","status":"in_progress"}"#
+    assert h.hear("session.output", call) == "Hi? | t:  (Working { 0: ls })"
+    assert h.hear("session.output", call.replace("in_progress", "completed")) == "Hi? | t:  (Thinking)"
+    let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"Hel","offset":0,"generation":0,"chatItemId":"t"}"#
+    assert h.hear("session.output", patch) == "Hi? | t: Hel (Writing)"
+    let _ = h.hear("session.output", patch.replace(r#""Hel","offset":0"#, r#""lo","offset":3"#))
+    assert h.hear("session.output", patch.replace(r#""m","text":"Hel""#, r#""n","text":"Bye""#)) == "Hi? | t: Hello + Bye (Writing)"
+    // What a subagent says isn't said to the person.
+    assert h.hear("session.output", patch.replace(r#""offset":0"#, r#""offset":5,"parentToolCallId":"c""#)).ends_with("Hello + Bye (Writing)")
+    assert h.hear("session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"t"}"#) == "Hi? | t: Hello + Bye (7s)"
+}
+test "a page in the middle of an answer goes on with the next part of it" {
+    let h = hearing(page(4, [user("a", "One"), answer("t", "Hel", r#","isGenerating":true,"textGeneration":1"#)], ""))?
+    let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"ello","offset":1,"generation":1,"chatItemId":"t"}"#
+    assert h.hear("session.output", patch) == "One? | t: Hello (Writing)"
+}
+test "a prompt in the middle of a turn ends what was before it and goes on after it" {
+    let h = hearing(page(4, [user("a", "One"), answer("t", "So", r#","isGenerating":true"#)], ""))?
+    assert h.hear("session.output", r#"{"role":"user","messageId":"b","text":"Wait","chatItemId":"i","assistantItemId":"u"}"#)
+        == "One? | t: So (0s) | Wait? | u:  (Thinking)"
+}
+test "an error says why, and the end of its turn doesn’t take that away" {
+    let h = hearing(page(4, [user("a", "One"), answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.error", r#"{"message":"No such model","chatItemId":"t"}"#)
+    assert h.hear("session.updated", r#"{"turnState":"ended","stopReason":"error","stopKind":"harnessFailed","chatItemId":"t"}"#)
+        == "One? | t:  (No such model)"
+}

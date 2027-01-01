@@ -1,0 +1,204 @@
+/// Rows that are gone, for as long as they still show.
+///
+/// The page never drops a row from one frame to the next. Rows that went stay with a neighbor as its removed rows, and
+/// one clock moves both: what goes gives up its room as what comes takes it. So the page is as tall in the first frame
+/// as it was before the change, and nothing below has to jump.
+namespace transcript
+
+/// What everything in the transcript moves by, so that all of it moves together.
+const ROW_MOTION: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.42, bounce: 0.0 }, exit: motion.Spring { duration: 0.42, bounce: 0.0 }
+}
+
+/// How rows go.
+@derive(Copy, Eq) enum RemovalMotion {
+    /// They fold up under the title of the row that has them now.
+    FoldAway
+    /// Another row comes in their place.
+    Replace
+    /// Nothing takes their place. They close under the row that was above them.
+    CloseGap
+}
+struct RemovedRows {
+    /// The rows, as a page of their own.
+    page: State
+    motion: RemovalMotion
+    /// From 0, when they were still there, to 1.
+    progress: ui.motion.Track
+    /// The window was at the end, so only the last ones can show. Otherwise only the first ones can.
+    shows_end: bool
+    /// Rows above these were out of the window already, and the space above the first is the page's own.
+    is_cut: bool = false
+}
+/// So many of them at most. A window has room for fewer.
+priv const MAX_REMOVED_ROWS: u64 = 100
+
+fn row_animation(now: u64) -> ui.motion.Track {
+    let t = ui.motion.Track.rest(0.0)
+    t.retarget(1.0, .Spring(ROW_MOTION.enter), now)
+    t
+}
+
+/// The removed rows made from `rows`. The first of them was `gap` below the one above it.
+fn State.removed_rows_of(
+    s: State, move rows: Vec<Row>, exit: RemovalMotion, gap: f32, is_part: bool, now: u64
+) -> RemovedRows {
+    let from_end = s.anchor is .End
+    let cut = is_part
+    if rows.len() > MAX_REMOVED_ROWS {
+        if from_end {
+            let extra = rows.len() - MAX_REMOVED_ROWS
+            let kept: Vec<Row> = []
+            let i: u64 = 0
+            for row in move rows {
+                if i >= extra { kept.push(move row) }
+                i += 1
+            }
+            rows = move kept
+            cut = true
+        } else { rows.truncate(MAX_REMOVED_ROWS) }
+    }
+    for row in mut rows { row.prepare(s.assets) }
+    let page = State {
+        rows: move rows, page: PageStyle { top: gap, ..s.page }, assets: s.assets.clone(), expanded: s.expanded.clone()
+        toggled_wraps: s.toggled_wraps.clone(), wraps_code: s.wraps_code, scroll_areas: s.scroll_areas.clone()
+        can_speak: s.can_speak
+    }
+    RemovedRows { page: move page, motion: exit, progress: row_animation(now), shows_end: from_end, is_cut: cut }
+}
+
+/// The layout of a row's removed rows in one frame.
+struct RemovedRowsLayout {
+    /// Which one of the row.
+    index: u64
+    plan: FrameLayout
+    /// Its top in the row, and how much of it shows.
+    top: f32
+    visible_height: f32
+    opacity: f32
+}
+
+/// Adds what is left of the row's removed rows to `shown`, which is laid out without them.
+fn layout_removed_rows<Msg>(mut v: ui.View<Msg>, s: State, f: PageSize, mut shown: RowLayout) {
+    let row = s.rows[shown.row]
+    if !(v.springs.pref is .Full) { return }
+    for i in 0..row.removed_rows.len() {
+        let past = row.removed_rows[i]
+        if !past.progress.is_active(v.now_ns) { continue }
+        v.keep_moving()
+        shown.text_layout.is_animating = true
+        let t = ui.clamp01(past.progress.sample(v.now_ns).x)
+        let above: Option<u64> = if past.motion is .CloseGap { .Some(shown.row) }
+            else if shown.row > 0 { .Some(shown.row - 1) }
+            else { .None }
+        let (plan, removed_height) = past.layout(mut v, s, f, above)
+        let own_height = shown.h
+        let layout = match past.motion {
+            .FoldAway => {
+                // Both have the same space above them. It stays, so the title opens where the work began.
+                let has_top = !past.is_cut && !plan.rows.is_empty() && plan.rows[0].row == 0
+                let space = if has_top { std.num.min(plan.rows[0].gap_above, shown.gap_above) } else { 0.0 }
+                let head = space + (own_height - space) * t
+                let rest = (removed_height - space) * (1.0 - t)
+                shown.h = head + rest
+                shown.own_visible_height = .Some(head)
+                shown.opacity *= ui.clamp01(t * 1.6)
+                RemovedRowsLayout {
+                    index: i, plan: move plan, top: head - space, visible_height: space + rest, opacity: ui.clamp01(
+                        1.0 - t * 1.3
+                    )
+                }
+            }
+            .Replace => {
+                shown.h = removed_height + (own_height - removed_height) * t
+                shown.own_visible_height = .Some(shown.h)
+                shown.opacity *= ui.clamp01(t * 2.0 - 0.5)
+                let h = std.num.min(removed_height, shown.h)
+                RemovedRowsLayout {
+                    index: i, plan: move plan, top: 0.0, visible_height: h, opacity: ui.clamp01(1.0 - t * 2.5)
+                }
+            }
+            .CloseGap => {
+                shown.h = own_height + removed_height * (1.0 - t)
+                RemovedRowsLayout {
+                    index: i, plan: move plan, top: own_height, visible_height: removed_height * (
+                        1.0 - t
+                    ), opacity: ui.clamp01(
+                        1.0 - t * 1.6
+                    )
+                }
+            }
+        }
+        if !(past.motion is .CloseGap) && shown.h < own_height - 0.1 { shown.clip_at(shown.h - shown.gap_above) }
+        shown.removed_rows.push(move layout)
+    }
+}
+/// Lays out the ones that can show, one under the other from 0, and answers how tall they are.
+priv fn RemovedRows.layout<Msg>(
+    past: RemovedRows, mut v: ui.View<Msg>, s: State, f: PageSize, above: Option<u64>
+) -> (FrameLayout, f32) {
+    let plan = FrameLayout { page_size: f }
+    let n = past.page.rows.len()
+    let tall: f32 = 0.0
+    for k in 0..n {
+        if tall >= f.h { break }
+        let index = if past.shows_end { n - 1 - k } else { k }
+        let one = layout_row(mut v, past.page, f, index)
+        if index == 0 && !past.is_cut && above is .Some(at) {
+            let more = gap_below_row(mut v, s.rows[at], past.page.rows[0].shape, f.m) - one.gap_above
+            one.gap_above += more
+            one.h += more
+        }
+        tall += one.h
+        plan.rows.push(move one)
+    }
+    if past.shows_end { plan.rows.reverse() }
+    let y: f32 = 0.0
+    for one in mut plan.rows {
+        one.y = y
+        y += one.h
+    }
+    (move plan, tall)
+}
+
+/// Sets where the removed rows are in the window, once that is known.
+fn RowLayout.position_removed_rows(mut shown: RowLayout) {
+    for gone in mut shown.removed_rows {
+        for one in mut gone.plan.rows {
+            one.y += shown.y + gone.top
+            one.position_removed_rows()
+        }
+    }
+}
+
+/// Draws the removed rows of a row over it. They take no input and no focus.
+fn draw_removed_rows(mut v: ui.View<Msg>, g: DrawContext, row: Row, shown: RowLayout) {
+    for layout in shown.removed_rows {
+        if layout.visible_height <= 0.0 || layout.opacity <= 0.0 { continue }
+        let at = kit.open_place_at(mut v, "past${layout.index}", 0.0, layout.top)
+        let style = v.style(ui.Style { clip_children: true, opacity: layout.opacity })
+        let room = v.open_col("rows", ui.Box { w: .Fill, h: .Fixed(layout.visible_height), style })
+        v.decorative()
+        let context = DrawContext {
+            s: row.removed_rows[
+                layout.index
+            ].page, plan: layout.plan, p: g.p, now: g.now, animates: g.animates, selection: .None
+            selection_color: g.selection_color, player: g.player
+        }
+        for one in layout.plan.rows { draw_row(mut v, context, one) }
+        v.end(move room)
+        v.end(move at)
+    }
+}
+
+/// Whether some removal in the window has finished, so that the page can drop it.
+fn FrameLayout.has_finished_removal(plan: FrameLayout, s: State, now: u64) -> bool {
+    plan.rows.any({ shown => s.rows[shown.row].removed_rows.any({ p => !p.progress.is_active(now) }) })
+}
+/// Drops every removal that has finished. The window stays where it is: `rest` is the top of it.
+fn State.drop_finished_removals(mut s: State, rest: Option<ScrollAnchor>, now: u64) {
+    for row in mut s.rows { row.removed_rows.retain { p => p.progress.is_active(now) } }
+    if s.anchor is .Row { .. } && rest is .Some(at) && s.row_index(at.row) is .Some(row) {
+        s.anchor = .Row { row, within: at.within }
+    }
+}

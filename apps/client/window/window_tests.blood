@@ -87,6 +87,17 @@ test "who goes to a tab or a pane with keys can type there at once" {
         assert ("$back", d.focused_name().starts_with("Terminal")) == ("$back", true)
     }
 }
+test "who goes to a chat with keys types a message" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    press(mut d, .PreviousTab)
+    rest(mut d)
+    assert d.focused_name().starts_with("Message")
+    d.type_text("And by day?")
+    assert d.shows("Send")
+}
 test "the keys and the buttons do the same to the panes" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")

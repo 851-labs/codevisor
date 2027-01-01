@@ -31,6 +31,7 @@ Run them from the root of the repository. They wait in the repository's queue fo
 | `window`                                     | The window: joins the parts, the toolbar, the commands with their keys and menus      |
 | `pages`                                      | An open workspace: its tabs, and the panes of each                                    |
 | `contents`                                   | What can be in a pane. One case for each kind of tab                                  |
+| `conversation`, `chats`                      | An open chat, and the service for what is said in it. The example to copy             |
 | `new_tab`, `sidebar`, `inspector`, `panes`   | What a person sees and would name                                                     |
 | `workspaces`                                 | The words for machines, workspaces and tabs                                           |
 | `settings`                                   | The settings: the list, the search and the way back. `rows` is what a page is made of |
@@ -47,23 +48,25 @@ What the server could use too, or a second program, goes to `packages/blood`. It
 1. **Give it a folder of its own.** `apps/client/transcript` is the package `client.transcript`. The first line of its `package.blood` says its kind and what it is, as in `/// Part: the messages of a chat.` No list needs a line for it.
 2. **Join it in one place, with one line in each list:**
 
-   | You add                                     | Where it joins                                                                                                  |
-   | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-   | A kind of tab, such as a terminal           | A case in `State`, `Msg` and `State.new` of `contents/state.blood`, and in `TabContent` of `workspaces`         |
-   | A section of the inspector                  | A case of `Section` in `inspector`                                                                              |
-   | A command, with its key and menu item       | A line in `Command` and `for_kit` in `window/commands.blood`. The menu bar, the palette and the tooltips follow |
-   | A setting                                   | A case of `Setting` in `preferences`, with its place, and a row on a page in `settings/pages`                   |
-   | A page of the settings                      | A case of `Place` in `settings/places`, its icon, and a function that makes its rows                            |
-   | A link to a setting                         | `window.Msg.OpenSettings(Link.to(.General, "menu-bar-mode"))`                                                   |
-   | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                         |
-   | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                         |
-   | An option of the command line               | `args.blood`                                                                                                    |
-   | A service that answers                      | `take_news` in `window/news.blood`, its message in `window/state.blood`, and its layer in `main.blood`          |
+   | You add                                     | Where it joins                                                                                                                                                |
+   | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | A kind of tab, such as a terminal           | A case in `State`, `Msg` and `State.new` of `contents/state.blood`, and in `TabContent` of `workspaces`. What its service says is a case of `PaneEvent` there |
+   | A section of the inspector                  | A case of `Section` in `inspector`                                                                                                                            |
+   | A command, with its key and menu item       | A line in `Command` and `for_kit` in `window/commands.blood`. The menu bar, the palette and the tooltips follow                                               |
+   | A setting                                   | A case of `Setting` in `preferences`, with its place, and a row on a page in `settings/pages`                                                                 |
+   | A page of the settings                      | A case of `Place` in `settings/places`, its icon, and a function that makes its rows                                                                          |
+   | A link to a setting                         | `window.Msg.OpenSettings(Link.to(.General, "menu-bar-mode"))`                                                                                                 |
+   | An icon                                     | A case of `Icon` in `icons/icons.blood`                                                                                                                       |
+   | A sheet, or something over the whole window | A field in `window.State`, its message, and a line at the end of `draw`                                                                                       |
+   | An option of the command line               | `args.blood`                                                                                                                                                  |
+   | A service that answers                      | `take_news` in `window/news.blood`, its message in `window/state.blood`, and its layer in `main.blood`                                                        |
 
 3. **Keep what you change elsewhere small.** Someone else is in the same file. If your feature needs more than a few lines in `window` or `pages`, the way they join parts is wrong: say so before you work around it.
 4. **Show it in `samples`,** so that it can be seen without a server, and add a case to `Picture` if it has a look of its own.
 
 The kinds of packages, and who may use whom: `packages/blood/docs/STRUCTURE.md`. In short, a part never names a composition, and says with `Out` what others should do.
+
+**A whole one to copy is the chat.** `chats` has its words and its service, `chats/live` follows the server, `samples/chats.blood` is the mock, and `conversation` is what a person sees. `chats/live/live_tests.blood` plays a server that loses connections, and `conversation/conversation_tests.blood` uses the chat as a person does. "A chat" in `packages/blood/docs/SERVICES.md` says what was decided and why.
 
 ## Rules
 

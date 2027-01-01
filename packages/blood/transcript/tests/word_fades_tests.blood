@@ -1,0 +1,89 @@
+/// The words of an answer that is being written come up once each.
+namespace transcript
+
+/// An answer with one of each kind of block.
+const SAMPLE: str = "Hello **bold** and `code`.\n\n- One\n- Two\n\n```swift\nlet a = 1\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n[site](https://example.com)"
+
+const SECOND: u64 = 1_000_000_000
+/// Writes `parts` into a new reply, `gap` apart, and answers when the last one came.
+fn writing(parts: [str], gap: u64) -> (State, u64) {
+    let s = State {}
+    s.push(Row.reply(""))
+    let now = SECOND
+    for part in parts {
+        s.append_to_reply(0, part, now)
+        now += gap
+    }
+    (move s, now - gap)
+}
+
+test "words on screen never dim again" {
+    let s = State {}
+    s.push(Row.reply(""))
+    s.append_to_reply(0, "The first long sentence that has been here for ages ", SECOND)
+    let now = 3 * SECOND
+    for i in 0..8 {
+        s.append_to_reply(0, "word ", now)
+        assert kit.markdown.alpha_at(s.rows[0].word_fades, 3, now) == 1.0
+        now += if i % 3 == 0 { 40_000_000 } else { 250_000_000 }
+        assert kit.markdown.alpha_at(s.rows[0].word_fades, 3, now) == 1.0
+    }
+}
+
+test "the times of words cover the text in order" {
+    let part: [u8] = SAMPLE
+    let s = State {}
+    s.push(Row.reply(""))
+    let now = SECOND
+    let at: u64 = 0
+    while at < part.len() {
+        let end = std.num.min(at + 4, part.len())
+        s.append_to_reply(0, SAMPLE[at..end], now)
+        let .Some(d) = s.rows[0].doc else { fail NotFound {} }
+        // The word fades cover the text in order.
+        let last: u32 = 0
+        for b in s.rows[0].word_fades {
+            assert b.end > last
+            assert d.text.is_char_boundary(b.end.to_u64())
+            last = b.end
+        }
+        assert last.to_u64() == d.text.len()
+        at = end
+        now += 60_000_000
+    }
+    assert s.rows[0].word_fades.len() > 1
+}
+
+test "a bold word stays when its stars go" {
+    let (s, now) = writing(["Some **bold words", "** and more"], 2 * SECOND)
+    let .Some(d) = s.rows[0].doc else {
+        assert false
+        return
+    }
+    assert d.text == "Some bold words and more"
+    assert kit.markdown.alpha_at(s.rows[0].word_fades, 6, now) == 1.0
+    assert kit.markdown.alpha_at(s.rows[0].word_fades, 20, now) == 0.0
+}
+
+test "words that fade in ask for every frame until they are there" {
+    let d = desk_of(State {})
+    let row = d.page.view.rows.len()
+    d.page.view.push_animated(Row.reply(""), d.scene.now_ns)
+    d.page.view.append_to_reply(row, "The harbor ", d.scene.now_ns)
+    d.scene.invalidate()
+    d.draw_frames(200)
+    assert !d.scene.wants_frame_now()
+    // In the same line, so that nothing else moves.
+    d.page.view.append_to_reply(row, "is quiet ", d.scene.now_ns)
+    d.scene.invalidate()
+    d.draw_frames(1)
+    let faded: u64 = 0
+    while kit.markdown.is_revealing(d.page.view.rows[row].word_fades, d.scene.now_ns) {
+        assert d.scene.wants_frame_now()
+        d.draw_frames(1)
+        faded += 1
+    }
+    assert faded > 10
+    d.draw_frames(2)
+    assert !d.scene.wants_frame_now()
+}

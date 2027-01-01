@@ -3,7 +3,10 @@
 namespace client
 
 @derive(Copy, Eq, Show, std.Variants) enum Picture {
-    BotProjects, BotEditor, Bots, NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
+    Bots, BotEditor, BotProjects
+    NewChat, Chat
+    Tabs, Split, Drawer, Palette
+    Files, Editor, Review
     Settings, Appearance, Notifications, Shortcuts, Skills, Developer, SettingsSearch, NarrowSettings
 }
 priv fn Picture.name(p: Picture) -> str {
@@ -13,7 +16,8 @@ priv fn Picture.name(p: Picture) -> str {
         .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
         .Shortcuts => "settings-shortcuts", .Skills => "settings-skills", .Developer => "settings-developer"
         .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
-        .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
+        .NewChat => "new-chat", .Chat => "chat"
+        .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
     }
 }
 fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
@@ -40,6 +44,7 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
         .Review => [
             window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
         ]
+        .Chat => [window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" })]
         .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
         .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
     }
@@ -49,13 +54,7 @@ priv fn settings_page(place: settings.places.Place) -> window.Msg {
 }
 /// The others are of a window as it opens at first.
 priv fn Picture.width(p: Picture) -> f32 {
-    match p {
-        .Drawer | .NarrowSettings => 600.0
-        .BotProjects | .BotEditor | .Bots | .Editor | .Files | .Review | .NewChat | .Tabs | .Split
-        | .Palette | .Settings | .Appearance
-        | .Notifications
-        | .Shortcuts | .Skills | .Developer | .SettingsSearch => window.DEFAULT_SIZE.w
-    }
+    if p is .Drawer | .NarrowSettings { 600.0 } else { window.DEFAULT_SIZE.w }
 }
 
 fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { ArgumentError } {

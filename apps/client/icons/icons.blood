@@ -9,7 +9,7 @@ namespace client.icons
     EmptyTab, Chat, Terminal, Browser, File, Changes
     Project, Working, Disconnected
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse, Upload
-    Code, Image, Scope, Comment, Function, Dismiss
+    Code, Image, Scope, Comment, Function, Dismiss, Send, Stop, Failed
     Done, Warning, Again, Remove, Add, PlaySound
     /// The pages of the settings.
     General, Appearance, Notifications, Shortcuts, Skills, Developer
@@ -25,8 +25,8 @@ pub fn Icon.symbol(i: Icon) -> kit.Symbol {
         .NextChange => .ArrowDown, .PreviousChange => .ArrowUp, .Viewed => .CheckmarkCircleFill, .Unviewed => .Eye
         .Expand => .ChevronRight, .Collapse => .ChevronDown, .Upload => .TrayAndArrowUp, .Scope => .ArrowTriangleBranch
         .Code => .ChevronLeftForwardslashChevronRight, .Image => .Photo, .Comment => .BubbleLeft
-        .Function => .Curlybraces, .Dismiss => .Xmark
-        .Project => .Folder, .Working => .Ellipsis, .Disconnected => .ExclamationmarkTriangle
+        .Function => .Curlybraces, .Dismiss => .Xmark, .Send => .ArrowUp, .Stop => .StopFill
+        .Project => .Folder, .Working => .Ellipsis, .Disconnected | .Failed => .ExclamationmarkTriangle
         .Done => .CheckmarkCircleFill, .Warning => .ExclamationmarkTriangleFill, .Again => .ArrowClockwise
         .Remove => .Trash, .Add => .Plus, .PlaySound => .PlayFill
         .General => .Gearshape, .Appearance => .CircleLefthalfFilled, .Notifications => .SpeakerWave2
@@ -44,7 +44,7 @@ pub fn for_place(place: client.settings.places.Place) -> Icon {
 }
 pub fn for_tab(content: client.workspaces.TabContent) -> Icon {
     match content {
-        .Empty => .EmptyTab, .Chat { .. } => .Chat, .Terminal => .Terminal, .Browser { .. } => .Browser
+        .Empty => .EmptyTab, .NewChat | .Chat { .. } => .Chat, .Terminal => .Terminal, .Browser { .. } => .Browser
         .File { .. } => .File, .Changes => .Changes
     }
 }

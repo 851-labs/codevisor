@@ -1,0 +1,133 @@
+/// What a benchmark asks of a transcript: where the page is, what the last frame showed of it, and how
+/// much of an answer had appeared by then.
+namespace transcript
+
+/// How far down the page is, and how far it can go, in a window `h` tall. Both come from the heights the
+/// scroller goes by, so rows that were never laid out are guessed.
+@budget(max_heap_allocs: 0)
+pub fn State.scroll_range(s: State, h: f32) -> (f32, f32) {
+    let range = std.num.max(0.0, s.estimated_height(h) - s.viewport_height(h))
+    let at = match s.anchor {
+        .End => range
+        .Row { row, within } => std.num.clamp(s.row_offsets[std.num.min(row, s.rows.len())] + within, 0.0, range)
+    }
+    (at, range)
+}
+/// Goes `share` of the way down at once, as when the scroller is dragged there.
+pub fn State.scroll_to_share(mut s: State, share: f32, h: f32) {
+    s.window_height = h
+    s.stop_motion()
+    s.overscroll = 0.0
+    s.anchor = s.anchor_at(share)
+    s.prepare_nearby_rows()
+}
+
+/// What the frame on screen had of the rows.
+@derive(Copy, Eq, Show) pub struct VisibleRowsReport {
+    /// The topmost one in the window.
+    pub first: Option<u64> = .None
+    pub drawn_rows: u64 = 0
+    /// None of them was in the window.
+    pub is_blank: bool = true
+    /// The row that belongs at the top wasn't there.
+    pub is_top_missing: bool = false
+}
+/// Looks for the rows in the frame that `w` drew last. `at` is the scope that `draw` runs in.
+pub fn State.visible_rows_report<Msg>(s: State, w: ui.Scene<Msg>, at: ui.Id) -> VisibleRowsReport {
+    let seen = VisibleRowsReport {}
+    let page = at.child("transcript")
+    let .Some(window) = w.rect_of(page) else { return seen }
+    let (top, end) = (window.y + s.top, window.bottom() - s.bottom)
+    let n = s.rows.len()
+    if n == 0 { return seen }
+    let from = match s.anchor { .End => n - 1, .Row { row, .. } => std.num.min(row, n - 1) }
+    // A fast move down leaves the row it is counted from above the window, where nothing draws it.
+    while from + 1 < n && w.rect_of(page.child("rows").child(s.rows[from].id.view_key())) is .None { from += 1 }
+    let covered = false
+    // Rows near the window are drawn too. The first one that isn't ends the search.
+    let i = from
+    loop {
+        let .Some(r) = w.rect_of(page.child("rows").child(s.rows[i].id.view_key())) else { break }
+        seen.drawn_rows += 1
+        if r.bottom() > top && r.y < end {
+            seen.first = .Some(i)
+            seen.is_blank = false
+        }
+        if r.y <= top + 1.0 {
+            covered = true
+            break
+        }
+        if i == 0 {
+            covered = true
+            break
+        }
+        i -= 1
+    }
+    i = from + 1
+    while i < n {
+        let .Some(r) = w.rect_of(page.child("rows").child(s.rows[i].id.view_key())) else { break }
+        seen.drawn_rows += 1
+        if r.bottom() > top && r.y < end {
+            if seen.first is .None { seen.first = .Some(i) }
+            seen.is_blank = false
+        }
+        i += 1
+    }
+    seen.is_top_missing = !covered
+    seen
+}
+
+/// The end of the last answer, as far as it had appeared at `now`. Words come in one after another, unless
+/// motion is reduced.
+pub fn State.last_reply_tail(s: State, now: u64, pref: ui.MotionPref) -> str {
+    let i = s.rows.len()
+    while i > 0 {
+        i -= 1
+        let row = s.rows[i]
+        if !(row.shape is .Reply) { continue }
+        let .Some(doc) = row.doc else { return "" }
+        let shown = doc.text.floor_char_boundary(std.num.min(doc.text.len(), visible_text_end(row, now, pref).to_u64()))
+        return doc.text[doc.text.floor_char_boundary(shown.saturating_sub(1024))..shown].clone()
+    }
+    ""
+}
+
+/// What a row says, once it came near the window.
+pub fn Row.plain_text(row: Row) -> str { if row.doc is .Some(doc) { doc.text.clone() } else { "" } }
+/// Where its links go, once it came near the window.
+pub fn Row.links(row: Row) -> Vec<str> { if row.doc is .Some(doc) { doc.links.clone() } else { [] } }
+/// How many blocks of code an answer has.
+pub fn Row.code_blocks(row: Row) -> u64 {
+    if row.doc is .Some(doc) { doc.blocks.count({ b => b.kind is .Code { .. } }) } else { 0 }
+}
+/// Whether some code has more than one color.
+pub fn State.has_highlighting(s: State) -> bool {
+    s.rows.any({ row =>
+        row.doc is .Some(doc) && doc.blocks.any({ b =>
+            b.kind is .Code { .. } && doc.pieces[b.first..b.last].any({ piece => piece.spans.len() > 1 })
+        })
+    })
+}
+/// The words that are selected now.
+pub fn State.selected(s: State) -> str { s.selected_text() }
+/// What Select All and Copy put on the clipboard. Nothing stays selected.
+pub fn State.copy_all(mut s: State) -> str {
+    s.select_all()
+    let text = s.selected_text()
+    s.selection = .None
+    text
+}
+
+test "a benchmark can tell where the page is" {
+    let s = State {}
+    for i in 0..200 { s.push(Row.reply("Answer $i")) }
+    s.prepare_at_end()
+    let (at, range) = s.scroll_range(600.0)
+    assert at == range && range > 1000.0
+    s.scroll_to_share(0.5, 600.0)
+    let (half, _) = s.scroll_range(600.0)
+    assert (half - range / 2.0).abs() < 1.0
+    s.scroll_to_share(1.0, 600.0)
+    assert s.is_at_end()
+    assert s.last_reply_tail(0, .Full) == "Answer 199"
+}

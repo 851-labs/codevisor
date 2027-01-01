@@ -1,0 +1,113 @@
+/// Names for rows that last, and the place of the reader by them.
+namespace transcript
+
+/// Names a row, or a step in one, for good. Its number changes when rows come before it, so whatever can wait,
+/// such as a message in an open menu, names the row by this and looks it up when it is time.
+@derive(Copy, Eq, Hash, Show) pub struct RowId { priv raw: u64 = 0 }
+/// Set in every id that comes from the owner, so that none meets one made here.
+priv const OWNER_ID_BIT: u64 = 0x8000_0000_0000_0000
+/// An id for something the owner knows as `key`.
+pub fn RowId.from_key(key: u64) -> RowId { RowId { raw: std.hash.mix64(key) | OWNER_ID_BIT } }
+/// The key of the row's node.
+pub fn RowId.view_key(id: RowId) -> str { "row${id.raw}" }
+/// The strip of images that belongs to the step with this id.
+fn RowId.image_strip_id(step: RowId) -> RowId { RowId { raw: kit.markdown.mix(step.raw, 0x5749) | OWNER_ID_BIT } }
+
+/// Names a line of work: its row, and what `Line.key` says.
+@derive(Copy, Eq, Show) pub struct LineId { priv row: RowId, priv key: u64 }
+/// A position that stays in view while rows change size: `within` points below the top of `row`.
+@derive(Copy, Eq, Show) pub struct ScrollAnchor { priv row: RowId, priv within: f32 }
+
+/// What a reader did with one conversation, for when it comes back.
+pub struct SavedView {
+    priv at: Option<ScrollAnchor> = .None
+    priv opened: Map<RowId, bool> = Map.new()
+    priv wrapped: Set<u64> = Set.new()
+    priv scroll_areas: kit.scroll.HorizontalAreas = kit.scroll.HorizontalAreas.new()
+}
+/// For a conversation that nobody has opened yet: it begins at its end.
+pub fn SavedView.new() -> SavedView { SavedView {} }
+/// The conversation comes back at its end.
+pub fn SavedView.reset_scroll(mut m: SavedView) { m.at = .None }
+/// Takes every row away for another conversation, and keeps how the page is set up. An answer that is read aloud
+/// goes on until the page shows.
+pub fn State.clear_rows(mut s: State) {
+    let old = std.mem.replace(mut s, State {})
+    s = State {
+        top: old.top, bottom: old.bottom, can_speak: old.can_speak, page: old.page, embedded: old.embedded
+        bottom_margin: old.bottom_margin
+        assets: old.assets, speaking: if old.is_speaking() { .PreviousConversation } else { .Nothing }
+    }
+}
+/// Take it before another conversation comes to the page.
+pub fn State.saved_view(s: State) -> SavedView {
+    let at: Option<ScrollAnchor> = match s.anchor {
+        .Row { row, within } if row < s.rows.len() => .Some(ScrollAnchor { row: s.rows[row].id, within })
+        _ => .None
+    }
+    SavedView {
+        at, opened: s.expanded.clone(), wrapped: s.toggled_wraps.clone(), scroll_areas: s.scroll_areas.at_rest()
+    }
+}
+/// Fills an empty transcript as the reader left it.
+pub fn State.restore_view(mut s: State, move m: SavedView, move rows: Vec<RowUpdate>, now: u64) {
+    let SavedView { at, opened, wrapped, scroll_areas } = move m
+    s.expanded = move opened
+    s.toggled_wraps = move wrapped
+    s.scroll_areas = move scroll_areas
+    s.sync(move rows, now)
+    if at is .Some(hold) && s.row_index(hold.row) is .Some(row) {
+        s.anchor = .Row { row, within: hold.within }
+        s.prepare_nearby_rows()
+    }
+}
+/// Goes to the row with this id. It comes `below` points under the window's bars, and the space above it is
+/// out of view.
+pub fn State.scroll_to_row(mut s: State, id: RowId, below: f32) {
+    if s.row_index(id) is .Some(row) {
+        s.stop_motion()
+        let gap = if row == 0 { 0.0 } else { gap_between(s.rows[row - 1].shape, s.rows[row].shape) }
+        s.anchor = .Row { row, within: gap - s.top - below }
+        s.prepare_nearby_rows()
+    }
+}
+/// The number of the row with this id, while there is one.
+fn State.row_index(s: State, id: RowId) -> Option<u64> {
+    let i = s.rows.len()
+    while i > 0 {
+        i -= 1
+        if s.rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+/// The numbers of a line's row and of the line in it, while there is one.
+fn State.line_index(s: State, id: LineId) -> Option<(u64, u64)> {
+    let row = s.row_index(id.row) ?? return .None
+    for i in 0..s.rows[row].lines.len() { if s.rows[row].lines[i].key(id.row, i) == id.key { return .Some((row, i)) } }
+    .None
+}
+/// Opens or closes the step with this id. It counts for rows that come later too.
+pub fn State.set_expanded(mut s: State, id: RowId, open: bool) {
+    s.expanded.insert(id, open)
+    for r in 0..s.rows.len() {
+        for l in 0..s.rows[r].lines.len() { if s.rows[r].lines[l].id == .Some(id) { s.rows[r].lines[l].open = open } }
+    }
+}
+
+/// The ids of the rows and of the steps in them that show, from the top, for a check against the owner.
+pub fn State.visible_ids(s: State) -> Vec<RowId> {
+    let out: Vec<RowId> = []
+    for row in s.rows {
+        if row.lines.is_empty() || row.lines[0].id is .None { out.push(row.id) }
+        let i: u64 = 0
+        while i < row.lines.len() {
+            let line = row.lines[i]
+            if line.id is .Some(id) && !line.is_strip() { out.push(id) }
+            i = if line.open || line.children_end == i + 1 { i + 1 } else { line.children_end }
+        }
+    }
+    out
+}
+
+/// The words the rows were made from, in order.
+pub fn State.row_texts(s: State) -> Vec<str> { [row.text.clone() for row in s.rows] }

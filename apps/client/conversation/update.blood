@@ -1,0 +1,108 @@
+/// What happens with a chat.
+namespace client.conversation
+
+/// An answer that takes longer than this shows that it is waited for.
+priv const SLOW_AFTER: std.time.Duration = std.time.millis(400)
+
+pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
+    let now = cmds.now()
+    match move m {
+        .Event(event) => s.hear(move event, now)
+        .Opening => {
+            s.stage = .Opening
+            cmds.after(SLOW_AFTER, .Slow)
+        }
+        .Slow => if s.stage is .Opening { s.stage = .OpeningSlowly }
+        .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
+        .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { text, from }) {
+            s.known.waiting.push(client.chats.WaitingPrompt {
+                prompt: client.chats.Prompt { id: move id, text: text.clone() }, stage: .Sending
+            })
+            s.sync_rows([], now)
+            s.transcript.scroll_to_end(now)
+            if from is .Some(at) { s.transcript.animate_send(text, at, now) }
+        }
+        .Passed => { let _ = s.asks.try_remove(0) }
+        .Edit(m) => {
+            let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
+                s.editor.on(move m, mut c)
+            }
+            if out is .Submit { s.send() }
+        }
+        .SendPressed => s.send()
+        .StopPressed => if s.known.is_running() { s.asks.push(.Stop) }
+        .ReachedFirst => if s.earlier == .Resting {
+            s.earlier = .Asked
+            s.asks.push(.LoadEarlier)
+        }
+        .LeftFirst => s.earlier = .Resting
+        .TypedAt(at) => s.typed = .Some(at)
+        .Mounted { field } => s.field = field
+        .Transcript(m) => {
+            let out = cmds.scope({ (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut c =>
+                s.transcript.on(move m, mut c)
+            }
+            return s.on_transcript(move out)
+        }
+    }
+    .None
+}
+/// An input method ends first with what it is at.
+priv fn State.send(mut s: State) {
+    if s.main_action() != .Send || s.editor.composing() { return }
+    s.asks.push(.Send { text: std.text.trim(s.editor.text).clone(), from: s.typed })
+    s.editor.reset("")
+}
+priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>) -> Option<Out> {
+    match move out {
+        .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
+        .Some(.OpenLink(to) | .OpenLinkInTab(to)) => return .Some(.OpenLink(to))
+        .Some(.Accept) => if s.refused_prompt() is .Some(id) { s.asks.push(.Retry(id)) }
+        .Some(.Decline) => if s.refused_prompt() is .Some(id) { s.asks.push(.Discard(id)) }
+        // What the rows of this part don't have: images, films, subagents and speech.
+        .Some(_) | .None => {}
+    }
+    .None
+}
+
+/// Takes in what is new in the chat.
+priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
+    if event.changes.len() == 1 && event.changes[0] is .Item(.Turn(t)) && s.only_grew(t) {
+        let last = t.messages[t.messages.len() - 1]
+        let _ = s.transcript.set_reply_text(message_row_id(t.id, last.id), last.text, now)
+        for change in move event.changes { s.known.apply(move change) }
+        return
+    }
+    let changed: Vec<str> = []
+    for change in event.changes {
+        match change {
+            .Whole(all) => {
+                s.stage = .Open
+                s.earlier = .Resting
+                for i in all.items { changed.push(i.id().to_owned()) }
+            }
+            .Earlier { items, .. } => {
+                s.earlier = .Resting
+                for i in items { changed.push(i.id().to_owned()) }
+            }
+            .Item(item) => changed.push(item.id().to_owned())
+            .Failed { reason } => s.stage = .Failed { reason: reason.clone() }
+            .Closed => s.stage = .Closed
+            .Waiting(_) => {}
+        }
+    }
+    for change in move event.changes { s.known.apply(move change) }
+    s.sync_rows(changed, now)
+}
+/// Whether all that is new in a turn is more text at its end, as for nearly every event while an answer comes in.
+priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
+    let n = s.known.items.len()
+    if n == 0 || t.messages.is_empty() { return false }
+    let .Turn(before) = s.known.items[n - 1] else { return false }
+    before.id == t.id && before.messages.len() == t.messages.len()
+        && before.progress is .Running(.Writing) && t.progress is .Running(.Writing)
+}
+/// Makes the rows those of the chat. Only the items in `changed` are made again.
+priv fn State.sync_rows(mut s: State, changed: Vec<str>, now: u64) {
+    s.transcript.sync(rows_of(s.known, changed), now)
+}

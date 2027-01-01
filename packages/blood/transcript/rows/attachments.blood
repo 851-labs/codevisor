@@ -1,0 +1,98 @@
+/// The files of a message: over its bubble, on the side of the bubble, pictures before the others.
+namespace transcript
+
+/// A picture has an `image`, and anything else a `symbol`.
+@derive(Eq) pub struct RowAttachment {
+    pub name: str
+    pub image: Option<kit.images.Image> = .None
+    pub symbol: kit.Symbol = kit.Symbol.None
+    /// What a click opens, or empty.
+    pub path: str = ""
+}
+
+priv const IMAGE_HEIGHT: f32 = kit.images.TILE_HEIGHT
+priv const CHIP_HEIGHT: f32 = 28.0
+priv const MAX_CHIP_WIDTH: f32 = 240.0
+const ATTACHMENT_GAP: f32 = 6.0
+/// Before the name in a chip, and after it.
+priv const CHIP_TEXT_LEFT: f32 = 28.0
+priv const CHIP_RIGHT_PADDING: f32 = 10.0
+
+priv fn RowAttachment.size<Msg>(one: RowAttachment, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> ui.Size {
+    if one.image is .Some(image) {
+        let shape = if image.height == 0 { 1.0f32 } else { image.width.to_f32() / image.height.to_f32() }
+        return ui.Size { w: std.f32.round(
+            std.num.clamp(IMAGE_HEIGHT * shape, IMAGE_HEIGHT / 2.0, IMAGE_HEIGHT * 2.0)
+        ), h: IMAGE_HEIGHT }
+    }
+    let name = std.f32.ceil(v.measure_text(one.name, m.font(.Body))) + 1.0
+    ui.Size {
+        w: std.num.min(std.num.min(MAX_CHIP_WIDTH, w), CHIP_TEXT_LEFT + name + CHIP_RIGHT_PADDING), h: CHIP_HEIGHT
+    }
+}
+/// Puts them into lines that end at the right of `w`, or begin at the left. Gives how tall that is, with the space to
+/// the bubble.
+fn layout_attachments<Msg>(
+    mut v: ui.View<Msg>, all: [RowAttachment], w: f32, m: kit.Metrics, mut out: Vec<ui.Rect>, from_left: bool = false
+) -> f32 {
+    let sizes = [one.size(mut v, w, m) for one in all]
+    let y: f32 = 0.0
+    let i: u64 = 0
+    while i < sizes.len() {
+        let end = i
+        let wide: f32 = 0.0
+        // Only what is equally tall shares a line.
+        while end < sizes.len() && sizes[end].h == sizes[i].h && (end == i || wide + sizes[end].w <= w) {
+            wide += sizes[end].w + ATTACHMENT_GAP
+            end += 1
+        }
+        let x = if from_left { 0.0 } else { w - wide + ATTACHMENT_GAP }
+        for k in i..end {
+            out.push(ui.Rect.new(x, y, sizes[k].w, sizes[k].h))
+            x += sizes[k].w + ATTACHMENT_GAP
+        }
+        y += sizes[i].h + ATTACHMENT_GAP
+        i = end
+    }
+    y
+}
+/// The same, before there is anything to measure with.
+@budget(max_heap_allocs: 0)
+fn estimate_attachments_height(all: [RowAttachment]) -> f32 {
+    let (pictures, chips) = (all.any({ g => g.image is .Some(_) }), all.any({ g => g.image is .None }))
+    (if pictures { IMAGE_HEIGHT + ATTACHMENT_GAP } else { 0.0 }) + if chips {
+        CHIP_HEIGHT + ATTACHMENT_GAP
+    } else { 0.0 }
+}
+
+fn draw_attachments(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing) {
+    for i in 0..r.shown.given.len() {
+        let at = r.shown.given[i]
+        let one: view RowAttachment = r.row.attachments[i]
+        if !r.is_visible(r.y + at.y, at.h) { continue }
+        kit.place_at(mut v, "given$i", r.x + at.x, r.y + at.y) { mut v =>
+            let me = kit.hit_id(v.scope_id().child("file"))
+            let open = Msg.OpenAttachment { row: r.row.id, index: i, me }
+            if one.image is .Some(image) {
+                kit.images.thumbnail(mut v, "file", image, ui.Size { w: at.w, h: at.h }, g.p, move open)
+            } else { draw_chip(mut v, g, one, at.w, me, move open) }
+            kit.tooltip_for(mut v, me, g.s.tips, one.name) { move m => .Tip(move m) }
+        }
+    }
+}
+priv fn draw_chip(mut v: ui.View<Msg>, g: DrawContext, one: RowAttachment, w: f32, me: ui.Id, move open: Msg) {
+    let style = v.style(ui.Style {
+        radius: g.p.clamped_radius(CHIP_HEIGHT / 2.0), bg: .Some(g.p.ink(kit.markdown.FILL_ALPHA)), focus_for: me
+    })
+    v.stack("file", ui.Box { w: .Fixed(w), h: .Fixed(CHIP_HEIGHT), style }) { mut v =>
+        let font = g.p.font(.Body)
+        let name = kit.truncate(mut v, one.name, font, w - CHIP_TEXT_LEFT - CHIP_RIGHT_PADDING + 1.0, .Middle)
+        let at = ui.Rect.new(CHIP_TEXT_LEFT, 0.0, w - CHIP_TEXT_LEFT, CHIP_HEIGHT)
+        let _ = v.paint_text(name, ui.PaintText { at, color: g.p.label, font, pin_y: .Center })
+        kit.Glyph { symbol: one.symbol, color: kit.markdown.TextColor.Secondary.color(g.p) }
+            .draw(mut v, "icon", kit.SPACE_S, (CHIP_HEIGHT - 16.0) / 2.0)
+        let opens = if one.path.is_empty() { "" } else { "Open ${one.name}" }
+        let spoken: view str = if one.path.is_empty() { one.name } else { opens }
+        kit.hit_area(mut v, spoken, kit.ControlState { is_enabled: !one.path.is_empty() }, move open)
+    }
+}

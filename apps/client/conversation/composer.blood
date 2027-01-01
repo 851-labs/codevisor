@@ -1,0 +1,81 @@
+/// The field for what a person writes, on glass, with the round button that sends or stops.
+namespace client.conversation
+
+priv const MIN_HEIGHT: f32 = 48.0
+priv const MAX_HEIGHT: f32 = 212.0
+priv const RADIUS: f32 = 24.0
+priv const TEXT_LEFT: f32 = 18.0
+priv const BUTTON_SIDE: f32 = 30.0
+/// Between the button and the edge of the glass.
+priv const BUTTON_MARGIN: f32 = (MIN_HEIGHT - BUTTON_SIDE) / 2.0
+priv const TEXT_RIGHT: f32 = BUTTON_SIDE + BUTTON_MARGIN * 2.0
+
+/// The composer in a column `w` wide, as its text wraps there.
+struct ComposerLayout { w: f32, look: ui.AreaLook, flow: ui.TextFlow }
+fn ComposerLayout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> ComposerLayout {
+    let look = ui.AreaLook {
+        font: p.font(.Body), line_h: p.line_height(.Body), color: p.label, caret: p.accent, bar: p.ink(0.4)
+        selection: p.text_selection, behind: p.text_selection_inactive, front: p.is_key, label: "Message"
+        hint: PROMPT.clone()
+    }
+    let flow = s.editor.flow(look, w - TEXT_LEFT - TEXT_RIGHT, mut v)
+    ComposerLayout { w, look: move look, flow: move flow }
+}
+priv const PROMPT: str = "Ask anything"
+/// The height it settles at.
+fn ComposerLayout.height(c: ComposerLayout) -> f32 {
+    std.num.clamp(c.flow.height() + c.top() * 2.0, MIN_HEIGHT, MAX_HEIGHT)
+}
+/// What is over the first line. One line is in the middle.
+priv fn ComposerLayout.top(c: ComposerLayout) -> f32 { ((MIN_HEIGHT - c.look.line_h) / 2.0).round() }
+/// Where the text is in a composer at `x` and `y` of the transcript.
+fn ComposerLayout.typed_position(c: ComposerLayout, s: State, x: f32, y: f32) -> transcript.TypedPosition {
+    let room = c.height() - c.top() * 2.0
+    transcript.TypedPosition {
+        x: x + TEXT_LEFT, y: y + c.top(), width: c.w - TEXT_LEFT - TEXT_RIGHT, line_height: c.look.line_h
+        scroll_offset: s.editor.offset(c.flow, room), visible_height: room
+    }
+}
+
+/// Draws it `h` tall in the open container.
+fn State.draw_composer(s: State, c: ComposerLayout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    v.glass_box("glass", p.glass(p.clamped_radius(RADIUS)), ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
+        v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v => s.draw_on_glass(c, h, p, mut v) }
+    }
+}
+priv fn State.draw_on_glass(s: State, c: ComposerLayout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    let text = ui.Rect.new(TEXT_LEFT, c.top(), c.w - TEXT_LEFT - TEXT_RIGHT, h - c.top() * 2.0)
+    if s.editor.shown().is_empty() {
+        let _ = v.paint_text(PROMPT, ui.PaintText { at: text, font: c.look.font, color: p.on_glass().secondary })
+    }
+    kit.place(mut v, "text", text) { mut v =>
+        let field = v.scope_id().child("editor").child("text")
+        if field != s.field { v.tell_first(.Mounted { field }) }
+        v.scope("editor", { (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut v =>
+            s.editor.draw("text", c.flow, c.look, text.h, c.height() - c.top() * 2.0, mut v)
+        }
+    }
+    let at = ui.Rect.new(c.w - BUTTON_SIDE - BUTTON_MARGIN, h - BUTTON_SIDE - BUTTON_MARGIN, BUTTON_SIDE, BUTTON_SIDE)
+    kit.place(mut v, "button", at) { mut v => draw_main_button(s.main_action(), p, mut v) }
+}
+/// The arrow turns into a square while the agent works and nothing is typed.
+priv fn draw_main_button(action: MainAction, p: kit.Palette, mut v: ui.View<Msg>) {
+    let is_enabled = action != .None
+    let on = ui.clamp01(v.spring("on", if is_enabled { 1.0 } else { 0.0 }, p.scaled_motion(motion.SNAP)))
+    let fill = ui.Color.mix_srgb(p.ink(0.12), p.accent, on)
+    let style = v.style(ui.Style {
+        corners: .Circle, bg: .Some(fill), focus_for: v.scope_id().child("main")
+        pressed_bg: .Some(ui.Color.mix_srgb(fill, p.ink(1.0), if is_enabled { 0.15 } else { 0.0 }))
+    })
+    v.stack("main", ui.Box { w: .Fixed(BUTTON_SIDE), h: .Fixed(BUTTON_SIDE), style }) { mut v =>
+        match action { .Send => v.on_click(.SendPressed), .Stop => v.on_click(.StopPressed), .None => {} }
+        v.describe_role(.Button)
+        v.describe_name(if action is .Stop { "Stop" } else { "Send" })
+        v.describe(if is_enabled { 0 } else { ui.DISABLED }, "")
+        let icon = if action is .Stop { client.icons.Icon.Stop } else { client.icons.Icon.Send }
+        let ink = ui.Color.mix_srgb(p.ink(0.35), ui.Color.srgb(255, 255, 255, 1.0), on)
+        v.col("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.system_symbol("symbol", icon.symbol().name(), 20.0, 13.0, ui.SYMBOL_SEMIBOLD, .Color { color: ink })
+        }
+    }
+}

@@ -1,0 +1,97 @@
+namespace transcript
+
+/// One row by itself in a window.
+struct Alone { view: State }
+impl ui.App<Msg> for Alone {
+    fn draw(a: Alone, mut v: ui.View<Msg>) {
+        let _ = a.view.draw_single_row(kit.standard_palette(false), mut v, "", 600.0)
+        a.view.draw_tooltips(kit.standard_palette(false), mut v)
+    }
+    fn on(mut a: Alone, m: Msg, mut c: ui.Cmds<Msg>) { let _ = a.view.on(m.clone(), mut c) }
+}
+fn one_row(move row: Row) -> kit.testing.TestWindow<Alone, Msg> {
+    kit.testing.TestWindow.open(W, H, Alone { view: State.single_row(move row) })
+}
+fn tall(mut d: kit.testing.TestWindow<Alone, Msg>) -> f32 {
+    d.page.view.single_row_height(mut d.scene.slab.v, 600.0, kit.Metrics {})
+}
+
+test "activity opens at once on its own page" {
+    let d = one_row(Row.work(WorkStep { title: "Read 3 files", detail: "a\nb\nc", has_leading_arrow: true }))
+    assert tall(mut d) == 26.0
+    d.click_at(20.0, 10.0)
+    assert tall(mut d) == 93.0
+    d.click_at(20.0, 10.0)
+    assert tall(mut d) == 26.0
+}
+
+test "what is under a resting pointer says its name, but a line of work already does" {
+    for leads in [false, true] {
+        let d = one_row(Row.work(WorkStep { title: "Read 3 files", detail: "a", has_leading_arrow: leads }))
+        d.send_input(.Move { x: 40.0, y: 10.0 })
+        d.draw_frames(120)
+        assert d.page.view.tips.visible_text() == ""
+    }
+    let file = one_row(Row.code("Build.sh", "swift build"))
+    file.send_input(.Move { x: 80.0, y: 24.0 })
+    file.draw_frames(120)
+    assert file.page.view.tips.visible_text() == "Build.sh"
+    file.send_input(.Move { x: 575.0, y: 24.0 })
+    file.draw_frames(2)
+    assert file.page.view.tips.pending_text() == "Copy code" && file.page.view.tips.visible_text() == ""
+}
+
+test "lines in other scripts are as tall as AppKit makes them" {
+    let d = one_row(
+        Row.prompt("Can we test these labels?\n日本語 · 新しい会話\nالعربية · محادثة جديدة\nRomână · Conversație nouă")
+    )
+    let row = layout_row(mut d.scene.slab.v, d.page.view, single_row_size(600.0, kit.Metrics {}), 0)
+    let b = row.text_layout.texts[0]
+    let tops: [f32; 5] = [0.0, 22.310_547, 45.310_547, 68.458_984, 90.769_53]
+    for l in 0..5 { assert (b.line_top(l) - tops[l]).abs() < 0.001 }
+    assert (b.line_top(1) + b.baseline_in_line(1) - 38.426_3).abs() < 0.001
+    assert (b.line_top(2) + b.baseline_in_line(2) - 60.529_9).abs() < 0.001
+    for l in 0..4 { assert b.line_at(b.line_top(l) + 11.0) == l }
+    row.release(mut d.scene.slab.v)
+}
+
+test "a card says what its lines and buttons are, and fades in once" {
+    let card = Card {
+        symbol: .CheckmarkShield, title: "Codex requests approval", detail: "Update a file", folder: "~/Projects"
+        accept_title: "Allow once", can_accept: false, accept_tooltip: "Connect the account first"
+        decline_title: "Decline"
+    }
+    let d = one_row(Row.card(card))
+    for (x, y, words) in [
+        (80.0f32, 24.0f32, "Codex requests approval"), (80.0, 52.0, "Update a file"), (80.0, 76.0, "~/Projects")
+        (550.0, 115.0, "Connect the account first")
+    ] {
+        d.send_input(.Move { x, y })
+        d.draw_frames(2)
+        assert d.page.view.tips.pending_text() == words
+    }
+    // A tip that only repeats what the button says doesn't come.
+    d.send_input(.Move { x: 460.0, y: 115.0 })
+    d.draw_frames(2)
+    assert d.page.view.tips.hovered_id().is_none()
+    let s = State {}
+    s.sync(
+        [.Changed(Row.prompt("Go").with_id(.from_key(5))), .Changed(Row.status("Working").with_id(.from_key(6)))], 1_000
+    )
+    assert s.rows[1].appeared_at == 0
+    s.sync([.Unchanged(.from_key(5)), .Changed(Row.card(card).with_id(.from_key(6)))], 2_000)
+    assert s.rows[1].appeared_at == 2_000
+    let able = Card { can_accept: true, accept_tooltip: "", ..card }
+    s.sync([.Unchanged(.from_key(5)), .Changed(Row.card(able).with_id(.from_key(6)))], 3_000)
+    assert s.rows[1].appeared_at == 2_000
+}
+
+test "a card makes room for its buttons in every theme" {
+    let d = one_row(
+        Row.card(Card { symbol: .CheckmarkShield, title: "Update", detail: "A file", accept_title: "Approve" })
+    )
+    for t in kit.THEMES {
+        let h = d.page.view.single_row_height(mut d.scene.slab.v, 600.0, t.metrics)
+        assert h == tall(mut d) + t.metrics.heights.large - 28.0
+    }
+}

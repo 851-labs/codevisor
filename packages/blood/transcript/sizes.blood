@@ -1,0 +1,43 @@
+/// The transcript's numbers and colors.
+namespace transcript
+
+const COLUMN_WIDTH: f32 = 736.0
+/// Space on both sides of the column in a narrow window, together.
+const SIDE_MARGINS: f32 = 68.0
+const TOP_MARGIN: f32 = 23.0
+const BOTTOM_MARGIN: f32 = kit.SPACE_L
+/// Rows drawn beyond the edges, so that a glyph never pops in.
+const OVERDRAW: f32 = 40.0
+/// The corners of a message that a person sent.
+const BUBBLE_RADIUS: f32 = 15.0
+/// The room beside, over and under its words. One line comes out 30 points tall, about as tall as a file over it.
+const BUBBLE_SIDE_PADDING: f32 = kit.SPACE_M
+const BUBBLE_TOP_PADDING: f32 = kit.SPACE_XS
+const BUBBLE_BOTTOM_PADDING: f32 = 3.0
+/// What a taller one has more over and under. The round ends of one line take from its sides, long edges don't.
+@budget(max_heap_allocs: 0)
+fn bubble_extra_padding(lines: u64) -> f32 { if lines > 1 { 2.0 } else { 0.0 } }
+
+/// The column a transcript is set in. A patch or a file in a panel has less around it.
+/// `small_code` sets code as an alert shows it.
+@derive(Copy) pub struct PageStyle {
+    pub column_width: f32 = COLUMN_WIDTH, pub side_margins: f32 = SIDE_MARGINS, pub top: f32 = TOP_MARGIN
+    pub small_code: bool = false
+}
+
+/// The baseline of a line of work, in a row `h` tall.
+@budget(max_heap_allocs: 0)
+fn DrawContext.row_baseline(g: DrawContext, h: f32) -> f32 { h / 2.0 + 4.5 * g.p.size(.Body) / kit.BODY_FONT_SIZE }
+
+/// The space under a message that a person sent.
+const PROMPT_GAP: f32 = 44.0
+
+/// Space before a row, between it and the one above.
+@budget(max_heap_allocs: 0)
+fn gap_between(above: RowKind, row: RowKind) -> f32 {
+    match row {
+        .Actions => if above is .Prompt { PROMPT_GAP } else { 7.0 }
+        .Prompt => 31.0
+        .Reply | .Work | .Status | .Note | .Code | .Card => if above is .Prompt { PROMPT_GAP } else { 15.0 }
+    }
+}

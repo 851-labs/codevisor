@@ -7,9 +7,9 @@ priv const MAX_CONFLICTS: u8 = 127
 priv fn is_built(path: str) -> bool { path.ends_with("/shaders.metallib") || path.ends_with("/shaders_metallib.inc") }
 
 /// The files of these packages that git knows here.
-priv fn our_files(root: str, packages: Vec<str>) -> Vec<str> needs { std.sys.Process } fails { UpstreamError } {
+priv fn our_files(root: str, packages: Vec<Followed>) -> Vec<str> needs { std.sys.Process } fails { UpstreamError } {
     let args: Vec<str> = ["ls-files", "--cached", "--others", "--exclude-standard", "--"]
-    for name in packages { args.push("packages/blood/$name") }
+    for p in packages { args.push("packages/blood/${p.name}") }
     let out = output_of(tools.common.run("git", args, root))?.lines()
     out.sort()
     out
@@ -28,7 +28,7 @@ priv fn same(a: str, b: str) -> bool needs { std.sys.Fs } fails { UpstreamError 
 }
 
 /// A line for each file that isn't as upstream has it.
-fn compare_with_ours(root: str, theirs: Exported, packages: Vec<str>) -> Vec<str>
+fn compare_with_ours(root: str, theirs: Exported, packages: Vec<Followed>) -> Vec<str>
     needs { std.sys.Fs, std.sys.Process } fails { UpstreamError } {
     let out: Vec<str> = []
     let ours = our_files(root, packages)?
@@ -76,19 +76,22 @@ fn Source.merge(s: Source, root: str, temp: str, version: str, does_write: bool)
 /// Where upstream moved files that we have to a path that is free here.
 priv fn Source.renames(s: Source, version: str, ours: Vec<str>) -> Map<str, str>
     needs { std.sys.Process } fails { UpstreamError } {
-    let above = s.origin.folder()
     let args: Vec<str> = ["diff", "-M45%", "--diff-filter=R", "--name-status", s.current.clone(), version.clone(), "--"]
-    for name in s.packages { args.push("$above/$name") }
-    parse_renames(s.git(args)?, above, ours)
+    for p in s.packages { args.push(p.folder.clone()) }
+    parse_renames(s.git(args)?, s.packages, ours)
 }
-priv fn parse_renames(said: str, above: str, ours: Vec<str>) -> Map<str, str> {
+priv fn parse_renames(said: str, packages: Vec<Followed>, ours: Vec<str>) -> Map<str, str> {
     let out = Map.new<str, str>()
     for one in said.lines() {
-        let row = [cell.replace("$above/", "packages/blood/") for cell in one.split("\t")]
+        let row = [our_path(cell, packages) for cell in one.split("\t")]
         if row.len() != 3 { continue }
         if ours.contains(row[1]) && !ours.contains(row[2]) { out.insert(row[1].clone(), row[2].clone()) }
     }
     out
+}
+priv fn our_path(theirs: str, packages: Vec<Followed>) -> str {
+    for p in packages { if p.our_path(theirs) is .Some(path) { return path } }
+    theirs.clone()
 }
 /// The three-way merge into the file `merged`, and its number of conflicts.
 priv fn merge_file(ours: str, base: str, theirs: str, merged: str) -> u8
@@ -108,6 +111,6 @@ priv fn merge_file(ours: str, base: str, theirs: str, merged: str) -> u8
 test "only a file that we have moves, and only to a place that is free" {
     let ours: Vec<str> = ["packages/blood/ui/a", "packages/blood/ui/b", "packages/blood/ui/taken"]
     let said = "R100\tpkg/ui/a\tpkg/ui/deep/a\nR060\tpkg/ui/b\tpkg/ui/taken\nR050\tpkg/ui/not-ours\tpkg/ui/x\n"
-    let all = parse_renames(said, "pkg", ours)
+    let all = parse_renames(said, [Followed { name: "ui", folder: "pkg/ui" }], ours)
     assert all.len() == 1 && all.get_cloned("packages/blood/ui/a") == .Some("packages/blood/ui/deep/a")
 }

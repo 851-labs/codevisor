@@ -1,0 +1,89 @@
+/// Sends what a person wrote, and says what became of it.
+namespace client.chats.live
+
+/// Takes in what the person does with a prompt. Gives the number of its chat when a task has to send now.
+fn change_outgoing(
+    state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
+    chat: client.workspaces.ChatId, change: PromptChange
+) -> Option<u64> needs { worker.Wake } {
+    worker.shared_lock(state).with { mut l =>
+        let i = l.state.index_of_chat(chat) ?? return .None
+        match change {
+            .Send(prompt) => l.state.followed[i].outgoing.push(Outgoing { prompt: prompt.clone(), stage: .Unsent })
+            .Retry(prompt) => if index_in(l.state.followed[i].outgoing, prompt) is .Some(at) {
+                if l.state.followed[i].outgoing[at].stage is .Refused { .. } {
+                    l.state.followed[i].outgoing[at].stage = .Unsent
+                }
+            }
+            .Discard(prompt) => l.state.followed[i].outgoing.retain { o =>
+                o.prompt.id != prompt || !(o.stage is .Refused { .. })
+            }
+        }
+        post(l, chat, [.Waiting(words_of(l.state.followed[i].outgoing))])
+        let f = l.state.followed[i]
+        if f.is_sending || !f.has_unsent() { return .None }
+        l.state.followed[i].is_sending = true
+        .Some(l.state.followed[i].number)
+    }
+}
+/// Sends the prompts of a chat, one after another, until none is left. One that doesn't get there is sent again. The
+/// server knows it by its id, so it is never there twice.
+fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock, std.sys.Random
+} {
+    let retry = api.live.Retry.new()
+    loop {
+        let (machine, chat, prompt) = worker.shared_lock(state).with({ mut l => next_unsent(mut l, number) }) ?? return
+        retry.begin()
+        let answer: Result<api.PromptAcceptedResponse, api.Failure> = match client.calls.Addresses.address(machine) {
+            .Ok(at) => api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
+                text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
+                client_action_id: .Some(prompt.id.clone())
+            })).read<api.PromptAcceptedResponse>()
+            .Err(why) => .Err(why)
+        }
+        if is_for_later(answer) {
+            if retry.wait() { continue }
+            return
+        }
+        worker.shared_lock(state).with { mut l =>
+            let i = l.state.index_of(number) ?? return
+            note_answer(mut l.state.followed[i].outgoing, prompt.id, answer)
+            post(l, chat, [.Waiting(words_of(l.state.followed[i].outgoing))])
+        }
+    }
+}
+/// Whether the server couldn't answer now, as while it starts.
+priv fn is_for_later(answer: Result<api.PromptAcceptedResponse, api.Failure>) -> bool {
+    match answer {
+        .Err(.Unreachable { .. } | .Interrupted { .. }) => true
+        .Err(.Refused { status, .. }) => status >= 500
+        .Ok(_) | .Err(.Unreadable { .. }) => false
+    }
+}
+/// The first prompt to send. Without one the task ends.
+priv fn next_unsent(
+    mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64
+) -> Option<(client.workspaces.MachineId, client.workspaces.ChatId, client.chats.Prompt)> {
+    let i = l.state.index_of(number) ?? return .None
+    let f = l.state.followed[i]
+    for o in f.outgoing {
+        if o.stage is .Unsent { return .Some((f.machine.clone(), f.chat.clone(), o.prompt.clone())) }
+    }
+    l.state.followed[i].is_sending = false
+    report_flush(l)
+    .None
+}
+/// Tells the app's side that all before a flush is sent, once it is.
+fn report_flush(l: worker.SharedState<Hub, client.chats.ChatEvent>) {
+    if l.state.flush_id > 0 && !l.state.has_unsent() { l.mark_flushed(l.state.flush_id) }
+}
+
+fn stop(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
+    api.Transport, client.calls.Addresses, worker.Wake
+} {
+    let (machine, chat, _) = worker.shared_lock(state).with({ mut l => l.state.place_of(number) }) ?? return
+    // When it doesn't get there, the turn shows that it goes on, and the person can press it again.
+    let .Ok(at) = client.calls.Addresses.address(machine) else { return }
+    let _ = api.Transport.send(at, api.post_session_cancel(chat.text, api.CancelRequest {}))
+}

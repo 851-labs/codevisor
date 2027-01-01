@@ -68,9 +68,9 @@ priv fn stay_connected(
     api.Transport, AddressBook, worker.Wake, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    let failures: u64 = 0
+    let retry = api.live.Retry.new()
     loop {
-        let began = worker.now_ms()
+        retry.begin()
         match move follow(i, server, state, changed) {
             .Missed => worker.shared_lock(state).with { mut l =>
                 l.state.machines[i].records = .None
@@ -81,13 +81,7 @@ priv fn stay_connected(
                 worker.shared_lock(state).with { mut l => set_reach(mut l, i, .Offline { reason: move reason }) }
             }
         }
-        if worker.now_ms() - began >= STABLE_MS { failures = 0 }
-        // Without a random number they ask in the same moment, which is no harm.
-        let jitter = std.sys.Random.bytes(1) ?? [0]
-        let wait = retry_delay_ms(failures, jitter[0].to_u64())
-        // It ends early only when this task is cancelled.
-        std.tasks.sleep(std.time.millis(wait.to_i64())) ?? return
-        failures += 1
+        if !retry.wait() { return }
     }
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends. Gives why it did.
