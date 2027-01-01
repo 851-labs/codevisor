@@ -191,6 +191,30 @@ describe("native Apple authentication", () => {
 })
 
 describe("headless native handoffs", () => {
+  it("carries the sign-in attempt back with the one-time token", async () => {
+    const browser = new Browser()
+    const attempt = "1234".repeat(16)
+    await browser.finish(await browser.start(), await identityToken())
+    const handoff = await browser.request(`/auth/handoff?app=codevisor&attempt=${attempt}`)
+    const url = new URL(handoff.headers.get("location")!)
+    expect(url.searchParams.get("attempt")).toBe(attempt)
+    expect(url.searchParams.get("ott")).toBeTruthy()
+  })
+
+  it("returns the attempt on errors and links and rejects malformed attempts", async () => {
+    const browser = new Browser()
+    const attempt = "abcd".repeat(16)
+    const query = `app=codevisor-dev&attempt=${attempt}`
+    const handoff = await browser.request(`/auth/handoff?${query}`)
+    expect(handoff.headers.get("location")).toBe(
+      `codevisor-dev://cloud-auth?error=session_expired&attempt=${attempt}`
+    )
+    const bridge = await browser.request(`/auth/connect/apple?${query}`)
+    expect(await bridge.text()).toContain(`/auth/handoff?${query}`)
+    expect((await browser.request(`/auth/handoff?${query}x`)).status).toBe(400)
+    expect((await browser.request("/auth/connect/github?app=codevisor&attempt=")).status).toBe(400)
+  })
+
   it("keeps the provider picker in the app and returns failures to it", async () => {
     const browser = new Browser()
     const bridge = await browser.request("/auth/connect/apple?app=codevisor-dev")
