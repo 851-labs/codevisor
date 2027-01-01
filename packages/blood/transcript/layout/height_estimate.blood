@@ -33,7 +33,7 @@ fn estimate_reply_height(source: str) -> f32 {
                 code = false
                 last = .Code
             } else {
-                y += kit.markdown.CODE_LINE_HEIGHT
+                y += 15.0
             }
             continue
         }
@@ -65,9 +65,9 @@ fn estimate_reply_height(source: str) -> f32 {
         match part {
             .Code => {
                 code = true
-                y += 62.0
+                y += 48.0
             }
-            .Table => { y += 36.0 }
+            .Table => { y += 31.0 }
             .Nothing | .Text | .Item | .Heading => { run = letters }
         }
         last = part

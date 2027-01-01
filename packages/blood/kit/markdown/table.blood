@@ -130,7 +130,7 @@ fn layout_table<Msg>(
         let tall = pitch
         for k in 0..n {
             let (piece, w) = (first + k, fit[k * 2])
-            let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme)
+            let (cell, t) = wrap_piece(mut v, c.doc, mix(key, piece), piece, w, c.theme, chat)
             let align: f32 = match columns[k] { .Center => 0.5, .Right => 1.0, _ => 0.0 }
             let weight: LineWeight = if r == 0 || !chat && k == 0 { .Heading } else { .Plain }
             let lines = t.lines.len()
@@ -141,7 +141,7 @@ fn layout_table<Msg>(
                 is_clipped: max_scroll > 0.0
                 tall_lines: find_tall_lines(
                     t, c.doc.pieces[piece], lines, weight, c.theme
-                ), extra_height: rounding_height(size)
+                ), extra_height: if chat { 0.0 } else { rounding_height(size) }
                 visible_lines: lines, text: move t, theme_spans: c.theme.theme_spans(c.doc.pieces[piece].spans)
             }
             tall = std.num.max(tall, body.height())

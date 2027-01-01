@@ -25,15 +25,17 @@ fn find_tall_lines(t: ui.RichText, piece: Piece, count: u64, weight: LineWeight,
 
 /// Takes a wrapped piece from the view, or wraps it.
 pub fn wrap_piece<Msg>(
-    mut v: ui.View<Msg>, doc: Doc, key: u64, piece: u64, width: f32, theme: TextTheme
+    mut v: ui.View<Msg>, doc: Doc, key: u64, piece: u64, width: f32, theme: TextTheme, cell: bool = false
 ) -> (u64, ui.RichText) {
     let p = doc.pieces[piece]
     let k = theme.key(mix(mix(key, p.hash), width.to_bits().to_u64()))
+    if cell { k = mix(k, 0x7461626c65) }
     if v.take_rich(k) is .Some(t) { return (k, move t) }
     let own = theme.theme_spans(p.spans)
     let spans: view [ui.RichSpan] = if own.is_empty() { p.spans[0..] } else { own[0..] }
     let t = v.wrap_rich(doc.piece_text(p), spans, width)
-    align_script_lines(mut t, doc.piece_text(p), spans, theme.metrics.type.leading)
+    // Cell padding supplies the leading. Borrowed fonts still contribute their own ascenders.
+    align_script_lines(mut t, doc.piece_text(p), spans, if cell { 0.0 } else { theme.metrics.type.leading })
     (k, move t)
 }
 

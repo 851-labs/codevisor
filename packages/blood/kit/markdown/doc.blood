@@ -133,6 +133,12 @@ priv fn read_markdown(source: str, color: TextColor, presentation: Presentation)
     let i: u64 = 0
     while i < parsed.blocks.len() {
         let before = space_before(parsed.blocks, i)
+        if presentation is .Conversation && i > 0 {
+            if before == CODE_MARGIN { before = 14.0 }
+            else if parsed.blocks[i].list_depth > 0 {
+                before = if parsed.blocks[i - 1].list_depth > 0 { 2.0 } else { 3.0 }
+            }
+        }
         if parsed.blocks[i].kind is .TableRow { header, cells } {
             i = r.table(parsed, i, before)
             continue
@@ -265,7 +271,7 @@ priv fn DocBuilder.block(mut r: DocBuilder, parsed: text.MarkdownDocument, i: u6
     }
     if source.list_depth > 0 {
         let offset = edge + (std.num.min(5, source.list_depth) - 1).to_f32() * LIST_INDENT
-        block.indent = offset + LIST_INDENT
+        block.indent = offset + if r.doc.presentation is .Conversation { 24.0 } else { LIST_INDENT }
         if !(source.list_marker is .None) {
             block.marker_x = offset + if source.list_marker is .Bullet { 9.0 } else { 1.0 }
             block.marker = source.marker()

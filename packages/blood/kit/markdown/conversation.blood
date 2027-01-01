@@ -48,6 +48,6 @@ fn TableFrame.draw<Msg>(frame: TableFrame, mut v: ui.View<Msg>, a: DocPainter) {
     kit.fill_rect(mut v, ui.Rect.new(at.x, at.y, at.w, frame.header), fill, radius)
     kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + frame.header - radius, at.w, radius), fill)
     let _ = v.paint_rect(ui.PaintRect {
-        at, fill: ui.Color.clear(), radius, border_w: 1.0, border_color: a.p.secondary.with_alpha(0.25)
+        at, fill: ui.Color.clear(), radius, border_w: 1.0, border_color: TextColor.Secondary.color(a.p).with_alpha(0.25)
     })
 }

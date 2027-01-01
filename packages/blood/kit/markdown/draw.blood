@@ -18,7 +18,7 @@ pub fn DocPainter.paint<Msg>(a: DocPainter, mut v: ui.View<Msg>) {
     for panel in a.layout.panels {
         let at = ui.Rect.new(a.x, a.y + panel.y, a.w, panel.h)
         if a.doc.presentation is .Conversation {
-            kit.fill_rect(mut v, at, a.p.secondary.with_alpha(0.12), a.p.clamped_radius(8.0))
+            kit.fill_rect(mut v, at, TextColor.Secondary.color(a.p).with_alpha(0.12), a.p.clamped_radius(8.0))
             kit.fill_rect(mut v, ui.Rect.new(at.x, at.y + 26.0, at.w, 1.0), a.p.ink(SEPARATOR_ALPHA))
         } else { kit.fill_rect(mut v, at, a.p.ink(FILL_ALPHA), a.p.clamped_radius(20.0)) }
     }
@@ -122,6 +122,7 @@ priv fn draw_margins<Msg>(mut v: ui.View<Msg>, a: DocPainter) {
         let block: view Block = a.doc.blocks[b.block]
         let color = if block.quote > 0 || block.note > 0 { TextColor.Secondary } else { TextColor.Label }
         if !block.marker.is_empty() {
+            if a.doc.presentation is .Conversation { color = .Secondary }
             kit.paint_text(
                 mut v, block.marker, a.x + block.marker_x, a.y + b.y + b.line_baseline(0), 28.0, a.p.font(
                     .Body

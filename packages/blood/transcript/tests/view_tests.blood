@@ -64,7 +64,7 @@ test "a message with files keeps its bubble" {
     d.redraw()
     d.draw_frames(30)
     let fill = kit.standard_palette(true).ink(kit.markdown.FILL_ALPHA)
-    assert d.scene.slab.v.decl.paints.any({ it => it.mark.fill == fill && it.mark.at.h == 30.0 })
+    assert d.scene.slab.v.decl.paints.any({ it => it.mark.fill == fill && it.mark.at.h == 32.0 })
 }
 
 test "all that the agent wrote between its steps shows" {
@@ -371,7 +371,7 @@ test "a selection crosses messages by dragging" {
     let left = (W - COLUMN_WIDTH) / 2.0
     d.send_input(.Move { x: left, y: TOP_MARGIN + 15.0 })
     d.send_input(.Down { x: left, y: TOP_MARGIN + 15.0 })
-    let y = (top_of(mut d, 1) ?? 0.0) + 44.0 + 10.0
+    let y = (top_of(mut d, 1) ?? 0.0) + PROMPT_GAP + 10.0
     d.send_input(.Move { x: left + 100.0, y })
     d.send_input(.Move { x: left + COLUMN_WIDTH, y })
     d.send_input(.Up { x: left + COLUMN_WIDTH, y })

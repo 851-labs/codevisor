@@ -12,7 +12,7 @@ const OVERDRAW: f32 = 40.0
 const BUBBLE_RADIUS: f32 = 15.0
 /// The room beside, over and under its words. One line comes out 32 points tall, about as tall as a file over it.
 const BUBBLE_SIDE_PADDING: f32 = kit.SPACE_M
-const BUBBLE_TOP_PADDING: f32 = 6.0
+const BUBBLE_TOP_PADDING: f32 = 5.0
 const BUBBLE_BOTTOM_PADDING: f32 = 4.0
 /// What a taller one has more over and under. The round ends of one line take from its sides, long edges don't.
 @budget(max_heap_allocs: 0)
@@ -36,8 +36,8 @@ const PROMPT_GAP: f32 = 19.0
 @budget(max_heap_allocs: 0)
 fn gap_between(above: RowKind, row: RowKind) -> f32 {
     match row {
-        .Actions => if above is .Prompt { PROMPT_GAP } else { 4.0 }
-        .Prompt => if above is .Actions { 2.0 } else { 20.0 }
+        .Actions => if above is .Prompt { PROMPT_GAP } else { 7.0 }
+        .Prompt => if above is .Actions | .Note { 0.0 } else { 20.0 }
         .Reply if above is .Work | .Note => 6.0
         .Work if above is .Work => 6.0
         .Reply | .Work | .Status | .Note | .Code | .Card => if above is .Prompt { PROMPT_GAP } else { 15.0 }
