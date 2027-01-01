@@ -86,7 +86,7 @@ priv struct Address { plan: Plan, port: u16, crash: Option<server.telemetry.Cras
 priv linear struct Opened { id: str, home: server.dbhome.Home, db: server.db.Database }
 
 priv fn serve_with(given: Given, claim: Claim, signals: std.sys.SignalWatcher, mut startup: Startup, status: str) -> u8 needs { server.app.AppHost, std.sys.Signals } fails { server.thrown.Thrown } {
-    let crash = if claim.follows_crash { server.telemetry.crash_in_log(logs_folder(given.env, given.places.home)) } else { Option<server.telemetry.Crash>.None }
+    let crash = if claim.follows_crash { server.telemetry.crash_in_log(logs_folder(given.env, given.places.home), given.runtime.program) } else { Option<server.telemetry.Crash>.None }
     let overseer = start_overseer(claim, owner_in(given.flags))?
     defer Overseer.dismiss(move overseer)
     let plan = plan_in(given.flags, given.env, last_port(given.places.data))?

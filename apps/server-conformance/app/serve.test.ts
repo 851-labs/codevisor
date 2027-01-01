@@ -14,7 +14,7 @@ import { join, resolve } from "node:path"
 
 import { expect, onTestFinished, test, vi } from "vitest"
 
-import { enableCrashReports, openReports } from "./stand-in-reports.js"
+import { enableCrashReports, openReports, trialEnvironment } from "./stand-in-reports.js"
 import { temporaryHome } from "./stand-in-server.js"
 import { checkLongCommands } from "./windows-exec.js"
 import { windowsServerEnvironment } from "./windows-stand-ins.js"
@@ -464,7 +464,7 @@ test("tells what it crashed on at the next start", async () => {
   const home = homeWithTmp()
   const logs = join(home, "logs")
   mkdirSync(logs)
-  const env = { CODEVISOR_SENTRY_DSN: faults, CODEVISOR_LOGS_DIR: logs }
+  const env = trialEnvironment(faults, logs)
   const first = serve(home, [], env)
   const url = await ready(home, first)
   await enableCrashReports(url)
@@ -479,6 +479,8 @@ test("tells what it crashed on at the next start", async () => {
 
   await vi.waitFor(() => expect(reports).toHaveLength(1), patience)
   expect(reports[0]?.parts[2]).toMatchObject({
+    release: "codevisor-server@1.2.3-blood-trial",
+    environment: "windows-trial",
     tags: { component: "process", origin: "trap" },
     exception: {
       values: [

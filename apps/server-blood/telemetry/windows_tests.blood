@@ -1,0 +1,14 @@
+namespace server.telemetry
+
+test "Windows callers need a matching frame at the trap" {
+    let log = "blood trap: bounds_check in server:server.http.head at http/head.blood:12: index 6\r\nbacktrace:\r\n  #0 app.exe+0x12 (0x1111)\r\n  #1 app.exe+0x80 (0x2222)\r\n  #2 app.exe+0xa1 (0x3333)\r\n  #3 main + 0x7d (0x4444)\r\n"
+    let .Some(crash) = crash_in(log) else { assert false; return }
+    let good = windows_trace(log, "100 128 server.http.head\n160 180 server.http.serve", crash)
+    assert [frame.said("function") for frame in good.frames] == ["server.http.serve", "server.http.head"]
+    assert good.frames[1].said("filename") == "http/head.blood"
+    let wrong = windows_trace(log, "100 128 server.old\n160 180 server.http.serve", crash)
+    assert [frame.said("function") for frame in wrong.frames] == ["server.http.head"]
+    let named = std.text.replace(log, "app.exe+0x80", "server_server.http.head + 0x20")
+    let stack = windows_trace(std.text.replace(named, "app.exe+0xa1", "server_server.http.serve + 0x5"), "", crash)
+    assert [frame.said("function") for frame in stack.frames] == ["server.http.serve", "server.http.head"]
+}

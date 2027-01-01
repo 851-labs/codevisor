@@ -1,0 +1,63 @@
+namespace server.telemetry
+
+priv enum Position { SeekingTrap, Callers }
+
+priv struct Range { start: u64, end: u64, name: str }
+
+fn windows_crash(log: str, program: str, crash: Crash) -> Crash needs { std.sys.Fs } {
+    let text: Option<str> = try server.files.text_of("$program.frames")
+    windows_trace(log, text ?? "", crash)
+}
+
+fn windows_trace(log: str, symbols: str, crash: Crash) -> Crash {
+    let location = crash.frames[crash.frames.len() - 1].clone()
+    let .Ok(raw) = try location.said("function").strip_prefix("server:") else { return crash.clone() }
+    let function = raw.clone()
+    location.put("function", server.values.text(function))
+    let file = location.said("filename")
+    if server.files.is_absolute(file) { location.put("filename", server.values.text(server.files.name_of(file))) }
+    let frames: Vec<server.values.Value> = [location]
+    let start: Option<u64> = try std.text.rfind(log, "blood trap: ")
+    let position = Position.SeekingTrap
+    let ranges = ranges_in(symbols)
+    for line in std.text.split(log[(start ?? 0)..].clone(), "\n") {
+        let .Some(found) = server.text.first_match(line, r"^\s+#\d+ (\S+)(?: \+ 0x[0-9a-f]+)? \(") else { continue }
+        let label = found.said(1)
+        let name = if label.starts_with("server_server.") { label[7..].clone() } else { name_at(label, ranges) ?? continue }
+        if position is .SeekingTrap {
+            if name != function { break }
+            position = .Callers
+            continue
+        }
+        frames.push(server.values.object().with_text("function", name).with_flag("in_app", true))
+    }
+    frames.reverse()
+    Crash { message: crash.message.clone(), frames }
+}
+
+priv fn ranges_in(symbols: str) -> Vec<Range> {
+    let ranges: Vec<Range> = []
+    for row in symbols.split("\n") {
+        let parts = std.text.split(row, " ")
+        if parts.len() != 3 || !parts[2].starts_with("server.") { continue }
+        let start: Option<u64> = try std.num.parse_u64(parts[0])
+        let end: Option<u64> = try std.num.parse_u64(parts[1])
+        ranges.push(Range { start: start ?? continue, end: end ?? continue, name: parts[2].clone() })
+    }
+    ranges
+}
+
+priv fn name_at(label: str, ranges: Vec<Range>) -> Option<str> {
+    let pair: Option<std.text.Pair> = try std.text.split_once(label, ".exe+0x")
+    let address: Option<u64> = try std.num.parse_u64_radix(pair?.after, 16)
+    let pc = address?.saturating_sub(1)
+    let low: u64 = 0
+    let high = ranges.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        if pc < ranges[mid].start { high = mid }
+        else if pc >= ranges[mid].end { low = mid + 1 }
+        else { return .Some(ranges[mid].name.clone()) }
+    }
+    .None
+}
