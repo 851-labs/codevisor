@@ -5,12 +5,49 @@ pub linear enum Voice {
     Channel { outbox: server.http.Outbox, id: str, silence: std.sync.Shared<std.sync.Mutex<Silence>> },
 }
 
-pub struct Silence { priv unanswered: u64, priv armed_at: Option<u64>, priv is_heard: bool }
+pub enum Silence {
+    Idle,
+    Pending { unanswered: u64 },
+    Watching { unanswered: u64, since: u64 },
+}
+
+enum Activity { Sent, Reply, Notice, Poll { now: u64 }, Reachable { now: u64 } }
+
+fn Silence.on(mut silence: Silence, event: Activity) {
+    match silence {
+        .Idle => if event is .Sent { silence = .Pending { unanswered: 1 } },
+        .Pending { unanswered } => match event {
+            .Sent => silence = .Pending { unanswered: unanswered + 1 },
+            .Reply => silence = after_reply(unanswered),
+            .Poll { now } => silence = .Watching { unanswered, since: now },
+            .Notice | .Reachable { .. } => {},
+        },
+        .Watching { unanswered, since } => match event {
+            .Sent => silence = .Watching { unanswered: unanswered + 1, since },
+            .Reply => silence = after_reply(unanswered),
+            .Notice => silence = .Pending { unanswered },
+            .Reachable { now } => silence = .Watching { unanswered, since: now },
+            .Poll { .. } => {},
+        },
+    }
+}
+
+priv fn after_reply(unanswered: u64) -> Silence {
+    if unanswered == 1 { .Idle } else { .Pending { unanswered: unanswered - 1 } }
+}
+
+fn Silence.check(mut silence: Silence, now: u64, patience_ns: u64) -> bool {
+    silence.on(.Poll { now })
+    match silence {
+        .Idle | .Pending { .. } => false,
+        .Watching { since, .. } => now >= since + patience_ns,
+    }
+}
 
 pub fn voice_through(outbox: server.http.Outbox) -> Voice { .Socket { outbox: outbox.share() } }
 
 pub fn voice_in_channel(outbox: server.http.Outbox, id: str) -> Voice {
-    .Channel { outbox: outbox.share(), id: id.clone(), silence: std.sync.Shared.new_mutex(Silence { unanswered: 0, armed_at: .None, is_heard: false }) }
+    .Channel { outbox: outbox.share(), id: id.clone(), silence: std.sync.Shared.new_mutex(Silence.Idle) }
 }
 
 fn Voice.share(voice: Voice) -> Voice {
@@ -34,7 +71,7 @@ fn Voice.say(voice: Voice, message: str) {
     match voice {
         .Socket { outbox } => outbox.send_text(message),
         .Channel { outbox, id, silence } => {
-            silence.with_mutex({ mut state => state.unanswered += 1 })
+            silence.with_mutex({ mut state => state.on(.Sent) })
             outbox.send_text("${channel_header("data", id).to_json()}\n$message")
         },
     }
@@ -49,30 +86,19 @@ fn Voice.close(voice: Voice) {
 
 fn Voice.note_heard(voice: Voice, is_reply: bool) {
     let .Channel { silence, .. } = voice else { return }
-    silence.with_mutex({ mut state =>
-        if is_reply { state.unanswered = state.unanswered.saturating_sub(1) }
-        state.is_heard = true
-    })
+    silence.with_mutex({ mut state => state.on(if is_reply { .Reply } else { .Notice }) })
 }
 
 fn Voice.is_silent(voice: Voice, patience_ns: u64) -> bool needs { std.sys.Clock } {
     let .Channel { silence, .. } = voice else { return false }
     let now = std.sys.Clock.now()
-    silence.with_mutex({ mut state =>
-        if state.unanswered == 0 {
-            state.armed_at = .None
-            return false
-        }
-        if state.is_heard || state.armed_at is .None { state.armed_at = .Some(now) }
-        state.is_heard = false
-        now >= (state.armed_at ?? now) + patience_ns
-    })
+    silence.with_mutex({ mut state => state.check(now, patience_ns) })
 }
 
 fn Voice.hope_again(voice: Voice) needs { std.sys.Clock } {
     let .Channel { silence, .. } = voice else { return }
     let now = std.sys.Clock.now()
-    silence.with_mutex({ mut state => state.armed_at = .Some(now) })
+    silence.with_mutex({ mut state => state.on(.Reachable { now }) })
 }
 
 pub fn channel_header(kind: str, id: str) -> server.values.Value { server.values.object().with_text("type", kind).with_text("channel", id) }
