@@ -1,0 +1,33 @@
+namespace server.jsonc
+
+enum Trailing { Flexible, Line { text: str } }
+
+fn Trailing.fallback(comment: Trailing) -> str {
+    match comment {
+        .Flexible => "",
+        .Line { text } => text.clone(),
+    }
+}
+
+enum Gap { Inline, NewLine, BrokenInline, BrokenLine }
+
+fn Gap.reject(mut gap: Gap) {
+    gap = match gap {
+        .Inline | .BrokenInline => .BrokenInline,
+        .NewLine | .BrokenLine => .BrokenLine,
+    }
+}
+
+fn Gap.has_break(gap: Gap) -> bool {
+    match gap {
+        .Inline | .BrokenInline => false,
+        .NewLine | .BrokenLine => true,
+    }
+}
+
+fn Gap.editable(gap: Gap) -> bool {
+    match gap {
+        .Inline | .NewLine => true,
+        .BrokenInline | .BrokenLine => false,
+    }
+}
