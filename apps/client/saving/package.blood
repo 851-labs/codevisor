@@ -4,6 +4,7 @@ Package {
     caps: [.Clock, .Fs]
     deps: [
         Dep { name: "core" }, Dep { name: "client.media" }
+        Dep { name: "ui", allow_ffi: true }
         Dep { name: "worker", caps: [.Clock] }
     ]
     ffi: Ffi {
@@ -13,7 +14,7 @@ Package {
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["CoreGraphics", "ImageIO", "Foundation"]
         }
-        linux: Link { c_sources: ["linux/export.c"], c_flags: ["-std=c23"], libs: ["dl", "m"] }
+        linux: Link { c_sources: ["linux/export.c"], c_flags: ["-std=c23"], libs: ["m"] }
         windows: Link {
             c_sources: ["windows/export.c"]
             c_flags: ["-std=c23"]

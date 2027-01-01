@@ -3,10 +3,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "raster.h"
 
 // Decodes the picture `file:/a/b.png` or `held:12`, and fills `w` by `h` with the middle of it, as straight RGBA. The
 // caller frees it.
 uint8_t *picture_cover(const char *source, uint32_t w, uint32_t h);
+// All of it, as it is. The caller frees the pixels.
+bool picture_read(const char *path, Raster *out);
 // How large it is as it is shown. That reads only its head.
 bool picture_size(const char *path, uint32_t *w, uint32_t *h);
 // It as a PNG, no side longer than `side`. The caller frees it.
