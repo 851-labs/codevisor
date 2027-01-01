@@ -1,7 +1,7 @@
 namespace webview
 
 pub extern service Native {
-    fn offscreen(slot: u32, view: u64) -> i32 = "web_offscreen"
+    fn attach(host: u64, slot: u32, view: u64) -> i32 = "web_attach"
     fn prepare() = "web_prepare"
     fn start() -> i32 = "web_start"
     fn open(slot: u32, address: [u8], proxy: [u8]) -> u64 = "web_open"
@@ -38,24 +38,22 @@ priv fn history(back: i32, forward: i32) -> History {
     if forward != 0 { .Forward } else { .Neither }
 }
 
-pub bundle Platform = { Native, ui.MacViewHost, Live }
+pub bundle Platform = { Native, Live }
 
-pub layer Live: Pages needs { Native, ui.MacViewHost, ui.WindowHost } {
+pub layer Live: Pages needs { Native, ui.WindowHost } {
     fn start() -> bool { Native.start() == 1 }
     fn stop() { Native.stop() }
     fn open(host: u64, page: Page, address: str, proxy: str) -> bool {
         let view = Native.open(page.slot, address, proxy)
         if view == 0 { return false }
-        let attached = ui.MacViewHost.attach(host, page.slot.to_u64(), view) == 1
-            || Native.offscreen(page.slot, view) == 1
+        let attached = Native.attach(host, page.slot, view) == 1
         Native.release(view)
         if !attached { Native.action(page.slot, 7, "") }
         attached
     }
     fn close(host: u64, page: Page) {
         Native.action(page.slot, 7, "")
-        let _ = ui.MacViewHost.attach(host, page.slot.to_u64(), 0)
-        let _ = Native.offscreen(page.slot, 0)
+        let _ = Native.attach(host, page.slot, 0)
     }
     fn capture(page: Page) { Native.action(page.slot, 8, "") }
     fn icon(host: u64, icon: Icon, old: ui.ImageId) -> ui.ImageId {

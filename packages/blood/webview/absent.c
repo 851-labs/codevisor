@@ -11,4 +11,4 @@ void web_stop(void) {}
 uint64_t web_pixels(uint32_t slot, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height, double *scale) {
     return 0;
 }
-int32_t web_offscreen(uint32_t slot, uint64_t view) { return 0; }
+int32_t web_attach(uint64_t host, uint32_t slot, uint64_t view) { return 0; }
