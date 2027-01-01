@@ -1,0 +1,6 @@
+/// Part: fractional positions of the shared panes in a workspace.
+Package {
+    name: "client.pane_order"
+    caps: []
+    deps: [Dep { name: "client.bot_order" }]
+}

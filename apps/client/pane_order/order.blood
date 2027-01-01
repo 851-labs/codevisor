@@ -1,0 +1,49 @@
+/// A tab has the position of its earliest shared pane. Tabs with no position keep their local slot.
+namespace client.pane_order
+
+pub struct Placed { pub pane: str, pub key: str }
+
+pub fn valid(key: str) -> bool {
+    if key.len() < 13 || key.len() > 1024 || key.ends_with("0") { return false }
+    for b in std.bytes.of_str(key) { if !(b >= 48 && b <= 57 || b >= 97 && b <= 102) { return false } }
+    true
+}
+
+priv fn anchor(panes: Vec<Placed>) -> str {
+    let first = ""
+    for p in panes { if first.is_empty() || p.key < first { first = p.key.clone() } }
+    first
+}
+
+/// The original index for each slot, including the ones that stay in place.
+pub fn sorted_slots(tabs: Vec<Vec<Placed>>) -> Vec<u64> {
+    let order = [i for i in 0..tabs.len()]
+    let slots = [i for i in 0..tabs.len() if !tabs[i].is_empty()]
+    let keys = [(anchor(tabs[i]), i) for i in slots]
+    keys.sort()
+    for i in 0..slots.len() { order[slots[i]] = keys[i].1 }
+    order
+}
+
+/// Only the dragged tab is written. Another device may already have moved a neighbor.
+pub fn positions(tabs: Vec<Vec<Placed>>, moved: u64) -> Vec<Placed> {
+    if moved >= tabs.len() || tabs[moved].is_empty() { return [] }
+    let lower = ""
+    let upper = ""
+    for i in moved + 1..tabs.len() {
+        if !tabs[i].is_empty() { upper = anchor(tabs[i]); break }
+    }
+    for i in 0..moved {
+        if tabs[i].is_empty() { continue }
+        lower = anchor(tabs[i])
+        for p in tabs[i] { if p.key > lower && (upper.is_empty() || p.key < upper) { lower = p.key.clone() } }
+    }
+    if lower.is_empty() && upper.is_empty() { return [] }
+    let result: Vec<Placed> = []
+    for p in tabs[moved] {
+        let key = client.bot_order.between(lower, upper, std.text.lower(p.pane)) ?? return []
+        lower = key.clone()
+        result.push(Placed { pane: p.pane.clone(), key })
+    }
+    result
+}

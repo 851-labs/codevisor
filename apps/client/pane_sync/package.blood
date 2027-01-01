@@ -2,5 +2,7 @@
 Package {
     name: "client.pane_sync"
     caps: []
-    deps: [Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }]
+    deps: [
+        Dep { name: "core" }, Dep { name: "client.workspaces" }, Dep { name: "api" }
+    ]
 }

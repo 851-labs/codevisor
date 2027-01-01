@@ -1,0 +1,21 @@
+namespace client.pane_sync
+
+test "a rejected older name cannot undo a new name and a position waits for the matching snapshot" {
+    let e = Edits {}
+    let request = core.RequestId.new(5)
+    e.queue("a", .Name("Old"))
+    e.sent(Sent { pane: "a", edit: .Name("Old"), request })
+    e.queue("a", .Name("New"))
+    e.queue("a", .Position("high"))
+    let answer = Answer {
+        workspace: client.workspaces.WorkspaceId { text: "demo" }, id: request
+        result: .Err(.Refused { status: 409, message: "Conflict" })
+    }
+    assert e.answer(answer) is .None
+    e.observe("a", "Old", "low")
+    assert e.name("a") == .Some("New") && e.position("a", "low") == "high"
+    e.observe("a", "New", "low")
+    assert e.name("a") is .None && e.position("a", "low") == "high"
+    e.observe("a", "New", "high")
+    assert e.entries.is_empty()
+}
