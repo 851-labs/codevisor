@@ -39,6 +39,7 @@ fn deliver(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.cha
             .Ok(at) => api.Transport.send(at, api.post_session_prompt(chat.text, api.PromptRequest {
                 text: prompt.text.clone(), message_id: .Some(prompt.id.clone())
                 client_action_id: .Some(prompt.id.clone())
+                attachments: references(prompt.attachments)
             })).read<api.PromptAcceptedResponse>()
             .Err(why) => .Err(why)
         }
@@ -86,4 +87,12 @@ fn stop(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.
     // When it doesn't get there, the turn shows that it goes on, and the person can press it again.
     let .Ok(at) = client.calls.Addresses.address(machine) else { return }
     let _ = api.Transport.send(at, api.post_session_cancel(chat.text, api.CancelRequest {}))
+}
+
+fn references(files: Vec<client.chats.Attachment>) -> Option<Vec<api.AttachmentRef>> {
+    if files.is_empty() { return .None }
+    .Some([api.AttachmentRef {
+        file_id: f.file_id.clone(), name: f.name.clone(), mime_type: f.mime_type.clone()
+        size_bytes: f.size_bytes, kind: f.kind.clone()
+    } for f in files])
 }

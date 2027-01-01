@@ -26,7 +26,7 @@ namespace client.chats
     Waiting, Running, Blocked(str), Done { exit: Option<i64> }, Failed { reason: str, exit: Option<i64> }, Cancelled
 }
 
-@derive(Eq, Show) pub struct Attachment {
+@derive(Eq, Show, std.Json) @std.Json(rename_all: "camelCase") pub struct Attachment {
     pub file_id: str
     pub name: str
     pub mime_type: str

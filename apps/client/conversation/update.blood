@@ -20,9 +20,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
         }
         .Slow => if s.stage is .Opening { s.stage = .OpeningSlowly }
         .OpenAgain => if s.stage is .Failed { .. } { s.stage = .Closed }
-        .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { text, from }) {
+        .Sent { id } => if move s.asks.try_remove(0) is .Some(.Send { text, attachments, from }) {
             s.known.waiting.push(client.chats.WaitingPrompt {
-                prompt: client.chats.Prompt { id: move id, text: text.clone() }, stage: .Sending
+                prompt: client.chats.Prompt { id: move id, text: text.clone(), attachments: move attachments }
+                stage: .Sending
             })
             s.sync_rows(.Items(Set.new()), now)
             s.transcript.scroll_to_end(now)
@@ -37,8 +38,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 s.composer.on(move m, availability, mut c)
             }
             match move out {
-                .Some(.Submit(text)) => {
-                    s.asks.push(.Send { text: move text, from: s.typed })
+                .Some(.Submit(text, attachments)) => {
+                    s.asks.push(.Send { text: move text, attachments: move attachments, from: s.typed })
                     s.composer.accepted()
                 }
                 .Some(.Stop) => s.asks.push(.Stop)

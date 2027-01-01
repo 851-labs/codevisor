@@ -8,7 +8,7 @@ pub service Chats {
     /// Gets the items before the first.
     fn load_earlier(chat: client.workspaces.ChatId)
     /// Gives the id of the prompt. It is in `Chat.waiting` from now on, until its turn begins. The chat has to be open.
-    fn send(chat: client.workspaces.ChatId, text: str) -> str
+    fn send(chat: client.workspaces.ChatId, text: str, attachments: Vec<Attachment>) -> str
     /// Sends one again that was refused, or takes it away.
     fn retry(chat: client.workspaces.ChatId, prompt: str)
     fn discard(chat: client.workspaces.ChatId, prompt: str)

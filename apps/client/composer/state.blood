@@ -17,7 +17,7 @@ pub enum Msg {
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
     AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
 }
-pub enum Out { Submit(str), Stop }
+pub enum Out { Submit(str, Vec<client.chats.Attachment>), Stop }
 
 pub fn State.new() -> State { State {} }
 pub fn State.surface_id(s: State) -> ui.Id { s.field }
@@ -57,7 +57,7 @@ priv fn State.submit(s: State, availability: Availability) -> Option<Out> {
     if availability == .Unavailable || s.composing() { return .None }
     let text = std.text.trim(s.editor.text)
     if text.is_empty() { return .None }
-    .Some(.Submit(text.clone()))
+    .Some(.Submit(text.clone(), []))
 }
 /// The host has taken ownership of the prompt. Never clear on a later network acknowledgement.
 pub fn State.accepted(mut s: State) { s.recall = .Writing; s.editor.reset("") }

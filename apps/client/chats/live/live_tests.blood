@@ -55,7 +55,9 @@ priv fn read_until(
                 client.chats.Chats.open(machine, chat)
                 let first = read_until(mut shown, mut failed, "One? | t: Hello (Writing)")
                 // The server takes it, but the answer is lost. Nothing is heard of it yet.
-                let id = client.chats.Chats.send(chat, "Two")
+                let id = client.chats.Chats.send(chat, "Two", [client.chats.Attachment {
+                    file_id: "uploaded-once", name: "test.png", mime_type: "image/png", size_bytes: 12, kind: .Image
+                }])
                 let sent = read_until(mut shown, mut failed, "One? | t: Hello (Writing) | [Two Sending]")
                 let saved = client_end.flush(worker.now_ms() + 5000, { id => .Flush(id) })
                 let echo = "{\"role\":\"user\",\"messageId\":\"$id\",\"text\":\"Two\",\"startsTurn\":true}"
@@ -75,10 +77,12 @@ priv fn read_until(
                 assert first == "One? | t: Hello (Writing)"
                 assert sent == "One? | t: Hello (Writing) | [Two Sending]" && saved
                 assert second == "One? | t: Hello (9s) | Two? | u:  (Thinking)"
+                assert shown.items.any({ i => i is .Prompt(p) && p.id == id && p.attachments.len() == 1 })
                 assert (refused, again) == ("gone: No such chat", "gone: Still no such chat")
                 let prompts = script.with { s => [a.clone() for a in s.asked if a.starts_with(prompt)] }
                 // It went twice, and is the same one for the server.
                 assert prompts.len() == 2 && prompts[0] == prompts[1] && std.text.contains(prompts[0], id)
+                assert std.text.contains(prompts[0], "uploaded-once")
                 assert script.with({ s => s.asked.any({ a => a.starts_with("/v1/sessions/c/cancel") }) })
             }
         }
