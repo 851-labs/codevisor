@@ -1,12 +1,17 @@
 namespace client.shell
 
-priv const PAD: f32 = 12.0
+const PAD: f32 = 12.0
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     v.col("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let width = kit.cells.CodeFont {}.char_width(mut v)
         let h = kit.cells.CODE_LINE_HEIGHT
         let cols = (std.num.max(2.0, (size.w - PAD * 2.0) / width)).to_u64()
-        let rows = std.num.max(1.0, (size.h - PAD * 2.0) / h).to_u64()
+        let room = size.h - PAD * 2.0
+        if s.search is .Open(_, _, _) { room -= p.height(.Large) + kit.SPACE_S * 2.0 }
+        if s.access is .ReadOnly { room -= p.height(.Small) }
+        if !(s.prompt is .None) { room -= p.height(.Small) }
+        if s.connection is .Disconnected(_) | .Offline(_) | .Ended(_, _) { room -= p.height(.Small) }
+        let rows = std.num.max(1.0, room / h).to_u64()
         let grid = client.workspaces.Grid { cols, rows }
         let surface = v.scope_id().child("surface")
         let field = kit.field_id(v.scope_id().child("find").child("query"))
@@ -31,8 +36,9 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         }
         if s.access is .ReadOnly { kit.button(mut v, "access", "Read-only · Enable Input", small, p, .ReadOnly) }
         if s.search is .Open(query, hits, index) {
-            v.row("find", ui.Box { gap: kit.SPACE_S, align: .Center }) { mut v =>
-                let look = kit.SearchField { prompt: "Find in terminal", w: std.num.clamp(size.w - 160.0, 60.0, 300.0) }
+            let pad = ui.Insets { top: kit.SPACE_S, left: PAD, bottom: kit.SPACE_S, right: PAD }
+            v.row("find", ui.Box { gap: kit.SPACE_S, align: .Center, pad }) { mut v =>
+                let look = kit.SearchField { prompt: "Find in terminal", w: std.num.clamp(size.w - 186.0, 60.0, 300.0) }
                 kit.search_field(mut v, "query", query, look, p, { move t => .Query(move t) })
                 let n = hits.len()
                 v.text("count", if n == 0 { "No matches" } else { "${index + 1} of $n" }, style)
@@ -92,7 +98,9 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Composing { text, .. } => .Send(.Marked(text.clone()))
         .Focus => .Send(.Presence(.Focused)), .Blur => .Send(.Presence(.Visible))
         .Key { key, repeat } => {
+            if key is .Hotkey { .. } | .Command { .. } { return .Pass }
             if mods.cmd {
+                if key is .Char { ch: 'f' } { return .Send(.Find) }
                 if key is .Char { ch: 'c' } { return .Send(.Copy) }
                 if key is .Char { ch: 'a' } { return .Send(.All) }
                 if key is .Char { ch: 'k' } { return .Send(.Clear) }
@@ -104,7 +112,11 @@ priv fn State.input(s: State, move e: ui.InputEvent, width: f32) -> ui.Reply<Msg
         .Down { button: .Right, .. } => .Menu(.Menu)
         .Down { button: .Left, .. } => .Send(.Pointer(.Press(.Left), at, mods))
         .Up { button: .Left } => .Send(.Pointer(.Release(.Left), at, mods))
-        .Move => if s.selection is .Drag(_, _) { .Send(.Pointer(.Move(.Some(.Left)), at, mods)) } else { .Pass }
+        .Move => {
+            if s.selection is .Drag(_, _) { return .Send(.Pointer(.Move(.Some(.Left)), at, mods)) }
+            if !(s.screen.modes().mouse is .None) { return .Send(.Pointer(.Move(.None), at, mods)) }
+            .Pass
+        }
         .Wheel { dy, .. } => .Send(.Wheel(dy, at, mods))
         _ => .Pass
     }

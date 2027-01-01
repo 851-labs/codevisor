@@ -178,3 +178,24 @@ test "the document, file browser and changes draw with the window behind another
         assert d.shows("Side by side")
     }
 }
+
+test "a terminal attaches without flashing progress and find takes keyboard focus" {
+    let d = open_window(1140.0, client.samples.snapshot())
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }))
+    d.send_msg(.Run("tab.next"))
+    d.draw_frames(3)
+    provide {
+        client.samples.SampleMachines, client.samples.Documents, client.samples.Files, client.samples.Review
+        client.samples.Terminals
+    } {
+        for i in 0..8 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            d.draw_frames(1)
+            assert !d.shows("Connecting to terminal")
+        }
+        assert d.page.state.title() == "picker"
+        d.key(.Char('f'), ui.Mods { cmd: true })
+        d.draw_frames(3)
+        assert d.shows("Find in terminal")
+    }
+}

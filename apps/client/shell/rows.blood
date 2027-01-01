@@ -18,12 +18,12 @@ priv fn color(value: terminal.Color, fallback: ui.Color, p: kit.Palette) -> ui.C
     }
 }
 fn State.paint_line(s: State, i: u64, first: u64, width: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let row = s.visible[i]
+    let row = s.visible[i].strip
     let h = kit.cells.CODE_LINE_HEIGHT
-    let y = 12.0 + i.to_f32() * h
+    let y = PAD + i.to_f32() * h
     for run in row.runs {
         let look = s.screen.pool().style(run.style)
-        let x = 12.0 + run.col.to_f32() * width
+        let x = PAD + run.col.to_f32() * width
         let w = run.cols.to_f32() * width
         let at = ui.Rect.new(x, y, w, h)
         let fg = color(look.foreground, p.label, p)
@@ -52,6 +52,6 @@ priv fn State.mark(s: State, r: terminal.Range, line: u64, y: f32, w: f32, fill:
     let lo = if line == r.from.line { r.from.col } else { 0 }
     let hi = if line == r.to.line { r.to.col } else { s.grid.cols }
     if hi <= lo { return }
-    let at = ui.Rect.new(12.0 + lo.to_f32() * w, y, (hi - lo).to_f32() * w, kit.cells.CODE_LINE_HEIGHT)
+    let at = ui.Rect.new(PAD + lo.to_f32() * w, y, (hi - lo).to_f32() * w, kit.cells.CODE_LINE_HEIGHT)
     let _ = v.paint_rect(ui.PaintRect { at, fill })
 }

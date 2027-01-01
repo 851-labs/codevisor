@@ -6,6 +6,7 @@ enum Position { Bottom, At(u64) }
 enum Selection { None, Drag(terminal.Place, terminal.Place), Selected(terminal.Place, terminal.Place) }
 enum Search { Closed, Open(str, Vec<terminal.Range>, u64) }
 enum Display { Current, Held(u64) }
+struct Row { line: u64, revision: u64, strip: terminal.StyledLine }
 pub struct State {
     priv connection: Connection = .Opening(.Open)
     priv grid: client.workspaces.Grid = client.workspaces.Grid { cols: 80, rows: 24 }
@@ -23,7 +24,7 @@ pub struct State {
     priv folder: str = ""
     priv shell: Option<terminal.ShellMark> = .None
     priv display: Display = .Current
-    priv visible: Vec<terminal.StyledLine> = []
+    priv visible: Vec<Row> = []
     priv cursor: Option<terminal.Cursor> = .None
     priv epoch: u64 = 0
 }
@@ -67,11 +68,21 @@ fn State.first(s: State) -> u64 {
 fn State.refresh(mut s: State) {
     if s.display is .Held(_) { return }
     let first = s.first()
-    s.visible.clear()
-    for row in first..std.num.min(s.screen.end(), first + s.grid.rows) {
-        let strip = terminal.StyledLine {}
-        s.screen.read(row, mut strip)
-        s.visible.push(move strip)
+    let count = std.num.min(s.screen.end() - first, s.grid.rows)
+    while s.visible.len() > count { let _ = s.visible.pop() }
+    for i in 0..count {
+        let line = first + i
+        let revision = s.screen.revision(line)
+        if i < s.visible.len() {
+            if s.visible[i].line == line && s.visible[i].revision == revision { continue }
+            s.visible[i].line = line
+            s.visible[i].revision = revision
+            s.screen.read(line, mut s.visible[i].strip)
+        } else {
+            let strip = terminal.StyledLine {}
+            s.screen.read(line, mut strip)
+            s.visible.push(Row { line, revision, strip })
+        }
     }
     s.cursor = .Some(s.screen.cursor())
 }

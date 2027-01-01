@@ -1,6 +1,7 @@
 namespace client.shell
 
 pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    let is_reset = msg is .Reset
     match move msg {
         .Mount(surface, field, grid) => {
             let fresh = surface != s.surface
@@ -81,7 +82,8 @@ pub fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Cancel => { s.prompt = .None; cmds.focus(s.surface) }
         .Clear | .Reset => {
-            s.screen.feed(b"\x1bc\x1b[3J")
+            if is_reset { s.screen.feed(b"\x1bc") }
+            s.screen.feed(b"\x1b[H\x1b[2J\x1b[3J")
             s.control { id => .Clear(id.clone()) }
             s.panel_reset()
             s.refresh()

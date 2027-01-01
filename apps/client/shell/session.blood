@@ -70,6 +70,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             session.sequence = sequence
             session.resume(acknowledged)
             s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, replay)
+            s.visible.clear()
             s.events(false)
             s.selection = .None
             s.position = .Bottom
