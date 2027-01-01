@@ -1,0 +1,7 @@
+namespace tools.speed
+
+test "speed sends Next Workspace on both keyboard layouts without changing other shortcuts" {
+    let script = "0 key opt+cmd+down\n0.4 key opt+cmd+down\n0.8 key opt+cmd+down\n1.2 key cmd+k\n"
+    assert platform_script(script, true) == script
+    assert platform_script(script, false) == "0 key opt+down\n0.4 key opt+down\n0.8 key opt+down\n1.2 key cmd+k\n"
+}
