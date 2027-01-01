@@ -4,7 +4,11 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
     let title = match g {
         .Ready => return
         .Opening | .Reading => "Opening Codevisor"
-        .Updating(_) => "Updating Codevisor"
+        .Updating(_) | .Health(_, .Upgrade(_), _) => "Updating Codevisor"
+        .Health(_, .Starting, _) => "Starting Codevisor"
+        .Health(_, .Git(_), _) => if std.os.target_os() == 1 {
+            "Codevisor Needs Apple’s Developer Tools"
+        } else { "Codevisor Needs Git" }
         .Server(_, .Offline(_)) | .Problem(.Server(_)) => "The local server couldn’t start"
         .Server(_, .Slow) => "Starting is taking longer than usual"
         .Server(_, .Starting) => "Starting Codevisor"
@@ -56,7 +60,9 @@ pub fn draw(g: client.launch.Gate, p: kit.Palette, mut v: ui.View<client.launch.
                     retry(p, mut v)
                 }
                 .Server(_, .Slow) => kit.button(mut v, "continue", "Continue Anyway", kit.Button {}, p, .Continue)
-                .Updating(detail) => note(detail, p, mut v)
+                .Updating(detail) | .Health(_, .Upgrade(detail), _) => note(detail, p, mut v)
+                .Health(_, .Starting, _) => kit.spinner(mut v, "progress", title, 18.0, p)
+                .Health(_, .Git(state), _) => git(state, p, mut v)
                 .Opening | .Reading | .Saving | .Writing | .Server(_, .Starting) | .Checking | .Asking(_)
                 | .Ready => kit.spinner(mut v, "wait", title, 18.0, p)
             }
@@ -115,4 +121,21 @@ priv fn question(ask: client.launch.Prompt, finished: bool, p: kit.Palette, mut 
         .Sending(_) | .Waiting(_, _) => kit.spinner(mut v, "waiting", "Waiting for a response", 18.0, p)
         .Refused(_, reason) => { note(reason, p, mut v); retry(p, mut v) }
     }
+}
+
+priv fn git(state: client.launch.Installation, p: kit.Palette, mut v: ui.View<client.launch.Msg>) {
+    if std.os.target_os() != 1 {
+        note("Install Git to work with your projects.", p, mut v)
+        kit.spinner(mut v, "check", "Waiting for Git", 18.0, p)
+        return
+    }
+    note("The developer tools include Git, which Codevisor uses for your projects.", p, mut v)
+    match state {
+        .Opening | .Requested => { kit.spinner(mut v, "busy", "Opening installer", 18.0, p); return }
+        .Waiting => note("Waiting for installation to finish…", p, mut v)
+        .Failed(reason) => note(reason, p, mut v)
+        .Missing => {}
+    }
+    v.key(.Enter, ui.Mods {}, .Install)
+    kit.button(mut v, "install", "Install", kit.Button { role: .Primary, size: .Large }, p, .Install)
 }

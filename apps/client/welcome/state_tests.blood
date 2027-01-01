@@ -5,6 +5,9 @@ priv fn started(profile: client.launch.Profile) -> State {
     let _ = s.on(.Begin)
     let _ = s.on(.Opened(profile.clone()))
     let _ = s.on(.Reach(.Online))
+    let id = core.RequestId.new(5)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(api.HealthResponse { ok: true, version: "1", database: .Ready })))
     s
 }
 priv fn complete_setup() -> api.FirstRunStatus {
@@ -60,4 +63,28 @@ test "a pending folder answer stays visible until accepted and supports retry" {
     assert s.gate is .Setup(_, .Refused(_, _))
     let _ = s.on(.Retry)
     assert s.question() is .Some(.Folder("d", .Decline))
+}
+test "an upgrade can lead to missing Git and then reveal a returning workspace" {
+    let s = State.new()
+    let _ = s.on(.Begin)
+    let _ = s.on(.Opened(.Returning))
+    let _ = s.on(.Reach(.Online))
+    let id = core.RequestId.new(1)
+    let health = api.HealthResponse { ok: true, version: "1", database: .Migrating }
+    assert s.question() is .Some(.Health)
+    let _ = s.on(.Sent(id))
+    let _ = s.on(.Health(id, .Ok(health.clone())))
+    assert s.gate is .Health(_, .Upgrade(_), .Resting)
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(id))
+    health.database = .Ready
+    health.git = .Some(.Missing)
+    let _ = s.on(.Health(id, .Ok(health.clone())))
+    assert s.gate is .Health(_, .Git(.Missing), .Resting)
+    let _ = s.on(.Install)
+    assert s.gate is .Health(_, .Git(.Requested), _)
+    let _ = s.on(.Probe)
+    let _ = s.on(.Sent(id))
+    health.git = .Some(.Ready)
+    assert s.on(.Health(id, .Ok(move health))) is .Reveal
 }

@@ -374,7 +374,7 @@ fn inspector_links() -> api.WorkspaceLinkPage {
 
 pub layer Setup: client.launch.Setup {
     fn ask(_question: client.launch.Question) -> core.RequestId { core.RequestId.new(1) }
-    fn take_events() -> Vec<client.launch.Answer> { [] }
+    fn take_events() -> Vec<client.launch.Reply> { [] }
 }
 pub layer Local: client.launch.Local {
     fn send(_action: client.launch.Action) {}

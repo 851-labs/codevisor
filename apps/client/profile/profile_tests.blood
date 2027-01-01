@@ -1,0 +1,19 @@
+namespace client.profile
+
+test "existing onboarding and independent alert choices survive a Swift settings read" {
+    let source = r#"{"hasCompletedOnboarding":true,"other":1,"notificationSoundsEnabled":false}"#
+    let s = std.json.decode<Settings>(source)?
+    assert s.has_completed_onboarding
+    let values = client.preferences.Preferences.new()
+    values.on(s.preferences())
+    assert values.is_on(.Notifications) && values.is_on(.Banners) && !values.is_on(.Sounds)
+    assert values.value(.FinishedSound) == client.preferences.Setting.FinishedSound.default_value()
+}
+test "separate custom sound paths and old profiles with no switches" {
+    let source = r#"{"chatFinishedSoundPath":"done.caf","actionRequiredSoundPath":"help.caf"}"#
+    let s = std.json.decode<Settings>(source)?
+    let values = client.preferences.Preferences.new()
+    values.on(s.preferences())
+    assert values.text(.FinishedSound) == "done.caf" && values.text(.QuestionSound) == "help.caf"
+    assert values.is_on(.Notifications) && values.is_on(.Banners) && values.is_on(.Sounds)
+}

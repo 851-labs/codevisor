@@ -3,7 +3,7 @@ namespace client
 
 struct ArgumentError { reason: str }
 
-fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError } {
+fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env } fails { ArgumentError } {
     let source = source_of(args)
     let known = match source {
         .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
@@ -43,7 +43,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
-    if a.source is .Machines(_) && a.window.desktop is .None { let _ = a.window.launch.on(.Begin) }
+    if a.source is .Machines(_) && a.window.desktop is .None && a.window.simulator is .None {
+        let _ = a.window.launch.on(.Begin)
+    }
     if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }
     if o.pictures {
         a.start_pictures(o.names, o.approve)?
@@ -54,11 +56,12 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     a
 }
 /// It is known before the window, which starts with what it shows.
-priv fn source_of(args: [str]) -> Source {
+priv fn source_of(args: [str]) -> Source needs { std.sys.Env } {
     let server_data = value_after(args, "--server-data")
     if server_data.is_empty() { return .Samples }
     let folder = value_after(args, "--client-data")
-    let profile = if folder.is_empty() { "$server_data/client" } else { folder }
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let profile = profile_folder(server_data, folder, home, std.os.target_os() == MAC_OS)
     .Machines(Folders { server_data, cache: value_after(args, "--cache"), profile })
 }
 priv fn value_after(args: [str], name: str) -> str {
@@ -67,3 +70,11 @@ priv fn value_after(args: [str], name: str) -> str {
 }
 /// More workspaces than anybody has seen in one list so far.
 priv const MANY: u64 = 2000
+
+fn profile_folder(server: str, folder: str, home: str, mac: bool) -> str {
+    if !folder.is_empty() { return folder.clone() }
+    if mac && !home.is_empty() && (server == "$home/.codevisor/data" || server == "$home/.codevisor/data/") {
+        return "$home/Library/Application Support/Codevisor"
+    }
+    "$server/client"
+}

@@ -8,11 +8,15 @@ pub struct Progress {
 }
 @derive(Eq) pub enum Profile { Fresh, Returning }
 pub enum Wait { Starting, Slow, Offline(str) }
+pub enum Installation { Missing, Requested, Opening, Waiting, Failed(str) }
+pub enum Health { Starting, Upgrade(str), Git(Installation) }
+pub enum Probe { Due, Waiting(core.RequestId), Resting }
 pub enum Gate {
     Ready
     Opening, Reading
     Updating(str)
     Server(Profile, Wait)
+    Health(Profile, Health, Probe)
     Checking
     Asking(core.RequestId)
     Setup(Progress, Prompt)
@@ -36,6 +40,10 @@ pub enum Msg {
     Slow
     Timeout
     Reach(client.workspaces.Reach)
+    Probe
+    Install
+    Installer(Installation)
+    Health(core.RequestId, Result<api.HealthResponse, api.Failure>)
     Sent(core.RequestId)
     Answer(Answer)
     Updated(api.FirstRunStatus)

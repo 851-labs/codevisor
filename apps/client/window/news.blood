@@ -39,7 +39,12 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             .Preference(u) => out.push(.Learned(.Preference(move u)))
         }
     }
-    for answer in move client.launch.Setup.take_events() { out.push(.Launch(.Answer(move answer))) }
+    for answer in move client.launch.Setup.take_events() {
+        match move answer {
+            .Status(status) => out.push(.Launch(.Answer(move status)))
+            .Health(id, result) => out.push(.Launch(.Health(id, move result)))
+        }
+    }
     let updates = client.workspaces.MachineService.take_updates()
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }

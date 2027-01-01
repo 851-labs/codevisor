@@ -1,9 +1,10 @@
 namespace client.launch.live
 
 pub struct Query { priv question: client.launch.Question }
-impl client.calls.Question<client.launch.Answer> for Query {
+impl client.calls.Question<client.launch.Reply> for Query {
     fn request(q: Self) -> api.Request {
         match q.question {
+            .Health => api.get_health()
             .Status => api.get_first_run()
             .Folder(id, access) => api.post_first_run_folder(id, api.FirstRunFolderAnswer { access: access.clone() })
             .Login(choice) => api.post_first_run_claude_code_login(api.FirstRunClaudeCodeLoginAnswer {
@@ -11,14 +12,15 @@ impl client.calls.Question<client.launch.Answer> for Query {
             })
         }
     }
-    fn event(_q: Self, id: core.RequestId, reply: api.Reply) -> client.launch.Answer {
-        client.launch.Answer { id, result: reply.read() }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.launch.Reply {
+        if q.question is .Health { return .Health(id, reply.read()) }
+        .Status(client.launch.Answer { id, result: reply.read() })
     }
 }
-pub layer Live(line: view std.sync.Mutex<client.calls.Line<Query, client.launch.Answer>>): client.launch.Setup {
+pub layer Live(line: view std.sync.Mutex<client.calls.Line<Query, client.launch.Reply>>): client.launch.Setup {
     fn ask(question: client.launch.Question) -> core.RequestId {
         let local = client.workspaces.MachineId { text: "local" }
         line.with { mut l => l.ask(local, Query { question: question.clone() }) }
     }
-    fn take_events() -> Vec<client.launch.Answer> { line.with { mut l => l.take_events() } }
+    fn take_events() -> Vec<client.launch.Reply> { line.with { mut l => l.take_events() } }
 }

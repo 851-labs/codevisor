@@ -9,6 +9,7 @@ pub struct State {
 pub fn State.new() -> State { State {} }
 pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
 pub fn State.question(s: State) -> Option<client.launch.Question> {
+    if s.gate is .Health(_, _, .Due) { return .Some(.Health) }
     if s.gate is .Checking { return .Some(.Status) }
     if s.gate is .Setup(_, .Sending(q)) { return .Some(q.clone()) }
     .None
@@ -68,16 +69,33 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
         .Reach(reach) => {
             let .Server(profile, _) = s.gate else { return .None }
             match reach {
-                .Online => {
-                    if profile == .Returning { s.gate = .Ready; return .Reveal }
-                    s.gate = .Checking
-                    return .Check
-                }
+                .Online => s.gate = .Health(profile.clone(), .Starting, .Due)
                 .Offline { reason } => s.gate = .Server(profile.clone(), .Offline(move reason))
                 .Connecting | .CatchingUp => {}
             }
         }
+        .Probe => if s.gate is .Health(profile, detail, .Resting) {
+            s.gate = .Health(profile.clone(), detail.clone(), .Due)
+        }
+        .Install => if s.gate is .Health(profile, .Git(.Missing | .Failed(_) | .Waiting), probe) {
+            s.gate = .Health(profile.clone(), .Git(.Requested), probe.clone())
+        }
+        .Installer(state) => if s.gate is .Health(profile, .Git(.Opening), probe) {
+            s.gate = .Health(profile.clone(), .Git(move state), probe.clone())
+        }
+        .Health(id, result) => {
+            let .Health(profile, detail, .Waiting(asked)) = move s.gate.clone() else { return .None }
+            if asked != id { return .None }
+            match move result {
+                .Err(why) => s.gate = .Problem(.Server(why.message()))
+                .Ok(health) => return s.health(profile, detail, health)
+            }
+        }
         .Sent(id) => {
+            if s.gate is .Health(profile, detail, .Due) {
+                s.gate = .Health(profile.clone(), detail.clone(), .Waiting(id))
+                return .None
+            }
             if s.gate is .Checking { s.gate = .Asking(id) }
             else if s.gate is .Setup(p, .Sending(q)) { s.gate = .Setup(p.clone(), .Waiting(id, q.clone())) }
         }
@@ -129,6 +147,11 @@ pub fn State.on(mut s: State, move m: client.launch.Msg) -> Out {
 
 pub fn State.poll(mut s: State) needs { client.launch.Local, client.launch.Setup, client.models.Models } {
     match s.gate {
+        .Health(profile, .Git(.Requested), probe) => {
+            s.gate = .Health(profile.clone(), .Git(.Opening), probe.clone())
+            client.launch.Local.send(.Install)
+        }
+        .Health(_, _, _) => {}
         .Opening => { s.gate = .Reading; client.launch.Local.send(.Open) }
         .Saving => { s.gate = .Writing; client.launch.Local.send(.Finish) }
         .Setup(p, _) => if p.models is .Running(_) && s.catalog is .Idle {
@@ -158,4 +181,27 @@ pub fn State.models(s: State, e: client.models.Event) -> Option<client.launch.Ms
     }
     if names.len() > 2 { return .Some(.Catalog(.Done(["${names.len()} models"]))) }
     .Some(.Catalog(complete(names)))
+}
+
+priv fn State.health(mut s: State, profile: client.launch.Profile, detail: client.launch.Health,
+    health: api.HealthResponse) -> Out {
+    if health.database is .Failed | .Unrecognized(_) {
+        let why = if health.migration is .Some(m) { m.error.clone() ?? m.name.clone() } else { "The update failed." }
+        s.gate = .Problem(.Upgrade(move why))
+    } else if health.database is .Migrating {
+        let text = if health.migration is .Some(m) {
+            "${m.name} · ${m.completed} of ${m.total}"
+        } else { "Updating your data…" }
+        s.gate = .Health(profile.clone(), .Upgrade(move text), .Resting)
+    } else if health.git is .Some(.Missing) {
+        let git = if detail is .Git(state) { state.clone() } else { client.launch.Installation.Missing }
+        s.gate = .Health(profile.clone(), .Git(move git), .Resting)
+    } else if profile == .Returning {
+        s.gate = .Ready
+        return .Reveal
+    } else {
+        s.gate = .Checking
+        return .Check
+    }
+    .None
 }

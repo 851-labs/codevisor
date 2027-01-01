@@ -35,7 +35,7 @@ struct Workers {
     documents: std.sync.Mutex<calls.Line<checkout.DocumentQuestion, workspaces.DocumentEvent>>
     priv docs_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.DocumentQuestion>, workspaces.DocumentEvent>>
     filing: std.sync.Mutex<calls.Line<sidebar_server.Question, workspaces.FilingEvent>>
-    setup: std.sync.Mutex<calls.Line<launch.live.Query, launch.Answer>>
+    setup: std.sync.Mutex<calls.Line<launch.live.Query, launch.Reply>>
     layouts: std.sync.Mutex<calls.Line<pane_sync.live.Question, pane_sync.Answer>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
     plugins: std.sync.Mutex<calls.Line<library.PluginQuestion, workspaces.PluginEvent>>
@@ -58,7 +58,7 @@ struct Workers {
     priv starts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<projects.live.Question>, projects.Event>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv filing_end: std.sync.Channel<worker.WorkerEnd<calls.Job<sidebar_server.Question>, workspaces.FilingEvent>>
-    priv setup_end: std.sync.Channel<worker.WorkerEnd<calls.Job<launch.live.Query>, launch.Answer>>
+    priv setup_end: std.sync.Channel<worker.WorkerEnd<calls.Job<launch.live.Query>, launch.Reply>>
     priv layouts_end: std.sync.Channel<worker.WorkerEnd<calls.Job<pane_sync.live.Question>, pane_sync.Answer>>
     priv bots_end: std.sync.Channel<worker.WorkerEnd<calls.Job<bot_server.Question>, workspaces.BotEvent>>
     priv review_end: std.sync.Channel<worker.WorkerEnd<calls.Job<checkout.ReviewQuestion>, workspaces.ReviewEvent>>
@@ -85,7 +85,7 @@ fn Workers.open() -> Workers {
     let (uploads, uploads_end) = worker.open<uploads.live.Job, uploads.Event>()
     let (transfers, transfers_end) = worker.open<checkout.Transfer, workspaces.FileEvent>()
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
-    let (setup, setup_end) = calls.Line.open<launch.live.Query, launch.Answer>()
+    let (setup, setup_end) = calls.Line.open<launch.live.Query, launch.Reply>()
     let (layouts, layouts_end) = calls.Line.open<pane_sync.live.Question, pane_sync.Answer>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
@@ -161,7 +161,7 @@ fn Workers.run_while(k: Workers, folders: Folders, controls_workspace: bool, bod
         let copying = fork { checkout.transfers(k.transfers_end) }
         defer std.tasks.Task.cancel(move copying)
         let filing = fork { calls.run_worker<sidebar_server.Question, workspaces.FilingEvent>(k.filing_end) }
-        let setup = fork { calls.run_worker<launch.live.Query, launch.Answer>(k.setup_end) }
+        let setup = fork { calls.run_worker<launch.live.Query, launch.Reply>(k.setup_end) }
         let layouts = fork { calls.run_worker<pane_sync.live.Question, pane_sync.Answer>(k.layouts_end) }
         let bots = fork { calls.run_worker<bot_server.Question, workspaces.BotEvent>(k.bots_end) }
         let plugins = fork {

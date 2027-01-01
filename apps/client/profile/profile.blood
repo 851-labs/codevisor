@@ -73,7 +73,7 @@ priv fn save(folder: str, patch: str) -> bool needs { Database } {
     Database.settings(std.bytes.of_str(folder), std.bytes.of_str(patch), mut std.buf.slice_mut<u8>(mut none, 0, 0)) == 1
 }
 pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, folder: str)
-    needs { Database, worker.Wake, std.sys.Fs } {
+    needs { Database, worker.Wake, std.sys.Fs, std.sys.Process } {
     let line = end.recv() ?? return
     defer worker.WorkerEnd.release(move line)
     while line.next() is .Some(job) {
@@ -87,6 +87,7 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
                     line.post(.Launch(.Opened(move kind)))
                 }
             }
+            .Local(.Install) => line.post(.Launch(.Installer(install())))
             .Local(.Finish) => {
                 if save(folder, "{\"hasCompletedOnboarding\":true}") { line.post(.Launch(.Saved)) }
                 else { line.post(.Launch(.Problem(.Save("Check the space available on this device.")))) }
@@ -97,4 +98,11 @@ pub fn run(end: std.sync.Channel<worker.WorkerEnd<Job, client.launch.Change>>, f
             }
         }
     }
+}
+priv fn install() -> client.launch.Installation needs { std.sys.Process } {
+    if std.os.target_os() != 1 { return .Failed("Install Git with your system’s package manager.") }
+    let command = std.sys.command("/usr/bin/xcode-select")
+    command.args.push("--install")
+    if move (try std.sys.Process.run_status(command)) is .Ok(o) && o.status is .Code(0) { return .Waiting }
+    .Failed("Apple’s installer didn’t open. Try again.")
 }
