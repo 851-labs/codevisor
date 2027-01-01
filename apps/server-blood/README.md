@@ -107,11 +107,11 @@ requires `CODEVISOR_WINDOWS_DESKTOP=1` in a signed-in, unlocked session. Add
 Keep packaging the TypeScript runtime on Windows while the
 remaining services and update path are being ported.
 
-On Windows, the updater accepts numbered x64 archives from the Codevisor update
-host with a companion checksum. It checks the archive and build metadata before
-running the bundled link setup. It hands restart and the windows-build pointer to
-the existing Windows launcher. Keep old builds for rollback. The release still
-needs that launcher and its bundled Node runtime.
+On Windows, a newer version goes to `server-updates/windows-<build>` in the data
+folder, where the bundled link setup runs. Then the update guard moves the
+`windows-build` pointer and starts the new version through the existing Windows
+launcher. Keep old builds for rollback. The release still needs that launcher and
+its bundled Node runtime.
 
 Run `node --test apps/server-blood/windows/update.test.mjs` on Windows after
 building the dev server, runner and TypeScript server. Stage Blood after Windows
@@ -393,8 +393,12 @@ they get this server under the same process id. Bundle Node from nodejs.org (set
 
 A Linux build needs nothing from the machine but glibc: SQLite, libcurl and OpenSSL are inside.
 
-An update unpacks next to the current version as `<root>.next`, swaps the folders, and starts the new
-server once the old process has ended. The old version stays in `<root>.previous`.
+Newer versions come from our signed feed, for a server alone and for one beside an app. `BUILD.json` has the
+key of the feed as `updateKey`, and `libexec/codevisor-update` ([apps/updater-blood](../updater-blood/README.md))
+looks, downloads and checks. A build without either never updates itself. An app's server only says what there is and
+hands the wish to the app. A server alone waits for the download in `<root>.fetched` and leaves the rest to the guard:
+it swaps the folders once this server has ended, watches the new one start, and brings the old one back from
+`<root>.previous` if that fails. What a change left is in `update` in the data folder.
 
 ## Differences from the Node server
 
