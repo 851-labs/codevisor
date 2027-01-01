@@ -1,0 +1,48 @@
+namespace client.simulators.live
+
+pub struct Question { pub operation: client.simulators.Request }
+
+priv fn get(path: str, key: str, value: str) -> api.Request {
+    let request = api.Request.new(.Get, "/v1/simulators/$path")
+    request.add_query(key, value)
+    request
+}
+priv fn post<T: std.Json>(path: str, body: T) -> api.Request {
+    api.Request { method: .Post, path: "/v1/simulators/$path", body: std.json.encode(body) }
+}
+
+priv fn read(q: Question, reply: api.Reply) -> client.simulators.Answer fails { api.Failure } {
+    match q.operation {
+        .List => .Devices(reply.read<api.SimulatorList>()?)
+        .DeviceType(_) => .DeviceType(reply.read<api.SimulatorDeviceTypeDetail>()?)
+        .Chrome(_) => .Chrome(reply.read<api.SimulatorChrome>()?)
+        .Create(_) => .Created(reply.read<client.simulators.Created>()?)
+        .Rename(_) | .Perform(_) => { reply.done()?; .Changed }
+        .Settings(_) | .Change(_) => .Settings(reply.read<api.SimulatorSettings>()?)
+    }
+}
+
+impl client.calls.Question<client.simulators.Event> for Question {
+    fn request(q: Self) -> api.Request {
+        match q.operation {
+            .List => api.Request.new(.Get, "/v1/simulators")
+            .DeviceType(id) => get("device-type", "identifier", id)
+            .Chrome(id) => get("chrome", "identifier", id)
+            .Create(body) => post("devices", body)
+            .Rename(body) => post("devices/rename", body)
+            .Perform(body) => post("devices/action", body)
+            .Settings(id) => get("settings", "udid", id)
+            .Change(body) => post("settings", body)
+        }
+    }
+    fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.simulators.Event {
+        client.simulators.Event { id, result: try read(q, reply) }
+    }
+}
+
+pub layer Live(line: view Mutex<client.calls.Line<Question, client.simulators.Event>>): client.simulators.Simulators {
+    fn ask(machine: client.workspaces.MachineId, move request: client.simulators.Request) -> core.RequestId {
+        line.with { mut l => l.ask(machine, Question { operation: move request }) }
+    }
+    fn take_events() -> Vec<client.simulators.Event> { line.with { mut l => l.take_events() } }
+}

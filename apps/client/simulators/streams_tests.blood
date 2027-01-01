@@ -1,0 +1,25 @@
+namespace client.simulators
+
+test "Two panes share one stream and stale pictures cannot restore input after retry" {
+    let streams = Streams {}
+    let first = PaneId { number: 1 }
+    let second = PaneId { number: 2 }
+    let phone = Target { machine: client.workspaces.MachineId { text: "host" }, udid: "phone" }
+    let effects = streams.show(first, .Some(phone.clone()))
+    let .Open(id, _) = effects[0] else { assert false; return }
+    assert streams.show(second, .Some(phone.clone())).is_empty()
+    assert !streams.accepts(first, id)
+    let _ = streams.update(id, .Streaming)
+    assert streams.accepts(first, id) && streams.accepts(second, id)
+    let leave = streams.show(first, .None)
+    assert leave.len() == 1 && leave[0] is .Release(_, p) && p == first
+    assert !streams.accepts(first, id) && streams.accepts(second, id)
+    assert streams.update(id, .Failed("Lost"))[0] is .Release(_, _)
+    let retry = streams.retry(id)
+    let .Open(next, _) = retry[1] else { assert false; return }
+    let _ = streams.update(id, .Streaming)
+    assert !streams.accepts(second, id) && !streams.accepts(second, next)
+    let _ = streams.update(next, .Streaming)
+    assert streams.accepts(second, next)
+    assert streams.show(second, .None)[1] is .Close(last) && last == next
+}

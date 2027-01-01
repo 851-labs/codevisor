@@ -1,0 +1,82 @@
+namespace client.samples.simulators
+
+pub layer Host: client.simulators.Simulators {
+    let lab: std.sync.Mutex<Lab> = std.sync.Mutex.new(Lab.new())
+    fn ask(machine: client.workspaces.MachineId, move request: client.simulators.Request) -> core.RequestId {
+        lab.with { mut l =>
+            l.serial += 1
+            let id = core.RequestId.new(l.serial)
+            let result = try l.answer(request)
+            l.events.push(client.simulators.Event { id, result: move result })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.simulators.Event> { lab.with { mut l => std.mem.take(mut l.events) } }
+}
+
+priv struct Lab {
+    list: api.SimulatorList
+    serial: u64 = 0
+    events: Vec<client.simulators.Event> = []
+}
+priv fn device(udid: str, name: str, kind: api.SimulatorDeviceType, state: str) -> api.SimulatorDevice {
+    let runtime = api.SimulatorDeviceRuntime { identifier: "os", name: "iOS 26", platform: "iOS", version: "26" }
+    api.SimulatorDevice {
+        udid: udid.clone(), name: name.clone(), device_type: kind.clone(), state: state.clone(), runtime
+    }
+}
+priv fn Lab.new() -> Lab {
+    let phone = api.SimulatorDeviceType { identifier: "phone", name: "iPhone 17", product_family: "iPhone" }
+    let tablet = api.SimulatorDeviceType { identifier: "tablet", name: "iPad Air", product_family: "iPad" }
+    let runtime = api.SimulatorRuntime {
+        identifier: "os", name: "iOS 26", platform: "iOS", version: "26", device_type_identifiers: ["phone", "tablet"]
+    }
+    let devices: Vec<api.SimulatorDevice> = [
+        device("one", "iPhone 17", phone, "Booted"), device("two", "iPad Air", tablet, "Shutdown")
+    ]
+    Lab { list: api.SimulatorList { devices, device_types: [phone, tablet], runtimes: [runtime] } }
+}
+priv fn Lab.answer(mut l: Lab, q: client.simulators.Request) -> client.simulators.Answer fails { api.Failure } {
+    match q {
+        .List => return .Devices(l.list.clone())
+        .Create(body) => {
+            for kind in l.list.device_types {
+                if kind.identifier != body.device_type_identifier || body.runtime_identifier != "os" { continue }
+                let udid = "sample-${l.serial}"
+                l.list.devices.push(device(udid, body.name, kind, "Shutdown"))
+                return .Created(client.simulators.Created { udid })
+            }
+        }
+        .Rename(body) => for d in mut l.list.devices {
+            if d.udid == body.udid { d.name = body.name.clone(); return .Changed }
+        }
+        .Perform(body) => {
+            if body.action is .Delete && l.list.devices.any({ d => d.udid == body.udid }) {
+                l.list.devices.retain { d => d.udid != body.udid }
+                return .Changed
+            }
+            for d in mut l.list.devices {
+                if d.udid != body.udid { continue }
+                d.state = match body.action {
+                    .Boot | .Restart => "Booted"
+                    .Shutdown => "Shutdown"
+                    .Delete | .Unrecognized(_) => continue
+                }
+                return .Changed
+            }
+        }
+        .DeviceType(id) => for kind in l.list.device_types {
+            if id != kind.identifier { continue }
+            let display = api.SimulatorDisplay {
+                name: "Main", width: if id == "phone" { 402 } else { 820 }, height: if id == "phone" { 874 } else { 1180 }
+                scale: 2.0, corner_radii: [40,40,40,40], has_digitizer: true
+            }
+            return .DeviceType(api.SimulatorDeviceTypeDetail {
+                identifier: id.clone(), name: kind.name.clone(), product_family: kind.product_family.clone()
+                features: [], displays: [display]
+            })
+        }
+        .Settings(_) | .Change(_) | .Chrome(_) => {}
+    }
+    fail api.Failure.Refused { status: 404, message: "Unavailable on this simulator." }
+}

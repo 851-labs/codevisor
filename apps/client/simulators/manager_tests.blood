@@ -1,0 +1,64 @@
+namespace client.simulators
+
+priv layer TestHost: Simulators {
+    let count: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    fn ask(machine: client.workspaces.MachineId, move request: Request) -> core.RequestId {
+        count.with { mut n => n += 1; core.RequestId { number: n } }
+    }
+    fn take_events() -> Vec<Event> { [] }
+}
+priv fn devices(number: u64) -> Msg {
+    let kind = api.SimulatorDeviceType { identifier: "phone", name: "Phone", product_family: "iPhone" }
+    let runtime = api.SimulatorDeviceRuntime { identifier: "os", name: "iOS", platform: "iOS", version: "1" }
+    let list = api.SimulatorList {
+        devices: [
+            api.SimulatorDevice { udid: "a", name: "First", state: "Booted", runtime: runtime.clone(), device_type: kind.clone() }
+            api.SimulatorDevice { udid: "b", name: "Second", state: "Shutdown", runtime, device_type: kind.clone() }
+        ]
+        device_types: [kind], runtimes: []
+    }
+    .Answer(Event { id: core.RequestId { number }, result: .Ok(.Devices(move list)) })
+}
+test "Switching, restarting and hiding immediately withdraw the command target" {
+    provide { TestHost } {
+        let s = Manager { machine: client.workspaces.MachineId { text: "host" } }
+        s.on(.Show)
+        s.on(devices(1))
+        s.on(.Choose(.Some("a")))
+        assert s.running() is .Some(d) && d.udid == "a"
+        s.on(.Choose(.Some("b")))
+        assert s.running() is .None
+        s.on(.Choose(.Some("a")))
+        s.on(.Restart)
+        assert s.running() is .None
+        s.on(.Hide)
+        s.on(.Show)
+        s.on(devices(1))
+        assert s.running() is .None
+        s.on(devices(3))
+        assert s.running() is .Some(d) && d.udid == "a"
+        s.on(.Hide)
+        assert s.running() is .None
+    }
+}
+test "A refused rename restores the old name and deletion requires confirmation" {
+    provide { TestHost } {
+        let s = Manager { machine: client.workspaces.MachineId { text: "host" } }
+        s.on(.Show)
+        s.on(devices(1))
+        s.on(.Choose(.Some("a")))
+        s.on(.Rename("New"))
+        assert s.device() is .Some(d) && d.name == "New"
+        s.on(.Answer(Event { id: core.RequestId { number: 2 }, result: .Err(.Refused { status: 409, message: "Busy" }) }))
+        assert s.device() is .Some(d) && d.name == "First"
+        assert s.operation is .Failed(why) && why == "Busy"
+        s.on(.Delete)
+        assert s.operation is .ConfirmDelete(_)
+        s.on(.Cancel)
+        s.on(.ConfirmDelete)
+        assert s.operation is .Idle
+        s.on(.Delete)
+        s.on(.ConfirmDelete)
+        assert s.operation is .Saving { id, request: .Perform(action) } && id.number == 3 && action.action is .Delete
+    }
+}
