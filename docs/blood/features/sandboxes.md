@@ -109,3 +109,7 @@ When a provider reports success but the workspace has not appeared after 30 seco
 New Chat offers Check Connection. It keeps watching for the same workspace and chat
 even if the original host disappears. This avoids starting another machine or sending
 the first message twice when the device list arrives late.
+
+Adjust the palette is an older mock backup. Restoring it or sharing it with Studio
+upgrades the saved message to a checkpoint. A refused restore leaves the original
+in place. Earlier layout belongs to Studio and must be shared from that device.

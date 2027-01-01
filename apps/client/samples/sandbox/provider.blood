@@ -38,6 +38,7 @@ pub layer Sandboxes:
         } else { .None }
         let updates: Vec<client.workspaces.MachineUpdate> = []
         let removed: Vec<str> = []
+        let converted: Vec<(str, str)> = []
         let id = store.with { mut s =>
             s.serial += 1
             let id = core.RequestId.new(s.serial)
@@ -45,7 +46,16 @@ pub layer Sandboxes:
             let reply = s.change(operation)
             if operation is .Pause(_) | .Wake(_) && reply is .Snapshot(_) { updates.push(s.roster()) }
             if operation is .Delete(key) && reply is .Snapshot(_) { removed.push(key.clone()) }
-            if operation is .Restore(_, _) && reply is .Snapshot(_) { return id }
+            if operation is .Restore(key, _) | .Share(key, _) && reply is .Snapshot(_) {
+                for b in mut s.account.backups {
+                    if b.id == key && b.format is .Earlier(first) {
+                        converted.push((key.clone(), first.clone()))
+                        b.format = .Checkpoint
+                    }
+                }
+                if operation is .Restore(_, _) { return id }
+                reply = .Snapshot(s.account.clone())
+            }
             if operation is .Destroy(box) | .Archive(box) && reply is .Snapshot(_) {
                 s.machines.retain { m => m.id != box }
                 updates.push(s.roster())
@@ -53,6 +63,7 @@ pub layer Sandboxes:
             s.answers.push(client.sandboxes.Answer { id, reply })
             id
         }
+        for (key, first) in converted { SandboxPrompts.seed(key, first) }
         for key in removed { SandboxPrompts.forget(key) }
         if !updates.is_empty() {
             if operation is .Pause(box) { SandboxPrompts.pause(box) }

@@ -159,6 +159,7 @@ priv fn Sandboxes.overview(s: Sandboxes) -> client.settings.rows.Page<Msg> {
             buttons.push(sandbox_button("Restore…", .Restore(b.id.clone())))
         }
         let about = if !local { "Open the backup on the other signed-in device, then share it with this computer." }
+            else if b.format is .Earlier(_) { "Older backup on this computer. Restore or share to upgrade it." }
             else if b.recipients.len() > 1 { "Available on this computer and Studio." } else { "Available on this computer." }
         saved.rows.push(sandbox_row("backup-${b.id}", b.workspace, move buttons).about(about))
     }

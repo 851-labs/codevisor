@@ -9,7 +9,9 @@ pub enum Request {
 @derive(Eq) pub enum Version {
     Current(str), Partial(str), Missing, Available(str, str, str)
 }
+@derive(Eq) pub enum BackupFormat { Checkpoint, Earlier(str) }
 @derive(Eq) pub struct Backup {
+    pub format: BackupFormat = .Checkpoint
     pub id: str
     pub workspace: str
     pub recipients: Vec<str>

@@ -14,7 +14,10 @@ fn initial_account() -> client.sandboxes.Account {
             version: .Available("1.2", "1.3", "Improves reconnecting after sleep."), power: .Running
         }]
         backups: [
-            client.sandboxes.Backup { id: "saved", workspace: "Adjust the palette", recipients: ["laptop"] }
+            client.sandboxes.Backup {
+                id: "saved", workspace: "Adjust the palette", recipients: ["laptop"]
+                format: .Earlier("Increase the contrast of the toolbar icons.")
+            }
             client.sandboxes.Backup { id: "legacy", workspace: "Earlier layout", recipients: ["studio"] }
         ]
     }
