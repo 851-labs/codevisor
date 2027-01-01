@@ -33,7 +33,7 @@ export const machines = [
     chip: "Apple M4 Pro",
     cpuCores: 14,
     gpuCores: 20,
-    memory: { usedBytes: 31.4 * gibibyte, totalBytes: 48 * gibibyte },
+    memory: { usedBytes: Math.round(31.4 * gibibyte), totalBytes: 48 * gibibyte },
     disk: { usedBytes: 612.4e9, totalBytes: 994.66e9 },
     uptimeSeconds: 4 * day + 6 * hour + 12 * minute,
     cpuLoad: loadHistory(
@@ -56,7 +56,7 @@ export const machines = [
     chip: "Apple M3 Ultra",
     cpuCores: 32,
     gpuCores: 80,
-    memory: { usedBytes: 96.2 * gibibyte, totalBytes: 256 * gibibyte },
+    memory: { usedBytes: Math.round(96.2 * gibibyte), totalBytes: 256 * gibibyte },
     disk: { usedBytes: 1.84e12, totalBytes: 3.99e12 },
     uptimeSeconds: 23 * day + 3 * hour,
     cpuLoad: loadHistory(14, [[30, 60, 58]], 3),

@@ -40,6 +40,14 @@ priv fn tint(c: api.SessionContextCategory, p: kit.Palette) -> ui.Color {
         }
     }
 }
+/// Swift’s percent formatter rounds a tie to the nearest even tenth.
+fn share_tenths(count: i64, total: i64) -> i64 {
+    if total <= 0 || count <= 0 { return 0 }
+    let raw = 1000.0 * count.to_f64() / total.to_f64()
+    let lower = std.f64.floor(raw).to_i64()
+    if raw - lower.to_f64() == 0.5 && lower % 2 == 0 { return lower }
+    std.f64.floor(raw + 0.5).to_i64()
+}
 priv fn segment(mut v: ui.View<Msg>, x: f32, end: f32, color: ui.Color) {
     if end > x { kit.fill_rounded(mut v, ui.Rect.new(x, 0.0, end - x, 8.0), 1.0, color) }
 }
@@ -48,6 +56,7 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
     let used = context.total_tokens
     let rows = breakdown(context)
     if total > 0 {
+        v.spacer("start", .Fixed(1.0), .Fixed(4.0))
         let percent = load_text(.Some(100.0 * used.to_f64() / total.to_f64()))
         metric(mut v, "usage", row("$percent used", "${tokens(used)} / ${tokens(total)}", true), w, p)
         v.stack("breakdown", ui.Box { w: .Fixed(w), h: .Fixed(8.0) }) { mut v =>
@@ -73,11 +82,11 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
         let deferred = allocation(c) is .Deferred
         let value = tokens(c.tokens)
         let percent = if total > 0 && !deferred {
-            let n = std.f64.floor(1000.0 * c.tokens.to_f64() / total.to_f64() + 0.5).to_i64()
+            let n = share_tenths(c.tokens, total)
             "${n / 10}.${n % 10}%"
         } else { "—" }
         kit.divider(mut v, "line-$i", p)
-        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: kit.SPACE_S }
+        let b = ui.Box { w: .Fixed(w), pad: ui.Insets.xy(0.0, 10.0), align: .Center, gap: 6.0 }
         v.row("category-$i", b) { mut v =>
             v.describe_role(.ListItem)
             let share = if deferred { "deferred" } else { percent.clone() }
@@ -89,7 +98,7 @@ fn draw_context(mut v: ui.View<Msg>, context: api.SessionContext, w: f32, p: kit
             let title = p.font_with_face(.Body, ui.FACE_MEDIUM)
             let font = ui.Font.aligned(p.size(.Body), ui.FACE_TABULAR_MONO, .Right)
             v.text_box("name", c.name, .Fill, .Hug, v.style(ui.Style { font: title, color: .Some(ink) }))
-            v.text_box("value", value, .Fixed(49.0), .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
+            v.text_box("value", value, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(p.secondary) }))
             v.text_box("percent", percent, .Fixed(44.0), .Hug, v.style(ui.Style { font, color: .Some(ink) }))
             v.decorative()
         }

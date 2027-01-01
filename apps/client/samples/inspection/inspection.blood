@@ -84,7 +84,7 @@ pub layer Inspections: client.inspections.Inspections {
                     gpu: .Some(api.MachineStatsGpu {
                         model: .Some("Apple M4 Pro"), cores: .Some(20), used_percent: .Some(4.0), history: history(.GPU)
                     })
-                    memory: api.MachineStatsUsage { used_bytes: 33715493273, total_bytes: 51539607552 }
+                    memory: api.MachineStatsUsage { used_bytes: 33715493274, total_bytes: 51539607552 }
                     disk: .Some(api.MachineStatsUsage { used_bytes: 612400000000, total_bytes: 994660000000 })
                 }))
             }

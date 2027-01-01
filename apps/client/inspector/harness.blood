@@ -70,6 +70,7 @@ fn State.draw_harness(s: State, online: bool, w: f32, p: kit.Palette, mut v: ui.
             }
         }
     }
+    v.spacer("section-gap", .Fixed(1.0), .Fixed(3.0))
     if s.heading(.Context, w, p, mut v) {
         kit.group(mut v, "context", "", r.context.status(online), b, p) { mut v =>
             let rows: Vec<kit.Description> = []

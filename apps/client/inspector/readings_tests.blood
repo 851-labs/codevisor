@@ -120,12 +120,17 @@ test "reserved space reduces free capacity once and deferred tools always come l
 test "the history caption uses the actual sample interval and ignores reversed clocks" {
     let a = api.MachineLoadSample { at: "2026-01-01T11:55:03Z", used_percent: 5.0 }
     let b = api.MachineLoadSample { at: "2026-01-01T12:00:00Z", used_percent: 8.0 }
-    assert span([a, b]) == " · last 5 min"
-    assert span([b, a]).is_empty() && span([a]).is_empty()
+    assert span([a.clone(), b.clone()]) == " · last 5 min"
+    assert span([b, a.clone()]).is_empty() && span([a]).is_empty()
 }
 test "memory uses binary gigabytes and disk uses decimal gigabytes" {
-    let memory = api.MachineStatsUsage { used_bytes: 33715493273, total_bytes: 51539607552 }
+    let memory = api.MachineStatsUsage { used_bytes: 33715493274, total_bytes: 51539607552 }
     let disk = api.MachineStatsUsage { used_bytes: 612400000000, total_bytes: 994660000000 }
     assert capacity(memory, 1073741824) == "31.4 GB of 48 GB"
     assert capacity(disk, 1000000000) == "612.4 GB of 994.66 GB"
+}
+test "context percentages round half to even in either direction" {
+    assert share_tenths(41300, 200000) == 206
+    assert share_tenths(3100, 200000) == 16
+    assert share_tenths(0, 0) == 0
 }

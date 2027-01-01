@@ -33,9 +33,10 @@ fn draw_limit(
         if !hint.is_empty() {
             v.spacer("caption", .Fixed(1.0), .Fixed(4.0))
             let ink = v.style(ui.Style { font: p.font(.Caption), color: .Some(p.secondary) })
-            v.text_box("reset", hint, .Fill, .Hug, ink)
+            let caption = hint.replace(" ", " ").replace(" · ", " · ")
+            v.text_box("reset", caption, .Fill, .Hug, ink)
         }
-        v.spacer("end", .Fixed(1.0), .Fixed(12.0))
+        v.spacer("end", .Fixed(1.0), .Fixed(14.0))
     }
 }
 fn tokens(n: i64) -> str {
