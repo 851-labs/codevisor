@@ -19,9 +19,8 @@ fn State.open_viewer(
         return
     }
     s.make_room(target)
-    s.windows.next_viewer += 1
     s.windows.viewers.push(ViewerWindow {
-        id: s.windows.next_viewer, machine: machine.clone(), title: title.clone()
+        id: std.sync.next_unique_id(), machine: machine.clone(), title: title.clone()
         display: .Active(client.desktop.State.open(machine.clone(), move target))
     })
 }

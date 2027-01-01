@@ -1,5 +1,12 @@
 namespace client.desktop
 
+@derive(Copy, Eq, std.Json) pub struct PictureSize { pub width: u64, pub height: u64 }
+
+fn PictureSize.aspect(size: PictureSize) -> f32 {
+    if size.width == 0 || size.height == 0 { return 1.6 }
+    std.num.min(2.0, std.num.max(1.0, size.width.to_f32() / size.height.to_f32()))
+}
+
 /// Only user choices. Never persist a grant, pending action, frame or clipboard content.
 // Independent: any display size can be used with either destination for screenshots.
 @derive(Eq, std.Json) pub struct Choices {
@@ -7,9 +14,16 @@ namespace client.desktop
     pub display: str = ""
     pub volume: u8 = 100
     pub local_screenshots: bool = true
+    @std.Json(omit_empty: true) pub picture: Option<PictureSize> = .None
+    @std.Json(omit_empty: true) pub connected_ms: Option<i64> = .None
+    @std.Json(omit_empty: true) pub view_only: Option<bool> = .None
+    @std.Json(omit_empty: true) pub receive_copies: Option<bool> = .None
     pub dynamic: bool = false
 }
-pub enum Edit { LocalScreenshots(bool), Dynamic(bool), Sound(u8), Display(str) }
+pub enum Edit {
+    LocalScreenshots(bool), Dynamic(bool), Sound(u8), Display(str)
+    Connected, Picture(PictureSize), ViewOnly(bool), ReceiveCopies(bool)
+}
 
 pub fn choices(raw: str, machine: str) -> Choices {
     // An unreadable preference has no usable choices. Start from the safe defaults for this machine.
@@ -24,12 +38,16 @@ pub fn choices(raw: str, machine: str) -> Choices {
     Choices { machine: machine.clone() }
 }
 
-pub fn remember(raw: str, machine: str, changes: Vec<Edit>) -> str {
+pub fn remember(raw: str, machine: str, changes: Vec<Edit>, now_ms: i64 = 0) -> str {
     // An unreadable preference has no usable choices. Start from the safe defaults for this machine.
     let list = std.json.decode<Vec<Choices>>(raw) ?? []
     let item = choices(raw, machine)
     for change in changes {
         match change {
+            .Picture(size) => item.picture = .Some(size)
+            .Connected => if now_ms > 0 { item.connected_ms = .Some(now_ms) }
+            .ViewOnly(view) => item.view_only = .Some(view)
+            .ReceiveCopies(receive) => item.receive_copies = .Some(receive)
             .Sound(level) => item.volume = std.num.min(100u8, level)
             .Display(display) => item.display = display.clone()
             .LocalScreenshots(local) => item.local_screenshots = local
@@ -48,4 +66,22 @@ test "Display, sound and resolution choices are independent for each machine" {
     assert choices(c, "a") == Choices { machine: "a", display: "panel", dynamic: true, volume: 25 }
     assert choices(c, "b") == Choices { machine: "b", volume: 0 }
     assert choices("bad", "a") == Choices { machine: "a" }
+}
+
+test "the previous preference row survives the new choices" {
+    let v1 = r#"[{"machine":"a","display":"left","volume":20,"local_screenshots":false,"dynamic":true}]"#
+    let saved = choices(v1, "a")
+    assert saved.volume == 20 && saved.display == "left" && !saved.local_screenshots && saved.dynamic
+    let size = PictureSize { width: 1024, height: 768 }
+    let raw = remember(v1, "a", [.Picture(size), .Connected, .ViewOnly(false), .ReceiveCopies(true)], 1234567)
+    let item = choices(raw, "a")
+    assert item.picture == .Some(size) && item.connected_ms == .Some(1234567)
+    assert item.view_only == .Some(false) && item.receive_copies == .Some(true)
+    assert choices(raw, "b") == Choices { machine: "b" }
+}
+
+test "the inspector keeps a portrait preview square and an ultrawide preview within two to one" {
+    assert PictureSize { width: 1440, height: 2560 }.aspect() == 1.0
+    assert PictureSize { width: 5120, height: 1440 }.aspect() == 2.0
+    assert PictureSize { width: 1600, height: 1000 }.aspect() == 1.6
 }

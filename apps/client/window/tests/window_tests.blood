@@ -1251,19 +1251,22 @@ test "reopening a machine raises its window and closing a Mac leaves the Linux v
     d.page.state.open_viewer(a, "First", .Vnc)
     assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
     d.page.state.open_viewer(b, "Second", .Native(""))
-    assert d.page.state.screen() is .Some(.Window(2))
-    assert d.page.state.vnc_windows() == [1]
-    d.send_msg(.Viewer(2, .Close))
-    assert d.page.state.vnc_viewer(1)
+    let first = d.page.state.windows.viewers[0].id
+    let .Some(.Window(mac)) = d.page.state.screen() else { return assert false }
+    assert d.page.state.vnc_windows() == [first]
+    d.send_msg(.Viewer(mac, .Close))
+    assert d.page.state.vnc_viewer(first)
     assert d.page.state.screen_window() is .Main
     d.page.state.open_viewer(b, "Second", .Vnc)
-    assert d.page.state.vnc_windows() == [1, 3]
-    d.send_msg(.Viewer(1, .Input(.Stop)))
-    assert d.page.state.vnc_windows() == [3]
-    d.send_msg(.Viewer(1, .Resume))
-    assert d.page.state.vnc_windows() == [1, 3]
-    d.send_msg(.Viewer(1, .Close))
-    assert d.page.state.vnc_windows() == [3]
+    let second = d.page.state.windows.viewers[1].id
+    assert mac != second && first != second
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Input(.Stop)))
+    assert d.page.state.vnc_windows() == [second]
+    d.send_msg(.Viewer(first, .Resume))
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Close))
+    assert d.page.state.vnc_windows() == [second]
 }
 
 test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {

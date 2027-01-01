@@ -16,7 +16,6 @@ struct Windows {
     /// Counts how often the main one was asked to come to the front.
     raised: u64 = 0
     viewers: Vec<ViewerWindow> = []
-    next_viewer: u64 = 0
 }
 pub enum Msg {
     SaveDrafts(u64)

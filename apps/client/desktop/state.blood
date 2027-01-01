@@ -10,6 +10,9 @@ pub enum Msg {
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
+/// Only an explicit open may request the remembered mode. Reconnects stay view-only.
+enum ModeIntent { None, RestoreControl, Asking }
+enum CopyMode { Off, OnGrant, Receiving }
 enum Tap { Idle, AwaitingControl(client.desktops.SystemKey) }
 enum Pointer { Away, Here(u16, u16, u8) }
 pub enum Transport { Vnc, Native(str) }
@@ -30,9 +33,12 @@ pub struct State {
     priv local_screenshots: bool = true
     priv resolution: Resolution = .Fixed
     priv edits: Vec<Edit> = []
+    priv mode: ModeIntent = .None
+    priv preferred_size: Option<PictureSize> = .None
+    priv last_connected: Option<i64> = .None
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
-    priv receive_copies: bool = false
+    priv copies: CopyMode = .Off
     priv clipboard: Option<str> = .None
 }
 
@@ -54,7 +60,7 @@ priv fn State.connect(mut s: State) {
     s.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
     s.clear_screen()
     s.pointer = .Away
-    s.receive_copies = false
+    s.copies = .Off
     s.timing = Timing {}
     s.requests.push(.Open(s.machine.clone()))
 }
@@ -75,13 +81,17 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Submitted(ns) => s.timing.submit(ns)
         .Connect => s.connect()
         .Stop => {
-            s.receive_copies = false
+            s.copies = .Off
             s.requests.push(.Close)
             s.details = .Closed
             s.connection = .Off
             s.clear_screen()
         }
         .Restore(saved) => if saved.machine == s.machine.text {
+            s.preferred_size = saved.picture
+            s.last_connected = saved.connected_ms
+            s.copies = if saved.receive_copies == .Some(true) { .OnGrant } else { .Off }
+            s.mode = if saved.view_only == .Some(false) { .RestoreControl } else { .None }
             s.local_screenshots = saved.local_screenshots
             s.resolution = if saved.dynamic { .Following } else { .Fixed }
             if s.transport is .Native(_) { s.controls.restore_volume(saved.volume) }
@@ -112,23 +122,31 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Mode(i) => {
             if !(s.connection is .Live { .. }) { return }
             s.tap = .Idle
+            s.mode = .None
             if i == 0 {
+                s.edits.push(.ViewOnly(true))
                 s.release_input()
                 let _ = s.connection.on(.ControlChanged(.ViewOnly), 0)
-                s.receive_copies = false
+                s.copies = .Off
                 s.requests.push(.Release)
-            } else { s.requests.push(.Control) }
+            } else {
+                s.mode = .Asking
+                s.requests.push(.Control)
+            }
         }
         .Details(m) => s.details.on(m, mut c)
         .Copies => if s.transport is .Native(_) && s.connection.accepts_input() {
-            s.receive_copies = !s.receive_copies
-            s.requests.push(.ReceiveCopies(s.receive_copies))
+            let enable = !(s.copies is .Receiving)
+            s.copies = if enable { .Receiving } else { .Off }
+            s.edits.push(.ReceiveCopies(enable))
+            s.requests.push(.ReceiveCopies(enable))
         }
         .CopiesUnavailable => {
-            s.receive_copies = false
+            s.edits.push(.ReceiveCopies(false))
+            s.copies = .Off
             s.toasts.show(kit.Toast { text: "Can’t receive copies. Try reconnecting." }, mut c) { m => .Toast(m) }
         }
-        .SharedCopy(text) => if s.receive_copies && s.connection.accepts_input() { c.copy_text(move text) }
+        .SharedCopy(text) => if s.copies is .Receiving && s.connection.accepts_input() { c.copy_text(move text) }
         .Send => if s.connection.accepts_input() { s.requests.push(.SendClipboard) }
         .Get => if s.transport is .Native(_) {
             if s.connection.accepts_input() { s.requests.push(.ReadClipboard) }
@@ -149,6 +167,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
             if state is .Reconnecting { .. } { s.timing = Timing {} }
 
+            s.remember_session(state)
             if s.tap is .AwaitingControl(key) && state.accepts_input() { s.requests.push(.System(key)) }
             if !(state is .Live { control: .Requesting, .. }) { s.tap = .Idle }
             if !(state is .Live { .. }) {
@@ -158,7 +177,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
             if !state.accepts_input() && s.resolution.follows() { s.resolution = .Following }
             if !state.accepts_input() {
-                s.receive_copies = false
+                if s.copies is .Receiving || state is .Reconnecting { .. } | .Off | .Failed(_) { s.copies = .Off }
                 s.timing.key = .Idle
                 s.pointer = .Away
                 s.modifiers = ui.Mods {}
@@ -168,6 +187,11 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Picture(image, number) => {
             if s.connection is .Off | .Failed(_) | .Reconnecting { .. } { return }
+            let size = PictureSize { width: image.width, height: image.height }
+            if s.preferred_size != .Some(size) {
+                s.preferred_size = .Some(size)
+                s.edits.push(.Picture(size))
+            }
             s.picture = .Some(image)
             s.timing.upload(number)
         }
@@ -189,8 +213,26 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     }
 }
 
+priv fn State.remember_session(mut s: State, next: client.desktops.Connection) {
+    if next is .Live { .. } && !(s.connection is .Live { .. }) { s.edits.push(.Connected) }
+    if next is .Reconnecting { .. } | .Off | .Failed(_) { s.mode = .None }
+    if s.mode is .Asking && next is .Live { control, .. } && !(control is .Requesting) {
+        if control is .Granted { s.edits.push(.ViewOnly(false)) }
+        s.mode = .None
+    }
+    if s.mode is .RestoreControl && next is .Live { control, .. } {
+        s.mode = .None
+        if control is .ViewOnly { s.requests.push(.Control) }
+    }
+    if s.transport is .Native(_) && next.accepts_input() && s.copies is .OnGrant {
+        s.copies = .Receiving
+        s.requests.push(.ReceiveCopies(true))
+    }
+}
+
 /// A hidden Linux desktop keeps decoding, but it cannot take control or count a presentation.
 pub fn State.hidden_batch(mut s: State) -> Batch {
+    s.mode = .None
     s.requests.retain { job =>
         job is .Key(_, false) | .Pointer(0, _, _) | .Release | .Close
     }
