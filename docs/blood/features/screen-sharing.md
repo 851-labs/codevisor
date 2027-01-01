@@ -1,5 +1,38 @@
 # Screen sharing, host and remote desktops
 
+## Left
+
+- [ ] (M) Open a running Linux desktop from New Tab and in a split, switch tabs and return to the right machine. Check both layouts against Swift with a live desktop.
+- [ ] (M) Preview a live desktop from the Machine card without sending input, then open it in a tab or window. Match the light and dark Machine card pictures.
+- [ ] (M) Reopen the same window for the same machine and keep two machines visible at once. Today starting another viewer pauses the first.
+- [ ] (M) Offer the right desktop for the machine. Explain when the machine is missing, unsupported or has no desktop, and keep me from viewing this Mac through itself.
+- [ ] (L) View a real Mac from Linux, Mac and Windows. Check the first picture, cursor position, sharp text and smooth updates with HEVC and H.264. Explain what an older Mac needs if I cannot decode HEVC. waits for client-mac and client-windows
+- [ ] (M) Take control of a Mac, click, drag, scroll, type and release keys without leaving keys or buttons held when I switch displays, lose control or return to View Only. waits for client-mac
+- [ ] (M) Select a Mac display, see progress, dismiss a failed switch and keep my preferred display when it is unplugged. Restore the right display in each pane. waits for client-mac
+- [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
+- [ ] (M) Remember my picture size, last connection, viewing mode and clipboard choice separately for each machine, without restoring an old control grant.
+- [ ] (S) Check remembered display, volume, screenshot and Auto Fit choices after reopening a real Mac session. waits for client-mac
+- [ ] (M) Copy text both ways automatically when I enable Shared Clipboard. Today Receive Copies only listens for Mac changes. Keep private items out and stop on loss of control.
+- [ ] (M) Send and get text manually on a Mac, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
+- [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
+- [ ] (S) Check manual Send and Get against the clipboard inside a running Linux desktop, including changes made there.
+- [ ] (M) Fit a Mac display to my window, follow window resizes and tell me why resizing is unavailable or refused. waits for client-mac
+- [ ] (S) Use Apps, Mission Control and Show Desktop on a real Mac, including when I first need to request control. waits for client-mac
+- [ ] (M) Honor my customized screenshot shortcuts and check local and remote capture on Mac and Windows. waits for client-mac and client-windows
+- [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it.
+- [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
+- [ ] (S) Check the Linux reconnect, View Here and stopped screens against Swift after a real interruption, takeover and stop.
+- [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
+- [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-control and client-mac
+- [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-control and client-mac
+- [ ] (M) Read Connection Details on a real session, including route, engine, round trip, recovery, connection time, streams, dimensions, received, shown and skipped pictures, key delay and capture, encode and decode timings. Leave unknown values blank. waits for client-mac
+- [ ] (M) Replace an outdated Linux desktop or remove a managed one after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
+- [ ] (S) Stop sharing an existing unmanaged Linux desktop without closing its programs. Check the result separately from removal.
+- [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
+- [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
+- [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-control and client-mac
+- [ ] (M) After a stop, crash or replacement, release held input, stop sound and capture, remove temporary displays and let the Mac sleep again. waits for client-control and client-mac
+
 ## Desktop lifecycle
 
 - Open Desktop via new tab, inspector card or own window per machine. Preview before opening. Show unsupported, no desktop, missing target and local Mac exclusion. Distinguish native Mac sharing from a hosted Linux desktop. For Linux offer Set Up, Open Terminal, install Xfce/TigerVNC, start, retry and replace outdated setup. Confirm replace/remove closes running apps. Stop sharing an unmanaged desktop separately.
