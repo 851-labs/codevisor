@@ -24,6 +24,8 @@ The renderer takes any GPU with Vulkan or OpenGL, and Mesa's software driver wit
 
 `./b test PATH` runs the tests of a package, a folder or a file. `--live` runs those with `@tag("live")`, which use real files, processes, windows or clocks, and `--all` both. `--callers` adds the tests of what uses that code. Without a path it runs all tests, in groups. A test that passed runs again only when something that it can reach has changed.
 
+Blood runs one test command at a time in a store, its memory of a worktree. So a second `./b test` takes another store while the first one runs, and a third one a third. A store takes about 100 MB for a small package and can grow to 2 GB for the engine, and the first run in it compiles more than the next ones. A fourth command waits. Name all paths in one command when you want them all: what they share is then checked once. Split them to see one result sooner. `--last` and `--failed` look in the store of the command that began last. Calling the compiler's own `blood test` always waits.
+
 A random test that fails prints `MISO_REPLAY=` and a token. Before `./b test` and the file of the test, that takes the same few steps again.
 
 `./b style` checks what the compiler doesn't, in a second or two. `./b style --help` lists the rules.

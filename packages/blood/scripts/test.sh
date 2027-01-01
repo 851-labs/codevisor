@@ -10,6 +10,8 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 shift
 # Some tests start small Mac programs. They stay behind every window too.
 export MISO_BACKGROUND=1
+# Beside other builds a test takes longer than alone, and that is no failure.
+export BLOOD_TEST_TIMEOUT_MS="${BLOOD_TEST_TIMEOUT_MS:-90000}"
 has_callers=no which=ordinary
 for argument in "$@"; do
     shift
@@ -56,14 +58,36 @@ if [ $# = 0 ]; then
     # It runs two groups at once.
     BLOOD_JOBS=$(((${BLOOD_JOBS:-4} + 1) / 2)) exec sh "$scripts/tool.sh" test_all "$@"
 fi
-case " $* " in *" --tag "* | *" --tag="*) ;; *)
+case " $* " in *" --tag "* | *" --tag="* | *" --last "*) ;; *)
     case "$which" in ordinary) set -- "$@" --skip-tag live ;; live) set -- "$@" --tag live ;; esac ;;
 esac
+# Blood runs one test command at a time in a store. While another one runs, this one takes a store of its own, which
+# makes the first run there slower and costs disk: 100 MB for a small package. With all of them taken it waits.
+store=
+take_store() {
+    mkdir -p build/test-stores
+    for name in main side-1 side-2; do
+        exec 9>>"build/test-stores/$name"
+        if command -v lockf >/dev/null; then lockf -s -t 0 9 || continue
+        elif command -v flock >/dev/null; then flock -n 9 || continue
+        fi
+        store=$name
+        break
+    done
+    echo "${store:-main}" >build/test-stores/last
+}
+case " $* " in
+*" --slot "* | *" --db "* | *" --db="*) ;;
+# What ran last is in the store where it ran.
+*" --last "* | *" --failed "*) store=$(cat build/test-stores/last 2>/dev/null || echo main) ;;
+*) if [ -z "${BLOOD_DB:-}" ]; then take_store; fi ;;
+esac
+case "$store" in side-*) set -- "$@" --slot "$store" ;; esac
 result=0
 if [ "$runner" = windows-ui ]; then
     node "$scripts/test-ui-windows.mjs" "$blood" "$@" || result=$?
 else
-    "$blood" test "$@" || result=$?
+    "$blood" test "$@" 9>&- || result=$?
 fi
 if [ "$result" != 0 ] && [ "$which" = ordinary ]; then
     echo "test: live tests were left out. --live runs those, and --all both." >&2
