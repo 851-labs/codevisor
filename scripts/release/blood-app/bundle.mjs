@@ -8,14 +8,14 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { infoPlist } from "./identity.mjs"
 
 const repo = join(import.meta.dirname, "../../..")
 const macApp = join(repo, "apps/macos/Codevisor")
 
-export function bundleApp({ folder, program, updater, icons, server, ...about }) {
+export function bundleApp({ folder, program, updater, icons, server, libraries = [], ...about }) {
   if (!existsSync(join(server, "darwin-arm64/main.js"))) {
     throw new Error(`There is no server for this Mac in ${server}`)
   }
@@ -23,6 +23,11 @@ export function bundleApp({ folder, program, updater, icons, server, ...about })
   const resources = join(contents, "Resources")
   rmSync(folder, { recursive: true, force: true })
   addProgram(program, join(contents, "MacOS/Codevisor"))
+  for (const library of libraries) {
+    const name = basename(library)
+    if (!name.endsWith(".dylib")) throw new Error(`Expected a dynamic library: ${name}`)
+    copyFileSync(library, join(contents, "MacOS", name))
+  }
   addProgram(updater, join(contents, "Helpers/codevisor-update"))
   addProgram(
     join(macApp, "Resources/codevisor-server-agent"),
