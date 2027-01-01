@@ -11,7 +11,7 @@ pub fn clear_outputs(data: str) needs { std.sys.Fs } {
 fn output_path(data: str, id: str) -> str { "$data/$FOLDER/$id.log" }
 
 fn Job.write_down(job: Job, text: str) needs { std.sys.Fs } {
-    if !job.is_detached { return }
+    if !job.is_detached() { return }
     let _: Option<()> = try server.files.append(job.output_path, std.bytes.of_str(text))
 }
 
@@ -24,6 +24,6 @@ fn Job.history(job: Job) -> str {
 }
 
 fn Job.ending(job: Job) -> str {
-    if job.error is .Some(error) { return "[${job.state}] $error\n" }
-    "[$COMPLETED] ${job.report_body()}\n"
+    if job.error() is .Some(error) { return "[${job.state()}] $error\n" }
+    "[completed] ${job.report_body()}\n"
 }

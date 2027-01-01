@@ -1,0 +1,32 @@
+namespace server.jobs
+
+priv fn example() -> Job {
+    let job = Job { id: "job", chat: "chat", description: "count", started_at: "start", output_path: "unused", timeout_ms: 1000, began_ns: 0 }
+    job.phase.on(.Detach)
+    job
+}
+
+test "a finished job stays completed past its former deadline" {
+    let board = Board.new()
+    defer Board.release(move board)
+    let job = example()
+    job.finish(.Some(server.values.number(42)), .None, 1000000, "end")
+    let deadline = job.deadline_ns()
+    board.held.with_mutex({ mut jobs => jobs.insert("job", job.clone()) })
+    assert board.stop_at("job", deadline) is .None
+    assert job.report_body() == "42"
+    assert job.shown(deadline).number_of("elapsedMs") == .Some(1.0)
+}
+
+test "the first stop wins even when cancellation collects a job before it settles" {
+    let job = example()
+    job.phase.on(.Stop { reason: .Expired })
+    job.phase.on(.Cancel)
+    assert job.is_collected()
+    assert job.shown(10).is_text("state", "running")
+    job.finish(.Some(server.values.number(42)), .None, 20, "end")
+    let shown = job.shown(30)
+    assert shown.is_text("state", "failed")
+    assert !shown.has("result")
+    assert shown.is_text("error", Stop.Expired.message())
+}
