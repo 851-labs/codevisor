@@ -97,11 +97,13 @@ test "a rejected preference write leaves a later change visible and ignores a st
 
 test "saving a pin after a restart preserves the edit date and a newer remote pin wins" {
     let p = Preferences { transfer: .Ready }
-    p.set("pins", .Some(api.Json.of(["blue"])))
+    let first: Vec<str> = ["blue"]
+    let last: Vec<str> = ["red"]
+    p.set("pins", .Some(api.Json.of(first)))
     p.stamp("desk", 10)
     let again = Preferences.new()
     again.restore(p.record())
-    let newer = change("pins", api.Json.of(["red"]), false, api.SyncTimestamp {
+    let newer = change("pins", api.Json.of(last), false, api.SyncTimestamp {
         wall_ms: 20, device_id: "laptop", counter: 0
     })
     let doc = api.SyncDocument { namespace_: "client-preferences", entries: [newer] }
@@ -112,5 +114,5 @@ test "saving a pin after a restart preserves the edit date and a newer remote pi
     let write = core.RequestId.new(2)
     again.sent(write)
     again.answer(write, .Ok(doc))
-    assert again.get("pins") == .Some(api.Json.of(["red"]))
+    assert again.get("pins") == .Some(api.Json.of(last))
 }
