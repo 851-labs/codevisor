@@ -1,0 +1,32 @@
+namespace server.environment
+
+priv fn sample_answer() -> Answer { Answer { environment: Environment.of(["MODE=sample"]), at: 0 } }
+
+test "an evicted refresh cannot fill a replacement for the same folder" {
+    let folders = Folders {}
+    let first = folders.begin("one", 0, 0)
+    for n in 0..MOST_FOLDERS { let _ = folders.begin("other$n", 0, 0) }
+    let next = folders.begin("one", 0, 0)
+    assert first is .Some(_)
+    assert next is .Some(_)
+    if first is .Some(ticket) { folders.finish(ticket, .Some(sample_answer())) }
+    assert folders.known("one", 0) is .None
+    if next is .Some(ticket) { folders.finish(ticket, .Some(sample_answer())) }
+    assert folders.known("one", 0) is .Some(_)
+}
+
+test "a refused launch leaves both cold and warm folders eligible for retry" {
+    let folders = Folders {}
+    if folders.begin("one", 0, 0) is .Some(ticket) { folders.finish(ticket, .None) }
+    let retry = folders.begin("one", 0, 0)
+    assert retry is .Some(_)
+    if retry is .Some(ticket) { folders.finish(ticket, .Some(sample_answer())) }
+    assert folders.begin("one", 0, FRESH_FOR_NS - 1) is .None
+    let warm = folders.begin("one", 0, FRESH_FOR_NS)
+    assert warm is .Some(_)
+    assert folders.known("one", 0) is .Some(_)
+    assert folders.begin("one", 0, FRESH_FOR_NS) is .None
+    if warm is .Some(ticket) { folders.finish(ticket, .None) }
+    assert folders.begin("one", 0, FRESH_FOR_NS) is .Some(_)
+    assert folders.known("one", 1) is .None
+}

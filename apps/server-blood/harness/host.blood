@@ -97,7 +97,10 @@ priv fn Host.refresh_later(host: Host, refresh: server.environment.Refresh) need
     host.crew.keep(std.sys.Thread.spawn<Refresher, ()>(move refresher, std.sys.Thread.Options {}, |move refresher| {
         refresher.host.environments.refresh(refresher.refresh)
         Refresher.release(move refresher)
-    }), { move refused => Refresher.release(move refused) })
+    }), { move refused =>
+        refused.host.environments.abandon(refused.refresh)
+        Refresher.release(move refused)
+    })
 }
 
 priv fn Refresher.release(move refresher: Refresher) needs { std.sys.Fs } {
