@@ -9,7 +9,17 @@
 __declspec(allocate("uiol$a")) const UiOutlineTable outline_begin = {0};
 __declspec(allocate("uiol$z")) const UiOutlineTable outline_end = {0};
 
+static bool is_wrap_arrow(const uint8_t *name, size_t len) {
+    return len == sizeof "arrow.turn.down.left" - 1 && !memcmp(name, "arrow.turn.down.left", len);
+}
+
 static const UiOutline *outline_named(const uint8_t *name, size_t len, uint32_t *id) {
+    // The kit still requests the system name for Wrap Lines. Its turn is the
+    // horizontal reflection of Go To.
+    if (is_wrap_arrow(name, len)) {
+        name = (const uint8_t *)"codevisor.go-to";
+        len = sizeof "codevisor.go-to" - 1;
+    }
     uint32_t index = 0;
     for (uintptr_t p = (uintptr_t)&outline_begin + sizeof(UiOutlineTable); p < (uintptr_t)&outline_end; p += sizeof(UiOutlineTable)) {
         const UiOutlineTable *table = (const UiOutlineTable *)p;
@@ -54,7 +64,7 @@ static void shape_point(Shape *s, double x, double y, bool cubic) {
 
 #include "../outline_geometry.h"
 
-static bool fill_outline(UiText *t, const UiOutline *k, double heavy, double px, uint32_t w, uint32_t h) {
+static bool fill_outline(UiText *t, const UiOutline *k, double heavy, double px, uint32_t w, uint32_t h, bool reflect) {
     const int stride = (int)w * SAMPLES;
     BITMAPINFO info = { .bmiHeader = { .biSize = sizeof(BITMAPINFOHEADER), .biWidth = stride,
         .biHeight = -(int)h * SAMPLES, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB } };
@@ -85,7 +95,7 @@ static bool fill_outline(UiText *t, const UiOutline *k, double heavy, double px,
                 unsigned ink = 0;
                 for (int j = 0; j < SAMPLES; j++)
                     for (int i = 0; i < SAMPLES; i++) ink += src[j * stride + i] & 255u;
-                out[x] = (uint8_t)((ink + SAMPLES * SAMPLES / 2) / (SAMPLES * SAMPLES));
+                out[reflect ? w - 1 - x : x] = (uint8_t)((ink + SAMPLES * SAMPLES / 2) / (SAMPLES * SAMPLES));
             }
         }
     }
@@ -112,15 +122,16 @@ static void emit_outline(UiText *t, EmitCtx *em, const TextRun *tr, const uint8_
     if (!k) k = outline_named(span + 1, len, &id);
     if (!k) return;
     uint8_t weight = (*span & 15u) == UI_ICON_ULTRALIGHT ? 8u : *span & UI_ICON_WEIGHT_MASK;
+    bool reflect = is_wrap_arrow(span + 1, len);
     // The top bit is unused by font glyphs. Scale changes clear the atlas.
-    uint64_t key = (1ull << 63) | ((uint64_t)id << 40) | ((uint64_t)tr->size_milli << 24) |
+    uint64_t key = (1ull << 63) | ((uint64_t)reflect << 62) | ((uint64_t)id << 40) | ((uint64_t)tr->size_milli << 24) |
                    ((uint64_t)weight << 20) | (w << 10) | h;
     GlyphEntry *e = glyph_slot(t, key);
     if (!e) return;
     if (!e->used) {
         OutlineScale by = outline_scale(tr->size_milli & UI_ICON_LARGE, tr->size_milli & UI_ICON_SMALL);
         double px = points > 0 ? points * t->scale : h * 0.82;
-        if (!atlas_space(t, w, h) || !fill_outline(t, k, outline_weight(weight) + by.weight, px * by.size, w, h)) return;
+        if (!atlas_space(t, w, h) || !fill_outline(t, k, outline_weight(weight) + by.weight, px * by.size, w, h, reflect)) return;
         *e = (GlyphEntry){ .key = key, .used = true, .x = t->shelf_x, .y = t->shelf_y, .w = w, .h = h };
         atlas_commit(t, w, h);
     }
