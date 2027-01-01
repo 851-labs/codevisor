@@ -1,0 +1,25 @@
+namespace client.workspaces
+
+/// Stable across a window closing. The route includes the checkout, tab and split.
+@derive(Eq) pub struct Target {
+    pub machine: MachineId, pub workspace: WorkspaceId, pub tab: str, pub pane: u64
+}
+@derive(Copy, Eq) pub struct Grid { pub cols: u64, pub rows: u64 }
+@derive(Copy, Eq) pub enum Presence { Hidden, Visible, Focused }
+pub enum Attach { Open, Resume { session: str, after: u64 }, Replace(str) }
+pub enum TerminalRequest {
+    Attach(Attach, Grid), Write(str, u64, str), Reply(str, str), Resize(str, Grid)
+    Presence(str, Presence), Ping(str), Clear(str), Detach(str), Close(str)
+}
+pub enum TerminalUpdate {
+    Attached { session: str, acknowledged: u64, sequence: u64, replay: str }
+    Output { sequence: u64, data: str, acknowledged: u64 }, Ack(u64), Pong, Ready, Exit(i32), Archived
+}
+pub enum TerminalEvent {
+    Answer(core.RequestId, Result<TerminalUpdate, api.Failure>)
+    Stream { target: Target, session: str, update: TerminalUpdate }
+}
+pub service Terminals {
+    fn ask(target: Target, request: TerminalRequest) -> core.RequestId
+    fn take_events() -> Vec<TerminalEvent>
+}

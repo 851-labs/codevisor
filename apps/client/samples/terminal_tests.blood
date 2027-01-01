@@ -1,0 +1,32 @@
+namespace client.samples
+
+test "terminal answers keep request identity, replay across detach and reject stale sessions" {
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "sample" }
+        workspace: client.workspaces.WorkspaceId { text: "demo" }, tab: "shell", pane: 1
+    }
+    let grid = client.workspaces.Grid { cols: 100, rows: 30 }
+    provide { Terminals } {
+        let open = client.workspaces.Terminals.ask(target, .Attach(.Open, grid))
+        let start = client.workspaces.Terminals.take_events()
+        let .Answer(id, .Ok(.Attached { session, .. })) = start[0] else { assert false; return }
+        assert id == open && client.workspaces.Terminals.take_events().is_empty()
+        let write = client.workspaces.Terminals.ask(target, .Write(session.clone(), 1, "pwd"))
+        let _ = client.workspaces.Terminals.ask(target, .Detach(session.clone()))
+        let intent = client.workspaces.Attach.Resume { session: session.clone(), after: 1 }
+        let resume = client.workspaces.Terminals.ask(target, .Attach(intent, grid))
+        let _ = client.workspaces.Terminals.ask(target, .Write(session.clone(), 1, "pwd"))
+        let answers = client.workspaces.Terminals.take_events()
+        assert answers.len() == 4
+        assert answers[0] is .Answer(key, .Ok(.Output { .. })) && key == write
+        assert answers[1] is .Answer(_, .Ok(.Ready))
+        let .Answer(key, .Ok(.Attached { replay, acknowledged, .. })) = answers[2] else { assert false; return }
+        assert key == resume && acknowledged == 1 && replay.ends_with("pwd")
+        assert answers[3] is .Answer(_, .Ok(.Ack(1)))
+        let _ = client.workspaces.Terminals.ask(target, .Attach(.Replace(session.clone()), grid))
+        let _ = client.workspaces.Terminals.ask(target, .Clear(session.clone()))
+        let restarted = client.workspaces.Terminals.take_events()
+        assert restarted[0] is .Answer(_, .Ok(.Attached { session: next, .. })) && next != session
+        assert restarted[1] is .Answer(_, .Err(.Refused { .. }))
+    }
+}
