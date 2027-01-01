@@ -22,6 +22,7 @@ pub enum TabAction { Open, Close, Rename(str), Move(u64) }
 @derive(Eq, Show) pub enum Selection { NewChat, Workspace(client.workspaces.WorkspaceId) }
 
 pub struct State {
+    priv family: Family = Family {}
     priv expanded: Vec<client.workspaces.WorkspaceId> = []
     priv strips: Map<client.workspaces.WorkspaceId, Strip> = Map.new<client.workspaces.WorkspaceId, Strip>()
     priv list: kit.navigation.State
@@ -38,6 +39,7 @@ pub fn State.new() -> State {
 }
 /// Shows what is known now. `now` is the time of the frame, for the rows that move.
 pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
+    s.family = family(known, s.groups, selection)
     s.footer = footer(known)
     let selected = selection.row_id()
     if selection is .Workspace(key) && s.expanded.contains(key) && (try s.strips.get(key)) is .Ok(strip)
@@ -49,13 +51,19 @@ pub fn State.show(mut s: State, known: client.workspaces.Snapshot, selection: Se
 /// Changing pages normally only moves the highlight. Rebuild only to reveal a folded destination.
 pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: Selection, now: u64) {
     let id = selection.row_id()
+    if s.family.revealed is .Some(old) && selection != .Workspace(old.clone()) {
+        s.show(known, selection, now)
+    }
     if s.list.item(id).is_some() { s.list.select(id, now); return }
-    if selection is .Workspace(key) && known.workspace(key) is .Some(w) {
+    if selection is .Workspace(key) && known.workspaces.find_index({ one => one.id == key }) is .Some(index) {
+        let root = index
+        while root < s.family.links.len() && s.family.links[root].owner() is .Some(parent) { root = parent }
+        let w = known.workspaces[root]
         let group = if s.grouping(known) == .Machine { Group.Machine(w.machine.clone()) } else {
             Group.project(w)
         }
         let heading = if s.grouping(known) == .Machine { Group.Machines } else { Group.Projects }
-        let section = s.groups.parent(key.text)
+        let section = s.groups.parent(w.id.text)
         s.folded.retain { one => one != group && one != heading && section != .Some(one.id()) }
     }
     s.show(known, selection, now)

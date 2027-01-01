@@ -1,5 +1,18 @@
 namespace client.connection
 
+fn parent_of(x: api.SessionSummary) -> client.workspaces.Parent {
+    if x.is_detached ?? false { return .Root }
+    if x.created_by_agent_id is .Some(id) {
+        let machine = client.workspaces.MachineId { text: x.created_by_agent_machine_id.clone() ?? x.server_id.clone() }
+        return .Created { chat: client.workspaces.ChatId { text: id.clone() }, machine }
+    }
+    if x.forked_from_agent_id is .Some(id) {
+        let machine = client.workspaces.MachineId { text: x.forked_from_agent_machine_id.clone() ?? x.server_id.clone() }
+        return .Fork { chat: client.workspaces.ChatId { text: id.clone() }, machine }
+    }
+    .Root
+}
+
 /// Follow chat owners once per navigation snapshot. A detached or archived parent ends a chain.
 fn hosted(
     all: api.NavigationSnapshot, roots: Vec<client.workspaces.BotSession>
@@ -10,8 +23,11 @@ fn hosted(
     for p in all.projects { let _ = projects.insert(p.id.clone(), p.name.clone()) }
     for home in roots { let _ = homes.insert(home.id.clone()) }
     for chat in all.sessions {
-        if (chat.is_detached ?? false) || (chat.is_archived ?? false) { continue }
-        let parent = chat.created_by_agent_id.clone() ?? chat.forked_from_agent_id.clone() ?? continue
+        if chat.is_archived ?? false { continue }
+        let parent = match parent_of(chat) {
+            .Root => continue
+            .Created { chat: id, .. } | .Fork { chat: id, .. } => id.text.clone()
+        }
         let _ = parents.insert(chat.id.clone(), parent)
     }
     let out = Map.new<str, Vec<client.workspaces.BotAgent>>()
