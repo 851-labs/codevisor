@@ -20,7 +20,9 @@ pub fn State.draw(
             part.draw_pane(size, p, mut v, layout.placement)
         }
         .Desktop(part) => v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
-            part.draw(size, p, mut v)
+            let controls: client.desktop.Controls = if layout.placement is .Window(_) { .Window }
+                else { .Own { left: 0.0, right: 0.0 } }
+            part.draw(size, controls, p, mut v)
         }
         .Side(part) => v.scope("side", { (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut v =>
             part.draw(size, p, mut v)
@@ -100,6 +102,11 @@ pub fn State.pane_controls(s: State, keys: kit.commands.Keymap, size: ui.Size, p
             v.scope("actions", { (move m: client.editor.Msg) -> Msg => .Editor(move m) }) { mut v =>
                 editor.controls(p, mut v)
             }
+        }
+    }
+    if s is .Desktop(part) {
+        v.scope("desktop", { (move m: client.desktop.PaneMsg) -> Msg => .Desktop(move m) }) { mut v =>
+            part.toolbar(size, p, mut v)
         }
     }
     if s is .Review(part) {

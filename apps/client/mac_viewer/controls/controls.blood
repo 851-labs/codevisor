@@ -33,7 +33,9 @@ fn Selection.display(s: Selection) -> str {
 
 fn Sound.volume(s: Sound) -> u8 { if s is .Playing(n) { n } else { 0 } }
 
-priv fn State.volume(mut s: State, volume: u8) {
+/// 0 while it is silent.
+pub fn State.volume(s: State) -> u8 { s.sound.volume() }
+pub fn State.set_volume(mut s: State, volume: u8) {
     if s.sound is .Unavailable || s.sound.volume() == volume { return }
     s.sound = if volume == 0 { .Muted(s.sound.volume()) } else { .Playing(std.num.min(100u8, volume)) }
     s.requests.retain { r => !(r is .Sound(_)) }
@@ -74,8 +76,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.selection = .Switching { previous, target: id.clone() }
             s.requests.push(.Choose(move id))
         }
-        .Volume(level) => s.volume(std.f32.round(std.num.clamp(level, 0.0, 1.0) * 100.0).to_u8())
-        .ToggleSound => s.volume(if s.sound is .Muted(before) { before } else { 0 })
+        .Volume(level) => s.set_volume(std.f32.round(std.num.clamp(level, 0.0, 1.0) * 100.0).to_u8())
+        .ToggleSound => s.set_volume(if s.sound is .Muted(before) { before } else { 0 })
         .Dismiss => if s.selection is .Refused { previous, .. } { s.selection = .Showing(previous.clone()) }
     }
 }

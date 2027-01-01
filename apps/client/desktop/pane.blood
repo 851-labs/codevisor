@@ -33,13 +33,19 @@ pub fn Pane.on(mut s: Pane, move m: PaneMsg, mut c: ui.Cmds<PaneMsg>) {
     }
 }
 
-pub fn Pane.draw(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+/// In the toolbar of the window, for a desktop that is alone in its tab.
+pub fn Pane.toolbar(s: Pane, size: ui.Size, p: kit.Palette, mut v: ui.View<PaneMsg>) {
+    let .Viewing(part) = s else { return }
+    v.scope("viewer", { (move m: Msg) -> PaneMsg => .Viewer(move m) }) { mut v => part.toolbar(size, p, mut v) }
+}
+
+pub fn Pane.draw(s: Pane, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<PaneMsg>) {
     if s is .Viewing(part) {
         let setup = part.transport is .Vnc && part.connection is .Failed(_)
         v.scope("viewer", { (move m: Msg) -> PaneMsg =>
             if setup && m is .Stop { .Setup } else { .Viewer(move m) }
         }) { mut v =>
-            part.draw_content(size, 0.0, 0.0, p, mut v)
+            part.draw_content(size, controls, p, mut v)
         }
         return
     }

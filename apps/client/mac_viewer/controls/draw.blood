@@ -1,27 +1,23 @@
 namespace client.mac_viewer.controls
 
-pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn State.title(s: State) -> str {
     let selected = s.selection.display()
-    let title = if s.selection is .Waiting { "Displays…" } else { "Unavailable" }
-    for d in s.choices { if d.id == selected { title = d.name.clone(); break } }
+    for d in s.choices { if d.id == selected { return d.name.clone() } }
+    "Display"
+}
+
+/// How wide `draw` comes out at most.
+pub fn State.width(s: State) -> f32 { if s.choices.len() < 2 { 0.0 } else { 190.0 } }
+
+/// Which display shows. A Mac with one has nothing to choose.
+pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let switching = s.selection is .Switching { .. }
-    let enabled = !s.choices.is_empty() && !switching
-    let picker = kit.PopUpButton {
-        w: 132.0, size: .Small, is_borderless: true, state: kit.ControlState { is_enabled: enabled }
-    }
-    kit.pop_up_button(mut v, "display", "Display", title, picker, p, .Menu)
     if switching { kit.spinner(mut v, "pending", "Switching display", 14.0, p) }
     if s.selection is .Refused { reason, .. } {
         let dismiss = kit.Button { size: .Small, help: reason.clone(), accessibility_label: "Dismiss: $reason" }
         kit.button(mut v, "failed", "Switch failed", dismiss, p, .Dismiss)
     }
-    let state = kit.ControlState { is_enabled: !(s.sound is .Unavailable) }
-    let action = match s.sound {
-        .Playing(_) => "Mute", .Muted(_) => "Unmute", .Unavailable => "No sound"
-    }
-    kit.button(mut v, "sound", action, kit.Button { size: .Small, state }, p, .ToggleSound)
-    let slider = kit.Slider { w: 74.0, step: 0.05, state }
-    kit.slider(mut v, "volume", "Remote sound volume", s.sound.volume().to_f32() / 100.0, slider, p) { x =>
-        .Volume(x)
-    }
+    if s.choices.len() < 2 { return }
+    let picker = kit.ToolbarPicker { use: kit.ControlState { is_enabled: !switching } }
+    kit.toolbar_picker(mut v, "display", "Display", s.title(), picker, p, .Menu)
 }

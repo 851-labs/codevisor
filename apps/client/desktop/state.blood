@@ -4,10 +4,10 @@ pub enum Msg {
     Mac(client.mac_viewer.controls.Msg), Toast(kit.ToastMsg)
     Copies, CopiesUnavailable, SharedCopy(str)
     Watch(u64), Board(BoardChange), RemoteCopy(str)
-    Keyboard, LocalScreenshots
+    LocalScreenshots, ClipboardMenu, Settings(SettingsMsg)
     Dynamic, Room(u16, u16), Resized(u16, u16), Restore(Choices)
     System(client.desktops.SystemKey)
-    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Fit(u16, u16), Details(kit.PopoverMsg)
+    StillConnecting(u64), Submitted(u64), Connect, Stop, Mode(u64), Send, Get, Details(kit.PopoverMsg)
     Clipboard(str), Connection(client.desktops.Connection), Picture(kit.video.Surface, u64), Notice(str)
     Input(ui.InputEvent, ui.Size), Shape(kit.video.Surface, u16, u16)
 }
@@ -46,6 +46,7 @@ pub struct State {
     priv last_connected: Option<i64> = .None
     priv tap: Tap = .Idle
     priv details: kit.PopoverState = .Closed
+    priv settings: Settings = .Closed
     priv copies: CopyMode = .Off
     priv clipboard: Option<str> = .None
 }
@@ -105,12 +106,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.resolution = if saved.dynamic { .Following } else { .Fixed }
             if s.transport is .Native(_) { s.controls.restore_volume(saved.volume) }
         }
-        .Keyboard => {
-            let menu = ui.Menu.new<Msg>()
-            menu.item("Take screenshots on this computer", .LocalScreenshots)
-            menu.checked(s.local_screenshots)
-            c.pop_up(move menu)
-        }
+        .ClipboardMenu => c.pop_up(s.clipboard_menu())
+        .Settings(m) => s.on_settings(m, mut c)
         .LocalScreenshots => {
             s.local_screenshots = !s.local_screenshots
             s.edits.push(.LocalScreenshots(s.local_screenshots))
@@ -184,7 +181,6 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Get => if s.transport is .Native(_) {
             if s.connection.accepts_input() { s.requests.push(.ReadClipboard) }
         } else if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
-        .Fit(w, h) => if s.connection.accepts_input() { s.requests.push(.Resize(w, h)) }
         .Clipboard(text) => if s.transport is .Vnc && s.connection is .Live { .. } | .Connecting { .. } {
             s.clipboard = .Some(move text)
         }

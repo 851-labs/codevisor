@@ -1,24 +1,17 @@
 namespace client.desktop
 
-priv const BAR: f32 = 52.0
-priv enum Actions { Primary, WithDisplay, Separate }
+/// Where the controls of a desktop are: over its picture, or in the toolbar of the window.
+@derive(Copy, Eq) pub enum Controls { Own { left: f32, right: f32 }, Window }
 
 pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
     let (left, right) = v.look().caption_insets()
-    s.draw_content(size, left, right, p, mut v)
+    s.draw_content(size, .Own { left, right }, p, mut v)
 }
 
-fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Palette, mut v: ui.View<Msg>) {
-    let first = ui.Insets { left: std.num.max(kit.SPACE_M, left), right: std.num.max(kit.SPACE_M, right) }
-    let width = size.w - first.left - first.right + 2.0 * kit.SPACE_M
+fn State.draw_content(s: State, size: ui.Size, controls: Controls, p: kit.Palette, mut v: ui.View<Msg>) {
     let live = s.connection is .Live { .. }
-    let mac_row = s.transport is .Native(_) && live && width < 1420.0
-    let actions = if mac_row && size.w >= 980.0 { Actions.WithDisplay }
-        else if mac_row { Actions.Separate }
-        else if live && width < 940.0 && (s.connection.accepts_input() || s.clipboard is .Some(_)) { Actions.Separate }
-        else { Actions.Primary }
-    let bars = BAR + (if mac_row { BAR } else { 0.0 }) + (if actions is .Separate { BAR } else { 0.0 })
-    let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bars) }
+    let bar = if controls is .Own { .. } { BAR } else { 0.0 }
+    let room = ui.Size { w: size.w, h: std.num.max(1.0, size.h - bar) }
     if s.connection.accepts_input() && s.resolution.follows() {
         let (w, h) = (room.w.to_u16(), room.h.to_u16())
         if !s.resolution.matches(w, h) { v.tell_first(.Room(w, h)) }
@@ -31,35 +24,12 @@ fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Pal
         }
         return
     }
-    let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
-        let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
-        let gap = if s.transport is .Native(_) { kit.SPACE_S } else { kit.SPACE_M }
-        v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first, gap }) { mut v =>
-            if width >= 500.0 { v.text("title", "Desktop", label) }
-            let button = kit.Button { size: .Small }
-            if s.connection is .Live { control, .. } {
-                let modes = kit.title_segments(["View Only", "Control"])
-                let active = if control is .ViewOnly { 0u64 } else { 1u64 }
-                let how = kit.Segmented {}
-                kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
-                if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
-                if s.transport is .Native(_) && !mac_row { s.draw_mac(p, mut v) }
-                if actions is .Primary { s.actions(room, p, mut v) }
-                let anchor = kit.anchor(v, "details")
-                kit.button(mut v, "details", "Connection Details", button, p, .Details(.Toggle(anchor)))
-                kit.button(mut v, "close", "Disconnect", button, p, .Stop)
-            }
-        }
-        if mac_row {
-            v.row("native", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_XS }) { mut v =>
-                s.draw_mac(p, mut v)
-                if actions is .WithDisplay { s.actions(room, p, mut v) }
-            }
-        }
-        if actions is .Separate {
-            v.row("actions", ui.Box { h: .Fixed(BAR), align: .Center, pad, gap: kit.SPACE_S }) { mut v =>
-                s.actions(room, p, mut v)
+        if controls is .Own { left, right } {
+            let first = ui.Insets { left: std.num.max(kit.SPACE_M, left), right: std.num.max(kit.SPACE_S, right) }
+            v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first }) { mut v =>
+                let side = p.metrics.toolbar_control_height
+                s.toolbar(ui.Size { w: size.w - first.left - first.right, h: side }, p, mut v)
             }
         }
         v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -87,46 +57,11 @@ fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Pal
             kit.toast_layer_in(mut v, "notices", s.toasts, room, p) { m => .Toast(m) }
         }
     }
+    s.draw_tips(p, mut v)
+}
+
+/// What opens from the controls. It is over everything else of the window.
+pub fn State.draw_tips(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     s.draw_details(p, mut v)
-}
-
-priv fn State.draw_mac(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
-    v.scope("mac", { (move m: client.mac_viewer.controls.Msg) -> Msg => .Mac(move m) }) { mut v =>
-        s.controls.draw(p, mut v)
-    }
-}
-
-priv fn State.actions(s: State, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
-    let button = kit.Button { size: .Small }
-    if s.transport is .Native(_) {
-        let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
-        kit.icon_button(mut v, "apps", "Apps", .SquareGrid2x2, b, p, .System(.Apps))
-        kit.icon_button(mut v, "mission", "Mission Control", .Rectangle3Group, b, p, .System(.MissionControl))
-        kit.icon_button(mut v, "desktop", "Show Desktop", .Desktopcomputer, b, p, .System(.Desktop))
-    }
-    if s.connection.accepts_input() {
-        if !(ui.key_style() is .Linux) {
-            let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
-            kit.icon_button(mut v, "keyboard", "Keyboard Settings", .Keyboard, b, p, .Keyboard)
-        }
-        let fit = Msg.Fit(room.w.to_u16(), room.h.to_u16())
-        if room.w < 520.0 || (s.transport is .Native(_) && room.w < 680.0) {
-            let b = kit.IconButton { side: 26.0, symbol_size: 15.0 }
-            kit.icon_button(mut v, "fit", "Fit Display", .RectangleCompressVertical, b, p, fit)
-        } else { kit.button(mut v, "fit", "Fit Display", button, p, fit) }
-        let checked: kit.CheckState = if s.resolution.follows() { .On } else { .Off }
-        kit.checkbox(mut v, "dynamic", "Auto Fit", checked, kit.CheckboxStyle {}, p, .Dynamic)
-        kit.button(mut v, "send", "Send Clipboard", button, p, .Send)
-    }
-    if s.transport is .Vnc && s.connection.accepts_input() {
-        let state: kit.CheckState = if s.copies is .Sharing(_, _) { .On } else { .Off }
-        kit.checkbox(mut v, "copies", "Shared Clipboard", state, kit.CheckboxStyle {}, p, .Copies)
-    }
-    if s.clipboard is .Some(_) || (s.transport is .Native(_) && s.connection.accepts_input()) {
-        kit.button(mut v, "get", "Get Clipboard", button, p, .Get)
-        if s.transport is .Native(_) {
-            let state: kit.CheckState = if s.copies is .Receiving { .On } else { .Off }
-            kit.checkbox(mut v, "copies", "Receive Copies", state, kit.CheckboxStyle {}, p, .Copies)
-        }
-    }
+    s.draw_settings(p, mut v)
 }
