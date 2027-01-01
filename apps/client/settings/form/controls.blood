@@ -5,7 +5,6 @@ priv const FIELD_WIDTH: f32 = 220.0
 priv const SECRET_WIDTH: f32 = 180.0
 /// Keys are signs on a Mac and words on a PC, such as Ctrl+Shift+Tab.
 priv fn keys_width() -> f32 { if ui.key_style() is .Mac { 120.0 } else { 150.0 } }
-priv const TEXT_AREA_HEIGHT: f32 = 76.0
 priv const MAX_TEXT_AREA_HEIGHT: f32 = 260.0
 
 /// The controls at the end of a row.
@@ -96,7 +95,8 @@ fn State.draw_wide_control<M: std.Clone + std.Storable>(
         .LongField { prompt, .. } => {
             let .Some(i) = s.editors.find_index({ e => e.0 == r.id }) else { return }
             let look = kit.TextArea {
-                w: place.w - WIDE_INSET * 2.0, h: TEXT_AREA_HEIGHT, max_height: MAX_TEXT_AREA_HEIGHT
+                w: place.w - WIDE_INSET * 2.0, h: r.document_height ?? 76.0
+                max_height: r.document_height ?? MAX_TEXT_AREA_HEIGHT
                 prompt: prompt.clone(), error: problem_of(r), state
             }
             v.scope("control", { (move m: ui.AreaMsg) -> Msg<M> => .TypeLines(r.id.clone(), move m) }) { mut v =>

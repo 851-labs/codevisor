@@ -10,6 +10,7 @@ pub enum Msg {
     /// The keyboard goes from the search or the list to the page.
     EnterPage
     Form(form.Msg<pages.Msg>)
+    SkillSheet(kit.DialogMsg)
     SandboxSheet(kit.DialogMsg)
     Go(places.Link)
     /// Back with -1, Forward with 1.
@@ -30,6 +31,7 @@ pub struct State {
     /// What `place` has on it now, so that `draw` only shows it.
     priv page: rows.Page<pages.Msg>
     priv form: form.State
+    priv skill: SkillLayer = .Closed
     priv sandbox: SandboxLayer = .Closed
     priv list: kit.navigation.State
     priv search: Search = .Idle
@@ -69,6 +71,7 @@ pub fn State.open(
 pub fn State.refresh(mut s: State, known: pages.Known, now: u64) {
     s.page = pages.page(s.place, known)
     s.update_sandbox(known.sandboxes)
+    s.update_skill(known.skills)
     if s.place is .Plugins {
         for key in s.form.entered() {
             if !known.plugins.keeps_field(key) { s.form.forget(key) }

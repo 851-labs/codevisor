@@ -28,6 +28,7 @@ pub fn State.on(
                 if move done is .Some(.Sent(msg, given)) { return s.run(move msg, given, mut cmds) }
             }
         }
+        .SkillSheet(m) => return s.on_skill_sheet(m, mut cmds)
         .SandboxSheet(m) => return s.on_sheet(m, mut cmds)
         .Form(m) => {
             // A click can submit the page before the focused field sends its blur message.

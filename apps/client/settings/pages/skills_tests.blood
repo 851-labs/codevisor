@@ -37,7 +37,7 @@ test "a rejected edit keeps the draft and a stale answer cannot replace it" {
     s.learn(.Answer(client.workspaces.SkillEvent {
         id: next, answer: .List(.Err(.Refused { status: 400, message: "Missing name" }))
     }))
-    assert s.editor is .Edit(_, draft) && draft == "new"
+    assert s.editor is .Edit(_, _, draft) && draft == "new"
     s.on(.Retry)
     assert s.load is .Queued(.Save(_, text)) && text == "new"
     s.on(.Cancel)
@@ -64,4 +64,31 @@ test "an empty Skills list has a single message and no row actions" {
     let list = skill_section(Skills.new())
     assert list.rows.len() == 1 && list.rows[0].title == "No skills yet."
     assert list.rows[0].control is .Buttons { buttons, .. } && buttons.is_empty()
+}
+
+test "a new skill needs only a name and omits blank content" {
+    let s = Skills.new()
+    s.on(.New)
+    s.on(.Text(.Name, "  "))
+    s.on(.Save)
+    assert s.load is .Invalid(_)
+    s.on(.Text(.Name, "Notes"))
+    s.on(.Text(.Content, "  "))
+    s.on(.Save)
+    assert s.load is .Queued(.Create(body)) && body.name == "Notes" && body.content is .None
+    assert s.dialog() is .Some(.Working("Creating…"))
+}
+
+test "changing a skill back to its original content does not save" {
+    let s = Skills.new()
+    let id = core.RequestId.new(7)
+    s.learn(.Started(id, .Read("notes")))
+    s.learn(.Answer(client.workspaces.SkillEvent { id, answer: .Content(.Ok(api.SkillContent { content: "old" })) }))
+    s.on(.Text(.Content, "new"))
+    s.on(.Text(.Content, "old"))
+    s.on(.Save)
+    assert s.load is .Ready
+    assert s.dialog() is .Some(.Edit("old", "old"))
+    s.on(.Cancel)
+    assert s.dialog() is .None
 }
