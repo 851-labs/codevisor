@@ -262,8 +262,7 @@ priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, 
         // It was asked for twice, or the chat was read anew.
         if r.before == .Some(before.clone()) {
             let items = items_of(page)
-            let later = std.mem.replace(mut r.items, items.clone())
-            r.items.append_move(move later)
+            client.chats.prepend_history(mut r.items, items.clone())
             r.before = page.next_before.clone()
             post(l, chat, [.Earlier { items: move items, has_earlier: r.before is .Some(_) }])
         }
