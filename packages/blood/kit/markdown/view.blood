@@ -235,7 +235,7 @@ pub fn State.draw(s: State, p: kit.Palette, mut v: ui.View<Msg>, name: str, w: f
         selection_color: p.selected_text_background(
             s.is_focused
         ), hovered_link: if s.hover is .Link(i) { .Some(i) } else { .None }
-        reveals: [], copied_block: s.copied_block, scroll_areas: s.scroll_areas, tooltips: s.tooltips
+        matches: [], reveals: [], copied_block: s.copied_block, scroll_areas: s.scroll_areas, tooltips: s.tooltips
     }
     let box = v.open_stack("text", ui.Box { w: .Fixed(w), h: .Fixed(h) })
     v.describe_name(name)

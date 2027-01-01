@@ -1,7 +1,9 @@
 /// What of the transcript is at a point.
 namespace transcript
 
-@derive(Copy) struct Hit { pos: kit.markdown.Pos, hover: Hover, scrollable: Option<kit.scroll.HorizontalArea> }
+@derive(Copy) struct Hit {
+    bubble: Option<RowId>, pos: kit.markdown.Pos, hover: Hover, scrollable: Option<kit.scroll.HorizontalArea>
+}
 
 /// What is at a point: the nearest place in the text, whether the point is right on it, and the code
 /// block that would scroll sideways there.
@@ -40,7 +42,11 @@ fn FrameLayout.hit<Msg>(plan: FrameLayout, mut v: ui.View<Msg>, s: State, x: f32
             }
         }
     }
-    .Some(Hit { pos: kit.markdown.Pos { text_index: shown.row, byte: on.byte }, hover: over, scrollable })
+    let bubble: Option<RowId> = if shown.bubble.contains(x - plan.page_size.x, y - shown.y - shown.gap_above)
+        && s.rows[shown.row].shape is .Prompt && !s.rows[shown.row].text.is_empty() {
+        .Some(s.rows[shown.row].id)
+    } else { .None }
+    .Some(Hit { bubble, pos: kit.markdown.Pos { text_index: shown.row, byte: on.byte }, hover: over, scrollable })
 }
 fn under_pointer(hit: Option<Hit>) -> Option<kit.scroll.HorizontalArea> {
     match hit { .Some(spot) => spot.scrollable, .None => .None }
@@ -59,4 +65,22 @@ fn FrameLayout.moving_area(plan: FrameLayout, s: State) -> Option<kit.scroll.Hor
         }
     }
     .None
+}
+
+/// Markdown can finish a link or move one away while the pointer stands still.
+fn FrameLayout.refresh_link(plan: FrameLayout, mut v: ui.View<Msg>, s: State) {
+    if v.input_request is .Some(_) || s.pressed_at is .Some(_) || s.thumb_drag is .Some(_) { return }
+    let id = v.scope_id().child("transcript")
+    if !v.hover_within(v.scope_id()) && s.hover is .Nothing || s.scrollbar is .Some(bar) && bar.over { return }
+    if !(s.hover is .Link { .. }) && !plan.rows.any({ r => !r.doc(s).links.is_empty() }) { return }
+    let .Some(at) = v.place_of(id) else { return }
+    let (x, y) = v.pointer_now()
+    if !at.rect.contains(x, y) { return }
+    let what = match plan.hit(mut v, s, x - at.rect.x, y - at.rect.y) {
+        .Some(hit) => hit.hover
+        .None => Hover.Nothing
+    }
+    if what != s.hover && (what is .Link { .. } || s.hover is .Link { .. }) {
+        v.tell(.Hover { what, bar: false })
+    }
 }

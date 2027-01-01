@@ -140,3 +140,17 @@ test "the shared quote reader accepts a tag only at the start and counts its byt
     assert quote_tag("xxxxxxxxxxxxxxxx role=\"user\" message=\"one\">a</codevisor-quote>") is .None
     assert quote_tag("$source after") == .Some(("one", "Olá", source.len(), false))
 }
+
+/// Copy the complete quotation even when the bubble fits only a snippet.
+fn Row.readable_prompt(row: Row) -> str {
+    if row.quotes.is_empty() { return row.text.clone() }
+    let out = ""
+    let at: u64 = 0
+    for quote in row.quotes {
+        out.push(row.text[at..quote.start.to_u64()])
+        out.push("“${quote.text}”")
+        at = quote.end.to_u64()
+    }
+    out.push(row.text[at..])
+    move out
+}

@@ -50,20 +50,16 @@ fn text_tooltip(mut v: ui.View<Msg>, g: DrawContext, key: str, text: str) {
 }
 
 /// The text of a row, ready to draw.
-fn DrawContext.text_drawing(g: DrawContext, r: RowDrawing) -> kit.markdown.DocPainter {
+fn DrawContext.text_drawing(g: DrawContext, r: RowDrawing, matches: [(u32, u32)]) -> kit.markdown.DocPainter {
     let hover: Option<u32> = if g.s.hover is .Link { row, link } && row == r.shown.row { .Some(link) } else { .None }
     let selected: Option<(u32, u32)> = match g.selection { .Some(s) => s.bytes(r.shown.row), .None => .None }
-    let color = g.selection_color
-    if selected is .None && g.s.highlight.bytes(r.row.id) is .Some(bytes) {
-        selected = .Some(bytes)
-        color = g.p.find_highlight.scale_alpha(0.55)
-    }
     kit.markdown.DocPainter {
         doc: r.doc, layout: r.shown.text_layout, x: r.x, y: r.y, visible_top: r.visible_top
         visible_bottom: r.visible_bottom
         w: g.plan.page_size.column
         p: g.p, now: g.now
-        is_animated: g.animates, selected_bytes: selected, selection_color: color
+        is_animated: g.animates, selected_bytes: selected, selection_color: g.selection_color
+        match_bytes: g.s.highlight.bytes(r.row.id), matches
         hovered_link: hover, reveals: r.row.word_fades, copied_block: if g.s.copied is .Some(.Code(key)) {
             .Some(key)
         } else { .None }

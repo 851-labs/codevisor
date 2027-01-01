@@ -174,7 +174,8 @@ priv fn PostLayout.draw_text<M: std.Clone>(
     let a = kit.markdown.DocPainter {
         doc: s.text.doc, layout: l.text, x: 0.0, y: 0.0, visible_top: -1.0e9, visible_bottom: 1.0e9, w: l.text_w, p
         now: v.now_ns, is_animated: false, selected_bytes: selected
-        selection_color: p.selected_text_background(has_keyboard), hovered_link: look.hovered_link, reveals: []
+        selection_color: p.selected_text_background(has_keyboard), hovered_link: look.hovered_link
+        matches: [], reveals: []
         scroll_areas: tools.areas, tooltips: tips
     }
     kit.place(mut v, "text", ui.Rect.new(l.x, l.text_y, l.text_w, l.text_h)) { mut v =>

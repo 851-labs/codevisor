@@ -95,6 +95,8 @@ pub enum Msg {
     OpenLinkInTab { row: RowId, to: str }
     CopyCode { row: RowId, block: u64, button: u64 }
     /// An answer as Markdown, and without its markup.
+    PromptMenu(RowId)
+    CopyPrompt(RowId)
     CopyAnswer(RowId)
     CopyPlain(RowId)
     CopySelection(kit.markdown.CopyKind)

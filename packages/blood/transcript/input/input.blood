@@ -37,6 +37,9 @@ fn on_input(
         .Down { button, clicks } => {
             if kit.opens_menu(button, e.mods) {
                 let .Some(spot) = hit else { return .Pass }
+                if spot.bubble is .Some(id) && !(s.selection is .Some(sel) && !sel.is_empty() && sel.contains(spot.pos)) {
+                    return .Menu(.PromptMenu(id))
+                }
                 return .Menu(.Menu { pos: spot.pos, link: spot.hover.link(), tools })
             }
             if !(button is .Left) { return .Pass }
@@ -97,7 +100,13 @@ fn on_key(s: State, key: ui.KeyIn, mods: ui.Mods, at: ScrollPosition) -> ui.Repl
     match key {
         .Char { ch } => {
             if !mods.cmd { return .Pass }
-            if ch == 'c' && s.selection is .Some(chosen) && !chosen.is_empty() { return .Send(.CopySelection(.Text)) }
+            if ch == 'c' && s.selection is .Some(chosen) {
+                if !chosen.is_empty() { return .Send(.CopySelection(.Text)) }
+                let row = chosen.head.text_index
+                if row < s.rows.len() && s.rows[row].shape is .Prompt && !s.rows[row].text.is_empty() {
+                    return .Send(.CopyPrompt(s.rows[row].id))
+                }
+            }
             if ch == 'a' { return .Send(.SelectAll) }
             .Pass
         }

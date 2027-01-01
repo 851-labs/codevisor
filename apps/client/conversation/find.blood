@@ -129,16 +129,25 @@ fn State.found(mut s: State, move answer: client.find.Answer, mut cmds: ui.Cmds<
         .Superseded(_) | .Paging(_, _, _) | .Queued(_) | .Ready | .Failed => 0
     }
     r.phase = if r.phase is .Again(_, _, i) { .Queued(i) } else { .Ready }
-    while !r.hits.is_empty() && r.hits[r.hits.len() - 1].row >= from { r.hits.truncate(r.hits.len() - 1) }
-    for hit in hits { r.hits.push(hit) }
-    let reveal = r.aim is .Nearest | .Jump(_, _)
-    if r.current is .Some(i) && i < r.hits.len() && r.hits[i].row < from {
-        s.search = .Open(move r)
-        return
+    // Replacing the streaming tail leaves ranges above it ready to paint.
+    let old = std.mem.replace(mut s.transcript.highlight, .None)
+    let all: Map<transcript.RowId, Vec<(u32, u32)>> = Map.new()
+    if move old is .Match(m) { all = move m.all }
+    while !r.hits.is_empty() && r.hits[r.hits.len() - 1].row >= from {
+        let i = r.hits[r.hits.len() - 1].row
+        if i < s.transcript.rows.len() { let _ = all.remove(s.transcript.rows[i].id) }
+        r.hits.truncate(r.hits.len() - 1)
     }
-    r.current = .None
-    if r.aim is .Keep(id, ordinal) | .Jump(id, ordinal) {
-        r.current = r.hits.find_index({ h => h.ordinal == ordinal && s.transcript.rows[h.row].id == id })
+    for hit in hits {
+        all.push_entry(s.transcript.rows[hit.row].id, (hit.lo, hit.hi))
+        r.hits.push(hit)
+    }
+    let reveal = r.aim is .Nearest | .Jump(_, _)
+    if !(r.current is .Some(i) && i < r.hits.len() && r.hits[i].row < from) {
+        r.current = .None
+        if r.aim is .Keep(id, ordinal) | .Jump(id, ordinal) {
+            r.current = r.hits.find_index({ h => h.ordinal == ordinal && s.transcript.rows[h.row].id == id })
+        }
     }
     if r.current is .None && r.aim is .Jump(_, _) { r.phase = .Failed; s.search = .Open(move r); return }
     if r.hits.is_empty() && r.history.count() > 0 && reveal {
@@ -150,11 +159,16 @@ fn State.found(mut s: State, move answer: client.find.Answer, mut cmds: ui.Cmds<
         let near = s.transcript.start_row()
         r.current = .Some(r.hits.find_index({ h => h.row >= near }) ?? r.hits.len() - 1)
     }
+    if r.current is .Some(i) {
+        let h = r.hits[i]
+        s.transcript.highlight = .Match(transcript.Matches {
+            id: s.transcript.rows[h.row].id, lo: h.lo, hi: h.hi, all: move all
+        })
+    }
     s.display_hit(move r, reveal)
 }
 priv fn State.display_hit(mut s: State, move r: Results, reveal: bool) {
     r.aim = .Passive
-    s.transcript.highlight = .None
     if r.current is .Some(i) {
         let h = r.hits[i]
         let id = s.transcript.rows[h.row].id
