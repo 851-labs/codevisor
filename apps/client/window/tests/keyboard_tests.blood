@@ -182,6 +182,14 @@ test "F6 goes around the regions, and each gives the keyboard to what had it" {
     d.key(.Escape)
     assert keyboard(d) == .Page && d.focused_name() == start
 }
+test "a simulator that moves leaves the keyboard where it is" {
+    let d = open_scenery(.Tabs)
+    d.key(.F(6))
+    let before = d.focused_name()
+    d.send_msg(.SimulatorChanged)
+    rest(mut d)
+    assert keyboard(d) == .Inspector && d.focused_name() == before
+}
 test "arrows in the sidebar show a workspace, Return goes into it, and Escape leaves" {
     let d = open_scenery(.Tabs)
     d.key(.F(6), SHIFT)

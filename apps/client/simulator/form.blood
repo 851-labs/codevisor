@@ -161,7 +161,9 @@ priv fn group(
     kit.form_group(mut v, key, "", "", w, p) { mut v =>
         for i in 0..lines.len() {
             let line = lines[i]
-            let row = kit.FormRow { title: line.title(), is_first: i == 0, min_h: line.least_height(i == 0), w }
+            let row = kit.FormRow {
+                title: line.title(), is_read_by_control: true, is_first: i == 0, min_h: line.least_height(i == 0), w
+            }
             kit.form_row(mut v, line.title(), row, p) { mut v => line.draw(value, id, w, p, mut v) }
         }
     }
