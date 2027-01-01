@@ -25,6 +25,8 @@ namespace client.workspaces
     Working
     /// The agent asked something and waits.
     Question
+    /// The agent waits for a yes to what it wants to do.
+    Approval
     /// It ended, and nobody has looked since.
     Unread
     Failed { reason: str }
@@ -79,7 +81,7 @@ pub fn Workspace.attention(w: Workspace) -> Attention {
 }
 @budget(max_heap_allocs: 0)
 priv fn Attention.urgency(a: Attention) -> u8 {
-    match a { .None => 0, .Working => 1, .Unread => 2, .Failed { .. } => 3, .Question => 4 }
+    match a { .None => 0, .Working => 1, .Unread => 2, .Failed { .. } => 3, .Approval => 4, .Question => 5 }
 }
 
 /// All that is known, in the order in which it shows.
@@ -112,6 +114,8 @@ test "a workspace shows the most urgent of its chats" {
         tabs: [sample_chat("a", .Working), sample_chat("b", .Question), sample_chat("c", .Unread)]
     }
     assert w.attention() == Attention.Question
+    w.tabs[1] = sample_chat("b", .Approval)
+    assert w.attention() == Attention.Approval
     w.tabs = [Tab { id: TabId { text: "t" }, title: "t", content: .Terminal }]
     assert w.attention() == Attention.None
 }

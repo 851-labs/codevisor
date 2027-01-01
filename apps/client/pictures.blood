@@ -78,6 +78,9 @@ priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
 priv fn settings_page(place: settings.places.Place) -> window.Msg {
     .OpenSettings(settings.places.Link { place })
 }
+priv const MAC_OS: u8 = 1
+/// On a Mac the question before closing is a dialog of the system, which no picture catches.
+priv fn Picture.can_be_taken(p: Picture) -> bool { !(p is .CloseWindow) || std.os.target_os() != MAC_OS }
 /// The others are of a window as it opens at first.
 priv fn Picture.width(p: Picture) -> f32 {
     if p is .Drawer | .NarrowSettings { 600.0 } else { window.DEFAULT_SIZE.w }
@@ -88,7 +91,9 @@ fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { Argume
         if !picture_names().contains(name) { fail ArgumentError { reason: "there is no picture called $name" } }
     }
     for look in [ui.Appearance.Light, ui.Appearance.Dark] {
-        for p in Picture.values() { if names.is_empty() || names.contains(p.name()) { a.pictures.push((p, look)) } }
+        for p in Picture.values() {
+            if p.can_be_taken() && (names.is_empty() || names.contains(p.name())) { a.pictures.push((p, look)) }
+        }
     }
     // The next one is taken from the end.
     a.pictures.reverse()

@@ -8,7 +8,8 @@ namespace client.icons
     Laptop, Desktop, Server, Sandbox
     EmptyTab, Chat, Terminal, Browser, File, Changes
     FloatPane, ReturnPane
-    Project, Working, Disconnected, Workspace, Harness, NeedsAnswer, Running, ChatFailed, Unread, Updates
+    Project, Working, Disconnected, Workspace, Harness, Running, ChatFailed, Unread, Updates
+    NeedsAnswer, NeedsApproval
     ClaudeCode, Codex, OpenCode
     ChangedFiles, SplitDiff, UnifiedDiff, NextChange, PreviousChange, Viewed, Unviewed, Expand, Collapse
     ShowUnchanged, Upload
@@ -37,7 +38,8 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .EmptyTab => .TabEmpty, .Chat => .Chat, .Terminal => .Terminal, .Browser => .Web, .File => .File
         .Changes => .Changes
         .ClaudeCode => .Bot, .Codex => .Ai, .OpenCode => .Terminal
-        .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion, .Running => .Working
+        .Workspace => .Workspace, .Harness => .Harness, .NeedsAnswer => .ChatQuestion
+        .NeedsApproval => .Approval, .Running => .Working
         .ChatFailed => .ChatAlert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Disconnected
         .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified

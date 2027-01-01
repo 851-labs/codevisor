@@ -122,7 +122,10 @@ priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {
     std.json.Cursor.new(p.metadata ?? "{}").str_or(name, "") ?? ""
 }
 fn attention_of(x: api.SessionSummary) -> client.workspaces.Attention {
-    if (x.action_required ?? false) || (x.pending_plan_approval ?? false) { return .Question }
+    if x.pending_plan_approval ?? false { return .Approval }
+    if x.action_required ?? false {
+        return if x.action_required_kind is .Some(.Approval | .PlanApproval) { .Approval } else { .Question }
+    }
     match x.sidebar_state ?? .Idle {
         .WaitingForUser => return .Question
         .InProgress => return .Working

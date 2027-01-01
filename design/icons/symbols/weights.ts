@@ -59,7 +59,6 @@ export const WEIGHTS: Readonly<Record<string, number>> = {
   ai: 1.04,
   headset: 1.04,
   account: 0.97,
-  privacy: 0.97,
   archive: 0.97,
   "notifications-unread": 0.97,
   "chat-unread": 0.97,

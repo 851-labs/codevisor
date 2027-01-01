@@ -184,6 +184,7 @@ priv fn leading(w: client.workspaces.Workspace) -> (client.icons.Icon, kit.navig
     match w.attention() {
         .Working => (.Running, .Secondary, "working")
         .Question => (.NeedsAnswer, .Orange, "waits for your answer")
+        .Approval => (.NeedsApproval, .Orange, "waits for your approval")
         .Unread => (.Unread, .Accent, "unread")
         .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
         .None => {
@@ -228,6 +229,7 @@ test "the leading mark and spoken name change together, without a trailing dot" 
     for (state, icon, name) in [
         (client.workspaces.Attention.Working, client.icons.Icon.Running, "working")
         (.Unread, .Unread, "unread"), (.Question, .NeedsAnswer, "waits for your answer")
+        (.Approval, .NeedsApproval, "waits for your approval")
         (.Failed { reason: "Error" }, .ChatFailed, "failed: Error"), (.None, .Codex, "")
     ] {
         w.tabs = [client.workspaces.Tab {

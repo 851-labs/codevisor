@@ -145,6 +145,19 @@ test "bot homes only appear on the bot side with their latest message and attent
     assert bots.len() == 1 && bots[0].attention is .Question && bots[0].preview == "Which branch?"
 }
 
+test "a chat that waits for a yes is told from one that asks something" {
+    for (asks, attention) in [
+        (r#","actionRequired":true"#, client.workspaces.Attention.Question)
+        (r#","actionRequired":true,"actionRequiredKind":"question""#, .Question)
+        (r#","actionRequired":true,"actionRequiredKind":"approval""#, .Approval)
+        (r#","actionRequired":true,"actionRequiredKind":"planApproval""#, .Approval)
+        (r#","pendingPlanApproval":true"#, .Approval), (r#","actionRequiredKind":"approval""#, .None)
+    ] {
+        let all = read_all(records(1, [], [session("a", asks)], [], "")) ?? return assert false
+        assert attention_of(all.sessions[0]) == attention
+    }
+}
+
 test "hosted chats follow their parents and ignore archived and detached children" {
     let chats: Vec<str> = [
         session("a", ""), session("b", r#","createdByAgentId":"a""#)
