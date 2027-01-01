@@ -1,0 +1,146 @@
+namespace client.composer
+
+enum Picker {
+    Initial
+    Reading(core.RequestId)
+    NeedCatalog(client.models.Session)
+    Loading(core.RequestId, client.models.Session)
+    Failed(str)
+    Ready(client.models.Harness)
+    Pending(client.models.Harness, Pick)
+    Saving(core.RequestId, client.models.Harness, Pick)
+    Refused(client.models.Harness, str)
+}
+struct Pick { option: str, previous: str, value: str }
+
+pub fn State.ask(s: State, machine: client.workspaces.MachineId, chat: client.workspaces.ChatId) -> Option<Msg> needs {
+    client.models.Models
+} {
+    let request: client.models.Request = match s.picker {
+        .Initial => .Session(chat.text.clone())
+        .NeedCatalog(session) => .Catalog { harness: .Some(session.harness_id.clone()), cwd: session.cwd.clone() }
+        .Pending(_, pick) => .Choose {
+            chat: chat.text.clone(), option: pick.option.clone(), value: pick.value.clone()
+        }
+        .Reading(_) | .Loading(_, _) | .Failed(_) | .Ready(_) | .Saving(_, _, _) | .Refused(_, _) => return .None
+    }
+    .Some(.Asked(client.models.Models.ask(machine, request)))
+}
+pub fn State.accepts(s: State, e: client.models.Event) -> bool {
+    match s.picker {
+        .Reading(id) | .Loading(id, _) | .Saving(id, _, _) => id == e.id
+        .Initial | .NeedCatalog(_) | .Failed(_) | .Ready(_) | .Pending(_, _) | .Refused(_, _) => false
+    }
+}
+fn State.asked(mut s: State, id: core.RequestId) {
+    if s.picker is .Reading(_) | .Loading(_, _) | .Failed(_) | .Ready(_) | .Saving(_, _, _) | .Refused(_, _) { return }
+    match move std.mem.replace(mut s.picker, .Initial) {
+        .Initial => s.picker = .Reading(id)
+        .NeedCatalog(session) => s.picker = .Loading(id, move session)
+        .Pending(h, pick) => s.picker = .Saving(id, move h, move pick)
+        .Reading(_) | .Loading(_, _) | .Failed(_) | .Ready(_) | .Saving(_, _, _) | .Refused(_, _) => {}
+    }
+}
+fn State.hear(mut s: State, move e: client.models.Event) {
+    if !s.accepts(e) { return }
+    match move e.answer {
+        .Session(.Ok(session)) => s.picker = .NeedCatalog(move session)
+        .Session(.Err(why)) | .Catalog(.Err(why)) => s.picker = .Failed(why.message())
+        .Catalog(.Ok(all)) => {
+            let .Loading(_, session) = s.picker else { return }
+            for h in move all {
+                if h.id != session.harness_id { continue }
+                if session.config_selections is .Some(values) {
+                    for opt in mut h.options {
+                        opt.current = (values.get(opt.id) ?? opt.current).clone()
+                    }
+                }
+                s.picker = .Ready(move h)
+                return
+            }
+            s.picker = .Failed("Harness unavailable")
+        }
+        .Chosen(result) => {
+            if !(s.picker is .Saving(_, _, _)) { return }
+            let .Saving(_, h, pick) = std.mem.replace(mut s.picker, .Initial) else { return }
+            match result {
+                .Ok(_) => s.picker = .Ready(move h)
+                .Err(why) => {
+                    for opt in mut h.options {
+                        if opt.id == pick.option { opt.current = pick.previous.clone() }
+                    }
+                    s.picker = .Refused(move h, why.message())
+                }
+            }
+        }
+    }
+}
+fn State.choose(mut s: State, option: str, value: str) {
+    if s.picker is .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
+        | .Saving(_, _, _) { return }
+    let h = match move std.mem.replace(mut s.picker, .Initial) {
+        .Ready(h) => move h
+        .Refused(h, _) => move h
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
+        | .Saving(_, _, _) => return
+    }
+    for i in 0..h.options.len() {
+        if h.options[i].id != option || h.options[i].current == value { continue }
+        if !h.options[i].choices.any({ c => c.value == value }) { continue }
+        let pick = Pick { option: option.clone(), previous: h.options[i].current.clone(), value: value.clone() }
+        h.options[i].current = value.clone()
+        s.picker = .Pending(move h, move pick)
+        return
+    }
+    s.picker = .Ready(move h)
+}
+fn State.open_picker(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.picker is .Failed(_) { s.picker = .Initial; return }
+    let menu = ui.Menu.new<Msg>()
+    match s.picker {
+        .Ready(h) | .Refused(h, _) => {
+            if s.picker is .Refused(_, reason) { menu.header(reason) }
+            menu.header(h.title)
+            for opt in h.options {
+                menu.line()
+                menu.header(opt.title)
+                let group = ""
+                for item in opt.choices {
+                    if item.group != group { group = item.group.clone(); menu.header(group) }
+                    menu.item(item.title, .Pick(opt.id.clone(), item.value.clone()))
+                    menu.checked(item.value == opt.current)
+                }
+            }
+            cmds.pull_down(move menu)
+        }
+        .Initial | .Reading(_) | .NeedCatalog(_) | .Loading(_, _) | .Failed(_) | .Pending(_, _)
+        | .Saving(_, _, _) => {}
+    }
+}
+priv fn title(h: client.models.Harness) -> str {
+    let text = h.title.clone()
+    if h.options.is_empty() { return "$text · No models" }
+    for opt in h.options {
+        for item in opt.choices {
+            if item.value == opt.current { text = "$text · ${item.title}"; break }
+        }
+    }
+    text
+}
+fn State.draw_picker(s: State, room: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if room < 48.0 { return }
+    let label = match s.picker {
+        .Initial | .Reading(_) => "Loading harness…"
+        .NeedCatalog(_) | .Loading(_, _) => "Loading models…"
+        .Failed(reason) => "$reason · Retry"
+        .Ready(h) => title(h)
+        .Pending(h, _) | .Saving(_, h, _) => "${title(h)}…"
+        .Refused(h, _) => "${title(h)} · Change failed"
+    }
+    let enabled = s.picker is .Ready(_) | .Refused(_, _) | .Failed(_)
+    let o = kit.PopUpButton {
+        size: .Small, is_pull_down: true, is_borderless: true, state: kit.ControlState { is_enabled: enabled }
+    }
+    o.w = std.num.min(room, kit.pop_up_button_width(mut v, label, o, p.metrics))
+    kit.pop_up_button(mut v, "models", "Harness and model", label, o, p, .OpenPicker)
+}

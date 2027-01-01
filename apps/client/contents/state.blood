@@ -16,6 +16,7 @@ pub enum Msg {
 /// What a service says about what a pane shows.
 pub enum PaneEvent {
     Browser(client.links.Answer)
+    Model(client.models.Event)
     Chat(client.chats.ChatEvent), Document(client.workspaces.DocumentEvent), Review(client.workspaces.ReviewEvent)
     Terminal(client.workspaces.TerminalEvent)
 }
@@ -102,6 +103,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
 pub fn State.accepts(s: State, event: PaneEvent) -> bool {
     match event {
         .Browser(e) => s is .Chat(part) && part.awaits_browser(e)
+        .Model(e) => s is .Chat(part) && part.accepts_model(e)
         .Chat(e) => s is .Chat(part) && part.accepts(e)
         .Terminal(e) => s is .Shell(part) && part.accepts(e)
         .Document(e) => s is .Editor(part) && part.accepts(e.id())
@@ -111,6 +113,7 @@ pub fn State.accepts(s: State, event: PaneEvent) -> bool {
 pub fn Msg.event(move event: PaneEvent) -> Msg {
     match move event {
         .Browser(e) => .Chat(.BrowserAnswer(e))
+        .Model(e) => .Chat(.Composer(.Model(move e)))
         .Chat(e) => .Chat(.Event(move e))
         .Terminal(e) => .Shell(.Event(move e))
         .Document(e) => .Editor(.Event(move e)), .Review(e) => .Review(.Event(move e))
@@ -123,11 +126,12 @@ pub fn State.file(s: State) -> Option<str> {
 
 /// `shows` is whether the tab is the selected one.
 pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u64, shows: bool) -> Option<Msg> needs {
-    client.links.Browser
+    client.links.Browser, client.models.Models
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Chat(part) {
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
+        if part.ask_models(space.machine, shows) is .Some(m) { return .Some(.Chat(move m)) }
         let m = part.ask(space.machine, shows) ?? return .None
         return .Some(.Chat(move m))
     }

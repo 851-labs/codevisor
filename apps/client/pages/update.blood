@@ -214,6 +214,7 @@ pub fn State.open_file(mut s: State, path: str, permanent: bool) {
 
 pub fn State.ask(s: State, space: client.workspaces.Workspace) -> Vec<Msg> needs {
     client.links.Browser
+    client.models.Models
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     let out: Vec<Msg> = []

@@ -4,6 +4,7 @@ namespace client.samples
 /// The layers of every service that the window hears from. A new service comes in here and in `client.window.News`.
 pub bundle Everything = {
     Browser, SampleMachines, Filing, Bots, Documents, Files, Media, Exports, Review, Terminals, Chats,
+    Models
     Plugins, Skills, Preferences, Computer
 }
 

@@ -89,3 +89,12 @@ fn State.refused_prompt(s: State) -> Option<str> {
     for w in s.known.waiting { if w.stage is .Refused { .. } { return .Some(w.prompt.id.clone()) } }
     .None
 }
+
+pub fn State.ask_models(s: State, machine: client.workspaces.MachineId, shows: bool) -> Option<Msg> needs {
+    client.models.Models
+} {
+    if !shows || !(s.stage is .Open) { return .None }
+    let m = s.composer.ask(machine, s.chat) ?? return .None
+    .Some(.Composer(move m))
+}
+pub fn State.accepts_model(s: State, e: client.models.Event) -> bool { s.composer.accepts(e) }

@@ -9,7 +9,7 @@ priv const RADIUS: f32 = PAD + SIDE / 2.0
 priv const TOP: f32 = PAD + INSET
 priv const CHROME: f32 = TOP * 2.0 + GAP + SIDE
 priv const MAX_TEXT: f32 = 240.0 - INSET * 2.0
-priv const PROMPT: str = "Ask anything"
+priv const PROMPT: str = "Do something"
 
 pub struct Layout { priv w: f32, priv look: ui.AreaLook, priv flow: ui.TextFlow }
 pub fn Layout.new<M>(s: State, w: f32, p: kit.Palette, mut v: ui.View<M>) -> Layout {
@@ -40,6 +40,10 @@ pub fn State.draw(
             let y = h - SIDE - PAD
             let words = !std.text.trim(s.editor.shown()).is_empty()
             let send = availability != .Running || words
+            let room = x - PAD - 4.0 - if availability == .Running && send { SIDE + 4.0 } else { 0.0 }
+            kit.place(mut v, "configuration", ui.Rect.new(PAD, y + 3.0, room, SIDE)) { mut v =>
+                s.draw_picker(room, p, mut v)
+            }
             if availability == .Running {
                 let left = if send { x - SIDE - 4.0 } else { x }
                 kit.place(mut v, "stop", ui.Rect.new(left, y, SIDE, SIDE)) { mut v =>

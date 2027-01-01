@@ -1,0 +1,6 @@
+/// Words: the harness and configuration a machine offers a composer.
+Package {
+    name: "client.models"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

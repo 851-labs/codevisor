@@ -238,3 +238,23 @@ test "typing in the middle keeps its position when news arrives and the controls
         assert d.page.state.composer.text() == "abc"
     }
 }
+
+test "the input method owns Return through chat updates and the commit undoes in one step" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        d.click("Message")
+        d.type_text("ab")
+        d.key(.Left)
+        d.send_input(.Preedit { text: "に", cursor_start: 3, cursor_end: 3 })
+        say(mut d, .Waiting([]))
+        d.key(.Enter)
+        assert d.page.state.asks.is_empty()
+        assert d.page.state.composer.composing()
+        d.send_input(.Commit { text: "日本", composed: true })
+        assert d.page.state.composer.text() == "a日本b"
+        d.key(.Char { ch: 'z' }, ui.Mods { cmd: true })
+        assert d.page.state.composer.text() == "ab"
+        d.type_text("é")
+        assert d.page.state.composer.text() == "aéb"
+    }
+}

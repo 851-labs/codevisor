@@ -27,8 +27,10 @@ struct Workers {
     filing: std.sync.Mutex<calls.Line<sidebar_server.Question, workspaces.FilingEvent>>
     bots: std.sync.Mutex<calls.Line<bot_server.Question, workspaces.BotEvent>>
     plugins: std.sync.Mutex<calls.Line<library.PluginQuestion, workspaces.PluginEvent>>
+    models: std.sync.Mutex<calls.Line<models.live.Question, models.Event>>
     skills: std.sync.Mutex<calls.Line<library.Question, workspaces.SkillEvent>>
     priv plugins_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.PluginQuestion>, workspaces.PluginEvent>>
+    priv models_end: std.sync.Channel<worker.WorkerEnd<calls.Job<models.live.Question>, models.Event>>
     priv skills_end: std.sync.Channel<worker.WorkerEnd<calls.Job<library.Question>, workspaces.SkillEvent>>
     review: std.sync.Mutex<calls.Line<checkout.ReviewQuestion, workspaces.ReviewEvent>>
     priv filing_end: std.sync.Channel<worker.WorkerEnd<calls.Job<sidebar_server.Question>, workspaces.FilingEvent>>
@@ -54,6 +56,7 @@ fn Workers.open() -> Workers {
     let (filing, filing_end) = calls.Line.open<sidebar_server.Question, workspaces.FilingEvent>()
     let (bots, bots_end) = calls.Line.open<bot_server.Question, workspaces.BotEvent>()
     let (plugins, plugins_end) = calls.Line.open<library.PluginQuestion, workspaces.PluginEvent>()
+    let (models, models_end) = calls.Line.open<models.live.Question, models.Event>()
     let (skills, skills_end) = calls.Line.open<library.Question, workspaces.SkillEvent>()
     let (review, review_end) = calls.Line.open<checkout.ReviewQuestion, workspaces.ReviewEvent>()
     let (documents, docs_end) = calls.Line.open<checkout.DocumentQuestion, workspaces.DocumentEvent>()
@@ -67,6 +70,7 @@ fn Workers.open() -> Workers {
         filing: std.sync.Mutex.new(move filing), filing_end: move filing_end
         bots: std.sync.Mutex.new(move bots), bots_end: move bots_end
         plugins: std.sync.Mutex.new(move plugins), plugins_end: move plugins_end
+        models: std.sync.Mutex.new(move models), models_end: move models_end
         skills: std.sync.Mutex.new(move skills), skills_end: move skills_end
         review: std.sync.Mutex.new(move review), review_end: move review_end
         transfers: move transfers, transfers_end: move transfers_end
@@ -100,8 +104,10 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
                 calls.run_worker<library.PluginQuestion, workspaces.PluginEvent>(k.plugins_end)
             }
         }
+        let models = fork { calls.run_worker<models.live.Question, models.Event>(k.models_end) }
         let skills = fork { calls.run_worker<library.Question, workspaces.SkillEvent>(k.skills_end) }
         defer std.tasks.Task.cancel(move plugins)
+        defer std.tasks.Task.cancel(move models)
         defer std.tasks.Task.cancel(move skills)
         let review = fork { calls.run_worker<checkout.ReviewQuestion, workspaces.ReviewEvent>(k.review_end) }
         defer std.tasks.Task.cancel(move filing)
@@ -122,6 +128,7 @@ fn Workers.run_while(k: Workers, folders: Folders, body: () -> ()) needs {
         let _ = k.filing.with { mut l => l.flush(deadline) }
         let _ = k.bots.with { mut l => l.flush(deadline) }
         let _ = k.plugins.with { mut l => l.flush(deadline) }
+        let _ = k.models.with { mut l => l.flush(deadline) }
         let _ = k.skills.with { mut l => l.flush(deadline) }
         let _ = k.review.with { mut l => l.flush(deadline) }
         let _ = k.transfers.flush(deadline, { id => .Flush(id) })
@@ -134,11 +141,12 @@ fn Workers.close(move k: Workers) {
         documents, docs_end,
         filing, filing_end,
         bots, bots_end,
-        plugins, plugins_end, skills, skills_end,
+        plugins, plugins_end, skills, skills_end, models, models_end,
         review, review_end, machines_end, files, files_end, transfers, transfers_end } = move k
     calls.Line.close(std.sync.Mutex.into_inner(move filing), move filing_end)
     calls.Line.close(std.sync.Mutex.into_inner(move bots), move bots_end)
     calls.Line.close(std.sync.Mutex.into_inner(move plugins), move plugins_end)
+    calls.Line.close(std.sync.Mutex.into_inner(move models), move models_end)
     calls.Line.close(std.sync.Mutex.into_inner(move skills), move skills_end)
     calls.Line.close(std.sync.Mutex.into_inner(move review), move review_end)
     calls.Line.close(std.sync.Mutex.into_inner(move documents), move docs_end)

@@ -3,10 +3,14 @@ namespace client.composer
 
 pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
+    priv picker: Picker = .Initial
     priv field: ui.Id = ui.Id.none()
 }
 @derive(Copy, Eq, Show) pub enum Availability { Unavailable, Ready, Running }
-pub enum Msg { Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed }
+pub enum Msg {
+    Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(str, str)
+    Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
+}
 pub enum Out { Submit(str), Stop }
 
 pub fn State.new() -> State { State {} }
@@ -16,6 +20,10 @@ pub fn State.composing(s: State) -> bool { s.editor.composing() }
 
 pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Asked(id) => s.asked(id)
+        .Model(e) => s.hear(move e)
+        .OpenPicker => s.open_picker(mut cmds)
+        .Pick(option, value) => s.choose(option, value)
         .Mounted { field } => s.field = field
         .Edit(m) => {
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>

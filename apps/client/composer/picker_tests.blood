@@ -1,0 +1,26 @@
+namespace client.composer
+
+test "a rejected model choice restores the previous value without disturbing the editor" {
+    let s = State.new()
+    s.editor.reset("a draft")
+    s.editor.anchor = 1
+    s.editor.head = 3
+    s.picker = .Ready(client.models.Harness {
+        id: "test", title: "Test", options: [client.models.Parameter {
+            id: "model", title: "Model", current: "a", choices: [
+                client.models.Choice { value: "a", title: "First" }
+                client.models.Choice { value: "b", title: "Second" }
+            ]
+        }]
+    })
+    s.choose("model", "b")
+    assert s.picker is .Pending(h, _) && h.options[0].current == "b"
+    s.asked(core.RequestId.new(2))
+    s.hear(client.models.Event { id: core.RequestId.new(1), answer: .Chosen(.Ok(())) })
+    assert s.picker is .Saving(_, _, _)
+    s.hear(client.models.Event {
+        id: core.RequestId.new(2), answer: .Chosen(.Err(.Refused { status: 409, message: "Unavailable" }))
+    })
+    assert s.picker is .Refused(h, _) && h.options[0].current == "a"
+    assert s.text() == "a draft" && s.editor.anchor == 1 && s.editor.head == 3
+}
