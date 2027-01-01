@@ -221,7 +221,9 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         for m in move s.pages[i].ask(space, shows, support) { out.push(.Page(space.id.clone(), move m)) }
     }
     client.chats.Chats.finish_poll()
-    for m in move s.preview.ask() { out.push(.Preview(move m)) }
+    if s.preview.pane() is .Some(key) && !s.pages.any({ page => page.owns_window(key) }) {
+        out.push(.Preview(.Close))
+    } else { for m in move s.preview.ask() { out.push(.Preview(move m)) } }
     out.append_move(s.learned())
     let boxes = s.settings is .Some(page) && page.place().in_list() is .Sandboxes
     s.chosen.archive.poll()

@@ -16,7 +16,7 @@ priv fn groups_for_settings() -> Vec<client.settings.pages.CommandGroup> {
 }
 
 fn State.simulator_commands(s: State) -> Option<client.simulator.Commands> {
-    if s.preview.is_open() || !(s.windows.main is .Front(_)) { return .None }
+    if s.preview.shows_in(.Main) || !(s.windows.main is .Front(_)) { return .None }
     if s.simulator is .Some(part) { return part.commands() }
     let i = s.page_index() ?? return .None
     s.pages[i].simulator_commands()

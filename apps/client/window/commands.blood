@@ -128,7 +128,7 @@ fn State.can_run(s: State, c: Command) -> bool {
     if s.settings is .Some(page) && s.for_settings(c) is .Some(m) { return !(m is .GoInHistory(by)) || page.can_go(by) }
     if !(s.windows.main is .Front(_)) { return c.shows_in_main() && (!(c is .Feed) || s.has_feed()) }
     if c is .ShowCommands && s.simulator_commands() is .Some(items) && items.keyboard { return false }
-    if s.preview.is_open() { return c is .Close | .CloseWindow | .Undo | .Redo }
+    if s.preview.shows_in(.Main) { return c is .Close | .CloseWindow | .Undo | .Redo }
     if s.adds_in(.Main) { return c is .Close | .CloseWindow | .NewChat }
     if c is .Feed { return s.has_feed() }
     if s.inspector.reading() { return c is .Back | .Close | .CloseWindow | .Quit | .ShowWindow }
@@ -187,7 +187,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
     if !(s.windows.main is .Front(_)) && c.shows_in_main() {
         s.show_window()
         // What it shows would be under what was open there.
-        if s.preview.is_open() { s.on_preview(.Close, mut cmds) }
+        if s.preview.shows_in(.Main) { s.on_preview(.Close, mut cmds) }
         if s.adds_in(.Main) { s.handle(.AddProject(.Cancel), mut cmds) }
         // It gives the keyboard to something in there.
         s.windows.between.later.push((.Main, .Run(c.id())))
@@ -197,7 +197,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         if c is .Close { s.handle(.AddProject(.Cancel), mut cmds); return }
         if c is .CloseWindow | .NewChat { s.handle(.AddProject(.Cancel), mut cmds) }
     }
-    if s.preview.is_open() {
+    if s.preview.shows_in(.Main) {
         if c is .Close { return s.on_preview(.Close, mut cmds) }
         if c is .Undo { return s.on_preview(.Undo, mut cmds) }
         if c is .Redo { return s.on_preview(.Redo, mut cmds) }

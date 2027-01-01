@@ -291,6 +291,8 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .Page(id, m) => if s.pages.find_index({ page => page.id() == id }) is .Some(i) {
             let count = s.pages[i].strip().len()
             let child = child_target(m)
+            let host: client.preview.Host = if m is .Content { tab, pane, .. }
+                && s.pages[i].window_of(tab, pane) is .Some(key) { .Pane(key) } else { .Main }
             if m is .Content { msg: .Chat(.InstallPressed(chat, previous)), .. } {
                 s.install_pressed(i, chat, previous)
             }
@@ -309,7 +311,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                 let page = s.pages[i]
                 s.sidebar.follow(s.known, s.shown, page.id(), page.strip(), page.selected_id().to_owned(), now)
             }
-            s.on_page_out(i, move out, mut cmds)
+            s.on_page_out(i, move out, mut cmds, host)
             if child is .Some(target) && s.page_index() == .Some(i) { s.visit_child(target, mut cmds) }
         }
         .Native(m) => s.overlays.natives.on(move m, mut cmds) { move m => .Native(move m) }

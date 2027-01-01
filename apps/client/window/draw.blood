@@ -96,7 +96,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
     let f = s.panes.frame(w, p, mut v)
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("window", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
-        if !s.launch.covered() && !s.preview.is_open() {
+        if !s.launch.covered() && !s.preview.shows_in(.Main) {
             s.commands.strokes.bind(mut v, s.commands.keymap, s.places()) { m => .Keys(m) }
         }
         v.row("panes", ui.Box { h: .Fill }) { mut v =>
@@ -175,7 +175,7 @@ priv fn State.draw_content(s: State, p: kit.Palette, mut v: ui.View<Msg>) {
         v.scope("sandbox archive", { (move m: kit.DialogMsg) -> Msg => .SandboxArchive(move m) }) { mut v =>
             s.chosen.archive.draw(p, mut v)
         }
-        if s.preview.is_open() {
+        if s.preview.shows_in(.Main) {
             v.scope("preview", { (move m: client.preview.Msg) -> Msg => .Preview(move m) }) { mut v =>
                 s.preview.draw(ui.Size { w, h }, p, mut v)
             }

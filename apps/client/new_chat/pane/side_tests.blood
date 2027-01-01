@@ -49,4 +49,10 @@ test "retrying a refused mode sends to the existing session only after mode sele
     reply.result = .Ok(())
     let _ = side.on(.Answer(move reply), mut cmds)
     assert side.phase is .Delivering(first) && first.chat == chat && first.text == "Check colors"
+    let _ = side.on(.Compose(.SendPressed), mut cmds)
+    assert side.phase is .Delivering(_) && side.draft.composer.text() == "Check colors"
+    let _ = side.on(.Sent("first-prompt"), mut cmds)
+    assert side.draft.composer.text().is_empty()
+    let .Some(.Chat(id, _, _, prompt, _)) = side.on(.Open, mut cmds) else { return assert false }
+    assert id == chat && prompt.id == "first-prompt" && prompt.text == "Check colors"
 }

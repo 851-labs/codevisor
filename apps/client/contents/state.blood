@@ -79,9 +79,10 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>, recent: Vec<s
             let out = cmds.scope({ (move m: client.new_chat.SideMsg) -> Msg => .Side(move m) }) { mut c =>
                 part.on(move m, mut c)
             }
-            if out is .Some(.Chat(id, title, selection)) {
+            if out is .Some(.Chat(id, title, selection, prompt, from)) {
                 let content = client.workspaces.TabContent.Chat { id: id.clone(), attention: .None }
                 let chat = client.conversation.State.new(id)
+                chat.submitted_prompt(prompt.clone(), from, cmds.now())
                 if selection is .Some(choice) { chat.initial_selection(choice) }
                 s = .Chat(move chat)
                 return .Some(.Becomes { title: title.clone(), content })

@@ -224,3 +224,36 @@ test "a floating card belongs to its tab and returns to its slot without allowin
     assert d.shows("Resize columns") && !d.shows("Move Floating Pane")
     assert d.focused_name().starts_with("Search new tab options")
 }
+
+test "a detached Side Chat owns its preview and editor while another workspace is open" {
+    let d = open_window(1540.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    d.click("Side Chat")
+    rest(mut d)
+    let i = d.page.state.page_index() ?? return assert false
+    let id = d.page.state.pages[i].id().to_owned()
+    let tab = d.page.state.pages[i].selected_id().to_owned()
+    let pane = kit.dock.PaneId { n: 2 }
+    d.send_msg(.Page(id.clone(), .Card(tab.clone(), pane, .Window)))
+    rest(mut d)
+    let key = d.page.state.pages[i].windows()[0].key
+    open_workspace(mut d, "Chart token spend per model")
+    let part = OutsidePage { state: move d.page.state, key }
+    let other = kit.testing.TestWindow.open(820.0, 680.0, move part)
+    other.advance_ms(400)
+    other.click("Message")
+    other.type_text("Check this file")
+    let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
+    let drop = client.contents.Msg.Side(.Compose(.File(.Dropped([file]))))
+    other.send_msg(.Page(id.clone(), .Content { tab: tab.clone(), pane, msg: move drop }))
+    other.send_msg(.Page(id.clone(), .Content { tab: tab.clone(), pane, msg: .Side(.Compose(.File(.Preview(1)))) }))
+    assert other.page.state.preview.shows_in(.Pane(key)) && !other.page.state.preview.shows_in(.Main)
+    other.draw_frames(3)
+    other.key(.Escape)
+    other.advance_ms(400)
+    assert !other.page.state.preview.is_open() && other.says("Check this file")
+    other.click("Return to Workspace")
+    assert other.page.state.pages[i].windows().is_empty()
+}
