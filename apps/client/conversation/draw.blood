@@ -18,6 +18,8 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     s.composer.history_keys(c, Msg.OlderPrompt, Msg.NewerPrompt, mut v)
     let h = v.spring("composer height", c.height(), p.scaled_motion(kit.PANEL_RESIZE), column)
     let y = size.h - h - COMPOSER_BOTTOM
+    let ask = s.questions.height()
+    let above = if ask > 0.0 { ask + 8.0 } else { 0.0 }
     // The transcript counts from the left edge of the same column.
     let text = c.text_rect(c.height())
     let typed = transcript.TypedPosition {
@@ -27,7 +29,7 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
     if s.typed != .Some(typed) { v.tell(.TypedAt(typed)) }
     if s.search is .Open(_) {
         if v.focus_within(v.scope_id()) { v.key(.Escape, ui.Mods {}, .Find(.Close)) }
-    } else if s.known.is_running() && !s.composer.composing() {
+    } else if !s.questions.showing() && s.known.is_running() && !s.composer.composing() {
         v.key(.Escape, ui.Mods {}, .Composer(.StopPressed))
     }
 
@@ -37,12 +39,19 @@ pub fn State.draw(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) 
         let scroller: Option<transcript.Thumb> = .None
         v.scope("said", { (move m: transcript.Msg) -> Msg => .Transcript(move m) }) { mut v =>
             scroller = s.transcript.draw_under_bars(
-                p, mut v, size.w, size.h, h + COMPOSER_BOTTOM + GAP, 0.0, kit.video.Player.new(), .Quote
+                p, mut v, size.w, size.h, h + above + COMPOSER_BOTTOM + GAP, 0.0, kit.video.Player.new(), .Quote
             )
         }
-        draw_fade(y, size, p, mut v)
+        draw_fade(y - above, size, p, mut v)
         s.draw_browser(x, y, column, p, mut v)
         s.draw_original(x, y, column, p, mut v)
+        if ask > 0.0 {
+            kit.place(mut v, "questions", ui.Rect.new(x, y - above, column, ask)) { mut v =>
+                v.scope("request", { (move m: client.questions.Msg) -> Msg => .Questions(move m) }) { mut v =>
+                    s.questions.draw(column, p, mut v)
+                }
+            }
+        }
         kit.place(mut v, "composer", ui.Rect.new(x, y, column, h)) { mut v =>
             // What the glass doesn't use must not reach the transcript behind it.
             v.on_input({ (move e) -> ui.Reply<Msg> =>

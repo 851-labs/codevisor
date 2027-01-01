@@ -16,6 +16,7 @@ pub bundle News = {
     client.find.Search, client.links.Browser, client.chats.Chats
     client.media.Library, client.media.Exports, client.preferences.Store, client.device.Host
     client.models.Models, client.chats.Bodies, client.inspections.Inspections, client.uploads.Uploads
+    client.answers.Answers
 }
 /// An immediate echo may be ready after its request ID reaches the pane. Take it before submitting the next frame.
 pub fn State.echo(s: State) -> Vec<Msg> needs { client.workspaces.Terminals } {
@@ -89,6 +90,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
         else if move s.bots.uploaded(e) is .Some(m) { out.push(.Bots(move m)) }
         else { events.push(.Upload(move e)) }
     }
+    for e in move client.answers.Answers.take_events() { events.push(.Answered(move e)) }
     for e in move client.models.Models.take_events() {
         if move s.launch.models(e) is .Some(m) { out.push(.Launch(move m)); continue }
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }

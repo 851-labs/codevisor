@@ -1,0 +1,48 @@
+namespace client.questions
+
+priv fn example(id: str) -> client.chats.Questionnaire {
+    let choices = [client.chats.AnswerOption { label: "Blue" }, client.chats.AnswerOption { label: "Gold" }]
+    client.chats.Questionnaire { id: id.clone(), questions: [
+        client.chats.Question { id: "first", title: "Pick a colour", options: choices.clone() }
+        client.chats.Question { id: "then", title: "Add colours", options: choices, multiple: true, other: true }
+    ] }
+}
+
+test "selection order follows the agent, Other comes last and deselecting it forgets the text" {
+    let f = Form.of(example("one"))
+    assert f.reply() is .None
+    f.pages[1].choose(1)
+    f.pages[1].choose(0)
+    f.pages[1].choose(2)
+    assert f.reply() is .None
+    f.pages[1].input = .Plain(" Red ")
+    assert f.pages[1].entry() is .Some(e) && e.answers == ["Blue", "Gold", "Red"]
+    f.pages[1].choose(2)
+    f.pages[1].choose(2)
+    assert f.pages[1].entry() is .None
+}
+
+test "a rejected answer restores both pages and a different request ignores an old timer or reply" {
+    let s = State {}
+    let c = ui.Cmds.new<Msg>()
+    s.observe(.Some(.Question(example("one"))))
+    s.on(.Choose(1), mut c)
+    s.on(.Advance("one", 0, 1), mut c)
+    s.on(.Choose(0), mut c)
+    s.on(.Enter, mut c)
+    assert !s.showing()
+    let id = core.RequestId.new(5)
+    s.on(.Sent(id), mut c)
+    let e = client.answers.Event { id, result: .Err(.Refused { status: 409, message: "Too late" }) }
+    s.on(.Finished(e.clone()), mut c)
+    assert s.state is .Failed(f, _) && f.page == 1 && f.pages[0].picked.contains(1) && f.pages[1].picked.contains(0)
+    s.on(.Dismiss, mut c)
+    s.on(.Sent(id), mut c)
+    s.observe(.Some(.Question(example("two"))))
+    s.on(.Finished(move e), mut c)
+    s.on(.Choose(1), mut c)
+    s.on(.Advance("one", 0, 1), mut c)
+    assert s.state is .Editing(f) && f.request.id == "two" && f.page == 0
+    s.observe(.None)
+    assert !s.showing()
+}

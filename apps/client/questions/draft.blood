@@ -1,0 +1,65 @@
+namespace client.questions
+
+/// The row after the last choice is Other. A question with no choices starts in the editor.
+enum Input { Plain(str), Secret(kit.SecretState) }
+struct Page {
+    spec: client.chats.Question
+    picked: Set<u64> = Set.new()
+    highlight: u64 = 0
+    input: Input
+}
+fn Page.count(p: Page) -> u64 { p.spec.options.len() + if p.spec.other && !p.spec.options.is_empty() { 1 } else { 0 } }
+fn Page.other(p: Page) -> bool { p.spec.options.is_empty() || p.picked.contains(p.spec.options.len()) }
+fn Page.choose(mut p: Page, row: u64) {
+    if row >= p.count() { return }
+    p.highlight = row
+    if p.picked.contains(row) { let _ = p.picked.remove(row) }
+    else {
+        if !p.spec.multiple { p.picked = Set.new() }
+        let _ = p.picked.insert(row)
+    }
+    if !p.other() && p.spec.other { p.input = empty(p.spec.secret) }
+}
+fn Page.entry(p: Page) -> Option<api.QuestionAnswerEntry> {
+    let labels: Vec<str> = []
+    for i in 0..p.spec.options.len() {
+        if p.picked.contains(i) { labels.push(p.spec.options[i].label.clone()) }
+    }
+    let value = match p.input {
+        .Plain(raw) => raw.clone()
+        .Secret(secret) => { let copy = secret.clone(); copy.take() }
+    }
+    let text = std.text.trim(value)
+    if p.other() {
+        if text.is_empty() { return .None }
+        labels.push(text.clone())
+    }
+    if labels.is_empty() { return .None }
+    let note: Option<str> = if p.spec.kind is .Approval && !p.other() && !text.is_empty() { .Some(text.clone()) } else { .None }
+    .Some(api.QuestionAnswerEntry { answers: move labels, note: move note })
+}
+
+struct Form {
+    request: client.chats.Questionnaire
+    pages: Vec<Page>
+    page: u64 = 0
+}
+fn Form.of(request: client.chats.Questionnaire) -> Form {
+    Form { request: request.clone(), pages: [Page { spec: q.clone(), input: empty(q.secret) } for q in request.questions] }
+}
+fn Form.reply(f: Form) -> Option<client.answers.Reply> {
+    let entries = Map.new<str, api.QuestionAnswerEntry>()
+    for page in f.pages {
+        let .Some(answer) = page.entry() else {
+            if page.other() { return .None }
+            continue
+        }
+        let _ = entries.insert(page.spec.id.clone(), move answer)
+    }
+    if entries.is_empty() { return .None }
+    .Some(.Answer { question: f.request.id.clone(), entries: move entries })
+}
+
+priv fn empty(secret: bool) -> Input {
+    if secret { .Secret(kit.SecretState.new()) } else { .Plain("") }
+}

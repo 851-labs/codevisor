@@ -394,3 +394,18 @@ pub layer Inspections: client.inspections.Inspections {
     }
     fn take_events() -> Vec<client.inspections.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
 }
+
+priv struct AnswerDesk { serial: u64 = 0, events: Vec<client.answers.Event> = [] }
+pub layer Answers: client.answers.Answers {
+    let desk: std.sync.Mutex<AnswerDesk> = std.sync.Mutex.new(AnswerDesk {})
+    fn send(_machine: client.workspaces.MachineId, _chat: client.workspaces.ChatId,
+        _reply: client.answers.Reply) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            d.events.push(client.answers.Event { id, result: .Ok(()) })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.answers.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}

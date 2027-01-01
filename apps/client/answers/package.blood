@@ -1,0 +1,6 @@
+/// Words: respond to a question from the agent or clear a proposed plan.
+Package {
+    name: "client.answers"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

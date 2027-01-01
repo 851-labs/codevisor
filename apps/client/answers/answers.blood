@@ -1,0 +1,12 @@
+namespace client.answers
+
+pub service Answers {
+    fn send(machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, reply: Reply) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Reply {
+    Answer { question: str, entries: Map<str, api.QuestionAnswerEntry> }
+    Dismiss(str)
+    ClearPlan
+}
+pub struct Event { pub id: core.RequestId, pub result: Result<(), api.Failure> }
