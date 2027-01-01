@@ -1,0 +1,69 @@
+namespace server.gateway
+
+priv const PAUSE_NS: u64 = 250000000
+
+enum Publication { New, Running { next: u64 }, Pending { next: u64 }, Completed, Failed { error: str } }
+
+enum Update { Start, Change, Tick, Complete, Fail { error: str } }
+
+fn Publication.finished(phase: Publication) -> bool {
+    match phase {
+        .Completed | .Failed { .. } => true,
+        .New | .Running { .. } | .Pending { .. } => false,
+    }
+}
+
+fn Publication.delay(phase: Publication, now: u64) -> Option<u64> {
+    match phase {
+        .Pending { next } => .Some(next.saturating_sub(now)),
+        .New | .Running { .. } | .Completed | .Failed { .. } => .None,
+    }
+}
+
+fn Publication.advance(mut phase: Publication, event: Update, now: u64) -> bool {
+    if phase.finished() { return false }
+    match event {
+        .Complete => phase = .Completed,
+        .Fail { error } => phase = .Failed { error: error.clone() },
+        .Start => phase = .Running { next: now + PAUSE_NS },
+        .Tick => {
+            if phase.delay(now) != .Some(0) { return false }
+            phase = .Running { next: now + PAUSE_NS }
+        },
+        .Change => {
+            match phase {
+                .New => {},
+                .Running { next } | .Pending { next } => if now < next {
+                    phase = .Pending { next }
+                    return false
+                },
+                .Completed | .Failed { .. } => return false,
+            }
+            phase = .Running { next: now + PAUSE_NS }
+        },
+    }
+    true
+}
+
+test "updates share a deadline and only dirty records wake" {
+    let phase: Publication = .New
+    assert phase.advance(.Start, 0)
+    assert phase.delay(1) is .None
+    assert !phase.advance(.Change, 1)
+    assert !phase.advance(.Change, 2)
+    assert phase.delay(2) == .Some(PAUSE_NS - 2)
+    assert !phase.advance(.Tick, 3)
+    assert phase.advance(.Tick, PAUSE_NS)
+    assert phase.delay(PAUSE_NS) is .None
+}
+
+test "completion and failure override pending updates exactly once" {
+    let phase: Publication = .New
+    assert phase.advance(.Start, 0)
+    assert !phase.advance(.Change, 1)
+    assert phase.advance(.Fail { error: "sample" }, 2)
+    assert !phase.advance(.Complete, 3)
+    assert phase is .Failed { .. }
+    assert phase.delay(4) is .None
+    assert !phase.advance(.Tick, PAUSE_NS)
+}

@@ -27,7 +27,6 @@ opposites apps/server-blood/sessions/agents.blood Start
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/gateway/recorder.blood Record
 switches apps/server-blood/gateway/run.blood Surface
 switches apps/server-blood/grok/grok.blood Grok
 switches apps/server-blood/harness/history_filter.blood HistoryFilter

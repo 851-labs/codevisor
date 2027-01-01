@@ -13,12 +13,9 @@ priv struct Record {
     icon: Option<server.values.Value> = .None,
     active_icon: Option<server.values.Value> = .None,
     files_shown: u64 = 0,
-    told_ns: Option<u64> = .None,
-    is_due: bool = false,
-    is_over: bool = false,
+    phase: Publication = .New,
 }
 
-priv const PAUSE_NS: u64 = 250000000
 priv const LONGEST_DESCRIPTION: u64 = 80
 priv const LONGEST_STATUS: u64 = 120
 priv const LONGEST_ERROR: u64 = 200
@@ -41,7 +38,7 @@ pub fn Recorder.release(move recorder: Recorder) {
     std.sync.Shared.release_mutex(move held)
 }
 
-pub fn Recorder.start(recorder: Recorder, app: server.app.App) needs { server.app.AppHost } { recorder.held.with_mutex({ mut record => record.tell(app, "running", .None) }) }
+pub fn Recorder.start(recorder: Recorder, app: server.app.App) needs { server.app.AppHost } { recorder.held.with_mutex({ mut record => record.publish(app, .Start) }) }
 
 pub fn Recorder.status(recorder: Recorder, app: server.app.App, text: str) needs { server.app.AppHost } {
     recorder.change(app, { mut record =>
@@ -84,20 +81,19 @@ pub fn Recorder.show_app(recorder: Recorder, app: server.app.App, view: server.v
 }
 
 pub fn Recorder.catch_up(recorder: Recorder, app: server.app.App) needs { server.app.AppHost } {
-    let now = std.sys.Clock.now()
-    recorder.held.with_mutex({ mut record => if record.is_due && !record.is_over && record.waits_ns(now) == 0 { record.tell(app, "running", .None) } })
+    recorder.held.with_mutex({ mut record => record.publish(app, .Tick) })
 }
 
 pub fn Recorder.waits_ns(recorder: Recorder) -> Option<u64> needs { std.sys.Clock } {
-    let now = std.sys.Clock.now()
-    recorder.held.with_mutex({ mut record => if record.is_due && !record.is_over { .Some(record.waits_ns(now)) } else { .None } })
+    recorder.held.with_mutex({ mut record => record.phase.delay(std.sys.Clock.now()) })
 }
 
 pub fn Recorder.finish(recorder: Recorder, app: server.app.App, error: Option<str>) needs { server.app.AppHost } {
     recorder.held.with_mutex({ mut record =>
-        if record.is_over { return }
-        record.is_over = true
-        if error is .Some(message) { record.tell(app, "failed", .Some(error_summary(message, LONGEST_ERROR))) } else { record.tell(app, "completed", .None) }
+        match error {
+            .None => record.publish(app, .Complete),
+            .Some(message) => record.publish(app, .Fail { error: error_summary(message, LONGEST_ERROR) }),
+        }
     })
 }
 
@@ -128,37 +124,35 @@ priv fn first_said_line(text: str) -> Option<str> {
 }
 
 priv fn Recorder.change(recorder: Recorder, app: server.app.App, work: (mut Record) -> bool) needs { server.app.AppHost } {
-    let now = std.sys.Clock.now()
     recorder.held.with_mutex({ mut record =>
-        if record.is_over || !work(mut record) { return }
-        if record.waits_ns(now) == 0 { record.tell(app, "running", .None) } else { record.is_due = true }
+        if record.phase.finished() || !work(mut record) { return }
+        record.publish(app, .Change)
     })
 }
 
-priv fn Record.waits_ns(record: Record, now: u64) -> u64 {
-    let .Some(told) = record.told_ns else { return 0 }
-    (told + PAUSE_NS).saturating_sub(now)
-}
-
-priv fn Record.tell(mut record: Record, app: server.app.App, state: str, error: Option<str>) needs { server.app.AppHost } {
-    record.told_ns = .Some(std.sys.Clock.now())
-    record.is_due = false
-    if !record.is_shown { return }
+priv fn Record.publish(mut record: Record, app: server.app.App, event: Update) needs { server.app.AppHost } {
+    if !record.phase.advance(event, std.sys.Clock.now()) || !record.is_shown { return }
+    let .Some(execution) = record.execution() else { return }
     let payload = server.values.object()
         .with_text("kind", "codevisor_execution")
         .with_text("argsHash", record.digest)
-        .with("execution", record.execution(state, error))
+        .with("execution", execution)
     let _: Option<()> = try server.delivery.apply_event(app, record.chat, server.delivery.output_event(payload), .None)
 }
 
-priv fn Record.execution(record: Record, state: str, error: Option<str>) -> server.values.Value {
-    let shown = server.values.object()
-        .with_text("state", state)
+priv fn Record.execution(record: Record) -> Option<server.values.Value> {
+    let shown = match record.phase {
+        .New | .Pending { .. } => return .None,
+        .Running { .. } => server.values.object().with_text("state", "running"),
+        .Completed => server.values.object().with_text("state", "completed"),
+        .Failed { error } => server.values.object().with_text("state", "failed").with_text("error", error),
+    }
+    let execution = shown
         .with_some_text("description", record.description)
         .with_some_text("status", record.status)
         .with("calls", server.values.list(record.calls.clone()))
-    if record.apps.len() > 0 { shown.put("apps", server.values.list(record.apps.clone())) }
-    shown.with_some_text("error", error).with_some("icon", record.icon.clone()).with_some("activeIcon", record.active_icon.clone())
+    if record.apps.len() > 0 { execution.put("apps", server.values.list(record.apps.clone())) }
+    .Some(execution.with_some("icon", record.icon.clone()).with_some("activeIcon", record.active_icon.clone()))
 }
 
 priv fn is_icon(known: Option<server.values.Value>, icon: server.values.Value) -> bool { if known is .Some(value) { value.same_as(icon) } else { false } }
