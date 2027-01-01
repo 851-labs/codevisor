@@ -62,7 +62,7 @@ pub fn State.desktop_choices(s: State, machine: str) -> client.desktop.Choices {
     client.desktop.choices(s.chosen.preferences.text(.DesktopChoices), machine)
 }
 
-pub fn State.remember_desktop(mut s: State, machine: str, changes: Vec<client.desktop.Edit>) {
+pub fn State.remember_desktop(mut s: State, machine: str, changes: Vec<client.desktop.Edit>, now_ms: i64 = 0) {
     let raw = s.chosen.preferences.text(.DesktopChoices)
-    s.choose(.DesktopChoices, .Text(client.desktop.remember(raw, machine, changes)))
+    s.choose(.DesktopChoices, .Text(client.desktop.remember(raw, machine, changes, now_ms)))
 }

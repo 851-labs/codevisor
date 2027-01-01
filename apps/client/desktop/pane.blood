@@ -89,7 +89,8 @@ pub fn State.batch(mut s: State) -> Batch {
 pub fn State.preview<Msg: std.Clone>(
     s: State, w: f32, p: kit.Palette, mut v: ui.View<Msg>, move retry: Msg
 ) {
-    let h = std.num.max(120.0, w * 9.0 / 16.0)
+    let aspect = if s.preferred_size is .Some(size) { size.aspect() } else { 1.6 }
+    let h = w / aspect
     let room = ui.Size { w, h }
     let b = ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }
     v.col("preview", b) { mut v =>

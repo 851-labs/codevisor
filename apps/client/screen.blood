@@ -23,7 +23,7 @@ priv fn events_for(target: desktop.Transport) -> Vec<desktops.Event> needs {
 }
 
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
-    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost
+    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, std.sys.Clock
 } {
     let current = a.window.screen()
     // A hidden tab still owns its stream. Reopening VNC here could displace a different viewer.
@@ -52,10 +52,10 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
 
 fn App.transfer_screen(
     mut a: App, move route: window.Screen, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
-) needs { desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost } {
+) needs { desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, std.sys.Clock } {
     let batch = a.window.desktop_batch(route) ?? return
     let desktop.Batch { transport: target, receipt, requests, controls, machine, edits } = move batch
-    if !edits.is_empty() { a.window.remember_desktop(machine, edits) }
+    if !edits.is_empty() { a.window.remember_desktop(machine, edits, std.time.wall_ns() / 1_000_000) }
     let separate = target is .Vnc && route is .Window(_)
     if !separate && !(route is .Dedicated) && requests.any({ r => r is .Open(_) }) {
         a.screen = .Attached(route.clone(), target.clone())
@@ -85,6 +85,7 @@ fn App.transfer_screen(
                 if saved.volume != 100 { mac_viewer.MacViewer.sound(saved.volume) }
             } else if route is .Window(id) { desktops.Desktops.send_window(id, .Open(key.clone())) }
             else { desktops.Desktops.send(.Open(key.clone())) }
+            if route is .Preview(_) { saved.view_only = .Some(true); saved.receive_copies = .Some(false) }
             a.send_screen(mut w, route.message(.Restore(move saved)))
         } else if target is .Native(_) { mac_viewer.MacViewer.send(move job) }
         else if route is .Window(id) { desktops.Desktops.send_window(id, move job) }

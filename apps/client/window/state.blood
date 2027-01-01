@@ -18,7 +18,6 @@ pub enum Desktop {
 struct Windows {
     main: MainWindow = .Open(0)
     viewers: Vec<ViewerWindow> = []
-    next_viewer: u64 = 0
 }
 pub enum Msg {
     SaveDrafts(u64)
