@@ -108,7 +108,13 @@ async function takeTour(name, appearance) {
 async function take(app, servers, world, steps) {
   for (const step of steps) {
     if (step[0] === "cut") await cutOff(step[1], servers, world)
-    else await stage.run(app.pid, step)
+    else if (step[0] === "await") {
+      const deadline = Date.now() + lostMilliseconds
+      while (!(await stage.tree(app.pid)).includes(step[1])) {
+        if (Date.now() >= deadline) throw new Error("Not visible: " + step[1])
+        await delay(500)
+      }
+    } else await stage.run(app.pid, step)
     await delay(stepMilliseconds)
   }
 }

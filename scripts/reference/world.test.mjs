@@ -58,3 +58,20 @@ test("the feed has the same posts, and every picture in them is there", async ()
   }
   assert.equal(await feedFile("/v1/files/..%2Fart%2Fsecret.png"), undefined)
 })
+
+test("the proposed API plan uses the client plan and waits for approval", async () => {
+  const chat = chats.find(({ title }) => title === "Add rate limiting to the API")
+  const page = transcriptOf(chat, 5)
+  const plan = page.items.at(-1)
+  assert.equal(page.pendingPlanApproval, true)
+  assert.ok((await samples("chats")).includes(plan.text))
+  const sample = await samples("composer/questions")
+  for (const line of plan.planDocument.split("\n")) assert.ok(sample.includes(line))
+})
+
+test("a permission example leaves the regular flag question alone", () => {
+  const chat = chats.find(({ title }) => title === "Fix search for flag emoji")
+  const approval = transcriptOf({ ...chat, example: true }, 3).pendingQuestion
+  assert.equal(approval.questions[0].isApproval, true)
+  assert.equal(transcriptOf(chat, 3).pendingQuestion.questionId, "flag-search")
+})
