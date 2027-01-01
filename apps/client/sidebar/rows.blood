@@ -1,7 +1,6 @@
 /// The rows of the list, made from what is known.
 namespace client.sidebar
 
-const MACHINE_PREFIX: str = "machine:"
 priv const WORKSPACE_PREFIX: str = "workspace:"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
@@ -18,19 +17,87 @@ fn Selection.of_row(id: str) -> Option<Selection> {
     .Some(.Workspace(client.workspaces.WorkspaceId { text: id[WORKSPACE_PREFIX.len()..].clone() }))
 }
 
+@derive(Copy, Eq) pub enum Grouping { Automatic, Machine, Project, None }
+
+fn State.grouping(s: State, known: client.workspaces.Snapshot) -> Grouping {
+    if s.choice != .Automatic { return s.choice }
+    if known.machines.len() > 1 { .Machine } else { .None }
+}
+
 fn State.rows(s: State, known: client.workspaces.Snapshot) -> Vec<kit.navigation.Item> {
-    let out = [kit.navigation.Item.new(NEW_CHAT_ROW, "New Chat", client.icons.Icon.NewChat.symbol())]
-    for m in known.machines {
-        let is_folded = s.folded.contains(m.id)
-        out.push(machine_row(m, is_folded))
-        if is_folded { continue }
-        for w in known.workspaces { if w.machine == m.id { out.push(workspace_row(w)) } }
+    let out: Vec<kit.navigation.Item> = [kit.navigation.Item.new(NEW_CHAT_ROW, "New Chat", client.icons.Icon.NewChat.symbol())]
+    let mode = s.grouping(known)
+    let headings: Vec<kit.navigation.Item> = []
+    let children = Map.new<str, Vec<u64>>()
+    let loose: Vec<u64> = []
+    if mode == .Machine {
+        for m in known.machines {
+            headings.push(machine_row(m, s.folded.contains(.Machine(m.id.clone()))))
+        }
     }
+    for i in 0..known.workspaces.len() {
+        let w = known.workspaces[i]
+        if mode == .Machine {
+            children.push_entry(Group.Machine(w.machine.clone()).id(), i)
+        } else if mode == .Project && !w.project.is_empty() {
+            let group = Group.project(w)
+            let key = group.id()
+            if !children.contains(key) {
+                let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
+                row.role = .Group
+                row.is_expanded = .Some(!s.folded.contains(group))
+                headings.push(move row)
+            }
+            children.push_entry(key, i)
+        } else { loose.push(i) }
+    }
+    if !headings.is_empty() {
+        let all = if mode == .Machine { Group.Machines } else { Group.Projects }
+        let title = all.id()
+        let heading = kit.navigation.Item.heading(title, title)
+        heading.is_expanded = .Some(!s.folded.contains(all))
+        out.push(move heading)
+        if !s.folded.contains(all) {
+            for group in move headings {
+                let id = group.id.clone()
+                let members = children.lookup(id) ?? []
+                let closed = group.is_expanded == .Some(false)
+                if closed { group.detail = "${members.len()}" }
+                out.push(move group)
+                if closed { continue }
+                for i in members {
+                    out.push(workspace_row(known.workspaces[i], known, mode, .Some(id.clone())))
+                }
+            }
+        }
+    }
+    for i in loose { out.push(workspace_row(known.workspaces[i], known, mode, .None)) }
     out
+}
+@derive(Eq) enum Group {
+    Machines, Projects, Machine(client.workspaces.MachineId), Repository(str)
+    Project(client.workspaces.MachineId, str)
+}
+fn Group.project(w: client.workspaces.Workspace) -> Group {
+    if w.repository is .Some(repo) && !repo.is_empty() { return .Repository(repo.clone()) }
+    .Project(w.machine.clone(), w.project.clone())
+}
+fn Group.id(g: Group) -> str {
+    match g {
+        .Machines => "Machines", .Projects => "Projects"
+        .Machine(m) => "machine:${m.text}", .Repository(repo) => "repository:$repo"
+        .Project(m, project) => "project:${m.text}:$project"
+    }
+}
+fn group_for(id: str, known: client.workspaces.Snapshot) -> Option<Group> {
+    for g in [Group.Machines, .Projects] { if g.id() == id { return .Some(g.clone()) } }
+    for m in known.machines { if Group.Machine(m.id.clone()).id() == id { return .Some(.Machine(m.id.clone())) } }
+    for w in known.workspaces { if Group.project(w).id() == id { return .Some(Group.project(w)) } }
+    .None
 }
 priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.navigation.Item {
     let row = kit.navigation.Item.new(
-        "$MACHINE_PREFIX${m.id.text}", m.name, client.icons.for_machine(m.kind).symbol()
+        Group.Machine(m.id.clone()).id(), m.name, client.icons.for_machine(m.kind).symbol()
     )
     row.role = .Group
     row.is_expanded = .Some(!is_folded)
@@ -42,25 +109,49 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
     }
     row
 }
-priv fn workspace_row(w: client.workspaces.Workspace) -> kit.navigation.Item {
-    let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), w.title, .None)
-    row.parent = .Some("$MACHINE_PREFIX${w.machine.text}")
-    row.indentation = WORKSPACE_INDENTATION
-    row.subtitle = w.project.clone()
-    if !w.project.is_empty() { row.height = TWO_LINES }
-    let (indicator, said) = attention_mark(w.attention())
-    row.indicator = indicator
-    if !said.is_empty() { row.accessibility_label = "${w.title}, $said" }
+priv fn workspace_row(
+    w: client.workspaces.Workspace, known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+) -> kit.navigation.Item {
+    let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
+    let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
+    if parent.is_some() { row.indentation = WORKSPACE_INDENTATION }
+    row.parent = move parent
+    row.truncates_middle = true
+    let detail: Vec<str> = []
+    if mode != .Project && !w.project.is_empty() && w.project != title { detail.push(w.project.clone()) }
+    if mode != .Machine && known.machine(w.machine) is .Some(m) {
+        if known.machines.len() > 1 { detail.push(m.name.clone()) }
+        if m.reach is .Offline { reason } {
+            row.indicator = .Symbol { symbol: client.icons.Icon.Disconnected.symbol(), tint: .Secondary }
+            row.tooltip = reason.clone()
+            detail.push("Disconnected")
+        }
+    }
+    row.subtitle = std.text.join(detail, " · ")
+    if !row.subtitle.is_empty() { row.height = TWO_LINES }
+    let (icon, tint, said) = leading(w)
+    row.symbol = icon.symbol()
+    if icon == .Unread { row.symbol_size = 23.0 }
+    row.symbol_tint = tint
+    if !said.is_empty() { row.accessibility_label = "$title, $said" }
     row
 }
-/// How a row says what its chats need, for the eye and for VoiceOver.
-priv fn attention_mark(a: client.workspaces.Attention) -> (kit.navigation.Indicator, str) {
-    match a {
-        .None => (.None, "")
-        .Working => (.Symbol { symbol: client.icons.Icon.Working.symbol(), tint: .Secondary }, "working")
-        .Question => (.Dot(.Orange), "waits for your answer")
-        .Unread => (.Dot(.Accent), "unread")
-        .Failed { reason } => (.Dot(.Red), "failed: $reason")
+/// The status owns the same slot as the harness, so hover actions never cover it.
+priv fn leading(w: client.workspaces.Workspace) -> (client.icons.Icon, kit.navigation.Tint, str) {
+    match w.attention() {
+        .Working => (.Running, .Secondary, "working")
+        .Question => (.NeedsAnswer, .Orange, "waits for your answer")
+        .Unread => (.Unread, .Accent, "unread")
+        .Failed { reason } => (.ChatFailed, .Red, "failed: $reason")
+        .None => {
+            for tab in w.tabs {
+                if tab.content is .Chat { .. } { return (client.icons.for_harness(w.harness), .Secondary, "") }
+            }
+            let icon = if w.tabs.is_empty() { client.icons.Icon.Workspace } else {
+                client.icons.for_tab(w.tabs[0].content)
+            }
+            (icon, .Secondary, "")
+        }
     }
 }
 
@@ -73,13 +164,55 @@ test "folded machines keep their row and hide their workspaces" {
         }]
     }
     let s = State.new()
-    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "machine:m", "workspace:w"]
-    s.folded.push(home)
-    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "machine:m"]
+    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "workspace:w"]
+    s.choice = .Machine
+    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "Machines", "machine:m", "workspace:w"]
+    s.folded.push(.Machine(home))
+    assert [r.id.clone() for r in s.rows(known)] == ["new-chat", "Machines", "machine:m"]
 }
 test "a row opens what it was made for" {
     let one = Selection.Workspace(client.workspaces.WorkspaceId { text: "a:b" })
     assert Selection.of_row(one.row_id()) == .Some(one)
     assert Selection.of_row(Selection.NewChat.row_id()) == .Some(Selection.NewChat)
     assert Selection.of_row("machine:m") is .None
+}
+
+test "the leading mark and spoken name change together, without a trailing dot" {
+    let w = client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, machine: client.workspaces.MachineId { text: "m" }
+        title: "Test", harness: "codex"
+    }
+    for (state, icon, name) in [
+        (client.workspaces.Attention.Working, client.icons.Icon.Running, "working")
+        (.Unread, .Unread, "unread"), (.Question, .NeedsAnswer, "waits for your answer")
+        (.Failed { reason: "Error" }, .ChatFailed, "failed: Error"), (.None, .Codex, "")
+    ] {
+        w.tabs = [client.workspaces.Tab {
+            id: client.workspaces.TabId { text: "t" }, title: "Test"
+            content: .Chat { id: client.workspaces.ChatId { text: "c" }, attention: state.clone() }
+        }]
+        let row = workspace_row(w, client.workspaces.Snapshot {}, .None, .None)
+        assert row.symbol == icon.symbol() && row.indicator is .None
+        if !name.is_empty() { assert row.accessibility_label == "Test, $name" }
+    }
+}
+
+test "project groups use repository identity, leave loose work outside and reveal folded destinations" {
+    let known = client.workspaces.Snapshot {}
+    for id in ["first", "copy", "different", "loose"] {
+        known.workspaces.push(client.workspaces.Workspace {
+            id: client.workspaces.WorkspaceId { text: id.clone() }, title: id.clone()
+            machine: client.workspaces.MachineId { text: id.clone() }
+            project: if id == "loose" { "" } else { "Notes" }
+            repository: if id == "different" { .None } else { .Some("notes") }
+        })
+    }
+    let s = State.new()
+    s.choice = .Project
+    s.folded = [.Repository("notes")]
+    s.show(known, .NewChat, 0)
+    assert s.list.item("workspace:first").is_none()
+    assert s.list.item("workspace:different").is_some() && s.list.item("workspace:loose").is_some()
+    s.select(known, .Workspace(known.workspaces[1].id.clone()), 1)
+    assert s.list.item("workspace:first").is_some() && s.list.item("workspace:copy").is_some()
 }

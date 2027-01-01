@@ -52,6 +52,8 @@ namespace client.workspaces
     pub machine: MachineId
     pub root: Option<str> = .None
     pub project: str = ""
+    pub repository: Option<str> = .None
+    pub harness: str = ""
     pub tabs: Vec<Tab> = []
 }
 /// The most urgent of what its chats need. The order of urgency is that of `Attention.urgency`.
@@ -67,6 +69,7 @@ priv fn Attention.urgency(a: Attention) -> u8 {
 
 /// All that is known, in the order in which it shows.
 @derive(Eq, Show) pub struct Snapshot {
+    pub updates: u64 = 0
     pub sessions: Vec<BotSession> = [], pub machines: Vec<Machine> = [], pub workspaces: Vec<Workspace> = []
 }
 pub fn Snapshot.workspace(s: Snapshot, id: WorkspaceId) -> Option<view Workspace> {
