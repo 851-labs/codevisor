@@ -14,7 +14,7 @@ fn circumstances_of(app: server.app.App) -> Circumstances needs { server.app.App
     let flags: Option<Vec<str>> = try app.with_store({ mut store => server.settings.flags_on(mut store.db)? })
     let sorted = flags ?? []
     sorted.sort()
-    Circumstances { channel: server.updates.synced_channel(app) ?? "stable", flags: sorted }
+    Circumstances { channel: app.settings.reporting.stage.channel(), flags: sorted }
 }
 
 fn system_name() -> str {

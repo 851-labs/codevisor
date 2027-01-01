@@ -33,23 +33,32 @@ test "lets each problem through once in ten minutes, and twenty in all" {
     Limiter.release(move limiter)
 }
 
-test "only a released build reports as production" {
-    let env = server.environment.Environment.of([])
-    assert stage_of(false, "4f1c2d") == .Production
-    assert stage_of(false, "unknown") == .Trial
-    assert stage_of(false, "") == .Trial
-    assert stage_of(true, "4f1c2d") == .Development
-    assert destinations_for(env, .Production).said("faults") != ""
-    for stage in [Stage.Trial, Stage.Development] {
-        let quiet = destinations_for(env, stage)
-        assert quiet.said("faults") == "" && quiet.said("counts") == ""
-    }
+test "source revision and a real looking version cannot authorize a development build" {
+    let env = server.environment.Environment.of(["SENTRY_ENVIRONMENT=production", "CODEVISOR_SENTRY_DSN=http://test@127.0.0.1:1/1"])
+    let build = server.values.object().with_number("buildNumber", 42).with_text("sourceRevision", std.text.repeat("a", 40)).with_text("reportingVersion", "9.9.9")
+    let version = Option<str>.Some("9.9.9")
+    assert stage_of(false, build, version) == .Development
+    assert stage_of(false, server.values.object(), version) == .Development
+    let release = build.clone().with_text("reportingChannel", "alpha")
+    assert stage_of(false, release, version) == .Alpha
+    assert stage_of(true, release, version) == .Development
+    assert stage_of(false, release, .Some("0.1.120-blood-trial")) == .Development
+    assert stage_of(false, release, .Some("1.2.3")) == .Development
+    assert stage_of(false, build.with_text("reportingChannel", "production"), version) == .Development
+    let quiet = destinations_in(destinations_for(env, .Development))
+    assert quiet.faults == "" && quiet.counts == "" && quiet.stage.environment() == "development"
+    assert destinations_in(server.values.object().with_text("faults", "ignored")).faults == ""
+    let real = destinations_in(destinations_for(env, .Alpha))
+    assert real.stage.environment() == "production" && real.stage.channel() == "alpha"
+    assert destinations_for(server.environment.Environment.of(["CODEVISOR_ENABLE_DIAGNOSTICS=0"]), .Stable).said("faults") == ""
 }
 
-test "a trial build cannot report as production" {
-    assert Destinations {}.environment_for("1.2.3") == "production"
-    assert Destinations { stage: .Trial }.environment_for("1.2.3") == "trial"
-    assert Destinations { environment: "production" }.environment_for("1.2.3-blood-trial") == "blood-trial"
-    assert Destinations { environment: "a/b" }.environment_for("1.2.3-trial") == "blood-trial"
-    assert Destinations { environment: "windows-trial" }.environment_for("1.2.3") == "windows-trial"
+test "reporter trials need an explicit destination and stay in development" {
+    let on = "CODEVISOR_ENABLE_DIAGNOSTICS=1"
+    let local = "http://test@127.0.0.1:1/1"
+    let env = server.environment.Environment.of([on.clone(), "CODEVISOR_SENTRY_DSN=$local", "SENTRY_ENVIRONMENT=production"])
+    let trial = destinations_in(destinations_for(env, .Development))
+    assert trial.faults == local && trial.counts == ""
+    assert trial.stage.environment() == "development" && trial.stage.channel() == "development"
+    assert destinations_for(server.environment.Environment.of([on]), .Development).said("faults") == ""
 }

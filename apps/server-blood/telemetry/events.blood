@@ -17,16 +17,18 @@ fn event_for(app: server.app.App, about: server.values.Value) -> server.values.V
     let component = about.said("component")
     let group = about.said("group")
     let settings = app.settings
-    server.values.object()
+    let event = server.values.object()
         .with_text("event_id", std.text.replace(server.db.new_id(), "-", ""))
         .with_real("timestamp", server.text.now_ms() / 1000.0)
         .with_text("platform", "other")
         .with_text("level", "error")
         .with_text("release", "codevisor-server@${settings.version}")
-        .with_text("environment", settings.reporting.environment_for(settings.version))
+        .with_text("environment", settings.reporting.stage.environment())
         .with("tags", tags_for(app, about))
         .with("fingerprint", server.values.texts(if group == "" { ["{{ default }}", component] } else { [component, group] }))
         .with("exception", server.values.object().with("values", server.values.list([exception_of(about)])))
+    if settings.build_number is .Some(n) { return event.with_text("dist", "${n.to_u64()}") }
+    event
 }
 
 fn send_event(address: Address, event: server.values.Value) needs { server.app.AppHost } {
@@ -48,10 +50,9 @@ priv fn tags_for(app: server.app.App, about: server.values.Value) -> server.valu
         .with_text("os", system_name())
         .with_text("os_version", server.gauges.system_release())
         .with_text("arch", processor_name())
-        .with_text("update_channel", now.channel)
         .with_text("feature_flags", std.text.join(now.flags, ","))
     for flag in now.flags { tags.put("$FLAG_MARK$flag", server.values.text("true")) }
-    tags.with_all(about.record("tags")).with_copy("component", about)
+    tags.with_all(about.record("tags")).with_copy("component", about).with_text("update_channel", now.channel)
 }
 
 priv fn exception_of(about: server.values.Value) -> server.values.Value {

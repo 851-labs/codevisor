@@ -54,7 +54,7 @@ priv fn properties_for(app: server.app.App) -> server.values.Value needs { serve
         .with_text("os_version", server.gauges.system_release())
         .with_text("arch", processor_name())
         .with_text("app_version", app.settings.version)
-        .with_text("release_channel", if app.settings.reporting.stage == .Production { "release" } else { app.settings.reporting.stage.name() })
+        .with_text("release_channel", app.settings.reporting.stage.channel())
         .with_text("update_channel", now.channel)
         .with("feature_flags", server.values.texts(now.flags.clone()))
         .with_flag("$$process_person_profile", false)

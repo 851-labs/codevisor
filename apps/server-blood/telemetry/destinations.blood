@@ -1,62 +1,69 @@
 namespace server.telemetry
 
 @derive(std.Eq)
-pub enum Stage { Production, Trial, Development }
+pub enum Stage { Development, Alpha, Beta, Stable }
 
-pub struct Destinations { pub faults: str = "", pub counts: str = "", pub counts_token: str = "", pub environment: str = "", pub stage: Stage = .Production }
+pub struct Destinations { pub faults: str = "", pub counts: str = "", pub counts_token: str = "", pub stage: Stage = .Development }
 
 priv const FAULTS: str = "https://c293cd825b1545aa663f20c21a7b9d66@o4506921350070272.ingest.us.sentry.io/4511781287231488"
 priv const COUNTS: str = "https://us.i.posthog.com"
 priv const COUNTS_TOKEN: str = "phc_Bjioc2MPX8qEqgnZdfuboi4Uu268kCE3pJSkMfSJtDwi"
 priv const THIS_MACHINE: str = "http://127.0.0.1:"
 priv const ON: str = "1"
-priv const UNRELEASED: str = "unknown"
 
 pub fn destinations_in(given: server.values.Value) -> Destinations {
-    Destinations { faults: given.said("faults"), counts: given.said("counts"), counts_token: given.said("countsToken"), environment: given.said("environment"), stage: stage_in(given.said("stage")) }
+    let stage = stage_in(given.said("reportingChannel"))
+    if stage == .Development && !given.is_on("reporterTrial") { return Destinations {} }
+    Destinations { faults: given.said("faults"), counts: given.said("counts"), counts_token: given.said("countsToken"), stage }
 }
 
 fn is_here(address: str) -> bool { address.starts_with(THIS_MACHINE) }
 
-pub fn stage_of(is_development: bool, source_revision: str) -> Stage {
+pub fn stage_of(is_development: bool, build: server.values.Value, version: Option<str>) -> Stage {
     if is_development { return .Development }
-    if source_revision == "" || source_revision == UNRELEASED { .Trial } else { .Production }
+    let number = build.number_of("buildNumber") ?? return .Development
+    let name = version ?? return .Development
+    if number < 1.0 || number > 9007199254740991.0 || number.to_u64().to_f64() != number { return .Development }
+    if !build.is_text("reportingVersion", name) || !server.text.matches(name, r"^\d+\.\d+\.\d+$") { return .Development }
+    if !server.text.matches(build.said("sourceRevision"), r"^[a-f0-9]{40}$") { return .Development }
+    stage_in(build.said("reportingChannel"))
 }
 
-pub fn Stage.name(stage: Stage) -> str {
+fn Stage.channel(stage: Stage) -> str {
     match stage {
-        .Production => "production",
-        .Trial => "trial",
         .Development => "development",
+        .Alpha => "alpha",
+        .Beta => "beta",
+        .Stable => "stable",
     }
 }
 
+fn Stage.environment(stage: Stage) -> str {
+    if stage == .Development { "development" } else { "production" }
+}
+
 pub fn destinations_for(env: server.environment.Environment, stage: Stage) -> server.values.Value {
+    let trial = stage == .Development && env.get("CODEVISOR_ENABLE_DIAGNOSTICS") == .Some(ON)
+    if stage == .Development && !trial { return server.values.object() }
+    let faults = if trial { env.get("CODEVISOR_SENTRY_DSN") ?? "" } else { destination(env, "CODEVISOR_ENABLE_DIAGNOSTICS", "CODEVISOR_SENTRY_DSN", FAULTS) }
+    if trial { return server.values.object().with_flag("reporterTrial", true).with_text("faults", faults) }
     server.values.object()
-        .with_text("stage", stage.name())
-        .with_text("environment", env.get("SENTRY_ENVIRONMENT") ?? "")
-        .with_text("faults", destination(env, stage, "CODEVISOR_ENABLE_DIAGNOSTICS", "CODEVISOR_SENTRY_DSN", FAULTS))
-        .with_text("counts", destination(env, stage, "CODEVISOR_ENABLE_ANALYTICS", "CODEVISOR_POSTHOG_HOST", COUNTS))
+        .with_text("reportingChannel", stage.channel())
+        .with_text("faults", faults)
+        .with_text("counts", destination(env, "CODEVISOR_ENABLE_ANALYTICS", "CODEVISOR_POSTHOG_HOST", COUNTS))
         .with_text("countsToken", env.get("CODEVISOR_POSTHOG_PROJECT_TOKEN") ?? COUNTS_TOKEN)
 }
 
 priv fn stage_in(name: str) -> Stage {
     match name {
-        "trial" => .Trial,
-        "development" => .Development,
-        _ => .Production,
+        "alpha" => .Alpha,
+        "beta" => .Beta,
+        "stable" => .Stable,
+        _ => .Development,
     }
 }
 
-priv fn destination(env: server.environment.Environment, stage: Stage, switch: str, address: str, usual: str) -> str {
-    let given = env.get(address)
-    if stage == .Production || env.get(switch) == .Some(ON) { return given ?? usual.clone() }
-    if stage == .Trial { given ?? "" } else { "" }
-}
-
-fn Destinations.environment_for(settings: Destinations, version: str) -> str {
-    let name = settings.environment
-    if name != "production" && server.text.first_match(name, r"^[A-Za-z0-9_.-]{1,64}$") is .Some(_) { return name.clone() }
-    if std.text.ascii_lower_str(version).contains("-trial") { return "blood-trial" }
-    settings.stage.name()
+priv fn destination(env: server.environment.Environment, switch: str, address: str, usual: str) -> str {
+    if env.get(switch) == .Some("0") { return "" }
+    env.get(address) ?? usual.clone()
 }
