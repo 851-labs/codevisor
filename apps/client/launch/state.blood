@@ -1,0 +1,175 @@
+namespace client.launch
+
+@derive(Eq) pub enum Step { Pending, Running(Vec<str>), Done(Vec<str>), Skipped, Failed(str) }
+pub struct Progress {
+    pub harnesses: Step = .Pending
+    pub projects: Step = .Pending
+    pub models: Step = .Pending
+}
+@derive(Eq) pub enum Profile { Fresh, Returning }
+pub enum Wait { Starting, Slow, Offline(str) }
+pub enum Gate {
+    Ready
+    Opening
+    Updating(str)
+    Server(Profile, Wait)
+    Checking
+    Asking(core.RequestId)
+    Setup(Progress, Prompt)
+    Saving
+    Problem(Failure)
+}
+pub enum Failure { LocalData(str), Upgrade(str), Server(str), FirstRun(str), Save(str) }
+pub enum Prompt {
+    None
+    Folders(api.FirstRunFolder)
+    Login
+    Sending(Question)
+    Waiting(core.RequestId, Question)
+    Refused(Question, str)
+}
+pub enum Msg {
+    Begin
+    Opened(Profile)
+    Updating(str)
+    Problem(Failure)
+    Slow
+    Reach(client.workspaces.Reach)
+    Sent(core.RequestId)
+    Answer(Answer)
+    Updated(api.FirstRunStatus)
+    Catalog(Step)
+    Allow(api.FirstRunFolderAnswerAccess)
+    Login(api.FirstRunClaudeCodeLoginAnswerChoice)
+    Retry
+    Continue
+    Start
+    Saved
+}
+pub enum Out { None, Open, Check, Save, Reveal }
+pub struct State {
+    pub gate: Gate = .Ready
+    priv catalog: Step = .Pending
+}
+pub fn State.new() -> State { State {} }
+pub fn State.covered(s: State) -> bool { !(s.gate is .Ready) }
+pub fn Step.settled(step: Step) -> bool { step is .Done(_) | .Skipped | .Failed(_) }
+pub fn Progress.finished(p: Progress) -> bool {
+    p.harnesses.settled() && p.projects.settled() && p.models.settled()
+}
+pub fn State.question(s: State) -> Option<Question> {
+    match s.gate {
+        .Checking => .Some(.Status)
+        .Setup(_, .Sending(q)) => .Some(q.clone())
+        _ => .None
+    }
+}
+priv fn complete(names: Vec<str>) -> Step { if names.is_empty() { .Skipped } else { .Done(names.clone()) } }
+priv fn progress(status: api.FirstRunStatus, catalog: Step) -> Progress {
+    let p = Progress {}
+    let final = status.state is .Done | .Failed
+    p.harnesses = match status.harnesses {
+        .Some(items) => complete([item.name.clone() for item in items])
+        .None => if final { .Failed("Harness discovery didn’t finish.") } else { .Running([]) }
+    }
+    if !p.harnesses.settled() { return p }
+    let names = match status.projects { .Some(items) => [item.name.clone() for item in items], .None => [] }
+    if !final || (status.folders is .Some(folders) && !folders.is_empty()) {
+        p.projects = .Running(move names)
+        return p
+    }
+    p.projects = if status.state is .Failed { .Failed("Couldn’t add recent projects.") } else { complete(names) }
+    p.models = if catalog is .Pending { .Running([]) } else { catalog.clone() }
+    p
+}
+priv fn prompt(status: api.FirstRunStatus) -> Prompt {
+    if status.folders is .Some(folders) && !folders.is_empty() { return .Folders(folders[0].clone()) }
+    if status.claude_code_login is .Some(_) { return .Login }
+    .None
+}
+priv fn State.status(mut s: State, status: api.FirstRunStatus) -> Out {
+    if status.state is .NotApplicable || (status.state is .Done && status.harnesses is .None) {
+        s.gate = .Ready
+        return .Reveal
+    }
+    if status.state is .Unrecognized(_) {
+        s.gate = .Problem(.FirstRun("This version doesn’t understand the setup status."))
+        return .None
+    }
+    s.gate = .Setup(progress(status, s.catalog), prompt(status))
+    .None
+}
+pub fn State.on(mut s: State, move m: Msg) -> Out {
+    match move m {
+        .Begin => {
+            if !(s.gate is .Ready) { return .None }
+            s.gate = .Opening
+            return .Open
+        }
+        .Opened(profile) => if s.gate is .Opening | .Updating(_) { s.gate = .Server(profile, .Starting) }
+        .Updating(detail) => if s.gate is .Opening | .Updating(_) { s.gate = .Updating(move detail) }
+        .Problem(reason) => if s.covered() { s.gate = .Problem(move reason) }
+        .Slow => if s.gate is .Server(profile, .Starting) { s.gate = .Server(profile.clone(), .Slow) }
+        .Reach(reach) => {
+            let .Server(profile, _) = s.gate else { return .None }
+            match reach {
+                .Online => {
+                    if profile == .Returning { s.gate = .Ready; return .Reveal }
+                    s.gate = .Checking
+                    return .Check
+                }
+                .Offline { reason } => s.gate = .Server(profile.clone(), .Offline(move reason))
+                .Connecting | .CatchingUp => {}
+            }
+        }
+        .Sent(id) => match s.gate {
+            .Checking => s.gate = .Asking(id)
+            .Setup(p, .Sending(q)) => s.gate = .Setup(p.clone(), .Waiting(id, q.clone()))
+            _ => {}
+        }
+        .Answer(answer) => {
+            let current = match s.gate { .Asking(id) | .Setup(_, .Waiting(id, _)) => id, _ => return .None }
+            if current != answer.id { return .None }
+            match answer.result {
+                .Ok(value) => return s.status(value)
+                .Err(why) => {
+                    if s.gate is .Setup(p, .Waiting(_, q)) {
+                        s.gate = .Setup(p.clone(), .Refused(q.clone(), why.message()))
+                    } else { s.gate = .Problem(.FirstRun(why.message())) }
+                }
+            }
+        }
+        .Updated(status) => if s.gate is .Checking | .Asking(_) | .Setup(_, _) { return s.status(status) }
+        .Catalog(step) => {
+            s.catalog = move step
+            if s.gate is .Setup(p, ask) && p.projects.settled() {
+                let update = p.clone()
+                update.models = s.catalog.clone()
+                s.gate = .Setup(move update, ask.clone())
+            }
+        }
+        .Allow(access) => if s.gate is .Setup(p, .Folders(folder)) {
+            s.gate = .Setup(p.clone(), .Sending(.Folder(folder.id.clone(), move access)))
+        }
+        .Login(choice) => if s.gate is .Setup(p, .Login) {
+            s.gate = .Setup(p.clone(), .Sending(.Login(move choice)))
+        }
+        .Retry => match s.gate {
+            .Problem(.FirstRun(_)) => { s.gate = .Checking; return .Check }
+            .Problem(.Save(_)) => { s.gate = .Saving; return .Save }
+            .Problem(_) | .Server(_, .Offline(_)) => { s.gate = .Opening; return .Open }
+            .Setup(p, .Refused(q, _)) => s.gate = .Setup(p.clone(), .Sending(q.clone()))
+            _ => {}
+        }
+        .Continue => if s.gate is .Server(_, .Offline(_)) | .Problem(.Server(_)) {
+            s.gate = .Ready
+            return .Reveal
+        }
+        .Start => if s.gate is .Setup(p, .None) && p.finished() {
+            s.gate = .Saving
+            return .Save
+        }
+        .Saved => if s.gate is .Saving { s.gate = .Ready; return .Reveal }
+    }
+    .None
+}

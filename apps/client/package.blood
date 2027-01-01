@@ -4,6 +4,8 @@ Package {
     entry: "client.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
+        Dep { name: "client.launch.live", caps: [.Clock, .Scheduler] }
+        Dep { name: "client.launch" }
         Dep { name: "client.control" }
         Dep { name: "client.control.native", allow_ffi: true }
         Dep { name: "client.mac_viewer" }

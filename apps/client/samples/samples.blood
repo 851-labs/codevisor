@@ -8,7 +8,7 @@ pub bundle Everything = {
     simulators.Screens
     Terminals, Chats,
     Models, Bodies, Inspections, Panes, Control, Uploads, Setup, Desktops, MacViewer
-    Plugins, Skills, Preferences, Computer, Notifications, Reports
+    Plugins, Skills, Preferences, Computer, Notifications, Reports, Setup
 }
 
 fn chat(id: str, title: str, attention: client.workspaces.Attention) -> client.workspaces.Tab {
@@ -370,4 +370,9 @@ fn inspector_links() -> api.WorkspaceLinkPage {
             session_id: "chat", item_id: "guide", created_at: ""
         }]
     }
+}
+
+pub layer Setup: client.launch.Setup {
+    fn ask(_question: client.launch.Question) -> core.RequestId { core.RequestId.new(1) }
+    fn take_events() -> Vec<client.launch.Answer> { [] }
 }

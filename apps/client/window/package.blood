@@ -3,6 +3,8 @@ Package {
     name: "client.window"
     caps: []
     deps: [
+        Dep { name: "client.launch" }
+        Dep { name: "client.welcome", allow_ffi: true }
         Dep { name: "api" }
         Dep { name: "client.control" }
         Dep { name: "client.simulator", allow_ffi: true }, Dep { name: "client.simulators" }

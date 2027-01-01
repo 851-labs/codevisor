@@ -1,0 +1,10 @@
+/// Adapter: first-run questions to the local machine.
+Package {
+    name: "client.launch.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "api" }, Dep { name: "core" }, Dep { name: "client.workspaces" }
+        Dep { name: "client.launch" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+}

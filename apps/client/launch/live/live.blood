@@ -1,0 +1,24 @@
+namespace client.launch.live
+
+pub struct Query { priv question: client.launch.Question }
+impl client.calls.Question<client.launch.Answer> for Query {
+    fn request(q: Self) -> api.Request {
+        match q.question {
+            .Status => api.get_first_run()
+            .Folder(id, access) => api.post_first_run_folder(id, api.FirstRunFolderAnswer { access: access.clone() })
+            .Login(choice) => api.post_first_run_claude_code_login(api.FirstRunClaudeCodeLoginAnswer {
+                choice: choice.clone()
+            })
+        }
+    }
+    fn event(_q: Self, id: core.RequestId, reply: api.Reply) -> client.launch.Answer {
+        client.launch.Answer { id, result: reply.read() }
+    }
+}
+pub layer Live(line: view std.sync.Mutex<client.calls.Line<Query, client.launch.Answer>>): client.launch.Setup {
+    fn ask(question: client.launch.Question) -> core.RequestId {
+        let local = client.workspaces.MachineId { text: "local" }
+        line.with { mut l => l.ask(local, Query { question: question.clone() }) }
+    }
+    fn take_events() -> Vec<client.launch.Answer> { line.with { mut l => l.take_events() } }
+}

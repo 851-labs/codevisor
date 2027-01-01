@@ -4,6 +4,7 @@ namespace client.window
 pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineService } { s.bots.remember() }
 /// The services that the window hears from.
 pub bundle News = {
+    client.launch.Setup
     client.control.Control
     client.simulators.Simulators, client.simulators.Video
     client.desktop_setup.Setup

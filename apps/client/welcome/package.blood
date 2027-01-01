@@ -1,0 +1,9 @@
+/// Part: the first launch and the local startup gate.
+Package {
+    name: "client.welcome"
+    caps: []
+    deps: [
+        Dep { name: "client.launch" }, Dep { name: "client.icons", allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }, Dep { name: "kit", allow_ffi: true }
+    ]
+}
