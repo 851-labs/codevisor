@@ -7,6 +7,7 @@ import { jsonRequest, start } from "@codevisor/server/src/test-support.js"
 import { expect, it } from "vitest"
 
 import { homeWithStandIns, setForTest } from "./stand-in-server.js"
+import { windowsStandIn } from "./windows-stand-ins.js"
 
 const BEFORE = "2001-01-01T00:00:00Z"
 const AFTER = "2099-01-01T00:00:00Z"
@@ -14,6 +15,13 @@ const AFTER = "2099-01-01T00:00:00Z"
 const answerWith = (home: string, createdAt: string) => {
   const path = join(home, ".local/bin/gh")
   const pullRequest = { number: 9, title: "t", state: "OPEN", isDraft: false, url: "u", createdAt }
+  if (process.platform === "win32") {
+    const script = new URL("stand-ins/pull-request.mjs", import.meta.url)
+    windowsStandIn(join(home, ".local/bin"), "gh", script, {
+      STAND_IN_PULL_REQUEST: JSON.stringify(pullRequest)
+    })
+    return
+  }
   writeFileSync(path, `#!/bin/sh\necho '${JSON.stringify(pullRequest)}'\n`)
   chmodSync(path, 0o755)
 }
