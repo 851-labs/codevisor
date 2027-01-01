@@ -97,6 +97,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
                 return .Some(.Becomes { title: title.clone(), content })
             }
             s = .Side(move part)
+            if out is .Some(.Preview(g)) { return .Some(.Preview(g.files.clone(), g.index, g.focus)) }
             if out is .Some(.Reserve(key)) { return .Some(.Reserve(key.clone())) }
             .None
         }

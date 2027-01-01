@@ -1,0 +1,30 @@
+namespace client.composer
+
+/// Open the exact bytes attached to the prompt, even if the local file was
+/// replaced or deleted. Unfinished transfers stay out of the preview gallery.
+pub struct Gallery {
+    pub machine: client.workspaces.MachineId
+    pub files: Vec<client.chats.Attachment>
+    pub index: i64
+    pub focus: ui.Id
+}
+fn State.preview_file(mut s: State, id: u64) -> Option<Out> {
+    let .Connected(host) = s.host else { return .None }
+    let i = s.files.find_index({ f => f.id == id }) ?? return .None
+    if !(s.files[i].stage is .Ready(_, _)) {
+        if i == s.file_index && s.files[i].image is .Some(_) {
+            s.preview = match s.preview { .Small => .Large, .Large => .Small }
+        }
+        return .None
+    }
+    let files: Vec<client.chats.Attachment> = []
+    let index: Option<i64> = .None
+    for f in s.files {
+        let .Ready(at, file) = f.stage else { continue }
+        if host != at { continue }
+        if f.id == id { index = .Some(files.len().to_i64()) }
+        files.push(file.clone())
+    }
+    let at = index ?? return .None
+    .Some(.Preview(Gallery { machine: host.clone(), files: move files, index: at, focus: s.field }))
+}

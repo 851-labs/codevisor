@@ -20,7 +20,7 @@ enum Upload {
 enum UploadHost { Detached, Connected(client.workspaces.MachineId) }
 pub enum FileMsg {
     Connect(client.workspaces.MachineId)
-    Open, Photos, Choose, Chosen, Next, Previous, Preview, Details(u64)
+    Open, Photos, Choose, Chosen, Next, Previous, Preview(u64), Details(u64)
     Dropped(Vec<ui.Parcel>), Saved(u64, Option<str>), Retry(u64), Remove(u64)
     Started(u64, client.workspaces.MachineId, core.RequestId)
 }
@@ -53,7 +53,10 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
             s.host = .Connected(machine.clone())
             for f in mut s.files {
                 match f.stage {
-                    .Sending(at, _) | .Failed(at, _) | .Ready(at, _) => if at != machine { f.stage = .Local }
+                    .Sending(at, _) | .Failed(at, _) | .Ready(at, _) => if at != machine {
+                        f.stage = if f.source.starts_with("file:") { .Local }
+                            else { .Unreadable("Choose this file again on the new machine.") }
+                    }
                     .Local | .Held | .Unreadable(_) => {}
                 }
             }
@@ -67,7 +70,7 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
         .Photos => cmds.open_parcels(ui.FilePanel {
             message: "Attach photos", types: ["png", "jpg", "jpeg", "webp", "gif", "heic"], many: true
         }, .File(.Chosen))
-        .Preview => s.preview = match s.preview { .Small => .Large, .Large => .Small }
+        .Preview(_) => {}
         .Previous => if !s.files.is_empty() {
             s.file_index = if s.file_index == 0 { s.files.len() - 1 } else { s.file_index - 1 }
         }
@@ -77,7 +80,10 @@ fn State.file_msg(mut s: State, move m: FileMsg, mut cmds: ui.Cmds<Msg>) {
             let menu = ui.Menu.new<Msg>()
             menu.header(f.name)
             match f.stage {
-                .Ready(_, file) => menu.header("${file.mime_type} · ${file.size_bytes} bytes")
+                .Ready(_, file) => {
+                    menu.header("${file.mime_type} · ${file.size_bytes} bytes")
+                    menu.item("Preview", .File(.Preview(id)))
+                }
                 .Failed(_, why) => { menu.header(why); menu.item("Retry Upload", .File(.Retry(id))) }
                 .Unreadable(why) => menu.header(why)
                 .Held | .Local | .Sending(_, _) => menu.header("Uploading…")
@@ -125,6 +131,7 @@ pub fn State.ask_upload(s: State, machine: client.workspaces.MachineId) -> Optio
             .Local => {}
             .Sending(at, _) | .Ready(at, _) | .Failed(at, _) => if at == machine { continue }
         }
+        if !f.source.starts_with("file:") { continue }
         let request = client.uploads.Uploads.start(machine, f.source[5..].clone(), f.name.clone())
         return .Some(.File(.Started(f.id, machine.clone(), request)))
     }

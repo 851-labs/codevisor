@@ -55,14 +55,10 @@ pub fn State.draw(
     if !s.editing_goal() && s.editor.focused && availability == .Running && !s.composing() {
         v.key(.Enter, ui.Mods { cmd: true }, .QueuePressed)
     }
-    v.glass_box("glass", p.glass(p.clamped_radius(RADIUS)), ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
+    let glass = p.glass(p.clamped_radius(RADIUS))
+    if v.drop_over(v.scope_id().child("glass")) { glass.tint = .Some(p.accent.scale_alpha(0.16)) }
+    v.glass_box("glass", glass, ui.Box { w: .Fixed(c.w), h: .Fixed(h) }) { mut v =>
         v.stack("inside", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.on_drop { move event =>
-                if s.host is .Detached || s.editing_goal() { return .Pass }
-                if event.items.any({ item => item.kind is .Words }) { return .Pass }
-                if event.phase is .Land { return .Send(.File(.Dropped(move event.items))) }
-                .Take
-            }
             let goal = s.goal_height()
             if goal > 0.0 {
                 let w = c.w - PAD * 2.0
@@ -141,6 +137,13 @@ pub fn State.draw(
                 }
             }
         }
+    }
+    // on_drop belongs to the closed card. The text area gets word drops first.
+    v.on_drop { move event =>
+        if s.host is .Detached || s.editing_goal() { return .Pass }
+        if event.items.any({ item => item.kind is .Words }) { return .Pass }
+        if event.phase is .Land { return .Send(.File(.Dropped(move event.items))) }
+        .Take
     }
 }
 priv fn State.draw_editor(s: State, c: Layout, h: f32, p: kit.Palette, mut v: ui.View<Msg>) {

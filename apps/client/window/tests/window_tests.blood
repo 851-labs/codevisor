@@ -994,6 +994,12 @@ test "the first prompt carries the complete uploaded reference to its chat" {
         let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
         d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
         for _ in 0..6 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        d.send_msg(.Draft(.Compose(.File(.Preview(1)))))
+        assert d.page.state.preview.is_open()
+        d.send_msg(.Preview(.Close))
+        assert !d.page.state.preview.is_open()
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
+        d.click("Message")
         d.key(.Enter)
         for _ in 0..12 {
             for m in move d.page.state.take_news() { d.send_msg(m) }

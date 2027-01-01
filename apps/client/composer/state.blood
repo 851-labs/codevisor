@@ -48,6 +48,7 @@ pub enum Msg {
     Reveal(u64), AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, QueuePressed, StopPressed
 }
 pub enum Out {
+    Preview(Gallery)
     Compact
     RevealQuote { item_id: str, text: str }
     Submit(str, Vec<client.chats.Attachment>)
@@ -96,6 +97,7 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field
+        .File(.Preview(id)) => return s.preview_file(id)
         .File(m) => s.file_msg(move m, mut cmds)
         .Uploaded(e) => s.uploaded(e)
         .Reveal(at) => if s.quotes.shown.contains(at) {

@@ -12,6 +12,7 @@ test "a sandbox clone failure retries in place and opens the original prompt onc
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
         d.click("Machine")
         rest(mut d)
         d.click("Linux · Private repository")
@@ -35,6 +36,7 @@ test "capacity is known before send and changing profiles keeps the draft" {
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
         d.click("Machine")
         rest(mut d)
         d.click("GPU · At capacity, Full")
@@ -157,6 +159,7 @@ test "an uploaded attachment survives an unsupported sandbox send and a switch b
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
         d.type_text("Check this file")
         let file = ui.Parcel { kind: .Image, source: "file:/sample/diagram.png", name: "diagram.png" }
         d.send_msg(.Draft(.Compose(.File(.Dropped([file])))))
@@ -225,6 +228,7 @@ test "a silent connection shows a readable log then checks the original reservat
     let d = open_window(1280.0, client.samples.snapshot())
     provide { client.samples.Everything } {
         settle_setup(mut d)
+        d.send_msg(.Draft(.Compose(.Pick(.Config("model"), "claude-sonnet-5-6"))))
         d.click("Machine")
         rest(mut d)
         d.click("Linux · Private repository")

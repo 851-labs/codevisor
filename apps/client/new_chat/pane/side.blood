@@ -38,6 +38,7 @@ pub enum SideMsg {
     Sent, Open, Failed(str)
 }
 pub enum SideOut {
+    Preview(client.composer.Gallery)
     Reserve(str)
     Chat(client.workspaces.ChatId, str, Option<client.models.Selection>)
 }
@@ -136,6 +137,7 @@ pub fn Side.on(mut s: Side, move m: SideMsg, mut cmds: ui.Cmds<SideMsg>) -> Opti
             let out = cmds.scope({ (move m: client.composer.Msg) -> SideMsg => .Compose(move m) }) { mut c =>
                 s.draft.composer.on(move m, .Ready, mut c)
             }
+            if out is .Some(.Preview(g)) { return .Some(.Preview(g.clone())) }
             if move out is .Some(.Submit(text, files)) {
                 if s.phase is .Editing(target) | .Failed(_, target) {
                     s.phase = .Preparing(Prompt { text, attachments: move files }, target.clone())
