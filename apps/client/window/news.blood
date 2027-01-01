@@ -5,6 +5,7 @@ pub fn State.remember_bots(mut s: State) needs { client.workspaces.MachineServic
 /// The services that the window hears from.
 pub bundle News = {
     client.control.Control
+    client.desktops.Desktops
     client.projects.Projects
     client.workspaces.MachineService, client.workspaces.Documents, client.workspaces.Files, client.workspaces.Review
     client.workspaces.Filing, client.pane_sync.Panes

@@ -10,3 +10,15 @@ namespace client
         assert a.window.title() == "Add skin tones to the picker"
     }
 }
+
+@tag("live") test "a desktop opens its own viewer and starts in view only" {
+    provide { std.sys.Host, samples.Desktops } {
+        let a = App.from_args(["--samples", "--desktop"])?
+        assert a.window.title() == "Desktop"
+        let .Some(s) = move a.window.desktop else { return assert false }
+        for request in move s.take_requests() { desktops.Desktops.send(move request) }
+        let events = desktops.Desktops.take_events()
+        assert events.len() == 2 && events[0] is .Connection(.Live { control: .ViewOnly, .. })
+        assert events[1] is .Picture { number: 1, .. }
+    }
+}

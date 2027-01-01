@@ -14,6 +14,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
     let open: Option<str> = .None
     let o = dev_tools.options.parse(mut a.window.tools, args) { option, value =>
         match option {
+            "--desktop" => .Flag
             "--samples" | "--many" => .Flag
             "--server-data" | "--cache" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
@@ -21,6 +22,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs } fails { ArgumentError 
         }
     } catch { problem => fail ArgumentError { reason: problem.message() } }
     a.window.appearance = o.look
+    if args.any({ x => x == "--desktop" }) { a.window.desktop = .Some(desktop.State.new()) }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
     if open is .Some(id) { a.window.open(workspaces.WorkspaceId { text: id }, 0) }

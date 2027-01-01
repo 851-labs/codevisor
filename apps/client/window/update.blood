@@ -18,6 +18,10 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Destination(id, target) => s.select_destination(id, target, mut cmds)
         .Target(machine, project) => { s.draft.target_host(move machine, move project); s.run(.NewChat, mut cmds) }
+        .Desktop(m) => if move std.mem.take(mut s.desktop) is .Some(part) {
+            cmds.scope({ (move m: client.desktop.Msg) -> Msg => .Desktop(move m) }) { mut c => part.on(move m, mut c) }
+            s.desktop = .Some(move part)
+        }
         .AddProject(m) => {
             let added = cmds.scope({ (move m: client.add_project.Msg) -> Msg => .AddProject(move m) }) { mut c =>
                 s.adding.on(move m, mut c)
