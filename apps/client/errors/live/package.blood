@@ -9,7 +9,7 @@ Package {
     ffi: Ffi {
         symbols: ["cv_report_*"]
         linux: Link { c_sources: ["linux/capture.c", "linux/symbols.c"], c_flags: ["-std=c23"], libs: ["dl", "rt"] }
-        macos: Link { c_sources: ["mac/capture.c"], c_flags: ["-std=c23"] }
+        macos: Link { c_sources: ["mac/capture.c"], c_flags: ["-std=c23"], frameworks: ["CoreFoundation"] }
         windows: Link { c_sources: ["windows/capture.c"], c_flags: ["-std=c23"], libs: ["dbghelp"] }
     }
     test_deps: [Dep { name: "http_client.testing", caps: [.Net, .Scheduler] }]

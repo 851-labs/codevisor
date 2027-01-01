@@ -1,13 +1,31 @@
 namespace client.errors.live
 
 pub extern service Native {
+    fn packaged(mut out: [u8]) -> u64 = "cv_report_packaged"
     fn start(path: [u8], build: u64) -> i32 = "cv_report_start"
     fn stop() = "cv_report_stop"
     fn busy(active: i32) = "cv_report_busy"
+    fn server(value: u64) = "cv_report_server"
     fn flags(value: u8) = "cv_report_flags"
     fn note(code: u8) = "cv_report_note"
-    fn write_failure(mut out: [u8]) -> u64 = "cv_report_write_failure"
+    fn failure(kind: u8, mut out: [u8]) -> u64 = "cv_report_failure"
     fn report(code: u8) = "cv_report_fault"
+}
+
+@derive(std.Json) struct Packaged { version: str, number: str, system: str }
+
+/// The package identifies the client. A trial can choose its receiver but cannot change that identity.
+pub fn package_build(mut b: Build) needs { Native } {
+    let bytes: [u8; 256] = [0; 256]
+    let n = Native.packaged(mut bytes)
+    if n == 0 { return }
+    b.number = 0
+    if n >= 256 { return }
+    let p = std.json.decode<Packaged>(std.text.from_utf8_lossy(bytes[0..n])) ?? return
+    if server_release(p.version) == 0 { return }
+    b.number = std.num.parse_u64(p.number) ?? return
+    b.version = p.version.clone()
+    b.system = p.system.clone()
 }
 
 pub shareable extern service Symbols {
@@ -84,23 +102,24 @@ pub fn disable(path: str) needs { Native, std.sys.Fs } {
 }
 
 /// Only a native trace can construct a handled error. It never occupies the crash file.
-pub struct WriteFailure { priv record: str }
-pub fn write_failure() -> Option<WriteFailure> needs { Native } {
+pub struct HandledFailure { priv record: str }
+pub enum Failure { Write, ServerStart, Upgrade, Setup }
+pub fn failure(kind: Failure) -> Option<HandledFailure> needs { Native } {
     let bytes: [u8; 1024] = [0; 1024]
-    let n = Native.write_failure(mut bytes)
+    let n = Native.failure(match kind { .Write => 6, .ServerStart => 7, .Upgrade => 8, .Setup => 9 }, mut bytes)
     if n == 0 || n > 1024 { return .None }
-    .Some(WriteFailure { record: std.text.from_utf8_lossy(bytes[0..n]) })
+    .Some(HandledFailure { record: std.text.from_utf8_lossy(bytes[0..n]) })
 }
 
-pub fn send_failure(issue: WriteFailure, port: u16, build: Build, allowed: () -> bool)
+pub fn send_failure(issue: HandledFailure, port: u16, build: Build, allowed: () -> bool)
     needs { Symbols, std.sys.Net, std.sys.Poll, std.sys.Random } {
     // Never submit an incomplete native trace.
     let r = std.json.decode<Record>(issue.record) ?? return
-    if r.kind != 6 || !allowed() { return }
+    if r.kind < 6 || r.kind > 9 || !allowed() { return }
     let body = envelope(r, build, { pc => name_for(pc) }) ?? return
     let c = http_client.Connection.open("http://127.0.0.1:$port", 3000) ?? return
     defer c.close()
     if !allowed() { return }
-    // A write failure cannot depend on the failing store. Drop it when the receiver is unavailable.
+    // A handled failure cannot depend on the failing store. Drop it when the receiver is unavailable.
     let _ = try c.ask(http_client.Question { method: "POST", path: "/api/1/envelope/", body }, 3000)
 }

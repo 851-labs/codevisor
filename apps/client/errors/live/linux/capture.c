@@ -32,6 +32,7 @@ static int image(struct dl_phdr_info *info, size_t size, void *arg) {
 static _Atomic int pending = -1;
 static _Atomic uint64_t steps;
 static _Atomic uint8_t flags;
+static _Atomic uint64_t server;
 static uint64_t build;
 #include "record.h"
 #include "traps.h"
@@ -57,12 +58,13 @@ static size_t trace(char record[1024], int kind, void *opaque) {
         fp = pair[0];
         pc = pair[1] - 1;
     }
-    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags), frames, count);
+    return encode(record, kind, build, atomic_load(&steps), atomic_load(&flags),
+                  atomic_load(&server), frames, count);
 }
-uint64_t cv_report_write_failure(uint8_t *out, uint64_t room) {
+uint64_t cv_report_failure(uint8_t kind, uint8_t *out, uint64_t room) {
     ucontext_t context;
     if (room < 1024 || atomic_load(&pending) < 0 || getcontext(&context) != 0) return 0;
-    return trace((char *)out, 6, &context);
+    return trace((char *)out, kind, &context);
 }
 static void save_record(int fd, int kind, void *opaque) {
     if (fd >= 0) {
@@ -131,6 +133,10 @@ void cv_report_flags(uint8_t value) {
     atomic_store(&flags, value);
     if (shared_context) atomic_store(&shared_context->flags, value);
 }
+void cv_report_server(uint64_t value) {
+    atomic_store(&server, value);
+    if (shared_context) atomic_store(&shared_context->server, value);
+}
 void cv_report_note(uint8_t step) {
     if (atomic_load(&pending) >= 0 && step >= 1 && step <= 36)
         atomic_store(&steps, (atomic_load(&steps) << 8) | step);
@@ -155,6 +161,7 @@ void cv_report_stop(void) {
     end_observer();
     atomic_store(&steps, 0);
     cv_report_flags(0);
+    cv_report_server(0);
 }
 int cv_report_start(const unsigned char *path, size_t length, uint64_t number) {
     if (installed || !number || !length || length >= sizeof file || memchr(path, 0, length)) return 0;
@@ -189,4 +196,19 @@ void cv_report_fault(uint8_t kind) {
             close(fd);
         }
     }
+}
+
+uint64_t cv_report_packaged(char *out, size_t room) {
+    char path[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path);
+    if (n <= 0 || (size_t)n >= sizeof path) return room;
+    path[n] = 0;
+    char *file = strrchr(path, '/');
+    if (!file || sizeof "/report-build.json" > (size_t)(path + sizeof path - file)) return room;
+    memcpy(file, "/report-build.json", sizeof "/report-build.json");
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return errno == ENOENT ? 0 : room;
+    ssize_t size = read(fd, out, room);
+    close(fd);
+    return size > 0 ? (size_t)size : room;
 }

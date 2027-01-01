@@ -2,18 +2,19 @@ namespace client
 
 /// The trial has no remote address. It requires an explicit scratch profile and a loopback port.
 @derive(std.Json) struct Trial { port: u16, build: errors.live.Build }
-fn trial(args: [str]) -> Option<Trial> needs { std.sys.Env } {
+fn trial(args: [str]) -> Option<Trial> needs { std.sys.Env, errors.live.Native } {
     if value_after(args, "--client-data").is_empty() { return .None }
     let raw = std.sys.Env.var_non_empty("CODEVISOR_REPORT_TRIAL") ?? return .None
     let t = std.json.decode<Trial>(raw) ?? return .None
+    errors.live.package_build(mut t.build)
     if t.port == 0 || t.build.number == 0 { return .None }
     .Some(move t)
 }
 
-enum Recorder { Waiting, Ready, Replaying, Purging, Off, Recording(Writes), Unavailable }
+enum Recorder { Waiting, Ready, Replaying, Purging, Off, Recording(Handled), Unavailable }
 enum Replay { Prepared }
-enum Writes { Quiet, Pending(errors.live.WriteFailure), Sent }
-enum ReportJob { Begin, Off, Failed(errors.live.WriteFailure) }
+enum Handled { Quiet, Pending(errors.live.HandledFailure), Sent }
+enum ReportJob { Begin, Off, Failed(errors.live.HandledFailure) }
 enum Retry { Idle, After(u64) }
 
 fn write_failed(m: window.Msg) -> bool {
@@ -60,6 +61,17 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
     let allow = a.window.may_report()
     // Voice can change from a server reply outside the preference message stream.
     if allow && a.recorder is .Recording(_) { errors.live.Native.flags(a.window.report_flags()) }
+    if allow && a.recorder is .Recording(.Quiet) {
+        let failed: Option<errors.live.Failure> = match a.window.launch.gate {
+            .Problem(.Server(_)) | .Server(_, .Offline(_)) => .Some(.ServerStart)
+            .Problem(.Upgrade(_)) => .Some(.Upgrade)
+            .Problem(.FirstRun(_)) => .Some(.Setup)
+            _ => .None
+        }
+        if failed is .Some(kind) && errors.live.failure(kind) is .Some(issue) {
+            a.recorder = .Recording(.Pending(issue.clone()))
+        }
+    }
     if allow && a.recorder is .Recording(.Pending(issue)) {
         line.send_latest(.Failed(issue.clone()), { old => old is .Failed(_) })
         a.recorder = .Recording(.Sent)
@@ -102,6 +114,7 @@ fn App.reporting(mut a: App, line: worker.ClientEnd<ReportJob, Replay>, folder: 
         if errors.live.Native.start(std.bytes.of_str(path), t.build.number) == 1 {
             a.recorder = .Recording(.Quiet)
             errors.live.Native.flags(a.window.report_flags())
+            errors.live.Native.server(a.report_server)
             errors.Reports.note(.Start)
         } else { a.recorder = .Unavailable }
     }

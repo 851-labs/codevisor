@@ -2,6 +2,7 @@ namespace client.errors.live
 
 /// The values in a pending file are untrusted. Only numbers and closed vocabularies survive decoding.
 @derive(std.Json) struct Record {
+    server: u64 = 0
     flags: u8 = 0
     kind: u8
     steps: Vec<u8>
@@ -25,6 +26,24 @@ priv fn version_number(text: str) -> bool {
     }
     true
 }
+/// Only canonical three-part releases. Never store text from a health response.
+pub fn server_release(version: str) -> u64 {
+    if !version_number(version) { return 0 }
+    let parts = std.text.split(version, ".")
+    if parts.len() != 3 { return 0 }
+    let number = 0u64
+    for part in parts {
+        let n = std.num.parse_u64(part) ?? return 0
+        if "$n" != part { return 0 }
+        number = number * 1000000 + n
+    }
+    number + 1
+}
+priv fn server_name(code: u64) -> str {
+    if code == 0 { return "unknown" }
+    let n = code - 1
+    "${n / 1000000000000}.${n / 1000000 % 1000000}.${n % 1000000}"
+}
 priv fn step_name(code: u8) -> Option<str> {
     if code >= 7 && code <= 36 {
         let changes: [str; 15] = [
@@ -46,6 +65,7 @@ priv fn step_name(code: u8) -> Option<str> {
 priv fn fault_name(code: u8) -> Option<str> {
     match code {
         1 => .Some("RestoreFailed"), 2 => .Some("RenderFailed"), 3 => .Some("BloodTrap")
+        7 => .Some("ServerStartFailed"), 8 => .Some("UpgradeFailed"), 9 => .Some("SetupFailed")
         4 => .Some("NativeCrash"), 5 => .Some("WindowHang"), 6 => .Some("PersistenceWriteFailed")
         _ => .None
     }
@@ -58,7 +78,7 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     if b.system != "Linux" && b.system != "Windows" && b.system != "macOS" { return .None }
     if !["AMD", "Intel", "NVIDIA", "Apple", "Software", "Unknown"].any({ name => name == b.graphics }) { return .None }
     if r.steps.len() > 8 || r.frames.len() > 64 { return .None }
-    if r.flags > 63 { return .None }
+    if r.server > 1000000000000000000 || r.flags > 63 { return .None }
     let names: [str; 6] = ["connectedAgents", "developerMode", "feed", "iosDistribution", "sentryIntegrationPlugin", "voice"]
     let enabled: Vec<str> = []
     for i in 0..6 {
@@ -82,6 +102,7 @@ fn envelope(r: Record, b: Build, symbol: u32 -> Option<str>) -> Option<str> need
     let event = "{\"event_id\":\"$id\",\"platform\":\"other\",\"level\":\"error\",\"environment\":\"development\","
     event.push("\"release\":\"codevisor-client@${b.version}\",\"dist\":\"${b.number}\",")
     event.push("\"tags\":{\"runtime\":\"client\",\"update_channel\":\"${b.channel}\",")
+    event.push("\"server_version\":\"${server_name(r.server)}\",")
     event.push("\"feature_flags\":\"${std.text.join(enabled, ",")}\"")
     for flag in enabled { event.push(",\"flag_$flag\":\"true\"") }
     event.push("},")
