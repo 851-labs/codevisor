@@ -11,7 +11,8 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) -> Option<Added>
         return .None
     }
     if s is .Background(_, _) {
-        if !(m is .Event(_) | .Asked(_) | .Git(_) | .Resume) { return .None }
+        let relevant = m is .Event(_) | .Asked(_) | .Git(_) | .Resume
+        if !relevant { return .None }
         if move std.mem.replace(mut s, .Closed) is .Background(machine, clone) {
             s = .Open(move machine, .Git(move clone))
             if m is .Resume { return .None }

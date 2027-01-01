@@ -248,8 +248,8 @@ priv fn sample_git(g: client.projects.Git, machine: str) -> client.projects.GitA
         .Attempt(id) => .Login(.Ok(api.GitAuthFlow {
             id: id.clone(), host: "example.com", provider: .Github, state: .Complete
         }))
-        .Clone(body) => .Clone(.Ok(.Running(body.id.clone() ?? "sample", .None)))
-        .Check(_) => .Clone(.Ok(.Done(project("garden", machine))))
+        .Clone(body) => .Clone(.Ok(.Running(body.name.clone() ?? "garden", .None)))
+        .Check(name) => .Clone(.Ok(.Done(project(name, machine))))
     }
 }
 
