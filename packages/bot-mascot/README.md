@@ -139,6 +139,9 @@ The Mac and iOS apps draw every mascot themselves from a copy of `mascot.riv` an
 bundled in `CodevisorUI` (`Resources/BotMascotArt`); a bot carries only its look (color, hat, eyewear and
 their colors). The mascot editor's options (colors, hats, eyewear, their swatches and the color rotation for
 new bots) ship with the apps too, generated into `CodevisorCore` (`Bots/Generated/BundledBotMascotOptions.swift`).
+The new client draws no Rive and no SVG. `src/mesh` turns the stills of `renderBotMascotSvg` into triangles,
+with few corners for a list and more for a large picture, and `apps/client/mascot` colors them as it draws.
+
 After changing the art, the color table or an option list, run `bun run mascots:export-art` to refresh the
 copy, its `version` (which invalidates the apps' cached stills), the options and the apps' parity fixture;
 `scripts/export-bot-mascot-art.test.mjs` fails while they differ.

@@ -44,8 +44,9 @@ const fadeLayers = (rings: Region, { from, to, stops }: Of<"fade">): Layer[] => 
   return stops.slice(1).flatMap((stop, i) => {
     const before = stops[i]!
     const mesh = new Mesh()
-    const first = i ? before.at : before.at - WIDE
-    const last = i < stops.length - 2 ? stop.at : stop.at + WIDE
+    const [starts, ends] = [i === 0, i === stops.length - 2]
+    const first = starts ? before.at - WIDE : before.at
+    const last = ends ? stop.at + WIDE : stop.at
     const strip: Ring = [
       beside(first, WIDE),
       beside(first, -WIDE),
@@ -54,7 +55,7 @@ const fadeLayers = (rings: Region, { from, to, stops }: Of<"fade">): Layer[] => 
     ]
     mesh.fill(
       stops.length > 2 ? both(rings, [toPath(strip)]) : rings,
-      [lineAt(before.at), lineAt(stop.at)],
+      [...(starts ? [] : [lineAt(before.at)]), ...(ends ? [] : [lineAt(stop.at)])],
       (p) => (along(p) - before.at) / (stop.at - before.at)
     )
     return mesh.layer([i, i + 1])
