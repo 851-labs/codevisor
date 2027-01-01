@@ -81,9 +81,11 @@ struct Gallery {
     format: Format = .All
     links: Page<api.WorkspaceLink> = .First
     media: Page<api.WorkspaceMediaItem> = .First
+    tips: kit.TooltipState = kit.TooltipState.new()
     browser: Browser = .Idle
 }
 pub enum GalleryMsg {
+    Tip(kit.TooltipMsg)
     Loading(str, core.RequestId), Image(client.media.Event), Retry(str)
     MoreMedia, MoreLinks, Copy(str), Open(str), Started(core.RequestId), Answer(client.links.Answer)
     Preview(u64, ui.Id, str)
@@ -147,6 +149,7 @@ pub fn State.awaits_browser(s: State, answer: client.links.Answer) -> bool {
 }
 fn Gallery.on(mut g: Gallery, move m: GalleryMsg, mut cmds: ui.Cmds<Msg>) -> Option<Out> {
     match move m {
+        .Tip(m) => g.tips.on(move m, mut cmds) { move m => .Gallery(.Tip(move m)) }
         .Image(event) => g.accept(move event)
         .Retry(file) => g.tiles.retain { tile => tile.file != file }
         .Loading(file, id) => g.tiles.push(Tile { file: move file, stage: .Loading(id) })

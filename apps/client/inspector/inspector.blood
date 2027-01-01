@@ -170,6 +170,9 @@ pub fn State.draw(s: State, of: Subject, w: f32, page: kit.Palette, mut v: ui.Vi
             }
         }
     }
+    if s.section is .Links {
+        kit.tooltip_layer(mut v, s.readings.gallery.tips, p) { move m => .Gallery(.Tip(move m)) }
+    }
 }
 fn reach_text(r: client.workspaces.Reach) -> str {
     match r { .Online => "Connected", .Connecting => "Connecting…", .CatchingUp => "Catching up…", .Offline { reason } => reason.clone() }
