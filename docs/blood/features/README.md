@@ -2,45 +2,47 @@
 
 Baseline `cd7dff35b` covers the [Mac app](../../../apps/macos/Codevisor) and [shared Swift](../../../packages/swift). Each row is an ownership boundary. Size reflects independent workflows and recovery paths. S covers one surface, M a workflow with variants, L several interacting workflows, XL a subsystem. Dependencies name contracts to agree on early. Owners can work in parallel.
 
-| Area                                                              | Size | Depends on                                            |
-| ----------------------------------------------------------------- | ---- | ----------------------------------------------------- |
-| [Launch, onboarding and permissions](launch.md)                   | L    | Client storage, machines, updates                     |
-| [Window sizing, focus and feedback](window.md)                    | M    | Launch, layout, sidebar, inspector                    |
-| [Navigation sync and client storage](sync.md)                     | L    | Machines, launch                                      |
-| [Machines, connectivity and LAN](machines.md)                     | L    | Account, launch, updates                              |
-| [Cloud account, sign-in and connected clients](account.md)        | L    | Launch, machines                                      |
-| [Settings navigation, privacy and local data](settings.md)        | M    | Launch, sync, machines                                |
-| [Sidebar, workspaces and history](sidebar.md)                     | L    | Navigation sync, layouts, chat status, bots           |
-| [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   |
-| [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 |
-| [Inspector, agents, tasks and automations](inspector.md)          | L    | Layout, sessions, machines, files, plugins            |
-| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            |
-| [Session delivery, steering and queue](sessions.md)               | XL   | Machines, sync, composer, transcript                  |
-| [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          |
-| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       |
-| [Transcript, find, selection and rich output](transcript.md)      | XL   | Sessions, files, plugin panes, questions              |
-| [Bots, mascots and threads](bots.md)                              | L    | Projects, sessions, sandboxes, layout, voice          |
-| [Feed, posts and replies](feed.md)                                | M    | Machines, file transfers, agents, preferences         |
-| [File tree, search and transfers](files.md)                       | M    | Inspector, machines, editor                           |
-| [Editor, drafts and conflicts](editor.md)                         | M    | Files, layout, previews                               |
-| [Lightbox, media, markup and downloads](previews.md)              | L    | Files, composer, browser                              |
-| [Git changes and diff review](review.md)                          | M    | Files, layout, projects                               |
-| [Terminal and shell continuity](terminal.md)                      | M    | Machines, layout, projects                            |
-| [Chromium browser and downloads](browser.md)                      | L    | Machines, layout, client control                      |
-| [Plugin panes, inline apps and live previews](plugin-panes.md)    | M    | Plugins, layout, transcript, screen sharing           |
-| [Screen sharing, host and remote desktops](screen-sharing.md)     | XL   | Machines, permissions, layout, terminal               |
-| [Apple simulator panes](simulators.md)                            | M    | Machines, screen sharing, layout                      |
-| [Computer Use controls, live view and recording](computer-use.md) | L    | Permissions, machines, sessions, screen sharing       |
-| [Agent-directed window and workspace control](client-control.md)  | M    | Layout, sidebar, settings, machines                   |
-| [Sandboxes, profiles, backups and restore](sandboxes.md)          | XL   | Machines, cloud account, projects, harnesses, updates |
-| [Harness installation, profiles and sign-in](harnesses.md)        | L    | Machines, sync, updates, composer                     |
-| [Plugin catalog, accounts, MCP and events](plugins.md)            | XL   | Machines, sync, account, permissions                  |
-| [Skills library and remote import](skills.md)                     | M    | Machines, sync, composer                              |
-| [Attention, notifications and sounds](notifications.md)           | M    | Sessions, sidebar, settings, menu bar                 |
-| [Voice previews and bot calls](voice.md)                          | M    | Bots, machines, settings, audio permissions           |
-| [Command palette, menus and keyboard navigation](commands.md)     | M    | Sidebar, layout, focused surfaces                     |
-| [Menu bar, Dock and app lifetime](menu-bar.md)                    | S    | Launch, settings, notifications, updates              |
-| [Updates, restart and release handoff](updates.md)                | L    | Launch, machines, sessions, harnesses, sandboxes      |
+The last column names the agent that builds an area in the new client. Ask the lead before you start one that is free, and change its owner here in your first pull request, so nothing gets built twice.
+
+| Area                                                              | Size | Depends on                                            | Owner                                                |
+| ----------------------------------------------------------------- | ---- | ----------------------------------------------------- | ---------------------------------------------------- |
+| [Launch, onboarding and permissions](launch.md)                   | L    | Client storage, machines, updates                     | free, windows at launch: app-life                    |
+| [Window sizing, focus and feedback](window.md)                    | M    | Launch, layout, sidebar, inspector                    | app-life                                             |
+| [Navigation sync and client storage](sync.md)                     | L    | Machines, launch                                      | client-foundation                                    |
+| [Machines, connectivity and LAN](machines.md)                     | L    | Account, launch, updates                              | connection: client-foundation, page: client-settings |
+| [Cloud account, sign-in and connected clients](account.md)        | L    | Launch, machines                                      | sign-in: client-foundation, page: client-settings    |
+| [Settings navigation, privacy and local data](settings.md)        | M    | Launch, sync, machines                                | client-settings                                      |
+| [Sidebar, workspaces and history](sidebar.md)                     | L    | Navigation sync, layouts, chat status, bots           | free, Bots: client-bots                              |
+| [Projects, new chat and worktrees](projects.md)                   | L    | Machines, sandboxes, composer, sync                   | free, page: client-settings                          |
+| [Tabs, splits, floating panes and focus](layout.md)               | XL   | Navigation sync, sidebar, pane owners                 | free                                                 |
+| [Inspector, agents, tasks and automations](inspector.md)          | L    | Layout, sessions, machines, files, plugins            | free                                                 |
+| [Child agents and subagent viewers](agents.md)                    | M    | Sessions, sidebar, layout, inspector, bots            | free                                                 |
+| [Session delivery, steering and queue](sessions.md)               | XL   | Machines, sync, composer, transcript                  | client-foundation                                    |
+| [Composer, attachments and pickers](composer.md)                  | L    | Projects, sessions, harnesses, files, skills          | client-foundation                                    |
+| [Questions, approvals, setup cards and goals](questions.md)       | M    | Sessions, composer, transcript, plugin accounts       | client-foundation                                    |
+| [Transcript, find, selection and rich output](transcript.md)      | XL   | Sessions, files, plugin panes, questions              | client-foundation                                    |
+| [Bots, mascots and threads](bots.md)                              | L    | Projects, sessions, sandboxes, layout, voice          | client-bots                                          |
+| [Feed, posts and replies](feed.md)                                | M    | Machines, file transfers, agents, preferences         | client-feed                                          |
+| [File tree, search and transfers](files.md)                       | M    | Inspector, machines, editor                           | client-files                                         |
+| [Editor, drafts and conflicts](editor.md)                         | M    | Files, layout, previews                               | client-files                                         |
+| [Lightbox, media, markup and downloads](previews.md)              | L    | Files, composer, browser                              | client-files                                         |
+| [Git changes and diff review](review.md)                          | M    | Files, layout, projects                               | client-files                                         |
+| [Terminal and shell continuity](terminal.md)                      | M    | Machines, layout, projects                            | client-files                                         |
+| [Chromium browser and downloads](browser.md)                      | L    | Machines, layout, client control                      | client-files                                         |
+| [Plugin panes, inline apps and live previews](plugin-panes.md)    | M    | Plugins, layout, transcript, screen sharing           | client-plugins, on the browser pane’s engine         |
+| [Screen sharing, host and remote desktops](screen-sharing.md)     | XL   | Machines, permissions, layout, terminal               | free                                                 |
+| [Apple simulator panes](simulators.md)                            | M    | Machines, screen sharing, layout                      | free                                                 |
+| [Computer Use controls, live view and recording](computer-use.md) | L    | Permissions, machines, sessions, screen sharing       | free                                                 |
+| [Agent-directed window and workspace control](client-control.md)  | M    | Layout, sidebar, settings, machines                   | free                                                 |
+| [Sandboxes, profiles, backups and restore](sandboxes.md)          | XL   | Machines, cloud account, projects, harnesses, updates | page: client-settings, the rest: free                |
+| [Harness installation, profiles and sign-in](harnesses.md)        | L    | Machines, sync, updates, composer                     | client-settings                                      |
+| [Plugin catalog, accounts, MCP and events](plugins.md)            | XL   | Machines, sync, account, permissions                  | client-plugins                                       |
+| [Skills library and remote import](skills.md)                     | M    | Machines, sync, composer                              | client-plugins                                       |
+| [Attention, notifications and sounds](notifications.md)           | M    | Sessions, sidebar, settings, menu bar                 | free                                                 |
+| [Voice previews and bot calls](voice.md)                          | M    | Bots, machines, settings, audio permissions           | page: client-settings, calls: free                   |
+| [Command palette, menus and keyboard navigation](commands.md)     | M    | Sidebar, layout, focused surfaces                     | client-keyboard                                      |
+| [Menu bar, Dock and app lifetime](menu-bar.md)                    | S    | Launch, settings, notifications, updates              | app-life                                             |
+| [Updates, restart and release handoff](updates.md)                | L    | Launch, machines, sessions, harnesses, sandboxes      | updater, page: client-settings                       |
 
 ## Using the inventory
 
