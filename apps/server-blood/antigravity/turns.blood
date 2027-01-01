@@ -16,7 +16,7 @@ pub fn Session.prompt(session: Session, prompt: server.harness.Prompt, gate: ser
     gate.open()
     match try session.renew_if_needed() {
         .Ok(_) => session.say(prompt),
-        .Err(failure) => session.change { mut state => state.end_turn(Outcome { detail: .Some(failure.message.clone()) }) },
+        .Err(failure) => session.change { mut state => state.end_turn(.Failed { detail: failure.message.clone() }) },
     }
     endings.recv() ?? "cancelled"
 }
@@ -35,7 +35,7 @@ pub fn Session.cancel(session: Session) -> server.harness.Stopped needs { server
 pub fn Session.set_option(session: Session, id: str, value: str) -> server.values.Value fails { server.harness.Failure } {
     let changed = session.change { mut state =>
         let changed = try state.choices.pick(id, value)
-        if changed == .Ok(true) { state.is_stale = true }
+        if changed == .Ok(true) { state.process.on(.Reconfigure) }
         changed
     }
     let _ = server.harness.passed(changed)?
@@ -47,19 +47,23 @@ priv fn Session.say(session: Session, prompt: server.harness.Prompt) needs { ser
     let message = server.values.object().with_text("event", "user").with("message", server.values.object().with_text("content", content))
     session.change { mut state =>
         if state.is_cancelled() {
-            state.end_turn(Outcome { is_cancelled: true })
-        } else if state.running is .Some(running) {
+            state.end_turn(.Cancelled)
+        } else if state.process is .Live { running, .. } {
             running.client.tell(message.clone())
         }
     }
 }
 
 priv fn Session.interrupt(session: Session, mut state: State) -> Option<CancelWatch> needs { server.processes.ProcessTable, std.sys.Process, std.sys.ProcSys } {
-    if state.running is .Some(running) && state.turn is .Some(_) { running.client.child.interrupt() }
+    if state.process is .Live { running, .. } && state.turn is .Some(_) { running.client.child.interrupt() }
     let taken: Option<Turn> = std.mem.replace(mut state.turn, .None)
     let .Some(turn) = move taken else { return .None }
-    turn.cancels += 1
-    let watch = CancelWatch { session: session.share(), ended: turn.ended.share(), turn: turn.id.clone(), cancels: turn.cancels }
+    let attempt: u64 = match turn.status {
+        .Active => 1,
+        .Cancelling { attempt } => attempt + 1,
+    }
+    turn.status = .Cancelling { attempt }
+    let watch = CancelWatch { session: session.share(), ended: turn.ended.share(), turn: turn.id.clone(), cancels: attempt }
     release_turn(std.mem.replace(mut state.turn, .Some(move turn)))
     .Some(move watch)
 }
@@ -67,10 +71,10 @@ priv fn Session.interrupt(session: Session, mut state: State) -> Option<CancelWa
 priv fn CancelWatch.stop_by_force(watch: CancelWatch) needs { server.harness.HarnessHost } {
     if watch.ended.is_open() { return }
     watch.session.change { mut state =>
-        let is_same = if state.turn is .Some(turn) { turn.id == watch.turn && turn.cancels == watch.cancels } else { false }
+        let is_same = if state.turn is .Some(turn) { turn.id == watch.turn && turn.status is .Cancelling { attempt } && attempt == watch.cancels } else { false }
         if !is_same { return }
         state.stop_running(watch.session.host)
-        state.end_turn(Outcome { is_cancelled: true })
+        state.end_turn(.Cancelled)
     }
 }
 

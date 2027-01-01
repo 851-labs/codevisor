@@ -1,0 +1,84 @@
+namespace server.antigravity
+
+linear enum Process {
+    Dormant,
+    Starting { number: u64, options: Options },
+    Live { running: Running, options: Options },
+    Closing { running: Running },
+    Closed,
+}
+
+@derive(Copy, Eq) enum Options { Current, Changed }
+enum Control { Launch { number: u64 }, Reconfigure, Disconnect, Close }
+
+fn Process.closed(process: Process) -> bool {
+    match process {
+        .Closed | .Closing { .. } => true,
+        .Dormant | .Starting { .. } | .Live { .. } => false,
+    }
+}
+
+fn Process.client(process: Process) -> Option<server.harness.Client> {
+    match process {
+        .Live { running, .. } | .Closing { running } => .Some(running.client.share()),
+        .Dormant | .Starting { .. } | .Closed => .None,
+    }
+}
+
+fn Process.options_for(process: Process, number: u64) -> Option<Options> {
+    match process {
+        .Starting { number: expected, options } => if number == expected { .Some(options) } else { .None },
+        .Dormant | .Live { .. } | .Closing { .. } | .Closed => .None,
+    }
+}
+
+fn Process.on(mut process: Process, event: Control) {
+    let old = std.mem.replace(mut process, .Closed)
+    let next: Process = match move old {
+        .Closed => .Closed,
+        .Closing { running } => if event is .Disconnect {
+            release_running(move running)
+            .Closed
+        } else { .Closing { running: move running } },
+        .Dormant => match event {
+            .Launch { number } => .Starting { number, options: .Current },
+            .Close => .Closed,
+            .Reconfigure | .Disconnect => .Dormant,
+        },
+        .Starting { number, options } => match event {
+            .Launch { .. } => .Starting { number, options },
+            .Reconfigure => .Starting { number, options: .Changed },
+            .Disconnect => .Dormant,
+            .Close => .Closed,
+        },
+        .Live { running, options } => match event {
+            .Launch { .. } => .Live { running: move running, options },
+            .Reconfigure => .Live { running: move running, options: .Changed },
+            .Disconnect => {
+                release_running(move running)
+                .Dormant
+            },
+            .Close => .Closing { running: move running },
+        },
+    }
+    Process.release(std.mem.replace(mut process, move next))
+}
+
+fn Process.install(mut process: Process, client: server.harness.Client, number: u64) -> bool {
+    let .Some(options) = process.options_for(number) else { return false }
+    let running = Running { number, client: client.share() }
+    Process.release(std.mem.replace(mut process, .Live { running: move running, options }))
+    true
+}
+
+fn Process.release(move process: Process) {
+    match move process {
+        .Live { running, .. } | .Closing { running } => release_running(move running),
+        .Dormant | .Starting { .. } | .Closed => {},
+    }
+}
+
+priv fn release_running(move running: Running) {
+    let Running { number, client } = move running
+    server.harness.Client.release(move client)
+}

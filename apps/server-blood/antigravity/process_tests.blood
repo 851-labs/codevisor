@@ -1,0 +1,26 @@
+namespace server.antigravity
+
+test "closing during introduction rejects the late process and queued launches" {
+    let process = Process.Dormant
+    defer Process.release(move process)
+    process.on(.Launch { number: 1 })
+    process.on(.Close)
+    assert process.closed()
+    assert process.options_for(1) is .None
+    process.on(.Launch { number: 2 })
+    assert process.closed()
+    assert process.options_for(2) is .None
+}
+
+test "model changes during introduction survive adoption for the next turn" {
+    let process = Process.Dormant
+    defer Process.release(move process)
+    process.on(.Launch { number: 1 })
+    assert process.options_for(1) == .Some(.Current)
+    process.on(.Reconfigure)
+    assert process.options_for(1) == .Some(.Changed)
+    process.on(.Disconnect)
+    process.on(.Launch { number: 2 })
+    assert process.options_for(1) is .None
+    assert process.options_for(2) == .Some(.Current)
+}
