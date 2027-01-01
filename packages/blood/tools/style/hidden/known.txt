@@ -11,7 +11,6 @@ minus apps/server-blood/webpages/icon_choice.blood largest_side
 opposites apps/server-blood/sqlite/sqlite.blood OpenOptions
 opposites apps/server-blood/vault/credentials.blood Refusal
 opposites apps/server-blood/vnc/displays.blood Display
-switches apps/server-blood/shared/takeover.blood ClaudeGrants
 switches apps/server-blood/storage/board.blood State
 switches apps/server-blood/tabs/site_access.blood Access
 switches apps/server-blood/tasks/running.blood Pace
