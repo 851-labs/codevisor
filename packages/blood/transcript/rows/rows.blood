@@ -154,7 +154,7 @@ fn Row.estimate_height(row: Row) -> f32 {
         .Reply => PROMPT_GAP + estimate_reply_height(row.text) + estimate_media_height(row)
         .Work => 38.0
         .Actions => 33.0
-        .Generation(_) => IMAGE_ACTIVITY_HEIGHT + 15.0
+        .Generation(_) => IMAGE_RESULT_HEIGHT + 15.0
         .History(_) => HISTORY_HEIGHT
         .Status => 43.0
         .Note => 38.0

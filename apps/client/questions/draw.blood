@@ -20,7 +20,7 @@ pub fn State.height(s: State, has_proposal: bool = false) -> f32 {
     let row = if s.in_turn() { 30.0 } else { ROW }
     let detail = if s.state is .Failed(_, _) { 38.0 } else { 0.0 }
     let rows = row * page.lines(form.request.message).to_f32()
-    message + plan + 100.0 + detail + rows + if input { 34.0 } else { 0.0 }
+    message + plan + (if s.in_turn() { 101.0 } else { 100.0 }) + detail + rows + if input { 34.0 } else { 0.0 }
 }
 
 pub fn State.draw(
@@ -79,7 +79,8 @@ priv fn State.contents(
         }
         let list = v.scope_id().child("options")
         let size = ui.Box { w: .Fill, h: .Fill }
-        kit.scroll.area(mut v, "options", p, size, kit.scroll.ScrollAreaStyle { gap: 4.0 }) { mut v =>
+        let rows = kit.scroll.ScrollAreaStyle { gap: if inline { 2.0 } else { 4.0 } }
+        kit.scroll.area(mut v, "options", p, size, rows) { mut v =>
             let context = inline && !f.request.message.is_empty()
             if context {
                 let text = f.request.message
@@ -87,11 +88,13 @@ priv fn State.contents(
                 v.text_box("context", text, .Fill, .Hug, style)
                 v.describe_help(f.request.message, f.request.message)
             }
-            let font = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
+            let font = p.font_with_face(if inline { .Callout } else { .Body }, ui.FACE_SEMIBOLD)
             let count = if f.purpose is .Plan(_, _) { "Plan" }
                 else if f.pages.len() > 1 { "Question ${i + 1} of ${f.pages.len()}" } else { "Question" }
             if !plan {
-                let header = v.style(ui.Style { color: .Some(p.secondary), font: p.font(.Body) })
+                if inline && context { v.rect("afterContext", ui.Box { h: .Fixed(6.0) }) }
+                let face = if inline { p.font_with_face(.Caption, ui.FACE_MEDIUM) } else { p.font(.Body) }
+                let header = v.style(ui.Style { color: .Some(p.secondary), font: face })
                 v.text_box("header", count, .Fill, .Hug, header)
                 v.describe_help(count, count)
             }
@@ -101,11 +104,13 @@ priv fn State.contents(
                     v.text_box("document", doc, .Fill, .Hug, style)
                 }
             }
+            if inline { v.rect("beforeTitle", ui.Box { h: .Fixed(2.0) }) }
             if plan { plan_title(page.spec.title, width, p, mut v) }
             else {
                 v.text_box("title", page.spec.title, .Fill, .Hug, v.style(ui.Style { color: .Some(p.label), font }))
                 v.describe_help(page.spec.title, page.spec.title)
             }
+            if inline { v.rect("beforeOptions", ui.Box { h: .Fixed(6.0) }) }
             for row in 0..page.count() { page.draw_row(row, p, mut v, plan) }
         }
         // Let the kit scroll this area before the transcript behind it sees the wheel.
@@ -134,7 +139,7 @@ priv fn State.contents(
         }
         else if wants_field {
             let row = kit.scroll.content_id(list).child("choice ${page.highlight}")
-            v.tell_first(.Field(kit.hit_id(row)))
+            v.tell_first(.Field(kit.hit_id(if inline { row.child("pick") } else { row })))
         }
         let last = i + 1 == f.pages.len()
         let actions = ui.Box { w: .Fill, align: .Center, justify: if plan || inline { .End } else { .Start }, gap: 6.0 }
@@ -156,7 +161,8 @@ priv fn State.contents(
             }
             kit.button(mut v, "send", if last { "Submit" } else { "Next" }, submit, p, .Submit)
         }
-        if !focused && permits_keys {
+        let over_info = inline && page.focused_info(list, mut v)
+        if !focused && permits_keys && !over_info && !page.info.is_open() {
             v.key_first(.Down, ui.Mods {}, .Move(list, page.highlight + 1))
             v.key_first(.Up, ui.Mods {}, .Move(list, page.highlight.saturating_sub(1)))
             v.key_first(.Left, ui.Mods {}, .Previous)
@@ -168,7 +174,7 @@ priv fn State.contents(
             v.key_first(.Enter, ui.Mods {}, .Enter)
         }
         if focused { v.key(.Enter, ui.Mods {}, .Submit) }
-        if permits_keys || focused { v.key(.Escape, ui.Mods {}, .Dismiss) }
+        if !page.info.is_open() && (permits_keys || focused) { v.key(.Escape, ui.Mods {}, .Dismiss) }
     }
 }
 
@@ -177,11 +183,13 @@ priv fn Page.draw_row(page: Page, row: u64, p: kit.Palette, mut v: ui.View<Msg>,
     if row < page.spec.options.len() {
         let choice = page.spec.options[row]
         title = if plan { choice.label.clone() } else { option_title(choice.label) }
-        if !plan && !choice.detail.is_empty() { title.push(" · ${choice.detail}") }
+        if !plan && !(page.spec.kind is .Choose) && !choice.detail.is_empty() { title.push(" · ${choice.detail}") }
     }
     let selected = page.picked.contains(row)
     let key = "choice $row"
-    let id = kit.hit_id(v.scope_id().child(key))
+    let inline = !plan && page.spec.kind is .Choose
+    let at = v.scope_id().child(key)
+    let id = kit.hit_id(if inline { at.child("pick") } else { at })
     let active = page.highlight == row
     let ink = if active { p.on_accent } else { p.label }
     let bg = if active { p.accent } else { p.ink(if selected { 0.14 } else { 0.0 }) }
@@ -190,6 +198,10 @@ priv fn Page.draw_row(page: Page, row: u64, p: kit.Palette, mut v: ui.View<Msg>,
         hover_bg: .Some(if active { p.accent } else { p.ink(if selected { 0.18 } else { 0.06 }) })
         pressed_bg: .Some(if active { ui.Color.mix_srgb(p.accent, ink, 0.15) } else { p.ink(0.22) })
     })
+    if inline {
+        page.choice(mut v, row, key, title, ink, style, p)
+        return
+    }
     let font = if plan { p.font_with_face(.Body, ui.FACE_SEMIBOLD) } else { p.font(.Body) }
     let height = if plan || page.spec.kind is .Choose { 26.0 } else { ROW - 4.0 }
     v.stack(key, ui.Box { w: .Fill, h: .Hug, min_h: height, style }) { mut v =>

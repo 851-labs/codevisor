@@ -6,7 +6,7 @@ fn Page.lines(page: Page, context: str) -> u64 {
     if n >= VISIBLE { return VISIBLE }
     if page.spec.title.len > 64 || context.len > 64 { n += 2 }
     for option in page.spec.options {
-        if !option.detail.is_empty() || option.label.len > 54 { n += 1 }
+        if (!(page.spec.kind is .Choose) && !option.detail.is_empty()) || option.label.len > 54 { n += 1 }
     }
     std.num.min(n, VISIBLE)
 }
@@ -24,4 +24,79 @@ fn option_title(label: str) -> str {
         at = start + 1
     }
     label.clone()
+}
+
+/// Keep the explanation out of the choice target. Reading it must never answer the question.
+fn Page.choice(
+    page: Page, mut v: ui.View<Msg>, row: u64, key: str, title: str, ink: ui.Color, style: ui.StyleId, p: kit.Palette
+) {
+    let selected = page.picked.contains(row)
+    let active = row == page.highlight
+    let detail = if row < page.spec.options.len() { page.spec.options[row].detail.clone() } else { "" }
+    let pad = ui.Insets { right: if detail.is_empty() { 0.0 } else { 6.0 } }
+    v.row(key, ui.Box { w: .Fill, h: .Hug, min_h: 28.0, pad, align: .Center, style }) { mut v =>
+        v.stack("pick", ui.Box { w: .Fill, h: .Hug, min_h: 28.0 }) { mut v =>
+            let pad = ui.Insets { left: 10.0, right: if detail.is_empty() { 10.0 } else { 4.0 }, top: 5.0, bottom: 5.0 }
+            v.row("answer", ui.Box { w: .Fill, h: .Hug, min_h: 28.0, pad, align: .Center, gap: 10.0 }) { mut v =>
+                let ring = if active { ink } else if selected { p.accent } else { p.tertiary }
+                if selected {
+                    let check = client.icons.Icon.Done.symbol().name()
+                    v.system_symbol("check", check, 12.0, 12.0, 0, .Color { color: ring })
+                } else {
+                    let mark = v.style(ui.Style { corners: .Circle, border: .Some(ring), border_w: 1.0 })
+                    let box = ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), pad: ui.Insets.all(1.0) }
+                    v.stack("indicator", box) { mut v =>
+                        v.rect("circle", ui.Box { w: .Fill, h: .Fill, style: mark })
+                    }
+                }
+                let font = p.font_with_face(.Body, ui.FACE_MEDIUM)
+                v.text_box("option", title, .Fill, .Hug, v.style(ui.Style { color: .Some(ink), font }))
+                v.decorative()
+            }
+            kit.hit_area(mut v, title, kit.ControlState {}, .Choose(row))
+            v.describe_role(if page.spec.multiple { .CheckBox } else { .Radio })
+            if selected { v.describe(ui.CHECKED, "") }
+            if !detail.is_empty() { v.describe_help(title, detail) }
+        }
+        if detail.is_empty() { return }
+        let anchor = kit.anchor(v, "about")
+        let tint = if active { ink.scale_alpha(0.85) } else { p.secondary }
+        let look = kit.Capsule { width: 20.0, fill: p.ink(0.0), tint }
+        let button = kit.IconButton { side: 20.0, symbol_size: 13.0, capsule: .Some(look) }
+        kit.icon_button(mut v, "about", "About $title", .InfoCircle, button, p, .Info(.Toggle(anchor)))
+    }
+}
+
+fn Page.focused_info(page: Page, list: ui.Id, mut v: ui.View<Msg>) -> bool {
+    for i in 0..page.spec.options.len() {
+        let id = kit.scroll.content_id(list).child("choice $i").child("about")
+        if v.is_focused(kit.hit_id(id)) { return true }
+    }
+    false
+}
+
+/// The popover is placed in the conversation, outside the question's scroll area.
+pub fn State.draw_info(s: State, root: ui.Id, p: kit.Palette, mut v: ui.View<Msg>) {
+    let .Editing(f) | .Failed(f, _) = s.state else { return }
+    let page = f.pages[f.page]
+    if !page.info.is_open() { return }
+    let list = root.child("ask").child("${f.request.id} ${page.spec.id}").child("options")
+    let holder = kit.anchor(v, "explanation")
+    let pane: Option<ui.Rect> = if v.place_of(holder) is .Some(at) { .Some(at.rect) } else { .None }
+    for i in 0..page.spec.options.len() {
+        let choice = page.spec.options[i]
+        if choice.detail.is_empty() { continue }
+        let id = kit.scroll.content_id(list).child("choice $i").child("about")
+        if page.info is .Opening { anchor } | .Shown { anchor, .. } && anchor == id {
+            let style = kit.PopoverStyle { pane, placement: kit.Placement { side: .Above, alignment: .Center } }
+            kit.popover(mut v, "explanation", page.info, ui.Size { w: 300.0, h: 0.0 }, style, p, { m => .Info(m) }) {
+                mut v, width, _ =>
+                v.col("body", ui.Box { w: .Fixed(width), pad: ui.Insets.all(12.0) }) { mut v =>
+                    let look = v.style(ui.Style { font: p.font(.Callout), color: .Some(p.label) })
+                    v.text_box("help", choice.detail, .Fill, .Hug, look)
+                    v.describe_name(choice.detail)
+                }
+            }
+        }
+    }
 }

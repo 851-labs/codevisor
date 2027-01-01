@@ -6,9 +6,9 @@ fn flag_question() -> client.chats.Questionnaire {
             client.chats.Question {
                 id: "search", title: "How should search find a flag?", other: true
                 options: [
-                    client.chats.AnswerOption { label: "By country name" }
-                    client.chats.AnswerOption { label: "By country code" }
-                    client.chats.AnswerOption { label: "Both" }
+                    client.chats.AnswerOption { label: "By country name", detail: "Typing “norway” finds the flag" }
+                    client.chats.AnswerOption { label: "By country code", detail: "Typing “no” finds the flag" }
+                    client.chats.AnswerOption { label: "Both", detail: "Names first, then codes" }
                 ]
             }
         ]
