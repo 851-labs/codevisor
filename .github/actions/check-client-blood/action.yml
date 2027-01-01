@@ -16,6 +16,7 @@ runs:
       shell: bash
       run: |
         echo "BLOOD_CACHE_MAX_GB=1" >> "$GITHUB_ENV"
+        echo "BLOOD_TEST_GIGABYTES=14" >> "$GITHUB_ENV"
         echo "day=$(date +%F)" >> "$GITHUB_OUTPUT"
     - id: restored
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

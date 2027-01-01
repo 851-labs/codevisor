@@ -8,15 +8,27 @@ const HOUR_MS = 3_600_000
 const DAILY_EVERY_MS = 22 * HOUR_MS
 const DAILY_HOURS = { from: 7, until: 14 }
 const RUNS_PER_PAGE = 100
+const SETTLED_AFTER_MS = 10 * 60_000
 
 export const queue = JSON.parse(readFileSync(join(import.meta.dirname, "blood-queue.json"), "utf8"))
+
+export function useOf({ settings, run, jobs, now }) {
+  const open = jobs.filter(({ status }) => status !== "completed")
+  const isSettled = now - run.started > SETTLED_AFTER_MS
+  if (!isSettled) return settings.checks[run.check]
+  return {
+    jobs: open.length,
+    macs: open.filter(({ labels }) => labels.some((label) => /^(?:macos|xcode)-/.test(label)))
+      .length
+  }
+}
 
 export function nextRuns({ settings, active, isReleaseWaiting, due }) {
   if (isReleaseWaiting) return []
   const wanted = { jobs: settings.jobs, macs: settings.macs }
-  for (const { check } of active) {
-    wanted.jobs -= settings.checks[check].jobs
-    wanted.macs -= settings.checks[check].macs
+  for (const { check, use = settings.checks[check] } of active) {
+    wanted.jobs -= use.jobs
+    wanted.macs -= use.macs
   }
   const starts = []
   const ahead = due
@@ -93,10 +105,10 @@ function activeRuns() {
   return ["queued", "in_progress"].flatMap((status) => runsWith(`status=${status}`))
 }
 
+const jobsOf = (run) => ask(`runs/${run.id}/jobs?per_page=${RUNS_PER_PAGE}`).jobs
+
 function waitsForGitHub(run) {
-  return ask(`runs/${run.id}/jobs?per_page=${RUNS_PER_PAGE}`).jobs.some(
-    (job) => job.status === "queued" && !job.labels.includes("self-hosted")
-  )
+  return jobsOf(run).some((job) => job.status === "queued" && !job.labels.includes("self-hosted"))
 }
 
 function lastDaily(check) {
@@ -124,7 +136,10 @@ function start({ check, scope }) {
 function main() {
   const isDryRun = process.argv.includes("--dry-run")
   const everything = activeRuns()
-  const active = everything.filter((run) => run.check in queue.checks)
+  const now = Date.now()
+  const active = everything
+    .filter((run) => run.check in queue.checks)
+    .map((run) => ({ ...run, use: useOf({ settings: queue, run, jobs: jobsOf(run), now }) }))
   const releases = everything.filter((run) => queue.first.includes(run.check))
   const isReleaseWaiting = releases.some(waitsForGitHub)
   if (isReleaseWaiting) console.log("Build or a release waits for a machine, so nothing starts.")
@@ -132,10 +147,11 @@ function main() {
   const due = [
     ...dueAfterMerges({ settings: queue, runs, changedSince: hasChanges }),
     ...(process.env.GITHUB_EVENT_NAME === "schedule"
-      ? dueDaily({ settings: queue, now: Date.now(), lastOf: lastDaily })
+      ? dueDaily({ settings: queue, now, lastOf: lastDaily })
       : [])
   ]
-  console.log(`Active: ${active.map(({ check, scope }) => `${check} (${scope})`).join(", ")}`)
+  const used = active.map(({ check, scope, use }) => `${check} (${scope}): ${use.jobs}`)
+  console.log(`Active, with the machines they use: ${used.join(", ")}`)
   console.log(`Due: ${due.map(({ check, scope }) => `${check} (${scope})`).join(", ")}`)
   for (const run of nextRuns({ settings: queue, active, isReleaseWaiting, due })) {
     if (isDryRun) console.log(`Would start ${run.check} (${run.scope})`)

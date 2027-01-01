@@ -3,7 +3,15 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { dueAfterMerges, dueDaily, nextRuns, pathsOf, queue, runFrom } from "./blood-queue.mjs"
+import {
+  dueAfterMerges,
+  dueDaily,
+  nextRuns,
+  pathsOf,
+  queue,
+  runFrom,
+  useOf
+} from "./blood-queue.mjs"
 
 const settings = {
   jobs: 6,
@@ -39,6 +47,18 @@ test("whoever waited longest goes first, as long as there is room", () => {
   const waiting = [due("small", 3), due("large", 1), due("mac", 2)]
   assert.deepEqual(names({ due: waiting }), ["large", "mac"])
   assert.deepEqual(names({ due: waiting, active: [running("mac", "daily")] }), ["large"])
+})
+
+const job = (status, label) => ({ status, labels: [label] })
+
+test("a run that is under way takes what it really uses, and a new one what it may", () => {
+  const jobs = [job("completed", "ubuntu-24.04"), job("queued", "xcode-27")]
+  const now = 100 * 60_000
+  const use = (started) => useOf({ settings, run: { check: "large", started }, jobs, now })
+  assert.deepEqual(use(0), { jobs: 1, macs: 1 })
+  assert.equal(use(now - 60_000), settings.checks.large)
+  const active = [{ ...running("large"), use: use(0) }]
+  assert.deepEqual(names({ due: [due("small", 1)], active }), ["small"])
 })
 
 test("a large check that has no room isn't overtaken for ever", () => {
