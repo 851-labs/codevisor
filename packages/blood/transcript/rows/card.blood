@@ -1,7 +1,8 @@
 /// The card under a turn that waits for a person: an approval, a question, or a turn that failed.
 namespace transcript
 
-@derive(Copy, Eq) pub enum CardStyle { Standard, Failure }
+@derive(Copy, Eq) pub enum Recovery { Retry, Account }
+@derive(Copy, Eq) pub enum CardStyle { Standard, SignIn, Failure(Recovery) }
 
 @derive(Eq) pub struct Card {
     pub style: CardStyle = .Standard
@@ -42,7 +43,11 @@ priv fn Card.button_layout<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Met
 }
 
 fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
-    if c.style is .Failure {
+    if c.style is .SignIn {
+        let lines = c.notice_text(mut v, c.rail_width(w), m.font(.Caption)).lines.len()
+        return 24.0 + std.num.max(24.0, lines.to_f32() * 16.0)
+    }
+    if c.style is .Failure(_) {
         let lines = c.notice_text(mut v, failure_width(w) - 24.0, m.font(.Callout)).lines.len()
         return 40.0 + std.num.max(1, lines).to_f32() * 16.0 + if c.has_actions() { 36.0 } else { 0.0 }
     }
@@ -61,7 +66,7 @@ priv fn Card.notice_text<Msg>(c: Card, mut v: ui.View<Msg>, width: f32, font: ui
 }
 
 priv fn Card.draw_notice(c: Card, mut v: ui.View<Msg>, g: DrawContext, w: f32) {
-    let compact = c.style is .Failure
+    let compact = c.style is .Failure(_)
     let font = if compact { g.p.font(.Callout) } else { g.p.font(.Body) }
     let ink = if compact { g.p.secondary } else { g.p.label }
     let line = if compact { 16.0 } else { CARD_LINE_HEIGHT }
@@ -78,7 +83,8 @@ priv fn Card.draw_notice(c: Card, mut v: ui.View<Msg>, g: DrawContext, w: f32) {
 }
 
 fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
-    if c.style is .Failure { draw_failure(mut v, g, r, c); return }
+    if c.style is .SignIn { draw_sign_in(mut v, g, r, c); return }
+    if c.style is .Failure(action) { draw_failure(mut v, g, r, c, action); return }
     let w = g.plan.page_size.column
     let h = r.shown.h - r.shown.gap_above
     let at = kit.open_place_at(mut v, "card", r.x, r.y)
@@ -187,7 +193,7 @@ priv fn Row.first_button(r: Row, rows: ui.Id) -> Option<ui.Id> {
 /// The inline failure notice uses a narrower column than a question.
 priv fn failure_width(column: f32) -> f32 { std.num.min(column, 520.0) }
 
-priv fn draw_failure(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+priv fn draw_failure(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card, recovery: Recovery) {
     let w = failure_width(g.plan.page_size.column)
     let room = w - 24.0
     let at = kit.open_place_at(mut v, "card", r.x, r.y)
@@ -198,18 +204,70 @@ priv fn draw_failure(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card
     })
     let head = v.open_stack("head", ui.Box { w: .Fill, h: .Fixed(16.0) })
     let font = g.p.font_with_face(.Callout, ui.FACE_BOLD)
-    let short = kit.truncate_if_needed(mut v, c.title, font, room - 20.0, .Tail)
-    kit.paint_text(mut v, kit.truncated_or_full(short, c.title), 20.0, 12.0, room - 20.0, font, g.p.label)
+    let indent: f32 = if c.symbol is .None { 0.0 } else { 20.0 }
+    let short = kit.truncate_if_needed(mut v, c.title, font, room - indent, .Tail)
+    kit.paint_text(mut v, kit.truncated_or_full(short, c.title), indent, 12.0, room - indent, font, g.p.label)
     v.describe(ui.READ_ONLY, c.title)
     v.end(move head)
     c.draw_notice(mut v, g, room)
     if c.has_actions() {
-        v.row("buttons", ui.Box { w: .Fill, h: .Fixed(36.0), pad: ui.Insets { top: 12.0 } }) { mut v =>
-            let look = kit.Button { role: .Primary, w: room, h: 24.0, state: kit.ControlState { is_enabled: c.can_accept } }
-            kit.button(mut v, "accept", c.accept_title, look, g.p, .RetryAnswer(r.row.id))
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed(36.0), gap: kit.SPACE_S, pad: ui.Insets { top: 12.0 } }) { mut v =>
+            let width = if c.decline_title.is_empty() { room } else { (room - kit.SPACE_S) * 0.5 }
+            if !c.decline_title.is_empty() {
+                let quiet = kit.Button {
+                    role: .Plain, w: width, h: 24.0, state: kit.ControlState { is_enabled: c.can_decline }
+                }
+                kit.button(mut v, "decline", c.decline_title, quiet, g.p, .RetryAnswer(r.row.id))
+            }
+            let look = kit.Button {
+                role: .Primary, w: width, h: 24.0, state: kit.ControlState { is_enabled: c.can_accept }
+            }
+            let action: Msg = match recovery {
+                .Retry => .RetryAnswer(r.row.id), .Account => .AccountSettings(r.row.id)
+            }
+            kit.button(mut v, "accept", c.accept_title, look, g.p, move action)
         }
     }
     v.end(move all)
-    kit.Glyph { symbol: c.symbol, color: g.p.red }.draw(mut v, "icon", 11.0, 12.0)
+    if !(c.symbol is .None) { kit.Glyph { symbol: c.symbol, color: g.p.red }.draw(mut v, "icon", 11.0, 12.0) }
+    v.end(move at)
+}
+
+/// Keep the action on the first line even when a provider sends a long explanation.
+priv const SIGN_IN_WIDTH: f32 = 68.0
+priv fn Card.rail_width(c: Card, w: f32) -> f32 {
+    let extra = if c.has_actions() { SIGN_IN_WIDTH + 8.0 } else { 0.0 }
+    std.num.max(1.0, w - 48.0 - extra)
+}
+priv fn draw_sign_in(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
+    let w = g.plan.page_size.column
+    let h = r.shown.h - r.shown.gap_above
+    let at = kit.open_place_at(mut v, "card", r.x, r.y)
+    let all = v.open_row("all", ui.Box {
+        w: .Fixed(w), h: .Fixed(h), gap: 8.0, pad: ui.Insets { top: 12.0, left: 36.0, right: 12.0, bottom: 12.0 }
+        style: v.style(ui.Style { bg: .Some(g.p.red.with_alpha(0.08)), radius: 16.0 })
+    })
+    let width = c.rail_width(w)
+    let font = g.p.font(.Caption)
+    let flow = c.notice_text(mut v, width, font)
+    let words = v.open_stack("detail", ui.Box { w: .Fixed(width), h: .Fill })
+    for i in 0..flow.lines.len() {
+        let l = flow.lines[i]
+        let line = c.detail[l.start.to_u64()..l.end.to_u64()]
+        kit.paint_text(mut v, line, 0.0, 16.0 + i.to_f32() * 16.0, width, font, g.p.red)
+    }
+    v.describe(ui.READ_ONLY, c.detail)
+    v.end(move words)
+    if c.has_actions() {
+        v.row("buttons", ui.Box { w: .Fixed(SIGN_IN_WIDTH), h: .Fixed(24.0) }) { mut v =>
+            let look = kit.Button {
+                role: .Ghost, w: SIGN_IN_WIDTH, h: 24.0, font: .Some(g.p.font(.CaptionStrong))
+                state: kit.ControlState { is_enabled: c.can_accept }
+            }
+            kit.button(mut v, "accept", c.accept_title, look, g.p, .AccountSettings(r.row.id))
+        }
+    }
+    v.end(move all)
+    kit.Glyph { symbol: c.symbol, color: g.p.red }.draw(mut v, "icon", 12.0, 16.0)
     v.end(move at)
 }

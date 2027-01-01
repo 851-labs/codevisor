@@ -30,6 +30,7 @@ namespace client.chats
     pub attachments: Vec<Attachment> = []
     pub more: Option<Body> = .None
 }
+@derive(Copy, Eq, Show) pub enum AccountIssue { SignIn, UsageLimit, Forbidden, ForbiddenWithRetry }
 @derive(Eq, Show) pub enum Progress {
     Running(Activity)
     /// `seconds` is how long it took, or 0 when that isn't known.
@@ -40,6 +41,7 @@ namespace client.chats
     NotInstalled(str)
     Failed { reason: str }
     Retryable(str)
+    Account(AccountIssue, str)
 }
 @derive(Eq, Show) pub enum Activity {
     Thinking

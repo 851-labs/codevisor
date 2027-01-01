@@ -41,6 +41,7 @@ pub enum Out {
     /// A file of the workspace, in a tab of its own.
     OpenFile(str), NewTab
     Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+    AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
 }
 
 pub fn State.new(content: client.workspaces.TabContent) -> State {
@@ -125,6 +126,7 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             }
             s = .Chat(move part)
             match out {
+                .Some(.AccountSettings(chat, issue)) => .Some(.AccountSettings(move chat, issue))
                 .Some(.Preview(files, at, me)) => .Some(.Preview(move files, at, me))
                 .Some(.ResetTab) => {
                     s = State.new(.Empty)

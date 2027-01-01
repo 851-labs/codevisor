@@ -1,0 +1,39 @@
+namespace client.chats.live
+
+/// How a turn ended.
+fn end_of(
+    reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64, retryable: bool
+) -> client.chats.Progress {
+    let end = outcome(reason, kind, detail, seconds)
+    if end is .Failed { reason: message } {
+        let again = retryable || !detail.is_empty()
+        if kind is .Some(.AuthRequired) { return .Account(.SignIn, message.clone()) }
+        if kind is .Some(.UsageLimit) { return .Account(.UsageLimit, message.clone()) }
+        if kind is .Some(.Forbidden) {
+            let issue: client.chats.AccountIssue = if again { .ForbiddenWithRetry } else { .Forbidden }
+            return .Account(issue, message.clone())
+        }
+        if again { return .Retryable(message.clone()) }
+    }
+    move end
+}
+
+priv fn outcome(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
+    if reason == "cancelled" { return .Stopped }
+    if kind is .Some(.Refused) { return .Declined(detail.clone()) }
+    if kind is .Some(.NotInstalled) {
+        return .NotInstalled(if detail.is_empty() { "The agent isn’t installed on this machine." } else { detail.clone() })
+    }
+    if !detail.is_empty() { return .Failed { reason: detail.clone() } }
+    let .Some(why) = kind else {
+        if reason == "error" { return .Failed { reason: STOPPED_WITH_ERROR.clone() } }
+        return .Ended { seconds }
+    }
+    .Failed { reason: match why {
+        .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
+        .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted.", .Refused => "The provider declined this message."
+        .PausedForUpdate => "It goes on after the update.", .NotInstalled => "The agent isn’t installed on this machine."
+        .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
+    } }
+}
+priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."

@@ -1,6 +1,6 @@
 namespace client.window
 
-priv fn agent_of(space: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> Option<str> {
+fn agent_of(space: client.workspaces.Workspace, chat: client.workspaces.ChatId) -> Option<str> {
     for tab in space.tabs {
         if tab.content is .Chat { id, .. } && id == chat && !tab.harness.is_empty() {
             return .Some(tab.harness.clone())

@@ -100,37 +100,6 @@ fn initial_age(start: i64, updated: i64, wall_ms: i64, offset_ms: i64 = 0) -> u6
 fn seconds_between(from: i64, to: i64) -> u64 {
     if from == 0 || to <= from { 0 } else { ((to - from) / 1000).to_u64() }
 }
-/// How a turn ended.
-priv fn end_of(
-    reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64, retryable: bool
-) -> client.chats.Progress {
-    let end = outcome(reason, kind, detail, seconds)
-    if end is .Failed { reason: message } && (retryable || !detail.is_empty()) {
-        return .Retryable(message.clone())
-    }
-    move end
-}
-
-priv fn outcome(reason: str, kind: Option<api.TurnStopKind>, detail: str, seconds: u64) -> client.chats.Progress {
-    if reason == "cancelled" { return .Stopped }
-    if kind is .Some(.Refused) { return .Declined(detail.clone()) }
-    if kind is .Some(.NotInstalled) {
-        return .NotInstalled(if detail.is_empty() { "The agent isn’t installed on this machine." } else { detail.clone() })
-    }
-    if !detail.is_empty() { return .Failed { reason: detail.clone() } }
-    let .Some(why) = kind else {
-        if reason == "error" { return .Failed { reason: STOPPED_WITH_ERROR.clone() } }
-        return .Ended { seconds }
-    }
-    .Failed { reason: match why {
-        .UsageLimit => "The usage limit is reached.", .AuthRequired => "The agent has to be signed in again."
-        .Forbidden => "The account can’t do this.", .Interrupted => "The turn was interrupted.", .Refused => "The provider declined this message."
-        .PausedForUpdate => "It goes on after the update.", .NotInstalled => "The agent isn’t installed on this machine."
-        .HarnessFailed | .Unrecognized(_) => STOPPED_WITH_ERROR.clone()
-    } }
-}
-priv const STOPPED_WITH_ERROR: str = "The agent stopped with an error."
-
 /// The fields of an event about a chat that show here.
 @derive(std.Json) @std.Json(rename_all: "camelCase") struct Said {
     chat_item_id: Option<str> = .None
@@ -294,14 +263,21 @@ priv fn Record.take_turn(mut r: Record, said: Said, at: i64, mut changes: Vec<cl
         }
         .Some("ended") => {
             let i = r.turn_index(said) ?? return
-            // What went wrong was said before, and better.
+            // The error can have the explanation and the following end can supply the account action.
+            let detail = said.stop_detail.clone() ?? ""
             if r.items[i] is .Turn(t) {
-                if t.progress is .Retryable(_) | .NotInstalled(_) | .Declined(_) { return }
-                if t.progress is .Failed { .. } && said.stop_detail is .None && said.retryable != .Some(true) { return }
+                if t.progress is .Account(_, _) | .NotInstalled(_) | .Declined(_) { return }
+                if t.progress is .Retryable(text) | .Failed { reason: text } {
+                    if said.stop_kind is .Some(.AuthRequired | .Forbidden | .UsageLimit) {
+                        if detail.is_empty() { detail = text.clone() }
+                    } else if t.progress is .Retryable(_) || (detail.is_empty() && said.retryable != .Some(true)) {
+                        return
+                    }
+                }
             }
             let seconds = seconds_between(r.began, at)
             let end = end_of(
-                said.stop_reason ?? "", said.stop_kind, said.stop_detail ?? "", seconds, said.retryable ?? false
+                said.stop_reason ?? "", said.stop_kind, detail, seconds, said.retryable ?? false
             )
             r.end_turn(i, move end, mut changes)
         }

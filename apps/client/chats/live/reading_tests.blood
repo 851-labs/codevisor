@@ -34,7 +34,7 @@ fn line(c: client.chats.Chat) -> str {
 priv fn word(p: client.chats.Progress) -> str {
     match p {
         .Running(activity) => "$activity".replace("Activity.", "")
-        .Declined(detail) | .NotInstalled(detail) => detail.clone()
+        .Declined(detail) | .NotInstalled(detail) | .Account(_, detail) => detail.clone()
         .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } | .Retryable(reason) => reason.clone()
     }
 }
@@ -360,4 +360,25 @@ test "the same sender is retained on history and live user messages" {
     let body = "{\"role\":\"user\",\"messageId\":\"two\",\"text\":\"Done\"$extra}"
     let _ = h.hear("session.output", body)
     assert h.shown.items[1] is .Prompt(p) && p.source == source
+}
+
+test "the end can supply the account action after a generic error without losing its explanation" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.error", r#"{"chatItemId":"t","message":"Access denied","retryable":true}"#)
+    let end = r#"{"turnState":"ended","chatItemId":"t","stopReason":"error","stopKind":"forbidden"}"#
+    let _ = h.hear("session.updated", end)
+    let data = r#","stopReason":"error","stopKind":"forbidden","stopDetail":"Access denied""#
+    let opened = hearing(page(1, [answer("t", "", data)], ""))?
+    assert h.shown == opened.shown
+    assert h.shown.items[0] is .Turn(t) && t.progress == .Account(.ForbiddenWithRetry, "Access denied")
+}
+
+test "a sign-in failure survives a generic end and a usage limit is never a plain retry" {
+    let h = hearing(page(0, [answer("t", "", r#","isGenerating":true"#)], ""))?
+    let _ = h.hear("session.error", r#"{"chatItemId":"t","stopKind":"authRequired","message":"Signed out"}"#)
+    let _ = h.hear("session.updated", r#"{"turnState":"ended","chatItemId":"t","stopReason":"error"}"#)
+    assert h.shown.items[0] is .Turn(t) && t.progress == .Account(.SignIn, "Signed out")
+    let data = r#","stopKind":"usageLimit","stopDetail":"Limit reached","retryable":true"#
+    let opened = hearing(page(1, [answer("t", "", data)], ""))?
+    assert opened.shown.items[0] is .Turn(a) && a.progress == .Account(.UsageLimit, "Limit reached")
 }

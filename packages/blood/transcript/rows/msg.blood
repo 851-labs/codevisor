@@ -83,6 +83,7 @@ pub enum Msg {
     SpeechLeft
     /// The buttons of the card.
     RetryAnswer(RowId)
+    AccountSettings(RowId)
     Accept
     Decline
     /// A right click, on a link or beside one.
@@ -136,6 +137,7 @@ pub enum Msg {
     /// One of the `extra_actions` of a row was chosen.
     RunRowAction { row: RowId, key: str }
     RetryAnswer(RowId)
+    AccountSettings(RowId)
     Accept
     Decline
 }

@@ -60,3 +60,24 @@ test "a stopped answer can open saved steps without losing the partial reply" {
         assert d.page.state.transcript.row_texts() == ["Checking", "Stopped"]
     }
 }
+
+test "account actions use the failing chat and do not send a prompt" {
+    provide { client.samples.Chats } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let p = client.chats.Prompt { id: "p", text: "Check the trail" }
+        let t = client.chats.Turn { id: "t", progress: .Account(.ForbiddenWithRetry, "Access denied") }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(p), .Turn(t)] }))
+        d.advance_ms(500)
+        assert d.shows("Retry")
+        d.press_with_keyboard("Switch Account")
+        assert d.page.out == .Some(.AccountSettings(d.page.state.chat.clone(), .ForbiddenWithRetry))
+        assert d.page.state.asks.is_empty()
+        let next = client.chats.Turn { id: "t", progress: .Account(.SignIn, "Signed out") }
+        say(mut d, .Item(.Turn(next)))
+        d.advance_ms(500)
+        assert !d.shows("Retry") && !d.shows("Switch Account")
+        d.press_with_keyboard("Sign In")
+        assert d.page.out == .Some(.AccountSettings(d.page.state.chat.clone(), .SignIn))
+        assert d.page.state.asks.is_empty()
+    }
+}

@@ -38,7 +38,7 @@ Find counts Markdown in answers, including code and table cells. The count exclu
 
 **Thinking and recovery.** A reported thought adds a live Thinking line under the work clock. The text of a thought never enters a message. The server drops thought chunks from saved history, so a reopened chat needs another live signal to show that line. A stopped turn keeps the partial answer. Unfinished calls stop with it, including calls inside a child agent.
 
-Failure notices wrap the explanation in place so the cause stays readable without hovering. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
+Failure notices wrap the explanation in place so the cause stays readable without hovering. Sign In takes me to the agent’s sign-in row. A forbidden request offers Switch Account alongside any eligible Retry. A usage limit offers Switch Account without a new send. These actions open settings for the agent of the affected chat. Retry sends the original complete prompt and its files under a new message ID. Only the last eligible answer offers it, and the click checks the turn ID again. An archive, a waiting message, a shortened prompt or an unanswered request prevents another send. Retrying a refused outgoing message remains a separate operation.
 
 **Plans and progress.** The proposed plan stays above the answer after the decision. It uses the same Markdown, selection and file links as a reply. The approval form keeps its preview only if the proposal is missing from the turn. Progress is a separate list above the composer. It shows the count and current step when folded. Opening it reveals the completed, current and pending steps. The list disappears when all steps are done.
 
@@ -52,7 +52,6 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) Scroll quickly through thousands of messages while an answer streams without stuttering or using more memory as I read back.
 - [ ] (M) Stay on the same line when a picture loads or I fold output.
 - [ ] (M) See earlier reasoning after reopening a chat when the provider shares it. This waits for server history.
-- [ ] (M) Recognize a failure by the filled warning triangle and see the correct recovery action for each provider error.
 - [ ] (S) Check the proposed plan after choosing Implement Plan on a connected agent.
 - [ ] (S) Remember whether I opened Progress after I restart the app.
 - [ ] (S) Keep very wide numbering and deeply nested checklists aligned as each line streams in.
@@ -75,7 +74,7 @@ Server-attributed task results, updates and messages from other agents have disc
 - [ ] (M) Read the goal, answer summary and setup requests in context after reopening a chat. This waits for client-composer.
 - [ ] (M) Use plugin cards and inline apps without leaving the answer. This waits for client-plugins.
 - [ ] (M) Follow sandbox startup and logs, wake a paused session and recognize a restart.
-- [ ] (M) Resolve a sign-in or account refusal and see when a usage limit resets.
+- [ ] (M) See when a usage limit resets and cancel an automatic resume.
 - [ ] (L) With iOS Distribution enabled, see a build’s title and version on Mac, hand it to my iPhone and request another after expiry.
 
 ## Parity check

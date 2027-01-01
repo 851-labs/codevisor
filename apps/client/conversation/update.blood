@@ -178,6 +178,13 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
         .Some(.LoadAttachment(file)) => s.want_image(file, now)
         .Some(.OpenFile(path)) => return .Some(.OpenFile(path))
         .Some(.OpenLink(to)) => if kit.is_web_url(to) { s.browser = .Requested(to) }
+        .Some(.AccountSettings(row)) => if s.access is .Interactive && s.stage is .Open {
+            for item in s.known.items {
+                if item is .Turn(t) && t.progress is .Account(issue, _) && row == row_id(t.id, "end") {
+                    return .Some(.AccountSettings(s.chat.clone(), issue))
+                }
+            }
+        }
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
         .Some(.RunRowAction { row, key }) => s.act_on_waiting(row, key)
         // Navigation that needs commands was handled above.

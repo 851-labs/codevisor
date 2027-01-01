@@ -94,6 +94,7 @@ pub enum Msg {
 }
 @derive(Eq, Show) pub enum Out {
     ResetTab, OpenFile(str), Preview(Vec<client.chats.Attachment>, i64, ui.Id)
+    AccountSettings(client.workspaces.ChatId, client.chats.AccountIssue)
 }
 
 /// It asks for the chat as soon as it shows.
