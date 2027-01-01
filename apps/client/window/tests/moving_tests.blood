@@ -1,0 +1,303 @@
+/// Getting from one workspace, tab or chat to another.
+namespace client.window
+
+test "the new split takes the query, handles no results and opens the selected match" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    assert d.focused_name().starts_with("Search new tab options")
+    d.type_text("missing")
+    rest(mut d)
+    assert d.shows("No matching options")
+    d.key(.Escape)
+    d.type_text("new")
+    rest(mut d)
+    d.key(.Down)
+    d.key(.Down)
+    d.key(.Enter)
+    hear_answers(mut d)
+    rest(mut d)
+    assert d.focused_name().starts_with("Terminal")
+    press(mut d, .Close)
+    rest(mut d)
+    assert d.page.state.title() == "Chart token spend per model"
+}
+
+test "the final pane asks to close the window, which leaves the app, and Cancel leaves it in place" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .Close)
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Close this window?"
+    d.answer_alert("Cancel")
+    assert tabs(d) == ["Chart token spend per model"]
+    press(mut d, .Close)
+    d.answer_alert("Close")
+    assert d.page.state.windows.main == .Closed && !d.scene.is_quitting()
+}
+
+test "a working chat is stopped only after confirmation and the checkbox is remembered" {
+    let snapshot = client.samples.snapshot()
+    let working = snapshot.workspaces[0].tabs[0].clone()
+    snapshot.workspaces[1].tabs.push(working)
+    let d = open_window(1280.0, snapshot)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NextTab)
+    press(mut d, .Close)
+    assert d.alert() is .Some(.Alert { title, .. }) && title == "Are you sure you want to close this chat?"
+    d.answer_alert("Cancel", true)
+    assert tabs(d).len() == 2 && d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
+    press(mut d, .Close)
+    d.answer_alert("Close", true)
+    assert tabs(d).len() == 1 && !d.page.state.chosen.preferences.is_on(.AskBeforeClosing)
+}
+
+test "a pinned workspace moves to a named section and keeps its open page when folded" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        deliver_bots(mut d)
+        d.send_msg(.Sidebar(.Arrange(.Pin(client.samples.WITH_TABS.clone()))))
+        deliver_bots(mut d)
+        assert d.shows("Pinned")
+        d.send_msg(.Sidebar(.Arrange(.New(.Some(client.samples.WITH_TABS.clone())))))
+        d.send_msg(.Sidebar(.Arrange(.Name("Today"))))
+        d.click("Create Section")
+        deliver_bots(mut d)
+        assert d.shows("Today") && !d.shows("Pinned")
+        d.click("Today")
+        rest(mut d)
+        assert d.shows("Add skin tones to the picker, unread")
+        assert d.page.state.title() == "Add skin tones to the picker"
+        d.click("New Chat")
+        rest(mut d)
+        assert !d.shows("Add skin tones to the picker, unread")
+        d.click("Today")
+        rest(mut d)
+        assert d.shows("Add skin tones to the picker, unread")
+    }
+}
+
+test "chat links reach the browser service and the workspace editor" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        d.click("report")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Couldn’t open link")
+        d.click("Dismiss")
+        d.click("README")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        rest(mut d)
+        assert tabs(d) == ["Chart token spend per model", "README.md"]
+        assert d.focused_name().starts_with("README.md")
+    }
+}
+
+test "back and forward cross modes and a fresh selection discards forward history" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    press(mut d, .Bots)
+    press(mut d, .Back)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    press(mut d, .Forward)
+    assert d.page.state.side is .Bots
+    press(mut d, .Back)
+    press(mut d, .NewChat)
+    assert d.page.state.history.trail.steps(false) == 0
+    press(mut d, .Back)
+    assert d.page.state.title() == "Add skin tones to the picker"
+}
+
+test "sidebar shortcuts skip folded groups and switch tabs when hidden" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Sidebar(.Group(.Machine)))
+    rest(mut d)
+    d.click("This Mac")
+    rest(mut d)
+    press(mut d, .NextRow)
+    assert d.page.state.title() == "Redesign the pricing page"
+    press(mut d, .PreviousRow)
+    assert d.page.state.shown is .NewChat
+    d.click("This Mac")
+    rest(mut d)
+    open_workspace_by_id(mut d)
+    press(mut d, .ToggleSidebar)
+    rest(mut d)
+    assert d.shows("Add skin tones to the picker") && !d.shows("localhost:3000")
+    press(mut d, .NextRow)
+    rest(mut d)
+    assert d.page.state.title() == "Terminal" && d.shows("Terminal")
+    assert !d.shows("localhost:3000")
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+}
+
+test "the sidebar opens and closes one nested tab on its own page" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    assert !d.shows("Add skin tones to the picker, nested tab")
+    d.click("Terminal, nested tab")
+    rest(mut d)
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+    press(mut d, .NextRow)
+    rest(mut d)
+    assert d.page.state.title() == "Terminal"
+    press(mut d, .NextRow)
+    rest(mut d)
+    assert d.page.state.title() == "localhost:3000"
+    press(mut d, .Close)
+    rest(mut d)
+    assert !d.shows("localhost:3000, nested tab")
+    assert d.shows("Terminal, nested tab")
+}
+
+test "a link reveals a quiet agent and Back hides it again without hiding forks" {
+    let d = open_window(1280.0, client.samples.with_agents())
+    let child = "Fix search for flag emoji, waits for your answer"
+    assert !d.shows(child)
+    assert d.shows("Add an RSS feed to the blog, failed: The build broke")
+    d.send_msg(Msg.open(client.workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }))
+    rest(mut d)
+    assert d.shows(child)
+    press(mut d, .Back)
+    rest(mut d)
+    assert !d.shows(child)
+}
+
+test "the chat find commands stay in the selected pane and Escape gives the keyboard back" {
+    let d = open_window(1100.0, client.samples.snapshot())
+    open_workspace_by_id(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..5 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            d.draw_frames(1)
+        }
+        press(mut d, .FindChat)
+        d.type_text("emoji")
+        for _ in 0..3 {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+            d.draw_frames(1)
+        }
+        assert d.shows("Next Match")
+        press(mut d, .FindNext)
+        press(mut d, .FindPrevious)
+        d.key(.Escape)
+        assert !d.shows("Next Match") && d.focused_name().starts_with("Message")
+    }
+}
+
+test "archive, read without a composer, cycle tabs and restore" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        open_workspace_by_id(mut d)
+        press(mut d, .ArchiveWorkspace)
+        deliver_bots(mut d)
+        assert d.shows("Archived")
+        assert !d.shows("Add skin tones to the picker, archived")
+        d.click("Archived")
+        rest(mut d)
+        d.click("Add skin tones to the picker, archived")
+        deliver_bots(mut d)
+        assert d.shows("Restore") && !d.shows("Message")
+        press(mut d, .NextTab)
+        rest(mut d)
+        assert d.shows("Terminal Ended")
+        press(mut d, .NextRow)
+        rest(mut d)
+        assert d.shows("Restore this workspace to use this tab")
+        d.click("Add skin tones to the picker, archived")
+        rest(mut d)
+        assert !d.shows("Terminal Ended") && !d.shows("Message")
+        d.click("Terminal, archived tab")
+        rest(mut d)
+        assert d.shows("Terminal Ended")
+        d.click("Restore")
+        deliver_bots(mut d)
+        assert d.page.state.title() == "Add skin tones to the picker"
+        assert !d.shows("Archived")
+    }
+}
+
+test "a banner returns to the chat leaf after its tab moves into a split" {
+    let known = client.samples.snapshot()
+    let chat = client.workspaces.ChatId { text: "side-chat" }
+    for w in mut known.workspaces {
+        if w.id.text == client.samples.WITH_TABS { w.tabs[1].content = .Chat { id: chat.clone(), attention: .None } }
+    }
+    let d = open_window(1280.0, known)
+    open_workspace(mut d, "Add skin tones to the picker")
+    let main = d.page.state.visible_chat() ?? return assert false
+    let t = client.notifications.Target { machine: main.machine.clone(), chat }
+    d.send_msg(.Sidebar(.SplitTab(client.sidebar.Tab {
+        workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
+    }, .Right)))
+    d.send_msg(.OpenAlert(main.clone()))
+    assert d.page.state.visible_chat() == .Some(main)
+    d.send_msg(.OpenAlert(t.clone()))
+    assert d.page.state.visible_chat() == .Some(t)
+}
+
+test "a banner reopens the exact chat tab and a different machine cannot claim it" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let target = d.page.state.visible_chat() ?? return assert false
+    d.click("Terminal, nested tab")
+    assert d.page.state.visible_chat() is .None
+    let other = client.notifications.Target {
+        machine: client.workspaces.MachineId { text: "elsewhere" }, chat: target.chat.clone()
+    }
+    d.send_msg(.OpenAlert(other))
+    assert d.page.state.visible_chat() is .None
+    d.send_msg(.OpenAlert(target.clone()))
+    assert d.page.state.visible_chat() == .Some(target)
+}
+
+test "moving a nested tab into a split preserves the destination and removes the separate row" {
+    for active in [true, false] {
+        let d = open_window(1280.0, client.samples.snapshot())
+        d.click("Add skin tones to the picker, unread")
+        rest(mut d)
+        if active { d.click("Terminal, nested tab"); rest(mut d) }
+        let tab = client.sidebar.Tab {
+            workspace: client.workspaces.WorkspaceId { text: client.samples.WITH_TABS.clone() }, id: "shell"
+        }
+        d.send_msg(.Sidebar(.SplitTab(move tab, .Right)))
+        rest(mut d)
+        assert !d.shows("Terminal, nested tab") && d.shows("localhost:3000, nested tab")
+        let .Some(i) = d.page.state.page_index() else { assert false; return }
+        assert d.page.state.pages[i].strip().len() == 2
+    }
+}
+
+test "the keyboard tab move keeps the active page and leaves the main chat at the top" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.click("Terminal, nested tab")
+    rest(mut d)
+    let id = client.samples.WITH_TABS
+    let row = "tab:${id.len()}:$id:shell"
+    d.send_msg(.Sidebar(.Move(row, .None)))
+    rest(mut d)
+    assert d.page.state.title() == "Terminal"
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "localhost:3000"
+    press(mut d, .PreviousRow)
+    rest(mut d)
+    assert d.page.state.title() == "Add skin tones to the picker"
+}
+
+test "native menu commands cannot open settings behind startup" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Launch(.Begin))
+    d.send_msg(.Run("settings"))
+    assert d.page.state.settings is .None
+    d.send_msg(.Launch(.Problem(.Server("Unavailable"))))
+    d.send_msg(.Launch(.Continue))
+    d.send_msg(.Run("settings"))
+    assert d.page.state.settings is .Some(_)
+}

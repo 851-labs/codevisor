@@ -1,0 +1,265 @@
+/// What a person does with bots in the window.
+namespace client.window
+
+test "the chat of a bot is in front of the person once its text is there" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    assert d.page.state.chats_in_front().is_empty()
+    provide { client.samples.Everything } { deliver_bots(mut d) }
+    let (machine, chat) = d.page.state.bots.visible_chat() ?? return assert "a bot" == "none"
+    assert d.page.state.chats_in_front() == [client.workspaces.ChatPlace { machine, chat }]
+}
+
+test "bots keep their selection and leave Code's tabs in place" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Add skin tones to the picker")
+    let before = tabs(d)
+    press(mut d, .Bots)
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    rest(mut d)
+    assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel") && !d.shows("VPS") && !d.shows("Unread")
+    assert d.shows("Pixel, Working…")
+    assert d.shows("Orbit, Needs your input")
+    assert d.shows("Scout, Unread All checks passed.")
+    assert d.shows("Echo, Something went wrong")
+    assert d.shows("Reed, No messages yet")
+    d.click("Orbit, Needs your input")
+    assert d.page.state.bots.destination() == .Some("bot:laptop:Orbit")
+    press(mut d, .NextTab)
+    assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
+    press(mut d, .Code)
+    assert tabs(d) == before
+    rest(mut d)
+    assert !d.scene.wants_frame_now()
+    press(mut d, .Bots)
+    assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
+    assert !d.shows("This Mac")
+    provide { client.samples.Everything } {
+        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
+        deliver_bots(mut d)
+    }
+    d.click("Pinned")
+    rest(mut d)
+    assert !d.shows("Pixel, Working…")
+    assert !d.scene.wants_frame_now()
+}
+
+fn deliver_bots(mut d: kit.testing.TestWindow<Page, Msg>) needs { News } {
+    for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    rest(mut d)
+}
+
+test "a bot can be created without projects, renamed, archived and restored" {
+    provide { client.samples.Everything } { edit_scenario() }
+}
+
+priv fn edit_scenario() needs { News } {
+    let d = open_window(1280.0, client.samples.snapshot())
+    press(mut d, .Bots)
+    deliver_bots(mut d)
+    d.send_msg(.Run("bot.new"))
+    rest(mut d)
+    assert d.shows("Bot name")
+    assert d.focused_name().starts_with("Bot name")
+    d.type_text("Peb")
+    deliver_bots(mut d)
+    assert d.focused_name().starts_with("Bot name")
+    d.type_text("ble")
+    assert d.shows("Effort")
+    assert d.shows("Edit Mascot")
+    d.click("Edit Mascot")
+    rest(mut d)
+    assert d.shows("Headwear")
+    d.click("Headwear")
+    rest(mut d)
+    assert d.shows("Crown")
+    d.click("Crown")
+    d.click("Done")
+    rest(mut d)
+    assert d.shows("Create")
+    d.click("Create")
+    deliver_bots(mut d)
+    assert d.shows("Pebble, No messages yet")
+    d.send_msg(.Bots(.Editor(.Begin(.Edit))))
+    deliver_bots(mut d)
+    d.send_msg(.Bots(.Editor(.Name("  "))))
+    d.send_msg(.Bots(.Editor(.Save)))
+    assert d.shows("Bot name")
+    d.send_msg(.Bots(.Editor(.Name("Gem"))))
+    d.click("Save")
+    deliver_bots(mut d)
+    assert d.shows("Gem, No messages yet") && !d.shows("Pebble, No messages yet")
+    press(mut d, .ArchiveBot)
+    rest(mut d)
+    assert d.shows("Archive Bot")
+    d.click("Archive Bot")
+    deliver_bots(mut d)
+    assert !d.shows("Gem, No messages yet")
+    rest(mut d)
+    assert d.shows("Archived, 2")
+    d.click("Archived, 2")
+    rest(mut d)
+    rest(mut d)
+    assert d.shows("Gem, No messages yet")
+    d.click("Gem, No messages yet")
+    d.send_msg(.Bots(.Editor(.Begin(.Restore))))
+    rest(mut d)
+    assert d.shows("Unarchive Bot")
+    d.click("Unarchive Bot")
+    deliver_bots(mut d)
+    assert d.shows("Gem, No messages yet")
+}
+
+test "pin a bot and move it to a group without losing its selection" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Arrange(.Pin("Pixel"))))
+        deliver_bots(mut d)
+        assert d.shows("Pinned")
+        d.send_msg(.Bots(.Arrange(.New(.Some("Pixel")))))
+        d.send_msg(.Bots(.Arrange(.Name("Review"))))
+        rest(mut d)
+        assert d.shows("Create Group")
+        d.click("Create Group")
+        deliver_bots(mut d)
+        assert d.shows("Review") && !d.shows("Pinned")
+        d.click("Review")
+        rest(mut d)
+        assert !d.shows("Pixel, Working…") && d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
+        d.click("Review, 1")
+        rest(mut d)
+        assert d.shows("Pixel, Working…")
+    }
+}
+
+test "attach a repository to a bot and remove its last checkout" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Manage("bot:laptop:Pixel")))
+        deliver_bots(mut d)
+        assert d.shows("No projects attached")
+        d.send_msg(.Bots(.Project(.Add("Design"))))
+        deliver_bots(mut d)
+        assert d.shows("Remove Design")
+        d.click("Remove Design")
+        deliver_bots(mut d)
+        assert d.shows("No projects attached")
+        d.click("Cancel")
+        assert d.page.state.bots.destination() == .Some("bot:laptop:Pixel")
+    }
+}
+
+test "a keyboard move changes which bot comes next" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.send_msg(.Bots(.Shift("bot:laptop:Scout", true)))
+        deliver_bots(mut d)
+        press(mut d, .NextTab)
+        assert d.page.state.bots.destination() == .Some("bot:laptop:Scout")
+    }
+}
+
+test "a thread stays open for its bot and can return to the conversation" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        deliver_bots(mut d)
+        d.click("Thread with Orbit")
+        deliver_bots(mut d)
+        press(mut d, .Code)
+        press(mut d, .Back)
+        assert d.shows("Back to Conversation")
+        press(mut d, .NextTab)
+        deliver_bots(mut d)
+        assert !d.shows("Back to Conversation")
+        d.click("Pixel, Working…")
+        assert d.shows("Back to Conversation")
+        d.click("Back to Conversation")
+        assert d.shows("More") && !d.shows("Edit Bot")
+    }
+}
+
+test "hosted work stays open when stepping to a different bot and back" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Orbit, Needs your input")
+        deliver_bots(mut d)
+        d.click("Inspect Check keyboard navigation")
+        press(mut d, .Code)
+        press(mut d, .Back)
+        assert d.shows("Client · codex")
+        press(mut d, .NextTab)
+        assert !d.shows("Client · codex")
+        d.click("Orbit, Needs your input")
+        assert d.shows("Client · codex")
+        d.click("Back to Conversation")
+        assert !d.shows("Client · codex")
+    }
+}
+
+test "the shared bot composer sends with Return and keeps drafts separate from the full transcript" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        press(mut d, .Bots)
+        deliver_bots(mut d)
+        d.click("Scout, Unread All checks passed.")
+        deliver_bots(mut d)
+        d.click("Message")
+        d.type_text("Check the draft")
+        press(mut d, .Code)
+        press(mut d, .Back)
+        assert d.shows("Send")
+        d.send_msg(.Bots(.Talk("bot:laptop:Scout", .Full)))
+        deliver_bots(mut d)
+        assert d.shows("Back to Conversation") && !d.shows("Message")
+        d.click("Back to Conversation")
+        assert d.shows("Send")
+        d.click("Message")
+        d.key(.Enter)
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        let received = client.chats.Chats.take_events()
+        assert received.any({ e => e.changes.any({ c => c is .Item(.Prompt(p)) && p.text == "Check the draft" }) })
+    }
+}
+
+test "navigation cancels a bot alert waiting for its directory" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        let t = client.notifications.Target {
+            machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: "orbit" }
+        }
+        d.send_msg(.OpenAlert(t))
+        assert d.page.state.history.alert_link is .Directory(_, _)
+        open_workspace(mut d, "Add skin tones to the picker")
+        let current = d.page.state.visible_chat() ?? return assert false
+        deliver_bots(mut d)
+        assert d.page.state.history.alert_link is .Idle
+        assert d.page.state.visible_chat() == .Some(current)
+    }
+}
+
+test "bot alerts focus the requested conversation and agent across sidebar changes" {
+    provide { client.samples.Everything } {
+        let d = open_window(1280.0, client.samples.snapshot())
+        for id in ["orbit", "audit", "orbit"] {
+            press(mut d, .NewChat)
+            let t = client.notifications.Target {
+                machine: client.workspaces.MachineId { text: "laptop" }, chat: client.workspaces.ChatId { text: id.clone() }
+            }
+            d.send_msg(.OpenAlert(t.clone()))
+            deliver_bots(mut d)
+            assert d.page.state.visible_chat() == .Some(t)
+        }
+    }
+}

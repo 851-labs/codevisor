@@ -1,0 +1,247 @@
+/// Desktops, simulators and what else a machine has, in the window.
+namespace client.window
+
+test "disconnect opens Linux setup, cancel keeps the desktop, and Open reconnects in view only" {
+    provide { client.samples.Everything } {
+        let d = open_window(960.0, client.samples.snapshot())
+        d.page.state.desktop = .Some(.Viewing(client.desktop.State.new()))
+        d.send_msg(.Desktop(.Stop))
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Open Desktop")
+        d.click("Remove Desktop…")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Cancel")
+        d.key(.Escape, ui.Mods {})
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        d.click("Open Desktop")
+        assert d.page.state.desktop is .Some(.Viewing(s)) && s.transport is .Vnc
+    }
+}
+
+test "a simulator tab and split use the workspace machine and unmount on close" {
+    for command in [Command.NewTab, .SplitRight] {
+        let d = open_window(1440.0, client.samples.snapshot())
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, command)
+        rest(mut d)
+        provide { client.samples.Everything } {
+            for m in move d.page.state.take_news() { d.send_msg(m) }
+        }
+        d.type_text("simulator")
+        d.key(.Enter)
+        rest(mut d)
+        let mounts = d.page.state.take_simulators()
+        assert mounts.len() == 1 && mounts[0].visible
+        assert mounts[0].state.manager.machine.text == "laptop"
+        d.page.state.put_simulators(move mounts)
+        press(mut d, .Close)
+        rest(mut d)
+        assert d.page.state.take_simulators().is_empty()
+    }
+}
+
+priv fn desktop_sample(support: client.workspaces.DesktopSupport) -> client.workspaces.Snapshot {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines { if machine.id.text == "laptop" { machine.desktop = support } }
+    move known
+}
+
+priv fn desktop_news(mut d: kit.testing.TestWindow<Page, Msg>) {
+    provide { client.samples.Everything } {
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+    }
+}
+
+test "the desktop tab offers only the transport that the machine can serve" {
+    for support in [client.workspaces.DesktopSupport.Mac, .Vnc, .ThisMac, .Unsupported] {
+        let d = open_window(1440.0, desktop_sample(support))
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, .NewTab)
+        desktop_news(mut d)
+        rest(mut d)
+        assert d.shows("Desktop") == support.available()
+        if !support.available() { continue }
+        d.click("Desktop")
+        desktop_news(mut d)
+        rest(mut d)
+        assert d.shows("View Mac Display") == (support is .Mac)
+        assert d.shows("Open Linux Desktop") == (support is .Vnc)
+        assert !d.shows("Desktop Setup")
+    }
+}
+
+test "the local Mac shows machine stats without a desktop or a preview" {
+    let d = open_window(1440.0, desktop_sample(.ThisMac))
+    open_workspace(mut d, "Chart token spend per model")
+    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+    d.send_msg(Msg.machine_stats())
+    rest(mut d)
+    assert !d.shows("Desktop") && !d.shows("Preview Desktop")
+}
+
+test "a desktop opens on its workspace machine in a tab or split, and closing the pane ends its route" {
+    for command in [Command.NewTab, .SplitRight] {
+        let d = open_window(1440.0, desktop_sample(.LinuxSetup))
+        open_workspace(mut d, "Chart token spend per model")
+        press(mut d, command)
+        desktop_news(mut d)
+        rest(mut d)
+        d.type_text("screen sharing")
+        d.key(.Enter)
+        rest(mut d)
+        desktop_news(mut d)
+        assert d.shows("Open Linux Desktop") && d.page.state.screen() is .None
+        d.click("Open Linux Desktop")
+        provide { client.samples.Everything } {
+            for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        }
+        let .Some(route) = d.page.state.screen() else { return assert false }
+        let batch = d.page.state.desktop_batch(route) ?? return assert false
+        assert batch.requests.len() == 1 && batch.requests[0] is .Open(machine) && machine.text == "laptop"
+        d.send_msg(route.message(.Connection(.Live { control: .ViewOnly, tries: 0, since_ms: 0 })))
+        assert d.shows("Control") && d.shows("Disconnect")
+        press(mut d, .Close)
+        rest(mut d)
+        assert d.page.state.screen() is .None
+        d.send_msg(route.message(.Notice("Late frame")))
+        assert !d.shows("Late frame")
+    }
+}
+
+test "leaving a desktop tab releases input and returning uses the existing stream" {
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    desktop_news(mut d)
+    rest(mut d)
+    d.type_text("screen sharing")
+    d.key(.Enter)
+    rest(mut d)
+    desktop_news(mut d)
+    d.click("Open Linux Desktop")
+    provide { client.samples.Everything } {
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+    }
+    let route = d.page.state.screen() ?? return assert false
+    let _ = d.page.state.desktop_batch(route)
+    d.send_msg(route.message(.Connection(.Live { control: .Granted, tries: 0, since_ms: 0 })))
+    press(mut d, .PreviousTab)
+    rest(mut d)
+    assert d.page.state.screen() is .None && d.page.state.hidden_desktop(route)
+    let hidden = d.page.state.desktop_batch(route) ?? return assert false
+    assert !hidden.receipt && hidden.requests.len() == 1 && hidden.requests[0] is .Release
+    press(mut d, .NextTab)
+    rest(mut d)
+    assert d.page.state.screen() == .Some(route.clone()) && !d.page.state.hidden_desktop(route)
+    let visible = d.page.state.desktop_batch(route) ?? return assert false
+    assert visible.requests.is_empty() && d.shows("Disconnect") && !d.shows("Send Clipboard")
+    press(mut d, .Close)
+    rest(mut d)
+    assert !d.page.state.hidden_desktop(route)
+}
+
+test "the Machine inspector checks the desktop, previews without control and opens the viewer in a tab" {
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
+    open_workspace(mut d, "Chart token spend per model")
+    if d.page.state.panes.placement(.Inspector) is .Hidden { press(mut d, .ToggleInspector) }
+    d.send_msg(Msg.machine_stats())
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Preview Desktop")
+        d.click("Preview Desktop")
+        let .Some(route) = d.page.state.screen() else { return assert false }
+        assert route is .Preview(_)
+        assert !d.shows("Control") && d.shows("Close Preview")
+        d.click("Open Desktop")
+        for _ in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.page.state.screen() is .Some(.Pane(_, _, _))
+    }
+}
+
+test "reopening a machine raises its window and closing a Mac leaves the Linux viewer active" {
+    let d = open_window(1280.0, desktop_sample(.LinuxSetup))
+    let a = client.workspaces.MachineId { text: "first" }
+    let b = client.workspaces.MachineId { text: "second" }
+    d.page.state.open_viewer(a, "First", .Vnc)
+    d.page.state.open_viewer(a, "First", .Vnc)
+    assert d.page.state.windows.viewers.len() == 1 && d.page.state.windows.viewers[0].raised == 2
+    d.page.state.open_viewer(b, "Second", .Native(""))
+    let first = d.page.state.windows.viewers[0].id
+    let .Some(.Window(mac)) = d.page.state.screen() else { return assert false }
+    assert d.page.state.vnc_windows() == [first]
+    d.send_msg(.Viewer(mac, .Close))
+    assert d.page.state.vnc_viewer(first)
+    assert d.page.state.screen_window() is .Main
+    d.page.state.open_viewer(b, "Second", .Vnc)
+    let second = d.page.state.windows.viewers[1].id
+    assert mac != second && first != second
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Input(.Stop)))
+    assert d.page.state.vnc_windows() == [second]
+    d.send_msg(.Viewer(first, .Resume))
+    assert d.page.state.vnc_windows() == [first, second]
+    d.send_msg(.Viewer(first, .Close))
+    assert d.page.state.vnc_windows() == [second]
+}
+
+test "Desktop Setup reveals the Machine card and cancel leaves the desktop running" {
+    let d = open_window(1440.0, desktop_sample(.LinuxSetup))
+    open_workspace(mut d, "Chart token spend per model")
+    rest(mut d)
+    if !(d.page.state.panes.placement(.Inspector) is .Hidden) { press(mut d, .ToggleInspector) }
+    press(mut d, .NewTab)
+    desktop_news(mut d)
+    rest(mut d)
+    d.click("Desktop")
+    rest(mut d)
+    desktop_news(mut d)
+    d.click("Desktop Setup")
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for _ in 0..4 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Remove Desktop…")
+        d.click("Remove Desktop…")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Cancel")
+        d.click("Cancel")
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+        assert d.shows("Open Desktop")
+    }
+}
+
+test "full disk access cannot be confirmed until the system reports a grant" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    d.send_msg(.Run("settings"))
+    let facts = client.device.Facts { number: 2, access: [(.FullDiskAccess, .NotAsked)] }
+    d.send_msg(.Learned(.Device(.Facts(facts.clone()))))
+    d.send_msg(.Disk(.Show))
+    d.advance_ms(100)
+    assert d.shows("Allow Full Disk Access")
+    d.send_msg(.Disk(.Sheet(.Close(.Confirm))))
+    assert d.page.state.launch.disk.is_open()
+    facts.number = 3
+    facts.access[0] = (.FullDiskAccess, .AfterRestart)
+    d.send_msg(.Learned(.Device(.Facts(move facts))))
+    d.advance_ms(100)
+    assert d.shows("Restart Codevisor to use Full Disk Access.")
+    d.key(.Escape, ui.Mods {})
+    assert !d.page.state.launch.disk.is_open()
+}
+
+test "a workspace without simulator support leaves Simulator out of search and Return" {
+    let known = client.samples.snapshot()
+    for machine in mut known.machines { machine.simulators = .Unavailable }
+    let d = open_window(1440.0, known)
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .NewTab)
+    rest(mut d)
+    provide { client.samples.Everything } {
+        for m in move d.page.state.take_news() { d.send_msg(m) }
+    }
+    d.type_text("simulator")
+    d.key(.Enter)
+    rest(mut d)
+    assert d.shows("No matching options")
+    assert d.page.state.take_simulators().is_empty()
+}
