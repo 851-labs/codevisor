@@ -57,7 +57,7 @@ Return sent the four files to a scratch chat. During a streaming reply I replace
 ## Left
 
 - [ ] (M) Confirm marked text without sending, and keep selection and undo with dead keys and input methods on Mac and Windows.
-- [ ] (L) Recover goal edits and refused messages after a restart, including after a change of project.
+- [ ] (L) Recover refused messages after a restart and keep drafts when changing projects.
 - [ ] (S) Check my drafts and attachments after updating the signed Mac app, including a remote chat and a side chat. This waits for the Mac update test.
 - [ ] (S) Check Send with a missing model, while connecting and while a sandbox is being checked, full or unavailable. The empty and ready messages work in a live chat.
 - [ ] (S) Show when the agent or Codevisor is updating or installing. Keep waiting messages visible, offer Install or Retry when appropriate and show a provider’s refusal without suggesting a retry. Check with an actual installer and provider.
