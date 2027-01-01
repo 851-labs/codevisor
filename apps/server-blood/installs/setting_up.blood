@@ -19,10 +19,9 @@ pub fn finish_pending_setup(app: server.app.App) needs { server.app.AppHost } {
 fn finish_setup(app: server.app.App, harness: str) -> Option<str> needs { server.app.AppHost } { if harness == OPENCODE { set_up(app, { => }) } else { .None } }
 
 priv fn set_up(app: server.app.App, on_pending: () -> ()) -> Option<str> needs { server.app.AppHost } {
-    let _ = app.installs.setting_up.add(OPENCODE)
+    app.installs.setup.with_mutex({ mut setup => setup.begin() })
     let problem = migrate_everything(app, on_pending)
-    let _ = app.installs.setting_up.drop(OPENCODE)
-    if !app.installs.is_installing(OPENCODE) { release_gate(app, OPENCODE) }
+    if app.installs.setup.with_mutex({ mut setup => setup.finish() }) { release_gate(app, OPENCODE) }
     problem
 }
 
@@ -82,4 +81,42 @@ priv fn distinct_places(envs: Vec<server.environment.Environment>) -> Vec<server
         places.push(env.clone())
     }
     places
+}
+
+enum Setup { Idle, Active { calls: u64 } }
+
+fn Board.is_setting_up(board: Board, harness: str) -> bool {
+    harness == OPENCODE && board.setup.with_mutex({ mut setup => setup is .Active { .. } })
+}
+
+priv fn Setup.begin(mut setup: Setup) {
+    setup = match setup {
+        .Idle => .Active { calls: 1 },
+        .Active { calls } => .Active { calls: calls + 1 },
+    }
+}
+
+priv fn Setup.finish(mut setup: Setup) -> bool {
+    match setup {
+        .Idle => return false,
+        .Active { calls: 1 } => setup = .Idle,
+        .Active { calls } => {
+            setup = .Active { calls: calls - 1 }
+            return false
+        },
+    }
+    true
+}
+
+test "startup and post-install migrations hold prompts until both have finished" {
+    let board = Board.new()
+    defer Board.release(move board)
+    board.setup.with_mutex({ mut setup => setup.begin() })
+    board.setup.with_mutex({ mut setup => setup.begin() })
+    assert !board.is_gated("another")
+    assert !board.setup.with_mutex({ mut setup => setup.finish() })
+    assert board.is_gated(OPENCODE)
+    assert board.setup.with_mutex({ mut setup => setup.finish() })
+    assert !board.is_gated(OPENCODE)
+    assert !board.setup.with_mutex({ mut setup => setup.finish() })
 }
