@@ -46,7 +46,8 @@ test "the Swift crash switch is independent of analytics and missing consent sta
         assert save(folder, r#"{"shareCrashReports":true,"shareAnalytics":false,"hasCompletedOnboarding":true}"#)
         assert load(folder) is .Some(first) && first.share_crash_reports
         assert save(folder, r#"{"shareCrashReports":false}"#)
-        assert load(folder) is .Some(last) && !last.share_crash_reports && last.has_completed_onboarding && !last.share_analytics
+        let .Some(last) = load(folder) else { return assert false }
+        assert !last.share_crash_reports && last.has_completed_onboarding && !last.share_analytics
         assert save(folder, r#"{"shareAnalytics":true}"#)
         assert load(folder) is .Some(next) && next.share_analytics && !next.share_crash_reports
     }

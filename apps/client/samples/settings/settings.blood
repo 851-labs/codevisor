@@ -2,7 +2,9 @@
 namespace client.samples
 
 priv fn privacy_choices() -> std.sync.Mutex<Vec<client.preferences.Update>> {
-    let changes: Vec<client.preferences.Update> = [.Loaded([(.ShareAnalytics, .On(false)), (.ShareCrashReports, .On(false))])]
+    let changes: Vec<client.preferences.Update> = [
+        .Loaded([(.ShareAnalytics, .On(false)), (.ShareCrashReports, .On(false))])
+    ]
     std.sync.Mutex.new(move changes)
 }
 pub layer Preferences: client.preferences.Store {

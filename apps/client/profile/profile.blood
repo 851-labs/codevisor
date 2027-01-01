@@ -127,6 +127,7 @@ fn load(folder: str) -> Option<Settings> needs { Database, std.sys.Fs } {
 /// An interrupted or refused opt-out must win over the stale on value in SQLite after a restart.
 fn revoked(folder: str) -> bool needs { std.sys.Fs } {
     let _ = std.sys.Fs.stat("$folder/reports-off") catch {
+        // Only a missing marker permits reporting. An unreadable marker keeps the gate closed.
         std.sys.IoError { kind, .. } => return kind != .NotFound
     }
     true
