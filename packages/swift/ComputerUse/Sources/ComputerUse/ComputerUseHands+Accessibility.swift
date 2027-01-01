@@ -99,6 +99,31 @@ extension ComputerUseHands {
   }
 
   func focus(element: AXUIElement, application: AXUIElement, pid: pid_t) throws {
+    try giveFocus(to: element, application: application, pid: pid)
+    guard let window = elementAttribute(element, kAXWindowAttribute), let wanted = computerUseWindowID(for: window),
+      let current = keyboardWindowID(application), current != wanted
+    else { return }
+    _ = axPerformAction(window, kAXRaiseAction as CFString, pid: pid)
+    if isSettable(window, attribute: kAXMainAttribute) {
+      _ = axSetAttribute(window, kAXMainAttribute as CFString, kCFBooleanTrue, pid: pid)
+    }
+    try giveFocus(to: element, application: application, pid: pid)
+    guard computerUseSettles(interval: 0.05, { keyboardWindowID(application) == wanted }) else {
+      throw BridgeError(
+        "Another window of this app keeps the keyboard, so nothing was typed. Raise this window with window_action, observe it, and try again."
+      )
+    }
+  }
+
+  private func keyboardWindowID(_ application: AXUIElement) -> CGWindowID? {
+    let focused = elementAttribute(application, kAXFocusedUIElementAttribute)
+    let window =
+      focused.flatMap { elementAttribute($0, kAXWindowAttribute) }
+      ?? elementAttribute(application, kAXFocusedWindowAttribute)
+    return window.flatMap { computerUseWindowID(for: $0) }
+  }
+
+  private func giveFocus(to element: AXUIElement, application: AXUIElement, pid: pid_t) throws {
     if isSettable(element, attribute: kAXFocusedAttribute),
       axSetAttribute(
         element,
