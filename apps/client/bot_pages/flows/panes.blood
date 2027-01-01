@@ -14,12 +14,13 @@ fn State.add(mut s: State, move page: Page, session: str) {
     s.panes.push(Pane { page, chat })
 }
 
-fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats } {
+fn State.ask_chats(s: State, mut out: Vec<Msg>) needs { client.chats.Chats, client.local_time.LocalTime } {
     for pane in s.panes {
         if pane.page is .Thread(_) { continue }
         // The full transcript owns delivery for both presentations of the bot session.
         let shows = pane.page is .Full || pane.page == s.page && !(pane.page is .Conversation)
         if shows { pane.chat.shown() }
+        if shows && pane.chat.ask_clock() is .Some(m) { out.push(.Chat(pane.page.clone(), move m)) }
         if move pane.chat.ask(s.machine, shows) is .Some(m) { out.push(.Chat(pane.page.clone(), move m)) }
     }
 }

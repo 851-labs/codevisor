@@ -35,17 +35,18 @@ priv fn word(p: client.chats.Progress) -> str {
     match p {
         .Running(activity) => "$activity".replace("Activity.", "")
         .Declined(detail) | .NotInstalled(detail) | .Account(_, detail) => detail.clone()
-        .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Failed { reason } | .Retryable(reason) => reason.clone()
+        .Ended { seconds } => "${seconds}s", .Stopped => "Stopped", .Interrupted => "Interrupted"
+        .Failed { reason } | .Retryable(reason) => reason.clone()
     }
 }
 /// A chat that hears one event after another.
-priv struct Hearing { record: Record, outgoing: Vec<Outgoing> = [], shown: client.chats.Chat }
-priv fn hearing(text: str) -> Hearing fails { std.json.Bad } {
+struct Hearing { record: Record, outgoing: Vec<Outgoing> = [], shown: client.chats.Chat }
+fn hearing(text: str) -> Hearing fails { std.json.Bad } {
     let record = Record.of(std.json.decode<api.TranscriptPage>(text)?)
     Hearing { shown: record.words([]), record: move record }
 }
 /// What shows after an event, a second later than the one before. A window that gets only the changes shows the same.
-priv fn Hearing.hear(mut h: Hearing, kind: str, payload: str) -> str {
+fn Hearing.hear(mut h: Hearing, kind: str, payload: str) -> str {
     let id = h.record.cursor + 1
     let changes: Vec<client.chats.Change> = []
     h.record.take(api.EventEnvelope {
@@ -92,10 +93,12 @@ test "a page in the middle of an answer goes on with the next part of it" {
     let patch = r#"{"sessionUpdate":"agent_message_patch","messageId":"m","text":"ello","offset":1,"generation":1,"chatItemId":"t"}"#
     assert h.hear("session.output", patch) == "One? | t: Hello (Writing)"
 }
-test "a prompt in the middle of a turn ends what was before it and goes on after it" {
+test "a prompt in the middle of a turn ends what was before it and goes on after it, each with its own time" {
     let h = hearing(page(4, [user("a", "One"), answer("t", "So", r#","isGenerating":true"#)], ""))?
     assert h.hear("session.output", r#"{"role":"user","messageId":"b","text":"Wait","chatItemId":"i","assistantItemId":"u"}"#)
-        == "One? | t: So (0s) | Wait? | u:  (Thinking)"
+        == "One? | t: So (15s) | Wait? | u:  (Thinking)"
+    assert h.hear("session.updated", r#"{"turnState":"ended","stopReason":"end_turn","chatItemId":"u"}"#)
+        == "One? | t: So (15s) | Wait? | u:  (1s)"
 }
 test "an error says why, and the end of its turn doesn’t take that away" {
     let h = hearing(page(4, [user("a", "One"), answer("t", "", r#","isGenerating":true"#)], ""))?

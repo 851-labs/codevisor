@@ -78,7 +78,9 @@ fn State.on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
 }
 fn Fetch.before(q: Fetch) -> Option<i64> { match q { .Latest => .None, .Before(i) => .Some(i) } }
 
-pub fn State.ask(s: State) -> Vec<Msg> needs { client.workspaces.Bots, client.chats.Chats } {
+pub fn State.ask(s: State) -> Vec<Msg> needs {
+    client.workspaces.Bots, client.chats.Chats, client.local_time.LocalTime
+} {
     let out: Vec<Msg> = []
     s.ask_chats(mut out)
     if s.list is .Needed {

@@ -1,0 +1,134 @@
+/// A turn that doesn't end by itself, and what the server does about it.
+namespace client.chats.live
+
+priv fn limited(more: str) -> str {
+    page(1, [answer("t", "", r#","stopKind":"usageLimit","stopReason":"error","stopDetail":"Out of usage""#)], more)
+}
+test "what the server plans after a usage limit is the same live and after reopening" {
+    let h = hearing(limited(""))?
+    assert h.shown.resume is .Never
+    let at: Option<i64> = .Some(1_767_312_000_000)
+    let _ = h.hear("session.autoResume.updated", r#"{"state":"scheduled","resumesAt":"2026-01-02T00:00:00.000Z"}"#)
+    assert h.shown.resume == .Scheduled { at_ms: at }
+    let _ = h.hear("session.autoResume.updated", r#"{"state":"scheduled"}"#)
+    assert h.shown.resume == .Scheduled { at_ms: .None }
+    let _ = h.hear("session.autoResume.updated", r#"{"state":"resuming"}"#)
+    assert h.shown.resume is .Now
+    let _ = h.hear("session.autoResume.updated", r#"{"state":"failed"}"#)
+    assert h.shown.resume is .Failed
+    let _ = h.hear("session.autoResume.updated", r#"{"state":"cleared"}"#)
+    assert h.shown.resume is .Never
+    let planned = hearing(limited(r#","autoResume":{"resumesAt":"2026-01-02T00:00:00.000Z"}"#))?
+    assert planned.shown.resume == .Scheduled { at_ms: at }
+    assert hearing(limited(r#","autoResume":{}"#))?.shown.resume == .Scheduled { at_ms: .None }
+    assert hearing(limited(r#","autoResume":{"state":"resuming"}"#))?.shown.resume is .Now
+}
+
+test "a question outlives the turn when the server restarts or pauses it, and nothing else does" {
+    let q = r#"{"id":"a","question":"Which?","options":[{"label":"A"}],"allowsOther":false}"#
+    let ask = "{\"sessionUpdate\":\"question\",\"questionId\":\"one\",\"questions\":[$q]}"
+    for (end, how, stays) in [
+        (r#""stopReason":"end_turn","stopKind":"interrupted""#, "t: Hi (Interrupted)", true)
+        (r#""stopReason":"end_turn","stopKind":"pausedForUpdate""#, "t: Hi (13s)", true)
+        (r#""stopReason":"end_turn""#, "t: Hi (13s)", false)
+    ] {
+        let h = hearing(page(1, [answer("t", "Hi", r#","isGenerating":true"#)], ""))?
+        let _ = h.hear("session.output", ask)
+        let said = h.hear("session.updated", "{\"turnState\":\"ended\",\"chatItemId\":\"t\",$end}")
+        assert said == how
+        assert h.shown.request.is_some() == stays
+    }
+    let again = hearing(page(1, [answer("t", "Hi", r#","stopReason":"end_turn","stopKind":"interrupted""#)], ""))?
+    assert again.shown.items[0] is .Turn(t) && t.progress is .Interrupted
+}
+
+@tag("live") test "the agent doesn't go on once the machine has heard no, and the plan is back when it refuses" {
+    provide { std.sys.Host, sqlite.Native, std.tasks.PoolTasks, worker.Wake.Silent, api.live.HttpTransport } {
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let route = "/v1/sessions/c/auto-resume"
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(limited(r#","autoResume":{}"#)))
+            (route.clone(), .Refusal(403, r#"{"error":"Not allowed"}"#)), (route.clone(), .Silence)
+            (route.clone(), .Json("{}"))
+        ]))
+        let (client_end, worker_end) = open()
+        let shown = client.chats.Chat {}
+        let chat = client.workspaces.ChatId { text: "c" }
+        provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
+            scope {
+                let serving = fork { http_client.testing.serve(listener, script) }
+                let work = fork { run_worker(worker_end, "", "") }
+                client.chats.Chats.open(client.workspaces.MachineId { text: "m" }, chat)
+                let planned = wait_for(mut shown, { c => c.resume is .Scheduled { .. } })
+                client.chats.Chats.cancel_resume(chat)
+                let refused = wait_for(mut shown, { c => c.problem is .Some(_) })
+                let after = (shown.resume, shown.problem.clone())
+                client.chats.Chats.cancel_resume(chat)
+                let gone = wait_for(mut shown, { c => c.resume is .Never && c.problem is .None })
+                let asked = wait_for_questions(script, route, 3)
+                std.tasks.Task.cancel(move work)
+                std.tasks.Task.cancel(move serving)
+                assert planned && refused && gone && asked
+                assert after == (.Scheduled { at_ms: .None }, .Some("Not allowed"))
+            }
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}
+priv fn wait_for_questions(
+    script: std.sync.Mutex<http_client.testing.Script>, route: str, count: u64
+) -> bool needs { std.sys.Clock } {
+    let deadline = worker.now_ms() + 5000
+    while worker.now_ms() < deadline {
+        let asked = script.with { s => [a.clone() for a in s.asked if a.starts_with(route)] }
+        if asked.len() == count { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+
+/// Gives how the chat reads after each of two looks.
+priv fn look_twice(
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>, at: api.Address, first: Record
+) -> Vec<str> needs { api.Transport, client.chats.Chats, worker.Wake, std.sys.Clock, std.sys.Fs } {
+    let chat = client.workspaces.ChatId { text: "c" }
+    let hub = Hub {}
+    let number = hub.open(client.workspaces.MachineId { text: "m" }, chat) ?? return []
+    let shown = first.words([])
+    hub.followed[0].record = .Some(first.clone())
+    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return [], move hub)
+    let all: Vec<str> = []
+    for _ in 0..2 {
+        look_again(at, number, chat, state, "")
+        for one in move client.chats.Chats.take_events() { for c in move one.changes { shown.apply(move c) } }
+        all.push(line(shown))
+    }
+    worker.release_state(move state)
+    worker.JobReceiver.release(move jobs)
+    all
+}
+@tag("live") test "a turn that went quiet ends when the server says that it is over, and else goes on" {
+    provide { std.sys.Host, worker.Wake.Silent, api.live.HttpTransport, std.tasks.PoolTasks } {
+        let half = page(4, [answer("t", "Hel", r#","isGenerating":true"#)], "")
+        let first = Record.of(std.json.decode<api.TranscriptPage>(half)?)
+        let listener = http_client.testing.listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let script = std.sync.Mutex.new(http_client.testing.Script.new([
+            ("/v1/sessions/c/transcript", .Json(half.clone()))
+            ("/v1/sessions/c/transcript", .Json(page(4, [answer("t", "Hello", "")], "")))
+        ]))
+        let (client_end, worker_end) = open()
+        let at = api.Address { url: http_client.testing.url(listener) }
+        scope {
+            let serving = fork { http_client.testing.serve(listener, script) }
+            provide { LiveChats(client_end) } {
+                assert look_twice(worker_end, at, first) == ["t: Hel (Writing)", "t: Hello (0s)"]
+            }
+            std.tasks.Task.cancel(move serving)
+        }
+        client_end.close(move worker_end)
+        let _ = std.sync.Mutex.into_inner(move script)
+    }
+}

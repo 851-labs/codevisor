@@ -52,7 +52,7 @@ priv fn read_until(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end, "") }
+                let work = fork { run_worker(worker_end, "", "") }
                 client.chats.Chats.open(machine, chat)
                 let first = read_until(mut shown, mut failed, "One? | t: Hello (Writing)")
                 // The server takes it, but the answer is lost. Nothing is heard of it yet.
@@ -111,7 +111,7 @@ priv fn read_until(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end, "") }
+                let work = fork { run_worker(worker_end, "", "") }
                 client.chats.Chats.open(machine, chat)
                 let first = read_until(mut shown, mut failed, "t: Hello (Writing)")
                 client.chats.Chats.load_earlier(chat)

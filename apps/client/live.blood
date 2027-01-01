@@ -299,7 +299,7 @@ fn Workers.run_while(
         defer std.tasks.Task.cancel(move sharing)
         let streaming = fork { console.run(k.terminal_end) }
         defer std.tasks.Task.cancel(move streaming)
-        let talking = fork { chats.live.run_worker(k.chats_end, folders.profile) }
+        let talking = fork { chats.live.run_worker(k.chats_end, folders.profile, folders.cache) }
         defer std.tasks.Task.cancel(move talking)
         let updating = fork { updates.live.run_worker(k.updates_end) }
         defer std.tasks.Task.cancel(move updating)

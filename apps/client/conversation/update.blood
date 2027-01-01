@@ -14,6 +14,8 @@ pub fn State.on(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) -> Option<Out
             let _ = changed.insert(s.known.items[s.known.items.len() - 1].id().to_owned())
             s.sync_rows(.Items(move changed), now)
         }
+        .Clock(wall) => s.take_clock(move wall, mut cmds)
+        .ClockDue(at) => if s.resume_clock is .Read { until_ms, .. } && until_ms == at { s.note_resume() }
         .Queue(action) => s.queue_action(move action, mut cmds)
         .Children(event) => s.children.panel.on(event, mut cmds)
         .VisitChild(_, _) => s.children.panel = .Closed
@@ -189,6 +191,7 @@ priv fn State.on_transcript(mut s: State, move out: Option<transcript.Out>, now:
             }
         }
         .Some(.RetryAnswer(row)) => s.retry_answer(row)
+        .Some(.CancelResume(row)) => s.cancel_resume(row)
         .Some(.RunRowAction { row, key }) => s.act_on_waiting(row, key)
         // Navigation that needs commands was handled above.
         .Some(_) | .None => {}
@@ -231,8 +234,10 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
                 s.earlier = .Resting
                 for item in all.items {
                     if item is .Prompt(p) && p.source is .Written | .External { s.composer.sent() }
-                    if item is .Turn(t) && t.progress is .Running(_) && t.details is .OnServer {
-                        s.asks.push(.Details(t.id.clone()))
+                    if item is .Turn(t) && t.details is .OnServer {
+                        // What a person has opened stays open when the chat is read anew.
+                        let is_open = s.transcript.step_is_open(row_id(t.id, "work"))
+                        if t.progress is .Running(_) || is_open { s.asks.push(.Details(t.id.clone())) }
                     }
                 }
             }
@@ -249,19 +254,21 @@ priv fn State.hear(mut s: State, move event: client.chats.ChatEvent, now: u64) {
             .Closed => s.stage = .Closed
             .Context(value) => s.composer.observe_context(value)
             .Goal(goal) => s.composer.observe_goal(goal)
-            .Todo(_) | .Waiting(_) | .Request(_) | .Gate(_) | .Stop(_) | .Problem(_) => {}
+            .Todo(_) | .Waiting(_) | .Request(_) | .Gate(_) | .Stop(_) | .Problem(_) | .Resume(_) => {}
         }
     }
+    let (limited, planned) = (limited_turn(s.known), s.known.resume)
     let whole = event.changes.any({ c => c is .Whole(_) })
     mark_failure(s.known, mut ids)
     let paging = event.changes.any({ c => c is .Earlier { .. } })
     for change in move event.changes { s.known.apply(move change) }
     mark_failure(s.known, mut ids)
+    if limited_turn(s.known) != limited || s.known.resume != planned { s.note_resume() }
     let changed: Changed = if whole { .All } else { .Items(move ids) }
     if s.installation() is .None { s.install = .Unknown }
     s.questions.observe(s.known.request, if s.composer.can_show_plan() { .InPlace } else { .Above })
     if paging {
-        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.participants())
+        let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
         s.transcript.sync_history(move rows, earlier_row_id(), now)
         s.prepend_find()
     } else { s.sync_rows(changed, now) }
@@ -284,7 +291,7 @@ priv fn State.only_grew(s: State, t: client.chats.Turn) -> bool {
 }
 /// Makes the rows those of the chat. Only the items in `changed` are made again.
 fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
-    let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.participants())
+    let rows = rows_of(s.known, changed, s.bodies, s.tiles, s.install, s.earlier, now, s.surroundings())
     s.transcript.sync(move rows, now)
     s.observe_timer(now)
     s.refresh_find(0)

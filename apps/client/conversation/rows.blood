@@ -16,21 +16,23 @@ fn message_row_id(turn: str, message: str) -> transcript.RowId { row_id(turn, me
 /// A whole history needs no per-item lookup, even on the first frame of a long chat.
 enum Changed { All, Items(Set<str>) }
 
-struct Participants { access: Access = .Interactive, senders: Vec<Child> = [] }
+/// What the rows depend on that isn't said in the chat.
+struct Surroundings { access: Access = .Interactive, senders: Vec<Child> = [], clock: ResumeClock = .Unread }
 
 /// All rows of a chat. Only the items in `changed` are made again.
 fn rows_of(
     c: client.chats.Chat, changed: Changed, bodies: Vec<Reading>, tiles: Vec<Tile> = []
     install: client.chats.Installation = .Unknown, earlier: Earlier = .Resting, now: u64 = 0
-    people: Participants = Participants {}
+    around: Surroundings = Surroundings {}
 ) -> Vec<transcript.RowUpdate> {
     let out: Vec<transcript.RowUpdate> = []
     if c.has_earlier || earlier is .Complete {
         let header: transcript.HistoryHeader = if c.has_earlier { .Loading } else { .Reserved }
         out.push(.Changed(transcript.Row.history(header).with_id(earlier_row_id())))
     }
-    let retry = retry_prompt(c, people.access)
+    let retry = retry_prompt(c, around.access)
     let progress = has_tasks(c)
+    let limited = limited_turn(c)
     for item in c.items {
         if item is .Turn(t) && split_at_plan(t) is .Some(cut) {
             let fresh = match changed { .All => true, .Items(ids) => ids.contains(t.id) }
@@ -49,7 +51,7 @@ fn rows_of(
             .Prompt(p) => {
                 if p.more is .Some(source) { out.push(.Changed(message_control(source, bodies))) }
                 let text = message_text(p.text, p.more, bodies)
-                if notice_row(p, text, people.senders) is .Some(row) {
+                if notice_row(p, text, around.senders) is .Some(row) {
                     out.push(.Changed(move row))
                     if !p.attachments.is_empty() {
                         let files = transcript.Row.prompt("").with_id(row_id(p.id, "notice files"))
@@ -62,9 +64,11 @@ fn rows_of(
                 let active = t.progress is .NotInstalled(_) && c.items[c.items.len() - 1].id() == t.id
                     && install is .Available { .. } | .Failed { .. } | .Installing(_) | .Installed(_)
                 let offers = retry is .Some((id, _)) && id == row_id(t.id, "end")
-                for row in move turn_rows(t, bodies, tiles, active, offers, people.access) {
-                    out.push(.Changed(move row))
+                let ending = EndingContext {
+                    access: around.access, offers_retry: offers, has_installer: active, clock: around.clock.clone()
+                    resume: if limited is .Some(id) && id == t.id { .Some(c.resume) } else { .None }
                 }
+                for row in move turn_rows(t, bodies, tiles, ending) { out.push(.Changed(move row)) }
             }
         }
     }
@@ -129,14 +133,12 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         out.push(.Unchanged(id))
     }
     if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
-    if t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Account(_, _) | .Declined(_) | .NotInstalled(_) {
-        out.push(.Unchanged(row_id(t.id, "end")))
-    }
+    if has_ending(t) { out.push(.Unchanged(row_id(t.id, "end"))) }
 }
 
 /// A stopped or failed turn has no completed-work header. Reveal its saved steps in place.
 priv fn has_saved_work(t: client.chats.Turn) -> bool {
-    !(t.details is .Here) && t.progress is .Stopped | .Failed { .. } | .Retryable(_) | .Account(_, _)
+    !(t.details is .Here) && t.progress is .Stopped | .Interrupted | .Failed { .. } | .Retryable(_) | .Account(_, _)
 }
 
 priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
@@ -156,8 +158,7 @@ priv fn prompt_row(p: client.chats.Prompt, bodies: Vec<Reading>, tiles: Vec<Tile
 }
 /// What the agent says while it runs. Afterwards only its last message stays, and the rest folds into a line above it.
 priv fn turn_rows(
-    t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], has_installer: bool = false
-    offers_retry: bool = false, access: Access = .Interactive
+    t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> = [], ending: EndingContext = EndingContext {}
 ) -> Vec<transcript.Row> {
     let out: Vec<transcript.Row> = []
     let n = t.parts.len()
@@ -224,39 +225,7 @@ priv fn turn_rows(
         out.push(if is_writing && i == n - 1 { row.streaming() } else { move row })
     }
     if separate_files(t) { out.push(file_row(t, tiles)) }
-    match t.progress {
-        .Stopped => out.push(transcript.Row.note("Stopped").with_id(row_id(t.id, "end")))
-        .Declined(detail) => out.push(transcript.Row.card(transcript.Card {
-            symbol: client.icons.Icon.Chat.symbol(), title: "The agent declined this message"
-            detail: detail.clone(), accept_title: ""
-        }).with_id(row_id(t.id, "end")))
-        .NotInstalled(detail) => out.push(transcript.Row.card(transcript.Card {
-            symbol: client.icons.Icon.Harness.symbol(), title: "Agent not installed"
-            detail: if has_installer {
-                detail.replace(" Install it in Settings, then send your message again.", "")
-            } else { detail.clone() }
-            accept_title: ""
-        }).with_id(row_id(t.id, "end")))
-        .Account(issue, reason) => {
-            let title = match issue {
-                .SignIn => "Sign in to continue"
-                .UsageLimit => "Usage limit reached"
-                .Forbidden | .ForbiddenWithRetry => "The agent refused the request"
-            }
-            let action = if issue is .SignIn { "Sign In" } else { "Switch Account" }
-            out.push(transcript.Row.card(transcript.Card {
-                style: if issue is .SignIn { .SignIn } else { .Failure(.Account) }, title
-                symbol: if issue is .UsageLimit { .None } else { client.icons.Icon.Warning.symbol() }
-                detail: reason.clone(), accept_title: if access is .Interactive { action } else { "" }
-                decline_title: if offers_retry { "Retry" } else { "" }
-            }).with_id(row_id(t.id, "end")))
-        }
-        .Failed { reason } | .Retryable(reason) => out.push(transcript.Row.card(transcript.Card {
-            style: .Failure(.Retry), symbol: client.icons.Icon.Warning.symbol(), title: "Agent stopped with an error"
-            detail: reason.clone(), accept_title: if offers_retry { "Retry" } else { "" }
-        }).with_id(row_id(t.id, "end")))
-        .Running(_) | .Ended { .. } => {}
-    }
+    if ending_row(t, ending) is .Some(row) { out.push(move row) }
     out
 }
 /// "Worked for 12s", which opens to what was said on the way.

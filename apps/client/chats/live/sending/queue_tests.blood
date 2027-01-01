@@ -42,7 +42,7 @@ fn wait_for(
         provide { LiveChats(client_end), OneMachine(http_client.testing.url(listener)) } {
             scope {
                 let serving = fork { http_client.testing.serve(listener, script) }
-                let work = fork { run_worker(worker_end, "") }
+                let work = fork { run_worker(worker_end, "", "") }
                 client.chats.Chats.open(client.workspaces.MachineId { text: "m" }, chat)
                 let first = read_until(mut shown, mut failed, "t: Hel (Writing) | [One Queued] | [Two Queued]")
                 client.chats.Chats.change_queue(chat, .Order(["b", "a"]))

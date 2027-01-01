@@ -25,6 +25,9 @@ pub service Chats {
     fn change_queue(chat: client.workspaces.ChatId, change: QueueChange)
     /// Stops what the agent does. `Chat.stop` is `Asked` until the turn is over.
     fn stop(chat: client.workspaces.ChatId)
+    /// Keeps the agent from going on by itself when the usage limit resets. `Chat.resume` is `Never` at once, and as
+    /// before should the machine refuse.
+    fn cancel_resume(chat: client.workspaces.ChatId)
     /// What is new since the last call, at most one for each chat.
     fn take_events() -> Vec<ChatEvent>
 }
@@ -50,7 +53,7 @@ pub service Chats {
     Item(Item)
     /// All prompts that wait, in place of those before.
     Waiting(Vec<WaitingPrompt>)
-    Stop(Stop), Problem(Option<str>)
+    Stop(Stop), Problem(Option<str>), Resume(Resume)
     /// They go before the first item.
     Earlier { items: Vec<Item>, has_earlier: bool }
     /// It can't be read, and why.
@@ -68,6 +71,7 @@ pub fn add_change(mut changes: Vec<Change>, move change: Change) {
         .Waiting(_) => changes.find_index({ c => c is .Waiting(_) })
         .Stop(_) => changes.find_index({ c => c is .Stop(_) })
         .Problem(_) => changes.find_index({ c => c is .Problem(_) })
+        .Resume(_) => changes.find_index({ c => c is .Resume(_) })
         .Request(_) => changes.find_index({ c => c is .Request(_) })
         .Gate(_) => changes.find_index({ c => c is .Gate(_) })
         .Context(_) => changes.find_index({ c => c is .Context(_) })
@@ -87,6 +91,7 @@ pub fn Chat.apply(mut c: Chat, move change: Change) {
         .Waiting(all) => c.waiting = move all
         .Stop(stop) => c.stop = stop
         .Problem(why) => c.problem = move why
+        .Resume(resume) => c.resume = resume
         .Request(request) => c.request = move request
         .Gate(gate) => c.gate = move gate
         .Todo(tasks) => c.todo = move tasks

@@ -58,6 +58,8 @@ A message whose machine is away says "Waiting to send" and goes out when the mac
 
 The feed says above its first post which machines can't be reached. In the Swift app their posts are missing without a word.
 
+An answer that stopped because Codevisor restarted says so and offers Retry. The Swift app shows nothing under it, so it looks as if the agent had finished. A usage limit that the chat has gone on from shows what the provider said, without buttons, because “Won’t resume automatically” would stand above the answer that did.
+
 Connection Details keeps the Swift card order and 300-point panel. Use an opaque surface for contrast over bright video, and tighter rows to fit a 480-point viewer. Separate skipped pictures from missing tiles and show the key-to-picture delay so the viewer can distinguish presentation delays from network loss.
 
 The list of pages in Settings has a magnifier at its top that opens a field, where the Swift app has none. Typing in the list does the same. There are more than a hundred rows, and people look for one by its name. The list has an Appearance page after Shortcuts, because the Swift app follows the system and has nowhere to choose. Once somebody moves in the list with the arrow keys, the page that shows is marked in the accent color, as in every list that has the keyboard. With the pointer it is gray, as in the Swift app.

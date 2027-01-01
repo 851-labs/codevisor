@@ -114,6 +114,6 @@ priv fn event_title(header: str, senders: Vec<Child>) -> (str, client.icons.Icon
     }
 }
 
-fn State.participants(s: State) -> Participants {
-    Participants { access: s.access, senders: s.children.items.clone() }
+fn State.surroundings(s: State) -> Surroundings {
+    Surroundings { access: s.access, senders: s.children.items.clone(), clock: s.resume_clock.clone() }
 }

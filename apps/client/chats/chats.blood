@@ -37,6 +37,8 @@ namespace client.chats
     Ended { seconds: u64 }
     /// The person stopped it.
     Stopped
+    /// The machine's server ended in the middle of it, and nobody goes on with it.
+    Interrupted
     Declined(str)
     NotInstalled(str)
     Failed { reason: str }
@@ -88,6 +90,15 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
 @derive(Eq, Show) pub enum Gate { Installing(str), Updating(str) }
 
 @derive(Eq, Show) pub struct ContextUsage { pub used: i64, pub size: i64 }
+/// Whether the agent goes on by itself after a usage limit has stopped it.
+@derive(Copy, Eq, Show) pub enum Resume {
+    Never
+    /// When the limit resets. Not every provider says when that is.
+    Scheduled { at_ms: Option<i64> }
+    /// It begins any moment.
+    Now
+    Failed
+}
 
 /// What is known of a chat.
 // Independent: the history cursor, token counts, goal and current request change separately on the session socket.
@@ -101,6 +112,7 @@ pub fn Item.id(i: Item) -> view str { match i { .Prompt(p) => p.id, .Turn(t) => 
     pub items: Vec<Item> = []
     pub waiting: Vec<WaitingPrompt> = []
     pub stop: Stop = .None
+    pub resume: Resume = .Never
     /// Why the machine didn't do what the person asked for last: to stop, or to change the queue.
     pub problem: Option<str> = .None
     /// Whether there are items before the first, which `Chats.load_earlier` gets.

@@ -13,6 +13,7 @@ pub enum Job {
     Prompt { chat: client.workspaces.ChatId, change: PromptChange }
     Queue { chat: client.workspaces.ChatId, change: client.chats.QueueChange }
     Stop(client.workspaces.ChatId)
+    CancelResume(client.workspaces.ChatId)
     Flush(u64)
 }
 /// What the person does with a prompt. The last two are for one that the machine refused, by its id.
@@ -78,6 +79,7 @@ pub layer LiveChats(
         pass_on(client_end, .Queue { chat: chat.clone(), change: change.clone() })
     }
     fn stop(chat: client.workspaces.ChatId) { pass_on(client_end, .Stop(chat.clone())) }
+    fn cancel_resume(chat: client.workspaces.ChatId) { pass_on(client_end, .CancelResume(chat.clone())) }
     fn take_events() -> Vec<client.chats.ChatEvent> {
         let events = client_end.take_events()
         // A first page or a finished turn may have turned a busy chat into an idle one.

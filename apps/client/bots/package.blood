@@ -7,7 +7,7 @@ Package {
         Dep { name: "client.contents", allow_ffi: true }
         Dep { name: "client.sandboxes" }
         Dep { name: "client.filing", allow_ffi: true }, Dep { name: "client.mascot", allow_ffi: true }
-        Dep { name: "client.chats" }
+        Dep { name: "client.chats" }, Dep { name: "client.local_time" }
         Dep { name: "client.uploads" }
         Dep { name: "client.media" }
         Dep { name: "client.answers" }

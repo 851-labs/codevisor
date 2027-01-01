@@ -1,0 +1,78 @@
+/// What the card of a usage limit says about going on. It needs the clock of the person, which is read when there is a
+/// time to say, and again when its words change.
+namespace client.conversation
+
+enum ResumeClock {
+    Unread, Wanted
+    /// What it says is right until then.
+    Read { wall: client.local_time.WallClock, until_ms: i64 }
+}
+
+pub fn State.ask_clock(s: State) -> Option<Msg> needs { client.local_time.LocalTime } {
+    if s.resume_clock is .Wanted { .Some(.Clock(client.local_time.LocalTime.clock())) } else { .None }
+}
+/// The last turn, if the usage limit stopped it. What the server plans is about that one.
+fn limited_turn(c: client.chats.Chat) -> Option<str> {
+    let i = c.items.len()
+    while i > 0 {
+        i -= 1
+        let .Turn(t) = c.items[i] else { continue }
+        return if t.progress is .Account(.UsageLimit, _) { .Some(t.id.clone()) } else { .None }
+    }
+    .None
+}
+/// Another time, or another turn, needs the time of now.
+fn State.note_resume(mut s: State) {
+    let has_time = s.known.resume is .Scheduled { at_ms: .Some(_) } && limited_turn(s.known) is .Some(_)
+    s.resume_clock = if has_time { .Wanted } else { .Unread }
+}
+fn State.take_clock(mut s: State, move wall: client.local_time.WallClock, mut cmds: ui.Cmds<Msg>) {
+    s.resume_clock = .Unread
+    let .Scheduled { at_ms: .Some(at) } = s.known.resume else { return }
+    let .Some(turn) = limited_turn(s.known) else { return }
+    let until = wall.next_day_ms()
+    if at > wall.now_ms { until = std.num.min(until, at) }
+    cmds.after(std.time.millis(until - wall.now_ms), .ClockDue(until))
+    s.resume_clock = .Read { wall, until_ms: until }
+    let changed = Set.new<str>()
+    let _ = changed.insert(turn)
+    s.sync_rows(.Items(move changed), cmds.now())
+}
+
+fn resume_words(resume: client.chats.Resume, clock: ResumeClock) -> str {
+    match resume {
+        .Never => "Won’t resume automatically."
+        .Failed => "Couldn’t resume."
+        .Now => "Resuming…"
+        .Scheduled { at_ms } => match (at_ms, clock) {
+            (.Some(at), .Read { wall, .. }) => scheduled_words(at, wall)
+            _ => "Resumes automatically when your limit resets."
+        }
+    }
+}
+priv fn scheduled_words(at: i64, wall: client.local_time.WallClock) -> str {
+    if at <= wall.now_ms { return "Resuming shortly." }
+    let (time, day) = (wall.time_of_day(at), wall.at(at).date)
+    if day == wall.at(wall.now_ms).date { return "Resumes automatically at $time." }
+    if day == wall.at(wall.next_day_ms()).date { return "Resumes automatically tomorrow at $time." }
+    "Resumes automatically on ${std.time.month_short(day.month)} ${day.day.to_u64()} at $time."
+}
+
+test "a limit says when it resets, by the clock and the calendar of the person" {
+    let hour: i64 = 3_600_000
+    // Half past nine in the evening, two hours ahead of UTC.
+    let now: i64 = 1_767_295_800_000
+    let wall = client.local_time.WallClock {
+        now_ms: now, is_24h: false, utc_offsets: [client.local_time.UtcOffset { since_ms: 0, seconds: 7200 }]
+    }
+    let clock: ResumeClock = .Read { wall, until_ms: 0 }
+    let hours: Vec<i64> = [-1, 0, 2, 3, 26, 27]
+    let said = [resume_words(.Scheduled { at_ms: .Some(now + h * hour) }, clock) for h in hours]
+    assert said == [
+        "Resuming shortly.", "Resuming shortly.", "Resumes automatically at 11:30 PM."
+        "Resumes automatically tomorrow at 12:30 AM.", "Resumes automatically tomorrow at 11:30 PM."
+        "Resumes automatically on Jan 3 at 12:30 AM."
+    ]
+    assert resume_words(.Scheduled { at_ms: .None }, clock) == "Resumes automatically when your limit resets."
+    assert resume_words(.Scheduled { at_ms: .Some(now) }, .Wanted) == "Resumes automatically when your limit resets."
+}

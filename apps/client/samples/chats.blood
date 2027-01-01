@@ -68,6 +68,7 @@ pub layer Chats: client.chats.Chats, SandboxPrompts {
         }
     }
     fn stop(chat: client.workspaces.ChatId) { desk.with { mut d => d.stop(chat) } }
+    fn cancel_resume(chat: client.workspaces.ChatId) { desk.with { mut d => d.tell(chat, .Resume(.Never)) } }
     fn take_events() -> Vec<client.chats.ChatEvent> { desk.with { mut d => d.take_events() } }
 }
 struct Sleeper { box: str, queued: Vec<client.chats.Prompt> = [] }

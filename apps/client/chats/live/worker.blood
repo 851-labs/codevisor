@@ -12,15 +12,17 @@ test "open eight transcript items and read sixteen at a time before the given cu
     assert history_page("c", .Some("234")).path == "/v1/sessions/c/transcript?before=234&limit=16"
 }
 
-/// Follows the chats that are opened, until this task is cancelled.
-/// `folder` is where client.sqlite is, which has what wasn't sent the last time.
+/// Follows the chats that are opened, until this task is cancelled. `profile` is the folder of client.sqlite, and both
+/// can be empty to keep nothing.
 pub fn run_worker(
-    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>, folder: str
+    worker_end: std.sync.Channel<worker.WorkerEnd<Job, client.chats.ChatEvent>>, profile: str, cache: str
 ) needs {
     api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
 } {
-    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub.read(folder))
+    let folders = Folders { profile: profile.clone(), cache: cache.clone() }
+    let (jobs, state) = worker.WorkerEnd.split(worker_end.recv() ?? return, Hub.read(profile))
+    prune_seen(folders.cache)
     scope {
         let following: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         let asking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
@@ -31,12 +33,12 @@ pub fn run_worker(
             asking = without_finished(move asking)
             match job {
                 .Open { machine, chat } => {
-                    if open_chat(state, machine, chat) is .Some(number) {
+                    if open_chat(state, machine, chat, folders.cache) is .Some(number) {
                         following = without_finished(move following)
-                        following.push(fork { follow(number, state, folder) })
+                        following.push(fork { follow(number, state, folders) })
                     }
                     if resume_sending(state, chat) is .Some(number) {
-                        asking.push(fork { deliver(number, state, folder) })
+                        asking.push(fork { deliver(number, state, folders.profile) })
                     }
                 }
                 .Trim(visible) => worker.shared_lock(state).with { mut l =>
@@ -57,14 +59,17 @@ pub fn run_worker(
                 }
                 .Queue { chat, change } => {
                     let number = change_queue(state, chat, change)
-                    save_unsent(state, folder)
-                    if number is .Some(number) { asking.push(fork { deliver(number, state, folder) }) }
+                    save_unsent(state, folders.profile)
+                    if number is .Some(number) { asking.push(fork { deliver(number, state, folders.profile) }) }
+                }
+                .CancelResume(chat) => if want_no_resume(state, chat) is .Some(number) {
+                    asking.push(fork { cancel_resume(number, state) })
                 }
                 .Stop(chat) => if want_stop(state, chat) is .Some(number) { asking.push(fork { stop(number, state) }) }
                 .Prompt { chat, change } => {
                     let number = change_outgoing(state, chat, change)
-                    save_unsent(state, folder)
-                    if number is .Some(number) { asking.push(fork { deliver(number, state, folder) }) }
+                    save_unsent(state, folders.profile)
+                    if number is .Some(number) { asking.push(fork { deliver(number, state, folders.profile) }) }
                 }
                 .Flush(id) => worker.shared_lock(state).with { mut l =>
                     l.state.flush_id = id
@@ -89,16 +94,36 @@ priv fn without_finished(
 /// Gives the number of a chat that nobody follows yet.
 priv fn open_chat(
     state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>
-    machine: client.workspaces.MachineId, chat: client.workspaces.ChatId
-) -> Option<u64> needs { worker.Wake } {
-    worker.shared_lock(state).with { mut l =>
+    machine: client.workspaces.MachineId, chat: client.workspaces.ChatId, cache: str
+) -> Option<u64> needs { worker.Wake, std.sys.Fs } {
+    let (number, is_known) = worker.shared_lock(state).with { mut l =>
         let number = l.state.open(machine, chat)
         // Whoever opened it again may know nothing of it.
-        let f = l.state.followed[l.state.followed.len() - 1]
-        if move f.words() is .Some(all) { publish(l, chat, [.Whole(move all)], [], .Some(f.connection.clone())) }
-        else if !f.outgoing.is_empty() { post(l, chat, [.Waiting(words_of(f.outgoing))]) }
-        number
+        (number, tell_whole(l, chat))
     }
+    if !is_known && read_seen(cache, chat) is .Some(page) {
+        worker.shared_lock(state).with { mut l =>
+            // The server can have been faster.
+            if tell_whole(l, chat) { return }
+            let i = l.state.index_of_chat(chat) ?? return
+            let f = l.state.followed[i]
+            let before = Record.of(page).words(f.outgoing)
+            publish(l, chat, [.Whole(move before)], [], .Some(f.connection.clone()))
+        }
+    }
+    number
+}
+/// Whether its server has said what is in it.
+priv fn tell_whole(
+    l: worker.SharedState<Hub, client.chats.ChatEvent>, chat: client.workspaces.ChatId
+) -> bool needs { worker.Wake } {
+    let f = l.state.followed[l.state.index_of_chat(chat) ?? return false]
+    if move f.words() is .Some(all) {
+        publish(l, chat, [.Whole(move all)], [], .Some(f.connection.clone()))
+        return true
+    }
+    if !f.outgoing.is_empty() { post(l, chat, [.Waiting(words_of(f.outgoing))]) }
+    false
 }
 priv fn number_of(
     state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, chat: client.workspaces.ChatId
@@ -145,7 +170,7 @@ priv enum FollowEnd {
 }
 /// Follows a chat, again and again, until this task is cancelled.
 priv fn follow(
-    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folders: Folders
 ) needs {
     api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native, std.tasks.Tasks
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -153,7 +178,7 @@ priv fn follow(
     let retry = api.live.Retry.new()
     loop {
         retry.begin()
-        let next: client.chats.Connection = match follow_once(number, state, folder) {
+        let next: client.chats.Connection = match follow_once(number, state, folders) {
             .Over => return
             .Lost => .Recovering(.Reconnecting)
             .Offline => .Offline
@@ -172,7 +197,7 @@ priv fn connection(
 }
 /// Asks for what isn't known, and then takes in each event, until the connection ends.
 priv fn follow_once(
-    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folder: str
+    number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>, folders: Folders
 ) -> FollowEnd needs {
     api.Transport, client.calls.Addresses, worker.Wake, sqlite.Native
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random
@@ -181,12 +206,12 @@ priv fn follow_once(
     let .Ok(at) = client.calls.Addresses.address(machine) else { return .Offline }
     let cursor = match known {
         .Some(cursor) => cursor
-        .None => match load(at, chat, .None) {
+        .None => match load_last(at, chat, folders.cache) {
             .Ok(page) => {
                 let r = Record.of(page, std.sys.Clock.wall().ns / 1_000_000)
                 let cursor = r.cursor
                 worker.shared_lock(state).with { mut l => take_record(mut l, number, move r) }
-                save_unsent(state, folder)
+                save_unsent(state, folders.profile)
                 cursor
             }
             .Err(.Refused { status, message }) if status < 500 => {
@@ -195,7 +220,8 @@ priv fn follow_once(
                     worker.shared_lock(state).with { mut l =>
                         if l.state.index_of(number) is .Some(i) { l.state.followed[i].outgoing.clear() }
                     }
-                    save_unsent(state, folder)
+                    save_unsent(state, folders.profile)
+                    forget_seen(folders.cache, chat)
                 }
                 // Opening it again asks again, so it isn't followed any more.
                 worker.shared_lock(state).with { mut l =>
@@ -212,15 +238,24 @@ priv fn follow_once(
         _ => return .Lost
     }
     worker.shared_lock(state).with { mut l => connection(mut l, number, .Recovering(.Syncing)) }
+    let (is_current, is_old) = (false, false)
     loop {
         match move (try stream.next()) {
             .Ok(heard) => {
-                let arrived: Option<bool> = worker.shared_lock(state).with { mut l =>
+                let arrived: Option<News> = worker.shared_lock(state).with { mut l =>
                     if l.state.index_of(number) is .None { return .None }
                     .Some(take_heard(mut l, number, heard))
                 }
-                let has_arrived = arrived ?? break
-                if has_arrived { save_unsent(state, folder) }
+                let news = arrived ?? break
+                if news.waits_differ { save_unsent(state, folders.profile) }
+                if take_quiet(state, number, worker.now_ms()) { look_again(at, number, chat, state, folders.cache) }
+                is_current = is_current || heard is .CaughtUp
+                is_old = is_old || news.has_ended
+                // Nobody reads the events meanwhile, so not while the next turn is about to begin.
+                if is_current && is_old && !news.has_waiting {
+                    let _ = load_last(at, chat, folders.cache)
+                    is_old = false
+                }
             }
             .Err(why) => {
                 if why is .Missed { worker.shared_lock(state).with { mut l => forget(mut l, number) } }
@@ -240,18 +275,28 @@ fn Hub.place_of(
     let known: Option<i64> = if f.record is .Some(r) { .Some(r.cursor) } else { .None }
     .Some((f.machine.clone(), f.chat.clone(), known))
 }
+/// The last items. They are kept for the next time that somebody looks before the server has answered.
+fn load_last(
+    at: api.Address, chat: client.workspaces.ChatId, folder: str
+) -> Result<api.TranscriptPage, api.Failure> needs { api.Transport, std.sys.Fs } {
+    let answer = api.Transport.send(at, history_page(chat.text, .None))
+    let page = answer.read<api.TranscriptPage>()
+    if page is .Ok(_) && answer is .Answered(json) { write_seen(folder, chat, json.text) }
+    page
+}
 priv fn load(
     at: api.Address, chat: client.workspaces.ChatId, before: Option<str>
 ) -> Result<api.TranscriptPage, api.Failure> needs { api.Transport } {
     api.Transport.send(at, history_page(chat.text, before)).read<api.TranscriptPage>()
 }
 /// All of a chat is known anew. A prompt that is in it waits no more.
-priv fn take_record(
+fn take_record(
     mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, move r: Record
-) needs { worker.Wake } {
+) needs { worker.Wake, std.sys.Clock } {
     let i = l.state.index_of(number) ?? return
     l.state.followed[i].outgoing.retain { o => !r.items.any({ one => one.id() == o.prompt.id }) }
     l.state.followed[i].record = .Some(move r)
+    l.state.followed[i].heard_ms = worker.now_ms()
     let _ = l.state.followed[i].note_stopped()
     let f = l.state.followed[i]
     if move f.words() is .Some(all) { post(l, f.chat, [.Whole(move all)]) }
@@ -259,16 +304,20 @@ priv fn take_record(
 priv fn forget(mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64) {
     if l.state.index_of(number) is .Some(i) { l.state.followed[i].record = .None }
 }
-/// Whether other prompts wait now than before.
+// Independent: a turn can end while prompts wait.
+priv struct News { waits_differ: bool = false, has_waiting: bool = false, has_ended: bool = false }
 priv fn take_heard(
     mut l: worker.SharedState<Hub, client.chats.ChatEvent>, number: u64, heard: api.live.Heard
-) -> bool needs { worker.Wake } {
-    let i = l.state.index_of(number) ?? return false
+) -> News needs { worker.Wake, std.sys.Clock } {
+    let i = l.state.index_of(number) ?? return News {}
     let changes: Vec<client.chats.Change> = []
     let messages: Vec<api.BotMessage> = []
     match heard {
         .Event(event) => {
-            let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return false }
+            let .Some(r) = std.mem.replace(mut l.state.followed[i].record, .None) else { return News {} }
+            if event.kind is .SessionOutput | .SessionUpdated | .SessionError {
+                l.state.followed[i].heard_ms = worker.now_ms()
+            }
             if event.kind is .BotMessage {
                 if move (try event.payload.read<api.BotMessageEventPayload>()) is .Ok(body) {
                     messages.push(move body.message)
@@ -293,9 +342,13 @@ priv fn take_heard(
     }
     let merged: Vec<client.chats.Change> = []
     for c in move changes { client.chats.add_change(mut merged, move c) }
-    let has_arrived = merged.any({ c => c is .Waiting(_) })
+    let news = News {
+        waits_differ: merged.any({ c => c is .Waiting(_) })
+        has_waiting: !l.state.followed[i].outgoing.is_empty()
+        has_ended: merged.any({ c => c is .Item(.Turn(t)) && !(t.progress is .Running(_)) })
+    }
     publish(l, l.state.followed[i].chat, move merged, move messages)
-    has_arrived
+    news
 }
 
 priv fn load_earlier(number: u64, state: std.sync.Mutex<worker.SharedState<Hub, client.chats.ChatEvent>>) needs {
