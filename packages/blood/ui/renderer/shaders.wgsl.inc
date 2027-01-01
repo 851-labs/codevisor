@@ -383,7 +383,9 @@ struct PlainOut {
 
 @vertex fn plain_vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> PlainOut {
     let p = vec2f(f32((vid << 1u) & 2u), f32(vid & 2u));
-    return PlainOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), to_target(half4(quads[iid].fill)));
+    let fill = half4(quads[iid].fill);
+    // QUAD_CLEAR has the color of an empty window, which needs no change.
+    return PlainOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), select(to_target(fill), fill, quads[iid].kind == 7u));
 }
 
 @fragment fn plain_fs(in: PlainOut) -> @location(0) vec4f { return in.color; }

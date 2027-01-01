@@ -97,7 +97,7 @@ static void show_copied(Frame *f, WGPUTexture shown, WGPUTextureView view, const
         }
         end_pass(&e);
     }
-    copy_from_target(f, shown, edge, edge, p.inside.x, p.inside.y, p.inside.w, p.inside.h);
+    copy_pixels(f, r->target.tex, shown, (Pixels){ edge, edge, p.inside.w, p.inside.h }, p.inside.x, p.inside.y);
 }
 
 // Draws the finished frame onto the next picture of the window. The caller presents and releases that.

@@ -17,6 +17,7 @@
 #define LIQUID 6u
 #define FROST 16u
 #define OVERLAY 4u
+#define CHANGES 150u // 2000 found nothing more, and take five minutes without a GPU.
 #define WATCHED(slot) ((float)((slot) << 5u))
 
 typedef struct { uint8_t r, g, b, a; } Rgba;
@@ -231,7 +232,7 @@ static void test_images(UiRenderer *r) {
 }
 
 // A text engine whose letters are boxes: 'a' is one of 8 by 8 pixels, and 'c' has colors of its own.
-typedef struct { uint32_t uploads, count; bool sent; } Letters;
+typedef struct { uint32_t uploads, count; bool sent, colors_sent; } Letters;
 
 static uint32_t shape_letters(void *context, const UiFrame *frame, uint32_t overlay, uint32_t band, GlyphInst *out, uint32_t start,
     uint32_t capacity, ClipRect *clips, uint32_t *clip_count, uint32_t clip_capacity) {
@@ -278,11 +279,12 @@ static const uint8_t *letter_atlas(void *context, uint32_t *w, uint32_t *h, uint
 
 static const uint8_t *color_letters(void *context, uint32_t *w, uint32_t *h, uint32_t *from, uint32_t *to) {
     static uint8_t colors[16 * 16 * 4];
-    (void)context;
+    Letters *l = context;
     for (uint32_t i = 0; i < 256u; i++) memcpy(colors + i * 4u, (uint8_t[]){ 250, 180, 20, 255 }, 4);
     *w = *h = 16u;
     *from = 0u;
-    *to = 16u;
+    *to = l->colors_sent ? 0u : 16u;
+    l->colors_sent = true;
     return colors;
 }
 
@@ -312,6 +314,163 @@ static void test_glyphs(UiRenderer *r) {
     frame.icon_count = 3000;
     draw(r, &frame, &(UiGlyphSource){ .context = &missed, .shape = shape_clips });
     CHECK(!missed, "%u clips", missed);
+}
+
+// A window in which now and then something changes: what it has of each kind, in the order it is drawn.
+typedef struct {
+    QuadInst   quads[48];
+    TriInst    tris[4];
+    StrokeInst strokes[8];
+    ImageInst  images[4];
+    TextRun    runs[12];
+    ClipRect   clips[4];
+    uint32_t   quad_n;
+} World;
+
+static void some_rect(blood_f32x4 *rect, float least, float most) {
+    *rect = (blood_f32x4){ some(-20, (float)W), some(-20, (float)H), some(least, most), some(least, most) };
+}
+
+static QuadInst some_plain(void) {
+    QuadInst q = some_area(4);
+    some_rect(&q.rect, 4, now_and_then() ? 200 : 40);
+    q.flags |= (uint32_t)some(0, 6) << UI_FLAG_DRAW_BAND_SHIFT;
+    if (!(q.flags & 1u) && now_and_then()) q.shadow = half(some(0, 20), some(-6, 12), 0, some(0, 1));
+    return q;
+}
+
+// Each kind of glass, and the blurs behind bars and materials.
+static QuadInst some_glass(void) {
+    const uint32_t kind = (uint32_t)some(0, 6), band = 1u + (uint32_t)some(0, 5);
+    const float size = some(16, 90);
+    QuadInst q = kind < 4u ? glass(some(0, 250), some(0, 180), size * some(1, 3), size, band) : material(some(0, 250), some(0, 180), size * some(1, 3), size, band);
+    if (kind >= 4u) {
+        q.second_ink = half((float)(kind - 4u), 0, 0, 0);
+        return q;
+    }
+    q.radii = half(8, 8, 8, 8);
+    q.border = half(1, 0, some(0, 0.5f), 1);
+    // Only pieces of the same kind flow together.
+    q.shadow = half(now_and_then() ? 1.0f + (float)kind : 0, kind == 1u ? 8 : kind == 2u ? 2 : WATCHED(kind), 0, 0);
+    q.second_ink = half(some(0, 1), some(0, 1), some(0, 1), now_and_then() ? 1 : 0);
+    return q;
+}
+
+static void change_one(World *w) {
+    const uint32_t which = (uint32_t)some(0, 16);
+    if (which < 6u) {
+        QuadInst *q = &w->quads[1u + (uint32_t)some(0, (float)(w->quad_n - 1u))];
+        const bool shows = q->kind == LIQUID || (q->flags & FROST);
+        if (now_and_then()) { q->rect[0] += some(-9, 9); q->rect[1] += some(-9, 9); }
+        else if (now_and_then() || shows) q->fill = half(some(0, 1), some(0, 1), some(0, 1), shows ? 0 : 1);
+        else *q = some_plain();
+    } else if (which == 6u) {
+        w->quads[1u + (uint32_t)some(0, (float)(w->quad_n - 1u))] = some_glass();
+    } else if (which == 7u) {
+        for (uint32_t i = 0, k = 1u + (uint32_t)some(0, (float)(w->quad_n - 1u)); i < 4u; i++) w->quads[k].rect[i] = (float)(i * 40u);
+    } else if (which == 8u) {
+        // In front of all the others or gone: the numbers of everything after it change, and nothing else may.
+        if (w->quad_n == 48u) w->quad_n--;
+        else {
+            memmove(&w->quads[2], &w->quads[1], (w->quad_n - 1u) * sizeof(QuadInst));
+            w->quads[1] = some_plain();
+            w->quad_n++;
+        }
+    } else if (which == 9u) {
+        ClipRect *c = &w->clips[(uint32_t)some(0, 4)];
+        *c = (ClipRect){ .rect = { some(0, 100), some(0, 80), some(100, 300), some(80, 200) }, .radii = { some(0, 30), 0, some(0, 30), 0 } };
+    } else if (which == 10u) {
+        TriInst *t = &w->tris[(uint32_t)some(0, 4)];
+        *t = (TriInst){ .a = { some(0, 300), some(0, 200) }, .b = { some(0, 300), some(0, 200) }, .c = { some(0, 300), some(0, 200) },
+            .meta = { now_and_then() ? 1u : UI_NO_CLIP, 0, 0, 0 } };
+        t->ink_a = t->ink_b = t->ink_c = half(some(0, 1), some(0, 1), 0, 1);
+    } else if (which < 13u) {
+        StrokeInst *t = &w->strokes[(uint32_t)some(0, 8)];
+        const uint32_t kind = now_and_then() ? 2u : 1u;
+        *t = (StrokeInst){ .ctrl = { some(0, 300), some(0, 200), some(0, 300), some(0, 200) }, .meta = { now_and_then() ? 2u : UI_NO_CLIP, 255, 1, kind } };
+        // The middle and the radius of an arc, or the end of a line.
+        if (kind == 2u) t->end_w = (blood_f32x4){ some(4, 60), 0, some(1, 6), 0 };
+        else t->end_w = (blood_f32x4){ some(0, 300), some(0, 200), some(1, 6), 200 };
+        t->arc = half(0, kind == 2u ? some(0, 6) : 1, 0, 0);
+        t->ink = half(some(0, 1), 0, some(0, 1), some(0, 1));
+    } else if (which == 13u) {
+        ImageInst *m = &w->images[(uint32_t)some(0, 4)];
+        some_rect(&m->rect, 10, 90);
+    } else {
+        TextRun *run = &w->runs[(uint32_t)some(0, 12)];
+        *run = (TextRun){ .rect = { some(0, 200), some(0, 220), 200, 20 }, .byte_off = now_and_then(), .byte_len = 1, .size_milli = 13000, .rgba = { 0, 0, 0, 255 } };
+        if (now_and_then()) run->align |= 0x80u;
+    }
+}
+
+// Which pixel differs most between what is in `pixels` and in `other`, and by how much.
+static int apart(uint32_t *at_x, uint32_t *at_y) {
+    int most = 0;
+    for (uint32_t i = 0; i < PX_W * PX_H * 4u; i++) {
+        const int by = abs(pixels[i] - other[i]);
+        if (by <= most) continue;
+        most = by;
+        *at_x = i / 4u % PX_W;
+        *at_y = i / 4u / PX_W;
+    }
+    return most;
+}
+
+// A frame only draws what changed since the last one. It has to look as if it had drawn all of it.
+static void test_changes(UiRenderer *r) {
+    static World w;
+    memset(&w, 0, sizeof(w));
+    uint8_t px[4 * 4 * 4];
+    for (uint32_t i = 0; i < 64u; i++) px[i] = i % 4u == 3u ? 255 : (uint8_t)(i * 4u);
+    w.quads[w.quad_n++] = quad(0, 0, W, H, 0.9f, 0.9f, 0.9f, 0);
+    while (w.quad_n < 24u) w.quads[w.quad_n++] = some_plain();
+    while (w.quad_n < 32u) w.quads[w.quad_n++] = some_glass();
+    for (uint32_t i = 0; i < 4u; i++) {
+        w.clips[i] = (ClipRect){ .rect = { 0, 0, W, H } };
+        w.images[i] = (ImageInst){ .rect = { 10, 10, 40, 40 }, .uv = { 0, 0, 1, 1 }, .image = 7, .tint = half(1, 1, 1, 1) };
+    }
+    Letters letters = { .count = 15 }, again = letters;
+    const UiGlyphSource source = { .context = &letters, .shape = shape_letters, .atlas = letter_atlas, .color_atlas = color_letters };
+    const UiGlyphSource fresh_source = { .context = &again, .shape = shape_letters, .atlas = letter_atlas, .color_atlas = color_letters };
+    ui_renderer_upload(r, (UiTextureKey){ UI_IMAGE, 7 }, px, 4, 4, 16, PixelOrder_Rgba8);
+    uint64_t some_draws = 0, all_draws = 0;
+    for (uint32_t i = 0; i < CHANGES; i++) {
+        for (uint32_t k = (uint32_t)some(0, 4); k--;) change_one(&w);
+        // A menu comes and goes.
+        QuadInst shown[52];
+        memcpy(shown, w.quads, sizeof(w.quads));
+        uint32_t n = w.quad_n;
+        if (i / 7u % 3u == 1u) {
+            shown[n] = glass(60, 40, 180, 120, 1);
+            shown[n++].flags |= OVERLAY;
+            shown[n] = quad(80, 60 + (float)(i % 7u) * 10.0f, 140, 12, 0.2f, 0.4f, 1, 2);
+            shown[n++].flags |= OVERLAY;
+        }
+        UiFrame frame = {
+            .quads = shown, .quad_count = n, .tris = w.tris, .tri_count = 4, .strokes = w.strokes, .stroke_count = 8, .images = w.images, .image_count = 4,
+            .runs = w.runs, .run_count = 12, .text = (const uint8_t *)"ac", .text_len = 2, .clips = w.clips, .clip_count = 4, .clear_rgba = 0xFFFFFFFFu,
+        };
+        draw(r, &frame, &source);
+        memcpy(other, pixels, sizeof(pixels));
+        UiRenderer *fresh = open();
+        CHECK(fresh, "no window to compare with");
+        if (!fresh) return;
+        ui_renderer_upload(fresh, (UiTextureKey){ UI_IMAGE, 7 }, px, 4, 4, 16, PixelOrder_Rgba8);
+        again.sent = again.colors_sent = false;
+        draw(fresh, &frame, &fresh_source);
+        UiFrameCost cost;
+        ui_renderer_cost(r, &cost);
+        some_draws += cost.draws;
+        ui_renderer_cost(fresh, &cost);
+        all_draws += cost.draws;
+        ui_renderer_destroy(fresh);
+        uint32_t x = 0, y = 0;
+        // Glass takes on a little of what lies far around it, and doesn't ask for a new blur for that alone.
+        const int by = apart(&x, &y);
+        CHECK(by <= 2, "frame %u: pixel %u,%u differs by %d", i, x, y, by);
+        if (now_and_then()) { ui_renderer_wait(r); ui_renderer_prepare_overlay(r); }
+    }
+    CHECK(some_draws * 10u < all_draws * 9u, "%llu draws, and %llu for all of it", (unsigned long long)some_draws, (unsigned long long)all_draws);
 }
 
 static uint32_t stripes(QuadInst *quads, float bright) {
@@ -534,7 +693,7 @@ int main(int count, char **args) {
         void (*const tests[])(UiRenderer *) = {
             test_quads, test_clips, test_plain_areas, test_shapes, test_images, test_glyphs, test_glass,
             test_glass_over_glass, test_overlay, test_watched, test_too_much_glass,
-            test_window, test_cost, test_two_windows,
+            test_changes, test_window, test_cost, test_two_windows,
         };
         for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) tests[i](r);
     }
