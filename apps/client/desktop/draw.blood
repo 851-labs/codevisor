@@ -24,6 +24,13 @@ fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Pal
         if !s.resolution.matches(w, h) { v.tell_first(.Room(w, h)) }
     }
     let style = v.style(ui.Style { bg: .Some(p.content_background) })
+    if !live {
+        v.stack("session", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            s.draw_status(p, mut v)
+            kit.toast_layer_in(mut v, "notices", s.toasts, size, p) { m => .Toast(m) }
+        }
+        return
+    }
     let label = v.style(ui.Style { font: p.font(.Body), color: .Some(p.label) })
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, style }) { mut v =>
         let pad = ui.Insets { left: kit.SPACE_M, right: kit.SPACE_M }
@@ -31,58 +38,17 @@ fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Pal
         v.row("controls", ui.Box { h: .Fixed(BAR), align: .Center, pad: first, gap }) { mut v =>
             if width >= 500.0 { v.text("title", "Desktop", label) }
             let button = kit.Button { size: .Small }
-            match s.connection {
-                .Off => kit.button(mut v, "open", "Connect", button, p, .Connect)
-                .Connecting { .. } | .Reconnecting { .. } => {
-                    kit.spinner(mut v, "progress", "Connecting to desktop", 16.0, p)
-                    let status = match s.connection {
-                        .Reconnecting { tries, .. } => "Reconnecting… (attempt $tries)"
-                        .Connecting { stage: .StartingHost, .. } => "Starting screen sharing…"
-                        .Connecting { stage: .ConnectingMedia, .. } => "Connecting to video…"
-                        .Connecting { stage: .WaitingForVideo, .. } => "Waiting for video…"
-                        .Connecting { stage: .Handshake, .. } => "Negotiating…"
-                        .Connecting { stage: .ReachingHost, .. } => "Connecting…"
-                        .Live { .. } | .Off | .Failed(_) => ""
-                    }
-                    v.text("status", status, label)
-                    kit.button(mut v, "cancel", "Cancel", button, p, .Stop)
-                }
-                .Failed(reason) => {
-                    let takeover = reason is .TakenOver(_) | .InUse(_)
-                    let why = match reason {
-                        .TakenOver(.Some(name)) => "Now viewing on $name."
-                        .StoppedOnHost => "Sharing was stopped on this computer."
-                        .NoVideo => "Connected, but no picture arrived."
-                        .KeptDropping => "The connection keeps dropping."
-                        .InUse(.Some(name)) => "In use on $name."
-                        .TakenOver(.None) | .InUse(.None) => "In use on another device."
-                        .DisplayAsleep => "The display is asleep."
-                        .SessionSwitched => "Another user is logged in."
-                        .NoDisplay => "There’s no display to share."
-                        .NothingToView(message) => message.clone() ?? "There’s nothing to show yet."
-                        .PermissionMissing => "Screen recording permission is missing."
-                        .UpdateNeeded => "Update Codevisor on the remote computer."
-                        .UnsupportedOnThisDevice => "This device can’t show the desktop."
-                        .NetworkBlocked => "Couldn’t open a video connection."
-                        .CantReach => "Couldn’t reach screen sharing."
-                        .Unclassified(message) => message.clone() ?? "Couldn’t connect to the desktop."
-                    }
-                    v.text("reason", why, label)
-                    if s.transport is .Vnc { kit.button(mut v, "manage", "Desktop Setup", button, p, .Stop) }
-                    kit.button(mut v, "retry", if takeover { "View Here" } else { "Retry" }, button, p, .Connect)
-                }
-                .Live { control, .. } => {
-                    let modes = kit.title_segments(["View Only", "Control"])
-                    let active = if control is .ViewOnly { 0u64 } else { 1u64 }
-                    let how = kit.Segmented {}
-                    kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
-                    if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
-                    if s.transport is .Native(_) && !mac_row { s.draw_mac(p, mut v) }
-                    if actions is .Primary { s.actions(room, p, mut v) }
-                    let anchor = kit.anchor(v, "details")
-                    kit.button(mut v, "details", "Connection Details", button, p, .Details(.Toggle(anchor)))
-                    kit.button(mut v, "close", "Disconnect", button, p, .Stop)
-                }
+            if s.connection is .Live { control, .. } {
+                let modes = kit.title_segments(["View Only", "Control"])
+                let active = if control is .ViewOnly { 0u64 } else { 1u64 }
+                let how = kit.Segmented {}
+                kit.segmented_control(mut v, "mode", "Input mode", modes, [active], how, p) { i => .Mode(i) }
+                if control is .Requesting { kit.spinner(mut v, "grant", "Requesting control", 16.0, p) }
+                if s.transport is .Native(_) && !mac_row { s.draw_mac(p, mut v) }
+                if actions is .Primary { s.actions(room, p, mut v) }
+                let anchor = kit.anchor(v, "details")
+                kit.button(mut v, "details", "Connection Details", button, p, .Details(.Toggle(anchor)))
+                kit.button(mut v, "close", "Disconnect", button, p, .Stop)
             }
         }
         if mac_row {

@@ -44,14 +44,17 @@ pub fn State.open(move machine: client.workspaces.MachineId, move transport: Tra
     s.connect()
     s
 }
+priv fn State.clear_screen(mut s: State) {
+    s.picture = .None
+    s.shape = .None
+    s.clipboard = .None
+}
 priv fn State.connect(mut s: State) {
     s.tap = .Idle
     s.connection = .Connecting { stage: .ReachingHost, since_ms: 0 }
-    s.picture = .None
-    s.shape = .None
+    s.clear_screen()
     s.pointer = .Away
     s.receive_copies = false
-    s.clipboard = .None
     s.timing = Timing {}
     s.requests.push(.Open(s.machine.clone()))
 }
@@ -76,7 +79,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.requests.push(.Close)
             s.details = .Closed
             s.connection = .Off
-            s.picture = .None
+            s.clear_screen()
         }
         .Restore(saved) => if saved.machine == s.machine.text {
             s.local_screenshots = saved.local_screenshots
@@ -131,7 +134,9 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if s.connection.accepts_input() { s.requests.push(.ReadClipboard) }
         } else if s.clipboard is .Some(text) { c.copy_text(text.clone()) }
         .Fit(w, h) => if s.connection.accepts_input() { s.requests.push(.Resize(w, h)) }
-        .Clipboard(text) => if s.transport is .Vnc { s.clipboard = .Some(move text) }
+        .Clipboard(text) => if s.transport is .Vnc && s.connection is .Live { .. } | .Connecting { .. } {
+            s.clipboard = .Some(move text)
+        }
         .Notice(text) => s.toasts.show(kit.Toast { text: move text }, mut c) { m => .Toast(m) }
         .Toast(m) => { let _ = s.toasts.on(m, mut c) { m => .Toast(m) } }
         .StillConnecting(began) => if s.connection is .Connecting { since_ms, .. } && since_ms == began {
@@ -147,6 +152,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if s.tap is .AwaitingControl(key) && state.accepts_input() { s.requests.push(.System(key)) }
             if !(state is .Live { control: .Requesting, .. }) { s.tap = .Idle }
             if !(state is .Live { .. }) {
+                if state is .Off | .Failed(_) | .Reconnecting { .. } { s.clear_screen() }
                 s.details = .Closed
                 s.controls.diagnostics = .None
             }
@@ -165,7 +171,7 @@ pub fn State.on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.picture = .Some(image)
             s.timing.upload(number)
         }
-        .Shape(image, x, y) => s.shape = .Some((image, x, y))
+        .Shape(image, x, y) => if s.connection is .Live { .. } | .Connecting { .. } { s.shape = .Some((image, x, y)) }
         .Input(e, room) => if s.connection.accepts_input() && s.picture is .Some(image) {
             if e.kind is .Key { key: .Escape, .. } && physical(e.mods, ui.key_style()).ctrl && e.mods.opt {
                 s.release_input()
