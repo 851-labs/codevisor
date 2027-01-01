@@ -1,0 +1,26 @@
+namespace client.computer.host
+
+@derive(std.Json) struct ChangeRequest { app: str, timeout_ms: f64 = 500.0 }
+@derive(std.Json) priv struct Watch { pid: u64, path: str, seconds: f64 }
+
+fn Host.watch(mut h: Host, peer: u64, ticket: u64, session: str, args: api.Json) fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Expected an app and optional timeout_ms." }
+    let request = args.read<ChangeRequest>() ?? fail bad.clone()
+    if session == "" || std.text.trim(request.app) == "" { fail bad.clone() }
+    h.wait(peer, ticket, .ChangeCandidates(session.clone(), move request))
+    h.effects.push(.Device(110, ticket, ""))
+}
+
+fn Host.begin_change(mut h: Host, p: Pending, c: Callback, chat: str, request: ChangeRequest)
+    fails { client.computer.Refusal } {
+    let bad = client.computer.Refusal { message: "Invalid response from the Mac." }
+    if c.kind != "candidates" { fail bad.clone() }
+    let apps = c.value.read<Apps>() ?? fail bad.clone()
+    let app = apps.choose(request.app)?
+    if !h.allowed(chat, app.pid) { fail client.computer.Refusal { message: "Computer Use for this app was stopped." } }
+    let ms = request.timeout_ms
+    let seconds: f64 = if ms < 0.0 { 0.0 } else if ms > 5000.0 { 5.0 } else { ms / 1000.0 }
+    let watch = Watch { pid: app.pid, path: app.path.clone(), seconds }
+    h.wait(p.peer, p.ticket, .Change(chat.clone(), app.pid))
+    h.effects.push(.Device(116, p.ticket, std.json.encode(watch)))
+}

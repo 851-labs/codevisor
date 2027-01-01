@@ -83,6 +83,10 @@ An app query first selects a single running process. Exact names, bundle IDs and
 
 The shared preview service gets the exact window ID, process ID and dimensions. Replacing the controlled app replaces that chat's preview. A recording alone never selects a preview. Disconnecting, stopping or leaving the app idle for a minute removes the control entry.
 
+### Waiting for changes
+
+`await_change` listens for the first Accessibility change from the chosen application. The default wait is half a second and the maximum is five seconds. An unsupported observer reports `supported: false`. A timeout on a supported observer reports `changed: false` with `supported: true`. A wait never changes the preview target.
+
 ### Input after observation
 
 Input belongs to the connection, session, process, window and most recent observation. When present, both spellings of a window or snapshot ID must match. A stale operation fails without retrying. Pointer coordinates require a screenshot. Delivery checks window bounds, focus and sheets again. An input acknowledgement means the event was sent. Read the resulting state before inferring an effect.

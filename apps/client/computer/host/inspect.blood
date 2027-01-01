@@ -71,6 +71,12 @@ priv fn Host.complete(mut h: Host, p: Pending, c: Callback) fails { client.compu
             let catalog = c.value.read<Catalog>() ?? fail bad.clone()
             h.text(p.ticket, catalog.apps.text)
         }
+        .ChangeCandidates(chat, request) => h.begin_change(p, c, chat, request)?
+        .Change(chat, pid) => {
+            if c.kind != "change" { fail bad.clone() }
+            if !h.allowed(chat, pid) { fail stopped.clone() }
+            h.text(p.ticket, c.value.text)
+        }
         .Candidates(request) => {
             if c.kind != "candidates" { fail bad.clone() }
             let apps = c.value.read<Apps>() ?? fail bad.clone()
