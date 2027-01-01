@@ -48,7 +48,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot, mu
             }
         }
         .Project(m) => {
-            let menu = s.project_menu()
+            let menu = s.project_menu(true)
             if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
                 s.choose(pick.id)
             }
