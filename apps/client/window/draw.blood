@@ -245,6 +245,12 @@ fn State.draw_sidebar(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Ms
 }
 /// The bar of the window covers the first `bar` points of it.
 fn State.draw_inspector(s: State, size: ui.Size, bar: f32, p: kit.Palette, mut v: ui.View<Msg>) {
+    if s.side is .Bots {
+        v.scope("bot inspector", { (move m: client.bots.Msg) -> Msg => .Bots(move m) }) { mut v =>
+            s.bots.inspector(bar, p, mut v)
+        }
+        return
+    }
     let .Workspace(id) = s.shown else { return }
     let .Some(workspace) = s.known.workspace(id) else { return }
     v.stack("content", ui.Box { w: .Fixed(size.w), h: .Fill }) { mut v =>

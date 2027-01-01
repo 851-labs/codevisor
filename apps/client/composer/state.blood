@@ -3,9 +3,9 @@ namespace client.composer
 
 enum Preview { Small, Large }
 
-pub enum ModelSurface { Inline, Settings }
+@derive(Copy) pub enum Surface { Chat, Bot }
 pub struct State {
-    pub model_surface: ModelSurface = .Inline
+    pub surface: Surface = .Chat
     priv tips: kit.TooltipState = kit.TooltipState.new()
     priv sync: DraftSync = .First
     priv search: Search = .Closed

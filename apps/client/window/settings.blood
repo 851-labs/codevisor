@@ -109,7 +109,7 @@ fn State.apply_preference(mut s: State, setting: client.preferences.Setting) {
     match setting {
         .SidebarMode => {
             s.side = if s.chosen.preferences.text(setting) == "chat" { .Bots } else { .Code }
-            s.panes.show_page(s.side is .Code && s.shown is .Workspace(_))
+            if s.side is .Bots { s.panes.show_bots() } else { s.panes.show_page(s.shown is .Workspace(_)) }
             if s.side is .Bots { s.bots.show(s.known, 0) }
         }
         .SidebarCollapsed => s.panes.restore_sidebar(!s.chosen.preferences.is_on(setting))

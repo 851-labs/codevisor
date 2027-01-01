@@ -238,7 +238,7 @@ priv fn draw_entry(
             .Card => if row.card is .Some(card) { draw_card(mut v, g, r, card) }
         }
     }
-    if row.style is .Direct(.Some(time)) { draw_stamp(mut v, g, r, time) }
+    if row.style is .Direct(.Some(time)) { draw_stamp(mut v, g, r, time, 9.0) }
     if row.style is .Thread(a) { draw_author(mut v, g, r, a, portrait) }
     // After the bubble, as the row can only be painted on before it has something in it.
     if row.shape is .Prompt | .Reply {

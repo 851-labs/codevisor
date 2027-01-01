@@ -169,7 +169,9 @@ fn State.can_run(s: State, c: Command) -> bool {
         let i = s.page_index() ?? return false
         return s.pages[i].allows(a)
     }
-    if c is .ToggleInspector { return s.page_index() is .Some(_) }
+    if c is .ToggleInspector {
+        return if s.side is .Bots { s.bots.selected_name() is .Some(_) } else { s.page_index() is .Some(_) }
+    }
     if c is .NextWorkspace | .PreviousWorkspace { return !s.known.workspaces.is_empty() }
     true
 }
@@ -288,7 +290,7 @@ priv fn State.perform(mut s: State, c: Command, mut cmds: ui.Cmds<Msg>) {
         .NewBot | .Bots => {
             if c is .NewBot { s.bots.new_bot(s.known) }
             s.side = .Bots
-            s.panes.show_page(false)
+            s.panes.show_bots()
             s.bots.show(s.known, now)
         }
         .Code => { s.side = .Code; s.panes.show_page(s.shown is .Workspace(_)) }

@@ -29,7 +29,9 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
     }
     if source is .Samples && args.any({ arg => arg == "review-the-palette" }) { samples.add_computer_setup(mut known) }
     let read_until_ms: Option<i64> = if source is .Samples { .Some(samples.READ_UNTIL_MS) } else { .None }
-    let a = App { window: window.State.new(move known, read_until_ms), source: move source }
+    let development: Option<str> = if source is .Samples { .Some("default") }
+        else { std.sys.Env.var_non_empty("CODEVISOR_DEVELOPMENT_WORKTREE") }
+    let a = App { window: window.State.new(move known, read_until_ms, development), source: move source }
     if a.source is .Machines(folders) { a.window.restore_bots(connection.last_bots(folders.cache)) }
     let display: Option<str> = .None
     let open: Option<str> = .None

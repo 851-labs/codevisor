@@ -89,7 +89,7 @@ fn State.present(mut s: State, now: u64) {
     let end = s.history.messages.len()
     let id = "bot-activity"
     let progress: Option<client.chats.Progress> = match s.attention {
-        .Working => .Some(.Running(.Thinking))
+        .Working => .Some(.Running(.Writing))
         .Question | .Approval => .Some(.Running(.WaitingForAnswer))
         .Failed { reason } => {
             let detail = reason.clone()

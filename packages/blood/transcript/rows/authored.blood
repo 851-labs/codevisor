@@ -18,7 +18,7 @@ fn State.continues(s: State, i: u64) -> bool {
 
 fn Row.stamp_height(row: Row) -> f32 {
     match row.style {
-        .Direct(.Some(_)) => STAMP
+        .Direct(.Some(_)) => STAMP - 1.0
         .Thread(a) => if a.timestamp is .Some(_) { STAMP } else { 0.0 }
         _ => 0.0
     }
@@ -74,11 +74,11 @@ fn draw_marker(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, icon: kit.Sym
     kit.place_decorative_text(mut v, "title", label, ui.Rect.new(x + 16.0, r.y, w, 18.0), font, g.p.tertiary)
 }
 
-fn draw_stamp(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, time: str) {
+fn draw_stamp(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, time: str, inset: f32 = 14.0) {
     let font = g.p.font(.Caption)
     let w = g.plan.page_size.column
     let width = std.num.min(w, std.f32.ceil(v.measure_text(time, font)) + 1.0)
-    let at = ui.Rect.new(r.x + (w - width) / 2.0, r.y + 14.0, width, STAMP)
+    let at = ui.Rect.new(r.x + (w - width) / 2.0, r.y + inset, width, STAMP)
     kit.place_text(mut v, "time", time, at, font, g.p.tertiary)
 }
 

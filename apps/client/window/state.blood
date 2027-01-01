@@ -133,7 +133,7 @@ pub struct State {
     priv pages: Vec<client.pages.State> = []
     priv panes: client.panes.State = client.panes.State.new(DEFAULT_WIDTH)
     priv side: Side = .Code
-    priv bots: client.bots.State = client.bots.State.new()
+    priv bots: client.bots.State = client.bots.State.new(.None)
     priv sidebar: client.sidebar.State = client.sidebar.State.new()
     priv feed: client.feed.State
     priv inspector: client.inspector.State = client.inspector.State.new()
@@ -147,8 +147,10 @@ pub struct State {
 }
 /// `known` is what was seen last, so that the first frame has it. Posts after `read_until_ms` are
 /// new. Without one, the machines of the account say what was read.
-pub fn State.new(move known: client.workspaces.Snapshot, read_until_ms: Option<i64> = .None) -> State {
-    let s = State { known, feed: client.feed.State.new(read_until_ms) }
+pub fn State.new(
+    move known: client.workspaces.Snapshot, read_until_ms: Option<i64> = .None, development: Option<str> = .None
+) -> State {
+    let s = State { known, feed: client.feed.State.new(read_until_ms), bots: client.bots.State.new(development) }
     s.feed.set_machines(s.known.machines, 0)
     s.show(.NewChat, 0)
     s
