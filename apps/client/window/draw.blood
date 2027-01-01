@@ -149,7 +149,7 @@ priv fn State.draw_sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.V
                 return
             }
             v.scope("list", { (move m: client.sidebar.Msg) -> Msg => .Sidebar(move m) }) { mut v =>
-                s.sidebar.draw(w, h, p, mut v)
+                s.sidebar.draw(w, h, p, mut v, !s.tools.pictures.is_on)
             }
             for (id, text) in move s.sidebar.tooltips(v.now_ns) {
                 kit.tooltip_for(mut v, id, s.tooltips, text) { move m => .Tooltip(move m) }

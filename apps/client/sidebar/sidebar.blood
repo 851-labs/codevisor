@@ -3,7 +3,7 @@ namespace client.sidebar
 
 pub enum Msg {
     ToggleProperty(Property), Viewed(f32, f32), Looking(client.workspaces.WorkspaceId, core.RequestId)
-    Animate, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
+    Animate, Pause, Frame, Clock(i64), Tick, RefreshGit, RepaintGit, Syncing(core.RequestId)
     ForgetArchived(client.workspaces.WorkspaceId)
     StartIn(str), Move(str, Option<str>)
     History(client.workspaces.WorkspaceId, client.conversation.Msg), Cycle(bool)
@@ -117,7 +117,8 @@ pub fn State.select(mut s: State, known: client.workspaces.Snapshot, selection: 
     s.show(known, selection, now)
 }
 pub fn State.on(
-    mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>
+    mut s: State, move m: Msg, known: client.workspaces.Snapshot, selection: Selection, mut cmds: ui.Cmds<Msg>,
+    visible: bool = true
 ) -> Option<Out> {
     let m = match move m {
         .History(id, inner) => {
@@ -142,13 +143,18 @@ pub fn State.on(
             return .None
         }
         .Animate => {
-            if s.spinner is .Idle(frame) {
-                s.spinner = .Scheduled(frame)
-                cmds.after(std.time.millis(125), .Frame)
-            }
+            if s.spinner is .Idle(frame) && visible { s.schedule(frame, mut cmds) }
             return .None
         }
-        .Frame => { s.spinner = .Idle((s.spinner.frame() + 1) % 10); return .None }
+        .Pause => {
+            if s.spinner is .Scheduled(frame) { s.spinner = .Stopping(frame) }
+            return .None
+        }
+        .Frame => {
+            s.spinner = s.spinner.advance(visible && s.working_in_view())
+            if s.spinner is .Scheduled(frame) { s.schedule(frame, mut cmds) }
+            return .None
+        }
         .Clock(ms) => {
             let changed = s.clock.wall() != ms
             s.clock = .Waiting(ms)
