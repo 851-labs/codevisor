@@ -66,6 +66,7 @@ function stage() {
     const icon = `usr/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png`
     put(join(root, `apps/cloud/assets/icons/codevisor-${size}.png`), icon)
   }
+  put(join(own, `${APP_ID}-symbolic.svg`), `usr/share/icons/hicolor/symbolic/apps/${APP_ID}-symbolic.svg`)
   put(join(root, "LICENSE"), "usr/share/licenses/codevisor/LICENSE")
   put(join(root, "packages/blood/THIRD_PARTY_NOTICES.md"), "usr/share/licenses/codevisor/THIRD_PARTY_NOTICES.md")
 }

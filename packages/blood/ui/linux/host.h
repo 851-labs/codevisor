@@ -90,6 +90,7 @@ typedef struct Window {
     pthread_mutex_t mu; // Guards what is below. Any thread posts.
     Inbox inbox;
     int wake;           // An eventfd that `poll` waits on.
+    enum { SLEEPS_ALONE, SLEEPS_WITH_DESKTOP } sleeps; // With the desktop `wake` belongs to all who do.
     UiImeCursor caret;
     UiImeBuf preedit;
     UiImeCommitQueue commits;

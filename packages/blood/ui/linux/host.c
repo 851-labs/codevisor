@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "a11y.h"
+#include "tray.h"
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -107,7 +108,7 @@ bool window_has_events(Window *w) {
 
 static void sleep_until_news(Window *w, uint64_t ms) {
     const uint64_t most = ms < LONGEST_WAIT_MS ? ms : LONGEST_WAIT_MS, gpu_nap = GPU_NAP_NS / 1000000uLL;
-    if (w->desktop) { desktop_sleep(most); return; }
+    if (w->sleeps == SLEEPS_WITH_DESKTOP) { desktop_sleep(!w->desktop && window_has_events(w) ? 0u : most); return; }
     for (uint64_t left = most;;) {
         const bool waits = windows_take_glass();
         const bool has = window_has_events(w);
@@ -212,7 +213,7 @@ static void destroy(void *window) {
     watches_forget(w->handle);
     ui_canvas_destroy(w->canvas);
     if (w->desktop) desktop_close(w);
-    if (w->wake >= 0) close(w->wake);
+    if (w->wake >= 0 && w->sleeps == SLEEPS_ALONE) close(w->wake);
     free(w->inbox.events);
     free(w->spots);
     ui_ime_buf_free(&w->preedit);
@@ -260,8 +261,10 @@ uint64_t blood_ui_app_open(uint64_t how) {
     if (!headless && app_host) return app_host;
     Window *w = calloc(1, sizeof *w);
     if (!w) return 0;
-    *w = (Window){ .scale = 1.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS, .wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK) };
+    *w = (Window){ .scale = 1.0f, .ui_scale = 1.0f, .kind = UI_HEADLESS, .wake = -1 };
     pthread_mutex_init(&w->mu, NULL);
+    if (headless) w->wake = eventfd(0u, EFD_CLOEXEC | EFD_NONBLOCK);
+    else desktop_joins(w);
     if (w->wake >= 0) w->handle = ui_host_table_alloc(&g_windows, w);
     const uint64_t handle = w->handle;
     if (!handle) destroy(w);
@@ -269,12 +272,10 @@ uint64_t blood_ui_app_open(uint64_t how) {
     return handle;
 }
 uint64_t blood_ui_app_show_in_dock(uint64_t app, uint64_t on) { (void)app; (void)on; return 0; }
-// An icon that the panel of the desktop shows is still open here (StatusNotifierItem). It answers 0 until then, and an
-// app that nobody could reach any more ends with its last window.
 uint64_t blood_ui_app_set_item(uint64_t app, uint64_t token, const uint8_t *wire, uint64_t len) {
-    (void)token; (void)wire; (void)len;
     BORROW(w, app);
-    return w && app != app_host;
+    if (!w || (len && !wire)) return 0;
+    return app != app_host || tray_put(app, (uint32_t)token, wire, len);
 }
 void app_reopens(const char *token) {
     const bool seen = desktop_rises(token);
@@ -286,7 +287,10 @@ uint64_t blood_ui_close(uint64_t host) {
         BORROW(w, host);
         if (w && w->desktop) desktop_keep_place(w);
     }
-    if (host == app_host) app_host = 0;
+    if (host && host == app_host) {
+        (void)tray_put(host, 0u, NULL, 0u);
+        app_host = 0;
+    }
     (void)ui_host_table_close(&g_windows, host, wake, destroy);
     return 0;
 }

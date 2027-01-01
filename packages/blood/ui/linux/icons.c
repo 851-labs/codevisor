@@ -184,6 +184,21 @@ static void draw_outline(UiIcons *c, const UiOutline *k, double heavy, bool colo
     free(down.at);
 }
 
+uint8_t *ui_outline_cover(const char *name, uint32_t side) {
+    const UiOutline *k = outline_named((const uint8_t *)name, strlen(name));
+    UiIcons *c = k ? calloc(1, sizeof *c) : NULL;
+    uint8_t *drawn = c ? calloc((size_t)side * side, 4u) : NULL;
+    uint8_t *covers = drawn && FT_Init_FreeType(&c->ft) == 0 ? malloc((size_t)side * side) : NULL;
+    if (covers) {
+        // All of its box, as ui_outlines.h says of one without steps.
+        draw_outline(c, k, 0.0, false, side * 13.0 / 16.0, drawn, side, side);
+        for (size_t i = 0; i < (size_t)side * side; i++) covers[i] = drawn[i * 4u + 3u];
+    }
+    free(drawn);
+    ui_icons_destroy(c);
+    return covers;
+}
+
 // Covers the strokes of the shape, `width` pixels wide with round ends.
 static void cover_strokes(UiIcons *c, Shape *s, const uint8_t *closed, double width, uint32_t w, uint32_t h) {
     if (s->failed) return;

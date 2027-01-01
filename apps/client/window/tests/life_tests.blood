@@ -103,6 +103,20 @@ test "in menu bar mode the app starts without its window, and its item has what 
     s.start_in_menu_bar()
     assert s.windows.main == .Closed && item_titles(s) == ["Open Codevisor", "Settings…", "Quit Codevisor"]
 }
+test "Quit in the icon's menu asks where somebody can see the question, and counts at once elsewhere" {
+    for system in [client.device.System.Mac, .Windows, .Linux] {
+        for closes in [false, true] {
+            let d = open_window(1280.0, client.samples.snapshot())
+            d.send_msg(.Learned(.Device(.Facts(client.samples.computer(system)))))
+            d.page.state.choose(.MenuBarMode, .On(true))
+            if closes { d.send_msg(.Run("window.close")) }
+            d.send_msg(.Run("quit"))
+            // Nothing answers here whether a setting was saved, and the app waits only so long.
+            d.advance_ms(3100)
+            assert d.scene.is_quitting() == (closes && !(system is .Mac))
+        }
+    }
+}
 test "menu bar mode begins and ends at once" {
     let d = open_window(1280.0, client.samples.snapshot())
     assert d.page.state.life() is .Dock

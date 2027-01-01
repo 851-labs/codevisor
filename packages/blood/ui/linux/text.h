@@ -48,6 +48,9 @@ bool ui_text_emoji(UiText *t, const uint8_t *text, uint32_t len, float px, uint3
 typedef struct UiIcons UiIcons;
 UiIcons *ui_icons_create(UiText *t);
 void ui_icons_destroy(UiIcons *c);
+// An outline that a package brings, in a square of `side` pixels with a byte for each. The caller frees it. NULL when
+// nobody brings one of this name.
+uint8_t *ui_outline_cover(const char *name, uint32_t side);
 // As ui_text_shape.
 uint32_t ui_icons_shape(UiIcons *c, const IconRun *icons, uint32_t icon_count, const uint8_t *text, uint64_t text_len, bool overlay, uint32_t band,
     GlyphInst *out, uint32_t start, uint32_t cap, ClipRect *clips, uint32_t *clip_count, uint32_t clip_cap, uint32_t frame_clips);

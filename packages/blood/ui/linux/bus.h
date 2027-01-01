@@ -12,10 +12,12 @@ typedef enum { BUS_SESSION, BUS_READERS, BUS_COUNT } BusName;
 DBusConnection *bus_session(void);
 // The line to a bus that is there already, or NULL.
 DBusConnection *bus_line(BusName name);
-// Gives the answer to a call of somebody else, or NULL for none.
+// Gives the answer to a call of somebody else, or NULL when it is for another one of those who serve the same bus.
 typedef DBusMessage *(*BusServes)(DBusMessage *call);
 // From now on others find us on the session bus under this name, for example a second copy of the app.
 void bus_answer_as(const char *name, BusServes serve);
+// And no longer under this one.
+void bus_forget_name(const char *name);
 // The one where screen readers are, which ask us things too.
 DBusConnection *bus_readers(const char *address, BusServes serve);
 
@@ -45,6 +47,11 @@ bool bus_enter(DBusMessageIter *at);
 bool bus_text(DBusMessageIter at, const char **out);
 bool bus_number(DBusMessageIter at, int64_t *out); // Any whole number, and a bool.
 bool bus_fraction(DBusMessageIter at, double *out);
+
+// A property of an object that others ask for, with the type of its value.
+typedef struct { const char *name, *type; void (*put)(DBusMessageIter *to); } BusProperty;
+// Answers a question for one or all properties of an interface, or gives NULL when the call is another one.
+DBusMessage *bus_properties(DBusMessage *call, const char *interface, const BusProperty *all, size_t count);
 
 // ---- Writing
 

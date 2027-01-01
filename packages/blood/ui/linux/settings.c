@@ -1,5 +1,6 @@
 // See settings.h.
 #include "settings.h"
+#include "tray.h"
 #include "bus.h"
 #include "desktop.h"
 #include <math.h>
@@ -87,6 +88,7 @@ static void tell(const Settings *before) {
     if (!memcmp(before, &now, sizeof now)) return;
     if (now.buttons[0]) (void)frame_set_buttons(now.buttons);
     (void)ui_host_table_for_each(&g_windows, tell_window, (void *)before);
+    if (before->scheme != now.scheme) tray_restyle();
 }
 
 static void changed(DBusMessage *signal) {

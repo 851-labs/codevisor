@@ -20,6 +20,6 @@ test "on Windows and Linux no page speaks of what only a Mac has" {
         }
         d.send_msg(.OpenSettings(client.settings.places.Link { place: .General }))
         d.advance_ms(200)
-        assert d.says("Notification area mode") == (system is .Windows)
+        assert d.shows(if system is .Windows { "Notification area mode" } else { "Background mode" })
     }
 }

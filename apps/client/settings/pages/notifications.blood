@@ -47,11 +47,10 @@ fn notifications(k: Known) -> client.settings.rows.Page<Msg> {
 /// Why no notification comes although the switches say so.
 priv fn hindrances(k: Known) -> Vec<client.settings.rows.Notice<Msg>> {
     let computer = client.settings.rows.this_computer()
-    let system = k.device.facts.system
-    if k.preferences.is_on(.MenuBarMode) && system.icon_place() is .Some(place) {
+    if k.preferences.is_on(.MenuBarMode) {
         let link = client.settings.places.Link.to(.General, "menu-bar-mode")
         return [client.settings.rows.Notice {
-            id: "menu-bar-mode", kind: .Warning, title: "${menu_bar_mode(place)} is on"
+            id: "menu-bar-mode", kind: .Warning, title: "${background_mode(k)} is on"
             text: "Codevisor sends no notifications on $computer until you turn it off."
             button: .Some(.new("Show in General", .Go(link)))
         }]
