@@ -1,0 +1,43 @@
+namespace client.simulators.live
+
+priv layer Host: client.calls.Addresses {
+    fn address(machine: client.workspaces.MachineId) -> Result<api.Address, api.Failure> {
+        .Ok(api.Address { url: "http://host" })
+    }
+}
+
+@tag("live") test "The worker carries device identity, settings and host errors back to the right requests" {
+    let (line, end) = client.calls.Line.open<Question, client.simulators.Event>()
+    let shared = std.sync.Mutex.new(move line)
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, Host, api.testing.FakeServer, Live(shared)
+    } {
+        api.testing.Server.answer(.Post, "/v1/simulators/devices", r#"{"udid":"phone"}"#)
+        api.testing.Server.answer(.Get, "/v1/simulators/settings", r#"{"location":"none","reduceMotion":true}"#)
+        api.testing.Server.fail_with(.Get, "/v1/simulators/chrome", .Refused { status: 404, message: "No frame" })
+        let machine = client.workspaces.MachineId { text: "host" }
+        scope {
+            let work = fork { client.calls.run_worker<Question, client.simulators.Event>(end) }
+            let create = client.simulators.Simulators.ask(machine, .Create(api.SimulatorCreateDevice {
+                name: "Phone", device_type_identifier: "phone", runtime_identifier: "os"
+            }))
+            let settings = client.simulators.Simulators.ask(machine, .Settings("phone"))
+            let chrome = client.simulators.Simulators.ask(machine, .Chrome("a&b"))
+            let deadline = worker.now_ms() + 5000
+            assert shared.with({ mut l => l.flush(deadline) })
+            let events = client.simulators.Simulators.take_events()
+            assert events.len() == 3
+            for event in events {
+                match event.result {
+                    .Ok(.Created(device)) => assert event.id == create && device.udid == "phone"
+                    .Ok(.Settings(value)) => assert event.id == settings && value.reduce_motion == .Some(true)
+                    .Err(why) => assert event.id == chrome && why.message() == "No frame"
+                    _ => assert false
+                }
+            }
+            assert api.testing.Server.asked().contains("GET /v1/simulators/chrome?identifier=a%26b")
+            std.tasks.Task.cancel(move work)
+        }
+    }
+    client.calls.Line.close(std.sync.Mutex.into_inner(move shared), move end)
+}

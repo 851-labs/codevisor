@@ -1,0 +1,32 @@
+namespace client.simulators
+
+@derive(std.Json, Eq) @std.Json(rename_all: "camelCase") pub struct Preferences {
+    pub schema_version: i64 = 1
+    @std.Json(omit_empty: true) pub udid: Option<str> = .None
+}
+
+pub enum Request {
+    List
+    DeviceType(str)
+    Chrome(str)
+    Create(api.SimulatorCreateDevice)
+    Rename(api.SimulatorRenameDevice)
+    Perform(api.SimulatorDeviceAction)
+    Settings(str)
+    Change(api.SimulatorSettingsChange)
+}
+@derive(std.Json) pub struct Created { pub udid: str }
+pub enum Answer {
+    Devices(api.SimulatorList)
+    DeviceType(api.SimulatorDeviceTypeDetail)
+    Chrome(api.SimulatorChrome)
+    Created(Created)
+    Changed
+    Settings(api.SimulatorSettings)
+}
+pub struct Event { pub id: core.RequestId, pub result: Result<Answer, api.Failure> }
+
+pub service Simulators {
+    fn ask(machine: client.workspaces.MachineId, move request: Request) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}

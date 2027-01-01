@@ -1,0 +1,11 @@
+/// Adapter: simulator management on a connected Mac.
+Package {
+    name: "client.simulators.live"
+    caps: [.Clock, .Scheduler]
+    deps: [
+        Dep { name: "client.simulators" }
+        Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
+        Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
+    ]
+    test_deps: [Dep { name: "api.testing" }, Dep { name: "worker", caps: [.Clock] }]
+}
