@@ -253,7 +253,7 @@ priv fn App.run_turn(
         std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio
     } {
     if a.window.listens(id) { let _ = a.hear_without_main(sh.host_handle(), mut w) }
-    if id is .Pane(_) { return (true, 0) }
+    if id is .Pane(_) | .Call { return (true, 0) }
     desktops.Desktops.keep_windows(a.window.vnc_windows())
     if id is .Viewer(n) {
         if a.window.vnc_viewer(n) { a.transfer_screen(.Window(n), mut sh, mut w, t) }

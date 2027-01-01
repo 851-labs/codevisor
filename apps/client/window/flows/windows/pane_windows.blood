@@ -25,7 +25,8 @@ pub fn State.listens(s: State, id: WindowId) -> bool {
     if s.is_open() { return false }
     if !s.windows.viewers.is_empty() { return id == .Viewer(s.windows.viewers[0].id) }
     for page in s.pages { for pane in page.windows() { return id == .Pane(pane.key) } }
-    id is .Settings
+    if s.settings is .Some(_) { return id is .Settings }
+    id is .Call
 }
 
 fn State.draw_pane_window(s: State, key: ui.Id, mut v: ui.View<Msg>) {

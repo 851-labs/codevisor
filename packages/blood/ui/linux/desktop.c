@@ -237,12 +237,19 @@ static bool places_path(char *out, size_t cap, bool make) {
     const int m = snprintf(out, cap, "%s/windows", folder);
     return m > 0 && (size_t)m < cap;
 }
-typedef struct { char name[64]; int width, height, filled; } Place;
+typedef struct { char name[64]; int width, height, filled, x, y; bool located; } Place;
 static uint32_t read_places(Place *all, uint32_t cap) {
     char path[4096];
     FILE *f = places_path(path, sizeof path, false) ? fopen(path, "re") : NULL;
     uint32_t n = 0u;
-    while (f && n < cap && fscanf(f, "%63s %d %d %d", all[n].name, &all[n].width, &all[n].height, &all[n].filled) == 4) n++;
+    char line[160];
+    while (f && n < cap && fgets(line, sizeof line, f)) {
+        Place saved = { 0 };
+        const int fields = sscanf(line, "%63s %d %d %d %d %d", saved.name, &saved.width, &saved.height, &saved.filled, &saved.x, &saved.y);
+        if (fields != 4 && fields != 6) continue;
+        saved.located = fields == 6;
+        all[n++] = saved;
+    }
     if (f) (void)fclose(f);
     return n;
 }
@@ -255,7 +262,14 @@ uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name, uint64_t le
     w->place_name[len] = 0;
     const uint32_t n = read_places(all, 32u);
     for (uint32_t i = 0; i < n; i++) {
-        if (strcmp(all[i].name, w->place_name) || all[i].width < 100 || all[i].height < 100 || all[i].width > 16384 || all[i].height > 16384) continue;
+        if (strcmp(all[i].name, w->place_name)) continue;
+        if (w->role == WINDOW_PANEL) {
+            w->panel_origin.saved = all[i].located;
+            w->panel_origin.x = all[i].x;
+            w->panel_origin.y = all[i].y;
+            return 0;
+        }
+        if (all[i].width < 100 || all[i].height < 100 || all[i].width > 16384 || all[i].height > 16384) continue;
         (void)window_resize(w, all[i].width * 16, all[i].height * 16);
         w->free_w_16 = w->w_16;
         w->free_h_16 = w->h_16;
@@ -272,12 +286,22 @@ void desktop_keep_place(const Window *w) {
     while (at < n && strcmp(all[at].name, w->place_name)) at++;
     if (at == n) n++;
     all[at] = (Place){ .width = w->free_w_16 / 16, .height = w->free_h_16 / 16, .filled = w->fill == FILLS_WORKSPACE };
+    if (w->role == WINDOW_PANEL && w->panel_origin.saved) {
+        all[at].located = true;
+        all[at].x = w->panel_origin.x;
+        all[at].y = w->panel_origin.y;
+    }
     memcpy(all[at].name, w->place_name, sizeof all[at].name);
     if (!places_path(path, sizeof path, true)) return;
     (void)snprintf(next, sizeof next, "%s.%d", path, (int)getpid());
     FILE *f = fopen(next, "we");
     bool good = f != NULL;
-    for (uint32_t i = 0; good && i < n; i++) good = fprintf(f, "%s %d %d %d\n", all[i].name, all[i].width, all[i].height, all[i].filled) > 0;
+    for (uint32_t i = 0; good && i < n; i++) {
+        const Place *p = &all[i];
+        good = fprintf(f, "%s %d %d %d", p->name, p->width, p->height, p->filled) > 0;
+        if (good && p->located) good = fprintf(f, " %d %d", p->x, p->y) > 0;
+        if (good) good = fputc('\n', f) != EOF;
+    }
     if (f) good = fclose(f) == 0 && good;
     if (!good || rename(next, path) != 0) (void)unlink(next);
 }

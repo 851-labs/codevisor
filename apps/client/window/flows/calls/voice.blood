@@ -31,7 +31,25 @@ fn State.move_call(mut s: State, e: ui.DragEvent, rect: ui.Rect, size: ui.Size, 
     let position = Position { x: (x + rect.w / 2.0) / size.w, y: (y + rect.h) / size.h }
     s.chosen.preferences.choose(.CallAnchor, .Text(std.json.encode(position)))
 }
+fn State.floating_call(s: State) -> bool {
+    !s.tools.headless.is_on && s.chosen.voice.call.attempt() is .Some(_)
+}
+fn State.call_window(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
+    if !s.floating_call() { return }
+    let size = ui.Size { w: 326.0, h: 102.0 }
+    let spec = dev_tools.window.spec("VoiceCall", size, s.appearance)
+    spec.role = .Floating {}
+    spec.least = size
+    spec.faces = kit.theme_fonts()
+    sh.window(.Call, "Voice Call", move spec, .Voice(.Stop))
+}
+fn State.draw_call_window(s: State, mut v: ui.View<Msg>) {
+    let size = ui.Size { w: v.width(), h: v.height() }
+    let p = s.tools.palette(v.look())
+    v.stack("call", ui.Box { w: .Fill, h: .Fill }) { mut v => s.call_pill(size, p, mut v) }
+}
 priv fn State.location(s: State, size: ui.Size, width: f32) -> ui.Rect {
+    if s.floating_call() { return ui.Rect.new((size.w - width) / 2.0, 0.0, width, 52.0) }
     if s.chosen.voice.anchor is .Moving(_, _, x, y) { return ui.Rect.new(x, y, width, 52.0) }
     let fallback = Position { x: 0.5, y: 1.0 - 122.0 / size.h }
     // A malformed saved position safely returns the pill to the bottom center.
@@ -93,7 +111,8 @@ fn State.call_pill(s: State, size: ui.Size, p: kit.Palette, mut v: ui.View<Msg>)
             let line = ui.Rect.new(44.0, 20.0, 132.0, 15.0)
             kit.place_text(mut v, "state", state, line, p.font(.Subheadline), p.secondary, 1)
             kit.hit_area(mut v, "Open ${a.bot.name}, $state", kit.ControlState {}, .OpenAlert(move target))
-            v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.MoveCall(e, at, size)) })
+            if s.floating_call() { v.moves_window() }
+            else { v.on_drag({ (e: ui.DragEvent) -> Option<Msg> => .Some(.MoveCall(e, at, size)) }) }
         }
         kit.place(mut v, "controls", ui.Rect.new(220.0, 10.0, 96.0, 32.0)) { mut v =>
             v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>

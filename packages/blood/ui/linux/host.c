@@ -319,7 +319,11 @@ uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     BORROW(w, host);
     if (!w) return 0;
     const WindowShown shown = visible ? WINDOW_SHOWN : WINDOW_HIDDEN;
-    if (w->shown == shown) return 1;
+    if (w->shown == shown) {
+        // The runner also asks to show a mapped window when a person brings it back.
+        if (visible && w->desktop && w->role == WINDOW_STANDARD) w->desktop->raise(w, "");
+        return 1;
+    }
     w->shown = shown;
     if (!w->desktop) return 1;
     w->pace.state = PACE_FREE;

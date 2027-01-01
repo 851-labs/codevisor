@@ -8,19 +8,15 @@
 
 ## Relaunch and service
 
-Voice choice and credential state come from `voice` sync. User defaults `voice.callPill.anchor` restores placement on a visible screen. Calls, preview playback and levels are live only. GET/PUT `/v1/voice/settings`, POST `/v1/voice/previews`, POST `/v1/voice/calls` on bot host, DELETE `/v1/voice/calls/{id}`. Watch `sync.changed`, WebRTC gathered/connected/failed, data messages and audio route changes.
+Voice choice and credential state come from `voice` sync. Swift uses `voice.callPill.anchor` for placement. Blood saves the panel position with the other windows. Calls, preview playback and levels are live only. GET/PUT `/v1/voice/settings`, POST `/v1/voice/previews`, POST `/v1/voice/calls` on bot host, DELETE `/v1/voice/calls/{id}`. Watch `sync.changed`, WebRTC gathered/connected/failed, data messages and audio route changes.
 
 **Reconsider** A second call immediately ends the first, even if setup fails. Indicate the current call before switching.
 
 ## Left
 
-- [ ] (S) Paste, replace or remove my OpenAI key for voice in Settings, and see that it is saved or why it isn't.
-- [ ] (S) Choose the voice and hear it, stop it, and hear it again after it ended. Say when it can't be played.
-- [ ] (S) Have the page only while the Voice experiment is on, and go back to another page when it is switched off.
-
 - [ ] (M) Grant or refuse microphone access on Mac and return from System Settings to retry. Waits for client-mac-2.
 - [ ] (M) Keep hearing a call when changing audio devices on Mac and Windows. Waits for client-mac-2 and Windows testing.
-- [ ] (M) Keep the call controls visible outside the window and restore their position after changing displays.
+- [ ] (S) Keep the floating call controls in reach after changing displays on Mac and Windows. Waits for client-mac-2 and Windows testing.
 
 ## Parity check
 
@@ -42,7 +38,11 @@ Related Swift tests include [VoiceCallCenter](../../../packages/swift/CodevisorC
 
 The call stays with its bot session and host when the window changes pages. Opening Voice settings or playing a preview never starts capture. The audio worker sleeps until a job arrives. A call uses the same native channel and Opus build as screen sharing. The voice worker opens VoiceProcessingIO on macOS, a communications stream on Windows, or PipeWire’s echo canceller through the Pulse protocol on Linux. A missing echo filter fails the call before it sends microphone audio.
 
-The pill stays in the client window. It starts above the composer so it leaves the message field free. Dragging stores its relative center and bottom in the local preference row `voice.callPill.anchor`. The position is clamped on resize. Swift uses an independent panel with an absolute screen position in user defaults, so the two positions are independent. A caption appears above the pill when space permits. The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
+A desktop call gets a floating panel with room for two caption lines. Drag the name to move it or click to return to the bot. The main window keeps retry and dismissal after failure. Headless previews show the pill in the main window so it is still visible in a single screenshot. Their relative anchor is independent of the desktop position.
+
+On X11 the panel starts near the bottom of the display under the pointer. The next call reuses its position, constrained to an available work area. Wayland placement and stacking belong to the compositor. Mac uses the kit’s native panel placement. Windows remembers only the corner under the current user’s panel settings and fits it to the nearest work area.
+
+The peer’s close reason decides whether to show a failure. A normal close can also mean another device took over. The existing API does not identify that device.
 
 Run `./b test apps/client/voice apps/client/window/tests/voice_tests.blood` for the state changes and the sample window. On Linux, `dbus-run-session -- bash apps/client/voice/device/linux/test.sh` creates a private PipeWire server with a null sink, checks preview output, duplex input and output, and cancels setup at eight points. It refuses to run if other audio outputs appear. This check cannot establish echo quality on physical speakers.
 
@@ -65,3 +65,11 @@ The Linux checks use an isolated server, two scratch profiles, a local WebRTC pe
 Retry checks the bot's machine before requesting audio. A normal hangup releases the line. A lost connection, an expired call and a provider refusal have separate advice. After a denial the microphone button opens the operating system's privacy settings on Mac and Windows. Returning to the app leaves retry up to the caller.
 
 When the system changes the default device, reopen the local audio stream and echo canceller, keeping the peer, mute choice and clock. Previews only open output. On Linux the synthetic tone moved from the first virtual speaker to the second during one call. The local provider exercised expiry, refusal and disconnect in both appearances. A window test covers retry while offline.
+
+### Settings and panel checks
+
+Only voice sync on the local server reloads the selection. Feature flag sync refreshes the experiment separately. A gap in updates refreshes both. This keeps unrelated changes from interrupting playback or clearing an edit.
+
+In light and dark on Linux, the scratch server accepted a replacement key, removal and a fresh save. The voice menu changed the stored choice. Synthetic previews ended, replayed and stopped on request. With the sound server unavailable the page suggested checking the speakers. Switching the experiment off returned to General and switching it on restored the row.
+
+In a private X11 desktop the panel stayed above another page and worked with the main window minimized. Clicking the name raised the minimized window. Alt+Tab, Tab and Return reached mute and hangup. Opening a new call restored its dragged position. Replacing the saved coordinates with a point beyond the desktop brought the entire panel back within the visible area.

@@ -268,6 +268,9 @@ static INIT_ONCE            g_backdrop_once = INIT_ONCE_STATIC_INIT;
 static bool                 g_backdrop_supported = false;
 static PFN_GetDpiForMonitor g_get_dpi_for_monitor = NULL;
 static PFN_RegGetValueW     g_reg_get_value_w = NULL;
+typedef LSTATUS (WINAPI *PFN_RegSetKeyValueW)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPCVOID, DWORD);
+static PFN_RegSetKeyValueW g_reg_set_key_value_w;
+static const WCHAR panel_places[] = L"Software\\Codevisor\\Panels";
 #ifdef UI_WIN_TEST
 static int                  g_test_backdrop_override = -1; // -1 = live probe, 0 = off, 1 = on
 static bool                 g_test_force_no_dcomp = false;
@@ -292,6 +295,7 @@ static BOOL CALLBACK win_reg_init_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once; (void)param; (void)ctx;
     HMODULE advapi = LoadLibraryExW(L"advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (advapi) {
+        g_reg_set_key_value_w = (PFN_RegSetKeyValueW)(void *)GetProcAddress(advapi, "RegSetKeyValueW");
         g_reg_get_value_w = (PFN_RegGetValueW)(void *)GetProcAddress(advapi, "RegGetValueW");
     }
     return TRUE;
@@ -579,6 +583,7 @@ typedef struct WinShell {
     bool              pending_activate;
     bool              suppress_dpi_suggested;
     bool              is_panel;
+    WCHAR             panel_place[64];
     bool              is_overlay;
     bool              unified_toolbar;
     bool              no_key;
@@ -4034,6 +4039,13 @@ uint64_t blood_ui_close(uint64_t host) {
         BORROW_SHELL(s, host);
         if (!s) return 0uLL;
         wrong_thread = ui_win_wrong_owner_thread(s->headless, (uint32_t)s->owner_tid, (uint32_t)GetCurrentThreadId());
+        if (!wrong_thread && s->panel_place[0] && g_reg_set_key_value_w && !IsIconic(s->hwnd)) {
+            RECT rect;
+            if (GetWindowRect(s->hwnd, &rect)) {
+                const POINT origin = { rect.left, rect.top };
+                g_reg_set_key_value_w(HKEY_CURRENT_USER, panel_places, s->panel_place, REG_BINARY, &origin, sizeof origin);
+            }
+        }
     }
     if (wrong_thread) {
         // Windowed shells stay owner-thread affine: DestroyWindow, UnregisterHotKey, and STA
@@ -6263,5 +6275,29 @@ uint64_t blood_ui_pick_menu_item(uint64_t host, uint64_t id) { return 0; }
 uint64_t blood_ui_save_parcel(uint64_t id, const uint8_t *path_ptr, uint64_t path_len) { return 0; }
 uint64_t blood_ui_release_parcel(uint64_t id) { return 0; }
 uint64_t blood_ui_refuse_quit(void) { return 0; }
-uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len, const uint8_t *former_ptr, uint64_t former_len) { return 0; }
+// A floating panel's content determines its size. Only restore the corner, within a current work area.
+uint64_t blood_ui_remember_place(uint64_t host, const uint8_t *name_ptr, uint64_t name_len, const uint8_t *former_ptr, uint64_t former_len) {
+    (void)former_ptr;
+    (void)former_len;
+    BORROW_SHELL(s, host);
+    if (!s || !s->hwnd || !s->is_panel || s->is_overlay || !name_ptr || !name_len || name_len >= ARRAYSIZE(s->panel_place)) return 0;
+    PFN_RegGetValueW read_value = win_reg_get_value_w();
+    if (!read_value) return 0;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (LPCCH)name_ptr, (int)name_len, s->panel_place, ARRAYSIZE(s->panel_place) - 1);
+    s->panel_place[count] = 0;
+    POINT pos;
+    DWORD bytes = sizeof pos;
+    if (!count || read_value(HKEY_CURRENT_USER, panel_places, s->panel_place, RRF_RT_REG_BINARY, NULL, &pos, &bytes) != ERROR_SUCCESS || bytes != sizeof pos) return 0;
+    MONITORINFO info = { .cbSize = sizeof info };
+    RECT r;
+    if (!GetMonitorInfoW(MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST), &info) || !GetWindowRect(s->hwnd, &r)) return 0;
+    const LONG right = info.rcWork.right - (r.right - r.left);
+    const LONG bottom = info.rcWork.bottom - (r.bottom - r.top);
+    if (pos.x > right) pos.x = right;
+    if (pos.y > bottom) pos.y = bottom;
+    if (pos.x < info.rcWork.left) pos.x = info.rcWork.left;
+    if (pos.y < info.rcWork.top) pos.y = info.rcWork.top;
+    SetWindowPos(s->hwnd, NULL, pos.x, pos.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return 0;
+}
 uint64_t blood_ui_place_surfaces(uint64_t host, const uint32_t *slots_ptr, uint64_t slots_len, const float *geometry_ptr, uint64_t geometry_len) { return 0; }
