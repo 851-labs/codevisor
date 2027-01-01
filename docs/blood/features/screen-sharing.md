@@ -25,18 +25,19 @@
 - [ ] (M) Hear the Mac, mute it and restore the right volume next time without interrupting video. waits for client-mac
 - [ ] (M) Check that reopening a Mac remembers Receive Copies and requests fresh control only when I chose Control. waits for client-mac
 - [ ] (S) Check remembered display and volume choices after reopening a real Mac session. waits for client-mac
+- [ ] (S) From Mac and Windows, check that only new public text reaches a focused Linux desktop and that sharing stops when I release control. waits for client-mac and client-windows
 - [ ] (M) Share new text automatically with a Mac in both directions. Receive Copies currently listens only. Check private items, focus and control changes. Live check waits for client-mac
 - [ ] (M) Send and get text between separate machines, including older hosts limited to 64 KiB. Check automatic receipt and explain denied, unavailable, oversized, interrupted or canceled transfers. waits for client-mac
 - [ ] (L) Copy images and formatted content as well as text up to 32 MiB, without copying local file references. Check a large transfer with a Mac. waits for client-mac
 - [ ] (M) Explain why resizing a Mac display is unavailable or refused. waits for client-mac
 - [ ] (M) Honor my customized screenshot shortcuts and check local and remote capture on Mac and Windows. waits for client-mac and client-windows
-- [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it.
+- [ ] (M) Set up Xfce and TigerVNC on a clean Linux machine, follow the install in its terminal, retry a failed step, start the desktop and open it. waits for a disposable Linux VM
 - [ ] (M) See why a connection is slow or failed, including waiting for the decoder, a busy viewer, missing permission, a sleeping or missing display, a changed session, an update, blocked network, no frames or repeated drops. Check the messages and retry actions with real connections. waits for client-mac
 - [ ] (M) Reconnect to a Mac after a network loss without typing into a stale picture. Stay disconnected after the host stops sharing or withdraws access. waits for client-mac
 - [ ] (M) See who is viewing this Mac, which display they see and whether they control it. Stop sharing from the menu bar even if the viewer stops responding. waits for client-mac
 - [ ] (M) Share this Mac only with the approved session. Refuse an invalid request before capture and let only one viewer control it. waits for client-mac
 - [ ] (M) Check that unavailable timings stay blank in Connection Details. The live capture p95 showed 0.0 ms. waits for client-mac
-- [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation on a disposable machine.
+- [ ] (M) Replace an outdated Linux desktop after seeing which programs close. Check both confirmation and cancellation. waits for a disposable Linux VM
 - [ ] (M) Enable and remember HDR only on displays and machines that support it. waits for client-mac
 - [ ] (M) Take over a Mac while another viewer switches displays. Release the first viewer’s input, explain the takeover and update the host indicator. waits for client-mac
 - [ ] (L) Share a Retina or temporary Mac display at the requested size, follow attached displays and recover if capture stalls. Check the cursor and sound after recovery. waits for client-mac
@@ -132,6 +133,8 @@ Use `./b client --desktop` for the server’s VNC desktop. For a Mac server, use
 Add `--samples` to check the toolbar and aspect fit against a test card without contacting a server. This does not exercise the native decoder or prove that a Mac is sharing.
 
 ## Returning to Linux setup
+
+The client tests and server fixtures cover installation, recovery and replacement. The live VNC checks used an already running desktop. To verify installation, start with a clean Linux guest that has its own package manager and service manager. Keep a snapshot before setup. Interrupt a step, retry from the terminal and open the desktop. For replacement, start with a legacy root desktop and an active terminal. Cancel once and check that the terminal still runs. Confirm the second time and check that the old session closes and the replacement runs as the intended user.
 
 Disconnect ends the VNC session. It leaves the desktop running and returns to a status check. Open Desktop starts in View Only. If you previously chose Control and the host agreed, the viewer asks again. A preview or automatic reconnect stays in View Only. This window deliberately waits for Open Desktop instead of showing the Swift starting spinner for a ready desktop. Automatically opening it here would immediately undo Disconnect.
 
