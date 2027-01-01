@@ -97,14 +97,14 @@ pub fn Terminals.run_due(mut terminals: Terminals) needs { TerminalHost } {
     for at in 0..terminals.list.len() {
         if terminals.list[at].titles.settle(now) is .Some(status) { terminals.announce_title(at, status) }
     }
-    for shell in terminals.shells { if (shell.end_by ?? now + 1) <= now { shell.stop_reading() } }
+    for at in 0..terminals.shells.len() { terminals.shells[at].run_due(now, terminals.events) }
     terminals.save_if_due(now)
 }
 
 pub fn Terminals.next_due(terminals: Terminals) -> u64 {
     let soonest = terminals.saving.next_due()
     for terminal in terminals.list { soonest = std.num.min(soonest, terminal.titles.due ?? soonest) }
-    for shell in terminals.shells { soonest = std.num.min(soonest, shell.end_by ?? soonest) }
+    for shell in terminals.shells { soonest = std.num.min(soonest, shell.due() ?? soonest) }
     soonest
 }
 

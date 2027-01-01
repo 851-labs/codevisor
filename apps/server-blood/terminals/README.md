@@ -35,3 +35,21 @@ has no live owner after restore. Its archived screen remains readable.
 | Finished              | Any event             | No further writes                                                                           |
 
 An early save runs first if both deadlines coincide. The terminal service keeps its periodic wake while finishing.
+
+## Shell exit and output
+
+| State                    | Input                     | Next state and effect                                         |
+| ------------------------ | ------------------------- | ------------------------------------------------------------- |
+| Running                  | Reader ends first         | OutputEnded. Keep watching the child                          |
+| Running                  | Child exits first         | Draining with exit code and a 200 ms deadline                 |
+| Draining                 | Deadline reached          | EndingReader. Request a stop once                             |
+| Draining or EndingReader | Reader ends               | Exited with the original code                                 |
+| OutputEnded              | Child exits               | Exited with the code                                          |
+| Running or OutputEnded   | Waiter launch refused     | Poll for exit without blocking until the child exits          |
+| Running                  | Reader launch refused     | Publish end of output and begin tree shutdown                 |
+| Any                      | Close, drop or child exit | Start tree shutdown if not yet requested or previously failed |
+| Stopping tree            | Stopper launch refused    | Run the same shutdown synchronously                           |
+| Stopping tree            | Completion                | Stopped or Failed. Notify waiting close requests on failure   |
+| Exited                   | Tree shutdown finished    | Retire the shell, release resources and report the code       |
+
+Tree shutdown can finish before either child exit or end of output. Repeated exit and reader notifications preserve the first result.

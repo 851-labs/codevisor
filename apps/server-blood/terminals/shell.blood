@@ -12,7 +12,8 @@ priv const LONGEST_NAME: u64 = 4096
 priv const EXIT_GRACE_NS: u64 = 200000000
 priv const STOP_PATIENCE: server.processes.Patience = server.processes.Patience { grace_ns: 10000000000, hangs_up: true }
 
-@derive(Eq) priv enum Stop { NotAsked, Stopping, Stopped { failure: Option<str> } }
+priv const FALLBACK_POLL_NS: u64 = 25000000
+priv const NO_HANG: i32 = 1
 
 pub linear struct Shell {
     pub key: u64,
@@ -22,10 +23,7 @@ pub linear struct Shell {
     priv line: Line,
     priv orders: std.sync.Channel<Order>,
     priv threads: Vec<std.sys.Thread<()>>,
-    priv exit_code: Option<i64>,
-    priv has_ended: bool,
-    priv stop: Stop,
-    pub end_by: Option<u64>,
+    priv phase: ShellPhase,
 }
 
 pub fn Shell.start(
@@ -44,18 +42,15 @@ pub fn Shell.start(
         line: move line,
         orders: std.sync.Channel.unbounded<Order>(),
         threads: Vec.new_linear<std.sys.Thread<()>>(),
-        exit_code: .None,
-        has_ended: false,
-        stop: .NotAsked,
-        end_by: .None,
+        phase: .Running { tree: .NotAsked, observer: .Worker },
     }
-    shell.start_pump(move pump, events, launch.cursor)
+    if !shell.start_pump(move pump, events, launch.cursor) { shell.begin_stopping(trees, events) }
     shell.start_waiter(events)
     shell
 }
 
 pub fn Shell.release(move shell: Shell) needs { std.os.Libc, server.conpty.Host } {
-    let Shell { key, pid, tree, name, line, orders, threads, exit_code, has_ended, stop, end_by } = move shell
+    let Shell { key, pid, tree, name, line, orders, threads, phase } = move shell
     std.Vec.drain_with(move threads, { move thread => std.sys.Thread.join(move thread) })
     std.sync.Channel.release(move orders)
     if std.os.target() == .Windows { server.conpty.Host.close(line.console()) }
@@ -69,7 +64,7 @@ pub fn Shell.read_more(shell: Shell) needs { std.os.Libc, server.conpty.Host } {
 pub fn Shell.stop_reading(shell: Shell) needs { std.os.Libc, server.conpty.Host } { shell.order(.Stop) }
 
 pub fn Shell.resize(shell: Shell, size: Size) needs { PtyDevice, server.conpty.Host } {
-    if shell.exit_code is .Some(_) { return }
+    if shell.phase.has_exited() { return }
     if std.os.target() == .Windows {
         let _ = server.conpty.Host.resize(shell.line.console(), size.cols.to_u32(), size.rows.to_u32())
         return
@@ -87,12 +82,11 @@ pub fn Shell.is_at_prompt(shell: Shell) -> bool needs { PtyDevice, server.conpty
 }
 
 pub fn Shell.hang_up(shell: Shell) needs { std.sys.ProcSys, std.sys.Process } {
-    if shell.exit_code is .None { let _ = server.processes.signal_pid(shell.pid, std.sys.Signal.Hup.number()) }
+    if !shell.phase.has_exited() { let _ = server.processes.signal_pid(shell.pid, std.sys.Signal.Hup.number()) }
 }
 
 pub fn Shell.begin_stopping(mut shell: Shell, trees: server.processes.Trees, events: std.sync.Sink<TerminalEvent>) needs { ShellHost } {
-    if shell.is_stopping_or_stopped() { return }
-    shell.stop = .Stopping
+    if !shell.phase.begin_stop() { return }
     let stopper = Stopper { key: shell.key, tree: shell.tree, trees: trees.share(), events: events.share() }
     let started = std.sys.Thread.spawn<Stopper, ()>(move stopper, std.sys.Thread.Options {}, |move stopper| {
         stopper.run()
@@ -100,37 +94,49 @@ pub fn Shell.begin_stopping(mut shell: Shell, trees: server.processes.Trees, eve
     })
     match move started {
         .Ok(thread) => shell.threads.push_linear(move thread),
-        .Err(refused) => Stopper.release(move refused.arg),
+        .Err(refused) => {
+            refused.arg.run()
+            Stopper.release(move refused.arg)
+        },
     }
 }
 
-pub fn Shell.note_ended(mut shell: Shell) {
-    shell.has_ended = true
-    shell.end_by = .None
-}
+pub fn Shell.note_ended(mut shell: Shell) { shell.phase.end_output() }
 
 pub fn Shell.note_exited(mut shell: Shell, code: i64) needs { std.sys.Clock } {
-    shell.exit_code = .Some(code)
-    if !shell.has_ended { shell.end_by = .Some(std.sys.Clock.now() + EXIT_GRACE_NS) }
+    shell.phase.exited(code, std.sys.Clock.now() + EXIT_GRACE_NS)
 }
 
-pub fn Shell.note_stopped(mut shell: Shell, failure: Option<str>) { shell.stop = .Stopped { failure: failure.clone() } }
+pub fn Shell.note_stopped(mut shell: Shell, failure: Option<str>) {
+    shell.phase.track(if failure is .Some(_) { .Failed } else { .Stopped })
+}
 
-priv fn Shell.is_stopping_or_stopped(shell: Shell) -> bool {
-    match shell.stop {
-        .Stopping => true,
-        .Stopped { failure } => failure is .None,
-        .NotAsked => false,
+fn Shell.final_code(shell: Shell) -> Option<i64> { shell.phase.final_code() }
+
+fn Shell.due(shell: Shell) -> Option<u64> { shell.phase.due() }
+
+fn Shell.run_due(mut shell: Shell, now: u64, events: std.sync.Sink<TerminalEvent>) needs { ShellHost } {
+    let .Some(due) = shell.due() else { return }
+    if due > now { return }
+    if shell.phase.end_reader(now) { return shell.stop_reading() }
+    if shell.poll_exit() is .Some(code) {
+        shell.phase.observe(.Worker)
+        let _ = events.send(.Exited { key: shell.key, code })
+    } else { shell.phase.observe(.Poll { due: now + FALLBACK_POLL_NS }) }
+}
+
+priv fn Shell.poll_exit(shell: Shell) -> Option<i64> needs { server.conpty.Host, std.sys.ProcSys } {
+    if std.os.target() == .Windows {
+        let code = server.conpty.Host.wait(shell.line.console(), 0)
+        if code < 0 { return .None }
+        return .Some(code)
+    }
+    let status = std.sys.SpawnStatus { value: 0 }
+    match try std.sys.ProcSys.wait(shell.pid, mut status, NO_HANG) {
+        .Ok(pid) => if pid == 0 { .None } else { .Some(status_code(status)) },
+        .Err(errno) => if errno.code == std.os.EINTR { .None } else { .Some(0) },
     }
 }
-
-pub fn Shell.has_exited(shell: Shell) -> bool { shell.exit_code is .Some(_) }
-
-pub fn Shell.failure(shell: Shell) -> Option<str> { match shell.stop { .Stopped { failure } => failure.clone(), .NotAsked | .Stopping => .None } }
-
-pub fn Shell.code(shell: Shell) -> i64 { shell.exit_code ?? 0 }
-
-pub fn Shell.is_over(shell: Shell) -> bool { shell.has_ended && shell.has_exited() && shell.stop is .Stopped { .. } }
 
 priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc, server.conpty.Host } {
     let _ = shell.orders.send(move order)
@@ -138,7 +144,7 @@ priv fn Shell.order(shell: Shell, move order: Order) needs { std.os.Libc, server
     let _ = try std.os.Libc.write(shell.line.wake_fd(), std.bytes.of_str("."))
 }
 
-priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sink<TerminalEvent>, cursor: Option<str>) needs { std.os.Libc, std.sys.Threads, server.conpty.Host } {
+priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sink<TerminalEvent>, cursor: Option<str>) -> bool needs { std.os.Libc, std.sys.Threads, server.conpty.Host } {
     let pump = Pump {
         key: shell.key,
         line: move line,
@@ -154,23 +160,30 @@ priv fn Shell.start_pump(mut shell: Shell, move line: Line, events: std.sync.Sin
         Pump.release(move pump)
     })
     match move started {
-        .Ok(thread) => shell.threads.push_linear(move thread),
+        .Ok(thread) => {
+            shell.threads.push_linear(move thread)
+            true
+        },
         .Err(refused) => {
             let _ = refused.arg.events.send(.Ended { key: shell.key })
             Pump.release(move refused.arg)
+            false
         },
     }
 }
 
-priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent>) needs { std.sys.ProcSys, std.sys.Threads, server.conpty.Host } {
+priv fn Shell.start_waiter(mut shell: Shell, events: std.sync.Sink<TerminalEvent>) needs { std.sys.Clock, std.sys.ProcSys, std.sys.Threads, server.conpty.Host } {
     let waiter = Waiter { key: shell.key, console: shell.line.console(), pid: shell.pid, events: events.share() }
     let started = std.sys.Thread.spawn<Waiter, ()>(move waiter, std.sys.Thread.Options {}, |move waiter| {
-        let _ = waiter.events.send(.Exited { key: waiter.key, code: if std.os.target() == .Windows { server.conpty.Host.wait(waiter.console, -1) } else { exit_code_of(waiter.pid) } })
+        let _ = waiter.events.send(.Exited { key: waiter.key, code: if std.os.target() == .Windows { server.conpty.Host.wait(waiter.console, server.wire.Patience.Indefinite.poll_ms()) } else { exit_code_of(waiter.pid) } })
         Waiter.release(move waiter)
     })
     match move started {
         .Ok(thread) => shell.threads.push_linear(move thread),
-        .Err(refused) => Waiter.release(move refused.arg),
+        .Err(refused) => {
+            shell.phase.observe(.Poll { due: std.sys.Clock.now() })
+            Waiter.release(move refused.arg)
+        },
     }
 }
 
@@ -200,6 +213,10 @@ priv fn Stopper.release(move stopper: Stopper) {
 priv fn exit_code_of(pid: i32) -> i64 needs { std.sys.ProcSys } {
     let status = std.sys.SpawnStatus { value: 0 }
     while (try std.sys.ProcSys.wait(pid, mut status, 0)) is .Err(errno) { if errno.code != std.os.EINTR { return 0 } }
+    status_code(status)
+}
+
+priv fn status_code(status: std.sys.SpawnStatus) -> i64 {
     match std.sys.wait_exit(status.value) {
         .Code { code } => code.to_i64(),
         .Signal { .. } | .Unknown => 0,

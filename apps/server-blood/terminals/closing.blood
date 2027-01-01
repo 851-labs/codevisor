@@ -38,10 +38,9 @@ pub fn Terminals.take_stopped(mut terminals: Terminals, key: u64, failure: Optio
 }
 
 pub fn Terminals.retire_if_over(mut terminals: Terminals, at: u64) needs { TerminalHost } {
-    if !terminals.shells[at].is_over() { return }
+    let code = terminals.shells[at].final_code() ?? return
     let .Ok(shell) = try terminals.shells.swap_remove(at) else { return }
     let key = shell.key
-    let code = shell.code()
     terminals.trees.forget(shell.tree)
     Shell.release(move shell)
     if terminals.position_of_shell(key) is .Some(terminal) { terminals.end_shell(terminal, .Some(code)) }
