@@ -20,12 +20,16 @@ pub fn Retry.new() -> Retry { Retry {} }
 pub fn Retry.begin(mut r: Retry) needs { std.sys.Clock } { r.began_ms = now_ms() }
 /// False when the task was cancelled.
 pub fn Retry.wait(mut r: Retry) -> bool needs { std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    (try std.tasks.sleep(std.time.millis(r.next_delay_ms().to_i64()))) is .Ok(_)
+}
+/// Connections that also wait for a manual retry use the same backoff.
+pub fn Retry.next_delay_ms(mut r: Retry) -> u64 needs { std.sys.Clock, std.sys.Random } {
     if now_ms() - r.began_ms >= STABLE_MS { r.failures = 0 }
     // Without a random number they ask in the same moment, which is no harm.
     let jitter = std.sys.Random.bytes(1) ?? [0]
     let wait = delay_ms(r.failures, jitter[0].to_u64())
     r.failures += 1
-    (try std.tasks.sleep(std.time.millis(wait.to_i64()))) is .Ok(_)
+    wait
 }
 priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 /// `jitter` is any number: it keeps the machines of a person from asking in the same moment.

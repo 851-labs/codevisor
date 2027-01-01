@@ -9,7 +9,7 @@ pub enum Msg {
     Reveal(client.workspaces.WorkspaceId)
     SplitTab(Tab, kit.dock.Side)
     SelectTab(Tab), CloseTab(Tab), RenameRow(str), NewTab(client.workspaces.WorkspaceId)
-    List(kit.navigation.Msg), Group(Grouping), Updates
+    List(kit.navigation.Msg), Group(Grouping), Updates, RetryOffline
     Arrange(client.filing.Arrange), Answer(client.workspaces.FilingEvent)
 }
 pub enum Out {
@@ -284,6 +284,10 @@ pub fn State.on(
             s.groups.answer(id, move result)
             s.read_pins()
             s.show(known, selection, cmds.now())
+            return .None
+        }
+        .RetryOffline => {
+            if s.footer is .Offline { s.footer = .RetryRequested }
             return .None
         }
         .Updates => return .Some(.Updates)

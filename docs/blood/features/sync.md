@@ -6,6 +6,7 @@ The window opens with the workspaces that were seen last, and follows the server
 
 - [ ] (L) See the workspaces and chats of my other machines too, each with its own state. Waits for the connection in [machines](machines.md).
 - [ ] (M) See such a change at once in the sidebar, the page, the search and the inspector, also when older news from the machine arrives after it.
+- [ ] (M) Have my choices about analytics, crash reports, experiments and how long to keep archived chats follow me to my other machines.
 - [ ] (M) Use the same pins, groups and order on my other computers, and keep the newer choice when both changed it. Tried with one computer so far.
 - [ ] (S) Try again now instead of waiting up to a minute, when I know that the machine is back.
 - [ ] (S) Connect at once after this computer wakes up or changes its network.

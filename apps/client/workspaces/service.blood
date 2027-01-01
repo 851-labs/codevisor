@@ -5,6 +5,7 @@ pub service MachineService {
     /// What is new since the last call, oldest first. A window starts with what was seen last, and this brings it up to
     /// date.
     fn remember_bots(layout: BotLayout, records: Option<Vec<BotDirectory>>)
+    fn retry_offline()
     fn take_updates() -> Vec<MachineUpdate>
     /// Says which chats are in front of the person. What is new in them counts as read, until they are others. Saying
     /// the same again does nothing.

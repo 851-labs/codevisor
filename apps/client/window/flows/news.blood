@@ -60,6 +60,7 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
             .Health(id, result) => out.push(.Launch(.Health(id, move result)))
         }
     }
+    if s.sidebar.take_retry() { client.workspaces.MachineService.retry_offline() }
     let updates = client.workspaces.MachineService.take_updates()
     // Register no new request against a pane that is about to discard its previous read.
     if updates.any({ u => u is .Missed { .. } }) { out.push(.Machines(move updates)); return out }
