@@ -18,6 +18,8 @@ priv const GOING_BACK: str = "Codevisor restarts with that version. What you did
 
 /// Of a row with one line. Those with a second line under their name are 58 high, as in the Swift app.
 priv const UPDATE_ROW_HEIGHT: f32 = 41.0
+/// The first one has 2 points more over and under it.
+priv const SUMMARY_ROW_HEIGHT: f32 = 45.0
 
 fn updates(k: Known) -> client.settings.rows.Page<Msg> {
     let o = k.updates.overview
@@ -45,8 +47,10 @@ priv fn summary(u: Updates) -> client.settings.rows.Row<Msg> {
     let status: client.settings.rows.Status = if is_checking {
         .Progress { words: "Checking for updates", share: .None }
     } else if o.all is .Running { .Progress { words: "Updating", share: .None } } else { .Quiet }
-    row("updates", o.title(), .Buttons { status, buttons: move buttons }).about(detail)
+    let first = row("updates", o.title(), .Buttons { status, buttons: move buttons }).about(detail)
         .found_by("version upgrade new release latest check")
+    first.height = .Some(SUMMARY_ROW_HEIGHT)
+    move first
 }
 priv fn machine_section(
     m: client.updates.OnMachine, o: client.updates.Overview

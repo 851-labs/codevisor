@@ -33,6 +33,12 @@ pub fn Row.field<M>(id: str, title: str, value: str, move msg: M) -> Row<M> {
 }
 /// What it does, in one sentence.
 pub fn Row.about<M>(move r: Row<M>, detail: str) -> Row<M> { Row { detail: detail.clone(), ..r } }
+/// A small line under the name of a plugin or a harness, whose row is taller.
+pub fn Row.about_in_short<M>(move r: Row<M>, detail: str) -> Row<M> {
+    Row { detail: detail.clone(), has_small_detail: true, ..r }
+}
+/// For a machine or a project.
+pub fn Row.with_close_icon<M>(move r: Row<M>) -> Row<M> { Row { lead_gap: 10.0, ..r } }
 /// What went wrong, in red at the same place.
 pub fn Row.about_problem<M>(move r: Row<M>, reason: str) -> Row<M> {
     Row { detail: reason.clone(), tone: .Problem, ..r }
