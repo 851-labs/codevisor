@@ -39,7 +39,9 @@ pub layer Search: client.find.Search {
                 let count = source.count(job.needle)
                 let older: Vec<client.find.Earlier> = []
                 if count > 0 {
-                    for i in 0..20 { older.push(client.find.Earlier { item: "older ${19 - i}", count }) }
+                    for i in 0..EARLIER_ITEMS {
+                        older.push(client.find.Earlier { item: "older ${EARLIER_ITEMS - 1 - i}", count })
+                    }
                 }
                 d.events.push(.Whole(id, hits.clone(), move older))
             } else { d.events.push(move result) }
