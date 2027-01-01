@@ -27,14 +27,14 @@ test "closing the window keeps the app and what was open in it" {
     d.send_msg(.Run("tab.new"))
     assert d.page.state.windows.main == .Closed
     d.send_msg(.Run("window.show"))
-    assert d.page.state.windows.main == .Open && d.page.state.title() == "Add skin tones to the picker"
+    assert d.page.state.windows.main is .Open(_) && d.page.state.title() == "Add skin tones to the picker"
 }
 test "a new chat and the settings open the window" {
     let d = open_window(1280.0, client.samples.snapshot())
     for id in ["chat.new", "settings"] {
         d.send_msg(.Run("window.close"))
         d.send_msg(.Run(id.clone()))
-        assert d.page.state.windows.main == .Open
+        assert d.page.state.windows.main is .Open(_)
     }
     assert d.page.state.settings is .Some(_)
 }
@@ -97,7 +97,7 @@ test "menu bar mode begins and ends at once" {
     let d = open_window(1280.0, client.samples.snapshot())
     assert d.page.state.life() is .Dock
     d.page.state.choose(.MenuBarMode, .On(true))
-    assert item_titles(d.page.state).len() == 3 && d.page.state.windows.main == .Open
+    assert item_titles(d.page.state).len() == 3 && d.page.state.windows.main is .Open(_)
     d.page.state.choose(.MenuBarMode, .On(false))
     assert d.page.state.life() is .Dock
 }

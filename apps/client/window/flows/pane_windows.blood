@@ -20,7 +20,7 @@ fn State.pane_windows(s: State, mut sh: ui.app.Shell<WindowId, Msg>) {
 
 /// Whether this window hears what comes from outside, because the main one is closed.
 pub fn State.listens(s: State, id: WindowId) -> bool {
-    if s.windows.main is .Open { return false }
+    if s.windows.main is .Open(_) { return false }
     if !s.windows.viewers.is_empty() { return id == .Viewer(s.windows.viewers[0].id) }
     for page in s.pages { for pane in page.windows() { return id == .Pane(pane.key) } }
     false

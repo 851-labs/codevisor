@@ -7,6 +7,13 @@
 - Hold up to five workspace page slots, freeze hidden page sizes and discard evicted geometry. Keep active window, sidebar selection, focused pane and chat attention in agreement. Recalculate layout on return after width changes. Don’t expose hidden controls to keyboard navigation.
 - Show notices distinctly from errors. Allow manual dismissal. Default to three visible entries and ten-second expiry. Coalesce a repeated latest error. Recovery actions for blocking startup failures remain reachable outside the banner system.
 
+## Left
+
+- [ ] (M) See what went wrong, or what changed, on a card at the top right: what and why, gone after ten seconds or with a click, and at most three at once. So far failures outside of the page in front stay silent.
+- [ ] (S) Open the sidebar or the inspector in a narrow window as a rounded panel of glass over the dimmed page, 270 and 300 points wide. It is a flat one from edge to edge so far.
+- [ ] (S) Find the window where the Swift app had it, with its size, display and full screen, after the first start of the new one. Tried with tests, not yet in the installed app.
+- [ ] (S) Compare the whole window with its picture of the Swift app in a real window, with its traffic lights and round corners, in light and in dark.
+
 ## State and service
 
 Client preference `sidebar.collapsed` and `workspace.inspectorPresented` are distinct from transient drawer visibility. User defaults provide `AppleActionOnDoubleClick` with older minimize fallback. Workspace selection persists through sidebar memory. No network dependency. Window resize, fullscreen and responder events apply equally in empty, fetching, offline, error, read-only and long-content views.

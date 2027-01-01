@@ -1,0 +1,37 @@
+/// Opening the app when the person logs in. Each call waits for the system, so a worker makes it.
+namespace login_item
+
+@derive(Copy, Eq, Show) pub enum Status {
+    /// The system can't do it, or this is no app that it knows.
+    Unavailable
+    Off, On
+    /// The person took it out in the settings of the system, and only there it comes back.
+    NeedsApproval
+}
+pub shareable service LoginItem {
+    fn status() -> Status
+    /// Gives what it is then.
+    fn set(on: bool) -> Status
+    /// Opens the settings of the system at the apps that open at login.
+    fn show_settings()
+}
+
+pub shareable extern service Native {
+    fn status() -> u64 = "login_item_status"
+    fn set(on: bool) -> u64 = "login_item_set"
+    fn show_settings() = "login_item_show_settings"
+}
+pub layer System: LoginItem needs { Native } {
+    fn status() -> Status { status_of(Native.status()) }
+    fn set(on: bool) -> Status { status_of(Native.set(on)) }
+    fn show_settings() { Native.show_settings() }
+}
+/// As mac/login_item.m numbers them.
+priv fn status_of(number: u64) -> Status {
+    match number { 1 => .Off, 2 => .On, 3 => .NeedsApproval, _ => .Unavailable }
+}
+
+// Only reads it: nothing may change what opens at login on the computer that runs the tests.
+@tag("live") test "a program that isn't an installed app has nothing to open at login" {
+    provide { Native, System } { assert LoginItem.status() == .Unavailable }
+}
