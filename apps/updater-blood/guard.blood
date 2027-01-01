@@ -13,6 +13,11 @@ pub struct Patience {
     pub silence_ms: i64 = 60_000
     /// How long it may say nothing while it reads all of its data.
     pub checking_ms: i64 = 600_000
+    /// How long the old version has to run before the guard leaves it alone. A server that finds its database in use
+    /// takes a few seconds to end.
+    pub staying_ms: i64 = 10_000
+    /// How long it has to appear among the programs that run.
+    pub returning_ms: i64 = 3_000
     pub poll_ms: i64 = 250
 }
 
@@ -236,6 +241,43 @@ priv fn Attempt.restore(attempt: Attempt, why: Reason) -> Event needs { Machine,
 priv fn Attempt.reopen(attempt: Attempt) -> Event needs { Machine, std.sys.Fs } {
     attempt.start_current()
     .OldVersionStarted
+}
+
+priv const MORE_STARTS: u64 = 4
+
+/// The old version can end at once, for example because the new one still holds something for a moment. systemd then
+/// starts it again and a person opens the app again, but nobody looks after any other program. The next change can begin
+/// meanwhile, so this is no part of a change, and ends then.
+pub fn Attempt.look_after_old(
+    attempt: Attempt, record: str, patience: Patience = Patience {}
+) needs { Machine, std.sys.Clock, std.sys.Fs } {
+    if !attempt.has_started_old() || !(attempt.runs is .Program { .. }) { return }
+    for _ in 0..MORE_STARTS {
+        if attempt.old_stays(record, patience) { return }
+        attempt.start_current()
+    }
+}
+
+priv fn Attempt.has_started_old(attempt: Attempt) -> bool {
+    match attempt.state {
+        .NotInstalled { .. } | .Restored { .. } | .RestoreFailed { .. } => true
+        _ => false
+    }
+}
+
+/// True as well when another change began.
+priv fn Attempt.old_stays(attempt: Attempt, record: str, patience: Patience) -> bool needs { Machine, std.sys.Clock, std.sys.Fs } {
+    let folder = attempt.place.current()
+    let runs_ms: i64 = 0
+    let gone_ms: i64 = 0
+    while runs_ms < patience.staying_ms && !attempt.was_replaced(record) {
+        if Machine.runs_from(folder) { runs_ms += patience.poll_ms } else {
+            if runs_ms > 0 || gone_ms >= patience.returning_ms { return false }
+            gone_ms += patience.poll_ms
+        }
+        std.time.sleep(std.time.millis(patience.poll_ms))
+    }
+    true
 }
 
 /// Somebody could have opened it already. When this fails, the person opens the app. It is whole.

@@ -323,6 +323,23 @@ test "a version that says it failed goes at once, with the data as it is" {
     }
 }
 
+test "an old version that ends right after it came back is started again" {
+    provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
+        for layout in layouts() {
+            let dir = std.r#test.TempDir.with_prefix("updater-returns")?
+            defer dir.close_quiet()
+            let trial = trial(dir.path(), FAILS, layout)?
+            defer trial.finish()
+            std.sys.write_text("${trial.root}/app/script", script(1, [Act.EndOnce, Act.Idle]))?
+            assert trial.ends() == State.Restored { why: .Reported }
+            let attempt = Attempt.read(trial.record) ?? trial.attempt.clone()
+            attempt.look_after_old(trial.record, Patience { staying_ms: 400, returning_ms: 1_500, poll_ms: 20 })
+            assert trial.starts() == "2 1 1"
+            assert trial.is_running()
+        }
+    }
+}
+
 test "damaged data is replaced by the kept copy" {
     provide { std.sys.Host, updater.live.Native, updater.live.NativeMachine } {
         for layout in layouts() {
