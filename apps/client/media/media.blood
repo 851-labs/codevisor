@@ -1,0 +1,62 @@
+namespace client.media
+
+/// Only Local is a path on this client. A workspace path is absolute on its own machine.
+@derive(Eq) pub enum Origin {
+    Local(str)
+    Attachment { machines: Vec<str>, file: str }
+    Workspace { machine: str, path: str }
+}
+@derive(Copy, Eq) pub enum Kind { Picture, Video, Audio, Pdf, Model, Markdown, Html, Other }
+@derive(Eq) pub struct Source {
+    pub origin: Origin
+    pub name: str
+    pub kind: Kind
+    /// The advertised byte count. Zero when it isn't known.
+    pub bytes: i64 = 0
+}
+@derive(Copy, Eq) pub enum Size { Small, Full }
+/// A size of zero means the player or document reader will provide the geometry.
+pub struct CopyOnDisk { pub path: str, pub width: u64 = 0, pub height: u64 = 0 }
+pub enum State {
+    /// The post arrived before its file. The library follows the copy under the same request.
+    Waiting
+    /// Fraction of the file transferred, between zero and one when the length is known.
+    Loading { share: Option<f32> }
+    Ready(CopyOnDisk)
+    Failed(str)
+}
+pub struct Event { pub id: core.RequestId, pub state: State }
+
+/// The window dispatches each event by request id. A tile and a preview can ask for the same file independently.
+pub service Library {
+    fn load(source: Source, size: Size) -> core.RequestId
+    fn cancel(id: core.RequestId)
+    fn take_events() -> Vec<Event>
+}
+
+/// An explicit media type wins over the name. Servers also send generic binary for known file names.
+pub fn kind(name: str, declared: str) -> Kind {
+    let mime = std.text.lower(declared.split(";")[0].trim())
+    if mime.starts_with("image/") { return .Picture }
+    if mime.starts_with("video/") { return .Video }
+    if mime.starts_with("audio/") { return .Audio }
+    if mime.starts_with("model/") { return .Model }
+    match mime {
+        "application/pdf" => return .Pdf
+        "text/markdown" => return .Markdown
+        "text/html" | "application/xhtml+xml" => return .Html
+        "" | "application/octet-stream" => {}
+        _ => return .Other
+    }
+    let dot = std.text.rfind(name, ".") ?? return .Other
+    match std.text.lower(name[dot + 1..]) {
+        "png" | "jpeg" | "jpg" | "webp" | "heif" | "heic" | "gif" | "avif" | "bmp" | "tiff" | "tif" => .Picture
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" => .Video
+        "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "opus" | "aif" | "aiff" => .Audio
+        "pdf" => .Pdf
+        "glb" | "gltf" | "usdz" | "obj" | "stl" => .Model
+        "md" | "markdown" => .Markdown
+        "htm" | "html" => .Html
+        _ => .Other
+    }
+}
