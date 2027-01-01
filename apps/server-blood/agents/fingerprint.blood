@@ -20,7 +20,7 @@ pub fn Agents.read_fingerprint(agents: Agents, params: server.values.Value) -> s
 
 fn program_mark(harness: str, program: Option<str>, env: server.environment.Environment, home: str) -> str needs { server.harness.Locating } {
     let hash = std.crypto.Sha256.new()
-    if program is .Some(path) { hash.update(std.bytes.of_str("$path\0${version_of(path)}")) }
+    if program is .Some(path) { hash.update(std.bytes.of_str("$path\0${server.harness.program_identity(path)}")) }
     if places_of(harness, env, home) is .Some(places) {
         add_files(mut hash, places.home, places.files)
         add_skills(mut hash, places.home)
@@ -38,11 +38,6 @@ fn project_mark(harness: str, folder: str, home: str) -> str needs { std.sys.Fs 
         for owner in SKILL_OWNERS { add_skills(mut hash, server.files.join(parent, owner)) }
     }
     std.enc.hex_str(hash.finish())
-}
-
-priv fn version_of(path: str) -> str needs { server.harness.Locating } {
-    let .Ok(info) = try server.files.target_info(path) else { return "" }
-    "${server.files.inode_of(path)}:${info.len}:${info.modified.ns}"
 }
 
 priv fn places_of(harness: str, env: server.environment.Environment, home: str) -> Option<SettingsPlaces> {

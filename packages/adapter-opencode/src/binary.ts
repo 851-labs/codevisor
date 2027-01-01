@@ -7,6 +7,8 @@ import {
   OPENCODE_INSTALL_PATH
 } from "@codevisor/agent-runtime"
 
+import { ASSUMED_VERSION, wasTooSlow } from "./version.js"
+
 export interface OpenCodeBinaryDeps {
   readonly candidates?: (env: NodeJS.ProcessEnv) => ReadonlyArray<string>
   readonly readVersion?: (path: string) => string | undefined
@@ -36,7 +38,8 @@ const defaultReadVersion = (path: string): string | undefined => {
       encoding: "utf8",
       timeout: 5_000
     })
-  } catch {
+  } catch (cause) {
+    if (wasTooSlow(cause)) return ASSUMED_VERSION
     output = undefined
   }
   versions.set(path, { identity, ...(output === undefined ? {} : { output }) })
