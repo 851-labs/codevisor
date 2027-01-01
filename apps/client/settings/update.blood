@@ -16,6 +16,18 @@ pub fn State.on(
         .Search(query) => out = s.find(query, known, mut cmds)
         .StepMatch(by) => out = s.step_match(by, known, mut cmds)
         .EnterPage => s.enter_page()
+        .Form(.TypeSecret(id, input)) => {
+            if s.place is .Plugins {
+                if s.form.hold(id, move input, s.page) {
+                    return [Out.Page(.Plugin(.Submit))]
+                }
+            } else {
+                let done = cmds.scope(
+                    { (move m: form.Msg<pages.Msg>) -> Msg => .Form(move m) }
+                ) { mut c => s.form.on(.TypeSecret(id, move input), s.page, mut c) }
+                if move done is .Some(.Sent(msg, given)) { return s.run(move msg, given, mut cmds) }
+            }
+        }
         .Form(m) => {
             // A click can submit the page before the focused field sends its blur message.
             if m is .Send(.Skill(.Save), _) | .Send(.Plugin(.Submit), _) { out = s.leave_page(mut cmds) }

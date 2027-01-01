@@ -107,3 +107,7 @@ priv fn Match.item(m: Match) -> kit.navigation.Item {
 priv const MATCH_HEIGHT: f32 = 40.0
 fn State.query(s: State) -> str { if s.search is .Found { query, .. } { query.clone() } else { "" } }
 pub fn State.place(s: State) -> places.Place { s.place }
+
+pub fn State.entered(s: State) -> Vec<str> { s.form.entered() }
+pub fn State.clear_credentials(mut s: State) { s.form.clear_group() }
+pub fn State.take_credentials(mut s: State) -> Vec<(str, str)> { s.form.take_group() }

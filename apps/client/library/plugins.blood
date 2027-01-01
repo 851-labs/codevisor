@@ -1,6 +1,9 @@
 namespace client.library
 
-pub struct PluginQuestion { priv action: client.workspaces.PluginRequest }
+pub struct PluginQuestion {
+    priv action: client.workspaces.PluginRequest
+    priv fields: Vec<(str, str)> = []
+}
 impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
     fn request(q: Self) -> api.Request {
         match q.action {
@@ -27,14 +30,20 @@ impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
             .Guide(id) => api.get_plugin_account_guide(id, "new")
             .Visit(url) => api.Request { method: .Get, path: OPEN_PAGE.clone(), body: url.clone() }
             .Configure(_, catalog, _) => api.get_plugins_catalog_item(catalog)
-            .SaveAccount(id, mode, body) => match mode {
-                .New(_) => api.post_plugin_accounts(id, body)
-                .Existing(account) => api.put_plugin_account(id, account.id, body)
+            .SaveAccount(id, mode, body) => {
+                let wire = body.clone()
+                q.fill(mut wire.values)
+                match mode {
+                    .New(_) => api.post_plugin_accounts(id, wire)
+                    .Existing(account) => api.put_plugin_account(id, account.id, wire)
+                }
             }
             .SignIn(id, .Again(_, _, body)) | .SignIn(id, .Add(_, body)) => {
                 let request = api.post_plugin_accounts_oauth_start(id, api.StartPluginAccountOAuthRequest {})
+                let values = body.values.clone()
+                q.fill(mut values)
                 request.body = std.json.encode(Authorization {
-                    label: body.label.clone(), values: body.values.clone()
+                    label: body.label.clone(), values
                     account_id: if q.action is .SignIn(_, .Again(account, _, _)) {
                         .Some(account.clone())
                     } else { .None }
@@ -73,6 +82,21 @@ priv fn server_body(d: client.workspaces.ServerDraft) -> api.CreateMcpServerRequ
 priv fn PluginQuestion.decode(
     q: PluginQuestion, reply: api.Reply
 ) -> Result<client.workspaces.PluginAnswer, api.Failure> {
+    if reply is .Failed(.Refused { message, .. }) &&
+        (q.action is .SaveAccount(_, _, _) | .SignIn(_, .Add(_, _)) | .SignIn(_, .Again(_, _, _))) {
+        for (name, _) in q.fields {
+            if name == "credential-$message" { return .Ok(.Rejected(name[11..].clone())) }
+        }
+        if q.action is .SaveAccount(_, _, body) | .SignIn(_, .Add(_, body)) | .SignIn(_, .Again(_, _, body)) {
+            for (key, _) in body.values.entries() {
+                if key == message { return .Ok(.Rejected(key.clone())) }
+            }
+        }
+        return .Ok(.Rejected(""))
+    }
+    if !q.fields.is_empty() && reply is .Failed(_) {
+        return .Err(.Interrupted { reason: "Check the account before trying again." })
+    }
     match q.action {
         .Chrome(_) => .Ok(.Chrome(reply.read<ChromeConfiguration>()?.offer()))
         .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
@@ -107,8 +131,10 @@ priv fn PluginQuestion.decode(
 pub layer LivePlugins(
     line: view Mutex<client.calls.Line<PluginQuestion, client.workspaces.PluginEvent>>
 ): client.workspaces.Plugins {
-    fn ask(machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest) -> core.RequestId {
-        line.with { mut l => l.ask(machine, PluginQuestion { action: request.clone() }) }
+    fn ask(
+        machine: client.workspaces.MachineId, request: client.workspaces.PluginRequest, fields: Vec<(str, str)>
+    ) -> core.RequestId {
+        line.with { mut l => l.ask(machine, PluginQuestion { action: request.clone(), fields: fields.clone() }) }
     }
     fn take_events() -> Vec<client.workspaces.PluginEvent> { line.with { mut l => l.take_events() } }
 }
@@ -148,4 +174,32 @@ test "only an available disconnected browser with an installer offers setup" {
     assert c.offer() == .Connected
     c.chrome_available = false
     assert c.offer() == .Unavailable
+}
+
+priv fn PluginQuestion.fill(q: PluginQuestion, mut values: std.Map<str, api.Json>) {
+    for (key, text) in q.fields {
+        if key.starts_with("credential-") { let _ = values.insert(key[11..].clone(), api.Json.of(text)) }
+    }
+}
+
+test "the service combines two secrets in one submission without adding either to the public request" {
+    let body = api.SavePluginAccountRequest { values: std.Map.new() }
+    let q = PluginQuestion {
+        action: .SaveAccount("sample", .New([]), body)
+        fields: [("credential-app", "sample-one"), ("credential-token", "sample-two")]
+    }
+    let wire = std.json.decode<api.SavePluginAccountRequest>(q.request().body)?
+    assert wire.values.get("app")? == api.Json.of("sample-one")
+    assert wire.values.get("token")? == api.Json.of("sample-two")
+    assert q.action is .SaveAccount(_, _, public) && public.values.is_empty()
+}
+
+test "a refusal with an unknown field cannot become an error report containing provider text" {
+    let q = PluginQuestion {
+        action: .SaveAccount("sample", .New([]), api.SavePluginAccountRequest { values: std.Map.new() })
+        fields: [("credential-token", "report-probe")]
+    }
+    let reply = api.Reply.Failed(.Refused { status: 400, message: "report-probe" })
+    assert q.decode(reply) is .Ok(.Rejected(key)) && key.is_empty()
+    assert q.decode(.Failed(.Refused { status: 400, message: "token" })) is .Ok(.Rejected(key)) && key == "token"
 }

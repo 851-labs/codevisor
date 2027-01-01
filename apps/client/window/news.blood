@@ -25,7 +25,7 @@ pub fn Msg.has_echo(m: Msg) -> bool {
     m is .Page(_, .Content { msg: .Shell(.Event(.Answer(_, .Ok(.Output { .. })))), .. })
 }
 /// All that is new since the last turn. Each service has a line here, and none of them waits.
-pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
+pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     let out: Vec<Msg> = []
     let updates = client.workspaces.MachineService.take_updates()
     // Register no new request against a pane that is about to discard its previous read.

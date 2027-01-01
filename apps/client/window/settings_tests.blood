@@ -110,3 +110,40 @@ test "a command closes the settings and then does its work" {
     d.key(.Char('n'), CMD)
     assert title(d) == "closed" && d.shows("What should we build?")
 }
+
+priv layer NoPluginWrites: client.preferences.Store {
+    fn take_changes() -> Vec<client.preferences.Update> { [] }
+    fn save(
+        _id: core.RequestId, _setting: client.preferences.Setting, _value: client.preferences.Value
+    ) -> client.preferences.Answer {
+        assert false
+        .Failed("Unexpected preference write")
+    }
+}
+
+test "plugin credentials never reach the client.sqlite settings store" {
+    let d = open_settings()
+    provide { NoPluginWrites, client.samples.Computer, client.samples.Skills, client.samples.Plugins } {
+        d.send_msg(.OpenSettings(client.settings.places.Link { place: .Plugins }))
+        for _ in 0..3 { for m in move d.page.state.learned() { d.send_msg(m) } }
+        for name in ["Notebook", "Accounts", "Add Account"] {
+            d.advance_ms(300)
+            d.click(name)
+            for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }
+        }
+        d.advance_ms(300)
+        assert d.tab_to("Workspace")
+        d.type_text("Research")
+        assert d.tab_to("App key")
+        d.type_text("store-probe-one")
+        d.click("Continue")
+        d.advance_ms(300)
+        assert d.tab_to("Access token")
+        d.type_text("store-probe-two")
+        assert d.page.state.settings is .Some(page) && page.entered().len() == 2
+        d.click("Save")
+        for m in move d.page.state.learned() { d.send_msg(m) }
+        assert d.page.state.settings is .Some(page) && page.entered().is_empty()
+        for _ in 0..5 { for m in move d.page.state.learned() { d.send_msg(m) } }
+    }
+}

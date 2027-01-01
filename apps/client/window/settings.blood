@@ -47,7 +47,14 @@ fn State.on_settings(mut s: State, move m: client.settings.Msg, mut cmds: ui.Cmd
                 s.chosen.preferences.retry(setting)
                 s.apply_preference(setting)
             }
-            .Page(.Plugin(action)) => s.chosen.plugins.on(move action)
+            .Page(.Plugin(action)) => {
+                let typed = if s.settings is .Some(open) { open.entered() } else { [] }
+                s.chosen.plugins.act(move action, typed)
+                if !s.chosen.plugins.collecting() && move s.settings.take() is .Some(open) {
+                    open.clear_credentials()
+                    s.settings = .Some(move open)
+                }
+            }
             .Page(.Skill(action)) => s.chosen.skills.on(move action)
             .Page(.Begin(task)) => s.chosen.device.begin(move task)
             .Page(.Go(link)) => links.push(move link)
@@ -110,13 +117,20 @@ fn State.learn(mut s: State, move what: Learned, now: u64) {
     s.refresh_settings(now)
 }
 /// Asks the store and this computer once a turn, for what came in and for what they were asked to do.
-fn State.learned(s: State) -> Vec<Msg> needs {
+fn State.learned(mut s: State) -> Vec<Msg> needs {
     client.preferences.Store, client.device.Host, client.workspaces.Skills, client.workspaces.Plugins
 } {
     let out = [Msg.Learned(.Preference(move u)) for u in move s.chosen.preferences.take_updates()]
     for u in move s.chosen.device.take_updates() { out.push(.Learned(.Device(move u))) }
     let show = s.settings is .Some(page) && page.place() is .Plugins
-    for u in move s.chosen.plugins.news(show, s.known.machines) { out.push(.Learned(.Plugin(move u))) }
+    let submission: Vec<(str, str)> = []
+    if show && s.chosen.plugins.ready_to_send(s.known.machines) {
+        if move s.settings.take() is .Some(settings) {
+            submission = settings.take_credentials()
+            s.settings = .Some(move settings)
+        }
+    }
+    for u in move s.chosen.plugins.news(show, s.known.machines, move submission) { out.push(.Learned(.Plugin(move u))) }
     let open = s.settings is .Some(page) && page.place() is .Skills
     for u in move s.chosen.skills.news(open, s.known.machines) { out.push(.Learned(.Skill(move u))) }
     out

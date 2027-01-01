@@ -1,0 +1,24 @@
+/// A group stays in the secure controls across guide steps. Only the service handoff takes their contents.
+namespace client.settings.form
+
+pub fn State.hold<M>(mut s: State, id: str, move input: kit.SecretMsg, page: client.settings.rows.Page<M>) -> bool {
+    let r = page.row(id) ?? return false
+    if !(r.control is .Secret { .. }) || (r.state is .Saving | .Off { .. }) { return false }
+    for field in mut s.grouped {
+        if field.0 == id { return field.1.on(move input) is .Submit }
+    }
+    let typed = kit.SecretState.new()
+    let submit = typed.on(move input) is .Submit
+    s.grouped.push((id.clone(), move typed))
+    submit
+}
+pub fn State.entered(s: State) -> Vec<str> { [f.0.clone() for f in s.grouped if !f.1.is_empty()] }
+pub fn State.clear_group(mut s: State) { s.grouped = [] }
+pub fn State.take_group(mut s: State) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for field in mut s.grouped {
+        if !field.1.is_empty() { out.push((field.0.clone(), field.1.take())) }
+    }
+    s.clear_group()
+    out
+}

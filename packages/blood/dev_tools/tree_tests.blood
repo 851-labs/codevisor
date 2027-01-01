@@ -81,3 +81,15 @@ test "only an alert with a box can be answered with it ticked" {
     assert can_pick(asks, 1) && can_pick(asks, 1 | ui.engine.ALERT_TICKED) && !can_pick(plain, 1 | ui.engine.ALERT_TICKED)
     assert !can_pick(asks, 3 | ui.engine.ALERT_TICKED)
 }
+
+test "neither drive tree format includes values or lengths of multiple plugin secrets" {
+    let first = one(1, 0, .SecretField, "App key")
+    let second = one(2, 0, .SecretField, "Access token")
+    first.value = "first-probe"
+    second.value = "second-probe"
+    let controls: Vec<ui.Found> = [first, second]
+    let numbers = ControlNumbers.new()
+    assert !text(controls, mut numbers, false).contains("probe")
+    assert !text(controls, mut numbers, true).contains("probe")
+    assert !json(controls, mut numbers).contains("probe")
+}

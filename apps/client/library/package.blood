@@ -3,6 +3,7 @@ Package {
     name: "client.library"
     caps: [.Clock, .Scheduler, .Process, .Net, .Random]
     deps: [
+        Dep { name: "http_client", caps: [.Net, .Random, .Scheduler] }
         Dep { name: "api.live", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "api" }, Dep { name: "client.workspaces" }, Dep { name: "core" }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }
