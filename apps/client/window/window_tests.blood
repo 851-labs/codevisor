@@ -610,6 +610,9 @@ test "clone access, a sign-in code and a background result all keep the same tar
         d.click("Sign In")
         for i in 0..3 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Copy Code") && d.shows("DEMO-CODE")
+        d.click("Open in Browser")
+        for _ in 0..2 { for m in move d.page.state.take_news() { d.send_msg(m) } }
+        assert d.shows("Open Again") && d.shows("Copy Code")
         d.advance_ms(1200)
         for i in 0..5 { for m in move d.page.state.take_news() { d.send_msg(m) } }
         assert d.shows("Cloning repository…")

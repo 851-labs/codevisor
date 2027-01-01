@@ -41,8 +41,12 @@ pub fn State.take_news(mut s: State) -> Vec<Msg> needs { News } {
     if move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.find.Search.take_events() { events.push(.Found(move e)) }
-    for e in move client.links.Browser.take_events() { events.push(.Browser(e)) }
     for e in move client.chats.Bodies.take_events() { events.push(.Body(move e)) }
+    for e in move client.links.Browser.take_events() {
+        if s.adding.accepts(e) { out.push(.AddProject(.Git(.Verify(.Answer(e))))) }
+        else { events.push(.Browser(e)) }
+    }
+    if move s.adding.verify() is .Some(m) { out.push(.AddProject(move m)) }
     for e in move client.models.Models.take_events() {
         if s.draft.accepts(e) { out.push(.Draft(.Compose(.Model(move e)))) }
         else { events.push(.Model(move e)) }
