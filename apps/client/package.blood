@@ -12,6 +12,7 @@ Package {
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }
         Dep { name: "client.window", allow_ffi: true }, Dep { name: "client.samples", allow_ffi: true }
         Dep { name: "client.settings", allow_ffi: true }, Dep { name: "client.settings.places" }
+        Dep { name: "client.settings.pages", allow_ffi: true }
         Dep { name: "client.workspaces" }
         Dep { name: "client.preferences" }, Dep { name: "client.device" }, Dep { name: "client.account" }
         Dep { name: "client.harnesses" }, Dep { name: "client.machines" }, Dep { name: "client.projects" }

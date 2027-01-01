@@ -1,77 +1,91 @@
 /// `./b pictures`: the window as it looks with made-up work, compared with the approved pictures in
-/// apps/client/pictures. A new state of the window that has a look of its own gets a case here.
+/// apps/client/pictures. A new state of the window that has a look of its own gets a line here.
 namespace client
 
-@derive(Copy, Eq, Show, std.Variants) enum Picture {
-    NewChat, Tabs, Split, Drawer, Review, Files, Editor, Palette
-    Settings, Appearance, Notifications, Shortcuts, Developer, SettingsSearch, NarrowSettings
-    Harnesses, HarnessesLoading, HarnessesOffline, Harness, HarnessSignIn
+/// `steps` is what somebody does to get there.
+struct Picture {
+    name: str
+    steps: Vec<window.Msg>
+    /// The machines that are there.
+    world: samples.World = .Usual
+    /// As the window opens at first, if it isn't said.
+    width: Option<f32> = .None
 }
-priv fn Picture.name(p: Picture) -> str {
-    match p {
-        .Editor => "editor", .Files => "files", .Review => "review"
-        .Settings => "settings", .Appearance => "settings-appearance", .Notifications => "settings-notifications"
-        .Shortcuts => "settings-shortcuts", .Developer => "settings-developer"
-        .SettingsSearch => "settings-search", .NarrowSettings => "settings-narrow"
-        .Harnesses => "settings-harnesses", .HarnessesLoading => "settings-harnesses-loading"
-        .HarnessesOffline => "settings-harnesses-offline"
-        .Harness => "settings-harness", .HarnessSignIn => "settings-harness-sign-in"
-        .NewChat => "new-chat", .Tabs => "tabs", .Split => "split", .Drawer => "drawer", .Palette => "palette"
-    }
+priv const NARROW: f32 = 600.0
+priv fn picture(name: str, move steps: Vec<window.Msg>) -> Picture { Picture { name: name.clone(), steps } }
+/// Of a page of the settings.
+priv fn of_page(name: str, place: settings.places.Place) -> Picture {
+    picture("settings-$name", [settings_page(place)])
 }
-fn picture_names() -> Vec<str> { [p.name() for p in Picture.values()] }
-/// What somebody does to get there.
-priv fn Picture.steps(p: Picture) -> Vec<window.Msg> {
-    let open = window.Msg.open(workspaces.WorkspaceId { text: samples.WITH_TABS.clone() })
-    match p {
-        .Editor => [
-            window.Msg.open(workspaces.WorkspaceId { text: "redesign-the-pricing-page" }), .Run("tab.next")
-        ]
-        .Settings | .NarrowSettings => [.Run("settings")]
-        .Appearance => [settings_page(.Appearance)], .Notifications => [settings_page(.Notifications)]
-        .Shortcuts => [settings_page(.Shortcuts)], .Developer => [settings_page(.Developer)]
-        .SettingsSearch => [.Run("settings"), .Settings(.Search("sound"))]
-        .Harnesses | .HarnessesLoading | .HarnessesOffline => [settings_page(.Harnesses)]
-        .Harness => [settings_page(.Harness("claude-code"))]
-        .HarnessSignIn => [settings_page(.Harness("claude-code")), .Settings(.Form(.Send(.Server(.Harness(.Act(.SignIn {
-            machine: workspaces.MachineId { text: "studio" }, harness: "claude-code", account: .None
-        }))), .Press)))]
-        .Files => [open, window.Msg.files()]
-        .Review => [
-            window.Msg.open(workspaces.WorkspaceId { text: "fix-search-for-flag-emoji" }), .Run("tab.next")
-        ]
-        .NewChat => [], .Tabs => [open], .Split => [open, .Run("pane.split-right"), .Run("pane.split-down")]
-        .Drawer => [open, .Run("sidebar")], .Palette => [open, .Run("commands")]
-    }
+priv fn all_pictures() -> Vec<Picture> {
+    let out = window_pictures()
+    out.append_move(settings_pictures())
+    out
 }
-priv fn settings_page(move place: settings.places.Place) -> window.Msg {
-    .OpenSettings(settings.places.Link { place })
+priv fn window_pictures() -> Vec<Picture> {
+    let tabs = { () -> window.Msg => open(samples.WITH_TABS) }
+    [
+        picture("new-chat", []), picture("tabs", [tabs()])
+        picture("split", [tabs(), .Run("pane.split-right"), .Run("pane.split-down")])
+        Picture { width: .Some(NARROW), ..picture("drawer", [tabs(), .Run("sidebar")]) }
+        picture("review", [open("fix-search-for-flag-emoji"), .Run("tab.next")])
+        picture("files", [tabs(), window.Msg.files()])
+        picture("editor", [open("redesign-the-pricing-page"), .Run("tab.next")])
+        picture("palette", [tabs(), .Run("commands")])
+    ]
 }
-/// The machines that are there.
-priv fn Picture.world(p: Picture) -> samples.World {
-    match p {
-        .HarnessesLoading => .Waiting, .HarnessesOffline => .Offline
-        .NewChat | .Tabs | .Split | .Drawer | .Review | .Files | .Editor | .Palette | .Settings | .Appearance
-        | .Notifications | .Shortcuts | .Developer | .SettingsSearch | .NarrowSettings | .Harnesses | .Harness
-        | .HarnessSignIn => .Usual
-    }
+priv fn settings_pictures() -> Vec<Picture> {
+    let studio = workspaces.MachineId { text: "studio" }
+    // No made-up service gives this number, so the answer with it comes from here. What a service did would stay so for
+    // the pictures after it.
+    let asked = core.RequestId.new(1_000_000)
+    [
+        picture("settings", [.Run("settings")]), of_page("appearance", .Appearance)
+        of_page("notifications", .Notifications), of_page("shortcuts", .Shortcuts), of_page("developer", .Developer)
+        picture("settings-search", [.Run("settings"), .Settings(.Search("sound"))])
+        Picture { width: .Some(NARROW), ..picture("settings-narrow", [.Run("settings")]) }
+        of_page("harnesses", .Harnesses)
+        Picture { world: .Waiting, ..of_page("harnesses-loading", .Harnesses) }
+        Picture { world: .Offline, ..of_page("harnesses-offline", .Harnesses) }
+        of_page("harness", .Harness("claude-code"))
+        picture("settings-harness-sign-in", [
+            settings_page(.Harness("claude-code"))
+            control(.Harness(.Act(.SignIn { machine: studio, harness: "claude-code", account: .None })))
+        ])
+        of_page("account", .Account)
+        picture("settings-account-signed-out", [
+            settings_page(.Account), .Learned(.Data(.Account(.Sent(.Session, asked))))
+            .Learned(.Data(.Account(.Event(.Loaded(asked, .Ok(.SignedOut))))))
+        ])
+        of_page("skills", .Skills), of_page("skill", .Skill("deploy")), of_page("skills-add", .AddSkills)
+        of_page("plugins", .Plugins), of_page("plugin", .Plugin("computer")), of_page("plugins-catalog", .PluginCatalog)
+        picture("settings-plugin-connect", [
+            settings_page(.Plugin("errors")), control(.Plugin(.Act(.Connect(.Plugin("errors")))))
+        ])
+        of_page("plugin-inside", .InsidePlugin("issues")), of_page("plugins-server", .AddServer)
+        of_page("machines", .Machines), of_page("machine", .Machine("studio"))
+        of_page("projects", .Projects), of_page("project", .Project("github.com/example/ledger"))
+        of_page("sandboxes", .Sandboxes), of_page("sandbox-size", .Size("gpu"))
+        of_page("sandbox-vendors", .Vendors), of_page("sandbox-provider", .NewProvider("cloud"))
+        picture("settings-voice", [.Settings(.Form(.Send(.Choose(.Voice), .Switch(true)))), settings_page(.Voice)])
+    ]
 }
-/// The others are of a window as it opens at first.
-priv fn Picture.width(p: Picture) -> f32 {
-    match p {
-        .Drawer | .NarrowSettings => 600.0
-        .Editor | .Files | .Review | .NewChat | .Tabs | .Split | .Palette | .Settings | .Appearance | .Notifications
-        | .Shortcuts | .Developer | .SettingsSearch | .Harnesses | .HarnessesLoading | .HarnessesOffline | .Harness
-        | .HarnessSignIn => window.DEFAULT_SIZE.w
-    }
+fn picture_names() -> Vec<str> { [p.name.clone() for p in all_pictures()] }
+priv fn open(workspace: str) -> window.Msg { window.Msg.open(workspaces.WorkspaceId { text: workspace.clone() }) }
+priv fn settings_page(place: settings.places.Place) -> window.Msg {
+    .OpenSettings(settings.places.Link { place: place.clone() })
 }
+/// As if somebody pressed it.
+priv fn control(move m: settings.pages.ServerMsg) -> window.Msg { .Settings(.Form(.Send(.Server(move m), .Press))) }
 
 fn App.start_pictures(mut a: App, names: Vec<str>, approve: bool) fails { ArgumentError } {
     for name in names {
         if !picture_names().contains(name) { fail ArgumentError { reason: "there is no picture called $name" } }
     }
     for look in [ui.Appearance.Light, ui.Appearance.Dark] {
-        for p in Picture.values() { if names.is_empty() || names.contains(p.name()) { a.pictures.push((p, look)) } }
+        for p in move all_pictures() {
+            if names.is_empty() || names.contains(p.name) { a.pictures.push((move p, look)) }
+        }
     }
     // The next one is taken from the end.
     a.pictures.reverse()
@@ -110,12 +124,12 @@ fn App.next_picture(
     // With nothing drawn, the focus and all motion of the last one are gone. So its place in the row doesn't matter.
     ui.dispatch_with(mut w, mut a, .Start, { _a, mut _v => {} }, on)
     let tools = std.mem.replace(mut a.window.tools, dev_tools.tools.DevTools.new())
-    a.window = window.State.new(samples.machines_of(picture.world()))
+    a.window = window.State.new(samples.machines_of(picture.world))
     a.window.tools = move tools
-    dev_tools.tools.resize_window(sh, ui.Size { w: picture.width(), h: window.DEFAULT_SIZE.h })
+    dev_tools.tools.resize_window(sh, ui.Size { w: picture.width ?? window.DEFAULT_SIZE.w, h: window.DEFAULT_SIZE.h })
     // They come with the next turn, when the window has its size.
     a.first = [.SetAppearance(look)]
-    for m in move picture.steps() { a.first.push(move m) }
-    a.next = .Stepping { name: "${picture.name()}-${if look is .Dark { "dark" } else { "light" }}", turns: 0 }
+    for m in move picture.steps { a.first.push(move m) }
+    a.next = .Stepping { name: "${picture.name}-${if look is .Dark { "dark" } else { "light" }}", turns: 0 }
     true
 }

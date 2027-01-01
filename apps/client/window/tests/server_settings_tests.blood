@@ -96,7 +96,7 @@ test "a number that is too large is refused on its row, and a good one is saved"
 test "a project that is deleted everywhere leads back to the list" {
     provide { client.samples.Everything } {
         let id = "github.com/example/ledger"
-        let d = open_at(.Project(id))
+        let d = open_at(.Project(id.clone()))
         use_control(mut d, .Project(.Act(.Begin { group: id, deed: .Delete { files: false } })), .Press)
         assert title(d) == "Projects" && !d.says("ledger")
     }
