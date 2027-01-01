@@ -29,9 +29,10 @@ pub fn folder_name_for(name: str) -> str {
 }
 
 pub fn is_inside(folder: str, path: str) -> bool {
-    let base = std.path.normalize(folder)
-    let wanted = std.path.normalize(path)
-    wanted == base || wanted.starts_with("$base/")
+    let base = server.files.normalized(folder)
+    let wanted = server.files.normalized(path)
+    if !wanted.starts_with(base) { return false }
+    wanted == base || std.path.is_sep_in(std.path.host_flavor(), std.bytes.of_str(wanted)[base.len()])
 }
 
 pub fn safe_child(folder: str, name: str) -> str fails { server.http.Refused } {
