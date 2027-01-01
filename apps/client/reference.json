@@ -4,6 +4,12 @@
   "simulator-settings": ["key enter", "press Device Settings…"],
   "new-chat": [],
   "command-palette": ["key cmd+k"],
+  "open-file": [
+    "press Add skin tones to the picker, unread",
+    "key cmd+t",
+    "press File",
+    "move 600 120"
+  ],
   "chat-done": ["press Add skin tones to the picker, unread", "move 620 110"],
   "chat-working": ["press Cache prompt prefixes between runs, working", "move 620 110"],
   "chat-media": ["press Show fan speed in the menu bar, working", "move 620 110"],

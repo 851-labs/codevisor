@@ -2,14 +2,14 @@
 
 ## Left
 
-- [ ] (M) Browse and search the current folder in Open File instead of entering a path by hand.
+- [ ] (M) Match Open File in light and dark while browsing a folder and searching. waits for client-look to publish Open File.
 - [ ] (S) Reopen one of the last 20 files for this machine and checkout. Move reopened files to the top and keep the order across restarts.
-- [ ] (S) In Open File, distinguish loading, searching, empty folders, no matches and failed listings. Retry, show hidden files and tell long paths apart.
+- [ ] (S) Verify an empty folder, a failed listing and retry on a live machine in Open File. Check long paths in a narrow split.
 - [ ] (S) Keep both the search limit and skipped folders visible with real results, even when there are matches.
 - [ ] (M) Reveal the active file when I switch tabs. Keep my selection and expanded folders when another tool changes the checkout.
 - [ ] (S) Tell an empty folder from a missing checkout, a folder I can’t read or an offline machine. Retry just the failed folder.
 - [ ] (S) Grow or shrink a selection with Shift, toggle individual rows and return to one row with an arrow key. Start a new name search after a pause.
-- [ ] (S) Use ⌘↑ for the parent, ⌘↓ or ⌘O to open and ⌘A to select all.
+- [ ] (S) Check ⌘↑, ⌘↓, ⌘O and ⌘A in the live inspector with a nested selection.
 - [ ] (M) Preview with Space or the menu, open permanently in a new tab or add the selection to chat without editing a saved attachment.
 - [ ] (M) Rename with Return or the menu and follow the new path in open tabs, drafts and nested folders.
 - [ ] (M) Use ⌘Delete to move local selections to Trash. Warn before permanently deleting remote selections and report anything that could not be removed.
