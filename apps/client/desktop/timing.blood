@@ -25,7 +25,10 @@ fn Timing.key_down(mut t: Timing, ns: u64) {
     if t.key is .Idle { t.key = .Pressed(ns) }
 }
 fn Timing.upload(mut t: Timing, number: u64) {
-    if number <= t.received { t = Timing {} }
+    // The host sends a still picture again, only sharper. It shows, but nothing new has come.
+    if number == t.received { return }
+    // A new connection counts from the start.
+    if number < t.received { t = Timing {} }
     t.received = number
     t.submission = .Waiting(number)
     if t.key is .Pressed(ns) { t.key = .Uploaded(ns) }

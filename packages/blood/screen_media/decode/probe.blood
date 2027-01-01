@@ -1,6 +1,20 @@
 namespace screen_media.decode
 
-pub enum Support { Missing, Hardware, Software }
+@derive(Copy, Eq) pub enum Support { Missing, Hardware, Software }
+
+/// What this computer can show. Trying the decoders takes a moment, so it happens once while the program runs.
+@derive(Copy, Eq) pub struct Formats { pub hevc: Support, pub h264: Support, pub full_color: bool }
+
+pub fn formats() -> Formats needs { Native } {
+    let known = Native.support(0)
+    if known == 0 {
+        known = Native.support(128 | probe(.Hevc).bits() | probe(.H264).bits() << 2
+            | if decodes_full_color() { 16 } else { 0 })
+    }
+    Formats { hevc: support(known & 3), h264: support(known >> 2 & 3), full_color: known & 16 != 0 }
+}
+priv fn Support.bits(s: Support) -> u64 { match s { .Missing => 0, .Hardware => 1, .Software => 2 } }
+priv fn support(bits: u64) -> Support { match bits { 1 => .Hardware, 2 => .Software, _ => .Missing } }
 
 /// Exercise the same parser, system decoder and RGBA conversion as a live tile.
 /// Enumerating a codec alone can succeed when its transform cannot run.
@@ -11,6 +25,25 @@ pub fn probe(codec: screen_media.Codec) -> Support needs { Native } {
     if (try t.picture(red(codec), 64, 64, mut rgba)) is .Err(_) { return .Missing }
     if rgba.len() != 16384 || rgba[0] < 210 || rgba[1] > 45 || rgba[2] > 45 || rgba[3] != 255 { return .Missing }
     if t.hardware() { .Hardware } else { .Software }
+}
+
+/// Whether pictures with the full color of each pixel (HEVC 4:4:4) come out too. Text in color is blurred without it.
+pub fn decodes_full_color() -> bool needs { Native } {
+    let .Ok(t) = move (try Tile.for_codec(.Hevc)) else { return false }
+    defer Tile.close(move t)
+    let .Ok(image) = try t.image(full_color(), 64, 64) else { return false }
+    Native.release(image)
+    true
+}
+
+/// The key picture that the Swift app tries its decoder with.
+priv fn full_color() -> Vec<u8> {
+    [
+        0,0,0,23,64,1,12,1,255,255,4,8,0,0,3,0,190,8,0,0,3,0,0,30,21,192,144,0,0,0,30,66,1,1,4,
+        8,0,0,3,0,190,8,0,0,3,0,0,30,144,2,132,8,56,24,124,64,175,114,44,168,128,0,0,0,7,68,1,
+        192,44,188,20,201,0,0,0,36,40,1,175,16,139,88,234,149,220,127,255,152,73,175,254,14,49,
+        63,237,217,236,148,46,184,49,9,37,192,145,48,43,71,130,239,147,226,
+    ]
 }
 
 /// Single solid-red 64 × 64 refreshes without encoder information SEI.

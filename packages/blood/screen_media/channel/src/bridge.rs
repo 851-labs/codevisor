@@ -55,11 +55,6 @@ impl Bridge {
                     anyhow::bail!("not open")
                 };
                 match operation {
-                    4 => Ok(match session.inbox.try_recv() {
-                        Ok(data) => data,
-                        Err(mpsc::error::TryRecvError::Disconnected) => vec![0],
-                        Err(mpsc::error::TryRecvError::Empty) => vec![],
-                    }),
                     5 if bytes.len() == 9 && bytes[0] < 8 => {
                         session
                             .media
@@ -104,6 +99,8 @@ impl Bridge {
 
 enum Channel {
     Screen(Box<Bridge>),
+    /// Everything that comes in for one viewer. Its owner waits here while another thread sends.
+    Feed(mpsc::Receiver<Vec<u8>>),
     Voice(Box<voice::Peer>),
 }
 struct Worker {
@@ -112,9 +109,24 @@ struct Worker {
 }
 
 impl Worker {
+    fn handle(channel: Channel) -> u64 {
+        Box::into_raw(Box::new(Worker { channel, reply: vec![] })) as u64
+    }
+
+    /// The feed ends by itself when the viewer closes: its senders go away with the session.
+    fn feed(&mut self) -> Option<u64> {
+        let Channel::Screen(screen) = &mut self.channel else { return None };
+        let State::Watching(session) = &mut screen.state else { return None };
+        session.inbox.take().map(|inbox| Worker::handle(Channel::Feed(inbox)))
+    }
+
     fn call(&mut self, operation: u64, input: &[u8]) -> Result<Vec<u8>> {
         match &mut self.channel {
             Channel::Screen(screen) => screen.call(operation, input),
+            Channel::Feed(inbox) => {
+                anyhow::ensure!(operation == 4, "a feed only receives");
+                Ok(inbox.blocking_recv().unwrap_or_else(|| vec![0]))
+            }
             Channel::Voice(peer) => peer.call(operation, input),
         }
     }
@@ -142,9 +154,7 @@ unsafe extern "C" fn cv_media_v1(
             } else {
                 voice::Peer::open().map(|s| Channel::Voice(Box::new(s)))
             };
-            return channel.map_or(0, |channel| {
-                Box::into_raw(Box::new(Worker { channel, reply: vec![] })) as u64
-            });
+            return channel.map_or(0, Worker::handle);
         }
         if handle == 0 {
             return 0;
@@ -158,6 +168,9 @@ unsafe extern "C" fn cv_media_v1(
             return 1;
         }
         let b = unsafe { &mut *(handle as *mut Worker) };
+        if op == 9 {
+            return b.feed().unwrap_or(0);
+        }
         if op == 98 {
             if len != b.reply.len() || len == 0 || out.is_null() {
                 return 0;

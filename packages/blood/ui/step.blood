@@ -73,9 +73,15 @@ pub struct KeyBind {
 }
 
 /// When a binding hears a key: after what has the keyboard, before it (`View.key_first`), or before it and
-/// whatever the key is (`View.any_key`). `Hold` hears none and only keeps them in the window (`View.hold_keys`).
+/// whatever the key is (`View.any_key`). `Hold` hears none and only keeps them in the window (`View.hold_keys`), and
+/// `Raw` also keeps the system from making text of them (`View.raw_keys`).
 @derive(Eq, Show, Copy)
-pub enum KeyTurn { Normal, First, Any, Hold }
+pub enum KeyTurn { Normal, First, Any, Hold, Raw }
+
+/// Who gets a key first: the menu bar and input methods, or the window. `Raw` is the window too, and a key that would
+/// type something comes as `InputKind.Key` with its place on the keyboard.
+@derive(Eq, Show, Copy)
+pub enum KeyHold { Free, Window, Raw }
 
 namespace ui
 
@@ -1632,7 +1638,7 @@ priv fn Scene.step_finish_ops<Msg, S: ui.engine.Backend, T: ui.engine.TextSystem
             w.last_projects_paint = projects_paint
         }
         w.slab.ran.push(ui.engine.Phase.Paint)
-        w.slab.shown.holds_keys = w.routing.staged.holds_keys(w.slab.v.decl)
+        w.slab.shown.key_hold = w.routing.staged.key_hold(w.slab.v.decl)
         ui.engine.Backend.present(mut shell, w.slab.v.decl, w.slab.shown, w.slab.out, kind)
         w.eph.cancel_ime = false
         if w.auto_confirm {
@@ -1972,6 +1978,7 @@ pub struct InputMeta {
     from_text: bool = false
     /// A move while no button is down.
     free: bool = false
+    physical: ui.PhysicalKey = ui.PhysicalKey {}
 }
 
 priv fn default_input_meta(ev: ui.Input) -> InputMeta {
@@ -2343,6 +2350,11 @@ priv fn make_pos_ev(move kind: ui.InputKind, x: f32, y: f32, rect: ui.Rect, mods
 
 priv fn make_focus_ev(move kind: ui.InputKind, rect: ui.Rect, mods: ui.Mods, time_ns: u64) -> ui.InputEvent {
     ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect, mods, time_ns }
+}
+
+/// With where the key is on the keyboard.
+priv fn key_ev(move kind: ui.InputKind, rect: ui.Rect, mods: ui.Mods, meta: InputMeta) -> ui.InputEvent {
+    ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect, mods, time_ns: meta.time_ns, physical: meta.physical }
 }
 
 /// The key that types `text`, if it is a single letter.
@@ -3008,7 +3020,7 @@ fn route_input_after_prefix<Msg: std.Clone>(mut d: InputDriver, mut w: ui.Scene<
                             move k
                         }
                         w.input_stashed = .Some(clone_input(ev))
-                        return start_probe(mut d, mut w, tgt.owner.key, .Key, make_focus_ev(move kind, rect, mods, meta.time_ns))
+                        return start_probe(mut d, mut w, tgt.owner.key, .Key, key_ev(move kind, rect, mods, meta))
                     }
                 }
             }
@@ -3514,14 +3526,14 @@ priv fn start_host_key_probe<Msg>(
         .None => return .None
     }
     if !member_wants_input(w.members, tgt.owner, flag) { return .None }
-    let ev = make_focus_ev(move kind, rect, d.input_meta.mods, d.input_meta.time_ns)
+    let ev = key_ev(move kind, rect, d.input_meta.mods, d.input_meta)
     .Some(start_probe(mut d, mut w, tgt.owner.key, .NotifyOnly, move ev))
 }
 
 priv fn begin_host_key<Msg>(
-    mut w: ui.Scene<Msg>, extra: PendingHostKey, mods: ui.Mods, time_ns: u64,
+    mut w: ui.Scene<Msg>, extra: PendingHostKey, mods: ui.Mods, time_ns: u64, physical: ui.PhysicalKey
 ) -> (InputDriver, Pump<Msg>) {
-    let d = InputDriver { floor: w.cmd_pending.len(), input_meta: InputMeta { mods, time_ns } }
+    let d = InputDriver { floor: w.cmd_pending.len(), input_meta: InputMeta { mods, time_ns, physical } }
     if focused_input_target(w) is .Some((tgt, rect)) {
         if w.eph.input_focused != .Some(tgt) && try_sync_input_focus(mut d, mut w) is .Some(p) {
             d.pending_extra = extra
@@ -3539,13 +3551,15 @@ priv fn begin_host_key<Msg>(
 }
 
 fn InputDriver.begin_key_up<Msg>(
-    mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods, time_ns: u64,
+    mut w: ui.Scene<Msg>, key: ui.KeyIn, mods: ui.Mods, time_ns: u64, physical: ui.PhysicalKey = ui.PhysicalKey {}
 ) -> (InputDriver, Pump<Msg>) {
-    begin_host_key(mut w, .KeyUp { key }, mods, time_ns)
+    begin_host_key(mut w, .KeyUp { key }, mods, time_ns, physical)
 }
 
-fn InputDriver.begin_mods<Msg>(mut w: ui.Scene<Msg>, mods: ui.Mods, time_ns: u64) -> (InputDriver, Pump<Msg>) {
-    begin_host_key(mut w, .Mods, mods, time_ns)
+fn InputDriver.begin_mods<Msg>(
+    mut w: ui.Scene<Msg>, mods: ui.Mods, time_ns: u64, physical: ui.PhysicalKey = ui.PhysicalKey {}
+) -> (InputDriver, Pump<Msg>) {
+    begin_host_key(mut w, .Mods, mods, time_ns, physical)
 }
 
 priv fn finish_up_captured_hover<Msg>(mut d: InputDriver, mut w: ui.Scene<Msg>, target: InputTarget, button: ui.Button, started_on_top: bool, x: f32, y: f32) {

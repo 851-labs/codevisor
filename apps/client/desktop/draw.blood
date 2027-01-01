@@ -74,6 +74,7 @@ fn State.draw_content(s: State, size: ui.Size, left: f32, right: f32, p: kit.Pal
                 v.describe_name("Remote desktop")
                 v.describe_role(.Group)
                 if s.connection.accepts_input() {
+                    if s.transport is .Native(_) && s.has_keyboard { v.raw_keys() }
                     let local = s.local_screenshots
                     v.on_input { move e =>
                         if e.kind is .Key { key: .F { n: 6 }, .. } { return .Pass }

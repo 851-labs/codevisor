@@ -10,7 +10,7 @@ struct Pointer {
 }
 
 fn Pointer.frame(mut p: Pointer, event: client.desktops.Event) {
-    if event is .Picture { frame, .. } {
+    if event is .Picture { frame: .Pixels(frame), .. } {
         let next = FrameSize { width: frame.width.to_u64(), height: frame.height.to_u64() }
         if p.size != .Some(next) {
             p.size = .Some(next)

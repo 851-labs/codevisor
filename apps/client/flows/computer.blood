@@ -26,8 +26,9 @@ fn App.preview_turn(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>) 
                 .Connection(.Off) => .Ended
                 .Connection(.Failed(reason)) => live_view.failed(reason)
                 .Notice(message) => .Failed(move message)
-                .Picture { frame, number } => {
+                .Picture { frame: image, number } => {
                     if !a.window.computer.expects(number) { continue }
+                    let .Pixels(frame) = move image else { continue }
                     let slot = ui.ExternalSlot { raw: PREVIEW_FRAME }
                     let width = frame.width.to_u64()
                     let height = frame.height.to_u64()

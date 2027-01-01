@@ -502,7 +502,7 @@ priv fn live_relayout_apply(mut st: LiveRelayoutBox, target_host: u64, modal_ev:
         st.out.hits, st.fields, st.stops, false, 0.0, 0.0, st.eph.focus, false)
     st.a11y.sync(st.decl, st.shown, st.eph, layout)
     st.ran.push(ui.engine.Phase.Paint)
-    st.shown.holds_keys = st.routing.staged.holds_keys(st.decl)
+    st.shown.key_hold = st.routing.staged.key_hold(st.decl)
     ui.engine.Backend.present(mut st.sh, st.decl, st.shown, st.out, kind)
     if !st.a11y.update.is_empty() { ui.engine.Backend.access(mut st.sh, st.a11y) }
     st.ran.push(ui.engine.Phase.Present)

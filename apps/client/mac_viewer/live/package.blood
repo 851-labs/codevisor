@@ -2,6 +2,7 @@
 Package {
     name: "client.mac_viewer.live"
     caps: [.Clock, .Random, .Scheduler]
+    test_caps: [.Net]
     deps: [
         Dep { name: "client.simulators" }
         Dep { name: "client.mac_viewer" }, Dep { name: "client.workspaces" }

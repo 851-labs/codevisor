@@ -36,7 +36,7 @@ test "Invalid acknowledgments, expiry and host refusal finish a clipboard send" 
 
 test "Revoking control discards pending clipboard bytes before a late acknowledgment" {
     let m = Media {
-        handle: 0, heartbeat: 8000, first_frame: 0
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
         connection: .Live { since_ms: 0, control: .Granted, tries: 0 }
         lease: .Granted(Input { lease: "scratch", heartbeat: 1000 })
     }

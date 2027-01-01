@@ -23,38 +23,44 @@ pub fn Layout.rows(l: Layout, stream: u8) -> u64 {
     if stream + 1 == l.count { l.height - start } else { l.stripe }
 }
 
-struct Stripe { stream: u8, rgba: Vec<u8> }
+struct Stripe { stream: u8, image: u64 }
 struct Group {
-    id: u32, mask: u8, waiting: u8
+    id: u32, mask: u8, waiting: u8, source_ns: u64
     decoded: Vec<Stripe> = []
 }
+/// Puts the strips of an update back together. An image is a number that the decoder gave and that somebody must
+/// release: this one owns those that it took, until they are in `take_done`.
 pub struct Assembly {
     priv layout: Layout
     priv pending: Vec<Group> = []
     priv last: Option<u32> = .None
-    priv known: u8 = 0
-    priv pixels: Vec<u8> = []
+    /// The newest image of each strip, from top to bottom. 0 before the first.
+    priv strips: Vec<u64>
+    priv done: Vec<u64> = []
+    priv source_ns: Option<u64> = .None
     priv pending_bytes: u64 = 0
     pub missing: u64 = 0
     pub released: u64 = 0
-    /// Complete pictures with new pixels. Refresh frames can repeat the entire canvas.
+    /// Pictures of something new. The host sends the same one again to make it sharper or to repair it.
     pub changes: u64 = 0
 }
+/// `Stale` and `Invalid` leave the image with the caller.
 pub enum Outcome { Waiting, Picture, Stale, Invalid }
 
 pub fn Assembly.new(first: Frame) -> Option<Assembly> {
     let layout = first.layout() ?? return .None
-    .Some(Assembly { layout })
+    .Some(Assembly { layout, strips: Vec.filled(layout.count.to_u64(), 0u64) })
 }
 
 priv fn before(a: u32, b: u32) -> bool { a != b && b.wrapping_sub(a) < 0x80000000 }
 priv fn Layout.mask(l: Layout) -> u8 { ((1u16 << l.count) - 1).to_u8() }
+priv fn Layout.bytes(l: Layout, stream: u8) -> u64 { l.width * l.rows(stream) * 4 }
 
 /// Supply decoded strips in per-stream order. Another stream may be several
 /// updates ahead. A newer strip on this stream supersedes an absent older one.
-pub fn Assembly.receive(mut a: Assembly, f: Frame, stream: u8, move rgba: Vec<u8>) -> Outcome {
+pub fn Assembly.receive(mut a: Assembly, f: Frame, stream: u8, image: u64) -> Outcome {
     let l = a.layout
-    if f.layout() != .Some(l) || stream >= l.count || rgba.len() != l.width * l.rows(stream) * 4 { return .Invalid }
+    if f.layout() != .Some(l) || stream >= l.count || image == 0 { return .Invalid }
     let bit = 1u8 << stream
     let mask = f.tiles & l.mask()
     if mask & bit == 0 { return .Invalid }
@@ -78,7 +84,7 @@ pub fn Assembly.receive(mut a: Assembly, f: Frame, stream: u8, move rgba: Vec<u8
         for i in 0..l.count.to_u64() {
             if (mask ^ waiting) & (1u8 << i.to_u8()) != 0 { a.missing += 1 }
         }
-        a.pending.insert(at, Group { id: f.update, mask, waiting }) ?? return .Invalid
+        a.pending.insert(at, Group { id: f.update, mask, waiting, source_ns: f.source_ns }) ?? return .Invalid
     }
     for i in 0..at {
         if a.pending[i].waiting & bit != 0 {
@@ -87,8 +93,8 @@ pub fn Assembly.receive(mut a: Assembly, f: Frame, stream: u8, move rgba: Vec<u8
         }
     }
     a.pending[at].waiting ^= bit
-    a.pending_bytes += rgba.len()
-    a.pending[at].decoded.push(Stripe { stream, rgba: move rgba })
+    a.pending_bytes += l.bytes(stream)
+    a.pending[at].decoded.push(Stripe { stream, image })
     a.release()
 }
 
@@ -113,27 +119,36 @@ priv fn Assembly.release(mut a: Assembly) -> Outcome {
         for i in 0..a.layout.count.to_u64() {
             if group.waiting & (1u8 << i.to_u8()) != 0 { a.missing += 1 }
         }
-        let l = a.layout
-        if a.pixels.is_empty() { a.pixels.resize_u8(l.width * l.height * 4, 0) }
-        let different = a.released == 0
-        for tile in move group.decoded {
-            let at = tile.stream.to_u64() * l.stripe * l.width * 4
-            if !different && !std.slice.eq(a.pixels[at..at + tile.rgba.len()], tile.rgba) { different = true }
-            std.buf.copy_from_slice(mut a.pixels.items, at, tile.rgba, 0, tile.rgba.len())
-            a.known |= 1u8 << tile.stream
-            a.pending_bytes -= tile.rgba.len()
+        for tile in group.decoded {
+            let at = tile.stream.to_u64()
+            if a.strips[at] != 0 { a.done.push(a.strips[at]) }
+            a.strips[at] = tile.image
+            a.pending_bytes -= a.layout.bytes(tile.stream)
         }
         a.last = .Some(group.id)
-        if a.known == l.mask() {
+        if a.picture() is .Some(_) {
             a.released += 1
-            if different { a.changes += 1 }
+            if a.source_ns != .Some(group.source_ns) { a.changes += 1 }
+            a.source_ns = .Some(group.source_ns)
             changed = .Picture
         }
     }
     changed
 }
 
-pub fn Assembly.picture(a: Assembly) -> Option<Vec<u8>> {
-    if a.released == 0 { return .None }
-    .Some(a.pixels.clone())
+/// The images of the whole picture, from top to bottom. They stay here.
+pub fn Assembly.picture(a: Assembly) -> Option<[u64]> {
+    if a.strips.contains(0) { return .None }
+    .Some(a.strips)
+}
+
+/// Images that nothing shows any more, for the caller to release.
+pub fn Assembly.take_done(mut a: Assembly) -> Vec<u64> { std.mem.take(mut a.done) }
+
+/// All that are left, when the viewer closes or the layout changes.
+pub fn Assembly.into_images(move a: Assembly) -> Vec<u64> {
+    let Assembly { strips, done, pending, .. } = move a
+    for image in strips { if image != 0 { done.push(image) } }
+    for group in pending { for tile in group.decoded { done.push(tile.image) } }
+    move done
 }

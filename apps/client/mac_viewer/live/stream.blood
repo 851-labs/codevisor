@@ -4,10 +4,16 @@ enum Stream {
     Failed(client.desktops.Failure)
     Connected { owner: Owner, media: Media }
 }
+/// When the server is asked whether this viewer may go on. Its answer never holds up the picture.
+enum Heart { Resting(u64), Asking }
 struct Media {
-    handle: u64, video: Option<Video> = .None, heartbeat: u64, first_frame: u64
+    handle: u64, video: Option<Video> = .None, first_frame: u64
+    heart: Heart, answered: u64
+    /// Under which number the window finds the newest picture.
+    viewer: u64 = 0
     connection: client.desktops.Connection, events: Vec<StreamEvent> = []
-    number: u64 = 0
+    /// Frames so far, and how many of them came before the display or its size changed.
+    number: u64 = 0, earlier: u64 = 0
     meter: Meter = Meter {}
     codec: screen_media.Codec = .Hevc
     displays: Displays = Displays {}
@@ -45,7 +51,10 @@ fn Stream.start(
     let now = worker.now_ms()
     let connection = state.clone()
     let _ = connection.on(.Enter(.WaitingForVideo), now)
-    let media = Media { handle, heartbeat: now + 8000, first_frame: now + 15000, connection: connection.clone() }
+    let media = Media {
+        handle, heart: .Resting(now + 8000), answered: now, first_frame: now + 15000
+        connection: connection.clone(), viewer: screen_media.decode.Native.viewer()
+    }
     if target(display) is .None {
         let _ = advertise(handle, false)
     }
@@ -59,11 +68,39 @@ fn Stream.start(
 }
 
 fn Stream.close(move stream: Stream) needs { screen_media.channel.Native, screen_media.decode.Native, api.Transport } {
+    stream.disconnect()
     if move stream is .Connected { owner, media } {
-        media.release(0)
         if move media.video is .Some(video) { Video.close(move video) }
-        screen_media.channel.close(media.handle)
         owner.stop()
+    }
+}
+
+/// Gives back what is held, and ends the connection. What came last still shows.
+fn Stream.disconnect(mut s: Stream) needs { screen_media.channel.Native, screen_media.decode.Native } {
+    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
+    match move old {
+        .Failed(reason) => s = .Failed(move reason)
+        .Connected { owner, media } => {
+            if media.handle != 0 {
+                media.release(0)
+                screen_media.channel.close(media.handle)
+                media.handle = 0
+                screen_media.decode.Native.show(media.viewer, 0)
+            }
+            s = .Connected { owner: move owner, media: move media }
+        }
+    }
+}
+
+/// What the threads of a viewer need: where its packets come in, how they are encoded, and whom to ask.
+fn Stream.sources(s: Stream) -> (u64, screen_media.Codec, Option<Owner>) needs { screen_media.channel.Native } {
+    match s {
+        .Failed(_) => (0, .Hevc, .None)
+        .Connected { owner, media } => {
+            let output: Vec<u8> = []
+            let feed = screen_media.channel.Native.call(media.handle, 9, [], mut output)
+            (feed, media.codec, .Some(owner.clone()))
+        }
     }
 }
 
@@ -91,42 +128,84 @@ fn Stream.send(mut s: Stream, request: client.desktops.Request) needs {
         }
     }
 }
-fn Stream.next(mut s: Stream) -> Option<StreamEvent> needs {
-    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
-} {
+/// What the window should hear next. A failed stream says so once for each time it is asked.
+fn Stream.event(mut s: Stream) -> Option<StreamEvent> {
     if s is .Failed(why) { return .Some(.Desktop(.Connection(.Failed(why.clone())))) }
-    let old = std.mem.replace(mut s, Stream.Failed(.NetworkBlocked))
-    let .Connected { owner, media } = move old else { return .None }
-    let result = media.next(owner)
+    let .Connected { owner, media } = move std.mem.replace(mut s, Stream.Failed(.NetworkBlocked)) else { return .None }
+    let first: Option<StreamEvent> = if media.events.is_empty() { .None } else { (try media.events.remove(0)).ok() }
     s = .Connected { owner: move owner, media: move media }
-    move result
+    move first
 }
-fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
-    screen_media.channel.Native, screen_media.decode.Native, api.Transport, std.sys.Clock
+
+/// When there is something to do although nothing comes in.
+fn Stream.due(s: Stream) -> u64 {
+    let .Connected { media, .. } = s else { return 0 }
+    let due = media.meter.since + 1000
+    if media.heart is .Resting(at) { due = std.num.min(due, at) }
+    if media.number == 0 { due = std.num.min(due, media.first_frame) }
+    match media.lease {
+        .Granted(input) => due = std.num.min(due, input.heartbeat)
+        .Requesting { until, .. } => due = std.num.min(due, until)
+        .ViewOnly => {}
+    }
+    due
+}
+
+/// What came in, or nothing when it is only time to look.
+fn Stream.take(mut s: Stream, move item: Option<Arrival>, t: Threads) needs {
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
 } {
-    if !m.events.is_empty() { return .Some(m.events.remove(0) ?? return .None) }
+    let .Connected { owner, media } = move std.mem.replace(mut s, Stream.Failed(.NetworkBlocked)) else { return }
     let now = worker.now_ms()
+    match move item {
+        .Some(.Packet(packet)) => media.packet(move packet, now, t)
+        .Some(.Strip(strip)) => media.strip(strip)
+        .Some(.Beat(answer)) => media.answer(answer, now)
+        .None => {}
+    }
+    media.look(now, t)
+    s = .Connected { owner: move owner, media: move media }
+}
+
+priv fn Media.fail(mut m: Media, why: client.desktops.Failure) {
+    m.events.push(.Desktop(.Connection(.Failed(why.clone()))))
+}
+
+priv fn Media.look(mut m: Media, now: u64, t: Threads) needs { screen_media.channel.Native } {
     m.tick(now)
-    if m.number > 0 && !m.displays.choices.is_empty() && now >= m.meter.since + 1000 {
-        m.report(now)
+    if now >= m.meter.since + 1000 {
+        // Before the first picture, and for a simulator, there is nothing to say. The next look is a second away too.
+        if m.number == 0 || m.displays.choices.is_empty() { m.meter.since = now } else { m.report(now) }
     }
-    if now >= m.heartbeat {
-        let wanted = m.displays.next(now)
-        let host = owner.beat(wanted) ?? return .Some(.Desktop(.Connection(.Failed(.CantReach))))
-        if host.status == "reconnecting" { return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked)))) }
-        if host.status != "connecting" && host.status != "viewing" {
-            return .Some(.Desktop(.Connection(.Failed(host.failure()))))
-        }
-        if !m.displays.choices.is_empty() { m.displays.read(host) }
-        m.heartbeat = now + if m.displays.change is .Idle { 8000 } else { 1000 }
+    if m.heart is .Resting(at) && now >= at {
+        t.beat(m.displays.next(now))
+        m.heart = .Asking
     }
-    if m.number == 0 && now >= m.first_frame { return .Some(.Desktop(.Connection(.Failed(.NoVideo)))) }
-    let .Some(packet) = move screen_media.channel.call(m.handle, 4, []) else {
-        return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
+    if m.number == 0 && now >= m.first_frame { m.fail(.NoVideo) }
+}
+
+/// The host keeps a viewer for 25 seconds after the last heartbeat, and video goes another way than the server's
+/// answers. So one that is lost on the way ends nothing.
+priv const LOST_AFTER_MS: u64 = 20000
+
+priv fn Media.answer(mut m: Media, answer: Option<Host>, now: u64) {
+    let .Some(host) = answer else {
+        if now >= m.answered + LOST_AFTER_MS { m.fail(.CantReach) } else { m.heart = .Resting(now + 1000) }
+        return
     }
-    if packet.is_empty() { return .None }
+    m.answered = now
+    if host.status == "reconnecting" { m.fail(.NetworkBlocked); return }
+    if host.status != "connecting" && host.status != "viewing" { m.fail(host.failure()); return }
+    if !m.displays.choices.is_empty() { m.displays.read(host) }
+    m.heart = .Resting(now + if m.displays.change is .Idle { 8000 } else { 1000 })
+}
+
+priv fn Media.packet(mut m: Media, move packet: Vec<u8>, now: u64, t: Threads) needs {
+    screen_media.channel.Native, screen_media.decode.Native, std.sys.Clock
+} {
+    if packet.is_empty() { return }
     match packet[0] {
-        0 => return .Some(.Desktop(.Connection(.Failed(.NetworkBlocked))))
+        0 => m.fail(.NetworkBlocked)
         1 => if packet.len() <= 4097 {
             let subscribed = m.receiving is .Listening
             m.verdict(std.text.from_utf8_lossy(packet[1..]), now)
@@ -139,24 +218,25 @@ fn Media.next(mut m: Media, owner: Owner) -> Option<StreamEvent> needs {
         3 => if packet.len() <= 1025 && handshake(std.text.from_utf8_lossy(packet[1..])) is .Archive {
             m.format = .Archive
         }
-        6 => if packet.len() >= 9 {
-            let r = std.bytes.Reader.new(packet[1..])
-            let width = r.u16_be() ?? return .None
-            let height = r.u16_be() ?? return .None
-            let x = r.u16_be() ?? return .None
-            let y = r.u16_be() ?? return .None
-            if x >= width || y >= height || packet.len() != 9 + width.to_u64() * height.to_u64() * 4 { return .None }
-            let shape = rfb.Bitmap { width, height, rgba: packet[9..].to_vec() }
-            return .Some(.Desktop(.Cursor { shape: move shape, x, y }))
-        }
-        8 => if packet.len() > 1 && packet.len() <= 4097 { return .Some(.Simulator(packet[1..].to_vec())) }
-        9 | 10 => m.frame(packet)
+        6 => m.cursor(packet)
+        8 => if packet.len() > 1 && packet.len() <= 4097 { m.events.push(.Simulator(packet[1..].to_vec())) }
+        9 | 10 => m.frame(move packet, t)
         11 => {
             m.displays.updates.push(.AudioUnavailable)
-            return .Some(.Desktop(.Notice("Sound is unavailable on this device.")))
+            m.events.push(.Desktop(.Notice("Sound is unavailable on this device.")))
         }
         _ => {}
     }
-    if m.events.is_empty() { return .None }
-    .Some(m.events.remove(0) ?? return .None)
+}
+
+priv fn Media.cursor(mut m: Media, packet: [u8]) {
+    if packet.len() < 9 { return }
+    let r = std.bytes.Reader.new(packet[1..])
+    let width = r.u16_be() ?? return
+    let height = r.u16_be() ?? return
+    let x = r.u16_be() ?? return
+    let y = r.u16_be() ?? return
+    if x >= width || y >= height || packet.len() != 9 + width.to_u64() * height.to_u64() * 4 { return }
+    let shape = rfb.Bitmap { width, height, rgba: packet[9..].to_vec() }
+    m.events.push(.Desktop(.Cursor { shape: move shape, x, y }))
 }

@@ -14,20 +14,31 @@ fn Viewing.end(mut v: Viewing, reason: client.desktops.Failure, now: u64) {
     }
 }
 
-fn Viewing.watch(mut v: Viewing, line: worker.WorkerEnd<Job, Output>, move stream: Stream) -> Exit needs {
-    api.Transport, worker.Wake, std.sys.Random, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+fn Viewing.watch(
+    mut v: Viewing, line: worker.WorkerEnd<Job, Output>, jobs: std.sync.Receiver<Job>, move stream: Stream
+) -> Exit needs {
+    api.Transport, worker.Wake, std.tasks.Tasks, std.sys.Random, std.sys.Clock, std.sys.Poll
+    screen_media.channel.Native, screen_media.decode.Native
 } {
     defer Stream.close(move stream)
     if v.volume != 100 { stream.sound(v.volume) }
+    stream.attend { mut s, t => v.follow(line, jobs, mut s, t) } ?? .Retry
+}
+
+priv fn Viewing.follow(
+    mut v: Viewing, line: worker.WorkerEnd<Job, Output>, jobs: std.sync.Receiver<Job>, mut stream: Stream, t: Threads
+) -> Exit needs {
+    worker.Wake, std.sys.Random, std.sys.Clock, std.sys.Poll, screen_media.channel.Native, screen_media.decode.Native
+} {
     loop {
-        let next = stream.next()
         for update in move stream.take_updates() {
             if update is .Displays { current, .. } { v.display = current.clone() }
             if update is .Diagnostics(_) {
                 line.post_latest(.Update(move update), { e => e is .Update(.Diagnostics(_)) })
             } else { line.post(.Update(move update)) }
         }
-        if move next is .Some(.Desktop(event)) {
+        while move stream.event() is .Some(next) {
+            let .Desktop(event) = move next else { continue }
             if event is .Connection(.Failed(why)) {
                 v.end(why, worker.now_ms())
                 line.post(.Desktop(.Connection(v.connection.clone())))
@@ -39,17 +50,26 @@ fn Viewing.watch(mut v: Viewing, line: worker.WorkerEnd<Job, Output>, move strea
                 line.post_latest(.Desktop(move event), { e => e is .Desktop(.Picture { .. }) })
             } else { line.post(.Desktop(move event)) }
         }
-        match move line.next_within(1) {
+        let item: Option<Arrival> = .None
+        match move t.wait(jobs, stream.due()) {
             .Closed => return .Leave(.None)
-            .TimedOut => {}
-            .Job(.Open(next, target)) => return .Leave(.Some(.Open(move next, move target)))
-            .Job(.Send(.Close)) => {
+            .Timer => {}
+            .Arrived(next) => item = .Some(move next)
+            .Asked(.Open(next, target), _) => return .Leave(.Some(.Open(move next, move target)))
+            .Asked(.Send(.Close), _) => {
                 line.post(.Desktop(.Connection(.Off)))
                 return .Leave(.Some(.Send(.Close)))
             }
-            .Job(.Send(input)) => if v.connection is .Live { .. } { stream.send(input) }
-            .Job(.Choose(id)) => if v.connection is .Live { .. } { stream.choose(id) }
-            .Job(.Sound(volume)) => { v.volume = volume; stream.sound(volume) }
+            .Asked(job, also) => {
+                item = move also
+                match move job {
+                    .Send(input) => if v.connection is .Live { .. } { stream.send(input) }
+                    .Choose(id) => if v.connection is .Live { .. } { stream.choose(id) }
+                    .Sound(volume) => { v.volume = volume; stream.sound(volume) }
+                    .Open(_, _) => {}
+                }
+            }
         }
+        stream.take(move item, t)
     }
 }

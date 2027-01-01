@@ -63,7 +63,7 @@ fn Stream.choose(mut s: Stream, id: str) needs { std.sys.Clock, screen_media.cha
         .Connected { owner, media } => {
             media.release(worker.now_ms())
             media.displays.choose(id, worker.now_ms())
-            media.heartbeat = 0
+            media.heart = .Resting(0)
             s = .Connected { owner: move owner, media: move media }
         }
     }

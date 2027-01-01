@@ -2,7 +2,7 @@ namespace client.mac_viewer.live
 
 test "Only the matching grant enables input and a stale revocation cannot end it" {
     let m = Media {
-        handle: 0, heartbeat: 8000, first_frame: 0
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
         connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
     }
     m.control(.Requesting { id: "ab", until: 3000 }, 0)
@@ -31,7 +31,7 @@ test "The shared pane's button bits, shortcuts and Unicode map to Swift input ev
 
 test "A grant at the deadline cannot revive an expired request" {
     let m = Media {
-        handle: 0, heartbeat: 8000, first_frame: 0
+        handle: 0, heart: .Resting(8000), answered: 0, first_frame: 0
         connection: .Live { since_ms: 0, control: .ViewOnly, tries: 0 }
     }
     m.control(.Requesting { id: "ab", until: 3000 }, 0)
@@ -52,4 +52,20 @@ test "System taps match the Swift codes in order and do not inherit held modifie
         assert pair[0].contains("\"down\":true") && pair[1].contains("\"down\":false")
         assert pair[0].contains("\"modifiers\":0") && input.modifiers == 8
     }
+}
+
+test "What the person does with a Mac reaches its host word for word, and long text in pieces" {
+    let layout = screen_media.Layout { width: 100, height: 50, stripe: 50, count: 1, encoder: .None }
+    let input = Input { lease: "scratch", heartbeat: 0 }
+    let at = client.desktops.Spot { x: 0.5, y: 0.25 }
+    let press = input.encode(.Mac(.Button { at, button: 0, down: true, clicks: 2 }, 1), layout)
+    assert press == [r#""button":{"_0":{"x":0.5,"y":0.25},"button":0,"down":true,"clicks":2,"modifiers":1}"#]
+    let key = input.encode(.Mac(.Key { code: 0, down: true, again: true }, 8), layout)
+    assert key == [r#""key":{"code":0,"down":true,"repeatKey":true,"modifiers":8}"#]
+    let wheel = input.encode(.Mac(.Scroll { at, x: -3, y: 12 }, 0), layout)
+    assert wheel == [r#""scroll":{"_0":{"x":0.5,"y":0.25},"x":-3,"y":12,"modifiers":0}"#]
+    let long = ""
+    for _ in 0..501 { long.push("é") }
+    let pieces = input.encode(.Mac(.Text(long), 0), layout)
+    assert pieces.len() == 2 && pieces[1] == r#""text":{"_0":"é"}"#
 }

@@ -133,6 +133,7 @@ priv fn check_math_mode_poison(
         assert startup.stdout.contains("metallib_reload=ok instance_growth=ok")
         assert startup.stdout.contains("label_changes=ok font_concurrency=ok")
         assert startup.stdout.contains("color_emoji=ok")
+        assert startup.stdout.contains("raw_keys=ok")
         assert startup.status is std.sys.Exit.Code { code: 0 }
         let out = run([bin.clone(), "--headless-render", png.clone(), "--frames", "180"])?
         assert out.stdout.contains("keys=6 ") && out.stdout.contains("frames=180 ")

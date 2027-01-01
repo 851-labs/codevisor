@@ -23,7 +23,7 @@ priv fn events_for(target: desktop.Transport) -> Vec<desktops.Event> needs {
 }
 
 fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn) needs {
-    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, std.sys.Clock
+    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
 } {
     let current = a.window.screen()
     // A hidden tab still owns its stream. Reopening VNC here could displace a different viewer.
@@ -52,7 +52,9 @@ fn App.update_screen(mut a: App, mut sh: ui.Window, mut w: ui.Scene<window.Msg>,
 
 fn App.transfer_screen(
     mut a: App, move route: window.Screen, mut sh: ui.Window, mut w: ui.Scene<window.Msg>, t: ui.Turn
-) needs { desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, std.sys.Clock } {
+) needs {
+    desktops.Desktops, mac_viewer.MacViewer, ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native, std.sys.Clock
+} {
     let batch = a.window.desktop_batch(route) ?? return
     let desktop.Batch { transport: target, receipt, requests, controls, machine, edits, subscription } = move batch
     if !edits.is_empty() { a.window.remember_desktop(machine, edits, std.time.wall_ns() / 1_000_000) }
@@ -68,7 +70,8 @@ fn App.transfer_screen(
             }
         }
     }
-    if receipt && t.rebuilt { a.send_screen(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
+    // The message that brought the picture has built the view already. What counts is that a frame went out.
+    if receipt && t.seq != 0 { a.send_screen(mut w, route.message(.Submitted(ui.WindowHost.now_ns()))) }
     if !(subscription is .Off) {
         let revision: Option<u64> = if sh.panel_has_key_focus() { sh.clipboard_revision() } else { .None }
         if revision is .Some(version) {
@@ -119,13 +122,9 @@ fn App.transfer_screen(
         if !separate && !(route is .Dedicated) && finished(event) { a.screen = .Ended(route.clone()) }
         let msg: desktop.Msg = match move event {
             .Connection(state) => .Connection(move state)
-            .Picture { frame, number } => {
-                let slot = ui.ExternalSlot { raw: SCREEN_SLOT }
-                let width = frame.width.to_u64()
-                let height = frame.height.to_u64()
-                if sh.upload_external(slot, frame.rgba, width, height, .Rgba8) {
-                    .Picture(kit.video.Surface { image: ui.ImageId.external(slot), width, height }, number)
-                } else { .Notice("Can’t display the desktop picture.") }
+            .Picture { frame, number } => match show_frame(mut sh, frame) {
+                .Some(surface) => .Picture(surface, number)
+                .None => .Notice("Can’t display the desktop picture.")
             }
             .Cursor { shape, x, y } => {
                 let slot = ui.ExternalSlot { raw: CURSOR_SLOT }
@@ -145,6 +144,33 @@ fn App.transfer_screen(
             .Notice(text) => .Notice(move text)
         }
         a.send_screen(mut w, route.message(move msg))
+    }
+}
+
+/// On a Mac the window draws from the memory that the decoder wrote to. Elsewhere it gets a copy.
+priv fn show_frame(mut sh: ui.Window, frame: desktops.Frame) -> Option<kit.video.Surface> needs {
+    ui.WindowHost, ui.MacUnsafeHost, screen_media.decode.Native
+} {
+    let slot = ui.ExternalSlot { raw: SCREEN_SLOT }
+    let image = ui.ImageId.external(slot)
+    match frame {
+        .Pixels(bitmap) => {
+            let (width, height) = (bitmap.width.to_u64(), bitmap.height.to_u64())
+            if !sh.upload_external(slot, bitmap.rgba, width, height, .Rgba8) { return .None }
+            .Some(kit.video.Surface { image, width, height })
+        }
+        .Shared { viewer, width, height } => {
+            let newest = screen_media.decode.Native.take(viewer)
+            // An event before this one has taken it already, or the viewer has closed.
+            if newest == 0 { return .Some(kit.video.Surface { image, width, height }) }
+            defer screen_media.decode.Native.release(newest)
+            if sh.bind_external(slot, .PixelBuffer, newest, false) {
+                return .Some(kit.video.Surface { image, width, height })
+            }
+            let (w, h, rgba) = move (screen_media.decode.read_pixels(newest) ?? return .None)
+            if !sh.upload_external(slot, rgba, w, h, .Rgba8) { return .None }
+            .Some(kit.video.Surface { image, width: w, height: h })
+        }
     }
 }
 

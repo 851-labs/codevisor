@@ -1204,6 +1204,7 @@ priv fn clone_input_event(ev: ui.InputEvent) -> ui.InputEvent {
         rect: ev.rect
         mods: ev.mods
         time_ns: ev.time_ns
+        physical: ev.physical
     }
 }
 
@@ -1869,6 +1870,12 @@ pub enum InputKind {
     Outside
 }
 
+/// Where a key is on the keyboard, whatever it types, for who passes keys on to another computer. 0 when the system
+/// didn't say. On a Mac it is the virtual key code. Caps Lock and fn come with a key and when they change, and only
+/// while `View.raw_keys` asks for them.
+@derive(Copy, Eq, Show)
+pub struct PhysicalKey { pub code: u32 = 0, pub caps_lock: bool = false, pub function: bool = false }
+
 /// Snapshot of one input event delivered to `View.on_input`.
 /// `x` and `y` are in logical points relative to `rect` (the node's unclipped presented rect);
 /// non-positional events report `(0.0, 0.0)`.
@@ -1883,6 +1890,8 @@ pub struct InputEvent {
     /// For a wheel: fingers on the trackpad move a scroll view of the engine, and went so far that the gesture stays
     /// with it (`ui.engine.LOCK_WAY`). Whatever else is under the pointer lets the gesture go by.
     pub is_swipe_locked: bool = false
+    /// For `Key`, `KeyUp` and `Mods`.
+    pub physical: ui.PhysicalKey = ui.PhysicalKey {}
 }
 
 /// One `ui.InputKind` event flag selectable in `ui.InputMask`.
@@ -3405,12 +3414,19 @@ pub fn View.any_key<Msg>(mut v: ui.View<Msg>, move msg: Msg) {
 
 /// Keeps every key from the menu bar and input methods, so that what has the keyboard hears ⌘W too: it is waiting
 /// for a shortcut to be pressed. It gets them as always, in `View.on_input`.
-pub fn View.hold_keys<Msg>(mut v: ui.View<Msg>) {
+pub fn View.hold_keys<Msg>(mut v: ui.View<Msg>) { keep_keys(mut v, "hold keys", .Hold) }
+
+/// Like `View.hold_keys`, and no key becomes text: each comes as `InputKind.Key` with `InputEvent.physical`, again
+/// while it is held, and as `KeyUp`. For a view of another computer, whose own keyboard layout says what they type.
+/// Call it only while that view has the keyboard, because text fields get nothing to type meanwhile.
+pub fn View.raw_keys<Msg>(mut v: ui.View<Msg>) { keep_keys(mut v, "raw keys", .Raw) }
+
+priv fn keep_keys<Msg>(mut v: ui.View<Msg>, name: str, turn: ui.engine.KeyTurn) {
     let depth = v.open.len()
     let scope = if depth == 0 { ui.Id.none() } else { v.decl.id[v.open[depth - 1].to_u64()] }
-    let id = scope_id(v).child("hold keys")
+    let id = scope_id(v).child(name)
     v.decl.has_routes = true
-    v.decl.keys.push(ui.engine.KeyBind { key: .Insert, mods: ui.Mods {}, msg: 0, id, scope, turn: .Hold })
+    v.decl.keys.push(ui.engine.KeyBind { key: .Insert, mods: ui.Mods {}, msg: 0, id, scope, turn })
     v.edit_gen = v.edit_gen.wrapping_add(1u64)
 }
 

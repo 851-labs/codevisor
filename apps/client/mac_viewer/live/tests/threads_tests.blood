@@ -1,0 +1,57 @@
+namespace client.mac_viewer.live
+
+priv enum Ask { Look, End }
+
+@tag("live") test "the threads of a viewer start, hear what a person does, and end with it" {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer
+    } {
+        let asked = std.sync.Channel.new<Ask>(4)
+        let jobs = asked.with_receiver { r => r.share() }
+        let _ = asked.try_send(.Look)
+        let _ = asked.try_send(.End)
+        let stream = Stream.Failed(.CantReach)
+        let seen = stream.attend { mut s, t => walk(mut s, t, jobs) }
+        assert seen == .Some(["failed", "look", "end", "timer"])
+        Stream.close(move stream)
+        std.sync.Receiver.release(move jobs)
+        std.sync.Channel.release(move asked)
+    }
+}
+
+priv fn walk(mut s: Stream, t: Threads, jobs: std.sync.Receiver<Ask>) -> Vec<str> needs {
+    std.sys.Poll, std.sys.Clock, screen_media.channel.Native, screen_media.decode.Native
+} {
+    let seen: Vec<str> = []
+    if s.event() is .Some(.Desktop(.Connection(.Failed(.CantReach)))) { seen.push("failed") }
+    for _ in 0..3 {
+        // Two things were asked for. After them nobody asks, so the last wait ends when its time is over.
+        seen.push(match move t.wait(jobs, worker.now_ms() + 20) {
+            .Asked(.Look, _) => "look", .Asked(.End, _) => "end", .Timer => "timer", .Arrived(_) => "arrived", .Closed => "closed"
+        })
+        s.take(.None, t)
+    }
+    move seen
+}
+
+priv layer NoServer: api.Transport {
+    fn send(_at: api.Address, _request: api.Request) -> api.Reply { .Failed(.Unreachable { reason: "No server" }) }
+}
+
+/// Whatever a stream waits for, looking once must move the next time on. Otherwise its worker never sleeps.
+@tag("live") test "a stream without a picture looks once a second and not all the time" {
+    provide { std.sys.Host, std.tasks.PoolTasks, screen_media.channel.Native, screen_media.decode.Native, NoServer } {
+        let now = worker.now_ms()
+        let media = Media {
+            handle: 0, heart: .Resting(now + 8000), answered: now, first_frame: now + 15000
+            connection: .Connecting { stage: .WaitingForVideo, since_ms: now }
+        }
+        media.meter.since = now - 5000
+        let owner = Owner { id: "a", at: api.Address { url: "" }, display: "" }
+        let stream = Stream.Connected { owner: move owner, media: move media }
+        assert stream.due() <= now
+        let _ = stream.attend { mut s, t => s.take(.None, t) }
+        assert stream.due() > now + 500
+        Stream.close(move stream)
+    }
+}

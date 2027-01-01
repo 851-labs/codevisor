@@ -20,6 +20,14 @@ namespace screen_media.decode
     }
 }
 
+@tag("live") test "A Mac decodes the full color of each pixel" {
+    provide { std.sys.Host, Native } {
+        if std.os.target() is .MacOs { assert decodes_full_color() }
+        let found = formats()
+        assert found == formats() && found.hevc == probe(.Hevc) && found.full_color == decodes_full_color()
+    }
+}
+
 @tag("live") test "Only advertise decoders that can actually return a red frame" {
     provide { std.sys.Host, Native } {
         if std.sys.Env.var("REQUIRE_H264") is .Some(_) { assert !(probe(.H264) is .Missing) }

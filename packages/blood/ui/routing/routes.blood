@@ -646,15 +646,20 @@ fn Routing.prepare_at(mut r: Routing, mut latch: ui.authority.DisplayedLatch, m:
     hover
 }
 
-/// Whether a `View.any_key` or `View.hold_keys` of `d`, whose layers these are, counts: no dialog is over it.
+/// What `View.any_key`, `View.hold_keys` and `View.raw_keys` of `d`, whose layers these are, ask for. One with a dialog
+/// over it doesn't count.
 @budget(max_heap_allocs: 0)
-fn FrameData.holds_keys(f: FrameData, d: Decl) -> bool {
-    if f.keys.len() != d.keys.len() { return false }
+fn FrameData.key_hold(f: FrameData, d: Decl) -> KeyHold {
+    let hold = KeyHold.Free
+    if f.keys.len() != d.keys.len() { return hold }
     for i in 0..d.keys.len() {
-        if !(d.keys[i].turn is .Any | .Hold) || f.keys[i].occluded { continue }
-        if !ui.is_behind_modal(f.top_modal, f.keys[i]) { return true }
+        let turn = d.keys[i].turn
+        if !(turn is .Any | .Hold | .Raw) || f.keys[i].occluded { continue }
+        if ui.is_behind_modal(f.top_modal, f.keys[i]) { continue }
+        if !(turn is .Raw) { return .Window }
+        hold = .Raw
     }
-    false
+    hold
 }
 
 @budget(max_heap_allocs: 0)

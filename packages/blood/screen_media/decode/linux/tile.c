@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include "../pixels.h"
 
 typedef void *Ptr;
 typedef struct { Ptr pipeline, source, sink; } Tile;
@@ -93,26 +94,25 @@ failed:
     return 0;
 }
 
-bool cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n,
-                    uint64_t width, uint64_t height, uint8_t *rgba, uint64_t length) {
+uint64_t cv_tile_decode(uint64_t handle, const uint8_t *bytes, uint64_t n, uint64_t width, uint64_t height) {
     Tile *t = (Tile *)(uintptr_t)handle;
-    if (!t || !n || n > 33554432 || !width || !height || width > 16384 ||
-        height > 16384 || width * height * 4 != length) return false;
+    if (!t || !n || n > 33554432 || !width || !height || width > 16384 || height > 16384) return 0;
     Ptr packet = gst.allocate(NULL, n, NULL);
-    if (!packet) return false;
-    if (gst.fill(packet, 0, bytes, n) != n) { gst.release(packet); return false; }
-    if (gst.push(t->source, packet) != 0) return false; // takes ownership
+    if (!packet) return 0;
+    if (gst.fill(packet, 0, bytes, n) != n) { gst.release(packet); return 0; }
+    if (gst.push(t->source, packet) != 0) return 0; // takes ownership
     Ptr sample = gst.pull(t->sink, 500000000);
-    if (!sample) return false;
+    if (!sample) return 0;
     Ptr caps = gst.caps(sample);
     Ptr format = caps ? gst.structure(caps, 0) : NULL;
     Ptr picture = gst.buffer(sample);
     int w, h;
-    bool ok = format && picture && gst.number(format, "width", &w) &&
-        gst.number(format, "height", &h) && w == width && h == height &&
-        gst.size(picture) == length && gst.extract(picture, 0, rgba, length) == length;
+    size_t length = width * height * 4;
+    Image *image = format && picture && gst.number(format, "width", &w) && gst.number(format, "height", &h) &&
+        w == (int)width && h == (int)height && gst.size(picture) == length ? image_new(width, height) : NULL;
+    if (image && gst.extract(picture, 0, image->rgba, length) != length) { free(image); image = NULL; }
     gst.release(sample);
-    return ok;
+    return (uintptr_t)image;
 }
 
 bool cv_tile_byte_stream(void) { return true; }

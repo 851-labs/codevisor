@@ -74,7 +74,9 @@ priv fn Host.admit(mut h: Host, q: Request, event: Event) {
     for d in event.displays {
         if q.display_id is .Some(id) && id != d.id { continue }
         h.replace(app)
-        let start = Start { display: d.clone(), viewer: app.clone(), codec: codec.clone() }
+        let start = Start {
+            display: d.clone(), viewer: app.clone(), codec: codec.clone(), chroma: q.chroma.clone()
+        }
         h.session = .Opening(Viewer {
             ticket, id: q.viewer_id.clone(), app: app.clone(), display: d.clone()
             displays: event.displays.clone(), token: token.clone(), codec: codec.clone(), expires: h.now + 25000

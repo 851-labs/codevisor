@@ -1,0 +1,95 @@
+namespace client.desktop
+
+priv const ROOM: ui.Size = ui.Size { w: 800.0, h: 700.0 }
+
+/// An 800 × 600 picture with a bar of 50 points above and below.
+priv fn picture() -> kit.video.Surface {
+    kit.video.Surface { image: ui.ImageId.external(ui.ExternalSlot { raw: 1 }), width: 800, height: 600 }
+}
+priv fn event(move kind: ui.InputKind, x: f32, y: f32) -> ui.InputEvent {
+    ui.InputEvent { kind: move kind, x, y, rect: ui.Rect.zero(), mods: ui.Mods {}, time_ns: 0 }
+}
+priv fn key(code: u32, down: bool, repeat: bool, move mods: ui.Mods) -> ui.InputEvent {
+    let name = ui.KeyIn.Char { ch: 97 }
+    let kind: ui.InputKind = if down { .Key { key: name, repeat } } else { .KeyUp { key: name } }
+    let held = physical(mods, ui.key_style())
+    ui.InputEvent { mods: held, physical: ui.PhysicalKey { code }, ..event(move kind, 0.0, 0.0) }
+}
+priv fn did(mut h: Hands, e: ui.InputEvent) -> Vec<(client.desktops.MacAction, u8)> {
+    let out: Vec<client.desktops.Request> = []
+    h.take(e, picture(), ROOM, mut out)
+    let actions: Vec<(client.desktops.MacAction, u8)> = []
+    for request in out { if request is .Mac(action, held) { actions.push((action.clone(), held)) } }
+    actions
+}
+
+test "a double click counts to two, and its release says so too" {
+    let h = Hands {}
+    let down = did(mut h, event(.Down { button: .Left, clicks: 2 }, 400.0, 350.0))
+    let at = client.desktops.Spot { x: 0.5, y: 0.5 }
+    assert down == [(.Button { at, button: 0, down: true, clicks: 2 }, 0)]
+    let up = did(mut h, event(.Up { button: .Left }, 400.0, 350.0))
+    assert up == [(.Button { at, button: 0, down: false, clicks: 2 }, 0)]
+    assert did(mut h, event(.Up { button: .Left }, 400.0, 350.0)).is_empty()
+}
+
+test "a press on the bars does nothing, and a drag that leaves the picture goes on at its edge" {
+    let h = Hands {}
+    assert did(mut h, event(.Down { button: .Left, clicks: 1 }, 400.0, 20.0)).is_empty()
+    assert did(mut h, event(.Move, 400.0, 20.0)).is_empty()
+    let _ = did(mut h, event(.Down { button: .Left, clicks: 1 }, 400.0, 350.0))
+    let moved = did(mut h, event(.Move, 1200.0, -40.0))
+    assert moved == [(.Move(client.desktops.Spot { x: 1.0, y: 0.0 }), 0)]
+    // The second button doesn't end the first.
+    let _ = did(mut h, event(.Down { button: .Right, clicks: 1 }, 400.0, 350.0))
+    let _ = did(mut h, event(.Up { button: .Right }, 400.0, 350.0))
+    assert h.buttons == [(0, 1)]
+}
+
+test "moves between two turns are one, but none jumps over a press" {
+    let h = Hands {}
+    let out: Vec<client.desktops.Request> = []
+    for x in [100.0f32, 200.0, 300.0] { h.take(event(.Move, x, 350.0), picture(), ROOM, mut out) }
+    assert out.len() == 1
+    h.take(event(.Down { button: .Left, clicks: 1 }, 300.0, 350.0), picture(), ROOM, mut out)
+    h.take(event(.Move, 400.0, 350.0), picture(), ROOM, mut out)
+    assert out.len() == 3 && out[1] is .Mac(.Button { .. }, _) && out[2] is .Mac(.Move(_), _)
+}
+
+test "a trackpad scrolls by parts of a point in both directions, and a wheel by lines" {
+    let h = Hands {}
+    let half = ui.InputKind.Wheel { dx: 0.5, dy: -0.5, precise: true, phase: .Changed, momentum: .None }
+    assert did(mut h, event(half.clone(), 400.0, 350.0)).is_empty()
+    let at = client.desktops.Spot { x: 0.5, y: 0.5 }
+    assert did(mut h, event(move half, 400.0, 350.0)) == [(.Scroll { at, x: -1, y: 1 }, 0)]
+    let line = ui.InputKind.Wheel { dx: 0.0, dy: 10.0, precise: false, phase: .None, momentum: .None }
+    assert did(mut h, event(move line, 400.0, 350.0)) == [(.Scroll { at, x: 0, y: -12 }, 0)]
+}
+
+test "keys go by their place with their repeats, and the modifiers around them in order" {
+    if !(ui.key_style() is .Mac) { return }
+    let h = Hands {}
+    let copy = ui.Mods { cmd: true }
+    assert did(mut h, key(8, true, false, copy)) == [
+        (.Key { code: 55, down: true, again: false }, 8), (.Key { code: 8, down: true, again: false }, 8)
+    ]
+    assert did(mut h, key(8, true, true, copy)) == [(.Key { code: 8, down: true, again: true }, 8)]
+    assert did(mut h, key(8, false, false, ui.Mods {})) == [
+        (.Key { code: 8, down: false, again: false }, 8), (.Key { code: 55, down: false, again: false }, 0)
+    ]
+    // The letter A has the code 0.
+    assert did(mut h, key(0, true, false, ui.Mods {})) == [(.Key { code: 0, down: true, again: false }, 0)]
+    assert did(mut h, key(1, false, false, ui.Mods {})).is_empty()
+}
+
+test "whatever is held is let go once when the keyboard leaves" {
+    let h = Hands { keys: [8], modifiers: SHIFT | COMMAND, buttons: [(0, 1)] }
+    let let_go = did(mut h, event(.Blur, 0.0, 0.0))
+    assert let_go == [
+        (.Key { code: 8, down: false, again: false }, SHIFT | COMMAND)
+        (.Key { code: 56, down: false, again: false }, COMMAND)
+        (.Key { code: 55, down: false, again: false }, 0)
+        (.Button { at: client.desktops.Spot { x: 0.0, y: 0.0 }, button: 0, down: false, clicks: 1 }, 0)
+    ]
+    assert did(mut h, event(.Blur, 0.0, 0.0)).is_empty()
+}

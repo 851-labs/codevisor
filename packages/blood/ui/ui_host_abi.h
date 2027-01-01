@@ -202,6 +202,9 @@
 #define UI_MOD_REPEAT 16u
 // EV_KEY also committed visible marked text during this key press.
 #define UI_MOD_CONFIRMED 32u
+// On EV_KEY, UI_EV_KEY_UP and UI_EV_MODS while the app asks for raw keys (IME_RAW_KEYS), and never else.
+#define UI_MOD_CAPS_LOCK 64u
+#define UI_MOD_FUNCTION 128u
 // Set on EV_DOWN (kind == 4) when the press also gave its window the keyboard. The app then only takes it on
 // scrollers and pane edges.
 #define UI_PRESS_FIRST 0x00040000u

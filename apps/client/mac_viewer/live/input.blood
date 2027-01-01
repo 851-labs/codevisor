@@ -4,6 +4,7 @@ namespace client.mac_viewer.live
 /// shortcut needs the physical Mac key. Modifier bits follow ScreenSharingInputSurface.
 fn Input.encode(mut input: Input, request: client.desktops.Request, layout: screen_media.Layout) -> Vec<str> {
     let events: Vec<str> = []
+    if request is .Mac(action, held) { return messages(action, held) }
     if request is .System(key) {
         let code: u16 = match key { .Apps => 131, .MissionControl => 160, .Desktop => 103 }
         for down in [true, false] {
@@ -25,7 +26,7 @@ fn Input.encode(mut input: Input, request: client.desktops.Request, layout: scre
             let value = std.json.encode(text)
             return ["\"text\":{\"_0\":$value}"]
         }
-        let key = mac_key(symbol) ?? return []
+        let key = client.desktops.mac_key(symbol) ?? return []
         return ["\"key\":{\"code\":$key,\"down\":$down,\"repeatKey\":false,\"modifiers\":$mods}"]
     }
     if request is .Pointer(buttons, x, y) {
@@ -50,24 +51,32 @@ fn Input.encode(mut input: Input, request: client.desktops.Request, layout: scre
     move events
 }
 
-priv fn mac_key(symbol: u32) -> Option<u16> {
-    let letters: [u16; 26] = [
-        0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6
-    ]
-    let lower = symbol | 32
-    if lower >= 97 && lower <= 122 { return .Some(letters[(lower - 97).to_u64()]) }
-    let digits: [u16; 10] = [29,18,19,20,21,23,22,26,28,25]
-    if symbol >= 48 && symbol <= 57 { return .Some(digits[(symbol - 48).to_u64()]) }
-    let function: [u16; 12] = [122,120,99,118,96,97,98,100,101,109,103,111]
-    if symbol >= 0xffbe && symbol <= 0xffc9 { return .Some(function[(symbol - 0xffbe).to_u64()]) }
-    .Some(match symbol {
-        32 => 49, 39 => 39, 44 => 43, 45 => 27, 46 => 47, 47 => 44, 59 => 41, 61 => 24
-        91 => 33, 92 => 42, 93 => 30, 96 => 50
-        0xff08 => 51, 0xff09 => 48, 0xff0d => 36, 0xff1b => 53, 0xffff => 117
-        0xff50 => 115, 0xff51 => 123, 0xff52 => 126, 0xff53 => 124, 0xff54 => 125
-        0xff55 => 116, 0xff56 => 121, 0xff57 => 119, 0xff63 => 114
-        0xffe1 => 56, 0xffe2 => 60, 0xffe3 => 59, 0xffe4 => 62
-        0xffe9 => 58, 0xffea => 61, 0xffeb => 55, 0xffec => 54
-        _ => return .None
-    })
+/// A message of control has room for about this many letters.
+priv const TEXT_PIECE: u64 = 500
+
+/// Each of them as `ScreenSharingInputEvent` of the host reads it.
+priv fn messages(action: client.desktops.MacAction, held: u8) -> Vec<str> {
+    match action {
+        .Move(at) => ["\"move\":{${place(at)},\"modifiers\":$held}"]
+        .Button { at, button, down, clicks } => [
+            "\"button\":{${place(at)},\"button\":$button,\"down\":$down,\"clicks\":$clicks,\"modifiers\":$held}"
+        ]
+        .Scroll { at, x, y } => ["\"scroll\":{${place(at)},\"x\":$x,\"y\":$y,\"modifiers\":$held}"]
+        .Key { code, down, again } => [
+            "\"key\":{\"code\":$code,\"down\":$down,\"repeatKey\":$again,\"modifiers\":$held}"
+        ]
+        .Text(text) => {
+            let pieces: Vec<str> = []
+            let piece = ""
+            let count = 0u64
+            for ch in text.chars() {
+                piece.push_char(ch)
+                count += 1
+                if count == TEXT_PIECE { pieces.push("\"text\":{\"_0\":${std.json.encode(piece)}}"); piece = ""; count = 0 }
+            }
+            if count > 0 { pieces.push("\"text\":{\"_0\":${std.json.encode(piece)}}") }
+            pieces
+        }
+    }
 }
+priv fn place(at: client.desktops.Spot) -> str { "\"_0\":{\"x\":${at.x},\"y\":${at.y}}" }
