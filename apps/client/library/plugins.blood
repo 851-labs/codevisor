@@ -4,6 +4,11 @@ pub struct PluginQuestion { priv action: client.workspaces.PluginRequest }
 impl client.calls.Question<client.workspaces.PluginEvent> for PluginQuestion {
     fn request(q: Self) -> api.Request {
         match q.action {
+            .Chrome(_) => api.Request.new(.Get, "/v1/browser-use")
+            .InstallChrome(_, source) => api.Request.new(.Post, match source {
+                .Store => "/v1/browser-use/extension/web-store"
+                .Development => "/v1/browser-use/extension/install"
+            })
             .Status(id) => api.get_mcp_machine_state(id)
             .Servers => api.get_mcps()
             .Catalog => api.get_plugins_catalog()
@@ -69,11 +74,12 @@ priv fn PluginQuestion.decode(
     q: PluginQuestion, reply: api.Reply
 ) -> Result<client.workspaces.PluginAnswer, api.Failure> {
     match q.action {
+        .Chrome(_) => .Ok(.Chrome(reply.read<ChromeConfiguration>()?.offer()))
         .Servers => .Ok(.Servers(reply.read<Vec<api.McpServer>>()?))
         .Catalog => .Ok(.Catalog(reply.read<api.PluginCatalogResponse>()?))
         .Status(_) | .Enable(_, _) => .Ok(.Enabled(reply.read<api.MachineMcpState>()?))
         .Guide(_) => .Ok(.Guide(reply.read<api.ResolvedPluginAccountGuide>()?))
-        .Visit(_) => {
+        .InstallChrome(_, _) | .Visit(_) => {
             let _ = reply.done()?
             .Ok(.Opened)
         }
@@ -111,4 +117,35 @@ pub layer LivePlugins(
     @std.Json(omit_empty: true) account_id: Option<str> = .None
     @std.Json(omit_empty: true) label: Option<str> = .None
     values: std.Map<str, api.Json>
+}
+
+/// The browser routes aren't in the generated API yet. Only the offer leaves the worker.
+@derive(std.Json) @std.Json(rename_all: "camelCase") priv struct ChromeConfiguration {
+    chrome_available: bool, chrome_connected: bool
+    @std.Json(omit_empty: true) extension_flow_supported: Option<bool> = .None
+    @std.Json(omit_empty: true) extension_setup_mode: Option<str> = .None
+    @std.Json(omit_empty: true) development_extension_path: Option<str> = .None
+}
+priv fn ChromeConfiguration.offer(c: ChromeConfiguration) -> client.workspaces.Chrome {
+    if !c.chrome_available { return .Unavailable }
+    if c.chrome_connected { return .Connected }
+    if c.extension_flow_supported == .Some(false) { return .Disconnected }
+    if c.extension_setup_mode == .Some("webStore") { return .Install(.Store) }
+    if c.development_extension_path is .Some(_) { return .Install(.Development) }
+    .Disconnected
+}
+
+test "only an available disconnected browser with an installer offers setup" {
+    let c = ChromeConfiguration { chrome_available: true, chrome_connected: false }
+    assert c.offer() == .Disconnected
+    c.development_extension_path = .Some("sample")
+    assert c.offer() == .Install(.Development)
+    c.extension_setup_mode = .Some("webStore")
+    assert c.offer() == .Install(.Store)
+    c.extension_flow_supported = .Some(false)
+    assert c.offer() == .Disconnected
+    c.chrome_connected = true
+    assert c.offer() == .Connected
+    c.chrome_available = false
+    assert c.offer() == .Unavailable
 }
