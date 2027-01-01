@@ -1,3 +1,4 @@
+import { centered } from "../source/center.ts"
 import type { Icon } from "../source/icon.ts"
 import { primary } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
@@ -47,8 +48,10 @@ export const keys: ReadonlyArray<Icon> = [
     [at(8.6, 8.6), at(2.6, 2.6)],
     [at(2.4, 6.4), at(2.4, 2.4), at(6.4, 2.4)]
   ),
-  sign("key-tab", "Tab", [at(1.8, 8), at(11.4, 8)], headAt(11.6, 8, 90, 3.6), [
-    at(14.2, 3.4),
-    at(14.2, 12.6)
-  ])
+  centered(
+    sign("key-tab", "Tab", [at(1.8, 8), at(11.4, 8)], headAt(11.6, 8, 90, 3.6), [
+      at(14.2, 3.4),
+      at(14.2, 12.6)
+    ])
+  )
 ]

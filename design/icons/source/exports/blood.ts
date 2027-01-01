@@ -1,25 +1,24 @@
 import type { Icon } from "../icon.ts"
 import { GRID, STROKES, UNITS_PER_POINT_SIZE } from "../render.ts"
-import { beginningsOf, besideText, lettersOf, mastersOf, numberText, pointsOf } from "./master.ts"
+import { besideText, lettersOf, mastersOf, numberText, pointsOf } from "./master.ts"
 import type { Master } from "./master.ts"
 
 const POINT_SIZE = 100
 export const MEDIUM_SCALE = 1.276
 export const TABLE_UNIT = (POINT_SIZE * UNITS_PER_POINT_SIZE) / MEDIUM_SCALE
 const WEIGHTS = { regular: -0.1816, semibold: 0.1684 }
-const QUIET = 45
 
 export const bloodTable = (icons: ReadonlyArray<Icon>): string => {
   const strokes = [STROKES.regular, STROKES.semibold]
-  const masters = [...mastersOf(icons, strokes), ...beginningsOf(icons, strokes)]
+  const masters = mastersOf(icons, strokes)
   return [
     "// Codevisor's icons, by names that macOS doesn't know. Made by design/icons. Don't edit it.",
-    '#include "../ui/mac/ui_outlines.h"',
+    '#include "../../ui/mac/ui_outlines.h"',
     "",
     ...masters.flatMap(numbers),
     "",
     "static const UiOutline codevisor[] = {",
-    ...masters.flatMap(entries),
+    ...masters.map(entry),
     "};",
     "",
     "UI_OUTLINES(codevisor);",
@@ -29,8 +28,10 @@ export const bloodTable = (icons: ReadonlyArray<Icon>): string => {
 
 const idOf = (master: Master): string => master.name.replaceAll(/[-.]/g, "_")
 
+const tenths = (value: number): number => Math.round(value * 10) + 0
+
 const list = (points: ReadonlyArray<{ x: number; y: number }>): string =>
-  points.flatMap((p) => [numberText(p.x, 2), numberText(p.y, 2)]).join(",")
+  points.flatMap((p) => [tenths(p.x), tenths(p.y)]).join(",")
 
 const numbers = (master: Master): string[] => {
   const [regular, semibold] = [0, 1].map((i) =>
@@ -47,22 +48,44 @@ const numbers = (master: Master): string[] => {
     y: p.y - steps[i]!.y * WEIGHTS.regular
   }))
   return [
-    `static const float ${idOf(master)}_at[] = { ${list(middle)} };`,
-    `static const float ${idOf(master)}_step[] = { ${list(steps)} };`
+    `static const int16_t ${idOf(master)}_at[] = { ${list(middle)} };`,
+    `static const int16_t ${idOf(master)}_step[] = { ${list(steps)} };`
   ]
 }
 
-const entries = (master: Master): string[] => {
+const entry = (master: Master): string => {
   const side = numberText(GRID * TABLE_UNIT, 2)
   const top = numberText(besideText({ x: 0, y: 0 }, TABLE_UNIT, POINT_SIZE).y, 2)
-  const letters = master.layers.map((layer) => lettersOf(layer.weights[0]!)).join("|")
-  const entry = (name: string, quiet: number): string => {
-    const covers = master.layers
-      .map((layer) => (layer.tone === "secondary" ? quiet : 100))
-      .join(",")
-    return `    { "codevisor.${name}", { 0, ${top}, ${side}, ${side} }, 0, false, "${letters}",
-      ${idOf(master)}_at, ${idOf(master)}_step, (const uint8_t[]){ ${covers} }, NULL, NULL, NULL },`
-  }
-  if (master.layers.every((layer) => layer.tone === "primary")) return [entry(master.name, 100)]
-  return [entry(master.name, 100), entry(`${master.name}.quiet`, QUIET)]
+  const letters = master.layers.map((layer) => lettersOf(layer.weights[0]!)).join("")
+  return `    { .name = "codevisor.${master.name}", .view_box = { 0, ${top}, ${side}, ${side} }, .commands = "${letters}",
+      .at_tenths = ${idOf(master)}_at, .step_tenths = ${idOf(master)}_step, .snaps_to_pixels = true },`
+}
+
+const caseOf = (icon: Icon): string =>
+  icon.name.replaceAll(/(?:^|-)(.)/g, (_, letter: string) => letter.toUpperCase())
+
+const NAMES_PER_LINE = 8
+
+export const bloodCatalog = (icons: ReadonlyArray<Icon>): string => {
+  const cases = icons.map(caseOf)
+  const lines = Array.from({ length: Math.ceil(cases.length / NAMES_PER_LINE) }, (_, i) =>
+    cases.slice(i * NAMES_PER_LINE, (i + 1) * NAMES_PER_LINE).join(", ")
+  )
+  return [
+    "/// Every icon by name. Made by design/icons. Don't edit it.",
+    "namespace codevisor_icons",
+    "",
+    "@derive(Copy, Eq, Show, std.Variants)",
+    "pub enum Icon {",
+    ...lines.map((line) => `    ${line}`),
+    "}",
+    "/// The name that `View.system_symbol` and `kit.Symbol.Custom` take.",
+    "@budget(max_heap_allocs: 0)",
+    "pub fn Icon.symbol_name(i: Icon) -> str {",
+    "    match i {",
+    ...icons.map((icon) => `        .${caseOf(icon)} => "codevisor.${icon.name}"`),
+    "    }",
+    "}",
+    ""
+  ].join("\n")
 }

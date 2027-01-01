@@ -42,6 +42,14 @@ int main(void) {
     const OutlinePoint leaning[] = { { 3.3, 0 }, { 6.1, 4 }, { 3.3, 8 }, { 0.5, 4 } };
     OutlineMoves none = outline_moves(\"MLLLZ\", leaning, 4, OUTLINE_X, 2.0);
     if (none.count != 0 || !is(outline_moved(none, 3.3), 3.3)) return 6;
+
+    // What is right between two pixels goes down rather than up, where the letters beside it are.
+    const OutlinePoint between[] = { { 1.5, 1.5 }, { 12.5, 1.5 }, { 12.5, 12.5 }, { 1.5, 12.5 } };
+    OutlineMoves across = outline_moves(\"MLLLZ\", between, 4, OUTLINE_X, 2.0), down = outline_moves(\"MLLLZ\", between, 4, OUTLINE_Y, 2.0);
+    if (!is(outline_moved(across, 1.5), 1.0) || !is(outline_moved(across, 12.5), 12.0)) return 8;
+    if (!is(outline_moved(down, 1.5), 2.0) || !is(outline_moved(down, 12.5), 13.0)) return 9;
+    free(across.at);
+    free(down.at);
     return outline_moves(\"\", NULL, 0, OUTLINE_Y, 2.0).count == 0 ? 0 : 7;
 }
 "

@@ -65,44 +65,43 @@ const connection: Icon = {
 }
 
 const PLUG = { width: 0.88 }
-const PRONGS = [6.4, 9.6]
-const CORD_END = -1.6
+const PRONGS = [6, 10]
+const SHOULDER = 2.5
+const CORD_END = 0.9
 
 interface Apart {
   readonly gap: number
   readonly depth: number
   readonly prong: number
+  readonly edge: number
 }
 
-const near = (points: ReadonlyArray<Corner>): Corner[] => rotated(points, -45)
-const far = (points: ReadonlyArray<Corner>): Corner[] => near(mirrored(points))
-
-const plugged = (name: string, title: string, { gap, depth, prong }: Apart): Icon => {
+const plugged = (name: string, title: string, { gap, depth, prong, edge }: Apart): Icon => {
   const contact = 8 - gap
   const back = contact - depth
   const half = [
-    at(contact, 3.9, 0.45),
-    at(contact, 12.1, 0.45),
-    at(back, 12.1, depth - 0.5),
-    at(back, 3.9, depth - 0.5)
+    at(contact, 3.6, edge),
+    at(contact, 12.4, edge),
+    at(back, 12.4, SHOULDER),
+    at(back, 3.6, SHOULDER)
   ]
   const cord = [at(CORD_END, 8), at(back - 0.2, 8)]
   const halves =
     (way: "ring" | "solid"): Draw =>
     (pen) => [
-      primary("plug", pen[way](near(half), PLUG), pen.line(near(cord))),
+      primary("plug", pen[way](half, PLUG), pen.line(cord)),
       secondary(
         "prongs",
-        ...PRONGS.map((y) => pen.line(near([at(contact - 0.2, y), at(contact + prong, y)]), PLUG))
+        ...PRONGS.map((y) => pen.line([at(contact - 0.2, y), at(contact + prong, y)], PLUG))
       ),
-      primary("socket", pen[way](far(half), PLUG), pen.line(far(cord)))
+      primary("socket", pen[way](mirrored(half), PLUG), pen.line(mirrored(cord)))
     ]
   return { name, title, outlined: halves("ring"), filled: halves("solid") }
 }
 
-const connected = plugged("connected", "Connected", { gap: 0.95, depth: 3.9, prong: 0 })
+const connected = plugged("connected", "Connected", { gap: 0, depth: 4.4, prong: 0, edge: 0.05 })
 const disconnected: Icon = {
-  ...plugged("disconnected", "Disconnected", { gap: 2.6, depth: 3.6, prong: 1.9 }),
+  ...plugged("disconnected", "Disconnected", { gap: 2.7, depth: 2.9, prong: 2.7, edge: 0.45 }),
   turnsFrom: connected
 }
 

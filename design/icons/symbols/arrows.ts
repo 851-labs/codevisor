@@ -1,10 +1,11 @@
+import { centered } from "../source/center.ts"
 import type { Draw, Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import type { Corner } from "../source/polygon.ts"
 import { EASE, arc, circle, flipped, mirrored, moved, rotated } from "../source/shapes.ts"
-import { arrowUp, headAt, turned } from "./shared.ts"
+import { FREE_ARROW, arrowUp, headAt, turned } from "./shared.ts"
 
 const lines = (pen: Pen, ...all: ReadonlyArray<ReadonlyArray<Corner>>): Shape[] =>
   all.flatMap((points) => pen.line(points))
@@ -20,10 +21,10 @@ const chevron = (name: string, title: string, degrees: number): Icon => ({
   ]
 })
 
-export const forward = chevron("forward", "Forward", 0)
-export const back = chevron("back", "Back", 180)
-export const unfold = chevron("unfold", "Show what is inside", 90)
-export const fold = chevron("fold", "Hide what is inside", -90)
+export const forward = centered(chevron("forward", "Forward", 0))
+export const back = centered(chevron("back", "Back", 180))
+export const unfold = centered(chevron("unfold", "Show what is inside", 90))
+export const fold = centered(chevron("fold", "Hide what is inside", -90))
 
 const upper = [at(4.7, 6.2), at(8, 2.9), at(11.3, 6.2)]
 
@@ -33,13 +34,12 @@ const choose: Icon = {
   outlined: (pen) => [primary("chevrons", lines(pen, upper, flipped(upper)))]
 }
 
-const arrow = (name: string, title: string, degrees: number): Icon => ({
-  name,
-  title,
-  outlined: (pen) => [
-    primary("arrow", turned(arrowUp(pen, { x: 8, tip: 2.9, end: 13.6, reach: 4.4 }), degrees))
-  ]
-})
+const arrow = (name: string, title: string, degrees: number): Icon =>
+  centered({
+    name,
+    title,
+    outlined: (pen) => [primary("arrow", turned(arrowUp(pen, FREE_ARROW), degrees))]
+  })
 
 const strokes = (name: string, title: string, ...all: ReadonlyArray<Corner>[]): Icon => ({
   name,
@@ -57,14 +57,14 @@ const around = [...arc(ROUND.x, ROUND.y, ROUND.r, 12, 332)]
 const aroundHead = [at(13.3, 2), at(13.3, 5.9), at(9.4, 5.9)]
 const hands = [at(8, 5.3), at(8, 8.6), at(10.4, 10)]
 
-const history: Icon = {
+const history = centered({
   name: "history",
   title: "History",
   outlined: (pen) => [
     primary("arrow", lines(pen, mirrored(around), mirrored(aroundHead))),
     secondary("hands", pen.line(hands))
   ]
-}
+})
 
 const outside = [
   at(7.2, 3.4),
@@ -185,10 +185,10 @@ const reveal = (name: string, title: string, way: (points: ReadonlyArray<Corner>
 const between = strokes(
   "show-between",
   "Show the lines between",
-  [at(2.6, 2.4), at(13.4, 2.4)],
-  headAt(8, 4.9, 0, 2.1),
-  headAt(8, 11.1, 180, 2.1),
-  [at(2.6, 13.6), at(13.4, 13.6)]
+  [at(2.6, 2), at(13.4, 2)],
+  headAt(8, 4.5, 0, 2.7),
+  headAt(8, 11.5, 180, 2.7),
+  [at(2.6, 14), at(13.4, 14)]
 )
 
 const middle = [at(2.4, 8), at(13.6, 8)]
@@ -220,9 +220,9 @@ export const arrows: ReadonlyArray<Icon> = [
   arrow("next", "Next", 90),
   arrow("move-up", "Move up", 0),
   arrow("move-down", "Move down", 180),
-  strokes("undo", "Undo", aroundAndBack, headBack),
-  strokes("redo", "Redo", mirrored(aroundAndBack), mirrored(headBack)),
-  strokes("reload", "Reload", around, aroundHead),
+  centered(strokes("undo", "Undo", aroundAndBack, headBack)),
+  centered(strokes("redo", "Redo", mirrored(aroundAndBack), mirrored(headBack))),
+  centered(strokes("reload", "Reload", around, aroundHead)),
   history,
   strokes("send-now", "Send now", turnUp, headAt(10.6, 2.6, 0, 3.4)),
   strokes("go-to", "Go to", turnRight, headAt(13.4, 10.6, 90, 3.4)),

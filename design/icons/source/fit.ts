@@ -39,7 +39,9 @@ export const fitted = (
     x: (p.x - 8) * k + middle,
     y: (p.y - 8) * k + middle
   }))
-  const [x, y] = (["x", "y"] as const).map((axis) => bestMoves(stemsOf(scaled, axis, stroke * k)))
+  const [x, y] = (["x", "y"] as const).map((axis) =>
+    bestMoves(stemsOf(scaled, axis, stroke * k), HALF_A_PIXEL[axis])
+  )
   return withPoints(scaled, (p) => ({ x: movedBy(x!, p.x), y: movedBy(y!, p.y) }))
 }
 
@@ -167,10 +169,12 @@ interface Plan {
   readonly choices: ReadonlyArray<Choice>
 }
 
-const bestMoves = (stems: ReadonlyArray<Stem>): Move[] => {
+const HALF_A_PIXEL = { x: -0.5, y: 0.5 } as const
+
+const bestMoves = (stems: ReadonlyArray<Stem>, half: number): Move[] => {
   if (stems.length === 0) return []
 
-  const plans = [0, -0.5].map((shift) => {
+  const plans = [0, half].map((shift) => {
     const plan = cheapest(stems.map((s) => ({ ...s, low: s.low + shift, high: s.high + shift })))
     return { ...plan, cost: plan.cost + Math.abs(shift) * 0.3 }
   })

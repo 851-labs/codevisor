@@ -6,7 +6,7 @@ import type { Corner } from "../source/polygon.ts"
 import { EASE, body } from "../source/shapes.ts"
 import { DETAIL, crossed, turned, window } from "./shared.ts"
 
-const ROWS = [3.5, 8, 12.5]
+const ROWS = [3, 8, 13]
 
 const row = (from: number, to: number, y: number): Corner[] => [at(from, y), at(to, y)]
 
@@ -15,7 +15,16 @@ const list: Icon = {
   title: "List",
   outlined: (pen) => [
     primary("lines", ...ROWS.map((y) => pen.line(row(5.6, 14, y)))),
-    secondary("dots", ...ROWS.map((y) => pen.dot(2.6, y, 1)))
+    secondary("dots", ...ROWS.map((y) => pen.bead(2.6, y, 1)))
+  ]
+}
+
+const data: Icon = {
+  name: "data",
+  title: "Data",
+  outlined: (pen) => [
+    primary("lines", ...ROWS.map((y, i) => pen.line(row(i === 0 ? 5 : 8.6, 14.2, y)))),
+    secondary("dots", ...ROWS.map((y, i) => pen.bead(i === 0 ? 2 : 5.6, y, 1)))
   ]
 }
 
@@ -76,14 +85,14 @@ const goToLine: Icon = {
   ]
 }
 
-const knobAt = (pen: Pen, x: number, y: number): Shape[] => pen.dot(x, y, 1.6)
+const KNOBS = [10.6, 5.2, 9.4]
 
 const controls: Icon = {
   name: "controls",
   title: "Controls",
   outlined: (pen) => [
     primary("tracks", ...ROWS.map((y) => pen.line(row(1.8, 14.2, y)))),
-    secondary("knobs", knobAt(pen, 10.6, 3.5), knobAt(pen, 5.2, 8), knobAt(pen, 9.4, 12.5))
+    secondary("knobs", ...KNOBS.map((x, i) => pen.dot(x, ROWS[i]!, 1.6)))
   ]
 }
 
@@ -250,6 +259,7 @@ const showDesktop: Icon = {
 
 export const lists: ReadonlyArray<Icon> = [
   list,
+  data,
   filter,
   queue,
   queued,

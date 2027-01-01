@@ -1,3 +1,4 @@
+import { centered } from "../source/center.ts"
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
@@ -16,7 +17,7 @@ const folderOf = (top: number, bottom: number): Corner[] => [
   at(1.4, bottom, 1.45, EASE)
 ]
 
-export const folder: Icon = {
+export const folder = centered({
   name: "folder",
   title: "Folder",
   outlined: (pen) => [primary("folder", pen.ring(folderOf(2.8, 13), { width: 1.03 }))],
@@ -42,7 +43,7 @@ export const folder: Icon = {
       ])
     )
   ]
-}
+})
 
 const flap = [at(4.7, 7.4, 0.9), at(15.1, 7.4, 0.9), at(13.15, 13, 1.35), at(1.95, 13, 0.75)]
 
@@ -114,7 +115,7 @@ export const fileCode: Icon = {
   filled: (pen) => [primary("page", pen.solid(page), cut(code(pen)))]
 }
 
-export const attach: Icon = {
+export const attach = centered({
   name: "attach",
   title: "Attach",
   outlined: (pen) => [
@@ -136,7 +137,7 @@ export const attach: Icon = {
       )
     )
   ]
-}
+})
 
 const file = shape("file", "File", page)
 

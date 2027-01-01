@@ -161,11 +161,16 @@ priv fn State.draw_row(
         .Gap(j) => {
             let .Text(hunks) = f.patch else { return }
             let n = height(hunks[j].body, s.layout)
-            let label = "↕    Show $n unchanged lines"
+            let label = "Show $n unchanged lines"
             r.describe(mut v, label, "Expand")
             let fill = p.label.scale_alpha(0.035)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, r.w, r.h), fill })
-            kit.place_text(mut v, "gap", label, rect, p.font(.Subheadline), p.secondary)
+            kit.place(mut v, "show", ui.Rect.new(6.0, 0.0, 24.0, r.h)) { mut v =>
+                let show = client.icons.Icon.ShowUnchanged.symbol()
+                kit.draw_icon(mut v, "icon", show, kit.IconStyle { x: 12.0, pt: 11.0, color: p.secondary }, p)
+            }
+            let words = ui.Rect.new(34.0, 0.0, r.w - 34.0, r.h)
+            kit.place_text(mut v, "gap", label, in_middle(words, .Subheadline, p), p.font(.Subheadline), p.secondary)
         }
         .Notice => {
             let label = match f.patch {
@@ -173,7 +178,7 @@ priv fn State.draw_row(
                 .CreatedEmpty => "Empty file added", .DeletedEmpty => "Empty file deleted", .Text(_) => "No text changes"
             }
             r.describe(mut v, label, "")
-            kit.place_text(mut v, "notice", label, rect, p.font(.Body), r.color(p, p.secondary))
+            kit.place_text(mut v, "notice", label, in_middle(rect, .Body, p), p.font(.Body), r.color(p, p.secondary))
         }
         .Code(j) => {
             let .Text(hunks) = f.patch else { return }
@@ -207,6 +212,10 @@ priv fn State.draw_row(
             }
         }
     }
+}
+/// Where a line of text begins that stands in the middle of `r`, as an icon beside it does.
+priv fn in_middle(r: ui.Rect, t: kit.TextStyle, p: kit.Palette) -> ui.Rect {
+    ui.Rect { y: r.y + std.f32.floor((r.h - p.line_height(t)) / 2.0), ..r }
 }
 @derive(Copy) priv struct Cell { rect: ui.Rect, pair: Pair, digits: u64, mark: kit.GutterMark }
 priv fn State.cell(
@@ -264,7 +273,7 @@ priv fn State.cell(
             let icon = client.icons.Icon.Comment.symbol()
             kit.draw_icon(mut v, "icon", icon, kit.IconStyle { x: 9.0, pt: 12.0, color: p.blue }, p)
             let at = ui.Rect.new(24.0, 0.0, std.num.max(1.0, note.w - 24.0), ROW_HEIGHT)
-            kit.place_text(mut v, "comment", c.body, at, p.font(.Body), p.label)
+            kit.place_text(mut v, "comment", c.body, in_middle(at, .Body, p), p.font(.Body), p.label)
         }
     }
 }

@@ -1,8 +1,9 @@
-/// Tool: every icon of the client by what it means. This is the only package that names the symbols of the kit.
+/// Tool: every icon of the client by what it means. This is the only package that names the drawings.
 Package {
     name: "client.icons"
     caps: []
     deps: [
         Dep { name: "kit", allow_ffi: true }, Dep { name: "client.settings.places" }, Dep { name: "client.workspaces" }
+        Dep { name: "codevisor_icons", allow_ffi: true }
     ]
 }

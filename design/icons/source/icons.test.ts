@@ -1,11 +1,16 @@
 import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { test } from "node:test"
 
 import { icons } from "../symbols/index.ts"
 import { FROM_SF_SYMBOLS, OTHER_MEANINGS } from "../symbols/sf-symbols.ts"
+import { inkMiddle } from "./center.ts"
+import { bloodCatalog, bloodTable } from "./exports/blood.ts"
 import { beginningsOf, lettersOf, mastersOf, pointsOf } from "./exports/master.ts"
 import { symbolSets } from "./exports/symbolset.ts"
 import { pixelsAt } from "./fit.ts"
+import { penOf } from "./pen.ts"
 import { STROKES, drawnForPixels } from "./render.ts"
 
 const STEMS = [STROKES.regular, STROKES.medium, STROKES.semibold]
@@ -80,5 +85,42 @@ test("a plus has sharp bars on a normal screen, and stays even", () => {
     assertClose(Math.min(...bar) % 1, 0)
     assertClose(Math.min(...bar) - left, right - Math.max(...bar))
     assert.ok(right <= pixelsAt(size))
+  }
+})
+
+const inBlood = (path: string): Promise<string> =>
+  readFile(join(import.meta.dirname, "../../../packages/blood", path), "utf8")
+
+test("the Blood package has the drawings of today", async () => {
+  const [table, catalog] = await Promise.all([
+    inBlood("codevisor_icons/generated/codevisor_icons.c"),
+    inBlood("codevisor_icons/generated/catalog.blood")
+  ])
+  assert.ok(table === bloodTable(icons) && catalog === bloodCatalog(icons), "run build.ts")
+})
+
+test("the controls of the Blood clients only name icons that are drawn", async () => {
+  const drawn = new Set(masters.map((master) => master.name))
+  const kit = await inBlood("kit/symbols/symbol.blood")
+  const windows = await inBlood("ui/windows/own_icons.inc")
+  const named = [
+    ...kit.matchAll(/"codevisor\.([\w.-]+)"/g),
+    ...windows.matchAll(/\{ "([\w.-]+)", /g)
+  ]
+  assert.ok(named.length > 100)
+  for (const [, name] of named) assert.ok(drawn.has(name!), name!)
+})
+
+const ALONE_IN_A_BUTTON =
+  "add remove close done more send delete search settings new-chat back forward fold unfold " +
+  "previous next move-up move-down undo redo reload sidebar inspector attach stop pause"
+
+test("an icon that is alone in a button has its ink in the exact middle", () => {
+  for (const name of ALONE_IN_A_BUTTON.split(" ")) {
+    const icon = icons.find((one) => one.name === name)!
+    for (const stem of STEMS) {
+      const { x, y } = inkMiddle(icon.outlined(penOf(stem)))
+      assert.ok(Math.hypot(x - 8, y - 8) < 0.02, `${name}: ${x}, ${y} at ${stem}`)
+    }
   }
 })

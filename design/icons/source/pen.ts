@@ -1,6 +1,6 @@
 import { signedArea } from "./polygon.ts"
 import type { Command, Corner } from "./polygon.ts"
-import { circle } from "./shapes.ts"
+import { body, circle } from "./shapes.ts"
 import { grow, shrink, strokeOpen } from "./stroke.ts"
 import type { StrokeEnds } from "./stroke.ts"
 
@@ -31,6 +31,7 @@ export interface Pen {
   mass(polygon: ReadonlyArray<Corner>): Shape[]
   plain(polygon: ReadonlyArray<Corner>): Shape[]
   dot(x: number, y: number, r: number): Shape[]
+  bead(x: number, y: number, r: number): Shape[]
 }
 
 export const REGULAR_STROKE = 1.1
@@ -50,9 +51,15 @@ export const penOf = (stroke: number): Pen => {
     solid: (polygon) => [ink(grow(polygon, half))],
     mass: (polygon) => [ink(grow(polygon, extra))],
     plain: (polygon) => [ink(polygon)],
-    dot: (x, y, r) => [ink(circle(x, y, r + extra * 0.7))]
+    dot: (x, y, r) => [ink(circle(x, y, r + extra * 0.7))],
+    bead: (x, y, r) => [ink(beadOf(x, y, r + extra * 0.7))]
   }
 }
+
+const BEAD_ROUND = 0.92
+
+const beadOf = (x: number, y: number, r: number): Corner[] =>
+  body({ left: x - r, top: y - r, right: x + r, bottom: y + r }, r * BEAD_ROUND, r * BEAD_ROUND)
 
 export const cut = (shapes: ReadonlyArray<Shape>): Shape[] =>
   shapes.map((s) => (s.hole ? ink(s.corners) : hole(s.corners)))

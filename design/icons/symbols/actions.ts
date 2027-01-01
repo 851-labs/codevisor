@@ -1,9 +1,10 @@
+import { centered } from "../source/center.ts"
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
 import { EASE, circle } from "../source/shapes.ts"
-import { arrowUp, crossed, turned } from "./shared.ts"
+import { FREE_ARROW, arrowUp, crossed, turned } from "./shared.ts"
 import { UNREAD, marked, off, slash } from "./states.ts"
 
 export const add: Icon = {
@@ -13,9 +14,11 @@ export const add: Icon = {
 }
 
 export const send: Icon = {
-  name: "send",
-  title: "Send",
-  outlined: (pen) => [primary("arrow", arrowUp(pen, { x: 8, tip: 2.9, end: 13.6, reach: 4.4 }))],
+  ...centered({
+    name: "send",
+    title: "Send",
+    outlined: (pen) => [primary("arrow", arrowUp(pen, FREE_ARROW))]
+  }),
   filled: (pen) => [
     primary(
       "disc",
@@ -25,16 +28,16 @@ export const send: Icon = {
   ]
 }
 
-export const done: Icon = {
+export const done = centered({
   name: "done",
   title: "Done",
   outlined: (pen) => [primary("check", pen.line([at(3, 8.7), at(6.3, 12.2), at(13, 3.9)]))]
-}
+})
 
 export const more: Icon = {
   name: "more",
   title: "More",
-  outlined: (pen) => [primary("dots", ...[3, 8, 13].map((x) => pen.dot(x, 8, 1.33)))]
+  outlined: (pen) => [primary("dots", ...[3, 8, 13].map((x) => pen.bead(x, 8, 1.28)))]
 }
 
 const lid = (pen: Pen): Shape[] => [
@@ -46,7 +49,7 @@ const ribs = (pen: Pen, top: number, bottom: number): Shape[] => [
   ...pen.line([at(9.6, top), at(9.45, bottom)], { width: 0.8 })
 ]
 
-export const deleted: Icon = {
+export const deleted = centered({
   name: "delete",
   title: "Delete",
   outlined: (pen) => [
@@ -72,7 +75,7 @@ export const deleted: Icon = {
     ),
     primary("lid", lid(pen))
   ]
-}
+})
 
 const cover = [at(1.6, 2.8, 1.05), at(14.4, 2.8, 1.05), at(14.4, 6.2, 0.9), at(1.6, 6.2, 0.9)]
 

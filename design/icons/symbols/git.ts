@@ -1,9 +1,11 @@
+import { centered } from "../source/center.ts"
+import { curve, via } from "../source/curve.ts"
 import type { Icon } from "../source/icon.ts"
 import { cut, primary, secondary } from "../source/pen.ts"
 import type { Pen, Shape } from "../source/pen.ts"
 import { at } from "../source/polygon.ts"
-import { circle } from "../source/shapes.ts"
-import { crossed, tile } from "./shared.ts"
+import { circle, mirrored } from "../source/shapes.ts"
+import { DETAIL, crossed, holding, tile, window } from "./shared.ts"
 
 const NODE = 1.6
 
@@ -77,4 +79,41 @@ export const changes: Icon = {
   filled: (pen) => [primary("tile", pen.solid(tile), cut(signs(pen)))]
 }
 
-export const git: ReadonlyArray<Icon> = [branch, pullRequest, changes]
+const bracket = [at(5.1, 4.2), at(1.3, 8), at(5.1, 11.8)]
+
+const code: Icon = {
+  name: "code",
+  title: "Code",
+  outlined: (pen) => [
+    primary("brackets", pen.line(bracket), pen.line(mirrored(bracket))),
+    secondary("slash", pen.line([at(9.3, 3.2), at(6.7, 12.8)]))
+  ]
+}
+
+const letter = curve([
+  via(12, 2.4, 180),
+  via(9.3, 4.9, 103),
+  via(7.1, 11.1, 103),
+  via(4.4, 13.6, 180)
+])
+
+const functionIcon = centered({
+  name: "function",
+  title: "Function",
+  outlined: (pen) => [
+    primary("letter", pen.line(letter)),
+    secondary("bar", pen.line([at(5, 7), at(11.2, 7)]))
+  ]
+})
+
+const LINES = [6.4, 9.6]
+
+const unified = holding(
+  "unified",
+  "Changes in one column",
+  window,
+  (pen) => LINES.flatMap((y) => pen.line([at(4.4, y), at(11.6, y)], { width: DETAIL })),
+  { width: 0.95 }
+)
+
+export const git: ReadonlyArray<Icon> = [branch, pullRequest, changes, unified, code, functionIcon]

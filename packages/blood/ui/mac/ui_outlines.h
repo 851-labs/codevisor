@@ -36,9 +36,14 @@ struct UiOutline {
     const UiOutlineMesh *meshes;
     // For one on a grid that is between two drawings: each point is at `at + step * along`. It has no weights then.
     float along;
-    // At 16 pixels and less, its strokes go onto whole pixels. For one with steps that is drawn with straight strokes.
+    // At 17 pixels to a point size and less, its strokes go onto whole pixels. For one with steps that is drawn with straight strokes.
     bool snaps_to_pixels;
+    // `at` and `step` in tenths of a unit, for a large set of symbols: they take half the room.
+    const int16_t *at_tenths, *step_tenths;
 };
+static inline bool ui_outline_has_steps(const UiOutline *k) { return k->step || k->step_tenths; }
+static inline double ui_outline_at(const UiOutline *k, size_t i) { return k->at ? k->at[i] : k->at_tenths[i] / 10.0; }
+static inline double ui_outline_step(const UiOutline *k, size_t i) { return k->step ? k->step[i] : k->step_tenths[i] / 10.0; }
 // From one point of the grid to the other. Beyond them the first and the last color go on.
 struct UiOutlineFade {
     uint8_t layer, count;

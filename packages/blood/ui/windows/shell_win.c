@@ -4682,6 +4682,7 @@ static const WinIconMap k_win_icon_map[] = {
     { "hand.tap",                                 "\xEE\xA0\x95", "*",            true }, // E815 Touch / *
     { "keyboard",                                 "\xEE\x9D\xA5", "#",            true }, // E765 KeyboardClassic / #
     { "memorychip",                               "\xEE\xBA\xA1", "#",            true }, // EEA1 CPU (Fluent) / #
+    { "wrench",                                   "\xEE\xA4\x8F", "*",            true }, // E90F Repair / *
     { "circle.lefthalf.filled",                   "\xEE\x9E\xA1", "\xE2\x97\x90", true }, // E7A1 Contrast (Fluent) / ◐
     { "paintpalette",                             "\xEE\x9E\x90", "*",            true }, // E790 Color / *
     { "sun.max",                                  "\xEE\x9C\x86", "\xE2\x98\x80", true }, // E706 Brightness / ☀
@@ -4789,7 +4790,14 @@ static uint32_t win_decode_pua_utf8(const char *s) {
     return ((uint32_t)(b[0] & 0x0Fu) << 12) | ((uint32_t)(b[1] & 0x3Fu) << 6) | (uint32_t)(b[2] & 0x3Fu);
 }
 
+#include "own_icons.inc"
+
 static const char *win_lookup_symbol(const uint8_t *name, uint32_t len, const UiText *txt, bool has_icon_face, uint8_t *out_face) {
+    const char *symbol = win_symbol_for_own_icon(name, len);
+    if (symbol) {
+        name = (const uint8_t *)symbol;
+        len = (uint32_t)strlen(symbol);
+    }
     size_t n = sizeof(k_win_icon_map) / sizeof(k_win_icon_map[0]);
     for (size_t i = 0u; i < n; i++) {
         size_t kl = strlen(k_win_icon_map[i].name);

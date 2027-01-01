@@ -1,0 +1,36 @@
+/// The tables that packages bring along, in a program for Linux (`mac/offers_mac.h`, `linux/offers.c`).
+namespace ui.offers_tests
+
+priv const PROGRAM: str = "#include \"packages/blood/ui/mac/ui_outlines.h\"
+static const UiOutline icons[] = { { .name = \"test.one\" }, { .name = \"test.two\" } };
+UI_OUTLINES(icons);
+int main(void) {
+    size_t count = 0;
+    const UiOutlineTable *tables = ui_offers(\"ui_outlines\", sizeof *tables, &count);
+    return count == 1 && tables[0].count == 2 && tables[0].outlines == icons ? 0 : 1;
+}
+"
+
+priv fn run(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0u64])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    std.sys.Process.run_status(cmd)?
+}
+
+@tag("live") test "a table of icons stays in a program whose linker drops what nothing points to" {
+    if std.os.target() != .Linux { return }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let folder = std.r#test.TempDir.with_prefix("ui_offers")?
+        defer std.r#test.TempDir.close_quiet(move folder)
+        let source: str = folder.join("offers.c")?
+        let program: str = folder.join("offers.bin")?
+        std.sys.write_text(source, PROGRAM)?
+        let built = run([
+            "clang", "-std=c23", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", "-fuse-ld=lld"
+            "-Wl,--gc-sections", "-I.", source, "packages/blood/ui/linux/offers.c", "-o", program.clone()
+        ])?
+        assert built.status is std.sys.Exit.Code { code: 0 }
+        let ran = run([program])?
+        assert ran.status is std.sys.Exit.Code { code: 0 }
+    }
+}

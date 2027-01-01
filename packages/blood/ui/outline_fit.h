@@ -176,20 +176,20 @@ static void outline_sort_moves(OutlineMove *all, size_t count) {
     }
 }
 
-/// The places for `count` strokes. All of them may go half a pixel back when that suits them better.
-static OutlineMoves outline_places(const OutlineStem *stems, size_t count) {
+/// The places for `count` strokes. All of them may go by `half` a pixel when that suits them better.
+static OutlineMoves outline_places(const OutlineStem *stems, size_t count, double half) {
     OutlineMove *moves = calloc(count * 2, sizeof *moves);
-    OutlineChoice *here = calloc(count, sizeof *here), *back = calloc(count, sizeof *back);
+    OutlineChoice *here = calloc(count, sizeof *here), *there = calloc(count, sizeof *there);
     OutlineStage *stages = calloc(count, sizeof *stages);
     const double stay = outline_cheapest(stems, count, 0.0, stages, here);
-    const double step = outline_cheapest(stems, count, -0.5, stages, back) + 0.15;
-    const OutlineChoice *best = step < stay ? back : here;
+    const double step = outline_cheapest(stems, count, half, stages, there) + 0.15;
+    const OutlineChoice *best = step < stay ? there : here;
     for (size_t i = 0; i < count; i++) {
         moves[i * 2] = (OutlineMove){ stems[i].low, best[i].low };
         moves[i * 2 + 1] = (OutlineMove){ stems[i].high, best[i].high };
     }
     free(here);
-    free(back);
+    free(there);
     free(stages);
     outline_sort_moves(moves, count * 2);
     return (OutlineMoves){ moves, count * 2 };
@@ -210,7 +210,9 @@ static OutlineMoves outline_moves(const char *commands, const OutlinePoint *poin
         at += *c == 'C' ? 3 : *c == 'M' || *c == 'L' ? 1 : 0;
     }
     const size_t kept = outline_stems(edges, found, widest, stems);
-    const OutlineMoves moves = kept ? outline_places(stems, kept) : (OutlineMoves){ NULL, 0 };
+    // Down rather than up: the letters beside a symbol have more of their ink below their middle.
+    const double half = axis == OUTLINE_Y ? 0.5 : -0.5;
+    const OutlineMoves moves = kept ? outline_places(stems, kept, half) : (OutlineMoves){ NULL, 0 };
     free(edges);
     free(stems);
     return moves;

@@ -6,12 +6,15 @@ const MENU_SYMBOL: u8 = ui.SYMBOL_SEMIBOLD | ui.SYMBOL_SMALL
 
 /// The width of the image. One that isn't here, such as an icon of a theme, is as wide as most.
 fn menu_symbol_width(name: str) -> f32 {
+    if name.starts_with(OWN_ICONS) { return OWN_ICON_WIDTH }
     for (w, names) in MENU_WIDTHS {
         for one in names.split(" ") { if one == name { return w } }
     }
     14.0
 }
 
+/// Each of Codevisor's own icons has the same box.
+priv const OWN_ICON_WIDTH: f32 = 13.0
 priv const MENU_WIDTHS: [(f32, str); 32] = [
     (8.0, "chevron.backward chevron.forward chevron.right")
     (9.0, "italic")

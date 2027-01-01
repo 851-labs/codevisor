@@ -8,7 +8,8 @@
 #ifdef __APPLE__
 #define UI_OFFER(kind) __attribute__((used, section("__DATA," kind), no_sanitize("address"))) static const
 #else
-#define UI_OFFER(kind) __attribute__((used, section(kind), no_sanitize("address"))) static const
+// A linker for Linux drops a section that only its marks lead to, unless it is retained.
+#define UI_OFFER(kind) __attribute__((used, retain, section(kind), no_sanitize("address"))) static const
 #endif
 // The offers of `kind` in this program, `size` bytes each, and how many there are.
 const void *ui_offers(const char *kind, size_t size, size_t *count);
