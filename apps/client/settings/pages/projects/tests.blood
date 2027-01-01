@@ -1,0 +1,60 @@
+namespace client.settings.pages
+
+priv fn project_machine() -> client.workspaces.Machine {
+    client.workspaces.Machine {
+        id: client.workspaces.MachineId { text: "host" }, name: "Desktop", kind: .Desktop, reach: .Online
+    }
+}
+priv fn project_page() -> Projects {
+    let p = api.Project {
+        id: "local", name: "orchard", repo_key: .Some("sample/orchard"), origin: .Codevisor, created_at: ""
+        locations: [api.ProjectLocation {
+            id: "folder", project_id: "local", server_id: "host", folder_path: "/sample/orchard"
+            created_at: "", is_git_repository: .Some(true)
+        }]
+    }
+    let s = Projects.new()
+    let machine = project_machine()
+    s.hosts.push(ProjectHost { machine: machine.id.clone(), name: "Desktop", catalog: .Ready([p.clone()]) })
+    s.on(.Open(project_group(p)), [machine])
+    s
+}
+test "a rejected run location restores the prior choice and a late answer cannot undo it" {
+    let s = project_page()
+    let machines = [project_machine()]
+    let id = core.RequestId.new(5)
+    s.on(.Run(.NewWorktree), machines)
+    assert s.hosts[0].items()[0].default_run_location is .Some(.NewWorktree)
+    s.learn(.Saving(machines[0].id.clone(), id))
+    s.learn(.Answer(core.RequestId.new(4), .Updated(.Ok(()))))
+    assert s.hosts[0].busy()
+    s.learn(.Answer(id, .Updated(.Err(.Unreachable { reason: "Offline" }))))
+    assert s.hosts[0].items()[0].default_run_location is .None
+    assert s.hosts[0].change is .Failed(_, _)
+}
+test "a file removal must be confirmed again after a refusal" {
+    let s = project_page()
+    let machines = [project_machine()]
+    let host = machines[0].id
+    let id = core.RequestId.new(3)
+    s.on(.Ask(host.clone(), "local", .Files), machines)
+    s.on(.Confirm, [])
+    assert !s.hosts[0].items().is_empty()
+    s.on(.Confirm, machines)
+    assert s.hosts[0].items().is_empty()
+    s.learn(.Saving(host.clone(), id))
+    s.learn(.Answer(id, .Removed(.Err(.Unreachable { reason: "Offline" }))))
+    s.on(.Retry(host.clone()), machines)
+    assert s.screen is .Confirm(_, _, _, .Files)
+    assert !s.hosts[0].busy()
+    s.on(.Cancel, machines)
+    assert s.hosts[0].items()[0].id == "local"
+}
+test "leaving a project discards its pending branch response" {
+    let s = project_page()
+    let id = core.RequestId.new(1)
+    s.learn(.Branches(project_machine().id.clone(), id))
+    s.on(.Back, [])
+    s.learn(.Answer(id, .Branches(.Ok([]))))
+    assert s.screen is .List
+}

@@ -52,8 +52,9 @@ fn projects(k: Known) -> client.settings.rows.Page<Msg> {
                 }
             }
             if list.is_empty() {
-                let pending = s.hosts.is_empty() && k.machines.any({ m => m.reach is .Online })
-                    || s.hosts.any({ h => h.catalog is .Initial(_) | .Loading(_, _) })
+                let pending = k.machines.any { m =>
+                    m.reach is .Online && !s.hosts.any({ h => h.machine == m.id && h.catalog is .Ready(_) | .Failed(_, _) })
+                }
                 let text = if pending { "Loading projects…" } else { "No projects" }
                 list.push(project_row("empty", text, []))
             }

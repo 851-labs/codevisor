@@ -86,6 +86,7 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Draft(m) => {
+            if m is .Event(e) && e.answer is .Saved(.Ok(_)) { s.chosen.projects.refresh() }
             let out = cmds.scope({ (move m: client.new_chat.Msg) -> Msg => .Draft(move m) }) { mut c =>
                 s.draft.on(move m, s.known, mut c)
             }
@@ -101,6 +102,13 @@ fn State.handle(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
                             }
                         }
                     }
+                    .Some(.AddProject) => s.run(.NewProject, mut cmds)
+                    .Some(.ManageProjects) => {
+                        s.chosen.projects.on(.Back, s.known.machines)
+                        s.open_settings(.Some(client.settings.places.Link { place: .Projects }), mut cmds)
+                    }
+                    .Some(.ManageSandboxes) =>
+                        s.open_settings(.Some(client.settings.places.Link { place: .Sandboxes }), mut cmds)
                     .Some(.Setup(machine, source)) => {
                         s.adding.setup(move machine, move source.machine, move source.project)
                     }

@@ -103,6 +103,13 @@ pub fn Projects.on(mut s: Projects, move action: ProjectAction, machines: Vec<cl
         }
         .Cancel => if s.screen is .Confirm(group, _, _, _) { s.screen = .Detail(group.clone(), .Initial, "") }
         .Retry(machine) => if s.host(machine) is .Some(i) && s.hosts[i].change is .Failed(op, _) {
+            if !project_online(machines, machine) { return }
+            if op is .Remove(id, scope) {
+                for p in s.hosts[i].items() {
+                    if p.id == id { s.screen = .Confirm(project_group(p), machine.clone(), p.clone(), scope); return }
+                }
+                return
+            }
             let task = op.clone()
             s.hosts[i].queue(move task)
         }
