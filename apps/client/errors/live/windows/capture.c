@@ -2,9 +2,22 @@
 #include <windows.h>
 #include <dbghelp.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static uint64_t kernel;
+static unsigned graphics;
+#define CV_SYSTEM_CONTEXT
 #include "../linux/record.h"
+
+extern uint32_t ui_renderer_vendor(void);
+uint32_t cv_report_no_vendor(void) { return 0; }
+#if defined(_M_ARM64) || defined(_M_X64)
+#pragma comment(linker, "/alternatename:ui_renderer_vendor=cv_report_no_vendor")
+#endif
 
 static HANDLE pending = INVALID_HANDLE_VALUE;
 static LPTOP_LEVEL_EXCEPTION_FILTER previous;
@@ -15,6 +28,22 @@ static LONG64 server;
 static uint64_t build;
 static HANDLE window, timer;
 
+static uint64_t system_version(void) {
+    typedef LONG(WINAPI *GetVersionOf)(OSVERSIONINFOW *);
+    const GetVersionOf get = (GetVersionOf)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW v = {.dwOSVersionInfoSize = sizeof v};
+    if (!get || get(&v) || v.dwBuildNumber >= 1000000) return 0;
+    return (v.dwMajorVersion * 1000000ULL + v.dwMinorVersion) * 1000000ULL + v.dwBuildNumber + 1;
+}
+static unsigned adapter(void) {
+    switch (ui_renderer_vendor()) {
+        case 0x1002: return 1;
+        case 0x8086: return 2;
+        case 0x10de: return 3;
+        case UINT32_MAX: return 4;
+        default: return 0;
+    }
+}
 static size_t trace(char record[1024], CONTEXT context, unsigned kind) {
     uint32_t frames[64];
     unsigned count = 0;
@@ -27,7 +56,7 @@ static size_t trace(char record[1024], CONTEXT context, unsigned kind) {
 #else
         DWORD64 pc = context.Rip;
 #endif
-        if (!pc) break;
+        if (!pc && i) break;
         if (pc >= base && pc - base < image->OptionalHeader.SizeOfImage)
             frames[count++] = (uint32_t)(pc - base);
         DWORD64 module;
@@ -73,6 +102,7 @@ void cv_report_fault(uint8_t kind) {
     RtlCaptureContext(&context);
     save(context, kind);
 }
+void blood_restore_abnormal_exit(void) { cv_report_fault(3); }
 void cv_report_flags(uint8_t value) {
     InterlockedExchange(&flags, value);
 }
@@ -107,13 +137,15 @@ int cv_report_start(const char *path, size_t length, uint64_t number) {
     file[n] = 0;
     if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &window,
                          0, FALSE, DUPLICATE_SAME_ACCESS)) return 0;
-    pending = CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    pending = CreateFileW(file, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (pending == INVALID_HANDLE_VALUE) {
         CloseHandle(window);
         window = NULL;
         return 0;
     }
     build = number;
+    kernel = system_version();
+    graphics = adapter();
     previous = SetUnhandledExceptionFilter(failed);
     CreateTimerQueueTimer(&timer, NULL, sample, NULL, INFINITE, 0, 0);
     return 1;
@@ -134,7 +166,51 @@ void cv_report_stop(void) {
     cv_report_flags(0);
     cv_report_server(0);
 }
-uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
+static HANDLE open_beside(const wchar_t *name) {
+    static wchar_t path[32768];
+    const DWORD n = GetModuleFileNameW(NULL, path, 32768);
+    wchar_t *const file = n && n < 32768 ? wcsrchr(path, L'\\') : NULL;
+    if (!file || wcscpy_s(file + 1, (size_t)(path + 32768 - file - 1), name)) {
+        SetLastError(ERROR_BAD_PATHNAME);
+        return INVALID_HANDLE_VALUE;
+    }
+    return CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+static const char *names_of_package(void) {
+    static char *names;
+    static bool looked;
+    if (looked) return names;
+    looked = true;
+    const HANDLE file = open_beside(L"Codevisor.names");
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < (64 << 20))
+        names = HeapAlloc(GetProcessHeap(), 0, (size_t)size.QuadPart + 1);
+    const bool whole = names && ReadFile(file, names, (DWORD)size.QuadPart, &got, NULL) && got == size.QuadPart;
+    CloseHandle(file);
+    const uintptr_t base = (uintptr_t)GetModuleHandleW(NULL);
+    const IMAGE_NT_HEADERS *image = (const void *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    char first[64];
+    sprintf_s(first, sizeof first, "codevisor-names %lx %lx\n", image->OptionalHeader.AddressOfEntryPoint, image->OptionalHeader.SizeOfImage);
+    if (whole) names[got] = 0;
+    if (whole && !strncmp(names, first, strlen(first))) return names;
+    if (names) HeapFree(GetProcessHeap(), 0, names);
+    return names = NULL;
+}
+static uint64_t name_from_package(const char *names, uint32_t pc, char *out, size_t room) {
+    const char *found = NULL;
+    for (const char *line = strchr(names, '\n'); line && *++line; line = strchr(line, '\n')) {
+        char *name;
+        if (strtoul(line, &name, 16) > pc) break;
+        found = *name == ' ' ? name + 1 : NULL;
+    }
+    const size_t n = found ? strcspn(found, "\n") : 0;
+    if (!n || n > room || n != strspn(found, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.")) return 0;
+    memcpy(out, found, n);
+    return n;
+}
+static uint64_t name_from_debugger(uint32_t pc, char *out, size_t room) {
     HANDLE process = GetCurrentProcess();
     if (!SymInitializeW(process, L"", FALSE)) return 0;
     wchar_t path[32768];
@@ -160,14 +236,13 @@ uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
     return n;
 }
 
+uint64_t cv_report_symbol(uint32_t pc, char *out, size_t room) {
+    const char *names = names_of_package();
+    return names ? name_from_package(names, pc, out, room) : name_from_debugger(pc, out, room);
+}
+
 uint64_t cv_report_packaged(char *out, size_t room) {
-    wchar_t path[32768];
-    DWORD n = GetModuleFileNameW(NULL, path, 32768);
-    if (!n || n >= 32768) return room;
-    wchar_t *file = wcsrchr(path, L'\\');
-    if (!file || sizeof L"\\report-build.json" > (size_t)(path + 32768 - file) * sizeof *file) return room;
-    memcpy(file, L"\\report-build.json", sizeof L"\\report-build.json");
-    HANDLE fd = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE fd = open_beside(L"report-build.json");
     if (fd == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : room;
     DWORD size = 0;
     BOOL ok = ReadFile(fd, out, (DWORD)room, &size, NULL);

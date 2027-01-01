@@ -1,4 +1,8 @@
 /// Adapter: keeps one pending report and delivers it at the next start.
+///
+/// Blood calls `blood_restore_abnormal_exit` before a trap ends the process, which on Windows raises no exception.
+/// There the names of functions are in `Codevisor.names`, which `./b package` writes beside the program, or in the .pdb
+/// of a developer. Its first line ties it to that one program.
 Package {
     name: "client.errors.live"
     caps: [.Fs, .Net, .Random, .Scheduler]

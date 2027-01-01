@@ -98,7 +98,8 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
         assert record.steps == [3, 3, 3, 3, 3, 3, 3, 3]
         assert !record.frames.is_empty()
         // A lone instruction in the recorder gives no clue which caller failed.
-        if std.os.target_os() == 0 { assert record.frames.len() > 1 }
+        if std.os.target_os() != 1 { assert record.frames.len() > 1 }
+        if std.os.target_os() == 2 { assert record.kernel > 0 }
         disable(path)
         assert (try std.sys.Fs.read(path)) is .Err(_)
         assert Native.start(std.bytes.of_str(path), 456) == 1
@@ -109,7 +110,7 @@ priv fn sample() -> Record { Record { kind: 3, steps: [1, 2, 3], frames: [2, 1],
 }
 
 test "the reporter hides its own calls and compiler hashes" {
-    assert readable("cv_report_fault") is .None
+    assert readable("cv_report_fault") is .None && readable("blood_restore_abnormal_exit") is .None
     assert readable("std.sys.Clock.Live_3916c552db12eb90") == .Some("std.sys.Clock.Live")
     assert readable("client.main") == .Some("client.main")
     assert readable("client.main /fake/secret") is .None

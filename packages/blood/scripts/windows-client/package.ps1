@@ -22,7 +22,7 @@ $target = @{x64='x86_64'; arm64='aarch64'}[$Arch]
 foreach ($name in 'bin','libexec','terminal') {
     Copy-Item -LiteralPath "$source\$name" -Destination $payload -Recurse
 }
-foreach ($file in 'Codevisor.exe','screen_channel.dll','LICENSE','THIRD_PARTY_NOTICES.md') {
+foreach ($file in 'Codevisor.exe','Codevisor.names','report-build.json','screen_channel.dll','LICENSE','THIRD_PARTY_NOTICES.md') {
     Copy-Item -LiteralPath "$Client\$file" -Destination "$payload\bin\$file" -Force
 }
 if (Test-Path -LiteralPath "$payload\bin\codevisor-update.exe") {

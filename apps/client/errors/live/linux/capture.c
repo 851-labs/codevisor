@@ -64,7 +64,7 @@ static unsigned adapter(void) {
         default: return 0;
     }
 }
-#define CV_LINUX_CONTEXT
+#define CV_SYSTEM_CONTEXT
 #include "record.h"
 #include "traps.h"
 #include "unwind.h"
