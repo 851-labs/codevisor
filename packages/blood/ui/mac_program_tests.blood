@@ -33,7 +33,7 @@ priv fn passes_with(name: str, args: Vec<str>) -> bool needs { std.sys.Fs, std.s
     }
     for framework in [
         "Cocoa", "Metal", "QuartzCore", "CoreText", "ImageIO", "UniformTypeIdentifiers", "Carbon", "CoreVideo"
-        "IOSurface", "Accessibility"
+        "IOSurface", "Accessibility", "UserNotifications"
     ] {
         build.args.push("-framework")
         build.args.push(framework.clone())

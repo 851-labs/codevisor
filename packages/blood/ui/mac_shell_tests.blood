@@ -690,7 +690,7 @@ priv fn compile_mac_shell_probe(
     ] { std.sys.arg(mut cmd, host) }
     for framework in [
         "Cocoa", "Metal", "QuartzCore", "CoreText", "ImageIO",
-        "UniformTypeIdentifiers", "Carbon", "CoreVideo", "IOSurface", "Accessibility",
+        "UniformTypeIdentifiers", "Carbon", "CoreVideo", "IOSurface", "Accessibility", "UserNotifications",
     ] {
         std.sys.arg(mut cmd, "-framework")
         std.sys.arg(mut cmd, framework)

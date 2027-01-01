@@ -4,7 +4,7 @@
 
 static int g_asked;
 
-// Stands in for the input method: it takes Control-K, and leaves other keys to the app.
+// Stand in for an input method without changing the keyboard layout of the Mac.
 @interface NSView (Harness) @end
 @implementation NSView (Harness)
 - (void)take:(NSArray<NSEvent *> *)events {
@@ -12,7 +12,10 @@ static int g_asked;
     id<NSTextInputClient> client = (id)self;
     NSRange all = NSMakeRange(NSNotFound, 0);
     if (events.firstObject.keyCode == kVK_ANSI_K) [client setMarkedText:@"カ" selectedRange:NSMakeRange(1, 0) replacementRange:all];
-    else [client doCommandBySelector:@selector(moveToBeginningOfParagraph:)];
+    else if (events.firstObject.keyCode == kVK_Return) {
+        if (client.hasMarkedText) [client insertText:@"한" replacementRange:all];
+        [client doCommandBySelector:@selector(insertNewline:)];
+    } else [client doCommandBySelector:@selector(moveToBeginningOfParagraph:)];
 }
 @end
 
@@ -43,6 +46,15 @@ int main(void) {
         // Command chords belong to the menu bar and the app.
         press(@"y", kVK_ANSI_Y, CMD);
         CHECK(g_asked == 2 && g_count == 1u && g_got[0].a == 'y');
+
+        // The same Return can commit the last Hangul syllable and come back as a command.
+        [view setMarkedText:@"한" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        take(GOT_KEY);
+        press(@"\r", kVK_Return, 0);
+        CHECK(blood_ui_ime_commit(g_host, text, sizeof text) == 3u && !memcmp(text, "한", 3));
+        CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == UI_MOD_CONFIRMED);
+        press(@"\r", kVK_Return, 0);
+        CHECK(g_count == 1u && g_got[0].a == 13 && g_got[0].mods == 0u);
         blood_ui_close(g_host);
         puts("ok");
     }

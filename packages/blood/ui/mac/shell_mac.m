@@ -215,6 +215,7 @@ typedef struct MacShell {
     bool               ime_handled_key;
     bool               ime_in_key;
     bool               ime_had_preedit;
+    bool               ime_confirmed;
     bool               ime_key_repeat;
 
     // Headless telemetry: frames by kind, and Metal submit samples (microseconds).
@@ -1673,6 +1674,8 @@ static bool is_title_press(NSEvent *e) {
                     // With one inbox slot left, UI_COMMIT_COMPOSED clears preedit atomically.
                     pushed = true;
                     accepted = true;
+                    // AppKit can still return this key through doCommandBySelector: after the commit.
+                    if (s->ime_in_key && composed) s->ime_confirmed = true;
                     if (had_preedit) {
                         ui_ime_buf_clear(&s->ime_preedit);
                         s->ime_preedit_sel_start = 0u;
@@ -3603,6 +3606,7 @@ static uint64_t blood_ui_poll_impl(
                             if (!by_menu) dst = borrow_shell(dst_handle);
                         }
                         bool by_ime = false;
+                        uint32_t confirmed = 0u;
                         bool commands = false;
                         if (dst && !by_menu && dst->metal_view) {
                             pthread_mutex_lock(&dst->mu);
@@ -3621,6 +3625,7 @@ static uint64_t blood_ui_poll_impl(
                             if (ime_on) {
                                 dst->ime_handled_key = true;
                                 dst->ime_in_key = true;
+                                dst->ime_confirmed = false;
                                 dst->ime_had_preedit = dst->ime_preedit.len > 0u;
                                 dst->ime_key_repeat = (e.isARepeat == YES);
                             }
@@ -3642,6 +3647,8 @@ static uint64_t blood_ui_poll_impl(
                                 if (dst) {
                                     pthread_mutex_lock(&dst->mu);
                                     by_ime = dst->ime_handled_key;
+                                    if (dst->ime_confirmed) confirmed = UI_MOD_CONFIRMED;
+                                    dst->ime_confirmed = false;
                                     dst->ime_in_key = false;
                                     dst->ime_had_preedit = false;
                                     dst->ime_key_repeat = false;
@@ -3653,11 +3660,11 @@ static uint64_t blood_ui_poll_impl(
                             // closed during dispatch, or handled by its menu item or NSTextInputClient IME
                         } else if (named != 0) {
                             if (e.keyCode == kVK_Tab) refresh_look_input(dst);
-                            inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods, .a = named, .b = hw_kc, .t_ns = ts });
+                            inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods | confirmed, .a = named, .b = hw_kc, .t_ns = ts });
                         } else if ((mods & (commands ? 1u | 8u : 1u | 4u | 8u)) != 0) {
                             // Active IME Option input ran above.
                             uint32_t ch = chord_key(e);
-                            if (ch >= 32u && ch < 0xF700u) inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods, .a = (int32_t)ch, .b = hw_kc, .t_ns = ts });
+                            if (ch >= 32u && ch < 0xF700u) inbox_push(dst, (HostEvent){ .kind = 7u, .mods = key_mods | confirmed, .a = (int32_t)ch, .b = hw_kc, .t_ns = ts });
                         } else {
                             // Typed text: the character with Shift and Option applied; AppKit's private-use
                             // function keys (F1, Home, ...) are not text.
@@ -5306,6 +5313,7 @@ uint64_t blood_ui_adopt(uint64_t host) {
     s->text_spot_n = 0u;
     s->ime_handled_key = false;
     s->ime_in_key = false;
+    s->ime_confirmed = false;
     s->ime_had_preedit = false;
     s->ime_key_repeat = false;
     inbox_drop_non_quit_locked(s);
