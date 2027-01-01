@@ -1,0 +1,22 @@
+namespace client.chats.live
+
+@derive(std.Json) @std.Json(rename_all: "camelCase") struct GateEvent { harness_id: str, state: str }
+
+fn Record.gate_words(r: Record) -> Option<client.chats.Gate> {
+    let .Some(g) = r.gate else { return .None }
+    let name = if g.harness_name.is_empty() { g.harness_id.clone() } else { g.harness_name.clone() }
+    if g.reason is .Some(.Installing) { return .Some(.Installing(move name)) }
+    .Some(.Updating(move name))
+}
+
+fn Record.take_gate(mut r: Record, payload: api.Json, mut changes: Vec<client.chats.Change>) {
+    let e = payload.read<GateEvent>() ?? return
+    if e.state == "released" {
+        if !(r.gate is .Some(g) && g.harness_id == e.harness_id) { return }
+        r.gate = .None
+    } else if e.state == "waiting" {
+        let waiting = payload.read<api.SessionUpdateGate>() ?? return
+        r.gate = .Some(move waiting)
+    } else { return }
+    changes.push(.Gate(r.gate_words()))
+}

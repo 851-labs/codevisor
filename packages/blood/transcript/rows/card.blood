@@ -17,6 +17,8 @@ namespace transcript
     pub decline_tooltip: str = ""
 }
 
+fn Card.has_actions(c: Card) -> bool { !c.accept_title.is_empty() || !c.decline_title.is_empty() }
+
 /// The space around what is in the card, and around its buttons.
 priv const CARD_PADDING: f32 = 17.0
 priv const CARD_BUTTON_MARGIN: f32 = 15.0
@@ -37,6 +39,7 @@ priv fn Card.button_layout<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Met
 }
 
 fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32 {
+    if !c.has_actions() { return if c.folder.is_empty() { 80.0 } else { 106.0 } }
     let button = m.heights.of(.Large)
     let words = (if c.folder.is_empty() { 90.0 } else { 116.0 }) + button
     if c.button_layout(mut v, w, m) is .Stacked { words + button + kit.SPACE_S } else { words }
@@ -45,7 +48,6 @@ fn Card.height<Msg>(c: Card, mut v: ui.View<Msg>, w: f32, m: kit.Metrics) -> f32
 fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
     let w = g.plan.page_size.column
     let h = r.shown.h - r.shown.gap_above
-    let footer = c.button_layout(mut v, w, g.p.metrics)
     let at = kit.open_place_at(mut v, "card", r.x, r.y)
     let size = ui.Box { w: .Fixed(w), h: .Fixed(h), justify: .SpaceBetween }
     let card = v.open_col(
@@ -73,14 +75,14 @@ fn draw_card(mut v: ui.View<Msg>, g: DrawContext, r: RowDrawing, c: Card) {
     }
     let edge = ui.Insets { left: CARD_BUTTON_MARGIN, right: CARD_BUTTON_MARGIN, bottom: CARD_BUTTON_MARGIN }
     let foot = ui.Box { w: .Fill, h: .Hug, gap: kit.SPACE_S, pad: edge, justify: .End }
-    match footer {
+    if c.has_actions() { match c.button_layout(mut v, w, g.p.metrics) {
         .Stacked => v.col("buttons", foot) { mut v =>
             draw_card_buttons(mut v, g, c, w - CARD_BUTTON_MARGIN * 2.0, w - CARD_BUTTON_MARGIN * 2.0)
         }
         .Beside { accept, decline } => v.row("buttons", foot) { mut v =>
             draw_card_buttons(mut v, g, c, accept, decline)
         }
-    }
+    } }
     v.end(move card)
     // The box of a symbol is a little larger than the symbol, so it has its place and not one in the row.
     kit.Glyph {
@@ -131,7 +133,9 @@ pub fn State.scroll_to_card(mut s: State, at: ui.Id) -> Option<ui.Id> {
     s.overscroll = 0.0
     s.stop_motion()
     s.prepare_nearby_rows()
-    for row in s.rows { if row.card is .Some(_) { return row.first_button(at.child("transcript").child("rows")) } }
+    for row in s.rows {
+        if row.card is .Some(c) && c.has_actions() { return row.first_button(at.child("transcript").child("rows")) }
+    }
     .None
 }
 /// The same for a card that `draw_single_row` draws in the scope `at`.
@@ -139,6 +143,7 @@ pub fn State.card_focus_id(s: State, at: ui.Id) -> Option<ui.Id> { s.rows[0].fir
 /// `rows` is the node with the rows.
 priv fn Row.first_button(r: Row, rows: ui.Id) -> Option<ui.Id> {
     let .Some(card) = r.card else { return .None }
+    if !card.has_actions() { return .None }
     let which = if card.decline_title.is_empty() || !card.can_decline { "accept" } else { "decline" }
     let all = rows.child(r.id.view_key()).child("card").child("all")
     .Some(kit.hit_id(all.child("buttons").child(which)))

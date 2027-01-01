@@ -86,7 +86,9 @@ priv fn keep_rows(mut out: Vec<transcript.RowUpdate>, item: client.chats.Item) {
         out.push(.Unchanged(id))
     }
     if separate_files(t) { out.push(.Unchanged(row_id(t.id, "attachments"))) }
-    if t.progress is .Stopped | .Failed { .. } { out.push(.Unchanged(row_id(t.id, "end"))) }
+    if t.progress is .Stopped | .Failed { .. } | .Declined(_) | .NotInstalled(_) {
+        out.push(.Unchanged(row_id(t.id, "end")))
+    }
 }
 
 priv fn shows_work(t: client.chats.Turn, seconds: u64) -> bool {
@@ -149,6 +151,14 @@ priv fn turn_rows(t: client.chats.Turn, bodies: Vec<Reading>, tiles: Vec<Tile> =
     if separate_files(t) { out.push(file_row(t, tiles)) }
     match t.progress {
         .Stopped => out.push(transcript.Row.note("Stopped").with_id(row_id(t.id, "end")))
+        .Declined(detail) => out.push(transcript.Row.card(transcript.Card {
+            symbol: client.icons.Icon.Chat.symbol(), title: "The agent declined this message"
+            detail: detail.clone(), accept_title: ""
+        }).with_id(row_id(t.id, "end")))
+        .NotInstalled(detail) => out.push(transcript.Row.card(transcript.Card {
+            symbol: client.icons.Icon.Harness.symbol(), title: "Agent not installed"
+            detail: detail.clone(), accept_title: ""
+        }).with_id(row_id(t.id, "end")))
         .Failed { reason } => out.push(transcript.Row.card(transcript.Card {
             symbol: client.icons.Icon.Failed.symbol(), title: "The agent couldn’t finish", detail: reason.clone(), accept_title: ""
         }).with_id(row_id(t.id, "end")))
