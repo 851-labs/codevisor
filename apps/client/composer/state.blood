@@ -4,6 +4,7 @@ namespace client.composer
 pub struct State {
     priv editor: ui.TextArea = ui.TextArea {}
     priv recall: Recall = .Writing
+    priv pending_quotes: Vec<Quote> = []
     priv usage: Option<f32> = .None
     priv picker: Picker = .Initial
     /// Formatted once per configuration change, including while a reply streams.
@@ -14,7 +15,7 @@ pub struct State {
 pub enum Msg {
     DraftStarted(Target, core.RequestId), DraftPick(DraftPick)
     Asked(core.RequestId), Model(client.models.Event), OpenPicker, Pick(client.models.OptionId, str)
-    Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
+    AddQuote(Quote), Edit(ui.AreaMsg), Mounted { field: ui.Id }, SendPressed, StopPressed
 }
 pub enum Out { Submit(str), Stop }
 
@@ -35,11 +36,16 @@ pub fn State.on(mut s: State, move m: Msg, availability: Availability, mut cmds:
         .OpenPicker => { s.open_picker(mut cmds); s.picker_title = s.picker.title() }
         .Pick(option, value) => { s.choose(option, value); s.picker_title = s.picker.title() }
         .Mounted { field } => s.field = field
+        .AddQuote(q) => {
+            if !std.text.trim(q.text).is_empty() { s.pending_quotes.push(move q) }
+            s.insert_quotes(mut cmds)
+        }
         .Edit(m) => {
             let out = cmds.scope({ (move m: ui.AreaMsg) -> Msg => .Edit(move m) }) { mut c =>
                 s.editor.on(move m, mut c)
             }
             if out is .Edited { s.recall = .Writing }
+            s.insert_quotes(mut cmds)
             if out is .Submit { return s.submit(availability) }
         }
         .SendPressed => return s.submit(availability)
