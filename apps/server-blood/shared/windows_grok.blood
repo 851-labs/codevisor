@@ -1,0 +1,8 @@
+namespace server.shared
+
+fn windows_grok_command() -> str {
+    let shell = r#""%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe""#
+    let body = r#"$body = @{}; if ($env:GROK_AUTH_EXPIRED -eq '1') { $body.force = $true }"#
+    let post = r#"$body | ConvertTo-Json -Compress | & (Join-Path $env:SystemRoot 'System32\curl.exe') -q --config (Join-Path $env:GROK_HOME 'curl.conf') --data-binary '@-'"#
+    "$shell -NoProfile -NonInteractive -Command \"$body; $post; exit $$LASTEXITCODE\""
+}
