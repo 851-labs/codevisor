@@ -1,0 +1,6 @@
+/// Words: workspace and host measurements for the inspector.
+Package {
+    name: "client.inspections"
+    caps: []
+    deps: [Dep { name: "core" }, Dep { name: "api" }, Dep { name: "client.workspaces" }]
+}

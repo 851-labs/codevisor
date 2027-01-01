@@ -1,0 +1,25 @@
+namespace client.samples
+
+priv struct Measurements { serial: u64 = 0, events: Vec<client.inspections.Event> = [] }
+pub layer Inspections: client.inspections.Inspections {
+    let desk: std.sync.Mutex<Measurements> = std.sync.Mutex.new(Measurements {})
+    fn ask(_machine: client.workspaces.MachineId, request: client.inspections.Request) -> core.RequestId {
+        desk.with { mut d =>
+            d.serial += 1
+            let id = core.RequestId.new(d.serial)
+            let answer: client.inspections.Answer = match request {
+                .Git(_) => .Git(.Ok(api.WorkspaceGit { branch: .Some("feature/search") }))
+                .Size(_) => .Size(.Ok(api.WorkspaceSize { bytes: .Some(386000000) }))
+                .Stats => .Stats(.Ok(api.MachineStats {
+                    sampled_at: "2026-01-01T12:00:00Z", uptime_seconds: 89460.0
+                    cpu: api.MachineStatsCpu { cores: 12, used_percent: .Some(23.0), history: [] }
+                    memory: api.MachineStatsUsage { used_bytes: 11800000000, total_bytes: 24000000000 }
+                    disk: .Some(api.MachineStatsUsage { used_bytes: 192000000000, total_bytes: 512000000000 })
+                }))
+            }
+            d.events.push(client.inspections.Event { id, answer: move answer })
+            id
+        }
+    }
+    fn take_events() -> Vec<client.inspections.Event> { desk.with { mut d => std.mem.take(mut d.events) } }
+}

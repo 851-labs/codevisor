@@ -1,0 +1,13 @@
+namespace client.inspections
+
+pub service Inspections {
+    fn ask(machine: client.workspaces.MachineId, request: Request) -> core.RequestId
+    fn take_events() -> Vec<Event>
+}
+pub enum Request { Git(str), Size(str), Stats }
+pub struct Event { pub id: core.RequestId, pub answer: Answer }
+pub enum Answer {
+    Git(Result<api.WorkspaceGit, api.Failure>)
+    Size(Result<api.WorkspaceSize, api.Failure>)
+    Stats(Result<api.MachineStats, api.Failure>)
+}
