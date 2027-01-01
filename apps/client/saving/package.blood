@@ -2,6 +2,7 @@
 Package {
     name: "client.saving"
     caps: [.Clock, .Fs, .Process, .Random]
+    test_caps: [.Env, .Stdio]
     deps: [
         Dep { name: "core" }, Dep { name: "client.media" }
         Dep { name: "ui", allow_ffi: true }

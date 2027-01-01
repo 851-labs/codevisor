@@ -1,0 +1,22 @@
+namespace client.saving
+
+@tag("live") test "only Save As replaces a selected file and protects the source through path aliases" {
+    provide { std.sys.Host, Image } {
+        let folder = std.test.TempDir.with_prefix("save")?
+        defer std.test.TempDir.close_quiet(move folder)
+        let from = std.path.join(folder.path(), "first")
+        let to = std.path.join(folder.path(), "second")
+        std.sys.Fs.write(from, std.bytes.of_str("new"))?
+        std.sys.Fs.write(to, std.bytes.of_str("old"))?
+        let request = client.media.Export { source: from.clone(), content: .Original, to: .Picked(to.clone()) }
+        assert write(request, to) is .Failed(_)
+        assert std.sys.Fs.read_text(to)? == "old"
+        assert save_as(request, to) is .Saved(path) && path == to
+        assert std.sys.Fs.read_text(to)? == "new"
+        assert save_as(request, "${folder.path()}/./first") is .Failed(_)
+        assert std.sys.Fs.read_text(from)? == "new"
+        request.content = .Marked([])
+        assert save_as(request, to) is .Failed(_)
+        assert std.sys.Fs.read_text(to)? == "new"
+    }
+}

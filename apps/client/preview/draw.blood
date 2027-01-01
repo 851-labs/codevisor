@@ -87,11 +87,11 @@ priv fn State.panel(s: State, g: Gallery, w: f32, h: f32, compact: bool, p: kit.
     v.stack("card", ui.Box { w: .Fill, h: .Fill, style: sheet }) { mut v =>
         v.material("material", .WindowBackground, ui.CornerRadii.new(r, r, r, r))
         v.col("preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            g.bar(w, compact, p, mut v)
+            g.bar(w, compact, s.save, p, mut v)
             kit.divider(mut v, "line", p)
             let room = ui.Size { w, h: h - BAR - 1.0 }
             v.stack("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                g.content(room, p, mut v)
+                g.content(room, s.save, p, mut v)
             }
             v.on_input { move e =>
                 if e.kind is .Wheel { dx, dy, phase, momentum: .None, .. } && !(phase is .None) {
@@ -116,7 +116,7 @@ priv fn Gallery.page(g: Gallery, way: Direction, x: f32, y: f32, p: kit.Palette,
         kit.tooltip(mut v, "page", g.tips, name) { move t => .Tip(move t) }
     }
 }
-priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, save: Save, p: kit.Palette, mut v: ui.View<Msg>) {
     let pad = ui.Insets { left: 14.0, right: 8.0 }
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed(BAR), align: .Center, pad, gap: 2.0 }) { mut v =>
         let item = g.items[g.at]
@@ -133,7 +133,7 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             space(mut v)
         }
         if g.stage is .Image(_, _, .Mark(_, tool, ink), _) {
-            g.tools(w, tool, ink, p, mut v)
+            g.tools(w, tool, ink, save, p, mut v)
             return
         }
         g.document_controls(p, mut v)
@@ -150,14 +150,14 @@ priv fn Gallery.bar(g: Gallery, w: f32, compact: bool, p: kit.Palette, mut v: ui
             g.frame_tools(capture, p, mut v)
         }
         if g.stage.available() {
-            g.button("save", "Download", .Download, "", .Download, p, mut v)
+            g.save_button(save, p, mut v)
         }
         g.button("more", "More", .FileMenu, "", .More, p, mut v)
         g.button("close", "Close Preview", .Dismiss, "Esc", .Close, p, mut v)
     }
 }
 
-priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.View<Msg>) {
+priv fn Gallery.content(g: Gallery, room: ui.Size, save: Save, p: kit.Palette, mut v: ui.View<Msg>) {
     if g.stage is .Reading(doc) { doc.draw(room.w, p, mut v); return }
     if g.stage is .Movie(video, player, _) {
         let look = kit.video.PlayerLook {
@@ -190,16 +190,19 @@ priv fn Gallery.content(g: Gallery, room: ui.Size, p: kit.Palette, mut v: ui.Vie
             kit.progress(mut v, "progress", "Loading", .Some(share), kit.Progress { w: 220.0 }, p)
         }
         if g.stage is .Unsupported(_) | .Unreadable(_, _) {
+            let button = kit.Button { state: kit.ControlState { is_enabled: !save.busy() } }
             if std.os.target_os() == 1 {
-                kit.button(mut v, "look", "Open in Quick Look", kit.Button {}, p, .Panel(.QuickLook))
+                kit.button(mut v, "look", "Open in Quick Look", button, p, .Panel(.QuickLook))
             }
-            kit.button(mut v, "saveAs", "Save As…", kit.Button {}, p, .SaveAs)
+            kit.button(mut v, "saveAs", "Save As…", button, p, .SaveAs)
         }
-        if g.stage is .Failed(_) | .Unreadable(_, _) { kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry) }
+        if g.stage is .Failed(_) | .Unreadable(_, _) {
+            kit.button(mut v, "retry", "Try Again", kit.Button {}, p, .Retry)
+        }
     }
 }
 priv fn Gallery.tools(
-    g: Gallery, w: f32, selected: kit.viewer.Tool, ink: kit.viewer.Ink, p: kit.Palette, mut v: ui.View<Msg>
+    g: Gallery, w: f32, selected: kit.viewer.Tool, ink: kit.viewer.Ink, save: Save, p: kit.Palette, mut v: ui.View<Msg>
 ) {
     let small = kit.Button { role: .Ghost, size: .Small }
     for (tool, name) in [(kit.viewer.Tool.Pen, "Pen"), (.Arrow, "Arrow"), (.Rectangle, "Box"), (.Oval, "Oval")] {
@@ -225,7 +228,21 @@ priv fn Gallery.tools(
     }
     kit.button(mut v, "cancel", "Cancel", small, p, .Cancel)
     if g.receiver is .Some(_) {
-        kit.button(mut v, "attach", "Add to Chat", kit.Button { role: .Primary, size: .Small }, p, .Attach)
+        let state = kit.ControlState { is_enabled: !save.busy() }
+        let adding = save is .Writing(_, r) | .Submit(r) && r.to is .Attachment(_)
+        let label = if adding { "Adding…" } else { "Add to Chat" }
+        kit.button(mut v, "attach", label, kit.Button { role: .Primary, size: .Small, state }, p, .Attach)
     }
-    g.button("save", "Save Marked Copy…", .Download, "⌘S", .SaveAs, p, mut v)
+    g.save_button(save, p, mut v)
+}
+
+priv fn Gallery.save_button(g: Gallery, save: Save, p: kit.Palette, mut v: ui.View<Msg>) {
+    let marked = g.stage is .Image(_, _, .Mark(_, _, _), _)
+    let name = if marked { "Save Marked Copy…" } else { "Download" }
+    let state = kit.ControlState { is_enabled: !save.busy() }
+    let look = kit.IconButton { role: .Ghost, side: 30.0, symbol_size: 13.0, state }
+    let action: Msg = if marked { .SaveAs } else { .Download }
+    kit.icon_button(mut v, "save", name, client.icons.Icon.Download.symbol(), look, p, move action)
+    let tip = kit.tooltip_text(name, if marked { "⌘S" } else { "" })
+    kit.tooltip(mut v, "save", g.tips, tip) { move t => .Tip(move t) }
 }
