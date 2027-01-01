@@ -9,5 +9,3 @@ size_t portal_chosen(uint64_t host, uint32_t token, uint8_t *out, size_t cap);
 void portal_forget(uint64_t host); // The window closes.
 // A notice outside of the window. A click on it brings the window to the front.
 bool portal_notice(Window *w, const uint8_t *text, size_t len);
-// The path in `file:///a%20b`, with its length. 0 for anything else.
-size_t path_of_uri(const char *uri, size_t len, char *out, size_t cap);

@@ -142,7 +142,7 @@ priv fn put_away() needs { ui.PrivateBoard } {
         let wire = ui.engine.parcel_wire(ui.Parcel { name: "Sky", ..held })
         assert ui.PrivateBoard.promise(wire.view_of()) == 1
         assert d.drop(170.0, 0) == ui.engine.TAKES_MOVE
-        assert d.s.log.is_empty()
+        assert d.s.log.is_empty() == ui.drop_host_tests.promises()
         let _ = ui.PrivateBoard.arrive(10_000)
         d.turn()
         // They were dropped 20 points into the right half.

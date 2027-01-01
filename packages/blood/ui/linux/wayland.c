@@ -1,15 +1,6 @@
 // Windows on Wayland. All of them share one connection, one keyboard and one pointer.
 #define _GNU_SOURCE
-#include "desktop.h"
-#include "protocols/cursor-shape-v1.h"
-#include "protocols/fractional-scale-v1.h"
-#include "protocols/pointer-gestures-unstable-v1.h"
-#include "protocols/text-input-unstable-v3.h"
-#include "protocols/viewporter.h"
-#include "protocols/xdg-activation-v1.h"
-#include "protocols/xdg-decoration-unstable-v1.h"
-#include "protocols/xdg-foreign-unstable-v2.h"
-#include "protocols/xdg-shell.h"
+#include "wayland.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -18,83 +9,11 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <wayland-client.h>
-#include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 
 #define NOTCH 24.0f // What one step of a wheel scrolls, in points.
-#define READ_MS 2000
 
-typedef struct Output {
-    struct wl_output *output;
-    uint32_t name;
-    int32_t x, y, width_px, height_px, scale, transform, mhz;
-    struct Output *next;
-} Output;
-
-typedef struct {
-    struct wl_surface *surface;
-    struct wp_viewport *viewport;
-    struct wp_fractional_scale_v1 *fraction;
-    struct wl_callback *seen; // The answer to the last frame, still on its way.
-    // While it is shown.
-    struct xdg_surface *shell;
-    struct xdg_toplevel *top;
-    struct zxdg_toplevel_decoration_v1 *decoration;
-    struct zxdg_exported_v2 *exported;
-    char foreign[160]; // By what name others know the window, once `exported` is there.
-    enum { CONFIGURE_NONE, CONFIGURE_ONCE, CONFIGURE_ACKED } configure;
-    struct { int32_t width, height; WindowFill fill; } next; // What the next configure brings.
-    const Output *output; // Where it was last.
-} Native;
-
-// A piece of data that somebody offers, and as what it can be had.
-typedef struct Offer {
-    struct wl_data_offer *offer;
-    char **types;
-    uint32_t count;
-} Offer;
-
-static struct {
-    struct wl_display *display;
-    struct wl_registry *registry;
-    struct wl_compositor *compositor;
-    struct wl_shm *shm;
-    struct wl_seat *seat;
-    struct wl_keyboard *keyboard;
-    struct wl_pointer *pointer;
-    struct wl_data_device_manager *data_manager;
-    struct wl_data_device *data;
-    struct xdg_wm_base *shell;
-    struct wp_viewporter *viewporter;
-    struct wp_fractional_scale_manager_v1 *fractions;
-    struct wp_cursor_shape_manager_v1 *shapes;
-    struct wp_cursor_shape_device_v1 *shape;
-    struct zxdg_decoration_manager_v1 *decorations;
-    struct zwp_text_input_manager_v3 *texts;
-    struct zwp_text_input_v3 *text;
-    struct zwp_pointer_gestures_v1 *gestures;
-    struct zwp_pointer_gesture_pinch_v1 *pinch;
-    struct xdg_activation_v1 *activation;
-    struct zxdg_exporter_v2 *exporter;
-    Output *outputs;
-    Window *keyed, *pointed; // The windows with the keyboard and the pointer.
-    uint32_t serial, pointer_serial, press_serial; // Of the last thing the person did, of the pointer's arrival, and of a press.
-    struct wl_cursor_theme *theme;
-    char theme_name[64];
-    int theme_size; // In pixels.
-    struct wl_surface *cursor;
-    struct { float dx, dy; bool moved, stopped, stepped; ScrollSource source; } axis; // What one frame of the pointer brings.
-    double pinched; // How far the pinch is, as a factor.
-    Offer *offer, *selection; // The one that is being described, and the clipboard.
-    struct { struct wl_data_source *source; uint8_t *text; size_t len; } own; // The clipboard while it is ours.
-    struct {
-        UiImeBuf preedit, commit;
-        int32_t begin, end;
-        enum { MARKED_NONE, MARKED_NEW } marked;
-    } typing; // What one `done` of the input method brings.
-    bool texts_open; // It was told that there is a text.
-} wl;
+struct Wayland wl;
 
 static Native *native_of(const Window *w) { return w->native; }
 static Window *window_of(struct wl_surface *surface) { return surface ? wl_surface_get_user_data(surface) : NULL; }
@@ -270,6 +189,7 @@ static void wayland_close(Window *w) {
     Native *n = native_of(w);
     if (wl.keyed == w) wl.keyed = NULL;
     if (wl.pointed == w) wl.pointed = NULL;
+    wayland_boards_forget(w);
     hide(w);
     if (n->fraction) wp_fractional_scale_v1_destroy(n->fraction);
     if (n->viewport) wp_viewport_destroy(n->viewport);
@@ -352,6 +272,8 @@ static bool theme_cursor(const Window *w, uint32_t cursor) {
         [UI_CURSOR_RESIZE_LEFT] = { "w-resize", "left_side" }, [UI_CURSOR_RESIZE_RIGHT] = { "e-resize", "right_side" },
         [UI_CURSOR_RESIZE_UP] = { "n-resize", "top_side" }, [UI_CURSOR_RESIZE_DOWN] = { "s-resize", "bottom_side" },
         [CURSOR_NWSE] = { "nwse-resize", "size_fdiag", "top_left_corner" }, [CURSOR_NESW] = { "nesw-resize", "size_bdiag", "top_right_corner" },
+        [CURSOR_DROPS_NOT] = { "no-drop", "dnd-none", "not-allowed" }, [CURSOR_DROPS_COPY] = { "copy", "dnd-copy", "grabbing" },
+        [CURSOR_DROPS_MOVE] = { "dnd-move", "move", "grabbing" }, [CURSOR_DROPS_LINK] = { "alias", "dnd-link", "grabbing" },
     };
     if (!wl.shm) return false;
     const int32_t scale = (int32_t)ceilf(w->scale);
@@ -380,6 +302,21 @@ static bool theme_cursor(const Window *w, uint32_t cursor) {
     wl_pointer_set_cursor(wl.pointer, wl.pointer_serial, wl.cursor, (int32_t)image->hotspot_x / scale, (int32_t)image->hotspot_y / scale);
     return true;
 }
+struct wl_buffer *wayland_buffer(const uint8_t *bgra, uint32_t width, uint32_t height) {
+    const size_t size = (size_t)width * height * 4u;
+    const int file = wl.shm && size && size < INT32_MAX ? memfd_create("picture", MFD_CLOEXEC) : -1;
+    void *to = file >= 0 && ftruncate(file, (off_t)size) == 0 ? mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0) : MAP_FAILED;
+    struct wl_buffer *buffer = NULL;
+    if (to != MAP_FAILED) {
+        memcpy(to, bgra, size);
+        (void)munmap(to, size);
+        struct wl_shm_pool *pool = wl_shm_create_pool(wl.shm, file, (int32_t)size);
+        buffer = wl_shm_pool_create_buffer(pool, 0, (int32_t)width, (int32_t)height, (int32_t)width * 4, WL_SHM_FORMAT_ARGB8888);
+        wl_shm_pool_destroy(pool);
+    }
+    if (file >= 0) (void)close(file);
+    return buffer;
+}
 static void wayland_point(Window *w, uint32_t cursor) {
     static const uint32_t shapes[CURSOR_COUNT] = {
         [UI_CURSOR_DEFAULT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT, [UI_CURSOR_POINTER] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
@@ -387,7 +324,9 @@ static void wayland_point(Window *w, uint32_t cursor) {
         [UI_CURSOR_RESIZE_NS] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE, [UI_CURSOR_RESIZE_LEFT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE,
         [UI_CURSOR_RESIZE_RIGHT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE, [UI_CURSOR_RESIZE_UP] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE,
         [UI_CURSOR_RESIZE_DOWN] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE, [CURSOR_NWSE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE,
-        [CURSOR_NESW] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE,
+        [CURSOR_NESW] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE, [CURSOR_DROPS_NOT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NO_DROP,
+        [CURSOR_DROPS_COPY] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COPY, [CURSOR_DROPS_MOVE] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE,
+        [CURSOR_DROPS_LINK] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALIAS,
     };
     if (!wl.pointer || wl.pointed != w || cursor >= CURSOR_COUNT) return;
     if (wl.shape) wp_cursor_shape_device_v1_set_shape(wl.shape, wl.pointer_serial, shapes[cursor]);
@@ -396,9 +335,15 @@ static void wayland_point(Window *w, uint32_t cursor) {
 
 // ---- The pointer
 
-static void point_at(Window *w, wl_fixed_t x, wl_fixed_t y) {
+void wayland_place(const Window *w, wl_fixed_t x, wl_fixed_t y, float *out_x, float *out_y) {
     const float margin = frame_margin(w), zoom = window_zoom(w);
-    input_move(w, ((float)wl_fixed_to_double(x) - margin) / zoom, ((float)wl_fixed_to_double(y) - margin) / zoom);
+    *out_x = ((float)wl_fixed_to_double(x) - margin) / zoom;
+    *out_y = ((float)wl_fixed_to_double(y) - margin) / zoom;
+}
+static void point_at(Window *w, wl_fixed_t x, wl_fixed_t y) {
+    float to_x, to_y;
+    wayland_place(w, x, y, &to_x, &to_y);
+    input_move(w, to_x, to_y);
 }
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
     (void)data; (void)pointer;
@@ -618,150 +563,6 @@ static const struct zwp_text_input_v3_listener text_listener = {
     .enter = text_enter, .leave = text_leave, .preedit_string = text_preedit, .commit_string = text_commit, .delete_surrounding_text = text_delete, .done = text_done,
 };
 
-// ---- The clipboard
-
-static void offer_free(Offer *o) {
-    if (!o) return;
-    wl_data_offer_destroy(o->offer);
-    for (uint32_t i = 0; i < o->count; i++) free(o->types[i]);
-    free(o->types);
-    free(o);
-}
-static void offer_type(void *data, struct wl_data_offer *offer, const char *type) {
-    (void)offer;
-    Offer *o = data;
-    char **grown = o->count < 256u ? realloc(o->types, (o->count + 1u) * sizeof *grown) : NULL;
-    if (!grown) return;
-    o->types = grown;
-    if ((o->types[o->count] = strdup(type))) o->count++;
-}
-static void offer_actions(void *data, struct wl_data_offer *offer, uint32_t actions) { (void)data; (void)offer; (void)actions; }
-static const struct wl_data_offer_listener offer_listener = { .offer = offer_type, .source_actions = offer_actions, .action = offer_actions };
-
-static void data_offer(void *data, struct wl_data_device *device, struct wl_data_offer *offer) {
-    (void)data; (void)device;
-    offer_free(wl.offer);
-    wl.offer = calloc(1, sizeof *wl.offer);
-    if (!wl.offer) { wl_data_offer_destroy(offer); return; }
-    wl.offer->offer = offer;
-    wl_data_offer_add_listener(offer, &offer_listener, wl.offer);
-}
-static void data_enter(void *data, struct wl_data_device *device, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *offer) {
-    (void)data; (void)device; (void)surface; (void)x; (void)y;
-    if (offer) wl_data_offer_accept(offer, serial, NULL);
-}
-static void data_leave(void *data, struct wl_data_device *device) { (void)data; (void)device; }
-static void data_motion(void *data, struct wl_data_device *device, uint32_t ms, wl_fixed_t x, wl_fixed_t y) { (void)data; (void)device; (void)ms; (void)x; (void)y; }
-static void data_drop(void *data, struct wl_data_device *device) { (void)data; (void)device; }
-static void data_selection(void *data, struct wl_data_device *device, struct wl_data_offer *offer) {
-    (void)data; (void)device;
-    offer_free(wl.selection);
-    wl.selection = NULL;
-    if (!offer || !wl.offer || wl.offer->offer != offer) return;
-    wl.selection = wl.offer;
-    wl.offer = NULL;
-}
-static const struct wl_data_device_listener data_listener = {
-    .data_offer = data_offer, .enter = data_enter, .leave = data_leave, .motion = data_motion, .drop = data_drop, .selection = data_selection,
-};
-
-static uint64_t ms_after(int ms) { return blood_ui_probe_clock() + (uint64_t)ms * 1000000uLL; }
-static bool ready(int fd, short events, uint64_t until) {
-    for (;;) {
-        const uint64_t now = blood_ui_probe_clock();
-        struct pollfd p = { .fd = fd, .events = events };
-        const int n = now < until ? poll(&p, 1u, (int)((until - now) / 1000000uLL) + 1) : 0;
-        if (n > 0) return true;
-        if (n == 0 || errno != EINTR) return false;
-    }
-}
-
-static void source_target(void *data, struct wl_data_source *source, const char *type) { (void)data; (void)source; (void)type; }
-// Whoever pastes may be slow or gone, and we can't wait for them for ever.
-static void source_send(void *data, struct wl_data_source *source, const char *type, int32_t fd) {
-    (void)data; (void)source; (void)type;
-    const uint64_t until = ms_after(READ_MS);
-    (void)fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    for (size_t at = 0; at < wl.own.len;) {
-        const ssize_t n = write(fd, wl.own.text + at, wl.own.len - at);
-        if (n > 0) at += (size_t)n;
-        else if (n < 0 && errno == EINTR) continue;
-        else if (n == 0 || errno != EAGAIN || !ready(fd, POLLOUT, until)) break;
-    }
-    close(fd);
-}
-static void own_free(void) {
-    if (wl.own.source) wl_data_source_destroy(wl.own.source);
-    free(wl.own.text);
-    wl.own = (typeof(wl.own)){ 0 };
-}
-static void source_cancelled(void *data, struct wl_data_source *source) { (void)data; if (source == wl.own.source) own_free(); else wl_data_source_destroy(source); }
-static void source_nothing(void *data, struct wl_data_source *source) { (void)data; (void)source; }
-static void source_action(void *data, struct wl_data_source *source, uint32_t action) { (void)data; (void)source; (void)action; }
-static const struct wl_data_source_listener source_listener = {
-    .target = source_target, .send = source_send, .cancelled = source_cancelled, .dnd_drop_performed = source_nothing, .dnd_finished = source_nothing, .action = source_action,
-};
-
-static bool wayland_write(const uint8_t *text, size_t len) {
-    static const char *const types[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT" };
-    uint8_t *copy = wl.data ? malloc(len + 1u) : NULL;
-    if (!copy) return false;
-    memcpy(copy, text, len);
-    own_free();
-    wl.own = (typeof(wl.own)){ wl_data_device_manager_create_data_source(wl.data_manager), copy, len };
-    wl_data_source_add_listener(wl.own.source, &source_listener, NULL);
-    for (size_t i = 0; i < sizeof types / sizeof *types; i++) wl_data_source_offer(wl.own.source, types[i]);
-    wl_data_device_set_selection(wl.data, wl.own.source, wl.serial);
-    wl_display_flush(wl.display);
-    return true;
-}
-
-static uint8_t *read_all(int fd, size_t *len) {
-    const uint64_t until = ms_after(READ_MS);
-    uint8_t *all = NULL;
-    size_t n = 0u, room = 0u;
-    for (;;) {
-        if (n == room) {
-            room = room ? room * 2u : 4096u;
-            uint8_t *grown = room <= (size_t)1 << 30 ? realloc(all, room) : NULL;
-            if (!grown) break;
-            all = grown;
-        }
-        if (!ready(fd, POLLIN, until)) break;
-        const ssize_t got = read(fd, all + n, room - n);
-        if (got == 0) { *len = n; return all; }
-        if (got > 0) n += (size_t)got;
-        else if (errno != EINTR && errno != EAGAIN) break;
-    }
-    free(all);
-    return NULL;
-}
-static uint8_t *offer_read(const Offer *o, const char *type, size_t *len) {
-    int ends[2];
-    if (pipe2(ends, O_CLOEXEC) != 0) return NULL;
-    wl_data_offer_receive(o->offer, type, ends[1]);
-    close(ends[1]);
-    wl_display_flush(wl.display);
-    (void)fcntl(ends[0], F_SETFL, O_NONBLOCK);
-    uint8_t *got = read_all(ends[0], len);
-    close(ends[0]);
-    return got;
-}
-static uint8_t *wayland_read(const char *type, size_t *len) {
-    if (wl.own.source) {
-        uint8_t *copy = malloc(wl.own.len + 1u);
-        if (copy) memcpy(copy, wl.own.text, *len = wl.own.len);
-        return copy;
-    }
-    const Offer *o = wl.selection;
-    const char *text[] = { type, "text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING" };
-    for (size_t k = 0; o && k < (type ? 1u : 5u); k++) {
-        const char *want = type ? type : text[k];
-        for (uint32_t i = 0; want && i < o->count; i++) if (!strcmp(o->types[i], want)) return offer_read(o, want, len);
-    }
-    return NULL;
-}
-
 // ---- The connection
 
 static void output_geometry(void *data, struct wl_output *output, int32_t x, int32_t y, int32_t w_mm, int32_t h_mm, int32_t subpixel, const char *make, const char *model, int32_t transform) {
@@ -813,6 +614,7 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
     BIND(gestures, zwp_pointer_gestures_v1, 1u)
     BIND(activation, xdg_activation_v1, 1u)
     BIND(exporter, zxdg_exporter_v2, 1u)
+    BIND(selections, zwp_primary_selection_device_manager_v1, 1u)
 #undef BIND
     if (!strcmp(interface, wl_output_interface.name)) add_output(name, version);
 }
@@ -845,10 +647,7 @@ const Desktop *wayland_connect(void) {
     }
     xdg_wm_base_add_listener(wl.shell, &shell_listener, NULL);
     wl_seat_add_listener(wl.seat, &seat_listener, NULL);
-    if (wl.data_manager) {
-        wl.data = wl_data_device_manager_get_data_device(wl.data_manager, wl.seat);
-        wl_data_device_add_listener(wl.data, &data_listener, NULL);
-    }
+    wayland_open_boards();
     if (wl.texts) {
         wl.text = zwp_text_input_manager_v3_get_text_input(wl.texts, wl.seat);
         zwp_text_input_v3_add_listener(wl.text, &text_listener, NULL);
@@ -871,5 +670,6 @@ static void wayland_slept(short happened) {
 const Desktop wayland_desktop = {
     .open = wayland_open, .close = wayland_close, .show = wayland_show, .rename = wayland_rename, .limit = wayland_limit, .point = wayland_point,
     .move = wayland_move, .pull = wayland_pull, .menu = wayland_menu, .fill = ask_fill, .minimize = wayland_minimize, .raise = wayland_raise, .foreign = wayland_foreign, .frame = wayland_frame, .no_frame = wayland_no_frame,
-    .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, .read = wayland_read, .write = wayland_write, .sleeps = wayland_sleeps, .slept = wayland_slept,
+    .caret = wayland_caret, .display = wayland_display, .refresh_hz = wayland_refresh_hz, 
+    .types = wayland_types, .read = wayland_read, .write = wayland_write, .drag = wayland_drag, .answer = wayland_answer, .sleeps = wayland_sleeps, .slept = wayland_slept,
 };

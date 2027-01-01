@@ -1,6 +1,7 @@
 // The dialogs for files, which the desktop shows for us, and its notices.
 #include "portal.h"
 #include "bus.h"
+#include "cargo.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -42,28 +43,6 @@ static void settle(Choice *c) {
     if (!w || !some) drop(c);
 }
 
-static int hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-size_t path_of_uri(const char *uri, size_t len, char *out, size_t cap) {
-    static const char scheme[] = "file://";
-    if (len < sizeof scheme || memcmp(uri, scheme, sizeof scheme - 1u) != 0) return 0u;
-    const char *at = uri + sizeof scheme - 1u, *end = uri + len;
-    // A name of a computer may stand there, and it is ours.
-    at = memchr(at, '/', (size_t)(end - at));
-    size_t n = 0u;
-    for (; at && at < end; at++) {
-        char c = *at;
-        if (c == '%') {
-            const int high = end - at > 2 ? hex(at[1]) : -1, low = high >= 0 ? hex(at[2]) : -1;
-            if (low < 0) return 0u;
-            c = (char)(high << 4 | low);
-            at += 2;
-        }
-        if (!c || n + 1u >= cap) return 0u;
-        out[n++] = c;
-    }
-    out[n] = 0;
-    return n;
-}
 static void add_path(Choice *c, const char *uri) {
     char path[4096];
     const size_t n = path_of_uri(uri, strlen(uri), path, sizeof path);
@@ -120,26 +99,8 @@ static void accepted(void *token, DBusMessage *answer) {
 
 // ---- What the app asks for
 
-typedef struct { const uint8_t *at, *end; } Wire;
-typedef struct { const char *at; size_t len; } Words;
-static Words next_words(Wire *w) {
-    if (w->end - w->at < 4) return (Words){ 0 };
-    const size_t len = (size_t)w->at[0] | (size_t)w->at[1] << 8 | (size_t)w->at[2] << 16 | (size_t)w->at[3] << 24;
-    w->at += 4;
-    if (len > (size_t)(w->end - w->at)) { w->at = w->end; return (Words){ 0 }; }
-    const Words out = { (const char *)w->at, len };
-    w->at += len;
-    return out;
-}
-static char *text_of(Words w) {
-    char *text = w.len && ui_utf8_clamp((const uint8_t *)w.at, w.len, w.len) == w.len && !memchr(w.at, 0, w.len) ? malloc(w.len + 1u) : NULL;
-    if (!text) return NULL;
-    memcpy(text, w.at, w.len);
-    text[w.len] = 0;
-    return text;
-}
 static void option_text(DBusMessageIter *all, const char *name, Words words) {
-    char *text = text_of(words);
+    char *text = words_copy(words);
     if (text) bus_option(all, name, DBUS_TYPE_STRING, &text);
     free(text);
 }
@@ -150,7 +111,7 @@ static void option_types(DBusMessageIter *all, Wire types) {
     char label[256] = "";
     size_t n = 0u;
     for (Wire w = types; w.at < w.end;) {
-        const Words t = next_words(&w);
+        const Words t = wire_words(&w);
         if (t.len && n < sizeof label) n += (size_t)snprintf(label + n, sizeof label - n, "%s*.%.*s", n ? ", " : "", (int)t.len, t.at);
     }
     label[ui_utf8_clamp((const uint8_t *)label, strlen(label), strlen(label))] = 0;
@@ -164,7 +125,7 @@ static void option_types(DBusMessageIter *all, Wire types) {
     (void)dbus_message_iter_append_basic(&filter, DBUS_TYPE_STRING, &shown);
     (void)dbus_message_iter_open_container(&filter, DBUS_TYPE_ARRAY, "(us)", &patterns);
     while (types.at < types.end) {
-        const Words t = next_words(&types);
+        const Words t = wire_words(&types);
         char glob[256] = "*.";
         size_t at = 2u;
         for (size_t i = 0; i < t.len && at + 5u < sizeof glob; i++) {
@@ -205,13 +166,13 @@ bool portal_files(Window *w, uint32_t token, const uint8_t *wire, size_t len) {
     for (char *at = sender; *at; at++) if (*at == '.') *at = '_';
     (void)snprintf(c->request, sizeof c->request, PORTAL_PATH "/request/%s/%s", sender, name);
 
-    Wire in = { wire + 1, wire + len };
+    Wire in = wire_of(wire + 1, len - 1u);
     const uint8_t how = wire[0];
-    const Words message = next_words(&in), prompt = next_words(&in), folder = next_words(&in), file = next_words(&in);
+    const Words message = wire_words(&in), prompt = wire_words(&in), folder = wire_words(&in), file = wire_words(&in);
     DBusMessage *call = dbus_message_new_method_call(PORTAL, PORTAL_PATH, "org.freedesktop.portal.FileChooser", how & PANEL_SAVE ? "SaveFile" : "OpenFile");
     if (!call) { drop(c); return false; }
     DBusMessageIter at, all;
-    char *title = text_of(message), *start = text_of(folder);
+    char *title = words_copy(message), *start = words_copy(folder);
     const char *parent = w->desktop->foreign(w), *words = title ? title : "", *handle = name;
     const dbus_bool_t yes = TRUE, many = (how & PANEL_MANY) != 0, folders = !(how & PANEL_FILES);
     dbus_message_iter_init_append(call, &at);
@@ -282,7 +243,7 @@ bool portal_notice(Window *w, const uint8_t *text, size_t len) {
     // Nobody has to be told what they see.
     if (w->focus == WINDOW_FOCUSED) return false;
     DBusConnection *bus = bus_session();
-    char *summary = bus ? text_of((Words){ (const char *)text, len }) : NULL;
+    char *summary = bus ? words_copy((Words){ (const char *)text, len }) : NULL;
     DBusMessage *call = summary ? dbus_message_new_method_call(NOTICES, NOTICES_PATH, NOTICES, "Notify") : NULL;
     if (!call) { free(summary); return false; }
     static enum { CLICKS_UNHEARD, CLICKS_HEARD } clicks;
