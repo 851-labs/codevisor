@@ -1,7 +1,8 @@
 /// A conversation reserves two lines below its title even before the first message arrives.
 namespace kit.navigation
 
-@derive(Copy, Eq) pub enum Preview { Message, Unread, Typing, Notice(Tint) }
+/// What the lines say. A dot as the `indicator` of the row stands at its start until it is selected.
+@derive(Copy, Eq) pub enum Preview { Message, Typing, Notice(Tint) }
 
 fn State.draw_preview(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle, kind: Preview, moving: bool) {
     let k = s.marks(l.item, l.metrics, l.w)
@@ -10,16 +11,14 @@ fn State.draw_preview(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
     if room <= 0.0 { return }
     let h = p.line_height(.Body)
     let y = k.mid - 1.5 * h - 1.0
-    let bold = p.font_with_face(.Body, ui.FACE_SEMIBOLD)
-    let title = TextLine { x, y, h, font: bold, color: s.content_color(p, l, p.label) }
+    let title = TextLine { x, y, h, font: p.font_with_face(.Body, ui.FACE_SEMIBOLD), color: s.content_color(p, l, p.label) }
     title.write(mut v, l.item.title, room, .Tail)
-    let unread = kind is .Unread && !l.is_selected
-    if unread {
+    if l.item.indicator is .Dot(_) && !l.is_selected {
         kit.fill_rounded(mut v, ui.Rect.new(s.padding(), k.mid - 5.0, 10.0, 10.0), 5.0, p.accent)
     }
     let ink = if kind is .Notice(tint) { tint.color(p) } else { p.secondary }
     let line = TextLine {
-        x, y: y + h + 2.0, h, font: if unread { bold } else { p.font(.Body) }, color: s.content_color(p, l, ink)
+        x, y: y + h + 2.0, h, font: p.font(.Body), color: s.content_color(p, l, ink)
     }
     if kind is .Typing { line.typing(mut v, p, room, moving) }
     else { line.preview(mut v, l.item.subtitle, room) }

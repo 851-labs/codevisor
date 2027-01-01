@@ -265,14 +265,15 @@ priv fn account_page(place: settings.places.Place, session: account.Session) -> 
         .Learned(.Account(.Event(.Providers(ways, .Ok(account.Provider.values())))))
     ]
 }
-/// As somebody does who has turned it on.
 priv fn art(name: str, width: u32, height: u32) -> ui.Parcel {
     ui.Parcel {
         kind: if width > 0 { .Image } else { .Other }, source: "file:apps/client/samples/art/$name", name: name.clone()
         bytes: 9000, width, height
     }
 }
-fn show_feed() -> Vec<window.Msg> { [.Learned(.Preference(.Changed(.Feed, .On(true)))), .Run("feed")] }
+/// As somebody does who has turned it on.
+fn has_feed() -> window.Msg { .Learned(.Preference(.Changed(.Feed, .On(true)))) }
+fn show_feed() -> Vec<window.Msg> { [has_feed(), .Run("feed")] }
 /// What the pointer does once the page is there. A later picture must not inherit where it was.
 priv fn Picture.hands(p: Picture) -> Vec<(u32, i32, i32)> {
     let away = (ui.engine.EV_MOVE, -1i32, -1i32)

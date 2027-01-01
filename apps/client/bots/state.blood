@@ -35,6 +35,8 @@ pub struct State {
     priv index: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
     priv selected: Option<str> = .None
     priv list: kit.navigation.State
+    /// Nobody waits for them, so their portraits close their eyes.
+    priv asleep: Set<str> = Set.new<str>()
     priv folded: Vec<str> = ["archive"]
     priv order: Vec<str> = []
     /// How many posts are new, for somebody who has the feed.
@@ -42,10 +44,12 @@ pub struct State {
 }
 pub fn State.new(development: Option<str> = .None) -> State {
     let options = kit.navigation.Options {
-        top: kit.TOOLBAR_HEIGHT + if development is .Some(_) { kit.SPACE_S + 30.0 } else { kit.SPACE_M },
+        top: kit.TOOLBAR_HEIGHT + if development is .Some(_) { kit.SPACE_S + 30.0 } else { kit.SPACE_S },
         focuses_headings: true, can_drag_rows: true
     }
-    State { development: development.clone(), list: kit.navigation.State.new("Bots", options) }
+    let s = State { development: development.clone(), list: kit.navigation.State.new("Bots", options) }
+    s.list.style = .Conversations
+    s
 }
 
 /// The row of the feed, or none. True when it is another one than before, which `show` has to draw.

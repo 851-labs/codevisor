@@ -12,8 +12,14 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         }
     }
     let source = source_of(args, second)
+    let world_name = value_after(args, "--world")
+    let world = samples.World.named(world_name)
+    if world.is_none() && !world_name.is_empty() {
+        fail ArgumentError { reason: "--world is ordinary, offline or family, not $world_name" }
+    }
     let known = match source {
-        .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) } else { samples.snapshot() }
+        .Samples => if args.any({ x => x == "--many" }) { samples.long_snapshot(MANY) }
+            else if world is .Some(one) { one.snapshot() } else { samples.snapshot() }
         .Machines(folders) => connection.last_seen(folders.cache, folders.servers())
     }
     if source is .Samples && args.any({ arg => arg == "--all-online" }) {
@@ -41,7 +47,8 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
             "--display" => { display = .Some(value.clone()); .Value }
             "--simulator" => .Flag
             "--menu-bar" => .Flag
-            "--samples" | "--many" | "--all-online" | "--no-posts" => .Flag
+            "--samples" | "--many" | "--all-online" | "--no-posts" | "--feed" => .Flag
+            "--world" => .Value
             "--client-data" | "--server-data" | "--also-server" | "--cache" => .Value
             "--dev-cloud-port" | "--instance-id" => .Value
             "--open" => { open = .Some(value.clone()); .Value }
@@ -67,6 +74,7 @@ fn App.from_args(args: [str]) -> App needs { std.sys.Fs, std.sys.Env, std.sys.Cl
         a.first.push(.Simulator(.Device(.Show)))
     } else if !viewer && a.source is .Machines(_) { let _ = a.window.launch.on(.Begin) }
     if args.any({ x => x == "--menu-bar" }) { a.window.start_in_menu_bar() }
+    if args.any({ x => x == "--feed" }) { a.first.push(has_feed()) }
     // The compositor can show the first submitted frame while the next one
     // is still drawing. Start on the requested page, even on a slow device.
     match move open {

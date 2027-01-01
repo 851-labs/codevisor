@@ -61,7 +61,16 @@ fn Tint.color(k: Tint, p: kit.Palette) -> ui.Color {
     pub is_expanded: Option<bool> = .None
     /// The group or folder it is in. `.None` is the top of the list.
     pub parent: Option<str> = .None
+    /// How far the row with its fill is moved in, as it belongs to the row above.
     pub indentation: f32 = 0.0
+    /// Room before the words that the owner draws in, such as for a portrait.
+    pub leading_room: f32 = 0.0
+    /// What lies between the symbol and the title.
+    pub symbol_gap: f32 = 7.0
+    /// What stays free behind the title also when nothing stands there.
+    pub trailing_gap: f32 = 0.0
+    /// What lies between its fill and the next row, as a part of `height`.
+    pub space_below: f32 = 1.0
     pub is_secondary: bool = false
     pub is_emphasized: bool = false
     pub truncates_middle: bool = false
@@ -85,7 +94,9 @@ pub fn Item.new(id: str, title: str, move symbol: kit.Symbol) -> Item {
     Item { id: id.clone(), title: title.clone(), symbol }
 }
 /// The title of a group of rows, which name it as their `parent`.
-pub fn Item.heading(id: str, title: str) -> Item { Item { id: id.clone(), title: title.clone(), role: .Heading } }
+pub fn Item.heading(id: str, title: str) -> Item {
+    Item { id: id.clone(), title: title.clone(), role: .Heading, height: HEADING_HEIGHT }
+}
 /// Room between two groups, `height` high.
 pub fn Item.gap(id: str, height: f32) -> Item { Item { id: id.clone(), title: "", role: .Gap, height } }
 fn Item.spoken(i: Item) -> view str {
@@ -101,13 +112,13 @@ fn Item.takes_input(i: Item) -> bool { !(i.role is .Gap) && !i.is_label() }
 
 /// `Menu` is for choices in a panel: the pointer moves the selection, and a field above has the keyboard. `Sections` is
 /// for the pages of a settings window: taller rows with room between them, each `SECTION_HEIGHT`. The chosen one is gray
-/// for the pointer, and has the accent once the keyboard moves through them.
-@derive(Copy, Eq) pub enum Style { Sidebar, Menu, Sections }
+/// for the pointer, and has the accent once the keyboard moves through them. `Conversations` is for who somebody talks
+/// with: rows with a `preview`, and a few plain ones.
+@derive(Copy, Eq) pub enum Style { Sidebar, Menu, Sections, Conversations }
 @budget(max_heap_allocs: 0)
-fn Style.inset(s: Style) -> f32 { match s { .Menu => 6.0, .Sidebar => 10.0, .Sections => 8.0 } }
-/// What lies between the fills of two rows.
-@budget(max_heap_allocs: 0)
-fn Style.row_gap(s: Style) -> f32 { if s is .Sections { 2.0 } else { 1.0 } }
-/// A row of `Style.Sections` with the gap under it, and its tile.
+fn Style.inset(s: Style) -> f32 { match s { .Menu => 6.0, .Sidebar => 10.0, .Sections | .Conversations => 8.0 } }
+/// A heading with what lies below it. It has more room above its words than under them.
+pub const HEADING_HEIGHT: f32 = 33.0
+/// A row of `Style.Sections` with what lies below it, and its tile.
 pub const SECTION_HEIGHT: f32 = 34.0
 const SECTION_TILE: f32 = 20.0

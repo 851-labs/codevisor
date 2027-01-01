@@ -3,7 +3,7 @@
 namespace kit.navigation
 
 /// The place of one button of a row, and the button in it.
-const ACTION_STEP: f32 = 24.0
+const ACTION_STEP: f32 = 23.0
 priv const ACTION_SIZE: f32 = 22.0
 
 /// How a row is drawn. A row in the air keeps its selection.
@@ -32,13 +32,22 @@ struct RowStyle {
 @derive(Copy) struct RowGuides { x: f32, mid: f32, end: f32 }
 fn State.marks(s: State, item: Item, m: RowMetrics, w: f32) -> RowGuides {
     let h = m.content_height
-    let mid = if item.role is .Heading { h - if s.is_compact { 8.0 } else { 12.0 } } else {
-        (h - s.style.row_gap()) / 2.0
-    }
-    let (lead, trail): (f32, f32) = if s.style is .Sections { (8.0, 8.0) } else if s.is_compact { (9.0, 10.0) } else {
-        (10.0, 10.0)
-    }
-    RowGuides { x: s.padding() + lead + m.indent, mid, end: w - s.padding() - trail }
+    let low = h - item.space_below
+    let mid = if item.role is .Heading { low - if s.is_compact { 7.0 } else { 12.0 } } else { low / 2.0 }
+    let trail: f32 = if s.style is .Sections { 8.0 } else { 10.0 }
+    let side = s.side(item)
+    RowGuides { x: side + s.lead() + m.indent + item.leading_room, mid, end: w - side - trail }
+}
+
+/// What is left and right of the fill of a row.
+priv fn State.side(s: State, item: Item) -> f32 {
+    let is_plain = item.role is .Item && item.preview.is_none()
+    if s.style is .Conversations && is_plain { Style.Sidebar.inset() } else { s.style.inset() }
+}
+priv fn State.lead(s: State) -> f32 { if s.style is .Sections { 8.0 } else if s.is_compact { 9.0 } else { 10.0 } }
+/// The middle of the symbol of `item`, for an owner that draws another one there.
+pub fn State.symbol_center(s: State, item: Item) -> f32 {
+    s.side(item) + s.lead() + item.indentation + SYMBOL_BOX / 2.0
 }
 
 @inline
@@ -189,9 +198,11 @@ fn State.draw_background(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowSt
     let low = menu && l.is_last && s.corner > 0.0 && s.top + s.layout.height() + s.padding() >= s.scroll.viewport_len
     let round = if low { s.corner } else { p.metrics.radii.row }
     let radii = ui.CornerRadii.new(p.metrics.radii.row, p.metrics.radii.row, round, round)
-    let h = l.metrics.content_height - if low { 0.0 } else { s.style.row_gap() }
+    let h = l.metrics.content_height - if low { 0.0 } else { l.item.space_below }
     let style = ui.Style { bg: .Some(fill), radii: .Some(radii), squircle: true }
-    kit.decoration(mut v, "fill", ui.Rect.new(s.padding(), 0.0, l.w - s.padding() * 2.0, h), style) { mut _v => }
+    let side = s.side(l.item)
+    let x = side + l.metrics.indent
+    kit.decoration(mut v, "fill", ui.Rect.new(x, 0.0, l.w - side - x, h), style) { mut _v => }
 }
 
 /// The chevron of a branch and the row's own buttons. The buttons are there for a screen reader too, and
@@ -206,7 +217,7 @@ priv fn State.draw_buttons(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: Row
     }
     if !s.row_actions || s.style is .Menu { return }
     let folds = l.is_hovered && item.role is .Heading && item.is_expanded.is_some()
-    let x = k.end + 2.0 - ACTION_STEP * item.actions.len().to_f32() - if folds { HEADING_CHEVRON } else { 0.0 }
+    let x = k.end + 4.0 - ACTION_STEP * item.actions.len().to_f32() - if folds { HEADING_CHEVRON } else { 0.0 }
     for i in 0..item.actions.len() {
         let a: view Action = item.actions[i]
         let pad = ui.Insets { left: x + ACTION_STEP * i.to_f32(), top: k.mid - ACTION_SIZE / 2.0 }

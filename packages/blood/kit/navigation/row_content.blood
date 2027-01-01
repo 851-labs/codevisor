@@ -6,7 +6,11 @@ const HEADING_CHEVRON: f32 = 22.0
 /// The side of a symbol at the end of a row, and what it takes with the gap before it.
 priv const END_SYMBOL: f32 = 16.0
 const TRAILING_STEP: f32 = 23.0
-priv const INDICATOR_GAP: f32 = 5.0
+priv const INDICATOR_GAP: f32 = 7.0
+/// What a symbol before the title takes, whatever its size.
+const SYMBOL_BOX: f32 = 18.0
+/// The `leading_room` of a row whose owner draws the symbol.
+pub const SYMBOL_ROOM: f32 = SYMBOL_BOX + 7.0 - kit.TEXT_FIELD_INSET
 /// A line of small words.
 priv const SMALL_LINE_HEIGHT: f32 = 14.0
 
@@ -68,11 +72,12 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         }
     }
 
-    let room = end - start - kit.TEXT_FIELD_INSET * 2.0
+    if end == k.end { end -= item.trailing_gap }
+    let room = end - start - kit.TEXT_FIELD_INSET
     let tall: f32 = if heading { SMALL_LINE_HEIGHT } else { 16.0 }
     let title = TextLine {
         x: start + kit.TEXT_FIELD_INSET, y: line - tall / 2.0 - l.metrics.subtitle * 8.0 - if heading {
-            0.5
+            1.0
         } else { 0.0 }
         h: tall, font
         color: s.content_color(
@@ -87,7 +92,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         let caption = if item.is_emphasized { small } else { p.font(s.subtitle_style) }
         let mixes = was.subtitle != item.subtitle && !was.subtitle.is_empty() && !item.subtitle.is_empty()
         let at = TextLine {
-            x: start + kit.TEXT_FIELD_INSET, y: line + 0.5, h: SMALL_LINE_HEIGHT, font: caption, color: quiet
+            x: start + kit.TEXT_FIELD_INSET, y: line + 1.5, h: SMALL_LINE_HEIGHT, font: caption, color: quiet
         }
         let opacity = l.metrics.subtitle * if mixes { t } else { 1.0 }
         let seen = at.faded(opacity)
@@ -137,7 +142,7 @@ fn State.draw_content(s: State, mut v: ui.View<Msg>, p: kit.Palette, l: RowStyle
         // As in the Finder, which has it a point closer to the words.
         let x = k.x + if s.is_compact { 1.0 } else { 0.0 }
         SymbolSpot {
-            x, mid: k.mid, box: 18.0, size_pt: item.symbol_size, color: ink, room, plain: s.is_highlighted(p, l)
+            x, mid: k.mid, box: SYMBOL_BOX, size_pt: item.symbol_size, color: ink, room, plain: s.is_highlighted(p, l)
             dark: p.dark
         }.draw(mut v, "icon", if item.role is .Group && l.folder_animation is .Some(way) {
             way(item.title, ui.clamp01(l.metrics.disclosure))
@@ -159,9 +164,9 @@ priv fn heading_color(p: kit.Palette) -> ui.Color {
 /// Where the title starts.
 @budget(max_heap_allocs: 0)
 fn State.title_x(s: State, item: Item, k: RowGuides) -> f32 {
-    if item.role is .Heading { return k.x + if s.is_compact { -5.0 } else { 2.0 } }
+    if item.role is .Heading { return k.x + if s.is_compact { -5.0 } else { 0.0 } }
     if item.tile is .Some(_) { return k.x + SECTION_TILE + kit.SPACE_S - kit.TEXT_FIELD_INSET }
-    k.x + if item.symbol.is_none() { 0.0 } else { 25.0 }
+    k.x + if item.symbol.is_none() { 0.0 } else { SYMBOL_BOX + item.symbol_gap - kit.TEXT_FIELD_INSET }
 }
 /// The old content of a row while it is mixed out.
 priv fn State.old_item_of(s: State, id: str, now: u64) -> Option<u64> {

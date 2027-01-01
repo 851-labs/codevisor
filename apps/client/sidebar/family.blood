@@ -121,15 +121,18 @@ priv fn Family.break_cycles(mut f: Family) {
     }
 }
 
+/// Words still fit in a row that is moved in so far.
+priv const DEEPEST: f32 = 80.0
+
 fn State.append_family(
     s: State, mut rows: Vec<kit.navigation.Item>, root: u64,
-    known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>
+    known: client.workspaces.Snapshot, mode: Grouping, move parent: Option<str>, indentation: f32 = 0.0
 ) {
-    let todo: Vec<(u64, Option<str>, f32)> = [(root, move parent, 0.0)]
+    let todo: Vec<(u64, Option<str>, f32)> = [(root, move parent, indentation)]
     while move (try todo.pop()) is .Ok((at, owner, depth)) {
         let w = known.workspaces[at]
         let row = s.workspace_row(w, known, mode, move owner)
-        row.indentation += depth
+        row.indentation = depth
         if s.family.waiting.contains(at) && w.attention() is .None {
             if s.details.contains(.Status) {
                 row.subtitle = if row.subtitle.is_empty() { "Waiting" } else { "Waiting · ${row.subtitle}" }
@@ -141,8 +144,9 @@ fn State.append_family(
         if s.family.quiet.contains(w.id) { row.is_fixed = true }
         s.controls(mut row, w, known)
         if (try s.family.children.get(at)) is .Ok(children) {
+            let under = std.num.min(DEEPEST, depth + NESTING)
             for j in 0..children.len() {
-                todo.push((children[children.len() - j - 1], .Some(row.id.clone()), std.num.min(80.0, depth + 18.0)))
+                todo.push((children[children.len() - j - 1], .Some(row.id.clone()), under))
             }
         }
         s.append_workspace(mut rows, w, move row)
@@ -230,6 +234,7 @@ fn State.keep_selected(
     let w = known.workspaces[i]
     let row = s.workspace_row(w, known, .None, .Some(owner.clone()))
     row.is_fixed = true
+    if owner != heading.id() && s.groups.parent(root.id.text).is_none() { row.indentation = NESTING }
     let kept: Vec<kit.navigation.Item> = []
     s.append_workspace(mut kept, w, move row)
     let parent = Selection.Workspace(key.clone()).row_id()

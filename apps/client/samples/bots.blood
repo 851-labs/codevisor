@@ -35,7 +35,12 @@ pub layer Bots: client.workspaces.Bots {
                 answer
             } else if machine.text == "laptop" {
                 sample_answer(mut q.laptop, question, serial)
-            } else { sample_answer(mut q.studio, question, serial) }
+            } else if machine.text == "studio" {
+                sample_answer(mut q.studio, question, serial)
+            } else {
+                let none: Vec<api.Bot> = []
+                sample_answer(mut none, question, serial)
+            }
             q.pending.push(client.workspaces.BotEvent { id, answer })
             id
         }

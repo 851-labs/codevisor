@@ -5,13 +5,25 @@ pub const FEED_ROW: str = "feed"
 
 /// `new_posts` is how many came since somebody looked.
 pub fn feed_row(new_posts: u64) -> kit.navigation.Item {
-    let row = kit.navigation.Item.new(FEED_ROW, "Feed", client.icons.Icon.Feed.symbol())
-    row.is_fixed = true
-    row.height = 30.0
-    row.indentation = -1.0
+    let row = top_row(FEED_ROW, "Feed", client.icons.Icon.Feed.symbol())
     if new_posts > 0 {
         row.indicator = .Count(new_posts)
         row.accessibility_label = "Feed, $new_posts new ${if new_posts == 1 { "post" } else { "posts" }}"
     }
     row
+}
+/// One of the rows that are always there, above all others.
+pub fn top_row(id: str, title: str, move symbol: kit.Symbol) -> kit.navigation.Item {
+    let row = kit.navigation.Item.new(id, title, move symbol)
+    row.height = 29.0
+    row.symbol_gap = 8.0
+    row.is_fixed = true
+    row
+}
+/// The list comes right after the last of them.
+pub fn end_top(mut rows: Vec<kit.navigation.Item>) {
+    if rows.is_empty() { return }
+    let last = rows.len() - 1
+    rows[last].height -= rows[last].space_below
+    rows[last].space_below = 0.0
 }

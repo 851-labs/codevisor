@@ -4,12 +4,12 @@ pub fn State.sidebar(s: State, w: f32, h: f32, p: kit.Palette, mut v: ui.View<Ms
     v.scope("rows", { (move m: kit.navigation.Msg) -> Msg => .List(move m) }) { mut v =>
         s.list.draw_with(p.on_pane(), mut v, w, h, .None) { mut v, item, height, motion =>
             if s.find(item.id) is .Some(b) {
-                let at = ui.Rect.new(18.0, height / 2.0 - 30.0, 52.0, 52.0)
+                let at = ui.Rect.new(20.0, height / 2.0 - 29.0, 48.0, 48.0)
                 kit.decoration(mut v, "portrait", at, ui.Style { blocks_input: false }) { mut v =>
                     let open = s.selected is .Some(id) && id == item.id
                     let pose: client.mascot.Activity = if item.preview is .Some(.Typing) {
                         if motion && !s.sheet_open() { .Working } else { .StillWorking }
-                    } else if !open && item.preview is .Some(.Message | .Unread) { .Asleep } else { .Idle }
+                    } else if !open && s.asleep.contains(item.id) { .Asleep } else { .Idle }
                     client.mascot.draw(mut v, b.mascot, at.w, pose)
                 }
             }

@@ -6,7 +6,7 @@ test "bot rows distinguish an unread preview, typing and the two ways a bot wait
     }
     let row = kit.navigation.Item.new("a", "Bot", .None)
     describe(mut row, session)
-    assert row.preview is .Some(.Unread) && row.subtitle == "A result"
+    assert row.indicator is .Dot(_) && row.subtitle == "A result"
     session.attention = .Working
     describe(mut row, session)
     assert row.preview is .Some(.Typing) && row.subtitle == "Working…"

@@ -18,10 +18,9 @@ pub fn State.project_headings(mut s: State, move all: Vec<ProjectHeading>,
     if s.groups_projects() { s.show(known, selection, now) }
 }
 
-test "a project without a workspace has one heading for both copies and starts on a reachable machine" {
+test "groups without a workspace stay away, and a project starts on the copy that answers" {
     let known = client.workspaces.Snapshot {}
     let s = State.new()
-    s.choice = .Project
     for key in ["one", "two"] {
         let machine = client.workspaces.MachineId { text: key.clone() }
         known.machines.push(client.workspaces.Machine {
@@ -30,7 +29,19 @@ test "a project without a workspace has one heading for both copies and starts o
         })
         s.projects.push(ProjectHeading { machine, id: "id-$key", name: "Notes", repository: .Some("notes") })
     }
+    for mode in [Grouping.Project, .Machine] {
+        s.choice = mode
+        assert s.rows(known, .NewChat).len() == 1
+    }
+    known.workspaces.push(client.workspaces.Workspace {
+        id: client.workspaces.WorkspaceId { text: "w" }, title: "Fix it"
+        machine: client.workspaces.MachineId { text: "one" }
+        project: "Notes", project_id: "id-one", repository: .Some("notes")
+    })
+    assert [r.id.clone() for r in s.rows(known, .NewChat)] == ["new-chat", "Machines", "machine:one", "workspace:w"]
+    s.choice = .Project
     let rows = s.rows(known, .NewChat)
-    assert [r.id.clone() for r in rows if r.id == "repository:notes"] == ["repository:notes"]
+    assert [r.id.clone() for r in rows] == ["new-chat", "Projects", "repository:notes", "workspace:w"]
+    assert !rows[2].actions.is_empty()
     assert s.seed("repository:notes", known, .NewChat) is .Some((m, .Some(id))) && m.text == "two" && id == "id-two"
 }

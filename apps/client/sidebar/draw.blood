@@ -18,7 +18,7 @@ pub fn State.draw(s: State, w: f32, h: f32, page: kit.Palette, mut v: ui.View<Ms
             s.list.draw_with(p, mut v, w, height, .None) { mut v, row, h, motion =>
                 if s.family.working.contains(row.id) {
                     let frame = if motion && !calm { s.spinner.frame() } else { 0 }
-                    client.icons.working_dots(mut v, row.indentation + 6.0, h, frame, p)
+                    client.icons.working_dots(mut v, s.list.symbol_center(row), h, frame, p)
                 }
             }
             v.main_stop()
@@ -84,6 +84,8 @@ fn footer(known: client.workspaces.Snapshot) -> Footer {
     if known.machines.any({ m => m.reach is .Offline { .. } }) { return .Offline }
     .Hidden
 }
+/// The line at the bottom without the hairline over it.
+priv const FOOTER_LINE: f32 = 31.0
 fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     let (icon, label) = match f {
         .Hidden => return
@@ -95,16 +97,29 @@ fn Footer.draw(f: Footer, w: f32, y: f32, p: kit.Palette, mut v: ui.View<Msg>) {
     kit.place(mut v, "bottom", ui.Rect.new(0.0, y, w, 32.0)) { mut v =>
         v.col("footer", ui.Box { h: .Fill }) { mut v =>
             kit.divider(mut v, "line", p)
-            let active = f is .Available(_) | .Updating | .Offline
-            let colors = p.ghost_colors(active)
-            colors.disabled_label = p.secondary
-            kit.ghost_button(mut v, "notice", w, 31.0, colors) { mut v, style =>
-                let content = kit.GhostLabel { icon_width: 16.0, metrics: p.metrics }
-                content.draw(mut v, icon.symbol(), label, w, 31.0, style)
+            let msg: Option<Msg> = match f {
+                .Offline => .Some(.RetryOffline), .Available(_) | .Updating => .Some(.Updates)
+                .Hidden | .Syncing | .RetryRequested => .None
             }
-            if f is .Offline { kit.ghost_button_action(mut v, label, true, .RetryOffline) }
-            else if active { kit.ghost_button_action(mut v, label, true, .Updates) }
-            else { v.describe_name(label) }
+            // Only its words answer the pointer.
+            let words = v.style(ui.Style {
+                font: p.font(.Callout), color: .Some(p.secondary), inherit_hover: true
+                hover_color: .Some(if msg.is_some() { p.label } else { p.secondary })
+            })
+            let ring = v.style(ui.Style { focus_for: v.scope_id().child("notice"), radius: p.metrics.radii.row })
+            v.stack("notice", ui.Box { w: .Fixed(w), h: .Fixed(FOOTER_LINE), style: ring }) { mut v =>
+                kit.place(mut v, "icon", ui.Rect.new(4.0, 0.0, FOOTER_LINE, FOOTER_LINE)) { mut v =>
+                    let size = p.metrics.type.callout
+                    v.system_symbol_styled("s", icon.symbol().name(), FOOTER_LINE, size, 0, .StyleInk, words)
+                }
+                kit.place(mut v, "title", ui.Rect.new(32.0, 7.0, w - 32.0 - 12.0, 15.0)) { mut v =>
+                    v.text_box("t", label, .Fill, .Fill, words)
+                }
+                v.decorative()
+            }
+            match move msg {
+                .Some(m) => kit.ghost_button_action(mut v, label, true, move m), .None => v.describe_name(label)
+            }
         }
     }
 }

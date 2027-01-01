@@ -5,8 +5,9 @@ priv const WORKSPACE_PREFIX: str = "workspace:"
 priv const NEW_CHAT_ROW: str = "new-chat"
 /// A row with the name of the project under its title.
 const TWO_LINES: f32 = 42.0
-const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 9.0
-priv const WORKSPACE_INDENTATION: f32 = 7.0
+const LIST_TOP: f32 = kit.TOOLBAR_HEIGHT + 8.0
+/// How far a row is moved in under the one it belongs to.
+const NESTING: f32 = 8.0
 
 fn Selection.row_id(s: Selection) -> str {
     match s {
@@ -38,12 +39,10 @@ fn State.grouping(s: State) -> Grouping {
 }
 
 fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection) -> Vec<kit.navigation.Item> {
-    let out: Vec<kit.navigation.Item> = [kit.navigation.Item.new(NEW_CHAT_ROW, "New chat", client.icons.Icon.NewChat.symbol())]
-    out[0].is_fixed = true
-    out[0].height = 30.0
+    let out: Vec<kit.navigation.Item> = [client.filing.top_row(NEW_CHAT_ROW, "New chat", client.icons.Icon.NewChat.symbol())]
     out[0].accessibility_label = "New Chat"
-    out[0].indentation = -1.0
     if s.new_posts is .Some(n) { out.push(client.filing.feed_row(n)) }
+    client.filing.end_top(mut out)
     s.notices(known, mut out)
     let mode = s.grouping()
     let headings: Vec<kit.navigation.Item> = []
@@ -77,7 +76,6 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             if !children.contains(key) {
                 let row = kit.navigation.Item.new(key, w.project, client.icons.Icon.Project.symbol())
                 row.role = .Group
-                row.indentation = -1.0
                 row.is_expanded = .Some(!s.folded.contains(group))
                 headings.push(move row)
             }
@@ -85,26 +83,17 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         } else { loose.push(i) }
     }
     if mode == .Project {
-        let seen = Set.new<str>()
         for item in s.projects {
-            let group = item.group()
-            let key = group.id()
             if known.machine(item.machine) is .Some(m) && m.reach is .Online(_) {
-                let _ = reachable.insert(key.clone())
+                let _ = reachable.insert(item.group().id())
             }
-            if children.contains(key) || seen.contains(key) { continue }
-            let _ = seen.insert(key.clone())
-            let row = kit.navigation.Item.new(key, item.name, client.icons.Icon.Project.symbol())
-            row.role = .Group
-            row.indentation = -1.0
-            headings.push(move row)
         }
     }
     for (_, id, title) in s.groups.names {
         let group = Group.Section(id.clone())
         let key = group.id()
         let members = children.lookup(key) ?? []
-        if id == client.filing.PINNED && members.is_empty() { continue }
+        if known.workspaces.is_empty() || id == client.filing.PINNED && members.is_empty() { continue }
         let closed = s.folded.contains(group)
         let heading = kit.navigation.Item.heading(key, title)
         heading.can_move = id != client.filing.PINNED
@@ -130,12 +119,11 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
         item.height = TWO_LINES
         out.push(move item)
     }
-    if !headings.is_empty() || !loose.is_empty() || s.pending_sandbox.is_some() {
+    if !known.workspaces.is_empty() || s.pending_sandbox.is_some() {
         s.sort_headings(mode, mut headings)
         let all = mode.heading()
         let title = all.id()
         let heading = kit.navigation.Item.heading(title, title)
-        heading.height = 30.0
         heading.is_expanded = .Some(!s.folded.contains(all))
         out.push(move heading)
         if !s.folded.contains(all) {
@@ -144,13 +132,13 @@ fn State.rows(s: State, known: client.workspaces.Snapshot, selection: Selection)
             for group in move headings {
                 if reachable.contains(group.id) { add_chat(mut group) }
                 let id = group.id.clone()
-                let members = children.lookup(id) ?? []
+                let members = children.lookup(id) ?? continue
                 let closed = group.is_expanded == .Some(false)
                 if closed { group.detail = "${members.len()}" }
                 out.push(move group)
                 if closed { continue }
                 for i in members {
-                    s.append_family(mut out, i, known, mode, .Some(id.clone()))
+                    s.append_family(mut out, i, known, mode, .Some(id.clone()), NESTING)
                 }
             }
         }
@@ -190,7 +178,6 @@ priv fn machine_row(m: client.workspaces.Machine, is_folded: bool) -> kit.naviga
         Group.Machine(m.id.clone()).id(), m.name, client.icons.for_machine(m.kind).symbol()
     )
     row.role = .Group
-    row.indentation = -1.0
     row.is_expanded = .Some(!is_folded)
     if m.reach is .Online(_) { add_chat(mut row) }
     if m.reach is .Offline { reason, .. } {
@@ -207,7 +194,7 @@ fn State.workspace_row(
 ) -> kit.navigation.Item {
     let title = if w.title.is_empty() { "Workspace" } else { w.title.clone() }
     let row = kit.navigation.Item.new(Selection.Workspace(w.id.clone()).row_id(), title, .None)
-    row.indentation = if parent.is_some() { WORKSPACE_INDENTATION } else { -2.0 }
+    row.trailing_gap = 7.0
     row.parent = move parent
     row.truncates_middle = false
     let status = if w.attention() is .Working { s.clock.status(w) } else if w.attention() is .Question {
@@ -222,7 +209,10 @@ fn State.workspace_row(
     if w.attention() is .Unread { row.symbol_size = 23.0 }
     row.symbol = symbol
     row.symbol_tint = tint
-    if !said.is_empty() { row.accessibility_label = "$title, $said" }
+    let spoken = title
+    if !said.is_empty() { spoken = "$spoken, $said" }
+    if row.indicator is .Symbol { .. } { spoken = "$spoken, disconnected" }
+    row.accessibility_label = spoken
     row
 }
 /// The status owns the same slot as the harness, so hover actions never cover it.
@@ -254,7 +244,7 @@ test "An offline workspace replaces its machine icon instead of shortening the t
     let s = State.new()
     let row = s.workspace_row(w, known, .None, .None)
     assert row.trailing_symbol.is_none() && row.indicator is .Symbol { .. }
-    assert row.tooltip == "No answer" && row.subtitle == "Disconnected"
+    assert row.tooltip == "No answer" && row.accessibility_label.contains("disconnected")
     known.machines[0].reach = .Online(.Relay)
     let back = s.workspace_row(w, known, .None, .None)
     assert !back.trailing_symbol.is_none() && back.indicator is .None
