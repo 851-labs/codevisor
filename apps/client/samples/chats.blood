@@ -165,6 +165,11 @@ fn turn(id: str, messages: Vec<str>, progress: client.chats.Progress) -> client.
 }
 /// What was said in the chat with this id, from `snapshot`.
 pub fn sample_chat(id: str) -> client.chats.Chat {
+    if id == "Echo" {
+        let p = client.chats.Prompt { id: "ask", text: "How is the sidebar review going?" }
+        let t = client.chats.Turn { id: "preview", progress: .Retryable("The build stopped while compiling the preview.") }
+        return client.chats.Chat { items: [.Prompt(p), .Turn(t)] }
+    }
     if id == "check-totals-chat" { return delegated_totals() }
     if id == "review-the-palette-chat" { return setup_chat() }
     if id.starts_with("draft-") { return client.chats.Chat {} }

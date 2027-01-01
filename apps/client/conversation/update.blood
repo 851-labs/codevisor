@@ -328,8 +328,10 @@ fn State.sync_rows(mut s: State, changed: Changed, now: u64) {
 }
 
 /// A conversation with its own history source still uses the normal composer, delivery queue and transcript.
-pub fn State.present(mut s: State, move items: Vec<client.chats.Item>, now: u64) {
-    s.access = .ReadOnly
+pub fn State.present(
+    mut s: State, move items: Vec<client.chats.Item>, now: u64, access: Access = .ReadOnly
+) {
+    s.access = access
     let chat = client.chats.Chat {
         items, waiting: std.mem.take(mut s.known.waiting), request: s.known.request.clone()
     }
