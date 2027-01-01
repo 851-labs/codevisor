@@ -39,6 +39,7 @@ pub fn State.take_news(s: State) -> Vec<Msg> needs { News } {
     if move s.adding.ask() is .Some(m) { out.push(.AddProject(move m)) }
     if move s.draft.save() is .Some(m) { out.push(.Draft(move m)) }
     let visible = s.side is .Code && s.shown is .NewChat
+    if visible && move s.draft.profiles(s.known) is .Some(m) { out.push(.Draft(move m)) }
     if move s.draft.ask(s.known, visible) is .Some(m) { out.push(.Draft(move m)) }
     let events: Vec<client.contents.PaneEvent> = []
     for e in move client.links.Browser.take_events() { events.push(.Browser(e)) }

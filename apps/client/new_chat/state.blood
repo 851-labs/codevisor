@@ -9,13 +9,17 @@ enum Catalog {
 @derive(Copy, Eq) enum Location { Directory, Worktree }
 enum Target { Default, Scratch, Project { id: str, location: Location }, Missing(Source) }
 pub struct Source { pub machine: client.workspaces.MachineId, pub project: api.Project }
-pub enum Step { Scratch, Worktree(str), Start(client.projects.Start) }
+pub enum Step {
+    Scratch, Worktree(str), Start(client.projects.Start)
+    Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
+}
 enum Progress {
     Editing
     Preparing(str)
     Checkout(str, str, Option<str>), Next(str, Step)
     Waiting(str, Step, core.RequestId)
     Joining(str, client.projects.Start)
+    Remote(str, client.workspaces.WorkspaceId, client.workspaces.ChatId)
     Failed(str, Step, str)
 }
 pub struct State {
@@ -24,6 +28,8 @@ pub struct State {
     priv catalog: Catalog = .Initial
     priv target: Target = .Default
     priv choices: Vec<Choice> = []
+    priv profiles: Profiles = .Initial
+    priv place: Place = .Host
     priv progress: Progress = .Editing
     priv machines: kit.ComboBox = kit.ComboBox.new()
     priv projects: kit.ComboBox = kit.ComboBox.new()
@@ -32,6 +38,7 @@ pub struct State {
 pub fn State.new() -> State { State {} }
 pub enum Out { Open(client.workspaces.WorkspaceId), Setup(client.workspaces.MachineId, Source) }
 pub enum Msg {
+    Profiles(core.RequestId)
     Setup
     Saving(u64, core.RequestId)
     Compose(client.composer.Msg)
@@ -68,7 +75,7 @@ fn State.choose(mut s: State, id: str) {
     }
 }
 
-priv fn title(text: str) -> str {
+fn title(text: str) -> str {
     let line = text[..text.find("\n") ?? text.len()]
     let (n, end) = (0u64, 0u64)
     while end < line.len() {
@@ -100,12 +107,25 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
             match s.target {
                 .Default | .Missing(_) => return .None
                 .Scratch => .Scratch
-                .Project { id, location: .Worktree } => .Worktree(id.clone())
-                .Project { id, .. } => start(text, id, .None) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+                .Project { id, .. } => {
+                    if s.place is .Sandbox(profile) {
+                        sandbox(profile, text, id) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
+                    } else if s.target is .Project { location: .Worktree, .. } { .Worktree(id.clone()) }
+                    else { start(text, id, .None) ?? return .Some(.Failed("Couldn’t create a chat ID.")) }
+                }
             }
         }
-        .Checkout(text, project, tree) => start(text, project, tree) ?? return .Some(.Failed("Couldn’t create a chat ID."))
+        .Checkout(text, project, tree) => {
+            if s.place is .Sandbox(profile) {
+                sandbox(profile, text, project) ?? return .Some(.Failed("Couldn’t create a sandbox ID."))
+            } else { start(text, project, tree) ?? return .Some(.Failed("Couldn’t create a chat ID.")) }
+        }
         .Next(_, step) => step.clone()
+        .Remote(_, space, chat) => {
+            let w = known.workspace(space)?
+            if !w.tabs.any({ t => t.content is .Chat { id, .. } && id == chat }) { return .None }
+            return .Some(.Sent(space.clone()))
+        }
         .Joining(text, session) => {
             let w = known.workspace(session.workspace)?
             if w.machine != host.id || !w.tabs.any({ t => t.content is .Chat { id, .. } && id == session.chat }) {
@@ -118,6 +138,7 @@ pub fn State.ask(s: State, known: client.workspaces.Snapshot, visible: bool) -> 
         .Editing | .Waiting(_, _, _) | .Failed(_, _, _) => return .None
     }
     let request: client.projects.Request = match step {
+        .Sandbox(body) => .Sandbox(body.clone()), .Wait(id) => .Wait(id.clone()), .Retry(id) => .Retry(id.clone())
         .Scratch => .Scratch, .Worktree(id) => .Worktree(id.clone()), .Start(session) => .Start(session.clone())
     }
     .Some(.Asked(step, client.projects.Projects.ask(host.id, request)))

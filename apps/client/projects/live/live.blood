@@ -7,6 +7,10 @@ impl client.calls.Question<client.projects.Event> for Question {
             .Default(id, location) => api.patch_project(id, api.UpdateProjectRequest {
                 default_run_location: .Some(.Some(location.clone()))
             })
+            .Profiles => api.get_sandbox_profiles()
+            .Sandbox(body) => api.post_sandboxes(body)
+            .Retry(id) => api.post_sandbox_retry(id)
+            .Wait(id) => api.post_sandbox_wait(id, api.WaitForSandboxRequest { timeout_ms: .Some(10000) })
             .Git(g) => git_request(g)
             .List => api.get_projects()
             .Recent => api.get_projects_recommendations()
@@ -34,6 +38,8 @@ impl client.calls.Question<client.projects.Event> for Question {
     fn event(q: Self, id: core.RequestId, reply: api.Reply) -> client.projects.Event {
         let answer: client.projects.Answer = match q.request {
             .Default(_, _) => .Saved(reply.done())
+            .Profiles => .Profiles(reply.read())
+            .Sandbox(_) | .Wait(_) | .Retry(_) => .Sandbox(reply.read())
             .Git(g) => .Git(git_answer(g, reply))
             .List => .Listed(reply.read())
             .Recent => .Recent(reply.read())

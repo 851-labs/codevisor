@@ -120,6 +120,17 @@ pub layer Projects: client.projects.Projects needs { SampleWorld } {
             q.serial += 1
             let id = core.RequestId.new(q.serial)
             let answer: client.projects.Answer = match request {
+                .Profiles => .Profiles(.Ok(api.SandboxProfilesResponse { profiles: [api.SandboxProfile {
+                    id: "linux", name: "Linux", provider: .AppleContainer, values: Map.new(), created_at: ""
+                }] }))
+                .Sandbox(body) => .Sandbox(.Ok(api.Sandbox {
+                    id: "sandbox", name: "Linux", provider: .AppleContainer, project_id: body.project_id.clone()
+                    state: .Creating, created_at: ""
+                }))
+                .Wait(id) | .Retry(id) => .Sandbox(.Ok(api.Sandbox {
+                    id: id.clone(), name: "Linux", provider: .AppleContainer, project_id: "ledger"
+                    state: .Failed, created_at: "", error: .Some("No room on the sample machine.")
+                }))
                 .Default(_, _) => .Saved(.Ok(()))
                 .Git(g) => .Git(sample_git(g, machine.text))
                 .Recent => .Recent(.Ok([api.ProjectRecommendation {

@@ -8,12 +8,15 @@ pub struct Start {
     pub worktree: Option<str> = .None
 }
 pub enum Request {
+    Profiles, Sandbox(api.CreateSandboxRequest), Wait(str), Retry(str)
     Default(str, api.ProjectRunLocation)
     Git(Git)
     List, Scratch, Worktree(str), Start(Start)
     Recent, ListFolder(str, bool), NewFolder(str), Add(str)
 }
 pub enum Answer {
+    Profiles(Result<api.SandboxProfilesResponse, api.Failure>)
+    Sandbox(Result<api.Sandbox, api.Failure>)
     Saved(Result<(), api.Failure>)
     Git(GitAnswer)
     Recent(Result<Vec<api.ProjectRecommendation>, api.Failure>)

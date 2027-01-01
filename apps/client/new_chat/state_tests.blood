@@ -59,3 +59,16 @@ test "changing machine never chooses an unrelated folder with the same name" {
     assert s.resolve([other.clone(), copy.clone()]) == .Some("copy")
     assert s.resolve([copy.clone(), api.Project { id: "second", ..source }]) is .None
 }
+
+test "a sandbox starts its own agent and a failure retries the same sandbox" {
+    let box = api.Sandbox {
+        id: "garden", name: "Linux", provider: .AppleContainer, project_id: "orchard"
+        state: .Failed, created_at: "", error: .Some("Profile full")
+    }
+    assert received("Hello", box) is .Failed(t, .Retry(id), why) && t == "Hello" && id == "garden"
+        && why == "Profile full"
+    box.state = .Ready
+    box.workspace_id = .Some("space")
+    box.agent_id = .Some("chat")
+    assert received("Hello", box) is .Remote(_, w, c) && w.text == "space" && c.text == "chat"
+}
