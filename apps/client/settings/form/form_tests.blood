@@ -139,7 +139,8 @@ test "what is off says why, and the keyboard passes it by" {
     let d = open()
     show(mut d, "keep", "Studio", .Off { reason: "Sign in first." })
     d.advance_ms(600)
-    assert d.shows("Sign in first.")
+    // Its control says it after its name.
+    assert d.says("Sign in first.") && !d.shows("Sign in first.")
     d.page.form.enter()
     d.redraw()
     d.advance_ms(50)

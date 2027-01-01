@@ -6,6 +6,14 @@ pub fn tooltip_text(name: str, shortcut: str) -> str {
     if shortcut.is_empty() { name.clone() } else { "$name  $shortcut" }
 }
 
+/// A control's name with a sentence that a screen reader says after it, for a control that takes one label.
+pub fn explained(name: str, help: str) -> str { if help.is_empty() { name.clone() } else { "$name\u{1F}$help" } }
+/// The name and what comes after it in one of the two.
+fn split_label(text: str) -> (str, str) {
+    let at = text.find("\u{1F}") ?? return split_tooltip(text)
+    (text[..at].clone(), text[at + 1..].clone())
+}
+
 const PC_PREFIXES: [str; 5] = ["Win+", "Super+", "Ctrl+", "Alt+", "Shift+"]
 
 fn is_shortcut(hint: str) -> bool {

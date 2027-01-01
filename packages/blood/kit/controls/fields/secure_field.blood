@@ -164,7 +164,7 @@ pub fn secure_field(mut v: ui.View<SecretMsg>, key: str, label: str, s: SecretSt
             }
         }
         v.describe_role(.SecretField)
-        v.describe_name(field_name(label, o.prompt))
+        o.describe(mut v, label)
         // VoiceOver hears how much is there, never what. AppKit's field says a dot for each character too.
         v.describe(if o.state.is_enabled { 0 } else { ui.DISABLED }, "•".repeat(n))
         if !o.state.is_enabled { return }

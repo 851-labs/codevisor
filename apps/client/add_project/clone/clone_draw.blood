@@ -115,9 +115,9 @@ fn Repository.form(r: Repository, machine: str, width: f32, p: kit.Palette, mut 
             note(mut v, "On $machine", p)
         }
         kit.form_group(mut v, "repository", "", "", w, p) { mut v =>
-            let first = kit.FormRow { title: "Repository URL", is_first: true, w }
+            let first = kit.FormRow { title: "Repository URL", is_read_by_control: true, is_first: true, w }
             kit.form_row(mut v, "link", first, p) { mut v => r.url_field(field, p, mut v) }
-            let second = kit.FormRow { title: "Project Name", w }
+            let second = kit.FormRow { title: "Project Name", is_read_by_control: true, w }
             kit.form_row(mut v, "folder", second, p) { mut v =>
                 let style = kit.TextField { w: field, prompt: "Optional", is_plain: true }
                 kit.text_field(mut v, "name", "Project Name", r.folder(), style, p) { move t => .Git(.Name(move t)) }

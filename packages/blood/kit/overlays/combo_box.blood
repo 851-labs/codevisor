@@ -37,6 +37,8 @@ pub const COMBO_PLACEMENT: Placement = Placement { alignment: .Center, gap: 13.0
 pub struct ComboButton {
     /// What it is for: its name for VoiceOver, and its title while nothing is selected.
     pub label: str
+    /// What a screen reader says after it.
+    pub help: str = ""
     /// Shown in place of the selected title.
     pub title: str = ""
     /// Only the title and the symbol until the pointer comes, without arrows: for a bar or a panel, whose own surface
@@ -153,7 +155,7 @@ pub fn combo_button<Msg>(
     if b.is_borderless { draw_borderless(mut v, w, f, p) } else {
         like.paint(mut v, face.title, w, f, f.is_pressed, p)
     }
-    hit_area(mut v, b.label, u, send(.Popover { to: toggle, list: ui.Id.none() }))
+    hit_area(mut v, explained(b.label, b.help), u, send(.Popover { to: toggle, list: ui.Id.none() }))
     v.describe_role(.PopUp)
     let value: view str = if menu.has_option(menu.selected) { face.title } else { "" }
     v.describe(if open { ui.EXPANDED } else { 0 }, value)

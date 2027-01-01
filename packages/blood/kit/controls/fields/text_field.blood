@@ -12,6 +12,8 @@ pub struct TextField {
     pub prompt: str = ""
     /// What is wrong with the text. It colors the edge, and VoiceOver says it. `field_error` shows the text.
     pub error: str = ""
+    /// What a screen reader says after the name while nothing is wrong, such as the detail of its `form_row`.
+    pub help: str = ""
     /// From the edge to the text.
     pub padding: f32 = FIELD_PADDING
     /// Without a box, and with the text at its end like any other value: the field of a `form_row`, as in Settings on
@@ -80,14 +82,13 @@ pub fn text_field<Msg>(
         if o.state.is_enabled {
             let st = o.text_style(mut v, value.is_empty(), p)
             v.field("field", o.prompt, value, ui.FieldSpec { w: o.reach(), h: .Fill, style: st }, send)
-            v.describe_name(field_name(label, o.prompt))
-            if !o.error.is_empty() { v.describe_help(field_name(label, o.prompt), o.error) }
+            o.describe(mut v, label)
         } else {
             v.stack(
                 "field", ui.Box { h: .Fill, style: v.style(ui.Style { pad: o.insets(p), clip_children: true }) }
             ) { mut v =>
                 v.describe_role(.TextField)
-                v.describe_name(field_name(label, o.prompt))
+                o.describe(mut v, label)
                 v.describe(ui.DISABLED, value)
                 v.text_box(
                     "words", words, .Fill, .Fixed(p.line_height(.Body))
@@ -119,8 +120,7 @@ pub fn text_field_with_state<Msg>(
         }
         v.on_key(.Enter, ui.Mods {}, send(.Enter))
         v.on_key(.Escape, ui.Mods {}, send(.Escape))
-        v.describe_name(field_name(label, o.prompt))
-        if !o.error.is_empty() { v.describe_help(field_name(label, o.prompt), o.error) }
+        o.describe(mut v, label)
     }
 }
 
@@ -166,6 +166,9 @@ priv fn TextField.text_style<Msg>(o: TextField, mut v: ui.View<Msg>, empty: bool
 }
 
 /// The name of a field with its placeholder, unless that says the same.
+fn TextField.describe<Msg>(o: TextField, mut v: ui.View<Msg>, label: str) {
+    v.describe_help(field_name(label, o.prompt), if o.error.is_empty() { o.help } else { o.error })
+}
 fn field_name(label: str, prompt: str) -> str {
     if prompt.is_empty() || prompt == label { label.clone() } else { "$label\n$prompt" }
 }
