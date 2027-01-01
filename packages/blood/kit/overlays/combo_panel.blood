@@ -32,6 +32,8 @@ pub enum ComboPanelMsg {
     Hover(str)
     Choose
     Pick(str)
+    /// The owner handles these without accepting a value or closing the picker.
+    FavoriteMenu(str), Favorite(str)
     /// Escape. It clears the search of a panel in a page.
     Escape
 }
@@ -159,6 +161,7 @@ pub fn ComboPanelState.on<Msg>(
         .Pick(id) => {
             if options.any({ o => o.id == id }) { return .Some(ComboChoice { id: move id, page: s.page.clone() }) }
         }
+        .FavoriteMenu(_) | .Favorite(_) => {}
         .Escape => { s.query = ""; s.highlighted = .None }
     }
     .None
@@ -254,9 +257,13 @@ fn combo_panel_content<Msg: std.Clone>(
     let options = menu.options_on(s.page)
     let selected = menu.selected_on(s.page)
     let found = matching_options(options, s.query)
+    let highlighted = s.highlighted_index(options, selected, found[..])
+    if highlighted < found.len() && options[found[highlighted]].favorite is .Available(id) | .Pinned(id) {
+        v.key_first(.Char('f'), ui.Mods { cmd: true, shift: true }, send(.Favorite(id.clone())))
+    }
     let lit = if o.rows is .Compact && s.highlighted is .None && s.query.is_empty() {
         found.len()
-    } else { s.highlighted_index(options, selected, found[..]) }
+    } else { highlighted }
     let all = v.open_stack("menu", ui.Box { h: .Fill })
     let list = kit.scroll.content_id(v.scope_id().child("list place").child("list"))
     let under = v.open_col(
@@ -333,6 +340,7 @@ priv fn combo_rows<Msg: std.Clone>(
         let checked = menu.is_checked(page, x.id)
         let spoken = x.title.clone()
         if !x.detail.is_empty() { spoken.push(", ${x.detail}") }
+        if x.favorite is .Pinned(_) { spoken.push(", Favorite") }
         if checked { spoken.push(", Current value") }
         let row = MenuRow {
             title: x.title.clone(), symbol: x.symbol.clone(), symbol_color: x.symbol_color, has_strong_symbol: true
@@ -342,8 +350,12 @@ priv fn combo_rows<Msg: std.Clone>(
             ), h: height, rows
             is_last: full && i + 1 == found.len()
         }
+        let context: Option<Msg> = if x.favorite is .Available(id) | .Pinned(id) {
+            .Some(send(.FavoriteMenu(id.clone())))
+        } else { .None }
         menu_row(
-            mut v, option_key(x.id), row, room.w, i == lit, p, send(.Hover(x.id.clone())), send(.Pick(x.id.clone()))
+            mut v, option_key(x.id), row, room.w, i == lit, p, send(.Hover(x.id.clone())), send(.Pick(x.id.clone())),
+            move context
         )
     }
 }

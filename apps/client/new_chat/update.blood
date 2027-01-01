@@ -75,6 +75,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Machine(m) => {
             let menu = s.machine_menu(known)
+            if s.favorite_action(.Machine(known.machines.len()), m, menu, mut c) { return .None }
             if s.machines.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
                 if pick.id == ":sandboxes" { return .Some(.ManageSandboxes) }
                 s.pick_host(pick.id, known)
@@ -82,6 +83,7 @@ pub fn State.on(mut s: State, move m: Msg, known: client.workspaces.Snapshot,
         }
         .Project(m) => {
             let menu = s.project_menu(true, copies)
+            if s.favorite_action(.Project, m, menu, mut c) { return .None }
             if s.projects.on(move m, menu, mut c) is .Some(pick) && pick.id != menu.selected {
                 if pick.id == ":add" { return .Some(.AddProject) }
                 if pick.id == ":projects" { return .Some(.ManageProjects(.None)) }

@@ -18,11 +18,17 @@ pub struct DefaultChange {
     pub location: api.ProjectRunLocation
 }
 
+@derive(std.Json, Eq) pub struct Favorites {
+    pub machines: Vec<str> = []
+    pub projects: Vec<str> = []
+}
+
 /// The last target and the pending mutations must refer to the same generation of the inventory.
 @derive(std.Json) pub struct Checkpoint {
     pub target: Option<LastTarget>
     /// Absent in checkpoints written before per-machine choices.
     pub recent: Option<Vec<LastTarget>> = .None
+    pub favorites: Option<Favorites> = .None
     pub copies: Vec<Inventory>
 }
 pub enum Receipt { Stored(u64), Failed(u64) }
