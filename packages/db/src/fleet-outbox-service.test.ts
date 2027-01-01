@@ -45,6 +45,20 @@ describe("fleet outbox storage", () => {
     ])
   })
 
+  it("names each machine that messages wait for once", async () => {
+    const db = await openDatabase()
+    await queueAll(db, [
+      message("one", "machine-b"),
+      message("two", "machine-c"),
+      message("three", "machine-b")
+    ])
+
+    expect([...(await run(db.listFleetDestinations))].toSorted()).toEqual([
+      "machine-b",
+      "machine-c"
+    ])
+  })
+
   it("hands out a machine's next unexpired message and expires old ones", async () => {
     const db = await openDatabase()
     await queueAll(db, [

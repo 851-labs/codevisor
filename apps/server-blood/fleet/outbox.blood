@@ -11,14 +11,12 @@ priv const AGAIN: str = "fleet-calls-again:"
 
 pub fn send_calls(app: server.app.App) needs { server.app.AppHost } {
     let oldest = server.text.moment_text(server.text.now_ms() - LONGEST_WAIT_MS)
-    let queued: Option<Vec<server.values.Value>> = try app.with_store({ mut store =>
+    let machines: Option<Vec<str>> = try app.with_store({ mut store =>
         server.bots.expire_calls_before(mut store.db, oldest)?
-        server.bots.queued_calls(mut store.db)?
+        server.bots.called_machines(mut store.db)?
     })
-    let machines: Vec<str> = []
-    for call in queued ?? [] { if !machines.contains(call.said("machineId")) { machines.push(call.said("machineId")) } }
     if app.cloud.member() is .None { return }
-    for machine in machines { start_delivering(app, machine) }
+    for machine in machines ?? [] { start_delivering(app, machine) }
 }
 
 pub fn forget_old_deliveries(app: server.app.App) needs { server.app.AppHost } {

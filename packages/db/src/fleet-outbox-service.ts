@@ -25,6 +25,7 @@ export interface FleetPrompt {
 
 export interface FleetOutboxService {
   readonly listFleetMessages: Effect.Effect<ReadonlyArray<FleetMessage>, DatabaseError>
+  readonly listFleetDestinations: Effect.Effect<ReadonlyArray<string>, DatabaseError>
   readonly nextFleetMessageFor: (
     machineId: string,
     notBefore: string
@@ -42,6 +43,9 @@ export const makeFleetOutboxService = (context: ServiceContext): FleetOutboxServ
   return {
     listFleetMessages: attempt("listFleetMessages", () =>
       fleetMessageRows.all(sqlite.prepare(fleetSql.list).all()).map(messageFromRow)
+    ),
+    listFleetDestinations: attempt("listFleetDestinations", () =>
+      destinationRows.all(sqlite.prepare(fleetSql.destinations).all()).map((row) => row.machine_id)
     ),
     nextFleetMessageFor: (machineId, notBefore) =>
       attempt("nextFleetMessageFor", () => {
@@ -121,11 +125,14 @@ const fleetMessageRows = rowReader<FleetMessageRow>({
   created_at: text
 })
 
+const destinationRows = rowReader({ machine_id: text })
+
 const fleetSql = {
   enqueue: `insert into fleet_outbox (id, machine_id, path, args, origin, created_at)
             values (?, ?, ?, ?, ?, ?)
             on conflict(id) do nothing`,
   list: "select * from fleet_outbox order by rowid",
+  destinations: "select distinct machine_id from fleet_outbox",
   nextFor: `select * from fleet_outbox where machine_id = ? and created_at >= ?
             order by rowid limit 1`,
   deleteBefore: "delete from fleet_outbox where created_at < ?",

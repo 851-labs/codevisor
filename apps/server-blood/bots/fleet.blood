@@ -9,6 +9,7 @@ priv const QUEUE_CALL: str = """
       on conflict(id) do nothing
     """
 priv const QUEUED_CALLS: str = "select * from fleet_outbox order by rowid"
+priv const CALLED_MACHINES: str = "select distinct machine_id from fleet_outbox"
 priv const NEXT_CALL_FOR: str = """
     select * from fleet_outbox where machine_id = ? and created_at >= ?
       order by rowid limit 1
@@ -36,6 +37,11 @@ pub fn queued_calls(mut db: server.db.Database) -> Vec<server.values.Value> need
     let calls: Vec<server.values.Value> = []
     for row in db.rows(QUEUED_CALLS, [])? { calls.push(queued_call(row)?) }
     calls
+}
+
+/// The machines that calls wait for. Thousands can wait for one that is away, so this doesn't read the calls.
+pub fn called_machines(mut db: server.db.Database) -> Vec<str> needs { server.db.Host } fails { server.db.Failure } {
+    [row.said("machine_id") for row in db.rows(CALLED_MACHINES, [])?]
 }
 
 pub fn next_call_for(mut db: server.db.Database, machine: str, not_before: str) -> Option<server.values.Value> needs { server.db.Host } fails { server.db.Failure } {
