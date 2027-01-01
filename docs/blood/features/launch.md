@@ -17,6 +17,8 @@ GET `/v1/first-run`, POST `/v1/first-run/folders/{folder}` and `/v1/first-run/cl
 
 ## Verified on Mac
 
+- [x] Open a Swift-format client database with completed onboarding directly in the workspace, and skip setup again after restarting.
+
 - [x] See the native Mac window buttons on the first launch screen and open New Chat with Get Started on a fresh profile.
 
 ## Verified on Linux
@@ -27,7 +29,7 @@ The progress card uses Swift’s 440-point maximum width and 18-point indicators
 
 ## Left
 
-- [ ] (M) Open an installed Swift profile directly in my workspace after upgrading and after another restart, without repeating setup or any settled permission choices. (waits for client-mac)
+- [ ] (M) Keep settled permissions when upgrading from the packaged Swift app. (waits for client-mac-2)
 - [ ] (M) Open the app with a fast or delayed server and see one startup screen until my workspace is ready. Keep typing and shortcuts out of covered windows and keep focus when setup closes. (waits for app-life)
 - [ ] (M) Start fresh using Get Started, Return or keypad Enter. See the same landing screen and progress layout as Swift in both themes and skip setup after relaunch.
 - [ ] (M) See real harnesses, recent projects and models appear in order, including empty, skipped, failed or delayed steps. Scroll long lists and enter my workspace only once.

@@ -61,6 +61,7 @@ priv fn hindrances(k: Known) -> Vec<client.settings.rows.Notice<Msg>> {
 priv fn sound_choice(
     k: Known, id: str, title: str, setting: client.preferences.Setting
 ) -> client.settings.rows.Row<Msg> {
+    let target: client.device.SoundUse = if setting is .FinishedSound { .Finished } else { .Question }
     let now = k.preferences.text(setting)
     let options: Vec<client.settings.rows.Choice> = []
     for s in k.device.facts.sounds {
@@ -70,7 +71,7 @@ priv fn sound_choice(
     if !options.any({ o => o.id == now }) { options.push(.new(now, sound_name(now))) }
     let control: client.settings.rows.Control<Msg> = .Choice {
         picker: .PopUp, options: move options, selected: now.clone(), msg: .Choose(setting)
-        more: [.new("Add Sound…", .AskForSound)]
+        more: [.new("Add Sound…", .AskForSound(target))]
     }
     let task = client.device.Task.PlaySound(now.clone())
     let state: client.settings.rows.RowState<Msg> = if !k.preferences.is_on(.Sounds) {
@@ -104,13 +105,14 @@ priv fn own_sounds(k: Known) -> client.settings.rows.Section<Msg> {
         )
     }
     for task in k.device.imports() {
-        let .AddSound(path) = task else { continue }
-        rows.push(row("import $path", sound_name(path), .Buttons { status: .Quiet, buttons: [] })
+        let .AddSound(request) = task else { continue }
+        rows.push(row("import ${request.source} ${request.use_for}", sound_name(request.source),
+            .Buttons { status: .Quiet, buttons: [] })
             .in_state(k.task_state(task)))
     }
     if rows.is_empty() { rows.push(.value("no-sounds", "No custom sounds", "")) }
     section("Custom Sounds", move rows).with_buttons(
-        [.new("Add Sound…", .AskForSound)]
+        [.new("Add Sound…", .AskForSound(.Library))]
     )
 }
 priv fn test_notification(k: Known) -> client.settings.rows.Section<Msg> {

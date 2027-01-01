@@ -46,6 +46,8 @@ pub struct Facts {
 }
 /// Before the host said anything.
 pub fn Facts.new() -> Facts { Facts {} }
+@derive(Copy, Eq, Show) pub enum SoundUse { Library, Finished, Question }
+@derive(Eq, Show) pub struct Import { pub source: str, pub use_for: SoundUse = .Library }
 /// What the settings ask for.
 @derive(Eq, Show) pub enum Task {
     Ask(Permission), OpenSystemSettings(Permission)
@@ -53,10 +55,10 @@ pub fn Facts.new() -> Facts { Facts {} }
     OpenAtLogin(bool)
     /// In the browser that the person uses.
     OpenWebPage(str)
-    PlaySound(str), AddSound(str), RemoveSound(str), SendTestNotification
+    PlaySound(str), AddSound(Import), RemoveSound(str), SendTestNotification
     Restart, RestartInMenuBar(bool), DeleteAppData
 }
-@derive(Eq, Show) pub enum Answer { Pending, Done, Failed(str) }
+@derive(Eq, Show) pub enum Answer { Pending, Done, Imported(str), Failed(str) }
 pub service Host {
     /// The facts, if there are newer ones than those with this number.
     fn facts_after(number: u64) -> Option<Facts>
@@ -124,18 +126,24 @@ test "a task is asked for until it is over" {
 
 /// Only pending and failed imports have no sound row of their own.
 pub fn Device.imports(d: Device) -> Vec<Task> {
-    [r.task.clone() for r in d.runs if r.task is .AddSound(_) && !(r.answer is .Done)]
+    [r.task.clone() for r in d.runs if r.task is .AddSound(_) && (r.answer is .Pending | .Failed(_))]
 }
 test "a failed sound import stays visible until a successful retry" {
     let d = Device.new()
-    d.begin(.AddSound("Bell.wav"))
+    d.begin(.AddSound(Import { source: "Bell.wav" }))
     d.on(.Answer(core.RequestId.new(1), .Failed("Empty file")))
-    assert d.imports() == [.AddSound("Bell.wav")]
-    d.begin(.AddSound("Bell.wav"))
+    assert d.imports() == [.AddSound(Import { source: "Bell.wav" })]
+    d.begin(.AddSound(Import { source: "Bell.wav" }))
     d.on(.Answer(core.RequestId.new(2), .Done))
     assert d.imports().is_empty()
 }
 
+pub fn Device.imported_sound(d: Device, u: Update) -> Option<(SoundUse, str)> {
+    let .Answer(id, .Imported(path)) = u else { return .None }
+    let run = d.runs.find({ run => run.id == id && run.answer is .Pending })?
+    let .AddSound(request) = run.task else { return .None }
+    .Some((request.use_for, path.clone()))
+}
 pub fn Device.removed_sound(d: Device, u: Update) -> Option<str> {
     let .Answer(id, .Done) = u else { return .None }
     let run = d.runs.find({ run => run.id == id })?
@@ -172,4 +180,18 @@ test "a test notification timeout cannot clear the next result" {
     assert d.progress(.SendTestNotification) == .Some(.Failed("Denied"))
     d.clear_test(TestReceipt { id: core.RequestId.new(2) })
     assert d.progress(.SendTestNotification) is .None
+}
+
+test "the current import gets its actual saved name and destination exactly once" {
+    let d = Device.new()
+    let job = Task.AddSound(Import { source: "Chime.wav", use_for: .Question })
+    d.begin(job.clone())
+    d.begin(move job)
+    assert d.imported_sound(.Answer(core.RequestId.new(1), .Imported("Chime.caf"))) is .None
+    let id = core.RequestId.new(2)
+    assert d.imported_sound(.Answer(id, .Failed("Too long"))) is .None
+    let result = Update.Answer(id, .Imported("Chime 2.caf"))
+    assert d.imported_sound(result) == .Some((SoundUse.Question, "Chime 2.caf"))
+    d.on(result.clone())
+    assert d.imported_sound(result) is .None && d.imports().is_empty()
 }

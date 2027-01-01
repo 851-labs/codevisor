@@ -22,6 +22,20 @@ pub layer Computer: client.device.Host, SampleDevice {
         facts.with { mut f => if number == 0 || f.number > number { .Some(f.clone()) } else { .None } }
     }
     fn run(id: core.RequestId, task: client.device.Task) -> client.device.Answer {
+        if task is .AddSound(_) {
+            let path = "/samples/Chime ${id.number}.caf"
+            facts.with { mut f =>
+                f.sounds.push(client.device.Sound { path: path.clone(), name: "Chime ${id.number}", is_own: true })
+                f.number += 1
+            }
+            return .Imported(move path)
+        }
+        if task is .RemoveSound(path) {
+            facts.with { mut f =>
+                f.sounds.retain { one => !one.is_own || one.path != path }
+                f.number += 1
+            }
+        }
         if task is .Ask(.Accessibility) | .Ask(.ScreenRecording) | .Ask(.Notifications) | .Restart {
             facts.with { mut f =>
                 for entry in mut f.access {

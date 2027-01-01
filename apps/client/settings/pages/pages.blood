@@ -32,7 +32,7 @@ pub struct CommandGroup { pub title: str, pub commands: Vec<kit.commands.Command
     SetOpenAtLogin
     /// Asks first, because it can't be taken back.
     Ask(Question), Confirm(Question)
-    AskForSound, AddChosenSound
+    AskForSound(client.device.SoundUse), AddChosenSound(client.device.SoundUse)
     Go(client.settings.places.Link)
     /// The keys of a command, by its id.
     SetKeys(str)
@@ -135,14 +135,17 @@ pub fn on(move m: Msg, given: client.settings.rows.Given, mut cmds: ui.Cmds<Msg>
         .SetOpenAtLogin => return [.Begin(.OpenAtLogin(given.is_on()))]
         .Ask(question) => question.ask(mut cmds)
         .Confirm(question) => return question.confirmed()
-        .AskForSound => {
+        .AskForSound(target) => {
             let kinds: Vec<str> = ["aif", "aiff", "caf", "wav", "mp3", "m4a"]
             cmds.open_files(
                 ui.FilePanel { message: "Choose a sound of up to five seconds.", prompt: "Add", types: move kinds },
-                .AddChosenSound
+                .AddChosenSound(target)
             )
         }
-        .AddChosenSound => return [Out.Begin(.AddSound(path.clone())) for path in cmds.paths()]
+        .AddChosenSound(target) => return [
+            Out.Begin(.AddSound(client.device.Import { source: path.clone(), use_for: target }))
+            for path in cmds.paths()
+        ]
         .Go(link) => return [.Go(link)]
         .SetKeys(command) => match given {
             .Keys(keys) => return [.SetKeys(command, keys.clone())]
@@ -246,6 +249,6 @@ fn Known.choice(
 fn Known.task_state(k: Known, task: client.device.Task) -> client.settings.rows.RowState<Msg> {
     match k.device.progress(task) {
         .Some(.Pending) => .Saving, .Some(.Failed(reason)) => .Failed { reason, again: .Some(.Begin(task.clone())) }
-        .Some(.Done) | .None => .Ready
+        .Some(.Done | .Imported(_)) | .None => .Ready
     }
 }

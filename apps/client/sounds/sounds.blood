@@ -52,12 +52,13 @@ priv fn facts(folder: str, number: u64) -> client.device.Facts
 }
 priv fn add(folder: str, path: str) -> client.device.Answer
     needs { Audio, std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(info) && info.len == 0 { return .Failed("The sound is empty.") }
     std.sys.Fs.make_dir_all(folder) catch { _ => return .Failed("Couldn’t open the sounds folder.") }
     let base = stem(path)
     for i in 1..1001 {
         let file = if i == 1 { "$folder/$base.caf" } else { "$folder/$base $i.caf" }
         match Audio.convert(std.bytes.of_str(path), std.bytes.of_str(file)) {
-            1 => return .Done
+            1 => return .Imported(file.clone())
             2 => return .Failed("Choose a sound that lasts five seconds or less.")
             3 => return .Failed("The sound is empty.")
             4 => return .Failed("Couldn’t save the sound.")
@@ -84,7 +85,7 @@ priv fn perform(folder: str, task: client.device.Task) -> client.device.Answer
     let result = client.computer.permissions.perform(task)
     if result is .Some(answer) { return answer.clone() }
     match task {
-        .AddSound(path) => add(folder, path)
+        .AddSound(request) => add(folder, request.source)
         .RemoveSound(path) => {
             if !catalog(folder, true).any({ s => s.path == path }) { return .Failed("Sound not found.") }
             std.sys.Fs.remove(path) catch { _ => return .Failed("Couldn’t remove the sound.") }
