@@ -30,6 +30,15 @@ priv fn on(
         codevisor: .Some(app.clone()), harnesses
     }
 }
+/// On the day after an update.
+pub fn updates_with_way_back() -> client.updates.Overview {
+    let until_ms = SAMPLE_CHECK_MS + 6 * 86_400_000
+    let o = client.updates.Overview {
+        way_back: .Some(client.updates.WayBack { version: "0.1.106", until_ms }), ..updates()
+    }
+    for m in mut o.machines { m.codevisor = .None; m.harnesses = [] }
+    o
+}
 /// Every other state that a row can have.
 pub fn updates_under_way() -> client.updates.Overview {
     let o = updates()
@@ -51,6 +60,8 @@ pub fn updates_under_way() -> client.updates.Overview {
 
 /// A made-up channel. Whoever follows it sees updates under way that stay as they are, for a picture.
 pub const STILL_CHANNEL: str = "still"
+/// Another one, for the day after an update.
+pub const UPDATED_CHANNEL: str = "updated"
 priv const STEPS: u64 = 60
 priv enum Course { Rest, Running { step: u64 }, Still }
 priv struct UpdateWorld { overview: client.updates.Overview, told: bool = false, course: Course = .Rest }
@@ -90,6 +101,7 @@ pub layer Updates: client.updates.Updates {
     fn follow(_machines: Vec<client.workspaces.Machine>, channel: str) {
         world.with { mut w =>
             w = if channel == STILL_CHANNEL { UpdateWorld { overview: updates_under_way(), course: .Still } }
+                else if channel == UPDATED_CHANNEL { UpdateWorld { overview: updates_with_way_back(), course: .Still } }
                 else { UpdateWorld { overview: updates() } }
         }
     }
@@ -99,6 +111,13 @@ pub layer Updates: client.updates.Updates {
             .Check => w.told = false
             .Update(target) => w.each { at, mut c => if at == target { begin(mut c) } }
             .Cancel(target) => w.each { at, mut c => if at == target { c.state = .Available { version: "2.1.6" } } }
+            .GoBack => {
+                if w.overview.way_back.clone() is .Some(way) {
+                    let work = client.updates.Work { words: "Going back…" }
+                    w.overview.way_back = .Some(client.updates.WayBack { going: .Working(move work), ..way })
+                }
+                w.told = false
+            }
             .UpdateAll => {
                 w.overview.all = .Running
                 w.each { _, mut c => if c.is_offered() { begin(mut c) } }

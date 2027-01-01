@@ -5,6 +5,7 @@ namespace client.updates.live
 struct Script {
     is_possible: bool = true, brings_server: bool = true
     found: client.updates.Found = .Nothing, fetched: client.updates.Found = .Nothing
+    kept: client.updates.Kept = .Nothing
     refusal: Option<str> = .None, outcome: client.updates.Outcome = .Nothing, calls: Vec<str> = []
     /// Whether another device asks for the update, and what it heard last.
     is_asked: bool = false, said: str = ""
@@ -22,6 +23,8 @@ layer Scripted(script: std.sync.Shared<std.sync.Mutex<Script>>): client.updates.
     fn prepare(release: client.updates.Release) -> Option<str> {
         script.with_mutex { mut s => s.calls.push("prepare ${release.build}"); s.refusal.clone() }
     }
+    fn kept() -> client.updates.Kept { script.with_mutex { s => s.kept.clone() } }
+    fn go_back() -> Option<str> { script.with_mutex { mut s => s.calls.push("go back"); s.refusal.clone() } }
     fn fetching() -> client.updates.Fetching { .Looking }
     fn outcome() -> client.updates.Outcome { script.with_mutex { s => s.outcome } }
     fn claim_return() -> Option<u64> {

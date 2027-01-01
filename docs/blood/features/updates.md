@@ -27,7 +27,8 @@ The page is there for the servers and harnesses of every machine: look, update o
 
 On the Mac the app updates itself too: it downloads, pauses the chats, ends, and is back with everything in its place. Update All takes it last, and not at all after a server that failed. Nothing is left to do after the restart, because everything else is done by then. Another device can ask for it and sees how far it is. A version that came back after a failed update says so once. `apps/client/installed` knows where the app is and calls the updater, which [the handoff plan](../UPDATE-PATH.md#the-blood-updater) describes. A second copy of Codevisor can't be in the way: the lock allows only one for each data folder.
 
-- [ ] (M) Go back to the previous version from Settings while that is possible, and see until when.
+After an update the page offers the version before, with the last day for it, and asks before it goes back. The chats pause first and go on afterwards, as with an update. The server of this computer gives that version up after seven days, or as soon as less than 20 GB of the disk is free, and then the page no longer offers it.
+
 - [ ] (M) Open the new version with data of a very old one: get the last Swift version first, without doing anything.
 - [ ] (S) See sandboxes in a group of their own for each provider, and update those. waits for client-foundation
 - [ ] (M) Update the app on Windows in the same way. On Linux it works as on the Mac, as soon as a release brings the key of the feed (`updateKey` in `BUILD.json`).

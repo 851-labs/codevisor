@@ -67,6 +67,12 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
         let _ = app.write(ANNOUNCED, "$build")?
         .Some(build)
     }
+    fn kept() -> client.updates.Kept { if setup is .Some(s) { app.kept_version(s) } else { .Nothing } }
+    fn go_back() -> Option<str> {
+        let .Some(s) = setup else { return .Some(NO_UPDATER) }
+        let .Some(end) = s.call(["go-back", app.update(RECORD)], LONGEST_LOOK_MS) else { return .Some(NO_UPDATER) }
+        if end.status is .Code { code: 0 } { .None } else { .Some(std.text.trim(end.stderr)) }
+    }
     fn take_request() -> bool { setup is .Some(_) && (try std.sys.Fs.remove("${app.data()}/$REQUEST")) is .Ok(_) }
     fn report(what: Option<client.updates.Report>, release: Option<client.updates.Release>) {
         let path = "${app.data()}/$STATUS"
@@ -77,6 +83,22 @@ pub layer SelfUpdate(app: App): client.updates.OwnUpdates needs {
         } else { try std.sys.Fs.remove(path) }
     }
 }
+/// As long as the guard of apps/updater-blood keeps it, unless the disk gets full. See `updater.Keeping`.
+priv const KEPT_MS: i64 = 7 * 86_400_000
+fn App.kept_version(a: App, s: Setup) -> client.updates.Kept needs { std.sys.Fs } {
+    let change = Change.read(a)
+    if change.is_open_for(a.build) { return .Undecided }
+    if change.new_build != a.build || !change.is_in("healthy") { return .Nothing }
+    let about = match s.place {
+        .Folder { .. } => "${change.kept}/Contents/Resources/server/darwin-arm64/BUILD.json"
+        .Pointer { .. } => "${change.kept}/BUILD.json"
+    }
+    let text = (try std.sys.Fs.read_text(about)).ok() ?? return .Nothing
+    let said = (try std.json.decode<About>(text)).ok() ?? return .Nothing
+    .Version { version: said.version, until_ms: change.since_ms + KEPT_MS }
+}
+/// `BUILD.json`, which each version has.
+@derive(std.Json) priv struct About { version: str }
 priv fn setup_of(app: App) -> Option<Setup> needs { Computer, std.sys.Fs, std.sys.Process } { app.setup() }
 /// Gives the path of what was written, and nothing if that failed.
 fn App.write(a: App, name: str, text: str) -> Option<str> needs { std.sys.Fs } {

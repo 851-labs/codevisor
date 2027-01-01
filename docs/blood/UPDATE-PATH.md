@@ -129,7 +129,6 @@ The rehearsal shows that these things survive, because nothing touches them. The
 | Sign-in, this device's key and the list of machines          | Nothing on main. They come with the cloud account, and need nothing new from the last Swift version                     | 5    | Cloud account                                     |
 | The open tabs                                                | Splits come across. Taking over the tabs is next, now that the client writes the same storage                           | 6    | Layout                                            |
 | Drafts                                                       | The draft of a new chat comes across. Those of other chats are tried in tests only                                      | 6    | Composer                                          |
-| “Go back to the previous version”                            | The guard can do it. Settings has no row for it yet                                                                     | -    | Updates                                           |
 
 ## The way back
 
@@ -140,7 +139,7 @@ The rehearsal shows that these things survive, because nothing touches them. The
 
 A clone takes no space at first. After the swap the old app takes about 1 GB, and the databases as much as has changed since.
 
-**How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later, Settings has "Go back to the previous version".
+**How it goes back.** The guard stops the new app and its server, swaps the old app back in one step and opens it. This happens by itself after a failed first launch. Later the person can do it in Settings, on the page Updates, which names the version and the last day for it. The app then pauses the chats, calls `codevisor-update go-back`, and ends.
 
 **Which data the old app gets.** The current data, with all new chats. The database clones are only used if the current file is damaged.
 
@@ -288,17 +287,18 @@ Before and after are compared by database rows, stored values, preferences, file
 
 **From one Blood version to the next**, with the app's own updater. Nothing was lost here either.
 
-| Case                                                            | What happened                                                                                                                   |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Works                                                           | Healthy 6 to 8 seconds after clicking Update. About one second of them without a window                                         |
-| A chat works meanwhile                                          | The page says “Pausing 1 chat for the update…”. Afterwards the same chat is open and has gone on by itself                      |
-| Menu bar mode                                                   | The same, without a window before and after                                                                                     |
-| Another device asks for it                                      | The same, and it can read how far the update is                                                                                 |
-| Crashes                                                         | The version before is back one second later and says so once                                                                    |
-| Crashes before it can say anything                              | Back after 46 seconds and two starts. Only here macOS shows “quit unexpectedly”: nothing can catch a crash in the first instant |
-| Hangs                                                           | Back after 65 seconds                                                                                                           |
-| Damage to the server's database or to what the app itself keeps | Back 1 to 3 seconds later                                                                                                       |
-| Going back from a healthy version                               | Back after one second                                                                                                           |
+| Case                                                                                                  | What happened                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Works                                                                                                 | Healthy 6 to 8 seconds after clicking Update. About one second of them without a window                                                                                                                                                                      |
+| A chat works meanwhile                                                                                | The page says “Pausing 1 chat for the update…”. Afterwards the same chat is open and has gone on by itself                                                                                                                                                   |
+| Menu bar mode                                                                                         | The same, without a window before and after                                                                                                                                                                                                                  |
+| Another device asks for it                                                                            | The same, and it can read how far the update is                                                                                                                                                                                                              |
+| Crashes                                                                                               | The version before is back one second later and says so once                                                                                                                                                                                                 |
+| Crashes before it can say anything                                                                    | Back after 46 seconds and two starts. Only here macOS shows “quit unexpectedly”: nothing can catch a crash in the first instant                                                                                                                              |
+| Hangs                                                                                                 | Back after 65 seconds                                                                                                                                                                                                                                        |
+| Damage to the server's database or to what the app itself keeps                                       | Back 1 to 3 seconds later                                                                                                                                                                                                                                    |
+| Going back from a healthy version                                                                     | Back after one second. In Settings with a question before it, also to the Swift version: a file tab, the open chat and the account were there. The first start of the large Swift app then waits some seconds for macOS, which says “Verifying “Codevisor”…” |
+| With Settings open, after Settings was closed, or with “Are you sure you want to quit?” on the screen | The app ends at once in each case, for an update and for going back                                                                                                                                                                                          |
 
 Used from the Blood side without a question: Accessibility, Screen Recording, Full Disk Access, the Desktop and Documents folders, microphone, notifications, local network, the Keychain items of the browser, the sign-in and the device, login item, server agent.
 

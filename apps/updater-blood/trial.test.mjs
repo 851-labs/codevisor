@@ -72,6 +72,15 @@ test("a newer version takes over, and can give its place back", async () => {
   assert.equal(currentBuild(), 1)
 })
 
+test("the version that runs asks for the one before it, and doesn't have to wait", async () => {
+  await prepare(2, makeVersion(join(root, "staged once more"), 2, "works"), undefined)
+  await becomes((now) => now === "healthy")
+  assert.equal((await run("go-back", record)).status, 0)
+  await becomes((now) => now.restored?.why === "asked")
+  assert.equal(currentBuild(), 1)
+  assert.equal((await run("go-back", record)).status, 1)
+})
+
 test("a newer version is seen, and then fetched", { skip: cannotFetch }, async () => {
   publish(3, "crashes")
   assert.equal(JSON.parse((await askFeed("check")).answer).state, "offered")

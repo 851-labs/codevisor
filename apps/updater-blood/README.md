@@ -8,6 +8,7 @@ codevisor-update prepare <plan> <record>   keep this version and leave a guard b
 codevisor-update watch <record>            follow the change to its end; one guard works at a time
 codevisor-update resume <record>           start the guard again if the change isn't over, after a power cut for example
 codevisor-update restore <record>          go back to the kept version because the person wants to
+codevisor-update go-back <record>          the same, for the version that runs: the guard ends it and does the rest
 codevisor-update tidy <record>             give up the kept version when its time is over
 codevisor-update status <record>           say where the change stands
 codevisor-update check <source>            say whether there is a newer version, and change nothing
