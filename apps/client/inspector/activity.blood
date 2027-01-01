@@ -22,6 +22,7 @@ pub enum Intent {
     Tool(client.workspaces.MachineId, client.workspaces.ChatId, str)
     Started(Work, core.RequestId)
     Inspect(client.inspections.Task, ui.Id)
+    ChildMenu(str)
     CopyOutput
     Close
     Propose(client.inspections.Action)
@@ -76,6 +77,11 @@ fn Activity.on(mut a: Activity, move m: Intent, mut cmds: ui.Cmds<Msg>) -> Optio
         .Copy(text) => cmds.copy_text(move text)
         .Started(work, id) => a.start(work, id)
         .Inspect(task, view_id) => a.detail = .Output(move task, view_id, .Needed)
+        .ChildMenu(chat) => if a.operation is .Idle {
+            let menu = ui.Menu.new<Msg>()
+            menu.item("Archive Agent", .Work(.Propose(.Archive(move chat))))
+            cmds.context_menu(move menu)
+        }
         .CopyOutput => if a.detail is .Output(_, _, data) && data.data() is .Some(output) {
             cmds.copy_text(std.text.join(output.lines, "\n"))
         }

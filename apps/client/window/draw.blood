@@ -200,6 +200,9 @@ priv fn State.draw_inspector(s: State, w: f32, p: kit.Palette, mut v: ui.View<Ms
             let of = client.inspector.Subject {
                 workspace, machine: s.known.machine(workspace.machine), can_preview, known: .Some(s.known)
             }
+            if s.inspector.parent_workspace(of) is .Some(parent) && parent.attention() is .Working {
+                of.parent_status = s.sidebar.working_status(parent)
+            }
             s.inspector.draw(of, w, p, mut v)
         }
     }

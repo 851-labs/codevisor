@@ -17,7 +17,7 @@ pub layer Inspections: client.inspections.Inspections {
             let id = core.RequestId.new(d.serial)
             let answer: client.inspections.Answer = match request {
                 .Git(space) => .Git(.Ok(api.WorkspaceGit {
-                    branch: if space == "add-skin-tones-to-the-picker" { .None } else { .Some("feature/search") }
+                    branch: if sample_checkout(space) { .None } else { .Some("feature/search") }
                     pull_request: if space == "fix-search-for-flag-emoji" {
                         .Some(.Some(api.GitPullRequest {
                             number: 42, title: "Fix flag search", state: .Open, is_draft: false
@@ -26,7 +26,7 @@ pub layer Inspections: client.inspections.Inspections {
                     } else { .None }
                 }))
                 .Size(space) => .Size(.Ok(api.WorkspaceSize {
-                    bytes: .Some(if space == "add-skin-tones-to-the-picker" { 48200000 } else { 386000000 })
+                    bytes: .Some(if sample_checkout(space) { 48200000 } else { 386000000 })
                 }))
                 .Limits(_) => .Limits(.Ok(api.HarnessUsageLimits {
                     state: .Available, harness_id: "codex", account_email: .Some("you@example.com"), plan: .Some("max")
@@ -88,7 +88,7 @@ pub layer Inspections: client.inspections.Inspections {
                         [api.AgentSummary {
                             agent_id: "compare-token-prices-chat", title: "Compare token prices", state: .Idle
                             project_id: "ledger", harness: "claude-code", created_by_agent_id: .Some(chat.clone())
-                            created_by_agent_machine_id: .Some("laptop")
+                            created_by_agent_machine_id: .Some("laptop"), worktree_name: .Some("compare-token-prices")
                         }]
                     } else { [] }
                 }))
@@ -171,4 +171,12 @@ priv fn history(chip: Chip) -> Vec<api.MachineLoadSample> {
         samples.push(api.MachineLoadSample { at, used_percent })
     }
     move samples
+}
+
+priv fn sample_checkout(space: str) -> bool {
+    match space {
+        "add-skin-tones-to-the-picker" | "chart-token-spend-per-model" | "cache-prompt-prefixes-between-runs"
+        | "show-fan-speed-in-the-menu-bar" | "redesign-the-pricing-page" | "fix-search-for-flag-emoji" => true
+        _ => false
+    }
 }

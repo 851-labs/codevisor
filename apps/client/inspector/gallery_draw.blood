@@ -156,10 +156,15 @@ fn Gallery.open_pull(g: Gallery, pr: api.GitPullRequest, w: f32, p: kit.Palette,
         else if pr.checks is .Passing { "Checks passed" } else if pr.checks is .Pending { "Checks pending" }
         else { "Open" }
     let icon: kit.Symbol = if retry { .ArrowClockwise } else if pr.checks is .Failing { .ExclamationmarkBubble }
-        else if pr.checks is .Passing { .CheckmarkCircleFill } else { .ArrowTriangleBranch }
-    let row = kit.GhostLabel { metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0 }
+        else { .ArrowTriangleBranch }
+    let color = if pr.state is .Merged { p.accent } else if pr.state is .Closed || pr.checks is .Failing { p.red }
+        else if pr.is_draft || retry { p.secondary } else { p.green }
+    let row = kit.GhostLabel {
+        metrics: p.metrics, icon_width: 20.0, leading: 10.0, trailing: 10.0, tint: .Some(.Color { color })
+    }
     let shown = kit.truncate(mut v, title, p.font(.Body), row.title_width(w), .Tail)
-    kit.ghost_button(mut v, "pull", w, 36.0, p.ghost_colors(enabled)) { mut v, words =>
+    let colors = kit.GhostColors { label: p.label, ..p.ghost_colors(enabled) }
+    kit.ghost_button(mut v, "pull", w, 36.0, colors) { mut v, words =>
         kit.ghost_button_action(mut v, title, enabled, Msg.Gallery(.Open(url.clone())))
         v.describe_help("$title, $status", "Open Pull Request")
         row.draw(mut v, icon, shown, w, 36.0, words)

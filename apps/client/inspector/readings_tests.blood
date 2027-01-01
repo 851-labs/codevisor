@@ -188,6 +188,9 @@ test "Info offers only known details and every tab and detail has a symbol" {
     let all = r.info(of)
     assert all.len() == 3 && all[1].value == "0 B"
     for item in all { assert !(item.icon is .None) }
+    r.git = .Ready(id, api.WorkspaceGit { branch: .Some("main"), pull_request: .Some(.None) })
+    let checked = r.info(of)
+    assert checked.len() == 5 && checked[2].value == "No pull request"
     for tab in Section.values() { assert !(tab.segment("").symbol is .None) }
 }
 test "a checkout timer updates a current measurement without erasing it or replacing a newer request" {
