@@ -129,7 +129,10 @@ async function spawnXcodebuild(
   xcodeArguments: ReadonlyArray<string>,
   options: XcodebuildOptions
 ): Promise<void> {
-  const grant = await takeCores({ environment: { ...process.env, ...options.environment } })
+  const grant = await takeCores({
+    work: "swift",
+    environment: { ...process.env, ...options.environment }
+  })
   try {
     await runQueuedXcodebuild(repoRoot, limitedTo(grant.cores, xcodeArguments), options, grant)
   } finally {

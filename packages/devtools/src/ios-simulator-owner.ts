@@ -4,8 +4,10 @@ import { mkdir, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 
+import { type CoreGrant, takeCores } from "./cpu-queue.ts"
 import { claimDevelopmentRunner, releaseDevelopmentRunner } from "./dev-runtime.ts"
 import { pathExists } from "./files.ts"
+import { cpuSecondsOfSimulator, simulatorSettled } from "./ios-simulator-load.ts"
 import {
   simulatorReadyBlock,
   xcodeNotOpened,
@@ -35,6 +37,7 @@ import { openXcodeWindow, type XcodeWindow } from "./xcode-window.ts"
 const exec = promisify(execFile)
 const stopSignals: ReadonlyArray<NodeJS.Signals> = ["SIGINT", "SIGTERM", "SIGHUP"]
 const simulatorAppTimeoutMilliseconds = 30_000
+const simulatorGigabytes = 4
 
 export async function runIOSSimulatorOwner(
   repoRoot: string,
@@ -70,6 +73,7 @@ export async function runIOSSimulatorOwner(
 
   let manifest: SimulatorManifest | undefined
   let xcodeWindow: XcodeWindow | undefined
+  let turn: CoreGrant | undefined
   let marked = false
   let claimed = false
   try {
@@ -130,6 +134,12 @@ export async function runIOSSimulatorOwner(
         recordXcodeWindow(summary).catch(() => {})
       }
     )
+    turn = await takeCores({
+      work: "simulator",
+      gigabytes: simulatorGigabytes,
+      signal: startup.signal,
+      say: (message) => console.log(message)
+    })
     await simctl(["bootstatus", udid, "-b"], { signal: startup.signal })
     check()
 
@@ -140,6 +150,10 @@ export async function runIOSSimulatorOwner(
     manifest = { ...manifest, ready: true, xcode: xcodeWindowSummary() }
     console.log(simulatorReadyBlock(manifest))
     await saveManifest(manifest)
+    void simulatorSettled({
+      measure: () => cpuSecondsOfSimulator(udid),
+      signal: startup.signal
+    }).finally(turn.release)
     const lease = manifest.lease
     const monitor = setInterval(() => {
       void readJSON(manifestPath)
@@ -159,6 +173,7 @@ export async function runIOSSimulatorOwner(
       exitCode = 1
     }
   } finally {
+    turn?.release()
     await xcodeWindow?.close().catch((error: unknown) => {
       console.warn(`The Xcode project window was left as it is: ${messageOf(error)}`)
     })

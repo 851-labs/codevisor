@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
+import { takeCores } from "../packages/devtools/src/cpu-queue.ts"
 import { parseCaptureOptions } from "./screenshots-lib.mjs"
 
 const execute = promisify(execFile)
@@ -115,8 +116,13 @@ export async function prepareThrowawaySimulator(udid) {
 }
 
 async function bootSimulator(udid) {
-  await simctl("boot", udid)
-  await simctl("bootstatus", udid, "-b")
+  const turn = await takeCores({ work: "simulator" })
+  try {
+    await simctl("boot", udid)
+    await simctl("bootstatus", udid, "-b")
+  } finally {
+    turn.release()
+  }
 }
 
 export async function requireSimulatorSdk(device) {

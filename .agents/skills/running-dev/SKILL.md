@@ -515,6 +515,15 @@ Rust library ask it for cores by themselves. You don't need to do anything.
   is above 85 °C, no long command starts. That needs the optional
   `~/.codevisor-development/bin/mac-sensors`; `mac-sensors TPDX` reads it.
 - A dev runner holds cores while it builds, not while the app runs.
+- A simulator that starts is heavy work: about 200 processes, and 3 to 6 cores
+  for minutes, also after it says that it is ready. So only one starts at a
+  time, and a start and a Swift build wait for each other. It keeps its turn
+  until it is quiet, 3 minutes after it is ready at most, and the Swift build
+  of your own `dev:ios` waits for that too. A Swift build that has run for
+  10 minutes no longer holds up a simulator.
+- A starting simulator lifts the load average of `uptime` above 300 while 40% of
+  the Mac is idle, because it counts every process that waits. Look at
+  `top -l 2 -n 0` to see how busy the Mac is.
 - `This Mac is busy with other builds; waiting for a turn` means that your
   command is in line. Leave it, and give it a long timeout or run it in the
   background. Starting it again puts it at the end of the line.
