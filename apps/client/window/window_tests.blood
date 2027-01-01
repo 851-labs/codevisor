@@ -70,6 +70,27 @@ test "a pane splits, becomes something, and closes before its tab does" {
     rest(mut d)
     assert tabs(d) == ["Chart token spend per model"]
 }
+test "dragging the header to the bottom of a neighbor stacks the panes and keeps the selected content" {
+    let d = open_window(1280.0, client.samples.snapshot())
+    open_workspace(mut d, "Chart token spend per model")
+    press(mut d, .SplitRight)
+    rest(mut d)
+    let grip = d.rect_of("Resize columns")
+    let x = grip.right() + 70.0
+    let y = grip.y + 13.0
+    d.send_input(.Down { x, y })
+    d.send_input(.Move { x: x + 12.0, y })
+    d.draw_frames(2)
+    d.send_input(.Move { x: grip.x - 100.0, y: grip.bottom() - 40.0 })
+    d.draw_frames(2)
+    d.send_input(.Up { x: grip.x - 100.0, y: grip.bottom() - 40.0 })
+    rest(mut d)
+    assert d.shows("Resize rows") && !d.shows("Resize columns")
+    assert d.page.state.title() == "New Tab"
+    d.type_text("review")
+    rest(mut d)
+    assert d.shows("Changes") && !d.shows("Side Chat")
+}
 test "who goes to a tab or a pane with keys can type there at once" {
     let d = open_window(1280.0, client.samples.snapshot())
     open_workspace(mut d, "Chart token spend per model")

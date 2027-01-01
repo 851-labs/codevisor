@@ -168,3 +168,16 @@ test "a pane that is dropped where it is stays there" {
     assert t.move_to(b, .Beside(a, .Left)) && t.panes() == [b, a]
     assert t.move_to(b, .Beside(a, .Bottom)) && t.panes() == [a, b]
 }
+
+test "edge insertion checks the resulting tree and never offers a self drop" {
+    let t = Tree.new(ui.Size { w: 320.0, h: 280.0 })
+    let a = t.focused()
+    let b = t.split(a, .Right) ?? return assert false
+    let area = room(710.0, 768.0)
+    assert t.edge(area, b, 640.0, 25.0) is .None
+    let (to, preview) = t.edge(area, b, 190.0, 25.0) ?? return assert false
+    assert to == DropPosition { pane: a, zone: .Split(.Top) }
+    assert preview.w == area.rect.w && preview.y == area.rect.y
+    assert t.edge(room(600.0, 450.0), b, 190.0, 25.0) is .None
+    assert t.panes() == [a, b]
+}
