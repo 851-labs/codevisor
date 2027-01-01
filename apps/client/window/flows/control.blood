@@ -5,6 +5,9 @@ pub fn State.direct(s: State, request: client.control.Request) -> Vec<Msg> fails
     let machine = request.ticket.machine
     if request.command is .Context { return [] }
     if s.launch.covered() { fail refused("Complete onboarding first") }
+    if s.settings is .Some(settings) && settings.place() is .Sandboxes && s.chosen.sandboxes.dialog() is .Some(_) {
+        fail refused("Dismiss the Settings sheet first")
+    }
     if s.launch.disk.is_open() { fail refused("Dismiss the Settings sheet first") }
     if s.side is .Bots && s.bots.sheet_open() { fail refused("Dismiss the window's sheet first") }
     if s.launch.chrome.showing(s.computer_target()) { fail refused("Dismiss the Chrome sheet first") }
