@@ -185,3 +185,39 @@ test "a failure stays until the person looks again or something newer is out" {
     std.sync.Shared.release_mutex(move script)
     client_end.close(move worker_end)
 }
+@tag("live") test "Update All fetches the app before the chats pause, and lets them go on when the app stays" {
+    let (client_end, worker_end) = worker.open<Job, client.updates.Overview>()
+    let script = scripted(Script { found: .Newer(newer(1)), fetched: .Failed(.NoRoom) })
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, worker.Wake.Silent, OnlyThisMac, api.testing.FakeServer
+        LiveUpdates(client_end), Scripted(script)
+    } {
+        answer_as_this_mac()
+        api.testing.Server.answer(.Get, "/v1/harnesses", harnesses_json(""))
+        api.testing.Server.answer(.Post, "/v1/updates/run", "{\"run\":$AT_REST}")
+        scope {
+            let work = fork { run_worker(worker_end) }
+            client.updates.Updates.follow([this_mac()], "stable")
+            let offered = "2 updates available | This Mac: Codevisor 1.0 → 1.1 | This Mac: Codex 0.40.0 → 0.41.0"
+            assert wait_for(offered) == offered
+            client.updates.Updates.run(.UpdateAll)
+            let full = "2 updates available | This Mac: Codevisor Update failed: There isn’t enough room on the disk for the update. Make some room, then try again. | This Mac: Codex 0.40.0 → 0.41.0"
+            assert wait_for(full) == full
+            assert wait_for_request("DELETE /v1/restart/drain")
+            let asked = [one.clone() for one in api.testing.Server.asked() if !one.starts_with("GET")]
+            assert asked == ["POST /v1/updates/run", "DELETE /v1/restart/drain"]
+            assert !api.testing.Server.bodies().any({ body => body.contains("holdForAppUpdate") })
+
+            script.with_mutex { mut s => s.fetched = .Newer(newer(1)); s.refusal = .Some("No") }
+            api.testing.Server.answer(.Post, "/v1/restart/drain", drain_json("drained", 0))
+            client.updates.Updates.run(.UpdateAll)
+            let refused = "2 updates available | This Mac: Codevisor Update failed: Codevisor could not keep a copy of this version, so it did not update. No | This Mac: Codex 0.40.0 → 0.41.0"
+            assert wait_for(refused) == refused
+            std.tasks.Task.cancel(move work)
+            assert api.testing.Server.bodies().any({ body => body.contains("\"holdForAppUpdate\":true") })
+            assert api.testing.Server.asked().count({ one => one == "DELETE /v1/restart/drain" }) >= 2
+        }
+    }
+    std.sync.Shared.release_mutex(move script)
+    client_end.close(move worker_end)
+}

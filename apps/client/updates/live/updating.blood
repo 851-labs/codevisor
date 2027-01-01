@@ -191,31 +191,36 @@ priv fn end_with_app(
     client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
 } {
     let failed = worker.shared_lock(state).with { mut l => l.state.failed_server(plans) }
-    let .Some(name) = failed else { return update_own(state) }
-    if client.calls.Addresses.address(client.workspaces.MachineId { text: THIS_COMPUTER }) is .Ok(at) {
-        // Its chats waited for the app.
-        let _ = api.Transport.send(at, api.delete_restart_drain())
-    }
+    if failed is .None { update_own(state) }
+    // The app is still here, and the chats waited only for it.
+    if server_to_pause() is .Some(at) { let _ = api.Transport.send(at, api.delete_restart_drain()) }
+    let .Some(name) = failed else { return }
     fail_own(state,
         "Codevisor was not restarted because Codevisor on $name failed to update. Fix that, then update again.")
 }
 priv fn update_machine(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>, p: Plan
-) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
+) needs {
+    client.updates.OwnUpdates, api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock
+} {
     match p.server {
         .Updates => update_server(state, own_jobs, p.machine, .Ask(p.harnesses.clone()))
-        .Stays | .ComesWithApp => if !p.harnesses.is_empty() {
-            update_harnesses(state, own_jobs, p.machine, p.harnesses, p.server)
+        .Stays => if !p.harnesses.is_empty() { update_harnesses(state, own_jobs, p.machine, p.harnesses, false) }
+        .ComesWithApp => if !p.harnesses.is_empty() {
+            // The app is fetched before any chat pauses, because that can take long or fail.
+            let is_fetched = fetch_own(state) is .Newer(_)
+            show_own(state, work(WAITING_FOR_OTHERS))
+            update_harnesses(state, own_jobs, p.machine, p.harnesses, is_fetched)
         }
     }
 }
-/// In one run, so that a chat pauses only once. Before an update of the app the chats stay paused for that, too.
+/// In one run, so that a chat pauses only once. With `holds_chats` they stay paused for the update of the app, too.
 priv fn update_harnesses(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, own_jobs: std.sync.Sink<Job>
-    machine: client.workspaces.MachineId, ids: Vec<str>, server: ServerPart
+    machine: client.workspaces.MachineId, ids: Vec<str>, holds_chats: bool
 ) needs { api.Transport, client.calls.Addresses, worker.Wake, std.tasks.Tasks, std.sys.Clock } {
     let request = api.post_updates_run(api.UpdateRunRequest {
-        harness_ids: ids.clone(), hold_for_app_update: if server is .ComesWithApp { .Some(true) } else { .None }
+        harness_ids: ids.clone(), hold_for_app_update: if holds_chats { .Some(true) } else { .None }
     })
     let begun: Result<api.UpdateRunStarted, api.Failure> = match move client.calls.Addresses.address(machine) {
         .Ok(at) => api.Transport.send(at, request).read<api.UpdateRunStarted>()

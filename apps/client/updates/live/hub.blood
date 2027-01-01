@@ -140,7 +140,7 @@ priv fn Hub.begin_all(mut h: Hub) -> Vec<Order> {
         if host.plan() is .Some(p) {
             match p.server {
                 .Updates => host.server = .Updating(work("Updating…"))
-                .ComesWithApp => host.own.begin("Waiting for the other updates…")
+                .ComesWithApp => host.own.begin(WAITING_FOR_OTHERS)
                 .Stays => {}
             }
             plans.push(move p)

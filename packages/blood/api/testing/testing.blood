@@ -15,6 +15,8 @@ pub shareable service Server {
     fn fail_with(method: api.Method, path: str, why: api.Failure)
     /// Each request so far, such as `GET /v1/feed?limit=20`.
     fn asked() -> Vec<str>
+    /// The JSON that each request brought, and an empty text for one without.
+    fn bodies() -> Vec<str>
     /// The JSON that the last request brought.
     fn last_body() -> str
 }
@@ -28,6 +30,7 @@ pub layer FakeServer: api.Transport, Server {
         log.with { mut l => l.reply(method, path, .Failed(why.clone())) }
     }
     fn asked() -> Vec<str> { log.with { l => ["${r.method.text()} ${r.path}" for r in l.requests] } }
+    fn bodies() -> Vec<str> { log.with { l => [r.body.clone() for r in l.requests] } }
     fn last_body() -> str {
         log.with { l => if l.requests.is_empty() { "" } else { l.requests[l.requests.len() - 1].body.clone() } }
     }
@@ -54,5 +57,6 @@ test "it answers what the test says, and remembers what it was asked" {
         assert api.Transport.send(to, api.Request.new(.Get, "/v1/feed?limit=3")) == .Answered(api.Json { text: "2" })
         assert api.Transport.send(to, api.Request { method: .Post, path: "/v1/feed", body: "{}" }) is .Failed(_)
         assert Server.asked() == ["GET /v1/feed?limit=3", "POST /v1/feed"] && Server.last_body() == "{}"
+        assert Server.bodies() == ["", "{}"]
     }
 }

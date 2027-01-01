@@ -141,7 +141,7 @@ fn server_to_pause() -> Option<api.Address> needs { client.updates.OwnUpdates, c
     (client.calls.Addresses.address(client.workspaces.MachineId { text: THIS_COMPUTER })).ok()
 }
 /// Fetches while another task shows how far it is.
-priv fn fetch_own(
+fn fetch_own(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>
 ) -> client.updates.Found needs { client.updates.OwnUpdates, worker.Wake, std.tasks.Tasks } {
     let channel = worker.shared_lock(state).with { mut l => l.state.channel.clone() }
@@ -212,7 +212,7 @@ priv fn await_end() -> Option<Option<str>> needs { client.updates.OwnUpdates, st
     .Some(.Some(NOT_ENDED))
 }
 
-priv fn show_own(
+fn show_own(
     state: std.sync.Mutex<worker.SharedState<Hub, client.updates.Overview>>, now: client.updates.Work
 ) needs { client.updates.OwnUpdates, worker.Wake } {
     let release = worker.shared_lock(state).with { mut l =>
@@ -258,6 +258,7 @@ fn watch_requests(own_jobs: std.sync.Sink<Job>) needs { client.updates.OwnUpdate
 }
 
 const RESTARTING: str = "Restarting…"
+const WAITING_FOR_OTHERS: str = "Waiting for the other updates…"
 const LOOKING: str = "Checking for the update…"
 const NOT_CHECKED: str = "Couldn’t check for updates."
 priv const NOTHING_NEWER: str = "There is no newer version any more. Check the channel of your updates in Settings."
