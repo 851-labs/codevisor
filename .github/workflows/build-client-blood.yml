@@ -1,0 +1,167 @@
+name: Build the Blood app
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 8 * * *"
+  push:
+    branches: [main]
+    paths:
+      - apps/macos/ChromiumHelper/**
+      - packages/blood/scripts/browser/*.sh
+      - packages/blood/scripts/package-desktop.mjs
+      - packages/blood/scripts/windows-runtime.mjs
+      - packages/devtools/src/chromium-artifact.ts
+      - scripts/embed-chromium.mjs
+      - scripts/release/*.plist
+      - scripts/release/blood-app/**
+      - .github/workflows/build-client-blood.yml
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: build-client-blood-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERSION: 0.0.1
+  CODEVISOR_BUILD_NUMBER: ${{ github.run_number }}
+  CODEVISOR_DEV_INSTANCE_ID: ci-${{ github.run_id }}
+
+jobs:
+  turn:
+    uses: ./.github/workflows/_wait-for-macs.yml
+  mac:
+    needs: turn
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-xcode
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.codevisor-development/artifacts/chromium/cef_binary_*/
+            ~/.codevisor-development/artifacts/chromium/wrapper-*
+          key: chromium-${{ runner.arch }}-${{ hashFiles('packages/devtools/src/chromium-artifact.ts') }}
+      - run: bun install --frozen-lockfile
+      - run: bunx turbo run build --filter='./plugins/*'
+      - name: Build the app
+        run: ./b package --whole --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"
+      - name: Put the Developer ID certificate into a keychain of its own
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: apps/screen-sharing-bench/scripts/signing-keychain.sh import
+      - name: Sign the app from the inside out
+        run: node scripts/release/blood-app/sign.mjs build/packages/Codevisor.app
+      - name: Open pages in its Chromium
+        run: sh packages/blood/scripts/browser/try-app.sh build/packages/Codevisor.app
+      - name: Forget the certificate
+        if: always()
+        run: apps/screen-sharing-bench/scripts/signing-keychain.sh remove
+      - name: Check every part, identifier, permission and signature
+        run: node scripts/release/blood-app/check.mjs build/packages/Codevisor.app "$VERSION" "$CODEVISOR_BUILD_NUMBER"
+      - name: Open its window
+        run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor.app/Contents/MacOS/Codevisor
+      - name: Pack it
+        run: |
+          rm -f build/packages/*.zip
+          ditto -c -k --keepParent build/packages/Codevisor.app build/packages/Codevisor-mac.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-mac
+          path: build/packages/Codevisor-mac.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/setup-rust
+      - name: Build the app
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call b.cmd package --version %VERSION% --build %CODEVISOR_BUILD_NUMBER% || exit /b 1
+      - name: Open its window
+        shell: bash
+        env:
+          UI_GPU: software
+        run: sh packages/blood/scripts/try-window.sh build/packages/Codevisor/Codevisor.exe
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-windows
+          path: build/packages/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            system: debian:12
+          - runner: ubuntu-24.04-arm
+            system: fedora:latest
+    name: linux on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - uses: ./.github/actions/setup-rust
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-19 lld-19
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.codevisor-development/artifacts/blood/cache
+            ~/.codevisor-development/artifacts/blood/libraries
+            ~/.codevisor-development/artifacts/blood/linux-system
+          key: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-none
+          restore-keys: blood-client-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/blood.lock.json') }}-
+      - run: bun install --frozen-lockfile
+      - run: bunx turbo run build --filter='./plugins/*'
+      - name: Build the packages
+        run: ./b package --version "$VERSION" --build "$CODEVISOR_BUILD_NUMBER"
+      - name: Install one on a fresh system and use it
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          docker run --rm --init -v "$PWD:/repo:ro" "$SYSTEM" \
+            sh /repo/packages/blood/scripts/linux/try-package.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: codevisor-blood-${{ matrix.runner }}
+          path: |
+            build/packages/*.deb
+            build/packages/*.rpm
+            build/packages/*.pkg.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
