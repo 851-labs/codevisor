@@ -2,6 +2,7 @@ namespace client.workspaces
 
 /// Stable across a window closing. The route includes the checkout, tab and split.
 @derive(Eq) pub struct Target {
+    pub root: Option<str> = .None, pub resource: Option<str> = .None
     pub machine: MachineId, pub workspace: WorkspaceId, pub tab: str, pub pane: u64
 }
 @derive(Copy, Eq) pub struct Grid { pub cols: u64, pub rows: u64 }
@@ -12,6 +13,7 @@ pub enum TerminalRequest {
     Presence(str, Presence), Ping(str), Clear(str), Detach(str), Close(str)
 }
 pub enum TerminalUpdate {
+    Batch(u64, str), Reset(u64, str), Replay(u64, str), Disconnected
     Attached { session: str, acknowledged: u64, sequence: u64, replay: str }
     Output { sequence: u64, data: str, acknowledged: u64 }, Ack(u64), Pong, Ready, Exit(i32), Archived
 }

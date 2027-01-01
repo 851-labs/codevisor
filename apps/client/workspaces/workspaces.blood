@@ -37,7 +37,9 @@ namespace client.workspaces
     File { path: str }
     Changes
 }
-@derive(Eq, Show) pub struct Tab { pub id: TabId, pub title: str, pub content: TabContent }
+@derive(Eq, Show) pub struct Tab {
+    pub id: TabId, pub title: str, pub content: TabContent, pub resource: Option<str> = .None
+}
 
 /// `project` is the name of its repository or folder, or empty when it has none.
 @derive(Eq, Show) pub struct Workspace {

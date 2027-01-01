@@ -80,6 +80,7 @@ priv fn tab_of(
     }
     .Some(client.workspaces.Tab {
         id: client.workspaces.TabId { text: p.id.clone() }, title: move title, content: move content
+        resource: p.resource_id.clone()
     })
 }
 priv fn metadata_text(p: api.WorkspacePane, name: str) -> str {

@@ -1,23 +1,6 @@
 /// Stands in for the services that only have samples so far. Each goes away when its live layer comes.
 namespace client
 
-priv fn not_yet() -> api.Failure { .Unreachable { reason: "This doesn’t work with a real machine yet." } }
-/// The answers that wait to be taken.
-priv struct Answers<Event: std.Storable> { last_id: u64 = 0, events: Vec<Event> = [] }
-priv fn Answers.add<Event: std.Storable>(mut a: Answers<Event>, event: core.RequestId -> Event) -> core.RequestId {
-    a.last_id += 1
-    let id = core.RequestId.new(a.last_id)
-    a.events.push(event(id))
-    id
-}
-
-layer NoTerminals: workspaces.Terminals {
-    let answers: std.sync.Mutex<Answers<workspaces.TerminalEvent>> = std.sync.Mutex.new(.{})
-    fn ask(_target: workspaces.Target, _request: workspaces.TerminalRequest) -> core.RequestId {
-        answers.with { mut a => a.add({ id => .Answer(id, .Err(not_yet())) }) }
-    }
-    fn take_events() -> Vec<workspaces.TerminalEvent> { answers.with { mut a => std.mem.take(mut a.events) } }
-}
 /// What a person chooses counts until the app ends, and its row says that it isn't kept.
 layer NoPreferences: preferences.Store {
     fn take_changes() -> Vec<preferences.Update> { [] }

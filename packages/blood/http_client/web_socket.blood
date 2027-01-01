@@ -4,7 +4,7 @@ namespace http_client
 pub linear struct WebSocket {
     priv connection: Connection
     /// The parts of a message that isn't whole yet.
-    priv parts: std.bytes.Bytes
+    priv parts: Parts
 }
 @derive(Eq, Show) pub enum Heard {
     Text(str)
@@ -21,7 +21,7 @@ pub fn WebSocket.open(
     let c = Connection.open(url, timeout_ms)?
     c.limit(timeout_ms)
     match try c.upgrade(path, headers) {
-        .Ok(_) => WebSocket { connection: move c, parts: std.bytes.Bytes.new() }
+        .Ok(_) => WebSocket { connection: move c, parts: .Empty }
         .Err(why) => {
             c.close()
             fail why
@@ -49,8 +49,21 @@ pub fn WebSocket.close(move s: WebSocket) needs { std.sys.Net, std.sys.Poll } {
     let WebSocket { connection, .. } = move s
     connection.close()
 }
-/// Waits for the next message.
+enum Parts { Empty, Text(std.bytes.Bytes), Binary(std.bytes.Bytes) }
+pub enum Message { Text(str), Binary(std.bytes.Bytes), Closed(u16) }
+
+/// Waits for the next message on a text-only socket.
 pub fn WebSocket.next(mut s: WebSocket, timeout_ms: u64) -> Heard needs {
+    std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { HttpFailure } {
+    match move s.message(timeout_ms)? {
+        .Text(text) => .Text(move text)
+        .Closed(code) => .Closed { code }
+        .Binary(_) => fail HttpFailure.Malformed
+    }
+}
+/// A timeout leaves an incomplete frame in place for the next turn.
+pub fn WebSocket.message(mut s: WebSocket, timeout_ms: u64) -> Message needs {
     std.sys.Net, std.sys.Poll, std.sys.Random
 } fails { HttpFailure } {
     s.connection.limit(timeout_ms)
@@ -66,17 +79,37 @@ pub fn WebSocket.next(mut s: WebSocket, timeout_ms: u64) -> Heard needs {
                 let code = close_code(frame.payload)
                 // It is over either way, so nobody has to hear whether this arrived.
                 let _ = try s.send(.Close, frame.payload)
-                return .Closed { code }
+                return .Closed(code)
             }
-            .Text | .Continuation => {
-                if s.parts.len() + frame.payload.len() > MAX_MESSAGE_BYTES { fail HttpFailure.Malformed }
-                s.parts.push_bytes(frame.payload)
-                if !frame.is_last { continue }
-                let whole = std.mem.replace(mut s.parts, std.bytes.Bytes.new())
-                return .Text(std.bytes.to_str(whole.view_of()) ?? fail HttpFailure.Malformed)
+            .Text | .Binary | .Continuation => {
+                if move append(mut s.parts, frame)? is .Some(message) { return move message }
             }
         }
     }
+}
+priv fn append(mut parts: Parts, frame: Frame) -> Option<Message> fails { HttpFailure } {
+    let before = std.mem.replace(mut parts, .Empty)
+    let (bytes, binary) = match (move before, frame.kind) {
+        (.Empty, .Text) => (std.bytes.Bytes.new(), false)
+        (.Empty, .Binary) => (std.bytes.Bytes.new(), true)
+        (.Text(b), .Continuation) => (move b, false)
+        (.Binary(b), .Continuation) => (move b, true)
+        _ => fail HttpFailure.Malformed
+    }
+    if bytes.len() + frame.payload.len() > MAX_MESSAGE_BYTES { fail HttpFailure.Malformed }
+    bytes.push_bytes(frame.payload)
+    if !frame.is_last {
+        parts = if binary { .Binary(move bytes) } else { .Text(move bytes) }
+        return .None
+    }
+    if binary { return .Some(.Binary(move bytes)) }
+    .Some(.Text(std.bytes.to_str(bytes.view_of()) ?? fail HttpFailure.Malformed))
+}
+test "fragmented binary output retains its type across reads" {
+    let parts: Parts = .Empty
+    assert (try append(mut parts, Frame { kind: .Binary, is_last: false, payload: [255] })) is .Ok(.None)
+    let frame = Frame { kind: .Continuation, is_last: true, payload: [0] }
+    assert (try append(mut parts, frame)) is .Ok(.Some(.Binary(b))) && b.len() == 2
 }
 pub fn WebSocket.send_text(mut s: WebSocket, text: str) needs { std.sys.Net, std.sys.Random } fails { HttpFailure } {
     s.send(.Text, std.bytes.of_str(text))?
@@ -86,4 +119,11 @@ priv fn WebSocket.send(
 ) needs { std.sys.Net, std.sys.Random } fails { HttpFailure } {
     let mask = std.sys.Random.bytes(4) ?? fail HttpFailure.Ended
     s.connection.send(frame_bytes(kind, payload, mask).view_of())?
+}
+
+/// Wakes a worker when the peer sends something, along with the worker's other inputs.
+pub fn WebSocket.watch(s: WebSocket, mut slot: std.sync.IoSlot) -> std.sync.WaitSource needs {
+    std.sys.Poll
+} fails { std.sys.IoError } {
+    slot.io(s.connection.socket.borrow(), std.sys.Interest.of(.Readable))?
 }

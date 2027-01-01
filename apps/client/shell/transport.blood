@@ -75,12 +75,19 @@ test "a terminal with pending input ignores unrelated answers and keeps the last
     }
     s.on(.Event(.Answer(id, .Ok(update))), mut c)
     assert s.connection is .Live(_) && s.visible[0].strip.text.starts_with("hello")
+    // A new connection reports its grid and focus before the first keystroke.
+    for n in 2..4 {
+        s.on(.Started(core.RequestId.new(n)), mut c)
+        s.on(.Event(.Answer(core.RequestId.new(n), .Ok(.Ready))), mut c)
+    }
     s.on(.Input("x"), mut c)
-    s.on(.Started(core.RequestId.new(2)), mut c)
+    s.on(.Started(core.RequestId.new(4)), mut c)
+    assert s.connection is .Live(v) && v.sent.len() == 1
     s.on(.Event(.Answer(id, .Ok(.Exit(0)))), mut c)
     assert s.connection is .Live(_)
-    s.on(.Event(.Answer(core.RequestId.new(2), .Err(.Interrupted { reason: "Offline" }))), mut c)
-    assert s.connection is .Disconnected(_) && s.visible[0].strip.text.starts_with("hello")
+    s.on(.Event(.Answer(core.RequestId.new(4), .Err(.Interrupted { reason: "Offline" }))), mut c)
+    assert s.connection is .Disconnected(v) && v.sent.is_empty() && s.visible[0].strip.text.starts_with("hello")
+    assert s.prompt is .Error(_)
 }
 
 test "restart opens a new shell after exit and replaces only a running session" {
@@ -92,4 +99,23 @@ test "restart opens a new shell after exit and replaces only a running session" 
     s.connection = .Ended("old", 0)
     s.on(.Restart, mut c)
     assert s.connection is .Opening(.Open)
+}
+
+test "synchronized terminal output presents only the final revision" {
+    let s = State.new()
+    let cmds = ui.Cmds.new<Msg>()
+    let target = client.workspaces.Target {
+        machine: client.workspaces.MachineId { text: "local" }
+        workspace: client.workspaces.WorkspaceId { text: "test" }, tab: "tab", pane: 1
+    }
+    s.connection = .Live(Session { id: "session", sequence: 0, next: 1 })
+    s.refresh()
+    s.on(.Event(.Stream {
+        target: target.clone(), session: "session", update: .Batch(4, "\u{1b}[?2026hintermediate")
+    }), mut cmds)
+    assert s.display is .Held(_) && !s.visible[0].strip.text.contains("intermediate")
+    s.on(.Event(.Stream {
+        target, session: "session", update: .Batch(8, "\r\u{1b}[2Kcomplete\u{1b}[?2026l")
+    }), mut cmds)
+    assert s.display is .Current && s.visible[0].strip.text.starts_with("complete")
 }

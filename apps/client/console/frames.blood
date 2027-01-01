@@ -1,0 +1,79 @@
+namespace client.console
+
+/// The server numbers every keyboard and control frame. The editor only tracks unacknowledged keyboard input.
+struct Sent { wire: i64, input: u64 }
+struct Protocol {
+    client: str, sent: i64 = 0, pending: Vec<Sent> = [], sequence: u64 = 0
+    /// Output up to here predates this attachment, so its clipboard and device queries are inert.
+    replay_through: u64
+}
+fn Protocol.encode(mut p: Protocol, request: client.workspaces.TerminalRequest) -> str {
+    p.sent += 1
+    let client_id = p.client.clone()
+    let client_seq = p.sent
+    match request {
+        .Write(_, serial, data) => {
+            p.pending.push(Sent { wire: client_seq, input: serial })
+            std.json.encode(api.TerminalClientFrameInput { client_id, client_seq, data: data.clone() })
+        }
+        .Reply(_, data) => std.json.encode(api.TerminalClientFrameInput {
+            client_id, client_seq, data: data.clone(), claim: .Some(false)
+        })
+        .Resize(_, grid) => std.json.encode(api.TerminalClientFrameResize {
+            client_id, client_seq, cols: grid.cols.to_i64(), rows: grid.rows.to_i64()
+        })
+        .Presence(_, .Hidden) => std.json.encode(api.TerminalClientFrameHide { client_id, client_seq })
+        .Presence(_, .Visible) => ""
+        .Presence(_, .Focused) => std.json.encode(api.TerminalClientFrameFocus { client_id, client_seq })
+        .Clear(_) => std.json.encode(api.TerminalClientFrameClear { client_id, client_seq })
+        .Close(_) => std.json.encode(api.TerminalClientFrameClose { client_id, client_seq })
+        .Ping(_) => std.json.encode(api.TerminalPingFrame { t: 0.0 })
+        .Detach(_) | .Attach(_, _) => ""
+    }
+}
+enum Incoming { Ignore, Lost, Update(client.workspaces.TerminalUpdate) }
+fn Protocol.read(mut p: Protocol, message: http_client.Message) -> Incoming {
+    match message {
+        .Closed(_) => .Lost
+        .Binary(body) => {
+            let reader = std.bytes.Reader.new(body.view_of())
+            let tag = reader.u8() ?? return .Lost
+            let seq = reader.u64_be() ?? return .Lost
+            if tag != 1 && tag != 2 { return .Lost }
+            let text = std.bytes.to_str(body.view_range(9, body.len())) ?? return .Lost
+            p.output(seq, move text, tag == 2)
+        }
+        .Text(text) => {
+            let frame = std.json.decode<api.TerminalServerFrame>(text) ?? return .Lost
+            match frame {
+                .Ack(a) => {
+                    let i = p.pending.find_index({ s => s.wire == a.client_seq }) ?? return .Ignore
+                    let n = p.pending[i].input
+                    p.pending.retain { s => s.input > n }
+                    .Update(.Ack(n))
+                }
+                .Exit(x) => .Update(.Exit((x.exit_code ?? 0).to_i32()))
+                .Error(_) => .Lost
+                .Size(_) | .Unrecognized(_) => .Ignore
+                .Output(x) => p.output(x.seq.to_u64(), x.data.clone(), x.reset ?? false)
+            }
+        }
+    }
+}
+/// A single binary message can contain several consecutive writes. Its sequence is the last, not the first.
+priv fn Protocol.output(mut p: Protocol, seq: u64, move data: str, reset: bool) -> Incoming {
+    if !reset && seq <= p.sequence { return .Ignore }
+    p.sequence = seq
+    if reset { return .Update(.Reset(seq, move data)) }
+    if seq <= p.replay_through { return .Update(.Replay(seq, move data)) }
+    .Update(.Batch(seq, move data))
+}
+test "control acknowledgements cannot retire keyboard input" {
+    let p = Protocol { client: "test", replay_through: 2 }
+    let _ = p.encode(.Presence("s", .Focused))
+    let _ = p.encode(.Write("s", 7, "x"))
+    assert p.read(.Text(r#"{"type":"ack","seq":0,"clientSeq":1}"#)) is .Ignore
+    assert p.read(.Text(r#"{"type":"ack","seq":0,"clientSeq":2}"#)) is .Update(.Ack(7))
+    assert p.output(2, "old", false) is .Update(.Replay(2, _))
+    assert p.output(6, "batch", false) is .Update(.Batch(6, _))
+}

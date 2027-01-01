@@ -1,0 +1,62 @@
+namespace client.console
+
+pub enum Job { Ask(core.RequestId, client.workspaces.Target, client.workspaces.TerminalRequest), Flush(u64) }
+pub layer LiveTerminals(
+    line: view worker.ClientEnd<Job, client.workspaces.TerminalEvent>
+): client.workspaces.Terminals {
+    let serial: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+    fn ask(target: client.workspaces.Target, request: client.workspaces.TerminalRequest) -> core.RequestId {
+        let id = serial.with { mut n => n += 1; core.RequestId.new(n) }
+        line.send_latest(.Ask(id, target.clone(), request.clone()), { _ => false })
+        id
+    }
+    fn take_events() -> Vec<client.workspaces.TerminalEvent> { line.take_events() }
+}
+
+linear struct Session {
+    socket: http_client.WebSocket, target: client.workspaces.Target, id: str, protocol: Protocol
+}
+fn Session.close(move s: Session) needs { std.sys.Net, std.sys.Poll } {
+    let Session { socket, .. } = move s
+    socket.close()
+}
+fn interrupted() -> api.Failure { .Interrupted { reason: "The terminal disconnected" } }
+
+priv fn resource(target: client.workspaces.Target) -> str {
+    if target.resource is .Some(id) && target.pane == 1 { return id.clone() }
+    "${target.workspace.text}:${target.tab}:${target.pane}"
+}
+fn attach(
+    target: client.workspaces.Target, intent: client.workspaces.Attach, grid: client.workspaces.Grid
+) -> Session needs {
+    api.Transport, client.calls.Addresses, std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { api.Failure } {
+    let cwd = target.root ?? fail api.Failure.Unreadable { reason: "No working folder" }
+    let to = match move client.calls.Addresses.address(target.machine) {
+        .Ok(at) => move at
+        .Err(why) => fail why
+    }
+    let key = resource(target)
+    if intent is .Replace(_) {
+        let closed = api.Transport.send(to, api.delete_terminals_session(key))
+        if move closed.done() is .Err(why) { fail why }
+    }
+    let create = api.post_terminals(api.TerminalCreateRequest {
+        session_id: key, cwd: cwd.clone(), cols: grid.cols.to_i64(), rows: grid.rows.to_i64()
+        attach_only: .Some(intent is .Resume { .. })
+    })
+    let made = match move api.Transport.send(to, create).read<api.TerminalCreateResponse>() {
+        .Ok(answer) => move answer
+        .Err(why) => fail why
+    }
+    if intent is .Resume { session, .. } && session != made.terminal_id {
+        fail api.Failure.Unreadable { reason: "The session was replaced" }
+    }
+    let path = "${made.websocket_path}?protocol=2&lastOutputSeq=0"
+    let client = std.enc.base64_str(std.sys.Random.bytes(16) ?? fail interrupted(), .Standard)
+    let socket = http_client.WebSocket.open(to.url, path, api.live.headers(to), 10000) ?? fail interrupted()
+    Session {
+        socket: move socket, target: target.clone(), id: made.terminal_id
+        protocol: Protocol { client, replay_through: made.next_output_seq.to_u64().saturating_sub(1) }
+    }
+}

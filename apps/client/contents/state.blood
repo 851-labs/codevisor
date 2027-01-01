@@ -83,7 +83,10 @@ pub fn State.file(s: State) -> Option<str> {
 pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u64) -> Option<Msg>
     needs { client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals } {
     if s is .Shell(shell) {
+        let resource: Option<str> = .None
+        for t in space.tabs { if t.id.text == tab { resource = t.resource.clone() } }
         let target = client.workspaces.Target {
+            root: space.root.clone(), resource
             machine: space.machine.clone(), workspace: space.id.clone(), tab: tab.clone(), pane
         }
         let m = shell.ask(target) ?? return .None
@@ -123,6 +126,11 @@ pub fn Msg.viewed() -> Msg { .Review(.Viewed) }
 pub fn Msg.comment() -> Msg { .Review(.Comment) }
 
 pub fn State.reconnect(mut s: State) {
+    if s is .Shell(_) {
+        let .Shell(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
+        part.reconnect()
+        s = .Shell(move part)
+    }
     if s is .Editor(_) {
         let .Editor(part) = std.mem.replace(mut s, .NewTab(client.new_tab.State {})) else { return }
         part.reconnect()

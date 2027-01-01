@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "api" }, Dep { name: "core" }, Dep { name: "api.live", caps: [.Net, .Random, .Scheduler] }
         Dep { name: "client.calls", caps: [.Clock, .Scheduler] }, Dep { name: "client.checkout", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
+        Dep { name: "client.console", caps: [.Clock, .Net, .Random, .Scheduler] }
         Dep { name: "client.connection", caps: [.Clock, .Fs, .Net, .Random, .Scheduler] }
         Dep { name: "worker", caps: [.Clock] }, Dep { name: "window_wake", caps: [.Clock], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }, Dep { name: "dev_tools", allow_ffi: true }

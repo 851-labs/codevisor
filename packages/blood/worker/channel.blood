@@ -371,3 +371,10 @@ pub fn release_state<State: std.Portable, Event: std.Storable>(move state: std.s
     std.sync.Sink.release(move flushed_signal)
     Shared.release_mutex(move inbox)
 }
+
+/// Keep this handle for the worker's lifetime. Releasing the last receiver closes the job queue.
+pub fn WorkerEnd.receiver<Job: std.Storable + std.Portable, Event: std.Storable>(
+    f: WorkerEnd<Job, Event>
+) -> std.sync.Receiver<Job> {
+    f.jobs.with_receiver { receiver => receiver.share() }
+}

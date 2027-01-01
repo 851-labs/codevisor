@@ -53,7 +53,7 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
     let update = match move event {
         .Answer(_, .Ok(value)) => { session.flight = .Ready; move value }
         .Answer(_, .Err(e)) => {
-            session.flight = .Ready
+            s.uncertain(mut session)
             s.connection = if e is .Unreachable { .. } | .Interrupted { .. } {
                 if session.id.is_empty() { .Offline(e.message()) } else { .Disconnected(move session) }
             } else { .Failed(e.message()) }
@@ -62,10 +62,13 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
         .Stream { update, .. } => move update
     }
     s.epoch += 1
+    if update is .Output { acknowledged, .. } { session.confirm(acknowledged) }
+    let batched = update is .Batch(_, _)
     match move update {
         .Attached { session: id, acknowledged, sequence, replay } => {
             if replay.len() > OUTPUT_BYTES { s.connection = .Failed("Replay exceeds 4 MiB"); return }
             if !session.id.is_empty() && session.id != id { s.connection = .Failed("Session changed"); return }
+            s.title = "Terminal"
             session.id = id
             session.sequence = sequence
             session.resume(acknowledged)
@@ -80,13 +83,34 @@ fn State.receive(mut s: State, move event: client.workspaces.TerminalEvent, mut 
             s.refresh()
             return
         }
+        .Disconnected => {
+            s.uncertain(mut session)
+            s.connection = .Disconnected(move session)
+            return
+        }
+        .Reset(sequence, data) => {
+            session.sequence = sequence
+            s.screen = terminal.Terminal.restored(s.screen, s.grid.cols, s.grid.rows, data)
+            s.events(false)
+            s.selection = .None
+            s.position = .Bottom
+            s.display = .Current
+            s.visible.clear()
+            s.refresh()
+        }
+        .Replay(sequence, data) => {
+            session.sequence = sequence
+            s.screen.feed(data)
+            s.events(false)
+            let _ = s.screen.take_replies()
+            s.refresh()
+        }
         .Archived => { s.connection = .Archived; return }
         .Exit(code) => { s.connection = .Ended(session.id, code); return }
         .Pong | .Ready => {}
         .Ack(through) => session.confirm(through)
-        .Output { sequence, data, acknowledged } => {
-            session.confirm(acknowledged)
-            if sequence > session.sequence + 1 || data.len() > OUTPUT_BYTES {
+        .Output { sequence, data, .. } | .Batch(sequence, data) => {
+            if (!batched && sequence > session.sequence + 1) || data.len() > OUTPUT_BYTES {
                 s.connection = .Disconnected(move session)
                 return
             }
@@ -142,5 +166,21 @@ fn State.control(mut s: State, make: str -> client.workspaces.TerminalRequest) {
         .Failed(x) => .Failed(move x)
         .Ended(x, code) => .Ended(move x, code)
         .Archived => .Archived
+    }
+}
+
+pub fn State.reconnect(mut s: State) {
+    if s.connection is .Disconnected(_) {
+        let .Disconnected(session) = std.mem.replace(mut s.connection, .Archived) else { return }
+        s.connection = .Resuming(move session)
+    } else if s.connection is .Offline(_) { s.connection = .Opening(.Open) }
+}
+
+/// A replacement connection gets a different client ID. The server cannot deduplicate an earlier command on it.
+priv fn State.uncertain(mut s: State, mut session: Session) {
+    session.flight = .Ready
+    if !session.sent.is_empty() {
+        session.sent.clear()
+        s.prompt = .Error("Input unconfirmed · check the terminal before repeating it")
     }
 }
