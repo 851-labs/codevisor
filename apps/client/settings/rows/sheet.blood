@@ -8,6 +8,7 @@ pub struct Sheet<M> {
     pub id: str
     /// Its title and how its buttons are called. Leave `focus` out.
     pub look: kit.Dialog
+    pub top_inset: f32 = 0.0
     pub minimum_body: f32 = 0.0
     pub page: Page<M>
     pub confirm: M
@@ -30,9 +31,10 @@ pub fn Typed.length(t: Typed, row: str) -> u64 {
 }
 
 pub fn Sheet.map<A, B>(move s: Sheet<A>, wrap: (move A) -> B) -> Sheet<B> {
-    let Sheet { id, look, minimum_body, page, confirm, cancel, alternate, back } = move s
+    let Sheet { id, look, top_inset, minimum_body, page, confirm, cancel, alternate, back } = move s
     Sheet {
-        id, look, minimum_body, page: (move page).map(wrap), confirm: wrap(move confirm), cancel: wrap(move cancel)
+        id, look, top_inset, minimum_body, page: (move page).map(wrap)
+        confirm: wrap(move confirm), cancel: wrap(move cancel)
         alternate: match move alternate { .Some(m) => .Some(wrap(move m)), .None => .None }
         back: match move back { .Some(m) => .Some(wrap(move m)), .None => .None }
     }

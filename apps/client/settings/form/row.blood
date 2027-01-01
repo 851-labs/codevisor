@@ -63,6 +63,9 @@ fn State.draw_row<M: std.Clone + std.Storable>(
         }
         if r.title_action is .Some(b) {
             let room = std.num.max(1.0, place.w - kit.max_form_control_width(place.w) - ROW_INSET)
+            if r.control is .Buttons { buttons, .. } && buttons.is_empty() && r.accessory is .None {
+                room = place.w
+            }
             v.stack("label", ui.Box { w: .Fixed(room), h: .Fill }) { mut v =>
                 let state = kit.ControlState { is_enabled: place.is_enabled && b.is_enabled }
                 kit.hit_area(mut v, b.title, state, Msg.Send(b.msg.clone(), .Press))
@@ -154,4 +157,47 @@ fn problem_of<M>(r: client.settings.rows.Row<M>) -> str {
     if r.state is .Failed { reason, .. } { return reason.clone() }
     let .Keys { problems, .. } = r.control else { return "" }
     std.text.join([one.clone() for one in problems if !one.is_empty()], "\n")
+}
+
+/// A sheet of facts has a source line, a divider, then label/value pairs and occasional actions.
+/// Keep the usual row paths for keyboard navigation and copy buttons.
+fn State.draw_details<M: std.Clone + std.Storable>(
+    s: State, rows: Vec<client.settings.rows.Row<M>>, w: f32, is_off: bool, p: kit.Palette, mut v: ui.View<Msg<M>>
+) {
+    v.col("group", ui.Box { h: .Hug }) { mut v =>
+        v.col("rows", ui.Box { h: .Hug, gap: 14.0 }) { mut v =>
+            for i in 0..rows.len() {
+                let r = rows[i]
+                if r.control is .Buttons { status: .Words(value), buttons } && buttons.is_empty() {
+                    detail_line(r, value, i == 0, p, mut v)
+                } else {
+                    let place = RowPlace { is_first: true, is_enabled: !is_off && !r.is_off(), w }
+                    s.draw_row(r, place, p, mut v)
+                }
+                if i == 0 { kit.divider(mut v, "divider", p) }
+            }
+        }
+    }
+}
+priv fn detail_line<M, Msg>(
+    r: client.settings.rows.Row<M>, value: str, heading: bool, p: kit.Palette, mut v: ui.View<Msg>
+) {
+    let line = ui.Box { h: .Hug, align: .Center, gap: if heading { 10.0 } else { kit.SPACE_S } }
+    v.row(r.id, line) { mut v =>
+        if r.lead is .Logo(symbol) | .Symbol(symbol) {
+            let side: f32 = if heading { 30.0 } else { 15.0 }
+            let tile = ui.Style { radius: p.clamped_radius(8.0) }
+            if heading { tile.bg = .Some(p.secondary.with_alpha(p.secondary.alpha() * 0.12)) }
+            v.stack("icon", ui.Box { w: .Fixed(side), h: .Fixed(side), style: v.style(tile) }) { mut v =>
+                let look = kit.IconStyle { x: side / 2.0, pt: if heading { 18.0 } else { 13.0 }, color: p.label }
+                kit.draw_icon(mut v, "symbol", symbol, look, p)
+            }
+        }
+        let font = p.font(if heading { .Callout } else { .Body })
+        let ink = if heading || !value.is_empty() { p.secondary } else { p.label }
+        v.text_box("label", r.title, .Fill, .Hug, v.style(ui.Style { font, color: .Some(ink) }))
+        if !value.is_empty() {
+            v.text("value", value, v.style(ui.Style { font, color: .Some(p.label) }))
+        }
+    }
 }
