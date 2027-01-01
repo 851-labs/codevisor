@@ -18,6 +18,8 @@ Server history plus local client transcript and attachment caches survive restar
 
 **Long messages.** Put Show full message above a shortened prompt or answer so it stays within reach when reading from the start. Fetch the remaining content on demand and swap the full text into the same row once all pages arrive. This keeps Find, selection and Copy on the same text and avoids moving the reader for each page. Show less drops the loaded body. A short message can also have a text resource, so compare its UTF-16 length with the resource size before offering the control.
 
+**Find in Chat.** Count matches in every page. The window sends the worker its local rows and the stored item ID at the history boundary. GET `/v1/sessions/{id}/transcript/search?q=…` counts non-overlapping occurrences in message source. With `window=1` the server returns at most 128 messages per batch, newest first, with a count and the next exclusive `before` cursor. The worker checks formatted candidates against the same visible text as selection, so link destinations stay hidden. On machines without search, the worker scans regular pages. Selecting a result loads through its message and opens the full body when necessary. Keep the ordinal within the message so a repeated word still lands on the right occurrence after a prepend.
+
 **Finding an original.** A quote can point beyond the history on screen. Offer Load Earlier Messages while there are older pages and Retry Finding Original if the machine stops answering. This keeps a connection failure from looking like a deleted message. If the original survives an edit that changed the quoted words, go to the message without highlighting an unrelated copy.
 
 ## Parity check

@@ -64,7 +64,7 @@ test "long output must belong to this revision and page, and make progress" {
 
 /// The server counts two bytes per UTF-16 code unit. Short texts have resources too.
 /// Text pages report the generation, which stays the same as the writer appends more chunks.
-fn remaining_text(text: str, resource: Option<api.TranscriptBodyResource>) -> Option<client.chats.Body> {
+pub fn remaining_text(text: str, resource: Option<api.TranscriptBodyResource>) -> Option<client.chats.Body> {
     let .Some(source) = resource else { return .None }
     for field in source.fields {
         if field.name == "text" && field.size_bytes > 0 && field.size_bytes.to_u64() > 2 * utf16_len(text) {

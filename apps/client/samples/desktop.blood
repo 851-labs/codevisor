@@ -27,7 +27,22 @@ pub layer Search: client.find.Search {
         searches.with { mut d =>
             d.count += 1
             let id = core.RequestId.new(d.count)
-            d.events.push(job.run(id))
+            for entry in mut job.entries {
+                if entry.more is .Some(_) {
+                    let text = "Cache miss. Expected a cache hit on the second request."
+                    entry.source = if entry.source is .Prompt(_) { .Prompt(text) } else { .Reply(text) }
+                }
+            }
+            let result = job.run(id)
+            if job.history is .Some(_) && result is .Found(_, hits) {
+                let source: client.find.Source = .Reply(SEARCH.clone())
+                let count = source.count(job.needle)
+                let older: Vec<client.find.Earlier> = []
+                if count > 0 {
+                    for i in 0..20 { older.push(client.find.Earlier { item: "older ${19 - i}", count }) }
+                }
+                d.events.push(.Whole(id, hits.clone(), move older))
+            } else { d.events.push(move result) }
             id
         }
     }

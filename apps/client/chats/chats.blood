@@ -4,6 +4,8 @@ namespace client.chats
 
 /// What a person sent. Its id is given when it is sent, and the server keeps it.
 @derive(Eq, Show) pub struct Prompt {
+    /// The stored transcript id can differ from the message id used for quotes.
+    pub item_id: Option<str> = .None
     pub id: str
     pub text: str
     pub attachments: Vec<Attachment> = []

@@ -6,7 +6,7 @@ priv const SHOWN_ITEM: str = """
     """
 priv const READ_SHOWN_ITEM: str = "select * from chat_items where id = ? and session_id = ?"
 priv const PART_TEXT: str = "select text from chat_parts where item_id = ? and kind = ? order by position limit 1"
-priv const FIRST_TEXT_ENTRY: str = "select entry_key from transcript_entries where item_id = ? and category = 'text' order by position limit 1"
+const FIRST_TEXT_ENTRY: str = "select entry_key from transcript_entries where item_id = ? and category = 'text' order by position limit 1"
 priv const CATEGORY_PAYLOADS: str = "select payload from transcript_entries where item_id = ? and category = ? order by position"
 priv const APP_TOOL_PAYLOADS: str = """
     select payload from transcript_entries
@@ -52,7 +52,7 @@ pub fn stored_sender(row: server.values.Value) -> Option<AgentRef> {
     .Some(AgentRef { agent: row.owned("sent_by_agent_id")?, machine: row.owned("sent_by_agent_machine_id")? })
 }
 
-priv fn part_text(mut db: server.db.Database, item: str, kind: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
+fn part_text(mut db: server.db.Database, item: str, kind: str) -> Option<str> needs { server.db.Host } fails { server.db.Failure } {
     let .Some(text) = db.text(PART_TEXT, [sql.text(item), sql.text(kind)])? else { return .None }
     .Some(server.text.first_units(text, PREVIEW_UNITS).to_owned())
 }

@@ -41,7 +41,9 @@ priv fn item_of(i: api.TranscriptItem) -> client.chats.Item {
     let attachments = files_of(i.attachments)
     let more = remaining_text(i.text, i.text_resource)
     if i.role is .User {
-        return .Prompt(client.chats.Prompt { id: message_id(i), text: i.text.clone(), attachments, more })
+        return .Prompt(client.chats.Prompt {
+            item_id: .Some(i.id.clone()), id: message_id(i), text: i.text.clone(), attachments, more
+        })
     }
     let parts: Vec<client.chats.Part> = []
     if !i.text.is_empty() || !attachments.is_empty() {

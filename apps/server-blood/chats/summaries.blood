@@ -30,7 +30,7 @@ priv fn with_answer(mut db: server.db.Database, item: str, entry: Entry, fields:
     if phase == "commentary" || phase == "final" { shown.with_text("phase", phase) } else { shown }
 }
 
-priv fn latest_answer(mut db: server.db.Database, chat: str, item: str) -> Option<Entry> needs { server.db.Host } fails { server.db.Failure } {
+fn latest_answer(mut db: server.db.Database, chat: str, item: str) -> Option<Entry> needs { server.db.Host } fails { server.db.Failure } {
     let entries = [entry.clone() for entry in text_entries(mut db, item, "")? if entry.text_length > 0]
     let has_commentary = false
     for entry in entries { if entry.is_commentary() { has_commentary = true } }

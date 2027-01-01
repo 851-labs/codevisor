@@ -139,7 +139,7 @@ pub fn State.ask(s: State, space: client.workspaces.Workspace, tab: str, pane: u
     client.chats.Chats, client.workspaces.Documents, client.workspaces.Review, client.workspaces.Terminals
 } {
     if s is .Chat(part) {
-        if part.ask_find() is .Some(m) { return .Some(.Chat(move m)) }
+        if part.ask_find(.Some(space.machine.clone())) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_browser() is .Some(m) { return .Some(.Chat(move m)) }
         if shows && part.ask_body(space.machine) is .Some(m) { return .Some(.Chat(move m)) }
         if part.ask_upload(space.machine) is .Some(m) { return .Some(.Chat(move m)) }

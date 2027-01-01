@@ -106,3 +106,52 @@ test "typing during a scan combines keystrokes and never shows results of an old
         assert d.page.state.search is .Open(r) && r.hits.len() == 1 && r.hits[0].hi - r.hits[0].lo == 5
     }
 }
+
+test "find counts an unseen reply and reaches its last occurrence through intervening pages" {
+    provide { client.samples.Chats, client.samples.Search } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let first = client.chats.Prompt { id: "latest", text: "lake" }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(first)], has_earlier: true }))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("lake")
+        let .Some(.Searching(id)) = d.page.state.ask_find() else { return assert false }
+        d.send_msg(.Searching(id))
+        let .Found(_, hits) = client.find.Search.take_events()[0] else { return assert false }
+        d.send_msg(.Found(.Whole(id, hits.clone(), [client.find.Earlier { item: "old", count: 2 }])))
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 3, count: 3 }
+        d.key(.Enter, ui.Mods { shift: true })
+        assert d.page.state.search is .Open(r) && r.phase is .Paging(_, 1, _)
+        let between = client.chats.Prompt { id: "middle", text: "hill" }
+        say(mut d, .Earlier { items: [.Prompt(between)], has_earlier: true })
+        assert d.page.state.ask_find() is .None
+        let old = client.chats.Prompt { id: "old", text: "lake Lake" }
+        say(mut d, .Earlier { items: [.Prompt(old)], has_earlier: false })
+        answers(mut d)
+        assert d.page.state.search is .Open(r) && r.status() is .Matches { index: 2, count: 3 }
+        assert d.page.state.transcript.highlight is .Match(h) && h.lo == 5 && h.hi == 9
+    }
+}
+
+test "find opens a matching message past the preview and highlights the full text" {
+    provide { client.samples.Chats, client.samples.Search, client.samples.Bodies } {
+        let d = open_chat("chart-token-spend-per-model-chat")
+        let machine = client.workspaces.MachineId { text: "laptop" }
+        let body = client.chats.Body { item: "t", key: "message:m", field: "text", bytes: 106, revision: 1 }
+        let prompt = client.chats.Prompt { id: "p", text: "Cache", more: .Some(body) }
+        say(mut d, .Whole(client.chats.Chat { items: [.Prompt(prompt)] }))
+        d.send_msg(.ShowFind)
+        d.draw_frames(2)
+        d.type_text("second")
+        let .Some(m) = d.page.state.ask_find(.Some(machine.clone())) else { return assert false }
+        d.send_msg(m)
+        for a in move client.find.Search.take_events() { d.send_msg(.Found(move a)) }
+        for _ in 0..2 {
+            let .Some(page) = d.page.state.ask_body(machine) else { return assert false }
+            d.send_msg(page)
+            for e in move client.chats.Bodies.take_events() { d.send_msg(.Body(move e)) }
+        }
+        answers(mut d)
+        assert d.page.state.transcript.highlight is .Match(h) && h.lo > 5 && h.hi == h.lo + 6
+    }
+}

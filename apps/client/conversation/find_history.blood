@@ -1,0 +1,102 @@
+namespace client.conversation
+
+enum History { Unknown, Counted(Vec<client.find.Earlier>, u64) }
+fn History.count(h: History) -> u64 { if h is .Counted(_, n) { n } else { 0 } }
+
+/// The server counts backwards. The bar numbers matches forwards, including repeated words in a message.
+fn State.go_earlier(mut s: State, move r: Results, index: u64, mut cmds: ui.Cmds<Msg>) {
+    s.transcript.highlight = .None
+    if r.history is .Counted(messages, count) {
+        let start = count
+        for m in messages {
+            start -= m.count
+            if index < start { continue }
+            let at = cmds.now()
+            r.phase = .Paging(m.item.clone(), index - start, at)
+            cmds.after(std.time.millis(30000), .FindTimeout(at))
+            s.asks.push(.LoadEarlier)
+            break
+        }
+    }
+    s.search = .Open(move r)
+}
+fn State.find_timeout(mut s: State, at: u64) {
+    let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
+    if r.phase is .Paging(_, _, since) && since == at { r.phase = .Failed }
+    s.search = .Open(move r)
+}
+
+/// A page becomes local exactly once. Keep the requested occurrence across every intermediate page.
+fn State.prepend_find(mut s: State) {
+    let .Open(r) = move std.mem.replace(mut s.search, .Closed) else { return }
+    if move std.mem.replace(mut r.history, .Unknown) is .Counted(messages, count) {
+        let loaded: Set<str> = Set.new()
+        for item in s.known.items { let _ = loaded.insert(item.id().to_owned()) }
+        let n: u64 = 0
+        while n < messages.len() && loaded.contains(messages[n].item) { count -= messages[n].count; n += 1 }
+        let left: Vec<client.find.Earlier> = []
+        if s.known.has_earlier {
+            for i in n..messages.len() { left.push(messages[i].clone()) }
+        } else { count = 0 }
+        r.history = .Counted(move left, count)
+    }
+    if r.phase is .Paging(item, ordinal, _) {
+        if s.source_row(item) is .Some(row) {
+            r.aim = .Jump(s.transcript.rows[row].id, ordinal)
+            r.phase = .Queued(0)
+        } else {
+            if s.known.has_earlier { s.asks.push(.LoadEarlier) } else { r.phase = .Failed }
+            s.search = .Open(move r)
+            return
+        }
+    }
+    s.search = .Open(move r)
+    s.refresh_find(0)
+}
+
+/// Message disclosures immediately precede their text. Tool details and intermediate notes stay folded.
+fn State.include_bodies(s: State, mut entries: Vec<client.find.Entry>, machine: client.workspaces.MachineId) {
+    if entries.is_empty() { return }
+    if entries.len() == 1 && entries[0].row > 0
+        && !(s.transcript.rows[entries[0].row - 1].shape is .Work) { return }
+    let bodies: Map<transcript.RowId, client.chats.Body> = Map.new()
+    for item in s.known.items {
+        if item is .Prompt(p) && p.more is .Some(body) { bodies.insert(body_id(body), body.clone()) }
+        if item is .Turn(t) {
+            for part in t.parts {
+                if part is .Said(m) && m.more is .Some(body) { bodies.insert(body_id(body), body.clone()) }
+            }
+        }
+    }
+    for entry in mut entries {
+        if entry.row == 0 { continue }
+        let id = s.transcript.rows[entry.row - 1].id
+        if bodies.lookup(id) is .Some(body) && !s.transcript.step_is_open(id) {
+            entry.more = .Some(client.find.More {
+                machine: machine.clone(), chat: s.chat.text.clone(), body: body.clone()
+            })
+        }
+    }
+}
+
+/// Expand only the chosen message. The normal body reader rechecks Find when all its pages have arrived.
+fn State.expand_result(mut s: State, row: u64) -> bool {
+    if row == 0 { return false }
+    let control = s.transcript.rows[row - 1]
+    if !(control.shape is .Work) || s.transcript.step_is_open(control.id) { return false }
+    if !s.known.items.any({ i => message_control_of(i, control.id) }) { return false }
+    let id = control.id
+    s.transcript.set_expanded(id, true)
+    s.open_body(id)
+    true
+}
+
+priv fn message_control_of(item: client.chats.Item, id: transcript.RowId) -> bool {
+    if item is .Prompt(p) { return p.more is .Some(body) && body_id(body) == id }
+    if item is .Turn(t) {
+        for part in t.parts {
+            if part is .Said(m) && m.more is .Some(body) && body_id(body) == id { return true }
+        }
+    }
+    false
+}

@@ -44,7 +44,7 @@ pub enum Msg {
     AddToChat
     Locating(core.RequestId), LoadSource, DismissSource, SourceTimeout(u64), ClearOriginal(u64)
     RetryFiles(str), DiscardFiles(str)
-    ShowFind, Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
+    ShowFind, FindTimeout(u64), Find(kit.FindMsg), Field(ui.Id), Searching(core.RequestId), Found(client.find.Answer)
     InitialSelection(client.models.Selection)
     Reading(transcript.RowId, core.RequestId), Body(client.chats.BodyEvent)
     BrowserStarted(core.RequestId), BrowserAnswer(client.links.Answer), RetryLink, DismissLink

@@ -2,5 +2,5 @@
 Package {
     name: "client.find"
     caps: []
-    deps: [Dep { name: "core" }, Dep { name: "text" }, Dep { name: "kit", allow_ffi: true }]
+    deps: [Dep { name: "client.chats" }, Dep { name: "core" }, Dep { name: "text" }, Dep { name: "client.workspaces" }, Dep { name: "kit", allow_ffi: true }]
 }

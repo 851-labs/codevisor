@@ -168,7 +168,7 @@ export function withTone(emoji: string, tone: Tone): string {
 
 Couples with two tones aren’t in yet, because they need a second choice.
 """
-priv const SEARCH: str = """
+const SEARCH: str = """
 Yes. Search looks at the emoji without its tone, so **wave** finds 👋 and all of its variants as one result.
 
 | Search | Finds |

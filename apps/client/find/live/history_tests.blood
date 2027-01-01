@@ -1,0 +1,23 @@
+namespace client.find.live
+
+priv fn history() -> client.find.History {
+    client.find.History { machine: client.workspaces.MachineId { text: "local" }, chat: "one", before: "first" }
+}
+
+test "server counts plain messages and the renderer checks rich candidates including hidden destinations" {
+    provide { api.testing.FakeServer } {
+        api.testing.Server.answer(.Get, "/v1/sessions/one/transcript/search", r#"{"count":3,"matches":[{"id":"a","count":2,"prompt":true},{"id":"b","count":1,"prompt":false,"source":"[link](https://lake.example)"},{"id":"c","count":0,"prompt":false,"source":"**La**ke"}]}"#)
+        let .Some(found) = earlier(api.Address { url: "local" }, history(), "lake") else { return assert false }
+        assert found.len() == 2 && found[0].item == "a" && found[0].count == 2
+        assert found[1].item == "c" && found[1].count == 1
+        assert api.testing.Server.asked() == ["GET /v1/sessions/one/transcript/search?q=lake&before=before-id%3Afirst&window=1"]
+    }
+}
+
+test "a repeated cursor stops with an error instead of returning a partial count" {
+    provide { api.testing.FakeServer } {
+        api.testing.Server.answer(.Get, "/v1/sessions/one/transcript/search", r#"{"count":0,"matches":[],"before":"4"}"#)
+        assert earlier(api.Address { url: "local" }, history(), "lake") is .None
+        assert api.testing.Server.asked().len() == 2
+    }
+}

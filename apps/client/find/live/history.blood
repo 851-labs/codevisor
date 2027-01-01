@@ -1,0 +1,101 @@
+namespace client.find.live
+
+// Independent: the role is known for plain counts and for candidates that also carry source text.
+@derive(std.Json) struct Message { id: str, count: u64, prompt: bool, source: Option<str> }
+@derive(std.Json) struct Batch { matches: Vec<Message>, count: u64, before: Option<str> }
+
+fn search(move q: client.find.Query, id: core.RequestId) -> client.find.Answer needs {
+    api.Transport, client.calls.Addresses
+} {
+    for entry in mut q.entries {
+        let .Some(more) = entry.more.clone() else { continue }
+        let .Ok(at) = client.calls.Addresses.address(more.machine) else { return .Failed(id) }
+        let value = full_text(at, more.chat, more.body) ?? return .Failed(id)
+        entry.source = if entry.source is .Prompt(_) {
+            .Prompt(transcript.Row.prompt(value).text)
+        } else { .Reply(move value) }
+    }
+    let .Some(history) = q.history.clone() else { return q.run(id) }
+    let .Ok(at) = client.calls.Addresses.address(history.machine) else { return .Failed(id) }
+    let .Some(older) = earlier(at, history, q.needle) else { return .Failed(id) }
+    let .Found(_, hits) = q.run(id) else { return .Failed(id) }
+    .Whole(id, move hits, move older)
+}
+
+priv fn count_visible(prompt: bool, source: str, needle: str) -> u64 {
+    let text: client.find.Source = if prompt {
+        .Prompt(transcript.Row.prompt(source).text)
+    } else { .Reply(source.clone()) }
+    text.count(needle)
+}
+
+fn earlier(at: api.Address, h: client.find.History, needle: str) -> Option<Vec<client.find.Earlier>> needs {
+    api.Transport
+} {
+    let older: Vec<client.find.Earlier> = []
+    let cursor = "before-id:${h.before}"
+    let seen: Set<str> = Set.new()
+    loop {
+        if !seen.insert(cursor.clone()) { return .None }
+        let request = api.Request.new(.Get, "/v1/sessions/${api.segment(h.chat)}/transcript/search")
+        request.add_query("q", needle)
+        request.add_query("before", cursor)
+        request.add_query("window", "1")
+        let answer = api.Transport.send(at, request).read<Batch>()
+        if answer is .Err(.Refused { status: 404, .. }) && seen.len() == 1 { return pages(at, h, needle) }
+        let .Ok(batch) = answer else { return .None }
+        let raw: u64 = 0
+        for m in batch.matches {
+            raw += m.count
+            let count = if m.source is .Some(source) { count_visible(m.prompt, source, needle) } else { m.count }
+            if count > 0 { older.push(client.find.Earlier { item: m.id.clone(), count }) }
+        }
+        if raw != batch.count { return .None }
+        cursor = batch.before ?? return .Some(move older)
+    }
+}
+
+/// Servers predating search have the same backwards page cursor. Discard each page after counting it.
+priv fn pages(at: api.Address, h: client.find.History, needle: str) -> Option<Vec<client.find.Earlier>> needs {
+    api.Transport
+} {
+    let older: Vec<client.find.Earlier> = []
+    let cursor = "before-id:${h.before}"
+    let seen: Set<str> = Set.new()
+    loop {
+        if !seen.insert(cursor.clone()) { return .None }
+        let query = api.GetSessionTranscriptQuery { before: .Some(cursor.clone()), limit: .Some(64) }
+        let response = api.Transport.send(at, api.get_session_transcript(h.chat, query))
+        let .Ok(page) = response.read<api.TranscriptPage>() else {
+            return .None
+        }
+        for i in 0..page.items.len() {
+            let item = page.items[page.items.len() - 1 - i]
+            let prompt = item.role is .User
+            let text = if client.chats.live.remaining_text(item.text, item.text_resource) is .Some(body) {
+                full_text(at, h.chat, body) ?? return .None
+            } else { item.text.clone() }
+            let count = count_visible(prompt, text, needle)
+            if count == 0 { continue }
+            let key = if prompt { (item.message_id ?? item.id).clone() } else { item.id.clone() }
+            older.push(client.find.Earlier { item: key.clone(), count })
+        }
+        cursor = page.next_before ?? return .Some(move older)
+    }
+}
+
+/// Check every cursor and revision before joining chunks. A changed reply must be searched afresh.
+priv fn full_text(at: api.Address, chat: str, body: client.chats.Body) -> Option<str> needs { api.Transport } {
+    let value = ""
+    let position: i64 = 0
+    loop {
+        let q = api.GetSessionTranscriptBodyQuery { position: .Some(position) }
+        let call = api.get_session_transcript_body(chat, body.item, body.key, body.field, q)
+        let .Ok(page) = api.Transport.send(at, call).read<api.TranscriptBodyPage>() else { return .None }
+        if page.revision != body.revision || page.position != position { return .None }
+        value.push(page.text)
+        let .Some(next) = page.next_position else { return .Some(move value) }
+        if next <= position { return .None }
+        position = next
+    }
+}

@@ -6,13 +6,22 @@ pub service Search {
 }
 
 pub enum Source { Prompt(str), Reply(str) }
-pub struct Entry { pub row: u64, pub source: Source }
-pub struct Query { pub needle: str, pub entries: Vec<Entry>, pub goal: Goal = .Matches }
+pub struct More { pub machine: client.workspaces.MachineId, pub chat: str, pub body: client.chats.Body }
+pub struct Entry { pub row: u64, pub source: Source, pub more: Option<More> = .None }
+pub struct History { pub machine: client.workspaces.MachineId, pub chat: str, pub before: str }
+/// One record per matching message, newest first. Only the displayed page needs byte ranges.
+pub struct Earlier { pub item: str, pub count: u64 }
+pub struct Query {
+    pub needle: str, pub entries: Vec<Entry>, pub goal: Goal = .Matches
+    pub history: Option<History> = .None
+}
 @derive(Copy, Eq, Show) pub struct Hit {
     pub row: u64, pub ordinal: u64, pub lo: u32, pub hi: u32
 }
-pub enum Answer { Found(core.RequestId, Vec<Hit>), Failed(core.RequestId) }
-pub fn Answer.id(a: Answer) -> core.RequestId { match a { .Found(id, _) | .Failed(id) => id } }
+pub enum Answer {
+    Found(core.RequestId, Vec<Hit>), Whole(core.RequestId, Vec<Hit>, Vec<Earlier>), Failed(core.RequestId)
+}
+pub fn Answer.id(a: Answer) -> core.RequestId { match a { .Found(id, _) | .Whole(id, _, _) | .Failed(id) => id } }
 
 /// Byte positions are in the visible document, including fenced code but excluding Markdown destinations.
 pub fn Query.run(q: Query, id: core.RequestId) -> Answer {
@@ -28,6 +37,11 @@ pub fn Query.run(q: Query, id: core.RequestId) -> Answer {
         }
     }
     .Found(id, move hits)
+}
+
+pub fn Source.count(source: Source, needle: str) -> u64 {
+    let value = source.visible()
+    text.Buffer.of(value).find(text.Query { text: needle.clone() }, 0, value.len()).len()
 }
 
 fn Source.visible(source: Source) -> str {

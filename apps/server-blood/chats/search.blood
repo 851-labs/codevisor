@@ -1,0 +1,71 @@
+namespace server.chats
+
+@derive(sql.Row) struct SearchRow { id: str, position: i64, role: str, message_id: Option<str> }
+
+priv const SEARCH_ROWS: str = """
+    select id, position, role, message_id from chat_items
+    where session_id = ? and role in ('user', 'assistant') and (? is null or position < ?)
+    order by position desc limit 129
+    """
+
+/// Newest first. A windowed request releases the store between batches. A plain request counts the whole history.
+pub fn search_history(mut db: server.db.Database, chat: str, query: str, before: Option<server.values.Value>, windowed: bool) -> server.values.Value needs { server.db.Host } fails { server.db.Failure } {
+    let _ = server.workspaces.session_summary(mut db, chat)?
+    let cursor = page_position(mut db, chat, before)?
+    let needle = std.text.lower(query)
+    let matches: Vec<server.values.Value> = []
+    let count: u64 = 0
+    let result = server.values.object()
+    loop {
+        let bound = server.db.maybe_whole(cursor)
+        let rows = db.all<SearchRow>(SEARCH_ROWS, [sql.text(chat), bound.clone(), bound])?
+        let bytes: u64 = 0
+        for i in 0..std.num.min(rows.len(), 128) {
+            let row = rows[i]
+            cursor = .Some(row.position)
+            let prompt = row.role == "user"
+            let id = if prompt { (row.message_id ?? row.id).clone() } else { row.id.clone() }
+            let source = if prompt {
+                if db.text(FIRST_TEXT_ENTRY, [sql.text(row.id)])? is .Some(key) {
+                    read_text(mut db, row.id, key)?
+                } else { part_text(mut db, row.id, "text")? ?? "" }
+            } else if latest_answer(mut db, chat, row.id)? is .Some(entry) {
+                read_text(mut db, row.id, entry.entry_key)?
+            } else { "" }
+            let n = occurrences(source, needle)
+            count += n
+            // Rendered text can join words across markup or omit a link destination.
+            let rich = windowed && (if prompt { source.contains("<codevisor-quote") } else { needs_rendering(source) })
+            if n > 0 || rich {
+                let hit = server.values.object().with_text("id", id).with_number("count", n).with_flag("prompt", prompt)
+                if rich { hit = hit.with_text("source", source); bytes += source.len() }
+                matches.push(move hit)
+            }
+            if windowed && i + 1 < rows.len() && (bytes >= 262144 || i == 127) {
+                return result.with_text("before", "${row.position}").with_number("count", count).with("matches", server.values.list(matches))
+            }
+        }
+        if rows.len() <= 128 { break }
+    }
+    result.with_number("count", count).with("matches", server.values.list(matches))
+}
+
+priv fn needs_rendering(value: str) -> bool {
+    for mark in ["*", "_", "[", "<", "`", "#", "~", ">", "\\", "&", "\n", "- ", "+ ", ". "] {
+        if value.contains(mark) { return true }
+    }
+    false
+}
+
+fn occurrences(source: str, needle: str) -> u64 {
+    if needle.is_empty() { return 0 }
+    let lower = std.text.lower(source)
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < lower.len() {
+        let .Ok(offset) = try std.text.find(lower[at..], needle) else { break }
+        at += offset + needle.len()
+        count += 1
+    }
+    count
+}
