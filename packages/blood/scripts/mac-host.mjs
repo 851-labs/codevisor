@@ -23,7 +23,7 @@ export async function stageHost({ source, output, arch, profile, toolchain, comp
     const entries = await readdir(folder, { recursive: true, withFileTypes: true })
     for (const file of entries) if (file.isFile() || file.isSymbolicLink()) inputs.push(join(file.parentPath, file.name))
   }
-  for (const file of inputs.toSorted()) hash.update("\0").update(relative(source, file)).update("\0").update(await readFile(file))
+  for (const file of inputs.toSorted((a, b) => a.localeCompare(b))) hash.update("\0").update(relative(source, file)).update("\0").update(await readFile(file))
   const key = ["darwin", arch, profile, hash.digest("hex").slice(0, 20)].join("-")
   const cache = await sharedNativeLibrary({
     name: "mac-host", key, environment,
