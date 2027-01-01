@@ -3,7 +3,7 @@ namespace server.restarts
 priv struct Stopped { chat: str, tasks: Vec<str> }
 
 fn finalize(app: server.app.App, generation: u64, scope: Scope) needs { server.app.AppHost } fails { server.db.Failure, server.thrown.Thrown } {
-    if scope.is_all { prepare_restart(app, generation)? } else { close_for_agent_update(app, generation, scope) }
+    if scope is .All { prepare_restart(app, generation)? } else { close_for_agent_update(app, generation, scope) }
 }
 
 priv fn prepare_restart(app: server.app.App, generation: u64) needs { server.app.AppHost } fails { server.db.Failure, server.thrown.Thrown } {

@@ -69,7 +69,7 @@ fn Drain.finish(mut drain: Drain, completed: u64) {
 fn Drain.settle(mut drain: Drain, completed: u64, gives_up_ns: u64) -> bool {
     let .Draining { progress, id } = drain else { return false }
     if id != completed { return false }
-    let patience: RestartWait = if progress.scope.is_all { .Until { ns: gives_up_ns } } else { .Scoped }
+    let patience: RestartWait = if progress.scope is .All { .Until { ns: gives_up_ns } } else { .Scoped }
     drain = .Drained { progress: progress.clone(), finishing: .Some(completed), patience }
     true
 }

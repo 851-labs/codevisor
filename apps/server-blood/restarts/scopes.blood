@@ -1,26 +1,48 @@
 namespace server.restarts
 
-pub struct Scope { is_all: bool, harnesses: Vec<str> = [] }
+@derive(Eq) pub enum Scope { All, Harnesses { ids: Vec<str> } }
 
-pub fn all_chats() -> Scope { Scope { is_all: true } }
+pub fn all_chats() -> Scope { .All }
 
 pub fn harness_chats(harnesses: Vec<str>) -> Scope {
     let named: Vec<str> = []
     for harness in harnesses { if !named.contains(harness) { named.push(harness.clone()) } }
     named.sort()
-    Scope { is_all: false, harnesses: named }
+    .Harnesses { ids: named }
 }
 
 fn Scope.widened(scope: Scope, wanted: Scope) -> Scope {
-    if scope.is_all || wanted.is_all { return all_chats() }
-    let both = scope.harnesses.clone()
-    both.append_cloned(wanted.harnesses)
+    let .Harnesses { ids } = scope else { return .All }
+    let .Harnesses { ids: extra } = wanted else { return .All }
+    let both = ids.clone()
+    both.append_cloned(extra)
     harness_chats(both)
 }
 
-fn Scope.is_same(scope: Scope, other: Scope) -> bool { scope.is_all == other.is_all && scope.harnesses == other.harnesses }
-
 fn Scope.covers(scope: Scope, harness: Option<str>) -> bool {
-    if scope.is_all { return true }
-    if harness is .Some(id) { scope.harnesses.contains(id) } else { false }
+    match scope {
+        .All => true,
+        .Harnesses { ids } => if harness is .Some(id) { ids.contains(id) } else { false },
+    }
+}
+
+fn Scope.encode(scope: Scope, move about: server.values.Value) -> server.values.Value {
+    match scope {
+        .All => about.with_flag("isAll", true).with("harnesses", server.values.list([])),
+        .Harnesses { ids } => about.with_flag("isAll", false).with("harnesses", server.values.texts(ids)),
+    }
+}
+
+fn scope_of(about: server.values.Value) -> Scope {
+    if about.is_on("isAll") { .All } else { harness_chats(about.texts_of("harnesses")) }
+}
+
+test "partial restart scopes union deterministically and cannot narrow a full restart" {
+    let scope = harness_chats(["two"]).widened(harness_chats(["two", "one"]))
+    assert scope == harness_chats(["one", "two"])
+    assert !scope.covers(.None)
+    assert scope_of(scope.encode(server.values.object())) == scope
+    assert scope.widened(all_chats()) is .All
+    assert all_chats().widened(scope) is .All
+    assert all_chats().covers(.None)
 }
