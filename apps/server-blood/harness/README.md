@@ -22,3 +22,19 @@ The launcher chooses once per client. Shares retain the selection. Only Codex fi
 | Connected | End of direct stream  | Fail pending requests and deliver the end              |
 | Connected | End of ordered stream | Deliver the end behind queued replies                  |
 | Any       | Release               | Drop the client share. A new client selects afresh     |
+
+## Harness exit handling
+
+| Selection                | Trigger                         | Result                                                                              |
+| ------------------------ | ------------------------------- | ----------------------------------------------------------------------------------- |
+| Plain                    | End of output                   | Use the existing stderr diagnostic or the configured fallback                       |
+| Process                  | Clean exit                      | Report an empty end message and refuse outstanding requests with the closed message |
+| Process                  | Signal, nonzero or unknown exit | Include subject, exit details and stderr in the refusal                             |
+| Filtered                 | End of output                   | Ignore known notices before choosing stderr or fallback                             |
+| Coded                    | Known exit code                 | Prefer its explanation                                                              |
+| Coded                    | Other exit                      | Use stderr or fallback                                                              |
+| Plain, Filtered or Coded | Direct replies                  | Refuse pending requests at end of output                                            |
+| Plain, Filtered or Coded | Ordered replies                 | Queue the end after earlier replies                                                 |
+| Any                      | Hang up                         | Mark closed and refuse pending requests with the closed message                     |
+| Filtered or Coded        | After pending requests settle   | Reword subsequent refusals using the gone message                                   |
+| Plain or Process         | After pending requests settle   | Retain the original refusal                                                         |

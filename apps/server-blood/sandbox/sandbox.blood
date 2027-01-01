@@ -34,7 +34,7 @@ pub fn open_sandbox(trees: server.processes.Trees, crew: server.processes.Crew, 
     let env = server.environment.Environment.of([])
     if std.os.target() == .Windows { add_container_folders(mut env) }
     let launch = server.processes.Launch { program: program.clone(), args: [COMMAND.clone()], env: .Some(env) }
-    let (client, incoming) = server.harness.connect_with(trees, crew, launch, server.harness.Dialect { exit_message: CRASHED.clone() })?
+    let (client, incoming) = server.harness.connect_with(trees, crew, launch, server.harness.Dialect { ending: .Plain { fallback: CRASHED.clone() } })?
     Sandbox { client: move client, incoming: move incoming, budget_ms: DEFAULT_BUDGET_MS }
 }
 

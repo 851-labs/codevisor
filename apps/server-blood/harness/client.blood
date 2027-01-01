@@ -2,13 +2,16 @@ namespace server.harness
 
 pub struct Dialect {
     pub speech: Speech = .JsonRpc,
-    pub exit_message: str = "process exited",
-    pub exit_subject: Option<str> = .None,
-    pub exit_reasons: Vec<ExitReason> = [],
+    pub ending: ExitPolicy,
     pub closed_message: str = "The connection is closed",
-    pub gone_message: Option<str> = .None,
     pub error_label: str = "error",
-    pub harmless: Vec<str> = [],
+}
+
+pub enum ExitPolicy {
+    Plain { fallback: str },
+    Process { subject: str },
+    Filtered { fallback: str, harmless: Vec<str>, gone: str },
+    Coded { fallback: str, reasons: Vec<ExitReason>, gone: str },
 }
 
 pub struct ExitReason { pub code: u8, pub message: str }
@@ -134,18 +137,20 @@ priv fn ClientReader.run(move reader: ClientReader) needs { HarnessHost } {
 }
 
 priv fn Client.end(client: Client, stderr: str) -> str {
-    if client.dialect.exit_subject is .Some(subject) { return client.end_with(exit_text(subject, client.child.exit_status(), stderr)) }
-    let harmless = client.dialect.harmless.clone()
-    let said = process_failure(stderr, client.dialect.exit_message, { line => harmless.any({ pattern => server.text.matches(line, pattern) }) })
-    let message = client.exit_reason() ?? said
+    let message = match client.dialect.ending {
+        .Process { subject } => return client.end_with(exit_text(subject, client.child.exit_status(), stderr)),
+        .Plain { fallback } => process_failure(stderr, fallback, { _ => false }),
+        .Filtered { fallback, harmless, .. } => process_failure(stderr, fallback, { line => harmless.any({ pattern => server.text.matches(line, pattern) }) }),
+        .Coded { fallback, reasons, .. } => client.exit_reason(reasons) ?? process_failure(stderr, fallback, { _ => false }),
+    }
     if !client.dialect.speech.orders_replies() { client.give_up(message) }
     message
 }
 
-priv fn Client.exit_reason(client: Client) -> Option<str> {
-    if client.dialect.exit_reasons.len() == 0 { return .None }
+priv fn Client.exit_reason(client: Client, reasons: Vec<ExitReason>) -> Option<str> {
+    if reasons.len() == 0 { return .None }
     let .Code { code } = client.child.exit_status() else { return .None }
-    for reason in client.dialect.exit_reasons { if reason.code == code { return .Some(reason.message.clone()) } }
+    for reason in reasons { if reason.code == code { return .Some(reason.message.clone()) } }
     .None
 }
 
@@ -183,7 +188,10 @@ priv fn signal_name(number: u8) -> str {
 }
 
 priv fn Client.reword_refusals(client: Client) {
-    if client.dialect.gone_message is .Some(message) { client.waiting.reword(Refusal { message: message.clone() }) }
+    match client.dialect.ending {
+        .Plain { .. } | .Process { .. } => {},
+        .Filtered { gone, .. } | .Coded { gone, .. } => client.waiting.reword(Refusal { message: gone.clone() }),
+    }
 }
 
 priv fn deliver(client: Client, incoming: std.sync.Sink<Incoming>, line: [u8]) {

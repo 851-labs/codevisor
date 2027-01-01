@@ -90,14 +90,16 @@ priv fn is_new_enough(version: str) -> bool {
 pub fn dialect(is_chat: bool) -> server.harness.Dialect {
     server.harness.Dialect {
         speech: if is_chat { .MuseChat } else { .TaggedRpc { first: 1 } },
-        exit_message: "muse exited",
-        exit_reasons: [
-            server.harness.ExitReason { code: 3, message: "Muse couldn't load its settings or sign-in. Sign in to Muse again." },
-            server.harness.ExitReason { code: 4, message: "This Muse session is open in another Muse window. Close it there and try again." },
-            server.harness.ExitReason { code: 5, message: "This Muse Code build doesn't include the session host Codevisor needs." },
-        ],
+        ending: .Coded {
+            fallback: "muse exited",
+            gone: "muse is no longer running",
+            reasons: [
+                server.harness.ExitReason { code: 3, message: "Muse couldn't load its settings or sign-in. Sign in to Muse again." },
+                server.harness.ExitReason { code: 4, message: "This Muse session is open in another Muse window. Close it there and try again." },
+                server.harness.ExitReason { code: 5, message: "This Muse Code build doesn't include the session host Codevisor needs." },
+            ],
+        },
         closed_message: "muse client closed",
-        gone_message: .Some("muse is no longer running"),
         error_label: "Muse rejected the request",
     }
 }

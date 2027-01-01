@@ -50,7 +50,7 @@ pub fn Session.give_up(session: Session) needs { server.harness.HarnessHost } {
 }
 
 pub fn dialect() -> server.harness.Dialect {
-    server.harness.Dialect { speech: .ClaudeControl, exit_subject: .Some("Claude Code process"), closed_message: CLEAN_END }
+    server.harness.Dialect { speech: .ClaudeControl, ending: .Process { subject: "Claude Code process" }, closed_message: CLEAN_END }
 }
 
 priv fn begins(opening: server.harness.Opening) -> Begins {

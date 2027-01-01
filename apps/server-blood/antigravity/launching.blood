@@ -83,4 +83,4 @@ priv fn await_introduction(incoming: std.sync.Channel<server.harness.Incoming>) 
     }
 }
 
-priv fn dialect() -> server.harness.Dialect { server.harness.Dialect { speech: .AntigravityEvents, exit_message: "agy exited" } }
+priv fn dialect() -> server.harness.Dialect { server.harness.Dialect { speech: .AntigravityEvents, ending: .Plain { fallback: "agy exited" } } }
