@@ -288,6 +288,7 @@ pub fn toolbar_group_with_menus<Msg>(
                         let ink = p.ink(if live[i] { 1.0 } else { 0.4 })
                         let weight = ui.SYMBOL_MEDIUM | ui.SYMBOL_LARGE
                         let mid = shine.x + shine.w / 2.0 + out
+                        let arrow_x = mid + MENU_ARROW_OFFSET
                         if actions[i].title.is_empty() {
                             draw_symbol(mut v, "symbol", actions[i].symbol, mid, TOOLBAR_SYMBOL, weight, ink)
                         } else {
@@ -295,8 +296,10 @@ pub fn toolbar_group_with_menus<Msg>(
                             let wide = v.measure_text(actions[i].title, font)
                             // A word is in the middle of its fill, which isn't that of its part at the ends.
                             let fill = selected_rect(i, n, w, h).offset(-xs[i], 0.0)
+                            let left = fill.x + (fill.w - wide) / 2.0 + if arrow { out } else { 0.0 }
+                            if arrow { arrow_x = left + wide + 8.0 }
                             v.stack("title", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                paint_line(mut v, actions[i].title, fill.x + (fill.w - wide) / 2.0, wide + 4.0, font, ink)
+                                paint_line(mut v, actions[i].title, left, wide + 4.0, font, ink)
                             }
                             v.decorative()
                         }
@@ -304,7 +307,7 @@ pub fn toolbar_group_with_menus<Msg>(
                             let (arrow, size): (Symbol, f32) = if actions[i].is_picker {
                                 (.ChevronUpChevronDown, 9.5)
                             } else { (.ChevronDown, 8.0) }
-                            draw_symbol(mut v, "arrow", arrow, mid + MENU_ARROW_OFFSET, size, ui.SYMBOL_BOLD, ink)
+                            draw_symbol(mut v, "arrow", arrow, arrow_x, size, ui.SYMBOL_BOLD, ink)
                         }
                     }
                 }

@@ -7,10 +7,12 @@ const COMMENT_HEIGHT: f32 = HEADER_HEIGHT - ROW_HEIGHT
 struct File {
     start: u64, folder: str, name: str, counts: Counts, digits: u64
 }
+const CODE_PAD: f32 = 6.0
+const GAP_HEIGHT: f32 = 22.0
+priv const NOTICE_HEIGHT: f32 = 35.0
 const STEP: u64 = 32
 struct Gap { file: Revision, hunk: u64, shown: u64 }
 fn State.context(s: State, f: client.workspaces.Change, j: u64, count: u64) -> u64 {
-    if count <= 8 { return count }
     for gap in s.revealed {
         if gap.hunk == j && gap.file.path == f.path && gap.file.fingerprint == f.fingerprint {
             return std.num.min(count, gap.shown)
@@ -49,14 +51,24 @@ fn State.index(mut s: State) {
                         counts.removed += removed.len()
                     }
                     if folded { continue }
-                    let shown = if h.body is .Context(_) { s.context(f, j, count) } else { count }
+                    let before: u64 = if j > 0 { 3 } else { 0 }
+                    let after: u64 = if j + 1 < hunks.len() { 3 } else { 0 }
+                    let cut = h.body is .Context(_) && count >= before + after + 4
+                    let shown = if cut { before + s.context(f, j, count - before - after) } else { count }
+                    if !cut || shown + after == count {
+                        s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
+                        n += count
+                        continue
+                    }
                     if shown > 0 {
                         s.blocks.push(Block { start: n, file: i, kind: .Code(j) })
                         n += shown
                     }
-                    if shown < count {
-                        s.blocks.push(Block { start: n, file: i, kind: .Gap(j) })
-                        n += 1
+                    s.blocks.push(Block { start: n, file: i, kind: .Gap(j), offset: shown })
+                    n += 1
+                    if after > 0 {
+                        s.blocks.push(Block { start: n, file: i, kind: .Code(j), offset: count - after })
+                        n += after
                     }
                 }
             } else if !folded {
@@ -71,21 +83,34 @@ fn State.index(mut s: State) {
     s.rows.set_layout(s.heights(n), { _ => .None })
 }
 fn State.heights(s: State, n: u64) -> kit.list.Heights {
-    let headers = [f.start for f in s.files]
-    if !s.comments.is_empty() && s.load is .Ready(files, _, _) {
-        for b in s.blocks {
-            let .Code(j) = b.kind else { continue }
-            let f = files[b.file]
-            let .Text(hunks) = f.patch else { continue }
-            for c in s.comments {
-                if c.at.file.path != f.path || c.at.file.fingerprint != f.fingerprint { continue }
-                let i = offset_of(hunks[j], c.at.line, s.layout) ?? continue
-                if !headers.contains(b.start + i) { headers.push(b.start + i) }
+    let extras: Vec<(u64, f32)> = []
+    for k in 0..s.blocks.len() {
+        let b = s.blocks[k]
+        let end = if k + 1 < s.blocks.len() { s.blocks[k + 1].start } else { n }
+        match b.kind {
+            .Header => extras.push((b.start, HEADER_HEIGHT - ROW_HEIGHT))
+            .Gap(_) => extras.push((b.start, GAP_HEIGHT - ROW_HEIGHT))
+            .Notice => extras.push((b.start, NOTICE_HEIGHT - ROW_HEIGHT))
+            .Code(j) => {
+                if k == 0 || !(s.blocks[k - 1].kind is .Code(_)) { extras.push((b.start, CODE_PAD)) }
+                if end == n || !(s.blocks[k + 1].kind is .Code(_)) { extras.push((end - 1, CODE_PAD)) }
+                if s.comments.is_empty() { continue }
+                let .Ready(files, _, _) = s.load else { continue }
+                let f = files[b.file]
+                let .Text(hunks) = f.patch else { continue }
+                for c in s.comments {
+                    if c.at.file.path != f.path || c.at.file.fingerprint != f.fingerprint { continue }
+                    let i = offset_of(hunks[j], c.at.line, s.layout) ?? continue
+                    if i < b.offset || i - b.offset >= end - b.start { continue }
+                    let row = b.start + i - b.offset
+                    if !extras.any({ e => e.0 == row && e.1 == COMMENT_HEIGHT }) {
+                        extras.push((row, COMMENT_HEIGHT))
+                    }
+                }
             }
         }
-        headers.sort_by({ a, b => a.cmp(b) })
     }
-    .Sections { h: ROW_HEIGHT, count: n, extra: HEADER_HEIGHT - ROW_HEIGHT, headers }
+    kit.list.Heights.sparse(ROW_HEIGHT, n, move extras)
 }
 fn State.expand(mut s: State, row: u64, now: u64) {
     let before = s.rows.count()

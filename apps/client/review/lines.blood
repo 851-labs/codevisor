@@ -31,3 +31,27 @@ priv fn shared(a: [u8], b: [u8]) -> (u64, u64) {
     while tail < n - lo && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
     (lo, tail)
 }
+
+/// Count the old and new ranges of the visible code following a gap, in either layout.
+fn State.hunk_label(s: State, gap: Block, hunks: [client.workspaces.Hunk]) -> Option<str> {
+    let first = std.slice.partition_point(s.blocks, { b => b.start <= gap.start })
+    if first == s.blocks.len() { return .None }
+    let .Code(j) = s.blocks[first].kind else { return .None }
+    let before = hunks[j].old + s.blocks[first].offset
+    let after = hunks[j].new + s.blocks[first].offset
+    let old: u64 = 0
+    let new: u64 = 0
+    for k in first..s.blocks.len() {
+        let b = s.blocks[k]
+        let .Code(i) = b.kind else { break }
+        match hunks[i].body {
+            .Context(_) => {
+                let end = if k + 1 == s.blocks.len() { s.rows.count() } else { s.blocks[k + 1].start }
+                old += end - b.start
+                new += end - b.start
+            }
+            .Replace { removed, added } => { old += removed.len(); new += added.len() }
+        }
+    }
+    .Some("@@ -$before,$old +$after,$new @@")
+}

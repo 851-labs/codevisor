@@ -357,7 +357,8 @@ test "the document, file browser and changes draw with the window behind another
     for dark in [false, true] {
         d.scene.set_look(ui.Look { active: false, key: false, ..ui.Look.standard(dark) })
         d.draw_frames(4)
-        assert d.shows("Side by side")
+        assert d.shows("Comparison") && d.shows("Mark viewed")
+        assert !d.shows("Side by side")
     }
 }
 

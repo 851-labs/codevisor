@@ -41,6 +41,7 @@ priv const ICON_SIDE: f32 = 16.0
 pub fn Icon.symbol(i: Icon) -> kit.Symbol {
     if std.os.target_os() == 1 {
         match i {
+            .ShowUnchanged => return .Custom { name: "arrow.up.and.down", width: ICON_SIDE }
             .ComputerUse => return .Custom { name: "macwindow.and.cursorarrow", width: ICON_SIDE }
             .PlaySound => return .Custom { name: "play.circle", width: ICON_SIDE }
             .Accessibility => return .Custom { name: "accessibility", width: ICON_SIDE }
@@ -89,7 +90,7 @@ priv fn Icon.drawing(i: Icon) -> codevisor_icons.Icon {
         .ChatFailed => .Alert, .Unread => .Dot, .Updates => .Update
         .Project => .Folder, .Working => .More, .Disconnected => .Offline
         .TaskList | .ChangedFiles => .List, .SplitDiff => .Split, .UnifiedDiff => .Unified
-        .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Preview
+        .NextChange => .MoveDown, .PreviousChange => .MoveUp, .Viewed => .Complete, .Unviewed => .Unchecked
         .Expand => .Forward, .Collapse => .Unfold, .ShowUnchanged => .ShowBetween, .Upload => .Upload, .Scope => .Branch
         .Code => .Code, .Image => .Image, .Comment => .Chat, .Function => .Function, .Dismiss => .Close
         .Send => .Send, .Stop => .Stop, .Failed => .Alert, .Waiting => .Waiting
