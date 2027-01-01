@@ -79,7 +79,7 @@ test "Settings coalesce rapid edits, adopt host values and roll back a refusal" 
     provide { Host } {
         let s = client.simulators.Settings.Opening
         s.submit(target)
-        for e in client.simulators.Simulators.take_events() { assert s.receive(e) }
+        for e in client.simulators.Simulators.take_events() { assert s.receive(e, target) }
         assert s is .Ready(_)
         for level in [20.0f64, 30.0, 40.0] {
             s.edit(api.SimulatorSettingsChange { udid: "one", volume: .Some(level) })
@@ -87,18 +87,22 @@ test "Settings coalesce rapid edits, adopt host values and roll back a refusal" 
         }
         assert s.shown() is .Some(value) && value.volume == .Some(40.0)
         let events = client.simulators.Simulators.take_events()
-        assert events.len() == 1 && s.receive(events[0])
+        assert events.len() == 1 && s.receive(events[0], target)
         s.submit(target)
         let next = client.simulators.Simulators.take_events()
-        assert next.len() == 1 && s.receive(next[0])
+        assert next.len() == 1 && s.receive(next[0], target)
         assert s is .Ready(updated) && updated.volume == .Some(40.0)
         s.edit(api.SimulatorSettingsChange { udid: "one", reduce_motion: .Some(true) })
         s.submit(target)
         let .Saving(id, _, _, _) = s else { return assert false }
         let failure = api.Failure.Refused { status: 400, message: "Unsupported" }
-        assert s.receive(client.simulators.Event { id, result: .Err(move failure) })
+        let event = client.simulators.Event { id, result: .Err(move failure) }
+        assert s.receive(event, target)
+        let .Checking(read, prior, _, _) = s else { return assert false }
+        let confirmed = client.simulators.Answer.Settings(prior.clone())
+        assert s.receive(client.simulators.Event { id: read, result: .Ok(move confirmed) }, target)
         assert s is .Refused(old, _) && old.reduce_motion == .Some(false)
-        for e in client.simulators.Simulators.take_events() { assert !s.receive(e) }
+        for e in client.simulators.Simulators.take_events() { assert !s.receive(e, target) }
     }
 }
 
@@ -115,5 +119,23 @@ test "rotating and closing one stream leaves its neighbor's picture and input al
         assert events.len() == 2 && events[0] is .Geometry(g) && g.orientation == .Portrait
         assert events[1] is .Picture(frame) && frame.width == 222
         client.simulators.Video.close(b)
+    }
+}
+
+test "a refused change reads the Mac again without dropping newer edits" {
+    let target = client.simulators.Target { machine: client.workspaces.MachineId { text: "studio" }, udid: "one" }
+    provide { Host } {
+        let saved = api.SimulatorSettings { location: .None, volume: .Some(35.0), voice_over: .Some(false) }
+        let rejected = api.SimulatorSettingsChange { udid: "one", volume: .Some(77.0) }
+        let id = core.RequestId.new(100)
+        let s = client.simulators.Settings.Saving(id, move saved, move rejected, .None)
+        s.edit(api.SimulatorSettingsChange { udid: "one", voice_over: .Some(true) })
+        let failure = api.Failure.Refused { status: 400, message: "Unsupported" }
+        assert s.receive(client.simulators.Event { id, result: .Err(move failure) }, target)
+        assert s.shown() is .Some(now) && now.volume == .Some(35.0) && now.voice_over == .Some(true)
+        for e in client.simulators.Simulators.take_events() { assert s.receive(e, target) }
+        s.submit(target)
+        for e in client.simulators.Simulators.take_events() { assert s.receive(e, target) }
+        assert s is .Ready(value) && value.voice_over == .Some(true) && value.volume == .Some(60.0)
     }
 }
