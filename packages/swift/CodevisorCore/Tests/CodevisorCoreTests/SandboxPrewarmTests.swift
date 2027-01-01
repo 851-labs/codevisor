@@ -194,6 +194,22 @@ struct SandboxPrewarmTests {
     #expect(await client.nextCreate().profileId == "profile-tart")
   }
 
+  @Test("A reason that already ends with a full stop doesn't get a second one")
+  func fullSentenceReasonKeepsOneFullStop() async {
+    let client = PrewarmFakeServerClient()
+    client.availabilityReason = "This API key has no access. Replace the key in your provider."
+    let machines = MachineController(
+      store: InMemoryStore(), projectList: ProjectListModel.fixture(), clientFactory: { _ in client })
+    let controller = makeController(client: client, machines: machines)
+    await machines.sandboxProfiles.load(composerId: "local", from: client) { _ in .unreachable }
+
+    controller.sandboxTarget = .tartVM
+
+    #expect(
+      controller.sandboxUnavailableMessage
+        == "macOS VM can't start. This API key has no access. Replace the key in your provider.")
+  }
+
   @Test("The picked VM's row spins exactly when Send waits on its check")
   func pickedRowMatchesSend() async {
     let client = PrewarmFakeServerClient()
