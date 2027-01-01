@@ -59,7 +59,8 @@ test "of two commands with the same keys, both say which one they run" {
     let all = [kit.commands.Command.new("a", "New Chat").keys("cmd+n"), kit.commands.Command.new("b", "Sidebar").keys("cmd+b")]
     let map = kit.commands.Keymap.new(all)
     let keys = kit.Shortcut.parse("cmd+b") ?? return assert false
+    let label = keys.label()
     map.set("a", [keys.clone()])
-    assert conflict_words(map.conflicts("a", keys)[0], "⌘B") == "⌘B doesn’t do “Sidebar” any more."
-    assert conflict_words(map.conflicts("b", keys)[0], "⌘B") == "⌘B does “New Chat” now."
+    assert conflict_words(map.conflicts("a", keys)[0], label) == "$label doesn’t do “Sidebar” any more."
+    assert conflict_words(map.conflicts("b", keys)[0], label) == "$label does “New Chat” now."
 }

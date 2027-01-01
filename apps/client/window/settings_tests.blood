@@ -30,7 +30,7 @@ test "what the search found follows what becomes known" {
     assert !d.shows("No sounds of your own yet") && title(d) == "Notifications"
 }
 
-test "⌘, opens the settings with the keyboard in the search, and Escape closes them" {
+test "a key opens the settings with the keyboard in the search, and Escape closes them" {
     let d = open_settings()
     assert title(d) == "General" && d.focused_name().starts_with("Search settings")
     d.key(.Escape)
@@ -87,14 +87,15 @@ test "the look changes at once, from the settings and from the menu" {
 test "other keys count at once, and one that is taken says by what" {
     let d = open_settings()
     let keys = kit.Shortcut.parse("cmd+b") ?? return assert false
+    let label = keys.label()
     d.send_msg(.OpenSettings(client.settings.places.Link { place: .Shortcuts }))
     d.page.state.commands.keymap.set("chat.new", [keys])
     d.page.state.choose(.Shortcuts, .Text(d.page.state.commands.keymap.to_text()))
     answer(mut d)
     d.advance_ms(600)
-    // A screen reader says the keys in words.
-    assert d.shows("Command-B doesn’t do “Toggle Sidebar” any more.")
-    assert d.shows("⌘B does “New Chat” now.")
+    // A screen reader says the keys as this platform names them.
+    assert d.shows(kit.spoken_shortcuts("$label doesn’t do “Toggle Sidebar” any more."))
+    assert d.shows("$label does “New Chat” now.")
     assert d.page.state.chosen.preferences.text(.Shortcuts) == "chat.new = cmd+b\n"
 }
 test "a command closes the settings and then does its work" {
