@@ -193,7 +193,9 @@ pub fn Picker.draw(s: Picker, size: ui.Size, p: kit.Palette, mut v: ui.View<Pick
                     let notice = if text.is_empty() { 0.0 } else { kit.LIST_ROW_HEIGHT }
                     let room = std.num.max(h - p.height(.Large) - kit.SPACE_M * 2.0 - kit.SPACE_S - notice, 1.0)
                     v.scope("files", { (move r: kit.list.Msg) -> Pick => .Rows(move r) }) { mut v =>
-                        s.rows.draw(p, mut v, inner, room)
+                        v.stack("list", ui.Box { w: .Fixed(inner), h: .Fixed(room) }) { mut v =>
+                            s.rows.draw(p, mut v, inner, room)
+                        }
                     }
                 }
             }
