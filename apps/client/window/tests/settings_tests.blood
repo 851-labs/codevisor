@@ -190,3 +190,16 @@ test "the display default cannot arm reports and opting out revokes them before 
     d.send_msg(.Learned(.Preference(.Failed(id, "Disk full"))))
     assert !d.page.state.may_report()
 }
+
+test "the keyboard can turn reports off without turning analytics off" {
+    let d = open_settings()
+    d.send_msg(.Learned(.Preference(.Loaded([(.ShareAnalytics, .On(true)), (.ShareCrashReports, .On(true))]))))
+    d.type_text("crash")
+    d.key(.Enter)
+    d.advance_ms(200)
+    assert d.focused_name() == "Send crash and error reports, switch, checked"
+    d.key(.Space)
+    assert !d.page.state.may_report()
+    assert !d.page.state.chosen.preferences.is_on(.ShareCrashReports)
+    assert d.page.state.chosen.preferences.is_on(.ShareAnalytics)
+}

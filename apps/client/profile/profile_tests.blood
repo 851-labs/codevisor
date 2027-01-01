@@ -29,10 +29,12 @@ test "the Swift crash switch is independent of analytics and missing consent sta
     for source in [r#"{"shareCrashReports":false,"shareAnalytics":true}"#, "{}"] {
         values.on(std.json.decode<Settings>(source)?.preferences())
         assert !values.is_on(.ShareCrashReports)
+        assert values.is_on(.ShareAnalytics)
     }
     let source = r#"{"shareCrashReports":true,"shareAnalytics":false}"#
     values.on(std.json.decode<Settings>(source)?.preferences())
     assert values.is_on(.ShareCrashReports)
+    assert !values.is_on(.ShareAnalytics)
     assert (try std.json.decode<Settings>(r#"{"shareCrashReports":"true"}"#)) is .Err(_)
 }
 
@@ -41,10 +43,12 @@ test "the Swift crash switch is independent of analytics and missing consent sta
         let folder = "profile-${std.Uuid.text(std.Uuid.v4()?)}"
         defer { let _ = try std.sys.Fs.remove_tree(folder) }
         assert load(folder) is .Some(_)
-        assert save(folder, r#"{"shareCrashReports":true,"hasCompletedOnboarding":true}"#)
+        assert save(folder, r#"{"shareCrashReports":true,"shareAnalytics":false,"hasCompletedOnboarding":true}"#)
         assert load(folder) is .Some(first) && first.share_crash_reports
         assert save(folder, r#"{"shareCrashReports":false}"#)
-        assert load(folder) is .Some(last) && !last.share_crash_reports && last.has_completed_onboarding
+        assert load(folder) is .Some(last) && !last.share_crash_reports && last.has_completed_onboarding && !last.share_analytics
+        assert save(folder, r#"{"shareAnalytics":true}"#)
+        assert load(folder) is .Some(next) && next.share_analytics && !next.share_crash_reports
     }
 }
 
@@ -111,5 +115,22 @@ test "the installed app keeps menu bar mode where the Swift app did, and knows i
         assert load(folder) is .Some(_) && !starts_in_menu_bar(folder)
         provide { LiveDefaults } { assert keep_menu_bar_mode(folder, true) }
         assert starts_in_menu_bar(folder)
+    }
+}
+
+@tag("live") test "an interrupted opt-out wins over a stale on value until a new explicit opt-in" {
+    provide { std.sys.Host, Database } {
+        let folder = "profile-${std.Uuid.text(std.Uuid.v4()?)}"
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        assert load(folder) is .Some(_)
+        assert save_reporting(folder, true)
+        std.sys.Fs.write_atomic(pending_report(folder), std.bytes.of_str("pending"))?
+        std.sys.Fs.write_atomic("$folder/reports-off", std.bytes.of_str(""))?
+        assert load(folder) is .Some(s) && !s.share_crash_reports
+        assert (try std.sys.Fs.read(pending_report(folder))) is .Err(_)
+        assert save_reporting(folder, true)
+        assert load(folder) is .Some(s) && s.share_crash_reports
+        assert save_reporting(folder, false)
+        assert load(folder) is .Some(s) && !s.share_crash_reports
     }
 }
